@@ -2,6 +2,7 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::path::{Path, PathBuf};
 
 use crate::chatgpt::GetFn;
 
@@ -840,11 +841,74 @@ pub fn cli_model(selection: &Selection) -> String {
 
 pub const CLI_PROGRAMS: [&str; 2] = ["cursor-agent", "agent"];
 
-pub fn cli_program(installed: impl Fn(&str) -> bool) -> &'static str {
+pub fn cli_versions_dir(windows: bool, var: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    if windows {
+        var("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("cursor-agent").join("versions"))
+    } else {
+        var("HOME").map(|home| {
+            PathBuf::from(home)
+                .join(".local")
+                .join("share")
+                .join("cursor-agent")
+                .join("versions")
+        })
+    }
+}
+
+pub fn cli_launcher(windows: bool) -> &'static str {
+    if windows {
+        "cursor-agent.cmd"
+    } else {
+        "cursor-agent"
+    }
+}
+
+fn version_order(name: &str) -> Option<Vec<u32>> {
+    let mut parts = name.split('-');
+    let date = parts
+        .next()?
+        .split('.')
+        .map(|part| part.parse().ok())
+        .collect::<Option<Vec<u32>>>()?;
+    let rest: Vec<&str> = parts.collect();
+    let time = match rest.len() {
+        1 => vec![0, 0, 0],
+        4 => rest[..3]
+            .iter()
+            .map(|part| part.parse().ok())
+            .collect::<Option<Vec<u32>>>()?,
+        _ => return None,
+    };
+    (date.len() == 3).then(|| [date, time].concat())
+}
+
+pub fn newest_cli(versions: &Path, launcher: &str) -> Option<PathBuf> {
+    std::fs::read_dir(versions)
+        .ok()?
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            let name = entry.file_name().into_string().ok()?;
+            let order = version_order(&name)?;
+            let path = entry.path().join(launcher);
+            path.is_file().then_some((order, name, path))
+        })
+        .max()
+        .map(|(_, _, path)| path)
+}
+
+pub fn cli_program(
+    installed: impl Fn(&str) -> bool,
+    versions: Option<&Path>,
+    launcher: &str,
+) -> String {
+    if let Some(path) = versions.and_then(|dir| newest_cli(dir, launcher)) {
+        return path.to_string_lossy().into_owned();
+    }
     CLI_PROGRAMS
         .into_iter()
         .find(|program| installed(program))
         .unwrap_or(CLI_PROGRAMS[0])
+        .to_owned()
 }
 
 pub fn cli_result(stdout: &str) -> Option<Value> {
@@ -1140,10 +1204,79 @@ mod tests {
 
     #[test]
     fn the_cursor_cli_is_started_as_cursor_agent_before_agent() {
-        assert_eq!(cli_program(|_| true), "cursor-agent");
-        assert_eq!(cli_program(|p| p == "agent"), "agent");
-        assert_eq!(cli_program(|p| p == "cursor-agent"), "cursor-agent");
-        assert_eq!(cli_program(|_| false), "cursor-agent");
+        assert_eq!(cli_program(|_| true, None, "cursor-agent"), "cursor-agent");
+        assert_eq!(cli_program(|p| p == "agent", None, "cursor-agent"), "agent");
+        assert_eq!(
+            cli_program(|p| p == "cursor-agent", None, "cursor-agent"),
+            "cursor-agent"
+        );
+        assert_eq!(cli_program(|_| false, None, "cursor-agent"), "cursor-agent");
+    }
+
+    #[test]
+    fn the_newest_installed_cursor_cli_is_started_from_its_versions_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        for windows in [false, true] {
+            let launcher = cli_launcher(windows);
+            let versions = dir.path().join(launcher);
+            for name in [
+                "2026.12.9-3f9a1c7",
+                "2026.12.10-8b2e4d1",
+                "2026.12.10-04-12-33-c5d7e9a",
+                "2026.11.30-23-59-59-a1b2c3d",
+            ] {
+                std::fs::create_dir_all(versions.join(name)).unwrap();
+                std::fs::write(versions.join(name).join(launcher), "").unwrap();
+            }
+            std::fs::create_dir_all(versions.join("2026.12.11-6e8f0a2")).unwrap();
+            std::fs::create_dir_all(versions.join(".tmp-2026.12.12-9d1b3c5-1")).unwrap();
+            std::fs::write(
+                versions.join(".tmp-2026.12.12-9d1b3c5-1").join(launcher),
+                "",
+            )
+            .unwrap();
+            let newest = versions.join("2026.12.10-04-12-33-c5d7e9a").join(launcher);
+            assert_eq!(newest_cli(&versions, launcher), Some(newest.clone()));
+            assert_eq!(
+                cli_program(|_| true, Some(&versions), launcher),
+                newest.to_string_lossy()
+            );
+            assert_eq!(
+                cli_program(
+                    |p| p == "agent",
+                    Some(&dir.path().join("q7xk2mvp")),
+                    launcher
+                ),
+                "agent"
+            );
+        }
+        assert_eq!(cli_launcher(true), "cursor-agent.cmd");
+        assert_eq!(cli_launcher(false), "cursor-agent");
+    }
+
+    #[test]
+    fn the_cursor_cli_versions_folder_is_under_local_app_data_or_home() {
+        let var = |name: &str| Some(format!("/{name}"));
+        assert_eq!(
+            cli_versions_dir(true, var),
+            Some(
+                PathBuf::from("/LOCALAPPDATA")
+                    .join("cursor-agent")
+                    .join("versions")
+            )
+        );
+        assert_eq!(
+            cli_versions_dir(false, var),
+            Some(
+                PathBuf::from("/HOME")
+                    .join(".local")
+                    .join("share")
+                    .join("cursor-agent")
+                    .join("versions")
+            )
+        );
+        assert_eq!(cli_versions_dir(true, |_| None), None);
+        assert_eq!(cli_versions_dir(false, |_| None), None);
     }
 
     #[test]

@@ -11639,7 +11639,17 @@ impl Session {
                 .map_err(gone)?;
             let program = cx
                 .background_executor()
-                .spawn(async { malakt_ai::cursor::cli_program(shell::installed) })
+                .spawn(async {
+                    let windows = cfg!(windows);
+                    let versions = malakt_ai::cursor::cli_versions_dir(windows, |name| {
+                        std::env::var(name).ok()
+                    });
+                    malakt_ai::cursor::cli_program(
+                        shell::installed,
+                        versions.as_deref(),
+                        malakt_ai::cursor::cli_launcher(windows),
+                    )
+                })
                 .await;
             if show {
                 this.reach(cx, false, |s, cx| {
@@ -11650,7 +11660,7 @@ impl Session {
                 .map_err(gone)?;
             }
             let mut stream = malakt_ai::cursor::CliStream::default();
-            let spec = cursor_spec(program, &model, key, prompt)?;
+            let spec = cursor_spec(&program, &model, key, prompt)?;
             let output = Self::run_command_following(this, spec, None, Some((&mut stream, show)), cx)
                 .await
                 .map_err(|e| {
