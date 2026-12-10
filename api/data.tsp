@@ -455,7 +455,12 @@ op update_workspace_settings(
 ): void;
 
 @doc("AI のルールの一覧を返す。AI のルールは、ユーザーが決めた、AI がいつも従う指示。workspace_id を省くと、すべてのワークスペースで使うグローバルのルールと、ワークスペースごとのルールをすべて返す。ワークスペースのルールは、そのワークスペースとサブワークスペースで使う。")
-op list_ai_rules(workspace_id?: string): void;
+op list_ai_rules(
+  workspace_id?: string,
+
+  @doc("渡すと、この ID のルールだけを返す")
+  ids?: string[],
+): void;
 
 @doc("AI のルールを追加する。workspace_id を省くとすべてのワークスペースで使うグローバルのルール、渡すとそのワークスペースとサブワークスペースで使うルールになる。")
 @writes

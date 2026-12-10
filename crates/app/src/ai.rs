@@ -5697,7 +5697,7 @@ impl Session {
 
     fn agent_brief(&self, cx: &App) -> Result<String, String> {
         let bot = self.speaking_bot(cx)?;
-        let (global, workspace) = self.rules(cx)?;
+        let (global, workspace) = self.rules(tools::RuleForm::Whole, cx)?;
         let rules: Vec<&str> = [global.as_str(), workspace.as_str()]
             .into_iter()
             .filter(|r| !r.trim().is_empty())
@@ -5954,7 +5954,7 @@ impl Session {
         }
     }
 
-    fn rules(&self, cx: &App) -> Result<(String, String), String> {
+    fn rules(&self, form: tools::RuleForm, cx: &App) -> Result<(String, String), String> {
         let store = &self.db.read(cx).store;
         let fail = |e: malakt_core::Error| format!("AI のルールを読めませんでした: {e}");
         let mut workspaces: Vec<String> = Vec::new();
@@ -5970,8 +5970,8 @@ impl Session {
         let ids: Vec<&str> = workspaces.iter().map(String::as_str).collect();
         let auto = self.auto || self.routine;
         Ok((
-            tools::global_rules(store, auto).map_err(fail)?,
-            tools::workspace_rules(store, &ids, auto).map_err(fail)?,
+            tools::global_rules(store, auto, form).map_err(fail)?,
+            tools::workspace_rules(store, &ids, auto, form).map_err(fail)?,
         ))
     }
 
@@ -11059,7 +11059,7 @@ impl Session {
 
         let system = this
             .update(cx, |s, cx| {
-                let (global, mut extra) = s.rules(cx)?;
+                let (global, mut extra) = s.rules(tools::RuleForm::Names, cx)?;
                 let bot = s.speaking_bot(cx)?;
                 extra = format!("{}\n{extra}", tools::bot_memory_note(&bot));
                 if let GithubAccount::Login(login) = &s.github {
@@ -11161,7 +11161,7 @@ impl Session {
                 }
                 Ok(result) => result,
             };
-            let calls = reply.calls.clone();
+            let calls: Vec<ToolCall> = reply.calls.iter().map(malakt_ai::toolbox::unwrap).collect();
             let cut = reply.cut;
             let first_tool = this
                 .update(cx, |s, cx| {
@@ -11184,7 +11184,7 @@ impl Session {
                         s.items.push(Item::Notice(notice.clone().into()));
                     }
                     let mut slots = Vec::new();
-                    for call in &reply.calls {
+                    for call in &calls {
                         if call.name == REACT_TOOL || call.name == CHOICE_TOOL {
                             slots.push(None);
                             continue;
@@ -11419,10 +11419,8 @@ impl Session {
             .map_err(gone)?;
         }
         let turns = Arc::new(turns);
-        let mut definitions = tools::definitions();
-        definitions.extend(crate::ai_tools::definitions());
-        let own_tools = definitions.len();
-        definitions.extend(cx.update(|cx| crate::plugins::tool_defs(cx)));
+        let (all, plugins) = cx.update(Self::all_tools);
+        let definitions = malakt_ai::toolbox::offered(all);
         let start_window = window.unwrap_or(compact::FALLBACK_WINDOW);
         let rules = compact::fit_rules(system, start_window).unwrap_or_else(|| system.to_owned());
         let fixed = compact::fixed_tokens(&rules, &definitions);
@@ -11434,8 +11432,12 @@ impl Session {
             let room = compact::room(window_now, fixed);
             let source = turns.clone();
             let fitted = compact::fit(&source, room);
-            let (own, plugins) = definitions.split_at(own_tools);
-            let parts = compact::parts(&rules, own, plugins, fitted.as_deref().unwrap_or(&source));
+            let parts = compact::parts(
+                &rules,
+                &definitions,
+                &plugins,
+                fitted.as_deref().unwrap_or(&source),
+            );
             let estimate = parts.iter().sum::<u64>();
             let request = wire::Request {
                 model,
@@ -11480,6 +11482,15 @@ impl Session {
                 Err(error) => return Err(error),
             }
         }
+    }
+
+    fn all_tools(cx: &mut App) -> (Vec<wire::ToolDef>, Vec<String>) {
+        let mut all = tools::definitions();
+        all.extend(crate::ai_tools::definitions());
+        let plugins = crate::plugins::tool_defs(cx);
+        let names = plugins.iter().map(|t| t.name.to_string()).collect();
+        all.extend(plugins);
+        (all, names)
     }
 
     pub fn pool_turns(&self) -> &[Turn] {
@@ -11950,6 +11961,10 @@ impl Session {
         cx: &mut AsyncApp,
     ) -> Result<Result<String, ToolError>, String> {
         let name = call.name.as_str();
+        if name == malakt_ai::toolbox::READ_TOOLS {
+            let (all, _) = cx.update(Self::all_tools);
+            return Ok(malakt_ai::toolbox::read(&all, &call.args).map_err(ToolError::Failed));
+        }
         let app_tool = crate::ai_tools::is_app_tool(name);
         let confirm = if app_tool {
             crate::ai_tools::needs_confirmation(name, &call.args)
