@@ -6119,6 +6119,9 @@ impl MainView {
                     .tooltip(move |window, cx| {
                         gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
                     })
+                    .on_drag(ExternalText(url.clone()), |text, _, window, cx| {
+                        crate::url_drag::grab(text.text(), window, cx)
+                    })
                     .on_click({
                         let open = crate::browser::task_link(Some(&task.id));
                         move |event, window, cx| open(&link, event, window, cx)
@@ -13191,6 +13194,27 @@ fn task_chip(title: SharedString, at: Point<Pixels>, cx: &App) -> Div {
         .child(title)
 }
 
+fn url_chip(url: &str, at: Point<Pixels>, cx: &App) -> Div {
+    let theme = cx.theme();
+    let shown = crate::task_urls::shown(url);
+    row()
+        .absolute()
+        .left(at.x + px(10.))
+        .top(at.y + px(10.))
+        .max_w(px(320.))
+        .gap_1()
+        .px_3()
+        .py_2()
+        .rounded(feel::md())
+        .border_1()
+        .border_color(theme.primary)
+        .bg(theme.popover)
+        .elevate(Elevation::High, cx)
+        .text_sm()
+        .child(app_icon(shown.icon).small().flex_none())
+        .child(div().min_w_0().truncate().child(shown.label))
+}
+
 fn workspace_chip(carried: &crate::far_drag::Carried, at: Point<Pixels>, cx: &App) -> Option<Div> {
     let crate::far_drag::Carried::Workspace {
         name, icon, color, ..
@@ -13254,6 +13278,7 @@ pub(crate) fn carried_chip(
             Some(chip) => chip.into_any_element(),
             None => Empty.into_any_element(),
         },
+        Carried::Url { url } => url_chip(url, at, cx).into_any_element(),
     }
 }
 

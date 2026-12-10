@@ -1362,7 +1362,7 @@ fn grips(
     window: AnyWindowHandle,
     view: &Entity<MainView>,
     seed: &Seed,
-) -> [(&'static str, Point<Pixels>); 3] {
+) -> [(&'static str, Point<Pixels>); 4] {
     use malakt_core::panes::Action;
     cx.update(|cx| {
         window
@@ -1376,6 +1376,15 @@ fn grips(
     });
     cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::Workspace(seed.festival.clone()), cx)));
     ui(cx, window, |_, _| {});
+    let shown = cx.update(|cx| {
+        let v = view.read(cx);
+        v.children
+            .get(&v.layout.focus())
+            .cloned()
+            .unwrap_or_else(|| view.clone())
+    });
+    show_link_chip(cx, window, &shown, "浮いた時ばか");
+    ui(cx, window, |_, _| {});
     let ws = cx.update(|cx| {
         let v = view.read(cx);
         v.tree
@@ -1387,6 +1396,7 @@ fn grips(
         ("task", center(cx, window, ("title", 0usize))),
         ("workspace", center(cx, window, ("ws", ws))),
         ("tab", center(cx, window, ("pane-tab", 1usize))),
+        ("link", center(cx, window, ("task-url", 0usize))),
     ]
 }
 
@@ -1495,4 +1505,117 @@ fn carried_items_move_over_a_window_of_another_process_without_redrawing_it(
         ui(a, left, |_, _| {});
         ui(b, right, |_, _| {});
     }
+}
+
+const LINK: &str = "https://q7xk2mvp.example/a";
+
+fn show_link_chip(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    view: &Entity<MainView>,
+    title: &str,
+) {
+    let id = task(cx, title).id;
+    let view = view.clone();
+    ui(cx, window, move |window, cx| {
+        view.update(cx, |v, cx| {
+            v.set_panel_width(malakt_mahoz::state::PANEL_MIN, cx);
+            v.drop_urls(Some(&id), LINK, cx);
+            v.open_panel(&id, window, cx);
+        })
+    });
+}
+
+static HANDED: std::sync::Mutex<Vec<(u64, String)>> = std::sync::Mutex::new(Vec::new());
+
+fn hand_text(source: Native, text: &str) -> Result<(), String> {
+    let Native::Fake(source) = source else {
+        return Err(text.to_owned());
+    };
+    HANDED.lock().unwrap().push((source, text.to_owned()));
+    Ok(())
+}
+
+#[gpui_kit::test]
+fn link_chips_are_dragged_to_another_window_and_out_of_the_app(cx: &mut TestAppContext) {
+    let seed = start(cx);
+    let size = win(1200., 800.);
+    let (left, from_view) = open(cx, Point::default(), size, Nav::Workspace(seed.festival));
+    let far = point(px(1300.), px(0.));
+    let (right, _) = open(cx, far, size, Nav::Workspace(seed.sports));
+    show_link_chip(cx, left, &from_view, "なかったただ");
+    let from = center(cx, left, ("task-url", 0usize));
+    let row = center(cx, right, ("title", 0usize));
+    drag(cx, left, from, row + far, false);
+    cx.update(|cx| {
+        assert_eq!(
+            chip_in(right, cx),
+            Some((Carried::Url { url: LINK.into() }, row))
+        );
+        assert_eq!(chip_in(left, cx), None);
+    });
+    {
+        let mut v = VisualTestContext::from_window(left, cx);
+        v.simulate_mouse_up(row + far, MouseButton::Left, Modifiers::default());
+        v.run_until_parked();
+    }
+    cx.run_until_parked();
+    assert_eq!(task(cx, "前はまだ無い").urls, [LINK]);
+    assert_eq!(task(cx, "なかったただ").urls, [LINK]);
+    assert!(task(cx, "浮いた時ばか").urls.is_empty());
+    assert_eq!(cx.update(|cx| chip_in(left, cx)), None);
+    assert!(!cx.update(|cx| cx.has_active_drag()));
+
+    cx.update(|cx| {
+        cx.set_global(malakt_mahoz::file_drag::FileDragOs {
+            native: |_| Some(Native::Fake(7)),
+            text: hand_text,
+            later: false,
+            ..Default::default()
+        })
+    });
+    let out = point(px(-400.), px(-300.));
+    drag(cx, left, from, out, false);
+    assert_eq!(*HANDED.lock().unwrap(), [(7, LINK.to_owned())]);
+    assert!(!cx.update(|cx| cx.has_active_drag()));
+    assert_eq!(cx.update(|cx| chip_in(left, cx)), None);
+    {
+        let mut v = VisualTestContext::from_window(left, cx);
+        v.simulate_mouse_up(out, MouseButton::Left, Modifiers::default());
+        v.run_until_parked();
+    }
+    assert_eq!(HANDED.lock().unwrap().len(), 1);
+    assert_eq!(task(cx, "なかったただ").urls, [LINK]);
+}
+
+#[gpui_kit::test]
+fn link_chips_are_dragged_to_a_window_of_another_process(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    let (seed, _dir) = start_pair(a, b);
+    let size = win(1200., 800.);
+    let (left, from_view) = open(a, Point::default(), size, Nav::Workspace(seed.festival));
+    let origin = point(size.width + px(40.), px(60.));
+    let (right, _) = open(b, origin, size, Nav::Workspace(seed.sports));
+    pump(a, b);
+    show_link_chip(a, left, &from_view, "なかったただ");
+    let from = center(a, left, ("task-url", 0usize));
+    let row = center(b, right, ("title", 0usize));
+    drag_across(a, b, left, from, row + origin);
+    b.update(|cx| {
+        assert_eq!(
+            chip_in(right, cx).map(|(carried, _)| carried),
+            Some(Carried::Url { url: LINK.into() })
+        );
+        assert!(cx.has_active_drag());
+    });
+    release(a, b, left, row + origin);
+    ui(b, right, |_, _| {});
+    assert_eq!(task(a, "前はまだ無い").urls, [LINK]);
+    assert!(task(a, "浮いた時ばか").urls.is_empty());
+    b.update(|cx| {
+        assert_eq!(chip_in(right, cx), None);
+        assert!(!cx.has_active_drag());
+    });
 }

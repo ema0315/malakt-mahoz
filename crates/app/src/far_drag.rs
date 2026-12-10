@@ -25,6 +25,9 @@ pub enum Carried {
         #[serde(default)]
         color: Option<String>,
     },
+    Url {
+        url: String,
+    },
 }
 
 const CHIP_REACH: Size<Pixels> = size(px(340.), px(64.));
@@ -428,6 +431,7 @@ fn take_drag(body: Value, cx: &mut App) {
         Carried::Workspace { id, name, .. } => {
             workspace(handle, &phase, screen, id, name.into(), cx)
         }
+        Carried::Url { url } => crate::url_drag::far(handle, &phase, screen, url, cx),
     }
 }
 

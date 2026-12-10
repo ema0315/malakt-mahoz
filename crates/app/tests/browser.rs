@@ -4117,6 +4117,7 @@ fn a_downloaded_file_drags_out_to_other_apps_here(cx: &mut TestAppContext, spot:
                 },
                 drag: drag_out,
                 later,
+                ..Default::default()
             })
         });
         let mut moved = drag_download_row(&mut on, window);
