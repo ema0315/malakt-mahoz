@@ -1958,6 +1958,7 @@ pub struct Session {
     pub chats: Vec<ChatInfo>,
     pub chat_task: Option<(String, SharedString)>,
     legacy_chat: bool,
+    pub(crate) locked_chat: Option<LockedChat>,
     auto_mark: Option<usize>,
     held_turns: Vec<Turn>,
     auto_kind: RunKind,
@@ -2126,16 +2127,42 @@ impl Live {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct LockedChat {
+    id: String,
+    task: Option<(String, SharedString)>,
+    fresh: String,
+}
+
 pub struct SharedSession(pub Entity<Session>);
 
 impl Global for SharedSession {}
 
 pub fn init(config: AiConfig, cx: &mut App) {
     let db = db::shared(cx);
-    let session = cx.new(|cx| Session::new(db, config, cx));
+    let session = cx.new(|cx| Session::new(db.clone(), config, cx));
     mirror::share(&session, mirror::ROOT.to_owned(), cx);
     mirror::forget_child_windows(&session, cx);
     cx.set_global(SharedSession(session));
+    let was = std::cell::Cell::new(db.read(cx).unlocked);
+    cx.observe(&db, move |db, cx| {
+        let unlocked = db.read(cx).unlocked;
+        if was.replace(unlocked) != unlocked {
+            follow_lock(unlocked, cx);
+        }
+    })
+    .detach();
+}
+
+pub fn follow_lock(unlocked: bool, cx: &mut App) {
+    let root = shared(cx);
+    root.update(cx, |s, cx| {
+        if unlocked {
+            s.read_again_after_unlock(cx);
+        } else {
+            s.forget_while_locked(cx);
+        }
+    });
 }
 
 pub fn shared(cx: &App) -> Entity<Session> {
@@ -2720,6 +2747,7 @@ impl Session {
             chats,
             chat_task: None,
             legacy_chat,
+            locked_chat: None,
             auto_mark: None,
             held_turns: Vec::new(),
             auto_kind: RunKind::Arrange,
@@ -2920,7 +2948,11 @@ impl Session {
                 })
             })
             .collect();
-        let current = self.front.as_deref().unwrap_or(&self.conversation);
+        let current = self
+            .front
+            .as_deref()
+            .or(self.locked_chat.as_ref().map(|locked| locked.id.as_str()))
+            .unwrap_or(&self.conversation);
         let index = serde_json::json!({"current": current, "chats": chats}).to_string();
         self.save_setting(CHATS_SETTING, &index, cx)
     }
@@ -5025,7 +5057,10 @@ impl Session {
     }
 
     pub fn chat_id(&self) -> &str {
-        &self.conversation
+        match &self.locked_chat {
+            Some(locked) => &locked.id,
+            None => &self.conversation,
+        }
     }
 
     pub fn shown_items(&self) -> &[Item] {
@@ -8974,6 +9009,123 @@ impl Session {
         }
         self.leave(cx);
         cx.notify();
+    }
+
+    pub fn forget_while_locked(&mut self, cx: &mut Context<Self>) {
+        if !self.is_mirror() && !self.worker && self.can_put_away() {
+            let mark = self.chat_mark();
+            if mark == self.saved_chat || self.save_chat(cx) {
+                self.saved_chat = mark;
+                self.put_away(cx);
+            }
+        }
+        let guests: Vec<Entity<Session>> = self.guests.iter().map(|g| g.session.clone()).collect();
+        for guest in guests {
+            let Some(at) = self.guests.iter().position(|g| g.session == guest) else {
+                continue;
+            };
+            let g = guest.read(cx);
+            if !g.can_put_away() || g.unsaved || g.chat_mark() != self.guests[at].saved {
+                continue;
+            }
+            let mark = guest.update(cx, |g, cx| {
+                g.put_away(cx);
+                g.chat_mark()
+            });
+            self.guests[at].saved = mark;
+        }
+    }
+
+    pub fn read_again_after_unlock(&mut self, cx: &mut Context<Self>) {
+        if self.take_back(cx) {
+            self.save_index(cx);
+        }
+        let guests: Vec<Entity<Session>> = self.guests.iter().map(|g| g.session.clone()).collect();
+        for guest in guests {
+            let Some(mark) = guest.update(cx, |g, cx| g.take_back(cx).then(|| g.chat_mark()))
+            else {
+                continue;
+            };
+            if let Some(at) = self.guests.iter().position(|g| g.session == guest) {
+                self.guests[at].saved = mark;
+            }
+        }
+    }
+
+    fn can_put_away(&self) -> bool {
+        self.locked_chat.is_none()
+            && !self.items.is_empty()
+            && !self.conv_live()
+            && self.pending.is_none()
+            && self.thread.is_none()
+    }
+
+    fn put_away(&mut self, cx: &mut Context<Self>) {
+        let id = self.conversation.clone();
+        let task = self.chat_task.clone();
+        let composer = (
+            std::mem::take(&mut self.attached),
+            std::mem::take(&mut self.attached_workspaces),
+            std::mem::take(&mut self.attached_comments),
+            std::mem::take(&mut self.files),
+        );
+        let error = self.error.take();
+        self.reset_chat();
+        self.turns = Vec::new();
+        self.items = Vec::new();
+        (
+            self.attached,
+            self.attached_workspaces,
+            self.attached_comments,
+            self.files,
+        ) = composer;
+        self.error = error;
+        self.saved_chat = self.chat_mark();
+        self.locked_chat = Some(LockedChat {
+            id,
+            task,
+            fresh: self.conversation.clone(),
+        });
+        cx.notify();
+    }
+
+    fn take_back(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(locked) = self.locked_chat.take() else {
+            return false;
+        };
+        if self.conversation != locked.fresh || !self.items.is_empty() || self.conv_live() {
+            return false;
+        }
+        let chat = match self.db.read(cx).store.setting(&chat_key(&locked.id)) {
+            Ok(Some(text)) => serde_json::from_str::<Value>(&text).map_err(|e| e.to_string()),
+            Ok(None) => Err("保存した中身がありません".to_owned()),
+            Err(e) => Err(e.to_string()),
+        };
+        let chat = match chat {
+            Ok(chat) => chat,
+            Err(error) => {
+                let title = match &locked.task {
+                    Some((_, title)) => title.clone(),
+                    None => self
+                        .chats
+                        .iter()
+                        .find(|c| c.id == locked.id)
+                        .map_or_else(|| SharedString::from("会話"), |c| c.title.clone()),
+                };
+                self.error = Some(
+                    format!("ロックを解除したあと、「{title}」を開けませんでした: {error}").into(),
+                );
+                cx.notify();
+                return false;
+            }
+        };
+        self.load_chat(&chat);
+        self.settle();
+        self.conversation = locked.id;
+        self.chat_task = locked.task;
+        self.saved_chat = self.chat_mark();
+        cx.notify();
+        true
     }
 
     fn conv_live(&self) -> bool {

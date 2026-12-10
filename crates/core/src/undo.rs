@@ -155,6 +155,17 @@ impl Store {
         Ok(true)
     }
 
+    pub(crate) fn forget_undo(&mut self) -> Result<()> {
+        let last: Option<i64> = self
+            .conn
+            .query_row("SELECT MAX(seq) FROM undo_log", [], |r| r.get(0))?;
+        self.conn.execute("DELETE FROM undo_log", [])?;
+        self.history.undo = Vec::new();
+        self.history.redo = Vec::new();
+        self.history.marked = self.history.marked.max(last.unwrap_or(0));
+        Ok(())
+    }
+
     pub fn set_undo_limits(&mut self, steps: usize, bytes: i64) {
         self.history.limits = Some((steps, bytes));
     }

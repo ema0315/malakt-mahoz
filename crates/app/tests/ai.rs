@@ -4782,6 +4782,30 @@ fn busy_chat(cx: &mut TestAppContext) -> (World, AnyWindowHandle, Entity<AiPane>
 }
 
 #[gpui_kit::test]
+fn a_running_chat_keeps_what_it_holds_while_locked(cx: &mut TestAppContext) {
+    let (_world, _window, _pane) = busy_chat(cx);
+    let held = read(cx, |s| (s.chat_id().to_owned(), s.items.clone()));
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            malakt_core::lock::enable(&mut db.store).unwrap()
+        })
+    });
+    cx.update(db::lock_now);
+    cx.run_until_parked();
+    assert_eq!(
+        read(cx, |s| (s.chat_id().to_owned(), s.items.clone())),
+        held
+    );
+    assert!(read(cx, |s| s.busy && s.pending.is_some()));
+    cx.update(db::unlock);
+    cx.run_until_parked();
+    assert_eq!(
+        read(cx, |s| (s.chat_id().to_owned(), s.items.clone())),
+        held
+    );
+}
+
+#[gpui_kit::test]
 fn a_parallel_chat_runs_commands_without_asking(cx: &mut TestAppContext) {
     let (world, window, pane) = busy_chat(cx);
     world.route("NEW");

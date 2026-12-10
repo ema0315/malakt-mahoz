@@ -2290,6 +2290,45 @@ fn starts_a_new_chat_here(cx: &mut TestAppContext, spot: Spot) {
 }
 every_place!(every_place_starts_a_new_chat_here, starts_a_new_chat_here);
 
+fn forgets_an_idle_chat_while_locked_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    world.say_back("はい");
+    say_here(cx, &here, "も思わなか");
+    wait_here(cx, &here, "生れたかと");
+    let items = |cx: &mut TestAppContext| {
+        let there = &mut here.cx(cx);
+        pump(cx, there);
+        there.update(|cx| here.chat.read(cx).session().read(cx).items.clone())
+    };
+    let held = items(cx);
+    let (chat, _) = shown_here(cx, &here);
+    assert!(!held.is_empty());
+
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            malakt_core::lock::enable(&mut db.store).unwrap()
+        })
+    });
+    cx.update(db::lock_now);
+    cx.run_until_parked();
+    assert!(items(cx).is_empty(), "{spot:?}");
+    assert_eq!(shown_here(cx, &here).0, chat, "{spot:?}");
+    assert!(
+        read(cx, |s| s.chats.iter().any(|c| c.id == chat)),
+        "{spot:?}"
+    );
+
+    cx.update(db::unlock);
+    cx.run_until_parked();
+    assert_eq!(items(cx), held, "{spot:?}");
+    assert_eq!(shown_here(cx, &here).0, chat, "{spot:?}");
+}
+every_place!(
+    every_place_forgets_an_idle_chat_while_locked_here,
+    forgets_an_idle_chat_while_locked_here
+);
+
 fn deletes_a_chat_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let (a_chat, b_chat) = two_saved_chats(cx, &world);
