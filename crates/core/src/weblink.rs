@@ -32,6 +32,16 @@ pub fn split(text: &str) -> Vec<&str> {
     text.split_whitespace().collect()
 }
 
+pub fn found(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for url in split(text).into_iter().filter_map(clean) {
+        if !out.contains(&url) {
+            out.push(url);
+        }
+    }
+    out
+}
+
 pub fn clean_all(urls: &[String]) -> Result<Vec<String>, String> {
     let mut out: Vec<String> = Vec::new();
     let mut bad: Vec<&str> = Vec::new();
@@ -125,6 +135,15 @@ mod tests {
             clean("https://てい.jp/ページ").as_deref(),
             Some("https://てい.jp/ページ")
         );
+    }
+
+    #[test]
+    fn found_picks_the_urls_out_of_dropped_text() {
+        assert_eq!(
+            found("吾輩は猫である。 https://q7xk2mvp.example/a\nw3nd8r.example/b https://q7xk2mvp.example/a"),
+            ["https://q7xk2mvp.example/a", "https://w3nd8r.example/b"]
+        );
+        assert!(found("吾輩は猫である。名前はまだ無い。").is_empty());
     }
 
     #[test]

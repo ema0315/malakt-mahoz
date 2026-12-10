@@ -195,6 +195,30 @@ pub fn drop_on(
     });
 }
 
+pub fn drop_text_on(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    id: impl Into<gpui_kit::ElementId>,
+    text: &str,
+) {
+    use gpui_kit::{ExternalText, FileDropEvent, PlatformInput};
+    let id = id.into();
+    ui(cx, window, |window, cx| {
+        let position = window.find(id).bounds().center();
+        window.dispatch_event(
+            PlatformInput::FileDrop(FileDropEvent::TextEntered {
+                position,
+                text: ExternalText(text.to_owned()),
+            }),
+            cx,
+        );
+        window.dispatch_event(
+            PlatformInput::FileDrop(FileDropEvent::Submit { position }),
+            cx,
+        );
+    });
+}
+
 pub fn pump(a: &mut TestAppContext, b: &mut TestAppContext) {
     for _ in 0..4 {
         a.run_until_parked();

@@ -1,0 +1,98 @@
+diff --git a/src/window.rs b/src/window.rs
+index 2601fc5..2891688 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -9,12 +9,13 @@ use block2::RcBlock;
+ use dispatch2::DispatchQueue;
+ use gpui::{
+     AnyWindowHandle, BackgroundExecutor, Bounds, Capslock, CursorStyle, ExternalDragPayload,
+-    ExternalPaths, FileDropEvent, ForegroundExecutor, FrameRequestSource, KeyDownEvent, Keystroke,
+-    Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+-    Pixels, PlatformAtlas, PlatformDisplay, PlatformFrameSignal, PlatformInput,
+-    PlatformInputHandler, PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions,
+-    SharedString, Size, SystemWindowTab, WindowAppearance, WindowBackgroundAppearance,
+-    WindowBounds, WindowControlArea, WindowKind, WindowParams, WindowVisibility, point, px, size,
++    ExternalPaths, ExternalText, FileDropEvent, ForegroundExecutor, FrameRequestSource,
++    KeyDownEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent,
++    MouseMoveEvent, MouseUpEvent, Pixels, PlatformAtlas, PlatformDisplay, PlatformFrameSignal,
++    PlatformInput, PlatformInputHandler, PlatformWindow, Point, PromptButton, PromptLevel,
++    RequestFrameOptions, SharedString, Size, SystemWindowTab, WindowAppearance,
++    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowKind, WindowParams,
++    WindowVisibility, point, px, size,
+ };
+ #[cfg(any(test, feature = "test-support"))]
+ use image::RgbaImage;
+@@ -42,11 +43,11 @@ use objc2_app_kit::{
+     NSAlert, NSAlertStyle, NSAppearance, NSAutoresizingMaskOptions, NSBackingStoreType, NSBeep,
+     NSButton, NSColor, NSDragOperation, NSDraggingContext, NSDraggingImageComponent,
+     NSDraggingImageComponentIconKey, NSDraggingItem, NSEventModifierFlags, NSEventType,
+-    NSPasteboardWriting, NSRequestUserAttentionType, NSScreen, NSTrackingArea,
+-    NSTrackingAreaOptions, NSView, NSViewLayerContentsRedrawPolicy, NSVisualEffectBlendingMode,
+-    NSVisualEffectMaterial, NSVisualEffectState, NSWindow, NSWindowAnimationBehavior,
+-    NSWindowButton, NSWindowCollectionBehavior, NSWindowOcclusionState, NSWindowOrderingMode,
+-    NSWindowStyleMask, NSWindowTitleVisibility, NSWorkspace,
++    NSPasteboardTypeString, NSPasteboardTypeURL, NSPasteboardWriting, NSRequestUserAttentionType,
++    NSScreen, NSTrackingArea, NSTrackingAreaOptions, NSView, NSViewLayerContentsRedrawPolicy,
++    NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSWindow,
++    NSWindowAnimationBehavior, NSWindowButton, NSWindowCollectionBehavior, NSWindowOcclusionState,
++    NSWindowOrderingMode, NSWindowStyleMask, NSWindowTitleVisibility, NSWorkspace,
+ };
+ use objc2_core_graphics::CGColor;
+ use objc2_foundation::{
+@@ -1149,7 +1150,11 @@ impl MacWindow {
+             let () = msg_send![
+                 native_window,
+                 registerForDraggedTypes:
+-                    &*NSArray::from_slice(&[NSFilenamesPboardType])
++                    &*NSArray::from_slice(&[
++                        NSFilenamesPboardType,
++                        NSPasteboardTypeURL,
++                        NSPasteboardTypeString
++                    ])
+             ];
+             let () = msg_send![
+                 native_window,
+@@ -3899,8 +3904,12 @@ extern "C" fn dragging_entered(
+     let is_source_window = is_drag_from_this_window(this, dragging_info);
+     let window_state = unsafe { get_window_state(this) };
+     let position = drag_event_position(&window_state, dragging_info);
+-    let paths = external_paths_from_event(dragging_info);
+-    if let Some(event) = paths.map(|paths| FileDropEvent::Entered { position, paths })
++    let event = match external_paths_from_event(dragging_info) {
++        Some(paths) => Some(FileDropEvent::Entered { position, paths }),
++        None => external_text_from_event(dragging_info)
++            .map(|text| FileDropEvent::TextEntered { position, text }),
++    };
++    if let Some(event) = event
+         && send_file_drop_event(window_state, event)
+     {
+         if is_source_window {
+@@ -3968,6 +3977,19 @@ fn external_paths_from_event(dragging_info: *mut AnyObject) -> Option<ExternalPa
+     Some(ExternalPaths(paths))
+ }
+ 
++fn external_text_from_event(dragging_info: *mut AnyObject) -> Option<ExternalText> {
++    let pasteboard: *mut AnyObject = unsafe { msg_send![dragging_info, draggingPasteboard] };
++    if pasteboard.is_null() {
++        return None;
++    }
++    let kinds: [&NSString; 2] = unsafe { [NSPasteboardTypeURL, NSPasteboardTypeString] };
++    kinds.into_iter().find_map(|kind| {
++        let text: *mut NSString = unsafe { msg_send![pasteboard, stringForType: kind] };
++        let text = unsafe { text.as_ref() }?.to_string();
++        (!text.trim().is_empty()).then_some(ExternalText(text))
++    })
++}
++
+ extern "C" fn conclude_drag_operation(this: &AnyObject, _: Sel, _: *mut AnyObject) {
+     let window_state = unsafe { get_window_state(this) };
+     send_file_drop_event(window_state, FileDropEvent::Exited);
+@@ -4060,7 +4082,7 @@ fn send_file_drop_event(
+     file_drop_event: FileDropEvent,
+ ) -> bool {
+     let external_files_dragged = match file_drop_event {
+-        FileDropEvent::Entered { .. } => Some(true),
++        FileDropEvent::Entered { .. } | FileDropEvent::TextEntered { .. } => Some(true),
+         FileDropEvent::Exited | FileDropEvent::Ended => Some(false),
+         _ => None,
+     };

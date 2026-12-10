@@ -166,6 +166,7 @@ pub struct Input {
     /// An optional paste handler. If set, it is invoked with the clipboard item
     /// before the default text insertion. Return `true` if handled.
     paste_handler: Option<Rc<dyn Fn(&gpui::ClipboardItem, &mut Window, &mut App) -> bool>>,
+    drop_text_handler: Option<Rc<dyn Fn(&str, &mut Window, &mut App)>>,
 
     /// The list offered under the field while typing; see [`Input::list`].
     list: Option<Rc<dyn super::list_popup::InputList>>,
@@ -275,6 +276,7 @@ impl Input {
             aria_label: None,
             context_menu_builder: None,
             paste_handler: None,
+            drop_text_handler: None,
             token_renderer: None,
             token_click_listener: None,
             token_hover_listener: None,
@@ -454,6 +456,13 @@ impl Input {
         handler: impl Fn(&gpui::ClipboardItem, &mut Window, &mut App) -> bool + 'static,
     ) -> Self {
         self.paste_handler = Some(Rc::new(handler));
+        self
+    }
+
+    /// Handles text dropped from another application in place of putting it where the
+    /// selection is.
+    pub fn on_drop_text(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
+        self.drop_text_handler = Some(Rc::new(handler));
         self
     }
 
@@ -920,6 +929,19 @@ impl RenderOnce for Input {
                         })
                         .children(suffix),
                 )
+            })
+            .when(presentation.is_editable(), |this| {
+                this.drag_over::<gpui::ExternalText>(|style, _, _, cx| {
+                    style.border_color(cx.theme().ring)
+                })
+                .on_drop({
+                    let state = state.clone();
+                    let handler = self.drop_text_handler.clone();
+                    move |text: &gpui::ExternalText, window, cx| match handler.as_ref() {
+                        Some(handler) => handler(text.text(), window, cx),
+                        None => state.drop_text(text.text(), window, cx),
+                    }
+                })
             })
             .relative()
             .children(overlays.floating)

@@ -2591,6 +2591,14 @@ impl<M: InputModeKind> InputBaseState<M> {
         });
     }
 
+    /// Puts text dropped from another application where the selection is, as a paste would.
+    pub fn drop_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_editable() {
+            return;
+        }
+        self.insert_clipboard(ClipboardItem::new_string(text.to_string()), window, cx);
+    }
+
     pub fn clean(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.replace_text("", window, cx);
         self.set_selection(0, 0);

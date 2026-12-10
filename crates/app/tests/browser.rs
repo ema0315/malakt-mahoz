@@ -1,5 +1,5 @@
 mod common;
-use common::{key, pump, round_corners_show_what_is_around, store};
+use common::{drop_on, drop_text_on, key, pump, round_corners_show_what_is_around, store};
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -3642,6 +3642,61 @@ fn a_browser_works_here(cx: &mut TestAppContext, spot: ShellSpot) {
     assert_eq!(terms(cx, |t| t.pages.len()), 2);
 }
 every_shell_place!(every_shell_place_browses, a_browser_works_here);
+
+fn a_browser_opens_what_is_dropped_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    let world = start_for(cx, spot);
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let cx = &mut on;
+    let world = here.world.as_ref().unwrap_or(&world);
+    click(cx, window, "browser-new");
+    let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    drop_text_on(cx, window, "browser-url", "ij8nrifm.example/a");
+    assert!(world
+        .fake(tab)
+        .calls
+        .borrow()
+        .contains(&"load https://ij8nrifm.example/a".to_owned()));
+    assert_eq!(
+        terms(cx, |t| t.active_page().map(|p| p.url.clone())).as_deref(),
+        Some("https://ij8nrifm.example/a")
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("q7xk2mvp.html");
+    std::fs::write(&file, "<p>吾輩は猫である。</p>").unwrap();
+    drop_on(cx, window, "browser-url", vec![file]);
+    let url = terms(cx, |t| t.active_page().map(|p| p.url.clone())).unwrap();
+    assert!(url.starts_with("file://"), "{spot:?} {url}");
+    assert!(url.ends_with("/q7xk2mvp.html"), "{spot:?} {url}");
+
+    drop_text_on(
+        cx,
+        window,
+        "term-tab-area",
+        "吾輩は猫である。 https://w3nd8r.example/b https://u4hz9kqe.example/c",
+    );
+    let urls = terms(cx, |t| {
+        t.pages
+            .iter()
+            .filter(|p| !p.popup)
+            .map(|p| p.url.clone())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(urls.len(), 3, "{spot:?} {urls:?}");
+    assert!(
+        urls.contains(&"https://w3nd8r.example/b".to_owned()),
+        "{urls:?}"
+    );
+    assert!(
+        urls.contains(&"https://u4hz9kqe.example/c".to_owned()),
+        "{urls:?}"
+    );
+}
+every_shell_place!(
+    every_shell_place_opens_dropped_links_and_files,
+    a_browser_opens_what_is_dropped_here
+);
 
 fn a_link_menu_in_a_page_opens_the_link_here(cx: &mut TestAppContext, spot: ShellSpot) {
     let world = start_for(cx, spot);

@@ -1,0 +1,72 @@
+diff --git a/src/input/input.rs b/src/input/input.rs
+index 7fe8e8b..fd552cc 100644
+--- a/src/input/input.rs
++++ b/src/input/input.rs
+@@ -166,6 +166,7 @@ pub struct Input {
+     /// An optional paste handler. If set, it is invoked with the clipboard item
+     /// before the default text insertion. Return `true` if handled.
+     paste_handler: Option<Rc<dyn Fn(&gpui::ClipboardItem, &mut Window, &mut App) -> bool>>,
++    drop_text_handler: Option<Rc<dyn Fn(&str, &mut Window, &mut App)>>,
+ 
+     /// The list offered under the field while typing; see [`Input::list`].
+     list: Option<Rc<dyn super::list_popup::InputList>>,
+@@ -275,6 +276,7 @@ impl Input {
+             aria_label: None,
+             context_menu_builder: None,
+             paste_handler: None,
++            drop_text_handler: None,
+             token_renderer: None,
+             token_click_listener: None,
+             token_hover_listener: None,
+@@ -457,6 +459,13 @@ impl Input {
+         self
+     }
+ 
++    /// Handles text dropped from another application in place of putting it where the
++    /// selection is.
++    pub fn on_drop_text(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
++        self.drop_text_handler = Some(Rc::new(handler));
++        self
++    }
++
+     /// The handles and the edit menu of the selection a long press made, unless
+     /// the platform draws them; see [`set_native_touch_selection`].
+     ///
+@@ -921,6 +930,19 @@ impl RenderOnce for Input {
+                         .children(suffix),
+                 )
+             })
++            .when(presentation.is_editable(), |this| {
++                this.drag_over::<gpui::ExternalText>(|style, _, _, cx| {
++                    style.border_color(cx.theme().ring)
++                })
++                .on_drop({
++                    let state = state.clone();
++                    let handler = self.drop_text_handler.clone();
++                    move |text: &gpui::ExternalText, window, cx| match handler.as_ref() {
++                        Some(handler) => handler(text.text(), window, cx),
++                        None => state.drop_text(text.text(), window, cx),
++                    }
++                })
++            })
+             .relative()
+             .children(overlays.floating)
+             .when_some(list_popup, |this, popup| popup.attach(this, cx))
+diff --git a/src/input/state.rs b/src/input/state.rs
+index 779d525..48a0359 100644
+--- a/src/input/state.rs
++++ b/src/input/state.rs
+@@ -96,6 +96,13 @@ impl TextInputState {
+             .update(cx, |state, cx| state.focus(window, cx)))
+     }
+ 
++    pub(crate) fn drop_text(&self, text: &str, window: &mut Window, cx: &mut App) {
++        dispatch!(self, |state| state.update(cx, |state, cx| {
++            state.focus(window, cx);
++            state.drop_text(text, window, cx)
++        }))
++    }
++
+     pub(crate) fn clean(&self, window: &mut Window, cx: &mut App) {
+         dispatch!(self, |state| state
+             .update(cx, |state, cx| state.clean(window, cx)))

@@ -3495,10 +3495,18 @@ impl BrowserPane {
     }
 
     fn go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.bar.read(cx).value().to_string();
+        self.go_to(&text, window, cx);
+    }
+
+    pub fn go_to(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.terms.read(cx).active_page().map(|p| p.id) else {
             return;
         };
-        let text = self.bar.read(cx).value().to_string();
+        let text = text.trim().to_owned();
+        if text.is_empty() {
+            return;
+        }
         self.terms
             .update(cx, |terms, cx| terms.navigate(id, &text, cx));
         self.shown = None;
@@ -4874,10 +4882,21 @@ impl Render for BrowserPane {
                 .small()
         };
         let toolbar = div()
+            .id("browser-toolbar")
             .flex()
             .flex_row()
             .items_center()
             .flex_none()
+            .drag_over::<ExternalText>(|style, _, _, cx| style.bg(cx.theme().primary.opacity(0.15)))
+            .on_drop(cx.listener(|this, text: &ExternalText, window, cx| {
+                this.go_to(text.text(), window, cx);
+            }))
+            .drag_over::<ExternalPaths>(crate::render::drop_tint)
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                if let Some(path) = paths.paths().first() {
+                    this.go_to(&path.to_string_lossy(), window, cx);
+                }
+            }))
             .h_9()
             .px_2()
             .gap_0p5()
@@ -4928,7 +4947,18 @@ impl Render for BrowserPane {
                             this.bar.update(cx, |bar, cx| bar.select_all(window, cx));
                         }
                     }))
-                    .child(Input::new(&self.bar).small().aria_label("URL"))
+                    .child(
+                        Input::new(&self.bar)
+                            .small()
+                            .aria_label("URL")
+                            .on_drop_text({
+                                let pane = cx.entity().downgrade();
+                                move |text, window, cx| {
+                                    let _ =
+                                        pane.update(cx, |this, cx| this.go_to(text, window, cx));
+                                }
+                            }),
+                    )
                     .test_support(),
             )
             .children(zoom.map(|zoom| {

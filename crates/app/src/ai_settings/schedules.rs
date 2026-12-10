@@ -314,6 +314,13 @@ impl AiSettings {
         }
     }
 
+    fn drop_schedule_urls(&mut self, text: &str, cx: &mut Context<Self>) {
+        let urls = malakt_core::weblink::found(text);
+        if !urls.is_empty() {
+            self.edit_open_template(cx, |t| t.urls.extend(urls));
+        }
+    }
+
     fn add_schedule_category(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let input = self.schedule_inputs.category.clone();
         let text = input.read(cx).value().trim().to_owned();
@@ -1590,6 +1597,10 @@ impl AiSettings {
                 move |this, paths: &ExternalPaths, _, cx| {
                     this.attach_schedule_paths(&id, paths.paths(), cx);
                 }
+            }))
+            .drag_over::<ExternalText>(crate::render::text_tint)
+            .on_drop(cx.listener(|this, text: &ExternalText, _, cx| {
+                this.drop_schedule_urls(text.text(), cx);
             }))
             .px_3()
             .pb_3()
