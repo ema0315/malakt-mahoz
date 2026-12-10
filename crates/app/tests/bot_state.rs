@@ -2423,6 +2423,38 @@ every_place!(
     shows_api_cost_on_hover_here
 );
 
+fn fills_the_used_part_of_the_usage_bars_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    world.config.keys.set(Provider::Cursor, "cur-1").unwrap();
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let on = here.cx(cx);
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(Provider::Cursor, cx)));
+    wait_label_here(cx, &here, "使用量 残り 15%", true, spot);
+    click_here(cx, &here, "ai-usage");
+    wait_label_here(cx, &here, "API 残り 15%", false, spot);
+    for (ix, used) in [(0usize, 0.62), (1, 0.40), (2, 0.85)] {
+        let mut shares = (0., 0.);
+        ui(&mut here.cx(cx), here.window, |window, _| {
+            let track = window.find(("ai-usage-bar", ix)).bounds();
+            let fill = window.find(("ai-usage-used", ix)).bounds();
+            shares = (
+                f32::from(fill.size.width) / f32::from(track.size.width),
+                used,
+            );
+            assert_eq!(fill.left(), track.left(), "{spot:?} {ix}");
+        });
+        assert!(
+            (shares.0 - shares.1).abs() < 0.01,
+            "{spot:?} {ix}: {shares:?}"
+        );
+    }
+}
+every_place!(
+    every_place_fills_the_used_part_of_the_usage_bars_here,
+    fills_the_used_part_of_the_usage_bars_here
+);
+
 fn keeps_the_usage_inside_its_button_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     world.config.keys.set(Provider::Cursor, "cur-1").unwrap();

@@ -749,20 +749,24 @@ impl Usage {
     }
 }
 
-fn bar(percent: f64, cx: &App) -> Div {
+fn bar(ix: usize, percent: f64, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     div()
+        .id(("ai-usage-bar", ix))
         .h(px(6.))
         .w_full()
         .rounded_full()
         .bg(theme.muted)
         .child(
             div()
+                .id(("ai-usage-used", ix))
                 .h_full()
                 .rounded_full()
                 .bg(tone(percent, cx))
-                .w(relative(used_fraction(percent))),
+                .w(relative(used_fraction(percent)))
+                .test_support(),
         )
+        .test_support()
 }
 
 fn line(label: impl Into<SharedString>, right: impl IntoElement, cx: &App) -> Div {
@@ -917,7 +921,7 @@ fn panel(provider: Provider, billing: Billing, cx: &App) -> AnyElement {
                                 .child(number(left_text(window.percent), cx)),
                             cx,
                         ))
-                        .child(bar(window.percent, cx))
+                        .child(bar(ix, window.percent, cx))
                         .test_support(),
                 );
             }
