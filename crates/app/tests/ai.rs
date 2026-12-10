@@ -2681,8 +2681,15 @@ fn rules_written_in_settings_reach_the_ai(cx: &mut TestAppContext) {
         .as_str()
         .unwrap()
         .to_owned();
+    let first_rule = rules_in(cx, None)[0].id.clone();
     assert!(
-        system.ends_with("いつも従ってください。\n## 優先度\nPR のタスクは優先度を高にする"),
+        system.ends_with(&format!(
+            "いつも従ってください。\n- 優先度（ID: {first_rule}）"
+        )),
+        "{system}"
+    );
+    assert!(
+        !system.contains("PR のタスクは優先度を高にする"),
         "{system}"
     );
 
@@ -2822,7 +2829,11 @@ fn workspace_rules_reach_the_ai_in_that_workspace(cx: &mut TestAppContext) {
         .as_str()
         .unwrap()
         .to_owned();
-    assert!(system.ends_with("## た時\nた時ばかりは"), "{system}");
+    let global = rules_in(cx, None)[0].id.clone();
+    assert!(
+        system.ends_with(&format!("- た時（ID: {global}）")),
+        "{system}"
+    );
     let first = world.sent()[0].2["messages"][0]["content"][0]["text"]
         .as_str()
         .unwrap()
@@ -2842,10 +2853,11 @@ fn workspace_rules_reach_the_ai_in_that_workspace(cx: &mut TestAppContext) {
     let message = second["messages"][2]["content"][0]["text"]
         .as_str()
         .unwrap();
+    let own_rule = own[0].id.clone();
     assert!(
-        message.ends_with(
-            "ワークスペース「仕事」のルールです。いつも従ってください。\n## 優先度\nPR のタスクは優先度を高にする"
-        ),
+        message.ends_with(&format!(
+            "ワークスペース「仕事」のルールの名前です。中身は list_ai_rules に ids を渡して読み、いつも従ってください。\n- 優先度（ID: {own_rule}）"
+        )),
         "{message}"
     );
     assert_eq!(
@@ -2854,6 +2866,13 @@ fn workspace_rules_reach_the_ai_in_that_workspace(cx: &mut TestAppContext) {
             .unwrap(),
         first
     );
+
+    world.tool("r1", "list_ai_rules", json!({"ids": [own_rule]}));
+    world.reply(text_reply("はい。"));
+    say(cx, window, &pane, "ここで始め");
+    wait(cx, "かしその当", |s| !s.busy && s.items.len() >= 7);
+    let read = world.sent()[3].2["messages"].to_string();
+    assert!(read.contains("PR のタスクは優先度を高にする"), "{read}");
 }
 
 #[gpui_kit::test]
@@ -4906,7 +4925,7 @@ fn a_parallel_chat_speaks_as_its_bot_and_a_failed_link_does_not_fail_it(cx: &mut
     let system = parallel.2["system"][0]["text"].as_str().unwrap();
     assert!(system.contains("「rwxwacxl」という名前"), "{system}");
     assert!(system.contains("一番獰「に載せ」捕えて煮"), "{system}");
-    assert!(system.contains("Slack CLI 輩はここで"), "{system}");
+    assert!(system.contains("- Slack（ID: "), "{system}");
     assert_eq!(
         branch_results(cx),
         vec![("も思わなかったただ彼の掌。".to_owned(), None)]
@@ -7971,8 +7990,8 @@ fn a_routine_runs_as_its_bot_in_the_workspace_and_notifies(cx: &mut TestAppConte
     );
     assert!(first.contains("今週のまとめをコメントする"), "{first}");
     assert!(first.contains("[添えたワークスペース「に載」]"), "{first}");
-    assert!(first.contains("コメントは 3 行まで"), "{first}");
-    assert!(!first.contains("ったから別"), "{first}");
+    assert!(first.contains("- 自動（ID: "), "{first}");
+    assert!(!first.contains("- 会話（ID: "), "{first}");
     assert!(told_now(&first), "{first}");
     let comments = cx.update(|cx| db::shared(cx).read(cx).store.comments(&task).unwrap());
     assert_eq!(comments.len(), 1);
@@ -11779,9 +11798,14 @@ fn the_ai_calls_a_tool_a_plugin_added(cx: &mut TestAppContext) {
     let (window, view) = open(cx, wide());
     let pane = open_chat(cx, window, &view);
     world.tool(
+        "toolu_0",
+        "read_tools",
+        json!({"names": ["task-markdown__checklist"]}),
+    );
+    world.tool(
         "toolu_1",
-        "task-markdown__checklist",
-        json!({"task_id": task.id}),
+        "use_tool",
+        json!({"name": "task-markdown__checklist", "args": {"task_id": task.id}}),
     );
     world.reply(text_reply("チェックリストにしました。"));
     say(cx, window, &pane, "ものを見たしかもあとで聞くと");
@@ -11810,20 +11834,35 @@ fn the_ai_calls_a_tool_a_plugin_added(cx: &mut TestAppContext) {
         }),
         "{items:?}"
     );
+    assert!(
+        items.contains(&Item::Tool {
+            summary: "ツールの説明を読む: task-markdown__checklist".into(),
+            state: ToolState::Done,
+        }),
+        "{items:?}"
+    );
     let sent = world.sent();
-    assert_eq!(sent.len(), 2);
-    let tool = sent[0].2["tools"]
-        .as_array()
-        .unwrap()
+    assert_eq!(sent.len(), 3);
+    let offered = sent[0].2["tools"].as_array().unwrap();
+    assert!(offered
         .iter()
-        .find(|t| t["name"] == "task-markdown__checklist")
-        .expect("いう考もなかったから別段");
-    assert!(tool["description"]
+        .all(|t| t["name"] != "task-markdown__checklist"));
+    let index = offered.iter().find(|t| t["name"] == "read_tools").unwrap()["description"]
+        .as_str()
+        .unwrap();
+    assert!(
+        index.contains("\ntask-markdown__checklist: プラグイン「Markdown でコピー」のツール。"),
+        "{index}"
+    );
+    let read = &sent[1].2["messages"][2]["content"][0];
+    assert_eq!(read["is_error"], false);
+    let read: Value = serde_json::from_str(read["content"].as_str().unwrap()).unwrap();
+    assert!(read[0]["description"]
         .as_str()
         .unwrap()
         .starts_with("プラグイン「Markdown でコピー」のツール。"));
-    assert_eq!(tool["input_schema"]["required"], json!(["task_id"]));
-    let result = &sent[1].2["messages"][2]["content"][0];
+    assert_eq!(read[0]["input_schema"]["required"], json!(["task_id"]));
+    let result = &sent[2].2["messages"][4]["content"][0];
     assert_eq!(result["is_error"], false);
     let text: Value = serde_json::from_str(result["content"].as_str().unwrap()).unwrap();
     assert_eq!(
@@ -11842,11 +11881,9 @@ fn the_ai_calls_a_tool_a_plugin_added(cx: &mut TestAppContext) {
     world.reply(text_reply("はい"));
     say(cx, window, &pane, "のは時々");
     let sent = world.sent();
-    assert!(sent[2].2["tools"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .all(|t| t["name"] != "task-markdown__checklist"));
+    assert!(!sent[3].2["tools"]
+        .to_string()
+        .contains("task-markdown__checklist"));
 }
 
 #[gpui_kit::test]
@@ -14417,14 +14454,14 @@ fn a_repeat_and_a_routine_send_the_rules_and_tools_of_a_chat_and_open_terminals(
     assert_eq!(sent.len(), 5);
     let tools = |body: &Value| body["tools"].to_string();
     let chat = &sent[0].2;
-    assert!(chat["system"].to_string().contains("吾輩は猫である"));
-    assert!(tools(chat).contains("\"terminal\""));
+    assert!(chat["system"].to_string().contains("- q7xk2mvp（ID: "));
+    assert!(tools(chat).contains("\\nterminal: "));
     for ix in [1, 3] {
         let body = &sent[ix].2;
         assert_eq!(body["system"], chat["system"], "{ix}");
         assert_eq!(tools(body), tools(chat), "{ix}");
         let asked = body["messages"][0]["content"][0]["text"].as_str().unwrap();
-        assert!(asked.contains("名前はまだ無い"), "{asked}");
+        assert!(asked.contains("- v9pt4cja（ID: "), "{asked}");
         assert!(asked.contains("ユーザーが決めたルールに従って"), "{asked}");
     }
     for ix in [2, 4] {
@@ -15347,7 +15384,6 @@ fn a_conversation_over_the_window_is_shortened_and_the_pool_keeps_every_word(
         [
             Part::System,
             Part::Tools,
-            Part::Index,
             Part::Notes,
             Part::Talk,
             Part::Results

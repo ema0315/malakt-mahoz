@@ -6,6 +6,7 @@ pub mod ai_usage;
 pub mod alert;
 pub mod archive;
 pub mod artifact;
+pub mod artifact_net;
 pub mod attachment;
 pub mod attachmentlink;
 pub mod backdrop;

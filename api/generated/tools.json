@@ -1098,6 +1098,13 @@
         "properties": {
           "workspace_id": {
             "type": "string"
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "渡すと、この ID のルールだけを返す"
           }
         },
         "required": [],
@@ -1237,7 +1244,7 @@
     {
       "name": "create_artifact",
       "group": "data",
-      "description": "アーティファクトを作る。表・グラフ・図・ダッシュボード・長い文書のように、ページで見せたほうが分かりやすいものに使う。kind が html なら、content は 1 つで完結した HTML で、CSS と JavaScript はページの中に書く。JavaScript と localStorage が使え、localStorage はアーティファクトごとに分かれている。外へは、cdnjs.cloudflare.com・cdn.jsdelivr.net・unpkg.com からスクリプト・スタイル・フォントを読むことだけができる。fetch のような通信、外の画像、手元のファイルの読み込みはできないので、画像は SVG か data: の URL でページの中に書く。オフラインでも見えるように、ライブラリがなくても中身が読める形にする。ページの JavaScript から、アプリのタスクのデータを読むことだけができる。`await window.malakt.call(\"list_tasks\", {workspace_id: \"…\"})` のように、list_ と get_ で始まるツールの名前と引数を渡すと、ツールの結果の JSON が返る。開くたびに今のデータを読むので、数を書き写さずにこれで出すと、いつも今の数になる。ページと一緒に JavaScript・CSS・データ・画像のファイルを置ける。ページは artifact://a<ID>/ で開き、置いたファイルは同じ場所からの相対パス（./assets/app.js や /assets/app.js）で読める。fetch も置いたファイルには届く。React や Vue のようにビルドするページ、Swagger UI のような大きなライブラリは、ターミナルや run_agent でビルドした出力のフォルダー（index.html のある dist など）を folder で渡すと、オフラインでも動く。OpenAPI のような長いデータは、files に openapi.yaml のように置いてページから fetch で読む。navigator.clipboard.writeText でコピーできる。kind が markdown なら、content は表とチェックリストを含む GFM の Markdown で、アプリがページにして見せる。結果の link を返事やコメント、タスクの説明に書くと、押すとページを開くチップになる。task_id を渡すと、そのタスクに付き、タスクの詳細にチップが出る。タスクを消すと一緒に消える。",
+      "description": "アーティファクトを作る。表・グラフ・図・ダッシュボード・長い文書のように、ページで見せたほうが分かりやすいものに使う。kind が html なら、content は 1 つで完結した HTML で、CSS と JavaScript はページの中に書く。JavaScript と localStorage が使え、localStorage はアーティファクトごとに分かれている。外からは、cdnjs.cloudflare.com・cdn.jsdelivr.net・unpkg.com のスクリプト・スタイル・フォントを読める。外の画像と手元のファイルは読めないので、画像は SVG か data: の URL でページの中に書く。ページの fetch で、外の http・https の API に送れる。アプリが代わりに送るので CORS の制限はない。初めての送り先はユーザーが許可のバーで許可し、許可するまで fetch は待つ。ユーザーが送り先に選んだ p12 のクライアント証明書があれば、アプリが付けて送る。RC2・3DES の古い形式の p12 も読める。証明書の中身とパスワードはページと AI からは読めず、扱わなくてよい。サーバーへの中継や、別のローカルの画面は要らない。リダイレクトはたどらずにそのまま返る。オフラインでも見えるように、ライブラリがなくても中身が読める形にする。ページの JavaScript から、アプリのタスクのデータを読むことだけができる。`await window.malakt.call(\"list_tasks\", {workspace_id: \"…\"})` のように、list_ と get_ で始まるツールの名前と引数を渡すと、ツールの結果の JSON が返る。開くたびに今のデータを読むので、数を書き写さずにこれで出すと、いつも今の数になる。ページと一緒に JavaScript・CSS・データ・画像のファイルを置ける。ページは artifact://a<ID>/ で開き、置いたファイルは同じ場所からの相対パス（./assets/app.js や /assets/app.js）で読める。fetch も置いたファイルには届く。React や Vue のようにビルドするページ、Swagger UI のような大きなライブラリは、ターミナルや run_agent でビルドした出力のフォルダー（index.html のある dist など）を folder で渡すと、オフラインでも動く。OpenAPI のような長いデータは、files に openapi.yaml のように置いてページから fetch で読む。navigator.clipboard.writeText でコピーできる。kind が markdown なら、content は表とチェックリストを含む GFM の Markdown で、アプリがページにして見せる。結果の link を返事やコメント、タスクの説明に書くと、押すとページを開くチップになる。task_id を渡すと、そのタスクに付き、タスクの詳細にチップが出る。タスクを消すと一緒に消える。",
       "input_schema": {
         "type": "object",
         "properties": {

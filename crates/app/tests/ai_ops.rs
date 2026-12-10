@@ -677,12 +677,22 @@ fn the_chat_offers_the_app_tools(cx: &mut TestAppContext) {
     let pane = open_chat(cx, window, &view);
     world.call("get_screen", json!({}), "という考も。");
     say(cx, window, &pane, "今の画面は？");
-    let names: Vec<String> = world.sent.lock().unwrap()[0]["tools"]
+    let tools = world.sent.lock().unwrap()[0]["tools"].clone();
+    let names: Vec<&str> = tools
         .as_array()
         .unwrap()
         .iter()
-        .map(|t| t["name"].as_str().unwrap().to_owned())
+        .map(|t| t["name"].as_str().unwrap())
         .collect();
+    assert!(names.contains(&"get_screen"), "{names:?}");
+    let index = tools
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "read_tools")
+        .unwrap()["description"]
+        .as_str()
+        .unwrap();
     for name in [
         "set_appearance",
         "apply_theme",
@@ -690,7 +700,7 @@ fn the_chat_offers_the_app_tools(cx: &mut TestAppContext) {
         "set_ai_settings",
         "update_workspace",
     ] {
-        assert!(names.contains(&name.to_owned()), "{name}");
+        assert!(index.contains(&format!("\n{name}: ")), "{name}");
     }
 }
 

@@ -302,13 +302,13 @@ flowchart LR
 | 通知 | `core:notice`, `core:alert`, `core:done_notice` | タスク | タイマーとポモドーロ、リマインダー、ルーティン、完了チケット、定時タスク |
 | リマインダー | `core:remind`, `app:reminders`, `reminders:*` | タスク、通知 | AI のツール、外部同期 |
 | 外部同期 | `core:caldav`, `core:intake`, `app:caldav`, `app:caldav_settings`, `caldav:*` | bot、タスク、リマインダー、リンクの読み取り、工数と所要時間 | タスク |
-| bot | `core:bots`, `core:bubbles`, `core:backdrop`, `core:botcall`, `app:ai`, `app:ai_view`, `app:bot_look`, `app:bot_focus`, `app:bubbles`, `app:backdrop`, `app:ai_pick`, `app:chat_spot`, `app:reactions`, `app:agent_chip`, `app:agent_id_chip`, `app:dictation`, `app:warm`, `ai:api`, `ai:wire`, `ai:compact`, `ai:http`, `ai:provider`, `ai:chatgpt`, `ai:cursor`, `ai:local`, `ai:keys`, `ai:files`, `ai:picture` | AI のツール、AI の設定、MCP、アプリ内ブラウザ、エージェントの CLI、コメント、タスク、ターミナル、プラグイン、ペイン、リンクの読み取り、ルーティン、ワークスペース、外部通知、常に最前面、繰り返し、設定 | AI のツール、AI の設定、MCP、コメント、タスク、ターミナル、プラグイン、プロファイル、ペイン、ワークスペース、会話の一覧、外部同期、常に最前面、設定 |
+| bot | `core:bots`, `core:bubbles`, `core:backdrop`, `core:botcall`, `app:ai`, `app:ai_view`, `app:bot_look`, `app:bot_focus`, `app:bubbles`, `app:backdrop`, `app:ai_pick`, `app:chat_spot`, `app:reactions`, `app:agent_chip`, `app:agent_id_chip`, `app:dictation`, `app:warm`, `ai:api`, `ai:wire`, `ai:compact`, `ai:toolbox`, `ai:http`, `ai:provider`, `ai:chatgpt`, `ai:cursor`, `ai:local`, `ai:keys`, `ai:files`, `ai:picture` | AI のツール、AI の設定、MCP、アプリ内ブラウザ、エージェントの CLI、コメント、タスク、ターミナル、プラグイン、ペイン、リンクの読み取り、ルーティン、ワークスペース、外部通知、常に最前面、繰り返し、設定 | AI のツール、AI の設定、MCP、コメント、タスク、ターミナル、プラグイン、プロファイル、ペイン、ワークスペース、会話の一覧、外部同期、常に最前面、設定 |
 | 会話の一覧 | `app:chats_pane` | bot、タスク | ペイン |
 | AI のツール | `app:ai_tools`, `ai:tools` | bot、アプリ内ブラウザ、エージェントの CLI、スタートアップ、タイマーとポモドーロ、タスク、ターミナル、プラグイン、ペイン、リマインダー、リンクの読み取り、ロック、外部通知、常に最前面、自動更新、設定 | MCP、bot、アプリ内ブラウザ、アーティファクト、エージェントの CLI、ターミナル、プラグイン、ペイン |
 | AI の設定 | `app:ai_settings` | bot、エージェントの CLI、タスク、ターミナル、ルーティン、ルール、外部通知、定時タスク、工数と所要時間、繰り返し | bot |
 | エージェントの CLI | `ai:agent`, `ai:shell`, `ai:ansi` | AI のツール | AI のツール、AI の設定、bot、ターミナル、リンクの読み取り |
 | リンクの読み取り | `ai:forge`, `ai:forge_watch`, `ai:github`, `ai:slack`, `ai:page`, `ai:watch` | エージェントの CLI | AI のツール、bot、アプリ内ブラウザ、コメント、外部同期 |
-| アーティファクト | `core:artifact`, `app:artifact`, `app:artifact_chip`, `app:artifact_list`, `app:artifact_save` | AI のツール、アプリ内ブラウザ、タスク、ダウンロードと印刷、プラグイン | アプリ内ブラウザ、コメント、タスク |
+| アーティファクト | `core:artifact`, `core:artifact_net`, `app:artifact`, `app:artifact_chip`, `app:artifact_list`, `app:artifact_save`, `app:artifact_net`, `app:artifact_net_view` | AI のツール、アプリ内ブラウザ、タスク、ダウンロードと印刷、プラグイン | アプリ内ブラウザ、コメント、タスク |
 | MCP | `core:access`, `app:mcp`, `app:mcp_http`, `app:mcp_keys`, `app:mcp_register`, `app:cli` | AI のツール、bot、スタートアップ、タスク、ターミナル、プラグイン、プロファイル、ロック、完了チケット、常に最前面 | bot、ターミナル、プラグイン、プロファイル、ペイン、自動更新 |
 | プラグイン | `app:plugins`, `app:plugin_views`, `plugins:*` | AI のツール、MCP、bot | AI のツール、MCP、bot、アーティファクト |
 | 外部通知 | `core:catch`, `app:catch`, `catch:*` | タスク、ターミナル、プロファイル | AI のツール、AI の設定、bot、アプリ内ブラウザ |

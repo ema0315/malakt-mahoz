@@ -125,6 +125,7 @@ pub fn place_of(window: &Window) -> Place {
             || is(crate::shell_keys::FIND)
             || is(crate::shell_keys::PRINT)
             || is(crate::shell_keys::DOWNLOADS)
+            || is(crate::shell_keys::NET)
         {
             return Place::Browser;
         }

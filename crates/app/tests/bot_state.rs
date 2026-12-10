@@ -2485,6 +2485,38 @@ fn context_parts_here(cx: &mut TestAppContext, here: &Here) -> (usize, Vec<Strin
 }
 every_place!(every_place_shows_context_size_here, shows_context_size_here);
 
+fn reads_and_calls_a_listed_tool_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    world.reply(tool_reply(
+        "t1",
+        "read_tools",
+        json!({"names": ["update_ai_bot"]}),
+    ));
+    world.reply(tool_reply(
+        "t2",
+        "use_tool",
+        json!({"name": "update_ai_bot", "args": {"id": world.b.id, "name": "て煮て食う"}}),
+    ));
+    world.say_back("うだこの書。");
+    say_here(cx, &here, "開発の bot えて煮て食うという");
+    wait_here(cx, &here, "生れたかと");
+    assert_eq!(bot(cx, &world.b.id).name, "て煮て食う", "{spot:?}");
+    let sent = world.sent.lock().unwrap().clone();
+    let offered = sent[0]["tools"].to_string();
+    assert!(!offered.contains("\"name\":\"update_ai_bot\""), "{spot:?}");
+    assert!(offered.contains("\\nupdate_ai_bot: "), "{spot:?}");
+    let read = sent[1]["messages"].as_array().unwrap().last().unwrap()["content"][0]["content"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(read.contains("\"input_schema\""), "{spot:?} {read}");
+}
+every_place!(
+    every_place_reads_and_calls_a_listed_tool_here,
+    reads_and_calls_a_listed_tool_here
+);
+
 fn shows_plan_usage_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     world.config.keys.set(Provider::Cursor, "cur-1").unwrap();

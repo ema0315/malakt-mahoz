@@ -120,6 +120,51 @@ pub const DATA_SCRIPT: &str = r#"(() => {
     }
   });
   Object.defineProperty(window, "malakt", { value: Object.freeze({ call }) });
+  const toBase64 = (bytes) => {
+    let text = "";
+    for (let at = 0; at < bytes.length; at += 0x8000) {
+      text += String.fromCharCode.apply(null, bytes.subarray(at, at + 0x8000));
+    }
+    return btoa(text);
+  };
+  const fromBase64 = (text) => {
+    const raw = atob(text);
+    const bytes = new Uint8Array(raw.length);
+    for (let at = 0; at < raw.length; at++) bytes[at] = raw.charCodeAt(at);
+    return bytes;
+  };
+  const pageFetch = window.fetch.bind(window);
+  const relay = async (input, init) => {
+    const request = new Request(input, init);
+    const url = new URL(request.url, location.href);
+    const web = url.protocol === "https:" || url.protocol === "http:";
+    if (!web || url.origin === location.origin) return pageFetch(input, init);
+    if (request.signal && request.signal.aborted) throw new DOMException("中止しました", "AbortError");
+    const sends = request.method !== "GET" && request.method !== "HEAD";
+    const body = sends ? new Uint8Array(await request.arrayBuffer()) : null;
+    const headers = [];
+    request.headers.forEach((value, name) => headers.push([name, value]));
+    let reply;
+    try {
+      reply = await call("fetch", {
+        url: url.href,
+        method: request.method,
+        headers,
+        body: body && body.length ? toBase64(body) : null,
+      });
+    } catch (e) {
+      throw new TypeError(e.message);
+    }
+    const empty = request.method === "HEAD" || [101, 103, 204, 205, 304].includes(reply.status);
+    const response = new Response(empty ? null : fromBase64(reply.body), {
+      status: reply.status,
+      statusText: reply.statusText,
+      headers: reply.headers,
+    });
+    Object.defineProperty(response, "url", { value: url.href });
+    return response;
+  };
+  Object.defineProperty(window, "fetch", { value: relay, writable: true, configurable: true });
   if (!(navigator.clipboard && navigator.clipboard.writeText)) {
     const clipboard = Object.freeze({
       writeText: (text) => call("copy_text", { text: String(text) }).then(() => undefined),
@@ -385,6 +430,7 @@ mod tests {
     #[test]
     fn pages_copy_text_through_the_app() {
         assert!(DATA_SCRIPT.contains("navigator.clipboard"));
+        assert!(DATA_SCRIPT.contains(&format!("call(\"{}\"", crate::artifact_net::FETCH)));
         assert!(DATA_SCRIPT.contains(COPY_TEXT));
         let asked =
             serde_json::json!({"id": 3, "name": COPY_TEXT, "args": {"text": "吾輩は猫である"}});
