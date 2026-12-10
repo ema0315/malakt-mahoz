@@ -6,7 +6,7 @@ use std::time::{Duration, Instant, SystemTime};
 use chrono::{Datelike, TimeZone, Timelike};
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::ButtonVariants;
-use gpui_kit::component::{ActiveTheme, Placement, Sizable};
+use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use malakt_ai::keys::{self, Source};
@@ -535,7 +535,7 @@ pub fn pill(provider: Provider, key: &KeyState, cx: &mut App) -> Option<AnyEleme
         });
     }
     let shown = usage.read(cx);
-    let (face, tip, label): (AnyElement, SharedString, String) = match billing {
+    let (face, label): (AnyElement, String) = match billing {
         Billing::Plan(plan) => {
             let meter = shown.meter(plan);
             let percent = meter.map_or(0., Meter::peak);
@@ -558,7 +558,7 @@ pub fn pill(provider: Provider, key: &KeyState, cx: &mut App) -> Option<AnyEleme
                     )
                 })
                 .into_any_element();
-            (face, "使用量".into(), label)
+            (face, label)
         }
         Billing::Api(service) => {
             let text = match shown.bill(service) {
@@ -573,7 +573,6 @@ pub fn pill(provider: Provider, key: &KeyState, cx: &mut App) -> Option<AnyEleme
                     .text_color(cx.theme().muted_foreground)
                     .child(text.clone())
                     .into_any_element(),
-                "API 料金".into(),
                 format!("API 料金 {text}"),
             )
         }
@@ -581,35 +580,118 @@ pub fn pill(provider: Provider, key: &KeyState, cx: &mut App) -> Option<AnyEleme
     };
     let opened = usage.downgrade();
     Some(
-        gpui_kit::component::popover::Popover::new("ai-usage-menu")
-            .anchor(Anchor::BottomLeft)
-            .p_0()
-            .w(px(300.))
-            .on_open_change(move |open, _, cx| {
-                if *open {
-                    let _ = opened.update(cx, |u, cx| u.opened(billing, cx));
-                }
+        div()
+            .id("ai-usage-hover")
+            .tooltip(move |window, cx| {
+                gpui_kit::component::tooltip::Tooltip::element(move |_, cx| tip(billing, cx))
+                    .build(window, cx)
             })
-            .trigger(
-                button("ai-usage")
-                    .ghost()
-                    .small()
-                    .h(px(28.))
-                    .px_2()
-                    .child(
-                        div()
-                            .id("ai-usage-face")
-                            .aria_label(label)
-                            .child(face)
-                            .test_support(),
+            .child(
+                gpui_kit::component::popover::Popover::new("ai-usage-menu")
+                    .anchor(Anchor::BottomLeft)
+                    .p_0()
+                    .w(px(300.))
+                    .on_open_change(move |open, _, cx| {
+                        if *open {
+                            let _ = opened.update(cx, |u, cx| u.opened(billing, cx));
+                        }
+                    })
+                    .trigger(
+                        button("ai-usage")
+                            .ghost()
+                            .small()
+                            .h(px(28.))
+                            .px_2()
+                            .child(
+                                div()
+                                    .id("ai-usage-face")
+                                    .aria_label(label)
+                                    .child(face)
+                                    .test_support(),
+                            )
+                            .on_click(|_, _, _| {}),
                     )
-                    .tooltip(tip)
-                    .tooltip_placement(Placement::Right)
-                    .on_click(|_, _, _| {}),
+                    .content(move |_, _, cx| panel(provider, billing, cx)),
             )
-            .content(move |_, _, cx| panel(provider, billing, cx))
             .into_any_element(),
     )
+}
+
+fn tip_lines(billing: Billing, usage: &Usage) -> Vec<(String, Option<String>)> {
+    match billing {
+        Billing::Plan(plan) => match usage.meter(plan) {
+            Some(meter) => {
+                let now = now_unix();
+                let mut lines: Vec<(String, Option<String>)> = meter
+                    .windows
+                    .iter()
+                    .map(|w| {
+                        (
+                            format!("{} {:.0}%", w.label, w.percent),
+                            w.resets_at.map(|at| reset_label(at, now)),
+                        )
+                    })
+                    .collect();
+                if let Some(spend) = &meter.spend {
+                    let text = match spend.limit {
+                        Some(limit) => {
+                            format!("{} / {}", money(spend.used, false), money(limit, false))
+                        }
+                        None => money(spend.used, false),
+                    };
+                    lines.push((format!("従量 {text}"), None));
+                }
+                lines
+            }
+            None => vec![(
+                usage
+                    .meter_error(plan)
+                    .map_or_else(|| "使用量".to_owned(), |e| e.to_string()),
+                None,
+            )],
+        },
+        Billing::Api(service) => match usage.bill(service) {
+            Ok(Some(bill)) => vec![
+                (format!("今日 {}", money(bill.today, bill.estimated)), None),
+                (
+                    format!(
+                        "{} 月 {}",
+                        chrono::Local::now().month(),
+                        money(bill.month, bill.estimated)
+                    ),
+                    None,
+                ),
+            ],
+            Ok(None) => vec![("API 料金".to_owned(), None)],
+            Err(e) => vec![(e.to_string(), None)],
+        },
+        Billing::Free => Vec::new(),
+    }
+}
+
+fn tip(billing: Billing, cx: &App) -> AnyElement {
+    let muted = cx.theme().muted_foreground;
+    let lines = tip_lines(billing, shared(cx).read(cx));
+    div()
+        .id("ai-usage-tip")
+        .max_w(px(320.))
+        .flex()
+        .flex_col()
+        .gap_1p5()
+        .children(lines.into_iter().enumerate().map(|(ix, (main, sub))| {
+            div()
+                .id(("ai-usage-tip-line", ix))
+                .aria_label(main.clone())
+                .flex()
+                .flex_col()
+                .child(main)
+                .when_some(sub, |d, sub| {
+                    d.child(div().text_xs().text_color(muted).child(sub))
+                })
+                .test_support()
+        }))
+        .test_support()
+        .into_any_element()
 }
 
 impl Usage {

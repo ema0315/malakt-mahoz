@@ -2331,6 +2331,82 @@ fn shows_plan_usage_here(cx: &mut TestAppContext, spot: Spot) {
 }
 every_place!(every_place_shows_plan_usage_here, shows_plan_usage_here);
 
+fn usage_tip_here(cx: &mut TestAppContext, here: &Here) -> Vec<String> {
+    let mut lines = Vec::new();
+    ui(&mut here.cx(cx), here.window, |window, _| {
+        lines = window
+            .elements()
+            .iter()
+            .filter(|e| e.visible() && e.path().contains(&"ai-usage-tip".into()))
+            .filter_map(|e| e.label().map(str::to_owned))
+            .collect();
+    });
+    lines
+}
+
+fn hover_usage_here(
+    cx: &mut TestAppContext,
+    here: &Here,
+    at: Option<gpui_kit::Point<gpui_kit::Pixels>>,
+) {
+    use gpui_kit::test::TestEventExt;
+    let pane = here.pane;
+    ui(&mut here.cx(cx), here.window, move |window, cx| {
+        let at = at.unwrap_or_else(|| {
+            let pill = match pane {
+                Some(pane) => window.within(("pane", pane as usize)).find("ai-usage"),
+                None => window.find("ai-usage"),
+            };
+            pill.bounds().center()
+        });
+        window.pointer_move(at, None, cx);
+    });
+    cx.executor().advance_clock(Duration::from_secs(1));
+    here.cx(cx).executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    here.cx(cx).run_until_parked();
+}
+
+fn shows_plan_usage_on_hover_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    world.config.keys.set(Provider::Cursor, "cur-1").unwrap();
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let on = here.cx(cx);
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(Provider::Cursor, cx)));
+    wait_label_here(cx, &here, "使用量 85%", true, spot);
+    assert!(usage_tip_here(cx, &here).is_empty(), "{spot:?}");
+    hover_usage_here(cx, &here, None);
+    assert_eq!(
+        usage_tip_here(cx, &here),
+        ["プラン 62%", "Auto 40%", "API 85%", "従量 $3.20 / $20.00"],
+        "{spot:?}"
+    );
+    hover_usage_here(cx, &here, Some(gpui_kit::point(px(1.), px(1.))));
+    assert!(usage_tip_here(cx, &here).is_empty(), "{spot:?}");
+}
+every_place!(
+    every_place_shows_plan_usage_on_hover_here,
+    shows_plan_usage_on_hover_here
+);
+
+fn shows_api_cost_on_hover_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    wait_label_here(cx, &here, "API 料金 $0.00", true, spot);
+    hover_usage_here(cx, &here, None);
+    let month = chrono::Local::now().format("%-m").to_string();
+    assert_eq!(
+        usage_tip_here(cx, &here),
+        ["今日 $0.00".to_owned(), format!("{month} 月 $0.00")],
+        "{spot:?}"
+    );
+}
+every_place!(
+    every_place_shows_api_cost_on_hover_here,
+    shows_api_cost_on_hover_here
+);
+
 static CURSOR_USED_MORE: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> =
     std::sync::LazyLock::new(Mutex::default);
 
