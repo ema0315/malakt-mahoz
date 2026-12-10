@@ -1,0 +1,866 @@
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+
+use serde_json::Value;
+
+use crate::files::{FilePart, Kind};
+use crate::wire::{strip_thinking, ToolCall, ToolDef, Turn};
+
+pub const FALLBACK_WINDOW: u64 = 200_000;
+
+pub const POOL_TOKENS: u64 = 10_000_000;
+
+pub const POOL_TOOL: &str = "read_context_pool";
+
+pub const TOO_LONG: &str =
+    "会話を短くまとめても、モデルが一度に読める量に収まりませんでした。新しい会話で続けてください。";
+
+const SUMMARY_HEAD: &str = "（アプリから: 会話が長いので、ここより前のやり取りは話題ごとの見出しと番号だけにしました。元の全文はコンテキストプールにあります。ユーザーが前の話に触れたら、read_context_pool で番号を指定して読むか、言葉で検索してから答えてください。）";
+
+const RULES_CUT: &str = "（アプリから: ルールが長いので、ここから先を省きました。続きは read_context_pool の rules で読めます。）";
+
+const RULES_PERCENT: u64 = 15;
+
+const SINGLE_TOPICS: usize = 10;
+
+const ROOM_PERCENT: u64 = 80;
+
+const MAX_ATTEMPTS: usize = 4;
+
+const POOL_HITS: usize = 20;
+
+const POOL_READ_CHARS: usize = 20_000;
+
+static LEARNED: LazyLock<Mutex<HashMap<String, Learned>>> = LazyLock::new(Default::default);
+
+pub fn tokens_of(text: &str) -> u64 {
+    let (mut ascii, mut other) = (0u64, 0u64);
+    for c in text.chars() {
+        if c.is_ascii() {
+            ascii += 1;
+        } else {
+            other += 1;
+        }
+    }
+    ascii.div_ceil(4) + other
+}
+
+fn file_tokens(part: &FilePart) -> u64 {
+    match part.kind {
+        Kind::Image => 1_600,
+        Kind::Pdf => (part.size / 40).max(1_000),
+        Kind::Text => part
+            .text
+            .as_deref()
+            .map_or(part.size.div_ceil(3), tokens_of),
+        Kind::Other => 50,
+    }
+}
+
+pub fn turn_tokens(turn: &Turn) -> u64 {
+    match turn {
+        Turn::User(text) => tokens_of(text) + 4,
+        Turn::Files(parts) => parts.iter().map(file_tokens).sum(),
+        Turn::Assistant { text, calls, .. } => {
+            tokens_of(text)
+                + calls
+                    .iter()
+                    .map(|c| tokens_of(&c.name) + tokens_of(&c.args.to_string()) + 8)
+                    .sum::<u64>()
+                + 4
+        }
+        Turn::Tool { name, output, .. } => tokens_of(name) + tokens_of(output) + 8,
+    }
+}
+
+pub fn turns_tokens(turns: &[Turn]) -> u64 {
+    turns.iter().map(turn_tokens).sum()
+}
+
+pub fn fixed_tokens(system: &str, tools: &[ToolDef]) -> u64 {
+    tokens_of(system)
+        + tools
+            .iter()
+            .map(|t| {
+                tokens_of(&t.name) + tokens_of(&t.description) + tokens_of(&t.schema.to_string())
+            })
+            .sum::<u64>()
+}
+
+pub fn room(window: u64, fixed: u64) -> u64 {
+    (window * ROOM_PERCENT / 100).saturating_sub(fixed)
+}
+
+fn clip(text: &str, max: usize) -> String {
+    let count = text.chars().count();
+    if count <= max {
+        return text.to_owned();
+    }
+    let head: String = text.chars().take(max).collect();
+    format!(
+        "{head}\n（長いので残りの {} 文字を省きました）",
+        count - max
+    )
+}
+
+fn names(parts: &[FilePart]) -> String {
+    parts
+        .iter()
+        .map(|p| p.name.as_str())
+        .collect::<Vec<_>>()
+        .join("、")
+}
+
+fn shrink(value: &Value, max: usize) -> Value {
+    match value {
+        Value::String(text) if text.chars().count() > max => Value::String(clip(text, max)),
+        Value::Array(list) => Value::Array(list.iter().map(|v| shrink(v, max)).collect()),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(k, v)| (k.clone(), shrink(v, max)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+pub fn elide(turn: &Turn) -> Turn {
+    match turn {
+        Turn::User(text) => Turn::User(clip(text, 4_000)),
+        Turn::Files(parts) => Turn::User(format!(
+            "（前に添えたファイル: {}。中身は省きました）",
+            names(parts)
+        )),
+        Turn::Assistant { text, calls, .. } => Turn::Assistant {
+            text: clip(text, 2_000),
+            calls: calls
+                .iter()
+                .map(|c| ToolCall {
+                    id: c.id.clone(),
+                    name: c.name.clone(),
+                    args: shrink(&c.args, 300),
+                })
+                .collect(),
+            raw: None,
+        },
+        Turn::Tool {
+            id,
+            name,
+            output,
+            is_error,
+        } => {
+            let count = output.chars().count();
+            let output = if count > 600 {
+                let head: String = output.chars().take(300).collect();
+                format!("（古いツールの結果なので省きました。元は {count} 文字です）\n{head}")
+            } else {
+                output.clone()
+            };
+            Turn::Tool {
+                id: id.clone(),
+                name: name.clone(),
+                output,
+                is_error: *is_error,
+            }
+        }
+    }
+}
+
+fn starts_message(turns: &[Turn], ix: usize) -> bool {
+    match &turns[ix] {
+        Turn::Files(_) | Turn::Assistant { .. } => true,
+        Turn::User(_) => ix == 0 || !matches!(turns[ix - 1], Turn::Files(_)),
+        Turn::Tool { .. } => false,
+    }
+}
+
+fn title(text: &str) -> String {
+    let line = text.trim().lines().next().unwrap_or_default().trim();
+    let head: String = line.chars().take(40).collect();
+    if line.chars().count() > 40 {
+        format!("{head}…")
+    } else {
+        head
+    }
+}
+
+fn topics(turns: &[Turn]) -> Vec<(usize, usize, String)> {
+    let mut found: Vec<(usize, usize, String)> = Vec::new();
+    for (ix, turn) in turns.iter().enumerate() {
+        let starts = match turn {
+            Turn::User(_) => ix == 0 || !matches!(turns[ix - 1], Turn::Files(_)),
+            Turn::Files(_) => true,
+            _ => ix == 0,
+        };
+        if starts {
+            if let Some(last) = found.last_mut() {
+                last.1 = ix - 1;
+            }
+            let text = turns[ix..]
+                .iter()
+                .find_map(|t| match t {
+                    Turn::User(text) => Some(title(text)),
+                    Turn::Assistant { text, .. } if !text.trim().is_empty() => Some(title(text)),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            found.push((ix, ix, text));
+        }
+    }
+    if let Some(last) = found.last_mut() {
+        last.1 = turns.len() - 1;
+    }
+    found
+}
+
+fn index_lines(found: &[(usize, usize, String)], chunk: usize) -> Vec<String> {
+    let single = found.len().saturating_sub(SINGLE_TOPICS);
+    let mut lines: Vec<String> = found[..single]
+        .chunks(chunk)
+        .map(|group| {
+            let (first, last) = (&group[0], &group[group.len() - 1]);
+            let more = if group.len() > 1 {
+                format!(" ほか {} 件", group.len() - 1)
+            } else {
+                String::new()
+            };
+            format!("n{}–n{} {}{more}", first.0, last.1, first.2)
+        })
+        .collect();
+    lines.extend(
+        found[single..]
+            .iter()
+            .map(|(a, b, text)| format!("n{a}–n{b} {text}")),
+    );
+    lines
+}
+
+fn digest(turns: &[Turn], room: u64, current: bool) -> String {
+    let found = topics(turns);
+    let mut chunk = 1;
+    let mut lines = index_lines(&found, chunk);
+    while tokens_of(&lines.join("\n")) > room && chunk < found.len() {
+        chunk *= 2;
+        lines = index_lines(&found, chunk);
+    }
+    while lines.len() > 1 && tokens_of(&lines.join("\n")) > room {
+        lines.remove(0);
+    }
+    let mut out = format!("{SUMMARY_HEAD}\n{}", lines.join("\n"));
+    if let Some(ix) = turns
+        .iter()
+        .rposition(|t| matches!(t, Turn::User(_)))
+        .filter(|_| current)
+    {
+        if let Turn::User(text) = &turns[ix] {
+            out.push_str(&format!(
+                "\n\n今の依頼（n{ix}）:\n{}",
+                clip(text.trim(), 4_000)
+            ));
+        }
+    }
+    out
+}
+
+pub fn fit_rules(system: &str, window: u64) -> Option<String> {
+    let room = window * RULES_PERCENT / 100;
+    if tokens_of(system) <= room {
+        return None;
+    }
+    let mut used = 0;
+    let kept: String = system
+        .chars()
+        .take_while(|c| {
+            used += if c.is_ascii() { 1 } else { 4 };
+            used <= room * 4
+        })
+        .collect();
+    Some(format!("{kept}\n{RULES_CUT}"))
+}
+
+fn join_users(turns: Vec<Turn>) -> Vec<Turn> {
+    let mut out: Vec<Turn> = Vec::with_capacity(turns.len());
+    for turn in turns {
+        if let (Some(Turn::User(before)), Turn::User(text)) = (out.last_mut(), &turn) {
+            before.push_str("\n\n");
+            before.push_str(text);
+            continue;
+        }
+        out.push(turn);
+    }
+    out
+}
+
+pub fn fit(turns: &[Turn], room: u64) -> Option<Vec<Turn>> {
+    let sizes: Vec<u64> = turns.iter().map(turn_tokens).collect();
+    let total: u64 = sizes.iter().sum();
+    if total <= room {
+        return None;
+    }
+    let mut cum = vec![0u64];
+    for size in &sizes {
+        cum.push(cum.last().copied().unwrap_or(0) + size);
+    }
+    let bounds: Vec<usize> = (1..turns.len())
+        .filter(|&ix| starts_message(turns, ix))
+        .collect();
+    let last = *bounds.last()?;
+    let step = (room / 8).max(1);
+    let mut marks: Vec<usize> = Vec::new();
+    let mut next = step;
+    for &bound in &bounds {
+        if cum[bound] >= next {
+            marks.push(bound);
+            next = (cum[bound] / step + 1) * step;
+        }
+    }
+    let recent = room / 2;
+    let keep = marks
+        .iter()
+        .copied()
+        .find(|&m| total - cum[m] <= recent)
+        .unwrap_or(last);
+    let elided: Vec<Turn> = turns[..keep].iter().map(elide).collect();
+    let mut elided_cum = vec![0u64];
+    for turn in &elided {
+        elided_cum.push(elided_cum.last().copied().unwrap_or(0) + turn_tokens(turn));
+    }
+    let tail = total - cum[keep];
+    let summary_room = (room / 10).max(1);
+    let fits = |from: usize| {
+        let summary = if from > 0 { summary_room } else { 0 };
+        elided_cum[keep] - elided_cum[from] + tail + summary <= room
+    };
+    let from = std::iter::once(0)
+        .chain(marks.iter().copied().filter(|&m| m <= keep))
+        .find(|&m| fits(m))
+        .unwrap_or(keep);
+    let mut out: Vec<Turn> = Vec::new();
+    if from > 0 {
+        let current = !turns[from..].iter().any(|t| matches!(t, Turn::User(_)));
+        out.push(Turn::User(digest(&turns[..from], summary_room, current)));
+    }
+    out.extend(elided[from..].iter().cloned());
+    out.extend(turns[keep..].iter().cloned());
+    let mut out = join_users(out);
+    strip_thinking(&mut out);
+    Some(out)
+}
+
+pub fn is_overflow(error: &str) -> bool {
+    let e = error.to_lowercase();
+    [
+        "context window",
+        "context_window",
+        "context length",
+        "context_length",
+        "context limit",
+        "context size",
+        "prompt is too long",
+        "maximum prompt length",
+        "exceeds the maximum number of tokens",
+        "input is too long",
+        "too many tokens",
+        "request_too_large",
+        "request too large",
+    ]
+    .iter()
+    .any(|w| e.contains(w))
+}
+
+fn numbers(text: &str) -> Vec<u64> {
+    text.replace(',', "")
+        .split(|c: char| !c.is_ascii_digit())
+        .filter_map(|n| n.parse().ok())
+        .filter(|n| *n >= 1_000)
+        .collect()
+}
+
+fn told(error: &str) -> (Option<u64>, Option<u64>) {
+    if let Some((before, after)) = error.rsplit_once('>') {
+        if let Some(window) = numbers(after).first() {
+            return (Some(*window), numbers(before).into_iter().max());
+        }
+    }
+    let found = numbers(error);
+    match found.as_slice() {
+        [] => (None, None),
+        [one] => (Some(*one), None),
+        [a, b, ..] => (Some((*a).min(*b)), Some((*a).max(*b))),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Learned {
+    window: Option<u64>,
+    budget: u64,
+}
+
+pub fn learned_window(model: &str) -> Option<u64> {
+    let map = LEARNED.lock().unwrap_or_else(|e| e.into_inner());
+    map.get(model).and_then(|l| l.window)
+}
+
+pub fn learned_budget(model: &str) -> Option<u64> {
+    let map = LEARNED.lock().unwrap_or_else(|e| e.into_inner());
+    map.get(model).map(|l| l.budget)
+}
+
+pub fn learn(model: &str, error: &str, sent: u64) {
+    let (window, input) = told(error);
+    let before = learned_budget(model);
+    let scaled = match (window, input) {
+        (Some(window), Some(input)) if input > window => sent * window / input * 95 / 100,
+        _ => sent * 85 / 100,
+    };
+    let budget = before
+        .map_or(scaled, |b| scaled.min(b * 3 / 4))
+        .min(sent * 95 / 100)
+        .max(1_000);
+    let window = window.or_else(|| learned_window(model));
+    let mut map = LEARNED.lock().unwrap_or_else(|e| e.into_inner());
+    map.insert(model.to_owned(), Learned { window, budget });
+}
+
+pub fn retries_left(attempt: usize) -> bool {
+    attempt < MAX_ATTEMPTS
+}
+
+fn version(model: &str) -> (u32, u32) {
+    let parts: Vec<u32> = model
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|s| !s.is_empty() && s.len() <= 2)
+        .filter_map(|s| s.parse().ok())
+        .collect();
+    (
+        parts.first().copied().unwrap_or(0),
+        parts.get(1).copied().unwrap_or(0),
+    )
+}
+
+pub fn known_window(model: &str, plan: bool) -> Option<u64> {
+    let lower = model.to_lowercase();
+    let name = lower.rsplit('/').next().unwrap_or(&lower);
+    if ["fable", "mythos"].iter().any(|w| name.contains(w)) {
+        return Some(1_000_000);
+    }
+    if ["claude", "opus", "sonnet", "haiku"]
+        .iter()
+        .any(|w| name.contains(w))
+    {
+        let (major, minor) = version(name);
+        let long = major >= 5 || (major == 4 && minor >= 6);
+        return Some(if long { 1_000_000 } else { 200_000 });
+    }
+    if name.starts_with("gpt-") {
+        if plan {
+            return Some(272_000);
+        }
+        return (version(name) >= (5, 5)).then_some(1_050_000);
+    }
+    if name.starts_with("gemini-") {
+        return Some(1_048_576);
+    }
+    None
+}
+
+pub fn short_count(tokens: u64) -> String {
+    match tokens {
+        0..1_000 => tokens.to_string(),
+        1_000..1_000_000 => trim_one(tokens as f64 / 1_000., "K"),
+        _ => trim_one(tokens as f64 / 1_000_000., "M"),
+    }
+}
+
+fn trim_one(value: f64, unit: &str) -> String {
+    let text = if value < 10. {
+        format!("{value:.1}")
+    } else {
+        format!("{value:.0}")
+    };
+    format!("{}{unit}", text.strip_suffix(".0").unwrap_or(&text))
+}
+
+pub fn meter_text(used: u64, window: Option<u64>) -> String {
+    match window.filter(|w| *w > 0) {
+        Some(window) => format!(
+            "{} / {} {}%",
+            short_count(used),
+            short_count(window),
+            (used * 100).div_ceil(window).min(999)
+        ),
+        None => short_count(used),
+    }
+}
+
+pub fn shrink_pool(turns: &mut [Turn]) -> bool {
+    let mut total = turns_tokens(turns);
+    let mut changed = false;
+    for turn in turns.iter_mut() {
+        if total <= POOL_TOKENS {
+            break;
+        }
+        let before = turn_tokens(turn);
+        let after = elide(turn);
+        let size = turn_tokens(&after);
+        if size < before {
+            total -= before - size;
+            *turn = after;
+            changed = true;
+        }
+    }
+    changed
+}
+
+fn role(turn: &Turn) -> &'static str {
+    match turn {
+        Turn::User(_) | Turn::Files(_) => "user",
+        Turn::Assistant { .. } => "assistant",
+        Turn::Tool { .. } => "tool",
+    }
+}
+
+fn plain(turn: &Turn) -> String {
+    match turn {
+        Turn::User(text) => text.clone(),
+        Turn::Files(parts) => format!("添えたファイル: {}", names(parts)),
+        Turn::Assistant { text, calls, .. } => {
+            let mut out = text.clone();
+            for call in calls {
+                out.push_str(&format!("\nツール {} {}", call.name, call.args));
+            }
+            out
+        }
+        Turn::Tool { name, output, .. } => format!("ツール {name} の結果\n{output}"),
+    }
+}
+
+pub fn read_pool(turns: &[Turn], rules: &str, args: &Value) -> Result<String, String> {
+    if args.get("rules").and_then(Value::as_bool) == Some(true) {
+        let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
+        let total = rules.chars().count();
+        let text: String = rules.chars().skip(offset).take(POOL_READ_CHARS).collect();
+        return Ok(
+            serde_json::json!({"rules_chars": total, "offset": offset, "text": text}).to_string(),
+        );
+    }
+    let query = args
+        .get("query")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|q| !q.is_empty());
+    let from = args.get("from").and_then(Value::as_u64);
+    let to = args.get("to").and_then(Value::as_u64);
+    if let Some(from) = from {
+        let from = from as usize;
+        let to = to
+            .map_or(from, |t| t as usize)
+            .min(turns.len().saturating_sub(1));
+        if from >= turns.len() || to < from {
+            return Err(format!(
+                "from と to は 0 から {} までの番号で指定してください",
+                turns.len().saturating_sub(1)
+            ));
+        }
+        let mut items: Vec<Value> = Vec::new();
+        let mut left = POOL_READ_CHARS;
+        for (ix, turn) in turns.iter().enumerate().take(to + 1).skip(from) {
+            let text = plain(turn);
+            let count = text.chars().count();
+            let shown = if count > left {
+                clip(&text, left)
+            } else {
+                text
+            };
+            left = left.saturating_sub(count);
+            items.push(serde_json::json!({"n": ix, "role": role(turn), "text": shown}));
+            if left == 0 {
+                break;
+            }
+        }
+        return Ok(serde_json::json!({"total": turns.len(), "turns": items}).to_string());
+    }
+    let Some(query) = query else {
+        return Err("query か from を渡してください".into());
+    };
+    let needle = query.to_lowercase();
+    let mut hits: Vec<Value> = Vec::new();
+    if let Some(at) = rules.to_lowercase().find(&needle) {
+        let offset = rules.to_lowercase()[..at].chars().count();
+        hits.push(serde_json::json!({"rules_offset": offset}));
+    }
+    for (ix, turn) in turns.iter().enumerate() {
+        let text = plain(turn);
+        let lower = text.to_lowercase();
+        let Some(at) = lower.find(&needle) else {
+            continue;
+        };
+        let start = lower[..at].chars().count().saturating_sub(150);
+        let snippet: String = text
+            .chars()
+            .skip(start)
+            .take(needle.chars().count() + 300)
+            .collect();
+        hits.push(serde_json::json!({"n": ix, "role": role(turn), "text": snippet}));
+        if hits.len() >= POOL_HITS {
+            break;
+        }
+    }
+    Ok(serde_json::json!({"total": turns.len(), "hits": hits}).to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn call(id: &str, name: &str, args: Value) -> ToolCall {
+        ToolCall {
+            id: id.into(),
+            name: name.into(),
+            args,
+        }
+    }
+
+    fn long(n: usize) -> String {
+        "吾輩は猫である。".repeat(n)
+    }
+
+    fn talk(rounds: usize) -> Vec<Turn> {
+        let mut turns = Vec::new();
+        for round in 0..rounds {
+            turns.push(Turn::User(format!("q7xk2mvp {round}")));
+            turns.push(Turn::Assistant {
+                text: String::new(),
+                calls: vec![call(
+                    &format!("c{round}"),
+                    "get_artifact",
+                    json!({"id": "y9fz3wqd"}),
+                )],
+                raw: None,
+            });
+            turns.push(Turn::Tool {
+                id: format!("c{round}"),
+                name: "get_artifact".into(),
+                output: long(250),
+                is_error: false,
+            });
+            turns.push(Turn::Assistant {
+                text: format!("名前はまだ無い。{round}"),
+                calls: Vec::new(),
+                raw: None,
+            });
+        }
+        turns
+    }
+
+    #[test]
+    fn a_conversation_that_fits_is_sent_as_it_is() {
+        let turns = talk(2);
+        assert_eq!(fit(&turns, turns_tokens(&turns)), None);
+    }
+
+    #[test]
+    fn a_long_conversation_is_cut_to_fit_and_keeps_the_latest_turns_whole() {
+        let turns = talk(40);
+        let shortened = fit(&turns, turns_tokens(&turns) / 4).unwrap();
+        assert_eq!(shortened[0], Turn::User("q7xk2mvp 0".into()));
+        let room = turns_tokens(&turns) / 12;
+        let sent = fit(&turns, room).unwrap();
+        assert!(
+            turns_tokens(&sent) <= room,
+            "{} > {room}",
+            turns_tokens(&sent)
+        );
+        assert_eq!(sent.last(), turns.last());
+        let Turn::User(first) = &sent[0] else {
+            panic!("{:?}", sent[0]);
+        };
+        assert!(first.starts_with(SUMMARY_HEAD));
+        assert!(first.contains("\nn0–n3 q7xk2mvp 0\n"), "{first}");
+        assert!(!first.contains("今の依頼"));
+        assert!(sent.iter().any(
+            |t| matches!(t, Turn::Tool { output, .. } if output.starts_with("（古いツールの結果"))
+        ));
+        assert_eq!(turns.len(), 160);
+    }
+
+    #[test]
+    fn the_cut_stays_put_while_the_conversation_grows_so_the_cache_is_read() {
+        let mut turns = talk(40);
+        let room = turns_tokens(&turns) / 3;
+        let before = fit(&turns, room).unwrap();
+        turns.push(Turn::User("k3vn8rtc".into()));
+        turns.push(Turn::Assistant {
+            text: "吾輩は猫である。".into(),
+            calls: Vec::new(),
+            raw: None,
+        });
+        let after = fit(&turns, room).unwrap();
+        assert_eq!(&after[..before.len()], &before[..]);
+    }
+
+    #[test]
+    fn old_tool_arguments_and_files_are_shortened() {
+        let turn = Turn::Assistant {
+            text: String::new(),
+            calls: vec![call(
+                "c1",
+                "create_artifact",
+                json!({"files": [{"path": "a.js", "content": long(100)}]}),
+            )],
+            raw: Some((
+                crate::wire::Wire::Messages,
+                json!([{"type": "thinking", "signature": "s"}]),
+            )),
+        };
+        let Turn::Assistant { calls, raw, .. } = elide(&turn) else {
+            panic!();
+        };
+        assert!(raw.is_none());
+        let content = calls[0].args["files"][0]["content"].as_str().unwrap();
+        assert!(content.chars().count() < 400 && content.contains("省きました"));
+        let part = FilePart {
+            name: "q7xk2mvp.png".into(),
+            mime: "image/png".into(),
+            kind: Kind::Image,
+            size: 10,
+            hash: "h".into(),
+            path: "p".into(),
+            data: None,
+            text: None,
+            note: None,
+        };
+        assert_eq!(
+            elide(&Turn::Files(vec![part])),
+            Turn::User("（前に添えたファイル: q7xk2mvp.png。中身は省きました）".into())
+        );
+    }
+
+    #[test]
+    fn overflow_errors_from_each_service_are_recognized() {
+        for error in [
+            "サーバーが返事の途中でエラーを返しました。Your input exceeds the context window of this model. Please adjust your input and try again.",
+            "サーバーがエラーを返しました（400）。prompt is too long: 215000 tokens > 200000 maximum",
+            "This model's maximum context length is 128000 tokens. However, your messages resulted in 130000 tokens.",
+            "The input token count (1234567) exceeds the maximum number of tokens allowed (1048576).",
+            "the request exceeds the available context size, try increasing it",
+        ] {
+            assert!(is_overflow(error), "{error}");
+        }
+        assert!(!is_overflow("サーバーがエラーを返しました（429）。"));
+    }
+
+    #[test]
+    fn the_window_is_learned_from_the_error() {
+        learn(
+            "q7xk2mvp",
+            "prompt is too long: 400000 tokens > 300000 maximum",
+            200_000,
+        );
+        assert_eq!(learned_window("q7xk2mvp"), Some(300_000));
+        assert_eq!(learned_budget("q7xk2mvp"), Some(142_500));
+        learn("y9fz3wqd", "maximum context length is 128000 tokens. However, your messages resulted in 160000 tokens", 100_000);
+        assert_eq!(learned_window("y9fz3wqd"), Some(128_000));
+        assert_eq!(learned_budget("y9fz3wqd"), Some(76_000));
+        learn(
+            "k3vn8rtc",
+            "Your input exceeds the context window of this model.",
+            300_000,
+        );
+        assert_eq!(learned_window("k3vn8rtc"), None);
+        assert_eq!(learned_budget("k3vn8rtc"), Some(255_000));
+        learn(
+            "k3vn8rtc",
+            "Your input exceeds the context window of this model.",
+            250_000,
+        );
+        assert_eq!(learned_budget("k3vn8rtc"), Some(191_250));
+    }
+
+    #[test]
+    fn known_models_have_their_windows() {
+        assert_eq!(known_window("claude-opus-5-5", false), Some(1_000_000));
+        assert_eq!(known_window("claude-haiku-4-5", false), Some(200_000));
+        assert_eq!(known_window("claude-fable-5-2", false), Some(1_000_000));
+        assert_eq!(known_window("gpt-6.2-sol", true), Some(272_000));
+        assert_eq!(known_window("gpt-6.2-sol", false), Some(1_050_000));
+        assert_eq!(known_window("q7xk2mvp", false), None);
+    }
+
+    #[test]
+    fn the_meter_reads_like_the_usage() {
+        assert_eq!(meter_text(5_012, None), "5K");
+        assert_eq!(meter_text(5_412, Some(1_000_000)), "5.4K / 1M 1%");
+        assert_eq!(meter_text(136_000, Some(272_000)), "136K / 272K 50%");
+        assert_eq!(meter_text(812, Some(200_000)), "812 / 200K 1%");
+    }
+
+    #[test]
+    fn many_old_topics_are_put_together_in_the_index() {
+        let turns = talk(200);
+        let index = digest(&turns, 300, false);
+        assert!(
+            tokens_of(&index) <= 300 + tokens_of(SUMMARY_HEAD),
+            "{index}"
+        );
+        assert!(index.contains("ほか"));
+        assert!(index.ends_with("n796–n799 q7xk2mvp 199"));
+        let current = digest(&turns[..797], 2_000, true);
+        assert!(current.contains("今の依頼（n796）:\nq7xk2mvp 199"));
+    }
+
+    #[test]
+    fn long_rules_are_cut_and_read_from_the_pool() {
+        assert_eq!(fit_rules("吾輩は猫である。", 1_000_000), None);
+        let rules = long(5_000);
+        let cut = fit_rules(&rules, 100_000).unwrap();
+        assert!(tokens_of(&cut) <= 15_000 + tokens_of(RULES_CUT) + 1);
+        assert!(cut.ends_with(RULES_CUT));
+        let read: Value = serde_json::from_str(
+            &read_pool(&[], &rules, &json!({"rules": true, "offset": 8})).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(read["rules_chars"], 40_000);
+        assert!(read["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("吾輩は猫である。"));
+    }
+
+    #[test]
+    fn the_pool_is_searched_and_read_by_number() {
+        let turns = talk(3);
+        let found: Value =
+            serde_json::from_str(&read_pool(&turns, "", &json!({"query": "Q7XK2MVP 2"})).unwrap())
+                .unwrap();
+        assert_eq!(found["hits"][0]["n"], 8);
+        let read: Value =
+            serde_json::from_str(&read_pool(&turns, "", &json!({"from": 2, "to": 3})).unwrap())
+                .unwrap();
+        assert_eq!(read["turns"][0]["role"], "tool");
+        assert!(read["turns"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("吾輩は猫である。"));
+        assert_eq!(read["turns"][1]["text"], "名前はまだ無い。0");
+        assert!(read_pool(&turns, "", &json!({})).is_err());
+    }
+
+    #[test]
+    fn a_pool_over_its_size_shortens_the_oldest_turns() {
+        let mut turns = vec![
+            Turn::Tool {
+                id: "c1".into(),
+                name: "get_artifact".into(),
+                output: "吾".repeat(POOL_TOKENS as usize),
+                is_error: false,
+            },
+            Turn::User("q7xk2mvp".into()),
+        ];
+        assert!(shrink_pool(&mut turns));
+        assert!(turns_tokens(&turns) <= POOL_TOKENS);
+        assert_eq!(turns[1], Turn::User("q7xk2mvp".into()));
+        assert!(!shrink_pool(&mut turns));
+    }
+}

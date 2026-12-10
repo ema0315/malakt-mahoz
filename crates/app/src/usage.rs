@@ -557,11 +557,37 @@ fn source_of(key: &KeyState) -> Option<Source> {
     }
 }
 
-pub fn pill(provider: Provider, key: &KeyState, cx: &mut App) -> Option<AnyElement> {
-    let source = source_of(key)?;
-    let billing = billing(provider, Some(source));
-    if billing == Billing::Free {
-        return None;
+fn context_pill(text: String, cx: &App) -> AnyElement {
+    let label = format!("{CONTEXT_LABEL} {text}");
+    div()
+        .id("ai-context-face")
+        .flex_none()
+        .h(px(28.))
+        .px_2()
+        .flex()
+        .items_center()
+        .mono_font(cx)
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+        .aria_label(label.clone())
+        .tooltip(move |window, cx| {
+            gpui_kit::component::tooltip::Tooltip::new(label.clone()).build(window, cx)
+        })
+        .child(text)
+        .test_support()
+        .into_any_element()
+}
+
+pub fn pill(
+    provider: Provider,
+    key: &KeyState,
+    context: Option<String>,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    let source = source_of(key);
+    let billing = billing(provider, source);
+    if source.is_none() || billing == Billing::Free {
+        return context.map(|text| context_pill(text, cx));
     }
     let usage = present(cx)?;
     let started = usage.read(cx).started(billing);
@@ -620,13 +646,17 @@ pub fn pill(provider: Provider, key: &KeyState, cx: &mut App) -> Option<AnyEleme
         Billing::Free => return None,
     };
     let opened = usage.downgrade();
+    let shown_context = context.clone();
     Some(
         div()
             .id("ai-usage-hover")
             .flex_none()
             .tooltip(move |window, cx| {
-                gpui_kit::component::tooltip::Tooltip::element(move |_, cx| tip(billing, cx))
-                    .build(window, cx)
+                let context = shown_context.clone();
+                gpui_kit::component::tooltip::Tooltip::element(move |_, cx| {
+                    tip(billing, context.clone(), cx)
+                })
+                .build(window, cx)
             })
             .child(
                 gpui_kit::component::popover::Popover::new("ai-usage-menu")
@@ -653,7 +683,7 @@ pub fn pill(provider: Provider, key: &KeyState, cx: &mut App) -> Option<AnyEleme
                             )
                             .on_click(|_, _, _| {}),
                     )
-                    .content(move |_, _, cx| panel(provider, billing, cx)),
+                    .content(move |_, _, cx| panel(provider, billing, context.clone(), cx)),
             )
             .into_any_element(),
     )
@@ -711,9 +741,12 @@ fn tip_lines(billing: Billing, usage: &Usage) -> Vec<(String, Option<String>)> {
     }
 }
 
-fn tip(billing: Billing, cx: &App) -> AnyElement {
+fn tip(billing: Billing, context: Option<String>, cx: &App) -> AnyElement {
     let muted = cx.theme().muted_foreground;
-    let lines = tip_lines(billing, shared(cx).read(cx));
+    let mut lines = tip_lines(billing, shared(cx).read(cx));
+    if let Some(text) = context {
+        lines.push((format!("{CONTEXT_LABEL} {text}"), None));
+    }
     div()
         .id("ai-usage-tip")
         .max_w(px(320.))
@@ -835,7 +868,29 @@ fn head(title: SharedString, sub: Option<String>, page: Option<String>, cx: &App
         })
 }
 
-fn panel(provider: Provider, billing: Billing, cx: &App) -> AnyElement {
+fn panel(provider: Provider, billing: Billing, context: Option<String>, cx: &App) -> AnyElement {
+    let usage = usage_panel(provider, billing, cx);
+    let Some(text) = context else {
+        return usage;
+    };
+    div()
+        .flex()
+        .flex_col()
+        .child(usage)
+        .child(
+            div()
+                .px_4()
+                .py_3()
+                .border_t_1()
+                .border_color(cx.theme().border)
+                .child(priced("ai-usage-context", CONTEXT_LABEL, text, cx).test_support()),
+        )
+        .into_any_element()
+}
+
+pub const CONTEXT_LABEL: &str = "コンテキスト";
+
+fn usage_panel(provider: Provider, billing: Billing, cx: &App) -> AnyElement {
     let theme = cx.theme().clone();
     let usage = shared(cx).read(cx);
     let body = div()

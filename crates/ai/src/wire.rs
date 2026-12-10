@@ -70,6 +70,7 @@ pub struct Reply {
     pub notice: Option<String>,
     pub cut: bool,
     pub cut_in_text: bool,
+    pub used: Option<u64>,
 }
 
 impl Reply {

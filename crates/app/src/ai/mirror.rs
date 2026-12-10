@@ -446,6 +446,7 @@ macro_rules! plain_fields {
             item_times,
             tool_spans,
             busy_since,
+            context_used,
             streaming,
             reactions,
             edited,

@@ -1839,6 +1839,8 @@ pub struct Session {
     local_lacks: HashMap<String, HashSet<Lack>>,
     lack_noticed: HashSet<Lack>,
     turns: Vec<Turn>,
+    pub(crate) pool_rules: String,
+    pub(crate) context_used: Option<u64>,
     pub items: Vec<Item>,
     pub busy: bool,
     pub pending: Option<Pending>,
@@ -1970,6 +1972,8 @@ pub struct Session {
 
 struct Conv {
     turns: Vec<Turn>,
+    pool_rules: String,
+    context_used: Option<u64>,
     items: Vec<Item>,
     item_times: HashMap<usize, i64>,
     tool_spans: HashMap<usize, (i64, Option<i64>)>,
@@ -2016,6 +2020,8 @@ impl Conv {
     fn new(bot: Option<String>, turn_shell: Shell) -> Self {
         Self {
             turns: Vec::new(),
+            pool_rules: String::new(),
+            context_used: None,
             items: Vec::new(),
             item_times: HashMap::new(),
             tool_spans: HashMap::new(),
@@ -2575,6 +2581,8 @@ impl Session {
             local_lacks: HashMap::new(),
             lack_noticed: HashSet::new(),
             turns: Vec::new(),
+            pool_rules: String::new(),
+            context_used: None,
             items: Vec::new(),
             busy: false,
             pending: None,
@@ -5317,10 +5325,13 @@ impl Session {
                 value
             })
             .collect();
-        serde_json::json!({
+        let mut chat = serde_json::json!({
             "id": self.conversation, "bot": self.bot, "items": items, "turns": turns,
-        })
-        .to_string()
+        });
+        if let Some(used) = self.context_used {
+            chat["ctx"] = used.into();
+        }
+        chat.to_string()
     }
 
     fn load_chat(&mut self, chat: &Value) {
@@ -5393,6 +5404,7 @@ impl Session {
                 },
             });
         }
+        self.context_used = chat["ctx"].as_u64();
         if let Some(id) = chat["id"].as_str().filter(|id| !id.is_empty()) {
             self.conversation = id.to_owned();
         }
@@ -8918,6 +8930,7 @@ impl Session {
 
     fn reset_chat(&mut self) {
         self.turns.clear();
+        self.context_used = None;
         self.items.clear();
         self.item_times.clear();
         self.tool_spans.clear();
@@ -8971,6 +8984,8 @@ impl Session {
         }
         swap!(
             turns,
+            pool_rules,
+            context_used,
             items,
             item_times,
             tool_spans,
@@ -11360,34 +11375,129 @@ impl Session {
         system: &str,
         cx: &mut AsyncApp,
     ) -> Result<(Wire, Reply), String> {
-        let (turns, auto) = this
-            .read_with(cx, |s, _| (s.turns.clone(), s.auto))
+        use malakt_ai::compact;
+        let plan = chatgpt::Account::from_secret(key).is_some();
+        let (turns, auto, window) = this
+            .update(cx, |s, _| {
+                s.pool_rules = system.to_owned();
+                (
+                    s.turns.clone(),
+                    s.auto,
+                    s.context_window(provider, model, plan),
+                )
+            })
             .map_err(gone)?;
+        let (turns, shrunk) = {
+            let mut turns = turns;
+            let shrunk = compact::shrink_pool(&mut turns);
+            (turns, shrunk)
+        };
+        if shrunk {
+            let pool = turns.clone();
+            this.update(cx, |s, _| {
+                if s.turns.len() >= pool.len() {
+                    s.turns.splice(..pool.len(), pool);
+                }
+            })
+            .map_err(gone)?;
+        }
+        let turns = Arc::new(turns);
         let mut definitions = tools::definitions();
         definitions.extend(crate::ai_tools::definitions());
         definitions.extend(cx.update(|cx| crate::plugins::tool_defs(cx)));
-        let request = wire::Request {
-            model,
-            effort,
-            system,
-            turns: &turns,
-            tools: &definitions,
-            fallbacks: false,
-            prefix_ttl: None,
-            media: Media::All,
-            plan: false,
-        };
-        Self::request(
-            this,
-            config,
-            provider,
-            key,
-            conversation,
-            request,
-            !auto,
-            cx,
-        )
-        .await
+        let start_window = window.unwrap_or(compact::FALLBACK_WINDOW);
+        let rules = compact::fit_rules(system, start_window).unwrap_or_else(|| system.to_owned());
+        let fixed = compact::fixed_tokens(&rules, &definitions);
+        let mut attempt = 0;
+        loop {
+            let window_now = compact::learned_budget(model)
+                .or(window)
+                .unwrap_or(compact::FALLBACK_WINDOW);
+            let room = compact::room(window_now, fixed);
+            let source = turns.clone();
+            let (fitted, estimate) = {
+                let fitted = compact::fit(&source, room);
+                let size = compact::turns_tokens(fitted.as_deref().unwrap_or(&source));
+                (fitted, size)
+            };
+            let estimate = estimate + fixed;
+            let request = wire::Request {
+                model,
+                effort,
+                system: &rules,
+                turns: fitted.as_deref().unwrap_or(&turns),
+                tools: &definitions,
+                fallbacks: false,
+                prefix_ttl: None,
+                media: Media::All,
+                plan: false,
+            };
+            let result = Self::request(
+                this,
+                config,
+                provider,
+                key,
+                conversation,
+                request,
+                !auto,
+                cx,
+            )
+            .await;
+            match result {
+                Err(error) if compact::is_overflow(&error) => {
+                    if !compact::retries_left(attempt) {
+                        return Err(compact::TOO_LONG.into());
+                    }
+                    compact::learn(model, &error, estimate);
+                    attempt += 1;
+                }
+                Ok((wire, reply)) => {
+                    let used = reply.used.unwrap_or(estimate);
+                    this.update(cx, |s, cx| {
+                        s.context_used = Some(used);
+                        cx.notify();
+                    })
+                    .map_err(gone)?;
+                    return Ok((wire, reply));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    pub fn pool_turns(&self) -> &[Turn] {
+        &self.turns
+    }
+
+    pub(crate) fn context_window(
+        &self,
+        provider: Provider,
+        model: &str,
+        plan: bool,
+    ) -> Option<u64> {
+        malakt_ai::compact::learned_window(model)
+            .or_else(|| {
+                self.catalog
+                    .as_ref()
+                    .filter(|(p, _)| *p == provider)
+                    .and_then(|(_, list)| list.iter().find(|m| m.id == model))
+                    .and_then(|m| m.context)
+                    .map(u64::from)
+            })
+            .or_else(|| malakt_ai::compact::known_window(model, plan))
+    }
+
+    pub fn context_meter(&self) -> Option<String> {
+        let used = self.context_used?;
+        let plan = matches!(
+            &self.key,
+            KeyState::Present {
+                source: keys::Source::ChatGpt,
+                ..
+            }
+        );
+        let window = self.context_window(self.provider, self.model(), plan);
+        Some(malakt_ai::compact::meter_text(used, window))
     }
 
     async fn post(
@@ -11635,7 +11745,9 @@ impl Session {
             }
             sent => sent?,
         };
-        let reply = wire::parse(wire, &response)?;
+        let mut reply = wire::parse(wire, &response)?;
+        reply.used = malakt_ai::usage::tokens(wire, &response)
+            .map(|t| t.input + t.output + t.cache_read + t.cache_write);
         let source = chatgpt::Account::from_secret(key).map(|_| keys::Source::ChatGpt);
         match crate::usage::billing(provider, source) {
             crate::usage::Billing::Api(service) => {
