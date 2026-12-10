@@ -78,13 +78,7 @@ pub fn turns_tokens(turns: &[Turn]) -> u64 {
 }
 
 pub fn fixed_tokens(system: &str, tools: &[ToolDef]) -> u64 {
-    tokens_of(system)
-        + tools
-            .iter()
-            .map(|t| {
-                tokens_of(&t.name) + tokens_of(&t.description) + tokens_of(&t.schema.to_string())
-            })
-            .sum::<u64>()
+    tokens_of(system) + tool_tokens(tools)
 }
 
 pub fn room(window: u64, fixed: u64) -> u64 {
@@ -493,6 +487,109 @@ pub fn meter_text(used: u64, window: Option<u64>) -> String {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    System,
+    Rules,
+    Tools,
+    Plugins,
+    Index,
+    Notes,
+    Talk,
+    Results,
+    Files,
+}
+
+impl Part {
+    pub const ALL: [Part; 9] = [
+        Part::System,
+        Part::Rules,
+        Part::Tools,
+        Part::Plugins,
+        Part::Index,
+        Part::Notes,
+        Part::Talk,
+        Part::Results,
+        Part::Files,
+    ];
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ContextSize {
+    pub used: u64,
+    pub window: Option<u64>,
+    pub parts: Vec<(Part, u64)>,
+}
+
+impl ContextSize {
+    pub fn new(used: u64, window: Option<u64>, estimated: &[u64]) -> Self {
+        let total: u64 = estimated.iter().sum();
+        let parts = Part::ALL
+            .iter()
+            .zip(estimated)
+            .filter(|(_, size)| **size > 0)
+            .map(|(part, size)| (*part, size * used / total.max(1)))
+            .collect();
+        Self {
+            used,
+            window: window.filter(|w| *w > 0),
+            parts,
+        }
+    }
+
+    pub fn text(&self) -> String {
+        meter_text(self.used, self.window)
+    }
+
+    pub fn share(&self, size: u64) -> f32 {
+        let whole = self.window.unwrap_or(self.used).max(self.used).max(1);
+        size as f32 / whole as f32
+    }
+}
+
+fn tool_tokens(tools: &[ToolDef]) -> u64 {
+    tools
+        .iter()
+        .map(|t| tokens_of(&t.name) + tokens_of(&t.description) + tokens_of(&t.schema.to_string()))
+        .sum()
+}
+
+pub fn parts(system: &str, tools: &[ToolDef], plugins: &[ToolDef], turns: &[Turn]) -> Vec<u64> {
+    let mut sizes = [0u64; Part::ALL.len()];
+    let mut add = |part: Part, size: u64| sizes[part as usize] += size;
+    let rules = system
+        .find(&format!("\n\n{}", crate::tools::RULES_HEAD))
+        .map_or(0, |at| tokens_of(&system[at..]));
+    add(Part::Rules, rules);
+    add(Part::System, tokens_of(system).saturating_sub(rules));
+    add(Part::Tools, tool_tokens(tools));
+    add(Part::Plugins, tool_tokens(plugins));
+    for (ix, turn) in turns.iter().enumerate() {
+        match turn {
+            Turn::User(text) => {
+                let whole = turn_tokens(turn);
+                let note = text
+                    .find(crate::tools::NOTE_HEAD)
+                    .map_or(0, |at| tokens_of(&text[at..]));
+                let index = text
+                    .strip_prefix(SUMMARY_HEAD)
+                    .filter(|_| ix == 0)
+                    .map_or(0, |rest| {
+                        let index = rest.split_once("\n\n").map_or(rest, |(index, _)| index);
+                        tokens_of(SUMMARY_HEAD) + tokens_of(index)
+                    });
+                add(Part::Notes, note);
+                add(Part::Index, index);
+                add(Part::Talk, whole.saturating_sub(note + index));
+            }
+            Turn::Files(_) => add(Part::Files, turn_tokens(turn)),
+            Turn::Assistant { .. } => add(Part::Talk, turn_tokens(turn)),
+            Turn::Tool { .. } => add(Part::Results, turn_tokens(turn)),
+        }
+    }
+    sizes.to_vec()
+}
+
 pub fn shrink_pool(turns: &mut [Turn]) -> bool {
     let mut total = turns_tokens(turns);
     let mut changed = false;
@@ -862,5 +959,70 @@ mod tests {
         assert!(turns_tokens(&turns) <= POOL_TOKENS);
         assert_eq!(turns[1], Turn::User("q7xk2mvp".into()));
         assert!(!shrink_pool(&mut turns));
+    }
+
+    #[test]
+    fn what_is_sent_is_counted_by_part() {
+        let system = format!(
+            "q7xk2mvp\n\n{}\n{}",
+            crate::tools::RULES_HEAD,
+            "y9fz3wqd".repeat(10)
+        );
+        let tool = |name: &'static str| ToolDef {
+            name: name.into(),
+            description: "k3vn8rtc".into(),
+            schema: json!({}),
+        };
+        let mut turns = talk(12);
+        if let Turn::User(text) = &mut turns[44] {
+            text.push_str(&crate::tools::turn_note("w2hd5qpe", "", ""));
+        }
+        turns.push(Turn::Files(Vec::new()));
+        let room = turns_tokens(&turns) / 12;
+        let sent = fit(&turns, room).unwrap();
+        let sizes = parts(
+            &system,
+            &[tool("q7xk2mvp")],
+            &[tool("y9fz3wqd"), tool("w2hd5qpe")],
+            &sent,
+        );
+        let size = |part: Part| sizes[part as usize];
+        assert_eq!(size(Part::System), tokens_of("q7xk2mvp"));
+        assert_eq!(size(Part::Rules), tokens_of(&system["q7xk2mvp".len()..]));
+        assert_eq!(size(Part::Plugins), size(Part::Tools) * 2);
+        assert!(size(Part::Index) > tokens_of(SUMMARY_HEAD));
+        assert_eq!(
+            size(Part::Notes),
+            tokens_of(&crate::tools::turn_note("w2hd5qpe", "", ""))
+        );
+        assert!(size(Part::Talk) > 0);
+        assert!(size(Part::Results) > size(Part::Talk));
+        assert_eq!(size(Part::Files), 0);
+        assert_eq!(
+            sizes.iter().sum::<u64>(),
+            fixed_tokens(
+                &system,
+                &[tool("q7xk2mvp"), tool("y9fz3wqd"), tool("w2hd5qpe")]
+            ) + turns_tokens(&sent)
+        );
+    }
+
+    #[test]
+    fn the_context_size_spreads_what_the_service_told_over_the_parts() {
+        let size = ContextSize::new(5_400, Some(1_000_000), &[100, 0, 300, 0, 0, 0, 500, 100, 0]);
+        assert_eq!(size.text(), "5.4K / 1M 1%");
+        assert_eq!(
+            size.parts,
+            vec![
+                (Part::System, 540),
+                (Part::Tools, 1_620),
+                (Part::Talk, 2_700),
+                (Part::Results, 540)
+            ]
+        );
+        assert_eq!(size.share(500_000), 0.5);
+        let unknown = ContextSize::new(812, None, &[812, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(unknown.text(), "812");
+        assert_eq!(unknown.share(812), 1.0);
     }
 }

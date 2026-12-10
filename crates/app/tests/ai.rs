@@ -10,6 +10,7 @@ use gpui_kit::{
     point, px, size, AnyWindowHandle, AppContext, Bounds, Entity, Pixels, Point, ScrollDelta,
     TestAppContext,
 };
+use malakt_ai::compact::Part;
 use malakt_ai::forge;
 use malakt_ai::keys::{KeyStore, MemoryKeys, Source};
 use malakt_ai::shell::{Shell, Spec};
@@ -15339,7 +15340,21 @@ fn a_conversation_over_the_window_is_shortened_and_the_pool_keeps_every_word(
     });
     assert_eq!(kept, 5);
     let meter = read(cx, |s| s.context_meter()).unwrap();
-    assert!(meter.contains(" / 300K "), "{meter}");
+    assert!(meter.text().contains(" / 300K "), "{meter:?}");
+    let parts: Vec<Part> = meter.parts.iter().map(|(part, _)| *part).collect();
+    assert_eq!(
+        parts,
+        [
+            Part::System,
+            Part::Tools,
+            Part::Index,
+            Part::Notes,
+            Part::Talk,
+            Part::Results
+        ],
+        "{meter:?}"
+    );
+    assert!(meter.parts.iter().map(|(_, size)| size).sum::<u64>() <= meter.used);
 
     let chat = read(cx, |s| s.chat_id().to_owned());
     cx.update(|cx| shared.update(cx, |s, cx| s.clear(cx)));
