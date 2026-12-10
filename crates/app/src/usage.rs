@@ -24,6 +24,7 @@ const fn px(value: f32) -> Pixels {
 }
 
 pub const GAP: Duration = Duration::from_secs(60);
+pub const SETTLE: Duration = Duration::from_secs(3);
 pub const PRICES_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 const PRICES_FILE: &str = "model-prices.json";
 const SERVICES: [&str; 9] = [
@@ -85,6 +86,7 @@ struct Fetch {
     error: Option<SharedString>,
     at: Option<Instant>,
     loading: bool,
+    again: bool,
     later: Option<Task<()>>,
 }
 
@@ -354,18 +356,8 @@ impl Usage {
 
     fn soon(&mut self, plan: Plan, cx: &mut Context<Self>) {
         let entry = self.meters.entry(plan).or_default();
-        if entry.loading || entry.later.is_some() {
-            return;
-        }
-        let wait = entry
-            .at
-            .map_or(Duration::ZERO, |at| GAP.saturating_sub(at.elapsed()));
-        if wait.is_zero() {
-            self.fetch(plan, cx);
-            return;
-        }
         entry.later = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(wait).await;
+            cx.background_executor().timer(SETTLE).await;
             let _ = this.update(cx, |usage, cx| {
                 if let Some(entry) = usage.meters.get_mut(&plan) {
                     entry.later = None;
@@ -378,6 +370,7 @@ impl Usage {
     fn fetch(&mut self, plan: Plan, cx: &mut Context<Self>) {
         let entry = self.meters.entry(plan).or_default();
         if entry.loading {
+            entry.again = true;
             return;
         }
         entry.loading = true;
@@ -399,6 +392,9 @@ impl Usage {
                         entry.error = None;
                     }
                     Err(e) => entry.error = Some(e.into()),
+                }
+                if std::mem::take(&mut entry.again) {
+                    usage.fetch(plan, cx);
                 }
                 cx.notify();
             });
@@ -547,7 +543,22 @@ pub fn pill(provider: Provider, key: &KeyState, cx: &mut App) -> Option<AnyEleme
                 Some(_) => format!("使用量 {percent:.0}%"),
                 None => "使用量".into(),
             };
-            (ring(percent, cx), "使用量".into(), label)
+            let face = div()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .child(ring(percent, cx))
+                .when(meter.is_some(), |d| {
+                    d.child(
+                        div()
+                            .mono_font(cx)
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(format!("{percent:.0}%")),
+                    )
+                })
+                .into_any_element();
+            (face, "使用量".into(), label)
         }
         Billing::Api(service) => {
             let text = match shown.bill(service) {
