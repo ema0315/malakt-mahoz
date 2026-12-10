@@ -45,7 +45,7 @@ pub struct Keychain;
 impl Keychain {
     fn entry(name: &str) -> Result<keyring::Entry, String> {
         keyring::Entry::new(service(), name)
-            .map_err(|e| format!("OS のキーチェーンを開けませんでした: {e}"))
+            .map_err(|e| crate::fault("OS のキーチェーンを開けませんでした。", e))
     }
 }
 
@@ -54,23 +54,28 @@ impl KeyStore for Keychain {
         match Self::entry(name)?.get_password() {
             Ok(value) => Ok(Some(value)),
             Err(keyring::Error::NoEntry) => Ok(None),
-            Err(e) => Err(format!(
-                "OS のキーチェーンから {what}を読めませんでした: {e}"
+            Err(e) => Err(crate::fault(
+                &format!("OS のキーチェーンから {what}を読めませんでした。"),
+                e,
             )),
         }
     }
 
     fn write(&self, name: &str, what: &str, value: &str) -> Result<(), String> {
-        Self::entry(name)?
-            .set_password(value)
-            .map_err(|e| format!("OS のキーチェーンに {what}を保存できませんでした: {e}"))
+        Self::entry(name)?.set_password(value).map_err(|e| {
+            crate::fault(
+                &format!("OS のキーチェーンに {what}を保存できませんでした。"),
+                e,
+            )
+        })
     }
 
     fn remove(&self, name: &str, what: &str) -> Result<(), String> {
         match Self::entry(name)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(e) => Err(format!(
-                "OS のキーチェーンから {what}を削除できませんでした: {e}"
+            Err(e) => Err(crate::fault(
+                &format!("OS のキーチェーンから {what}を削除できませんでした。"),
+                e,
             )),
         }
     }

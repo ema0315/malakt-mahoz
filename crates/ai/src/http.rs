@@ -28,6 +28,39 @@ fn agent_with(timeout: Duration) -> ureq::Agent {
         .into()
 }
 
+pub const TOO_LONG: &str = "会話が長すぎて、モデルが一度に読める量を超えました。";
+
+fn headline(status: Option<u16>, raw: &str) -> &'static str {
+    let raw = raw.to_lowercase();
+    let says = |words: &[&str]| words.iter().any(|w| raw.contains(w));
+    if says(&[
+        "context window",
+        "context_length",
+        "context length",
+        "context limit",
+        "maximum context",
+        "prompt is too long",
+        "input is too long",
+        "too many tokens",
+    ]) {
+        return TOO_LONG;
+    }
+    if says(&["overloaded"]) {
+        return "サーバーが混み合っています。少し待ってから送り直してください。";
+    }
+    match status {
+        Some(401 | 403) => "API キーが通りませんでした。「設定」で API キーを確かめてください。",
+        Some(404) => "モデルが見つかりませんでした。「設定」でモデルを確かめてください。",
+        Some(429) => "利用の上限に達しました。少し待ってから送り直してください。",
+        Some(500..=599) => "サーバーが応答できませんでした。少し待ってから送り直してください。",
+        _ if says(&["rate_limit", "rate limit", "quota"]) => {
+            "利用の上限に達しました。少し待ってから送り直してください。"
+        }
+        Some(_) => "サーバーがエラーを返しました。",
+        None => "サーバーが返事の途中でエラーを返しました。",
+    }
+}
+
 fn describe(status: u16, body: &str) -> String {
     let value = serde_json::from_str::<Value>(body).ok();
     if let Some(text) = value.as_ref().and_then(plan_error) {
@@ -39,13 +72,23 @@ fn describe(status: u16, body: &str) -> String {
             error_message(v).or_else(|| v.get("detail").and_then(Value::as_str).map(str::to_owned))
         })
         .unwrap_or_else(|| body.chars().take(300).collect());
-    let hint = match status {
-        401 | 403 => "API キーを確認してください。",
-        404 => "モデルの名前を確認してください。",
-        429 => "利用の上限に達しています。少し待ってから送り直してください。",
-        _ => "",
-    };
-    format!("サーバーがエラーを返しました（{status}）。{hint}{detail}")
+    crate::fault(headline(Some(status), body), format!("{status} {detail}"))
+}
+
+fn broke_off(event: &Value, detail: Option<String>) -> String {
+    let raw = event.to_string();
+    crate::fault(headline(None, &raw), detail.unwrap_or(raw))
+}
+
+fn no_connection(url: &str, e: impl std::fmt::Display) -> String {
+    crate::fault(
+        "サーバーに接続できませんでした。ネットワークとサーバーの URL を確かめてください。",
+        format!("{url}: {e}"),
+    )
+}
+
+fn unreadable(e: impl std::fmt::Display) -> String {
+    crate::fault("返事を読めませんでした。もう一度送ってください。", e)
 }
 
 fn plan_error(value: &Value) -> Option<String> {
@@ -72,9 +115,7 @@ pub fn post_json_with(
     for (name, value) in headers {
         request = request.header(*name, value);
     }
-    let mut response = request
-        .send_json(body)
-        .map_err(|e| format!("{url} に接続できませんでした: {e}"))?;
+    let mut response = request.send_json(body).map_err(|e| no_connection(url, e))?;
     let status = response.status().as_u16();
     let stream = response
         .headers()
@@ -85,10 +126,7 @@ pub fn post_json_with(
         let reader = std::io::BufReader::new(response.body_mut().as_reader());
         return read_events(reader, on_text);
     }
-    let text = response
-        .body_mut()
-        .read_to_string()
-        .map_err(|e| format!("返事を読めませんでした: {e}"))?;
+    let text = response.body_mut().read_to_string().map_err(unreadable)?;
     if !(200..300).contains(&status) {
         return Err(describe(status, &text));
     }
@@ -216,11 +254,15 @@ impl Assembled {
                 .and_then(|i| self.message["content"].get_mut(i));
             let Some(block) = block else { continue };
             let name = block["name"].as_str().unwrap_or_default().to_owned();
-            block["input"] = match serde_json::from_str(&text) {
-                Ok(input) => input,
-                Err(_) if cut || text.trim().is_empty() => json!({}),
-                Err(e) => return Err(format!("ツール {name} の引数が JSON として読めません: {e}")),
-            };
+            block["input"] =
+                match serde_json::from_str(&text) {
+                    Ok(input) => input,
+                    Err(_) if cut || text.trim().is_empty() => json!({}),
+                    Err(e) => return Err(crate::fault(
+                        "AI の返事のツールの呼び出しを読めませんでした。もう一度送ってください。",
+                        format!("{name}: {e}"),
+                    )),
+                };
         }
         Ok(std::mem::take(&mut self.message))
     }
@@ -321,12 +363,7 @@ fn read_events(reader: impl std::io::BufRead, on_text: &dyn Fn(&str)) -> Result<
             return None;
         }
         if kind.is_none() && event.get("error").is_some() {
-            return Some(Err(format!(
-                "サーバーが返事の途中でエラーを返しました。{}",
-                error_message(&event).unwrap_or_default()
-            )
-            .trim_end()
-            .to_owned()));
+            return Some(Err(broke_off(&event, error_message(&event))));
         }
         if let Some(kind) =
             kind.filter(|k| k.starts_with("message_") || k.starts_with("content_block_"))
@@ -360,34 +397,24 @@ fn read_events(reader: impl std::io::BufRead, on_text: &dyn Fn(&str)) -> Result<
             Some("response.failed") => {
                 let response = event.get("response").cloned().unwrap_or(Value::Null);
                 Some(Err(plan_error(&response).unwrap_or_else(|| {
-                    format!(
-                        "サーバーが返事の途中でエラーを返しました。{}",
-                        error_message(&response).unwrap_or_default()
-                    )
-                    .trim_end()
-                    .to_owned()
+                    broke_off(&response, error_message(&response))
                 })))
             }
             Some("error") => Some(Err(plan_error(&json!({"error": event.clone()}))
                 .or_else(|| plan_error(&event))
                 .unwrap_or_else(|| {
-                    format!(
-                        "サーバーが返事の途中でエラーを返しました。{}",
-                        event
-                            .get("message")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned)
-                            .or_else(|| error_message(&event))
-                            .unwrap_or_default()
-                    )
-                    .trim_end()
-                    .to_owned()
+                    let detail = event
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                        .or_else(|| error_message(&event));
+                    broke_off(&event, detail)
                 }))),
             _ => None,
         }
     };
     for line in reader.lines() {
-        let line = line.map_err(|e| format!("返事を読めませんでした: {e}"))?;
+        let line = line.map_err(unreadable)?;
         if line.is_empty() {
             if !data.is_empty() {
                 if let Some(done) = handle(&data) {
@@ -418,12 +445,9 @@ pub fn post_form(url: &str, pairs: &[(&str, String)]) -> Result<(u16, Value), St
         .post(url)
         .header("content-type", "application/x-www-form-urlencoded")
         .send(crate::chatgpt::form_encode(pairs))
-        .map_err(|e| format!("{url} に接続できませんでした: {e}"))?;
+        .map_err(|e| no_connection(url, e))?;
     let status = response.status().as_u16();
-    let text = response
-        .body_mut()
-        .read_to_string()
-        .map_err(|e| format!("返事を読めませんでした: {e}"))?;
+    let text = response.body_mut().read_to_string().map_err(unreadable)?;
     if text.trim().is_empty() {
         return Ok((status, Value::Null));
     }
@@ -442,14 +466,9 @@ pub fn get_text(url: &str, headers: &[(&str, String)]) -> Result<String, String>
     for (name, value) in headers {
         request = request.header(*name, value);
     }
-    let mut response = request
-        .call()
-        .map_err(|e| format!("{url} に接続できませんでした: {e}"))?;
+    let mut response = request.call().map_err(|e| no_connection(url, e))?;
     let status = response.status().as_u16();
-    let text = response
-        .body_mut()
-        .read_to_string()
-        .map_err(|e| format!("返事を読めませんでした: {e}"))?;
+    let text = response.body_mut().read_to_string().map_err(unreadable)?;
     if !(200..300).contains(&status) {
         return Err(describe(status, &text));
     }
@@ -461,14 +480,9 @@ pub fn probe(url: &str, headers: &[(&str, String)]) -> Result<(u16, String), Str
     for (name, value) in headers {
         request = request.header(*name, value);
     }
-    let mut response = request
-        .call()
-        .map_err(|e| format!("{url} に接続できませんでした: {e}"))?;
+    let mut response = request.call().map_err(|e| no_connection(url, e))?;
     let status = response.status().as_u16();
-    let text = response
-        .body_mut()
-        .read_to_string()
-        .map_err(|e| format!("返事を読めませんでした: {e}"))?;
+    let text = response.body_mut().read_to_string().map_err(unreadable)?;
     Ok((status, text))
 }
 
@@ -601,9 +615,24 @@ mod tests {
             json!({"type": "message_start", "message": {"content": []}}),
             json!({"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}),
         ]);
-        assert!(read_events(failed.as_bytes(), &|_| {})
-            .unwrap_err()
-            .contains("Overloaded"));
+        let error = read_events(failed.as_bytes(), &|_| {}).unwrap_err();
+        assert_eq!(
+            crate::brief(&error),
+            "サーバーが混み合っています。少し待ってから送り直してください。"
+        );
+        assert!(error.contains("Overloaded"));
+        let too_long = events(&[
+            json!({"type": "error", "error": {"code": "context_length_exceeded", "message": "q7xk2mvp"}}),
+        ]);
+        let error = read_events(too_long.as_bytes(), &|_| {}).unwrap_err();
+        assert_eq!(crate::brief(&error), TOO_LONG);
+        assert!(error.ends_with("q7xk2mvp"));
+        let other = format!("data: {}\n\n", json!({"error": {"message": "y9fz3wqd"}}));
+        let error = read_events(other.as_bytes(), &|_| {}).unwrap_err();
+        assert_eq!(
+            crate::brief(&error),
+            "サーバーが返事の途中でエラーを返しました。"
+        );
         let broken = events(&[
             json!({"type": "message_start", "message": {"content": []}}),
             json!({"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": "t", "name": "add_task", "input": {}}}),
@@ -611,9 +640,12 @@ mod tests {
             json!({"type": "message_delta", "delta": {"stop_reason": "tool_use"}}),
             json!({"type": "message_stop"}),
         ]);
-        assert!(read_events(broken.as_bytes(), &|_| {})
-            .unwrap_err()
-            .contains("add_task"));
+        let error = read_events(broken.as_bytes(), &|_| {}).unwrap_err();
+        assert_eq!(
+            crate::brief(&error),
+            "AI の返事のツールの呼び出しを読めませんでした。もう一度送ってください。"
+        );
+        assert!(error.contains("add_task"));
         let early = events(&[json!({"type": "message_start", "message": {"content": []}})]);
         assert!(read_events(early.as_bytes(), &|_| {})
             .unwrap_err()
@@ -640,21 +672,52 @@ mod tests {
     }
 
     #[test]
-    fn error_statuses_carry_the_reason_and_a_hint() {
+    fn error_statuses_show_a_short_reason_and_keep_the_detail_below() {
         let (url, server) = serve(
             "401 Unauthorized",
-            r#"{"type":"error","error":{"message":"invalid x-api-key"}}"#,
+            r#"{"type":"error","error":{"message":"q7xk2mvp"}}"#,
         );
         let error = post_json(&url, &[], &serde_json::json!({})).unwrap_err();
         server.join().unwrap();
-        assert!(error.contains("401"));
-        assert!(error.contains("API キーを確認してください"));
-        assert!(error.contains("invalid x-api-key"));
+        assert_eq!(
+            crate::brief(&error),
+            "API キーが通りませんでした。「設定」で API キーを確かめてください。"
+        );
+        assert!(error.ends_with("401 q7xk2mvp"));
 
-        let (url, server) = serve("404 Not Found", "nothing here");
+        let (url, server) = serve("404 Not Found", "y9fz3wqd");
         let error = get_text(&url, &[]).unwrap_err();
         server.join().unwrap();
-        assert!(error.contains("404") && error.contains("nothing here"));
+        assert_eq!(
+            crate::brief(&error),
+            "モデルが見つかりませんでした。「設定」でモデルを確かめてください。"
+        );
+        assert!(error.ends_with("404 y9fz3wqd"));
+
+        for (status, body, headline) in [
+            (
+                429,
+                "k3vn8rtc",
+                "利用の上限に達しました。少し待ってから送り直してください。",
+            ),
+            (
+                503,
+                "k3vn8rtc",
+                "サーバーが応答できませんでした。少し待ってから送り直してください。",
+            ),
+            (
+                400,
+                r#"{"error":{"code":"context_length_exceeded","message":"k3vn8rtc"}}"#,
+                TOO_LONG,
+            ),
+            (400, "k3vn8rtc", "サーバーがエラーを返しました。"),
+        ] {
+            assert_eq!(
+                crate::brief(&describe(status, body)),
+                headline,
+                "{status} {body}"
+            );
+        }
     }
 
     #[test]
@@ -753,7 +816,12 @@ mod tests {
             .unwrap()
             .port();
         let url = format!("http://127.0.0.1:{port}/");
-        assert!(get_text(&url, &[]).unwrap_err().contains(&url));
+        let error = get_text(&url, &[]).unwrap_err();
+        assert_eq!(
+            crate::brief(&error),
+            "サーバーに接続できませんでした。ネットワークとサーバーの URL を確かめてください。"
+        );
+        assert!(error.contains(&url));
     }
 
     #[test]

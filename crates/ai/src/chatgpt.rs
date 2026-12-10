@@ -111,8 +111,9 @@ impl Account {
         let Some(text) = store.read(ENTRY, WHAT)? else {
             return Ok(None);
         };
-        let value: Value = serde_json::from_str(&text)
-            .map_err(|e| format!("保存されている ChatGPT のサインインを読めませんでした: {e}"))?;
+        let value: Value = serde_json::from_str(&text).map_err(|e| {
+            crate::fault("保存されている ChatGPT のサインインを読めませんでした。", e)
+        })?;
         Self::from_json(&value)
             .map(Some)
             .ok_or_else(|| "保存されている ChatGPT のサインインの形が正しくありません".into())
@@ -330,7 +331,7 @@ pub fn access_token(store: &dyn KeyStore, form: &FormFn) -> Result<String, Strin
             ("resource", RESOURCE.into()),
         ],
     )
-    .map_err(|e| format!("ChatGPT のトークンを更新できませんでした: {e}"))?;
+    .map_err(|e| format!("ChatGPT のトークンを更新できませんでした。{e}"))?;
     if !(200..300).contains(&status) {
         let (code, detail) = oauth_error(&body);
         if DEAD_REFRESH.contains(&code.as_str()) || code == "invalid_client" {
@@ -342,11 +343,10 @@ pub fn access_token(store: &dyn KeyStore, form: &FormFn) -> Result<String, Strin
             account.save(store)?;
             return Err(SIGNED_OUT.into());
         }
-        return Err(format!(
-            "ChatGPT のトークンを更新できませんでした（{status}）。{code} {detail}"
-        )
-        .trim_end()
-        .to_owned());
+        return Err(crate::fault(
+            "ChatGPT のトークンを更新できませんでした。もう一度送ってください。",
+            format!("{status} {code} {detail}"),
+        ));
     }
     let access = body
         .get("access_token")
@@ -382,7 +382,7 @@ pub fn models(access_token: &str, get: &GetFn) -> Result<Vec<(String, Option<Str
         &[("authorization", format!("Bearer {access_token}"))],
     )?;
     let value: Value = serde_json::from_str(&text)
-        .map_err(|e| format!("モデルの一覧が JSON として読めません: {e}"))?;
+        .map_err(|e| crate::fault("モデルの一覧を読めませんでした。", e))?;
     parse_models(&value)
 }
 
@@ -416,15 +416,15 @@ pub fn error_text(code: &str, param: Option<&str>) -> Option<String> {
         "subscription_sharing_usage_unavailable" | "subscription_sharing_user_unavailable" => {
             "ChatGPT のプランが一時的に使えません。少し待ってから送り直してください。".into()
         }
-        "subscription_sharing_unsupported_capability" => format!(
-            "ChatGPT のプランでは使えない指定があります（{}）。",
-            param.unwrap_or("不明")
+        "subscription_sharing_unsupported_capability" => crate::fault(
+            "ChatGPT のプランでは使えない指定があります。「設定」のモデルと考える深さを確かめてください。",
+            param.unwrap_or_default(),
         ),
         "subscription_sharing_invalid_user" => SIGNED_OUT.into(),
         "subscription_sharing_route_not_supported"
         | "chatpass_v2_scope_not_authorized"
         | "chatpass_v2_invalid_authorization_context" => {
-            format!("ChatGPT のプランでの呼び出しが受け付けられませんでした（{code}）。")
+            crate::fault("ChatGPT のプランでの呼び出しが受け付けられませんでした。", code)
         }
         _ => return None,
     })

@@ -164,16 +164,14 @@ fn get_json(probe: Probe, url: &str, key: &str) -> Result<Value, String> {
             .as_ref()
             .and_then(error_message)
             .unwrap_or_else(|| text.chars().take(300).collect());
-        let hint = if matches!(status, 401 | 403) {
-            "API キーを確認してください。"
+        let headline = if matches!(status, 401 | 403) {
+            "AI のサーバーが API キーを受け付けませんでした。「設定」で API キーを確かめてください。"
         } else {
-            ""
+            "AI のサーバーがエラーを返しました。"
         };
-        return Err(format!(
-            "{url} がエラーを返しました（{status}）。{hint}{detail}"
-        ));
+        return Err(crate::fault(headline, format!("{url} {status} {detail}")));
     }
-    value.ok_or_else(|| format!("{url} の返事が JSON として読めません"))
+    value.ok_or_else(|| crate::fault("AI のサーバーの返事を読めませんでした。", url))
 }
 
 fn efforts_of(values: Option<&Value>) -> Vec<String> {
