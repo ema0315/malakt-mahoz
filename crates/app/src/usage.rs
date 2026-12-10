@@ -209,6 +209,31 @@ pub fn init(config: AiConfig, cx: &mut App) {
     cx.set_global(SharedUsage(usage));
 }
 
+pub fn start(cx: &mut App) {
+    let Some(usage) = present(cx) else {
+        return;
+    };
+    let plans = signed_plans(&usage.read(cx).config);
+    usage.update(cx, |usage, cx| {
+        for plan in plans {
+            usage.ensure(Billing::Plan(plan), cx);
+        }
+    });
+}
+
+fn signed_plans(config: &AiConfig) -> Vec<Plan> {
+    [Plan::ChatGpt, Plan::Cursor, Plan::Go]
+        .into_iter()
+        .filter(|plan| {
+            let provider = plan.provider();
+            keys::lookup(&*config.keys, provider, |n| (config.env)(n))
+                .ok()
+                .flatten()
+                .is_some_and(|(_, source)| billing(provider, Some(source)) == Billing::Plan(*plan))
+        })
+        .collect()
+}
+
 pub fn shared(cx: &App) -> Entity<Usage> {
     cx.global::<SharedUsage>().0.clone()
 }
@@ -494,12 +519,20 @@ fn ring(percent: f64, cx: &App) -> AnyElement {
         .relative()
         .size(px(16.))
         .child(crate::clock::thin_ring(
-            (percent / 100.).clamp(0., 1.) as f32,
+            left_fraction(percent),
             color,
             theme.muted,
             px(2.5),
         ))
         .into_any_element()
+}
+
+fn left_text(used: f64) -> String {
+    format!("残り {:.0}%", (100. - used).clamp(0., 100.))
+}
+
+fn left_fraction(used: f64) -> f32 {
+    ((100. - used) / 100.).clamp(0., 1.) as f32
 }
 
 fn tone(percent: f64, cx: &App) -> Hsla {
@@ -539,8 +572,9 @@ pub fn pill(provider: Provider, key: &KeyState, cx: &mut App) -> Option<AnyEleme
         Billing::Plan(plan) => {
             let meter = shown.meter(plan);
             let percent = meter.map_or(0., Meter::peak);
+            let left = left_text(percent);
             let label = match meter {
-                Some(_) => format!("使用量 {percent:.0}%"),
+                Some(_) => format!("使用量 {left}"),
                 None => "使用量".into(),
             };
             let face = div()
@@ -554,7 +588,7 @@ pub fn pill(provider: Provider, key: &KeyState, cx: &mut App) -> Option<AnyEleme
                             .mono_font(cx)
                             .text_xs()
                             .text_color(cx.theme().muted_foreground)
-                            .child(format!("{percent:.0}%")),
+                            .child(left.clone()),
                     )
                 })
                 .into_any_element();
@@ -627,7 +661,7 @@ fn tip_lines(billing: Billing, usage: &Usage) -> Vec<(String, Option<String>)> {
                     .iter()
                     .map(|w| {
                         (
-                            format!("{} {:.0}%", w.label, w.percent),
+                            format!("{} {}", w.label, left_text(w.percent)),
                             w.resets_at.map(|at| reset_label(at, now)),
                         )
                     })
@@ -719,7 +753,7 @@ fn bar(percent: f64, cx: &App) -> Div {
                 .h_full()
                 .rounded_full()
                 .bg(tone(percent, cx))
-                .w(relative((percent / 100.).clamp(0., 1.) as f32)),
+                .w(relative(left_fraction(percent))),
         )
 }
 
@@ -862,7 +896,7 @@ fn panel(provider: Provider, billing: Billing, cx: &App) -> AnyElement {
                 body = body.child(
                     div()
                         .id(("ai-usage-window", ix))
-                        .aria_label(format!("{} {:.0}%", window.label, window.percent))
+                        .aria_label(format!("{} {}", window.label, left_text(window.percent)))
                         .flex()
                         .flex_col()
                         .gap_1p5()
@@ -872,7 +906,7 @@ fn panel(provider: Provider, billing: Billing, cx: &App) -> AnyElement {
                                 .flex()
                                 .gap_2()
                                 .child(reset)
-                                .child(number(format!("{:.0}%", window.percent), cx)),
+                                .child(number(left_text(window.percent), cx)),
                             cx,
                         ))
                         .child(bar(window.percent, cx))
