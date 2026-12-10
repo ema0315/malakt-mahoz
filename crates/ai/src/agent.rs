@@ -354,6 +354,30 @@ pub fn shell_work_refusal(cli: Cli) -> String {
     )
 }
 
+pub const LONE_SPLIT: &str = "bot_id を省いた ask_bot（分けて実行）は、1 回の返事で 2 つ以上の対象に分けるときだけ動きます。この作業は分けずに、この会話で自分でツールを呼んで、すぐに実行してください。";
+
+fn is_split(call: &crate::wire::ToolCall, own_bot: &str) -> bool {
+    let text = |key: &str| {
+        call.args
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+    };
+    call.name == ASK_BOT
+        && text("chat_id").is_empty()
+        && (text("bot_id").is_empty() || text("bot_id") == own_bot)
+}
+
+pub fn lone_split(calls: &[crate::wire::ToolCall], own_bot: &str) -> Option<usize> {
+    let mut splits = calls
+        .iter()
+        .enumerate()
+        .filter(|(_, call)| is_split(call, own_bot));
+    let (first, _) = splits.next()?;
+    splits.next().is_none().then_some(first)
+}
+
 pub fn brief(bot: &str, instructions: &str, rules: &str) -> String {
     let (instructions, rules) = (instructions.trim(), rules.trim());
     if instructions.is_empty() && rules.is_empty() {
@@ -756,6 +780,40 @@ mod tests {
         assert!(text.contains("terminal でターミナルを開き"), "{text}");
         assert!(text.contains("run_agents の jobs"), "{text}");
         assert!(text.contains("agent は claude"), "{text}");
+    }
+
+    #[test]
+    fn only_a_split_into_two_or_more_conversations_runs() {
+        use crate::wire::ToolCall;
+        let call = |name: &str, args: Value| ToolCall {
+            id: "q7xk2mvp".into(),
+            name: name.into(),
+            args,
+        };
+        let split = |message: &str| call(ASK_BOT, serde_json::json!({"message": message}));
+        let lone = [
+            call("read_artifact", serde_json::json!({"id": "z3k8w"})),
+            split("吾輩は猫である"),
+        ];
+        assert_eq!(lone_split(&lone, "b7m2q"), Some(1));
+        let own = [call(
+            ASK_BOT,
+            serde_json::json!({"bot_id": "b7m2q", "message": "名前はまだ無い"}),
+        )];
+        assert_eq!(lone_split(&own, "b7m2q"), Some(0));
+        let two = [split("吾輩は猫である"), split("名前はまだ無い")];
+        assert_eq!(lone_split(&two, "b7m2q"), None);
+        let other = [call(
+            ASK_BOT,
+            serde_json::json!({"bot_id": "r4v9x", "message": "吾輩は猫である"}),
+        )];
+        assert_eq!(lone_split(&other, "b7m2q"), None);
+        let follow = [call(
+            ASK_BOT,
+            serde_json::json!({"chat_id": "p2d6n", "message": "名前はまだ無い"}),
+        )];
+        assert_eq!(lone_split(&follow, "b7m2q"), None);
+        assert!(LONE_SPLIT.contains("自分でツールを呼んで"));
     }
 
     fn run(cli: Cli, resume: bool) -> Run {

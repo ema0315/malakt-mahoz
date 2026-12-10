@@ -11051,6 +11051,33 @@ fn a_bot_splits_its_work_into_conversations_of_its_own(cx: &mut TestAppContext) 
     );
 }
 
+#[gpui_kit::test]
+fn a_bot_does_a_single_piece_of_work_itself_instead_of_splitting_it(cx: &mut TestAppContext) {
+    let (world, window, _view, pane) = chat(cx, "k");
+    world.tool("a1", "ask_bot", json!({"message": "吾輩は猫である"}));
+    world.reply(text_reply("名前はまだ無い。"));
+    say(cx, window, &pane, "吾輩は猫である");
+    wait(cx, "どこで生れたか", |s| !s.busy);
+    assert!(read(cx, |s| s.parallel.is_empty()));
+    let items = read(cx, |s| s.items.clone());
+    assert!(
+        items.contains(&Item::Tool {
+            summary: "分けて実行: 吾輩は猫である".into(),
+            state: ToolState::Failed(malakt_ai::agent::LONE_SPLIT.into())
+        }),
+        "{items:?}"
+    );
+    assert_eq!(
+        items.last(),
+        Some(&Item::Assistant("名前はまだ無い。".into()))
+    );
+    let sent = world.sent();
+    assert_eq!(sent.len(), 2);
+    assert!(sent[1].2["messages"]
+        .to_string()
+        .contains("自分でツールを呼んで"));
+}
+
 #[cfg(unix)]
 #[gpui_kit::test]
 fn bots_asked_in_one_reply_run_at_the_same_time(cx: &mut TestAppContext) {
