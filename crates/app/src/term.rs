@@ -212,6 +212,8 @@ pub struct Terms {
     pub(crate) previews: std::collections::HashMap<u64, crate::browser::Preview>,
     pub(crate) preview_gen: u64,
     pub(crate) saves_after_preview: std::collections::HashMap<(u64, u64), Vec<(u64, PathBuf)>>,
+    pub net: crate::artifact_net::Net,
+    pub(crate) net_waiting: Vec<crate::artifact_net::Waiting>,
 }
 
 pub struct SharedTerms(pub Entity<Terms>);
@@ -324,8 +326,11 @@ impl Terms {
             previews: Default::default(),
             preview_gen: 0,
             saves_after_preview: Default::default(),
+            net: Default::default(),
+            net_waiting: Vec::new(),
         };
         if !remote {
+            terms.reload_net(cx);
             terms.restore_pages(cx);
             terms.restore_task_side(cx);
             terms.settle_active();

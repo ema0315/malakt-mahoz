@@ -1226,6 +1226,13 @@ impl Terms {
         let Some(engine) = page.engine.clone().filter(|_| same) else {
             return;
         };
+        if let Some((call, fetch)) = crate::artifact_net::fetch_asked(asked) {
+            let Some(artifact) = crate::artifact::id_in(from) else {
+                return;
+            };
+            self.net_fetch(id, artifact, call, fetch, cx);
+            return;
+        }
         let script = if let Some((call, text)) = crate::artifact::copy_asked(asked) {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
             Some(crate::artifact::copied(call))
@@ -1960,6 +1967,7 @@ impl Terms {
         if !self.pages.iter().any(|p| crate::artifact::is_page(&p.url)) {
             return;
         }
+        self.reload_net(cx);
         let mut failed = None;
         {
             let store = &self.db.read(cx).store;
@@ -3137,6 +3145,7 @@ pub struct BrowserPane {
     find: Entity<FindBar>,
     print: Entity<PrintDialog>,
     downloads: Entity<crate::downloads_ui::DownloadsBubble>,
+    net: Entity<crate::artifact_net_view::NetView>,
     shown: Option<(u64, String)>,
     select_bar_on_up: bool,
     side: Option<Entity<crate::state::MainView>>,
@@ -3170,6 +3179,13 @@ impl BrowserPane {
                 cx,
             )
         });
+        let net = cx.new(|cx| {
+            crate::artifact_net_view::NetView::new(
+                |cx| term::shared(cx).read(cx).active_page().map(|p| p.id),
+                window,
+                cx,
+            )
+        });
         let focus = cx.focus_handle();
         let here = window.window_handle().window_id();
         terms.update(cx, |terms, _| terms.note_browser_focus(here, &focus));
@@ -3188,6 +3204,7 @@ impl BrowserPane {
             find,
             print,
             downloads,
+            net,
             shown: None,
             select_bar_on_up: false,
             side: None,
@@ -4954,6 +4971,7 @@ impl Render for BrowserPane {
                     })),
                 )
             }))
+            .children(crate::artifact_net_view::toolbar_button(&self.net, cx))
             .children(crate::downloads_ui::toolbar_button(&self.downloads, cx))
             .children(crate::extensions::supported(cx).then(|| {
                 div().flex_none().child(
@@ -5062,6 +5080,7 @@ impl Render for BrowserPane {
             .min_w_0()
             .bg(theme.background)
             .child(toolbar)
+            .child(self.net.clone())
             .child(self.find.clone())
             .child(
                 div()

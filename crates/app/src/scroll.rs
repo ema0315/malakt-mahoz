@@ -192,6 +192,7 @@ mod tests {
         ("app_look_view.rs", include_str!("app_look_view.rs")),
         ("chats_pane.rs", include_str!("chats_pane.rs")),
         ("autoscroll.rs", include_str!("autoscroll.rs")),
+        ("artifact_net_view.rs", include_str!("artifact_net_view.rs")),
     ];
 
     fn code(source: &str) -> Vec<(usize, &str)> {

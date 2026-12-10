@@ -184,6 +184,25 @@ pub enum Cmd {
         group: u64,
         collapsed: bool,
     },
+    NetDecide {
+        artifact: String,
+        origin: String,
+        allowed: bool,
+        cert: Option<String>,
+    },
+    NetForget {
+        artifact: String,
+        origin: String,
+    },
+    NetAddCert {
+        id: String,
+        name: String,
+        path: String,
+        password: String,
+    },
+    NetRemoveCert {
+        id: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -281,7 +300,8 @@ macro_rules! plain_fields {
             closed_pages,
             focus_ai,
             print_pdf,
-            print_setup
+            print_setup,
+            net
         )
     };
 }
@@ -517,6 +537,20 @@ impl ipc::Shared for Terms {
             Cmd::SetGroupCollapsed { group, collapsed } => {
                 self.set_group_collapsed(group, collapsed, cx)
             }
+            Cmd::NetDecide {
+                artifact,
+                origin,
+                allowed,
+                cert,
+            } => self.net_decide(&artifact, &origin, allowed, cert, cx),
+            Cmd::NetForget { artifact, origin } => self.net_forget(&artifact, &origin, cx),
+            Cmd::NetAddCert {
+                id,
+                name,
+                path,
+                password,
+            } => self.net_add_cert(&id, &name, &path, &password, cx),
+            Cmd::NetRemoveCert { id } => self.net_remove_cert(&id, cx),
             Cmd::Input { tab, run, out } => {
                 let Some(out) = out.out() else {
                     return;
