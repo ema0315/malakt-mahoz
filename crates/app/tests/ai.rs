@@ -15454,3 +15454,43 @@ fn a_conversation_over_the_window_is_shortened_and_the_pool_keeps_every_word(
     assert_eq!(read(cx, |s| s.context_meter()), Some(meter));
     assert_eq!(read(cx, |s| s.pool_turns().len()), 14);
 }
+
+#[gpui_kit::test]
+fn editing_a_long_message_shows_every_line_in_the_bubble(cx: &mut TestAppContext) {
+    let (world, window, _view, pane) = chat(cx, "sk-ant-1");
+    ui(cx, window, |window, _| window.activate_window());
+    world.reply(text_reply("q7xk2mvp"));
+    let long = vec!["名前はまだ無い。"; 30].join("\n");
+    say(cx, window, &pane, &long);
+    wait(cx, "q7xk2mvp", |s| !s.busy);
+    assert_eq!(
+        read(cx, |s| s.items[0].clone()),
+        Item::User(long.clone().into())
+    );
+    click(cx, window, ("ai-edit", 0usize));
+    for scale in [1., 1.25, 1.5, 2.] {
+        cx.simulate_window_scale(window, scale);
+        cx.run_until_parked();
+        let (mut bubble, mut field, mut line) = (None, None, px(0.));
+        ui(cx, window, |window, _| {
+            line = window.rem_size() * (0.875 * 1.625);
+            bubble = Some(window.find(("ai-user", 0usize)).bounds());
+            field = Some(
+                window
+                    .within(("ai-user-edit", 0usize))
+                    .find("input-state")
+                    .bounds(),
+            );
+        });
+        let (bubble, field) = (bubble.unwrap(), field.unwrap());
+        assert!(
+            field.size.height >= line * 30. - px(1.),
+            "{scale} {field:?} {line:?}"
+        );
+        assert!(
+            field.bottom() <= bubble.bottom(),
+            "{scale} {field:?} {bubble:?}"
+        );
+    }
+    round_corners_show_what_is_around(cx, window, "ai-user-edit");
+}
