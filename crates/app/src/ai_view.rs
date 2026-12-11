@@ -861,7 +861,7 @@ impl AiPane {
         let edit_input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .submit_on_enter(true)
-                .auto_grow(1, 12)
+                .auto_grow(1, usize::MAX)
         });
         let settings = cx.new(|cx| crate::ai_settings::AiSettings::new(window, cx));
         settings.update(cx, |settings, cx| settings.follow(session.clone(), cx));
@@ -4434,23 +4434,27 @@ impl AiPane {
                             .child(
                                 div()
                                     .min_w(px(24.))
-                                    .line_height(relative(EDIT_LINE_HEIGHT))
+                                    .h_0()
+                                    .overflow_hidden()
                                     .opacity(0.)
                                     .child(SharedString::from(format!("{value}\u{200b}"))),
                             )
                             .child(
                                 div()
                                     .id(("ai-user-edit", ix))
-                                    .absolute()
-                                    .top(px(1.))
-                                    .bottom_0()
-                                    .left(px(6.))
-                                    .right(px(-4.))
+                                    .mt(px(-7.))
+                                    .mb(px(-7.))
+                                    .ml(px(-7.))
+                                    .mr(px(-23.))
                                     .child(
-                                        Textarea::new(&self.edit_input).appearance(false).text_sm(),
+                                        Textarea::new(&self.edit_input)
+                                            .appearance(false)
+                                            .text_sm()
+                                            .line_height(relative(EDIT_LINE_HEIGHT)),
                                     )
                                     .test_support(),
                             )
+                            .test_support()
                             .on_action({
                                 let pane = pane.clone();
                                 move |_: &crate::Dismiss, window, cx| {
