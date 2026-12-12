@@ -607,3 +607,128 @@ fn bulk_change_on_filtered_list_touches_only_shown_tasks_and_undoes_once() {
     assert_eq!(s.task(&a2.id).unwrap(), before[1]);
     assert_eq!(s.task(&other.id).unwrap(), before[2]);
 }
+
+#[test]
+fn subtasks_keep_their_order_after_an_archive_round_trip() {
+    let mut a = Store::open_in_memory().unwrap();
+    let ws = a.create_workspace(None, "吾輩は猫").unwrap();
+    let parent = a
+        .create_task(Some(&ws.id), &draft("名前はまだ無い"))
+        .unwrap();
+    let mut first_draft = draft("q7xk2mvp");
+    first_draft.parent_id = Some(parent.id.clone());
+    let first = a.create_task(Some(&ws.id), &first_draft).unwrap();
+    let mut second_draft = draft("である");
+    second_draft.parent_id = Some(parent.id.clone());
+    let second = a.create_task(Some(&ws.id), &second_draft).unwrap();
+    a.set_task_order(&[second.id.clone(), first.id.clone()])
+        .unwrap();
+    let order_before: Vec<String> = a
+        .subtasks(&parent.id)
+        .unwrap()
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(order_before, [second.id.clone(), first.id.clone()]);
+
+    let mut zip = Cursor::new(Vec::new());
+    archive::export(&a, &mut zip).unwrap();
+    let mut b = Store::open_in_memory().unwrap();
+    zip.set_position(0);
+    archive::import(&mut b, &mut zip).unwrap();
+
+    let order_after: Vec<String> = b
+        .subtasks(&parent.id)
+        .unwrap()
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(order_after, order_before);
+    assert_eq!(b.task(&parent.id).unwrap(), a.task(&parent.id).unwrap());
+    assert_eq!(b.task(&first.id).unwrap(), a.task(&first.id).unwrap());
+    assert_eq!(b.task(&second.id).unwrap(), a.task(&second.id).unwrap());
+}
+
+#[test]
+fn labels_stay_in_their_workspace_and_come_back_from_an_archive() {
+    let mut a = Store::open_in_memory().unwrap();
+    let home = a.create_workspace(None, "猫である").unwrap();
+    let away = a.create_workspace(None, "名前はまだ無い").unwrap();
+    let mut here = draft("wz5r8kte");
+    here.categories = vec!["b7kq2zt".into(), "a3nw9ph".into()];
+    let here = a.create_task(Some(&home.id), &here).unwrap();
+    let mut elsewhere = draft("どこで生れたか");
+    elsewhere.categories = vec!["zq4lw8rd".into()];
+    a.create_task(Some(&away.id), &elsewhere).unwrap();
+
+    assert_eq!(a.categories(&home.id).unwrap(), ["a3nw9ph", "b7kq2zt"]);
+    assert_eq!(a.categories(&away.id).unwrap(), ["zq4lw8rd"]);
+    let found: Vec<String> = a
+        .tasks(
+            &home.id,
+            &TaskFilter {
+                query: Some("b7kq2zt".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(found, [here.id.clone()]);
+
+    let mut zip = Cursor::new(Vec::new());
+    archive::export(&a, &mut zip).unwrap();
+    let mut b = Store::open_in_memory().unwrap();
+    zip.set_position(0);
+    archive::import(&mut b, &mut zip).unwrap();
+
+    assert_eq!(
+        b.categories(&home.id).unwrap(),
+        a.categories(&home.id).unwrap()
+    );
+    assert_eq!(b.categories(&away.id).unwrap(), ["zq4lw8rd"]);
+    assert_eq!(b.task(&here.id).unwrap().categories, ["a3nw9ph", "b7kq2zt"]);
+}
+
+#[test]
+fn a_task_moved_to_another_workspace_goes_last_and_undo_brings_it_back() {
+    let mut s = Store::open_in_memory().unwrap();
+    let from = s.create_workspace(None, "吾輩は猫である").unwrap();
+    let to = s.create_workspace(None, "名前はまだ無い").unwrap();
+    let mover = s
+        .create_task(Some(&from.id), &draft("とんと見当がつかぬ"))
+        .unwrap();
+    let stay = s
+        .create_task(Some(&from.id), &draft("薄暗いじめじめした所"))
+        .unwrap();
+    s.create_task(Some(&to.id), &draft("ニャーニャー泣いていた"))
+        .unwrap();
+    let before = s.task(&mover.id).unwrap();
+
+    s.undo_mark().unwrap();
+    s.move_task(&mover.id, Some(&to.id)).unwrap();
+    assert_eq!(
+        s.task(&mover.id).unwrap().workspace_id.as_deref(),
+        Some(to.id.as_str())
+    );
+    let titles: Vec<String> = s
+        .tasks(&to.id, &TaskFilter::default())
+        .unwrap()
+        .into_iter()
+        .map(|t| t.title)
+        .collect();
+    assert_eq!(titles, ["ニャーニャー泣いていた", "とんと見当がつかぬ"]);
+    let left: Vec<String> = s
+        .tasks(&from.id, &TaskFilter::default())
+        .unwrap()
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(left, [stay.id.clone()]);
+
+    assert!(s.undo().unwrap());
+    assert_eq!(s.task(&mover.id).unwrap(), before);
+    assert_eq!(s.tasks(&from.id, &TaskFilter::default()).unwrap().len(), 2);
+    assert_eq!(s.tasks(&to.id, &TaskFilter::default()).unwrap().len(), 1);
+}
