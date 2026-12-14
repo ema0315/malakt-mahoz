@@ -2684,12 +2684,8 @@ fn rules_written_in_settings_reach_the_ai(cx: &mut TestAppContext) {
     let first_rule = rules_in(cx, None)[0].id.clone();
     assert!(
         system.ends_with(&format!(
-            "いつも従ってください。\n- 優先度（ID: {first_rule}）"
+            "いつも従ってください。\n- 優先度（ID: {first_rule}）: PR のタスクは優先度を高にする"
         )),
-        "{system}"
-    );
-    assert!(
-        !system.contains("PR のタスクは優先度を高にする"),
         "{system}"
     );
 
@@ -2831,7 +2827,7 @@ fn workspace_rules_reach_the_ai_in_that_workspace(cx: &mut TestAppContext) {
         .to_owned();
     let global = rules_in(cx, None)[0].id.clone();
     assert!(
-        system.ends_with(&format!("- た時（ID: {global}）")),
+        system.ends_with(&format!("- た時（ID: {global}）: た時ばかりは")),
         "{system}"
     );
     let first = world.sent()[0].2["messages"][0]["content"][0]["text"]
@@ -2856,7 +2852,7 @@ fn workspace_rules_reach_the_ai_in_that_workspace(cx: &mut TestAppContext) {
     let own_rule = own[0].id.clone();
     assert!(
         message.ends_with(&format!(
-            "ワークスペース「仕事」のルールの名前です。中身は list_ai_rules に ids を渡して読み、いつも従ってください。\n- 優先度（ID: {own_rule}）"
+            "ワークスペース「仕事」のルールの名前です。中身は list_ai_rules に ids を渡して読み、いつも従ってください。\n- 優先度（ID: {own_rule}）: PR のタスクは優先度を高にする"
         )),
         "{message}"
     );
@@ -15381,6 +15377,9 @@ fn a_chat_compacted_on_request_stays_compacted_when_opened_again(cx: &mut TestAp
     wait(cx, "じめじめした所", |s| !s.busy);
     let sent = world.sent();
     assert_eq!(sent.len(), 5);
+    let note = "この会話のコンテキストの大きさは、前の送信の時点で ";
+    assert!(!sent[0].2["messages"].to_string().contains(note));
+    assert!(sent[1].2["messages"][2].to_string().contains(note));
     let first = |n: usize| sent[n].2["messages"][0]["content"][0]["text"].to_string();
     assert!(first(3).contains("会話が長いので"), "{}", first(3));
     assert_eq!(first(4), first(3));

@@ -706,7 +706,7 @@ fn rules_of_one_workspace_are_written_under_its_name_in_order() {
     assert_eq!(
         workspace_rules(&store, &[ws.as_str()], false, RuleForm::Names).unwrap(),
         format!(
-            "ワークスペース「k4pzw8ne」のルールの名前です。中身は list_ai_rules に ids を渡して読み、いつも従ってください。\n- n1sd4xqo（ID: {}）\n- n2hw0frc（ID: {}）",
+            "ワークスペース「k4pzw8ne」のルールの名前です。中身は list_ai_rules に ids を渡して読み、いつも従ってください。\n- n1sd4xqo（ID: {}）: b1kz7umt\n- n2hw0frc（ID: {}）: b2ev6pyl",
             ids[0], ids[1]
         )
     );

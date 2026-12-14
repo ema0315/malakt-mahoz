@@ -11266,6 +11266,9 @@ impl Session {
                 let (shell, in_tab) = crate::term::command_shell(cx);
                 extra = format!("{}\n{extra}", tools::shell_note(&shell, in_tab));
                 s.turn_shell = shell;
+                if let Some(size) = s.context_meter() {
+                    extra = format!("{}\n{extra}", tools::context_note(&size.text()));
+                }
                 let note = tools::turn_note(&malakt_core::view::now_for_ai(), place, &extra);
                 if let Some(Turn::User(message)) = s.turns.last_mut() {
                     message.push_str(&note);

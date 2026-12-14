@@ -3506,6 +3506,10 @@ pub fn shows_in_shell(summary: &str) -> bool {
             .any(|cli| summary.starts_with(&format!("{} に頼む: ", cli.label())))
 }
 
+pub fn context_note(size: &str) -> String {
+    format!("この会話のコンテキストの大きさは、前の送信の時点で {size} です。")
+}
+
 pub const NOTE_HEAD: &str = "\n\n（アプリからの補足）\n";
 
 pub fn turn_note(now: &str, place: &str, extra: &str) -> String {
@@ -3565,7 +3569,12 @@ pub enum RuleForm {
 
 fn rules_text<'a>(rules: impl IntoIterator<Item = &'a AiRule>, form: RuleForm) -> String {
     let lines = rules.into_iter().map(|r| match form {
-        RuleForm::Names => format!("- {}（ID: {}）", r.name, r.id),
+        RuleForm::Names => format!(
+            "- {}（ID: {}）: {}",
+            r.name,
+            r.id,
+            crate::toolbox::gist(&r.body)
+        ),
         RuleForm::Whole => format!("## {}\n{}", r.name, r.body),
     });
     let gap = match form {
@@ -4832,7 +4841,10 @@ mod tests {
         let team_id = team["id"].as_str().unwrap();
         assert_eq!(
             global_rules(&store, false, RuleForm::Names).unwrap(),
-            format!("- もあとで聞（ID: {}）", global["id"].as_str().unwrap())
+            format!(
+                "- もあとで聞（ID: {}）: た時ばかりは",
+                global["id"].as_str().unwrap()
+            )
         );
         assert_eq!(
             global_rules(&store, false, RuleForm::Whole).unwrap(),
@@ -4849,7 +4861,7 @@ mod tests {
         assert_eq!(
             workspace_rules(&store, &[team_id, team_id], true, RuleForm::Names).unwrap(),
             format!(
-                "ワークスペース「仕事」のルールの名前です。中身は list_ai_rules に ids を渡して読み、いつも従ってください。\n- 新規ルール（ID: {}）",
+                "ワークスペース「仕事」のルールの名前です。中身は list_ai_rules に ids を渡して読み、いつも従ってください。\n- 新規ルール（ID: {}）: PR は優先度を高",
                 local["id"].as_str().unwrap()
             )
         );
