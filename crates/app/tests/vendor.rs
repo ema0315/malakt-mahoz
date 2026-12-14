@@ -914,6 +914,8 @@ impl gpui_kit::Render for Reached {
             .p(px(60.))
             .child(haloed(0xffffff, 1., 0.))
             .child(haloed(0x000000, 3., 4.))
+            .child(haloed(0xff0000, 1.5, 1.5))
+            .child(haloed(0x00ff00, 1.5, 1.51))
     }
 }
 
@@ -944,5 +946,42 @@ fn a_halo_reaches_as_far_as_its_solid_part_and_blur(cx: &mut gpui_kit::TestAppCo
         let icon = width(0x3e63dd);
         assert!((width(0xffffff) - icon - 2.).abs() <= 1., "{scale}");
         assert!((width(0x000000) - icon - 14.).abs() <= 1., "{scale}");
+    }
+}
+
+#[gpui_kit::test]
+fn halos_that_reach_almost_as_far_share_a_shape_and_sit_the_same_around_their_icons(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use gpui_kit::test::TestWindowExt;
+    use gpui_kit::{rgb, AppContext, Hsla, VisualTestContext};
+    let (window, _) = cx.update(|cx| {
+        gpui_kit::open_window(Default::default(), cx, |_, cx| cx.new(|_| Reached)).unwrap()
+    });
+    cx.run_until_parked();
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
+        cx.simulate_window_scale(window, scale);
+        cx.run_until_parked();
+        let mut v = VisualTestContext::from_window(window, cx);
+        let sprites = v.update(|window, cx| {
+            window.render_frame(cx);
+            window.painted_sprites()
+        });
+        let icons: Vec<_> = sprites
+            .iter()
+            .filter(|s| s.color == Hsla::from(rgb(0x3e63dd)))
+            .collect();
+        let offset = |color: u32, icon: &gpui_kit::MonochromeSprite| {
+            let halo = sprites
+                .iter()
+                .find(|s| s.color == Hsla::from(rgb(color)))
+                .unwrap_or_else(|| panic!("{scale} {color:x}"));
+            (halo.bounds.origin - icon.bounds.origin, halo.bounds.size)
+        };
+        assert_eq!(
+            offset(0xff0000, icons[2]),
+            offset(0x00ff00, icons[3]),
+            "{scale}"
+        );
     }
 }

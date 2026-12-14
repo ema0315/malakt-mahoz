@@ -125,7 +125,7 @@ crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 18 か所だけ�
 ふちどりの幅とぼかしを、色と一緒に決められるようにしました（`halo-reach.patch`。`text-halo.patch` のあとに当てる）。
 
 - ふちどりは `TextHalo`（色、塗りつぶす幅 `solid`、その外でぼかして消える幅 `blur`、どちらも論理ピクセル）です。`Styled::text_halo` は `TextHalo` か色を受け取り、色だけのときは `solid` 2、`blur` 2.5 です。色の濃さが、ふちどりの濃さです。
-- ふちどりの形の `AtlasKey::GlyphHalo` と `AtlasKey::SvgHalo` は、塗りつぶす幅とぼかしの幅を 1/8 デバイスピクセルで持ちます。
+- 塗りつぶす幅とぼかしの幅は 1/8 デバイスピクセルに丸めてから使い、ふちどりの形の `AtlasKey::GlyphHalo` と `AtlasKey::SvgHalo` もその値で持ちます。同じ形を使い回すふちどりは、外へ広げる幅も同じです（`crates/app/tests/vendor.rs` の `halos_that_reach_almost_as_far_share_a_shape_and_sit_the_same_around_their_icons`）。
 - テスト用に、ふちどりの上に描いた文字の範囲とふちどりを返す `Window::text_halo_looks` を足しました。`crates/app/tests/vendor.rs` の `a_halo_reaches_as_far_as_its_solid_part_and_blur` と、`crates/app/tests/bot_state.rs` の `every_place_changes_a_text_shadow_only_behind_its_bot` が確かめます。
 
 ドラッグ中にポインターを動かしても、ウィンドウ全体を描き直さないようにできます（`still-drag.patch`）。
