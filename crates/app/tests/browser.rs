@@ -1041,9 +1041,11 @@ fn the_ai_opens_and_reads_a_page(cx: &mut TestAppContext) {
     say(cx, window, &pane, "人間中で一番");
     let (result, failed) = world.last_result();
     assert!(!failed, "{result}");
-    let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
-    assert!(world.fake(tab).visible.get());
-    world.call("read_browser", json!({}), "という考も");
+    let opened: Value = serde_json::from_str(&result).unwrap();
+    let tab = opened["tab"].as_u64().expect("タブが開く");
+    assert_eq!(terms(cx, |t| t.active), None);
+    assert!(!world.fake(tab).visible.get());
+    world.call("read_browser", json!({"tab": tab}), "という考も");
     say(cx, window, &pane, "名前はまだ無いどこで");
     let (result, failed) = world.last_result();
     assert!(!failed, "{result}");
@@ -1121,14 +1123,24 @@ fn the_ai_zooms_the_page(cx: &mut TestAppContext) {
         "とそれは書",
     );
     say(cx, window, &pane, "人間中で一番");
-    let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
-    world.call("browser", json!({"action": "zoom_in"}), "いた事だけは記");
+    let (result, _) = world.last_result();
+    let opened: Value = serde_json::from_str(&result).unwrap();
+    let tab = opened["tab"].as_u64().expect("タブが開く");
+    world.call(
+        "browser",
+        json!({"action": "zoom_in", "tab": tab}),
+        "いた事だけは記",
+    );
     say(cx, window, &pane, "じめした所でニャ");
     let (result, failed) = world.last_result();
     assert!(!failed, "{result}");
     assert!(result.contains("110%"), "{result}");
     assert_eq!(terms(cx, |t| t.page(tab).unwrap().zoom), 1.1);
-    world.call("browser", json!({"action": "zoom_reset"}), "獰悪な種族");
+    world.call(
+        "browser",
+        json!({"action": "zoom_reset", "tab": tab}),
+        "獰悪な種族",
+    );
     say(cx, window, &pane, "だけは記憶し");
     assert_eq!(terms(cx, |t| t.page(tab).unwrap().zoom), 1.0);
 }
@@ -3115,7 +3127,9 @@ fn an_artifact_opens_from_the_reply_and_the_description(cx: &mut TestAppContext)
     );
     say(cx, window, &pane, "かりで");
     let url = malakt_mahoz::artifact::page_url(&id);
-    let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    let tab = terms(cx, |t| t.pages.last().map(|p| p.id)).expect("タブが開く");
+    assert_eq!(terms(cx, |t| t.active), None);
+    cx.update(|cx| browser::pick(tab, cx));
     assert_eq!(terms(cx, |t| t.page(tab).unwrap().url.clone()), url);
     assert_eq!(
         terms(cx, |t| t.page(tab).unwrap().label().to_string()),
@@ -5962,7 +5976,8 @@ fn every_browser_tool_action_works_on_the_tab_it_names(cx: &mut TestAppContext) 
         cx,
         json!({"action": "open", "url": "ij8nrifm.example/q7xk2mvp"}),
     );
-    assert!(reveal);
+    assert!(!reveal);
+    assert_eq!(terms(cx, |t| t.active), Some(first));
     assert_eq!(opened["url"], "https://ij8nrifm.example/q7xk2mvp");
     let second = opened["tab"].as_u64().unwrap();
     ui(cx, window, |_, _| {});
@@ -6851,7 +6866,7 @@ fn an_extension_page_typed_in_the_url_bar_opens_as_it_is() {
 
 #[gpui_kit::test]
 fn the_ai_gathers_the_tabs_of_a_topic_and_closes_the_group(cx: &mut TestAppContext) {
-    let (world, window, _view, pane) = start_chat(cx);
+    let (world, window, view, pane) = start_chat(cx);
     for (url, group) in [
         ("https://q7xk2mvp.example/a", "m3vd8wpa"),
         ("https://q7xk2mvp.example/b", "m3vd8wpa"),
@@ -6866,6 +6881,9 @@ fn the_ai_gathers_the_tabs_of_a_topic_and_closes_the_group(cx: &mut TestAppConte
         let (result, failed) = world.last_result();
         assert!(!failed, "{result}");
     }
+    ui(cx, window, |window, cx| {
+        view.update(cx, |view, cx| view.reveal_shell(window, cx))
+    });
     let groups = terms(cx, |t| {
         t.groups
             .iter()

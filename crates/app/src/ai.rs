@@ -11462,6 +11462,9 @@ impl Session {
                     Ok(output) if call.name == crate::term::bot::TOOL => {
                         crate::term::bot::opened_summary(&call.args, output)
                     }
+                    Ok(output) if call.name == crate::browser::TOOL => {
+                        crate::browser::opened_summary(&call.args, output)
+                    }
                     _ => None,
                 };
                 let resumed = match &output {
@@ -12327,7 +12330,7 @@ impl Session {
             return Ok(result.map_err(ToolError::Failed));
         }
         if name == crate::browser::READ_TOOL {
-            let asked = cx.update(|cx| crate::browser::read_page(&call.args, cx));
+            let asked = crate::browser::read_page(&call.args, cx).await;
             return match asked {
                 Ok(answer) => match answer.recv().await {
                     Ok(text) => Ok(Ok(text)),
