@@ -210,7 +210,7 @@ op set_on_top(on: boolean, window?: OnTopWindow): void;
 @view
 op open_terminal(task_id?: string, shell?: string): void;
 
-@doc("シェルの場所のタブに開くアプリ内ブラウザを操作する。open は url を新しいタブで開いて見せ、同じ場所のタブがあればそれを見せる。list は開いているタブの一覧。show は tab を見せる。navigate は tab で url を開く。back、forward、reload。close は tab を閉じる。open_external は url か tab のページを OS のブラウザで開く。zoom_in / zoom_out はページの拡大率を 1 段変える。zoom_reset は 100% に戻す。tab を省くと、見ているタブ。url に malakt-mahoz://artifact/ID のアーティファクトのリンクを渡すと、そのアーティファクトのページを開く。ページの文字は read_browser で読む。open に group を渡すと、開いたタブをその名前のタブグループに入れ、なければ作る。話題や作業ごとにタブを開くときは、話題の名前を group に渡してまとめる。タブグループの一覧、閉じる、解除は tab_groups でする。")
+@doc("シェルの場所のタブに開くアプリ内ブラウザを操作する。open は url を新しいタブで開き、同じ場所のタブがあればそれを返す。open はユーザーの見ているタブとキーの入力先を変えず、シェルの場所も開かない。ユーザーに見せるときは show を使う。list は開いているタブの一覧。show は tab を見せる。navigate は tab で url を開く。back、forward、reload。close は tab を閉じる。open_external は url か tab のページを OS のブラウザで開く。zoom_in / zoom_out はページの拡大率を 1 段変える。zoom_reset は 100% に戻す。tab を省くと、見ているタブ。url に malakt-mahoz://artifact/ID のアーティファクトのリンクを渡すと、そのアーティファクトのページを開く。ページの文字は read_browser で読む。open に group を渡すと、開いたタブをその名前のタブグループに入れ、なければ作る。話題や作業ごとにタブを開くときは、話題の名前を group に渡してまとめる。タブグループの一覧、閉じる、解除は tab_groups でする。")
 @view
 op browser(
   action:
@@ -241,7 +241,7 @@ op tab_groups(
   color?: "red" | "orange" | "yellow" | "green" | "teal" | "blue" | "purple" | "pink",
 ): void;
 
-@doc("アプリ内ブラウザのページの url、title、ユーザーが選んでいる文字の selection、本文の text を読む。tab を省くと、ユーザーが見ているタブ。ログインが要るページも、ユーザーのログインのまま読める。")
+@doc("アプリ内ブラウザのページの url、title、ユーザーが選んでいる文字の selection、本文の text を読む。tab を省くと、ユーザーが見ているタブ。browser の open で開いたタブは、open が返した tab を渡して読む。ログインが要るページも、ユーザーのログインのまま読める。")
 op read_browser(
   tab?: int32,
 

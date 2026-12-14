@@ -796,6 +796,12 @@ pub(crate) fn chip(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ToolShell {
+    Term(Option<u64>),
+    Page(u64),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Resize {
     Chat,
     Shell,
@@ -2470,13 +2476,17 @@ impl AiPane {
 
     fn show_tool_shell(
         &mut self,
-        term_row: Option<Option<u64>>,
+        row: Option<ToolShell>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match term_row {
-            Some(tab) => {
+        match row {
+            Some(ToolShell::Term(tab)) => {
                 term::bot::pick(tab, cx);
+                self.show_terminal_here(window, cx);
+            }
+            Some(ToolShell::Page(page)) => {
+                crate::browser::pick(page, cx);
                 self.show_terminal_here(window, cx);
             }
             None => self.show_own_shell(window, cx),
@@ -4861,9 +4871,15 @@ impl AiPane {
             .iter()
             .any(|item| state_of(item) == Some(ToolState::Running));
         let term_row = tools.iter().rev().find_map(|item| match item {
-            Item::Tool { summary, .. } => term::bot::summary_tab(summary),
+            Item::Tool { summary, .. } => crate::browser::summary_page(summary)
+                .map(ToolShell::Page)
+                .or_else(|| term::bot::summary_tab(summary).map(ToolShell::Term)),
             _ => None,
         });
+        let (look_icon, look_label) = match term_row {
+            Some(ToolShell::Page(_)) => ("globe", "ブラウザで見る"),
+            _ => ("square-terminal", "ターミナルで見る"),
+        };
         let in_shell = self.mode != PaneMode::Threads
             && tools.iter().any(|item| match item {
                 Item::Tool { summary, .. } => {
@@ -4971,8 +4987,8 @@ impl AiPane {
                     .when(in_shell, |d| {
                         d.child(feel::gloss(
                             button(("ai-tools-shell", start))
-                                .icon(app_icon("square-terminal"))
-                                .tooltip("ターミナルで見る")
+                                .icon(app_icon(look_icon))
+                                .tooltip(look_label)
                                 .ghost()
                                 .xsmall()
                                 .on_click(move |_, window, cx| {
@@ -4999,8 +5015,8 @@ impl AiPane {
                         d.right_menu(move |menu, _, _| {
                             let from = menu_from.clone();
                             menu.item(
-                                PopupMenuItem::new("ターミナルで見る")
-                                    .icon(app_icon("square-terminal"))
+                                PopupMenuItem::new(look_label)
+                                    .icon(app_icon(look_icon))
                                     .on_click(move |_, window, cx| {
                                         let _ = from.update(cx, |this, cx| {
                                             this.show_tool_shell(term_row, window, cx)

@@ -91,6 +91,9 @@ pub enum Cmd {
         url: String,
         task: Option<String>,
     },
+    OpenPageBehind {
+        url: String,
+    },
     Navigate {
         id: u64,
         input: String,
@@ -437,6 +440,9 @@ impl ipc::Shared for Terms {
             }
             Cmd::OpenNewTab { url, task } => {
                 self.open_new_tab_for(&url, task.as_deref(), cx);
+            }
+            Cmd::OpenPageBehind { url } => {
+                self.open_page_behind(&url, cx);
             }
             Cmd::Navigate { id, input } => self.navigate(id, &input, cx),
             Cmd::PageStep { id, step } => self.page_step(id, step, cx),

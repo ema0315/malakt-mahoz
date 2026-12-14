@@ -7515,6 +7515,80 @@ every_place!(
 );
 
 #[cfg(unix)]
+fn opens_a_page_behind_and_shows_it_from_the_tool_row_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    if matches!(spot, Spot::Window | Spot::WindowPane | Spot::Child) {
+        open(cx);
+    }
+    let on = here.cx(cx);
+    let url = "https://q7xk2mvp.example/h3nd8wzr";
+    let view = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let terms = malakt_mahoz::term::shared(cx).read(cx);
+            (terms.active, ai::shared(cx).read(cx).shell_place)
+        })
+    };
+    let before = view(cx);
+
+    world.reply(tool_reply(
+        "b1",
+        "browser",
+        json!({"action": "open", "url": url}),
+    ));
+    world.say_back("吾輩は猫である。");
+    say_here(cx, &here, "名前はまだ無い");
+    until_here(cx, &here, "とんと見当がつかぬ", |s| {
+        if s.pending.is_some() {
+            return false;
+        }
+        !s.busy && !s.items.is_empty()
+    });
+    settle(cx, &on);
+    let page = cx
+        .update(|cx| {
+            malakt_mahoz::term::shared(cx)
+                .read(cx)
+                .pages
+                .iter()
+                .find(|page| page.url == url)
+                .map(|page| page.id)
+        })
+        .expect("ページのタブ");
+    assert_eq!(view(cx), before, "{spot:?}");
+    assert!(
+        cx.update(|cx| malakt_mahoz::term::shared(cx)
+            .read(cx)
+            .order()
+            .contains(&page)),
+        "{spot:?}"
+    );
+    let summary = format!("ブラウザのタブ {page} で開く: {url}");
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    let row = on
+        .update(|cx| {
+            talk.read(cx).items.iter().position(|item| {
+                matches!(item, Item::Tool { summary: shown, .. } if shown.as_ref() == summary)
+            })
+        })
+        .expect("ツールの行");
+
+    click_here(cx, &here, ("ai-tools-shell", row));
+    settle(cx, &on);
+    assert_eq!(
+        cx.update(|cx| malakt_mahoz::term::shared(cx).read(cx).active),
+        Some(page),
+        "{spot:?}"
+    );
+    assert!(found_here(cx, &here, "ai-shell"), "{spot:?}");
+}
+#[cfg(unix)]
+every_place!(
+    every_place_opens_a_page_behind_and_shows_it_from_the_tool_row,
+    opens_a_page_behind_and_shows_it_from_the_tool_row_here
+);
+
+#[cfg(unix)]
 fn continues_the_cli_in_a_terminal_here(cx: &mut TestAppContext, spot: Spot) {
     continues_the_cli(cx, spot, false);
 }

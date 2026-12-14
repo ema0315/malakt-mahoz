@@ -39,6 +39,8 @@ pub const TASK_SIDE_WIDTH: f32 = 420.;
 pub const TASK_SIDE_MIN: f32 = 300.;
 pub const TASK_SIDE_PAGE_MIN: f32 = 320.;
 pub const READ_TOOL: &str = "read_browser";
+
+pub const TOOL: &str = "browser";
 const MAX_READ_CHARS: usize = 20_000;
 const SEARCH: &str = "https://www.google.com/search?q=";
 const SHOT_WAIT: Duration = Duration::from_millis(300);
@@ -874,7 +876,18 @@ impl Terms {
         }) {
             return None;
         }
-        self.add_page(url, task, true, cx)
+        self.add_page(url, task, true, true, cx)
+    }
+
+    pub fn open_page_behind(&mut self, url: &str, cx: &mut Context<Self>) -> Option<u64> {
+        if self.ask_owner(cx, || term::mirror::Cmd::OpenPageBehind {
+            url: url.to_owned(),
+        }) {
+            return None;
+        }
+        let id = self.add_page(url, None, true, false, cx)?;
+        cx.defer(move |cx| warm_page(id, cx));
+        Some(id)
     }
 
     pub fn open_new_tab_for(
@@ -889,7 +902,7 @@ impl Terms {
         }) {
             return None;
         }
-        self.add_page(url, task, false, cx)
+        self.add_page(url, task, false, true, cx)
     }
 
     fn add_page(
@@ -897,6 +910,7 @@ impl Terms {
         url: &str,
         task: Option<&str>,
         reuse: bool,
+        front: bool,
         cx: &mut Context<Self>,
     ) -> Option<u64> {
         self.error = None;
@@ -911,7 +925,9 @@ impl Terms {
                 if let Some(task) = task {
                     page.task = Some(task.to_owned());
                 }
-                self.activate(Some(id), cx);
+                if front {
+                    self.activate(Some(id), cx);
+                }
                 self.save_pages(cx);
                 return Some(id);
             }
@@ -921,9 +937,11 @@ impl Terms {
         let mut page = Page::new(id, url.clone());
         page.task = task.map(str::to_owned);
         self.pages.push(page);
-        self.active = Some(id);
-        self.focus_wanted = false;
-        self.focus_bar = url == BLANK;
+        if front {
+            self.active = Some(id);
+            self.focus_wanted = false;
+            self.focus_bar = url == BLANK;
+        }
         self.save_pages(cx);
         cx.notify();
         Some(id)
@@ -2546,6 +2564,27 @@ impl Terms {
         self.focus_bar = false;
         self.save_pages(cx);
         cx.notify();
+    }
+
+    fn warm(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let size = self
+            .pages
+            .iter()
+            .filter(|p| p.reader.is_none() && !p.popup)
+            .find_map(|p| p.bounds.map(|b| b.size))
+            .unwrap_or(gpui_kit::size(gpui_kit::px(1280.), gpui_kit::px(900.)));
+        let Some(page) = self.page_mut(id) else {
+            return;
+        };
+        if page.engine.is_some() || page.creating || page.error.is_some() {
+            return;
+        }
+        page.creating = true;
+        page.bounds.get_or_insert(Bounds {
+            origin: Point::default(),
+            size,
+        });
+        self.create_engine(id, window, cx);
     }
 
     fn create_engine(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
@@ -5197,7 +5236,7 @@ pub fn run_tool(args: &Value, reveal: &mut bool, cx: &mut App) -> Result<Value, 
         "open" => {
             let url = url_arg()?;
             let id = terms
-                .update(cx, |terms, cx| terms.open_page(url, cx))
+                .update(cx, |terms, cx| terms.open_page_behind(url, cx))
                 .ok_or_else(|| {
                     terms
                         .read(cx)
@@ -5205,7 +5244,6 @@ pub fn run_tool(args: &Value, reveal: &mut bool, cx: &mut App) -> Result<Value, 
                         .as_ref()
                         .map_or("開けませんでした".to_owned(), |e| e.to_string())
                 })?;
-            *reveal = true;
             let group = args
                 .get("group")
                 .and_then(Value::as_str)
@@ -5309,7 +5347,10 @@ pub fn run_tool(args: &Value, reveal: &mut bool, cx: &mut App) -> Result<Value, 
     }
 }
 
-pub fn read_page(args: &Value, cx: &mut App) -> Result<async_channel::Receiver<String>, String> {
+pub async fn read_page(
+    args: &Value,
+    cx: &mut gpui_kit::AsyncApp,
+) -> Result<async_channel::Receiver<String>, String> {
     let tab = match args.get("tab") {
         None | Some(Value::Null) => None,
         Some(v) => Some(
@@ -5321,24 +5362,105 @@ pub fn read_page(args: &Value, cx: &mut App) -> Result<async_channel::Receiver<S
         .get("max_chars")
         .and_then(Value::as_u64)
         .map_or(MAX_READ_CHARS, |n| (n as usize).clamp(500, MAX_READ_CHARS));
-    let terms = term::shared(cx).read(cx);
-    let id = terms.target_page(tab).ok_or_else(|| match tab {
-        Some(tab) => format!("タブ {tab} はありません"),
-        None => {
-            "ブラウザのタブを見ていません。browser の list でタブを調べて、tab を渡してください"
-                .to_owned()
+    let terms = cx.update(|cx| term::shared(cx));
+    let id = terms
+        .read_with(cx, |terms, _| terms.target_page(tab))
+        .ok_or_else(|| match tab {
+            Some(tab) => format!("タブ {tab} はありません"),
+            None => {
+                "ブラウザのタブを見ていません。browser の list でタブを調べて、tab を渡してください"
+                    .to_owned()
+            }
+        })?;
+    let mut waited = Duration::ZERO;
+    let (engine, loading) = loop {
+        let (engine, loading, error, creating) = terms
+            .read_with(cx, |terms, _| {
+                terms.page(id).map(|p| {
+                    (
+                        p.engine.clone(),
+                        p.loading,
+                        p.error.clone(),
+                        p.creating || terms.building,
+                    )
+                })
+            })
+            .ok_or("ページを読む前に、タブが閉じられました")?;
+        if let Some(engine) = engine {
+            break (engine, loading);
         }
-    })?;
-    let page = terms.page(id).ok_or("タブがありません")?;
-    let engine = page.engine.clone().ok_or_else(|| {
-        format!("タブ {id} はまだ表示していません。browser の show で表示してから読んでください")
-    })?;
+        if let Some(error) = error {
+            return Err(error.to_string());
+        }
+        if waited >= READER_WAIT {
+            return Err(format!("タブ {id} のページを開けませんでした"));
+        }
+        if !creating {
+            cx.update(|cx| warm_page(id, cx));
+        }
+        cx.background_executor().timer(READER_STEP).await;
+        waited += READER_STEP;
+    };
     let (tx, rx) = async_channel::bounded(1);
-    let loading = page.loading;
     engine.read(Box::new(move |raw: String| {
         let _ = tx.try_send(page_text(id, &raw, loading, max));
     }))?;
     Ok(rx)
+}
+
+pub fn opened_summary(args: &Value, output: &str) -> Option<String> {
+    if args.get("action").and_then(Value::as_str) != Some("open") {
+        return None;
+    }
+    let opened = serde_json::from_str::<Value>(output).ok()?;
+    let id = opened.get("tab")?.as_u64()?;
+    let url = opened
+        .get("url")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    Some(format!("ブラウザのタブ {id} で開く: {url}"))
+}
+
+pub fn summary_page(summary: &str) -> Option<u64> {
+    summary
+        .strip_prefix("ブラウザのタブ ")?
+        .split(' ')
+        .next()?
+        .parse()
+        .ok()
+}
+
+pub fn pick(id: u64, cx: &mut App) {
+    let terms = term::shared(cx);
+    let shown = terms
+        .read(cx)
+        .page(id)
+        .is_some_and(|page| !page.popup && page.reader.is_none());
+    if shown {
+        terms.update(cx, |terms, cx| terms.activate(Some(id), cx));
+    }
+}
+
+pub fn warm_page(id: u64, cx: &mut App) {
+    let terms = term::shared(cx);
+    if terms.read(cx).is_mirror() {
+        return;
+    }
+    let hosting = terms
+        .read(cx)
+        .pages
+        .iter()
+        .filter(|p| p.reader.is_none() && !p.popup)
+        .find_map(|p| p.window);
+    let window = hosting
+        .and_then(|at| cx.windows().into_iter().find(|w| w.window_id() == at))
+        .or_else(|| cx.active_window())
+        .or_else(|| crate::recent_windows(cx).into_iter().next());
+    if let Some(window) = window {
+        let _ = window.update(cx, |_, window, cx| {
+            terms.update(cx, |terms, cx| terms.warm(id, window, cx))
+        });
+    }
 }
 
 const READER_LIFE: Duration = Duration::from_secs(90);
