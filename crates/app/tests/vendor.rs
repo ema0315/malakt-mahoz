@@ -882,3 +882,67 @@ fn a_still_drag_redraws_only_the_views_it_enters_and_leaves(cx: &mut gpui_kit::T
     assert_eq!(drawn(cx), [entered[0] + 1, entered[1] + 1]);
     assert_eq!(lit(cx), [80.]);
 }
+
+struct Reached;
+
+impl gpui_kit::Render for Reached {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::{div, px, rgb, svg, ParentElement, Styled, TextHalo};
+        let haloed = |color: u32, solid: f32, blur: f32| {
+            div()
+                .text_halo(TextHalo {
+                    color: rgb(color).into(),
+                    solid,
+                    blur,
+                })
+                .child(
+                    svg()
+                        .data(STAR)
+                        .size(px(24.))
+                        .flex_none()
+                        .text_color(rgb(0x3e63dd)),
+                )
+        };
+        div()
+            .size_full()
+            .flex()
+            .gap_4()
+            .p(px(60.))
+            .child(haloed(0xffffff, 1., 0.))
+            .child(haloed(0x000000, 3., 4.))
+    }
+}
+
+#[gpui_kit::test]
+fn a_halo_reaches_as_far_as_its_solid_part_and_blur(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::test::TestWindowExt;
+    use gpui_kit::{rgb, AppContext, Hsla, VisualTestContext};
+    let (window, _) = cx.update(|cx| {
+        gpui_kit::open_window(Default::default(), cx, |_, cx| cx.new(|_| Reached)).unwrap()
+    });
+    cx.run_until_parked();
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
+        cx.simulate_window_scale(window, scale);
+        cx.run_until_parked();
+        let mut v = VisualTestContext::from_window(window, cx);
+        let sprites = v.update(|window, cx| {
+            window.render_frame(cx);
+            window.painted_sprites()
+        });
+        let width = |color: u32| {
+            let color: Hsla = rgb(color).into();
+            sprites
+                .iter()
+                .find(|s| s.color == color)
+                .map(|s| s.bounds.size.width.0 / scale)
+                .unwrap_or_else(|| panic!("{scale} {color:?}"))
+        };
+        let icon = width(0x3e63dd);
+        assert!((width(0xffffff) - icon - 2.).abs() <= 1., "{scale}");
+        assert!((width(0x000000) - icon - 14.).abs() <= 1., "{scale}");
+    }
+}

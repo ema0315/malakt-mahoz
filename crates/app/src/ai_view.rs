@@ -5890,10 +5890,12 @@ impl AiPane {
         let attached_comments = self.session.read(cx).attached_comments.clone();
         let dropping = self.drop_over;
 
-        let backdrop = (!self.settings_open && self.side.is_none())
+        let shown_bot = (!self.settings_open && self.side.is_none())
             .then(|| self.session.read(cx).current_bot(cx).ok())
-            .flatten()
-            .and_then(|bot| crate::backdrop::layer(&bot, viewport, cx))
+            .flatten();
+        let backdrop = shown_bot
+            .as_ref()
+            .and_then(|bot| crate::backdrop::layer(bot, viewport, cx))
             .map(|layer| {
                 div()
                     .id("ai-backdrop")
@@ -5903,7 +5905,9 @@ impl AiPane {
                     .child(layer)
                     .test_support()
             });
-        let halo = backdrop.is_some().then(|| crate::backdrop::halo(cx));
+        let halo = shown_bot
+            .filter(|_| backdrop.is_some())
+            .map(|bot| crate::backdrop::halo(&bot, cx));
         let body = col()
             .relative()
             .flex_1()

@@ -449,8 +449,20 @@ fn size_from(factor: f32) -> Size<f32> {
     size(factor, factor)
 }
 
-pub fn halo(cx: &App) -> Hsla {
-    cx.theme().background.alpha(1.)
+pub const SHADOW_ALPHA: f32 = 1.;
+pub const SHADOW_WIDTH: f32 = 1.5;
+pub const SHADOW_BLUR: f32 = 1.5;
+
+pub fn halo(bot: &AiBot, cx: &App) -> TextHalo {
+    let shadow = bot.scene().shadow.unwrap_or_default();
+    let color = shadow
+        .color
+        .map_or(cx.theme().background, |hex| rgb(hex).into());
+    TextHalo {
+        color: color.alpha(shadow.alpha.unwrap_or(SHADOW_ALPHA).clamp(0., 1.)),
+        solid: shadow.width.unwrap_or(SHADOW_WIDTH).max(0.),
+        blur: shadow.blur.unwrap_or(SHADOW_BLUR).max(0.),
+    }
 }
 
 pub fn layer(bot: &AiBot, viewport: Size<Pixels>, cx: &App) -> Option<AnyElement> {

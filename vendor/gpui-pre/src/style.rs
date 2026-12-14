@@ -304,7 +304,7 @@ pub struct Style {
     /// The color of the halo the text and still icons inside are painted over, so they can be
     /// read over any background. A transparent color paints them without one. An element with a
     /// background as opaque as half, or more, paints its own text without one.
-    pub text_halo: Option<Hsla>,
+    pub text_halo: Option<TextHalo>,
 
     /// The grid columns of this element
     /// Roughly equivalent to the Tailwind `grid-cols-<number>`
@@ -336,6 +336,41 @@ impl StyleRefinement {
     /// The grid location of this element
     pub fn grid_location_mut(&mut self) -> &mut GridLocation {
         self.grid_location.get_or_insert_default()
+    }
+}
+
+/// The halo the text and still icons inside an element are painted over: fully covering up to
+/// `solid` logical pixels around them and fading out over the next `blur` logical pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct TextHalo {
+    /// The color of the halo. Its alpha is how strongly the halo covers what is behind it.
+    pub color: Hsla,
+    /// How far around the text the halo covers fully, in logical pixels.
+    pub solid: f32,
+    /// How far past `solid` the halo fades out, in logical pixels.
+    pub blur: f32,
+}
+
+impl TextHalo {
+    /// The halo used when only a color is given.
+    pub const SOLID: f32 = 2.;
+    /// The fading part of the halo used when only a color is given.
+    pub const BLUR: f32 = 2.5;
+}
+
+impl From<Hsla> for TextHalo {
+    fn from(color: Hsla) -> Self {
+        Self {
+            color,
+            solid: Self::SOLID,
+            blur: Self::BLUR,
+        }
+    }
+}
+
+impl From<Rgba> for TextHalo {
+    fn from(color: Rgba) -> Self {
+        Hsla::from(color).into()
     }
 }
 
@@ -810,7 +845,7 @@ impl Style {
 
     /// The halo the text inside this element is painted over, when the text around it is
     /// painted over `outer`.
-    pub fn halo_inside(&self, outer: Option<Hsla>) -> Option<Hsla> {
+    pub fn halo_inside(&self, outer: Option<TextHalo>) -> Option<TextHalo> {
         let covers = self
             .background
             .as_ref()
@@ -819,7 +854,7 @@ impl Style {
                 matches!(color.tag, BackgroundTag::Solid) && color.solid.a >= 0.5
             });
         match self.text_halo {
-            Some(halo) => (!halo.is_transparent()).then_some(halo),
+            Some(halo) => (!halo.color.is_transparent()).then_some(halo),
             None if covers => None,
             None => outer,
         }

@@ -1837,10 +1837,12 @@ pub enum AtlasKey {
     Glyph(RenderGlyphParams),
     Svg(RenderSvgParams),
     Image(RenderImageParams),
-    /// The halo around a glyph, `u16` device pixels wide.
-    GlyphHalo(RenderGlyphParams, u16),
-    /// The halo around an SVG, `u16` pixels of the SVG's tile wide.
-    SvgHalo(RenderSvgParams, u16),
+    /// The halo around a glyph, covering fully and fading out as far as the eighths of a device
+    /// pixel given.
+    GlyphHalo(RenderGlyphParams, (u16, u16)),
+    /// The halo around an SVG, covering fully and fading out as far as the eighths of a pixel of
+    /// the SVG's tile given.
+    SvgHalo(RenderSvgParams, (u16, u16)),
 }
 
 impl AtlasKey {
