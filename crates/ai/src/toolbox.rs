@@ -6,7 +6,7 @@ pub const READ_TOOLS: &str = "read_tools";
 
 pub const USE_TOOL: &str = "use_tool";
 
-pub const CORE: [&str; 11] = [
+pub const CORE: [&str; 12] = [
     "list_workspaces",
     "list_tasks",
     "get_task",
@@ -15,6 +15,7 @@ pub const CORE: [&str; 11] = [
     "add_comment",
     "get_screen",
     "list_ai_rules",
+    "compact_context",
     "react_to_message",
     "ask_choice",
     "read_context_pool",
@@ -22,7 +23,7 @@ pub const CORE: [&str; 11] = [
 
 const LINE_CHARS: usize = 60;
 
-fn gist(description: &str) -> String {
+pub fn gist(description: &str) -> String {
     let first = description
         .split_inclusive(['。', '\n'])
         .next()
