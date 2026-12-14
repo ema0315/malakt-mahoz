@@ -11736,11 +11736,15 @@ fn pull_from_round_corners(
     Bounds::from_corners(point(new_left, new_top), point(new_right, new_bottom))
 }
 
-/// How far a halo reaches around what it is painted behind, in device pixels: fully covering up
-/// to the first value, fading out up to the second.
+/// How far a halo reaches around what it is painted behind, in device pixels rounded to eighths: fully
+/// covering up to the first value, fading out up to the second.
 fn halo_reach(halo: &TextHalo, scale_factor: f32) -> (f32, f32) {
+    let eighths = |value: f32| (value * 8.).round().clamp(0., u16::MAX as f32) / 8.;
     let solid = halo.solid.max(0.) * scale_factor;
-    (solid, solid + halo.blur.max(0.) * scale_factor)
+    (
+        eighths(solid),
+        eighths(solid + halo.blur.max(0.) * scale_factor),
+    )
 }
 
 /// The key of a halo's shape in the atlas: how far it covers fully and fades out, in eighths of a

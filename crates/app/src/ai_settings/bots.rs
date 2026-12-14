@@ -906,6 +906,7 @@ impl AiSettings {
                 .items_center()
                 .justify_center()
                 .rounded(px(4.))
+                .overflow_hidden()
                 .bg(cx.theme().foreground)
                 .text_color(cx.theme().foreground)
                 .text_halo(halo)

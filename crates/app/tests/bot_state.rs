@@ -6832,6 +6832,47 @@ every_place!(
     a_text_shadow_changes_with_its_chips_only_behind_its_bot
 );
 
+fn a_wide_text_shadow_stays_inside_the_round_corners_of_its_chips(
+    cx: &mut TestAppContext,
+    spot: Spot,
+) {
+    use malakt_mahoz::theme::{self, Choice};
+    let world = start(cx);
+    let b = world.b.id.clone();
+    let (_, right) = two_places(cx, &world, spot);
+    right.cx(cx).update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store
+                .update_ai_bot(
+                    &b,
+                    &BotPatch {
+                        background: Some(Some("tint shadow:width=20,blur=20".into())),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    click_here(cx, &right, "ai-empty-face");
+    assert!(
+        found_here(cx, &right, ("ai-bot-shadow-width", 0usize)),
+        "{spot:?}"
+    );
+    let mut on = right.cx(cx);
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(&mut on, right.window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(&mut on, right.window, &format!("{spot:?} {choice:?}"));
+    }
+}
+every_place!(
+    every_place_keeps_a_wide_text_shadow_inside_the_round_corners_of_its_chips,
+    a_wide_text_shadow_stays_inside_the_round_corners_of_its_chips
+);
+
 fn a_tuned_background_keeps_its_settings_while_chips_change_it_only_behind_its_bot(
     cx: &mut TestAppContext,
     spot: Spot,
