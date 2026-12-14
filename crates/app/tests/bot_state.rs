@@ -2459,6 +2459,29 @@ fn shows_api_cost_here(cx: &mut TestAppContext, spot: Spot) {
 }
 every_place!(every_place_shows_api_cost_here, shows_api_cost_here);
 
+fn updates_api_cost_after_a_reply_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    wait_label_here(cx, &here, "API 料金 $0.00", true, spot);
+    let mut reply = text_reply("はい");
+    reply["usage"] = json!({"input_tokens": 1_000_000, "output_tokens": 100_000});
+    world.reply(reply);
+    say_here(cx, &here, "吾輩は猫");
+    wait_here(cx, &here, "生れたかと");
+    wait_label_here(cx, &here, "API 料金 $6.00", true, spot);
+    hover_usage_here(cx, &here, None);
+    let month = chrono::Local::now().format("%-m").to_string();
+    assert_eq!(
+        usage_tip_here(cx, &here)[..2],
+        ["今日 約 $6.00".to_owned(), format!("{month} 月 約 $6.00")],
+        "{spot:?}"
+    );
+}
+every_place!(
+    every_place_updates_api_cost_after_a_reply_here,
+    updates_api_cost_after_a_reply_here
+);
+
 fn shows_context_size_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.a.id.clone());
@@ -2813,8 +2836,7 @@ fn reads_plan_usage_again_after_a_reply_here(cx: &mut TestAppContext, spot: Spot
     on.update(|cx| talk.update(cx, |s, cx| s.set_provider(Provider::Cursor, cx)));
     wait_label_here(cx, &here, "使用量 残り 15%", true, spot);
     CURSOR_USED_MORE.lock().unwrap().insert(key);
-    here.cx(cx)
-        .update(|cx| malakt_mahoz::usage::used(malakt_mahoz::usage::Plan::Cursor, cx));
+    cx.update(|cx| malakt_mahoz::usage::used(malakt_mahoz::usage::Plan::Cursor, cx));
     cx.run_until_parked();
     here.cx(cx).run_until_parked();
     assert!(labeled_here(cx, &here, "使用量 残り 15%", true));
