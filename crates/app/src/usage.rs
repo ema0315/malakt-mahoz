@@ -47,7 +47,24 @@ pub enum Plan {
     Go,
 }
 
+const RECORDED_NOTE: &str = "usage.recorded";
+const USED_NOTE: &str = "usage.used";
+
 impl Plan {
+    const ALL: [Plan; 3] = [Plan::ChatGpt, Plan::Cursor, Plan::Go];
+
+    fn name(self) -> &'static str {
+        match self {
+            Plan::ChatGpt => "chatgpt",
+            Plan::Cursor => "cursor",
+            Plan::Go => "go",
+        }
+    }
+
+    fn named(name: &str) -> Option<Plan> {
+        Plan::ALL.into_iter().find(|plan| plan.name() == name)
+    }
+
     fn provider(self) -> Provider {
         match self {
             Plan::ChatGpt => Provider::OpenAi,
@@ -208,6 +225,38 @@ pub fn init(config: AiConfig, cx: &mut App) {
         prices_error: None,
     });
     cx.set_global(SharedUsage(usage));
+    crate::ipc::on_note(
+        RECORDED_NOTE,
+        |body, _, cx| {
+            let Some(service) = body["service"]
+                .as_str()
+                .and_then(|name| SERVICES.into_iter().find(|s| *s == name))
+            else {
+                return;
+            };
+            shared(cx).update(cx, |usage, cx| {
+                if usage.rows.contains_key(service) {
+                    usage.reload(service, cx);
+                    cx.notify();
+                }
+            });
+        },
+        cx,
+    );
+    crate::ipc::on_note(
+        USED_NOTE,
+        |body, _, cx| {
+            let Some(plan) = body["plan"].as_str().and_then(Plan::named) else {
+                return;
+            };
+            shared(cx).update(cx, |usage, cx| {
+                if usage.meters.contains_key(&plan) {
+                    usage.soon(plan, cx);
+                }
+            });
+        },
+        cx,
+    );
 }
 
 pub fn start(cx: &mut App) {
@@ -263,6 +312,7 @@ pub fn record(service: &'static str, model: &str, tokens: Tokens, cx: &mut App) 
             .read(cx)
             .store
             .add_ai_usage(&today(), service, model, &spent);
+    let recorded = written.is_ok();
     usage.update(cx, |usage, cx| {
         match written {
             Ok(()) => usage.reload(service, cx),
@@ -275,11 +325,25 @@ pub fn record(service: &'static str, model: &str, tokens: Tokens, cx: &mut App) 
         }
         cx.notify();
     });
+    if recorded {
+        crate::ipc::send_note(
+            None,
+            RECORDED_NOTE,
+            serde_json::json!({ "service": service }),
+            cx,
+        );
+    }
 }
 
 pub fn used(plan: Plan, cx: &mut App) {
     if let Some(usage) = present(cx) {
         usage.update(cx, |usage, cx| usage.soon(plan, cx));
+        crate::ipc::send_note(
+            None,
+            USED_NOTE,
+            serde_json::json!({ "plan": plan.name() }),
+            cx,
+        );
     }
 }
 
