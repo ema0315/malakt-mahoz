@@ -22,7 +22,7 @@ use crate::{
     SpriteAnimation, SpriteAnimationId, StrikethroughStyle, Style, SubpixelSprite, Subscription,
     TextShimmer,
     SystemWindowTab, SystemWindowTabController, TabStopMap, Task, TextInputConfiguration,
-    TextInputStateChange, TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState,
+    TextHalo, TextInputStateChange, TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState,
     TransformationMatrix, Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance,
     WindowBounds, WindowControls, WindowDecorations, WindowInsets, WindowOptions, WindowParams,
     WindowTextSystem, WindowVisibility, point, prelude::*, px, rems, size, transparent_black,
@@ -1075,7 +1075,7 @@ pub(crate) struct Frame {
     #[cfg(any(test, feature = "test-support"))]
     text_shimmers: Vec<TextShimmer>,
     #[cfg(any(test, feature = "test-support"))]
-    text_halos: Vec<(Bounds<Pixels>, Hsla)>,
+    text_halos: Vec<(Bounds<Pixels>, TextHalo)>,
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) drawn_views: Vec<(EntityId, &'static str)>,
     #[cfg(any(feature = "inspector", debug_assertions))]
@@ -1283,7 +1283,7 @@ pub struct Window {
     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
     pub(crate) element_opacity: f32,
     text_shimmer: Option<TextShimmer>,
-    text_halo: Option<Hsla>,
+    text_halo: Option<TextHalo>,
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
     rounded_clip_stack: Vec<(Bounds<Pixels>, Corners<Pixels>)>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
@@ -3411,7 +3411,7 @@ impl Window {
 
     /// Paints the text and the still icons inside `f` over a halo of `halo`, so they can be
     /// read over any background. `None` paints them without one.
-    pub fn with_text_halo<R>(&mut self, halo: Option<Hsla>, f: impl FnOnce(&mut Self) -> R) -> R {
+    pub fn with_text_halo<R>(&mut self, halo: Option<TextHalo>, f: impl FnOnce(&mut Self) -> R) -> R {
         let outer = std::mem::replace(&mut self.text_halo, halo);
         let result = f(self);
         self.text_halo = outer;
@@ -3419,12 +3419,12 @@ impl Window {
     }
 
     /// The color of the halo the text painted now is painted over.
-    pub fn text_halo(&self) -> Option<Hsla> {
+    pub fn text_halo(&self) -> Option<TextHalo> {
         self.text_halo
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn record_text_halo(&mut self, bounds: Bounds<Pixels>, halo: Hsla) {
+    pub(crate) fn record_text_halo(&mut self, bounds: Bounds<Pixels>, halo: TextHalo) {
         self.next_frame.text_halos.push((bounds, halo));
     }
 
@@ -3432,6 +3432,17 @@ impl Window {
     /// with the halo's color.
     #[cfg(any(test, feature = "test-support"))]
     pub fn text_halos(&self) -> Vec<(Bounds<Pixels>, Hsla)> {
+        self.rendered_frame
+            .text_halos
+            .iter()
+            .map(|(bounds, halo)| (*bounds, halo.color))
+            .collect()
+    }
+
+    /// Returns the bounds of the texts painted over a halo in the most recently rendered frame,
+    /// with the whole halo.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn text_halo_looks(&self) -> Vec<(Bounds<Pixels>, TextHalo)> {
         self.rendered_frame.text_halos.clone()
     }
 
@@ -5651,7 +5662,7 @@ impl Window {
         Ok(())
     }
 
-    /// Paints the halo of a monochrome glyph in `color`, to be painted before the glyph.
+    /// Paints `halo` around a monochrome glyph, to be painted before the glyph.
     ///
     /// The y component of the origin is the baseline of the glyph.
     pub fn paint_glyph_halo(
@@ -5660,7 +5671,7 @@ impl Window {
         font_id: FontId,
         glyph_id: GlyphId,
         font_size: Pixels,
-        color: Hsla,
+        halo: TextHalo,
     ) -> Result<()> {
         self.invalidator.debug_assert_paint();
 
@@ -5692,11 +5703,11 @@ impl Window {
         if raster_bounds.is_zero() {
             return Ok(());
         }
-        let (solid, soft) = halo_reach(scale_factor);
+        let (solid, soft) = halo_reach(&halo, scale_factor);
         let pad = soft.ceil() as u16;
         let tile = self
             .sprite_atlas
-            .get_or_insert_with(crate::AtlasKey::GlyphHalo(params.clone(), pad), &mut || {
+            .get_or_insert_with(crate::AtlasKey::GlyphHalo(params.clone(), reach_key(solid, soft)), &mut || {
                 let (size, bytes) = self.text_system().rasterize_glyph(&params)?;
                 let (size, bytes) = halo_mask(size, &bytes, solid, soft, pad);
                 Ok(Some((size, Cow::Owned(bytes))))
@@ -5713,7 +5724,7 @@ impl Window {
             animation: SpriteAnimationId::NONE,
             bounds,
             content_mask,
-            color: color.opacity(element_opacity),
+            color: halo.color.opacity(element_opacity),
             tile,
             transformation: TransformationMatrix::unit(),
         });
@@ -5871,11 +5882,11 @@ impl Window {
             .map_size(|size| size.ceil());
 
         if let Some(halo) = self.text_halo {
-            let (solid, soft) = halo_reach(SMOOTH_SVG_SCALE_FACTOR * self.scale_factor());
+            let (solid, soft) = halo_reach(&halo, SMOOTH_SVG_SCALE_FACTOR * self.scale_factor());
             let pad = soft.ceil() as u16;
             let halo_tile =
                 self.sprite_atlas
-                    .get_or_insert_with(crate::AtlasKey::SvgHalo(params.clone(), pad), &mut || {
+                    .get_or_insert_with(crate::AtlasKey::SvgHalo(params.clone(), reach_key(solid, soft)), &mut || {
                         let Some((size, bytes)) = cx.svg_renderer.render_alpha_mask(&params, data)?
                         else {
                             return Ok(None);
@@ -5899,7 +5910,7 @@ impl Window {
                     animation: SpriteAnimationId::NONE,
                     bounds: halo_bounds,
                     content_mask: content_mask.clone(),
-                    color: halo.opacity(element_opacity),
+                    color: halo.color.opacity(element_opacity),
                     tile: halo_tile,
                     transformation,
                 };
@@ -11727,10 +11738,16 @@ fn pull_from_round_corners(
 
 /// How far a halo reaches around what it is painted behind, in device pixels: fully covering up
 /// to the first value, fading out up to the second.
-fn halo_reach(scale_factor: f32) -> (f32, f32) {
-    const SOLID: f32 = 2.;
-    const SOFT: f32 = 4.5;
-    (SOLID * scale_factor, SOFT * scale_factor)
+fn halo_reach(halo: &TextHalo, scale_factor: f32) -> (f32, f32) {
+    let solid = halo.solid.max(0.) * scale_factor;
+    (solid, solid + halo.blur.max(0.) * scale_factor)
+}
+
+/// The key of a halo's shape in the atlas: how far it covers fully and fades out, in eighths of a
+/// device pixel.
+fn reach_key(solid: f32, soft: f32) -> (u16, u16) {
+    let eighths = |value: f32| (value * 8.).round().clamp(0., u16::MAX as f32) as u16;
+    (eighths(solid), eighths(soft))
 }
 
 /// Grows the coverage mask `bytes` of `size` by `pad` pixels on every side into a halo: each pixel

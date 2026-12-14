@@ -1,6 +1,6 @@
 use crate::{
     App, Bounds, DevicePixels, Half, Hsla, LineLayout, Pixels, Point, RenderGlyphParams, Result,
-    SharedString, StrikethroughStyle, TextAlign, UnderlineStyle, Window, WrapBoundary,
+    SharedString, StrikethroughStyle, TextAlign, TextHalo, UnderlineStyle, Window, WrapBoundary,
     WrappedLineLayout, black, fill, point, px, size, underline_y_offset,
 };
 use derive_more::{Deref, DerefMut};
@@ -810,7 +810,7 @@ fn paint_line_halo(
     align: TextAlign,
     align_width: Option<Pixels>,
     wrap_boundaries: &[WrapBoundary],
-    halo: Hsla,
+    halo: TextHalo,
     window: &mut Window,
     cx: &mut App,
 ) -> Result<()> {

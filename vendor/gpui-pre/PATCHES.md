@@ -89,7 +89,7 @@ crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 18 か所だけ�
 ## 版を上げるとき
 
 1. 新しい版の `gpui-pre` をこのフォルダーに写し直す（`examples`、`tests`、`Cargo.toml.orig`、`Cargo.lock`、`.cargo_vcs_info.json`、`.cargo-ok` は入れない）。`resources` は必ず入れる（Windows のビルドが `resources/windows/gpui.rc` を読む。`crates/app/tests/vendor.rs` が確かめる）。`Cargo.toml` の `[[example]]` と `[[test]]` の表は消す。
-2. `move-no-redraw.patch`、`fit-rows.patch`、`fit-keep-states.patch`、`redraw-reads.patch`、`rounded-clip.patch`、`corner-shapes.patch`、`clip-every-kind.patch`、`text-shimmer.patch`、`test-window-moves.patch`、`reuse-window-controls.patch`、`fit-reads.patch`、`moving-order.patch`、`text-halo.patch`、`list-heights.patch`、`drawn-views.patch`、`keep-inside.patch`、`text-drop.patch` の順に当てる（`patch -p1 -d vendor/gpui-pre < vendor/gpui-pre/move-no-redraw.patch`、ほかも同じ）。当たらないところは、上の「直したこと」に合わせて手で直す。
+2. `move-no-redraw.patch`、`fit-rows.patch`、`fit-keep-states.patch`、`redraw-reads.patch`、`rounded-clip.patch`、`corner-shapes.patch`、`clip-every-kind.patch`、`text-shimmer.patch`、`test-window-moves.patch`、`reuse-window-controls.patch`、`fit-reads.patch`、`moving-order.patch`、`text-halo.patch`、`list-heights.patch`、`drawn-views.patch`、`keep-inside.patch`、`text-drop.patch`、`halo-reach.patch` の順に当てる（`patch -p1 -d vendor/gpui-pre < vendor/gpui-pre/move-no-redraw.patch`、ほかも同じ）。当たらないところは、上の「直したこと」に合わせて手で直す。
 3. 直した差分で、`.patch` を作り直す。
 4. 元の側で同じことができるようになったら、このフォルダーと `[patch.crates-io]` の行を消す。
 
@@ -121,6 +121,12 @@ crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 18 か所だけ�
 - 要素の中身を並べる段（prepaint）と描く段（paint）の両方で、`Style::halo_inside` が中のふちどりの色を決めます。`cached` の view は、ふちどりの色が前の絵と違うと描き直します（`ViewElementCacheKey.halo`、`crates/app/tests/vendor.rs` の `a_reused_view_follows_the_halo_around_it`）。
 - `Window::with_text_halo` と `Window::text_halo` で、描いている途中のふちどりの色を変え・読めます。テスト用に、ふちどりの上に描いた文字の範囲と色を返す `Window::text_halos` と、描いた白黒の面を返す `Window::painted_sprites` を足しました。
 - アプリの `crates/app/src/ai_view.rs` が、bot の背景があるときに会話の画面全体に付けます。`crates/app/tests/vendor.rs` の `still_icons_inside_a_halo_get_one_under_them_and_moving_shapes_stay_under_what_follows` と、`crates/app/tests/bot_state.rs` の `every_place_keeps_the_chat_readable_over_a_background_and_its_moving_shapes_under_it` が確かめます。
+
+ふちどりの幅とぼかしを、色と一緒に決められるようにしました（`halo-reach.patch`。`text-halo.patch` のあとに当てる）。
+
+- ふちどりは `TextHalo`（色、塗りつぶす幅 `solid`、その外でぼかして消える幅 `blur`、どちらも論理ピクセル）です。`Styled::text_halo` は `TextHalo` か色を受け取り、色だけのときは `solid` 2、`blur` 2.5 です。色の濃さが、ふちどりの濃さです。
+- ふちどりの形の `AtlasKey::GlyphHalo` と `AtlasKey::SvgHalo` は、塗りつぶす幅とぼかしの幅を 1/8 デバイスピクセルで持ちます。
+- テスト用に、ふちどりの上に描いた文字の範囲とふちどりを返す `Window::text_halo_looks` を足しました。`crates/app/tests/vendor.rs` の `a_halo_reaches_as_far_as_its_solid_part_and_blur` と、`crates/app/tests/bot_state.rs` の `every_place_changes_a_text_shadow_only_behind_its_bot` が確かめます。
 
 ドラッグ中にポインターを動かしても、ウィンドウ全体を描き直さないようにできます（`still-drag.patch`）。
 

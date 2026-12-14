@@ -1000,3 +1000,53 @@ fn bubble_colors_are_saved_in_one_spelling_and_read_per_speaker_and_theme() {
         Some("bot:alpha=1.5")
     );
 }
+
+#[test]
+fn a_background_keeps_the_text_shadow_after_its_layers() {
+    use malakt_core::bots::{Scene, Shadow};
+    let mut store = Store::open_in_memory().unwrap();
+    let bot = store.ai_bots().unwrap().remove(0);
+    let saved = store
+        .update_ai_bot(
+            &bot.id,
+            &BotPatch {
+                background: Some(Some(
+                    "shadow:#FFF,blur=5,alpha=0.4,width=1 lines:#2f3a55 vivid".into(),
+                )),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let key = "lines:#2f3a55 vivid shadow:#ffffff,alpha=0.4,width=1,blur=5";
+    assert_eq!(saved.background.as_deref(), Some(key));
+    assert_eq!(store.ai_bot(&bot.id).unwrap(), saved);
+    let scene = saved.scene();
+    let shadow = Shadow {
+        color: Some(0xffffff),
+        alpha: Some(0.4),
+        width: Some(1.),
+        blur: Some(5.),
+    };
+    assert_eq!(scene.shadow, Some(shadow.clone()));
+    assert_eq!(Scene::parse(key).unwrap(), scene);
+    assert_eq!(
+        scene
+            .clone()
+            .with_shadow(Shadow::default())
+            .key()
+            .as_deref(),
+        Some("lines:#2f3a55 vivid")
+    );
+    assert_eq!(
+        scene
+            .clone()
+            .with_shadow(Shadow {
+                color: None,
+                ..shadow
+            })
+            .key()
+            .as_deref(),
+        Some("lines:#2f3a55 vivid shadow:alpha=0.4,width=1,blur=5")
+    );
+    assert_eq!(scene.with_base(None).key().as_deref(), None);
+}

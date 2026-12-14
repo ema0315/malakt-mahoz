@@ -787,18 +787,7 @@ pub fn pill(
                 .items_center()
                 .gap_1p5()
                 .child(ring(percent, cx))
-                .when(meter.is_some(), |d| {
-                    d.child(
-                        div()
-                            .flex()
-                            .items_baseline()
-                            .gap_1()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child("残り")
-                            .child(div().mono_font(cx).child(left_percent(percent))),
-                    )
-                })
+                .when(meter.is_some(), |d| d.child(left.clone()))
                 .into_any_element();
             (face, label)
         }
@@ -809,12 +798,7 @@ pub fn pill(
                 Err(_) => "$—".into(),
             };
             (
-                div()
-                    .mono_font(cx)
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(text.clone())
-                    .into_any_element(),
+                div().child(text.clone()).into_any_element(),
                 format!("API 料金 {text}"),
             )
         }

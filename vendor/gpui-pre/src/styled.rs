@@ -2,7 +2,7 @@ use crate::{
     self as gpui, AbsoluteLength, AlignContent, AlignItems, AlignSelf, BorderStyle, CursorStyle,
     DefiniteLength, Display, Fill, FlexDirection, FlexWrap, Font, FontFeatures, FontStyle,
     FontWeight, GridPlacement, GridTemplate, GridTemplateMinSize, Hsla, JustifyContent, Length,
-    SharedString, StrikethroughStyle, StyleRefinement, TextAlign, TextOverflow,
+    SharedString, StrikethroughStyle, StyleRefinement, TextAlign, TextHalo, TextOverflow,
     TextStyleRefinement, UnderlineStyle, WhiteSpace, px, relative, rems,
 };
 pub use gpui_macros::{
@@ -748,10 +748,10 @@ pub trait Styled: Sized {
         self
     }
 
-    /// Paints the text and still icons inside this element over a halo of `color`, so they can
-    /// be read over any background. A transparent color paints them without one.
-    fn text_halo(mut self, color: impl Into<Hsla>) -> Self {
-        self.style().text_halo = Some(color.into());
+    /// Paints the text and still icons inside this element over `halo`, or a halo of a color, so
+    /// they can be read over any background. A transparent color paints them without one.
+    fn text_halo(mut self, halo: impl Into<TextHalo>) -> Self {
+        self.style().text_halo = Some(halo.into());
         self
     }
 

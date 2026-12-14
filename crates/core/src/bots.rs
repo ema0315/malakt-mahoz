@@ -8,7 +8,7 @@ use crate::{Error, Result, Store};
 
 pub use crate::backdrop::{
     is_shape_word, tokens, unquote, Backdrop, BackdropStyle, Effect, Effects, Fit, Layer, Scene,
-    Tuning, BUILT_IN_SHAPES, VIVID,
+    Shadow, Tuning, BUILT_IN_SHAPES, SHADOW, VIVID,
 };
 
 pub const MAIN_BOT_SETTING: &str = "ai.bot.main";

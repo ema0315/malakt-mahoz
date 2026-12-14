@@ -110,7 +110,11 @@ pub trait Bubble: Styled + Sized {
     fn bubble(self, colors: BubbleColors) -> Self {
         let mut this = self.bg(colors.fill).text_color(colors.text);
         if let Some(halo) = colors.halo {
-            this = this.text_halo(halo);
+            this = this.text_halo(TextHalo {
+                color: halo,
+                solid: crate::backdrop::SHADOW_WIDTH,
+                blur: crate::backdrop::SHADOW_BLUR,
+            });
         }
         this
     }

@@ -6747,6 +6747,91 @@ every_place!(
     a_background_keeps_the_chat_readable_over_it_and_its_moving_shapes_under_it
 );
 
+fn a_text_shadow_changes_with_its_chips_only_behind_its_bot(cx: &mut TestAppContext, spot: Spot) {
+    use gpui_kit::component::ActiveTheme;
+    use gpui_kit::{rgb, Hsla, TextHalo};
+    let world = start(cx);
+    let (a, b) = (world.a.id.clone(), world.b.id.clone());
+    let (left, right) = two_places(cx, &world, spot);
+    let saved = |cx: &mut TestAppContext, here: &Here, id: &str| {
+        let id = id.to_owned();
+        here.cx(cx).update(|cx| {
+            db::shared(cx)
+                .read(cx)
+                .store
+                .ai_bot(&id)
+                .unwrap()
+                .background
+        })
+    };
+    let halos = |cx: &mut TestAppContext, here: &Here| {
+        let pills = bounds_here(cx, here, "ai-pick-model");
+        here.cx(cx)
+            .update_window(here.window, |_, window, _| window.text_halo_looks())
+            .unwrap()
+            .into_iter()
+            .filter(|(text, _)| pills.contains(&text.center()))
+            .map(|(_, halo)| halo)
+            .collect::<Vec<_>>()
+    };
+    click_here(cx, &right, "ai-empty-face");
+    assert!(
+        !found_here(cx, &right, ("ai-bot-shadow-color", 0usize)),
+        "{spot:?}"
+    );
+    click_here(cx, &right, ("ai-bot-backdrop", 1usize));
+    assert_eq!(saved(cx, &right, &b).as_deref(), Some("tint"), "{spot:?}");
+    let plain = right.cx(cx).update(|cx| TextHalo {
+        color: cx.theme().background.alpha(1.),
+        solid: 1.5,
+        blur: 1.5,
+    });
+    let shown = halos(cx, &right);
+    assert!(!shown.is_empty(), "{spot:?}");
+    assert!(
+        shown.iter().all(|halo| *halo == plain),
+        "{spot:?} {shown:?}"
+    );
+
+    scroll_up_here(cx, &right, -160.);
+    click_here(cx, &right, ("ai-bot-shadow-color", 1usize));
+    click_here(cx, &right, ("ai-bot-shadow-alpha", 2usize));
+    click_here(cx, &right, ("ai-bot-shadow-width", 0usize));
+    click_here(cx, &right, ("ai-bot-shadow-blur", 2usize));
+    assert_eq!(
+        saved(cx, &right, &b).as_deref(),
+        Some("tint shadow:#ffffff,alpha=0.7,width=0.5,blur=4"),
+        "{spot:?}"
+    );
+    let chosen = TextHalo {
+        color: Hsla::from(rgb(0xffffff)).alpha(0.7),
+        solid: 0.5,
+        blur: 4.,
+    };
+    let shown = halos(cx, &right);
+    assert!(!shown.is_empty(), "{spot:?}");
+    assert!(
+        shown.iter().all(|halo| *halo == chosen),
+        "{spot:?} {shown:?}"
+    );
+    assert_eq!(saved(cx, &left, &a), None, "{spot:?}");
+
+    click_here(cx, &right, ("ai-bot-shadow-color", 0usize));
+    click_here(cx, &right, ("ai-bot-shadow-alpha", 3usize));
+    click_here(cx, &right, ("ai-bot-shadow-width", 1usize));
+    click_here(cx, &right, ("ai-bot-shadow-blur", 1usize));
+    assert_eq!(saved(cx, &right, &b).as_deref(), Some("tint"), "{spot:?}");
+    assert!(
+        halos(cx, &right).iter().all(|halo| *halo == plain),
+        "{spot:?}"
+    );
+    assert_eq!(read(cx, |s| s.error.clone()), None, "{spot:?}");
+}
+every_place!(
+    every_place_changes_a_text_shadow_only_behind_its_bot,
+    a_text_shadow_changes_with_its_chips_only_behind_its_bot
+);
+
 fn a_tuned_background_keeps_its_settings_while_chips_change_it_only_behind_its_bot(
     cx: &mut TestAppContext,
     spot: Spot,

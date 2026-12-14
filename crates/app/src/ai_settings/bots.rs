@@ -6,7 +6,13 @@ use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use malakt_core::bots::{AiBot, Backdrop, BotPatch, BubbleLook, Effect, Scene, Shade, Speaker};
+use malakt_core::bots::{
+    AiBot, Backdrop, BotPatch, BubbleLook, Effect, Scene, Shade, Shadow, Speaker,
+};
+
+const SHADOW_ALPHAS: [f32; 4] = [0., 0.4, 0.7, 1.];
+const SHADOW_WIDTHS: [f32; 3] = [0.5, 1.5, 3.];
+const SHADOW_BLURS: [f32; 3] = [0., 1.5, 4.];
 use malakt_core::Store;
 
 use super::{col, delete_button, fold_mark, px, row, AiSettings};
@@ -641,7 +647,8 @@ impl AiSettings {
                     .gap_1()
                     .child(field_label("背景", cx))
                     .child(self.backdrop_row(bot, cx))
-                    .child(self.backdrop_style_row(bot, cx)),
+                    .child(self.backdrop_style_row(bot, cx))
+                    .children(self.shadow_row(bot, cx)),
             )
             .child(
                 col()
@@ -882,6 +889,172 @@ impl AiSettings {
         chips
     }
 
+    fn shadow_row(&self, bot: &AiBot, cx: &mut Context<Self>) -> Option<Div> {
+        let scene = bot.scene();
+        if scene.layers.is_empty() {
+            return None;
+        }
+        let theme = cx.theme().clone();
+        let shadow = scene.shadow.clone().unwrap_or_default();
+        let alpha = shadow.alpha.unwrap_or(crate::backdrop::SHADOW_ALPHA);
+        let width = shadow.width.unwrap_or(crate::backdrop::SHADOW_WIDTH);
+        let blur = shadow.blur.unwrap_or(crate::backdrop::SHADOW_BLUR);
+        let sample = |halo: TextHalo, cx: &App| {
+            div()
+                .size(px(28.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(4.))
+                .bg(cx.theme().foreground)
+                .text_color(cx.theme().foreground)
+                .text_halo(halo)
+                .child("A")
+        };
+        let base = TextHalo {
+            color: shadow
+                .color
+                .map_or(theme.background, |hex| rgb(hex).into())
+                .alpha(alpha),
+            solid: width,
+            blur,
+        };
+        let mut chips: Vec<(usize, ElementId, String, bool, Shadow, AnyElement)> = Vec::new();
+        for (ix, color) in [None, Some(0xffffff), Some(0x000000)]
+            .into_iter()
+            .enumerate()
+        {
+            let fill: Hsla = color.map_or(theme.background, |hex| rgb(hex).into());
+            chips.push((
+                0,
+                ("ai-bot-shadow-color", ix).into(),
+                match color {
+                    None => "影の色 テーマ".into(),
+                    Some(0xffffff) => "影の色 白".into(),
+                    Some(_) => "影の色 黒".into(),
+                },
+                shadow.color == color,
+                Shadow {
+                    color,
+                    ..shadow.clone()
+                },
+                div()
+                    .size(px(24.))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(fill)
+                    .into_any_element(),
+            ));
+        }
+        for (ix, level) in SHADOW_ALPHAS.into_iter().enumerate() {
+            chips.push((
+                1,
+                ("ai-bot-shadow-alpha", ix).into(),
+                format!("影の濃さ {}%", (level * 100.).round()),
+                alpha == level,
+                Shadow {
+                    alpha: (level != crate::backdrop::SHADOW_ALPHA).then_some(level),
+                    ..shadow.clone()
+                },
+                sample(
+                    TextHalo {
+                        color: base.color.alpha(level),
+                        ..base
+                    },
+                    cx,
+                )
+                .into_any_element(),
+            ));
+        }
+        for (ix, level) in SHADOW_WIDTHS.into_iter().enumerate() {
+            chips.push((
+                2,
+                ("ai-bot-shadow-width", ix).into(),
+                format!("影の幅 {level}px"),
+                width == level,
+                Shadow {
+                    width: (level != crate::backdrop::SHADOW_WIDTH).then_some(level),
+                    ..shadow.clone()
+                },
+                sample(
+                    TextHalo {
+                        solid: level,
+                        ..base
+                    },
+                    cx,
+                )
+                .into_any_element(),
+            ));
+        }
+        for (ix, level) in SHADOW_BLURS.into_iter().enumerate() {
+            chips.push((
+                3,
+                ("ai-bot-shadow-blur", ix).into(),
+                format!("影のぼかし {level}px"),
+                blur == level,
+                Shadow {
+                    blur: (level != crate::backdrop::SHADOW_BLUR).then_some(level),
+                    ..shadow.clone()
+                },
+                sample(
+                    TextHalo {
+                        blur: level,
+                        ..base
+                    },
+                    cx,
+                )
+                .into_any_element(),
+            ));
+        }
+        let mut groups: Vec<Vec<AnyElement>> = (0..4).map(|_| Vec::new()).collect();
+        for (group, id, label, selected, choice, face) in chips {
+            let bot_id = bot.id.clone();
+            let key = scene.clone().with_shadow(choice).key();
+            let label = SharedString::from(label);
+            groups[group].push(
+                div()
+                    .id(id)
+                    .size(px(40.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(feel::md())
+                    .cursor_pointer()
+                    .border_1()
+                    .border_color(if selected {
+                        theme.foreground
+                    } else {
+                        theme.transparent
+                    })
+                    .lit(theme.secondary_hover, cx)
+                    .child(face)
+                    .tooltip(move |window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(label.clone()).build(window, cx)
+                    })
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.set_bot(
+                            &bot_id,
+                            BotPatch {
+                                background: Some(key.clone()),
+                                ..BotPatch::default()
+                            },
+                            cx,
+                        )
+                    }))
+                    .test_support()
+                    .into_any_element(),
+            );
+        }
+        Some(
+            row().gap_x_4().gap_y_1().flex_wrap().children(
+                groups
+                    .into_iter()
+                    .map(|group| row().gap_1().children(group)),
+            ),
+        )
+    }
+
     fn bubble_row(
         &self,
         bot: &AiBot,
@@ -1010,6 +1183,7 @@ impl AiSettings {
             .child(self.color_row(bot, cx).justify_center())
             .child(self.backdrop_row(bot, cx).justify_center())
             .child(self.backdrop_style_row(bot, cx).justify_center())
+            .children(self.shadow_row(bot, cx).map(|row| row.justify_center()))
             .child(self.icon_picker(bot, cx))
             .child(self.bubble_row(bot, Speaker::Bot, true, cx))
             .child(self.bubble_row(bot, Speaker::Me, true, cx))

@@ -111,6 +111,7 @@ pub struct Tuning {
     pub veil: Option<f32>,
     pub fit: Option<Fit>,
     pub seed: Option<u32>,
+    pub blur: Option<f32>,
 }
 
 const TINT_KEYS: &[&str] = &["alpha"];
@@ -118,6 +119,8 @@ const FADE_KEYS: &[&str] = &["alpha", "angle"];
 const LINES_KEYS: &[&str] = &["alpha", "width", "gap"];
 const IMAGE_KEYS: &[&str] = &["alpha", "veil", "fit"];
 const MOTION_KEYS: &[&str] = &["alpha", "angle", "count", "size", "speed", "shape", "seed"];
+const SHADOW_KEYS: &[&str] = &["alpha", "width", "blur"];
+pub const SHADOW: &str = "shadow";
 pub const BUILT_IN_SHAPES: [&str; 3] = ["star", "dot", "rays"];
 
 fn number(key: &str, value: &str) -> Result<f32, String> {
@@ -170,6 +173,7 @@ impl Tuning {
                 )
             }
             "seed" => self.seed = Some(whole(key, value)?),
+            "blur" => self.blur = Some(number(key, value)?),
             _ => return Err(format!("「{key}」という項目はありません")),
         }
         Ok(())
@@ -202,6 +206,7 @@ impl Tuning {
         put("veil", self.veil.map(written));
         put("fit", self.fit.map(|f| f.as_str().to_owned()));
         put("seed", self.seed.map(|n| n.to_string()));
+        put("blur", self.blur.map(written));
         items
     }
 }
@@ -213,9 +218,45 @@ pub enum Layer {
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
+pub struct Shadow {
+    pub color: Option<u32>,
+    pub alpha: Option<f32>,
+    pub width: Option<f32>,
+    pub blur: Option<f32>,
+}
+
+impl Shadow {
+    pub fn key(&self) -> String {
+        let tuning = Tuning {
+            alpha: self.alpha,
+            width: self.width,
+            blur: self.blur,
+            ..Tuning::default()
+        };
+        let colors: Vec<u32> = self.color.into_iter().collect();
+        joined(SHADOW, &colors, &tuning)
+    }
+
+    fn parse(token: &str) -> Result<Self, String> {
+        let body = token.split_once(':').map_or("", |(_, body)| body);
+        let (colors, tuning, _) = items_of(SHADOW, body)?;
+        if colors.len() > 1 {
+            return Err(format!("{SHADOW} の色は 1 つだけ書けます"));
+        }
+        Ok(Self {
+            color: colors.first().copied(),
+            alpha: tuning.alpha,
+            width: tuning.width,
+            blur: tuning.blur,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Scene {
     pub vivid: bool,
     pub layers: Vec<Layer>,
+    pub shadow: Option<Shadow>,
 }
 
 pub(crate) fn hex(text: &str) -> Option<u32> {
@@ -273,6 +314,7 @@ pub fn unquote(text: &str) -> &str {
 }
 
 const KINDS: &str = "tint・fade・lines・image・sparkle・float・spin・fall";
+const EXTRAS: &str = "vivid・shadow";
 
 fn keys_of(kind: &str) -> &'static [&'static str] {
     match kind {
@@ -280,6 +322,7 @@ fn keys_of(kind: &str) -> &'static [&'static str] {
         "fade" => FADE_KEYS,
         "lines" => LINES_KEYS,
         "image" => IMAGE_KEYS,
+        SHADOW => SHADOW_KEYS,
         _ => MOTION_KEYS,
     }
 }
@@ -292,10 +335,24 @@ fn layer_of(token: &str) -> Result<Layer, String> {
     let effect = Effect::parse(&kind);
     if effect.is_none() && !["tint", "fade", "lines", "image"].contains(&kind.as_str()) {
         return Err(format!(
-            "「{token}」は背景の書き方にありません。{KINDS}・vivid を空白で区切って並べてください"
+            "「{token}」は背景の書き方にありません。{KINDS}・{EXTRAS} を空白で区切って並べてください"
         ));
     }
-    let keys = keys_of(&kind);
+    let (colors, tuning, name) = items_of(&kind, body)?;
+    Ok(match (kind.as_str(), effect) {
+        (_, Some(effect)) => Layer::Motion(effect, colors, tuning),
+        ("tint", _) => Layer::Paint(Backdrop::Tint(colors), tuning),
+        ("fade", _) => Layer::Paint(Backdrop::Fade(colors), tuning),
+        ("lines", _) => Layer::Paint(Backdrop::Lines(colors), tuning),
+        _ => Layer::Paint(
+            Backdrop::Image(name.ok_or("image: の後ろに画像を書いてください")?),
+            tuning,
+        ),
+    })
+}
+
+fn items_of(kind: &str, body: &str) -> Result<(Vec<u32>, Tuning, Option<String>), String> {
+    let keys = keys_of(kind);
     let mut colors = Vec::new();
     let mut tuning = Tuning::default();
     let mut name = None;
@@ -324,16 +381,7 @@ fn layer_of(token: &str) -> Result<Layer, String> {
             ));
         }
     }
-    Ok(match (kind.as_str(), effect) {
-        (_, Some(effect)) => Layer::Motion(effect, colors, tuning),
-        ("tint", _) => Layer::Paint(Backdrop::Tint(colors), tuning),
-        ("fade", _) => Layer::Paint(Backdrop::Fade(colors), tuning),
-        ("lines", _) => Layer::Paint(Backdrop::Lines(colors), tuning),
-        _ => Layer::Paint(
-            Backdrop::Image(name.ok_or("image: の後ろに画像を書いてください")?),
-            tuning,
-        ),
-    })
+    Ok((colors, tuning, name))
 }
 
 fn joined(kind: &str, colors: &[u32], tuning: &Tuning) -> String {
@@ -385,13 +433,15 @@ impl Scene {
         for token in tokens(text) {
             if token.eq_ignore_ascii_case(VIVID) {
                 scene.vivid = true;
+            } else if is_shadow(&token) {
+                scene.shadow = Some(Shadow::parse(&token)?);
             } else {
                 scene.layers.push(layer_of(&token)?);
             }
         }
         if scene.layers.is_empty() {
             return Err(format!(
-                "背景に {KINDS} のどれかを書いてください。vivid はその後ろに足します"
+                "背景に {KINDS} のどれかを書いてください。{EXTRAS} はその後ろに足します"
             ));
         }
         Ok(scene)
@@ -413,6 +463,7 @@ impl Scene {
         if vivid {
             words.push(VIVID.into());
         }
+        words.extend(self.shadow.as_ref().map(Shadow::key));
         Some(words.join(" "))
     }
 
@@ -506,11 +557,24 @@ impl Scene {
         self
     }
 
+    pub fn with_shadow(mut self, shadow: Shadow) -> Self {
+        self.shadow = (shadow != Shadow::default()).then_some(shadow);
+        self
+    }
+
     pub fn still(mut self) -> Self {
         self.layers
             .retain(|layer| matches!(layer, Layer::Paint(..)));
         self
     }
+}
+
+fn is_shadow(token: &str) -> bool {
+    token
+        .split_once(':')
+        .map_or(token, |(kind, _)| kind)
+        .trim()
+        .eq_ignore_ascii_case(SHADOW)
 }
 
 pub fn is_shape_word(shape: &str) -> bool {
