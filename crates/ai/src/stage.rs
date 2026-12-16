@@ -443,6 +443,7 @@ impl Plan {
             .iter()
             .filter_map(|(path, _)| name_in(&written.dir, path))
             .collect();
+        written.drop_left(&self.homes, &now)?;
         let mut todo = Vec::new();
         let mut changed = Vec::new();
         for (path, body) in self.files {
@@ -461,7 +462,6 @@ impl Plan {
                 changed.join("、")
             ));
         }
-        written.drop_left(&self.homes, &now)?;
         for (path, body) in todo {
             match body {
                 Body::Bytes(bytes) => {
@@ -1073,6 +1073,39 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(&index).unwrap(),
             "<p>吾輩は猫である。</p>"
+        );
+    }
+
+    #[test]
+    fn a_file_of_an_artifact_takes_the_name_of_the_folder_its_files_were_in() {
+        let mut store = Store::open_in_memory().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let dir = folder(root.path(), "k3vn8rtc");
+        let page = run_tool(
+            &mut store,
+            "create_artifact",
+            json!({"title": "q7xk2mvp", "content": "<p>吾輩は猫である。</p>",
+                "files": [{"path": "assets/y9fz3wqd.js", "content": "let w2hd5qpe = 1;"}]}),
+        );
+        let args = json!({"artifacts": [page["id"]]});
+        let out = run(&mut store, &dir, &[], &args).unwrap();
+        let home = PathBuf::from(out["artifacts"][0]["path"].as_str().unwrap());
+        run_tool(
+            &mut store,
+            "update_artifact",
+            json!({"id": page["id"], "remove_files": ["assets/y9fz3wqd.js"],
+                "files": [{"path": "assets", "content": "何でも薄暗い"}]}),
+        );
+
+        let again = run(&mut store, &dir, &[], &args).unwrap();
+
+        assert_eq!(
+            (&again["written"], &again["unchanged"]),
+            (&json!(1), &json!(1))
+        );
+        assert_eq!(
+            std::fs::read_to_string(home.join("assets")).unwrap(),
+            "何でも薄暗い"
         );
     }
 
