@@ -12,6 +12,7 @@ const TASKS: &str = "tasks";
 const ATTACHMENTS: &str = "attachments";
 const INPUTS: &str = "inputs";
 const TEXTS: &str = "texts";
+const OVERWRITE: &str = "overwrite";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Input {
@@ -131,12 +132,6 @@ fn prune(dir: &Path) -> Result<bool, String> {
 }
 
 fn put(path: &Path, bytes: &[u8], tally: &mut Tally) -> Result<(), String> {
-    let same = std::fs::metadata(path).is_ok_and(|m| m.len() == bytes.len() as u64)
-        && std::fs::read(path).is_ok_and(|now| now == bytes);
-    if same {
-        tally.unchanged += 1;
-        return Ok(());
-    }
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| unwritable(dir, e))?;
     }
@@ -176,10 +171,34 @@ enum Body {
     Stored { id: String, size: u64, hash: String },
 }
 
+impl Body {
+    fn size(&self) -> u64 {
+        match self {
+            Body::Bytes(bytes) => bytes.len() as u64,
+            Body::Stored { size, .. } => *size,
+        }
+    }
+
+    fn is(&self, now: &[u8]) -> bool {
+        match self {
+            Body::Bytes(bytes) => bytes == now,
+            Body::Stored { hash, .. } => malakt_core::attachment::hash_of(now) == *hash,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Held {
+    Free,
+    Same,
+    Changed,
+}
+
 pub struct Plan {
     dir: PathBuf,
     files: Vec<(PathBuf, Body)>,
     homes: Vec<PathBuf>,
+    overwrite: bool,
     report: Map<String, Value>,
 }
 
@@ -297,6 +316,7 @@ pub fn plan(store: &mut Store, dir: &Path, inputs: &[Input], args: &Value) -> Re
         dir: dir.to_path_buf(),
         files: Vec::new(),
         homes: Vec::new(),
+        overwrite: args.get(OVERWRITE).and_then(Value::as_bool) == Some(true),
         report: Map::new(),
     };
     let mut artifacts = Vec::new();
@@ -356,24 +376,37 @@ impl Plan {
             wrote: saved.clone(),
             saved,
         };
-        written.drop_left(&self.homes, &self.files)?;
+        let now: Vec<String> = self
+            .files
+            .iter()
+            .filter_map(|(path, _)| name_in(&written.dir, path))
+            .collect();
+        let mut todo = Vec::new();
+        let mut changed = Vec::new();
         for (path, body) in self.files {
+            match written.held(&path, &body) {
+                Held::Same => {
+                    written.tally.unchanged += 1;
+                    written.note(&path);
+                }
+                Held::Changed if !self.overwrite => changed.push(path.display().to_string()),
+                Held::Free | Held::Changed => todo.push((path, body)),
+            }
+        }
+        if !changed.is_empty() {
+            return Err(format!(
+                "CLI が書き換えたファイルがあるので、書き出しませんでした: {}。CLI の変更を取り込むときは、アーティファクトのフォルダーを update_artifact の folder に渡してください。アプリの今の中身で上書きするときは、{OVERWRITE} を true にして呼び直してください",
+                changed.join("、")
+            ));
+        }
+        written.drop_left(&self.homes, &now)?;
+        for (path, body) in todo {
             match body {
                 Body::Bytes(bytes) => {
                     put(&path, &bytes, &mut written.tally)?;
                     written.note(&path);
                 }
-                Body::Stored { id, size, hash } => {
-                    let same = std::fs::metadata(&path).is_ok_and(|m| m.len() == size)
-                        && std::fs::read(&path)
-                            .is_ok_and(|now| malakt_core::attachment::hash_of(&now) == hash);
-                    if same {
-                        written.tally.unchanged += 1;
-                        written.note(&path);
-                    } else {
-                        written.missing.push((id, path));
-                    }
-                }
+                Body::Stored { id, .. } => written.missing.push((id, path)),
             }
         }
         written.save()?;
@@ -400,11 +433,23 @@ impl Written {
         Ok(())
     }
 
-    fn drop_left(&mut self, homes: &[PathBuf], files: &[(PathBuf, Body)]) -> Result<(), String> {
-        let now: Vec<String> = files
-            .iter()
-            .filter_map(|(path, _)| name_in(&self.dir, path))
-            .collect();
+    fn held(&self, path: &Path, body: &Body) -> Held {
+        let Ok(meta) = std::fs::metadata(path) else {
+            return Held::Free;
+        };
+        if meta.len() == body.size() && std::fs::read(path).is_ok_and(|now| body.is(&now)) {
+            return Held::Same;
+        }
+        let ours = name_in(&self.dir, path)
+            .and_then(|name| self.wrote.get(&name))
+            .is_some_and(|at| as_written(path, *at));
+        match ours {
+            true => Held::Free,
+            false => Held::Changed,
+        }
+    }
+
+    fn drop_left(&mut self, homes: &[PathBuf], now: &[String]) -> Result<(), String> {
         for home in homes {
             let Some(under) = name_in(&self.dir, home).map(|name| format!("{name}/")) else {
                 continue;
@@ -854,6 +899,55 @@ mod tests {
                 removed: 0,
                 kept: vec![index, added],
             }
+        );
+    }
+
+    #[test]
+    fn a_file_the_cli_changed_is_written_over_only_when_the_call_says_so() {
+        let mut store = Store::open_in_memory().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let dir = folder(root.path(), "k3vn8rtc");
+        let page = run_tool(
+            &mut store,
+            "create_artifact",
+            json!({"title": "q7xk2mvp", "content": "<p>吾輩は猫である。</p>"}),
+        );
+        let out = run(&mut store, &dir, &[], &json!({"artifacts": [page["id"]]})).unwrap();
+        let index = PathBuf::from(out["artifacts"][0]["path"].as_str().unwrap()).join("index.html");
+        std::fs::write(&index, "<p>名前はまだ無い。</p><p>何でも薄暗い</p>").unwrap();
+        let text = json!({"name": "p5tj2xnc.md", "content": "じめじめした所で"});
+
+        let held = run(
+            &mut store,
+            &dir,
+            &[],
+            &json!({"artifacts": [page["id"]], "texts": [text]}),
+        )
+        .unwrap_err();
+
+        assert!(held.contains(&index.display().to_string()), "{held}");
+        assert!(held.contains("overwrite"), "{held}");
+        assert_eq!(
+            std::fs::read_to_string(&index).unwrap(),
+            "<p>名前はまだ無い。</p><p>何でも薄暗い</p>"
+        );
+        assert!(!dir.join("texts").exists());
+
+        let over = run(
+            &mut store,
+            &dir,
+            &[],
+            &json!({"artifacts": [page["id"]], "texts": [text], "overwrite": true}),
+        )
+        .unwrap();
+
+        assert_eq!(
+            (&over["written"], &over["unchanged"]),
+            (&json!(2), &json!(0))
+        );
+        assert_eq!(
+            std::fs::read_to_string(&index).unwrap(),
+            "<p>吾輩は猫である。</p>"
         );
     }
 
