@@ -214,8 +214,7 @@ pub struct Terms {
     pub(crate) saves_after_preview: std::collections::HashMap<(u64, u64), Vec<(u64, PathBuf)>>,
     pub net: crate::artifact_net::Net,
     pub(crate) net_waiting: Vec<crate::artifact_net::Waiting>,
-    pub(crate) unsaved_key: u64,
-    pub(crate) rewritten_pages: Vec<u64>,
+    pub(crate) rewritten_pages: Vec<(u64, bool)>,
 }
 
 pub struct SharedTerms(pub Entity<Terms>);
@@ -330,7 +329,6 @@ impl Terms {
             saves_after_preview: Default::default(),
             net: Default::default(),
             net_waiting: Vec::new(),
-            unsaved_key: crate::artifact::unsaved_key(),
             rewritten_pages: Vec::new(),
         };
         if !remote {
@@ -947,7 +945,6 @@ impl Terms {
         self.hidden.clear();
         self.groups.clear();
         self.active = None;
-        self.show_rewritten_pages(cx);
         cx.notify();
     }
 

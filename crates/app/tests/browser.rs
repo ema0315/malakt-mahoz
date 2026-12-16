@@ -46,6 +46,7 @@ struct Fake {
     shots: Cell<usize>,
     pdf: RefCell<Option<browser::PdfDone>>,
     pdf_setup: RefCell<Vec<(PrintSetup, Option<Vec<u32>>)>>,
+    unsaved: RefCell<Vec<(String, String)>>,
 }
 
 struct FakeEngine(Rc<Fake>);
@@ -57,6 +58,10 @@ impl Drop for FakeEngine {
 }
 
 impl Engine for FakeEngine {
+    fn show_unsaved(&self, bodies: Vec<(String, String)>) -> Result<(), String> {
+        *self.0.unsaved.borrow_mut() = bodies;
+        Ok(())
+    }
     fn load(&self, url: &str) -> Result<(), String> {
         self.0.calls.borrow_mut().push(format!("load {url}"));
         *self.0.url.borrow_mut() = url.to_owned();
@@ -3848,6 +3853,12 @@ fn page_edit(cx: &mut TestAppContext, tab: u64) -> Option<browser::edit::PageEdi
     terms(cx, |t| t.page(tab).and_then(|page| page.edit.clone()))
 }
 
+fn unsaved_in(fake: &Fake, id: &str) -> Option<String> {
+    let unsaved = fake.unsaved.borrow();
+    let found = unsaved.iter().find(|(of, _)| of == id);
+    found.map(|(_, body)| body.clone())
+}
+
 fn written(cx: &mut TestAppContext, tab: u64) -> Vec<Option<String>> {
     page_edit(cx, tab)
         .map(|edit| edit.sources.into_iter().map(|s| s.text).collect())
@@ -3868,9 +3879,23 @@ fn an_artifact_is_written_beside_its_page_here(cx: &mut TestAppContext, spot: Sh
     let (window, mut on) = (here.window, here.app);
     let world = here.world.as_ref().unwrap_or(&world);
     click(&mut on, window, "browser-new");
-    let tab = terms(&mut on, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
-    input_and_press(&mut on, window, &malakt_core::artifact::url(&made), "enter");
+    let beside = terms(&mut on, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    input_and_press(&mut on, window, &malakt_core::artifact::url(&text), "enter");
     pump(cx, &mut on);
+    let other = world.fake(beside);
+    click(&mut on, window, "browser-new");
+    pump(cx, &mut on);
+    ui(&mut on, window, |_, _| {});
+    let tab = terms(&mut on, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    assert_ne!(tab, beside, "{spot:?}");
+    let shown = malakt_core::artifact::url(&made);
+    ui(&mut on, window, |window, cx| {
+        window.click("browser-url", cx);
+        window.input(&shown, cx);
+        window.press("enter", cx);
+    });
+    pump(cx, &mut on);
+    ui(&mut on, window, |_, _| {});
     let fake = world.fake(tab);
     let saved =
         |cx: &mut TestAppContext| [&text, &frame, &made].map(|id| artifact_now(cx, id).unwrap());
@@ -3897,16 +3922,14 @@ fn an_artifact_is_written_beside_its_page_here(cx: &mut TestAppContext, spot: Sh
     click(&mut on, window, "browser-artifact-edit");
     pump(cx, &mut on);
     input(&mut on, window, "名前はまだ無い。");
-    assert_eq!(malakt_mahoz::artifact::unsaved(&text), None, "{spot:?}");
+    assert_eq!(unsaved_in(&fake, &text), None, "{spot:?}");
     on.executor().advance_clock(browser::edit::PREVIEW_AFTER);
     pump(cx, &mut on);
     let draft = "名前はまだ無い。吾輩は猫である。".to_owned();
-    assert_eq!(
-        malakt_mahoz::artifact::unsaved(&text),
-        Some(draft.clone()),
-        "{spot:?}"
-    );
+    assert_eq!(unsaved_in(&fake, &text), Some(draft.clone()), "{spot:?}");
     assert_eq!(reloads(&fake), 1, "{spot:?}");
+    assert_eq!(unsaved_in(&other, &text), None, "{spot:?}");
+    assert_eq!(reloads(&other), 0, "{spot:?}");
     assert_eq!(saved(cx), before, "{spot:?}");
 
     let shown = malakt_mahoz::artifact::page_url(&made);
@@ -3987,11 +4010,7 @@ fn an_artifact_is_written_beside_its_page_here(cx: &mut TestAppContext, spot: Sh
         [Some(draft.clone()), Some(framed.clone()), None],
         "{spot:?}"
     );
-    assert_eq!(
-        malakt_mahoz::artifact::unsaved(&frame),
-        Some(framed.clone()),
-        "{spot:?}"
-    );
+    assert_eq!(unsaved_in(&fake, &frame), Some(framed.clone()), "{spot:?}");
     assert_eq!(reloads(&fake), seen + 1, "{spot:?}");
 
     set_artifact_body(cx, &text, "何でも薄暗いじめじめした所で");
@@ -4010,7 +4029,7 @@ fn an_artifact_is_written_beside_its_page_here(cx: &mut TestAppContext, spot: Sh
         [None, Some(framed.clone()), None],
         "{spot:?}"
     );
-    assert_eq!(malakt_mahoz::artifact::unsaved(&text), None, "{spot:?}");
+    assert_eq!(unsaved_in(&fake, &text), None, "{spot:?}");
     let seen = reloads(&fake);
     press(&mut on, window, "secondary-s");
     pump(cx, &mut on);
@@ -4020,12 +4039,36 @@ fn an_artifact_is_written_beside_its_page_here(cx: &mut TestAppContext, spot: Sh
     assert_eq!(after[1].body, framed, "{spot:?}");
     assert_eq!(after[2], elsewhere[2], "{spot:?}");
     assert_eq!(written(&mut on, tab), [None, None, None], "{spot:?}");
-    assert_eq!(malakt_mahoz::artifact::unsaved(&frame), None, "{spot:?}");
+    assert_eq!(unsaved_in(&fake, &frame), None, "{spot:?}");
 
     click(&mut on, window, "browser-artifact-edit");
     pump(cx, &mut on);
     assert_eq!(page_edit(&mut on, tab), None, "{spot:?}");
     assert_eq!(saved(cx), after, "{spot:?}");
+
+    click(&mut on, window, "browser-artifact-edit");
+    pump(cx, &mut on);
+    for width in [1500., 700.] {
+        gpui_kit::VisualTestContext::from_window(window, &on)
+            .simulate_resize(gpui_kit::size(gpui_kit::px(width), gpui_kit::px(900.)));
+        pump(cx, &mut on);
+        for choice in [
+            malakt_mahoz::theme::Choice::Light,
+            malakt_mahoz::theme::Choice::Dark,
+        ] {
+            ui(&mut on, window, |window, cx| {
+                malakt_mahoz::theme::set(choice, window, cx).unwrap()
+            });
+            ui(&mut on, window, |window, _| {
+                assert!(window.find("browser-edit").visible(), "{spot:?}");
+            });
+            round_corners_show_what_is_around(
+                &mut on,
+                window,
+                &format!("{spot:?} {choice:?} {width}"),
+            );
+        }
+    }
 }
 every_shell_place!(
     every_shell_place_writes_an_artifact_beside_its_page,
