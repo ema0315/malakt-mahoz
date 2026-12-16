@@ -34,6 +34,7 @@ pub fn template(kind: Kind) -> String {
             "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<title>{NEW_TITLE}</title>\n<style>\n  body {{ font-family: system-ui, sans-serif; margin: 2rem; }}\n</style>\n</head>\n<body>\n<h1>{NEW_TITLE}</h1>\n</body>\n</html>\n"
         ),
         Kind::Markdown => format!("# {NEW_TITLE}\n"),
+        Kind::Composed => malakt_core::artifact::Composition::default().body(),
     }
 }
 
@@ -41,6 +42,7 @@ fn language(kind: Kind) -> &'static str {
     match kind {
         Kind::Html => "html",
         Kind::Markdown => "markdown",
+        Kind::Composed => "json",
     }
 }
 
@@ -48,6 +50,7 @@ fn kind_label(kind: Kind) -> &'static str {
     match kind {
         Kind::Html => "HTML",
         Kind::Markdown => "Markdown",
+        Kind::Composed => "組み合わせ",
     }
 }
 
@@ -55,6 +58,7 @@ fn kind_icon(kind: Kind) -> &'static str {
     match kind {
         Kind::Html => crate::artifact_chip::ICON,
         Kind::Markdown => "file-text",
+        Kind::Composed => "layout-template",
     }
 }
 

@@ -22,15 +22,17 @@ pub enum Kind {
     #[default]
     Html,
     Markdown,
+    Composed,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 2] = [Kind::Html, Kind::Markdown];
+    pub const ALL: [Kind; 3] = [Kind::Html, Kind::Markdown, Kind::Composed];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Kind::Html => "html",
             Kind::Markdown => "markdown",
+            Kind::Composed => "composed",
         }
     }
 
@@ -42,7 +44,68 @@ impl Kind {
         match self {
             Kind::Html => "html",
             Kind::Markdown => "md",
+            Kind::Composed => "json",
         }
+    }
+}
+
+pub const MAIN_SLOT: &str = "main";
+
+fn main_slot() -> String {
+    MAIN_SLOT.to_owned()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Part {
+    #[serde(default = "main_slot")]
+    pub slot: String,
+    pub id: Id,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Composition {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<Id>,
+    #[serde(default)]
+    pub parts: Vec<Part>,
+}
+
+impl Composition {
+    pub fn parse(body: &str) -> Result<Composition> {
+        let read: Composition = serde_json::from_str(body).map_err(|e| {
+            Error::Invalid(format!(
+                "組み合わせのアーティファクトの中身は、frame と parts の JSON にしてください: {e}"
+            ))
+        })?;
+        Ok(Composition {
+            frame: read
+                .frame
+                .map(|id| id.trim().to_owned())
+                .filter(|id| !id.is_empty()),
+            parts: read
+                .parts
+                .into_iter()
+                .map(|part| Part {
+                    slot: match part.slot.trim() {
+                        "" => main_slot(),
+                        slot => slot.to_owned(),
+                    },
+                    id: part.id.trim().to_owned(),
+                })
+                .collect(),
+        })
+    }
+
+    pub fn body(&self) -> String {
+        let mut text = serde_json::to_string_pretty(self).unwrap_or_default();
+        text.push('\n');
+        text
+    }
+
+    fn ids(&self) -> impl Iterator<Item = &Id> {
+        self.frame
+            .iter()
+            .chain(self.parts.iter().map(|part| &part.id))
     }
 }
 
@@ -101,6 +164,8 @@ pub struct FileInfo {
     pub path: String,
     pub size: usize,
 }
+
+pub type Files = Vec<(String, Vec<u8>)>;
 
 pub const INDEX: &str = "index.html";
 
@@ -274,7 +339,7 @@ pub fn read_file_from(path: &std::path::Path, id: &str, file: &str) -> Result<Op
         path,
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
-    read_file(&conn, id, file)
+    served_file(&conn, id, file)
 }
 
 fn read_file(conn: &Connection, id: &str, file: &str) -> Result<Option<Vec<u8>>> {
@@ -285,6 +350,79 @@ fn read_file(conn: &Connection, id: &str, file: &str) -> Result<Option<Vec<u8>>>
         )?
         .query_row(params![id, file], |r| r.get(0))
         .optional()?)
+}
+
+fn served_file(conn: &Connection, id: &str, file: &str) -> Result<Option<Vec<u8>>> {
+    if let Some(own) = read_file(conn, id, file)? {
+        return Ok(Some(own));
+    }
+    for (inside, _) in tree(conn, id)? {
+        if let Some(found) = read_file(conn, &inside, file)? {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
+}
+
+fn same_id(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b)
+}
+
+struct Brief {
+    id: Id,
+    title: String,
+    kind: Kind,
+    at: i64,
+    made: Option<String>,
+}
+
+fn brief(conn: &Connection, id: &str) -> Result<Option<Brief>> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT id, title, kind, updated_at, CASE WHEN kind = 'composed' THEN body END \
+             FROM artifacts WHERE id = ?1 COLLATE NOCASE",
+        )?
+        .query_row(params![id], |r| {
+            let kind: String = r.get(2)?;
+            Ok(Brief {
+                id: r.get(0)?,
+                title: r.get(1)?,
+                kind: Kind::parse(&kind).unwrap_or_default(),
+                at: r.get(3)?,
+                made: r.get(4)?,
+            })
+        })
+        .optional()?)
+}
+
+type Inside = Vec<(Id, Option<i64>)>;
+
+fn gather(conn: &Connection, root: &str, of: &Brief, found: &mut Inside) -> Result<()> {
+    let made = of.made.as_deref().map(Composition::parse);
+    let Some(Ok(made)) = made else {
+        return Ok(());
+    };
+    for id in made.ids() {
+        if same_id(id, root) || found.iter().any(|(known, _)| same_id(known, id)) {
+            continue;
+        }
+        match brief(conn, id)? {
+            Some(inside) => {
+                found.push((inside.id.clone(), Some(inside.at)));
+                gather(conn, root, &inside, found)?;
+            }
+            None => found.push((id.clone(), None)),
+        }
+    }
+    Ok(())
+}
+
+fn tree(conn: &Connection, id: &str) -> Result<Inside> {
+    let mut found = Vec::new();
+    if let Some(root) = brief(conn, id)? {
+        gather(conn, &root.id, &root, &mut found)?;
+    }
+    Ok(found)
 }
 
 fn clean_body(body: &str) -> Result<String> {
@@ -341,12 +479,20 @@ fn read(conn: &Connection, id: &str) -> Result<Artifact> {
     .ok_or_else(|| Error::NotFound(format!("アーティファクト {id}")))
 }
 
-pub fn read_from(path: &std::path::Path, id: &str) -> Result<Artifact> {
+fn found(conn: &Connection, id: &str) -> Result<Option<Artifact>> {
+    match read(conn, id) {
+        Ok(artifact) => Ok(Some(artifact)),
+        Err(Error::NotFound(_)) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+pub fn page_from(path: &std::path::Path, id: &str) -> Result<String> {
     let conn = Connection::open_with_flags(
         path,
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
-    read(&conn, id)
+    page(&|id| found(&conn, id), &read(&conn, id)?)
 }
 
 impl Store {
@@ -387,11 +533,127 @@ impl Store {
     }
 
     pub fn artifact_stamp(&self, id: &str) -> Result<Option<i64>> {
-        Ok(self
-            .conn
-            .prepare_cached("SELECT updated_at FROM artifacts WHERE id = ?1 COLLATE NOCASE")?
-            .query_row(params![id], |r| r.get(0))
-            .optional()?)
+        let Some(own) = brief(&self.conn, id)? else {
+            return Ok(None);
+        };
+        let mut inside = Vec::new();
+        gather(&self.conn, &own.id, &own, &mut inside)?;
+        Ok(Some(inside.iter().fold(own.at, |stamp, (_, at)| {
+            stamp.wrapping_mul(31).wrapping_add(at.unwrap_or(0))
+        })))
+    }
+
+    pub fn artifact_page(&self, id: &str) -> Result<String> {
+        self.page_of(&self.artifact(id)?)
+    }
+
+    fn page_of(&self, artifact: &Artifact) -> Result<String> {
+        page(&|id| found(&self.conn, id), artifact)
+    }
+
+    pub fn artifact_slots(&self, id: &str) -> Result<Vec<String>> {
+        let artifact = self.artifact(id)?;
+        let html = document(&|id| found(&self.conn, id), &artifact, &mut Vec::new())?;
+        let mut names = Vec::new();
+        for slot in slots(&html) {
+            if !names.contains(&slot.name) {
+                names.push(slot.name);
+            }
+        }
+        Ok(names)
+    }
+
+    pub fn artifact_served_file(&self, id: &str, path: &str) -> Result<Option<Vec<u8>>> {
+        served_file(&self.conn, id, path)
+    }
+
+    pub fn artifact_download(&self, artifact: &Artifact) -> Result<(Artifact, Files)> {
+        let mut files = Vec::new();
+        let mut holders = vec![artifact.id.clone()];
+        if artifact.kind == Kind::Composed {
+            let inside = tree(&self.conn, &artifact.id)?;
+            holders.extend(inside.into_iter().map(|(id, _)| id));
+        }
+        for holder in &holders {
+            let mut stmt = self.conn.prepare_cached(
+                "SELECT f.path, f.data FROM artifact_files f JOIN artifacts a \
+                 ON a.id = f.artifact_id WHERE a.id = ?1 COLLATE NOCASE ORDER BY f.path",
+            )?;
+            let rows = stmt.query_map(params![holder], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            for file in rows {
+                let (path, data): (String, Vec<u8>) = file?;
+                if !files.iter().any(|(known, _)| *known == path) {
+                    files.push((path, data));
+                }
+            }
+        }
+        let whole = match artifact.kind {
+            Kind::Composed => Artifact {
+                kind: Kind::Html,
+                body: self.page_of(artifact)?,
+                ..artifact.clone()
+            },
+            Kind::Html | Kind::Markdown => artifact.clone(),
+        };
+        Ok((whole, files))
+    }
+
+    fn checked(&self, own: Option<&str>, body: &str) -> Result<String> {
+        let mut made = Composition::parse(body)?;
+        let mut frame = None;
+        if let Some(id) = &made.frame {
+            let found = self.inside(own, id)?;
+            if found.kind == Kind::Markdown {
+                return Err(Error::Invalid(format!(
+                    "フレームにできるのは html のアーティファクトです。「{}」は markdown です",
+                    found.title
+                )));
+            }
+            frame = Some(found);
+        }
+        made.frame = frame.as_ref().map(|frame| frame.id.clone());
+        for part in &mut made.parts {
+            part.id = self.inside(own, &part.id)?.id;
+        }
+        if let Some(frame) = frame {
+            let names = self.artifact_slots(&frame.id)?;
+            for part in &made.parts {
+                if names.is_empty() {
+                    return Err(Error::Invalid(format!(
+                        "フレーム「{}」に <{SLOT}> がありません。部品を出す所に <{SLOT} name=\"{MAIN_SLOT}\"></{SLOT}> を書いてください",
+                        frame.title
+                    )));
+                }
+                if !names.contains(&part.slot) {
+                    return Err(Error::Invalid(format!(
+                        "フレーム「{}」に slot「{}」がありません。slot は {} です",
+                        frame.title,
+                        part.slot,
+                        names.join("・")
+                    )));
+                }
+            }
+        }
+        Ok(made.body())
+    }
+
+    fn inside(&self, own: Option<&str>, id: &str) -> Result<Brief> {
+        let found = brief(&self.conn, id)?
+            .ok_or_else(|| Error::NotFound(format!("アーティファクト {id}")))?;
+        let Some(own) = own else {
+            return Ok(found);
+        };
+        let holds = same_id(&found.id, own)
+            || tree(&self.conn, &found.id)?
+                .iter()
+                .any(|(inside, _)| same_id(inside, own));
+        if holds {
+            return Err(Error::Invalid(format!(
+                "アーティファクト「{}」は、このアーティファクトを中に持つので、部品やフレームにできません",
+                found.title
+            )));
+        }
+        Ok(found)
     }
 
     pub fn create_artifact(
@@ -416,12 +678,16 @@ impl Store {
             self.task(id)?;
         }
         let now = now_ms();
+        let body = clean_body(body)?;
         let artifact = Artifact {
             id: new_id(),
             task_id: task.map(str::to_owned),
             title: clean_title(title),
             kind,
-            body: clean_body(body)?,
+            body: match kind {
+                Kind::Composed => self.checked(None, &body)?,
+                Kind::Html | Kind::Markdown => body,
+            },
             created_at: now,
             updated_at: now,
         };
@@ -456,6 +722,10 @@ impl Store {
         if let Some(body) = &patch.body {
             artifact.body = clean_body(body)?;
         }
+        let written = artifact.kind != before.kind || artifact.body != before.body;
+        if artifact.kind == Kind::Composed && written {
+            artifact.body = self.checked(Some(&artifact.id), &artifact.body)?;
+        }
         if let Some(task) = &patch.task_id {
             if let Some(task) = task {
                 self.task(task)?;
@@ -486,7 +756,7 @@ impl Store {
         let files_change = patch.replace_files || !puts.is_empty() || !removes.is_empty();
         let same = artifact == before && !files_change;
         if !same {
-            artifact.updated_at = now_ms();
+            artifact.updated_at = now_ms().max(before.updated_at + 1);
         }
         Ok(Change {
             artifact,
@@ -627,51 +897,244 @@ fn markdown_html(source: &str) -> String {
     .unwrap_or_else(|| format!("<pre>{}</pre>", escape(source)))
 }
 
-fn title_place(html: &str) -> usize {
-    let lower = html.to_ascii_lowercase();
-    for tag in ["<head", "<html", "<!doctype"] {
-        if let Some(at) = lower.find(tag) {
-            if let Some(end) = lower[at..].find('>') {
-                return at + end + 1;
-            }
+fn tag(lower: &str, name: &str) -> Option<usize> {
+    let mut from = 0;
+    while let Some(at) = lower[from..].find(name).map(|at| from + at) {
+        from = at + name.len();
+        let ends = |c: char| c.is_whitespace() || c == '>' || c == '/';
+        if lower[from..].chars().next().is_none_or(ends) {
+            return Some(at);
         }
     }
-    0
+    None
 }
 
-pub fn page(artifact: &Artifact) -> String {
-    let title = format!("<title>{}</title>", escape(&artifact.title));
-    match artifact.kind {
-        Kind::Markdown => format!(
-            "<!doctype html><html><head><meta charset=\"utf-8\">\
-             <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
-             {title}<style>{MARKDOWN_STYLE}</style></head><body><main>{}</main></body></html>",
-            markdown_html(&artifact.body)
-        ),
-        Kind::Html => {
-            let body = &artifact.body;
-            let lower = body.to_ascii_lowercase();
-            if lower.contains("<title") {
-                return body.clone();
+fn title_tag(title: &str) -> String {
+    format!("<title>{}</title>", escape(title))
+}
+
+fn headed(body: &str, title: &str) -> String {
+    let title = title_tag(title);
+    let lower = body.to_ascii_lowercase();
+    let place = ["<head", "<html", "<!doctype"]
+        .iter()
+        .find_map(|name| tag(&lower, name))
+        .and_then(|at| Some(at + lower[at..].find('>')? + 1));
+    match place {
+        Some(at) => format!("{}{title}{}", &body[..at], &body[at..]),
+        None => format!("<!doctype html><meta charset=\"utf-8\">{title}{body}"),
+    }
+}
+
+fn html_page(artifact: &Artifact) -> String {
+    match tag(&artifact.body.to_ascii_lowercase(), "<title") {
+        Some(_) => artifact.body.clone(),
+        None => headed(&artifact.body, &artifact.title),
+    }
+}
+
+fn retitled(html: &str, title: &str) -> String {
+    let lower = html.to_ascii_lowercase();
+    let inner = tag(&lower, "<title").and_then(|open| {
+        let start = open + lower[open..].find('>')? + 1;
+        let end = start + lower[start..].find("</title")?;
+        Some((start, end))
+    });
+    match inner {
+        Some((start, end)) => format!("{}{}{}", &html[..start], escape(title), &html[end..]),
+        None => headed(html, title),
+    }
+}
+
+fn shell(title: &str, inner: &str) -> String {
+    format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\">\
+         <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
+         {title}<style>{MARKDOWN_STYLE}</style></head><body><main>{inner}</main></body></html>"
+    )
+}
+
+pub const SLOT: &str = "malakt-slot";
+
+struct Slot {
+    start: usize,
+    end: usize,
+    inner: (usize, usize),
+    name: String,
+}
+
+fn slot_name(tag: &str) -> String {
+    let lower = tag.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(at) = lower[from..].find("name").map(|at| from + at) {
+        from = at + "name".len();
+        let leads = lower[..at]
+            .chars()
+            .next_back()
+            .is_none_or(char::is_whitespace);
+        let Some(value) = tag[from..].trim_start().strip_prefix('=').filter(|_| leads) else {
+            continue;
+        };
+        let value = value.trim_start();
+        let name = match value.chars().next() {
+            Some(quote @ ('"' | '\'')) => value[1..].split(quote).next(),
+            _ => value.split(|c: char| c.is_whitespace() || c == '/').next(),
+        };
+        return match name.map(str::trim) {
+            Some(name) if !name.is_empty() => name.to_owned(),
+            _ => main_slot(),
+        };
+    }
+    main_slot()
+}
+
+fn slots(html: &str) -> Vec<Slot> {
+    let lower = html.to_ascii_lowercase();
+    let (open, close) = (format!("<{SLOT}"), format!("</{SLOT}"));
+    let mut found = Vec::new();
+    let mut from = 0;
+    while let Some(start) = tag(&lower[from..], &open).map(|at| from + at) {
+        let named = start + open.len();
+        let Some(tag_end) = lower[named..].find('>').map(|at| named + at) else {
+            break;
+        };
+        let tag = &html[named..tag_end];
+        let body = tag_end + 1;
+        let closed = match tag.trim_end().ends_with('/') {
+            true => None,
+            false => lower[body..].find(&close).map(|at| body + at),
+        };
+        let (inner, end) = match closed {
+            Some(at) => {
+                let end = lower[at..].find('>').map_or(lower.len(), |gt| at + gt + 1);
+                ((body, at), end)
             }
-            if lower.contains("<html") || lower.contains("<!doctype") || lower.contains("<head") {
-                let at = title_place(body);
-                format!("{}{title}{}", &body[..at], &body[at..])
-            } else {
-                format!("<!doctype html><meta charset=\"utf-8\">{title}{body}")
+            None => ((body, body), body),
+        };
+        found.push(Slot {
+            start,
+            end,
+            inner,
+            name: slot_name(tag.trim_end().trim_end_matches('/')),
+        });
+        from = end;
+    }
+    found
+}
+
+fn fill(frame: &str, parts: &[(&str, String)]) -> String {
+    let mut out = String::with_capacity(frame.len());
+    let mut placed = vec![false; parts.len()];
+    let mut at = 0;
+    for slot in slots(frame) {
+        out.push_str(&frame[at..slot.start]);
+        let mut filled = false;
+        for (ix, (name, html)) in parts.iter().enumerate() {
+            if *name == slot.name {
+                out.push_str(html);
+                placed[ix] = true;
+                filled = true;
             }
         }
+        if !filled {
+            out.push_str(&frame[slot.inner.0..slot.inner.1]);
+        }
+        at = slot.end;
     }
+    out.push_str(&frame[at..]);
+    let left: String = parts
+        .iter()
+        .zip(&placed)
+        .filter(|(_, placed)| !**placed)
+        .map(|((_, html), _)| html.as_str())
+        .collect();
+    if !left.is_empty() {
+        let end = out
+            .to_ascii_lowercase()
+            .rfind("</body")
+            .unwrap_or(out.len());
+        out.insert_str(end, &left);
+    }
+    out
+}
+
+type Shelf<'a> = &'a dyn Fn(&str) -> Result<Option<Artifact>>;
+
+fn note(text: &str) -> String {
+    format!("<p><em>{}</em></p>", escape(text))
+}
+
+fn inner(shelf: Shelf, id: &str, above: &[Id]) -> Result<std::result::Result<Artifact, String>> {
+    if above.iter().any(|up| same_id(up, id)) {
+        return Ok(Err(note(&format!(
+            "アーティファクト {id} は、自分の中には出せません"
+        ))));
+    }
+    Ok(shelf(id)?.ok_or_else(|| note(&format!("アーティファクト {id} が見つかりません"))))
+}
+
+fn fragment(shelf: Shelf, artifact: &Artifact, above: &mut Vec<Id>) -> Result<String> {
+    Ok(match artifact.kind {
+        Kind::Html => artifact.body.clone(),
+        Kind::Markdown => markdown_html(&artifact.body),
+        Kind::Composed => composed(shelf, artifact, above)?,
+    })
+}
+
+fn document(shelf: Shelf, artifact: &Artifact, above: &mut Vec<Id>) -> Result<String> {
+    Ok(match artifact.kind {
+        Kind::Markdown => shell("", &markdown_html(&artifact.body)),
+        Kind::Html | Kind::Composed => fragment(shelf, artifact, above)?,
+    })
+}
+
+fn composed(shelf: Shelf, artifact: &Artifact, above: &mut Vec<Id>) -> Result<String> {
+    let made = Composition::parse(&artifact.body)?;
+    above.push(artifact.id.clone());
+    let frame = match &made.frame {
+        None => Err(String::new()),
+        Some(id) => match inner(shelf, id, above)? {
+            Ok(frame) => Ok(document(shelf, &frame, above)?),
+            Err(lost) => Err(lost),
+        },
+    };
+    let mut parts = Vec::with_capacity(made.parts.len());
+    for part in &made.parts {
+        let html = match inner(shelf, &part.id, above)? {
+            Ok(found) => fragment(shelf, &found, above)?,
+            Err(lost) => lost,
+        };
+        parts.push((part.slot.as_str(), html));
+    }
+    above.pop();
+    Ok(match frame {
+        Ok(frame) => fill(&frame, &parts),
+        Err(lost) => {
+            let all: String = parts.into_iter().map(|(_, html)| html).collect();
+            shell("", &format!("{lost}{all}"))
+        }
+    })
+}
+
+fn page(shelf: Shelf, artifact: &Artifact) -> Result<String> {
+    Ok(match artifact.kind {
+        Kind::Markdown => shell(&title_tag(&artifact.title), &markdown_html(&artifact.body)),
+        Kind::Html => html_page(artifact),
+        Kind::Composed => retitled(
+            &composed(shelf, artifact, &mut Vec::new())?,
+            &artifact.title,
+        ),
+    })
 }
 
 pub fn file_text(artifact: &Artifact) -> String {
     match artifact.kind {
-        Kind::Html => page(artifact),
-        Kind::Markdown => artifact.body.clone(),
+        Kind::Html => html_page(artifact),
+        Kind::Markdown | Kind::Composed => artifact.body.clone(),
     }
 }
 
-pub fn bundle(artifact: &Artifact, files: &[(String, Vec<u8>)]) -> Result<Vec<u8>> {
+pub fn bundle(artifact: &Artifact, files: &Files) -> Result<Vec<u8>> {
     use std::io::Write;
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default()
@@ -694,6 +1157,10 @@ mod tests {
     fn task(store: &mut Store) -> crate::Task {
         let draft = crate::TaskDraft::titled("種族");
         store.create_task(None, &draft).unwrap()
+    }
+
+    fn page(artifact: &Artifact) -> String {
+        super::page(&|_| Ok(None), artifact).unwrap()
     }
 
     fn patch_body(body: &str) -> Patch {
@@ -917,6 +1384,327 @@ mod tests {
         assert_eq!(store.artifact(&second.id).unwrap(), second);
     }
 
+    fn wired(frame: Option<&str>, parts: &[(&str, &str)]) -> String {
+        Composition {
+            frame: frame.map(str::to_owned),
+            parts: parts
+                .iter()
+                .map(|(slot, id)| Part {
+                    slot: (*slot).to_owned(),
+                    id: (*id).to_owned(),
+                })
+                .collect(),
+        }
+        .body()
+    }
+
+    const FRAME: &str = "<!doctype html><html><head><title>h3nd8wzr</title></head><body>\
+        <header><malakt-slot name=\"side\">どこで生れたか</malakt-slot></header>\
+        <article><malakt-slot></malakt-slot></article></body></html>";
+
+    #[test]
+    fn a_composed_artifact_shows_its_parts_in_the_slots_of_its_frame() {
+        let mut store = Store::open_in_memory().unwrap();
+        let frame = store
+            .create_artifact(None, "q7xk2mvp", Kind::Html, FRAME)
+            .unwrap();
+        let text = store
+            .create_artifact(None, "w3n8c5rd", Kind::Markdown, "# 吾輩は猫である。")
+            .unwrap();
+        let more = store
+            .create_artifact(None, "t6rc1vbn", Kind::Html, "<p>名前はまだ無い。</p>")
+            .unwrap();
+        let body = wired(
+            Some(&frame.id.to_lowercase()),
+            &[("main", &text.id), ("", &more.id)],
+        );
+
+        let made = store
+            .create_artifact(None, "p5tj2xnc", Kind::Composed, &body)
+            .unwrap();
+
+        assert_eq!(
+            made.body,
+            wired(Some(&frame.id), &[("main", &text.id), ("main", &more.id)])
+        );
+        assert_eq!(store.artifact_slots(&frame.id).unwrap(), ["side", "main"]);
+        assert_eq!(
+            store.artifact_page(&made.id).unwrap(),
+            "<!doctype html><html><head><title>p5tj2xnc</title></head><body>\
+             <header>どこで生れたか</header>\
+             <article><h1>吾輩は猫である。</h1><p>名前はまだ無い。</p></article></body></html>"
+        );
+        assert_eq!(store.artifact_page(&frame.id).unwrap(), FRAME);
+        assert_eq!(file_text(&made), made.body);
+        assert_eq!(made.kind.extension(), "json");
+    }
+
+    #[test]
+    fn a_composed_artifact_without_a_frame_is_one_document_of_its_parts() {
+        let mut store = Store::open_in_memory().unwrap();
+        let first = store
+            .create_artifact(None, "w3n8c5rd", Kind::Markdown, "# 吾輩は猫である。")
+            .unwrap();
+        let second = store
+            .create_artifact(None, "t6rc1vbn", Kind::Markdown, "名前はまだ無い。")
+            .unwrap();
+        let made = store
+            .create_artifact(
+                None,
+                "p5tj2xnc",
+                Kind::Composed,
+                &wired(None, &[("main", &first.id), ("main", &second.id)]),
+            )
+            .unwrap();
+
+        let page = store.artifact_page(&made.id).unwrap();
+
+        assert!(page.contains("<title>p5tj2xnc</title>"), "{page}");
+        assert!(
+            page.contains("<main><h1>吾輩は猫である。</h1><p>名前はまだ無い。</p></main>"),
+            "{page}"
+        );
+        assert!(store.artifact_slots(&made.id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_composed_page_follows_what_is_inside_it() {
+        let mut store = Store::open_in_memory().unwrap();
+        let frame = store
+            .create_artifact(None, "q7xk2mvp", Kind::Html, FRAME)
+            .unwrap();
+        let text = store
+            .create_artifact(None, "w3n8c5rd", Kind::Markdown, "# 吾輩は猫である。")
+            .unwrap();
+        let other = store
+            .create_artifact(None, "t6rc1vbn", Kind::Markdown, "何でも薄暗い")
+            .unwrap();
+        let made = store
+            .create_artifact(
+                None,
+                "p5tj2xnc",
+                Kind::Composed,
+                &wired(Some(&frame.id), &[("main", &text.id)]),
+            )
+            .unwrap();
+        let outer = store
+            .create_artifact(
+                None,
+                "n4tb7xsc",
+                Kind::Composed,
+                &wired(None, &[("main", &made.id)]),
+            )
+            .unwrap();
+        store.undo_mark().unwrap();
+        let stamps = |store: &Store| {
+            (
+                store.artifact_stamp(&made.id).unwrap(),
+                store.artifact_stamp(&outer.id.to_lowercase()).unwrap(),
+            )
+        };
+        let start = stamps(&store);
+        assert_eq!(
+            store.artifact_stamp(&text.id).unwrap(),
+            Some(text.updated_at)
+        );
+
+        store
+            .update_artifact(&other.id, &patch_body("じめじめした所で"))
+            .unwrap();
+        store.undo_mark().unwrap();
+        assert_eq!(stamps(&store), start);
+
+        store
+            .update_artifact(&text.id, &patch_body("# 名前はまだ無い。"))
+            .unwrap();
+        store.undo_mark().unwrap();
+        let edited = stamps(&store);
+        assert!(edited.0 != start.0 && edited.1 != start.1);
+        let inside = "<article><h1>名前はまだ無い。</h1></article>";
+        assert!(store.artifact_page(&made.id).unwrap().contains(inside));
+        let whole = store.artifact_page(&outer.id).unwrap();
+        assert!(whole.contains(inside) && whole.contains("<title>n4tb7xsc</title>"));
+
+        store
+            .update_artifact(
+                &frame.id,
+                &patch_body("<body><section><malakt-slot name=\"side\"/></section></body>"),
+            )
+            .unwrap();
+        store.undo_mark().unwrap();
+        let framed = stamps(&store);
+        assert!(framed.0 != edited.0 && framed.1 != edited.1);
+        assert_eq!(
+            store.artifact_page(&made.id).unwrap(),
+            "<!doctype html><meta charset=\"utf-8\"><title>p5tj2xnc</title>\
+             <body><section></section><h1>名前はまだ無い。</h1></body>"
+        );
+
+        store.delete_artifact(&text.id).unwrap();
+        store.undo_mark().unwrap();
+        let gone = stamps(&store);
+        assert!(gone.0 != framed.0 && gone.1 != framed.1);
+        let lost = format!("アーティファクト {} が見つかりません", text.id);
+        assert!(store.artifact_page(&made.id).unwrap().contains(&lost));
+        assert!(store.undo().unwrap());
+        assert_eq!(stamps(&store), framed);
+        assert!(store
+            .artifact_page(&outer.id)
+            .unwrap()
+            .contains("<h1>名前はまだ無い。</h1>"));
+    }
+
+    #[test]
+    fn a_composed_page_reads_the_files_of_its_frame_and_parts() {
+        let mut store = Store::open_in_memory().unwrap();
+        let frame = store
+            .create_artifact_with_files(
+                None,
+                "q7xk2mvp",
+                Kind::Html,
+                FRAME,
+                &[("assets/y9fz3wqd.css".into(), b"p{}".to_vec())],
+            )
+            .unwrap();
+        let text = store
+            .create_artifact_with_files(
+                None,
+                "w3n8c5rd",
+                Kind::Markdown,
+                "![](img/w2hd5qpe.png)",
+                &[("img/w2hd5qpe.png".into(), vec![0x89, b'P', b'N', b'G'])],
+            )
+            .unwrap();
+        let made = store
+            .create_artifact_with_files(
+                None,
+                "p5tj2xnc",
+                Kind::Composed,
+                &wired(Some(&frame.id), &[("main", &text.id)]),
+                &[("k3vn8rtc.json".into(), b"{}".to_vec())],
+            )
+            .unwrap();
+
+        let served = |path: &str| store.artifact_served_file(&made.id, path).unwrap();
+        assert_eq!(served("k3vn8rtc.json").as_deref(), Some(&b"{}"[..]));
+        assert_eq!(served("assets/y9fz3wqd.css").as_deref(), Some(&b"p{}"[..]));
+        assert_eq!(
+            served("img/w2hd5qpe.png").as_deref(),
+            Some(&[0x89, b'P', b'N', b'G'][..])
+        );
+        assert_eq!(served("t6rc1vbn.txt"), None);
+        assert_eq!(
+            store
+                .artifact_served_file(&frame.id, "img/w2hd5qpe.png")
+                .unwrap(),
+            None
+        );
+
+        let (whole, files) = store.artifact_download(&made).unwrap();
+        assert_eq!(whole.kind, Kind::Html);
+        assert_eq!(whole.body, store.artifact_page(&made.id).unwrap());
+        let names: Vec<&str> = files.iter().map(|(path, _)| path.as_str()).collect();
+        assert_eq!(
+            names,
+            ["k3vn8rtc.json", "assets/y9fz3wqd.css", "img/w2hd5qpe.png"]
+        );
+        let (alone, beside) = store.artifact_download(&text).unwrap();
+        assert_eq!(alone, text);
+        assert_eq!(beside.len(), 1);
+    }
+
+    #[test]
+    fn composing_names_what_does_not_fit() {
+        let mut store = Store::open_in_memory().unwrap();
+        let frame = store
+            .create_artifact(None, "q7xk2mvp", Kind::Html, FRAME)
+            .unwrap();
+        let text = store
+            .create_artifact(None, "w3n8c5rd", Kind::Markdown, "# 吾輩は猫である。")
+            .unwrap();
+        let made = store
+            .create_artifact(
+                None,
+                "p5tj2xnc",
+                Kind::Composed,
+                &wired(Some(&frame.id), &[("main", &text.id)]),
+            )
+            .unwrap();
+        let outer = store
+            .create_artifact(
+                None,
+                "n4tb7xsc",
+                Kind::Composed,
+                &wired(None, &[("main", &made.id)]),
+            )
+            .unwrap();
+        let refused = |store: &mut Store, body: String| {
+            store
+                .update_artifact(&made.id, &patch_body(&body))
+                .unwrap_err()
+                .to_string()
+        };
+
+        let slot = refused(&mut store, wired(Some(&frame.id), &[("foot", &text.id)]));
+        assert!(
+            slot.contains("slot「foot」") && slot.contains("side・main"),
+            "{slot}"
+        );
+        let plain = refused(&mut store, wired(Some(&text.id), &[("main", &text.id)]));
+        assert!(plain.contains("「w3n8c5rd」は markdown です"), "{plain}");
+        let own = refused(&mut store, wired(None, &[("main", &made.id)]));
+        assert!(own.contains("「p5tj2xnc」"), "{own}");
+        let around = refused(&mut store, wired(None, &[("main", &outer.id)]));
+        assert!(around.contains("「n4tb7xsc」"), "{around}");
+        let lost = refused(&mut store, wired(None, &[("main", "01NOSUCH")]));
+        assert!(lost.contains("01NOSUCH"), "{lost}");
+        let text_only = refused(&mut store, "# 吾輩は猫である。".into());
+        assert!(text_only.contains("frame と parts の JSON"), "{text_only}");
+        assert_eq!(store.artifact(&made.id).unwrap(), made);
+    }
+
+    #[test]
+    fn a_composed_artifact_survives_closing_and_an_export_reads_back() {
+        let dir = std::env::temp_dir().join(format!("malakt-artifact-{}", new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("data.sqlite3");
+        let (made, page, zip) = {
+            let mut store = Store::open(&path).unwrap();
+            let frame = store
+                .create_artifact(None, "q7xk2mvp", Kind::Html, FRAME)
+                .unwrap();
+            let text = store
+                .create_artifact(None, "w3n8c5rd", Kind::Markdown, "# 吾輩は猫である。")
+                .unwrap();
+            let made = store
+                .create_artifact(
+                    None,
+                    "p5tj2xnc",
+                    Kind::Composed,
+                    &wired(Some(&frame.id), &[("main", &text.id)]),
+                )
+                .unwrap();
+            let same = store.update_artifact(&made.id, &Patch::default()).unwrap();
+            assert_eq!(same, made);
+            let mut zip = std::io::Cursor::new(Vec::new());
+            crate::archive::export(&store, &mut zip).unwrap();
+            let page = store.artifact_page(&made.id).unwrap();
+            (made, page, zip)
+        };
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.artifact(&made.id).unwrap(), made);
+        assert_eq!(page_from(&path, &made.id).unwrap(), page);
+        assert!(page.contains("<h1>吾輩は猫である。</h1>"));
+        drop(store);
+        let mut other = Store::open_in_memory().unwrap();
+        let mut zip = zip;
+        zip.set_position(0);
+        crate::archive::import(&mut other, zip).unwrap();
+        assert_eq!(other.artifact(&made.id).unwrap(), made);
+        assert_eq!(other.artifact_page(&made.id).unwrap(), page);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn removing_the_task_removes_its_artifacts_and_undo_brings_them_back() {
         let mut store = Store::open_in_memory().unwrap();
@@ -959,8 +1747,11 @@ mod tests {
         };
         let store = Store::open(&path).unwrap();
         assert_eq!(store.artifact(&made.id).unwrap(), made);
-        assert_eq!(read_from(&path, &made.id.to_lowercase()).unwrap(), made);
-        assert!(matches!(read_from(&path, "nope"), Err(Error::NotFound(_))));
+        assert_eq!(
+            page_from(&path, &made.id.to_lowercase()).unwrap(),
+            store.artifact_page(&made.id).unwrap()
+        );
+        assert!(matches!(page_from(&path, "nope"), Err(Error::NotFound(_))));
         drop(store);
         let mut other = Store::open_in_memory().unwrap();
         let mut zip = zip;
@@ -1015,6 +1806,11 @@ mod tests {
         );
         a.body = "<html><head><TITLE>ある吾</TITLE></head></html>".into();
         assert_eq!(page(&a), a.body);
+        a.body = "<header>かっ</header>".into();
+        assert_eq!(
+            page(&a),
+            "<!doctype html><meta charset=\"utf-8\"><title>かっ &lt;2026&gt;</title><header>かっ</header>"
+        );
 
         a.kind = Kind::Markdown;
         a.body = "# 生とい\n\n- [x] 済み\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n<script>alert(1)</script>".into();

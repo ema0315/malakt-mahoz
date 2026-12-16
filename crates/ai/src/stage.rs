@@ -34,6 +34,8 @@ type Stamp = (u64, u64);
 struct Page {
     index: String,
     at: i64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    parts: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -295,18 +297,22 @@ fn lined(mut text: String) -> String {
 
 fn body_name(kind: Kind, files: &[String]) -> String {
     let free = |name: &String| !files.iter().any(|file| file.eq_ignore_ascii_case(name));
+    let extension = kind.extension();
     match kind {
         Kind::Html => malakt_core::artifact::INDEX.to_owned(),
-        Kind::Markdown => std::iter::once("index.md".to_owned())
-            .chain((1..).map(|n| format!("index-{n}.md")))
+        Kind::Markdown | Kind::Composed => std::iter::once(format!("index.{extension}"))
+            .chain((1..).map(|n| format!("index-{n}.{extension}")))
             .find(free)
             .unwrap_or_default(),
     }
 }
 
-fn artifact(store: &Store, plan: &mut Plan, id: &str) -> Result<Value, String> {
+fn artifact(store: &Store, plan: &mut Plan, id: &str, out: &mut Vec<Value>) -> Result<(), String> {
     let core = |e: malakt_core::Error| e.to_string();
     let artifact = store.artifact(id).map_err(core)?;
+    if plan.pages.iter().any(|(known, _)| *known == artifact.id) {
+        return Ok(());
+    }
     let home = under(&plan.dir.join(ARTIFACTS), &artifact.id)?;
     let mut files = Vec::new();
     for file in store.artifact_files(&artifact.id).map_err(core)? {
@@ -318,16 +324,26 @@ fn artifact(store: &Store, plan: &mut Plan, id: &str) -> Result<Value, String> {
         files.push(file.path);
     }
     let index = &body_name(artifact.kind, &files);
-    let out = placed(
-        &home,
-        json!({
-            "id": artifact.id,
-            "title": artifact.title,
-            "kind": artifact.kind.as_str(),
-            "index": index,
-            "files": files,
-        }),
-    );
+    let mut entry = json!({
+        "id": artifact.id,
+        "title": artifact.title,
+        "kind": artifact.kind.as_str(),
+        "index": index,
+        "files": files,
+    });
+    let parts: Vec<String> = match artifact.kind {
+        Kind::Composed => malakt_core::artifact::Composition::parse(&artifact.body)
+            .map_err(core)?
+            .parts
+            .into_iter()
+            .map(|part| part.id)
+            .collect(),
+        Kind::Html | Kind::Markdown => Vec::new(),
+    };
+    if artifact.kind == Kind::Composed {
+        entry["parts"] = json!(parts);
+    }
+    out.push(placed(&home, entry));
     plan.files.push((
         under(&home, index)?,
         Body::Bytes(artifact.body.into_bytes()),
@@ -338,9 +354,13 @@ fn artifact(store: &Store, plan: &mut Plan, id: &str) -> Result<Value, String> {
         Page {
             index: index.clone(),
             at: artifact.updated_at,
+            parts: parts.clone(),
         },
     ));
-    Ok(out)
+    for part in &parts {
+        self::artifact(store, plan, part, out)?;
+    }
+    Ok(())
 }
 
 fn task(store: &mut Store, plan: &mut Plan, id: &str) -> Result<Value, String> {
@@ -415,7 +435,7 @@ pub fn plan(store: &mut Store, dir: &Path, inputs: &[Input], args: &Value) -> Re
     };
     let mut artifacts = Vec::new();
     for id in ids(args, ARTIFACTS) {
-        artifacts.push(artifact(store, &mut plan, id)?);
+        artifact(store, &mut plan, id, &mut artifacts)?;
     }
     let mut tasks = Vec::new();
     for id in ids(args, TASKS) {
@@ -756,11 +776,23 @@ fn edit(dir: &Path, wrote: &Record, id: &str) -> Result<Edit, String> {
 
 pub fn edits(dir: &Path, args: &Value) -> Result<Vec<Edit>, String> {
     let wrote = recorded(dir);
-    let asked = ids(args, ARTIFACTS);
-    let all: Vec<&str> = match asked.is_empty() {
-        true => wrote.artifacts.keys().map(String::as_str).collect(),
-        false => asked,
-    };
+    let mut all = ids(args, ARTIFACTS);
+    if all.is_empty() {
+        all = wrote.artifacts.keys().map(String::as_str).collect();
+    }
+    let mut at = 0;
+    while at < all.len() {
+        let parts = wrote
+            .artifacts
+            .get(all[at])
+            .map(|page| page.parts.as_slice());
+        for part in parts.unwrap_or_default() {
+            if wrote.artifacts.contains_key(part) && !all.contains(&part.as_str()) {
+                all.push(part);
+            }
+        }
+        at += 1;
+    }
     if all.is_empty() {
         return Err(format!(
             "この会話で書き出したアーティファクトがありません。先に {TOOL} で書き出してください"
@@ -1026,6 +1058,75 @@ mod tests {
             json!({"removed": 6})
         );
         assert!(!dir.exists());
+    }
+
+    #[test]
+    fn a_composed_artifact_is_staged_with_its_parts_and_the_edit_of_a_part_comes_back() {
+        let mut store = Store::open_in_memory().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let dir = folder(root.path(), "k3vn8rtc");
+        let frame = run_tool(
+            &mut store,
+            "create_artifact",
+            json!({"title": "q7xk2mvp", "content": "<article><malakt-slot></malakt-slot></article>"}),
+        );
+        let text = run_tool(
+            &mut store,
+            "create_artifact",
+            json!({"title": "w3n8c5rd", "kind": "markdown", "content": "# 吾輩は猫である。"}),
+        );
+        let made = run_tool(
+            &mut store,
+            "create_artifact",
+            json!({"title": "p5tj2xnc", "frame": frame["id"], "parts": [{"id": text["id"]}]}),
+        );
+        let id = made["id"].as_str().unwrap();
+        let args = json!({"artifacts": [id]});
+
+        let out = run(&mut store, &dir, &[], &args).unwrap();
+
+        let staged = out["artifacts"].as_array().unwrap();
+        assert_eq!(staged.len(), 2);
+        assert_eq!(staged[0]["kind"], "composed");
+        assert_eq!(staged[0]["index"], "index.json");
+        assert_eq!(staged[0]["parts"], json!([text["id"]]));
+        assert_eq!(staged[1]["id"], text["id"]);
+        assert_eq!(staged[1]["index"], "index.md");
+        let (home, part) = (home_of(&out, 0), home_of(&out, 1));
+        assert_eq!(
+            std::fs::read_to_string(home.join("index.json")).unwrap(),
+            store.artifact(id).unwrap().body
+        );
+        assert!(!dir
+            .join(ARTIFACTS)
+            .join(frame["id"].as_str().unwrap())
+            .exists());
+        std::fs::write(part.join("index.md"), "# 名前はまだ無い。どこで生れたか").unwrap();
+
+        let brought = bring(&mut store, &dir, &args).unwrap();
+
+        assert_eq!(brought["artifacts"][0]["imported"], false);
+        assert_eq!(brought["artifacts"][1]["id"], text["id"]);
+        assert_eq!(brought["artifacts"][1]["changed"], json!(["content"]));
+        assert!(store
+            .artifact_page(id)
+            .unwrap()
+            .contains("<article><h1>名前はまだ無い。どこで生れたか</h1></article>"));
+
+        let alone = json!({"parts": [{"id": text["id"]}]}).to_string();
+        std::fs::write(home.join("index.json"), alone).unwrap();
+        let rewired = bring(&mut store, &dir, &json!({})).unwrap();
+        let of = |id: &Value| {
+            let all = rewired["artifacts"].as_array().unwrap();
+            all.iter().find(|entry| entry["id"] == *id).unwrap().clone()
+        };
+        assert_eq!(of(&made["id"])["changed"], json!(["content"]));
+        assert_eq!(of(&text["id"])["imported"], false);
+        assert!(store
+            .artifact_page(id)
+            .unwrap()
+            .contains("<main><h1>名前はまだ無い。どこで生れたか</h1></main>"));
+        assert_eq!(remove(&dir).unwrap(), json!({"removed": 2}));
     }
 
     #[test]

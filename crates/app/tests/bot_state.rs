@@ -7745,6 +7745,54 @@ every_place!(
     brings_the_edit_of_a_cli_into_the_artifact_here
 );
 
+fn composes_a_page_and_fixes_its_markdown_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let (frame, text) = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            use malakt_core::artifact::Kind;
+            let layout = "<article><malakt-slot></malakt-slot></article>";
+            let frame = db
+                .store
+                .create_artifact(None, "q7xk2mvp", Kind::Html, layout);
+            let text =
+                db.store
+                    .create_artifact(None, "w3n8c5rd", Kind::Markdown, "# 吾輩は猫である。");
+            (frame.unwrap().id, text.unwrap().id)
+        })
+    });
+    world.reply(tool_reply(
+        "c1",
+        "create_artifact",
+        json!({"title": "p5tj2xnc", "frame": frame, "parts": [{"id": text}]}),
+    ));
+    world.reply(tool_reply(
+        "c2",
+        "update_artifact",
+        json!({"id": text, "edits": [{"old": "吾輩は猫である。", "new": "名前はまだ無い。"}]}),
+    ));
+    world.say_back("どこで生れたか");
+    say_here(cx, &here, "とんと見当がつかぬ。");
+    until_here(cx, &here, "何でも薄暗い", |s| {
+        s.pending.is_none() && !s.busy && !s.items.is_empty()
+    });
+
+    let page = cx.update(|cx| {
+        let store = &db::shared(cx).read(cx).store;
+        let all = store.artifacts().unwrap();
+        let made = all.iter().find(|a| a.title == "p5tj2xnc").unwrap();
+        store.artifact_page(&made.id).unwrap()
+    });
+    assert!(
+        page.contains("<article><h1>名前はまだ無い。</h1></article>"),
+        "{spot:?}: {page}"
+    );
+}
+every_place!(
+    every_place_composes_a_page_and_fixes_its_markdown,
+    composes_a_page_and_fixes_its_markdown_here
+);
+
 #[cfg(unix)]
 fn opens_a_page_behind_and_shows_it_from_the_tool_row_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);

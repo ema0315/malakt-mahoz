@@ -11,7 +11,7 @@ pub const ICON: &str = "file-down";
 
 pub const LABEL: &str = "ダウンロード";
 
-pub type Files = Vec<(String, Vec<u8>)>;
+pub type Files = core::Files;
 
 pub fn file_name(artifact: &Artifact, files: &Files) -> String {
     let extension = if files.is_empty() {
@@ -22,26 +22,17 @@ pub fn file_name(artifact: &Artifact, files: &Files) -> String {
     crate::downloads::file_name(&artifact.title, extension)
 }
 
-fn files_of(artifact: &Artifact, cx: &App) -> Result<Files, String> {
-    let store = &crate::db::shared(cx).read(cx).store;
-    let failed = |e: malakt_core::Error| {
-        format!(
-            "アーティファクト「{}」のファイルを読めませんでした: {e}",
-            artifact.title
-        )
-    };
-    let listed = match store.artifact_files(&artifact.id) {
-        Ok(listed) => listed,
-        Err(malakt_core::Error::NotFound(_)) => return Ok(Vec::new()),
-        Err(e) => return Err(failed(e)),
-    };
-    listed
-        .into_iter()
-        .map(|f| {
-            let data = store.artifact_file(&artifact.id, &f.path).map_err(failed)?;
-            Ok((f.path, data))
+fn whole(artifact: &Artifact, cx: &App) -> Result<(Artifact, Files), String> {
+    crate::db::shared(cx)
+        .read(cx)
+        .store
+        .artifact_download(artifact)
+        .map_err(|e| {
+            format!(
+                "アーティファクト「{}」のファイルを読めませんでした: {e}",
+                artifact.title
+            )
         })
-        .collect()
 }
 
 fn bundle(artifact: &Artifact, files: &Files) -> Result<Vec<u8>, String> {
@@ -115,8 +106,8 @@ pub fn download(
     cx: &mut App,
     done: impl FnOnce(Result<PathBuf, String>, &mut Window, &mut App) + 'static,
 ) {
-    let files = match files_of(&artifact, cx) {
-        Ok(files) => files,
+    let (artifact, files) = match whole(&artifact, cx) {
+        Ok(whole) => whole,
         Err(e) => return window.defer(cx, move |window, cx| done(Err(e), window, cx)),
     };
     let name = file_name(&artifact, &files);
@@ -228,7 +219,10 @@ mod tests {
         let page = artifact("かっ", Kind::Html, "<h1>かっ</h1>");
         let html = dir.path().join("かっ.html");
         write(&page, &Vec::new(), &html).unwrap();
-        assert_eq!(std::fs::read_to_string(&html).unwrap(), core::page(&page));
+        assert_eq!(
+            std::fs::read_to_string(&html).unwrap(),
+            core::file_text(&page)
+        );
     }
 
     #[test]
@@ -250,7 +244,7 @@ mod tests {
             zip.by_name(name).unwrap().read_to_end(&mut out).unwrap();
             out
         };
-        assert_eq!(read("index.html"), core::page(&page).into_bytes());
+        assert_eq!(read("index.html"), core::file_text(&page).into_bytes());
         assert_eq!(read("app.js"), b"let a = 1;");
         assert_eq!(read("img/cat.png"), vec![0x89, b'P', b'N', b'G']);
     }

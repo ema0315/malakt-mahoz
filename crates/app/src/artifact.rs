@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use malakt_core::artifact::{self as core, Artifact};
+use malakt_core::artifact as core;
 use malakt_core::Store;
 
 pub const SCHEME: &str = "artifact";
@@ -261,7 +261,7 @@ fn failed(error: &malakt_core::Error) -> Reply {
 pub fn reply(
     host: &str,
     path: &str,
-    read: impl FnOnce(&str) -> malakt_core::Result<Artifact>,
+    page: impl FnOnce(&str) -> malakt_core::Result<String>,
     read_file: impl FnOnce(&str, &str) -> malakt_core::Result<Option<Vec<u8>>>,
 ) -> Reply {
     let Some(id) = id_in(&format!("{PREFIX}{host}/")) else {
@@ -281,11 +281,11 @@ pub fn reply(
             Err(error) => failed(&error),
         };
     }
-    match read(&id) {
-        Ok(artifact) => Reply {
+    match page(&id) {
+        Ok(html) => Reply {
             status: 200,
             content_type: HTML,
-            body: core::page(&artifact).into_bytes(),
+            body: html.into_bytes(),
         },
         Err(malakt_core::Error::NotFound(_)) => not_found(),
         Err(error) => failed(&error),
@@ -361,7 +361,7 @@ mod tests {
             .create_artifact(None, "かっ", Kind::Html, "<h1>かっ</h1>")
             .unwrap();
         let host = host(&page_url(&made.id)).unwrap();
-        let page = reply(&host, "/", |id| store.artifact(id), |_, _| Ok(None));
+        let page = reply(&host, "/", |id| store.artifact_page(id), |_, _| Ok(None));
         assert_eq!(page.status, 200);
         let html = String::from_utf8(page.body).unwrap();
         assert!(html.contains("<title>かっ</title>") && html.contains("<h1>かっ</h1>"));
@@ -369,7 +369,7 @@ mod tests {
             reply(
                 &host,
                 "/index.html",
-                |id| store.artifact(id),
+                |id| store.artifact_page(id),
                 |_, _| Ok(None)
             )
             .status,
@@ -383,7 +383,7 @@ mod tests {
             ("localhost", "/"),
             ("", "/"),
         ] {
-            let got = reply(host, path, |id| store.artifact(id), |_, _| Ok(None));
+            let got = reply(host, path, |id| store.artifact_page(id), |_, _| Ok(None));
             assert_eq!(got.status, 404, "{host}{path}");
             assert!(!String::from_utf8(got.body).unwrap().contains("かっ"));
         }
@@ -409,8 +409,8 @@ mod tests {
             reply(
                 &host,
                 path,
-                |id| store.artifact(id),
-                |id, file| Ok(store.artifact_file(id, file).ok()),
+                |id| store.artifact_page(id),
+                |id, file| store.artifact_served_file(id, file),
             )
         };
         let page = get("/");
@@ -425,6 +425,54 @@ mod tests {
         for path in ["/assets/nope.js", "/../assets/app.js", "/%ZZ"] {
             assert_eq!(get(path).status, 404, "{path}");
         }
+    }
+
+    #[test]
+    fn a_composed_page_is_served_with_its_parts_and_the_files_of_its_frame() {
+        use malakt_core::artifact::{Composition, Part};
+        let mut store = Store::open_in_memory().unwrap();
+        let frame = store
+            .create_artifact_with_files(
+                None,
+                "q7xk2mvp",
+                Kind::Html,
+                "<link rel=\"stylesheet\" href=\"y9fz3wqd.css\"><malakt-slot></malakt-slot>",
+                &[("y9fz3wqd.css".into(), b"p{}".to_vec())],
+            )
+            .unwrap();
+        let text = store
+            .create_artifact(None, "w3n8c5rd", Kind::Markdown, "吾輩は猫である。")
+            .unwrap();
+        let wired = Composition {
+            frame: Some(frame.id.clone()),
+            parts: vec![Part {
+                slot: "main".into(),
+                id: text.id.clone(),
+            }],
+        };
+        let made = store
+            .create_artifact(None, "p5tj2xnc", Kind::Composed, &wired.body())
+            .unwrap();
+        let host = host(&page_url(&made.id)).unwrap();
+        let get = |path: &str| {
+            reply(
+                &host,
+                path,
+                |id| store.artifact_page(id),
+                |id, file| store.artifact_served_file(id, file),
+            )
+        };
+
+        let page = get("/");
+        assert_eq!((page.status, page.content_type), (200, HTML));
+        let html = String::from_utf8(page.body).unwrap();
+        assert!(html.contains("<title>p5tj2xnc</title>"), "{html}");
+        assert!(html.contains("<p>吾輩は猫である。</p>"), "{html}");
+        assert!(!html.contains("malakt-slot"), "{html}");
+        let style = get("/y9fz3wqd.css");
+        assert_eq!(style.status, 200);
+        assert_eq!(style.content_type, "text/css; charset=utf-8");
+        assert_eq!(style.body, b"p{}");
     }
 
     #[test]

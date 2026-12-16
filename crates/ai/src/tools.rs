@@ -436,6 +436,115 @@ fn artifact_kind(args: &Value) -> Result<Option<malakt_core::artifact::Kind>, St
     }
 }
 
+struct ArtifactWiring {
+    frame: Option<String>,
+    parts: Option<Vec<malakt_core::artifact::Part>>,
+}
+
+impl ArtifactWiring {
+    fn over(self, now: malakt_core::artifact::Composition) -> String {
+        malakt_core::artifact::Composition {
+            frame: self.frame.or(now.frame),
+            parts: self.parts.unwrap_or(now.parts),
+        }
+        .body()
+    }
+}
+
+const WIRED_HOLDS: &str = "frame と parts で組み合わせるアーティファクトには、content・edits・folder を渡せません。中身は部品のアーティファクトに書き、その ID を parts に渡してください";
+
+fn artifact_id(text: &str) -> Option<&str> {
+    let text = text.trim();
+    let id = malakt_core::artifact::id_of(text).unwrap_or(text);
+    (!id.is_empty()).then_some(id)
+}
+
+fn artifact_wiring(args: &Value) -> Result<Option<ArtifactWiring>, String> {
+    let frame = optional(args, "frame").and_then(artifact_id);
+    let parts = match args.get("parts") {
+        None | Some(Value::Null) => Value::Null,
+        Some(Value::String(text)) if text.trim().is_empty() => Value::Null,
+        Some(Value::String(text)) => serde_json::from_str::<Value>(text)
+            .map_err(|_| "parts は配列で渡してください".to_owned())?,
+        Some(parts) => parts.clone(),
+    };
+    let parts = match parts {
+        Value::Null => None,
+        Value::Array(parts) if parts.is_empty() => None,
+        Value::Array(parts) => Some(
+            parts
+                .iter()
+                .enumerate()
+                .map(|(n, part)| {
+                    let id = part
+                        .as_str()
+                        .or_else(|| part.get("id").and_then(Value::as_str))
+                        .and_then(artifact_id)
+                        .ok_or_else(|| format!("parts の {} つ目に id がありません", n + 1))?;
+                    let slot = part
+                        .get("slot")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|slot| !slot.is_empty())
+                        .unwrap_or(malakt_core::artifact::MAIN_SLOT);
+                    Ok(malakt_core::artifact::Part {
+                        slot: slot.to_owned(),
+                        id: id.to_owned(),
+                    })
+                })
+                .collect::<Result<Vec<_>, String>>()?,
+        ),
+        _ => return Err("parts は配列で渡してください".into()),
+    };
+    Ok(
+        (frame.is_some() || parts.is_some()).then(|| ArtifactWiring {
+            frame: frame.map(str::to_owned),
+            parts,
+        }),
+    )
+}
+
+fn artifact_wired_json(
+    store: &Store,
+    artifact: &malakt_core::artifact::Artifact,
+) -> Result<(Value, Value), String> {
+    let core = |e: malakt_core::Error| e.to_string();
+    let made = malakt_core::artifact::Composition::parse(&artifact.body).map_err(core)?;
+    let frame = match &made.frame {
+        None => Value::Null,
+        Some(id) => match store.artifact_title(id).map_err(core)? {
+            Some(title) => json!({
+                "id": id,
+                "title": title,
+                "slots": store.artifact_slots(id).map_err(core)?,
+            }),
+            None => json!({"id": id, "missing": true}),
+        },
+    };
+    let mut parts = Vec::with_capacity(made.parts.len());
+    for part in &made.parts {
+        parts.push(match store.artifact(&part.id) {
+            Ok(found) => {
+                let mut out = json!({
+                    "slot": part.slot,
+                    "id": found.id,
+                    "title": found.title,
+                    "kind": found.kind.as_str(),
+                });
+                if found.kind == malakt_core::artifact::Kind::Markdown {
+                    out["content"] = json!(found.body);
+                }
+                out
+            }
+            Err(malakt_core::Error::NotFound(_)) => {
+                json!({"slot": part.slot, "id": part.id, "missing": true})
+            }
+            Err(error) => return Err(core(error)),
+        });
+    }
+    Ok((frame, Value::Array(parts)))
+}
+
 fn artifact_edits(args: &Value) -> Result<Option<Vec<Value>>, String> {
     let edits = match args.get("edits") {
         None | Some(Value::Null) => return Ok(None),
@@ -3072,7 +3181,17 @@ pub fn execute(
                 }
                 None => {
                     let mut out = artifact_json(&artifact);
-                    out["content"] = json!(artifact.body);
+                    match artifact.kind {
+                        malakt_core::artifact::Kind::Composed => {
+                            let (frame, parts) = artifact_wired_json(store, &artifact)?;
+                            out["frame"] = frame;
+                            out["parts"] = parts;
+                        }
+                        malakt_core::artifact::Kind::Html
+                        | malakt_core::artifact::Kind::Markdown => {
+                            out["content"] = json!(artifact.body)
+                        }
+                    }
                     out["files"] = artifact_files_json(store, &artifact.id)?;
                     out
                 }
@@ -3080,18 +3199,29 @@ pub fn execute(
         }
         "create_artifact" => {
             let folder = optional(args, "folder").filter(|f| !f.trim().is_empty());
-            let content = optional(args, "content").filter(|c| folder.is_none() || !c.is_empty());
+            let wiring = artifact_wiring(args)?;
+            let content = optional(args, "content")
+                .filter(|c| (folder.is_none() && wiring.is_none()) || !c.is_empty());
             let kind = artifact_kind(args)?;
-            let (body, mut files) = match (folder, content) {
-                (Some(_), Some(_)) => {
+            let (kind, body, mut files) = match (wiring, folder, content) {
+                (Some(_), Some(_), _) | (Some(_), _, Some(_)) => return Err(WIRED_HOLDS.into()),
+                (Some(wiring), None, None) => (
+                    Some(malakt_core::artifact::Kind::Composed),
+                    wiring.over(Default::default()),
+                    Vec::new(),
+                ),
+                (None, Some(_), Some(_)) => {
                     return Err("content と folder は、どちらか一方だけを渡してください".into())
                 }
-                (Some(_), None) if kind == Some(malakt_core::artifact::Kind::Markdown) => {
+                (None, Some(_), None) if kind == Some(malakt_core::artifact::Kind::Markdown) => {
                     return Err("folder から取り込むアーティファクトは html です".into())
                 }
-                (Some(folder), None) => artifact_folder(folder)?,
-                (None, Some(content)) => (content.to_owned(), Vec::new()),
-                (None, None) => return Err("content か folder が必要です".into()),
+                (None, Some(folder), None) => {
+                    let (page, files) = artifact_folder(folder)?;
+                    (kind, page, files)
+                }
+                (None, None, Some(content)) => (kind, content.to_owned(), Vec::new()),
+                (None, None, None) => return Err("content か folder か parts が必要です".into()),
             };
             files.extend(artifact_inline_files(args)?);
             let artifact = store
@@ -3111,34 +3241,52 @@ pub fn execute(
             let id = required(args, "id")?;
             let folder = optional(args, "folder").filter(|f| !f.trim().is_empty());
             let edits = artifact_edits(args)?;
-            let content = optional(args, "content")
-                .filter(|c| (folder.is_none() && edits.is_none()) || !c.is_empty());
+            let wiring = artifact_wiring(args)?;
+            let content = optional(args, "content").filter(|c| {
+                (folder.is_none() && edits.is_none() && wiring.is_none()) || !c.is_empty()
+            });
             let mut files = Vec::new();
-            let body = match (folder, content, edits) {
-                (Some(_), Some(_), _) | (Some(_), _, Some(_)) => {
+            let mut kind = artifact_kind(args)?;
+            let body = match (wiring, folder, content, edits) {
+                (Some(_), Some(_), _, _) | (Some(_), _, Some(_), _) | (Some(_), _, _, Some(_)) => {
+                    return Err(WIRED_HOLDS.into())
+                }
+                (Some(wiring), None, None, None) => {
+                    let now = store.artifact(id).map_err(core)?;
+                    let made = match now.kind {
+                        malakt_core::artifact::Kind::Composed => {
+                            malakt_core::artifact::Composition::parse(&now.body).map_err(core)?
+                        }
+                        malakt_core::artifact::Kind::Html
+                        | malakt_core::artifact::Kind::Markdown => Default::default(),
+                    };
+                    kind = Some(malakt_core::artifact::Kind::Composed);
+                    Some(wiring.over(made))
+                }
+                (None, Some(_), Some(_), _) | (None, Some(_), _, Some(_)) => {
                     return Err("folder は、content や edits と一緒には渡せません".into())
                 }
-                (None, Some(_), Some(_)) => {
+                (None, None, Some(_), Some(_)) => {
                     return Err("content と edits は、どちらか一方だけを渡してください".into())
                 }
-                (Some(folder), None, None) => {
+                (None, Some(folder), None, None) => {
                     let (page, all) = artifact_folder(folder)?;
                     files = all;
                     Some(page)
                 }
-                (None, None, Some(edits)) => {
+                (None, None, None, Some(edits)) => {
                     let now = store.artifact(id).map_err(core)?.body;
                     Some(edited_artifact(&now, &edits)?)
                 }
-                (None, Some(content), None) => Some(content.to_owned()),
-                (None, None, None) => None,
+                (None, None, Some(content), None) => Some(content.to_owned()),
+                (None, None, None, None) => None,
             };
             files.extend(artifact_inline_files(args)?);
             let patch = malakt_core::artifact::Patch {
                 title: optional(args, "title")
                     .filter(|t| !t.trim().is_empty())
                     .map(str::to_owned),
-                kind: artifact_kind(args)?,
+                kind,
                 body,
                 task_id: optional(args, "task_id")
                     .map(|task| (!task.is_empty()).then(|| task.to_owned())),
@@ -3686,7 +3834,7 @@ pub fn system_prompt_as(bot: Option<&AiBot>, rules: &str) -> String {
          - 定期実行（set_repeat と定時タスクの ai_instruction）とルーティンは、ユーザーが見ていないときにアプリが始めます。その実行では、コマンド（git や gh など）の実行とエージェントへの依頼は確認なしで行えます。削除と取り込みはできません。時刻に何が実行されるかをユーザーに説明するときは、このとおりに答えてください。\n\
          - ユーザーに「これからはこうして」「いつも〜して」のように、これから先も続けてほしいことを頼まれたら、list_ai_rules で今のルールを読み、create_ai_rule か update_ai_rule でルールにしてください。あるワークスペースだけのことなら、そのワークスペースのルールにしてください。\n\
          - 返事でタスクを指すとき（書き込んだタスク、作ったタスク、今開いているタスクなど）は、ID の分かるタスクを [タスクの題](malakt-mahoz://task/タスクのID) の形で書いてください。アプリが、押すとそのタスクを開くチップにします。「#12 のタスク」「さっきのタスク」のように、題や番号だけで書かないでください。\n\
-         - 表・グラフ・図・ダッシュボード・長い文書のように、ページで見せたほうが分かりやすいものを頼まれたら、create_artifact でアーティファクト（アプリ内ブラウザで開く 1 枚のページ）にしてください。あるタスクについてのものなら task_id を渡してください。React のようにビルドするページや Swagger UI のような大きなライブラリを使うページは、ビルドした出力のフォルダーを folder で取り込むと、オフラインでも動きます。直すときは、作り直さずに update_artifact を使ってください。返事でアーティファクトを指すときは、[題名](malakt-mahoz://artifact/アーティファクトのID) の形で書いてください。アプリが、押すとページを開くチップにします。タスクの説明やコメントに書いても、チップになります。\n\
+         - 表・グラフ・図・ダッシュボード・長い文書のように、ページで見せたほうが分かりやすいものを頼まれたら、create_artifact でアーティファクト（アプリ内ブラウザで開く 1 枚のページ）にしてください。あるタスクについてのものなら task_id を渡してください。React のようにビルドするページや Swagger UI のような大きなライブラリを使うページは、ビルドした出力のフォルダーを folder で取り込むと、オフラインでも動きます。直すときは、作り直さずに update_artifact を使ってください。同じ体裁のページをいくつも作るときと、あとから文章を直していくページは、レイアウトだけを書いた html のアーティファクトを frame に、文章を書いた markdown のアーティファクトを parts に渡して、組み合わせのアーティファクトにしてください。直すときは markdown の部品だけを直します。返事でアーティファクトを指すときは、[題名](malakt-mahoz://artifact/アーティファクトのID) の形で書いてください。アプリが、押すとページを開くチップにします。タスクの説明やコメントに書いても、チップになります。\n\
          - 返事は短く、ユーザーの言葉（ふつうは日本語）で書いてください。タスクとアーティファクトのリンクのほかは記法を使わず、ふつうの文章で書いてください。"
     );
     prompt + &persona + &rules
@@ -4984,6 +5132,114 @@ mod tests {
             let mb = artifact::MAX_BODY_BYTES / (1024 * 1024);
             assert!(content.contains(&format!("{mb} MB まで")));
         }
+    }
+
+    #[test]
+    fn a_page_is_composed_from_a_frame_and_parts_and_reads_back_as_markdown_only() {
+        let mut store = Store::open_in_memory().unwrap();
+        let layout = "<body><header><malakt-slot name=\"side\"></malakt-slot></header>\
+            <article><malakt-slot name=\"main\"></malakt-slot></article></body>";
+        let frame = run(
+            &mut store,
+            "create_artifact",
+            json!({"title": "q7xk2mvp", "content": layout}),
+        );
+        let text = run(
+            &mut store,
+            "create_artifact",
+            json!({"title": "w3n8c5rd", "kind": "markdown", "content": "# 吾輩は猫である。"}),
+        );
+        let made = run(
+            &mut store,
+            "create_artifact",
+            json!({
+                "title": "p5tj2xnc", "kind": "html", "content": "", "folder": null, "files": [],
+                "frame": frame["link"], "parts": [{"id": text["id"]}],
+            }),
+        );
+        assert_eq!(made["kind"], "composed");
+        let id = made["id"].as_str().unwrap();
+
+        let read = run(&mut store, "get_artifact", json!({"id": id}));
+        assert_eq!(read.get("content"), None);
+        assert_eq!(
+            read["frame"],
+            json!({"id": frame["id"], "title": "q7xk2mvp", "slots": ["side", "main"]})
+        );
+        assert_eq!(
+            read["parts"],
+            json!([{
+                "slot": "main", "id": text["id"], "title": "w3n8c5rd",
+                "kind": "markdown", "content": "# 吾輩は猫である。",
+            }])
+        );
+        assert!(!read.to_string().contains("header"), "{read}");
+
+        run(
+            &mut store,
+            "update_artifact",
+            json!({"id": text["id"], "edits": [{"old": "吾輩は猫である。", "new": "名前はまだ無い。"}]}),
+        );
+        assert!(store
+            .artifact_page(id)
+            .unwrap()
+            .contains("<article><h1>名前はまだ無い。</h1></article>"));
+
+        let side = run(
+            &mut store,
+            "create_artifact",
+            json!({"title": "t6rc1vbn", "content": "<p>どこで生れたか</p>"}),
+        );
+        run(
+            &mut store,
+            "update_artifact",
+            json!({
+                "id": id, "frame": "", "content": "", "edits": [],
+                "parts": [{"id": text["id"], "slot": "main"}, {"id": side["id"], "slot": "side"}],
+            }),
+        );
+        run(
+            &mut store,
+            "update_artifact",
+            json!({"id": id, "title": "n4tb7xsc"}),
+        );
+        let read = run(&mut store, "get_artifact", json!({"id": id}));
+        assert_eq!(read["title"], "n4tb7xsc");
+        assert_eq!(read["frame"]["id"], frame["id"]);
+        assert_eq!(
+            read["parts"][1],
+            json!({"slot": "side", "id": side["id"], "title": "t6rc1vbn", "kind": "html"})
+        );
+        let page = store.artifact_page(id).unwrap();
+        assert!(
+            page.contains("<header><p>どこで生れたか</p></header>"),
+            "{page}"
+        );
+
+        let both =
+            json!({"title": "k3vn8rtc", "content": "<p>何でも薄暗い</p>", "parts": [text["id"]]});
+        let refused = execute(&mut store, None, "create_artifact", &both).unwrap_err();
+        assert!(
+            refused.contains("部品のアーティファクトに書き"),
+            "{refused}"
+        );
+        let plain = run(
+            &mut store,
+            "create_artifact",
+            json!({"title": "k3vn8rtc", "parts": [text["id"], side["link"]]}),
+        );
+        assert!(store
+            .artifact_page(plain["id"].as_str().unwrap())
+            .unwrap()
+            .contains("<main><h1>名前はまだ無い。</h1><p>どこで生れたか</p></main>"));
+
+        for tool in ["create_artifact", "update_artifact"] {
+            let tool = definitions().into_iter().find(|t| t.name == tool).unwrap();
+            let p = &tool.schema["properties"];
+            assert!(p["frame"]["description"].is_string(), "{}", tool.name);
+            assert_eq!(p["parts"]["type"], "array", "{}", tool.name);
+        }
+        assert!(system_prompt("").contains("frame に"));
     }
 
     #[test]
