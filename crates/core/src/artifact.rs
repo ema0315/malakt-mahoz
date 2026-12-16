@@ -80,6 +80,14 @@ pub struct Patch {
     pub remove_files: Vec<String>,
 }
 
+struct Change {
+    artifact: Artifact,
+    same: bool,
+    replace_files: bool,
+    removes: Vec<String>,
+    puts: Vec<File>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct File {
     pub artifact_id: Id,
@@ -436,7 +444,7 @@ impl Store {
         Ok(artifact)
     }
 
-    pub fn update_artifact(&mut self, id: &str, patch: &Patch) -> Result<Artifact> {
+    fn change(&self, id: &str, patch: &Patch) -> Result<Change> {
         let mut artifact = self.artifact(id)?;
         let before = artifact.clone();
         if let Some(title) = &patch.title {
@@ -476,29 +484,53 @@ impl Store {
             removes.push(path);
         }
         let files_change = patch.replace_files || !puts.is_empty() || !removes.is_empty();
-        if artifact == before && !files_change {
-            return Ok(artifact);
+        let same = artifact == before && !files_change;
+        if !same {
+            artifact.updated_at = now_ms();
         }
-        artifact.updated_at = now_ms();
-        let tx = self.conn.transaction()?;
-        save(&tx, &artifact)?;
-        if patch.replace_files {
-            tx.execute(
-                "DELETE FROM artifact_files WHERE artifact_id = ?1",
-                params![artifact.id],
-            )?;
+        Ok(Change {
+            artifact,
+            same,
+            replace_files: patch.replace_files,
+            removes,
+            puts,
+        })
+    }
+
+    pub fn update_artifact(&mut self, id: &str, patch: &Patch) -> Result<Artifact> {
+        let mut all = self.update_artifacts(&[(id, patch)])?;
+        Ok(all.remove(0))
+    }
+
+    pub fn update_artifacts(&mut self, patches: &[(&str, &Patch)]) -> Result<Vec<Artifact>> {
+        let changes = patches
+            .iter()
+            .map(|(id, patch)| self.change(id, patch))
+            .collect::<Result<Vec<_>>>()?;
+        if changes.iter().any(|change| !change.same) {
+            let tx = self.conn.transaction()?;
+            for change in changes.iter().filter(|change| !change.same) {
+                let artifact = &change.artifact;
+                save(&tx, artifact)?;
+                if change.replace_files {
+                    tx.execute(
+                        "DELETE FROM artifact_files WHERE artifact_id = ?1",
+                        params![artifact.id],
+                    )?;
+                }
+                for path in &change.removes {
+                    tx.execute(
+                        "DELETE FROM artifact_files WHERE artifact_id = ?1 AND path = ?2",
+                        params![artifact.id, path],
+                    )?;
+                }
+                for file in &change.puts {
+                    save_file(&tx, file)?;
+                }
+            }
+            tx.commit()?;
         }
-        for path in &removes {
-            tx.execute(
-                "DELETE FROM artifact_files WHERE artifact_id = ?1 AND path = ?2",
-                params![artifact.id, path],
-            )?;
-        }
-        for file in &puts {
-            save_file(&tx, file)?;
-        }
-        tx.commit()?;
-        Ok(artifact)
+        Ok(changes.into_iter().map(|change| change.artifact).collect())
     }
 
     pub fn artifact_files(&self, id: &str) -> Result<Vec<FileInfo>> {
@@ -850,6 +882,35 @@ mod tests {
         };
         assert!(store.update_artifact(&made.id, &bad_task).is_err());
         assert_eq!(store.artifact(&made.id).unwrap(), made);
+    }
+
+    #[test]
+    fn several_artifacts_change_together_or_not_at_all() {
+        let mut store = Store::open_in_memory().unwrap();
+        let first = store.create_artifact(None, "x", Kind::Html, "前").unwrap();
+        let second = store.create_artifact(None, "y", Kind::Html, "前").unwrap();
+        let big = "a".repeat(MAX_BODY_BYTES + 1);
+
+        let refused = store.update_artifacts(&[
+            (&first.id, &patch_body("後")),
+            (&second.id, &patch_body(&big)),
+        ]);
+
+        assert!(refused.is_err());
+        assert_eq!(store.artifact(&first.id).unwrap(), first);
+        assert_eq!(store.artifact(&second.id).unwrap(), second);
+
+        let changed = store
+            .update_artifacts(&[
+                (&first.id, &patch_body("後")),
+                (&second.id, &Patch::default()),
+            ])
+            .unwrap();
+
+        assert_eq!(changed[0].body, "後");
+        assert_eq!(changed[1], second);
+        assert_eq!(store.artifact(&first.id).unwrap(), changed[0]);
+        assert_eq!(store.artifact(&second.id).unwrap(), second);
     }
 
     #[test]

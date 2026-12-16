@@ -780,17 +780,16 @@ pub fn apply(store: &mut Store, edits: &[Edit], args: &Value) -> Result<Value, S
             moved.join("")
         ));
     }
-    let mut out = Vec::new();
-    for (edit, (page, edited)) in edits.iter().zip(pages) {
-        let mut entry = json!({"id": page.id, "title": page.title, "imported": edited});
-        if edited {
+    let mut patches = Vec::new();
+    for (edit, (page, edited)) in edits.iter().zip(&pages) {
+        if *edited {
             let kept: Vec<String> = store
                 .artifact_files(&page.id)
                 .map_err(core)?
                 .into_iter()
                 .map(|file| file.path)
                 .collect();
-            let patch = malakt_core::artifact::Patch {
+            patches.push(malakt_core::artifact::Patch {
                 body: edit.body.clone(),
                 files: edit.put.clone(),
                 remove_files: edit
@@ -800,8 +799,23 @@ pub fn apply(store: &mut Store, edits: &[Edit], args: &Value) -> Result<Value, S
                     .cloned()
                     .collect(),
                 ..Default::default()
-            };
-            let now = store.update_artifact(&page.id, &patch).map_err(core)?;
+            });
+        }
+    }
+    let ids = pages
+        .iter()
+        .filter(|(_, edited)| *edited)
+        .map(|(page, _)| page.id.as_str());
+    let both: Vec<_> = ids.zip(&patches).collect();
+    let mut saved = store.update_artifacts(&both).map_err(core)?.into_iter();
+    let mut out = Vec::new();
+    for (edit, (page, edited)) in edits.iter().zip(&pages) {
+        let mut entry = json!({"id": page.id, "title": page.title, "imported": edited});
+        let now = match edited {
+            true => saved.next(),
+            false => None,
+        };
+        if let Some(now) = now {
             let mut changed: Vec<&str> = edit.put.iter().map(|(name, _)| name.as_str()).collect();
             if edit.body.is_some() {
                 changed.insert(0, "content");
