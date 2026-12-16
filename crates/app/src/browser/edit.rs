@@ -116,6 +116,16 @@ fn language(kind: Kind) -> &'static str {
 
 impl Terms {
     pub fn set_page_edit(&mut self, id: u64, edit: Option<PageEdit>, cx: &mut Context<Self>) {
+        self.put_page_edit(id, edit, true, cx)
+    }
+
+    fn put_page_edit(
+        &mut self,
+        id: u64,
+        edit: Option<PageEdit>,
+        shows: bool,
+        cx: &mut Context<Self>,
+    ) {
         if self.page(id).is_none_or(|page| page.edit == edit) {
             return;
         }
@@ -128,7 +138,7 @@ impl Terms {
         };
         let rewritten = unsaved_of(page.edit.as_ref()) != unsaved_of(edit.as_ref());
         page.edit = edit;
-        if rewritten {
+        if rewritten && shows {
             self.rewritten_pages.push(id);
         }
         self.show_rewritten_pages(cx);
@@ -238,6 +248,13 @@ impl BrowserPane {
         self.edit.waiting = None;
         self.terms
             .update(cx, |terms, cx| terms.set_page_edit(page, edit, cx));
+    }
+
+    fn put_saved_edit(&mut self, page: u64, edit: PageEdit, cx: &mut Context<Self>) {
+        self.edit.waiting = None;
+        self.terms.update(cx, |terms, cx| {
+            terms.put_page_edit(page, Some(edit), false, cx)
+        });
     }
 
     fn edit_typed(&mut self, cx: &mut Context<Self>) {
@@ -417,7 +434,7 @@ impl BrowserPane {
         self.edit.error = None;
         self.edit.clashed = false;
         self.edit.stale = true;
-        self.put_edit(page, Some(edit), cx);
+        self.put_saved_edit(page, edit, cx);
         cx.notify();
     }
 

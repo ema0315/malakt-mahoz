@@ -3947,8 +3947,10 @@ fn an_artifact_is_written_beside_its_page_here(cx: &mut TestAppContext, spot: Sh
         "{spot:?}"
     );
     assert_eq!(malakt_mahoz::artifact::unsaved(&text), None, "{spot:?}");
+    let seen = reloads(&fake);
     press(&mut on, window, "secondary-s");
     pump(cx, &mut on);
+    assert_eq!(reloads(&fake), seen + 1, "{spot:?}");
     let after = saved(cx);
     assert_eq!(after[0], elsewhere[0], "{spot:?}");
     assert_eq!(after[1].body, framed, "{spot:?}");
