@@ -180,6 +180,9 @@ fn keep_private(root: &Path) -> Result<(), String> {
 }
 
 fn put(path: &Path, bytes: &[u8], tally: &mut Tally) -> Result<(), String> {
+    if path.is_dir() {
+        prune(path)?;
+    }
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| unwritable(dir, e))?;
     }
@@ -499,16 +502,28 @@ impl Written {
         let Ok(meta) = std::fs::metadata(path) else {
             return Held::Free;
         };
+        if meta.is_dir() {
+            let ours = files_in(path)
+                .iter()
+                .all(|(inner, _)| self.wrote_as_is(inner));
+            return match ours {
+                true => Held::Free,
+                false => Held::Changed,
+            };
+        }
         if meta.len() == body.size() && std::fs::read(path).is_ok_and(|now| body.is(&now)) {
             return Held::Same;
         }
-        let ours = name_in(&self.dir, path)
-            .and_then(|name| self.wrote.get(&name))
-            .is_some_and(|at| as_written(path, *at));
-        match ours {
+        match self.wrote_as_is(path) {
             true => Held::Free,
             false => Held::Changed,
         }
+    }
+
+    fn wrote_as_is(&self, path: &Path) -> bool {
+        name_in(&self.dir, path)
+            .and_then(|name| self.wrote.get(&name))
+            .is_some_and(|at| as_written(path, *at))
     }
 
     fn drop_left(&mut self, homes: &[PathBuf], now: &[String]) -> Result<(), String> {
@@ -1035,11 +1050,18 @@ mod tests {
         let page = run_tool(
             &mut store,
             "create_artifact",
-            json!({"title": "q7xk2mvp", "content": "<p>吾輩は猫である。</p>"}),
+            json!({"title": "q7xk2mvp", "content": "<p>吾輩は猫である。</p>",
+                "files": [{"path": "h3nd8wzr.css", "content": "p{}"}]}),
         );
         let out = run(&mut store, &dir, &[], &json!({"artifacts": [page["id"]]})).unwrap();
-        let index = PathBuf::from(out["artifacts"][0]["path"].as_str().unwrap()).join("index.html");
+        let home = PathBuf::from(out["artifacts"][0]["path"].as_str().unwrap());
+        let (index, style) = (home.join("index.html"), home.join("h3nd8wzr.css"));
         std::fs::write(&index, "<p>名前はまだ無い。</p><p>何でも薄暗い</p>").unwrap();
+        run_tool(
+            &mut store,
+            "update_artifact",
+            json!({"id": page["id"], "remove_files": ["h3nd8wzr.css"]}),
+        );
         let text = json!({"name": "p5tj2xnc.md", "content": "じめじめした所で"});
 
         let held = run(
@@ -1057,6 +1079,7 @@ mod tests {
             "<p>名前はまだ無い。</p><p>何でも薄暗い</p>"
         );
         assert!(!dir.join("texts").exists());
+        assert!(style.exists());
 
         let over = run(
             &mut store,
@@ -1070,9 +1093,43 @@ mod tests {
             (&over["written"], &over["unchanged"]),
             (&json!(2), &json!(0))
         );
+        assert!(!style.exists());
         assert_eq!(
             std::fs::read_to_string(&index).unwrap(),
             "<p>吾輩は猫である。</p>"
+        );
+    }
+
+    #[test]
+    fn a_file_of_an_artifact_takes_the_name_of_the_folder_its_files_were_in() {
+        let mut store = Store::open_in_memory().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let dir = folder(root.path(), "k3vn8rtc");
+        let page = run_tool(
+            &mut store,
+            "create_artifact",
+            json!({"title": "q7xk2mvp", "content": "<p>吾輩は猫である。</p>",
+                "files": [{"path": "assets/y9fz3wqd.js", "content": "let w2hd5qpe = 1;"}]}),
+        );
+        let args = json!({"artifacts": [page["id"]]});
+        let out = run(&mut store, &dir, &[], &args).unwrap();
+        let home = PathBuf::from(out["artifacts"][0]["path"].as_str().unwrap());
+        run_tool(
+            &mut store,
+            "update_artifact",
+            json!({"id": page["id"], "remove_files": ["assets/y9fz3wqd.js"],
+                "files": [{"path": "assets", "content": "何でも薄暗い"}]}),
+        );
+
+        let again = run(&mut store, &dir, &[], &args).unwrap();
+
+        assert_eq!(
+            (&again["written"], &again["unchanged"]),
+            (&json!(1), &json!(1))
+        );
+        assert_eq!(
+            std::fs::read_to_string(home.join("assets")).unwrap(),
+            "何でも薄暗い"
         );
     }
 
