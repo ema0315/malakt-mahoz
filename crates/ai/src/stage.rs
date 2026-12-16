@@ -218,14 +218,21 @@ fn lined(mut text: String) -> String {
     text
 }
 
+fn body_name(kind: Kind, files: &[String]) -> String {
+    let free = |name: &String| !files.iter().any(|file| file.eq_ignore_ascii_case(name));
+    match kind {
+        Kind::Html => malakt_core::artifact::INDEX.to_owned(),
+        Kind::Markdown => std::iter::once("index.md".to_owned())
+            .chain((1..).map(|n| format!("index-{n}.md")))
+            .find(free)
+            .unwrap_or_default(),
+    }
+}
+
 fn artifact(store: &Store, plan: &mut Plan, id: &str) -> Result<Value, String> {
     let core = |e: malakt_core::Error| e.to_string();
     let artifact = store.artifact(id).map_err(core)?;
     let home = plan.dir.join(ARTIFACTS).join(&artifact.id);
-    let index = match artifact.kind {
-        Kind::Html => malakt_core::artifact::INDEX,
-        Kind::Markdown => "index.md",
-    };
     let mut files = Vec::new();
     for file in store.artifact_files(&artifact.id).map_err(core)? {
         let data = store
@@ -234,6 +241,7 @@ fn artifact(store: &Store, plan: &mut Plan, id: &str) -> Result<Value, String> {
         plan.files.push((home.join(&file.path), Body::Bytes(data)));
         files.push(file.path);
     }
+    let index = &body_name(artifact.kind, &files);
     let out = placed(
         &home,
         json!({
@@ -735,6 +743,33 @@ mod tests {
             )])
         );
         assert_eq!(read(&out["texts"][0]["path"]), "じめじめした所で");
+    }
+
+    #[test]
+    fn the_body_of_a_markdown_artifact_does_not_take_the_place_of_its_file_of_the_same_name() {
+        let mut store = Store::open_in_memory().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let dir = folder(root.path(), "k3vn8rtc");
+        let note = run_tool(
+            &mut store,
+            "create_artifact",
+            json!({"title": "h3nd8wzr", "kind": "markdown", "content": "# 名前はまだ無い。",
+                "files": [{"path": "index.md", "content": "何でも薄暗い"}]}),
+        );
+
+        let out = run(&mut store, &dir, &[], &json!({"artifacts": [note["id"]]})).unwrap();
+
+        let home = PathBuf::from(out["artifacts"][0]["path"].as_str().unwrap());
+        assert_eq!(out["artifacts"][0]["index"], "index-1.md");
+        assert_eq!(out["artifacts"][0]["files"], json!(["index.md"]));
+        assert_eq!(
+            std::fs::read_to_string(home.join("index-1.md")).unwrap(),
+            "# 名前はまだ無い。"
+        );
+        assert_eq!(
+            std::fs::read_to_string(home.join("index.md")).unwrap(),
+            "何でも薄暗い"
+        );
     }
 
     #[test]
