@@ -18,6 +18,7 @@ pub const REPO_FETCH: &str = "repo_fetch";
 pub const SLACK_FETCH: &str = "slack_fetch";
 pub const RUN_SHELL: &str = "run_shell";
 pub const TERMINAL: &str = "terminal";
+pub const STAGE_FILES: &str = crate::stage::TOOL;
 pub use crate::agent::{ASK_BOT, RUN_AGENT, RUN_AGENTS};
 pub const AGENT_RUN_ARG: &str = "agent_run";
 
@@ -3475,6 +3476,7 @@ pub fn summary(name: &str, args: &Value) -> String {
         }
         SLACK_FETCH => format!("Slack から取得: {}", arg("url")),
         RUN_SHELL => format!("コマンドを実行: {}", arg("command")),
+        STAGE_FILES => crate::stage::summary(args),
         RUN_AGENT => {
             let agent = arg("agent");
             let name = crate::agent::Cli::from_key(&agent).map_or(agent.as_str(), |c| c.label());
@@ -3668,6 +3670,7 @@ pub fn system_prompt_as(bot: Option<&AiBot>, rules: &str) -> String {
          - 「claude で」「codex で調べて」のように、コーディングエージェントの CLI（claude、agy、pi、codex、Cursor の agent、opencode）の名前、そのモデル、effort のどれかを挙げて作業を頼まれたときは、{TERMINAL} でターミナルを開き、その CLI を対話モードで起動して、ユーザーの代わりに操作してください。-p や exec のような対話なしのモードにする必要はありません。ユーザーは、ターミナルのタブであなたの操作を見ています。CLI は確認を減らすモードのオプションを付けて起動し、フォルダーの信頼や実行の確認が画面に出たら、screen を読んでキーで答えてください。オプションの名前が分からないときは、ターミナルで --help を実行して確かめてください。頼む内容は send で入力し、read に長い wait を渡して終わるのを待ち、screen の結果を読んでユーザーに伝えてください。聞き返さずに対象（issue、プルリクエスト、リポジトリ、タスク、ファイルなど）を調べ、対象がいくつもあるときは、対象ごとに別のターミナルを開いて同時に進めてください。ビルドやサーバーのように、作業の裏で動かすコマンドも、別のターミナルで動かしてください。開く前に、開いているターミナルを確かめ、同じ対象の続きは開いてあるターミナルに send してください。作業が終わって使わなくなったターミナルは、close で閉じてください。「対話モードで」と言い直されるのを待たないでください。\n\
          - エージェントの CLI との会話は、話ごとに 1 つにして使い続けてください。この会話で使った CLI の会話と、それを開いているターミナルは、ユーザーのメッセージの最後にアプリが書きます。同じ話の続きを頼むときは、新しく起動せず、その会話を開いているターミナルに send で頼んでください。その会話が閉じているときは、{TERMINAL} の open の resume に会話の ID を渡してください（アプリが、同じフォルダーでその会話の続きを開きます）。CLI を新しく起動するのは、別の話を始めるときと、同時に進める別の対象のときだけです。同じ会話は 2 か所で同時に開けません。\n\
          - エージェントの CLI は {RUN_SHELL} で動かさないでください（アプリが断ります）。言われたモデルと effort は、CLI を起動するオプションに書いてください。claude は「--model sonnet --effort xhigh」の形（モデルは sonnet・opus・haiku などの別名か正式な名前、effort は low・medium・high・xhigh・max）、codex は「-m モデル -c model_reasoning_effort=high」の形、ほかの CLI のモデルは「--model モデル」です。{RUN_AGENTS} と {RUN_AGENT} では options に書きます。言われていないモデルと effort は書かないでください。\n\
+         - {TERMINAL} で操作する CLI と、{RUN_AGENTS}・{RUN_AGENT} で頼むエージェントには、アプリの中のアーティファクト、タスク、添付、この会話の発言が見えません。それらを渡すときは、中身を頼む文に写さず、{STAGE_FILES} でユーザーの PC の一時フォルダーにファイルとして書き出し、返ったパスを頼む文に書いてください。頼んだ作業が終わって、渡したファイルが要らなくなったら、{STAGE_FILES} の remove で消してください。\n\
          - tmux や herdr のような画面を分けるツールを使うよう言われたときは、{TERMINAL} のターミナルの中で動かして操作してください。ユーザーが開いたターミナル（list の opened_by が user）は、ユーザーに「そのターミナルで」「herdr を使って」のように頼まれたときだけ使ってください。最初に使う前に、アプリがユーザーへ確認を出します。\n\
          - 「全部レビューして」「それぞれ調べて」のように、対象がいくつもあって、対象ごとの結果をタスクのコメントに残す作業をエージェントに頼むときと、ユーザーに「-p で」「対話なしで」と言われたときは、{RUN_AGENTS} にまとめてください。対象 1 つを 1 つの作業に分けて、1 回の呼び出しに全部入れます。アプリが全部を同時に動かし、作業 1 つを 1 行にして、経過時間と、会話の続きをターミナルで開くボタンを出します。もうタスクがある対象は task_id を渡し、ない対象はアプリが作業の title でタスクを作ります（あるタスクの中の作業を分けるときは parent_id を渡してサブタスクにします）。title は、作業の種類と対象が 1 行で分かる名前にしてください。結果はアプリが各タスクのコメントに書くので、add_comment で書き直さないでください。結果は全部を待たずに、終わった作業から順に届きます。届いたらその都度、その作業の要点（大事な指摘、失敗）を短く伝え、全部が届いたら全体を短くまとめてください。\n\
          - {RUN_AGENTS} と {RUN_AGENT} で頼んだ会話の続きは {RUN_AGENT} で頼んでください（ユーザーがあとからその会話を対話モードで続けられます）。続きを頼むときは、前の結果の session_id を渡してください。{RUN_AGENT} でタスクについての作業（レビューなど）を頼んだときは、結果を add_comment でそのタスクに書き、session_id を渡してください。\n\
@@ -6145,6 +6148,9 @@ mod tests {
         let prompt = system_prompt("");
         assert!(prompt.contains("github_fetch"));
         assert!(prompt.contains("repo_fetch"));
+        assert!(
+            prompt.contains("stage_files でユーザーの PC の一時フォルダーにファイルとして書き出し")
+        );
         assert!(prompt.contains("メッセージの最後にアプリが書きます"));
         assert!(!prompt.contains("PowerShell"));
         assert!(prompt.contains("聞き返さずに実行"));

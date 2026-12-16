@@ -91,6 +91,7 @@ fn main() {
             malakt_mahoz::hangs::start(cx);
             malakt_mahoz::db::clear_stale_opened();
             malakt_mahoz::init(store, cx);
+            malakt_mahoz::ai::clear_staged(cx);
             if let Err(error) = malakt_mahoz::ipc::host::start(cx) {
                 eprintln!(
                     "ウィンドウを別のプロセスで開けません（1 つのプロセスで開きます）: {error}"
