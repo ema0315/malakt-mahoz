@@ -488,11 +488,26 @@ fn found(conn: &Connection, id: &str) -> Result<Option<Artifact>> {
 }
 
 pub fn page_from(path: &std::path::Path, id: &str) -> Result<String> {
+    page_over(path, id, &|_| None)
+}
+
+pub fn page_over(
+    path: &std::path::Path,
+    id: &str,
+    unsaved: &dyn Fn(&str) -> Option<String>,
+) -> Result<String> {
     let conn = Connection::open_with_flags(
         path,
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
-    page(&|id| found(&conn, id), &read(&conn, id)?)
+    let shelf = |id: &str| {
+        Ok(found(&conn, id)?.map(|saved| match unsaved(&saved.id) {
+            Some(body) => Artifact { body, ..saved },
+            None => saved,
+        }))
+    };
+    let shown = shelf(id)?.ok_or_else(|| Error::NotFound(format!("アーティファクト {id}")))?;
+    page(&shelf, &shown)
 }
 
 impl Store {
@@ -561,6 +576,21 @@ impl Store {
             }
         }
         Ok(names)
+    }
+
+    pub fn artifact_sources(&self, id: &str) -> Result<Vec<Artifact>> {
+        let shown = self.artifact(id)?;
+        let mut sources = Vec::new();
+        for (inside, _) in tree(&self.conn, &shown.id)? {
+            sources.extend(found(&self.conn, &inside)?);
+        }
+        sources.sort_by_key(|source| match source.kind {
+            Kind::Markdown => 0,
+            Kind::Html => 1,
+            Kind::Composed => 2,
+        });
+        sources.push(shown);
+        Ok(sources)
     }
 
     pub fn artifact_served_file(&self, id: &str, path: &str) -> Result<Option<Vec<u8>>> {
@@ -1560,6 +1590,49 @@ mod tests {
             .artifact_page(&outer.id)
             .unwrap()
             .contains("<h1>名前はまだ無い。</h1>"));
+    }
+
+    #[test]
+    fn a_page_shows_what_is_being_written_before_it_is_saved() {
+        let dir = std::env::temp_dir().join(format!("malakt-artifact-{}", new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("data.sqlite3");
+        let mut store = Store::open(&path).unwrap();
+        let frame = store
+            .create_artifact(None, "q7xk2mvp", Kind::Html, FRAME)
+            .unwrap();
+        let text = store
+            .create_artifact(None, "w3n8c5rd", Kind::Markdown, "# 吾輩は猫である。")
+            .unwrap();
+        let made = store
+            .create_artifact(
+                None,
+                "p5tj2xnc",
+                Kind::Composed,
+                &wired(Some(&frame.id), &[("main", &text.id)]),
+            )
+            .unwrap();
+
+        let sources = store.artifact_sources(&made.id).unwrap();
+        let titles: Vec<&str> = sources.iter().map(|a| a.title.as_str()).collect();
+        assert_eq!(titles, ["w3n8c5rd", "q7xk2mvp", "p5tj2xnc"]);
+        assert_eq!(store.artifact_sources(&text.id).unwrap(), [text.clone()]);
+
+        let unsaved = |id: &str| (id == text.id).then(|| "# 名前はまだ無い。".to_owned());
+        let composed = page_over(&path, &made.id, &unsaved).unwrap();
+        assert!(
+            composed.contains("<article><h1>名前はまだ無い。</h1>"),
+            "{composed}"
+        );
+        let alone = page_over(&path, &text.id, &unsaved).unwrap();
+        assert!(alone.contains("<h1>名前はまだ無い。</h1>"), "{alone}");
+        assert_eq!(
+            page_from(&path, &made.id).unwrap(),
+            store.artifact_page(&made.id).unwrap()
+        );
+        assert_eq!(store.artifact(&text.id).unwrap(), text);
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

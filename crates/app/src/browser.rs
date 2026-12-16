@@ -23,6 +23,7 @@ use crate::render::{app_icon, col, row};
 use crate::shadow::{Elevate, Elevation};
 use crate::term::{self, Terms};
 
+pub mod edit;
 pub(crate) mod remote;
 pub mod translate;
 
@@ -420,6 +421,7 @@ pub struct Page {
     pub(crate) popup_window: Option<AnyWindowHandle>,
     pub(crate) reader: Option<Instant>,
     pub(crate) artifact_at: Option<(String, Option<i64>)>,
+    pub edit: Option<edit::PageEdit>,
     pub(crate) engine: Option<Rc<dyn Engine>>,
     pub(crate) opened: Option<u64>,
     pub(crate) window: Option<WindowId>,
@@ -484,6 +486,8 @@ pub struct PageShown {
     held: Option<(u64, bool)>,
     #[serde(default)]
     opened: Option<u64>,
+    #[serde(default)]
+    edit: Option<edit::PageEdit>,
 }
 
 impl Page {
@@ -508,6 +512,7 @@ impl Page {
                     .map(|_| (0, self.wanted || self.engine.is_none())),
             },
             opened: self.opened,
+            edit: self.edit.clone(),
         })
     }
 
@@ -524,7 +529,10 @@ impl Page {
         self.engine.is_none() && self.held.is_some_and(|(at, shown)| at != me && shown)
     }
 
-    fn take(&mut self, shown: PageShown) {
+    fn take(&mut self, shown: PageShown) -> bool {
+        let rewritten =
+            edit::unsaved_of(self.edit.as_ref()) != edit::unsaved_of(shown.edit.as_ref());
+        self.edit = shown.edit;
         self.url = shown.url;
         self.title = shown.title;
         self.loading = shown.loading;
@@ -538,6 +546,7 @@ impl Page {
         self.find_missing = shown.find_missing;
         self.held = shown.held;
         self.opened = shown.opened;
+        rewritten
     }
 
     fn new(id: u64, url: String) -> Self {
@@ -554,6 +563,7 @@ impl Page {
             popup_window: None,
             reader: None,
             artifact_at: None,
+            edit: None,
             engine: None,
             opened: None,
             window: None,
@@ -828,7 +838,10 @@ impl Terms {
                     Page::new(shown.id, shown.url.clone())
                 }
             };
-            page.take(shown);
+            let rewritten = page.take(shown);
+            if rewritten {
+                self.rewritten_pages.push(page.id);
+            }
             self.pages.push(page);
         }
         for gone in old {
@@ -1824,6 +1837,7 @@ impl Terms {
             forget_opened(token);
         }
         self.pdf_running.remove(&id);
+        self.show_rewritten_pages(cx);
         if let Some(made) = self.previews.remove(&id).and_then(|p| p.made) {
             crate::print_setup::discard(&made);
         }
@@ -3191,6 +3205,7 @@ pub struct BrowserPane {
     side_task: Option<String>,
     side_resize: Option<(f32, f32)>,
     width: Rc<Cell<Pixels>>,
+    edit: edit::EditBox,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -3250,6 +3265,7 @@ impl BrowserPane {
             side_task: None,
             side_resize: None,
             width: Rc::new(Cell::new(Pixels::ZERO)),
+            edit: edit::EditBox::new(window, cx),
             _subscriptions: subscriptions,
         }
     }
@@ -4886,6 +4902,7 @@ impl Render for BrowserPane {
         let side_on = self.terms.read(cx).task_side;
         let has_task = task.is_some();
         self.sync_side(task.filter(|_| side_on), window, cx);
+        let editing = self.sync_edit(id, &url, window, cx);
         if page_focused && !elsewhere && !self.focus.is_focused(window) {
             self.leave_bar(window, cx);
             window.focus(&self.focus, cx);
@@ -5030,6 +5047,15 @@ impl Render for BrowserPane {
             }))
             .children(crate::artifact::id_in(&url).map(|artifact| {
                 feel::gloss(
+                    tool("browser-artifact-edit", "pencil", "編集")
+                        .selected(editing.is_some())
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.toggle_edit(id, &artifact, window, cx)
+                        })),
+                )
+            }))
+            .children(crate::artifact::id_in(&url).map(|artifact| {
+                feel::gloss(
                     tool(
                         "browser-artifact-download",
                         crate::artifact_save::ICON,
@@ -5135,6 +5161,32 @@ impl Render for BrowserPane {
                 .child(page_view(id, shot, theme.background))
                 .child(self.print.clone())
                 .into_any_element()
+        };
+        let body = match &editing {
+            Some(editing) => {
+                let stacked =
+                    self.width.get() / crate::UI_SCALE < gpui_kit::px(edit::STACKED_UNDER);
+                div()
+                    .flex()
+                    .when(stacked, |d| d.flex_col())
+                    .when(!stacked, |d| d.flex_row())
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .child(self.edit_panel(id, editing, stacked, cx))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .flex_basis(gpui_kit::px(0.))
+                            .min_w_0()
+                            .min_h_0()
+                            .child(body),
+                    )
+                    .into_any_element()
+            }
+            None => body,
         };
         let root = div()
             .id("browser")

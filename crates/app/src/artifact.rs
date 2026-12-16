@@ -258,6 +258,31 @@ fn failed(error: &malakt_core::Error) -> Reply {
     }
 }
 
+type Unsaved = Vec<(String, String)>;
+
+static UNSAVED: std::sync::Mutex<Vec<(u64, Unsaved)>> = std::sync::Mutex::new(Vec::new());
+
+pub fn unsaved_key() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn set_unsaved(key: u64, bodies: Unsaved) {
+    let mut all = UNSAVED.lock().unwrap_or_else(|held| held.into_inner());
+    all.retain(|(of, _)| *of != key);
+    if !bodies.is_empty() {
+        all.push((key, bodies));
+    }
+}
+
+pub fn unsaved(id: &str) -> Option<String> {
+    let all = UNSAVED.lock().unwrap_or_else(|held| held.into_inner());
+    all.iter()
+        .flat_map(|(_, bodies)| bodies)
+        .find(|(of, _)| of.eq_ignore_ascii_case(id))
+        .map(|(_, body)| body.clone())
+}
+
 pub fn reply(
     host: &str,
     path: &str,
