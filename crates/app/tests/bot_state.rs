@@ -7777,16 +7777,39 @@ fn composes_a_page_and_fixes_its_markdown_here(cx: &mut TestAppContext, spot: Sp
         s.pending.is_none() && !s.busy && !s.items.is_empty()
     });
 
-    let page = cx.update(|cx| {
-        let store = &db::shared(cx).read(cx).store;
-        let all = store.artifacts().unwrap();
-        let made = all.iter().find(|a| a.title == "p5tj2xnc").unwrap();
-        store.artifact_page(&made.id).unwrap()
+    let made = cx.update(|cx| {
+        let all = db::shared(cx).read(cx).store.artifacts().unwrap();
+        all.iter()
+            .find(|a| a.title == "p5tj2xnc")
+            .unwrap()
+            .id
+            .clone()
     });
+    let page = |cx: &mut TestAppContext| {
+        cx.update(|cx| db::shared(cx).read(cx).store.artifact_page(&made).unwrap())
+    };
+    let shown = page(cx);
     assert!(
-        page.contains("<article><h1>名前はまだ無い。</h1></article>"),
-        "{spot:?}: {page}"
+        shown.contains("<article><h1>名前はまだ無い。</h1></article>"),
+        "{spot:?}: {shown}"
     );
+
+    world.reply(tool_reply(
+        "c3",
+        "update_artifact",
+        json!({"id": made, "parts": []}),
+    ));
+    world.say_back("じめじめした所で");
+    say_here(cx, &here, "ニャーニャー泣いていた");
+    until_here(cx, &here, "事だけは記憶している", |s| {
+        let tools = s
+            .items
+            .iter()
+            .filter(|item| matches!(item, Item::Tool { .. }));
+        s.pending.is_none() && !s.busy && tools.count() >= 3
+    });
+    let bare = page(cx);
+    assert!(bare.contains("<article></article>"), "{spot:?}: {bare}");
 }
 every_place!(
     every_place_composes_a_page_and_fixes_its_markdown,

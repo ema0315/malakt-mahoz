@@ -3410,6 +3410,34 @@ fn a_composed_artifact_is_made_wired_and_downloaded_by_hand(cx: &mut TestAppCont
         std::fs::read_to_string(dir.path().join("p5tj2xnc.html")).unwrap(),
         page
     );
+
+    let frame = cx.update(|cx| {
+        malakt_mahoz::db::shared(cx).update(cx, |db, cx| {
+            let layout = "<article><malakt-slot></malakt-slot></article>";
+            let files = [("y9fz3wqd.css".to_owned(), b"p{}".to_vec())];
+            let kind = malakt_core::artifact::Kind::Html;
+            let made = db
+                .store
+                .create_artifact_with_files(None, "h3nd8wzr", kind, layout, &files);
+            cx.notify();
+            made.unwrap().id
+        })
+    });
+    edit(cx);
+    set_editor_body(cx, window, &view, &wired(Some(&frame), &[&text]));
+    click(cx, window, "artifact-download");
+    let saved_zip = std::fs::File::open(dir.path().join("p5tj2xnc.zip")).unwrap();
+    let mut zip = zip::ZipArchive::new(saved_zip).unwrap();
+    let mut names: Vec<String> = zip.file_names().map(str::to_owned).collect();
+    names.sort();
+    assert_eq!(names, ["index.html", "y9fz3wqd.css"]);
+    let mut whole = String::new();
+    std::io::Read::read_to_string(&mut zip.by_name("index.html").unwrap(), &mut whole).unwrap();
+    assert!(
+        whole.contains("<article><p>吾輩は猫である。</p></article>"),
+        "{whole}"
+    );
+    assert_eq!(artifact_now(cx, &made.id).unwrap(), saved);
 }
 
 #[gpui_kit::test]

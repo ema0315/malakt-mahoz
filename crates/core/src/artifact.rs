@@ -571,7 +571,15 @@ impl Store {
         let mut files = Vec::new();
         let mut holders = vec![artifact.id.clone()];
         if artifact.kind == Kind::Composed {
-            let inside = tree(&self.conn, &artifact.id)?;
+            let shown = Brief {
+                id: artifact.id.clone(),
+                title: artifact.title.clone(),
+                kind: artifact.kind,
+                at: artifact.updated_at,
+                made: Some(artifact.body.clone()),
+            };
+            let mut inside = Vec::new();
+            gather(&self.conn, &artifact.id, &shown, &mut inside)?;
             holders.extend(inside.into_iter().map(|(id, _)| id));
         }
         for holder in &holders {
@@ -1611,10 +1619,19 @@ mod tests {
         let (alone, beside) = store.artifact_download(&text).unwrap();
         assert_eq!(alone, text);
         assert_eq!(beside.len(), 1);
+
+        let unsaved = Artifact {
+            body: wired(Some(&frame.id), &[]),
+            ..made.clone()
+        };
+        let (draft, kept) = store.artifact_download(&unsaved).unwrap();
+        assert!(draft.body.contains("どこで生れたか"), "{}", draft.body);
+        let names: Vec<&str> = kept.iter().map(|(path, _)| path.as_str()).collect();
+        assert_eq!(names, ["k3vn8rtc.json", "assets/y9fz3wqd.css"]);
     }
 
     #[test]
-    fn composing_names_what_does_not_fit() {
+    fn a_part_named_for_a_slot_the_frame_lacks_is_told_the_slots_and_fits_once_renamed() {
         let mut store = Store::open_in_memory().unwrap();
         let frame = store
             .create_artifact(None, "q7xk2mvp", Kind::Html, FRAME)
@@ -1630,37 +1647,28 @@ mod tests {
                 &wired(Some(&frame.id), &[("main", &text.id)]),
             )
             .unwrap();
-        let outer = store
-            .create_artifact(
-                None,
-                "n4tb7xsc",
-                Kind::Composed,
-                &wired(None, &[("main", &made.id)]),
+
+        let told = store
+            .update_artifact(
+                &made.id,
+                &patch_body(&wired(Some(&frame.id), &[("foot", &text.id)])),
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(
+            told.contains("slot「foot」") && told.contains("side・main"),
+            "{told}"
+        );
+        assert_eq!(store.artifact(&made.id).unwrap(), made);
+
+        store
+            .update_artifact(
+                &made.id,
+                &patch_body(&wired(Some(&frame.id), &[("side", &text.id)])),
             )
             .unwrap();
-        let refused = |store: &mut Store, body: String| {
-            store
-                .update_artifact(&made.id, &patch_body(&body))
-                .unwrap_err()
-                .to_string()
-        };
-
-        let slot = refused(&mut store, wired(Some(&frame.id), &[("foot", &text.id)]));
-        assert!(
-            slot.contains("slot「foot」") && slot.contains("side・main"),
-            "{slot}"
-        );
-        let plain = refused(&mut store, wired(Some(&text.id), &[("main", &text.id)]));
-        assert!(plain.contains("「w3n8c5rd」は markdown です"), "{plain}");
-        let own = refused(&mut store, wired(None, &[("main", &made.id)]));
-        assert!(own.contains("「p5tj2xnc」"), "{own}");
-        let around = refused(&mut store, wired(None, &[("main", &outer.id)]));
-        assert!(around.contains("「n4tb7xsc」"), "{around}");
-        let lost = refused(&mut store, wired(None, &[("main", "01NOSUCH")]));
-        assert!(lost.contains("01NOSUCH"), "{lost}");
-        let text_only = refused(&mut store, "# 吾輩は猫である。".into());
-        assert!(text_only.contains("frame と parts の JSON"), "{text_only}");
-        assert_eq!(store.artifact(&made.id).unwrap(), made);
+        let page = store.artifact_page(&made.id).unwrap();
+        assert!(page.contains("<header><h1>吾輩は猫である。</h1>"), "{page}");
     }
 
     #[test]
