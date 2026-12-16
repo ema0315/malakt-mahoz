@@ -358,6 +358,19 @@ kill -KILL $left 2>/dev/null
 exit 0
 "#;
 
+static WSL_ENDING: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
+static WSL_ENDED: std::sync::Condvar = std::sync::Condvar::new();
+
+pub const WSL_ENDING_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+pub fn wait_for_wsl_ends(timeout: std::time::Duration) -> bool {
+    let ending = WSL_ENDING.lock().unwrap_or_else(|e| e.into_inner());
+    let (ending, _) = WSL_ENDED
+        .wait_timeout_while(ending, timeout, |left| *left > 0)
+        .unwrap_or_else(|e| e.into_inner());
+    *ending == 0
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct WslJob {
     program: String,
@@ -437,10 +450,13 @@ impl Handle {
             return Ok(());
         }
         if let Some(job) = self.wsl_job.clone() {
+            *WSL_ENDING.lock().unwrap_or_else(|e| e.into_inner()) += 1;
             std::thread::spawn(move || {
                 if let Err(error) = job.end() {
                     eprintln!("WSL の中で動いていたプロセスを止められませんでした: {error}");
                 }
+                *WSL_ENDING.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+                WSL_ENDED.notify_all();
             });
         }
         let mut killer = if cfg!(windows) {
@@ -1282,8 +1298,9 @@ mod tests {
             };
             assert!(alive(&pid));
             handle.kill().unwrap();
+            assert!(wait_for_wsl_ends(Duration::from_secs(30)));
+            assert!(!alive(&pid), "猫である {pid}");
             wait_exit(&rx);
-            assert!(ends(&pid), "猫である {pid}");
         }
 
         #[test]

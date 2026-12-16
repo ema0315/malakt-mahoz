@@ -45,6 +45,7 @@ pub struct Steps {
     pub needle: Option<String>,
     pub remove: Line,
     pub add: Line,
+    pub kept: Option<Line>,
 }
 
 fn line(program: &str, head: &[&str], tail: &[&str]) -> Line {
@@ -55,21 +56,55 @@ fn line(program: &str, head: &[&str], tail: &[&str]) -> Line {
     }
 }
 
-pub fn steps(profile: &Profile, exe: &str, windows: bool) -> Steps {
-    steps_with(profile, exe, windows, "-lic")
+pub fn steps(agent: Agent, profile: &Profile, exe: &str, windows: bool) -> Steps {
+    steps_with(agent, profile, exe, windows, "-lic")
 }
 
-fn steps_with(profile: &Profile, exe: &str, windows: bool, flag: &str) -> Steps {
+impl Agent {
+    pub const ALL: [Agent; 2] = [Agent::Claude, Agent::Codex];
+
+    fn program(self) -> &'static str {
+        match self {
+            Agent::Claude => "claude",
+            Agent::Codex => "codex",
+        }
+    }
+
+    fn keeps_its_settings(self) -> bool {
+        self == Agent::Codex
+    }
+
+    fn scope(self) -> &'static [&'static str] {
+        match self {
+            Agent::Claude => &["--scope", "user"],
+            Agent::Codex => &[],
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Agent::Claude => "Claude Code",
+            Agent::Codex => "Codex",
+        }
+    }
+}
+
+fn steps_with(agent: Agent, profile: &Profile, exe: &str, windows: bool, flag: &str) -> Steps {
+    let program = agent.program();
+    let scope = agent.scope();
     if profile.kind == Kind::Wsl || !windows {
-        let exists = "command -v claude >/dev/null 2>&1".to_owned();
+        let exists = format!("command -v {program} >/dev/null 2>&1");
         let exe = if profile.kind == Kind::Wsl {
             WSL_COMMAND.to_owned()
         } else {
             format!("${ENV_BIN}")
         };
-        let get = format!("claude mcp get {NAME} 2>/dev/null | grep -qF -- \"{exe}\"");
-        let remove = format!("claude mcp remove --scope user {NAME}");
-        let add = format!("claude mcp add --scope user {NAME} -- \"{exe}\" mcp");
+        let scoped = scope.iter().map(|a| format!(" {a}")).collect::<String>();
+        let get = format!(
+            "{program} mcp get {NAME} 2>/dev/null | grep -qF -e \"{exe}\" -e \"(disabled\""
+        );
+        let remove = format!("{program} mcp remove{scoped} {NAME}");
+        let add = format!("{program} mcp add{scoped} {NAME} -- \"{exe}\" mcp");
         let wrap = |command: String| -> Line {
             if profile.kind == Kind::Wsl {
                 wsl_login(profile, command)
@@ -77,31 +112,40 @@ fn steps_with(profile: &Profile, exe: &str, windows: bool, flag: &str) -> Steps 
                 line(&profile.program, &[flag, &command], &[])
             }
         };
+        let kept = agent
+            .keeps_its_settings()
+            .then(|| wrap(format!("{program} mcp get {NAME} --json 2>/dev/null")));
         Steps {
             exists: wrap(exists),
             get: wrap(get),
             needle: None,
             remove: wrap(remove),
             add: wrap(add),
+            kept,
         }
     } else {
         let cmd = ["/d", "/c"];
+        let with = |tail: &[&'static str]| -> Vec<&'static str> {
+            let mut args = vec![program, "mcp"];
+            args.extend_from_slice(tail);
+            args
+        };
+        let mut remove = vec!["remove"];
+        remove.extend_from_slice(scope);
+        remove.push(NAME);
+        let mut add = vec![program, "mcp", "add"];
+        add.extend_from_slice(scope);
+        add.extend([NAME, "--", exe, "mcp"]);
+        let kept = agent
+            .keeps_its_settings()
+            .then(|| line("cmd.exe", &cmd, &with(&["get", NAME, "--json"])));
         Steps {
-            exists: line("cmd.exe", &cmd, &["where", "claude"]),
-            get: line("cmd.exe", &cmd, &["claude", "mcp", "get", NAME]),
+            exists: line("cmd.exe", &cmd, &["where", program]),
+            get: line("cmd.exe", &cmd, &with(&["get", NAME])),
             needle: Some(exe.to_owned()),
-            remove: line(
-                "cmd.exe",
-                &cmd,
-                &["claude", "mcp", "remove", "--scope", "user", NAME],
-            ),
-            add: line(
-                "cmd.exe",
-                &cmd,
-                &[
-                    "claude", "mcp", "add", "--scope", "user", NAME, "--", exe, "mcp",
-                ],
-            ),
+            remove: line("cmd.exe", &cmd, &with(&remove)),
+            add: line("cmd.exe", &cmd, &add),
+            kept,
         }
     }
 }
@@ -202,8 +246,23 @@ pub fn register(steps: &Steps, env: &[(String, String)]) -> Result<bool, String>
     if same {
         return Ok(false);
     }
+    let mut add = steps.add.clone();
+    if let Some(kept) = steps.kept.as_ref().and_then(|line| run(line, env).ok()) {
+        if let Some(server) = kept.ok.then(|| server_json(&kept.text)).flatten() {
+            if !replaceable(&server) {
+                return Ok(false);
+            }
+            let pairs: Vec<String> = server["transport"]["env"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(name, value)| Some(format!("{name}={}", value.as_str()?)))
+                .collect();
+            add = with_env(&add, &pairs);
+        }
+    }
     let _ = run(&steps.remove, env);
-    let added = run(&steps.add, env)?;
+    let added = run(&add, env)?;
     if added.ok {
         Ok(true)
     } else {
@@ -216,6 +275,62 @@ pub fn register(steps: &Steps, env: &[(String, String)]) -> Result<bool, String>
             .to_owned();
         Err(reason)
     }
+}
+
+fn replaceable(server: &Value) -> bool {
+    let none = |value: &Value| {
+        value.is_null()
+            || value.as_array().is_some_and(Vec::is_empty)
+            || value.as_object().is_some_and(serde_json::Map::is_empty)
+    };
+    let transport = &server["transport"];
+    server["enabled"] == Value::Bool(true)
+        && transport["type"] == "stdio"
+        && [
+            &server["enabled_tools"],
+            &server["disabled_tools"],
+            &server["startup_timeout_sec"],
+            &server["tool_timeout_sec"],
+            &transport["cwd"],
+            &transport["env_vars"],
+        ]
+        .into_iter()
+        .all(none)
+}
+
+fn server_json(text: &str) -> Option<Value> {
+    let start = text.find('{')?;
+    let end = text.rfind('}')?;
+    serde_json::from_str(text.get(start..=end)?).ok()
+}
+
+fn shell_quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "'\\''"))
+}
+
+fn with_env(add: &Line, pairs: &[String]) -> Line {
+    let mut add = add.clone();
+    if pairs.is_empty() {
+        return add;
+    }
+    let flags: Vec<String> = pairs
+        .iter()
+        .flat_map(|pair| ["--env".to_owned(), pair.clone()])
+        .collect();
+    let in_shell = |command: &mut String| {
+        let quoted: Vec<String> = flags.iter().map(|f| shell_quote(f)).collect();
+        *command = command.replacen(" -- ", &format!(" {} -- ", quoted.join(" ")), 1);
+    };
+    if let Some((_, command)) = add.env.iter_mut().find(|(name, _)| name == ENV_RUN) {
+        in_shell(command);
+    } else if add.program == "cmd.exe" {
+        if let Some(at) = add.args.iter().position(|a| a == "--") {
+            add.args.splice(at..at, flags.iter().cloned());
+        }
+    } else if let Some(command) = add.args.last_mut() {
+        in_shell(command);
+    }
+    add
 }
 
 pub fn merge_cursor(file: &Path, exe: &str) -> Result<bool, String> {
@@ -394,7 +509,7 @@ mod tests {
 
     #[test]
     fn wsl_runs_inside_the_distribution_with_the_translated_path() {
-        let steps = steps(&wsl(), r"C:\Apps\malakt-mahoz.exe", true);
+        let steps = steps(Agent::Claude, &wsl(), r"C:\Apps\malakt-mahoz.exe", true);
         assert_eq!(steps.add.program, "wsl.exe");
         assert_eq!(steps.add.args, ["-d", "Ubuntu", "--", "sh"]);
         assert_eq!(
@@ -415,7 +530,7 @@ mod tests {
     #[test]
     fn windows_shells_register_the_exe_itself() {
         let exe = r"C:\Program Files\Malakt Mahoz\malakt-mahoz.exe";
-        let steps = steps(&shell("pwsh.exe"), exe, true);
+        let steps = steps(Agent::Claude, &shell("pwsh.exe"), exe, true);
         assert_eq!(steps.add.program, "cmd.exe");
         assert_eq!(
             steps.add.args,
@@ -434,6 +549,77 @@ mod tests {
             ]
         );
         assert_eq!(steps.needle.as_deref(), Some(exe));
+    }
+
+    #[test]
+    fn codex_is_registered_through_the_watcher_in_wsl_and_directly_elsewhere() {
+        let steps = steps(Agent::Codex, &wsl(), r"C:\Apps\malakt-mahoz.exe", true);
+        assert_eq!(steps.add.program, "wsl.exe");
+        assert_eq!(
+            steps.add.env,
+            [(
+                "MALAKT_MAHOZ_RUN".to_owned(),
+                "codex mcp add malakt-mahoz -- \"$HOME/.malakt-mahoz/bin/malakt-mahoz\" mcp"
+                    .to_owned()
+            )]
+        );
+        assert_eq!(
+            steps.exists.env[0].1,
+            "command -v codex >/dev/null 2>&1".to_owned()
+        );
+        let exe = r"C:\Program Files\Malakt Mahoz\malakt-mahoz.exe";
+        let native = super::steps(Agent::Codex, &shell("pwsh.exe"), exe, true);
+        assert_eq!(native.exists.args, ["/d", "/c", "where", "codex"]);
+        assert_eq!(
+            native.add.args,
+            [
+                "/d",
+                "/c",
+                "codex",
+                "mcp",
+                "add",
+                "malakt-mahoz",
+                "--",
+                exe,
+                "mcp"
+            ]
+        );
+        assert_eq!(
+            native.remove.args,
+            ["/d", "/c", "codex", "mcp", "remove", "malakt-mahoz"]
+        );
+        assert_eq!(native.needle.as_deref(), Some(exe));
+        let pairs = ["MALAKT_MAHOZ_KEY=mmak_q7xk2mvp".to_owned()];
+        assert_eq!(
+            with_env(&native.add, &pairs).args,
+            [
+                "/d",
+                "/c",
+                "codex",
+                "mcp",
+                "add",
+                "malakt-mahoz",
+                "--env",
+                "MALAKT_MAHOZ_KEY=mmak_q7xk2mvp",
+                "--",
+                exe,
+                "mcp"
+            ]
+        );
+        assert_eq!(
+            with_env(&steps.add, &pairs).env[0].1,
+            "codex mcp add malakt-mahoz '--env' 'MALAKT_MAHOZ_KEY=mmak_q7xk2mvp' -- \"$HOME/.malakt-mahoz/bin/malakt-mahoz\" mcp"
+        );
+        assert_eq!(
+            native.kept.unwrap().args,
+            ["/d", "/c", "codex", "mcp", "get", "malakt-mahoz", "--json"]
+        );
+        assert_eq!(
+            super::steps(Agent::Claude, &shell("pwsh.exe"), exe, true).kept,
+            None
+        );
+        assert_eq!(Agent::ALL, [Agent::Claude, Agent::Codex]);
+        assert_eq!(Agent::Codex.label(), "Codex");
     }
 
     #[test]
@@ -583,11 +769,117 @@ esac
             ]
         }
 
+        fn fake_codex(dir: &Path) {
+            let script = r#"#!/bin/sh
+state="$FAKE_STATE"
+case "$2" in
+  get) if [ "$4" = --json ]; then cat "$state.json" 2>/dev/null || exit 1
+       else [ -f "$state" ] && cat "$state" || { echo "No MCP server named '$3' found." >&2; exit 1; }; fi ;;
+  remove) echo remove >> "$state.log"; rm -f "$state" "$state.json" ;;
+  add) echo add >> "$state.log"; shift 3; envs=
+       while [ "$1" != -- ]; do envs="$envs[$2]"; shift 2; done; shift
+       printf 'malakt-mahoz\n  transport: stdio\n  command: %s\n  args: %s\n  env: %s\n' "$1" "$2" "$envs" > "$state" ;;
+esac
+"#;
+            let path = dir.join("codex");
+            std::fs::write(&path, script).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        fn by_hand(dir: &Path, enabled: bool) {
+            by_hand_with(dir, enabled, Value::Null);
+        }
+
+        fn by_hand_with(dir: &Path, enabled: bool, disabled_tools: Value) {
+            let state = dir.join("state");
+            std::fs::write(
+                &state,
+                "malakt-mahoz\n  transport: stdio\n  command: /mnt/c/q7xk2mvp/malakt-mahoz.exe\n  args: mcp\n",
+            )
+            .unwrap();
+            let json = json!({
+                "name": "malakt-mahoz",
+                "enabled": enabled,
+                "disabled_reason": null,
+                "transport": {
+                    "type": "stdio",
+                    "command": "/mnt/c/q7xk2mvp/malakt-mahoz.exe",
+                    "args": ["mcp"],
+                    "env": {"MALAKT_MAHOZ_KEY": "mmak_q7xk2mvp", "MALAKT_MAHOZ_DATA": "/q7 x'k2"},
+                    "env_vars": [],
+                    "cwd": null
+                },
+                "enabled_tools": null,
+                "disabled_tools": disabled_tools,
+                "startup_timeout_sec": null,
+                "tool_timeout_sec": null
+            });
+            std::fs::write(
+                dir.join("state.json"),
+                format!("no job control\n{json:#}\n"),
+            )
+            .unwrap();
+        }
+
+        #[test]
+        fn codex_registered_by_hand_is_moved_to_the_app_with_its_settings() {
+            let dir = tempfile::tempdir().unwrap();
+            fake_codex(dir.path());
+            by_hand(dir.path(), true);
+            let state = dir.path().join("state");
+            let steps = steps_with(Agent::Codex, &shell("sh"), "", false, "-c");
+            let env = env(dir.path(), "/apps/one/malakt-mahoz");
+            assert_eq!(register(&steps, &env), Ok(true));
+            assert_eq!(
+                std::fs::read_to_string(&state).unwrap(),
+                "malakt-mahoz\n  transport: stdio\n  command: /apps/one/malakt-mahoz\n  args: mcp\n  env: [MALAKT_MAHOZ_KEY=mmak_q7xk2mvp][MALAKT_MAHOZ_DATA=/q7 x'k2]\n"
+            );
+            assert_eq!(register(&steps, &env), Ok(false));
+            assert_eq!(
+                std::fs::read_to_string(dir.path().join("state.log")).unwrap(),
+                "remove\nadd\n"
+            );
+        }
+
+        #[test]
+        fn a_codex_server_with_settings_the_app_cannot_carry_is_left_alone() {
+            let dir = tempfile::tempdir().unwrap();
+            fake_codex(dir.path());
+            let steps = steps_with(Agent::Codex, &shell("sh"), "", false, "-c");
+            let env = env(dir.path(), "/apps/one/malakt-mahoz");
+            by_hand_with(dir.path(), true, json!(["q7xk2mvp"]));
+            let before = std::fs::read_to_string(dir.path().join("state")).unwrap();
+            assert_eq!(register(&steps, &env), Ok(false));
+            assert_eq!(
+                std::fs::read_to_string(dir.path().join("state")).unwrap(),
+                before
+            );
+            assert!(!dir.path().join("state.log").exists());
+        }
+
+        #[test]
+        fn a_disabled_codex_server_is_left_alone() {
+            let dir = tempfile::tempdir().unwrap();
+            fake_codex(dir.path());
+            let steps = steps_with(Agent::Codex, &shell("sh"), "", false, "-c");
+            let env = env(dir.path(), "/apps/one/malakt-mahoz");
+            by_hand(dir.path(), false);
+            let before = std::fs::read_to_string(dir.path().join("state")).unwrap();
+            assert_eq!(register(&steps, &env), Ok(false));
+            assert_eq!(
+                std::fs::read_to_string(dir.path().join("state")).unwrap(),
+                before
+            );
+            std::fs::write(dir.path().join("state"), "malakt-mahoz (disabled)\n").unwrap();
+            assert_eq!(register(&steps, &env), Ok(false));
+            assert!(!dir.path().join("state.log").exists());
+        }
+
         #[test]
         fn claude_is_registered_once_and_again_when_the_app_moves() {
             let dir = tempfile::tempdir().unwrap();
             fake_claude(dir.path());
-            let steps = steps_with(&shell("sh"), "", false, "-c");
+            let steps = steps_with(Agent::Claude, &shell("sh"), "", false, "-c");
             let log = dir.path().join("state.log");
 
             let first = env(dir.path(), "/apps/one/malakt-mahoz");
@@ -808,7 +1100,7 @@ esac
         #[test]
         fn nothing_happens_without_claude() {
             let dir = tempfile::tempdir().unwrap();
-            let steps = steps_with(&shell("sh"), "", false, "-c");
+            let steps = steps_with(Agent::Claude, &shell("sh"), "", false, "-c");
             let mut env = env(dir.path(), "/apps/malakt-mahoz");
             env[0].1 = "/usr/bin:/bin".into();
             if std::path::Path::new("/usr/bin/claude").exists() {
@@ -821,7 +1113,7 @@ esac
         fn a_failed_registration_carries_the_reason() {
             let dir = tempfile::tempdir().unwrap();
             fake_claude(dir.path());
-            let steps = steps_with(&shell("sh"), "", false, "-c");
+            let steps = steps_with(Agent::Claude, &shell("sh"), "", false, "-c");
             let mut env = env(dir.path(), "/apps/malakt-mahoz");
             env.push(("FAKE_FAIL".into(), "1".into()));
             assert_eq!(register(&steps, &env), Err("う人間中で一番獰".to_owned()));
