@@ -12570,6 +12570,18 @@ impl Session {
                 } else {
                     None
                 };
+                let staged = if name == tools::IMPORT_STAGED {
+                    let dir = this.read_with(cx, |s, _| s.staged_folder()).map_err(gone)?;
+                    let (from, args) = (dir.clone(), call.args.clone());
+                    let edits = cx
+                        .background_executor()
+                        .spawn(async move { malakt_ai::stage::edits(&from, &args) })
+                        .await;
+                    Some((dir, edits))
+                } else {
+                    None
+                };
+                let edits = staged.as_ref().map(|(_, edits)| edits.as_ref());
                 let result = this
                     .update(cx, |s, cx| {
                         let waiting: Vec<String> = task_links(&s.db.read(cx).store)
@@ -12616,17 +12628,25 @@ impl Session {
                                 .ok()
                                 .and_then(|p| p.into_iter().find(|p| p.is_self))
                                 .map(|p| p.id);
-                            let write = tools::writes(name);
+                            let write = tools::writes(name) || edits.is_some();
                             let marked = if write {
                                 db.store.undo_mark().map_err(|e| e.to_string())
                             } else {
                                 Ok(())
                             };
                             let result = marked.and_then(|()| {
-                                db.store.acting(actor, |store| match import {
-                                    Some(batch) => tools::import_json(store, args, batch)
+                                db.store.acting(actor, |store| match (import, edits) {
+                                    (Some(batch), _) => tools::import_json(store, args, batch)
                                         .map(|v| v.to_string()),
-                                    None => tools::execute(store, author.as_deref(), name, args),
+                                    (None, Some(edits)) => edits
+                                        .map_err(String::clone)
+                                        .and_then(|edits| {
+                                            malakt_ai::stage::apply(store, edits, args)
+                                        })
+                                        .map(|v| v.to_string()),
+                                    (None, None) => {
+                                        tools::execute(store, author.as_deref(), name, args)
+                                    }
                                 })
                             });
                             if write {
@@ -12650,6 +12670,17 @@ impl Session {
                         result
                     })
                     .map_err(gone)?;
+                let result = match (staged, result) {
+                    (Some((dir, Ok(edits))), Ok(out)) => {
+                        cx.background_executor()
+                            .spawn(async move {
+                                let applied = serde_json::from_str(&out).unwrap_or_default();
+                                malakt_ai::stage::settle(&dir, &edits, &applied).map(|()| out)
+                            })
+                            .await
+                    }
+                    (_, result) => result,
+                };
                 Ok(result.map_err(ToolError::Failed))
             }
         }

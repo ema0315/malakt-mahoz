@@ -3,9 +3,11 @@ use std::path::{Path, PathBuf};
 
 use malakt_core::artifact::Kind;
 use malakt_core::Store;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 pub const TOOL: &str = "stage_files";
+pub const IMPORT: &str = "import_staged_artifacts";
 
 const ARTIFACTS: &str = "artifacts";
 const TASKS: &str = "tasks";
@@ -27,7 +29,28 @@ struct Tally {
 }
 
 type Stamp = (u64, u64);
-type Record = BTreeMap<String, Stamp>;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Page {
+    index: String,
+    at: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Record {
+    files: BTreeMap<String, Stamp>,
+    artifacts: BTreeMap<String, Page>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Edit {
+    id: String,
+    at: i64,
+    body: Option<String>,
+    put: Vec<(String, Vec<u8>)>,
+    gone: Vec<String>,
+    seen: BTreeMap<String, Stamp>,
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Cleared {
@@ -249,6 +272,7 @@ pub struct Plan {
     dir: PathBuf,
     files: Vec<(PathBuf, Body)>,
     homes: Vec<PathBuf>,
+    pages: Vec<(String, Page)>,
     overwrite: bool,
     report: Map<String, Value>,
 }
@@ -309,6 +333,13 @@ fn artifact(store: &Store, plan: &mut Plan, id: &str) -> Result<Value, String> {
         Body::Bytes(artifact.body.into_bytes()),
     ));
     plan.homes.push(home);
+    plan.pages.push((
+        artifact.id,
+        Page {
+            index: index.clone(),
+            at: artifact.updated_at,
+        },
+    ));
     Ok(out)
 }
 
@@ -378,6 +409,7 @@ pub fn plan(store: &mut Store, dir: &Path, inputs: &[Input], args: &Value) -> Re
         dir: dir.to_path_buf(),
         files: Vec::new(),
         homes: Vec::new(),
+        pages: Vec::new(),
         overwrite: args.get(OVERWRITE).and_then(Value::as_bool) == Some(true),
         report: Map::new(),
     };
@@ -460,11 +492,12 @@ impl Plan {
         }
         if !changed.is_empty() {
             return Err(format!(
-                "CLI が書き換えたファイルがあるので、書き出しませんでした: {}。CLI の変更を取り込むときは、アーティファクトのフォルダーを update_artifact の folder に渡してください。アプリの今の中身で上書きするときは、{OVERWRITE} を true にして呼び直してください",
+                "CLI が書き換えたファイルがあるので、書き出しませんでした: {}。CLI の変更をアーティファクトに取り込むときは、{IMPORT} を呼んでください。アプリの今の中身で上書きするときは、{OVERWRITE} を true にして呼び直してください",
                 changed.join("、")
             ));
         }
         written.drop_left(&self.homes, &now)?;
+        written.wrote.artifacts.extend(self.pages);
         for (path, body) in todo {
             match body {
                 Body::Bytes(bytes) => {
@@ -486,7 +519,7 @@ impl Written {
 
     fn note(&mut self, path: &Path) {
         if let (Some(name), Some(at)) = (name_in(&self.dir, path), stamp(path)) {
-            self.wrote.insert(name, at);
+            self.wrote.files.insert(name, at);
         }
     }
 
@@ -522,7 +555,7 @@ impl Written {
 
     fn wrote_as_is(&self, path: &Path) -> bool {
         name_in(&self.dir, path)
-            .and_then(|name| self.wrote.get(&name))
+            .and_then(|name| self.wrote.files.get(&name))
             .is_some_and(|at| as_written(path, *at))
     }
 
@@ -533,12 +566,13 @@ impl Written {
             };
             let left: Vec<String> = self
                 .wrote
+                .files
                 .keys()
                 .filter(|name| name.starts_with(&inside) && !now.contains(name))
                 .cloned()
                 .collect();
             for name in &left {
-                let (at, path) = (self.wrote.remove(name), under(&self.dir, name));
+                let (at, path) = (self.wrote.files.remove(name), under(&self.dir, name));
                 if let (Some(at), Ok(path)) = (at, path) {
                     if as_written(&path, at) {
                         std::fs::remove_file(&path).map_err(|e| unremovable(&path, e))?;
@@ -593,7 +627,7 @@ pub fn list(dir: &Path) -> Value {
 
 pub fn clear(dir: &Path) -> Result<Cleared, String> {
     let mut removed = 0;
-    for (name, at) in recorded(dir) {
+    for (name, at) in recorded(dir).files {
         let Ok(path) = under(dir, &name) else {
             continue;
         };
@@ -649,6 +683,192 @@ pub fn remove(dir: &Path) -> Result<Value, String> {
     Ok(Value::Object(out))
 }
 
+fn unreadable(path: &Path, error: impl std::fmt::Display) -> String {
+    format!("{} を読めませんでした: {error}", path.display())
+}
+
+fn every_file_in(dir: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut found = Vec::new();
+    let mut dirs = vec![dir.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).map_err(|e| unreadable(&dir, e))? {
+            let path = entry.map_err(|e| unreadable(&dir, e))?.path();
+            let kind = std::fs::symlink_metadata(&path).map_err(|e| unreadable(&path, e))?;
+            if kind.file_type().is_symlink() {
+                return Err(format!("リンクは取り込めません: {}", path.display()));
+            }
+            match kind.is_dir() {
+                true => dirs.push(path),
+                false => found.push(path),
+            }
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
+fn edit(dir: &Path, wrote: &Record, id: &str) -> Result<Edit, String> {
+    let page = wrote
+        .artifacts
+        .get(id)
+        .ok_or_else(|| format!("アーティファクト {id} は、この会話で書き出していません"))?;
+    let home = under(&dir.join(ARTIFACTS), id)?;
+    let inside = format!("{ARTIFACTS}/{id}/");
+    let mut found = Edit {
+        id: id.to_owned(),
+        at: page.at,
+        ..Edit::default()
+    };
+    for path in every_file_in(&home)? {
+        let Some(name) = name_in(&home, &path) else {
+            continue;
+        };
+        let clean = name == page.index
+            || malakt_core::artifact::clean_path(&name).is_ok_and(|clean| clean == name);
+        if !clean || path.to_str().is_none() {
+            return Err(format!(
+                "この名前のファイルは取り込めません: {}",
+                path.display()
+            ));
+        }
+        let now = stamp(&path).ok_or_else(|| unreadable(&path, "更新時刻"))?;
+        let same = wrote.files.get(&format!("{inside}{name}")) == Some(&now);
+        if !same {
+            let bytes = std::fs::read(&path).map_err(|e| unreadable(&path, e))?;
+            if name == page.index {
+                let text = String::from_utf8(bytes).map_err(|e| unreadable(&path, e))?;
+                found.body = Some(text);
+            } else {
+                found.put.push((name.clone(), bytes));
+            }
+        }
+        found.seen.insert(name, now);
+    }
+    found.gone = wrote
+        .files
+        .keys()
+        .filter_map(|name| name.strip_prefix(&inside))
+        .filter(|name| *name != page.index && !found.seen.contains_key(*name))
+        .map(str::to_owned)
+        .collect();
+    Ok(found)
+}
+
+pub fn edits(dir: &Path, args: &Value) -> Result<Vec<Edit>, String> {
+    let wrote = recorded(dir);
+    let asked = ids(args, ARTIFACTS);
+    let all: Vec<&str> = match asked.is_empty() {
+        true => wrote.artifacts.keys().map(String::as_str).collect(),
+        false => asked,
+    };
+    if all.is_empty() {
+        return Err(format!(
+            "この会話で書き出したアーティファクトがありません。先に {TOOL} で書き出してください"
+        ));
+    }
+    all.into_iter().map(|id| edit(dir, &wrote, id)).collect()
+}
+
+pub fn apply(store: &mut Store, edits: &[Edit], args: &Value) -> Result<Value, String> {
+    let core = |e: malakt_core::Error| e.to_string();
+    let overwrite = args.get(OVERWRITE).and_then(Value::as_bool) == Some(true);
+    let mut pages = Vec::new();
+    let mut moved = Vec::new();
+    for edit in edits {
+        let page = store.artifact(&edit.id).map_err(core)?;
+        let edited = edit.body.is_some() || !edit.put.is_empty() || !edit.gone.is_empty();
+        if edited && page.updated_at != edit.at {
+            moved.push(format!("「{}」", page.title));
+        }
+        pages.push((page, edited));
+    }
+    if !moved.is_empty() && !overwrite {
+        return Err(format!(
+            "書き出したあとで、アプリの中のアーティファクト{}が変わっているので、取り込みませんでした。CLI が変えたファイルで上書きするときは、{OVERWRITE} を true にして呼び直してください",
+            moved.join("")
+        ));
+    }
+    let mut patches = Vec::new();
+    for (edit, (page, edited)) in edits.iter().zip(&pages) {
+        if *edited {
+            let kept: Vec<String> = store
+                .artifact_files(&page.id)
+                .map_err(core)?
+                .into_iter()
+                .map(|file| file.path)
+                .collect();
+            patches.push(malakt_core::artifact::Patch {
+                body: edit.body.clone(),
+                files: edit.put.clone(),
+                remove_files: edit
+                    .gone
+                    .iter()
+                    .filter(|name| kept.contains(name))
+                    .cloned()
+                    .collect(),
+                ..Default::default()
+            });
+        }
+    }
+    let ids = pages
+        .iter()
+        .filter(|(_, edited)| *edited)
+        .map(|(page, _)| page.id.as_str());
+    let both: Vec<_> = ids.zip(&patches).collect();
+    let mut saved = store.update_artifacts(&both).map_err(core)?.into_iter();
+    let mut out = Vec::new();
+    for (edit, (page, edited)) in edits.iter().zip(&pages) {
+        let mut entry = json!({"id": page.id, "title": page.title, "imported": edited});
+        let now = match edited {
+            true => saved.next(),
+            false => None,
+        };
+        if let Some(now) = now {
+            let mut changed: Vec<&str> = edit.put.iter().map(|(name, _)| name.as_str()).collect();
+            if edit.body.is_some() {
+                changed.insert(0, "content");
+            }
+            entry["changed"] = json!(changed);
+            entry["removed"] = json!(edit.gone);
+            entry["updated_at"] = json!(now.updated_at);
+        }
+        out.push(entry);
+    }
+    Ok(json!({"artifacts": out}))
+}
+
+pub fn settle(dir: &Path, edits: &[Edit], applied: &Value) -> Result<(), String> {
+    let mut wrote = recorded(dir);
+    let saved = wrote.clone();
+    for entry in applied["artifacts"].as_array().into_iter().flatten() {
+        let (Some(id), Some(at)) = (entry["id"].as_str(), entry["updated_at"].as_i64()) else {
+            continue;
+        };
+        let Some(edit) = edits.iter().find(|edit| edit.id == id) else {
+            continue;
+        };
+        let inside = format!("{ARTIFACTS}/{id}/");
+        wrote.files.retain(|name, _| !name.starts_with(&inside));
+        for (name, seen) in &edit.seen {
+            wrote.files.insert(format!("{inside}{name}"), *seen);
+        }
+        if let Some(page) = wrote.artifacts.get_mut(id) {
+            page.at = at;
+        }
+    }
+    if wrote != saved {
+        record(dir, &wrote)?;
+    }
+    Ok(())
+}
+
+pub fn import_summary(args: &Value) -> String {
+    match ids(args, ARTIFACTS).len() {
+        0 => "CLI の変更をアーティファクトに取り込む".into(),
+        count => format!("CLI の変更をアーティファクトに取り込む: {count} 件"),
+    }
+}
+
 pub fn summary(args: &Value) -> String {
     match action(args) {
         Ok(Action::List) => "書き出したファイルの一覧を取得".into(),
@@ -690,6 +910,215 @@ mod tests {
 
     fn read(path: &Value) -> String {
         std::fs::read_to_string(path.as_str().unwrap()).unwrap()
+    }
+
+    fn bring(store: &mut Store, dir: &Path, args: &Value) -> Result<Value, String> {
+        let read = edits(dir, args)?;
+        let applied = apply(store, &read, args)?;
+        settle(dir, &read, &applied)?;
+        Ok(applied)
+    }
+
+    fn home_of(out: &Value, at: usize) -> PathBuf {
+        PathBuf::from(out["artifacts"][at]["path"].as_str().unwrap())
+    }
+
+    #[test]
+    fn what_a_cli_changed_added_and_removed_in_a_staged_artifact_comes_into_the_artifact() {
+        let mut store = Store::open_in_memory().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let dir = folder(root.path(), "k3vn8rtc");
+        let page = run_tool(
+            &mut store,
+            "create_artifact",
+            json!({"title": "q7xk2mvp", "content": "<p>吾輩は猫である。</p>",
+            "files": [
+                {"path": "assets/y9fz3wqd.js", "content": "let w2hd5qpe = 1;"},
+                {"path": "h3nd8wzr.css", "content": "p{}"},
+                {"path": "t6rc1vbn.txt", "content": "何でも薄暗い"},
+            ]}),
+        );
+        let note = run_tool(
+            &mut store,
+            "create_artifact",
+            json!({"title": "h3nd8wzr", "kind": "markdown", "content": "# 名前はまだ無い。"}),
+        );
+        let same = run_tool(
+            &mut store,
+            "create_artifact",
+            json!({"title": "n4tb7xsc", "content": "<p>じめじめした所で</p>"}),
+        );
+        let args = json!({"artifacts": [page["id"], note["id"], same["id"]]});
+        let out = run(&mut store, &dir, &[], &args).unwrap();
+        let (home, memo) = (home_of(&out, 0), home_of(&out, 1));
+        std::fs::write(home.join("index.html"), "<main>名前はまだ無い。</main>").unwrap();
+        std::fs::write(home.join("assets/y9fz3wqd.js"), "let w2hd5qpe = 20;").unwrap();
+        std::fs::remove_file(home.join("h3nd8wzr.css")).unwrap();
+        std::fs::write(home.join("assets/p5tj2xnc.bin"), [0u8, 159, 146, 150]).unwrap();
+        std::fs::write(
+            memo.join("index.md"),
+            "# どこで生れたかとんと見当がつかぬ。",
+        )
+        .unwrap();
+        let before = store.artifact(same["id"].as_str().unwrap()).unwrap();
+
+        let brought = bring(&mut store, &dir, &json!({})).unwrap();
+
+        assert_eq!(
+            brought["artifacts"][0],
+            json!({
+                "id": page["id"],
+                "title": "q7xk2mvp",
+                "imported": true,
+                "changed": ["content", "assets/p5tj2xnc.bin", "assets/y9fz3wqd.js"],
+                "removed": ["h3nd8wzr.css"],
+                "updated_at": store.artifact(page["id"].as_str().unwrap()).unwrap().updated_at,
+            })
+        );
+        assert_eq!(
+            brought["artifacts"][2],
+            json!({"id": same["id"], "title": "n4tb7xsc", "imported": false})
+        );
+        let id = page["id"].as_str().unwrap();
+        assert_eq!(
+            store.artifact(id).unwrap().body,
+            "<main>名前はまだ無い。</main>"
+        );
+        let names: Vec<String> = store
+            .artifact_files(id)
+            .unwrap()
+            .into_iter()
+            .map(|file| file.path)
+            .collect();
+        assert_eq!(
+            names,
+            ["assets/p5tj2xnc.bin", "assets/y9fz3wqd.js", "t6rc1vbn.txt"]
+        );
+        assert_eq!(
+            store.artifact_file(id, "assets/y9fz3wqd.js").unwrap(),
+            b"let w2hd5qpe = 20;"
+        );
+        assert_eq!(
+            store.artifact_file(id, "assets/p5tj2xnc.bin").unwrap(),
+            [0u8, 159, 146, 150]
+        );
+        assert_eq!(
+            store.artifact(note["id"].as_str().unwrap()).unwrap().body,
+            "# どこで生れたかとんと見当がつかぬ。"
+        );
+        assert_eq!(
+            store.artifact(same["id"].as_str().unwrap()).unwrap(),
+            before
+        );
+
+        let again = bring(&mut store, &dir, &json!({"artifacts": [page["id"]]})).unwrap();
+        assert_eq!(
+            again["artifacts"],
+            json!([{"id": page["id"], "title": "q7xk2mvp", "imported": false}])
+        );
+        let staged = run(&mut store, &dir, &[], &args).unwrap();
+        assert_eq!(
+            (&staged["written"], &staged["unchanged"]),
+            (&json!(0), &json!(6))
+        );
+        assert_eq!(
+            run(&mut store, &dir, &[], &json!({"action": "remove"})).unwrap(),
+            json!({"removed": 6})
+        );
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn an_artifact_changed_in_the_app_after_staging_takes_the_edit_only_when_the_call_says_so() {
+        let mut store = Store::open_in_memory().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let dir = folder(root.path(), "k3vn8rtc");
+        let page = run_tool(
+            &mut store,
+            "create_artifact",
+            json!({"title": "q7xk2mvp", "content": "<p>吾輩は猫である。</p>",
+                "files": [{"path": "h3nd8wzr.css", "content": "p{}"}]}),
+        );
+        let id = page["id"].as_str().unwrap();
+        let out = run(&mut store, &dir, &[], &json!({"artifacts": [id]})).unwrap();
+        std::fs::write(home_of(&out, 0).join("h3nd8wzr.css"), "p{margin:0}").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        run_tool(
+            &mut store,
+            "update_artifact",
+            json!({"id": id, "content": "<p>名前はまだ無い。</p>"}),
+        );
+
+        let held = bring(&mut store, &dir, &json!({})).unwrap_err();
+
+        assert!(held.contains("「q7xk2mvp」"), "{held}");
+        assert!(held.contains("overwrite"), "{held}");
+        assert_eq!(store.artifact_file(id, "h3nd8wzr.css").unwrap(), b"p{}");
+
+        let over = bring(&mut store, &dir, &json!({"overwrite": true})).unwrap();
+
+        assert_eq!(over["artifacts"][0]["changed"], json!(["h3nd8wzr.css"]));
+        assert_eq!(
+            store.artifact_file(id, "h3nd8wzr.css").unwrap(),
+            b"p{margin:0}"
+        );
+        assert_eq!(store.artifact(id).unwrap().body, "<p>名前はまだ無い。</p>");
+    }
+
+    #[test]
+    fn what_a_cli_writes_while_an_import_runs_stays_for_the_next_import() {
+        let mut store = Store::open_in_memory().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let dir = folder(root.path(), "k3vn8rtc");
+        let page = run_tool(
+            &mut store,
+            "create_artifact",
+            json!({"title": "q7xk2mvp", "content": "<p>吾輩は猫である。</p>"}),
+        );
+        let id = page["id"].as_str().unwrap();
+        let out = run(&mut store, &dir, &[], &json!({"artifacts": [id]})).unwrap();
+        let home = home_of(&out, 0);
+        std::fs::write(
+            home.join("index.html"),
+            "<p>どこで生れたかとんと見当がつかぬ。</p>",
+        )
+        .unwrap();
+
+        let read = edits(&dir, &json!({})).unwrap();
+        std::fs::write(home.join("index.html"), "<main>何でも薄暗い</main>").unwrap();
+        std::fs::write(home.join("y9fz3wqd.js"), "let w2hd5qpe = 1;").unwrap();
+        let applied = apply(&mut store, &read, &json!({})).unwrap();
+        settle(&dir, &read, &applied).unwrap();
+
+        assert_eq!(
+            store.artifact(id).unwrap().body,
+            "<p>どこで生れたかとんと見当がつかぬ。</p>"
+        );
+        let next = bring(&mut store, &dir, &json!({})).unwrap();
+        assert_eq!(
+            next["artifacts"][0]["changed"],
+            json!(["content", "y9fz3wqd.js"])
+        );
+        assert_eq!(
+            store.artifact(id).unwrap().body,
+            "<main>何でも薄暗い</main>"
+        );
+        assert_eq!(
+            store.artifact_file(id, "y9fz3wqd.js").unwrap(),
+            b"let w2hd5qpe = 1;"
+        );
+    }
+
+    #[test]
+    fn the_row_of_an_import_names_what_it_does() {
+        assert_eq!(
+            import_summary(&json!({})),
+            "CLI の変更をアーティファクトに取り込む"
+        );
+        assert_eq!(
+            import_summary(&json!({"artifacts": ["q7xk2mvp", "y9fz3wqd"]})),
+            "CLI の変更をアーティファクトに取り込む: 2 件"
+        );
     }
 
     #[test]
