@@ -23,6 +23,7 @@ use crate::render::{app_icon, col, row};
 use crate::shadow::{Elevate, Elevation};
 use crate::term::{self, Terms};
 
+pub mod edit;
 pub(crate) mod remote;
 pub mod translate;
 
@@ -53,6 +54,7 @@ pub const ZOOM_LEVELS: &[f64] = &[
     0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0,
 ];
 pub const ZOOM_SHOWN: Duration = Duration::from_millis(1500);
+pub const TITLE_WAIT: Duration = Duration::from_millis(300);
 const ZOOM_FADE: Duration = Duration::from_millis(200);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -420,6 +422,9 @@ pub struct Page {
     pub(crate) popup_window: Option<AnyWindowHandle>,
     pub(crate) reader: Option<Instant>,
     pub(crate) artifact_at: Option<(String, Option<i64>)>,
+    pub edit: Option<edit::PageEdit>,
+    rereading: bool,
+    untitled: bool,
     pub(crate) engine: Option<Rc<dyn Engine>>,
     pub(crate) opened: Option<u64>,
     pub(crate) window: Option<WindowId>,
@@ -484,6 +489,10 @@ pub struct PageShown {
     held: Option<(u64, bool)>,
     #[serde(default)]
     opened: Option<u64>,
+    #[serde(default)]
+    edit: Option<edit::PageEdit>,
+    #[serde(default)]
+    rereading: bool,
 }
 
 impl Page {
@@ -508,7 +517,13 @@ impl Page {
                     .map(|_| (0, self.wanted || self.engine.is_none())),
             },
             opened: self.opened,
+            edit: self.edit.clone(),
+            rereading: self.rereading,
         })
+    }
+
+    pub fn busy(&self) -> bool {
+        self.loading && !self.rereading
     }
 
     pub(crate) fn elsewhere(&self, here: WindowId, me: u64) -> bool {
@@ -524,7 +539,11 @@ impl Page {
         self.engine.is_none() && self.held.is_some_and(|(at, shown)| at != me && shown)
     }
 
-    fn take(&mut self, shown: PageShown) {
+    fn take(&mut self, shown: PageShown) -> bool {
+        let rewritten =
+            edit::unsaved_of(self.edit.as_ref()) != edit::unsaved_of(shown.edit.as_ref());
+        self.edit = shown.edit;
+        self.rereading = shown.rereading;
         self.url = shown.url;
         self.title = shown.title;
         self.loading = shown.loading;
@@ -538,6 +557,7 @@ impl Page {
         self.find_missing = shown.find_missing;
         self.held = shown.held;
         self.opened = shown.opened;
+        rewritten
     }
 
     fn new(id: u64, url: String) -> Self {
@@ -554,6 +574,9 @@ impl Page {
             popup_window: None,
             reader: None,
             artifact_at: None,
+            edit: None,
+            rereading: false,
+            untitled: false,
             engine: None,
             opened: None,
             window: None,
@@ -828,7 +851,10 @@ impl Terms {
                     Page::new(shown.id, shown.url.clone())
                 }
             };
-            page.take(shown);
+            let rewritten = page.take(shown);
+            if rewritten {
+                self.rewritten_pages.push(page.id);
+            }
             self.pages.push(page);
         }
         for gone in old {
@@ -1824,6 +1850,7 @@ impl Terms {
             forget_opened(token);
         }
         self.pdf_running.remove(&id);
+        self.show_rewritten_pages(cx);
         if let Some(made) = self.previews.remove(&id).and_then(|p| p.made) {
             crate::print_setup::discard(&made);
         }
@@ -2313,6 +2340,7 @@ impl Terms {
         let started = matches!(event, Event::Load { done: false, .. });
         let catching = crate::catch::catching(cx);
         let mut script_failed = None;
+        let mut untitled = false;
         let Some(page) = self.page_mut(id) else {
             return;
         };
@@ -2320,6 +2348,12 @@ impl Terms {
             Event::Load { done, url } => {
                 page.forget_shot();
                 page.loading = !done;
+                let again = page.title.is_some()
+                    && crate::artifact::id_in(&page.url).is_some()
+                    && (url.is_empty()
+                        || crate::artifact::id_in(&url) == crate::artifact::id_in(&page.url));
+                page.rereading = !done && again;
+                untitled = done && page.untitled;
                 if !url.is_empty() {
                     page.url = url;
                 }
@@ -2337,7 +2371,12 @@ impl Terms {
             }
             Event::Title(title) => {
                 let title = title.trim();
-                page.title = (!title.is_empty()).then(|| title.to_owned().into());
+                page.untitled = title.is_empty()
+                    && page.title.is_some()
+                    && crate::artifact::id_in(&page.url).is_some();
+                if !page.untitled {
+                    page.title = (!title.is_empty()).then(|| title.to_owned().into());
+                }
             }
             Event::Focused => {
                 page.focused = true;
@@ -2379,6 +2418,21 @@ impl Terms {
         }
         if let Some(text) = script_failed {
             self.fail(text, cx);
+        }
+        if untitled {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(TITLE_WAIT).await;
+                let _ = this.update(cx, |this, cx| {
+                    let waited = this.page_mut(id).filter(|p| p.untitled && !p.loading);
+                    if let Some(page) = waited {
+                        page.untitled = false;
+                        page.title = None;
+                        this.save_pages(cx);
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
         }
         self.save_pages(cx);
         cx.notify();
@@ -3191,6 +3245,7 @@ pub struct BrowserPane {
     side_task: Option<String>,
     side_resize: Option<(f32, f32)>,
     width: Rc<Cell<Pixels>>,
+    edit: edit::EditBox,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -3250,6 +3305,7 @@ impl BrowserPane {
             side_task: None,
             side_resize: None,
             width: Rc::new(Cell::new(Pixels::ZERO)),
+            edit: edit::EditBox::new(window, cx),
             _subscriptions: subscriptions,
         }
     }
@@ -4854,7 +4910,7 @@ impl Render for BrowserPane {
                     p.id,
                     p.url.clone(),
                     p.title.clone(),
-                    p.loading,
+                    p.busy(),
                     (p.can_back, p.can_forward),
                     p.error.clone(),
                     elsewhere,
@@ -4886,6 +4942,7 @@ impl Render for BrowserPane {
         let side_on = self.terms.read(cx).task_side;
         let has_task = task.is_some();
         self.sync_side(task.filter(|_| side_on), window, cx);
+        let editing = self.sync_edit(id, &url, window, cx);
         if page_focused && !elsewhere && !self.focus.is_focused(window) {
             self.leave_bar(window, cx);
             window.focus(&self.focus, cx);
@@ -5030,6 +5087,15 @@ impl Render for BrowserPane {
             }))
             .children(crate::artifact::id_in(&url).map(|artifact| {
                 feel::gloss(
+                    tool("browser-artifact-edit", "pencil", "編集")
+                        .selected(editing.is_some())
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.toggle_edit(id, &artifact, window, cx)
+                        })),
+                )
+            }))
+            .children(crate::artifact::id_in(&url).map(|artifact| {
+                feel::gloss(
                     tool(
                         "browser-artifact-download",
                         crate::artifact_save::ICON,
@@ -5135,6 +5201,32 @@ impl Render for BrowserPane {
                 .child(page_view(id, shot, theme.background))
                 .child(self.print.clone())
                 .into_any_element()
+        };
+        let body = match &editing {
+            Some(editing) => {
+                let stacked =
+                    self.width.get() / crate::UI_SCALE < gpui_kit::px(edit::STACKED_UNDER);
+                div()
+                    .flex()
+                    .when(stacked, |d| d.flex_col())
+                    .when(!stacked, |d| d.flex_row())
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .child(self.edit_panel(id, editing, stacked, cx))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .flex_basis(gpui_kit::px(0.))
+                            .min_w_0()
+                            .min_h_0()
+                            .child(body),
+                    )
+                    .into_any_element()
+            }
+            None => body,
         };
         let root = div()
             .id("browser")
