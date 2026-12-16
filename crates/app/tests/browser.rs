@@ -3938,7 +3938,23 @@ fn an_artifact_is_written_beside_its_page_here(cx: &mut TestAppContext, spot: Sh
         Some(("p5tj2xnc".to_owned(), false)),
         "{spot:?}"
     );
+    world.send(
+        tab,
+        Event::Load {
+            done: true,
+            url: shown.clone(),
+        },
+    );
     world.send(tab, Event::Title("p5tj2xnc".into()));
+    pump(cx, &mut on);
+    on.executor().advance_clock(browser::TITLE_WAIT);
+    pump(cx, &mut on);
+    assert_eq!(
+        tab_shows(&mut on),
+        Some(("p5tj2xnc".to_owned(), false)),
+        "{spot:?}"
+    );
+    world.send(tab, Event::Title(String::new()));
     world.send(
         tab,
         Event::Load {
@@ -3947,11 +3963,15 @@ fn an_artifact_is_written_beside_its_page_here(cx: &mut TestAppContext, spot: Sh
         },
     );
     pump(cx, &mut on);
+    on.executor().advance_clock(browser::TITLE_WAIT);
+    pump(cx, &mut on);
     assert_eq!(
         tab_shows(&mut on),
-        Some(("p5tj2xnc".to_owned(), false)),
+        Some(("アーティファクト".to_owned(), false)),
         "{spot:?}"
     );
+    world.send(tab, Event::Title("p5tj2xnc".into()));
+    pump(cx, &mut on);
 
     set_artifact_body(cx, &frame, "<section><malakt-slot></malakt-slot></section>");
     pump(cx, &mut on);

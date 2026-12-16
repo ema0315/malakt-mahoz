@@ -54,6 +54,7 @@ pub const ZOOM_LEVELS: &[f64] = &[
     0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0,
 ];
 pub const ZOOM_SHOWN: Duration = Duration::from_millis(1500);
+pub const TITLE_WAIT: Duration = Duration::from_millis(300);
 const ZOOM_FADE: Duration = Duration::from_millis(200);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -2339,6 +2340,7 @@ impl Terms {
         let started = matches!(event, Event::Load { done: false, .. });
         let catching = crate::catch::catching(cx);
         let mut script_failed = None;
+        let mut untitled = false;
         let Some(page) = self.page_mut(id) else {
             return;
         };
@@ -2351,9 +2353,7 @@ impl Terms {
                     && (url.is_empty()
                         || crate::artifact::id_in(&url) == crate::artifact::id_in(&page.url));
                 page.rereading = !done && again;
-                if done && std::mem::take(&mut page.untitled) {
-                    page.title = None;
-                }
+                untitled = done && page.untitled;
                 if !url.is_empty() {
                     page.url = url;
                 }
@@ -2418,6 +2418,21 @@ impl Terms {
         }
         if let Some(text) = script_failed {
             self.fail(text, cx);
+        }
+        if untitled {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(TITLE_WAIT).await;
+                let _ = this.update(cx, |this, cx| {
+                    let waited = this.page_mut(id).filter(|p| p.untitled && !p.loading);
+                    if let Some(page) = waited {
+                        page.untitled = false;
+                        page.title = None;
+                        this.save_pages(cx);
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
         }
         self.save_pages(cx);
         cx.notify();
