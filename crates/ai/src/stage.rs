@@ -1056,7 +1056,11 @@ mod tests {
         let id = page["id"].as_str().unwrap();
         let out = run(&mut store, &dir, &[], &json!({"artifacts": [id]})).unwrap();
         let home = home_of(&out, 0);
-        std::fs::write(home.join("index.html"), "<p>名前はまだ無い。</p>").unwrap();
+        std::fs::write(
+            home.join("index.html"),
+            "<p>どこで生れたかとんと見当がつかぬ。</p>",
+        )
+        .unwrap();
 
         let read = edits(&dir, &json!({})).unwrap();
         std::fs::write(home.join("index.html"), "<main>何でも薄暗い</main>").unwrap();
@@ -1064,7 +1068,10 @@ mod tests {
         let applied = apply(&mut store, &read, &json!({})).unwrap();
         settle(&dir, &read, &applied).unwrap();
 
-        assert_eq!(store.artifact(id).unwrap().body, "<p>名前はまだ無い。</p>");
+        assert_eq!(
+            store.artifact(id).unwrap().body,
+            "<p>どこで生れたかとんと見当がつかぬ。</p>"
+        );
         let next = bring(&mut store, &dir, &json!({})).unwrap();
         assert_eq!(
             next["artifacts"][0]["changed"],
