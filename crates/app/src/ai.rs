@@ -1385,10 +1385,10 @@ pub struct AiConfig {
 }
 
 pub fn staged_dir() -> PathBuf {
-    std::env::temp_dir().join(format!(
-        "malakt-mahoz-staged{}",
-        crate::profiles::suffix_of(&crate::profiles::current_id())
-    ))
+    malakt_ai::stage::root(
+        &std::env::temp_dir(),
+        &crate::profiles::suffix_of(&crate::profiles::current_id()),
+    )
 }
 
 pub fn clear_staged(cx: &mut App) {

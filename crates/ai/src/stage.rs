@@ -35,6 +35,35 @@ pub struct Cleared {
     pub kept: Vec<PathBuf>,
 }
 
+const ROOT: &str = "malakt-mahoz-staged";
+
+#[cfg(unix)]
+pub fn root(temp: &Path, profile: &str) -> PathBuf {
+    let user = unsafe { libc::getuid() };
+    temp.join(format!("{ROOT}-{user}{profile}"))
+}
+
+#[cfg(not(unix))]
+pub fn root(temp: &Path, profile: &str) -> PathBuf {
+    temp.join(format!("{ROOT}{profile}"))
+}
+
+fn under(dir: &Path, name: &str) -> Result<PathBuf, String> {
+    let mut path = dir.to_path_buf();
+    for part in name.split('/') {
+        let mut parts = Path::new(part).components();
+        let plain = matches!(
+            (parts.next(), parts.next()),
+            (Some(std::path::Component::Normal(_)), None)
+        );
+        if !plain {
+            return Err(format!("{name} は、ファイルに書き出せない名前です"));
+        }
+        path.push(part);
+    }
+    Ok(path)
+}
+
 pub fn folder(root: &Path, conversation: &str) -> PathBuf {
     root.join(malakt_core::attachment::clean_name(conversation))
 }
@@ -98,11 +127,6 @@ fn name_in(dir: &Path, path: &Path) -> Option<String> {
         .map(|part| part.as_os_str().to_string_lossy())
         .collect();
     Some(parts.join("/"))
-}
-
-fn path_in(dir: &Path, name: &str) -> PathBuf {
-    name.split('/')
-        .fold(dir.to_path_buf(), |path, part| path.join(part))
 }
 
 fn stamp(path: &Path) -> Option<Stamp> {
@@ -256,13 +280,14 @@ fn body_name(kind: Kind, files: &[String]) -> String {
 fn artifact(store: &Store, plan: &mut Plan, id: &str) -> Result<Value, String> {
     let core = |e: malakt_core::Error| e.to_string();
     let artifact = store.artifact(id).map_err(core)?;
-    let home = plan.dir.join(ARTIFACTS).join(&artifact.id);
+    let home = under(&plan.dir.join(ARTIFACTS), &artifact.id)?;
     let mut files = Vec::new();
     for file in store.artifact_files(&artifact.id).map_err(core)? {
         let data = store
             .artifact_file(&artifact.id, &file.path)
             .map_err(core)?;
-        plan.files.push((home.join(&file.path), Body::Bytes(data)));
+        plan.files
+            .push((under(&home, &file.path)?, Body::Bytes(data)));
         files.push(file.path);
     }
     let index = &body_name(artifact.kind, &files);
@@ -276,8 +301,10 @@ fn artifact(store: &Store, plan: &mut Plan, id: &str) -> Result<Value, String> {
             "files": files,
         }),
     );
-    plan.files
-        .push((home.join(index), Body::Bytes(artifact.body.into_bytes())));
+    plan.files.push((
+        under(&home, index)?,
+        Body::Bytes(artifact.body.into_bytes()),
+    ));
     plan.homes.push(home);
     Ok(out)
 }
@@ -287,7 +314,7 @@ fn task(store: &mut Store, plan: &mut Plan, id: &str) -> Result<Value, String> {
     let read: Value = serde_json::from_str(&read).map_err(|e| e.to_string())?;
     let text = lined(serde_json::to_string_pretty(&read).map_err(|e| e.to_string())?);
     let id = read["id"].as_str().unwrap_or(id);
-    let path = plan.dir.join(TASKS).join(format!("{id}.json"));
+    let path = under(&plan.dir.join(TASKS), &format!("{id}.json"))?;
     let out = placed(&path, json!({"id": id, "title": read["title"]}));
     plan.files.push((path, Body::Bytes(text.into_bytes())));
     Ok(out)
@@ -296,7 +323,7 @@ fn task(store: &mut Store, plan: &mut Plan, id: &str) -> Result<Value, String> {
 fn attachment(store: &Store, plan: &mut Plan, id: &str) -> Result<Value, String> {
     let found = store.attachment(id).map_err(|e| e.to_string())?;
     let name = malakt_core::attachment::clean_name(&found.name);
-    let path = plan.dir.join(ATTACHMENTS).join(&found.id).join(&name);
+    let path = under(&plan.dir.join(ATTACHMENTS), &format!("{}/{name}", found.id))?;
     let out = placed(
         &path,
         json!({"id": found.id, "name": found.name, "task_id": found.task_id}),
@@ -336,7 +363,7 @@ fn text(plan: &mut Plan, entry: &Value) -> Result<Value, String> {
         .and_then(Value::as_str)
         .ok_or("texts の content が必要です")?;
     let name = malakt_core::attachment::clean_name(name);
-    let path = plan.dir.join(TEXTS).join(&name);
+    let path = under(&plan.dir.join(TEXTS), &name)?;
     let out = placed(&path, json!({"name": name}));
     plan.files
         .push((path, Body::Bytes(content.as_bytes().to_vec())));
@@ -486,23 +513,21 @@ impl Written {
 
     fn drop_left(&mut self, homes: &[PathBuf], now: &[String]) -> Result<(), String> {
         for home in homes {
-            let Some(under) = name_in(&self.dir, home).map(|name| format!("{name}/")) else {
+            let Some(inside) = name_in(&self.dir, home).map(|name| format!("{name}/")) else {
                 continue;
             };
             let left: Vec<String> = self
                 .wrote
                 .keys()
-                .filter(|name| name.starts_with(&under) && !now.contains(name))
+                .filter(|name| name.starts_with(&inside) && !now.contains(name))
                 .cloned()
                 .collect();
             for name in &left {
-                let path = path_in(&self.dir, name);
-                if self
-                    .wrote
-                    .remove(name)
-                    .is_some_and(|at| as_written(&path, at))
-                {
-                    std::fs::remove_file(&path).map_err(|e| unremovable(&path, e))?;
+                let (at, path) = (self.wrote.remove(name), under(&self.dir, name));
+                if let (Some(at), Ok(path)) = (at, path) {
+                    if as_written(&path, at) {
+                        std::fs::remove_file(&path).map_err(|e| unremovable(&path, e))?;
+                    }
                 }
             }
             if !left.is_empty() {
@@ -554,7 +579,9 @@ pub fn list(dir: &Path) -> Value {
 pub fn clear(dir: &Path) -> Result<Cleared, String> {
     let mut removed = 0;
     for (name, at) in recorded(dir) {
-        let path = path_in(dir, &name);
+        let Ok(path) = under(dir, &name) else {
+            continue;
+        };
         if as_written(&path, at) {
             std::fs::remove_file(&path).map_err(|e| unremovable(&path, e))?;
             removed += 1;
@@ -797,6 +824,24 @@ mod tests {
             std::fs::read_to_string(home.join("index.md")).unwrap(),
             "何でも薄暗い"
         );
+    }
+
+    #[test]
+    fn the_root_is_apart_for_each_profile_and_each_user_of_the_pc() {
+        let temp = tempfile::tempdir().unwrap();
+        let here = root(temp.path(), "-k3vn8rtc");
+        let name = here.file_name().unwrap().to_string_lossy().into_owned();
+
+        assert_eq!(here.parent(), Some(temp.path()));
+        assert!(name.starts_with("malakt-mahoz-staged"), "{name}");
+        assert!(name.ends_with("-k3vn8rtc"), "{name}");
+        assert_ne!(here, root(temp.path(), "-w2hd5qpe"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let user = std::fs::metadata(temp.path()).unwrap().uid();
+            assert_eq!(name, format!("malakt-mahoz-staged-{user}-k3vn8rtc"));
+        }
     }
 
     #[cfg(unix)]
