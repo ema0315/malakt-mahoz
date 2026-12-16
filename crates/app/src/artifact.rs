@@ -328,6 +328,36 @@ mod tests {
     use malakt_core::Store;
 
     #[test]
+    fn what_one_page_is_writing_shows_in_that_page_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data.sqlite3");
+        let mut store = Store::open(&path).unwrap();
+        let made = store
+            .create_artifact(None, "q7xk2mvp", Kind::Markdown, "吾輩は猫である。")
+            .unwrap();
+        let (one, other) = (view_key(), view_key());
+        assert_ne!(one, other);
+        set_unsaved(&one, vec![(made.id.clone(), "名前はまだ無い。".into())]);
+        set_unsaved(&other, vec![(made.id.clone(), "どこで生れたか".into())]);
+        let page = |view: &str| {
+            let unsaved = |id: &str| unsaved(view, id);
+            malakt_core::artifact::page_over(&path, &made.id, &unsaved).unwrap()
+        };
+        assert!(page(&one).contains("名前はまだ無い。"));
+        assert!(!page(&one).contains("どこで生れたか"));
+        assert!(page(&other).contains("どこで生れたか"));
+        assert_eq!(
+            unsaved(&one, &made.id.to_ascii_uppercase()).as_deref(),
+            Some("名前はまだ無い。")
+        );
+        set_unsaved(&one, Vec::new());
+        assert!(page(&one).contains("吾輩は猫である。"));
+        assert!(page(&other).contains("どこで生れたか"));
+        set_unsaved(&other, Vec::new());
+        assert!(page(&other).contains("吾輩は猫である。"));
+    }
+
+    #[test]
     fn page_places_are_written_and_read_the_same_on_every_os() {
         let url = page_url("01ABCxyz");
         assert_eq!(url, "artifact://a01abcxyz/");
