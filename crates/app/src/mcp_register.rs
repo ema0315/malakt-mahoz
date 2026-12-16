@@ -249,7 +249,7 @@ pub fn register(steps: &Steps, env: &[(String, String)]) -> Result<bool, String>
     let mut add = steps.add.clone();
     if let Some(kept) = steps.kept.as_ref().and_then(|line| run(line, env).ok()) {
         if let Some(server) = kept.ok.then(|| server_json(&kept.text)).flatten() {
-            if server["enabled"] == Value::Bool(false) {
+            if !replaceable(&server) {
                 return Ok(false);
             }
             let pairs: Vec<String> = server["transport"]["env"]
@@ -275,6 +275,27 @@ pub fn register(steps: &Steps, env: &[(String, String)]) -> Result<bool, String>
             .to_owned();
         Err(reason)
     }
+}
+
+fn replaceable(server: &Value) -> bool {
+    let none = |value: &Value| {
+        value.is_null()
+            || value.as_array().is_some_and(Vec::is_empty)
+            || value.as_object().is_some_and(serde_json::Map::is_empty)
+    };
+    let transport = &server["transport"];
+    server["enabled"] == Value::Bool(true)
+        && transport["type"] == "stdio"
+        && [
+            &server["enabled_tools"],
+            &server["disabled_tools"],
+            &server["startup_timeout_sec"],
+            &server["tool_timeout_sec"],
+            &transport["cwd"],
+            &transport["env_vars"],
+        ]
+        .into_iter()
+        .all(none)
 }
 
 fn server_json(text: &str) -> Option<Value> {
@@ -766,6 +787,10 @@ esac
         }
 
         fn by_hand(dir: &Path, enabled: bool) {
+            by_hand_with(dir, enabled, Value::Null);
+        }
+
+        fn by_hand_with(dir: &Path, enabled: bool, disabled_tools: Value) {
             let state = dir.join("state");
             std::fs::write(
                 &state,
@@ -775,12 +800,19 @@ esac
             let json = json!({
                 "name": "malakt-mahoz",
                 "enabled": enabled,
+                "disabled_reason": null,
                 "transport": {
                     "type": "stdio",
                     "command": "/mnt/c/q7xk2mvp/malakt-mahoz.exe",
                     "args": ["mcp"],
-                    "env": {"MALAKT_MAHOZ_KEY": "mmak_q7xk2mvp", "MALAKT_MAHOZ_DATA": "/q7 x'k2"}
-                }
+                    "env": {"MALAKT_MAHOZ_KEY": "mmak_q7xk2mvp", "MALAKT_MAHOZ_DATA": "/q7 x'k2"},
+                    "env_vars": [],
+                    "cwd": null
+                },
+                "enabled_tools": null,
+                "disabled_tools": disabled_tools,
+                "startup_timeout_sec": null,
+                "tool_timeout_sec": null
             });
             std::fs::write(
                 dir.join("state.json"),
@@ -807,6 +839,22 @@ esac
                 std::fs::read_to_string(dir.path().join("state.log")).unwrap(),
                 "remove\nadd\n"
             );
+        }
+
+        #[test]
+        fn a_codex_server_with_settings_the_app_cannot_carry_is_left_alone() {
+            let dir = tempfile::tempdir().unwrap();
+            fake_codex(dir.path());
+            let steps = steps_with(Agent::Codex, &shell("sh"), "", false, "-c");
+            let env = env(dir.path(), "/apps/one/malakt-mahoz");
+            by_hand_with(dir.path(), true, json!(["q7xk2mvp"]));
+            let before = std::fs::read_to_string(dir.path().join("state")).unwrap();
+            assert_eq!(register(&steps, &env), Ok(false));
+            assert_eq!(
+                std::fs::read_to_string(dir.path().join("state")).unwrap(),
+                before
+            );
+            assert!(!dir.path().join("state.log").exists());
         }
 
         #[test]
