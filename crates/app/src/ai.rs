@@ -12581,10 +12581,7 @@ impl Session {
                 } else {
                     None
                 };
-                let (staged_dir, edits) = match staged {
-                    Some((dir, edits)) => (Some(dir), Some(edits)),
-                    None => (None, None),
-                };
+                let edits = staged.as_ref().map(|(_, edits)| edits.as_ref());
                 let result = this
                     .update(cx, |s, cx| {
                         let waiting: Vec<String> = task_links(&s.db.read(cx).store)
@@ -12642,8 +12639,9 @@ impl Session {
                                     (Some(batch), _) => tools::import_json(store, args, batch)
                                         .map(|v| v.to_string()),
                                     (None, Some(edits)) => edits
+                                        .map_err(String::clone)
                                         .and_then(|edits| {
-                                            malakt_ai::stage::apply(store, &edits, args)
+                                            malakt_ai::stage::apply(store, edits, args)
                                         })
                                         .map(|v| v.to_string()),
                                     (None, None) => {
@@ -12672,12 +12670,12 @@ impl Session {
                         result
                     })
                     .map_err(gone)?;
-                let result = match (staged_dir, result) {
-                    (Some(dir), Ok(out)) => {
+                let result = match (staged, result) {
+                    (Some((dir, Ok(edits))), Ok(out)) => {
                         cx.background_executor()
                             .spawn(async move {
                                 let applied = serde_json::from_str(&out).unwrap_or_default();
-                                malakt_ai::stage::settle(&dir, &applied).map(|()| out)
+                                malakt_ai::stage::settle(&dir, &edits, &applied).map(|()| out)
                             })
                             .await
                     }

@@ -49,6 +49,7 @@ pub struct Edit {
     body: Option<String>,
     put: Vec<(String, Vec<u8>)>,
     gone: Vec<String>,
+    seen: BTreeMap<String, Stamp>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -686,6 +687,26 @@ fn unreadable(path: &Path, error: impl std::fmt::Display) -> String {
     format!("{} を読めませんでした: {error}", path.display())
 }
 
+fn every_file_in(dir: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut found = Vec::new();
+    let mut dirs = vec![dir.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).map_err(|e| unreadable(&dir, e))? {
+            let path = entry.map_err(|e| unreadable(&dir, e))?.path();
+            let kind = std::fs::symlink_metadata(&path).map_err(|e| unreadable(&path, e))?;
+            if kind.file_type().is_symlink() {
+                return Err(format!("リンクは取り込めません: {}", path.display()));
+            }
+            match kind.is_dir() {
+                true => dirs.push(path),
+                false => found.push(path),
+            }
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
 fn edit(dir: &Path, wrote: &Record, id: &str) -> Result<Edit, String> {
     let page = wrote
         .artifacts
@@ -698,19 +719,12 @@ fn edit(dir: &Path, wrote: &Record, id: &str) -> Result<Edit, String> {
         at: page.at,
         ..Edit::default()
     };
-    let mut there = Vec::new();
-    for (path, _) in files_in(&home) {
+    for path in every_file_in(&home)? {
         let Some(name) = name_in(&home, &path) else {
             continue;
         };
-        let link = std::fs::symlink_metadata(&path).map_err(|e| unreadable(&path, e))?;
-        if link.file_type().is_symlink() {
-            return Err(format!("リンクは取り込めません: {}", path.display()));
-        }
-        let same = wrote
-            .files
-            .get(&format!("{inside}{name}"))
-            .is_some_and(|at| as_written(&path, *at));
+        let now = stamp(&path).ok_or_else(|| unreadable(&path, "更新時刻"))?;
+        let same = wrote.files.get(&format!("{inside}{name}")) == Some(&now);
         if !same {
             let bytes = std::fs::read(&path).map_err(|e| unreadable(&path, e))?;
             if name == page.index {
@@ -720,13 +734,13 @@ fn edit(dir: &Path, wrote: &Record, id: &str) -> Result<Edit, String> {
                 found.put.push((name.clone(), bytes));
             }
         }
-        there.push(name);
+        found.seen.insert(name, now);
     }
     found.gone = wrote
         .files
         .keys()
         .filter_map(|name| name.strip_prefix(&inside))
-        .filter(|name| *name != page.index && !there.iter().any(|now| now == name))
+        .filter(|name| *name != page.index && !found.seen.contains_key(*name))
         .map(str::to_owned)
         .collect();
     Ok(found)
@@ -801,20 +815,20 @@ pub fn apply(store: &mut Store, edits: &[Edit], args: &Value) -> Result<Value, S
     Ok(json!({"artifacts": out}))
 }
 
-pub fn settle(dir: &Path, applied: &Value) -> Result<(), String> {
+pub fn settle(dir: &Path, edits: &[Edit], applied: &Value) -> Result<(), String> {
     let mut wrote = recorded(dir);
     let saved = wrote.clone();
     for entry in applied["artifacts"].as_array().into_iter().flatten() {
         let (Some(id), Some(at)) = (entry["id"].as_str(), entry["updated_at"].as_i64()) else {
             continue;
         };
-        let home = under(&dir.join(ARTIFACTS), id)?;
+        let Some(edit) = edits.iter().find(|edit| edit.id == id) else {
+            continue;
+        };
         let inside = format!("{ARTIFACTS}/{id}/");
         wrote.files.retain(|name, _| !name.starts_with(&inside));
-        for (path, _) in files_in(&home) {
-            if let (Some(name), Some(now)) = (name_in(dir, &path), stamp(&path)) {
-                wrote.files.insert(name, now);
-            }
+        for (name, seen) in &edit.seen {
+            wrote.files.insert(format!("{inside}{name}"), *seen);
         }
         if let Some(page) = wrote.artifacts.get_mut(id) {
             page.at = at;
@@ -877,8 +891,9 @@ mod tests {
     }
 
     fn bring(store: &mut Store, dir: &Path, args: &Value) -> Result<Value, String> {
-        let applied = apply(store, &edits(dir, args)?, args)?;
-        settle(dir, &applied)?;
+        let read = edits(dir, args)?;
+        let applied = apply(store, &read, args)?;
+        settle(dir, &read, &applied)?;
         Ok(applied)
     }
 
@@ -1026,6 +1041,43 @@ mod tests {
             b"p{margin:0}"
         );
         assert_eq!(store.artifact(id).unwrap().body, "<p>名前はまだ無い。</p>");
+    }
+
+    #[test]
+    fn what_a_cli_writes_while_an_import_runs_stays_for_the_next_import() {
+        let mut store = Store::open_in_memory().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let dir = folder(root.path(), "k3vn8rtc");
+        let page = run_tool(
+            &mut store,
+            "create_artifact",
+            json!({"title": "q7xk2mvp", "content": "<p>吾輩は猫である。</p>"}),
+        );
+        let id = page["id"].as_str().unwrap();
+        let out = run(&mut store, &dir, &[], &json!({"artifacts": [id]})).unwrap();
+        let home = home_of(&out, 0);
+        std::fs::write(home.join("index.html"), "<p>名前はまだ無い。</p>").unwrap();
+
+        let read = edits(&dir, &json!({})).unwrap();
+        std::fs::write(home.join("index.html"), "<main>何でも薄暗い</main>").unwrap();
+        std::fs::write(home.join("y9fz3wqd.js"), "let w2hd5qpe = 1;").unwrap();
+        let applied = apply(&mut store, &read, &json!({})).unwrap();
+        settle(&dir, &read, &applied).unwrap();
+
+        assert_eq!(store.artifact(id).unwrap().body, "<p>名前はまだ無い。</p>");
+        let next = bring(&mut store, &dir, &json!({})).unwrap();
+        assert_eq!(
+            next["artifacts"][0]["changed"],
+            json!(["content", "y9fz3wqd.js"])
+        );
+        assert_eq!(
+            store.artifact(id).unwrap().body,
+            "<main>何でも薄暗い</main>"
+        );
+        assert_eq!(
+            store.artifact_file(id, "y9fz3wqd.js").unwrap(),
+            b"let w2hd5qpe = 1;"
+        );
     }
 
     #[test]
