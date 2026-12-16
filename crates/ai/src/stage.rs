@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use malakt_core::artifact::Kind;
@@ -22,6 +23,15 @@ pub struct Input {
 struct Tally {
     written: usize,
     unchanged: usize,
+}
+
+type Stamp = (u64, u64);
+type Record = BTreeMap<String, Stamp>;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Cleared {
+    pub removed: usize,
+    pub kept: Vec<PathBuf>,
 }
 
 pub fn folder(root: &Path, conversation: &str) -> PathBuf {
@@ -55,6 +65,69 @@ fn placed(path: &Path, more: Value) -> Value {
 
 fn unwritable(path: &Path, error: std::io::Error) -> String {
     format!("{} に書き出せませんでした: {error}", path.display())
+}
+
+fn unremovable(path: &Path, error: std::io::Error) -> String {
+    format!("{} を消せませんでした: {error}", path.display())
+}
+
+fn record_path(dir: &Path) -> PathBuf {
+    let mut name = dir.file_name().unwrap_or_default().to_os_string();
+    name.push(".json");
+    dir.with_file_name(name)
+}
+
+fn recorded(dir: &Path) -> Record {
+    std::fs::read(record_path(dir))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn record(dir: &Path, wrote: &Record) -> Result<(), String> {
+    let path = record_path(dir);
+    let bytes = serde_json::to_vec(wrote).map_err(|e| e.to_string())?;
+    std::fs::write(&path, bytes).map_err(|e| unwritable(&path, e))
+}
+
+fn name_in(dir: &Path, path: &Path) -> Option<String> {
+    let rest = path.strip_prefix(dir).ok()?;
+    let parts: Vec<_> = rest
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy())
+        .collect();
+    Some(parts.join("/"))
+}
+
+fn path_in(dir: &Path, name: &str) -> PathBuf {
+    name.split('/')
+        .fold(dir.to_path_buf(), |path, part| path.join(part))
+}
+
+fn stamp(path: &Path) -> Option<Stamp> {
+    let meta = std::fs::metadata(path).ok()?;
+    let at = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    Some((meta.len(), at.as_nanos() as u64))
+}
+
+fn as_written(path: &Path, at: Stamp) -> bool {
+    stamp(path) == Some(at)
+}
+
+fn prune(dir: &Path) -> Result<bool, String> {
+    let mut empty = true;
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let inner = entry.file_type().is_ok_and(|kind| kind.is_dir());
+        empty &= inner && prune(&entry.path())?;
+    }
+    if empty && dir.exists() {
+        std::fs::remove_dir(dir).map_err(|e| unremovable(dir, e))?;
+    }
+    Ok(empty)
 }
 
 fn put(path: &Path, bytes: &[u8], tally: &mut Tally) -> Result<(), String> {
@@ -106,6 +179,7 @@ enum Body {
 pub struct Plan {
     dir: PathBuf,
     files: Vec<(PathBuf, Body)>,
+    homes: Vec<PathBuf>,
     report: Map<String, Value>,
 }
 
@@ -114,6 +188,8 @@ pub struct Written {
     tally: Tally,
     missing: Vec<(String, PathBuf)>,
     report: Map<String, Value>,
+    wrote: Record,
+    saved: Record,
 }
 
 fn lined(mut text: String) -> String {
@@ -151,6 +227,7 @@ fn artifact(store: &Store, plan: &mut Plan, id: &str) -> Result<Value, String> {
     );
     plan.files
         .push((home.join(index), Body::Bytes(artifact.body.into_bytes())));
+    plan.homes.push(home);
     Ok(out)
 }
 
@@ -219,6 +296,7 @@ pub fn plan(store: &mut Store, dir: &Path, inputs: &[Input], args: &Value) -> Re
     let mut plan = Plan {
         dir: dir.to_path_buf(),
         files: Vec::new(),
+        homes: Vec::new(),
         report: Map::new(),
     };
     let mut artifacts = Vec::new();
@@ -269,27 +347,36 @@ pub fn plan(store: &mut Store, dir: &Path, inputs: &[Input], args: &Value) -> Re
 
 impl Plan {
     pub fn write(self) -> Result<Written, String> {
+        let saved = recorded(&self.dir);
         let mut written = Written {
             dir: self.dir,
             tally: Tally::default(),
             missing: Vec::new(),
             report: self.report,
+            wrote: saved.clone(),
+            saved,
         };
+        written.drop_left(&self.homes, &self.files)?;
         for (path, body) in self.files {
             match body {
-                Body::Bytes(bytes) => put(&path, &bytes, &mut written.tally)?,
+                Body::Bytes(bytes) => {
+                    put(&path, &bytes, &mut written.tally)?;
+                    written.note(&path);
+                }
                 Body::Stored { id, size, hash } => {
                     let same = std::fs::metadata(&path).is_ok_and(|m| m.len() == size)
                         && std::fs::read(&path)
                             .is_ok_and(|now| malakt_core::attachment::hash_of(&now) == hash);
                     if same {
                         written.tally.unchanged += 1;
+                        written.note(&path);
                     } else {
                         written.missing.push((id, path));
                     }
                 }
             }
         }
+        written.save()?;
         Ok(written)
     }
 }
@@ -299,10 +386,58 @@ impl Written {
         self.missing.iter().map(|(id, _)| id.clone()).collect()
     }
 
-    pub fn finish(mut self, stored: Vec<Vec<u8>>) -> Result<Value, String> {
-        for ((_, path), bytes) in self.missing.iter().zip(&stored) {
-            put(path, bytes, &mut self.tally)?;
+    fn note(&mut self, path: &Path) {
+        if let (Some(name), Some(at)) = (name_in(&self.dir, path), stamp(path)) {
+            self.wrote.insert(name, at);
         }
+    }
+
+    fn save(&mut self) -> Result<(), String> {
+        if self.wrote != self.saved {
+            record(&self.dir, &self.wrote)?;
+            self.saved = self.wrote.clone();
+        }
+        Ok(())
+    }
+
+    fn drop_left(&mut self, homes: &[PathBuf], files: &[(PathBuf, Body)]) -> Result<(), String> {
+        let now: Vec<String> = files
+            .iter()
+            .filter_map(|(path, _)| name_in(&self.dir, path))
+            .collect();
+        for home in homes {
+            let Some(under) = name_in(&self.dir, home).map(|name| format!("{name}/")) else {
+                continue;
+            };
+            let left: Vec<String> = self
+                .wrote
+                .keys()
+                .filter(|name| name.starts_with(&under) && !now.contains(name))
+                .cloned()
+                .collect();
+            for name in &left {
+                let path = path_in(&self.dir, name);
+                if self
+                    .wrote
+                    .remove(name)
+                    .is_some_and(|at| as_written(&path, at))
+                {
+                    std::fs::remove_file(&path).map_err(|e| unremovable(&path, e))?;
+                }
+            }
+            if !left.is_empty() {
+                prune(home)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn finish(mut self, stored: Vec<Vec<u8>>) -> Result<Value, String> {
+        for ((_, path), bytes) in std::mem::take(&mut self.missing).iter().zip(&stored) {
+            put(path, bytes, &mut self.tally)?;
+            self.note(path);
+        }
+        self.save()?;
         let mut all = place(&self.dir);
         all.insert("written".into(), json!(self.tally.written));
         all.insert("unchanged".into(), json!(self.tally.unchanged));
@@ -336,17 +471,60 @@ pub fn list(dir: &Path) -> Value {
     placed(dir, json!({"files": files}))
 }
 
-pub fn clear(dir: &Path) -> Result<usize, String> {
-    let count = files_in(dir).len();
-    match std::fs::remove_dir_all(dir) {
-        Ok(()) => Ok(count),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
-        Err(e) => Err(format!("{} を消せませんでした: {e}", dir.display())),
+pub fn clear(dir: &Path) -> Result<Cleared, String> {
+    let mut removed = 0;
+    for (name, at) in recorded(dir) {
+        let path = path_in(dir, &name);
+        if as_written(&path, at) {
+            std::fs::remove_file(&path).map_err(|e| unremovable(&path, e))?;
+            removed += 1;
+        }
     }
+    let record = record_path(dir);
+    if record.exists() {
+        std::fs::remove_file(&record).map_err(|e| unremovable(&record, e))?;
+    }
+    prune(dir)?;
+    let kept = files_in(dir).into_iter().map(|(path, _)| path).collect();
+    Ok(Cleared { removed, kept })
+}
+
+pub fn clear_all(root: &Path) -> Result<Cleared, String> {
+    let mut all = Cleared::default();
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(root)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .map(|path| match path.is_dir() {
+            true => path,
+            false => path.with_extension(""),
+        })
+        .collect();
+    dirs.sort();
+    dirs.dedup();
+    for dir in dirs {
+        let cleared = clear(&dir)?;
+        all.removed += cleared.removed;
+        all.kept.extend(cleared.kept);
+    }
+    prune(root)?;
+    Ok(all)
 }
 
 pub fn remove(dir: &Path) -> Result<Value, String> {
-    Ok(json!({"removed": clear(dir)?}))
+    let cleared = clear(dir)?;
+    let mut out = Map::new();
+    out.insert("removed".into(), json!(cleared.removed));
+    if !cleared.kept.is_empty() {
+        let kept: Vec<Value> = cleared
+            .kept
+            .iter()
+            .map(|path| Value::Object(place(path)))
+            .collect();
+        out.insert("kept".into(), Value::Array(kept));
+    }
+    Ok(Value::Object(out))
 }
 
 pub fn summary(args: &Value) -> String {
@@ -637,8 +815,87 @@ mod tests {
             run(&mut store, &here, &[], &json!({"action": "remove"})).unwrap(),
             json!({"removed": 0})
         );
-        assert_eq!(clear(root.path()), Ok(1));
+        assert_eq!(clear_all(root.path()).unwrap().removed, 1);
         assert!(!root.path().exists());
+    }
+
+    #[test]
+    fn a_file_the_cli_changed_or_added_stays_when_the_staged_files_are_removed() {
+        let mut store = Store::open_in_memory().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let dir = folder(root.path(), "k3vn8rtc");
+        let page = run_tool(
+            &mut store,
+            "create_artifact",
+            json!({"title": "q7xk2mvp", "content": "<p>吾輩は猫である。</p>",
+                "files": [{"path": "assets/y9fz3wqd.js", "content": "let w2hd5qpe = 1;"}]}),
+        );
+        let out = run(&mut store, &dir, &[], &json!({"artifacts": [page["id"]]})).unwrap();
+        let home = PathBuf::from(out["artifacts"][0]["path"].as_str().unwrap());
+        let (index, added) = (home.join("index.html"), home.join("n4tb7xsc.css"));
+        std::fs::write(&index, "<p>名前はまだ無い。</p><p>何でも薄暗い</p>").unwrap();
+        std::fs::write(&added, "p{}").unwrap();
+
+        assert_eq!(
+            run(&mut store, &dir, &[], &json!({"action": "remove"})).unwrap(),
+            json!({
+                "removed": 1,
+                "kept": [Value::Object(place(&index)), Value::Object(place(&added))],
+            })
+        );
+        assert!(!home.join("assets").exists());
+        assert_eq!(
+            std::fs::read_to_string(&index).unwrap(),
+            "<p>名前はまだ無い。</p><p>何でも薄暗い</p>"
+        );
+        assert_eq!(
+            clear_all(root.path()).unwrap(),
+            Cleared {
+                removed: 0,
+                kept: vec![index, added],
+            }
+        );
+    }
+
+    #[test]
+    fn staging_an_artifact_again_drops_the_files_it_no_longer_has() {
+        let mut store = Store::open_in_memory().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let dir = folder(root.path(), "k3vn8rtc");
+        let page = run_tool(
+            &mut store,
+            "create_artifact",
+            json!({"title": "q7xk2mvp", "content": "<p>吾輩は猫である。</p>",
+            "files": [
+                {"path": "assets/y9fz3wqd.js", "content": "let w2hd5qpe = 1;"},
+                {"path": "h3nd8wzr.css", "content": "p{}"},
+            ]}),
+        );
+        let args = json!({"artifacts": [page["id"]]});
+        let out = run(&mut store, &dir, &[], &args).unwrap();
+        let home = PathBuf::from(out["artifacts"][0]["path"].as_str().unwrap());
+        let added = home.join("n4tb7xsc.css");
+        std::fs::write(&added, "a{}").unwrap();
+        run_tool(
+            &mut store,
+            "update_artifact",
+            json!({"id": page["id"], "remove_files": ["assets/y9fz3wqd.js"]}),
+        );
+
+        let again = run(&mut store, &dir, &[], &args).unwrap();
+
+        assert_eq!(
+            (&again["written"], &again["unchanged"]),
+            (&json!(0), &json!(2))
+        );
+        assert_eq!(
+            list(&dir)["files"],
+            json!([
+                placed(&home.join("h3nd8wzr.css"), json!({"size": 3})),
+                placed(&home.join("index.html"), json!({"size": 31})),
+                placed(&added, json!({"size": 3})),
+            ])
+        );
     }
 
     #[test]

@@ -1399,7 +1399,7 @@ pub fn clear_staged(cx: &mut App) {
         return;
     };
     let root = shared.0.read(cx).config.staged.clone();
-    if let Err(error) = malakt_ai::stage::clear(&root) {
+    if let Err(error) = malakt_ai::stage::clear_all(&root) {
         eprintln!("{error}");
     }
 }
