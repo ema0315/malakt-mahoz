@@ -1223,7 +1223,7 @@
     {
       "name": "get_artifact",
       "group": "data",
-      "description": "アーティファクトの中身の content と、ページと一緒に置いたファイルの一覧 files を返す。path を渡すと、そのファイルの中身を返す。",
+      "description": "アーティファクトの中身の content と、ページと一緒に置いたファイルの一覧 files を返す。path を渡すと、そのファイルの中身を返す。kind が composed の組み合わせのアーティファクトは、content の代わりに frame と parts を返す。frame はフレームの ID・題名・slot の名前で、フレームの HTML は返さない。parts は部品の slot・ID・題名・種類で、markdown の部品は content も返す。直すときは、部品の ID で update_artifact を呼ぶ。",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -1244,7 +1244,7 @@
     {
       "name": "create_artifact",
       "group": "data",
-      "description": "アーティファクトを作る。表・グラフ・図・ダッシュボード・長い文書のように、ページで見せたほうが分かりやすいものに使う。kind が html なら、content は 1 つで完結した HTML で、CSS と JavaScript はページの中に書く。JavaScript と localStorage が使え、localStorage はアーティファクトごとに分かれている。外からは、cdnjs.cloudflare.com・cdn.jsdelivr.net・unpkg.com のスクリプト・スタイル・フォントを読める。外の画像と手元のファイルは読めないので、画像は SVG か data: の URL でページの中に書く。ページの fetch で、外の http・https の API に送れる。アプリが代わりに送るので CORS の制限はない。初めての送り先はユーザーが許可のバーで許可し、許可するまで fetch は待つ。ユーザーが送り先に選んだ p12 のクライアント証明書があれば、アプリが付けて送る。RC2・3DES の古い形式の p12 も読める。証明書の中身とパスワードはページと AI からは読めず、扱わなくてよい。サーバーへの中継や、別のローカルの画面は要らない。リダイレクトはたどらずにそのまま返る。オフラインでも見えるように、ライブラリがなくても中身が読める形にする。ページの JavaScript から、アプリのタスクのデータを読むことだけができる。`await window.malakt.call(\"list_tasks\", {workspace_id: \"…\"})` のように、list_ と get_ で始まるツールの名前と引数を渡すと、ツールの結果の JSON が返る。開くたびに今のデータを読むので、数を書き写さずにこれで出すと、いつも今の数になる。ページと一緒に JavaScript・CSS・データ・画像のファイルを置ける。ページは artifact://a<ID>/ で開き、置いたファイルは同じ場所からの相対パス（./assets/app.js や /assets/app.js）で読める。fetch も置いたファイルには届く。React や Vue のようにビルドするページ、Swagger UI のような大きなライブラリは、ターミナルや run_agent でビルドした出力のフォルダー（index.html のある dist など）を folder で渡すと、オフラインでも動く。OpenAPI のような長いデータは、files に openapi.yaml のように置いてページから fetch で読む。navigator.clipboard.writeText でコピーできる。kind が markdown なら、content は表とチェックリストを含む GFM の Markdown で、アプリがページにして見せる。結果の link を返事やコメント、タスクの説明に書くと、押すとページを開くチップになる。task_id を渡すと、そのタスクに付き、タスクの詳細にチップが出る。タスクを消すと一緒に消える。",
+      "description": "アーティファクトを作る。表・グラフ・図・ダッシュボード・長い文書のように、ページで見せたほうが分かりやすいものに使う。kind が html なら、content は 1 つで完結した HTML で、CSS と JavaScript はページの中に書く。JavaScript と localStorage が使え、localStorage はアーティファクトごとに分かれている。外からは、cdnjs.cloudflare.com・cdn.jsdelivr.net・unpkg.com のスクリプト・スタイル・フォントを読める。外の画像と手元のファイルは読めないので、画像は SVG か data: の URL でページの中に書く。ページの fetch で、外の http・https の API に送れる。アプリが代わりに送るので CORS の制限はない。初めての送り先はユーザーが許可のバーで許可し、許可するまで fetch は待つ。ユーザーが送り先に選んだ p12 のクライアント証明書があれば、アプリが付けて送る。RC2・3DES の古い形式の p12 も読める。証明書の中身とパスワードはページと AI からは読めず、扱わなくてよい。サーバーへの中継や、別のローカルの画面は要らない。リダイレクトはたどらずにそのまま返る。オフラインでも見えるように、ライブラリがなくても中身が読める形にする。ページの JavaScript から、アプリのタスクのデータを読むことだけができる。`await window.malakt.call(\"list_tasks\", {workspace_id: \"…\"})` のように、list_ と get_ で始まるツールの名前と引数を渡すと、ツールの結果の JSON が返る。開くたびに今のデータを読むので、数を書き写さずにこれで出すと、いつも今の数になる。ページと一緒に JavaScript・CSS・データ・画像のファイルを置ける。ページは artifact://a<ID>/ で開き、置いたファイルは同じ場所からの相対パス（./assets/app.js や /assets/app.js）で読める。fetch も置いたファイルには届く。React や Vue のようにビルドするページ、Swagger UI のような大きなライブラリは、ターミナルや run_agent でビルドした出力のフォルダー（index.html のある dist など）を folder で渡すと、オフラインでも動く。OpenAPI のような長いデータは、files に openapi.yaml のように置いてページから fetch で読む。navigator.clipboard.writeText でコピーできる。kind が markdown なら、content は表とチェックリストを含む GFM の Markdown で、アプリがページにして見せる。結果の link を返事やコメント、タスクの説明に書くと、押すとページを開くチップになる。task_id を渡すと、そのタスクに付き、タスクの詳細にチップが出る。タスクを消すと一緒に消える。ほかのアーティファクトを組み合わせた 1 枚のページも作れる。parts に部品のアーティファクトを並べ、frame にレイアウトだけを書いた html のアーティファクトを渡す。開くたびに、アプリがフレームの <malakt-slot name=\"main\"></malakt-slot> を、その slot の部品の中身に置き換える。markdown の部品はアプリが HTML にする。slot の中に書いたものは、部品がないときに出る。frame を省くと、部品を上から順に並べた文書のページになる。ページのファイルは、組み合わせ・フレーム・部品に置いたものを同じ場所から読める。同じ体裁のページをいくつも作るときと、あとから文章を直していくページは、フレームを 1 つ作って使い回し、文章は markdown の部品に書く。部品を直すと、開いている組み合わせのページも読み直される。",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -1289,6 +1289,31 @@
               "additionalProperties": false
             },
             "description": "ページと一緒に置く文字のファイル"
+          },
+          "frame": {
+            "type": "string",
+            "description": "フレームにする html のアーティファクトの ID。parts と一緒に渡す"
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "部品にするアーティファクトの ID"
+                },
+                "slot": {
+                  "type": "string",
+                  "description": "部品を出すフレームの slot の名前。標準は main"
+                }
+              },
+              "required": [
+                "id"
+              ],
+              "additionalProperties": false
+            },
+            "description": "組み合わせる部品。渡すと、content のない、組み合わせのアーティファクトになる"
           },
           "task_id": {
             "type": "string",
@@ -1382,6 +1407,31 @@
               "type": "string"
             },
             "description": "消すファイルのパス"
+          },
+          "frame": {
+            "type": "string",
+            "description": "組み合わせのアーティファクトのフレームを、この ID の html のアーティファクトに替える"
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "部品にするアーティファクトの ID"
+                },
+                "slot": {
+                  "type": "string",
+                  "description": "部品を出すフレームの slot の名前。標準は main"
+                }
+              },
+              "required": [
+                "id"
+              ],
+              "additionalProperties": false
+            },
+            "description": "組み合わせのアーティファクトの部品を、この並びに入れ替える"
           },
           "task_id": {
             "type": "string",
@@ -3315,7 +3365,7 @@
     {
       "name": "stage_files",
       "group": "data",
-      "description": "アプリの中にあるものを、ユーザーの PC の一時フォルダーにファイルとして書き出し、パスを返す。terminal で操作する CLI と、run_agent・run_agents で頼むエージェントには、アプリの中のアーティファクト、タスク、添付、この会話の発言が見えない。それらを渡すときは、中身を頼む文に写さず、これで書き出して、返った path を頼む文に書く。WSL のターミナルと WSL で動くエージェントには wsl_path を書く。action を省くと write。write は、渡したものをこの会話のフォルダーに書き出す。artifacts はアーティファクトの ID で、アーティファクトごとのフォルダーに、中身の index.html（Markdown は index.md）と、付いているファイルを書く。中身のファイルの名前は index に返す。CLI やエージェントが書き換えたアーティファクトのファイルは、import_staged_artifacts でアプリの中のアーティファクトに取り込める。同じアーティファクトを書き出し直すと、アーティファクトからなくなったファイルはフォルダーからも消える。書き出し先のファイルを CLI やエージェントが書き換えていたら、上書きせずにエラーでそのファイルを返す。tasks はタスクの ID で、get_task と同じ中身を JSON のファイルに書く。attachments は添付の ID。inputs は、この会話のユーザーの発言を新しいほうからいくつ書き出すかで、発言 1 つを 1 つのファイルに書き、発言に添えてあったファイルのパスを attached に返す。texts は、自分で書いた文をファイルにする。もう書き出してあって中身が同じファイルは書き直さない。list は、この会話で書き出してあるファイルの一覧。remove は、この会話で書き出したファイルを消す。CLI やエージェントが書き換えたファイルと、足したファイルは消さずに残し、その場所を kept に返す。頼んだ作業が終わって、渡したファイルが要らなくなったら remove で消す。書き出したファイルは、会話を削除したときと、アプリを閉じたときにも同じように消える。",
+      "description": "アプリの中にあるものを、ユーザーの PC の一時フォルダーにファイルとして書き出し、パスを返す。terminal で操作する CLI と、run_agent・run_agents で頼むエージェントには、アプリの中のアーティファクト、タスク、添付、この会話の発言が見えない。それらを渡すときは、中身を頼む文に写さず、これで書き出して、返った path を頼む文に書く。WSL のターミナルと WSL で動くエージェントには wsl_path を書く。action を省くと write。write は、渡したものをこの会話のフォルダーに書き出す。artifacts はアーティファクトの ID で、アーティファクトごとのフォルダーに、中身の index.html（Markdown は index.md）と、付いているファイルを書く。中身のファイルの名前は index に返す。CLI やエージェントが書き換えたアーティファクトのファイルは、import_staged_artifacts でアプリの中のアーティファクトに取り込める。組み合わせのアーティファクトは、frame と parts を書いた index.json と一緒に、部品のアーティファクトもそれぞれのフォルダーに書き出し、部品の ID を parts に返す。CLI やエージェントには部品の markdown を直してもらう。フレームは、ID を artifacts に渡したときだけ書き出す。同じアーティファクトを書き出し直すと、アーティファクトからなくなったファイルはフォルダーからも消える。書き出し先のファイルを CLI やエージェントが書き換えていたら、上書きせずにエラーでそのファイルを返す。tasks はタスクの ID で、get_task と同じ中身を JSON のファイルに書く。attachments は添付の ID。inputs は、この会話のユーザーの発言を新しいほうからいくつ書き出すかで、発言 1 つを 1 つのファイルに書き、発言に添えてあったファイルのパスを attached に返す。texts は、自分で書いた文をファイルにする。もう書き出してあって中身が同じファイルは書き直さない。list は、この会話で書き出してあるファイルの一覧。remove は、この会話で書き出したファイルを消す。CLI やエージェントが書き換えたファイルと、足したファイルは消さずに残し、その場所を kept に返す。頼んだ作業が終わって、渡したファイルが要らなくなったら remove で消す。書き出したファイルは、会話を削除したときと、アプリを閉じたときにも同じように消える。",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -3382,7 +3432,7 @@
     {
       "name": "import_staged_artifacts",
       "group": "data",
-      "description": "stage_files で書き出したアーティファクトのファイルを、ターミナルの CLI やエージェントが書き換えたあとで、アプリの中のアーティファクトに取り込む。アーティファクトを CLI やエージェントに直してもらうときは、stage_files で書き出して、返ったフォルダーのファイルを直すように頼み、終わったらこれを呼ぶ。取り込むのは、書き出したあとで変わったファイル、足されたファイル、消されたファイルだけ。中身のファイル（結果の index の名前）はアーティファクトの中身になり、ほかのファイルは付いているファイルになる。artifacts は取り込むアーティファクトの ID で、省くと、この会話で書き出した全部のアーティファクトを確かめる。結果の imported が false のアーティファクトは、CLI が何も変えていない。書き出したあとでアプリの中のアーティファクトが変わっていたら、取り込まずにエラーで知らせる。取り込みは元に戻せる。",
+      "description": "stage_files で書き出したアーティファクトのファイルを、ターミナルの CLI やエージェントが書き換えたあとで、アプリの中のアーティファクトに取り込む。アーティファクトを CLI やエージェントに直してもらうときは、stage_files で書き出して、返ったフォルダーのファイルを直すように頼み、終わったらこれを呼ぶ。取り込むのは、書き出したあとで変わったファイル、足されたファイル、消されたファイルだけ。中身のファイル（結果の index の名前）はアーティファクトの中身になり、ほかのファイルは付いているファイルになる。artifacts は取り込むアーティファクトの ID で、省くと、この会話で書き出した全部のアーティファクトを確かめる。組み合わせのアーティファクトの ID を渡すと、一緒に書き出した部品も確かめる。結果の imported が false のアーティファクトは、CLI が何も変えていない。書き出したあとでアプリの中のアーティファクトが変わっていたら、取り込まずにエラーで知らせる。取り込みは元に戻せる。",
       "input_schema": {
         "type": "object",
         "properties": {

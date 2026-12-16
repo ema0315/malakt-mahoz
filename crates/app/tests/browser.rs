@@ -3305,6 +3305,113 @@ fn artifacts_are_listed_made_edited_and_deleted_by_hand(cx: &mut TestAppContext)
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
 }
 
+fn wired(frame: Option<&str>, parts: &[&str]) -> String {
+    malakt_core::artifact::Composition {
+        frame: frame.map(str::to_owned),
+        parts: parts
+            .iter()
+            .map(|id| malakt_core::artifact::Part {
+                slot: malakt_core::artifact::MAIN_SLOT.to_owned(),
+                id: (*id).to_owned(),
+            })
+            .collect(),
+    }
+    .body()
+}
+
+fn make_composed(cx: &mut TestAppContext, title: &str, frame: &str, parts: &[&str]) -> String {
+    let body = wired(Some(frame), parts);
+    cx.update(|cx| {
+        malakt_mahoz::db::shared(cx).update(cx, |db, cx| {
+            let kind = malakt_core::artifact::Kind::Composed;
+            let made = db.store.create_artifact(None, title, kind, &body).unwrap();
+            cx.notify();
+            made.id
+        })
+    })
+}
+
+#[gpui_kit::test]
+fn a_composed_artifact_is_made_wired_and_downloaded_by_hand(cx: &mut TestAppContext) {
+    let _world = start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = open(cx);
+    let dir = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_global(downloads::DownloadDir(dir.path().to_owned())));
+    let text = make_artifact(cx, None, "w3n8c5rd", "<p>吾輩は猫である。</p>");
+    click(cx, window, "nav-artifacts");
+    click(cx, window, "artifact-new");
+    pick(cx, window, "組み合わせ");
+    let made = cx
+        .update(|cx| view.read(cx).artifact_edit.clone())
+        .expect("ていた事だけは")
+        .opened;
+    assert_eq!(made.kind, malakt_core::artifact::Kind::Composed);
+    assert_eq!(made.body, malakt_mahoz::artifact_list::template(made.kind));
+    input_and_press(cx, window, "p5tj2xnc", "enter");
+    let row_of = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            view.read(cx)
+                .artifacts
+                .iter()
+                .position(|a| a.id == made.id)
+                .unwrap()
+        })
+    };
+    let edit = |cx: &mut TestAppContext| {
+        let row = row_of(cx);
+        ui(cx, window, |window, cx| {
+            window.hover(("artifact-row", row), cx)
+        });
+        click(cx, window, ("artifact-edit", row));
+    };
+
+    edit(cx);
+    cx.update(|cx| {
+        let edit = view.read(cx).artifact_edit.clone().unwrap();
+        assert_eq!(edit.kind, malakt_core::artifact::Kind::Composed);
+    });
+    set_editor_body(
+        cx,
+        window,
+        &view,
+        &format!("{{\"parts\": [{{\"id\": \"{text}\"}}]}}"),
+    );
+    click(cx, window, "artifact-save");
+    let saved = artifact_now(cx, &made.id).unwrap();
+    assert_eq!(saved.body, wired(None, &[&text]));
+
+    edit(cx);
+    cx.update(|cx| {
+        let body = view.read(cx).inputs.artifact_body.read(cx).value();
+        assert_eq!(body, saved.body);
+    });
+    click(cx, window, "artifact-save");
+    assert_eq!(artifact_now(cx, &made.id).unwrap(), saved);
+
+    edit(cx);
+    set_editor_body(cx, window, &view, "<p>名前はまだ無い。</p>");
+    click(cx, window, "artifact-save");
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert_eq!(v.modal, Modal::ArtifactEdit);
+        assert!(v.error.as_ref().unwrap().contains("frame と parts の JSON"));
+    });
+    assert_eq!(artifact_now(cx, &made.id).unwrap(), saved);
+    click(cx, window, "artifact-cancel");
+
+    let row = row_of(cx);
+    ui(cx, window, |window, cx| {
+        window.hover(("artifact-row", row), cx)
+    });
+    click(cx, window, ("artifact-download", row));
+    let page = store(cx, |s| s.artifact_page(&made.id).unwrap());
+    assert!(page.contains("<main><p>吾輩は猫である。</p></main>"));
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("p5tj2xnc.html")).unwrap(),
+        page
+    );
+}
+
 #[gpui_kit::test]
 fn the_artifact_editor_keeps_changes_made_elsewhere(cx: &mut TestAppContext) {
     let _world = start(cx, Store::open_in_memory().unwrap());
@@ -3657,6 +3764,46 @@ fn a_browser_works_here(cx: &mut TestAppContext, spot: ShellSpot) {
     assert_eq!(terms(cx, |t| t.pages.len()), 2);
 }
 every_shell_place!(every_shell_place_browses, a_browser_works_here);
+
+fn a_composed_page_follows_its_frame_and_parts_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    let world = start_for(cx, spot);
+    let frame = make_artifact(
+        cx,
+        None,
+        "q7xk2mvp",
+        "<article><malakt-slot></malakt-slot></article>",
+    );
+    let text = make_artifact(cx, None, "w3n8c5rd", "<p>吾輩は猫である。</p>");
+    let other = make_artifact(cx, None, "t6rc1vbn", "<p>何でも薄暗い</p>");
+    let made = make_composed(cx, "p5tj2xnc", &frame, &[&text]);
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let world = here.world.as_ref().unwrap_or(&world);
+    click(&mut on, window, "browser-new");
+    let tab = terms(&mut on, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    input_and_press(&mut on, window, &malakt_core::artifact::url(&made), "enter");
+    pump(cx, &mut on);
+    let fake = world.fake(tab);
+    assert_eq!(
+        *fake.url.borrow(),
+        malakt_mahoz::artifact::page_url(&made),
+        "{spot:?}"
+    );
+
+    set_artifact_body(cx, &other, "<p>じめじめした所で</p>");
+    pump(cx, &mut on);
+    assert_eq!(reloads(&fake), 0, "{spot:?}");
+    set_artifact_body(cx, &text, "<p>名前はまだ無い。</p>");
+    pump(cx, &mut on);
+    assert_eq!(reloads(&fake), 1, "{spot:?}");
+    set_artifact_body(cx, &frame, "<section><malakt-slot></malakt-slot></section>");
+    pump(cx, &mut on);
+    assert_eq!(reloads(&fake), 2, "{spot:?}");
+}
+every_shell_place!(
+    every_shell_place_reloads_a_composed_page_when_what_is_inside_changes,
+    a_composed_page_follows_its_frame_and_parts_here
+);
 
 fn a_browser_opens_what_is_dropped_here(cx: &mut TestAppContext, spot: ShellSpot) {
     let world = start_for(cx, spot);

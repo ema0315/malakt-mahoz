@@ -15654,6 +15654,81 @@ fn a_bot_brings_what_a_cli_changed_in_a_staged_artifact_back_into_the_artifact(
 }
 
 #[gpui_kit::test]
+fn a_bot_reads_a_composed_page_as_its_markdown_and_hands_the_markdown_to_a_cli(
+    cx: &mut TestAppContext,
+) {
+    let (world, window, _view, pane) = chat(cx, "k");
+    let (frame, text, made) = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            use malakt_core::artifact::{Composition, Kind, Part};
+            let layout = "<article class=\"y9fz3wqd\"><malakt-slot></malakt-slot></article>";
+            let frame = db
+                .store
+                .create_artifact(None, "q7xk2mvp", Kind::Html, layout)
+                .unwrap();
+            let text = db
+                .store
+                .create_artifact(None, "w3n8c5rd", Kind::Markdown, "# 吾輩は猫である。")
+                .unwrap();
+            let wired = Composition {
+                frame: Some(frame.id.clone()),
+                parts: vec![Part {
+                    slot: "main".into(),
+                    id: text.id.clone(),
+                }],
+            };
+            let made = db
+                .store
+                .create_artifact(None, "p5tj2xnc", Kind::Composed, &wired.body())
+                .unwrap();
+            (frame.id, text.id, made.id)
+        })
+    });
+    let page = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let store = &db::shared(cx).read(cx).store;
+            store.artifact_page(&made).unwrap()
+        })
+    };
+
+    world.tool("g1", "get_artifact", json!({"id": made}));
+    world.tool("s1", "stage_files", json!({"artifacts": [made]}));
+    world.reply(text_reply("名前はまだ無い。"));
+    say(cx, window, &pane, "どこで生れたかとんと見当がつかぬ。");
+    wait(cx, "何でも薄暗い", |s| !s.busy);
+
+    let got = staged_result(&world, 0);
+    assert_eq!(got["kind"], "composed");
+    assert_eq!(got["frame"]["id"], json!(frame));
+    assert_eq!(got["parts"][0]["content"], "# 吾輩は猫である。");
+    let sent = world.sent();
+    let all = sent.last().unwrap().2.to_string();
+    assert!(all.contains("吾輩は猫である。") && !all.contains("y9fz3wqd"));
+    let folder = read(cx, |s| s.staged_folder());
+    assert!(!folder.join("artifacts").join(&frame).exists());
+    let part = folder.join("artifacts").join(&text).join("index.md");
+    std::fs::write(&part, "# じめじめした所で\n").unwrap();
+
+    world.tool(
+        "s2",
+        "import_staged_artifacts",
+        json!({"artifacts": [made]}),
+    );
+    world.reply(text_reply("名前はまだ無い。"));
+    say(cx, window, &pane, "何でも薄暗い");
+    wait(cx, "ニャーニャー泣いていた", |s| !s.busy);
+
+    let now = page(cx);
+    assert!(
+        now.contains("<article class=\"y9fz3wqd\"><h1>じめじめした所で</h1>"),
+        "{now}"
+    );
+    let undone = cx.update(|cx| db::shared(cx).update(cx, |db, _| db.store.undo().unwrap()));
+    assert!(undone);
+    assert!(page(cx).contains("<h1>吾輩は猫である。</h1>"));
+}
+
+#[gpui_kit::test]
 fn staged_files_stay_with_their_chat_and_go_with_it_and_when_the_app_quits(
     cx: &mut TestAppContext,
 ) {
