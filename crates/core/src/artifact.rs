@@ -887,12 +887,16 @@ mod tests {
     #[test]
     fn several_artifacts_change_together_or_not_at_all() {
         let mut store = Store::open_in_memory().unwrap();
-        let first = store.create_artifact(None, "x", Kind::Html, "前").unwrap();
-        let second = store.create_artifact(None, "y", Kind::Html, "前").unwrap();
+        let first = store
+            .create_artifact(None, "q7xk2mvp", Kind::Html, "吾輩は猫である。")
+            .unwrap();
+        let second = store
+            .create_artifact(None, "h3nd8wzr", Kind::Html, "吾輩は猫である。")
+            .unwrap();
         let big = "a".repeat(MAX_BODY_BYTES + 1);
 
         let refused = store.update_artifacts(&[
-            (&first.id, &patch_body("後")),
+            (&first.id, &patch_body("名前はまだ無い。")),
             (&second.id, &patch_body(&big)),
         ]);
 
@@ -902,12 +906,12 @@ mod tests {
 
         let changed = store
             .update_artifacts(&[
-                (&first.id, &patch_body("後")),
+                (&first.id, &patch_body("名前はまだ無い。")),
                 (&second.id, &Patch::default()),
             ])
             .unwrap();
 
-        assert_eq!(changed[0].body, "後");
+        assert_eq!(changed[0].body, "名前はまだ無い。");
         assert_eq!(changed[1], second);
         assert_eq!(store.artifact(&first.id).unwrap(), changed[0]);
         assert_eq!(store.artifact(&second.id).unwrap(), second);

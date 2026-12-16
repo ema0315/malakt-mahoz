@@ -723,6 +723,14 @@ fn edit(dir: &Path, wrote: &Record, id: &str) -> Result<Edit, String> {
         let Some(name) = name_in(&home, &path) else {
             continue;
         };
+        let clean = name == page.index
+            || malakt_core::artifact::clean_path(&name).is_ok_and(|clean| clean == name);
+        if !clean || path.to_str().is_none() {
+            return Err(format!(
+                "この名前のファイルは取り込めません: {}",
+                path.display()
+            ));
+        }
         let now = stamp(&path).ok_or_else(|| unreadable(&path, "更新時刻"))?;
         let same = wrote.files.get(&format!("{inside}{name}")) == Some(&now);
         if !same {
