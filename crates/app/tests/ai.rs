@@ -15596,6 +15596,64 @@ fn a_bot_hands_an_artifact_a_task_and_the_last_input_to_a_cli_as_files(cx: &mut 
 }
 
 #[gpui_kit::test]
+fn a_bot_brings_what_a_cli_changed_in_a_staged_artifact_back_into_the_artifact(
+    cx: &mut TestAppContext,
+) {
+    let (world, window, _view, pane) = chat(cx, "k");
+    let artifact = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            db.store
+                .create_artifact(
+                    None,
+                    "q7xk2mvp",
+                    malakt_core::artifact::Kind::Html,
+                    "<p>吾輩は猫である。</p>",
+                )
+                .unwrap()
+                .id
+        })
+    });
+    let body = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            db::shared(cx)
+                .read(cx)
+                .store
+                .artifact(&artifact)
+                .unwrap()
+                .body
+        })
+    };
+    world.tool("s1", "stage_files", json!({"artifacts": [artifact]}));
+    world.reply(text_reply("名前はまだ無い。"));
+    say(cx, window, &pane, "どこで生れたかとんと見当がつかぬ。");
+    wait(cx, "何でも薄暗い", |s| !s.busy);
+    let folder = read(cx, |s| s.staged_folder());
+    let page = folder.join("artifacts").join(&artifact).join("index.html");
+    std::fs::write(&page, "<main>じめじめした所で</main>").unwrap();
+
+    world.tool("s2", "import_staged_artifacts", json!({}));
+    world.tool("s3", "stage_files", json!({"action": "remove"}));
+    world.reply(text_reply("名前はまだ無い。"));
+    say(cx, window, &pane, "何でも薄暗い");
+    wait(cx, "ニャーニャー泣いていた", |s| !s.busy);
+
+    let brought = staged_result(&world, 1);
+    assert_eq!(brought["artifacts"][0]["imported"], true);
+    assert_eq!(brought["artifacts"][0]["changed"], json!(["content"]));
+    assert_eq!(body(cx), "<main>じめじめした所で</main>");
+    assert!(read(cx, |s| s.items.iter().any(|item| matches!(
+        item,
+        Item::Tool { summary, .. } if summary.as_ref() == "CLI の変更をアーティファクトに取り込む"
+    ))));
+    assert_eq!(staged_result(&world, 2), json!({"removed": 1}));
+    assert!(!folder.exists());
+
+    let undone = cx.update(|cx| db::shared(cx).update(cx, |db, _| db.store.undo().unwrap()));
+    assert!(undone);
+    assert_eq!(body(cx), "<p>吾輩は猫である。</p>");
+}
+
+#[gpui_kit::test]
 fn staged_files_stay_with_their_chat_and_go_with_it_and_when_the_app_quits(
     cx: &mut TestAppContext,
 ) {

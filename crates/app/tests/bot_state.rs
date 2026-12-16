@@ -7686,6 +7686,65 @@ every_place!(
     hands_files_from_the_chat_here
 );
 
+fn brings_the_edit_of_a_cli_into_the_artifact_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let on = here.cx(cx);
+    let artifact = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            db.store
+                .create_artifact(
+                    None,
+                    "q7xk2mvp",
+                    malakt_core::artifact::Kind::Markdown,
+                    "# 吾輩は猫である。",
+                )
+                .unwrap()
+                .id
+        })
+    });
+    world.reply(tool_reply(
+        "s1",
+        "stage_files",
+        json!({"artifacts": [artifact]}),
+    ));
+    world.say_back("名前はまだ無い。");
+    say_here(cx, &here, "どこで生れたかとんと見当がつかぬ。");
+    until_here(cx, &here, "何でも薄暗い", |s| {
+        s.pending.is_none() && !s.busy && !s.items.is_empty()
+    });
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    let folder = on.update(|cx| talk.read(cx).staged_folder());
+    let page = folder.join("artifacts").join(&artifact).join("index.md");
+    std::fs::write(&page, "# じめじめした所で\n").unwrap();
+
+    world.reply(tool_reply("s2", "import_staged_artifacts", json!({})));
+    world.say_back("名前はまだ無い。");
+    say_here(cx, &here, "何でも薄暗い");
+    let row = "CLI の変更をアーティファクトに取り込む";
+    until_here(cx, &here, "ニャーニャー泣いていた", |s| {
+        s.pending.is_none()
+            && !s.busy
+            && s.items
+                .iter()
+                .any(|item| matches!(item, Item::Tool { summary, .. } if summary.as_ref() == row))
+    });
+
+    let body = cx.update(|cx| {
+        db::shared(cx)
+            .read(cx)
+            .store
+            .artifact(&artifact)
+            .unwrap()
+            .body
+    });
+    assert_eq!(body, "# じめじめした所で\n", "{spot:?}");
+}
+every_place!(
+    every_place_brings_the_edit_of_a_cli_into_the_artifact,
+    brings_the_edit_of_a_cli_into_the_artifact_here
+);
+
 #[cfg(unix)]
 fn opens_a_page_behind_and_shows_it_from_the_tool_row_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
