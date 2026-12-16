@@ -305,6 +305,7 @@ pub trait Engine {
         done: Box<dyn Fn(bool) + Send + 'static>,
     ) -> Result<(), String>;
     fn move_into(&self, window: &mut Window) -> Result<(), String>;
+    fn show_unsaved(&self, bodies: Vec<(String, String)>) -> Result<(), String>;
 }
 
 pub struct Setup {
@@ -853,7 +854,7 @@ impl Terms {
             };
             let rewritten = page.take(shown);
             if rewritten {
-                self.rewritten_pages.push(page.id);
+                self.rewritten_pages.push((page.id, true));
             }
             self.pages.push(page);
         }
@@ -1850,7 +1851,6 @@ impl Terms {
             forget_opened(token);
         }
         self.pdf_running.remove(&id);
-        self.show_rewritten_pages(cx);
         if let Some(made) = self.previews.remove(&id).and_then(|p| p.made) {
             crate::print_setup::discard(&made);
         }
@@ -2727,6 +2727,7 @@ impl Terms {
                     page.loading = true;
                     engine.load(&url).err().map(|e| (url, e))
                 });
+                let unsaved = engine.show_unsaved(edit::shown_unsaved(page)).err();
                 page.engine = Some(engine);
                 cx.defer(crate::extensions::check);
                 page.rounded = None;
@@ -2737,6 +2738,9 @@ impl Terms {
                 self.ask_owner(cx, || term::mirror::Cmd::Hosted { page: id, gen });
                 if let Some((url, error)) = failed {
                     self.fail(format!("{url} を開けませんでした: {error}"), cx);
+                }
+                if let Some(error) = unsaved {
+                    self.fail(format!("書いた中身をページに出せませんでした: {error}"), cx);
                 }
             }
             Some(Err(e)) => {

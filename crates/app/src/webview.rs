@@ -347,6 +347,7 @@ fn leaves_artifact(from: Option<&str>, url: &str) -> bool {
 }
 
 fn artifact_response(
+    view: &str,
     request: &wry::http::Request<Vec<u8>>,
 ) -> wry::http::Response<std::borrow::Cow<'static, [u8]>> {
     use wry::http::{header, Method, Response};
@@ -357,7 +358,10 @@ fn artifact_response(
         crate::artifact::reply(
             uri.host().unwrap_or_default(),
             uri.path(),
-            |id| malakt_core::artifact::page_over(path, id, &crate::artifact::unsaved),
+            |id| {
+                let unsaved = |id: &str| crate::artifact::unsaved(view, id);
+                malakt_core::artifact::page_over(path, id, &unsaved)
+            },
             |id, file| malakt_core::artifact::read_file_from(path, id, file),
         )
     } else {
@@ -405,8 +409,17 @@ fn attachment_response(
         .unwrap_or_else(|_| Response::new(std::borrow::Cow::Borrowed(&[][..])))
 }
 
+struct Drafts(String);
+
+impl Drop for Drafts {
+    fn drop(&mut self) {
+        crate::artifact::set_unsaved(&self.0, Vec::new());
+    }
+}
+
 struct Wry {
     view: WebView,
+    drafts: Drafts,
     parent: Rc<std::cell::Cell<Parent>>,
     bounds: std::cell::Cell<Bounds<Pixels>>,
     corners: std::cell::Cell<Corners<Pixels>>,
@@ -595,6 +608,10 @@ fn text(e: wry::Error) -> String {
 }
 
 impl Engine for Wry {
+    fn show_unsaved(&self, bodies: Vec<(String, String)>) -> Result<(), String> {
+        crate::artifact::set_unsaved(&self.drafts.0, bodies);
+        Ok(())
+    }
     fn load(&self, url: &str) -> Result<(), String> {
         self.view
             .load_url(&crate::artifact::for_engine(url))
@@ -1941,7 +1958,8 @@ fn open_view(
         let served = context.is_custom_protocol_registered(crate::artifact::SCHEME);
         let attachments_served =
             context.is_custom_protocol_registered(crate::attachment_page::SCHEME);
-        let mut builder = WebViewBuilder::new_with_web_context(context);
+        let drafts = Drafts(crate::artifact::view_key());
+        let mut builder = WebViewBuilder::new_with_web_context(context).with_id(&drafts.0);
         if let Some(url) = url {
             builder = builder.with_url(crate::artifact::for_engine(url));
         }
@@ -1959,9 +1977,10 @@ fn open_view(
             }
         }
         if !served {
-            builder = builder.with_custom_protocol(crate::artifact::SCHEME.into(), |_, request| {
-                artifact_response(&request)
-            });
+            builder = builder
+                .with_custom_protocol(crate::artifact::SCHEME.into(), |view, request| {
+                    artifact_response(view, &request)
+                });
         }
         if !attachments_served {
             builder = builder
@@ -2120,6 +2139,7 @@ fn open_view(
         watch_downloads(&view, send)?;
         Ok(Rc::new(Wry {
             view,
+            drafts,
             parent: here,
             bounds: std::cell::Cell::new(bounds),
             corners: std::cell::Cell::new(Corners::default()),

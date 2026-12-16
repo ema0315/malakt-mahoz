@@ -143,6 +143,9 @@ impl Drop for RemoteEngine {
 }
 
 impl Engine for RemoteEngine {
+    fn show_unsaved(&self, _: Vec<(String, String)>) -> Result<(), String> {
+        Ok(())
+    }
     fn load(&self, url: &str) -> Result<(), String> {
         self.send(Op::Load {
             url: url.to_owned(),

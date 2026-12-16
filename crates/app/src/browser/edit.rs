@@ -138,27 +138,16 @@ impl Terms {
         };
         let rewritten = unsaved_of(page.edit.as_ref()) != unsaved_of(edit.as_ref());
         page.edit = edit;
-        if rewritten && shows {
-            self.rewritten_pages.push(id);
+        if rewritten {
+            self.rewritten_pages.push((id, shows));
         }
         self.show_rewritten_pages(cx);
         cx.notify();
     }
 
     pub(crate) fn show_rewritten_pages(&mut self, cx: &mut Context<Self>) {
-        let rewritten = std::mem::take(&mut self.rewritten_pages);
-        let unsaved = self
-            .pages
-            .iter()
-            .filter_map(|page| {
-                let edit = page.edit.as_ref()?;
-                edit.shows(&page.url).then(|| unsaved_of(Some(edit)))
-            })
-            .flatten()
-            .collect();
-        crate::artifact::set_unsaved(self.unsaved_key, unsaved);
         let mut failed = None;
-        for id in rewritten {
+        for (id, reads) in std::mem::take(&mut self.rewritten_pages) {
             let Some(page) = self.page_mut(id) else {
                 continue;
             };
@@ -168,8 +157,15 @@ impl Terms {
             let Some(engine) = page.engine.clone() else {
                 continue;
             };
-            page.forget_shot();
-            if let Err(e) = engine.reload() {
+            let shown = engine.show_unsaved(shown_unsaved(page));
+            let read = match reads && crate::artifact::id_in(&page.url).is_some() {
+                true => {
+                    page.forget_shot();
+                    engine.reload()
+                }
+                false => Ok(()),
+            };
+            if let Err(e) = shown.and(read) {
                 failed = Some(format!("書いた中身をページに出せませんでした: {e}"));
             }
         }
@@ -177,6 +173,10 @@ impl Terms {
             self.fail(text, cx);
         }
     }
+}
+
+pub(crate) fn shown_unsaved(page: &super::Page) -> Vec<(String, String)> {
+    unsaved_of(page.edit.as_ref().filter(|edit| edit.shows(&page.url)))
 }
 
 struct Loaded {
