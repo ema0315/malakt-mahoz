@@ -131,6 +131,30 @@ fn prune(dir: &Path) -> Result<bool, String> {
     Ok(empty)
 }
 
+#[cfg(unix)]
+fn keep_private(root: &Path) -> Result<(), String> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(root)
+        .map_err(|e| unwritable(root, e))?;
+    let meta = std::fs::symlink_metadata(root).map_err(|e| unwritable(root, e))?;
+    if !meta.file_type().is_dir() {
+        return Err(format!("{} はフォルダーではありません", root.display()));
+    }
+    if meta.permissions().mode() & 0o077 != 0 {
+        std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| unwritable(root, e))?;
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn keep_private(root: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(root).map_err(|e| unwritable(root, e))
+}
+
 fn put(path: &Path, bytes: &[u8], tally: &mut Tally) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| unwritable(dir, e))?;
@@ -375,6 +399,9 @@ pub fn plan(store: &mut Store, dir: &Path, inputs: &[Input], args: &Value) -> Re
 
 impl Plan {
     pub fn write(self) -> Result<Written, String> {
+        if let Some(root) = self.dir.parent() {
+            keep_private(root)?;
+        }
         let saved = recorded(&self.dir);
         let mut written = Written {
             dir: self.dir,
@@ -770,6 +797,24 @@ mod tests {
             std::fs::read_to_string(home.join("index.md")).unwrap(),
             "何でも薄暗い"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_the_user_can_open_the_folder_the_files_are_staged_in() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut store = Store::open_in_memory().unwrap();
+        let base = tempfile::tempdir().unwrap();
+        let (made, found) = (base.path().join("w2hd5qpe"), base.path().join("n4tb7xsc"));
+        std::fs::create_dir(&found).unwrap();
+        std::fs::set_permissions(&found, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let args = json!({"texts": [{"name": "p5tj2xnc.md", "content": "吾輩は猫である。"}]});
+
+        for root in [&made, &found] {
+            run(&mut store, &folder(root, "k3vn8rtc"), &[], &args).unwrap();
+            let mode = std::fs::metadata(root).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700, "{root:?}");
+        }
     }
 
     #[test]
