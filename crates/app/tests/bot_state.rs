@@ -180,6 +180,7 @@ fn start_with(cx: &mut TestAppContext, store: Store, bots: (AiBot, AiBot, AiBot)
         forge_progress: Arc::new(|_, _| Vec::new()),
         slack_wait: Duration::from_secs(20),
         files: std::env::temp_dir().join(format!("malakt-bot-state-{}", std::process::id())),
+        staged: std::env::temp_dir().join(format!("malakt-bot-staged-{}", std::process::id())),
         warming: Default::default(),
     };
     cx.update(|cx| malakt_mahoz::init_with(store, config.clone(), cx));
@@ -7638,6 +7639,51 @@ fn drives_several_terminals_here(cx: &mut TestAppContext, spot: Spot) {
 every_place!(
     every_place_drives_several_terminals_here,
     drives_several_terminals_here
+);
+
+fn hands_files_from_the_chat_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let on = here.cx(cx);
+
+    world.reply(tool_reply(
+        "s1",
+        "stage_files",
+        json!({"inputs": 1, "texts": [{"name": "p5tj2xnc.md", "content": "吾輩は猫である。"}]}),
+    ));
+    world.say_back("名前はまだ無い。");
+    say_here(cx, &here, "どこで生れたかとんと見当がつかぬ。");
+    until_here(cx, &here, "何でも薄暗い", |s| {
+        s.pending.is_none() && !s.busy && !s.items.is_empty()
+    });
+
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    let folder = on.update(|cx| talk.read(cx).staged_folder());
+    assert!(folder.starts_with(&world.config.staged), "{spot:?}");
+    assert_eq!(
+        std::fs::read_to_string(folder.join("texts").join("p5tj2xnc.md")).unwrap(),
+        "吾輩は猫である。",
+        "{spot:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(folder.join("inputs").join("1.md")).unwrap(),
+        "どこで生れたかとんと見当がつかぬ。\n",
+        "{spot:?}"
+    );
+    let rows = on.update(|cx| {
+        talk.read(cx)
+            .items
+            .iter()
+            .filter(|item| {
+                matches!(item, Item::Tool { summary, .. } if summary.as_ref() == "ファイルに書き出す: 2 件")
+            })
+            .count()
+    });
+    assert_eq!(rows, 1, "{spot:?}");
+}
+every_place!(
+    every_place_hands_files_from_the_chat,
+    hands_files_from_the_chat_here
 );
 
 #[cfg(unix)]

@@ -114,6 +114,7 @@ pub fn quitting(cx: &mut App) {
         terms.0.clone().update(cx, |terms, cx| terms.close_all(cx));
     }
     crate::ai::kill_all(cx);
+    crate::ai::clear_staged(cx);
     let _held = crate::mcp::quitting();
     cx.default_global::<Sessions>().quitting = true;
     if cx.default_global::<Sessions>().unsaved {

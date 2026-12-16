@@ -394,6 +394,7 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
             }
         }),
         files: world.files.path().to_path_buf(),
+        staged: world.files.path().join("staged"),
         warming: world.warming.clone(),
     };
     let world = World {
@@ -14274,7 +14275,6 @@ fn wait_terminal(cx: &mut TestAppContext, id: u64, text: &str) {
     );
 }
 
-#[cfg(unix)]
 fn tool_results(world: &World) -> Vec<(String, bool)> {
     let sent = world.sent();
     let body = &sent.last().expect("かしその当").2;
@@ -15492,4 +15492,143 @@ fn editing_a_long_message_shows_every_line_in_the_bubble(cx: &mut TestAppContext
         );
     }
     round_corners_show_what_is_around(cx, window, "ai-user-edit");
+}
+
+fn staged_result(world: &World, at: usize) -> Value {
+    let (text, failed) = tool_results(world)[at].clone();
+    assert!(!failed, "{text}");
+    serde_json::from_str(&text).unwrap()
+}
+
+#[gpui_kit::test]
+fn a_bot_hands_an_artifact_a_task_and_the_last_input_to_a_cli_as_files(cx: &mut TestAppContext) {
+    let (world, window, _view, pane) = chat(cx, "k");
+    let (artifact, task) = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            let task = db.store.add_task_in(None, "m3vd8wpa").unwrap();
+            let artifact = db
+                .store
+                .create_artifact(
+                    None,
+                    "q7xk2mvp",
+                    malakt_core::artifact::Kind::Html,
+                    "<p>吾輩は猫である。</p>",
+                )
+                .unwrap();
+            (artifact.id, task.id)
+        })
+    });
+
+    world.tool(
+        "s1",
+        "stage_files",
+        json!({"artifacts": [artifact], "tasks": [task], "inputs": 1}),
+    );
+    world.reply(text_reply("名前はまだ無い。"));
+    let dir = tempfile::tempdir().unwrap();
+    let memo = dir.path().join("z3k8wq1b.txt");
+    std::fs::write(&memo, "じめじめした所で").unwrap();
+    drop_files(cx, window, vec![memo]);
+    wait(cx, "ニャーニャー泣いていた", |s| {
+        s.files.len() == 1 && !s.files_loading()
+    });
+    say(cx, window, &pane, "どこで生れたかとんと見当がつかぬ。");
+    wait(cx, "何でも薄暗い", |s| !s.busy);
+
+    assert!(read(cx, |s| s.pending.is_none()));
+    let folder = read(cx, |s| s.staged_folder());
+    assert!(folder.starts_with(world.files.path().join("staged")));
+    let out = staged_result(&world, 0);
+    assert_eq!(out["path"], json!(folder.display().to_string()));
+    assert_eq!((&out["written"], &out["unchanged"]), (&json!(3), &json!(0)));
+    let page = folder.join("artifacts").join(&artifact).join("index.html");
+    assert_eq!(
+        out["artifacts"][0]["path"],
+        json!(page.parent().unwrap().display().to_string())
+    );
+    assert_eq!(
+        std::fs::read_to_string(&page).unwrap(),
+        "<p>吾輩は猫である。</p>"
+    );
+    let exported: Value = serde_json::from_str(
+        &std::fs::read_to_string(folder.join("tasks").join(format!("{task}.json"))).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(exported["title"], "m3vd8wpa");
+    assert_eq!(
+        std::fs::read_to_string(folder.join("inputs").join("1.md")).unwrap(),
+        "どこで生れたかとんと見当がつかぬ。\n"
+    );
+    let attached =
+        std::path::PathBuf::from(out["inputs"][0]["attached"][0]["path"].as_str().unwrap());
+    assert!(attached.starts_with(world.files.path()), "{attached:?}");
+    assert_eq!(
+        std::fs::read_to_string(&attached).unwrap(),
+        "じめじめした所で"
+    );
+    assert!(read(cx, |s| s.items.iter().any(|item| matches!(
+        item,
+        Item::Tool { summary, .. } if summary.as_ref() == "ファイルに書き出す: 3 件"
+    ))));
+
+    world.tool(
+        "s2",
+        "stage_files",
+        json!({"artifacts": [artifact], "tasks": [task]}),
+    );
+    world.tool("s3", "stage_files", json!({"action": "list"}));
+    world.tool("s4", "stage_files", json!({"action": "remove"}));
+    world.reply(text_reply("名前はまだ無い。"));
+    say(cx, window, &pane, "何でも薄暗い");
+    wait(cx, "じめじめした所で", |s| !s.busy);
+
+    let again = staged_result(&world, 1);
+    assert_eq!(
+        (&again["written"], &again["unchanged"]),
+        (&json!(0), &json!(2))
+    );
+    assert_eq!(
+        staged_result(&world, 2)["files"].as_array().unwrap().len(),
+        3
+    );
+    assert_eq!(staged_result(&world, 3), json!({"removed": 3}));
+    assert!(!folder.exists());
+}
+
+#[gpui_kit::test]
+fn staged_files_stay_with_their_chat_and_go_with_it_and_when_the_app_quits(
+    cx: &mut TestAppContext,
+) {
+    let (world, window, _view, pane) = chat(cx, "k");
+    let session = session(cx);
+    let stage = |cx: &mut TestAppContext, call: &str| {
+        world.tool(
+            call,
+            "stage_files",
+            json!({"texts": [{"name": "p5tj2xnc.md", "content": "吾輩は猫である。"}]}),
+        );
+        world.reply(text_reply("名前はまだ無い。"));
+        say(cx, window, &pane, "どこで生れたか");
+        wait(cx, "とんと見当がつかぬ", |s| !s.busy);
+        let folder = read(cx, |s| s.staged_folder());
+        assert_eq!(
+            std::fs::read_to_string(folder.join("texts").join("p5tj2xnc.md")).unwrap(),
+            "吾輩は猫である。"
+        );
+        folder
+    };
+
+    let first = stage(cx, "s1");
+    let first_chat = read(cx, |s| s.chats[0].id.clone());
+    cx.update(|cx| session.update(cx, |s, cx| s.clear(cx)));
+    let second = stage(cx, "s2");
+    assert_ne!(first, second);
+    assert!(first.exists());
+
+    cx.update(|cx| session.update(cx, |s, cx| s.delete_chat(&first_chat, cx)));
+    assert!(!first.exists());
+    assert!(second.exists());
+
+    cx.update(malakt_mahoz::session::quitting);
+    assert!(!world.files.path().join("staged").exists());
 }

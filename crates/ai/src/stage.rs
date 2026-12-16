@@ -1,0 +1,671 @@
+use std::path::{Path, PathBuf};
+
+use malakt_core::artifact::Kind;
+use malakt_core::Store;
+use serde_json::{json, Map, Value};
+
+pub const TOOL: &str = "stage_files";
+
+const ARTIFACTS: &str = "artifacts";
+const TASKS: &str = "tasks";
+const ATTACHMENTS: &str = "attachments";
+const INPUTS: &str = "inputs";
+const TEXTS: &str = "texts";
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Input {
+    pub text: String,
+    pub files: Vec<PathBuf>,
+}
+
+#[derive(Default)]
+struct Tally {
+    written: usize,
+    unchanged: usize,
+}
+
+pub fn folder(root: &Path, conversation: &str) -> PathBuf {
+    root.join(malakt_core::attachment::clean_name(conversation))
+}
+
+pub fn wsl_form(path: &str) -> Option<String> {
+    let mut chars = path.chars();
+    let drive =
+        matches!((chars.next(), chars.next()), (Some(d), Some(':')) if d.is_ascii_alphabetic());
+    (drive || path.starts_with(r"\\")).then(|| malakt_term::drop::wsl_path(path))
+}
+
+fn place(path: &Path) -> Map<String, Value> {
+    let text = path.display().to_string();
+    let mut out = Map::new();
+    if let Some(wsl) = wsl_form(&text) {
+        out.insert("wsl_path".into(), json!(wsl));
+    }
+    out.insert("path".into(), json!(text));
+    out
+}
+
+fn placed(path: &Path, more: Value) -> Value {
+    let mut out = place(path);
+    if let Value::Object(more) = more {
+        out.extend(more);
+    }
+    Value::Object(out)
+}
+
+fn unwritable(path: &Path, error: std::io::Error) -> String {
+    format!("{} に書き出せませんでした: {error}", path.display())
+}
+
+fn put(path: &Path, bytes: &[u8], tally: &mut Tally) -> Result<(), String> {
+    let same = std::fs::metadata(path).is_ok_and(|m| m.len() == bytes.len() as u64)
+        && std::fs::read(path).is_ok_and(|now| now == bytes);
+    if same {
+        tally.unchanged += 1;
+        return Ok(());
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| unwritable(dir, e))?;
+    }
+    std::fs::write(path, bytes).map_err(|e| unwritable(path, e))?;
+    tally.written += 1;
+    Ok(())
+}
+
+fn ids<'a>(args: &'a Value, key: &str) -> Vec<&'a str> {
+    args.get(key)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|id| !id.trim().is_empty())
+        .collect()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    Write,
+    List,
+    Remove,
+}
+
+pub fn action(args: &Value) -> Result<Action, String> {
+    match args.get("action").and_then(Value::as_str) {
+        None | Some("write") => Ok(Action::Write),
+        Some("list") => Ok(Action::List),
+        Some("remove") => Ok(Action::Remove),
+        Some(other) => Err(format!("action が正しくありません: {other}")),
+    }
+}
+
+enum Body {
+    Bytes(Vec<u8>),
+    Stored { id: String, size: u64, hash: String },
+}
+
+pub struct Plan {
+    dir: PathBuf,
+    files: Vec<(PathBuf, Body)>,
+    report: Map<String, Value>,
+}
+
+pub struct Written {
+    dir: PathBuf,
+    tally: Tally,
+    missing: Vec<(String, PathBuf)>,
+    report: Map<String, Value>,
+}
+
+fn lined(mut text: String) -> String {
+    if !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text
+}
+
+fn artifact(store: &Store, plan: &mut Plan, id: &str) -> Result<Value, String> {
+    let core = |e: malakt_core::Error| e.to_string();
+    let artifact = store.artifact(id).map_err(core)?;
+    let home = plan.dir.join(ARTIFACTS).join(&artifact.id);
+    let index = match artifact.kind {
+        Kind::Html => malakt_core::artifact::INDEX,
+        Kind::Markdown => "index.md",
+    };
+    let mut files = Vec::new();
+    for file in store.artifact_files(&artifact.id).map_err(core)? {
+        let data = store
+            .artifact_file(&artifact.id, &file.path)
+            .map_err(core)?;
+        plan.files.push((home.join(&file.path), Body::Bytes(data)));
+        files.push(file.path);
+    }
+    let out = placed(
+        &home,
+        json!({
+            "id": artifact.id,
+            "title": artifact.title,
+            "kind": artifact.kind.as_str(),
+            "index": index,
+            "files": files,
+        }),
+    );
+    plan.files
+        .push((home.join(index), Body::Bytes(artifact.body.into_bytes())));
+    Ok(out)
+}
+
+fn task(store: &mut Store, plan: &mut Plan, id: &str) -> Result<Value, String> {
+    let read = crate::tools::execute(store, None, "get_task", &json!({"id": id}))?;
+    let read: Value = serde_json::from_str(&read).map_err(|e| e.to_string())?;
+    let text = lined(serde_json::to_string_pretty(&read).map_err(|e| e.to_string())?);
+    let id = read["id"].as_str().unwrap_or(id);
+    let path = plan.dir.join(TASKS).join(format!("{id}.json"));
+    let out = placed(&path, json!({"id": id, "title": read["title"]}));
+    plan.files.push((path, Body::Bytes(text.into_bytes())));
+    Ok(out)
+}
+
+fn attachment(store: &Store, plan: &mut Plan, id: &str) -> Result<Value, String> {
+    let found = store.attachment(id).map_err(|e| e.to_string())?;
+    let name = malakt_core::attachment::clean_name(&found.name);
+    let path = plan.dir.join(ATTACHMENTS).join(&found.id).join(&name);
+    let out = placed(
+        &path,
+        json!({"id": found.id, "name": found.name, "task_id": found.task_id}),
+    );
+    plan.files.push((
+        path,
+        Body::Stored {
+            id: found.id,
+            size: found.size,
+            hash: found.hash,
+        },
+    ));
+    Ok(out)
+}
+
+fn input(plan: &mut Plan, number: usize, input: &Input) -> Value {
+    let path = plan.dir.join(INPUTS).join(format!("{number}.md"));
+    let attached: Vec<Value> = input
+        .files
+        .iter()
+        .map(|file| Value::Object(place(file)))
+        .collect();
+    let out = placed(&path, json!({"attached": attached}));
+    plan.files
+        .push((path, Body::Bytes(lined(input.text.clone()).into_bytes())));
+    out
+}
+
+fn text(plan: &mut Plan, entry: &Value) -> Result<Value, String> {
+    let name = entry
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|name| !name.trim().is_empty())
+        .ok_or("texts の name が必要です")?;
+    let content = entry
+        .get("content")
+        .and_then(Value::as_str)
+        .ok_or("texts の content が必要です")?;
+    let name = malakt_core::attachment::clean_name(name);
+    let path = plan.dir.join(TEXTS).join(&name);
+    let out = placed(&path, json!({"name": name}));
+    plan.files
+        .push((path, Body::Bytes(content.as_bytes().to_vec())));
+    Ok(out)
+}
+
+pub fn plan(store: &mut Store, dir: &Path, inputs: &[Input], args: &Value) -> Result<Plan, String> {
+    let mut plan = Plan {
+        dir: dir.to_path_buf(),
+        files: Vec::new(),
+        report: Map::new(),
+    };
+    let mut artifacts = Vec::new();
+    for id in ids(args, ARTIFACTS) {
+        artifacts.push(artifact(store, &mut plan, id)?);
+    }
+    let mut tasks = Vec::new();
+    for id in ids(args, TASKS) {
+        tasks.push(task(store, &mut plan, id)?);
+    }
+    let mut attachments = Vec::new();
+    for id in ids(args, ATTACHMENTS) {
+        attachments.push(attachment(store, &mut plan, id)?);
+    }
+    let wanted = args.get(INPUTS).and_then(Value::as_u64).unwrap_or(0) as usize;
+    let skipped = inputs.len().saturating_sub(wanted);
+    let mut said = Vec::new();
+    for (at, entry) in inputs.iter().enumerate().skip(skipped) {
+        said.push(input(&mut plan, at + 1, entry));
+    }
+    let mut texts = Vec::new();
+    for entry in args
+        .get(TEXTS)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        texts.push(text(&mut plan, entry)?);
+    }
+    for (key, entries) in [
+        (ARTIFACTS, artifacts),
+        (TASKS, tasks),
+        (ATTACHMENTS, attachments),
+        (INPUTS, said),
+        (TEXTS, texts),
+    ] {
+        if !entries.is_empty() {
+            plan.report.insert(key.to_owned(), Value::Array(entries));
+        }
+    }
+    if plan.report.is_empty() {
+        return Err(format!(
+            "書き出すものを {ARTIFACTS}・{TASKS}・{ATTACHMENTS}・{INPUTS}・{TEXTS} のどれかで渡してください"
+        ));
+    }
+    Ok(plan)
+}
+
+impl Plan {
+    pub fn write(self) -> Result<Written, String> {
+        let mut written = Written {
+            dir: self.dir,
+            tally: Tally::default(),
+            missing: Vec::new(),
+            report: self.report,
+        };
+        for (path, body) in self.files {
+            match body {
+                Body::Bytes(bytes) => put(&path, &bytes, &mut written.tally)?,
+                Body::Stored { id, size, hash } => {
+                    let same = std::fs::metadata(&path).is_ok_and(|m| m.len() == size)
+                        && std::fs::read(&path)
+                            .is_ok_and(|now| malakt_core::attachment::hash_of(&now) == hash);
+                    if same {
+                        written.tally.unchanged += 1;
+                    } else {
+                        written.missing.push((id, path));
+                    }
+                }
+            }
+        }
+        Ok(written)
+    }
+}
+
+impl Written {
+    pub fn missing(&self) -> Vec<String> {
+        self.missing.iter().map(|(id, _)| id.clone()).collect()
+    }
+
+    pub fn finish(mut self, stored: Vec<Vec<u8>>) -> Result<Value, String> {
+        for ((_, path), bytes) in self.missing.iter().zip(&stored) {
+            put(path, bytes, &mut self.tally)?;
+        }
+        let mut all = place(&self.dir);
+        all.insert("written".into(), json!(self.tally.written));
+        all.insert("unchanged".into(), json!(self.tally.unchanged));
+        all.extend(self.report);
+        Ok(Value::Object(all))
+    }
+}
+
+fn files_in(dir: &Path) -> Vec<(PathBuf, u64)> {
+    let mut found = Vec::new();
+    let mut dirs = vec![dir.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            match entry.metadata() {
+                Ok(meta) if meta.is_dir() => dirs.push(path),
+                Ok(meta) => found.push((path, meta.len())),
+                Err(_) => {}
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+pub fn list(dir: &Path) -> Value {
+    let files: Vec<Value> = files_in(dir)
+        .iter()
+        .map(|(path, size)| placed(path, json!({"size": size})))
+        .collect();
+    placed(dir, json!({"files": files}))
+}
+
+pub fn clear(dir: &Path) -> Result<usize, String> {
+    let count = files_in(dir).len();
+    match std::fs::remove_dir_all(dir) {
+        Ok(()) => Ok(count),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
+        Err(e) => Err(format!("{} を消せませんでした: {e}", dir.display())),
+    }
+}
+
+pub fn remove(dir: &Path) -> Result<Value, String> {
+    Ok(json!({"removed": clear(dir)?}))
+}
+
+pub fn summary(args: &Value) -> String {
+    match action(args) {
+        Ok(Action::List) => "書き出したファイルの一覧を取得".into(),
+        Ok(Action::Remove) => "書き出したファイルを消す".into(),
+        _ => {
+            let count = [ARTIFACTS, TASKS, ATTACHMENTS, TEXTS]
+                .iter()
+                .map(|key| args.get(*key).and_then(Value::as_array).map_or(0, Vec::len))
+                .sum::<usize>()
+                + args.get(INPUTS).and_then(Value::as_u64).unwrap_or(0) as usize;
+            format!("ファイルに書き出す: {count} 件")
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run_tool(store: &mut Store, name: &str, args: Value) -> Value {
+        serde_json::from_str(&crate::tools::execute(store, None, name, &args).unwrap()).unwrap()
+    }
+
+    fn run(store: &mut Store, dir: &Path, inputs: &[Input], args: &Value) -> Result<Value, String> {
+        match action(args)? {
+            Action::Write => {
+                let written = plan(store, dir, inputs, args)?.write()?;
+                let stored = written
+                    .missing()
+                    .iter()
+                    .map(|id| store.attachment_data(id).unwrap())
+                    .collect();
+                written.finish(stored)
+            }
+            Action::List => Ok(list(dir)),
+            Action::Remove => remove(dir),
+        }
+    }
+
+    fn read(path: &Value) -> String {
+        std::fs::read_to_string(path.as_str().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn an_artifact_a_task_an_attachment_an_input_and_a_text_become_files_under_the_folder() {
+        let mut store = Store::open_in_memory().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let dir = folder(root.path(), "k3vn8rtc");
+        let page = run_tool(
+            &mut store,
+            "create_artifact",
+            json!({"title": "q7xk2mvp", "content": "<p>吾輩は猫である。</p>",
+                "files": [{"path": "assets/y9fz3wqd.js", "content": "let w2hd5qpe = 1;"}]}),
+        );
+        let note = run_tool(
+            &mut store,
+            "create_artifact",
+            json!({"title": "h3nd8wzr", "kind": "markdown", "content": "# 名前はまだ無い。"}),
+        );
+        let made = run_tool(&mut store, "create_task", json!({"title": "m3vd8wpa"}));
+        let task_id = made["id"].as_str().unwrap();
+        run_tool(
+            &mut store,
+            "add_comment",
+            json!({"task_id": task_id, "body": "どこで生れたかとんと見当がつかぬ。"}),
+        );
+        let source = root.path().join("z3k8wq1b.txt");
+        std::fs::write(&source, "何でも薄暗い").unwrap();
+        run_tool(
+            &mut store,
+            "add_attachment",
+            json!({"task_id": task_id, "path": source.to_string_lossy()}),
+        );
+        let attachment_id = run_tool(&mut store, "get_task", json!({"id": task_id}))["attachments"]
+            [0]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let said = [
+            Input {
+                text: "吾輩は猫である。".into(),
+                files: Vec::new(),
+            },
+            Input {
+                text: "名前はまだ無い。".into(),
+                files: vec![source.clone()],
+            },
+        ];
+
+        let out = run(
+            &mut store,
+            &dir,
+            &said,
+            &json!({
+                "artifacts": [page["id"], note["id"]],
+                "tasks": [task_id],
+                "attachments": [attachment_id],
+                "inputs": 1,
+                "texts": [{"name": "../p5tj2xnc.md", "content": "じめじめした所で"}],
+            }),
+        )
+        .unwrap();
+
+        assert_eq!(out["path"], json!(dir.display().to_string()));
+        assert_eq!(out["written"], 7);
+        assert_eq!(out["unchanged"], 0);
+        let page_dir = dir.join("artifacts").join(page["id"].as_str().unwrap());
+        assert_eq!(
+            out["artifacts"][0],
+            json!({
+                "path": page_dir.display().to_string(),
+                "id": page["id"],
+                "title": "q7xk2mvp",
+                "kind": "html",
+                "index": "index.html",
+                "files": ["assets/y9fz3wqd.js"],
+            })
+        );
+        assert_eq!(
+            std::fs::read_to_string(page_dir.join("index.html")).unwrap(),
+            "<p>吾輩は猫である。</p>"
+        );
+        assert_eq!(
+            std::fs::read_to_string(page_dir.join("assets/y9fz3wqd.js")).unwrap(),
+            "let w2hd5qpe = 1;"
+        );
+        assert_eq!(out["artifacts"][1]["index"], "index.md");
+        let note_dir = PathBuf::from(out["artifacts"][1]["path"].as_str().unwrap());
+        assert_eq!(
+            std::fs::read_to_string(note_dir.join("index.md")).unwrap(),
+            "# 名前はまだ無い。"
+        );
+        let task: Value = serde_json::from_str(&read(&out["tasks"][0]["path"])).unwrap();
+        assert_eq!(
+            task,
+            run_tool(&mut store, "get_task", json!({"id": task_id}))
+        );
+        assert_eq!(
+            task["comments"][0]["body"],
+            "どこで生れたかとんと見当がつかぬ。"
+        );
+        assert_eq!(out["tasks"][0]["title"], "m3vd8wpa");
+        assert_eq!(out["attachments"][0]["name"], "z3k8wq1b.txt");
+        assert_eq!(read(&out["attachments"][0]["path"]), "何でも薄暗い");
+        assert_eq!(
+            out["inputs"],
+            json!([{
+                "path": dir.join("inputs").join("2.md").display().to_string(),
+                "attached": [{"path": source.display().to_string()}],
+            }])
+        );
+        assert_eq!(read(&out["inputs"][0]["path"]), "名前はまだ無い。\n");
+        assert_eq!(
+            out["texts"],
+            json!([{
+                "path": dir.join("texts").join("p5tj2xnc.md").display().to_string(),
+                "name": "p5tj2xnc.md",
+            }])
+        );
+        assert_eq!(read(&out["texts"][0]["path"]), "じめじめした所で");
+    }
+
+    #[test]
+    fn the_same_content_is_not_written_again_and_a_changed_one_is() {
+        let mut store = Store::open_in_memory().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let dir = folder(root.path(), "k3vn8rtc");
+        let page = run_tool(
+            &mut store,
+            "create_artifact",
+            json!({"title": "q7xk2mvp", "content": "吾輩は猫である。",
+                "files": [{"path": "y9fz3wqd.css", "content": "p{}"}]}),
+        );
+        let made = run_tool(&mut store, "create_task", json!({"title": "m3vd8wpa"}));
+        let source = root.path().join("z3k8wq1b.txt");
+        std::fs::write(&source, "何でも薄暗い").unwrap();
+        run_tool(
+            &mut store,
+            "add_attachment",
+            json!({"task_id": made["id"], "path": source.to_string_lossy()}),
+        );
+        let attachment_id = run_tool(&mut store, "get_task", json!({"id": made["id"]}))
+            ["attachments"][0]["id"]
+            .clone();
+        let args = json!({
+            "artifacts": [page["id"]],
+            "attachments": [attachment_id],
+            "texts": [{"name": "p5tj2xnc.md", "content": "じめじめした所で"}],
+            "tasks": null,
+            "inputs": null,
+        });
+
+        let first = run(&mut store, &dir, &[], &args).unwrap();
+        assert_eq!(
+            (&first["written"], &first["unchanged"]),
+            (&json!(4), &json!(0))
+        );
+        let index = dir
+            .join("artifacts")
+            .join(page["id"].as_str().unwrap())
+            .join("index.html");
+        let stamp = |path: &Path| std::fs::metadata(path).unwrap().modified().unwrap();
+        let before = stamp(&index);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+
+        let again = run(&mut store, &dir, &[], &args).unwrap();
+        assert_eq!(
+            (&again["written"], &again["unchanged"]),
+            (&json!(0), &json!(4))
+        );
+        assert_eq!(stamp(&index), before);
+
+        run_tool(
+            &mut store,
+            "update_artifact",
+            json!({"id": page["id"], "content": "名前はまだ無い。"}),
+        );
+        let changed = run(&mut store, &dir, &[], &args).unwrap();
+        assert_eq!(
+            (&changed["written"], &changed["unchanged"]),
+            (&json!(1), &json!(3))
+        );
+        assert_eq!(std::fs::read_to_string(&index).unwrap(), "名前はまだ無い。");
+    }
+
+    #[test]
+    fn the_staged_folder_of_an_artifact_reads_back_as_the_same_artifact() {
+        let mut store = Store::open_in_memory().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let dir = folder(root.path(), "k3vn8rtc");
+        let page = run_tool(
+            &mut store,
+            "create_artifact",
+            json!({"title": "q7xk2mvp", "content": "<p>吾輩は猫である。</p>",
+                "files": [{"path": "assets/y9fz3wqd.js", "content": "let w2hd5qpe = 1;"}]}),
+        );
+        let before = run_tool(&mut store, "get_artifact", json!({"id": page["id"]}));
+        let out = run(&mut store, &dir, &[], &json!({"artifacts": [page["id"]]})).unwrap();
+
+        run_tool(
+            &mut store,
+            "update_artifact",
+            json!({"id": page["id"], "folder": out["artifacts"][0]["path"]}),
+        );
+
+        assert_eq!(
+            run_tool(&mut store, "get_artifact", json!({"id": page["id"]})),
+            before
+        );
+    }
+
+    #[test]
+    fn the_list_shows_what_is_staged_and_remove_clears_only_this_conversation() {
+        let mut store = Store::open_in_memory().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let (here, other) = (
+            folder(root.path(), "k3vn8rtc"),
+            folder(root.path(), "w2hd5qpe"),
+        );
+        let args = json!({"texts": [{"name": "p5tj2xnc.md", "content": "吾輩は猫である。"}]});
+        run(&mut store, &here, &[], &args).unwrap();
+        run(&mut store, &other, &[], &args).unwrap();
+        let staged = here.join("texts").join("p5tj2xnc.md");
+
+        assert_eq!(
+            run(&mut store, &here, &[], &json!({"action": "list"})).unwrap(),
+            json!({
+                "path": here.display().to_string(),
+                "files": [{"path": staged.display().to_string(), "size": 24}],
+            })
+        );
+        assert_eq!(
+            run(&mut store, &here, &[], &json!({"action": "remove"})).unwrap(),
+            json!({"removed": 1})
+        );
+        assert!(!here.exists());
+        assert!(other.join("texts").join("p5tj2xnc.md").exists());
+        assert_eq!(
+            run(&mut store, &here, &[], &json!({"action": "list"})).unwrap()["files"],
+            json!([])
+        );
+        assert_eq!(
+            run(&mut store, &here, &[], &json!({"action": "remove"})).unwrap(),
+            json!({"removed": 0})
+        );
+        assert_eq!(clear(root.path()), Ok(1));
+        assert!(!root.path().exists());
+    }
+
+    #[test]
+    fn a_windows_path_also_comes_in_the_form_a_wsl_terminal_reads() {
+        assert_eq!(
+            wsl_form(r"C:\Users\q7xk2mvp\AppData\Local\Temp\k3vn8rtc"),
+            Some("/mnt/c/Users/q7xk2mvp/AppData/Local/Temp/k3vn8rtc".to_owned())
+        );
+        assert_eq!(wsl_form("/tmp/k3vn8rtc"), None);
+        assert_eq!(
+            Value::Object(place(Path::new(r"D:\y9fz3wqd\index.html"))),
+            json!({"path": r"D:\y9fz3wqd\index.html", "wsl_path": "/mnt/d/y9fz3wqd/index.html"})
+        );
+    }
+
+    #[test]
+    fn the_row_names_what_the_call_does() {
+        assert_eq!(
+            summary(
+                &json!({"artifacts": ["q7xk2mvp"], "tasks": ["y9fz3wqd", "k3vn8rtc"], "inputs": 2})
+            ),
+            "ファイルに書き出す: 5 件"
+        );
+        assert_eq!(
+            summary(&json!({"action": "list"})),
+            "書き出したファイルの一覧を取得"
+        );
+        assert_eq!(
+            summary(&json!({"action": "remove"})),
+            "書き出したファイルを消す"
+        );
+    }
+}

@@ -1380,7 +1380,28 @@ pub struct AiConfig {
     pub gh_progress: Arc<ProgressFn>,
     pub forge_progress: Arc<ForgeFn>,
     pub files: PathBuf,
+    pub staged: PathBuf,
     pub warming: Arc<crate::warm::Warming>,
+}
+
+pub fn staged_dir() -> PathBuf {
+    std::env::temp_dir().join(format!(
+        "malakt-mahoz-staged{}",
+        crate::profiles::suffix_of(&crate::profiles::current_id())
+    ))
+}
+
+pub fn clear_staged(cx: &mut App) {
+    if crate::ipc::is_child(cx) {
+        return;
+    }
+    let Some(shared) = cx.try_global::<SharedSession>() else {
+        return;
+    };
+    let root = shared.0.read(cx).config.staged.clone();
+    if let Err(error) = malakt_ai::stage::clear(&root) {
+        eprintln!("{error}");
+    }
 }
 
 pub fn files_dir() -> PathBuf {
@@ -1408,6 +1429,7 @@ impl Default for AiConfig {
             gh_progress: Arc::new(malakt_ai::watch::commands),
             forge_progress: Arc::new(|link, login| link.watch_commands(login)),
             files: files_dir(),
+            staged: staged_dir(),
             warming: Arc::default(),
         }
     }
@@ -4568,6 +4590,73 @@ impl Session {
         if p.asking.len() < before && p.asking.is_empty() && !p.done {
             worker.update(cx, |w, cx| w.stop(cx));
         }
+    }
+
+    pub fn staged_folder(&self) -> PathBuf {
+        malakt_ai::stage::folder(&self.config.staged, &self.conversation)
+    }
+
+    fn said(&self) -> Vec<malakt_ai::stage::Input> {
+        use malakt_ai::stage::Input;
+        let mut said = Vec::new();
+        let mut files = Vec::new();
+        let alone = |files: &mut Vec<PathBuf>, said: &mut Vec<Input>| {
+            if !files.is_empty() {
+                said.push(Input {
+                    text: String::new(),
+                    files: std::mem::take(files),
+                });
+            }
+        };
+        for item in &self.items {
+            match item {
+                Item::Refs(_) => {}
+                Item::Files(shown) => {
+                    alone(&mut files, &mut said);
+                    files = shown.iter().map(|file| file.path.clone()).collect();
+                }
+                Item::User(text) => said.push(Input {
+                    text: text.to_string(),
+                    files: std::mem::take(&mut files),
+                }),
+                _ => alone(&mut files, &mut said),
+            }
+        }
+        alone(&mut files, &mut said);
+        said
+    }
+
+    async fn stage_files(this: &Live, args: &Value, cx: &mut AsyncApp) -> Result<String, String> {
+        use malakt_ai::stage;
+        let gone = |_| "チャットが閉じられました".to_owned();
+        let action = stage::action(args)?;
+        let dir = this.read_with(cx, |s, _| s.staged_folder()).map_err(gone)?;
+        let work = cx.background_executor().clone();
+        let out = match action {
+            stage::Action::List => work.spawn(async move { stage::list(&dir) }).await,
+            stage::Action::Remove => work.spawn(async move { stage::remove(&dir) }).await?,
+            stage::Action::Write => {
+                let plan = this
+                    .update(cx, |s, cx| {
+                        let said = s.said();
+                        s.db.update(cx, |db, _| stage::plan(&mut db.store, &dir, &said, args))
+                    })
+                    .map_err(gone)??;
+                let written = work.spawn(async move { plan.write() }).await?;
+                let missing = written.missing();
+                let stored = this
+                    .read_with(cx, |s, cx| {
+                        let store = &s.db.read(cx).store;
+                        missing
+                            .iter()
+                            .map(|id| store.attachment_data(id).map_err(|e| e.to_string()))
+                            .collect::<Result<Vec<_>, _>>()
+                    })
+                    .map_err(gone)??;
+                work.spawn(async move { written.finish(stored) }).await?
+            }
+        };
+        Ok(out.to_string())
     }
 
     async fn ask_bot(
@@ -9416,6 +9505,12 @@ impl Session {
             self.save_threads(kept, cx);
         }
         self.chats.retain(|c| c.id != id);
+        for chat in std::iter::once(id).chain(gone.iter().map(|thread| thread.id.as_str())) {
+            let staged = malakt_ai::stage::folder(&self.config.staged, chat);
+            if let Err(error) = malakt_ai::stage::clear(&staged) {
+                self.error = Some(error.into());
+            }
+        }
         if id == self.conversation {
             self.stop(cx);
             self.reset_chat();
@@ -12411,6 +12506,10 @@ impl Session {
                 Err(e) => failed(e),
             },
             tools::ASK_BOT => match Self::ask_bot(this, &call.args, instructed, cx).await {
+                Ok(output) => Ok(Ok(output)),
+                Err(e) => failed(e),
+            },
+            tools::STAGE_FILES => match Self::stage_files(this, &call.args, cx).await {
                 Ok(output) => Ok(Ok(output)),
                 Err(e) => failed(e),
             },
