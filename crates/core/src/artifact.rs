@@ -1672,6 +1672,71 @@ mod tests {
     }
 
     #[test]
+    fn composing_names_what_cannot_go_inside_and_takes_what_can() {
+        let mut store = Store::open_in_memory().unwrap();
+        let frame = store
+            .create_artifact(None, "q7xk2mvp", Kind::Html, FRAME)
+            .unwrap();
+        let text = store
+            .create_artifact(None, "w3n8c5rd", Kind::Markdown, "# 吾輩は猫である。")
+            .unwrap();
+        let made = store
+            .create_artifact(
+                None,
+                "p5tj2xnc",
+                Kind::Composed,
+                &wired(Some(&frame.id), &[("main", &text.id)]),
+            )
+            .unwrap();
+        let outer = store
+            .create_artifact(
+                None,
+                "n4tb7xsc",
+                Kind::Composed,
+                &wired(None, &[("main", &made.id)]),
+            )
+            .unwrap();
+        let told = |store: &mut Store, body: String| {
+            let told = store
+                .update_artifact(&made.id, &patch_body(&body))
+                .unwrap_err()
+                .to_string();
+            assert_eq!(store.artifact(&made.id).unwrap(), made);
+            told
+        };
+
+        let plain = told(&mut store, wired(Some(&text.id), &[("main", &text.id)]));
+        assert!(plain.contains("「w3n8c5rd」は markdown です"), "{plain}");
+        let own = told(&mut store, wired(None, &[("main", &made.id)]));
+        assert!(own.contains("「p5tj2xnc」"), "{own}");
+        let around = told(&mut store, wired(None, &[("main", &outer.id)]));
+        assert!(around.contains("「n4tb7xsc」"), "{around}");
+        let lost = told(&mut store, wired(None, &[("main", "01NOSUCH")]));
+        assert!(lost.contains("01NOSUCH"), "{lost}");
+        let text_only = told(&mut store, "# 吾輩は猫である。".into());
+        assert!(text_only.contains("frame と parts の JSON"), "{text_only}");
+
+        let side = store
+            .create_artifact(None, "t6rc1vbn", Kind::Html, "<p>名前はまだ無い。</p>")
+            .unwrap();
+        store
+            .update_artifact(
+                &made.id,
+                &patch_body(&wired(
+                    Some(&frame.id),
+                    &[("main", &text.id), ("side", &side.id)],
+                )),
+            )
+            .unwrap();
+        let page = store.artifact_page(&outer.id).unwrap();
+        assert!(
+            page.contains("<header><p>名前はまだ無い。</p></header>")
+                && page.contains("<article><h1>吾輩は猫である。</h1>"),
+            "{page}"
+        );
+    }
+
+    #[test]
     fn a_composed_artifact_survives_closing_and_an_export_reads_back() {
         let dir = std::env::temp_dir().join(format!("malakt-artifact-{}", new_id()));
         std::fs::create_dir_all(&dir).unwrap();
