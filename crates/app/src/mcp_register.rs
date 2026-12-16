@@ -55,21 +55,51 @@ fn line(program: &str, head: &[&str], tail: &[&str]) -> Line {
     }
 }
 
-pub fn steps(profile: &Profile, exe: &str, windows: bool) -> Steps {
-    steps_with(profile, exe, windows, "-lic")
+pub fn steps(agent: Agent, profile: &Profile, exe: &str, windows: bool) -> Steps {
+    steps_with(agent, profile, exe, windows, "-lic")
 }
 
-fn steps_with(profile: &Profile, exe: &str, windows: bool, flag: &str) -> Steps {
+impl Agent {
+    pub const ALL: [Agent; 2] = [Agent::Claude, Agent::Codex];
+
+    fn program(self) -> &'static str {
+        match self {
+            Agent::Claude => "claude",
+            Agent::Codex => "codex",
+        }
+    }
+
+    fn scope(self) -> &'static [&'static str] {
+        match self {
+            Agent::Claude => &["--scope", "user"],
+            Agent::Codex => &[],
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Agent::Claude => "Claude Code",
+            Agent::Codex => "Codex",
+        }
+    }
+}
+
+fn steps_with(agent: Agent, profile: &Profile, exe: &str, windows: bool, flag: &str) -> Steps {
+    let program = agent.program();
+    let scope = agent.scope();
     if profile.kind == Kind::Wsl || !windows {
-        let exists = "command -v claude >/dev/null 2>&1".to_owned();
+        let exists = format!("command -v {program} >/dev/null 2>&1");
         let exe = if profile.kind == Kind::Wsl {
             WSL_COMMAND.to_owned()
         } else {
             format!("${ENV_BIN}")
         };
-        let get = format!("claude mcp get {NAME} 2>/dev/null | grep -qF -- \"{exe}\"");
-        let remove = format!("claude mcp remove --scope user {NAME}");
-        let add = format!("claude mcp add --scope user {NAME} -- \"{exe}\" mcp");
+        let scoped = scope.iter().map(|a| format!(" {a}")).collect::<String>();
+        let get = format!(
+            "{program} mcp get {NAME} 2>/dev/null | grep -qF -e \"{exe}\" -e \"(disabled\""
+        );
+        let remove = format!("{program} mcp remove{scoped} {NAME}");
+        let add = format!("{program} mcp add{scoped} {NAME} -- \"{exe}\" mcp");
         let wrap = |command: String| -> Line {
             if profile.kind == Kind::Wsl {
                 wsl_login(profile, command)
@@ -86,22 +116,23 @@ fn steps_with(profile: &Profile, exe: &str, windows: bool, flag: &str) -> Steps 
         }
     } else {
         let cmd = ["/d", "/c"];
+        let with = |tail: &[&'static str]| -> Vec<&'static str> {
+            let mut args = vec![program, "mcp"];
+            args.extend_from_slice(tail);
+            args
+        };
+        let mut remove = vec!["remove"];
+        remove.extend_from_slice(scope);
+        remove.push(NAME);
+        let mut add = vec![program, "mcp", "add"];
+        add.extend_from_slice(scope);
+        add.extend([NAME, "--", exe, "mcp"]);
         Steps {
-            exists: line("cmd.exe", &cmd, &["where", "claude"]),
-            get: line("cmd.exe", &cmd, &["claude", "mcp", "get", NAME]),
+            exists: line("cmd.exe", &cmd, &["where", program]),
+            get: line("cmd.exe", &cmd, &with(&["get", NAME])),
             needle: Some(exe.to_owned()),
-            remove: line(
-                "cmd.exe",
-                &cmd,
-                &["claude", "mcp", "remove", "--scope", "user", NAME],
-            ),
-            add: line(
-                "cmd.exe",
-                &cmd,
-                &[
-                    "claude", "mcp", "add", "--scope", "user", NAME, "--", exe, "mcp",
-                ],
-            ),
+            remove: line("cmd.exe", &cmd, &with(&remove)),
+            add: line("cmd.exe", &cmd, &add),
         }
     }
 }
@@ -394,7 +425,7 @@ mod tests {
 
     #[test]
     fn wsl_runs_inside_the_distribution_with_the_translated_path() {
-        let steps = steps(&wsl(), r"C:\Apps\malakt-mahoz.exe", true);
+        let steps = steps(Agent::Claude, &wsl(), r"C:\Apps\malakt-mahoz.exe", true);
         assert_eq!(steps.add.program, "wsl.exe");
         assert_eq!(steps.add.args, ["-d", "Ubuntu", "--", "sh"]);
         assert_eq!(
@@ -415,7 +446,7 @@ mod tests {
     #[test]
     fn windows_shells_register_the_exe_itself() {
         let exe = r"C:\Program Files\Malakt Mahoz\malakt-mahoz.exe";
-        let steps = steps(&shell("pwsh.exe"), exe, true);
+        let steps = steps(Agent::Claude, &shell("pwsh.exe"), exe, true);
         assert_eq!(steps.add.program, "cmd.exe");
         assert_eq!(
             steps.add.args,
@@ -434,6 +465,48 @@ mod tests {
             ]
         );
         assert_eq!(steps.needle.as_deref(), Some(exe));
+    }
+
+    #[test]
+    fn codex_is_registered_through_the_watcher_in_wsl_and_directly_elsewhere() {
+        let steps = steps(Agent::Codex, &wsl(), r"C:\Apps\malakt-mahoz.exe", true);
+        assert_eq!(steps.add.program, "wsl.exe");
+        assert_eq!(
+            steps.add.env,
+            [(
+                "MALAKT_MAHOZ_RUN".to_owned(),
+                "codex mcp add malakt-mahoz -- \"$HOME/.malakt-mahoz/bin/malakt-mahoz\" mcp"
+                    .to_owned()
+            )]
+        );
+        assert_eq!(
+            steps.exists.env[0].1,
+            "command -v codex >/dev/null 2>&1".to_owned()
+        );
+        let exe = r"C:\Program Files\Malakt Mahoz\malakt-mahoz.exe";
+        let native = super::steps(Agent::Codex, &shell("pwsh.exe"), exe, true);
+        assert_eq!(native.exists.args, ["/d", "/c", "where", "codex"]);
+        assert_eq!(
+            native.add.args,
+            [
+                "/d",
+                "/c",
+                "codex",
+                "mcp",
+                "add",
+                "malakt-mahoz",
+                "--",
+                exe,
+                "mcp"
+            ]
+        );
+        assert_eq!(
+            native.remove.args,
+            ["/d", "/c", "codex", "mcp", "remove", "malakt-mahoz"]
+        );
+        assert_eq!(native.needle.as_deref(), Some(exe));
+        assert_eq!(Agent::ALL, [Agent::Claude, Agent::Codex]);
+        assert_eq!(Agent::Codex.label(), "Codex");
     }
 
     #[test]
@@ -583,11 +656,56 @@ esac
             ]
         }
 
+        fn fake_codex(dir: &Path) {
+            let script = r#"#!/bin/sh
+state="$FAKE_STATE"
+case "$2" in
+  get) [ -f "$state" ] && cat "$state" || { echo "No MCP server named '$3' found." >&2; exit 1; } ;;
+  remove) echo remove >> "$state.log"; rm -f "$state" ;;
+  add) echo add >> "$state.log"; printf 'malakt-mahoz\n  transport: stdio\n  command: %s\n  args: %s\n' "$5" "$6" > "$state" ;;
+esac
+"#;
+            let path = dir.join("codex");
+            std::fs::write(&path, script).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        #[test]
+        fn codex_registered_by_hand_is_moved_to_the_app_and_a_disabled_one_is_left_alone() {
+            let dir = tempfile::tempdir().unwrap();
+            fake_codex(dir.path());
+            let state = dir.path().join("state");
+            std::fs::write(
+                &state,
+                "malakt-mahoz\n  transport: stdio\n  command: /mnt/c/q7xk2mvp/malakt-mahoz.exe\n  args: mcp\n",
+            )
+            .unwrap();
+            let steps = steps_with(Agent::Codex, &shell("sh"), "", false, "-c");
+            let env = env(dir.path(), "/apps/one/malakt-mahoz");
+            assert_eq!(register(&steps, &env), Ok(true));
+            assert_eq!(
+                std::fs::read_to_string(&state).unwrap(),
+                "malakt-mahoz\n  transport: stdio\n  command: /apps/one/malakt-mahoz\n  args: mcp\n"
+            );
+            assert_eq!(register(&steps, &env), Ok(false));
+
+            std::fs::write(&state, "malakt-mahoz (disabled)\n").unwrap();
+            assert_eq!(register(&steps, &env), Ok(false));
+            assert_eq!(
+                std::fs::read_to_string(&state).unwrap(),
+                "malakt-mahoz (disabled)\n"
+            );
+            assert_eq!(
+                std::fs::read_to_string(dir.path().join("state.log")).unwrap(),
+                "remove\nadd\n"
+            );
+        }
+
         #[test]
         fn claude_is_registered_once_and_again_when_the_app_moves() {
             let dir = tempfile::tempdir().unwrap();
             fake_claude(dir.path());
-            let steps = steps_with(&shell("sh"), "", false, "-c");
+            let steps = steps_with(Agent::Claude, &shell("sh"), "", false, "-c");
             let log = dir.path().join("state.log");
 
             let first = env(dir.path(), "/apps/one/malakt-mahoz");
@@ -808,7 +926,7 @@ esac
         #[test]
         fn nothing_happens_without_claude() {
             let dir = tempfile::tempdir().unwrap();
-            let steps = steps_with(&shell("sh"), "", false, "-c");
+            let steps = steps_with(Agent::Claude, &shell("sh"), "", false, "-c");
             let mut env = env(dir.path(), "/apps/malakt-mahoz");
             env[0].1 = "/usr/bin:/bin".into();
             if std::path::Path::new("/usr/bin/claude").exists() {
@@ -821,7 +939,7 @@ esac
         fn a_failed_registration_carries_the_reason() {
             let dir = tempfile::tempdir().unwrap();
             fake_claude(dir.path());
-            let steps = steps_with(&shell("sh"), "", false, "-c");
+            let steps = steps_with(Agent::Claude, &shell("sh"), "", false, "-c");
             let mut env = env(dir.path(), "/apps/malakt-mahoz");
             env.push(("FAKE_FAIL".into(), "1".into()));
             assert_eq!(register(&steps, &env), Err("う人間中で一番獰".to_owned()));
