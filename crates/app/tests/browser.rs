@@ -3909,6 +3909,50 @@ fn an_artifact_is_written_beside_its_page_here(cx: &mut TestAppContext, spot: Sh
     assert_eq!(reloads(&fake), 1, "{spot:?}");
     assert_eq!(saved(cx), before, "{spot:?}");
 
+    let shown = malakt_mahoz::artifact::page_url(&made);
+    let tab_shows = |on: &mut TestAppContext| {
+        terms(on, |t| {
+            t.page(tab).map(|p| (p.label().to_string(), p.busy()))
+        })
+    };
+    world.send(tab, Event::Title("p5tj2xnc".into()));
+    world.send(
+        tab,
+        Event::Load {
+            done: true,
+            url: shown.clone(),
+        },
+    );
+    pump(cx, &mut on);
+    world.send(
+        tab,
+        Event::Load {
+            done: false,
+            url: shown.clone(),
+        },
+    );
+    world.send(tab, Event::Title(String::new()));
+    pump(cx, &mut on);
+    assert_eq!(
+        tab_shows(&mut on),
+        Some(("p5tj2xnc".to_owned(), false)),
+        "{spot:?}"
+    );
+    world.send(tab, Event::Title("p5tj2xnc".into()));
+    world.send(
+        tab,
+        Event::Load {
+            done: true,
+            url: shown,
+        },
+    );
+    pump(cx, &mut on);
+    assert_eq!(
+        tab_shows(&mut on),
+        Some(("p5tj2xnc".to_owned(), false)),
+        "{spot:?}"
+    );
+
     set_artifact_body(cx, &frame, "<section><malakt-slot></malakt-slot></section>");
     pump(cx, &mut on);
     let seen = reloads(&fake);

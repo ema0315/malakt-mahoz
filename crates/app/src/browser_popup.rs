@@ -404,7 +404,7 @@ impl Render for PopupView {
             (
                 p.label(),
                 p.can_back,
-                p.loading,
+                p.busy(),
                 p.url.clone(),
                 ZoomBadge::of(p),
                 p.error.clone(),

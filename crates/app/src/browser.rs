@@ -422,6 +422,8 @@ pub struct Page {
     pub(crate) reader: Option<Instant>,
     pub(crate) artifact_at: Option<(String, Option<i64>)>,
     pub edit: Option<edit::PageEdit>,
+    rereading: bool,
+    untitled: bool,
     pub(crate) engine: Option<Rc<dyn Engine>>,
     pub(crate) opened: Option<u64>,
     pub(crate) window: Option<WindowId>,
@@ -488,6 +490,8 @@ pub struct PageShown {
     opened: Option<u64>,
     #[serde(default)]
     edit: Option<edit::PageEdit>,
+    #[serde(default)]
+    rereading: bool,
 }
 
 impl Page {
@@ -513,7 +517,12 @@ impl Page {
             },
             opened: self.opened,
             edit: self.edit.clone(),
+            rereading: self.rereading,
         })
+    }
+
+    pub fn busy(&self) -> bool {
+        self.loading && !self.rereading
     }
 
     pub(crate) fn elsewhere(&self, here: WindowId, me: u64) -> bool {
@@ -533,6 +542,7 @@ impl Page {
         let rewritten =
             edit::unsaved_of(self.edit.as_ref()) != edit::unsaved_of(shown.edit.as_ref());
         self.edit = shown.edit;
+        self.rereading = shown.rereading;
         self.url = shown.url;
         self.title = shown.title;
         self.loading = shown.loading;
@@ -564,6 +574,8 @@ impl Page {
             reader: None,
             artifact_at: None,
             edit: None,
+            rereading: false,
+            untitled: false,
             engine: None,
             opened: None,
             window: None,
@@ -2334,6 +2346,14 @@ impl Terms {
             Event::Load { done, url } => {
                 page.forget_shot();
                 page.loading = !done;
+                let again = page.title.is_some()
+                    && crate::artifact::id_in(&page.url).is_some()
+                    && (url.is_empty()
+                        || crate::artifact::id_in(&url) == crate::artifact::id_in(&page.url));
+                page.rereading = !done && again;
+                if done && std::mem::take(&mut page.untitled) {
+                    page.title = None;
+                }
                 if !url.is_empty() {
                     page.url = url;
                 }
@@ -2351,7 +2371,12 @@ impl Terms {
             }
             Event::Title(title) => {
                 let title = title.trim();
-                page.title = (!title.is_empty()).then(|| title.to_owned().into());
+                page.untitled = title.is_empty()
+                    && page.title.is_some()
+                    && crate::artifact::id_in(&page.url).is_some();
+                if !page.untitled {
+                    page.title = (!title.is_empty()).then(|| title.to_owned().into());
+                }
             }
             Event::Focused => {
                 page.focused = true;
@@ -4870,7 +4895,7 @@ impl Render for BrowserPane {
                     p.id,
                     p.url.clone(),
                     p.title.clone(),
-                    p.loading,
+                    p.busy(),
                     (p.can_back, p.can_forward),
                     p.error.clone(),
                     elsewhere,

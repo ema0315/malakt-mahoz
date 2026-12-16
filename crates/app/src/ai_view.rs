@@ -7359,7 +7359,7 @@ impl AiPane {
                         ("browser-tab", id as usize),
                         "globe",
                         page.label(),
-                        page.loading,
+                        page.busy(),
                     ),
                     None => continue,
                 },
