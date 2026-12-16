@@ -1161,7 +1161,15 @@ impl Terms {
             return;
         };
         self.registered.insert(profile.id.clone());
-        let steps = crate::mcp_register::steps(profile, exe, cfg!(windows));
+        let steps: Vec<_> = crate::mcp_register::Agent::ALL
+            .into_iter()
+            .map(|agent| {
+                (
+                    agent,
+                    crate::mcp_register::steps(agent, profile, exe, cfg!(windows)),
+                )
+            })
+            .collect();
         let (profile, exe, env) = (profile.clone(), exe.clone(), env.to_vec());
         let name = profile.name.clone();
         cx.spawn(async move |this, cx| {
@@ -1172,8 +1180,10 @@ impl Terms {
                         return vec![format!("malakt-mahoz コマンド: {reason}")];
                     }
                     let mut failed = Vec::new();
-                    if let Err(reason) = crate::mcp_register::register(&steps, &env) {
-                        failed.push(format!("Claude Code: {reason}"));
+                    for (agent, steps) in &steps {
+                        if let Err(reason) = crate::mcp_register::register(steps, &env) {
+                            failed.push(format!("{}: {reason}", agent.label()));
+                        }
                     }
                     let home = dirs::home_dir();
                     if let Err(reason) =

@@ -114,6 +114,9 @@ pub fn quitting(cx: &mut App) {
         terms.0.clone().update(cx, |terms, cx| terms.close_all(cx));
     }
     crate::ai::kill_all(cx);
+    if !malakt_ai::shell::wait_for_wsl_ends(malakt_ai::shell::WSL_ENDING_WAIT) {
+        eprintln!("WSL の中で動いていたプロセスが止まり切る前にアプリを閉じます");
+    }
     crate::ai::clear_staged(cx);
     let _held = crate::mcp::quitting();
     cx.default_global::<Sessions>().quitting = true;
