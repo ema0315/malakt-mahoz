@@ -453,19 +453,22 @@ mod tests {
         .unwrap();
 
         assert_eq!(out["path"], json!(dir.display().to_string()));
+        assert_eq!(out.get("wsl_path"), list(&dir).get("wsl_path"));
         assert_eq!(out["written"], 7);
         assert_eq!(out["unchanged"], 0);
         let page_dir = dir.join("artifacts").join(page["id"].as_str().unwrap());
         assert_eq!(
             out["artifacts"][0],
-            json!({
-                "path": page_dir.display().to_string(),
-                "id": page["id"],
-                "title": "q7xk2mvp",
-                "kind": "html",
-                "index": "index.html",
-                "files": ["assets/y9fz3wqd.js"],
-            })
+            placed(
+                &page_dir,
+                json!({
+                    "id": page["id"],
+                    "title": "q7xk2mvp",
+                    "kind": "html",
+                    "index": "index.html",
+                    "files": ["assets/y9fz3wqd.js"],
+                })
+            )
         );
         assert_eq!(
             std::fs::read_to_string(page_dir.join("index.html")).unwrap(),
@@ -495,18 +498,18 @@ mod tests {
         assert_eq!(read(&out["attachments"][0]["path"]), "何でも薄暗い");
         assert_eq!(
             out["inputs"],
-            json!([{
-                "path": dir.join("inputs").join("2.md").display().to_string(),
-                "attached": [{"path": source.display().to_string()}],
-            }])
+            json!([placed(
+                &dir.join("inputs").join("2.md"),
+                json!({"attached": [Value::Object(place(&source))]})
+            )])
         );
         assert_eq!(read(&out["inputs"][0]["path"]), "名前はまだ無い。\n");
         assert_eq!(
             out["texts"],
-            json!([{
-                "path": dir.join("texts").join("p5tj2xnc.md").display().to_string(),
-                "name": "p5tj2xnc.md",
-            }])
+            json!([placed(
+                &dir.join("texts").join("p5tj2xnc.md"),
+                json!({"name": "p5tj2xnc.md"})
+            )])
         );
         assert_eq!(read(&out["texts"][0]["path"]), "じめじめした所で");
     }
@@ -615,10 +618,10 @@ mod tests {
 
         assert_eq!(
             run(&mut store, &here, &[], &json!({"action": "list"})).unwrap(),
-            json!({
-                "path": here.display().to_string(),
-                "files": [{"path": staged.display().to_string(), "size": 24}],
-            })
+            placed(
+                &here,
+                json!({"files": [placed(&staged, json!({"size": 24}))]})
+            )
         );
         assert_eq!(
             run(&mut store, &here, &[], &json!({"action": "remove"})).unwrap(),
