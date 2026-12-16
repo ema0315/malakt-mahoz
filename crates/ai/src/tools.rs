@@ -459,6 +459,23 @@ fn artifact_id(text: &str) -> Option<&str> {
     (!id.is_empty()).then_some(id)
 }
 
+fn blank(value: &Value) -> bool {
+    match value {
+        Value::Null => true,
+        Value::String(text) => text.trim().is_empty(),
+        Value::Array(items) => items.is_empty(),
+        Value::Object(fields) => fields.is_empty(),
+        Value::Bool(_) | Value::Number(_) => false,
+    }
+}
+
+fn empties_parts_only(args: &Value) -> bool {
+    args.get("parts").is_some_and(Value::is_array)
+        && args
+            .as_object()
+            .is_some_and(|all| all.iter().all(|(key, value)| key == "id" || blank(value)))
+}
+
 fn artifact_wiring(args: &Value) -> Result<Option<ArtifactWiring>, String> {
     let frame = optional(args, "frame").and_then(artifact_id);
     let parts = match args.get("parts") {
@@ -3241,7 +3258,18 @@ pub fn execute(
             let id = required(args, "id")?;
             let folder = optional(args, "folder").filter(|f| !f.trim().is_empty());
             let edits = artifact_edits(args)?;
-            let wiring = artifact_wiring(args)?;
+            let wiring = match artifact_wiring(args)? {
+                None if empties_parts_only(args)
+                    && store.artifact(id).map_err(core)?.kind
+                        == malakt_core::artifact::Kind::Composed =>
+                {
+                    Some(ArtifactWiring {
+                        frame: None,
+                        parts: Some(Vec::new()),
+                    })
+                }
+                wiring => wiring,
+            };
             let content = optional(args, "content").filter(|c| {
                 (folder.is_none() && edits.is_none() && wiring.is_none()) || !c.is_empty()
             });
@@ -5201,7 +5229,7 @@ mod tests {
         run(
             &mut store,
             "update_artifact",
-            json!({"id": id, "title": "n4tb7xsc"}),
+            json!({"id": id, "title": "n4tb7xsc", "frame": "", "parts": []}),
         );
         let read = run(&mut store, "get_artifact", json!({"id": id}));
         assert_eq!(read["title"], "n4tb7xsc");
@@ -5232,6 +5260,18 @@ mod tests {
             .artifact_page(plain["id"].as_str().unwrap())
             .unwrap()
             .contains("<main><h1>名前はまだ無い。</h1><p>どこで生れたか</p></main>"));
+
+        run(
+            &mut store,
+            "update_artifact",
+            json!({"id": id, "title": "", "content": "", "parts": []}),
+        );
+        let bare = run(&mut store, "get_artifact", json!({"id": id}));
+        assert_eq!(bare["title"], "n4tb7xsc");
+        assert_eq!(bare["frame"]["id"], frame["id"]);
+        assert_eq!(bare["parts"], json!([]));
+        let page = store.artifact_page(id).unwrap();
+        assert!(page.contains("<header></header>"), "{page}");
 
         for tool in ["create_artifact", "update_artifact"] {
             let tool = definitions().into_iter().find(|t| t.name == tool).unwrap();

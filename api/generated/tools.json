@@ -1431,7 +1431,7 @@
               ],
               "additionalProperties": false
             },
-            "description": "組み合わせのアーティファクトの部品を、この並びに入れ替える"
+            "description": "組み合わせのアーティファクトの部品を、この並びに入れ替える。id と空の parts だけを渡すと、部品をすべて外す"
           },
           "task_id": {
             "type": "string",
