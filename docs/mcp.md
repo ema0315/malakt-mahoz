@@ -80,7 +80,7 @@ Windows のアプリは、起動のときに黒い窓を出さないように作
 | `issue_ticket` / `revoke_tickets` | 完了チケットを発行する、取り消す |
 | `create_workspace` / `update_workspace` / `delete_workspace` | ワークスペースを作る、名前を変える・移す・並べ替える、削除する |
 | `get_workspace_settings` / `update_workspace_settings` | ワークスペースの基準日、タスクを追加したときに入る値、ターミナルのフォルダー |
-| `list_ai_rules` / `create_ai_rule` / `update_ai_rule` / `delete_ai_rule` | AI のルール（グローバルと、ワークスペースごと）を読む、足す、変える、削除する。サーバーの説明で、有効なルールに従うよう伝えている |
+| `list_ai_rules` / `create_ai_rule` / `update_ai_rule` / `delete_ai_rule` / `restore_default_ai_rules` | AI のルール（グローバルと、ワークスペースごと）を読む、足す、変える、削除する、削除した既定のルールを戻す。サーバーの説明で、有効なルールに従うよう伝えている |
 | `list_artifacts` / `get_artifact` / `create_artifact` / `update_artifact` / `delete_artifact` | アーティファクト（アプリ内ブラウザで開く 1 枚のページ。HTML・Markdown・ほかのアーティファクトの組み合わせ）を読む、作る、変える、削除する。結果の `link` を説明やコメントに書くと、押すとページを開くチップになる |
 | `create_person` / `update_person` / `delete_person` | 担当者を作る、名前・メモ・使うワークスペースを変える、削除する。`create_person` に `workspace_id` を渡すと、そのワークスペースの担当者になる |
 | `list_categories` / `list_notices` / `mark_notices_read` | ラベルの一覧（ラベルはワークスペースごと。`workspace_id` を省くと、いちばん上のワークスペースごとに分けて返す）、通知の一覧、通知を既読にする |

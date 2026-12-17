@@ -143,7 +143,8 @@ fn plan_work_and_move_to_another_device() {
     assert_eq!(b.comments(&desk.id).unwrap(), a.comments(&desk.id).unwrap());
     assert_eq!(b.changes(&desk.id).unwrap(), a.changes(&desk.id).unwrap());
     assert_eq!(b.workspace_path(&venue.id).unwrap().len(), 2);
-    assert_eq!(b.ai_rules(None).unwrap(), vec![global]);
+    assert_eq!(b.ai_rules(None).unwrap(), a.ai_rules(None).unwrap());
+    assert_eq!(b.ai_rules(None).unwrap().last(), Some(&global));
     assert_eq!(
         b.ai_rules(Some(&venue.id)).unwrap(),
         a.ai_rules(Some(&venue.id)).unwrap()

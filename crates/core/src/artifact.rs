@@ -346,19 +346,12 @@ pub fn read_file_from(
     id: &str,
     part: Option<&str>,
     file: &str,
-    unsaved: Unsaved,
 ) -> Result<Option<Vec<u8>>> {
-    file_in(&read_only(path)?, id, part, file, unsaved)
+    file_in(&read_only(path)?, id, part, file)
 }
 
-fn file_in(
-    conn: &Connection,
-    id: &str,
-    part: Option<&str>,
-    file: &str,
-    unsaved: Unsaved,
-) -> Result<Option<Vec<u8>>> {
-    served_file(conn, &shown_part(conn, id, part, unsaved)?, file)
+fn file_in(conn: &Connection, id: &str, part: Option<&str>, file: &str) -> Result<Option<Vec<u8>>> {
+    served_file(conn, &shown_part(conn, id, part)?, file)
 }
 
 fn read_file(conn: &Connection, id: &str, file: &str) -> Result<Option<Vec<u8>>> {
@@ -525,12 +518,10 @@ fn found(conn: &Connection, id: &str) -> Result<Option<Artifact>> {
 }
 
 pub fn page_from(path: &std::path::Path, id: &str) -> Result<String> {
-    page_over(path, id, None, &|_| None)
+    page_over(path, id, None)
 }
 
-pub type Unsaved<'a> = &'a dyn Fn(&str) -> Option<String>;
-
-fn part_ids(conn: &Connection, id: &str, unsaved: Unsaved) -> Result<Vec<Id>> {
+fn part_ids(conn: &Connection, id: &str) -> Result<Vec<Id>> {
     let mut parts: Vec<Id> = Vec::new();
     let mut seen: Vec<Id> = Vec::new();
     let mut waiting = std::collections::VecDeque::from([id.to_owned()]);
@@ -541,9 +532,8 @@ fn part_ids(conn: &Connection, id: &str, unsaved: Unsaved) -> Result<Vec<Id>> {
         if held.kind != Kind::Composed || seen.iter().any(|known| same_id(known, &held.id)) {
             continue;
         }
-        let made = unsaved(&held.id).or(held.made);
         seen.push(held.id);
-        let Some(Ok(made)) = made.as_deref().map(Composition::parse) else {
+        let Some(Ok(made)) = held.made.as_deref().map(Composition::parse) else {
             continue;
         };
         waiting.extend(made.ids().cloned());
@@ -556,11 +546,11 @@ fn part_ids(conn: &Connection, id: &str, unsaved: Unsaved) -> Result<Vec<Id>> {
     Ok(parts)
 }
 
-fn shown_part(conn: &Connection, id: &str, part: Option<&str>, unsaved: Unsaved) -> Result<String> {
+fn shown_part(conn: &Connection, id: &str, part: Option<&str>) -> Result<String> {
     let Some(part) = part else {
         return Ok(id.to_owned());
     };
-    part_ids(conn, id, unsaved)?
+    part_ids(conn, id)?
         .into_iter()
         .find(|held| same_id(held, part))
         .ok_or_else(|| Error::NotFound(format!("アーティファクト {id} の部品 {part}")))
@@ -573,23 +563,59 @@ fn read_only(path: &std::path::Path) -> Result<Connection> {
     )?)
 }
 
-pub fn page_over(
-    path: &std::path::Path,
-    id: &str,
-    part: Option<&str>,
-    unsaved: Unsaved,
-) -> Result<String> {
-    page_in(&read_only(path)?, id, part, unsaved)
+pub fn page_over(path: &std::path::Path, id: &str, part: Option<&str>) -> Result<String> {
+    page_in(&read_only(path)?, id, part)
 }
 
-fn page_in(conn: &Connection, id: &str, part: Option<&str>, unsaved: Unsaved) -> Result<String> {
-    let id = shown_part(conn, id, part, unsaved)?;
-    let shelf = |id: &str| {
-        Ok(found(conn, id)?.map(|saved| match unsaved(&saved.id) {
-            Some(body) => Artifact { body, ..saved },
-            None => saved,
-        }))
-    };
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Editing {
+    pub id: Id,
+    pub title: String,
+    pub kind: Kind,
+    pub at: i64,
+    pub whole: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Wrote {
+    Blocks(Vec<crate::direct::Piece>),
+    Html(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirectEdit {
+    pub id: Id,
+    pub at: i64,
+    pub wrote: Wrote,
+}
+
+pub fn editing_from(path: &std::path::Path, id: &str) -> Result<Editing> {
+    editing_in(&read_only(path)?, id)
+}
+
+fn editing_in(conn: &Connection, id: &str) -> Result<Editing> {
+    let shown = read(conn, id)?;
+    Ok(Editing {
+        whole: is_document(&shown.body),
+        id: shown.id,
+        title: shown.title,
+        kind: shown.kind,
+        at: shown.updated_at,
+    })
+}
+
+pub fn direct_from(path: &std::path::Path, id: &str) -> Result<String> {
+    direct_in(&read_only(path)?, id)
+}
+
+fn direct_in(conn: &Connection, id: &str) -> Result<String> {
+    let shelf = |id: &str| found(conn, id);
+    whole(&shelf, &read(conn, id)?, &mut Vec::new(), Views::Direct)
+}
+
+fn page_in(conn: &Connection, id: &str, part: Option<&str>) -> Result<String> {
+    let id = shown_part(conn, id, part)?;
+    let shelf = |id: &str| found(conn, id);
     let shown = shelf(&id)?.ok_or_else(|| Error::NotFound(format!("アーティファクト {id}")))?;
     page(&shelf, &shown)
 }
@@ -711,38 +737,65 @@ impl Store {
     }
 
     pub fn artifact_has_part(&self, id: &str, part: &str) -> Result<bool> {
-        Ok(part_ids(&self.conn, id, &|_| None)?
+        Ok(part_ids(&self.conn, id)?
             .iter()
             .any(|held| same_id(held, part)))
     }
 
-    pub fn artifact_part_page(&self, id: &str, part: &str, unsaved: Unsaved) -> Result<String> {
-        page_in(&self.conn, id, Some(part), unsaved)
+    pub fn artifact_part_page(&self, id: &str, part: &str) -> Result<String> {
+        page_in(&self.conn, id, Some(part))
     }
 
-    pub fn artifact_part_file(
-        &self,
-        id: &str,
-        part: &str,
-        path: &str,
-        unsaved: Unsaved,
-    ) -> Result<Option<Vec<u8>>> {
-        file_in(&self.conn, id, Some(part), path, unsaved)
+    pub fn artifact_part_file(&self, id: &str, part: &str, path: &str) -> Result<Option<Vec<u8>>> {
+        file_in(&self.conn, id, Some(part), path)
     }
 
-    pub fn artifact_sources(&self, id: &str) -> Result<Vec<Artifact>> {
-        let shown = self.artifact(id)?;
-        let mut sources = Vec::new();
-        for (inside, _) in tree(&self.conn, &shown.id)? {
-            sources.extend(found(&self.conn, &inside)?);
+    pub fn artifact_editing(&self, id: &str) -> Result<Editing> {
+        editing_in(&self.conn, id)
+    }
+
+    pub fn artifact_direct_page(&self, id: &str) -> Result<String> {
+        direct_in(&self.conn, id)
+    }
+
+    pub fn save_direct(&mut self, page: &str, edits: &[DirectEdit]) -> Result<Vec<Artifact>> {
+        let mut patches = Vec::with_capacity(edits.len());
+        for edit in edits {
+            if !same_id(&edit.id, page) && !self.artifact_has_part(page, &edit.id)? {
+                return Err(Error::Invalid(
+                    "このページの部品ではないので、書けません".into(),
+                ));
+            }
+            let now = self.artifact(&edit.id)?;
+            if now.updated_at != edit.at {
+                return Err(Error::Invalid(format!(
+                    "「{}」が、書いている間にほかの場所で書き換えられました",
+                    now.title
+                )));
+            }
+            let body = match (&edit.wrote, now.kind) {
+                (Wrote::Blocks(pieces), Kind::Markdown) => {
+                    crate::direct::rewritten(&now.body, pieces)?
+                }
+                (Wrote::Html(html), Kind::Html) => html.clone(),
+                _ => {
+                    return Err(Error::Invalid(format!(
+                        "「{}」は、ページの上では書き換えられません",
+                        now.title
+                    )))
+                }
+            };
+            let patch = Patch {
+                body: Some(body),
+                ..Default::default()
+            };
+            patches.push((now.id, patch));
         }
-        sources.sort_by_key(|source| match source.kind {
-            Kind::Markdown => 0,
-            Kind::Html => 1,
-            Kind::Composed => 2,
-        });
-        sources.push(shown);
-        Ok(sources)
+        let patches: Vec<(&str, &Patch)> = patches
+            .iter()
+            .map(|(id, patch)| (id.as_str(), patch))
+            .collect();
+        self.update_artifacts(&patches)
     }
 
     pub fn artifact_served_file(&self, id: &str, path: &str) -> Result<Option<Vec<u8>>> {
@@ -1371,6 +1424,7 @@ struct Pack<'a> {
 #[derive(Clone, Copy)]
 enum Views<'a> {
     Served,
+    Direct,
     Packed(&'a Pack<'a>, &'a str),
 }
 
@@ -1378,7 +1432,7 @@ const VIEW_STYLE: &str = "border:0;width:100%;height:100%;display:block";
 
 fn view(shelf: Shelf, part: &Artifact, above: &mut Vec<Id>, views: Views) -> Result<String> {
     let source = match views {
-        Views::Served => format!("src=\"{}\"", part_path(&part.id)),
+        Views::Served | Views::Direct => format!("src=\"{}\"", part_path(&part.id)),
         Views::Packed(pack, under) => {
             let beside = (pack.beside)(&part.id)?;
             let folder = format!("{PACKED_PARTS}{}/", part.id.to_ascii_lowercase());
@@ -1403,6 +1457,37 @@ fn view(shelf: Shelf, part: &Artifact, above: &mut Vec<Id>, views: Views) -> Res
         part.id,
         escape(&part.title)
     ))
+}
+
+pub const EDITED: &str = "data-malakt-edit";
+
+fn is_document(body: &str) -> bool {
+    let lower = body.to_ascii_lowercase();
+    ["<!doctype", "<html", "<head", "<body"]
+        .iter()
+        .any(|name| tag(&lower, name).is_some())
+}
+
+fn editable(views: Views, part: &Artifact) -> Option<String> {
+    let inner = match (views, part.kind) {
+        (Views::Direct, Kind::Markdown) => crate::direct::editable(&part.body)?,
+        (Views::Direct, Kind::Html) if !is_document(&part.body) => part.body.clone(),
+        _ => return None,
+    };
+    Some(format!(
+        "<div {EDITED}=\"{}\" data-kind=\"{}\" data-at=\"{}\">{inner}</div>",
+        part.id,
+        part.kind.as_str(),
+        part.updated_at
+    ))
+}
+
+fn direct_html(artifact: &Artifact) -> String {
+    if is_document(&artifact.body) {
+        artifact.body.clone()
+    } else {
+        format!("<!doctype html><meta charset=\"utf-8\">{}", artifact.body)
+    }
 }
 
 fn fragment(
@@ -1457,7 +1542,10 @@ fn composed(
     for part in &made.parts {
         let html = match inner(shelf, &part.id, above)? {
             Ok(found) if paged.contains(&part.slot) => view(shelf, &found, above, views)?,
-            Ok(found) => fragment(shelf, &found, above, views)?,
+            Ok(found) => match editable(views, &found) {
+                Some(html) => html,
+                None => fragment(shelf, &found, above, views)?,
+            },
             Err(lost) => lost,
         };
         parts.push((part.slot.as_str(), html));
@@ -1474,7 +1562,11 @@ fn composed(
 
 fn whole(shelf: Shelf, artifact: &Artifact, above: &mut Vec<Id>, views: Views) -> Result<String> {
     Ok(match artifact.kind {
-        Kind::Markdown => shell(&title_tag(&artifact.title), &markdown_html(&artifact.body)),
+        Kind::Markdown => shell(
+            &title_tag(&artifact.title),
+            &editable(views, artifact).unwrap_or_else(|| markdown_html(&artifact.body)),
+        ),
+        Kind::Html if matches!(views, Views::Direct) => direct_html(artifact),
         Kind::Html => html_page(artifact),
         Kind::Composed => retitled(&composed(shelf, artifact, above, views)?, &artifact.title),
     })
@@ -1947,27 +2039,18 @@ mod tests {
             )
         );
         let alone = store.artifact_page(&game.id).unwrap();
+        assert_eq!(store.artifact_part_page(&made.id, &game.id).unwrap(), alone);
         assert_eq!(
-            store
-                .artifact_part_page(&made.id, &game.id, &|_| None)
-                .unwrap(),
+            page_over(&path, &made.id, Some(&game.id.to_lowercase())).unwrap(),
             alone
         );
         assert_eq!(
-            page_over(&path, &made.id, Some(&game.id.to_lowercase()), &|_| None).unwrap(),
-            alone
-        );
-        let draft = |id: &str| (id == game.id).then(|| "<p>名前はまだ無い。</p>".to_owned());
-        assert!(page_over(&path, &made.id, Some(&game.id), &draft)
-            .unwrap()
-            .contains("<p>名前はまだ無い。</p>"));
-        assert_eq!(
-            read_file_from(&path, &made.id, Some(&game.id), "y9fz3wqd.js", &|_| None).unwrap(),
+            read_file_from(&path, &made.id, Some(&game.id), "y9fz3wqd.js").unwrap(),
             Some(b"let a = 1;".to_vec())
         );
         assert_eq!(
             store
-                .artifact_part_file(&made.id, &game.id, "y9fz3wqd.js", &|_| None)
+                .artifact_part_file(&made.id, &game.id, "y9fz3wqd.js")
                 .unwrap(),
             Some(b"let a = 1;".to_vec())
         );
@@ -1975,7 +2058,7 @@ mod tests {
         for outside in [&frame.id, &made.id] {
             assert!(!store.artifact_has_part(&made.id, outside).unwrap());
             assert!(matches!(
-                store.artifact_part_page(&made.id, outside, &|_| None),
+                store.artifact_part_page(&made.id, outside),
                 Err(Error::NotFound(_))
             ));
         }
@@ -1998,50 +2081,6 @@ mod tests {
                 (format!("{folder}y9fz3wqd.js"), b"let a = 1;".to_vec()),
             ]
         );
-    }
-
-    #[test]
-    fn a_part_wired_while_writing_shows_as_its_own_page_before_it_is_saved() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("data.sqlite3");
-        let mut store = Store::open(&path).unwrap();
-        let layout = "<body><malakt-slot as=\"page\"></malakt-slot></body>";
-        let frame = store
-            .create_artifact(None, "q7xk2mvp", Kind::Html, layout)
-            .unwrap();
-        let first = store
-            .create_artifact(None, "w3n8c5rd", Kind::Html, "<p>吾輩は猫である。</p>")
-            .unwrap();
-        let second = store
-            .create_artifact_with_files(
-                None,
-                "t6rc1vbn",
-                Kind::Html,
-                "<p>名前はまだ無い。</p>",
-                &[("y9fz3wqd.js".into(), b"let a = 1;".to_vec())],
-            )
-            .unwrap();
-        let body = wired(Some(&frame.id), &[("main", &first.id)]);
-        let made = store
-            .create_artifact(None, "p5tj2xnc", Kind::Composed, &body)
-            .unwrap();
-
-        let saved = page_over(&path, &made.id, Some(&second.id), &|_| None);
-        assert!(matches!(saved, Err(Error::NotFound(_))));
-
-        let rewired = wired(Some(&frame.id), &[("main", &second.id)]);
-        let draft = |id: &str| (id == made.id).then(|| rewired.clone());
-        let outer = page_over(&path, &made.id, None, &draft).unwrap();
-        assert!(outer.contains(&part_path(&second.id)), "{outer}");
-        assert_eq!(
-            page_over(&path, &made.id, Some(&second.id), &draft).unwrap(),
-            store.artifact_page(&second.id).unwrap()
-        );
-        assert_eq!(
-            read_file_from(&path, &made.id, Some(&second.id), "y9fz3wqd.js", &draft).unwrap(),
-            Some(b"let a = 1;".to_vec())
-        );
-        assert_eq!(store.artifact(&made.id).unwrap(), made);
     }
 
     #[test]
@@ -2233,46 +2272,143 @@ mod tests {
     }
 
     #[test]
-    fn a_page_shows_what_is_being_written_before_it_is_saved() {
-        let dir = std::env::temp_dir().join(format!("malakt-artifact-{}", new_id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("data.sqlite3");
-        let mut store = Store::open(&path).unwrap();
+    fn a_page_is_rewritten_where_it_is_shown_and_saved_into_what_it_was_made_from() {
+        use crate::direct::Piece;
+        let mut store = Store::open_in_memory().unwrap();
+        let written = "# 吾輩は猫である\n\n名前はまだ無い。\n";
+        let text = store
+            .create_artifact(None, "w3n8c5rd", Kind::Markdown, written)
+            .unwrap();
+        let side = store
+            .create_artifact(None, "t6rc1vbn", Kind::Html, "<p>どこで生れたか</p>")
+            .unwrap();
         let frame = store
             .create_artifact(None, "q7xk2mvp", Kind::Html, FRAME)
-            .unwrap();
-        let text = store
-            .create_artifact(None, "w3n8c5rd", Kind::Markdown, "# 吾輩は猫である。")
             .unwrap();
         let made = store
             .create_artifact(
                 None,
                 "p5tj2xnc",
                 Kind::Composed,
-                &wired(Some(&frame.id), &[("main", &text.id)]),
+                &wired(Some(&frame.id), &[("main", &text.id), ("side", &side.id)]),
             )
             .unwrap();
+        let line = written.find("名前").unwrap();
+        let blocks = format!(
+            "<h1 data-md=\"0-{}\">吾輩は猫である</h1>\n<p data-md=\"{line}-{}\">名前はまだ無い。</p>",
+            line - 2,
+            written.len() - 1
+        );
+        let region = |part: &Artifact, inner: &str| {
+            format!(
+                "<div data-malakt-edit=\"{}\" data-kind=\"{}\" data-at=\"{}\">{inner}</div>",
+                part.id,
+                part.kind.as_str(),
+                part.updated_at
+            )
+        };
 
-        let sources = store.artifact_sources(&made.id).unwrap();
-        let titles: Vec<&str> = sources.iter().map(|a| a.title.as_str()).collect();
-        assert_eq!(titles, ["w3n8c5rd", "q7xk2mvp", "p5tj2xnc"]);
-        assert_eq!(store.artifact_sources(&text.id).unwrap(), [text.clone()]);
-
-        let unsaved = |id: &str| (id == text.id).then(|| "# 名前はまだ無い。".to_owned());
-        let composed = page_over(&path, &made.id, None, &unsaved).unwrap();
+        let alone = store.artifact_direct_page(&text.id).unwrap();
         assert!(
-            composed.contains("<article><h1>名前はまだ無い。</h1>"),
-            "{composed}"
+            alone.contains(&format!("<main>{}</main>", region(&text, &blocks))),
+            "{alone}"
         );
-        let alone = page_over(&path, &text.id, None, &unsaved).unwrap();
-        assert!(alone.contains("<h1>名前はまだ無い。</h1>"), "{alone}");
+        assert!(!store.artifact_page(&text.id).unwrap().contains("data-md"));
+        let shown = store.artifact_direct_page(&made.id).unwrap();
+        assert!(
+            shown.contains(&format!("<article>{}</article>", region(&text, &blocks))),
+            "{shown}"
+        );
+        let beside = region(&side, "<p>どこで生れたか</p>");
+        assert!(
+            shown.contains(&format!("<header>{beside}</header>")),
+            "{shown}"
+        );
         assert_eq!(
-            page_from(&path, &made.id).unwrap(),
-            store.artifact_page(&made.id).unwrap()
+            store.artifact_editing(&made.id).unwrap(),
+            Editing {
+                id: made.id.clone(),
+                title: "p5tj2xnc".into(),
+                kind: Kind::Composed,
+                at: made.updated_at,
+                whole: false,
+            }
         );
+        assert!(store.artifact_editing(&frame.id).unwrap().whole);
+        assert_eq!(store.artifact_direct_page(&frame.id).unwrap(), FRAME);
+        assert_eq!(
+            store.artifact_direct_page(&side.id).unwrap(),
+            "<!doctype html><meta charset=\"utf-8\"><p>どこで生れたか</p>"
+        );
+
+        let kept = vec![
+            Piece::Keep(0, line - 2),
+            Piece::Keep(line, written.len() - 1),
+        ];
+        let edit = |part: &Artifact, wrote: Wrote| DirectEdit {
+            id: part.id.clone(),
+            at: part.updated_at,
+            wrote,
+        };
+        let untouched = [edit(&text, Wrote::Blocks(kept.clone()))];
+        assert_eq!(
+            store.save_direct(&made.id, &untouched).unwrap(),
+            [text.clone()]
+        );
+
+        let typed = vec![
+            kept[0].clone(),
+            Piece::Html("<p>名前は<b>まだ</b>無い。</p>".into()),
+        ];
+        let stale = DirectEdit {
+            at: side.updated_at - 1,
+            ..edit(&side, Wrote::Html("<p>とんと見当がつかぬ</p>".into()))
+        };
+        let both = [edit(&text, Wrote::Blocks(typed.clone())), stale.clone()];
+        assert!(matches!(
+            store.save_direct(&made.id, &both),
+            Err(Error::Invalid(_))
+        ));
         assert_eq!(store.artifact(&text.id).unwrap(), text);
-        drop(store);
-        std::fs::remove_dir_all(&dir).unwrap();
+        let elsewhere = [edit(&text, Wrote::Blocks(typed.clone()))];
+        assert!(matches!(
+            store.save_direct(&frame.id, &elsewhere),
+            Err(Error::Invalid(_))
+        ));
+        assert_eq!(store.artifact(&text.id).unwrap(), text);
+
+        store.undo_mark().unwrap();
+        let fresh = DirectEdit {
+            at: side.updated_at,
+            ..stale
+        };
+        let both = [edit(&text, Wrote::Blocks(typed)), fresh];
+        store.save_direct(&made.id, &both).unwrap();
+        store.undo_mark().unwrap();
+        assert_eq!(
+            store.artifact(&text.id).unwrap().body,
+            "# 吾輩は猫である\n\n名前は**まだ**無い。\n"
+        );
+        assert_eq!(
+            store.artifact(&side.id).unwrap().body,
+            "<p>とんと見当がつかぬ</p>"
+        );
+        let page = store.artifact_page(&made.id).unwrap();
+        assert!(page.contains("<strong>まだ</strong>"), "{page}");
+        assert!(
+            page.contains("<header><p>とんと見当がつかぬ</p></header>"),
+            "{page}"
+        );
+        assert!(store.undo().unwrap());
+        assert_eq!(store.artifact(&text.id).unwrap().body, written);
+        assert_eq!(
+            store.artifact(&side.id).unwrap().body,
+            "<p>どこで生れたか</p>"
+        );
+
+        let whole = edit(&frame, Wrote::Html(FRAME.replace("h3nd8wzr", "z3r8wq")));
+        store.save_direct(&frame.id, &[whole]).unwrap();
+        assert!(store.artifact(&frame.id).unwrap().body.contains("z3r8wq"));
     }
 
     #[test]

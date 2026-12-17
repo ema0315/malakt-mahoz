@@ -11,6 +11,19 @@ pub fn page_url(id: &str) -> String {
     format!("{PREFIX}a{}/", id.to_ascii_lowercase())
 }
 
+pub fn editing(url: &str) -> bool {
+    let url = canonical(url.trim());
+    let path = strip_ignore_case(&url, PREFIX).and_then(|rest| Some(&rest[rest.find('/')?..]));
+    path.is_some_and(|path| path.starts_with(crate::artifact_direct::EDIT_PATH))
+}
+
+pub fn shown_url(url: &str) -> Cow<'_, str> {
+    match id_in(url).filter(|_| editing(url)) {
+        Some(id) => Cow::Owned(page_url(&id)),
+        None => Cow::Borrowed(url),
+    }
+}
+
 pub fn is_page(url: &str) -> bool {
     let lower = url.trim().to_ascii_lowercase();
     lower.starts_with(PREFIX)
@@ -75,6 +88,7 @@ pub struct Reply {
     pub status: u16,
     pub content_type: &'static str,
     pub body: Vec<u8>,
+    pub inert: bool,
 }
 
 const HTML: &str = "text/html; charset=utf-8";
@@ -88,6 +102,7 @@ fn not_found() -> Reply {
         status: 404,
         content_type: HTML,
         body: NOT_FOUND.as_bytes().to_vec(),
+        inert: false,
     }
 }
 
@@ -136,7 +151,22 @@ pub const DATA_SCRIPT: &str = r#"(() => {
     return saved;
   };
   const render = (markdown) => call("render_markdown", { markdown: String(markdown) });
-  Object.defineProperty(window, "malakt", { value: Object.freeze({ call, parts, save, render }) });
+  const SCROLL = "malakt-direct-scroll";
+  const edit = () => {
+    try { sessionStorage.setItem(SCROLL, String(window.scrollY || 0)); } catch (_) {}
+    location.replace("/.edit/");
+  };
+  if (location.pathname !== "/.edit/") {
+    window.addEventListener("load", () => {
+      let y = 0;
+      try {
+        y = Number(sessionStorage.getItem(SCROLL)) || 0;
+        sessionStorage.removeItem(SCROLL);
+      } catch (_) {}
+      if (y) window.scrollTo(0, y);
+    });
+  }
+  Object.defineProperty(window, "malakt", { value: Object.freeze({ call, parts, save, render, edit }) });
   const toBase64 = (bytes) => {
     let text = "";
     for (let at = 0; at < bytes.length; at += 0x8000) {
@@ -224,10 +254,11 @@ pub struct Answer {
     pub wrote: Wrote,
 }
 
-pub fn answer(text: &str, page: &str, store: &mut Store, unlocked: bool) -> Option<Answer> {
+pub fn answer(text: &str, from: &str, store: &mut Store, unlocked: bool) -> Option<Answer> {
     let asked: serde_json::Value = serde_json::from_str(text).ok()?;
     let id = asked.get("id")?.as_u64()?;
-    let (reply, wrote) = match data_call(&asked, page, store, unlocked) {
+    let page = id_in(from)?;
+    let (reply, wrote) = match data_call(&asked, &page, editing(from), store, unlocked) {
         Ok((value, wrote)) => (serde_json::json!({ "ok": value }), wrote),
         Err(error) => (serde_json::json!({ "error": error }), Wrote::Nothing),
     };
@@ -305,6 +336,7 @@ fn save_part(
 fn data_call(
     asked: &serde_json::Value,
     page: &str,
+    editing: bool,
     store: &mut Store,
     unlocked: bool,
 ) -> Result<(serde_json::Value, Wrote), String> {
@@ -327,6 +359,9 @@ fn data_call(
             return Ok((parts.collect(), Wrote::Nothing));
         }
         SAVE_PART => return save_part(&args, page, store),
+        crate::artifact_direct::SAVE => {
+            return crate::artifact_direct::save(&args, page, editing, store)
+        }
         RENDER_MARKDOWN => {
             let markdown = args
                 .get("markdown")
@@ -375,36 +410,8 @@ fn failed(error: &malakt_core::Error) -> Reply {
             error.to_string().replace('&', "&amp;").replace('<', "&lt;")
         )
         .into_bytes(),
+        inert: false,
     }
-}
-
-type Unsaved = Vec<(String, String)>;
-
-static UNSAVED: std::sync::Mutex<Vec<(String, Unsaved)>> = std::sync::Mutex::new(Vec::new());
-
-pub fn view_key() -> String {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    format!(
-        "page-{}",
-        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    )
-}
-
-pub fn set_unsaved(view: &str, bodies: Unsaved) {
-    let mut all = UNSAVED.lock().unwrap_or_else(|held| held.into_inner());
-    all.retain(|(of, _)| of != view);
-    if !bodies.is_empty() {
-        all.push((view.to_owned(), bodies));
-    }
-}
-
-pub fn unsaved(view: &str, id: &str) -> Option<String> {
-    let all = UNSAVED.lock().unwrap_or_else(|held| held.into_inner());
-    all.iter()
-        .filter(|(of, _)| of == view)
-        .flat_map(|(_, bodies)| bodies)
-        .find(|(of, _)| of.eq_ignore_ascii_case(id))
-        .map(|(_, body)| body.clone())
 }
 
 fn part_asked(path: &str) -> Option<(&str, &str)> {
@@ -414,41 +421,75 @@ fn part_asked(path: &str) -> Option<(&str, &str)> {
     named.then_some((part, rest))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shown<'a> {
+    Page,
+    Part(&'a str),
+    Edit,
+    Direct,
+}
+
+impl<'a> Shown<'a> {
+    fn part(self) -> Option<&'a str> {
+        match self {
+            Shown::Part(part) => Some(part),
+            _ => None,
+        }
+    }
+}
+
 pub fn reply(
     host: &str,
     path: &str,
-    page: impl FnOnce(&str, Option<&str>) -> malakt_core::Result<String>,
+    page: impl FnOnce(&str, Shown) -> malakt_core::Result<String>,
     read_file: impl FnOnce(&str, Option<&str>, &str) -> malakt_core::Result<Option<Vec<u8>>>,
 ) -> Reply {
+    use crate::artifact_direct::{DIRECT_PATH, EDIT_PATH};
     let Some(id) = id_in(&format!("{PREFIX}{host}/")) else {
         return not_found();
     };
-    let (part, path) = match part_asked(path) {
-        Some((part, rest)) => (Some(part), rest),
-        None => (None, path),
+    let (shown, path) = if path == EDIT_PATH {
+        (Shown::Edit, "")
+    } else if let Some(rest) = path.strip_prefix(DIRECT_PATH) {
+        (Shown::Direct, rest)
+    } else if let Some((part, rest)) = part_asked(path) {
+        (Shown::Part(part), rest)
+    } else {
+        (Shown::Page, path)
     };
     if !matches!(path, "" | "/" | "index.html" | "/index.html") {
         let Some(file) = decoded(path).and_then(|p| core::clean_path(&p).ok()) else {
             return not_found();
         };
-        return match read_file(&id, part, &file) {
+        return match read_file(&id, shown.part(), &file) {
             Ok(Some(body)) => Reply {
                 status: 200,
                 content_type: core::content_type(&file),
                 body,
+                inert: false,
             },
             Ok(None) | Err(malakt_core::Error::NotFound(_)) => not_found(),
             Err(error) => failed(&error),
         };
     }
-    match page(&id, part) {
+    match page(&id, shown) {
         Ok(html) => Reply {
             status: 200,
             content_type: HTML,
             body: html.into_bytes(),
+            inert: shown == Shown::Direct,
         },
         Err(malakt_core::Error::NotFound(_)) => not_found(),
         Err(error) => failed(&error),
+    }
+}
+
+pub fn shown_from(path: &std::path::Path, id: &str, shown: Shown) -> malakt_core::Result<String> {
+    match shown {
+        Shown::Page => core::page_over(path, id, None),
+        Shown::Part(part) => core::page_over(path, id, Some(part)),
+        Shown::Edit => Ok(crate::artifact_direct::page(&core::editing_from(path, id)?)),
+        Shown::Direct => core::direct_from(path, id),
     }
 }
 
@@ -457,36 +498,6 @@ mod tests {
     use super::*;
     use malakt_core::artifact::Kind;
     use malakt_core::Store;
-
-    #[test]
-    fn what_one_page_is_writing_shows_in_that_page_only() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("data.sqlite3");
-        let mut store = Store::open(&path).unwrap();
-        let made = store
-            .create_artifact(None, "q7xk2mvp", Kind::Markdown, "吾輩は猫である。")
-            .unwrap();
-        let (one, other) = (view_key(), view_key());
-        assert_ne!(one, other);
-        set_unsaved(&one, vec![(made.id.clone(), "名前はまだ無い。".into())]);
-        set_unsaved(&other, vec![(made.id.clone(), "どこで生れたか".into())]);
-        let page = |view: &str| {
-            let unsaved = |id: &str| unsaved(view, id);
-            malakt_core::artifact::page_over(&path, &made.id, None, &unsaved).unwrap()
-        };
-        assert!(page(&one).contains("名前はまだ無い。"));
-        assert!(!page(&one).contains("どこで生れたか"));
-        assert!(page(&other).contains("どこで生れたか"));
-        assert_eq!(
-            unsaved(&one, &made.id.to_ascii_uppercase()).as_deref(),
-            Some("名前はまだ無い。")
-        );
-        set_unsaved(&one, Vec::new());
-        assert!(page(&one).contains("吾輩は猫である。"));
-        assert!(page(&other).contains("どこで生れたか"));
-        set_unsaved(&other, Vec::new());
-        assert!(page(&other).contains("吾輩は猫である。"));
-    }
 
     #[test]
     fn page_places_are_written_and_read_the_same_on_every_os() {
@@ -689,7 +700,7 @@ mod tests {
         args: serde_json::Value,
     ) -> (serde_json::Value, Wrote) {
         let asked = serde_json::json!({"id": 5, "name": name, "args": args});
-        let answer = answer(&asked.to_string(), page, store, true).unwrap();
+        let answer = answer(&asked.to_string(), &page_url(page), store, true).unwrap();
         let body = answer
             .script
             .strip_prefix("window.__malaktData(5, ")
@@ -703,7 +714,8 @@ mod tests {
         for name in [PARTS, SAVE_PART, RENDER_MARKDOWN] {
             assert!(DATA_SCRIPT.contains(&format!("call(\"{name}\"")), "{name}");
         }
-        assert!(DATA_SCRIPT.contains("Object.freeze({ call, parts, save, render })"));
+        assert!(DATA_SCRIPT.contains("location.replace(\"/.edit/\")"));
+        assert!(DATA_SCRIPT.contains("Object.freeze({ call, parts, save, render, edit })"));
     }
 
     #[test]
@@ -799,7 +811,7 @@ mod tests {
         assert_eq!(saved["ok"]["html"], "<p>何でも薄暗い</p>");
 
         let locked = serde_json::json!({"id": 5, "name": PARTS}).to_string();
-        let locked = answer(&locked, &page, &mut store, false).unwrap();
+        let locked = answer(&locked, &page_url(&page), &mut store, false).unwrap();
         assert!(locked.script.contains("アプリがロックされています"));
 
         store.undo().unwrap();
@@ -850,12 +862,12 @@ mod tests {
             reply(
                 &host,
                 path,
-                |id, part| match part {
-                    Some(part) => store.artifact_part_page(id, part, &|_| None),
-                    None => store.artifact_page(id),
+                |id, shown| match shown {
+                    Shown::Part(part) => store.artifact_part_page(id, part),
+                    _ => store.artifact_page(id),
                 },
                 |id, part, file| match part {
-                    Some(part) => store.artifact_part_file(id, part, file, &|_| None),
+                    Some(part) => store.artifact_part_file(id, part, file),
                     None => store.artifact_served_file(id, file),
                 },
             )
@@ -927,13 +939,120 @@ mod tests {
     }
 
     #[test]
+    fn a_page_opens_for_rewriting_where_it_is_shown_and_saves_what_was_typed() {
+        let mut store = Store::open_in_memory().unwrap();
+        let written = "# 吾輩は猫である\n\n名前はまだ無い。\n";
+        let made = store
+            .create_artifact_with_files(
+                None,
+                "q7xk2mvp",
+                Kind::Markdown,
+                written,
+                &[("k4pz.png".into(), b"w3n8".to_vec())],
+            )
+            .unwrap();
+        let place = page_url(&made.id);
+        let edit = format!("{place}.edit/");
+        assert!(editing(&edit) && !editing(&place));
+        assert!(editing(&format!("{WINDOWS_PREFIX}a{}/.edit/", made.id)));
+        assert_eq!(shown_url(&edit), place);
+        assert_eq!(shown_url(&place), place);
+
+        let host = host(&place).unwrap();
+        let get = |store: &Store, path: &str| {
+            reply(
+                &host,
+                path,
+                |id, shown| match shown {
+                    Shown::Edit => Ok(crate::artifact_direct::page(&store.artifact_editing(id)?)),
+                    Shown::Direct => store.artifact_direct_page(id),
+                    _ => store.artifact_page(id),
+                },
+                |id, _, file| store.artifact_served_file(id, file),
+            )
+        };
+        let frame = String::from_utf8(get(&store, "/.edit/").body).unwrap();
+        assert!(
+            frame.contains("<iframe id=\"page\" sandbox=\"allow-same-origin allow-scripts\" src=\"/.direct/\">"),
+            "{frame}"
+        );
+        let about = format!(
+            "const about = {{\"id\":\"{}\",\"kind\":\"markdown\",\"at\":{},\"whole\":false}};",
+            made.id, made.updated_at
+        );
+        assert!(frame.contains(&about), "{frame}");
+        assert!(frame.contains("<title>q7xk2mvp</title>"), "{frame}");
+        assert!(!get(&store, "/.edit/").inert && !get(&store, "/").inert);
+        assert!(get(&store, "/.direct/").inert);
+        let inert = crate::artifact_direct::policy(true);
+        assert!(inert.ends_with("; script-src 'none'"), "{inert}");
+        assert_eq!(inert.matches("script-src").count(), 1, "{inert}");
+        assert_eq!(crate::artifact_direct::policy(false), core::CSP);
+        let shown = String::from_utf8(get(&store, "/.direct/").body).unwrap();
+        assert!(
+            shown.contains("<h1 data-md=\"0-23\">吾輩は猫である</h1>"),
+            "{shown}"
+        );
+        assert_eq!(get(&store, "/.direct/k4pz.png").body, b"w3n8");
+        assert!(!String::from_utf8(get(&store, "/").body)
+            .unwrap()
+            .contains("data-md"));
+
+        let line = written.find("名前").unwrap();
+        let typed = |html: &str| {
+            let blocks = serde_json::json!([{"keep": [0, 23]}, {"html": html}]);
+            let part = serde_json::json!({"id": made.id, "at": made.updated_at, "blocks": blocks});
+            serde_json::json!({"id": 5, "name": crate::artifact_direct::SAVE, "args": {"parts": [part]}})
+        };
+        let said = |answer: Answer| {
+            let body = answer.script["window.__malaktData(5, ".len()..].trim_end_matches(");");
+            (
+                serde_json::from_str::<serde_json::Value>(body).unwrap(),
+                answer.wrote,
+            )
+        };
+        let rewritten = typed("<p>名前は<b>まだ</b>無い。</p>").to_string();
+        let (refused, wrote) = said(answer(&rewritten, &place, &mut store, true).unwrap());
+        assert!(refused["error"].is_string(), "{refused}");
+        assert_eq!(wrote, Wrote::Nothing);
+        assert_eq!(store.artifact(&made.id).unwrap(), made);
+
+        let kept = serde_json::json!({"keep": [line, written.len() - 1]});
+        let same = serde_json::json!({"id": 5, "name": crate::artifact_direct::SAVE, "args": {"parts": [
+            {"id": made.id, "at": made.updated_at, "blocks": [{"keep": [0, 23]}, kept]}
+        ]}});
+        let (saved, wrote) = said(answer(&same.to_string(), &edit, &mut store, true).unwrap());
+        assert_eq!(saved["ok"]["saved"], 0, "{saved}");
+        assert_eq!(wrote, Wrote::Nothing);
+        assert_eq!(store.artifact(&made.id).unwrap(), made);
+
+        let (saved, wrote) = said(answer(&rewritten, &edit, &mut store, true).unwrap());
+        assert_eq!(saved["ok"]["saved"], 1, "{saved}");
+        assert_eq!(wrote, Wrote::Reloading);
+        assert_eq!(
+            store.artifact(&made.id).unwrap().body,
+            "# 吾輩は猫である\n\n名前は**まだ**無い。\n"
+        );
+        let (stale, _) = said(answer(&rewritten, &edit, &mut store, true).unwrap());
+        assert!(
+            stale["error"]
+                .as_str()
+                .unwrap()
+                .contains("書き換えられました"),
+            "{stale}"
+        );
+        assert!(store.undo().unwrap());
+        assert_eq!(store.artifact(&made.id).unwrap().body, written);
+    }
+
+    #[test]
     fn pages_read_task_data_and_change_nothing() {
         let mut store = Store::open_in_memory().unwrap();
         let task = store
             .create_task(None, &malakt_core::TaskDraft::titled("ここで始め"))
             .unwrap();
         let reply = |store: &mut Store, asked: serde_json::Value, unlocked: bool| {
-            let answer = answer(&asked.to_string(), "nosuch", store, unlocked).unwrap();
+            let answer = answer(&asked.to_string(), &page_url("nosuch"), store, unlocked).unwrap();
             assert_eq!(answer.wrote, Wrote::Nothing);
             let script = answer.script;
             let body = script
@@ -996,8 +1115,11 @@ mod tests {
             true,
         );
         assert!(missing["error"].is_string(), "{missing}");
-        assert_eq!(answer("{}", "nosuch", &mut store, true), None);
-        assert_eq!(answer("not json", "nosuch", &mut store, true), None);
+        assert_eq!(answer("{}", &page_url("nosuch"), &mut store, true), None);
+        assert_eq!(
+            answer("not json", &page_url("nosuch"), &mut store, true),
+            None
+        );
         assert_eq!(
             store
                 .tasks(malakt_core::Scope::All, &Default::default())
