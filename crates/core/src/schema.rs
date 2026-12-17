@@ -624,6 +624,48 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         WHERE (SELECT COUNT(*) FROM ai_rules WHERE workspace_id IS NULL) < 50;
     "
     ),
+    r#"
+    CREATE TABLE artifact_objects (
+        artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+        hash TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        compressed INTEGER NOT NULL,
+        data BLOB NOT NULL,
+        UNIQUE (artifact_id, hash)
+    ) STRICT;
+    CREATE TABLE artifact_versions (
+        artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+        n INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        body TEXT NOT NULL,
+        files TEXT NOT NULL DEFAULT '[]',
+        by TEXT NOT NULL DEFAULT '',
+        restored INTEGER,
+        added INTEGER NOT NULL DEFAULT 0,
+        removed INTEGER NOT NULL DEFAULT 0,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (artifact_id, n)
+    ) STRICT, WITHOUT ROWID;
+    CREATE TRIGGER artifact_versions_stay BEFORE UPDATE ON artifact_versions
+    BEGIN
+        SELECT RAISE(ABORT, 'artifact versions are kept as they were saved');
+    END;
+    CREATE TRIGGER artifact_versions_kept BEFORE DELETE ON artifact_versions
+    WHEN EXISTS (SELECT 1 FROM artifacts WHERE id = OLD.artifact_id)
+    BEGIN
+        SELECT RAISE(ABORT, 'artifact versions are kept while the artifact is there');
+    END;
+    CREATE TRIGGER artifact_objects_stay BEFORE UPDATE ON artifact_objects
+    BEGIN
+        SELECT RAISE(ABORT, 'artifact objects are kept as they were saved');
+    END;
+    CREATE TRIGGER artifact_objects_kept BEFORE DELETE ON artifact_objects
+    WHEN EXISTS (SELECT 1 FROM artifacts WHERE id = OLD.artifact_id)
+    BEGIN
+        SELECT RAISE(ABORT, 'artifact objects are kept while the artifact is there');
+    END;
+    "#,
 ];
 
 pub(crate) fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
@@ -650,7 +692,10 @@ mod tests {
     #[test]
     fn the_default_rule_joins_the_rules_already_there_and_changes_none_of_them() {
         let mut conn = Connection::open_in_memory().unwrap();
-        let before = super::MIGRATIONS.len() - 1;
+        let before = super::MIGRATIONS
+            .iter()
+            .position(|sql| sql.contains("ADD COLUMN preset"))
+            .unwrap();
         for sql in &super::MIGRATIONS[..before] {
             conn.execute_batch(sql).unwrap();
         }

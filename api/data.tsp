@@ -545,6 +545,9 @@ op get_artifact(
 
   @doc("読むファイルのパス")
   path?: string,
+
+  @doc("読む版の番号。list_artifact_versions の n。省くと今の中身")
+  version?: int32,
 ): void;
 
 @doc("アーティファクトを作る。表・グラフ・図・ダッシュボード・長い文書のように、ページで見せたほうが分かりやすいものに使う。kind が html なら、content は 1 つで完結した HTML で、CSS と JavaScript はページの中に書く。JavaScript と localStorage が使え、localStorage はアーティファクトごとに分かれている。外からは、cdnjs.cloudflare.com・cdn.jsdelivr.net・unpkg.com のスクリプト・スタイル・フォントを読める。外の画像と手元のファイルは読めないので、画像は SVG か data: の URL でページの中に書く。ページの fetch で、外の http・https の API に送れる。アプリが代わりに送るので CORS の制限はない。初めての送り先はユーザーが許可のバーで許可し、許可するまで fetch は待つ。ユーザーが送り先に選んだ p12 のクライアント証明書があれば、アプリが付けて送る。RC2・3DES の古い形式の p12 も読める。証明書の中身とパスワードはページと AI からは読めず、扱わなくてよい。サーバーへの中継や、別のローカルの画面は要らない。リダイレクトはたどらずにそのまま返る。オフラインでも見えるように、ライブラリがなくても中身が読める形にする。ページの JavaScript から、アプリのタスクのデータを読むことだけができる。`await window.malakt.call(\"list_tasks\", {workspace_id: \"…\"})` のように、list_ と get_ で始まるツールの名前と引数を渡すと、ツールの結果の JSON が返る。開くたびに今のデータを読むので、数を書き写さずにこれで出すと、いつも今の数になる。ページと一緒に JavaScript・CSS・データ・画像のファイルを置ける。ページは artifact://a<ID>/ で開き、置いたファイルは同じ場所からの相対パス（./assets/app.js や /assets/app.js）で読める。fetch も置いたファイルには届く。React や Vue のようにビルドするページ、Swagger UI のような大きなライブラリは、ターミナルや run_agent でビルドした出力のフォルダー（index.html のある dist など）を folder で渡すと、オフラインでも動く。OpenAPI のような長いデータは、files に openapi.yaml のように置いてページから fetch で読む。navigator.clipboard.writeText でコピーできる。kind が markdown なら、content は表とチェックリストを含む GFM の Markdown で、アプリがページにして見せる。結果の link を返事やコメント、タスクの説明に書くと、押すとページを開くチップになる。task_id を渡すと、そのタスクに付き、タスクの詳細にチップが出る。タスクを消すと一緒に消える。ほかのアーティファクトを組み合わせた 1 枚のページも作れる。parts に部品のアーティファクトを並べ、frame にフレームワークを渡す。フレームワークは、レイアウトと動きだけを書いた html のアーティファクトで、部品を出す所に <malakt-slot name=\"main\"></malakt-slot> を書く。開くたびに、アプリがその slot を、その slot の部品の中身に置き換える。markdown の部品はアプリが HTML にする。slot の中に書いたものは、部品がないときに出る。frame を省くと、部品を上から順に並べた文書のページになる。ページのファイルは、組み合わせ・フレームワーク・部品に置いたものを同じ場所から読める。部品を直すと、開いている組み合わせのページも読み直される。ページの JavaScript は、そのページにつないだ部品を読んで書ける。`await window.malakt.parts()` は、部品の slot・id・title・kind・page（その部品だけのページのパス）と、markdown と html の部品の content（元の Markdown か HTML）、markdown の部品の html を返す。`await window.malakt.save(id, content)` は、部品を書き換えて、ページを読み直す。3 つ目の引数に {reload: false} を渡すと読み直さないので、返った html をページに入れる。`await window.malakt.render(markdown)` は、Markdown を HTML にして返す。書けるのは、そのページの markdown と html の部品だけ。読んだあとでほかの場所が書き換えた部品には書かず、失敗する。slot を <malakt-slot name=\"main\" as=\"page\"></malakt-slot> と書くと、その slot の部品は、フレームワークに混ぜずに、部品だけのページとして枠（iframe）の中に出る。スクリプトとスタイルが混ざらないので、ゲームやアプリのように自分のスクリプトで動く部品はこれで出す。枠は置いた要素いっぱいに広がるので、slot を置く要素に高さを付ける。この部品を save で書き換えると、ページは読み直さず、その枠だけを読み直す。「左にコードのエディタ、右に動くゲーム」のように、あるアーティファクトでほかのアーティファクトを書きながら動かすページは、エディタのアーティファクトとゲームのアーティファクトを別に作り、これでつなぐ。表示したページの上でそのまま書き換える編集は、作らなくてよい。アプリ内ブラウザの鉛筆を押すと、slot に入った markdown と html の部品や、単独の markdown と html のページを、表示したままその上で書き換えて保存できる。「ダイレクトに編集」「プレビュー編集」「その場で編集」は、この編集を指す。ページに編集のボタンを置くときは `window.malakt.edit()` を呼ぶ。この編集はスクリプトを止めて開くので、文章を見せるフレームワークは、スクリプトで描かずに slot に部品を出す。原文（Markdown や HTML のソース）を横に出してプレビューを書き換える画面は、ユーザーがはっきり頼んだときだけ作る。ダウンロードしたページには window.malakt がないので、ないときは編集の操作を出さない。kind が markdown で content を渡すと、アプリが main の slot のあるフレームワークを探して、その中に出す。frame を渡さないとき、フレームワークが 1 つならそれを使い、なければ markdown だけのページにする。フレームワークを使ったときは、組み合わせのアーティファクトと markdown の部品を一度に作り、結果の frame に使ったフレームワーク、part に markdown の部品を返す。直すときは、part の id で update_artifact を呼ぶ。frame を渡さず、候補が複数あるときは、markdown だけのページを作って、候補の frames、ask_choice に渡す options、そのあとにすることの next を返す。")
@@ -614,6 +617,18 @@ op update_artifact(
 @doc("アーティファクトを削除する。")
 @writes
 op delete_artifact(id: string): void;
+
+@doc("アーティファクトの版の一覧を、新しい順に返す。アーティファクトは保存のたびに版が 1 つ積まれ、過去の版は消えず、書き換わらない。組み合わせのアーティファクトの ID を渡すと、部品の版も並ぶ。版ごとに、アーティファクトの id、その版の題名 title、番号 n、保存した時刻 at、保存した人 by、本文で足した行の数 added と消した行の数 removed、最新の版かどうか latest を返す。過去の版を戻した版には、戻した版の番号 restored が付く。版の中身は get_artifact に version を渡して読む。")
+op list_artifact_versions(id: string): void;
+
+@doc("アーティファクトを過去の版の中身に戻す。題名・中身・ファイルがその版と同じになり、新しい版として積まれる。それまでの版は残る。開いているページは読み直される。")
+@writes
+op restore_artifact_version(
+  id: string,
+
+  @doc("戻す版の番号。list_artifact_versions の n")
+  version: int32,
+): void;
 
 @doc("AI bot の一覧を返す。bot ごとに名前・インストラクション・アイコン・色・背景・吹き出しの色の bubbles・覚えたことの memories がある。ユーザーは bot を選んで話し、選んだ bot のインストラクションに従って答える。main が true の bot がメインの bot。bot を決めていない仕事は、メインの bot がする。bot を決めていない仕事は、タスクの整理、コメントからの更新、定期チェック、繰り返しと定時タスクの AI への指示、bot を選んでいない会話。")
 op list_ai_bots(): void;

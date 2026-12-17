@@ -1245,6 +1245,10 @@
           "path": {
             "type": "string",
             "description": "読むファイルのパス"
+          },
+          "version": {
+            "type": "integer",
+            "description": "読む版の番号。list_artifact_versions の n。省くと今の中身"
           }
         },
         "required": [
@@ -1470,6 +1474,46 @@
         },
         "required": [
           "id"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "list_artifact_versions",
+      "group": "data",
+      "description": "アーティファクトの版の一覧を、新しい順に返す。アーティファクトは保存のたびに版が 1 つ積まれ、過去の版は消えず、書き換わらない。組み合わせのアーティファクトの ID を渡すと、部品の版も並ぶ。版ごとに、アーティファクトの id、その版の題名 title、番号 n、保存した時刻 at、保存した人 by、本文で足した行の数 added と消した行の数 removed、最新の版かどうか latest を返す。過去の版を戻した版には、戻した版の番号 restored が付く。版の中身は get_artifact に version を渡して読む。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "restore_artifact_version",
+      "group": "data",
+      "description": "アーティファクトを過去の版の中身に戻す。題名・中身・ファイルがその版と同じになり、新しい版として積まれる。それまでの版は残る。開いているページは読み直される。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "description": "戻す版の番号。list_artifact_versions の n"
+          }
+        },
+        "required": [
+          "id",
+          "version"
         ],
         "additionalProperties": false
       },

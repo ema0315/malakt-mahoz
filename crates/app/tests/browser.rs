@@ -7553,3 +7553,96 @@ fn the_tab_groups_come_back_after_a_restart(cx: &mut TestAppContext) {
     assert_eq!(setting(cx, "browser.tab_groups"), None);
     assert!(terms(cx, |t| t.groups.is_empty()));
 }
+
+fn the_history_of_a_page_shows_an_old_version_and_restores_it_here(
+    cx: &mut TestAppContext,
+    spot: ShellSpot,
+) {
+    let world = start_for(cx, spot);
+    let made = make_markdown(cx, "q7xk2mvp", "吾輩は猫である。\n");
+    set_artifact_body(cx, &made, "名前はまだ無い。\n");
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let world = here.world.as_ref().unwrap_or(&world);
+    let url = malakt_mahoz::artifact::page_url(&made);
+    let old = malakt_mahoz::artifact::version_url(&made, &made, 1);
+    click(&mut on, window, "browser-new");
+    let tab = terms(&mut on, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    input_and_press(&mut on, window, &malakt_core::artifact::url(&made), "enter");
+    pump(cx, &mut on);
+    let fake = world.fake(tab);
+    let moved = |cx: &mut TestAppContext, on: &mut TestAppContext, to: &str| {
+        to.clone_into(&mut fake.url.borrow_mut());
+        for done in [false, true] {
+            let url = to.to_owned();
+            world.send(tab, Event::Load { done, url });
+        }
+        pump(cx, on);
+    };
+    let loaded = |to: &str| fake.calls.borrow().last() == Some(&format!("load {to}"));
+
+    assert!(!found(&mut on, window, "artifact-history"), "{spot:?}");
+    click(&mut on, window, "browser-artifact-history");
+    pump(cx, &mut on);
+    assert!(found(&mut on, window, "artifact-history"), "{spot:?}");
+    assert!(
+        found(&mut on, window, ("artifact-version", 1usize)),
+        "{spot:?}"
+    );
+    assert!(
+        !found(&mut on, window, ("artifact-version", 2usize)),
+        "{spot:?}"
+    );
+    assert!(
+        found(&mut on, window, ("artifact-version-latest", 0usize)),
+        "{spot:?}"
+    );
+
+    click(&mut on, window, ("artifact-version", 1usize));
+    pump(cx, &mut on);
+    assert!(loaded(&old), "{spot:?}: {:?}", fake.calls.borrow());
+    moved(cx, &mut on, &old);
+    assert!(
+        visible(&mut on, window, ("artifact-version-restore", 1usize)),
+        "{spot:?}"
+    );
+
+    click(&mut on, window, ("artifact-version-restore", 1usize));
+    pump(cx, &mut on);
+    assert_eq!(
+        artifact_body(cx, &made).as_deref(),
+        Some("吾輩は猫である。\n"),
+        "{spot:?}"
+    );
+    assert!(loaded(&url), "{spot:?}: {:?}", fake.calls.borrow());
+    let versions = store(cx, |s| s.artifact_versions(&made).unwrap());
+    assert_eq!(
+        versions
+            .iter()
+            .map(|v| (v.n, v.restored))
+            .collect::<Vec<_>>(),
+        [(3, Some(1)), (2, None), (1, None)],
+        "{spot:?}"
+    );
+    moved(cx, &mut on, &url);
+    assert!(
+        found(&mut on, window, ("artifact-version", 2usize)),
+        "{spot:?}"
+    );
+    assert!(
+        found(&mut on, window, ("artifact-version-latest", 0usize)),
+        "{spot:?}"
+    );
+
+    click(&mut on, window, ("artifact-version", 2usize));
+    pump(cx, &mut on);
+    moved(cx, &mut on, &old);
+    click(&mut on, window, "artifact-history-close");
+    pump(cx, &mut on);
+    assert!(!found(&mut on, window, "artifact-history"), "{spot:?}");
+    assert!(loaded(&url), "{spot:?}: {:?}", fake.calls.borrow());
+}
+every_shell_place!(
+    every_shell_place_shows_and_restores_an_old_version_of_a_page,
+    the_history_of_a_page_shows_an_old_version_and_restores_it_here
+);

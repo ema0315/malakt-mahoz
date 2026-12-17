@@ -33,6 +33,8 @@ const TABLES: &[&str] = &[
     "catch_rules",
 ];
 
+const KEPT_TABLES: &[&str] = &["artifact_versions", "artifact_objects"];
+
 #[derive(Debug, Clone, Copy)]
 struct Step {
     first: i64,
@@ -53,7 +55,11 @@ pub(crate) fn install(conn: &Connection) -> Result<()> {
     conn.execute_batch(
         "CREATE TEMP TABLE undo_log(seq INTEGER PRIMARY KEY AUTOINCREMENT, sql TEXT NOT NULL);",
     )?;
-    for table in TABLES {
+    for (table, kept) in TABLES
+        .iter()
+        .map(|t| (t, false))
+        .chain(KEPT_TABLES.iter().map(|t| (t, true)))
+    {
         let mut columns: Vec<(String, bool)> = Vec::new();
         {
             let mut stmt = conn.prepare(&format!("PRAGMA main.table_info({table})"))?;
@@ -86,6 +92,16 @@ pub(crate) fn install(conn: &Connection) -> Result<()> {
             .map(|(c, _)| format!("'{}=' || quote(old.{})", name(c), name(c)))
             .collect::<Vec<_>>()
             .join(" || ', ' || ");
+        let restore = format!(
+            "CREATE TEMP TRIGGER undo_{table}_delete BEFORE DELETE ON main.{table} BEGIN
+                 INSERT INTO undo_log(sql)
+                 VALUES ('INSERT INTO {table}({names}) VALUES (' || {values} || ')');
+             END;"
+        );
+        if kept {
+            conn.execute_batch(&restore)?;
+            continue;
+        }
         conn.execute_batch(&format!(
             "CREATE TEMP TRIGGER undo_{table}_insert AFTER INSERT ON main.{table} BEGIN
                  INSERT INTO undo_log(sql) VALUES ('DELETE FROM {table} WHERE ' || {new_key});
@@ -94,10 +110,7 @@ pub(crate) fn install(conn: &Connection) -> Result<()> {
                  INSERT INTO undo_log(sql)
                  VALUES ('UPDATE {table} SET ' || {sets} || ' WHERE ' || {new_key});
              END;
-             CREATE TEMP TRIGGER undo_{table}_delete BEFORE DELETE ON main.{table} BEGIN
-                 INSERT INTO undo_log(sql)
-                 VALUES ('INSERT INTO {table}({names}) VALUES (' || {values} || ')');
-             END;",
+             {restore}",
             new_key = key("new"),
         ))?;
     }
@@ -191,6 +204,7 @@ impl Store {
     }
 
     fn undo_run(&mut self, step: Step) -> Result<Option<Step>> {
+        let actor = self.actor.clone();
         let run = |conn: &mut Connection| -> Result<()> {
             let tx = conn.transaction()?;
             tx.pragma_update(None, "defer_foreign_keys", "ON")?;
@@ -208,6 +222,7 @@ impl Store {
             for sql in &sql {
                 tx.execute_batch(sql)?;
             }
+            crate::artifact::history::seal(&tx, &actor, None)?;
             tx.commit()?;
             Ok(())
         };

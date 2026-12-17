@@ -995,7 +995,7 @@ mod tests {
         for name in &names {
             let args = match name.as_str() {
                 "get_task" => json!({"id": task.id}),
-                "get_artifact" => json!({"id": page.id}),
+                "get_artifact" | "list_artifact_versions" => json!({"id": page.id}),
                 "get_due_alerts" => json!({"task_id": task.id}),
                 "get_workspace" | "get_workspace_settings" => json!({"id": w.id}),
                 _ => json!({}),
