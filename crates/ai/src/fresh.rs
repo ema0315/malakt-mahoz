@@ -83,11 +83,15 @@ impl Known {
                     .as_str()
                     .is_some_and(|f| !f.trim().is_empty());
                 let edits = crate::tools::artifact_edits(args).ok().flatten();
-                let version = out.as_ref().and_then(|out| out["version"].as_i64());
-                if let (Some(Seen::Version(_)), Some(version), false, None) =
-                    (self.bodies.get(&asked), version, folder, written(args))
+                let versions = out.as_ref().and_then(|out| {
+                    Some((out["previous_version"].as_i64()?, out["version"].as_i64()?))
+                });
+                if let (Some(Seen::Version(seen)), false, None) =
+                    (self.bodies.get(&asked), folder, written(args))
                 {
-                    self.bodies.insert(asked, Seen::Version(version));
+                    if let Some((_, version)) = versions.filter(|(previous, _)| previous == seen) {
+                        self.bodies.insert(asked, Seen::Version(version));
+                    }
                     return;
                 }
                 match (written(args), edits, folder) {
@@ -389,6 +393,26 @@ mod tests {
         talk.user_writes(&page.id, &format!("{long}<p>名前</p>"));
         assert_eq!(
             talk.says("事だけは記憶している"),
+            Some(json!([{"id": page.id, "title": "q7xk2mvp", "kind": "html"}]))
+        );
+    }
+
+    #[test]
+    fn what_the_user_wrote_into_a_long_page_still_reaches_the_bot_after_its_own_edit() {
+        let mut talk = Talk::new();
+        let long = "<p>吾輩は猫である。</p>".repeat(2_000);
+        let page = talk
+            .store
+            .create_artifact(None, "q7xk2mvp", Kind::Html, &format!("{long}<p>名前</p>"))
+            .unwrap();
+        talk.call_clipped("get_artifact", json!({"id": page.id}));
+        talk.user_writes(&page.id, &format!("<p>どこで生れたか</p>{long}<p>名前</p>"));
+        talk.call(
+            "update_artifact",
+            json!({"id": page.id, "edits": [{"old": "<p>名前</p>", "new": "<p>名前はまだ無い。</p>"}]}),
+        );
+        assert_eq!(
+            talk.says("とんと見当がつかぬ。"),
             Some(json!([{"id": page.id, "title": "q7xk2mvp", "kind": "html"}]))
         );
     }
