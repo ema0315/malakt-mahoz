@@ -55,11 +55,9 @@ pub fn model_groups(session: &Session, query: &str) -> Vec<(SharedString, Vec<Sh
             || session.model_label(m).to_lowercase().contains(&query)
     };
     let presets: Vec<SharedString> = session
-        .provider
-        .models()
-        .iter()
+        .recommended_models()
+        .into_iter()
         .filter(|m| matches(m))
-        .map(|m| SharedString::from(*m))
         .collect();
     let mut rest: Vec<SharedString> = Vec::new();
     let current = SharedString::from(session.model().to_owned());
@@ -139,14 +137,17 @@ pub fn entries(kind: Kind, query: &str, session: &Session) -> Vec<Entry> {
             }
             if !query.is_empty() {
                 for p in providers {
-                    let known = p.models().iter().map(|m| SharedString::from(*m));
-                    let listed: &[SharedString] = if p == session.provider {
-                        &session.listed
-                    } else {
-                        &[]
-                    };
+                    let (known, listed): (Vec<SharedString>, &[SharedString]) =
+                        if p == session.provider {
+                            (session.recommended_models(), &session.listed)
+                        } else {
+                            (
+                                p.models().iter().map(|m| SharedString::from(*m)).collect(),
+                                &[],
+                            )
+                        };
                     let mut models: Vec<SharedString> = Vec::new();
-                    for m in known.chain(listed.iter().cloned()) {
+                    for m in known.into_iter().chain(listed.iter().cloned()) {
                         let found = m.to_lowercase().contains(&query)
                             || session.model_label(&m).to_lowercase().contains(&query);
                         if found && !models.contains(&m) {

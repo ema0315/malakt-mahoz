@@ -1256,8 +1256,8 @@ impl AiSettings {
                     Some(id) => session.model_label(id),
                     None => "今のモデル".into(),
                 };
-                let models: Vec<(String, SharedString)> = provider
-                    .models()
+                let models: Vec<(String, SharedString)> = session
+                    .recommended_models()
                     .iter()
                     .map(|m| (m.to_string(), session.model_label(m)))
                     .collect();

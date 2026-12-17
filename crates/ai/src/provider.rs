@@ -343,6 +343,32 @@ impl Provider {
         }
     }
 
+    pub fn recommended<S: AsRef<str>>(self, listed: &[S]) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for preset in self.models() {
+            let pick = match release(preset) {
+                None => preset.to_string(),
+                Some((head, version, tail)) => {
+                    let mut best = (version, preset.to_string());
+                    for id in listed {
+                        let id = id.as_ref();
+                        match release(id) {
+                            Some((h, v, t)) if h == head && t == tail && v > best.0 => {
+                                best = (v, id.to_owned());
+                            }
+                            _ => {}
+                        }
+                    }
+                    best.1
+                }
+            };
+            if !out.contains(&pick) {
+                out.push(pick);
+            }
+        }
+        out
+    }
+
     pub fn default_model(self) -> &'static str {
         self.models().first().copied().unwrap_or("")
     }
@@ -431,6 +457,34 @@ fn claude_has_fallbacks(model: &str) -> bool {
         "claude-sonnet-5-5",
     ]
     .contains(&model)
+}
+
+fn release(id: &str) -> Option<(String, Vec<u32>, String)> {
+    let lower = id.to_lowercase();
+    let start = lower.find(|c: char| c.is_ascii_digit())?;
+    let rest = &lower[start..];
+    let bytes = rest.as_bytes();
+    let mut version = Vec::new();
+    let (mut at, mut end) = (0, 0);
+    loop {
+        let digits = bytes[at..]
+            .iter()
+            .take_while(|b| b.is_ascii_digit())
+            .count();
+        if digits == 0 || digits > 3 {
+            break;
+        }
+        version.push(rest[at..at + digits].parse().ok()?);
+        end = at + digits;
+        match bytes.get(end) {
+            Some(b'.' | b'-') => at = end + 1,
+            _ => break,
+        }
+    }
+    if version.is_empty() {
+        return None;
+    }
+    Some((lower[..start].to_owned(), version, rest[end..].to_owned()))
 }
 
 pub fn display_name(id: &str) -> String {
@@ -981,6 +1035,46 @@ mod tests {
         assert_eq!(Provider::OpenCode.models().len(), 5);
         assert_eq!(Provider::OpenCodeGo.models().len(), 6);
         assert!(Provider::Cursor.models().is_empty());
+    }
+
+    #[test]
+    fn recommended_models_take_the_newest_listed_release_of_each_preset() {
+        let none: [&str; 0] = [];
+        assert_eq!(
+            Provider::OpenAi.recommended(&none),
+            Provider::OpenAi.models()
+        );
+        assert_eq!(
+            Provider::OpenAi.recommended(&[
+                "gpt-5.6-luna",
+                "gpt-6-astra",
+                "gpt-6.3-astra",
+                "gpt-6.3-astra-mini",
+                "gpt-6.3-astra-2026-11-20",
+                "gpt-6.1-sol",
+                "gpt-7-terra",
+            ]),
+            ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-7-terra", "gpt-6-luna"]
+        );
+        assert_eq!(
+            Provider::Claude.recommended(&["claude-opus-5-6", "claude-opus-5-6-20261101"]),
+            [
+                "claude-opus-5-6",
+                "claude-fable-5-2",
+                "claude-sonnet-5-5",
+                "claude-haiku-5-5"
+            ]
+        );
+        assert_eq!(
+            Provider::OpenCode.recommended(&["big-pickle-2", "kimi-k3.2"]),
+            [
+                "claude-sonnet-5-5",
+                "gpt-6.2-sol",
+                "kimi-k3.2",
+                "glm-5.3",
+                "big-pickle"
+            ]
+        );
     }
 
     #[test]
