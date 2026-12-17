@@ -43,6 +43,12 @@ fn version_asked(path: &str) -> Option<(&str, i64)> {
     (!id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric())).then_some((id, n))
 }
 
+pub const EDIT_LABEL: &str = "編集";
+
+pub fn page_menu_edit(url: &str) -> bool {
+    id_in(url).is_some() && !editing(url)
+}
+
 pub fn shown_url(url: &str) -> Cow<'_, str> {
     match id_in(url).filter(|_| editing(url)) {
         Some(id) => Cow::Owned(page_url(&id)),
@@ -1091,6 +1097,7 @@ mod tests {
         let place = page_url(&made.id);
         let edit = format!("{place}.edit/");
         assert!(editing(&edit) && !editing(&place));
+        assert!(page_menu_edit(&place) && !page_menu_edit(&edit));
         assert!(editing(&format!("{WINDOWS_PREFIX}a{}/.edit/", made.id)));
         assert_eq!(shown_url(&edit), place);
         assert_eq!(shown_url(&place), place);
@@ -1114,7 +1121,7 @@ mod tests {
             "{frame}"
         );
         let about = format!(
-            "const about = {{\"id\":\"{}\",\"kind\":\"markdown\",\"at\":{},\"whole\":false}};",
+            "const about = {{\"id\":\"{}\",\"kind\":\"markdown\",\"at\":{},\"whole\":false,\"saveKeys\":[\"Enter\",\"s\"]}};",
             made.id, made.updated_at
         );
         assert!(frame.contains(&about), "{frame}");

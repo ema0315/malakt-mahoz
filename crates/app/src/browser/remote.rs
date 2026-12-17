@@ -350,6 +350,7 @@ impl Note {
             | Event::Zoom(_)
             | Event::Lock
             | Event::Translate
+            | Event::EditPage
             | Event::Key(_)
             | Event::Found { .. }
             | Event::PdfSaved { .. } => return None,

@@ -4040,6 +4040,9 @@ fn a_page_is_rewritten_where_it_is_shown_here(cx: &mut TestAppContext, spot: She
     click(&mut on, window, "browser-artifact-edit");
     pump(cx, &mut on);
     assert_eq!(toggled(&fake), 2, "{spot:?}");
+    world.send(tab, Event::EditPage);
+    pump(cx, &mut on);
+    assert_eq!(toggled(&fake), 3, "{spot:?}");
 }
 every_shell_place!(
     every_shell_place_rewrites_a_page_where_it_is_shown,

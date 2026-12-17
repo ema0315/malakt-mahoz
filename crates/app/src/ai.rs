@@ -5188,6 +5188,79 @@ impl Session {
         }
     }
 
+    pub fn can_interrupt(&self) -> bool {
+        self.busy && !self.own_command
+    }
+
+    pub fn waiting_now(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if self.ask_owner(cx, || Cmd::WaitingNow { ix }) {
+            return;
+        }
+        if !self.can_interrupt() {
+            return;
+        }
+        if let Some(Waiting::Queued(at)) = self.waiting_at(ix, cx) {
+            let chosen = self.queued.remove(at);
+            self.queued.insert(0, chosen);
+            let kept = std::mem::take(&mut self.queued);
+            self.stop(cx);
+            self.queued = kept;
+            if !self.send_next_queued(cx) {
+                self.leave_unread();
+            }
+        }
+    }
+
+    pub fn send_now(&mut self, text: &str, place: String, cx: &mut Context<Self>) -> bool {
+        let text = text.trim();
+        let nothing_new = text.is_empty()
+            && self.files.is_empty()
+            && self.attached.is_empty()
+            && self.attached_workspaces.is_empty()
+            && self.attached_comments.is_empty();
+        if self.is_mirror() {
+            if !nothing_new && self.refuses(text, cx).is_some() {
+                return false;
+            }
+            return self.ask_owner(cx, || Cmd::SendNow {
+                text: text.to_owned(),
+                place,
+            });
+        }
+        if !self.can_interrupt() || (is_stop(text) && self.files.is_empty()) {
+            return self.send_shown(text, place, None, cx);
+        }
+        if nothing_new {
+            let first = self
+                .queued
+                .iter()
+                .find_map(|q| q.shown.map(|(_, last)| last));
+            if let Some(ix) = first {
+                self.waiting_now(ix, cx);
+            }
+            return false;
+        }
+        if self.refuses(text, cx).is_some() {
+            return false;
+        }
+        let kept = std::mem::take(&mut self.queued);
+        self.stop(cx);
+        let sent = self.send_shown(text, place, None, cx);
+        self.queued.extend(kept);
+        if !sent {
+            self.leave_unread();
+        }
+        sent
+    }
+
+    fn leave_unread(&mut self) {
+        for queued in std::mem::take(&mut self.queued) {
+            if let Some((_, last)) = queued.shown {
+                self.unread.insert(last);
+            }
+        }
+    }
+
     pub fn waiting_back(&mut self, ix: usize, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::WaitingBack { ix }) {
             return;
@@ -10138,11 +10211,7 @@ impl Session {
                 return;
             }
         }
-        for queued in std::mem::take(&mut self.queued) {
-            if let Some((_, last)) = queued.shown {
-                self.unread.insert(last);
-            }
-        }
+        self.leave_unread();
         let killed = self.kill_command() | self.kill_agents();
         if !self.busy || self.own_command {
             if killed {

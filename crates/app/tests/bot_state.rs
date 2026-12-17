@@ -4884,6 +4884,157 @@ every_place!(
     sends_a_waiting_follow_up_to_parallel_here
 );
 
+fn send_now_here(cx: &mut TestAppContext, here: &Here, text: &str) {
+    let cx = &mut here.cx(cx);
+    let chat = here.chat.clone();
+    ui(cx, here.window, |window, cx| {
+        chat.update(cx, |pane, cx| pane.focus_input(window, cx));
+        if !text.is_empty() {
+            window.input(text, cx);
+        }
+    });
+    cx.simulate_keystrokes(here.window, "secondary-enter");
+}
+
+fn sends_now_over_a_running_bot_here(cx: &mut TestAppContext, spot: Spot) {
+    let (dir, path, mut store) = file_store();
+    let bots = three_bots(&mut store);
+    let one = store
+        .create_task(None, &TaskDraft::titled("それは"))
+        .unwrap()
+        .id;
+    let mut world = start_with(cx, store, bots);
+    world.db = Some((dir, path));
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let on = here.cx(cx);
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    let talking = |cx: &mut TestAppContext, f: &dyn Fn(&Session) -> bool| {
+        for _ in 0..1500 {
+            cx.run_until_parked();
+            if on.update(|cx| f(talk.read(cx))) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    };
+    let shown = |text: &str| {
+        on.update(|cx| {
+            talk.read(cx)
+                .items
+                .iter()
+                .position(|i| matches!(i, Item::User(t) if t.as_ref() == text))
+        })
+    };
+    let answered = |text: &'static str| {
+        move |s: &Session| {
+            s.items
+                .iter()
+                .any(|i| matches!(i, Item::Assistant(t) if t.as_ref() == text))
+        }
+    };
+    let stops = |s: &Session| {
+        s.items
+            .iter()
+            .filter(|i| matches!(i, Item::Notice(t) if ai::stopped_parts(t).is_some()))
+            .count()
+    };
+    let sent_with = |text: &str| {
+        world
+            .sent
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|body| body["messages"].to_string().contains(text))
+            .count()
+    };
+    let wait_asking = |cx: &mut TestAppContext, said: &str| {
+        world.reply(tool_reply("t1", "delete_task", json!({"id": one})));
+        say_here(cx, &here, said);
+        assert!(
+            talking(cx, &|s| s.busy && s.pending.is_some()),
+            "{spot:?}: {said}"
+        );
+    };
+
+    wait_asking(cx, "聞くとそれは書");
+    world.routes.lock().unwrap().push_back("CONTINUE".into());
+    say_here(cx, &here, "吾輩は猫であ");
+    assert!(
+        talking(cx, &|s| s.queued.len() == 1),
+        "{spot:?}: 感じがあったば"
+    );
+    let ix = shown("吾輩は猫であ").expect("の掌に載せられて");
+    assert!(
+        found_here(cx, &here, ("ai-waiting-now", ix)),
+        "{spot:?}: している吾輩はここで始めて"
+    );
+    world.say_back("ぷうわ");
+    click_here(cx, &here, ("ai-waiting-now", ix));
+    assert!(
+        talking(cx, &|s| !s.busy
+            && answered("ぷうわ")(s)
+            && s.queued.is_empty()
+            && stops(s) == 1
+            && s.pending.is_none()),
+        "{spot:?}: 種族であったそうだ"
+    );
+    assert_eq!(sent_with("吾輩は猫であ"), 1, "{spot:?}");
+    assert!(
+        !found_here(cx, &here, ("ai-waiting", ix)),
+        "{spot:?}: もなかったから別段"
+    );
+
+    wait_asking(cx, "書生という人間");
+    world.routes.lock().unwrap().push_back("CONTINUE".into());
+    say_here(cx, &here, "名前はまだ無");
+    assert!(
+        talking(cx, &|s| s.queued.len() == 1),
+        "{spot:?}: じがあったばかり"
+    );
+    world.say_back("ーニャー");
+    world.say_back("スーと持ち上げ");
+    send_now_here(cx, &here, "どこで生れたか");
+    assert!(
+        talking(cx, &|s| !s.busy
+            && answered("ーニャー")(s)
+            && answered("スーと持ち上げ")(s)
+            && s.queued.is_empty()
+            && stops(s) == 2),
+        "{spot:?}: 当時は何という"
+    );
+    let said = shown("どこで生れたか").expect("とんと見当がつかぬ");
+    let waited = shown("名前はまだ無").expect("とんと見当がつかぬ");
+    assert!(waited < said, "{spot:?}: 薄暗いじめじめ");
+    assert_eq!(sent_with("どこで生れたか"), 2, "{spot:?}");
+    assert_eq!(sent_with("名前はまだ無"), 1, "{spot:?}");
+    assert_eq!(typed_here(cx, &here), "", "{spot:?}");
+
+    wait_asking(cx, "ニャーニャー泣");
+    world.routes.lock().unwrap().push_back("CONTINUE".into());
+    say_here(cx, &here, "ていた事だけは");
+    assert!(
+        talking(cx, &|s| s.queued.len() == 1),
+        "{spot:?}: 記憶している"
+    );
+    world.say_back("始めて人間");
+    send_now_here(cx, &here, "");
+    assert!(
+        talking(cx, &|s| !s.busy
+            && answered("始めて人間")(s)
+            && s.queued.is_empty()
+            && stops(s) == 3),
+        "{spot:?}: ものを見た"
+    );
+    assert_eq!(sent_with("ていた事だけは"), 1, "{spot:?}");
+    cx.update(ai::kill_all);
+    cx.run_until_parked();
+}
+every_place!(
+    every_place_sends_now_over_a_running_bot,
+    sends_now_over_a_running_bot_here
+);
+
 #[cfg(unix)]
 fn talks_while_an_agent_runs_here(cx: &mut TestAppContext, spot: Spot) {
     use std::os::unix::fs::PermissionsExt;
