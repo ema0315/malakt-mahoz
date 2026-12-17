@@ -2,7 +2,7 @@ use crate::{
     self as gpui, AbsoluteLength, AlignContent, AlignItems, AlignSelf, BorderStyle, CursorStyle,
     DefiniteLength, Display, Fill, FlexDirection, FlexWrap, Font, FontFeatures, FontStyle,
     FontWeight, GridPlacement, GridTemplate, GridTemplateMinSize, Hsla, JustifyContent, Length,
-    SharedString, StrikethroughStyle, StyleRefinement, TextAlign, TextHalo, TextOverflow,
+    SharedString, StrikethroughStyle, StyleRefinement, TextAlign, TextHalo, TextInk, TextOverflow,
     TextStyleRefinement, UnderlineStyle, WhiteSpace, px, relative, rems,
 };
 pub use gpui_macros::{
@@ -752,6 +752,13 @@ pub trait Styled: Sized {
     /// they can be read over any background. A transparent color paints them without one.
     fn text_halo(mut self, halo: impl Into<TextHalo>) -> Self {
         self.style().text_halo = Some(halo.into());
+        self
+    }
+
+    /// Paints the neutral text and still icons inside this element in `ink`'s color, in place of
+    /// their own. An ink of a transparent color paints them in their own color.
+    fn text_ink(mut self, ink: TextInk) -> Self {
+        self.style().text_ink = Some(ink);
         self
     }
 

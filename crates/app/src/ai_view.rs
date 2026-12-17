@@ -5910,18 +5910,20 @@ impl AiPane {
                     .absolute()
                     .inset_0()
                     .text_halo(transparent_black())
+                    .text_ink(TextInk::none())
                     .child(layer)
                     .test_support()
             });
-        let halo = shown_bot
-            .filter(|_| backdrop.is_some())
-            .map(|bot| crate::backdrop::halo(&bot, cx));
+        let shown_bot = shown_bot.filter(|_| backdrop.is_some());
+        let halo = shown_bot.as_ref().map(|bot| crate::backdrop::halo(bot, cx));
+        let ink = shown_bot.and_then(|bot| crate::backdrop::ink(&bot, cx));
         let body = col()
             .relative()
             .flex_1()
             .min_w_0()
             .min_h_0()
             .when_some(halo, |d, halo| d.text_halo(halo))
+            .when_some(ink, |d, ink| d.text_ink(ink))
             .children(backdrop)
             .when(self.settings_open, |d| d.child(self.render_settings(cx)))
             .when_some(self.side.filter(|_| !self.settings_open), |d, side| {

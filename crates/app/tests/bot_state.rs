@@ -581,6 +581,7 @@ fn open_settings_do_not_overwrite_a_bot_changed_elsewhere(cx: &mut TestAppContex
                 BotPatch {
                     name: Some(name.clone()),
                     instructions: Some(text.clone()),
+                    background: Some(Some(format!("tint text:#{:06x}", n * 0x0f0f0f))),
                     ..Default::default()
                 },
             );
@@ -7058,6 +7059,113 @@ fn a_text_shadow_changes_with_its_chips_only_behind_its_bot(cx: &mut TestAppCont
 every_place!(
     every_place_changes_a_text_shadow_only_behind_its_bot,
     a_text_shadow_changes_with_its_chips_only_behind_its_bot
+);
+
+fn a_text_color_changes_with_its_chips_only_behind_its_bot(cx: &mut TestAppContext, spot: Spot) {
+    use gpui_kit::component::ActiveTheme;
+    use gpui_kit::{rgb, Hsla, TextHalo, TextInk};
+    let world = start(cx);
+    let (a, b) = (world.a.id.clone(), world.b.id.clone());
+    let (left, right) = two_places(cx, &world, spot);
+    let saved = |cx: &mut TestAppContext, here: &Here, id: &str| {
+        let id = id.to_owned();
+        here.cx(cx).update(|cx| {
+            db::shared(cx)
+                .read(cx)
+                .store
+                .ai_bot(&id)
+                .unwrap()
+                .background
+        })
+    };
+    let looks = |cx: &mut TestAppContext, here: &Here, id: &str| {
+        let pills = bounds_here(cx, here, "ai-pick-model");
+        let input = bounds_here(cx, here, "ai-input");
+        let (inks, halos) = here
+            .cx(cx)
+            .update_window(here.window, |_, window, _| {
+                (window.text_inks(), window.text_halo_looks())
+            })
+            .unwrap();
+        assert!(inks.iter().all(|(text, _)| !input.intersects(text)), "{id}");
+        (
+            inks.into_iter()
+                .filter(|(text, _)| pills.contains(&text.center()))
+                .map(|(_, ink)| ink)
+                .collect::<Vec<_>>(),
+            halos
+                .into_iter()
+                .filter(|(text, _)| pills.contains(&text.center()))
+                .map(|(_, halo)| halo)
+                .collect::<Vec<_>>(),
+        )
+    };
+    click_here(cx, &right, "ai-empty-face");
+    assert!(
+        !found_here(cx, &right, ("ai-bot-text-color", 0usize)),
+        "{spot:?}"
+    );
+    click_here(cx, &right, ("ai-bot-backdrop", 1usize));
+    assert_eq!(saved(cx, &right, &b).as_deref(), Some("tint"), "{spot:?}");
+    let (inks, _) = looks(cx, &right, &b);
+    assert!(inks.is_empty(), "{spot:?} {inks:?}");
+
+    scroll_up_here(cx, &right, -160.);
+    for (ix, hex, around) in [(1usize, 0xffffff, 0x000000), (2, 0x000000, 0xffffff)] {
+        click_here(cx, &right, ("ai-bot-text-color", ix));
+        assert_eq!(
+            saved(cx, &right, &b),
+            Some(format!("tint text:#{hex:06x}")),
+            "{spot:?}"
+        );
+        let (theme_ground, theme_text) = right
+            .cx(cx)
+            .update(|cx| (cx.theme().background, cx.theme().foreground));
+        let (inks, halos) = looks(cx, &right, &b);
+        assert!(!inks.is_empty(), "{spot:?}");
+        for ink in &inks {
+            assert_eq!(
+                *ink,
+                TextInk {
+                    color: rgb(hex).into(),
+                    ground: theme_ground,
+                    text: theme_text,
+                },
+                "{spot:?}"
+            );
+            assert_eq!(ink.paint(theme_text), Hsla::from(rgb(hex)), "{spot:?}");
+        }
+        assert!(!halos.is_empty(), "{spot:?}");
+        assert!(
+            halos.iter().all(|halo| *halo
+                == TextHalo {
+                    color: rgb(around).into(),
+                    solid: 1.5,
+                    blur: 1.5,
+                }),
+            "{spot:?} {halos:?}"
+        );
+        assert_eq!(saved(cx, &left, &a), None, "{spot:?}");
+        let backdrop = bounds_here(cx, &right, "ai-backdrop");
+        let elsewhere: Vec<_> = left
+            .cx(cx)
+            .update_window(left.window, |_, window, _| window.text_inks())
+            .unwrap()
+            .into_iter()
+            .filter(|(text, _)| left.window != right.window || !backdrop.intersects(text))
+            .collect();
+        assert!(elsewhere.is_empty(), "{spot:?} {backdrop:?} {elsewhere:?}");
+    }
+
+    click_here(cx, &right, ("ai-bot-text-color", 0usize));
+    assert_eq!(saved(cx, &right, &b).as_deref(), Some("tint"), "{spot:?}");
+    let (inks, _) = looks(cx, &right, &b);
+    assert!(inks.is_empty(), "{spot:?} {inks:?}");
+    assert_eq!(read(cx, |s| s.error.clone()), None, "{spot:?}");
+}
+every_place!(
+    every_place_changes_the_text_color_only_behind_its_bot,
+    a_text_color_changes_with_its_chips_only_behind_its_bot
 );
 
 fn a_wide_text_shadow_stays_inside_the_round_corners_of_its_chips(

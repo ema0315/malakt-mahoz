@@ -2,7 +2,7 @@ use crate::{
     AnyElement, AnyEntity, AnyWeakEntity, App, AvailableSpace, Bounds, ContentMask, Context,
     Element, ElementId, Entity, EntityId, GlobalElementId, InspectorElementId, IntoElement,
     LayoutId, LineLayoutIndex, PaintIndex, Pixels, PrepaintStateIndex, Render, RenderOnce, Size, Style,
-    StyleRefinement, TextHalo, TextStyle, WeakEntity,
+    StyleRefinement, TextHalo, TextInk, TextStyle, WeakEntity,
 };
 use crate::{Empty, Window};
 use anyhow::Result;
@@ -348,7 +348,7 @@ impl<V: View> ViewElement<V> {
     }
 
     /// Keep the last frame of a cached view when a cached view around it renders again, as
-    /// long as it was not notified and its bounds, content mask, text style, opacity and halo
+    /// long as it was not notified and its bounds, content mask, text style, opacity, halo and ink
     /// are the same. Without this, a cached view renders again whenever a cached view around
     /// it does. [`Window::refresh`] still renders it again. Whoever places the view must make
     /// it render again (by notifying it, or by placing it under another opacity) when what it
@@ -402,6 +402,7 @@ struct ViewElementCacheKey {
     text_style: TextStyle,
     opacity: f32,
     halo: Option<TextHalo>,
+    ink: Option<TextInk>,
 }
 
 #[cfg(not(gpui_hot_reload))]
@@ -677,6 +678,7 @@ fn prepaint_view(
                     let text_style = window.text_style();
                     let opacity = window.element_opacity();
                     let halo = window.text_halo();
+                    let ink = window.text_ink();
                     let refreshing = mem::replace(&mut window.refreshing, true);
                     let prepaint_start = window.prepaint_index();
                     let (_, mut accessed_entities) =
@@ -699,6 +701,7 @@ fn prepaint_view(
                                 text_style,
                                 opacity,
                                 halo,
+                                ink,
                             },
                             layout_kept,
                         },
@@ -718,6 +721,7 @@ fn prepaint_view(
                 let text_style = window.text_style();
                 let opacity = window.element_opacity();
                 let halo = window.text_halo();
+                let ink = window.text_ink();
                 let last_size = element_state
                     .as_ref()
                     .map(|state: &ViewElementState| state.cache_key.bounds.size);
@@ -730,6 +734,7 @@ fn prepaint_view(
                     && element_state.cache_key.text_style == text_style
                     && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
                     && element_state.cache_key.halo == halo
+                    && element_state.cache_key.ink == ink
                     && !window.dirty_views.contains(&entity_id)
                     && (!window.refreshing
                         || (fit.is_some() && fit_keeps(entity_id, window))
@@ -781,6 +786,7 @@ fn prepaint_view(
                             text_style,
                             opacity,
                             halo,
+                            ink,
                         },
                         layout_kept: FitKept::default(),
                     },
@@ -826,6 +832,7 @@ fn paint_view(
                     let paint_start = window.paint_index();
                     let opacity = window.element_opacity();
                     let halo = window.text_halo();
+                    let ink = window.text_ink();
 
                     // Prepaint can only predict the opacity paint applies: an ancestor's
                     // hover or drag-over style depends on this frame's hit test, which
@@ -840,10 +847,12 @@ fn paint_view(
                         window.refreshing = refreshing;
                         element_state.cache_key.opacity = opacity;
                         element_state.cache_key.halo = halo;
+                        element_state.cache_key.ink = ink;
                     } else {
                         window.reuse_paint(element_state.paint_range.clone());
                         if element_state.cache_key.opacity.to_bits() != opacity.to_bits()
                             || element_state.cache_key.halo != halo
+                            || element_state.cache_key.ink != ink
                         {
                             window.request_animation_frame();
                         }
