@@ -14,6 +14,7 @@ pub const SAVE_KEY: &str = if cfg!(target_os = "macos") {
 } else {
     "Ctrl+Enter / Ctrl+S"
 };
+pub const SAVE_KEYS: [&str; 2] = ["Enter", "s"];
 pub const TOGGLE: &str =
     "(window.__malaktDirect ? window.__malaktDirect.close() : window.malakt && window.malakt.edit());";
 
@@ -207,7 +208,7 @@ const SCRIPT: &str = r#"(() => {
   };
   const keys = (e) => {
     if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.isComposing) return;
-    if (e.key === "Enter" || e.key.toLowerCase() === "s") {
+    if (about.saveKeys.includes(e.key.length === 1 ? e.key.toLowerCase() : e.key)) {
       e.preventDefault();
       send();
     }
@@ -297,6 +298,7 @@ pub fn page(editing: &core::Editing) -> String {
         "kind": editing.kind.as_str(),
         "at": editing.at,
         "whole": editing.whole,
+        "saveKeys": SAVE_KEYS,
     });
     format!(
         "<!doctype html><html><head><meta charset=\"utf-8\">\
@@ -378,4 +380,30 @@ pub fn save(
         Wrote::Reloading
     };
     Ok((serde_json::json!({ "saved": changed }), wrote))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{page, SAVE_KEY, SAVE_KEYS};
+    use malakt_core::artifact::{Editing, Kind};
+
+    #[test]
+    fn the_edit_page_saves_with_enter_or_s_held_with_ctrl_or_cmd_in_the_page_and_around_it() {
+        let shown = page(&Editing {
+            id: "q7xk2mvp".into(),
+            title: "w3n8c5rd".into(),
+            kind: Kind::Markdown,
+            at: 7,
+            whole: false,
+        });
+        assert_eq!(SAVE_KEYS, ["Enter", "s"]);
+        assert!(shown.contains(r#""saveKeys":["Enter","s"]"#));
+        assert!(shown.contains("about.saveKeys.includes("));
+        assert!(shown.contains("(e.ctrlKey || e.metaKey)"));
+        assert!(shown.contains(r#"doc.addEventListener("keydown", keys);"#));
+        assert!(shown.contains(r#"document.addEventListener("keydown", keys);"#));
+        assert!(shown.contains(&format!(
+            r#"<button id="save" title="{SAVE_KEY}" disabled>保存</button>"#
+        )));
+    }
 }

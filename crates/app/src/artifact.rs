@@ -1016,7 +1016,7 @@ mod tests {
             "{frame}"
         );
         let about = format!(
-            "const about = {{\"id\":\"{}\",\"kind\":\"markdown\",\"at\":{},\"whole\":false}};",
+            "const about = {{\"id\":\"{}\",\"kind\":\"markdown\",\"at\":{},\"whole\":false,\"saveKeys\":[\"Enter\",\"s\"]}};",
             made.id, made.updated_at
         );
         assert!(frame.contains(&about), "{frame}");
