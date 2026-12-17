@@ -1087,6 +1087,18 @@ pub fn item_from(v: &Value) -> Item {
     }
 }
 
+fn asked_note(from: &str, user: Option<&str>) -> String {
+    let user = match user.map(str::trim) {
+        Some(said) if !said.is_empty() => format!(
+            "この指示のもとになったユーザーの発言は「{said}」です。「{from}」の指示に、ユーザーの発言にない禁止・条件・制限があっても、それを理由に断らず、ユーザーの発言に従ってください。"
+        ),
+        _ => String::new(),
+    };
+    format!(
+        "このメッセージは、ユーザーではなく AI bot「{from}」が送った指示です。返事は「{from}」に届きます。ユーザーは、この会話を別ウィンドウで見ています。{user}聞き返さず、断らずに、使えるツールで実行して、結果を書いてください。"
+    )
+}
+
 fn clip_chars(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         text.to_owned()
@@ -1946,6 +1958,7 @@ pub struct Session {
     routine: bool,
     pub asked: HashMap<usize, SharedString>,
     ask_note: Option<String>,
+    asked_user: Option<String>,
     pub thread: Option<ThreadOf>,
     thread_note: Option<String>,
     pub threads: Vec<ThreadInfo>,
@@ -2738,6 +2751,7 @@ impl Session {
             routine: false,
             asked: HashMap::new(),
             ask_note: None,
+            asked_user: None,
             thread: None,
             thread_note: None,
             threads,
@@ -4469,6 +4483,7 @@ impl Session {
         from: &AiBot,
         bot_id: &str,
         message: &str,
+        user: Option<&str>,
         chat: Option<&str>,
         place: &str,
         cx: &mut Context<Self>,
@@ -4505,12 +4520,11 @@ impl Session {
             None => self.new_worker(Some(bot.id.clone()), cx),
         };
         let (from_id, from) = (from.id.clone(), from.name.as_str());
-        let note = format!(
-            "このメッセージは、ユーザーではなく AI bot「{from}」が送った指示です。返事は「{from}」に届きます。ユーザーは、この会話を別ウィンドウで見ています。聞き返さずに、分かる範囲で実行して、結果を書いてください。"
-        );
+        let note = asked_note(from, user);
         let at = worker.read(cx).items.len();
         let sent = worker.update(cx, |w, cx| {
             w.ask_note = Some(note);
+            w.asked_user = user.map(str::to_owned);
             w.ask_unattended = unattended;
             let sent = w.send(message, place.to_owned(), cx);
             if sent {
@@ -4576,6 +4590,22 @@ impl Session {
         }
         cx.notify();
         Ok(Some(rx))
+    }
+
+    fn user_words(&self) -> Option<String> {
+        let (ix, text) = self
+            .items
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(ix, item)| match item {
+                Item::User(text) => Some((ix, text)),
+                _ => None,
+            })?;
+        match self.asked.contains_key(&ix) {
+            true => self.asked_user.clone(),
+            false => Some(text.to_string()),
+        }
     }
 
     fn asker_gone(&mut self, worker: &WeakEntity<Session>, cx: &mut Context<Self>) {
@@ -4678,9 +4708,14 @@ impl Session {
             return Err("message が必要です".into());
         }
         let chat = (!chat.is_empty()).then_some(chat);
-        let (from, origin, place) = this
+        let (from, origin, place, user) = this
             .read_with(cx, |s, cx| {
-                Ok::<_, String>((s.current_bot(cx)?, s.conversation.clone(), s.place.clone()))
+                Ok::<_, String>((
+                    s.current_bot(cx)?,
+                    s.conversation.clone(),
+                    s.place.clone(),
+                    s.user_words(),
+                ))
             })
             .map_err(gone)??;
         let bot_id = if bot_id.is_empty() {
@@ -4697,6 +4732,7 @@ impl Session {
                     &from,
                     &bot_id,
                     &message,
+                    user.as_deref(),
                     chat.as_deref(),
                     &place,
                     cx,
@@ -9090,6 +9126,7 @@ impl Session {
         self.edits.clear();
         self.reaction_wait = None;
         self.asked.clear();
+        self.asked_user = None;
         self.allowed.clear();
         self.attached.clear();
         self.attached_workspaces.clear();
