@@ -3291,6 +3291,42 @@ fn model_and_effort_are_picked_under_the_input(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_recommended_models_follow_the_newest_listed_release(cx: &mut TestAppContext) {
+    let (_world, window, _view, _pane) = chat(cx, "k");
+    let shared = session(cx);
+    cx.update(|cx| {
+        shared.update(cx, |s, _| {
+            s.listed = vec!["claude-opus-5-5".into(), "claude-opus-5-6".into()];
+        })
+    });
+    let groups = read(cx, |s| malakt_mahoz::ai_pick::model_groups(s, ""));
+    let names = |i: usize| {
+        groups[i]
+            .1
+            .iter()
+            .map(|m| m.to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(groups[0].0.as_ref(), "おすすめ");
+    assert_eq!(
+        names(0),
+        [
+            "claude-opus-5-6",
+            "claude-fable-5-2",
+            "claude-sonnet-5-5",
+            "claude-haiku-5-5"
+        ]
+    );
+    assert_eq!(groups[1].0.as_ref(), "claude");
+    assert_eq!(names(1), ["claude-opus-5-5"]);
+
+    click(cx, window, "ai-pick-model");
+    input(cx, window, "Opus 5.6");
+    press(cx, window, "enter");
+    assert_eq!(read(cx, |s| s.model().to_owned()), "claude-opus-5-6");
+}
+
+#[gpui_kit::test]
 fn a_service_with_its_own_url_is_added_used_and_removed(cx: &mut TestAppContext) {
     let world = start(cx);
     let (window, view) = open(cx, wide());

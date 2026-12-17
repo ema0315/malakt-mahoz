@@ -8045,6 +8045,14 @@ impl Session {
         Ok(status)
     }
 
+    pub fn recommended_models(&self) -> Vec<SharedString> {
+        self.provider
+            .recommended(&self.listed)
+            .into_iter()
+            .map(SharedString::from)
+            .collect()
+    }
+
     pub fn model_label(&self, id: &str) -> SharedString {
         match self.model_names.get(id) {
             Some(name) => name.clone().into(),

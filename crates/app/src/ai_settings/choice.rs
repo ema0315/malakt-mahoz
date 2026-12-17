@@ -70,10 +70,17 @@ pub fn buttons(
         return out;
     };
 
-    let mut models: Vec<String> = provider.models().iter().map(|m| m.to_string()).collect();
-    if provider == session.provider {
+    let mut models: Vec<String> = if provider == session.provider {
+        let mut models: Vec<String> = session
+            .recommended_models()
+            .iter()
+            .map(|m| m.to_string())
+            .collect();
         models.extend(session.listed.iter().map(|m| m.to_string()));
-    }
+        models
+    } else {
+        provider.models().iter().map(|m| m.to_string()).collect()
+    };
     models.push(choice.model.clone());
     let mut seen = std::collections::HashSet::new();
     models.retain(|m| !m.is_empty() && seen.insert(m.clone()));
