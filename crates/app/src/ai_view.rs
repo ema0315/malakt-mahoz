@@ -38,11 +38,24 @@ use malakt_core::bots::{AiBot, Speaker};
 pub fn chat_help() -> Vec<(&'static str, &'static str)> {
     vec![
         ("Enter", "送信"),
+        (SEND_NOW_KEY, "動いている bot を止めて送信"),
         ("Shift+Enter", "改行"),
         ("↑", "最後の発言を編集（入力欄が空のとき）"),
         ("Ctrl+C", "止める（文字を選んでいればコピー）"),
     ]
 }
+
+const SEND_NOW_TIP: &str = if cfg!(target_os = "macos") {
+    "止めて送信（⌘Enter）"
+} else {
+    "止めて送信（Ctrl+Enter）"
+};
+
+const SEND_NOW_KEY: &str = if cfg!(target_os = "macos") {
+    "⌘Enter"
+} else {
+    "Ctrl+Enter"
+};
 
 pub fn shell_help() -> Vec<(&'static str, &'static str)> {
     vec![
@@ -911,6 +924,9 @@ impl AiPane {
                 &input,
                 window,
                 |this, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::PressEnter {
+                        secondary: true, ..
+                    } => this.submit_now(window, cx),
                     InputEvent::PressEnter { shift: false, .. } => this.submit(window, cx),
                     InputEvent::Change => {
                         this.absorb_task_links(window, cx);
@@ -2359,7 +2375,16 @@ impl AiPane {
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.absorb_task_links(window, cx);
         let text = self.input.read(cx).value().to_string();
-        if self.send_text(&text, cx) {
+        if self.send_text(&text, false, cx) {
+            self.input.update(cx, |s, cx| s.set_value("", window, cx));
+            self.talk = None;
+        }
+    }
+
+    pub fn submit_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.absorb_task_links(window, cx);
+        let text = self.input.read(cx).value().to_string();
+        if self.send_text(&text, true, cx) {
             self.input.update(cx, |s, cx| s.set_value("", window, cx));
             self.talk = None;
         }
@@ -2432,7 +2457,7 @@ impl AiPane {
         cx.notify();
     }
 
-    fn send_text(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+    fn send_text(&mut self, text: &str, now: bool, cx: &mut Context<Self>) -> bool {
         let place = self
             .main
             .as_ref()
@@ -2445,7 +2470,13 @@ impl AiPane {
         };
         let session = self.session.clone();
         ai::shared(cx).update(cx, |s, cx| s.refresh_guest(&session, cx));
-        self.session.update(cx, |s, cx| s.send(text, place, cx))
+        self.session.update(cx, |s, cx| {
+            if now {
+                s.send_now(text, place, cx)
+            } else {
+                s.send(text, place, cx)
+            }
+        })
     }
 
     fn stop(&mut self, cx: &mut Context<Self>) {
@@ -3820,7 +3851,7 @@ impl AiPane {
                     .when(chosen, |b| b.icon(app_icon("check")).selected(true))
                     .disabled(!open)
                     .on_click(move |_, _, cx| {
-                        let _ = pane.update(cx, |this, cx| this.send_text(&text, cx));
+                        let _ = pane.update(cx, |this, cx| this.send_text(&text, false, cx));
                     }),
             ));
         }
@@ -4264,6 +4295,7 @@ impl AiPane {
         let session = self.session.read(cx);
         let waiting = session.waiting_at(ix, cx)?;
         let can_parallel = session.can_parallel();
+        let can_interrupt = session.can_interrupt();
         let line = || {
             row()
                 .justify_end()
@@ -4287,6 +4319,19 @@ impl AiPane {
                 .id(("ai-waiting", ix))
                 .child(app_icon("clock").size_3p5())
                 .child("送信待ち")
+                .when(can_interrupt, |el| {
+                    let session = self.session.clone();
+                    el.child(feel::gloss(
+                        button(("ai-waiting-now", ix))
+                            .icon(app_icon("zap"))
+                            .ghost()
+                            .xsmall()
+                            .tooltip(SEND_NOW_TIP)
+                            .on_click(move |_, _, cx| {
+                                session.update(cx, |s, cx| s.waiting_now(ix, cx));
+                            }),
+                    ))
+                })
                 .when(can_parallel, |el| {
                     let session = self.session.clone();
                     el.child(feel::gloss(
