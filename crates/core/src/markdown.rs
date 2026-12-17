@@ -653,14 +653,17 @@ mod tests {
     fn paths_in_a_reply_become_chips() {
         let kinds = crate::localpath::Kinds::on(true, Some("k3vn8rtc"));
         let file = r"C:\Users\q7xk2mvp\Downloads\y9fz3wqd.pdf";
-        let source = format!("保存先：\n`{file}`\n\n吾輩は /mnt/c/q7xk2mvp に置いた");
+        let source = format!(
+            "吾輩は\n`{file}`\n\n猫である /mnt/c/q7xk2mvp 名前はまだ無い\n\n名前 C:\\k3vn8rtc\\"
+        );
         let chipped = with_paths(&source, kinds);
         assert_eq!(
             chipped,
             format!(
-                "保存先：\n[`{file}`]({})\n\n吾輩は [/mnt/c/q7xk2mvp]({}) に置いた",
+                "吾輩は\n[`{file}`]({})\n\n猫である [/mnt/c/q7xk2mvp]({}) 名前はまだ無い\n\n名前 [C:\\k3vn8rtc]({})\\",
                 crate::localpath::url(file),
-                crate::localpath::url("/mnt/c/q7xk2mvp")
+                crate::localpath::url("/mnt/c/q7xk2mvp"),
+                crate::localpath::url(r"C:\k3vn8rtc")
             )
         );
         assert_eq!(copied(&chipped), source);

@@ -8706,6 +8706,18 @@ fn opens_a_path_in_a_reply_in_the_file_manager_here(cx: &mut TestAppContext, spo
         Some(file.display().to_string()),
         "{spot:?}"
     );
+
+    let mut on = here.cx(cx);
+    for choice in [
+        malakt_mahoz::theme::Choice::Light,
+        malakt_mahoz::theme::Choice::Dark,
+    ] {
+        ui(&mut on, here.window, |window, cx| {
+            malakt_mahoz::theme::set(choice, window, cx).unwrap()
+        });
+        assert!(found_here(cx, &here, folder_chip), "{spot:?} {choice:?}");
+        round_corners_show_what_is_around(&mut on, here.window, &format!("{spot:?} {choice:?}"));
+    }
 }
 every_place!(
     every_place_opens_a_path_in_a_reply_in_the_file_manager,

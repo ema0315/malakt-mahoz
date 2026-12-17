@@ -154,7 +154,7 @@ pub fn find(text: &str, kinds: Kinds) -> Vec<Range<usize>> {
             .find(|c: char| c.is_whitespace() || STOPS.contains(c))
             .map_or(text.len(), |n| at + n);
         let written = text[at..end].trim_end_matches(['.', ',', ':', ';', '!']);
-        let written = cut_before_words(written);
+        let written = cut_before_words(written).trim_end_matches(['\\', '/']);
         match path_of(written, kinds) {
             Some(path) if path.len() == written.len() => {
                 found.push(at..at + written.len());
@@ -289,18 +289,28 @@ mod tests {
     #[test]
     fn a_path_in_a_sentence_ends_where_the_words_begin() {
         assert_eq!(
-            found(r"保存先は C:\Users\q7xk2mvp\k3vn8rtc.pdf です。", WINDOWS),
+            found(r"吾輩は C:\Users\q7xk2mvp\k3vn8rtc.pdf である。", WINDOWS),
             [r"C:\Users\q7xk2mvp\k3vn8rtc.pdf"]
         );
         assert_eq!(
-            found(r"吾輩はC:\q7xk2mvp\名前.pdfに置いた", WINDOWS),
+            found(r"吾輩はC:\q7xk2mvp\名前.pdfはまだ無い", WINDOWS),
             [r"C:\q7xk2mvp\名前.pdf"]
         );
         assert_eq!(
-            found("「/mnt/c/q7xk2mvp/k3vn8rtc」と /tmp/y9fz3wqd.txt.", WINDOWS),
+            found(
+                "「/mnt/c/q7xk2mvp/k3vn8rtc」とんと /tmp/y9fz3wqd.txt.",
+                WINDOWS
+            ),
             ["/mnt/c/q7xk2mvp/k3vn8rtc", "/tmp/y9fz3wqd.txt"]
         );
-        assert_eq!(found("~/q7xk2mvp と and/or と 1/2", UNIX), ["~/q7xk2mvp"]);
+        assert_eq!(
+            found("~/q7xk2mvp 吾輩は and/or 猫である 1/2", UNIX),
+            ["~/q7xk2mvp"]
+        );
+        assert_eq!(
+            found(r"吾輩は C:\q7xk2mvp\ である", WINDOWS),
+            [r"C:\q7xk2mvp"]
+        );
         assert!(found("https://q7xk2mvp.example/home/a", UNIX).is_empty());
     }
 
