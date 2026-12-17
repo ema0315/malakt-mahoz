@@ -112,6 +112,8 @@ impl Store {
         conn.set_prepared_statement_cache_capacity(64);
         schema::migrate(&mut conn)?;
         crate::undo::install(&conn)?;
+        crate::artifact::history::install(&conn)?;
+        crate::artifact::history::backfill(&mut conn)?;
         let who = crate::cache::log_changes(&conn)?;
         let mut store = Self {
             conn,
@@ -1690,6 +1692,8 @@ impl Store {
             work_logs: self.all_work_logs()?,
             artifacts: self.all_artifacts()?,
             artifact_files: self.all_artifact_files()?,
+            artifact_versions: self.all_artifact_versions()?,
+            artifact_objects: self.all_artifact_objects()?,
             import_origins: self.import_origins()?,
         })
     }
@@ -1832,12 +1836,23 @@ impl Store {
         for l in &data.work_logs {
             crate::pomodoro::insert_log(&tx, l)?;
         }
+        let mut fresh = std::collections::HashSet::new();
         for a in &data.artifacts {
+            if !crate::artifact::history::has_versions(&tx, &a.id)? {
+                fresh.insert(a.id.clone());
+            }
             crate::artifact::save(&tx, a)?;
         }
         for f in &data.artifact_files {
             crate::artifact::save_file(&tx, f)?;
         }
+        crate::artifact::history::restore(
+            &tx,
+            &data.artifact_versions,
+            &data.artifact_objects,
+            &|id| fresh.contains(id),
+        )?;
+        crate::artifact::history::seal(&tx, &self.actor, None)?;
         for o in &data.import_origins {
             crate::intake::save_origin(&tx, o)?;
         }

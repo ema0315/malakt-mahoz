@@ -55,6 +55,8 @@ pub struct Data {
     pub work_logs: Vec<crate::pomodoro::WorkLog>,
     pub artifacts: Vec<crate::artifact::Artifact>,
     pub artifact_files: Vec<crate::artifact::File>,
+    pub artifact_versions: Vec<crate::artifact::history::Version>,
+    pub artifact_objects: Vec<crate::artifact::history::Object>,
     pub import_origins: Vec<crate::intake::Origin>,
 }
 
@@ -257,6 +259,31 @@ impl Data {
                 f.path
             )));
         }
+        if let Some(v) = self
+            .artifact_versions
+            .iter()
+            .find(|v| !self.artifacts.iter().any(|a| a.id == v.artifact_id))
+        {
+            return Err(Error::Invalid(format!(
+                "アーティファクトの版「{}」のアーティファクトがありません",
+                v.title
+            )));
+        }
+        if let Some(v) = self.artifact_versions.iter().find(|v| {
+            std::iter::once(&v.body)
+                .chain(v.files.iter().map(|(_, hash)| hash))
+                .any(|hash| {
+                    !self
+                        .artifact_objects
+                        .iter()
+                        .any(|o| o.artifact_id == v.artifact_id && &o.hash == hash)
+                })
+        }) {
+            return Err(Error::Invalid(format!(
+                "アーティファクト「{}」の版 {} の中身がありません",
+                v.title, v.n
+            )));
+        }
         if let Some(l) = self.work_logs.iter().find(|l| {
             l.task_id
                 .as_ref()
@@ -349,6 +376,17 @@ pub fn export<W: Write + Seek>(store: &Store, out: W) -> Result<Manifest> {
     )?;
     for f in &data.artifact_files {
         put(&artifact_file_entry(f), f.data.clone())?;
+    }
+    put(
+        "data/artifact_versions.json",
+        serde_json::to_vec(&data.artifact_versions)?,
+    )?;
+    put(
+        "data/artifact_objects.json",
+        serde_json::to_vec(&data.artifact_objects)?,
+    )?;
+    for o in &data.artifact_objects {
+        put(&artifact_object_entry(o), o.data.clone())?;
     }
     put(
         "data/import_origins.json",
@@ -490,6 +528,20 @@ fn read_zip<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<(Manifest, Data)>
             ..f
         })?);
     }
+    let artifact_versions = read_optional(zip, "data/artifact_versions.json")?;
+    let listed: Vec<crate::artifact::history::Object> =
+        read_optional(zip, "data/artifact_objects.json")?;
+    let mut artifact_objects = Vec::with_capacity(listed.len());
+    for o in listed {
+        let data = read_entry(zip, &artifact_object_entry(&o), u64::MAX)?;
+        if crate::attachment::hash_of(&data) != o.hash {
+            return Err(Error::Invalid(format!(
+                "アーティファクト {} の版の中身が壊れています",
+                o.artifact_id
+            )));
+        }
+        artifact_objects.push(crate::artifact::history::Object { data, ..o });
+    }
     let import_origins: Vec<crate::intake::Origin> =
         read_optional(zip, "data/import_origins.json")?;
     let workspaces: Vec<Workspace> = read_json(zip, "data/workspaces.json")?;
@@ -542,6 +594,8 @@ fn read_zip<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<(Manifest, Data)>
         work_logs,
         artifacts,
         artifact_files,
+        artifact_versions,
+        artifact_objects,
         import_origins,
     };
     data.normalize();
@@ -565,6 +619,10 @@ fn read_zip<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<(Manifest, Data)>
 
 fn artifact_file_entry(f: &crate::artifact::File) -> String {
     format!("artifact_files/{}/{}", f.artifact_id, f.path)
+}
+
+fn artifact_object_entry(o: &crate::artifact::history::Object) -> String {
+    format!("artifact_objects/{}/{}", o.artifact_id, o.hash)
 }
 
 fn read_optional<R: Read + Seek, T: for<'de> Deserialize<'de>>(

@@ -48,17 +48,19 @@ fn blob_in(conn: &Connection, hash: &str) -> Result<Vec<u8>> {
         .query_row(params![hash], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         .optional()?
         .ok_or_else(|| Error::NotFound(format!("添付の中身 {hash}")))?;
+    unpack(size, compressed, data).ok_or_else(|| Error::Invalid("添付の中身が壊れています".into()))
+}
+
+pub(crate) fn unpack(size: i64, compressed: bool, data: Vec<u8>) -> Option<Vec<u8>> {
     if !compressed {
-        return Ok(data);
+        return Some(data);
     }
     let mut out = Vec::with_capacity(size as usize);
     DeflateDecoder::new(data.as_slice())
         .take(size as u64 + 1)
-        .read_to_end(&mut out)?;
-    if out.len() as i64 != size {
-        return Err(Error::Invalid("添付の中身が壊れています".into()));
-    }
-    Ok(out)
+        .read_to_end(&mut out)
+        .ok()?;
+    (out.len() as i64 == size).then_some(out)
 }
 
 pub fn read_from(path: &Path, id: &str) -> Result<(Attachment, Vec<u8>)> {
@@ -98,7 +100,7 @@ pub(crate) fn put_blob(conn: &Connection, hash: &str, bytes: &[u8]) -> Result<()
     write_blob(conn, hash, bytes.len() as u64, compressed, data)
 }
 
-fn pack(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
+pub(crate) fn pack(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
     let mut encoder = DeflateEncoder::new(Vec::new(), Compression::default());
     encoder.write_all(bytes)?;
     let packed = encoder.finish()?;

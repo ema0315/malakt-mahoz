@@ -358,7 +358,7 @@ fn artifact_response(
             uri.host().unwrap_or_default(),
             uri.path(),
             |id, shown| crate::artifact::shown_from(path, id, shown),
-            |id, part, file| malakt_core::artifact::read_file_from(path, id, part, file),
+            |id, shown, file| crate::artifact::file_from(path, id, shown, file),
         )
     } else {
         crate::artifact::Reply {

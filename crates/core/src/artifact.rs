@@ -5,6 +5,8 @@ use crate::model::{new_id, now_ms, Id};
 use crate::text::{normalize, normalize_line};
 use crate::{Error, Result, Store};
 
+pub mod history;
+
 pub const PREFIX: &str = "malakt-mahoz://artifact/";
 pub const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
 pub const NEW_TITLE: &str = "アーティファクト";
@@ -995,6 +997,7 @@ impl Store {
         for file in &files {
             save_file(&tx, file)?;
         }
+        history::seal(&tx, &self.actor, None)?;
         tx.commit()?;
         Ok((page, part))
     }
@@ -1039,6 +1042,7 @@ impl Store {
         for file in &files {
             save_file(&tx, file)?;
         }
+        history::seal(&tx, &self.actor, None)?;
         tx.commit()?;
         Ok(artifact)
     }
@@ -1106,6 +1110,14 @@ impl Store {
     }
 
     pub fn update_artifacts(&mut self, patches: &[(&str, &Patch)]) -> Result<Vec<Artifact>> {
+        self.write_artifacts(patches, None)
+    }
+
+    fn write_artifacts(
+        &mut self,
+        patches: &[(&str, &Patch)],
+        restored: Option<(&str, i64)>,
+    ) -> Result<Vec<Artifact>> {
         let changes = patches
             .iter()
             .map(|(id, patch)| self.change(id, patch))
@@ -1131,6 +1143,7 @@ impl Store {
                     save_file(&tx, file)?;
                 }
             }
+            history::seal(&tx, &self.actor, restored)?;
             tx.commit()?;
         }
         Ok(changes.into_iter().map(|change| change.artifact).collect())

@@ -1138,6 +1138,7 @@ impl Terms {
         };
         page.url = url.clone();
         page.title = None;
+        page.artifact_at = None;
         let failed = match page.engine.clone() {
             Some(engine) => {
                 page.loading = true;
@@ -3280,6 +3281,7 @@ pub struct BrowserPane {
     print: Entity<PrintDialog>,
     downloads: Entity<crate::downloads_ui::DownloadsBubble>,
     net: Entity<crate::artifact_net_view::NetView>,
+    history: Entity<crate::artifact_history_view::HistoryView>,
     shown: Option<(u64, String)>,
     select_bar_on_up: bool,
     side: Option<Entity<crate::state::MainView>>,
@@ -3320,6 +3322,12 @@ impl BrowserPane {
                 cx,
             )
         });
+        let history = cx.new(|cx| {
+            crate::artifact_history_view::HistoryView::new(
+                |cx| term::shared(cx).read(cx).active_page().map(|p| p.id),
+                cx,
+            )
+        });
         let focus = cx.focus_handle();
         let here = window.window_handle().window_id();
         terms.update(cx, |terms, _| terms.note_browser_focus(here, &focus));
@@ -3339,6 +3347,7 @@ impl BrowserPane {
             print,
             downloads,
             net,
+            history,
             shown: None,
             select_bar_on_up: false,
             side: None,
@@ -5137,6 +5146,10 @@ impl Render for BrowserPane {
                     })),
                 )
             }))
+            .children(crate::artifact_history_view::toolbar_button(
+                &self.history,
+                cx,
+            ))
             .children(crate::artifact::id_in(&url).map(|artifact| {
                 feel::gloss(
                     tool(
@@ -5267,7 +5280,24 @@ impl Render for BrowserPane {
                     .w_full()
                     .when(loading, |d| d.child(loading_line(theme.primary))),
             )
-            .child(body)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h_0()
+                            .min_w_0()
+                            .child(body),
+                    )
+                    .child(self.history.clone()),
+            )
             .child(self.downloads.clone())
             .test_support();
         let (whole, me) = (self.width.clone(), cx.entity_id());
