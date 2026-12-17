@@ -634,7 +634,7 @@ pub struct Parallel {
 pub struct Guest {
     pub session: Entity<Session>,
     views: usize,
-    saved: (usize, usize, String),
+    saved: ChatMark,
     aliases: Vec<EntityId>,
     _watch: Subscription,
 }
@@ -1933,7 +1933,7 @@ pub struct Session {
     pub open: bool,
     pub restore: Option<(bool, bool)>,
     saved_ui: String,
-    saved_chat: (usize, usize, String),
+    saved_chat: ChatMark,
     pub chat_width: f32,
     pub shell_width: f32,
     pub chats_shown: bool,
@@ -1953,6 +1953,7 @@ pub struct Session {
     pub(crate) guest: bool,
     unsaved: bool,
     picked: bool,
+    chat_ai: Option<Choice>,
     cursor_picked: bool,
     read_only: bool,
     routine: bool,
@@ -2052,8 +2053,9 @@ struct Conv {
     routing_seq: Vec<u64>,
     routing_items: Vec<Option<usize>>,
     sending_files: Vec<String>,
-    saved_chat: (usize, usize, String),
+    saved_chat: ChatMark,
     turn_shell: Shell,
+    chat_ai: Option<Choice>,
 }
 
 impl Conv {
@@ -2102,8 +2104,9 @@ impl Conv {
             routing_seq: Vec::new(),
             routing_items: Vec::new(),
             sending_files: Vec::new(),
-            saved_chat: (0, 0, String::new()),
+            saved_chat: (0, 0, String::new(), None),
             turn_shell,
+            chat_ai: None,
         }
     }
 }
@@ -2297,35 +2300,35 @@ pub struct Choice {
     pub effort: Effort,
 }
 
+type ChatMark = (usize, usize, String, Option<Choice>);
+
+fn choice_from(v: &Value) -> Option<Choice> {
+    Some(Choice {
+        provider: v["provider"].as_str()?.to_owned(),
+        model: v["model"].as_str()?.to_owned(),
+        effort: v["effort"]
+            .as_str()
+            .and_then(Effort::parse)
+            .unwrap_or(Effort::Default),
+    })
+}
+
+fn choice_json(c: &Choice) -> Value {
+    serde_json::json!({"provider": c.provider, "model": c.model, "effort": c.effort.as_str()})
+}
+
 fn choices_from(json: &str) -> Result<HashMap<String, Choice>, String> {
     let saved: HashMap<String, Value> = serde_json::from_str(json).map_err(|e| e.to_string())?;
     Ok(saved
         .into_iter()
-        .filter_map(|(id, v)| {
-            Some((
-                id,
-                Choice {
-                    provider: v["provider"].as_str()?.to_owned(),
-                    model: v["model"].as_str()?.to_owned(),
-                    effort: v["effort"]
-                        .as_str()
-                        .and_then(Effort::parse)
-                        .unwrap_or(Effort::Default),
-                },
-            ))
-        })
+        .filter_map(|(id, v)| Some((id, choice_from(&v)?)))
         .collect())
 }
 
 fn choices_json(choices: &HashMap<String, Choice>) -> String {
     let saved: std::collections::BTreeMap<&str, Value> = choices
         .iter()
-        .map(|(id, c)| {
-            (
-                id.as_str(),
-                serde_json::json!({"provider": c.provider, "model": c.model, "effort": c.effort.as_str()}),
-            )
-        })
+        .map(|(id, c)| (id.as_str(), choice_json(c)))
         .collect();
     serde_json::to_string(&saved).expect("文字列だけの表は JSON にできる")
 }
@@ -2720,7 +2723,7 @@ impl Session {
             restore: (ui.open || ui.shell == "window")
                 .then_some((ui.open && ui.chat_window, ui.shell == "window")),
             saved_ui: String::new(),
-            saved_chat: (0, 0, String::new()),
+            saved_chat: (0, 0, String::new(), None),
             chat_width: ui
                 .chat_width
                 .unwrap_or(CHAT_WIDTH)
@@ -2746,6 +2749,7 @@ impl Session {
             guest: false,
             unsaved: false,
             picked: false,
+            chat_ai: None,
             cursor_picked: false,
             read_only: false,
             routine: false,
@@ -2846,6 +2850,7 @@ impl Session {
         if let Some(id) = current {
             this.conversation = id;
         }
+        this.bot_choice_for_old_chat(cx);
         this.follow_bot(cx);
         this.chat_task = this.linked_task();
         this.saved_ui = this.ui_json();
@@ -2911,12 +2916,27 @@ impl Session {
         .to_string()
     }
 
-    fn chat_mark(&self) -> (usize, usize, String) {
+    fn chat_mark(&self) -> ChatMark {
         (
             self.items.len(),
             self.turns.len(),
             self.conversation.clone(),
+            self.own_choice(),
         )
+    }
+
+    pub fn own_choice(&self) -> Option<Choice> {
+        if self.items.is_empty() {
+            self.chat_ai.clone()
+        } else {
+            Some(self.choice())
+        }
+    }
+
+    fn follow_chat_ai(&mut self, cx: &mut Context<Self>) {
+        if let Some(choice) = self.chat_ai.clone() {
+            self.apply(&choice, cx);
+        }
     }
 
     fn persist(&mut self, cx: &mut Context<Self>) {
@@ -3715,8 +3735,9 @@ impl Session {
         self.parallel
             .retain(|p| p.session.read(cx).conversation != chat);
         let guest = self.new_worker(info.bot.clone(), cx);
-        guest.update(cx, |g, _| {
+        guest.update(cx, |g, cx| {
             g.load_chat(&saved);
+            g.follow_chat_ai(cx);
             g.settle();
             g.conversation = info.id.clone();
             g.chat_task = info.task.clone().map(|task| (task, info.title.clone()));
@@ -3851,8 +3872,9 @@ impl Session {
         }
         .map_err(|why| format!("スレッドを開けませんでした: {why}"))?;
         let guest = self.new_worker(info.bot.clone(), cx);
-        guest.update(cx, |g, _| {
+        guest.update(cx, |g, cx| {
             g.load_chat(&saved);
+            g.follow_chat_ai(cx);
             g.settle();
             g.conversation = info.id.clone();
             g.thread = Some(info.of.clone());
@@ -3932,6 +3954,7 @@ impl Session {
         if !self.holds_guest(session) || session.read(cx).busy {
             return;
         }
+        let want = self.guest_choice(session, cx);
         let copy = (
             self.provider,
             self.models.clone(),
@@ -3973,13 +3996,17 @@ impl Session {
             g.customs = customs;
             g.cursor_params = cursor_params;
         });
-        if let Some(choice) = self.guest_choice(session, cx) {
+        if let Some(choice) = want {
             session.update(cx, |g, cx| g.apply(&choice, cx));
         }
     }
 
     fn guest_choice(&self, session: &Entity<Session>, cx: &App) -> Option<Choice> {
-        let bot = session.read(cx).current_bot(cx).ok()?;
+        let g = session.read(cx);
+        if let Some(own) = g.own_choice() {
+            return Some(own);
+        }
+        let bot = g.current_bot(cx).ok()?;
         Some(self.bot_choice(&bot.id))
     }
 
@@ -4154,8 +4181,9 @@ impl Session {
             ));
         }
         let worker = self.new_worker(info.bot.clone(), cx);
-        worker.update(cx, |w, _| {
+        worker.update(cx, |w, cx| {
             w.load_chat(&saved);
+            w.follow_chat_ai(cx);
             w.conversation = info.id.clone();
         });
         let watch = cx.observe(&worker, |this, worker, cx| {
@@ -5507,6 +5535,9 @@ impl Session {
         if self.squeezed > 0 {
             chat["sq"] = self.squeezed.into();
         }
+        if let Some(choice) = self.own_choice() {
+            chat["ai"] = choice_json(&choice);
+        }
         chat.to_string()
     }
 
@@ -5593,6 +5624,9 @@ impl Session {
         }
         if let Some(bot) = chat["bot"].as_str().filter(|b| !b.is_empty()) {
             self.bot = Some(bot.to_owned());
+        }
+        if let Some(choice) = choice_from(&chat["ai"]) {
+            self.chat_ai = Some(choice);
         }
     }
 
@@ -5919,6 +5953,9 @@ impl Session {
             }
         }
         self.bot = Some(id.to_owned());
+        if self.items.is_empty() {
+            self.chat_ai = None;
+        }
         self.follow_bot(cx);
         self.save_index(cx);
         cx.notify();
@@ -6015,7 +6052,7 @@ impl Session {
             return;
         }
         self.bot_ai = all;
-        if self.current_bot(cx).is_ok_and(|b| b.id == id) {
+        if self.own_choice().is_none() && self.current_bot(cx).is_ok_and(|b| b.id == id) {
             self.apply(&choice, cx);
         }
         cx.notify();
@@ -6058,11 +6095,24 @@ impl Session {
         if self.worker {
             return;
         }
-        let Ok(bot) = self.current_bot(cx) else {
-            return;
+        let choice = match self.chat_ai.clone() {
+            Some(choice) => choice,
+            None if !self.items.is_empty() => return,
+            None => match self.current_bot(cx) {
+                Ok(bot) => self.bot_choice(&bot.id),
+                Err(_) => return,
+            },
         };
-        let choice = self.bot_choice(&bot.id);
         self.apply(&choice, cx);
+    }
+
+    fn bot_choice_for_old_chat(&mut self, cx: &App) {
+        if self.chat_ai.is_some() || self.items.is_empty() {
+            return;
+        }
+        if let Ok(bot) = self.current_bot(cx) {
+            self.chat_ai = Some(self.bot_choice(&bot.id));
+        }
     }
 
     fn apply(&mut self, choice: &Choice, cx: &mut Context<Self>) {
@@ -6104,6 +6154,7 @@ impl Session {
     }
 
     fn remember(&mut self, cx: &mut Context<Self>) {
+        self.chat_ai = Some(self.choice());
         if self.worker {
             self.picked = true;
             return;
@@ -9142,6 +9193,7 @@ impl Session {
         self.files.clear();
         self.conversation = malakt_core::new_id();
         self.chat_task = None;
+        self.chat_ai = None;
         self.error = None;
         self.lack_noticed.clear();
     }
@@ -9151,6 +9203,7 @@ impl Session {
             return;
         }
         self.leave(cx);
+        self.follow_bot(cx);
         cx.notify();
     }
 
@@ -9339,6 +9392,7 @@ impl Session {
             sending_files,
             saved_chat,
             turn_shell,
+            chat_ai,
         );
     }
 
@@ -9355,6 +9409,7 @@ impl Session {
             }
         }
         let id = self.conversation.clone();
+        self.chat_ai = self.own_choice();
         let mut conv = Conv::new(self.bot.clone(), self.turn_shell.clone());
         self.swap_conv(&mut conv);
         self.background.push(conv);
@@ -9501,8 +9556,9 @@ impl Session {
         self.conversation = info.id.clone();
         self.follow_chat_bot(info.bot.clone(), cx);
         self.chat_task = info.task.map(|task| (task, info.title));
-        self.saved_chat = self.chat_mark();
+        self.bot_choice_for_old_chat(cx);
         self.follow_bot(cx);
+        self.saved_chat = self.chat_mark();
         self.save_index(cx);
         cx.notify();
     }

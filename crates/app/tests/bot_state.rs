@@ -2291,6 +2291,154 @@ fn starts_a_new_chat_here(cx: &mut TestAppContext, spot: Spot) {
 }
 every_place!(every_place_starts_a_new_chat_here, starts_a_new_chat_here);
 
+fn set_model(cx: &mut TestAppContext, model: &str) {
+    let shared = session(cx);
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_model(model, cx)));
+    cx.run_until_parked();
+}
+
+fn model_here(cx: &mut TestAppContext, here: &Here) -> String {
+    let there = &mut here.cx(cx);
+    pump(cx, there);
+    there.update(|cx| here.chat.read(cx).session().read(cx).model().to_owned())
+}
+
+fn sent_model(world: &World) -> String {
+    world.sent.lock().unwrap().last().unwrap()["model"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn answer_here(cx: &mut TestAppContext, world: &World, here: &Here, text: &str) {
+    let before = world.sent_count();
+    world.say_back("はい");
+    say_here(cx, here, text);
+    let talk = here
+        .cx(cx)
+        .update(|cx| here.chat.read(cx).session().clone());
+    for _ in 0..1500 {
+        let there = &mut here.cx(cx);
+        pump(cx, there);
+        if world.sent_count() > before && !there.update(|cx| talk.read(cx).busy) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("輩は猫である名前はまだ無: {text}");
+}
+
+fn opens_a_saved_chat_with_its_own_model_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    set_bot(cx, &world.a.id);
+    set_model(cx, "w2nq8vkd");
+    world.say_back("はい");
+    send(cx, "も思わなか");
+    wait(cx, "生れたかと", |s| !s.busy && s.items.len() >= 2);
+    let chat = read(cx, |s| s.chat_id().to_owned());
+    let shared = session(cx);
+    cx.update(|cx| shared.update(cx, |s, cx| s.clear(cx)));
+    cx.run_until_parked();
+    set_model(cx, "h5rt3zpe");
+    assert_eq!(read(cx, |s| s.bot_choice(&world.a.id).model), "h5rt3zpe");
+
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    show_chats_here(cx, &here);
+    click_here(cx, &here, ("ai-chat-row", 0usize));
+    assert_eq!(shown_here(cx, &here).0, chat, "{spot:?}");
+    assert_eq!(model_here(cx, &here), "w2nq8vkd", "{spot:?}");
+    answer_here(cx, &world, &here, "名前はまだ無い");
+    assert_eq!(sent_model(&world), "w2nq8vkd", "{spot:?}");
+
+    click_here(cx, &here, "ai-new-chat");
+    assert_eq!(model_here(cx, &here), "h5rt3zpe", "{spot:?}");
+}
+every_place!(
+    every_place_opens_a_saved_chat_with_its_own_model_here,
+    opens_a_saved_chat_with_its_own_model_here
+);
+
+#[gpui_kit::test]
+fn a_chat_moved_to_another_window_keeps_its_model(cx: &mut TestAppContext) {
+    let world = start(cx);
+    let (window, view) = open(cx);
+    let here = bot_in_new_pane(cx, window, &view, &world.a.id);
+    let talk = cx.update(|cx| here.chat.read(cx).session().clone());
+    cx.update(|cx| talk.update(cx, |s, cx| s.set_model("w2nq8vkd", cx)));
+    answer_here(cx, &world, &here, "も思わなか");
+    let chat = shown_here(cx, &here).0;
+    assert_eq!(read(cx, |s| s.bot_choice(&world.a.id).model), "w2nq8vkd");
+
+    set_bot(cx, &world.a.id);
+    set_model(cx, "h5rt3zpe");
+    assert_eq!(read(cx, |s| s.bot_choice(&world.a.id).model), "h5rt3zpe");
+    assert_eq!(model_here(cx, &here), "w2nq8vkd");
+
+    let pane = here.pane.unwrap();
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| {
+            v.layout.set_focus(pane);
+            v.pop_out_pane(window, cx);
+        })
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let (moved, opened) = cx.update(|cx| {
+        cx.windows()
+            .into_iter()
+            .filter_map(|w| {
+                let root = w.downcast::<gpui_kit::base::Root>()?;
+                let main: Entity<MainView> = root.read(cx).ok()?.view().clone().downcast().ok()?;
+                Some((w, main))
+            })
+            .next_back()
+            .unwrap()
+    });
+    assert_ne!(moved, window);
+    ui(cx, moved, |_, _| {});
+    let there = Here {
+        window: moved,
+        pane: None,
+        chat: cx.update(|cx| opened.read(cx).bot_pane.clone().expect("bot のペイン")),
+        app: None,
+    };
+    assert_eq!(shown_here(cx, &there).0, chat);
+    assert_eq!(model_here(cx, &there), "w2nq8vkd");
+    answer_here(cx, &world, &there, "名前はまだ無い");
+    assert_eq!(sent_model(&world), "w2nq8vkd");
+}
+
+#[gpui_kit::test]
+fn the_open_chat_keeps_its_model_after_a_restart(cx: &mut TestAppContext) {
+    let world = start(cx);
+    set_bot(cx, &world.a.id);
+    set_model(cx, "w2nq8vkd");
+    world.say_back("はい");
+    send(cx, "も思わなか");
+    wait(cx, "生れたかと", |s| !s.busy && s.items.len() >= 2);
+    let chat = read(cx, |s| s.chat_id().to_owned());
+
+    let (window, view) = open(cx);
+    let here = bot_in_new_pane(cx, window, &view, &world.a.id);
+    assert_ne!(shown_here(cx, &here).0, chat);
+    let talk = cx.update(|cx| here.chat.read(cx).session().clone());
+    cx.update(|cx| talk.update(cx, |s, cx| s.set_model("h5rt3zpe", cx)));
+    cx.run_until_parked();
+    assert_eq!(read(cx, |s| s.bot_choice(&world.a.id).model), "h5rt3zpe");
+    assert_eq!(read(cx, |s| s.model().to_owned()), "w2nq8vkd");
+
+    cx.update(ai::flush);
+    let config = world.config.clone();
+    cx.update(|cx| ai::init(config, cx));
+    cx.run_until_parked();
+    assert_eq!(read(cx, |s| s.chat_id().to_owned()), chat);
+    assert_eq!(read(cx, |s| s.model().to_owned()), "w2nq8vkd");
+    world.say_back("はい");
+    send(cx, "名前はまだ無い");
+    wait(cx, "生れたかと", |s| !s.busy && s.items.len() >= 4);
+    assert_eq!(sent_model(&world), "w2nq8vkd");
+}
+
 fn forgets_an_idle_chat_while_locked_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.a.id.clone());

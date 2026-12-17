@@ -798,7 +798,7 @@ impl ipc::Shared for Session {
                     Some(Guest {
                         session,
                         views: g.views,
-                        saved: (0, 0, String::new()),
+                        saved: (0, 0, String::new(), None),
                         aliases,
                         _watch: Subscription::new(|| {}),
                     })
