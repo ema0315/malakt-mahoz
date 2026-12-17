@@ -153,6 +153,7 @@ pub enum AiRow {
     Effort,
     Coordinator,
     ChatGpt,
+    UsageShell,
     Key,
     AutoRun,
     Rules,
@@ -174,12 +175,13 @@ pub enum AiRow {
 }
 
 impl AiRow {
-    pub const ALL: [AiRow; 26] = [
+    pub const ALL: [AiRow; 27] = [
         AiRow::Bots,
         AiRow::Service,
         AiRow::Custom,
         AiRow::Server,
         AiRow::ChatGpt,
+        AiRow::UsageShell,
         AiRow::Key,
         AiRow::Model,
         AiRow::Effort,
@@ -213,6 +215,7 @@ impl AiRow {
             | AiRow::Effort
             | AiRow::Coordinator
             | AiRow::ChatGpt
+            | AiRow::UsageShell
             | AiRow::Key => AiGroup::Model,
             AiRow::AutoRun
             | AiRow::Arrange
@@ -242,6 +245,7 @@ impl AiRow {
             AiRow::Effort => "考える深さ",
             AiRow::Coordinator => "振り分けのモデル",
             AiRow::ChatGpt => "ChatGPT アカウント",
+            AiRow::UsageShell => "使用量のシェル",
             AiRow::Key => "API キー",
             AiRow::AutoRun => "オート実行",
             AiRow::Rules => "ルール",
@@ -282,6 +286,7 @@ impl AiRow {
                 "Slack のリンクを、Slack CLI を使わずにアプリ内ブラウザのログインで読む"
             }
             AiRow::Shell => "AI のコマンドを動かすシェル",
+            AiRow::UsageShell => "使用量を読む codex を動かすシェル",
             AiRow::Account => "gh でログインしているアカウント",
             AiRow::Watch => {
                 "タスクの issue・プルリクエストに進展があれば、AI がタスクにコメントする"
@@ -308,6 +313,7 @@ impl AiRow {
             AiRow::ChatGpt => "AI ChatGPT OpenAI サインイン ログイン プラン SSO",
             AiRow::Key => "AI キー 鍵",
             AiRow::Shell => "ターミナル シェル",
+            AiRow::UsageShell => "AI ChatGPT codex 使用量 ターミナル シェル WSL",
             AiRow::Account => "gh ログイン",
             AiRow::BrowserLinks => "AI GitHub Slack gh slack-cli CLI リンク ブラウザ ログイン 取得",
             AiRow::SlackBrowser => "AI Slack slack-cli CLI リンク ブラウザ ログイン 取得 Web",
@@ -361,6 +367,7 @@ impl AiRow {
             AiRow::Effort => pick.provider.supports_effort() || !pick.cursor_controls().is_empty(),
             AiRow::Coordinator => session.provider != Provider::Cursor,
             AiRow::ChatGpt => pick.provider == Provider::OpenAi,
+            AiRow::UsageShell => pick.on_chatgpt_plan(),
             AiRow::Key => !pick.on_chatgpt_plan(),
             AiRow::WatchMinutes | AiRow::WatchInstruction => session.watch.enabled,
             AiRow::CatchOs => crate::catch::shared(cx).read(cx).supported,
@@ -1470,6 +1477,7 @@ impl AiSettings {
                 cx,
             ),
             AiRow::Shell => self.shell_choice(cx).into_any_element(),
+            AiRow::UsageShell => self.usage_shell_choice(cx).into_any_element(),
             AiRow::Account => {
                 let (account, signed_in): (SharedString, bool) = match session.github() {
                     GithubAccount::Login(login) => (format!("@{login}").into(), true),
@@ -1723,62 +1731,38 @@ impl AiSettings {
     fn shell_choice(&self, cx: &mut Context<Self>) -> Div {
         let terms = crate::term::shared(cx).read(cx);
         let chosen = terms.ai_profile.clone();
-        let mut options: Vec<(SharedString, bool, Option<String>)> = vec![(
-            format!("標準（{}）", malakt_ai::shell::Shell::standard().name()).into(),
-            chosen.is_none(),
-            None,
-        )];
-        for profile in terms.profiles() {
-            options.push((
-                profile.name.clone().into(),
-                chosen.as_deref() == Some(profile.id.as_str()),
-                Some(profile.id.clone()),
-            ));
-        }
+        let standard = format!("標準（{}）", malakt_ai::shell::Shell::standard().name());
         let shown = terms.ai_shell().name();
-        let muted = cx.theme().muted_foreground;
-        let settings = cx.entity().downgrade();
-        let menu = button("shell-choice")
-            .outline()
-            .w_full()
-            .h_8()
-            .child(
-                row()
-                    .min_w_0()
-                    .gap_2()
-                    .child(div().flex_1().min_w_0().truncate().child(shown))
-                    .child(app_icon("chevron-down").small().text_color(muted)),
-            )
-            .pop_menu(move |mut menu, _, _| {
-                for (label, checked, id) in options.iter().cloned() {
-                    let settings = settings.clone();
-                    menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
-                        move |_, _, cx| {
-                            let _ = settings.update(cx, |_, cx| {
-                                crate::term::shared(cx)
-                                    .update(cx, |terms, cx| terms.set_ai_profile(id.as_deref(), cx))
-                            });
-                        },
-                    ));
-                }
-                menu
-            });
-        row()
-            .gap_1()
-            .child(div().w(CONTROL_WIDTH).flex().child(menu))
-            .child(feel::gloss_when(
-                chosen.is_some(),
-                button("shell-choice-reset")
-                    .icon(app_icon("rotate-ccw"))
-                    .ghost()
-                    .small()
-                    .tooltip("標準に戻す")
-                    .when(chosen.is_none(), |b| b.invisible().disabled(true))
-                    .on_click(cx.listener(|_, _, _, cx| {
-                        crate::term::shared(cx)
-                            .update(cx, |terms, cx| terms.set_ai_profile(None, cx))
-                    })),
-            ))
+        profile_choice(
+            "shell-choice",
+            chosen,
+            standard,
+            shown,
+            "標準に戻す",
+            |id, cx| crate::term::shared(cx).update(cx, |terms, cx| terms.set_ai_profile(id, cx)),
+            cx,
+        )
+    }
+
+    fn usage_shell_choice(&self, cx: &mut Context<Self>) -> Div {
+        let terms = crate::term::shared(cx).read(cx);
+        let chosen = terms.usage_profile.clone();
+        let follow = format!("AI のタブと同じ（{}）", terms.ai_shell().name());
+        let shown = match chosen {
+            Some(_) => terms.usage_shell().name(),
+            None => follow.clone(),
+        };
+        profile_choice(
+            "usage-shell-choice",
+            chosen,
+            follow,
+            shown,
+            "AI のタブと同じにする",
+            |id, cx| {
+                crate::term::shared(cx).update(cx, |terms, cx| terms.set_usage_profile(id, cx))
+            },
+            cx,
+        )
     }
 
     pub fn render_all(&self, cx: &mut Context<Self>) -> Div {
@@ -1825,4 +1809,69 @@ impl Render for AiSettings {
             .id("ai-settings-body")
             .track_focus(&self.focus)
     }
+}
+
+fn profile_choice(
+    id: &'static str,
+    chosen: Option<String>,
+    unset: String,
+    shown: String,
+    reset_tip: &'static str,
+    set: fn(Option<&str>, &mut App),
+    cx: &mut Context<AiSettings>,
+) -> Div {
+    let terms = crate::term::shared(cx).read(cx);
+    let mut options: Vec<(SharedString, bool, Option<String>)> =
+        vec![(unset.into(), chosen.is_none(), None)];
+    for profile in terms.profiles() {
+        options.push((
+            profile.name.clone().into(),
+            chosen.as_deref() == Some(profile.id.as_str()),
+            Some(profile.id.clone()),
+        ));
+    }
+    let muted = cx.theme().muted_foreground;
+    let menu = button(id)
+        .outline()
+        .w_full()
+        .h_8()
+        .child(
+            row()
+                .min_w_0()
+                .gap_2()
+                .child(
+                    div()
+                        .id(SharedString::from(format!("{id}-name")))
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .aria_label(shown.clone())
+                        .child(shown)
+                        .test_support(),
+                )
+                .child(app_icon("chevron-down").small().text_color(muted)),
+        )
+        .pop_menu(move |mut menu, _, _| {
+            for (label, checked, id) in options.iter().cloned() {
+                menu = menu.item(
+                    PopupMenuItem::new(label)
+                        .checked(checked)
+                        .on_click(move |_, _, cx| set(id.as_deref(), cx)),
+                );
+            }
+            menu
+        });
+    row()
+        .gap_1()
+        .child(div().w(CONTROL_WIDTH).flex().justify_end().child(menu))
+        .child(feel::gloss_when(
+            chosen.is_some(),
+            button(SharedString::from(format!("{id}-reset")))
+                .icon(app_icon("rotate-ccw"))
+                .ghost()
+                .small()
+                .tooltip(reset_tip)
+                .when(chosen.is_none(), |b| b.invisible().disabled(true))
+                .on_click(move |_, _, cx| set(None, cx)),
+        ))
 }
