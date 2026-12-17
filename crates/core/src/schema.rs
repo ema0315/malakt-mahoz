@@ -608,6 +608,22 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (artifact_id, origin)
     ) STRICT, WITHOUT ROWID;
     "#,
+    concat!(
+        "ALTER TABLE ai_rules ADD COLUMN preset TEXT;
+    INSERT INTO ai_rules(id, workspace_id, name, body, position, created_at, updated_at, preset)
+        SELECT lower(hex(randomblob(13))), NULL, '",
+        crate::rules::direct_edit!(name),
+        "', '",
+        crate::rules::direct_edit!(body),
+        "',
+               (SELECT COALESCE(MAX(position) + 1, 0) FROM ai_rules WHERE workspace_id IS NULL),
+               CAST(strftime('%s', 'now') AS INTEGER) * 1000,
+               CAST(strftime('%s', 'now') AS INTEGER) * 1000, '",
+        crate::rules::direct_edit!(key),
+        "'
+        WHERE (SELECT COUNT(*) FROM ai_rules WHERE workspace_id IS NULL) < 50;
+    "
+    ),
 ];
 
 pub(crate) fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
@@ -630,6 +646,105 @@ pub(crate) fn version() -> usize {
 #[cfg(test)]
 mod tests {
     use rusqlite::Connection;
+
+    #[test]
+    fn the_default_rule_joins_the_rules_already_there_and_changes_none_of_them() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let before = super::MIGRATIONS.len() - 1;
+        for sql in &super::MIGRATIONS[..before] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", before as i64)
+            .unwrap();
+        conn.execute_batch(
+            "INSERT INTO workspaces(id, name, created_at, updated_at) VALUES ('w', 'q7xk2mvp', 0, 0);
+             INSERT INTO ai_rules(id, workspace_id, name, body, enabled, apply, position, created_at, updated_at)
+                 VALUES ('r1', NULL, 'w3n8c5rd', '名前はまだ無い。', 0, 'chat', 4, 11, 12),
+                        ('r2', NULL, 't6rc1vbn', 'どこで生れたか', 1, 'always', 7, 13, 14),
+                        ('r3', 'w', 'p5tj2xnc', '何でも薄暗い', 1, 'auto', 0, 15, 16);",
+        )
+        .unwrap();
+        super::migrate(&mut conn).unwrap();
+        type Row = (
+            String,
+            Option<String>,
+            String,
+            String,
+            i64,
+            String,
+            i64,
+            Option<String>,
+        );
+        let rules: Vec<Row> = conn
+            .prepare(
+                "SELECT id, workspace_id, name, body, enabled, apply, position, preset \
+                 FROM ai_rules ORDER BY workspace_id, position",
+            )
+            .unwrap()
+            .query_map([], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
+                ))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let row =
+            |id: &str, ws: Option<&str>, name: &str, body: &str, on: i64, apply: &str, at: i64| {
+                (
+                    id.to_owned(),
+                    ws.map(str::to_owned),
+                    name.to_owned(),
+                    body.to_owned(),
+                    on,
+                    apply.to_owned(),
+                    at,
+                    None,
+                )
+            };
+        let preset = crate::rules::PRESETS[0];
+        assert_eq!(rules.len(), 4);
+        assert_eq!(
+            rules[0],
+            row("r1", None, "w3n8c5rd", "名前はまだ無い。", 0, "chat", 4)
+        );
+        assert_eq!(
+            rules[1],
+            row("r2", None, "t6rc1vbn", "どこで生れたか", 1, "always", 7)
+        );
+        assert_eq!(
+            rules[3],
+            row("r3", Some("w"), "p5tj2xnc", "何でも薄暗い", 1, "auto", 0)
+        );
+        let added = &rules[2];
+        assert_eq!(
+            (
+                &added.1,
+                added.2.as_str(),
+                added.3.as_str(),
+                added.4,
+                added.5.as_str(),
+                added.6
+            ),
+            (&None, preset.name, preset.body, 1, "always", 8)
+        );
+        assert_eq!(added.7.as_deref(), Some(preset.key));
+        let stamps: Vec<(i64, i64)> = conn
+            .prepare("SELECT created_at, updated_at FROM ai_rules WHERE preset IS NULL ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(stamps, [(11, 12), (13, 14), (15, 16)]);
+    }
 
     #[test]
     fn upgrades_assignees_from_the_first_version() {
@@ -739,10 +854,13 @@ mod tests {
         super::migrate(&mut conn).unwrap();
         let rules: Vec<(Option<String>, String, String, i64, String)> = conn
             .prepare(
-                "SELECT workspace_id, name, body, enabled, apply FROM ai_rules ORDER BY workspace_id",
+                "SELECT workspace_id, name, body, enabled, apply FROM ai_rules \
+                 ORDER BY workspace_id, position",
             )
             .unwrap()
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+            .query_map([], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })
             .unwrap()
             .collect::<rusqlite::Result<_>>()
             .unwrap();
@@ -753,6 +871,13 @@ mod tests {
                     None,
                     "いつも AI に伝えること".into(),
                     "た時ばかりは".into(),
+                    1,
+                    "always".into()
+                ),
+                (
+                    None,
+                    crate::rules::PRESETS[0].name.into(),
+                    crate::rules::PRESETS[0].body.into(),
                     1,
                     "always".into()
                 ),

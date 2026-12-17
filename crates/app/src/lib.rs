@@ -9,6 +9,7 @@ pub mod app_look;
 mod app_look_view;
 pub mod artifact;
 mod artifact_chip;
+pub mod artifact_direct;
 pub mod artifact_list;
 pub mod artifact_net;
 mod artifact_net_view;

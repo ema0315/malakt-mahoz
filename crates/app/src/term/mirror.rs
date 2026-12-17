@@ -103,7 +103,6 @@ pub enum Cmd {
     },
     EditPage {
         id: u64,
-        edit: Option<Box<crate::browser::edit::PageEdit>>,
     },
     PageStep {
         id: u64,
@@ -392,7 +391,6 @@ impl ipc::Shared for Terms {
         }
         if let Some(pages) = ipc::field::<Vec<crate::browser::PageShown>>(&fields, "pages") {
             let (wanted, gone) = self.take_pages(pages);
-            self.show_rewritten_pages(cx);
             cx.defer(move |cx| {
                 for window in gone {
                     crate::webview::settle();
@@ -455,7 +453,7 @@ impl ipc::Shared for Terms {
                 self.open_page_behind(&url, cx);
             }
             Cmd::Navigate { id, input } => self.navigate(id, &input, cx),
-            Cmd::EditPage { id, edit } => self.set_page_edit(id, edit.map(|edit| *edit), cx),
+            Cmd::EditPage { id } => self.edit_page(id, cx),
             Cmd::PageStep { id, step } => self.page_step(id, step, cx),
             Cmd::ZoomPage { id, step } => self.zoom_page(id, step, cx),
             Cmd::ReopenPage => {

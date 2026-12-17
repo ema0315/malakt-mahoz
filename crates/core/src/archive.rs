@@ -638,7 +638,7 @@ mod tests {
         .unwrap();
         let data = s.dump().unwrap();
         assert!(data.validate().is_ok());
-        assert_eq!(data.ai_rules.len(), 1);
+        assert_eq!(data.ai_rules.len(), 1 + crate::rules::PRESETS.len());
         assert_eq!(data.repeats.len(), 1);
         assert_eq!(data.schedules.len(), 1);
         assert_eq!(data.schedule_files.len(), 1);

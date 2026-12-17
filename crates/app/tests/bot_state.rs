@@ -2680,7 +2680,13 @@ fn shows_context_size_here(cx: &mut TestAppContext, spot: Spot) {
     );
     click_here(cx, &here, "ai-usage");
     wait_label_here(cx, &here, "コンテキスト 5.4K / 1M 1%", false, spot);
-    let parts = ["システムプロンプト", "ツール定義", "アプリの補足", "会話"];
+    let parts = [
+        "システムプロンプト",
+        "ルール",
+        "ツール定義",
+        "アプリの補足",
+        "会話",
+    ];
     assert_eq!(
         context_parts_here(cx, &here),
         (parts.len(), parts.map(String::from).to_vec()),

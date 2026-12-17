@@ -10,6 +10,32 @@ pub const MAX_RULE_CHARS: usize = 4000;
 pub const MAX_NAME_CHARS: usize = 100;
 pub const NEW_RULE_NAME: &str = "新規ルール";
 
+macro_rules! direct_edit {
+    (key) => {
+        "direct-edit"
+    };
+    (name) => {
+        "編集は表示の上で"
+    };
+    (body) => {
+        "編集できるページや画面を作るときは、表示したままの見た目の上で、文字を直接書き換える形にする。原文（Markdown や HTML のソース）を横に並べてプレビューを書き換える形は、ユーザーがはっきり頼んだときだけ作る。「ダイレクト編集」「プレビュー編集」「その場で編集」は、表示の上で直接書き換えることを指す。"
+    };
+}
+pub(crate) use direct_edit;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Preset {
+    pub key: &'static str,
+    pub name: &'static str,
+    pub body: &'static str,
+}
+
+pub const PRESETS: &[Preset] = &[Preset {
+    key: direct_edit!(key),
+    name: direct_edit!(name),
+    body: direct_edit!(body),
+}];
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Apply {
@@ -63,6 +89,8 @@ pub struct AiRule {
     pub position: i64,
     pub created_at: i64,
     pub updated_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -74,7 +102,7 @@ pub struct RulePatch {
 }
 
 const COLUMNS: &str =
-    "id, workspace_id, name, body, enabled, apply, position, created_at, updated_at";
+    "id, workspace_id, name, body, enabled, apply, position, created_at, updated_at, preset";
 
 fn from_row(r: &Row) -> rusqlite::Result<AiRule> {
     let apply: String = r.get(5)?;
@@ -88,6 +116,7 @@ fn from_row(r: &Row) -> rusqlite::Result<AiRule> {
         position: r.get(6)?,
         created_at: r.get(7)?,
         updated_at: r.get(8)?,
+        preset: r.get(9)?,
     })
 }
 
@@ -129,11 +158,12 @@ pub(crate) fn clean(rule: &AiRule) -> Result<AiRule> {
 
 pub(crate) fn save(conn: &Connection, rule: &AiRule) -> Result<()> {
     conn.prepare_cached(&format!(
-        "INSERT INTO ai_rules({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
+        "INSERT INTO ai_rules({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) \
          ON CONFLICT(id) DO UPDATE SET workspace_id = excluded.workspace_id, \
          name = excluded.name, body = excluded.body, enabled = excluded.enabled, \
          apply = excluded.apply, position = excluded.position, \
-         created_at = excluded.created_at, updated_at = excluded.updated_at"
+         created_at = excluded.created_at, updated_at = excluded.updated_at, \
+         preset = excluded.preset"
     ))?
     .execute(params![
         rule.id,
@@ -144,7 +174,8 @@ pub(crate) fn save(conn: &Connection, rule: &AiRule) -> Result<()> {
         rule.apply.as_str(),
         rule.position,
         rule.created_at,
-        rule.updated_at
+        rule.updated_at,
+        rule.preset
     ])?;
     Ok(())
 }
@@ -189,6 +220,50 @@ impl Store {
             clean_name(name)?
         };
         let body = clean_body(body)?;
+        self.add_ai_rule(workspace, name, body, None)
+    }
+
+    pub fn missing_default_ai_rules(&self) -> Result<Vec<&'static Preset>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT preset FROM ai_rules WHERE preset IS NOT NULL")?;
+        let held = stmt
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(PRESETS
+            .iter()
+            .filter(|preset| !held.iter().any(|key| key == preset.key))
+            .collect())
+    }
+
+    pub fn restore_default_ai_rules(&mut self) -> Result<Vec<AiRule>> {
+        let mut restored = Vec::new();
+        for preset in self.missing_default_ai_rules()? {
+            restored.push(self.restore_default_ai_rule(preset.key)?);
+        }
+        Ok(restored)
+    }
+
+    pub fn restore_default_ai_rule(&mut self, key: &str) -> Result<AiRule> {
+        let missing = self.missing_default_ai_rules()?;
+        let Some(preset) = missing.iter().find(|preset| preset.key == key) else {
+            return Err(Error::NotFound(format!("削除した既定のルール {key}")));
+        };
+        self.add_ai_rule(
+            None,
+            preset.name.to_owned(),
+            preset.body.to_owned(),
+            Some(preset.key.to_owned()),
+        )
+    }
+
+    fn add_ai_rule(
+        &mut self,
+        workspace: Option<&str>,
+        name: String,
+        body: String,
+        preset: Option<String>,
+    ) -> Result<AiRule> {
         let (count, last): (usize, Option<i64>) = self.conn.query_row(
             "SELECT COUNT(*), MAX(position) FROM ai_rules WHERE workspace_id IS ?1",
             params![workspace],
@@ -210,6 +285,7 @@ impl Store {
             position: last.map_or(0, |p| p + 1),
             created_at: now,
             updated_at: now,
+            preset,
         };
         save(&self.conn, &rule)?;
         Ok(rule)
@@ -296,9 +372,79 @@ mod tests {
         assert_eq!(store.ai_rule(&rule.id).unwrap().body, "かったから");
     }
 
+    fn without_defaults() -> Store {
+        let mut store = Store::open_in_memory().unwrap();
+        for rule in store.ai_rules(None).unwrap() {
+            store.delete_ai_rule(&rule.id).unwrap();
+        }
+        store
+    }
+
+    #[test]
+    fn the_default_rules_are_there_from_the_start_and_come_back_once_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data.sqlite3");
+        let mut store = Store::open(&path).unwrap();
+        let home = store.create_workspace(None, "q7xk2mvp").unwrap();
+        let given = store.ai_rules(None).unwrap();
+        let shown: Vec<_> = given
+            .iter()
+            .map(|r| (r.preset.as_deref(), r.name.as_str(), r.body.as_str()))
+            .collect();
+        let preset = PRESETS[0];
+        assert_eq!(shown, [(Some(preset.key), preset.name, preset.body)]);
+        assert!(given[0].enabled && given[0].apply == Apply::Always);
+        assert!(preset.body.contains("ユーザーがはっきり頼んだときだけ"));
+        assert!(store.ai_rules(Some(&home.id)).unwrap().is_empty());
+        assert!(store.missing_default_ai_rules().unwrap().is_empty());
+        assert!(store.restore_default_ai_rules().unwrap().is_empty());
+        assert_eq!(store.ai_rules(None).unwrap(), given);
+
+        let own = store
+            .create_ai_rule(None, "w3n8c5rd", "名前はまだ無い。")
+            .unwrap();
+        let patch = RulePatch {
+            body: Some("どこで生れたか".into()),
+            ..RulePatch::default()
+        };
+        let edited = store.update_ai_rule(&given[0].id, &patch).unwrap();
+        assert_eq!(edited.preset.as_deref(), Some(preset.key));
+        assert!(store.missing_default_ai_rules().unwrap().is_empty());
+        drop(store);
+        let mut store = Store::open(&path).unwrap();
+        assert_eq!(store.ai_rules(None).unwrap(), [edited.clone(), own.clone()]);
+
+        store.undo_mark().unwrap();
+        store.delete_ai_rule(&edited.id).unwrap();
+        store.undo_mark().unwrap();
+        assert_eq!(store.ai_rules(None).unwrap(), [own.clone()]);
+        assert_eq!(store.missing_default_ai_rules().unwrap(), [&preset]);
+        drop(store);
+        let mut store = Store::open(&path).unwrap();
+        assert_eq!(store.ai_rules(None).unwrap(), [own.clone()]);
+
+        let back = store.restore_default_ai_rules().unwrap();
+        assert_eq!(back.len(), 1);
+        assert_eq!(back[0].body, preset.body);
+        assert_eq!(
+            store.ai_rules(None).unwrap(),
+            [own.clone(), back[0].clone()]
+        );
+        assert!(store.restore_default_ai_rules().unwrap().is_empty());
+        assert!(store.ai_rules(Some(&home.id)).unwrap().is_empty());
+
+        let mut zip = std::io::Cursor::new(Vec::new());
+        crate::archive::export(&store, &mut zip).unwrap();
+        let mut other = Store::open_in_memory().unwrap();
+        zip.set_position(0);
+        crate::archive::import(&mut other, zip).unwrap();
+        assert_eq!(other.ai_rules(None).unwrap(), [own, back[0].clone()]);
+        assert!(other.missing_default_ai_rules().unwrap().is_empty());
+    }
+
     #[test]
     fn rules_are_added_changed_and_removed_per_place() {
-        let mut store = Store::open_in_memory().unwrap();
+        let mut store = without_defaults();
         let home = store.create_workspace(None, "家").unwrap();
         let first = store.create_ai_rule(None, "", "た時ばかりは").unwrap();
         assert_eq!(first.name, NEW_RULE_NAME);
@@ -380,7 +526,7 @@ mod tests {
 
     #[test]
     fn one_place_holds_a_limited_number_of_rules() {
-        let mut store = Store::open_in_memory().unwrap();
+        let mut store = without_defaults();
         for _ in 0..MAX_RULES {
             store.create_ai_rule(None, "", "").unwrap();
         }
@@ -428,7 +574,7 @@ mod tests {
 
     #[test]
     fn 新しいルールは同じ場所の末尾に並ぶ() {
-        let mut store = Store::open_in_memory().unwrap();
+        let mut store = without_defaults();
         let positions: Vec<i64> = (0..3)
             .map(|_| store.create_ai_rule(None, "", "").unwrap().position)
             .collect();

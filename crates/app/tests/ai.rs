@@ -2616,6 +2616,19 @@ fn rules_in(cx: &mut TestAppContext, workspace: Option<&str>) -> Vec<malakt_core
     cx.update(|cx| db::shared(cx).read(cx).store.ai_rules(workspace).unwrap())
 }
 
+fn without_default_rules(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            for rule in db.store.ai_rules(None).unwrap() {
+                if rule.preset.is_some() {
+                    db.store.delete_ai_rule(&rule.id).unwrap();
+                }
+            }
+            cx.notify();
+        })
+    });
+}
+
 fn add_rule(cx: &mut TestAppContext, workspace: Option<&str>, name: &str, body: &str) -> String {
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
@@ -2629,6 +2642,7 @@ fn add_rule(cx: &mut TestAppContext, workspace: Option<&str>, name: &str, body: 
 #[gpui_kit::test]
 fn rules_written_in_settings_reach_the_ai(cx: &mut TestAppContext) {
     let (world, window, view, pane) = chat(cx, "k");
+    without_default_rules(cx);
     let settings = |cx: &mut TestAppContext, open: bool| {
         ui(cx, window, |window, cx| {
             view.update(cx, |v, cx| {
@@ -2722,6 +2736,7 @@ fn rules_written_in_settings_reach_the_ai(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn escape_while_naming_a_rule_keeps_the_settings_open(cx: &mut TestAppContext) {
     let _world = start(cx);
+    without_default_rules(cx);
     add_rule(cx, None, "た時", "た時ばかりは");
     let (window, view) = open(cx, wide());
     open_section(
@@ -2738,6 +2753,77 @@ fn escape_while_naming_a_rule_keeps_the_settings_open(cx: &mut TestAppContext) {
     assert!(ui_find(cx, window, "ai-rule-name").is_none());
     press(cx, window, "escape");
     cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::state::Modal::None));
+}
+
+#[gpui_kit::test]
+fn the_default_rule_is_removed_and_brought_back_in_settings(cx: &mut TestAppContext) {
+    let (world, window, view, pane) = chat(cx, "k");
+    let workspace = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let workspace = db.store.create_workspace(None, "仕事").unwrap();
+            cx.notify();
+            workspace.id
+        })
+    });
+    add_rule(cx, None, "た時", "た時ばかりは");
+    let given = rules_in(cx, None);
+    assert_eq!(given.len(), 2);
+    assert_eq!(given[0].name, "編集は表示の上で");
+    assert_eq!(given[0].preset.as_deref(), Some("direct-edit"));
+    assert!(given[0].enabled);
+
+    world.reply(text_reply("はい。"));
+    say(cx, window, &pane, "泣いていた");
+    wait(cx, "かしその当", |s| !s.busy && s.items.len() >= 2);
+    let system = world.sent()[0].2["system"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        system.contains(&format!(
+            "- 編集は表示の上で（ID: {}）: 編集できるページや画面を作るときは、表示したままの見た目の上で、文字を直接書き換える形にする。",
+            given[0].id
+        )),
+        "{system}"
+    );
+
+    open_section(
+        cx,
+        window,
+        &view,
+        malakt_mahoz::state::CustomizeSection::AiRules,
+    );
+    assert!(!found(cx, window, ("ai-rule-restore", 0usize)));
+    click(cx, window, ("ai-rule", 0usize));
+    click(cx, window, ("ai-rule-delete", 0usize));
+    let left = rules_in(cx, None);
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].name, "た時");
+    assert!(found(cx, window, ("ai-rule-restore", 0usize)));
+
+    click(cx, window, ("ai-rule-restore", 0usize));
+    cx.run_until_parked();
+    let back = rules_in(cx, None);
+    assert_eq!(back.len(), 2);
+    assert_eq!(back[0].id, left[0].id);
+    assert_eq!(back[1].name, given[0].name);
+    assert_eq!(back[1].body, given[0].body);
+    assert_eq!(back[1].preset.as_deref(), Some("direct-edit"));
+    assert!(!found(cx, window, ("ai-rule-restore", 0usize)));
+
+    click(cx, window, ("ai-rule", 1usize));
+    click(cx, window, ("ai-rule-delete", 1usize));
+    assert!(found(cx, window, ("ai-rule-restore", 0usize)));
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            v.close_top_dialog(window, cx);
+            v.open_workspace_settings(&workspace, window, cx)
+        });
+    });
+    click(cx, window, "ws-rules");
+    assert!(ui_find(cx, window, "ai-rule-add").is_some());
+    assert!(!found(cx, window, ("ai-rule-restore", 0usize)));
+    assert_eq!(rules_in(cx, Some(&workspace)).len(), 0);
 }
 
 fn write_rule(cx: &mut TestAppContext, window: AnyWindowHandle, ix: usize, name: &str, body: &str) {
@@ -2785,6 +2871,7 @@ fn workspace_rules_reach_the_ai_in_that_workspace(cx: &mut TestAppContext) {
             (workspace.id, team.id)
         })
     });
+    without_default_rules(cx);
     add_rule(cx, None, "た時", "た時ばかりは");
     let (window, view) = open(cx, wide());
 
@@ -9279,6 +9366,7 @@ fn what_a_bot_writes_is_by_that_bot(cx: &mut TestAppContext) {
 fn an_agent_run_can_be_resumed_in_a_terminal(cx: &mut TestAppContext) {
     let (world, task) = start_with_task(cx, "PR #12 のレビュー");
     world.keys.set(Provider::Claude, "k").unwrap();
+    without_default_rules(cx);
     let (window, view) = open(cx, wide());
     let pane = open_chat(cx, window, &view);
 
@@ -9447,6 +9535,7 @@ fn a_big_request_is_split_into_tasks_and_run_in_parallel(cx: &mut TestAppContext
     use malakt_mahoz::ai::JobState;
     let (world, task) = start_with_task(cx, "PR #1 のレビュー");
     world.keys.set(Provider::Claude, "k").unwrap();
+    without_default_rules(cx);
     let (window, view) = open(cx, wide());
     let pane = open_chat(cx, window, &view);
 
@@ -15893,6 +15982,7 @@ fn a_conversation_over_the_window_is_shortened_and_the_pool_keeps_every_word(
         parts,
         [
             Part::System,
+            Part::Rules,
             Part::Tools,
             Part::Notes,
             Part::Talk,
