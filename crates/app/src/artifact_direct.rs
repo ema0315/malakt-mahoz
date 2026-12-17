@@ -7,6 +7,8 @@ use serde_json::Value;
 pub const EDIT_PATH: &str = "/.edit/";
 pub const DIRECT_PATH: &str = "/.direct/";
 pub const SAVE: &str = "direct_save";
+pub const KEEP: &str = "direct_draft";
+pub const KEPT: &str = "direct_draft_read";
 pub const TOGGLE: &str =
     "(window.__malaktDirect ? window.__malaktDirect.close() : window.malakt && window.malakt.edit());";
 
@@ -48,6 +50,9 @@ const SCRIPT: &str = r#"(() => {
   let before = "";
   let busy = false;
   let timer = 0;
+  let later = 0;
+  let given = [];
+  let kept = null;
   const regions = () => Array.from(doc.querySelectorAll("[data-malakt-edit]"));
   const bare = (node) => {
     const copy = node.cloneNode(true);
@@ -103,10 +108,50 @@ const SCRIPT: &str = r#"(() => {
     });
   };
   const changed = () => !!doc && JSON.stringify(written()) !== before;
+  const rewritten = () => written().filter((part, i) => JSON.stringify(part) !== given[i]);
+  const areas = () => (about.kind === "html" ? [doc.body] : regions());
+  const stamp = (area) => (area.dataset.malaktEdit ? Number(area.dataset.at) : about.at);
+  const draft = () => {
+    doc.querySelectorAll("input[type=checkbox]")
+      .forEach((box) => box.toggleAttribute("checked", box.checked));
+    const now = areas().map((area) => ({ at: stamp(area), html: area.innerHTML }));
+    return JSON.stringify({ id: about.id, areas: now });
+  };
+  const keep = (now) => {
+    if (now === kept) return;
+    kept = now;
+    window.malakt.call("direct_draft", { draft: now }).catch(() => {});
+  };
+  const unlock = () => {
+    regions().filter((region) => region.dataset.kind === "markdown").forEach((region) => {
+      region.querySelectorAll("input[type=checkbox]").forEach((box) => { box.disabled = false; });
+    });
+  };
+  const restore = async () => {
+    let text = null;
+    try { text = await window.malakt.call("direct_draft_read", {}); } catch (_) { return; }
+    if (!text || !doc) return;
+    let was = null;
+    try { was = JSON.parse(text); } catch (_) { return; }
+    const now = areas();
+    const fits = was.id === about.id && Array.isArray(was.areas) && was.areas.length === now.length
+      && was.areas.every((area, i) => area.at === stamp(now[i]));
+    if (!fits) {
+      tell("書いている間にほかの場所で書き換えられたので、書きかけを戻せませんでした");
+      keep(null);
+      return;
+    }
+    was.areas.forEach((area, i) => { now[i].innerHTML = area.html; });
+    unlock();
+    kept = text;
+    save.disabled = busy || !changed();
+  };
   const tell = (text) => { note.textContent = text; note.hidden = !text; };
   const mark = () => {
     clearTimeout(timer);
     timer = setTimeout(() => { save.disabled = busy || !changed(); }, 120);
+    clearTimeout(later);
+    later = setTimeout(() => keep(changed() ? draft() : null), 400);
   };
   const leave = () => {
     try {
@@ -120,7 +165,8 @@ const SCRIPT: &str = r#"(() => {
     save.disabled = true;
     tell("");
     try {
-      await window.malakt.call("direct_save", { parts: written() });
+      clearTimeout(later);
+      await window.malakt.call("direct_save", { parts: rewritten() });
       leave();
     } catch (e) {
       tell(e.message);
@@ -145,13 +191,14 @@ const SCRIPT: &str = r#"(() => {
     const areas = about.kind === "html" ? [doc.body] : regions();
     areas.forEach((area) => { area.contentEditable = "true"; });
     first = new Map();
+    unlock();
     regions().filter((region) => region.dataset.kind === "markdown").forEach((region) => {
-      region.querySelectorAll("input[type=checkbox]").forEach((box) => { box.disabled = false; });
       Array.from(region.children).forEach((el) => {
         const key = el.getAttribute("data-md");
         if (key) first.set(region.dataset.malaktEdit + " " + key, el.outerHTML);
       });
     });
+    given = written().map((part) => JSON.stringify(part));
     before = JSON.stringify(written());
     doc.addEventListener("input", mark);
     doc.addEventListener("change", mark);
@@ -168,12 +215,17 @@ const SCRIPT: &str = r#"(() => {
     try { y = Number(sessionStorage.getItem(SCROLL)) || 0; } catch (_) {}
     if (y) frame.contentWindow.scrollTo(0, y);
     bar.classList.add("on");
+    restore();
   };
   frame.addEventListener("load", ready);
   document.addEventListener("keydown", keys);
   save.addEventListener("click", send);
   cancel.addEventListener("click", leave);
-  again.addEventListener("click", () => location.reload());
+  again.addEventListener("click", () => {
+    clearTimeout(later);
+    keep(null);
+    location.reload();
+  });
   Object.defineProperty(window, "__malaktDirect", {
     value: Object.freeze({
       close: () => {
@@ -282,11 +334,7 @@ pub fn save(
     store.undo_mark().map_err(core)?;
     let saved = store.save_direct(page, &edits).map_err(core)?;
     store.undo_mark().map_err(core)?;
-    let changed = saved
-        .iter()
-        .zip(&edits)
-        .filter(|(saved, edit)| saved.updated_at != edit.at)
-        .count();
+    let changed = saved.len();
     let wrote = if changed == 0 {
         Wrote::Nothing
     } else {

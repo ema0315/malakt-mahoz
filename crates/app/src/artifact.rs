@@ -254,6 +254,31 @@ pub struct Answer {
     pub wrote: Wrote,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Draft {
+    Keep(Option<String>),
+    Read,
+}
+
+pub fn draft_asked(text: &str, from: &str) -> Option<(u64, Draft)> {
+    if !editing(from) {
+        return None;
+    }
+    let asked: serde_json::Value = serde_json::from_str(text).ok()?;
+    let call = asked.get("id")?.as_u64()?;
+    let name = asked.get("name")?.as_str()?;
+    if name == crate::artifact_direct::KEEP {
+        let draft = asked.pointer("/args/draft").and_then(|d| d.as_str());
+        return Some((call, Draft::Keep(draft.map(str::to_owned))));
+    }
+    (name == crate::artifact_direct::KEPT).then_some((call, Draft::Read))
+}
+
+pub fn draft_answer(call: u64, draft: Option<&str>) -> String {
+    let reply = serde_json::json!({ "ok": draft });
+    format!("window.__malaktData({call}, {reply});")
+}
+
 pub fn answer(text: &str, from: &str, store: &mut Store, unlocked: bool) -> Option<Answer> {
     let asked: serde_json::Value = serde_json::from_str(text).ok()?;
     let id = asked.get("id")?.as_u64()?;

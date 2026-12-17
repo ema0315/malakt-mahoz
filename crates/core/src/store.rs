@@ -1776,13 +1776,7 @@ impl Store {
             crate::alert::save(&tx, a)?;
         }
         for r in &data.ai_rules {
-            if let Some(key) = &r.preset {
-                tx.execute(
-                    "DELETE FROM ai_rules WHERE preset = ?1 AND id <> ?2",
-                    params![key, r.id],
-                )?;
-            }
-            crate::rules::save(&tx, r)?;
+            crate::rules::import(&tx, r)?;
         }
         for b in &data.ai_bots {
             crate::bots::save(&tx, b)?;

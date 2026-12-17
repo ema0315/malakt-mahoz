@@ -156,6 +156,45 @@ pub(crate) fn clean(rule: &AiRule) -> Result<AiRule> {
     })
 }
 
+impl AiRule {
+    fn reads_as(&self, name: &str, body: &str, enabled: bool, apply: Apply) -> bool {
+        self.name == name && self.body == body && self.enabled == enabled && self.apply == apply
+    }
+}
+
+pub(crate) fn import(conn: &Connection, rule: &AiRule) -> Result<()> {
+    let held = match &rule.preset {
+        Some(key) => conn
+            .prepare_cached(&format!(
+                "SELECT {COLUMNS} FROM ai_rules WHERE preset = ?1 AND id <> ?2"
+            ))?
+            .query_row(params![key, rule.id], from_row)
+            .optional()?,
+        None => None,
+    };
+    let Some(held) = held else {
+        return save(conn, rule);
+    };
+    let untouched = PRESETS.iter().any(|preset| {
+        held.preset.as_deref() == Some(preset.key)
+            && held.reads_as(preset.name, preset.body, true, Apply::Always)
+    });
+    if untouched {
+        conn.execute("DELETE FROM ai_rules WHERE id = ?1", params![held.id])?;
+        return save(conn, rule);
+    }
+    if held.reads_as(&rule.name, &rule.body, rule.enabled, rule.apply) {
+        return Ok(());
+    }
+    save(
+        conn,
+        &AiRule {
+            preset: None,
+            ..rule.clone()
+        },
+    )
+}
+
 pub(crate) fn save(conn: &Connection, rule: &AiRule) -> Result<()> {
     conn.prepare_cached(&format!(
         "INSERT INTO ai_rules({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) \
@@ -435,11 +474,31 @@ mod tests {
 
         let mut zip = std::io::Cursor::new(Vec::new());
         crate::archive::export(&store, &mut zip).unwrap();
+        let zip = zip.into_inner();
         let mut other = Store::open_in_memory().unwrap();
-        zip.set_position(0);
-        crate::archive::import(&mut other, zip).unwrap();
-        assert_eq!(other.ai_rules(None).unwrap(), [own, back[0].clone()]);
+        crate::archive::import(&mut other, std::io::Cursor::new(zip.clone())).unwrap();
+        assert_eq!(
+            other.ai_rules(None).unwrap(),
+            [own.clone(), back[0].clone()]
+        );
         assert!(other.missing_default_ai_rules().unwrap().is_empty());
+
+        let mut third = Store::open_in_memory().unwrap();
+        let local = third.ai_rules(None).unwrap().remove(0);
+        let local = third.update_ai_rule(&local.id, &patch).unwrap();
+        crate::archive::import(&mut third, std::io::Cursor::new(zip.clone())).unwrap();
+        let merged = third.ai_rules(None).unwrap();
+        let defaults: Vec<_> = merged.iter().filter(|r| r.preset.is_some()).collect();
+        assert_eq!(defaults, [&local]);
+        let came = merged.iter().find(|r| r.id == back[0].id).unwrap();
+        assert_eq!(
+            (came.preset.as_deref(), came.body.as_str()),
+            (None, preset.body)
+        );
+        assert!(merged.contains(&own));
+        assert_eq!(merged.len(), 3);
+        crate::archive::import(&mut third, std::io::Cursor::new(zip)).unwrap();
+        assert_eq!(third.ai_rules(None).unwrap(), merged);
     }
 
     #[test]
