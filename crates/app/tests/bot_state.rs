@@ -3817,6 +3817,48 @@ every_place!(
     keeps_the_settings_inside_the_round_corners_here
 );
 
+fn keeps_the_usage_shell_inside_the_round_corners_here(cx: &mut TestAppContext, spot: Spot) {
+    use malakt_mahoz::theme::{self, Choice};
+    let world = start(cx);
+    sign_in_chatgpt_with_two_wsl_shells(cx, &world);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let on = here.cx(cx);
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(Provider::OpenAi, cx)));
+    until_here(cx, &here, "ChatGPT のサインイン", |s| {
+        s.on_chatgpt_plan()
+    });
+    click_here(cx, &here, "ai-menu");
+    pick_menu_item_here(cx, &here, "設定");
+    rest_here(cx, &here);
+    wait_label_here(cx, &here, "AI のタブと同じ（q7xk2mvp）", false, spot);
+    let mut on = here.cx(cx);
+    let window = here.window;
+    for chosen in [None, Some("wsl:h3nd8wzr")] {
+        on.update(|cx| {
+            malakt_mahoz::term::shared(cx)
+                .update(cx, |terms, cx| terms.set_usage_profile(chosen, cx))
+        });
+        cx.run_until_parked();
+        for choice in [Choice::Light, Choice::Dark] {
+            ui(&mut on, window, |window, cx| {
+                theme::set(choice, window, cx).unwrap()
+            });
+            settle_settings(&mut on, window);
+            assert!(found_here(cx, &here, "usage-shell-choice"), "{spot:?}");
+            round_corners_show_what_is_around(
+                &mut on,
+                window,
+                &format!("{spot:?} {chosen:?} {choice:?}"),
+            );
+        }
+    }
+}
+every_place!(
+    every_place_keeps_the_usage_shell_inside_the_round_corners,
+    keeps_the_usage_shell_inside_the_round_corners_here
+);
+
 fn streams_without_redrawing_the_rest_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());
@@ -9537,9 +9579,8 @@ every_place!(
     picks_the_ai_of_its_own_bot_in_the_settings_here
 );
 
-fn picks_the_usage_shell_in_the_model_settings_here(cx: &mut TestAppContext, spot: Spot) {
+fn sign_in_chatgpt_with_two_wsl_shells(cx: &mut TestAppContext, world: &World) {
     use malakt_mahoz::term;
-    let world = start(cx);
     let mut account = malakt_ai::chatgpt::Account::for_this_pc();
     account.client_id = Some("oaiapp_app_test".into());
     account.email = Some("qm9z4s7s@ij8nrifm.example".into());
@@ -9561,6 +9602,28 @@ fn picks_the_usage_shell_in_the_model_settings_here(cx: &mut TestAppContext, spo
             terms.set_ai_profile(Some("wsl:q7xk2mvp"), cx);
         })
     });
+}
+
+fn usage_shell_saved(cx: &mut TestAppContext) -> (Option<String>, Option<String>) {
+    cx.update(|cx| {
+        (
+            malakt_mahoz::term::shared(cx)
+                .read(cx)
+                .usage_profile
+                .clone(),
+            db::shared(cx)
+                .read(cx)
+                .store
+                .setting("ai.usage_shell")
+                .unwrap(),
+        )
+    })
+}
+
+fn picks_the_usage_shell_in_the_model_settings_here(cx: &mut TestAppContext, spot: Spot) {
+    use malakt_mahoz::term;
+    let world = start(cx);
+    sign_in_chatgpt_with_two_wsl_shells(cx, &world);
     let here = place(cx, &world, spot, &world.a.id.clone());
     let on = here.cx(cx);
     let talk = on.update(|cx| here.chat.read(cx).session().clone());
@@ -9568,6 +9631,14 @@ fn picks_the_usage_shell_in_the_model_settings_here(cx: &mut TestAppContext, spo
     until_here(cx, &here, "ChatGPT のサインイン", |s| {
         s.on_chatgpt_plan()
     });
+    click_here(cx, &here, "ai-menu");
+    pick_menu_item_here(cx, &here, "設定");
+    rest_here(cx, &here);
+    wait_label_here(cx, &here, "AI のタブと同じ（q7xk2mvp）", false, spot);
+    press_here(cx, &here, "escape");
+    rest_here(cx, &here);
+    assert!(!pane_flag(cx, &here, |p| p.settings_open), "{spot:?}");
+    assert_eq!(usage_shell_saved(cx), (None, None), "{spot:?}");
     click_here(cx, &here, "ai-menu");
     pick_menu_item_here(cx, &here, "設定");
     rest_here(cx, &here);
@@ -9591,6 +9662,28 @@ fn picks_the_usage_shell_in_the_model_settings_here(cx: &mut TestAppContext, spo
         "q7xk2mvp",
         "{spot:?}"
     );
+
+    cx.update(|cx| {
+        term::shared(cx).update(cx, |terms, cx| {
+            terms.set_usage_profile(Some("wsl:q7xk2mvp"), cx)
+        })
+    });
+    rest_here(cx, &here);
+    let mut shown = Vec::new();
+    ui(&mut here.cx(cx), here.window, |window, _| {
+        shown = window
+            .elements()
+            .iter()
+            .filter(|e| e.visible() && e.path().contains(&"usage-shell-choice-name".into()))
+            .filter_map(|e| e.label().map(str::to_owned))
+            .collect();
+    });
+    assert_eq!(shown, ["q7xk2mvp"], "{spot:?}");
+    press_here(cx, &here, "escape");
+    rest_here(cx, &here);
+    assert!(!pane_flag(cx, &here, |p| p.settings_open), "{spot:?}");
+    let kept = Some("wsl:q7xk2mvp".to_owned());
+    assert_eq!(usage_shell_saved(cx), (kept.clone(), kept), "{spot:?}");
 }
 every_place!(
     every_place_picks_the_usage_shell_in_the_model_settings,
