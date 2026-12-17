@@ -596,6 +596,7 @@ pub struct AiPane {
     pub mode: PaneMode,
     main: Option<WeakEntity<MainView>>,
     pub hosted: bool,
+    dock_back: bool,
     face_edit: bool,
     naming: bool,
     bot_name: Entity<InputState>,
@@ -977,7 +978,8 @@ impl AiPane {
                     if crate::session::is_quitting(cx) {
                         return;
                     }
-                    let (session, mode) = (this.session.clone(), this.mode);
+                    let (session, mode, dock_back) =
+                        (this.session.clone(), this.mode, this.dock_back);
                     cx.defer(move |cx| {
                         if mode == PaneMode::ShellPane {
                             ai::shared(cx).update(cx, |s, cx| {
@@ -1001,7 +1003,12 @@ impl AiPane {
                             PaneMode::ShellWindow => {
                                 if matches!(s.shell_place, ShellPlace::Window(_)) {
                                     let of = s.shell_of.clone();
-                                    s.put_shell(ShellPlace::Docked, of, cx);
+                                    let place = if dock_back {
+                                        ShellPlace::Docked
+                                    } else {
+                                        ShellPlace::Closed
+                                    };
+                                    s.put_shell(place, of, cx);
                                 }
                             }
                             PaneMode::Docked | PaneMode::Pane | PaneMode::ShellPane => {}
@@ -1098,6 +1105,7 @@ impl AiPane {
             bar_pressed: false,
             strip_pressed: std::rc::Rc::default(),
             hosted: false,
+            dock_back: false,
             window_title: SharedString::default(),
             asking: SharedString::default(),
             reacting: None,
@@ -6873,8 +6881,12 @@ impl AiPane {
             })
             .when(detached, |d| {
                 d.child(feel::gloss(
-                    icon_button("ai-shell-attach", "panel-right", "チャットの横に戻す")
-                        .on_click(|_, window, _| window.remove_window()),
+                    icon_button("ai-shell-attach", "panel-right", "チャットの横に戻す").on_click(
+                        cx.listener(|this, _, window, _| {
+                            this.dock_back = true;
+                            window.remove_window();
+                        }),
+                    ),
                 ))
             });
 
