@@ -346,9 +346,10 @@ pub fn read_file_from(
     id: &str,
     part: Option<&str>,
     file: &str,
+    unsaved: Unsaved,
 ) -> Result<Option<Vec<u8>>> {
     let conn = read_only(path)?;
-    served_file(&conn, &shown_part(&conn, id, part)?, file)
+    served_file(&conn, &shown_part(&conn, id, part, unsaved)?, file)
 }
 
 fn read_file(conn: &Connection, id: &str, file: &str) -> Result<Option<Vec<u8>>> {
@@ -371,6 +372,24 @@ fn served_file(conn: &Connection, id: &str, file: &str) -> Result<Option<Vec<u8>
         }
     }
     Ok(None)
+}
+
+fn held_files(conn: &Connection, holders: &[Id]) -> Result<Files> {
+    let mut files: Files = Vec::new();
+    for holder in holders {
+        let mut stmt = conn.prepare_cached(
+            "SELECT f.path, f.data FROM artifact_files f JOIN artifacts a \
+             ON a.id = f.artifact_id WHERE a.id = ?1 COLLATE NOCASE ORDER BY f.path",
+        )?;
+        let rows = stmt.query_map(params![holder], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        for file in rows {
+            let (path, data): (String, Vec<u8>) = file?;
+            if !files.iter().any(|(known, _)| *known == path) {
+                files.push((path, data));
+            }
+        }
+    }
+    Ok(files)
 }
 
 fn same_id(a: &str, b: &str) -> bool {
@@ -500,19 +519,25 @@ pub fn page_from(path: &std::path::Path, id: &str) -> Result<String> {
     page_over(path, id, None, &|_| None)
 }
 
-fn part_ids(conn: &Connection, id: &str) -> Result<Vec<Id>> {
-    let Some(root) = brief(conn, id)? else {
-        return Ok(Vec::new());
-    };
-    let mut wired = vec![root.made];
-    for (inside, _) in tree(conn, &root.id)? {
-        wired.push(brief(conn, &inside)?.and_then(|held| held.made));
-    }
+pub type Unsaved<'a> = &'a dyn Fn(&str) -> Option<String>;
+
+fn part_ids(conn: &Connection, id: &str, unsaved: Unsaved) -> Result<Vec<Id>> {
     let mut parts: Vec<Id> = Vec::new();
-    for made in wired.into_iter().flatten() {
-        let Ok(made) = Composition::parse(&made) else {
+    let mut seen: Vec<Id> = Vec::new();
+    let mut waiting = std::collections::VecDeque::from([id.to_owned()]);
+    while let Some(next) = waiting.pop_front() {
+        let Some(held) = brief(conn, &next)? else {
             continue;
         };
+        if held.kind != Kind::Composed || seen.iter().any(|known| same_id(known, &held.id)) {
+            continue;
+        }
+        let made = unsaved(&held.id).or(held.made);
+        seen.push(held.id);
+        let Some(Ok(made)) = made.as_deref().map(Composition::parse) else {
+            continue;
+        };
+        waiting.extend(made.ids().cloned());
         for part in made.parts {
             if !parts.iter().any(|known| same_id(known, &part.id)) {
                 parts.push(part.id);
@@ -522,11 +547,11 @@ fn part_ids(conn: &Connection, id: &str) -> Result<Vec<Id>> {
     Ok(parts)
 }
 
-fn shown_part(conn: &Connection, id: &str, part: Option<&str>) -> Result<String> {
+fn shown_part(conn: &Connection, id: &str, part: Option<&str>, unsaved: Unsaved) -> Result<String> {
     let Some(part) = part else {
         return Ok(id.to_owned());
     };
-    part_ids(conn, id)?
+    part_ids(conn, id, unsaved)?
         .into_iter()
         .find(|held| same_id(held, part))
         .ok_or_else(|| Error::NotFound(format!("アーティファクト {id} の部品 {part}")))
@@ -543,10 +568,10 @@ pub fn page_over(
     path: &std::path::Path,
     id: &str,
     part: Option<&str>,
-    unsaved: &dyn Fn(&str) -> Option<String>,
+    unsaved: Unsaved,
 ) -> Result<String> {
     let conn = read_only(path)?;
-    let id = shown_part(&conn, id, part)?;
+    let id = shown_part(&conn, id, part, unsaved)?;
     let shelf = |id: &str| {
         Ok(found(&conn, id)?.map(|saved| match unsaved(&saved.id) {
             Some(body) => Artifact { body, ..saved },
@@ -674,18 +699,18 @@ impl Store {
     }
 
     pub fn artifact_has_part(&self, id: &str, part: &str) -> Result<bool> {
-        Ok(part_ids(&self.conn, id)?
+        Ok(part_ids(&self.conn, id, &|_| None)?
             .iter()
             .any(|held| same_id(held, part)))
     }
 
     pub fn artifact_part_page(&self, id: &str, part: &str) -> Result<String> {
-        let part = shown_part(&self.conn, id, Some(part))?;
+        let part = shown_part(&self.conn, id, Some(part), &|_| None)?;
         self.artifact_page(&part)
     }
 
     pub fn artifact_part_file(&self, id: &str, part: &str, path: &str) -> Result<Option<Vec<u8>>> {
-        let part = shown_part(&self.conn, id, Some(part))?;
+        let part = shown_part(&self.conn, id, Some(part), &|_| None)?;
         served_file(&self.conn, &part, path)
     }
 
@@ -709,7 +734,6 @@ impl Store {
     }
 
     pub fn artifact_download(&self, artifact: &Artifact) -> Result<(Artifact, Files)> {
-        let mut files = Vec::new();
         let mut holders = vec![artifact.id.clone()];
         if artifact.kind == Kind::Composed {
             let shown = Brief {
@@ -723,30 +747,35 @@ impl Store {
             gather(&self.conn, &artifact.id, &shown, &mut inside)?;
             holders.extend(inside.into_iter().map(|(id, _)| id));
         }
-        for holder in &holders {
-            let mut stmt = self.conn.prepare_cached(
-                "SELECT f.path, f.data FROM artifact_files f JOIN artifacts a \
-                 ON a.id = f.artifact_id WHERE a.id = ?1 COLLATE NOCASE ORDER BY f.path",
-            )?;
-            let rows = stmt.query_map(params![holder], |r| Ok((r.get(0)?, r.get(1)?)))?;
-            for file in rows {
-                let (path, data): (String, Vec<u8>) = file?;
-                if !files.iter().any(|(known, _)| *known == path) {
-                    files.push((path, data));
-                }
-            }
-        }
+        let mut files = held_files(&self.conn, &holders)?;
         let whole = match artifact.kind {
-            Kind::Composed => Artifact {
-                kind: Kind::Html,
-                body: whole(
+            Kind::Composed => {
+                let beside = |id: &str| {
+                    let mut holders = vec![id.to_owned()];
+                    holders.extend(tree(&self.conn, id)?.into_iter().map(|(id, _)| id));
+                    held_files(&self.conn, &holders)
+                };
+                let pack = Pack {
+                    beside: &beside,
+                    packed: std::cell::RefCell::new(Vec::new()),
+                };
+                let body = whole(
                     &|id| found(&self.conn, id),
                     artifact,
                     &mut Vec::new(),
-                    Views::Inlined,
-                )?,
-                ..artifact.clone()
-            },
+                    Views::Packed(&pack, ""),
+                )?;
+                for (path, data) in pack.packed.into_inner() {
+                    if !files.iter().any(|(known, _)| *known == path) {
+                        files.push((path, data));
+                    }
+                }
+                Artifact {
+                    kind: Kind::Html,
+                    body,
+                    ..artifact.clone()
+                }
+            }
             Kind::Html | Kind::Markdown => artifact.clone(),
         };
         Ok((whole, files))
@@ -1315,10 +1344,18 @@ pub fn part_path(id: &str) -> String {
     format!("{PART_PATH}{}/", id.to_ascii_lowercase())
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Views {
+pub const PACKED_PARTS: &str = "part/";
+pub const PACKED_PAGE: &str = "index.html";
+
+struct Pack<'a> {
+    beside: &'a dyn Fn(&str) -> Result<Files>,
+    packed: std::cell::RefCell<Files>,
+}
+
+#[derive(Clone, Copy)]
+enum Views<'a> {
     Served,
-    Inlined,
+    Packed(&'a Pack<'a>, &'a str),
 }
 
 const VIEW_STYLE: &str = "border:0;width:100%;height:100%;display:block";
@@ -1326,7 +1363,24 @@ const VIEW_STYLE: &str = "border:0;width:100%;height:100%;display:block";
 fn view(shelf: Shelf, part: &Artifact, above: &mut Vec<Id>, views: Views) -> Result<String> {
     let source = match views {
         Views::Served => format!("src=\"{}\"", part_path(&part.id)),
-        Views::Inlined => format!("srcdoc=\"{}\"", escape(&whole(shelf, part, above, views)?)),
+        Views::Packed(pack, under) => {
+            let beside = (pack.beside)(&part.id)?;
+            let folder = format!("{PACKED_PARTS}{}/", part.id.to_ascii_lowercase());
+            if beside.is_empty() {
+                format!("srcdoc=\"{}\"", escape(&whole(shelf, part, above, views)?))
+            } else {
+                let held = format!("{under}{folder}");
+                let page = whole(shelf, part, above, Views::Packed(pack, &held))?;
+                let mut packed = pack.packed.borrow_mut();
+                packed.push((format!("{held}{PACKED_PAGE}"), page.into_bytes()));
+                packed.extend(
+                    beside
+                        .into_iter()
+                        .map(|(path, data)| (format!("{held}{path}"), data)),
+                );
+                format!("src=\"{folder}{PACKED_PAGE}\"")
+            }
+        }
     };
     Ok(format!(
         "<iframe {source} data-malakt-part=\"{}\" title=\"{}\" style=\"{VIEW_STYLE}\"></iframe>",
@@ -1887,7 +1941,7 @@ mod tests {
             .unwrap()
             .contains("<p>名前はまだ無い。</p>"));
         assert_eq!(
-            read_file_from(&path, &made.id, Some(&game.id), "y9fz3wqd.js").unwrap(),
+            read_file_from(&path, &made.id, Some(&game.id), "y9fz3wqd.js", &|_| None).unwrap(),
             Some(b"let a = 1;".to_vec())
         );
         assert_eq!(
@@ -1906,16 +1960,140 @@ mod tests {
         }
 
         let (file, files) = store.artifact_download(&made).unwrap();
+        let folder = format!("part/{}/", game.id.to_lowercase());
         assert!(
             file.body.contains(&format!(
-                "<iframe srcdoc=\"{}\" data-malakt-part=",
-                escape(&alone)
+                "<iframe src=\"{folder}index.html\" data-malakt-part="
             )),
             "{}",
             file.body
         );
         assert!(!file.body.contains(PART_PATH), "{}", file.body);
-        assert_eq!(files, [("y9fz3wqd.js".to_owned(), b"let a = 1;".to_vec())]);
+        assert_eq!(
+            files,
+            [
+                ("y9fz3wqd.js".to_owned(), b"let a = 1;".to_vec()),
+                (format!("{folder}index.html"), alone.into_bytes()),
+                (format!("{folder}y9fz3wqd.js"), b"let a = 1;".to_vec()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_part_wired_while_writing_shows_as_its_own_page_before_it_is_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data.sqlite3");
+        let mut store = Store::open(&path).unwrap();
+        let layout = "<body><malakt-slot as=\"page\"></malakt-slot></body>";
+        let frame = store
+            .create_artifact(None, "q7xk2mvp", Kind::Html, layout)
+            .unwrap();
+        let first = store
+            .create_artifact(None, "w3n8c5rd", Kind::Html, "<p>吾輩は猫である。</p>")
+            .unwrap();
+        let second = store
+            .create_artifact_with_files(
+                None,
+                "t6rc1vbn",
+                Kind::Html,
+                "<p>名前はまだ無い。</p>",
+                &[("y9fz3wqd.js".into(), b"let a = 1;".to_vec())],
+            )
+            .unwrap();
+        let body = wired(Some(&frame.id), &[("main", &first.id)]);
+        let made = store
+            .create_artifact(None, "p5tj2xnc", Kind::Composed, &body)
+            .unwrap();
+
+        let saved = page_over(&path, &made.id, Some(&second.id), &|_| None);
+        assert!(matches!(saved, Err(Error::NotFound(_))));
+
+        let rewired = wired(Some(&frame.id), &[("main", &second.id)]);
+        let draft = |id: &str| (id == made.id).then(|| rewired.clone());
+        let outer = page_over(&path, &made.id, None, &draft).unwrap();
+        assert!(outer.contains(&part_path(&second.id)), "{outer}");
+        assert_eq!(
+            page_over(&path, &made.id, Some(&second.id), &draft).unwrap(),
+            store.artifact_page(&second.id).unwrap()
+        );
+        assert_eq!(
+            read_file_from(&path, &made.id, Some(&second.id), "y9fz3wqd.js", &draft).unwrap(),
+            Some(b"let a = 1;".to_vec())
+        );
+        assert_eq!(store.artifact(&made.id).unwrap(), made);
+    }
+
+    #[test]
+    fn a_downloaded_page_keeps_the_files_of_a_part_shown_as_a_page_apart() {
+        let mut store = Store::open_in_memory().unwrap();
+        let layout = "<body><script src=\"app.js\"></script>\
+            <malakt-slot name=\"main\" as=\"page\"></malakt-slot>\
+            <malakt-slot name=\"side\" as=\"page\"></malakt-slot></body>";
+        let frame = store
+            .create_artifact_with_files(
+                None,
+                "q7xk2mvp",
+                Kind::Html,
+                layout,
+                &[("app.js".into(), b"let a = 1;".to_vec())],
+            )
+            .unwrap();
+        let game = store
+            .create_artifact_with_files(
+                None,
+                "w3n8c5rd",
+                Kind::Html,
+                "<script src=\"app.js\"></script>",
+                &[("app.js".into(), b"let b = 2;".to_vec())],
+            )
+            .unwrap();
+        let text = store
+            .create_artifact(None, "t6rc1vbn", Kind::Markdown, "吾輩は猫である。")
+            .unwrap();
+        let body = wired(Some(&frame.id), &[("main", &game.id), ("side", &text.id)]);
+        let made = store
+            .create_artifact(None, "p5tj2xnc", Kind::Composed, &body)
+            .unwrap();
+
+        let (file, files) = store.artifact_download(&made).unwrap();
+        let folder = format!("{PACKED_PARTS}{}/", game.id.to_lowercase());
+        let beside = store.artifact_page(&game.id).unwrap();
+        assert_eq!(
+            files,
+            [
+                ("app.js".to_owned(), b"let a = 1;".to_vec()),
+                (format!("{folder}{PACKED_PAGE}"), beside.into_bytes()),
+                (format!("{folder}app.js"), b"let b = 2;".to_vec()),
+            ]
+        );
+        assert!(
+            file.body
+                .contains(&format!("<iframe src=\"{folder}{PACKED_PAGE}\"")),
+            "{}",
+            file.body
+        );
+        let alone = store.artifact_page(&text.id).unwrap();
+        assert!(
+            file.body
+                .contains(&format!("<iframe srcdoc=\"{}\"", escape(&alone))),
+            "{}",
+            file.body
+        );
+
+        let zipped = bundle(&file, &files).unwrap();
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zipped)).unwrap();
+        let mut read = |name: &str| {
+            use std::io::Read;
+            let mut text = String::new();
+            archive
+                .by_name(name)
+                .unwrap()
+                .read_to_string(&mut text)
+                .unwrap();
+            text
+        };
+        assert_eq!(read("app.js"), "let a = 1;");
+        assert_eq!(read(&format!("{folder}app.js")), "let b = 2;");
     }
 
     #[test]
