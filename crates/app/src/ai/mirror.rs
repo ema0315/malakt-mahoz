@@ -1106,8 +1106,7 @@ pub(crate) fn forget_child_windows(session: &Entity<Session>, cx: &mut App) {
                 }
                 match s.shell_place {
                     ShellPlace::Window(w) if w.proc == proc => {
-                        let of = s.shell_of.clone();
-                        s.put_shell(ShellPlace::Docked, of, cx)
+                        s.put_shell(ShellPlace::Closed, None, cx)
                     }
                     ShellPlace::Pane(v) if v.proc == proc => {
                         s.put_shell(ShellPlace::Closed, None, cx)

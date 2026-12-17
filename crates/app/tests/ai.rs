@@ -14528,6 +14528,7 @@ fn the_bots_and_shell_windows_left_open_come_back_at_startup(cx: &mut TestAppCon
     });
     assert!(read(cx, |s| s.chat_window.is_none()));
     assert_eq!(cx.update(|cx| view.read(cx).ai_open), !before);
+    assert_eq!(read(cx, |s| s.shell_place), ShellPlace::Closed);
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| v.reveal_shell(window, cx))
     });

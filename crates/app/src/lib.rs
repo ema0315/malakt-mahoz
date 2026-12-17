@@ -1114,6 +1114,21 @@ pub fn open_ai_window_anywhere(mode: PaneMode, cx: &mut App) -> Result<Option<ip
     Ok(Some(ipc::win_ref(handle, cx)))
 }
 
+pub(crate) fn open_shell_window(cx: &mut App) {
+    let opened = open_ai_window_anywhere(PaneMode::ShellWindow, cx);
+    ai::shared(cx).update(cx, |s, cx| match opened {
+        Ok(None) => {}
+        Ok(Some(handle)) => {
+            let of = s.shell_of.clone();
+            s.put_shell(ai::ShellPlace::Window(handle), of, cx)
+        }
+        Err(e) => s.set_error(
+            Some(format!("ターミナルのウィンドウを開けませんでした: {e}").into()),
+            cx,
+        ),
+    });
+}
+
 pub fn open_ai_window(mode: PaneMode, cx: &mut App) -> Result<AnyWindowHandle> {
     let px = |value: f32| px(value * UI_SCALE);
     let (title, window_size) = match mode {

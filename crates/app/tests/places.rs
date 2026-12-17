@@ -77,6 +77,7 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ),
     ("lib.rs", "open_ai_window", 3, "別ウィンドウを開く"),
     ("lib.rs", "open_threads_in", 1, "並列の会話のウィンドウを開く"),
+    ("lib.rs", "open_shell_window", 1, "ターミナルのウィンドウを開く"),
     (
         "lib.rs",
         "open_ai_window_anywhere",

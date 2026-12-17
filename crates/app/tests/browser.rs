@@ -5865,6 +5865,50 @@ fn a_link_in_a_bots_window_of_another_process_opens_in_the_shell_of_a_task_windo
     assert_eq!(a.update(|cx| cx.active_window()), Some(main_window));
 }
 
+#[gpui_kit::test]
+fn links_beside_a_bots_window_open_in_a_browser_window(cx: &mut TestAppContext) {
+    let _world = start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = open(cx);
+    let bots = cx.update(|cx| {
+        let bots = malakt_mahoz::open_ai_window(malakt_mahoz::PaneMode::ChatWindow, cx).unwrap();
+        let at = malakt_mahoz::ipc::win_ref(bots, cx);
+        ai::shared(cx).update(cx, |s, cx| s.set_chat_window(Some(at), cx));
+        bots
+    });
+    cx.run_until_parked();
+    let id = task_with(cx, "[q7xk2mvp](https://ij8nrifm.example/doc)");
+    open_task(cx, window, &view, &id);
+
+    ui(cx, window, |window, cx| {
+        window.click_at("detail-description", ON_LINK, cx)
+    });
+    let shell = match cx.update(|cx| ai::shared(cx).read(cx).shell_place) {
+        ShellPlace::Window(at) => cx
+            .update(|cx| malakt_mahoz::ipc::local_window(at, cx))
+            .expect("m3vd8wpa"),
+        other => panic!("x8rd2wnf: {other:?}"),
+    };
+    let first = terms(cx, |t| t.active_page().map(|p| p.id)).expect("k3vq9mzt");
+    assert!(cx.update(|cx| !view.read(cx).ai_open));
+    assert!(!found(cx, bots, "browser-page"));
+    ui(cx, shell, |window, _| {
+        assert!(window.find(("browser-tab", first as usize)).visible());
+    });
+
+    cx.update_window(bots, |_, window, cx| {
+        browser::open("https://q7zt3wkp.example/b", window, cx)
+    })
+    .unwrap();
+    ui(cx, shell, |_, _| {});
+    let second = terms(cx, |t| t.active_page().map(|p| p.id)).expect("p2hw7ncv");
+    assert_ne!(second, first);
+    assert_eq!(cx.update(|cx| cx.windows().len()), 3);
+    assert!(!found(cx, bots, "browser-page"));
+    ui(cx, shell, |window, _| {
+        assert!(window.find(("browser-tab", second as usize)).visible());
+    });
+}
+
 fn put_shell_in_a_pane(cx: &mut TestAppContext, window: AnyWindowHandle, view: &Entity<MainView>) {
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |v, cx| {
