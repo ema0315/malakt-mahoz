@@ -7816,6 +7816,83 @@ every_place!(
     composes_a_page_and_fixes_its_markdown_here
 );
 
+fn asks_which_framework_shows_the_markdown_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            use malakt_core::artifact::Kind;
+            for (title, layout) in [
+                ("q7xk2mvp", "<article><malakt-slot></malakt-slot></article>"),
+                ("t6rc1vbn", "<section><malakt-slot></malakt-slot></section>"),
+            ] {
+                db.store
+                    .create_artifact(None, title, Kind::Html, layout)
+                    .unwrap();
+            }
+        })
+    });
+    let options = ["t6rc1vbn", "q7xk2mvp", malakt_ai::tools::NO_FRAME];
+    world.reply(tool_reply(
+        "c1",
+        "create_artifact",
+        json!({"title": "w3n8c5rd", "kind": "markdown", "content": "# 吾輩は猫である。"}),
+    ));
+    world.reply(json!({"stop_reason": "tool_use", "content": [
+        {"type": "text", "text": "どこで生れたか"},
+        {"type": "tool_use", "id": "c2", "name": "ask_choice", "input": {"options": options}},
+    ]}));
+    say_here(cx, &here, "とんと見当がつかぬ。");
+    until_here(cx, &here, "何でも薄暗い", |s| {
+        s.open_choices().is_some()
+    });
+
+    let told = world.sent.lock().unwrap().last().unwrap().to_string();
+    for option in options {
+        assert!(told.contains(option), "{spot:?}: {option}");
+    }
+    let text = cx.update(|cx| {
+        let all = db::shared(cx).read(cx).store.artifacts().unwrap();
+        assert_eq!(all.len(), 3, "{spot:?}");
+        let text = all.iter().find(|a| a.title == "w3n8c5rd").unwrap();
+        assert_eq!(text.kind, malakt_core::artifact::Kind::Markdown, "{spot:?}");
+        text.id.clone()
+    });
+
+    world.reply(tool_reply(
+        "c3",
+        "create_artifact",
+        json!({"title": "w3n8c5rd", "frame": "q7xk2mvp", "parts": [text]}),
+    ));
+    world.say_back("じめじめした所で");
+    let on = &mut here.cx(cx);
+    let ix = on
+        .update(|cx| here.chat.read(cx).session().read(cx).open_choices())
+        .unwrap();
+    click_here(cx, &here, ("ai-choice", ix * ai::MAX_CHOICES + 1));
+    until_here(cx, &here, "ニャーニャー泣いていた", |s| {
+        let said = |i: &Item| matches!(i, Item::Assistant(t) if t.as_ref() == "じめじめした所で");
+        !s.busy && s.items.iter().any(said)
+    });
+    let page = cx.update(|cx| {
+        let store = &db::shared(cx).read(cx).store;
+        let all = store.artifacts().unwrap();
+        let made = all
+            .iter()
+            .find(|a| a.kind == malakt_core::artifact::Kind::Composed)
+            .unwrap();
+        store.artifact_page(&made.id).unwrap()
+    });
+    assert!(
+        page.contains("<article><h1>吾輩は猫である。</h1></article>"),
+        "{spot:?}: {page}"
+    );
+}
+every_place!(
+    every_place_asks_which_framework_shows_the_markdown,
+    asks_which_framework_shows_the_markdown_here
+);
+
 #[cfg(unix)]
 fn opens_a_page_behind_and_shows_it_from_the_tool_row_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);

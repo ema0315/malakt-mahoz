@@ -459,6 +459,145 @@ fn artifact_id(text: &str) -> Option<&str> {
     (!id.is_empty()).then_some(id)
 }
 
+pub const MAX_CHOICES: usize = 4;
+pub const MAX_CHOICE_CHARS: usize = 40;
+pub const NO_FRAME: &str = "フレームワークなし";
+const NO_FRAME_WORDS: [&str; 4] = ["none", "なし", "フレームなし", NO_FRAME];
+
+fn no_frame(text: &str) -> bool {
+    let text = text.trim();
+    NO_FRAME_WORDS
+        .iter()
+        .any(|word| word.eq_ignore_ascii_case(text))
+}
+
+fn asked_frame(args: &Value) -> Option<&str> {
+    optional(args, "frame")
+        .map(str::trim)
+        .filter(|frame| !frame.is_empty() && !no_frame(frame))
+}
+
+fn frame_named(store: &Store, text: &str) -> Result<String, String> {
+    let core = |e: malakt_core::Error| e.to_string();
+    let text = text.trim();
+    let id = malakt_core::artifact::id_of(text).unwrap_or(text);
+    if store.artifact_title(id).map_err(core)?.is_some() {
+        return Ok(id.to_owned());
+    }
+    let frames = store.artifact_frames().map_err(core)?;
+    let same = |title: &str| title.trim().to_lowercase() == text.to_lowercase();
+    let head = text.trim_end_matches('…').to_lowercase();
+    let starts = |title: &str| !head.is_empty() && title.trim().to_lowercase().starts_with(&head);
+    let mut named: Vec<_> = frames.iter().filter(|frame| same(&frame.title)).collect();
+    if named.is_empty() {
+        named = frames.iter().filter(|frame| starts(&frame.title)).collect();
+    }
+    match named.as_slice() {
+        [frame] => Ok(frame.id.clone()),
+        [] if frames.is_empty() => Err(format!(
+            "フレームワーク「{text}」が見つかりません。フレームワークは、<{}> のある html のアーティファクトです",
+            malakt_core::artifact::SLOT
+        )),
+        [] => Err(format!(
+            "フレームワーク「{text}」が見つかりません。あるのは {} です",
+            frames
+                .iter()
+                .map(|frame| format!("「{}」", frame.title))
+                .collect::<Vec<_>>()
+                .join("")
+        )),
+        several => Err(format!(
+            "「{text}」に当たるフレームワークが {} つあります。frame には ID を渡してください: {}",
+            several.len(),
+            several
+                .iter()
+                .map(|frame| frame.id.as_str())
+                .collect::<Vec<_>>()
+                .join("、")
+        )),
+    }
+}
+
+fn frame_choice(title: &str) -> String {
+    let title = title.trim();
+    match title.chars().count() > MAX_CHOICE_CHARS {
+        true => {
+            let head: String = title.chars().take(MAX_CHOICE_CHARS - 1).collect();
+            format!("{head}…")
+        }
+        false => title.to_owned(),
+    }
+}
+
+fn frame_choices(frames: &[malakt_core::artifact::Frame]) -> Vec<String> {
+    let mut options: Vec<String> = Vec::new();
+    for frame in frames {
+        let option = frame_choice(&frame.title);
+        if options.len() < MAX_CHOICES - 1 && !options.contains(&option) && !no_frame(&option) {
+            options.push(option);
+        }
+    }
+    options.push(NO_FRAME.to_owned());
+    options
+}
+
+fn markdown_artifact(store: &mut Store, args: &Value, content: &str) -> Result<Value, String> {
+    let core = |e: malakt_core::Error| e.to_string();
+    let task = optional(args, "task_id").filter(|t| !t.is_empty());
+    let title = required(args, "title")?;
+    let files = artifact_inline_files(args)?;
+    let mut asking = Vec::new();
+    let frame = match asked_frame(args) {
+        Some(frame) => Some(frame_named(store, frame)?),
+        None if optional(args, "frame").is_some_and(no_frame) => None,
+        None => {
+            let mut fit = store.artifact_frames().map_err(core)?;
+            fit.retain(|frame| {
+                let main = malakt_core::artifact::MAIN_SLOT;
+                frame.slots.iter().any(|slot| slot == main)
+            });
+            match fit.len() {
+                1 => fit.pop().map(|frame| frame.id),
+                _ => {
+                    asking = fit;
+                    None
+                }
+            }
+        }
+    };
+    let Some(frame) = frame else {
+        let kind = malakt_core::artifact::Kind::Markdown;
+        let made = store
+            .create_artifact_with_files(task, title, kind, content, &files)
+            .map_err(core)?;
+        let mut out = artifact_json(&made);
+        out["files"] = artifact_files_json(store, &made.id)?;
+        if !asking.is_empty() {
+            out["frames"] = asking
+                .iter()
+                .map(|frame| json!({"id": frame.id, "title": frame.title}))
+                .collect();
+            out["options"] = json!(frame_choices(&asking));
+            out["next"] = json!(format!(
+                "markdown のまま作りました。markdown を見せるフレームワークの候補が {} つあります。ask_choice に options を渡して、どれで見せるかをユーザーに聞いてください。フレームワークが選ばれたら、create_artifact に title・frame（選ばれた題名）・parts（この id）を渡して、組み合わせのアーティファクトにしてください。「{NO_FRAME}」が選ばれたら、このままにします",
+                asking.len()
+            ));
+        }
+        return Ok(out);
+    };
+    let (page, part) = store
+        .create_framed_markdown(task, title, content, &files, &frame)
+        .map_err(core)?;
+    let mut out = artifact_json(&page);
+    out["files"] = artifact_files_json(store, &page.id)?;
+    out["frame"] = json!({
+        "id": frame,
+        "title": store.artifact_title(&frame).map_err(core)?,
+    });
+    out["part"] = artifact_json(&part);
+    Ok(out)
+}
+
 fn blank(value: &Value) -> bool {
     match value {
         Value::Null => true,
@@ -476,8 +615,11 @@ fn empties_parts_only(args: &Value) -> bool {
             .is_some_and(|all| all.iter().all(|(key, value)| key == "id" || blank(value)))
 }
 
-fn artifact_wiring(args: &Value) -> Result<Option<ArtifactWiring>, String> {
-    let frame = optional(args, "frame").and_then(artifact_id);
+fn artifact_wiring(store: &Store, args: &Value) -> Result<Option<ArtifactWiring>, String> {
+    let frame = match asked_frame(args) {
+        Some(frame) => Some(frame_named(store, frame)?),
+        None => None,
+    };
     let parts = match args.get("parts") {
         None | Some(Value::Null) => Value::Null,
         Some(Value::String(text)) if text.trim().is_empty() => Value::Null,
@@ -513,12 +655,7 @@ fn artifact_wiring(args: &Value) -> Result<Option<ArtifactWiring>, String> {
         ),
         _ => return Err("parts は配列で渡してください".into()),
     };
-    Ok(
-        (frame.is_some() || parts.is_some()).then(|| ArtifactWiring {
-            frame: frame.map(str::to_owned),
-            parts,
-        }),
-    )
+    Ok((frame.is_some() || parts.is_some()).then_some(ArtifactWiring { frame, parts }))
 }
 
 fn artifact_wired_json(
@@ -3181,10 +3318,20 @@ pub fn execute(
             }
             None => store.artifacts(),
         }
-        .map_err(core)?
-        .iter()
-        .map(artifact_info_json)
-        .collect(),
+        .map_err(core)
+        .and_then(|all| {
+            let frames = store.artifact_frames().map_err(core)?;
+            Ok(all
+                .iter()
+                .map(|info| {
+                    let mut row = artifact_info_json(info);
+                    if let Some(frame) = frames.iter().find(|frame| frame.id == info.id) {
+                        row["slots"] = json!(frame.slots);
+                    }
+                    row
+                })
+                .collect())
+        })?,
         "get_artifact" => {
             let artifact = store.artifact(required(args, "id")?).map_err(core)?;
             match optional(args, "path").filter(|p| !p.trim().is_empty()) {
@@ -3216,10 +3363,17 @@ pub fn execute(
         }
         "create_artifact" => {
             let folder = optional(args, "folder").filter(|f| !f.trim().is_empty());
-            let wiring = artifact_wiring(args)?;
+            let kind = artifact_kind(args)?;
+            let written = optional(args, "content").filter(|c| !c.is_empty());
+            let lone = folder.is_none() && args.get("parts").is_none_or(blank);
+            if let (Some(malakt_core::artifact::Kind::Markdown), Some(content), true) =
+                (kind, written, lone)
+            {
+                return markdown_artifact(store, args, content).map(|out| out.to_string());
+            }
+            let wiring = artifact_wiring(store, args)?;
             let content = optional(args, "content")
                 .filter(|c| (folder.is_none() && wiring.is_none()) || !c.is_empty());
-            let kind = artifact_kind(args)?;
             let (kind, body, mut files) = match (wiring, folder, content) {
                 (Some(_), Some(_), _) | (Some(_), _, Some(_)) => return Err(WIRED_HOLDS.into()),
                 (Some(wiring), None, None) => (
@@ -3258,7 +3412,7 @@ pub fn execute(
             let id = required(args, "id")?;
             let folder = optional(args, "folder").filter(|f| !f.trim().is_empty());
             let edits = artifact_edits(args)?;
-            let wiring = match artifact_wiring(args)? {
+            let wiring = match artifact_wiring(store, args)? {
                 None if empties_parts_only(args)
                     && store.artifact(id).map_err(core)?.kind
                         == malakt_core::artifact::Kind::Composed =>
@@ -3862,7 +4016,7 @@ pub fn system_prompt_as(bot: Option<&AiBot>, rules: &str) -> String {
          - 定期実行（set_repeat と定時タスクの ai_instruction）とルーティンは、ユーザーが見ていないときにアプリが始めます。その実行では、コマンド（git や gh など）の実行とエージェントへの依頼は確認なしで行えます。削除と取り込みはできません。時刻に何が実行されるかをユーザーに説明するときは、このとおりに答えてください。\n\
          - ユーザーに「これからはこうして」「いつも〜して」のように、これから先も続けてほしいことを頼まれたら、list_ai_rules で今のルールを読み、create_ai_rule か update_ai_rule でルールにしてください。あるワークスペースだけのことなら、そのワークスペースのルールにしてください。\n\
          - 返事でタスクを指すとき（書き込んだタスク、作ったタスク、今開いているタスクなど）は、ID の分かるタスクを [タスクの題](malakt-mahoz://task/タスクのID) の形で書いてください。アプリが、押すとそのタスクを開くチップにします。「#12 のタスク」「さっきのタスク」のように、題や番号だけで書かないでください。\n\
-         - 表・グラフ・図・ダッシュボード・長い文書のように、ページで見せたほうが分かりやすいものを頼まれたら、create_artifact でアーティファクト（アプリ内ブラウザで開く 1 枚のページ）にしてください。あるタスクについてのものなら task_id を渡してください。React のようにビルドするページや Swagger UI のような大きなライブラリを使うページは、ビルドした出力のフォルダーを folder で取り込むと、オフラインでも動きます。直すときは、作り直さずに update_artifact を使ってください。同じ体裁のページをいくつも作るときと、あとから文章を直していくページは、レイアウトだけを書いた html のアーティファクトを frame に、文章を書いた markdown のアーティファクトを parts に渡して、組み合わせのアーティファクトにしてください。直すときは markdown の部品だけを直します。返事でアーティファクトを指すときは、[題名](malakt-mahoz://artifact/アーティファクトのID) の形で書いてください。アプリが、押すとページを開くチップにします。タスクの説明やコメントに書いても、チップになります。\n\
+         - 表・グラフ・図・ダッシュボード・長い文書のように、ページで見せたほうが分かりやすいものを頼まれたら、create_artifact でアーティファクト（アプリ内ブラウザで開く 1 枚のページ）にしてください。あるタスクについてのものなら task_id を渡してください。React のようにビルドするページや Swagger UI のような大きなライブラリを使うページは、ビルドした出力のフォルダーを folder で取り込むと、オフラインでも動きます。直すときは、作り直さずに update_artifact を使ってください。アーティファクトは、frame と parts でつないで 1 枚のページにできます。「左にコードのエディタ、右にゲーム」のように役目の違うものを頼まれたら、役目ごとに別のアーティファクトを作って、つないでください。つないだページのスクリプトは、window.malakt.parts() と window.malakt.save() で、つないだ先を読み書きできます。文章が中心のものは、kind を markdown にして content に書いてください。アプリが、markdown を見せるフレームワーク（<malakt-slot name=\"main\"> のある html のアーティファクト）を探して、その中に出します。frame に渡すのは、どのフレームワークを使うかがルールかユーザーの発言で決まっているときだけです。フレームワークの題名を渡し、使わないと決まっているときは none を渡します。結果に frame があれば、返事で「フレームワーク「題名」を使って、アーティファクトにしました」のように伝えてください。結果に options があれば、候補が複数あって決まっていません。ask_choice にその options を渡して聞き、選ばれたら結果の next のとおりにしてください。直すときは、結果の part の markdown だけを update_artifact で直します。「markdown を見るフレームワークを作って」のように頼まれたら、<malakt-slot name=\"main\"></malakt-slot> のある html のアーティファクトを作ってください。返事でアーティファクトを指すときは、[題名](malakt-mahoz://artifact/アーティファクトのID) の形で書いてください。アプリが、押すとページを開くチップにします。タスクの説明やコメントに書いても、チップになります。\n\
          - 返事は短く、ユーザーの言葉（ふつうは日本語）で書いてください。タスクとアーティファクトのリンクのほかは記法を使わず、ふつうの文章で書いてください。"
     );
     prompt + &persona + &rules
@@ -5175,8 +5329,12 @@ mod tests {
         let text = run(
             &mut store,
             "create_artifact",
-            json!({"title": "w3n8c5rd", "kind": "markdown", "content": "# 吾輩は猫である。"}),
+            json!({
+                "title": "w3n8c5rd", "kind": "markdown", "content": "# 吾輩は猫である。",
+                "frame": "none",
+            }),
         );
+        assert_eq!(text["kind"], "markdown");
         let made = run(
             &mut store,
             "create_artifact",
@@ -5280,6 +5438,154 @@ mod tests {
             assert_eq!(p["parts"]["type"], "array", "{}", tool.name);
         }
         assert!(system_prompt("").contains("frame に"));
+    }
+
+    #[test]
+    fn markdown_goes_into_the_framework_the_app_finds_or_the_one_that_is_named() {
+        let mut store = Store::open_in_memory().unwrap();
+        let text = |title: &str, frame: Value| json!({"title": title, "kind": "markdown", "content": "# 吾輩は猫である。", "frame": frame});
+        let bare = run(&mut store, "create_artifact", text("k3vn8rtc", json!(null)));
+        assert_eq!(bare["kind"], "markdown");
+        for key in ["frame", "part", "options", "next"] {
+            assert_eq!(bare.get(key), None, "{key}");
+        }
+
+        let side_only = "<aside><malakt-slot name=\"side\"></malakt-slot></aside>";
+        run(
+            &mut store,
+            "create_artifact",
+            json!({"title": "h3nd8wzr", "content": side_only}),
+        );
+        let one = run(
+            &mut store,
+            "create_artifact",
+            json!({"title": "q7xk2mvp", "content": "<article><malakt-slot></malakt-slot></article>"}),
+        );
+        let listed = run(&mut store, "list_artifacts", json!({}));
+        let slots: Vec<_> = listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| (row["title"].as_str().unwrap(), row.get("slots").cloned()))
+            .collect();
+        assert!(
+            slots.contains(&("q7xk2mvp", Some(json!(["main"])))),
+            "{slots:?}"
+        );
+        assert!(
+            slots.contains(&("h3nd8wzr", Some(json!(["side"])))),
+            "{slots:?}"
+        );
+        assert!(slots.contains(&("k3vn8rtc", None)), "{slots:?}");
+
+        let framed = run(&mut store, "create_artifact", text("w3n8c5rd", json!("")));
+        assert_eq!(framed["kind"], "composed");
+        assert_eq!(framed["title"], "w3n8c5rd");
+        assert_eq!(
+            framed["frame"],
+            json!({"id": one["id"], "title": "q7xk2mvp"})
+        );
+        assert_eq!(framed["part"]["kind"], "markdown");
+        assert_eq!(framed.get("options"), None);
+        let page =
+            |store: &Store, of: &Value| store.artifact_page(of["id"].as_str().unwrap()).unwrap();
+        assert!(
+            page(&store, &framed).contains("<article><h1>吾輩は猫である。</h1></article>"),
+            "{}",
+            page(&store, &framed)
+        );
+        run(
+            &mut store,
+            "update_artifact",
+            json!({"id": framed["part"]["id"], "content": "名前はまだ無い。"}),
+        );
+        assert!(page(&store, &framed).contains("<article><p>名前はまだ無い。</p></article>"));
+
+        for word in ["none", "なし", NO_FRAME] {
+            let plain = run(&mut store, "create_artifact", text("t6rc1vbn", json!(word)));
+            assert_eq!(plain["kind"], "markdown", "{word}");
+            assert_eq!(plain.get("options"), None, "{word}");
+        }
+
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        let long = "ここで始めて人間というものを見た。しかもあとで聞くとそれは書生という人間中で一番獰悪な種族であったそうだ。";
+        assert!(long.chars().count() > MAX_CHOICE_CHARS);
+        let two = run(
+            &mut store,
+            "create_artifact",
+            json!({"title": long, "content": "<section><malakt-slot name=\"main\"/></section>"}),
+        );
+        let asked = run(&mut store, "create_artifact", text("p5tj2xnc", json!(null)));
+        assert_eq!(asked["kind"], "markdown");
+        assert_eq!(
+            asked["frames"],
+            json!([
+                {"id": two["id"], "title": long},
+                {"id": one["id"], "title": "q7xk2mvp"},
+            ])
+        );
+        let options: Vec<String> = serde_json::from_value(asked["options"].clone()).unwrap();
+        let short: String = long.chars().take(MAX_CHOICE_CHARS - 1).collect();
+        assert_eq!(
+            options,
+            [format!("{short}…"), "q7xk2mvp".into(), NO_FRAME.into()]
+        );
+        assert!(options.len() <= MAX_CHOICES);
+        assert!(options
+            .iter()
+            .all(|o| o.chars().count() <= MAX_CHOICE_CHARS));
+        let next = asked["next"].as_str().unwrap();
+        assert!(
+            next.contains("ask_choice") && next.contains(NO_FRAME),
+            "{next}"
+        );
+
+        let picked = run(
+            &mut store,
+            "create_artifact",
+            json!({"title": "p5tj2xnc", "frame": options[0], "parts": [asked["id"]]}),
+        );
+        assert_eq!(picked["kind"], "composed");
+        assert!(
+            page(&store, &picked).contains("<section><h1>吾輩は猫である。</h1></section>"),
+            "{}",
+            page(&store, &picked)
+        );
+
+        let ruled = run(
+            &mut store,
+            "create_artifact",
+            text("n4tb7xsc", json!("Q7XK2MVP")),
+        );
+        assert_eq!(ruled["frame"]["id"], one["id"]);
+        assert_eq!(ruled.get("options"), None);
+        let by_id = run(
+            &mut store,
+            "create_artifact",
+            text("n4tb7xsc", two["link"].clone()),
+        );
+        assert_eq!(by_id["frame"]["id"], two["id"]);
+
+        let count = store.artifacts().unwrap().len();
+        let missing = text("n4tb7xsc", json!("y9fz3wqd"));
+        let refused = execute(&mut store, None, "create_artifact", &missing).unwrap_err();
+        assert!(
+            refused.contains("「y9fz3wqd」が見つかりません") && refused.contains("「q7xk2mvp」"),
+            "{refused}"
+        );
+        assert_eq!(store.artifacts().unwrap().len(), count);
+        run(
+            &mut store,
+            "create_artifact",
+            json!({"title": "y9fz3wqd", "content": "<nav><malakt-slot></malakt-slot></nav>"}),
+        );
+        let found = run(&mut store, "create_artifact", missing);
+        assert!(page(&store, &found).contains("<nav><h1>吾輩は猫である。</h1></nav>"));
+
+        let prompt = system_prompt("");
+        for word in ["フレームワーク", "options", "none", "ask_choice"] {
+            assert!(prompt.contains(word), "{word}");
+        }
     }
 
     #[test]
