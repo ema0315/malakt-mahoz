@@ -431,7 +431,8 @@ mod tests {
         talk.call("get_artifact", json!({"id": page["id"]}));
         let dir = tempfile::tempdir().unwrap();
         let args = json!({"artifacts": [page["id"]]});
-        let out = crate::stage::plan(&mut talk.store, dir.path(), &[], &args)
+        let staged = crate::stage::folder(dir.path(), "k3vn8rtc");
+        let out = crate::stage::plan(&mut talk.store, &staged, &[], &args)
             .and_then(|plan| plan.write())
             .and_then(|written| written.finish(Vec::new()))
             .unwrap();
