@@ -10899,6 +10899,174 @@ fn a_bot_asked_by_a_bot_gets_the_words_of_the_user(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_bot_asked_after_a_parallel_message_gets_the_words_of_its_turn(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let helper = store.create_ai_bot("たば", "かったから").unwrap();
+    let task = store
+        .create_task(None, &TaskDraft::titled("消さないで"))
+        .unwrap();
+    let (world, window, _view, pane) = chat_with(cx, store, "k");
+    world.tool("t1", "delete_task", json!({"id": task.id}));
+    say(cx, window, &pane, "ャーニャー");
+    assert!(read(cx, |s| s.busy && s.pending.is_some()));
+    world.route("NEW");
+    world.reply(text_reply("ぷうわ 200 した所。"));
+    say(cx, window, &pane, "吾輩は猫であ？");
+    wait(cx, "ワした感じがあった", |s| {
+        s.parallel.len() == 1 && s.parallel[0].done
+    });
+
+    world.tool(
+        "a1",
+        "ask_bot",
+        json!({"bot_id": helper.id, "message": "一番獰悪な種族"}),
+    );
+    world.reply(text_reply("煮て食う。"));
+    world.reply(text_reply("話である。"));
+    click(cx, window, "ai-allow");
+    wait(cx, "生れたかと", |s| !s.busy);
+
+    let to_helper = world
+        .sent()
+        .iter()
+        .map(|sent| sent.2["messages"].to_string())
+        .find(|m| m.contains("一番獰悪な種族") && m.contains("が送った指示"))
+        .expect("たばに届く");
+    assert!(
+        to_helper.contains("ユーザーの発言は「ャーニャー」"),
+        "{to_helper}"
+    );
+    assert!(!to_helper.contains("吾輩は猫であ？"), "{to_helper}");
+}
+
+#[gpui_kit::test]
+fn a_short_follow_up_reaches_the_bot_with_the_first_request_and_ends_in_the_rewritten_artifact(
+    cx: &mut TestAppContext,
+) {
+    let (world, window, _view, pane) = chat(cx, "k");
+    let artifact = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            db.store
+                .create_artifact(
+                    None,
+                    "q7xk2mvp",
+                    malakt_core::artifact::Kind::Markdown,
+                    "# 吾輩は猫である。\n\n名前はまだ無い。",
+                )
+                .unwrap()
+                .id
+        })
+    });
+    world.reply(text_reply("とんと見当がつかぬ。"));
+    say(cx, window, &pane, "どこで生れたか");
+    wait(cx, "何でも薄暗い", |s| !s.busy);
+
+    let rewritten = "# 名前はまだ無い。\n\n吾輩は猫である。";
+    world.tool("g1", "get_artifact", json!({"id": artifact}));
+    world.tool(
+        "u1",
+        "update_artifact",
+        json!({"id": artifact, "content": rewritten}),
+    );
+    world.reply(text_reply("じめじめした所で。"));
+    say(cx, window, &pane, "ニャーニャー");
+    wait(cx, "泣いていた事", |s| !s.busy);
+
+    let sent = world.sent();
+    assert_eq!(sent.len(), 4);
+    let system = sent[1].2["system"].to_string();
+    assert!(
+        system.contains("この会話で前に頼まれて終わっていない依頼の続きです"),
+        "{system}"
+    );
+    let asked = sent[1].2["messages"].to_string();
+    for said in ["どこで生れたか", "とんと見当がつかぬ。", "ニャーニャー"] {
+        assert!(asked.contains(said), "{said}: {asked}");
+    }
+    assert!(read(cx, |s| s.pending.is_none()));
+    let body = cx.update(|cx| {
+        db::shared(cx)
+            .read(cx)
+            .store
+            .artifact(&artifact)
+            .unwrap()
+            .body
+    });
+    assert_eq!(body, rewritten);
+    let users = read(cx, |s| {
+        s.items
+            .iter()
+            .filter(|i| matches!(i, Item::User(_)))
+            .count()
+    });
+    assert_eq!(users, 2);
+}
+
+fn busy_chat_with_helper(
+    cx: &mut TestAppContext,
+) -> (World, AnyWindowHandle, Entity<AiPane>, String) {
+    let mut store = Store::open_in_memory().unwrap();
+    let helper = store.create_ai_bot("たば", "かったから").unwrap();
+    let task = store
+        .create_task(None, &TaskDraft::titled("消さないで"))
+        .unwrap();
+    let (world, window, _view, pane) = chat_with(cx, store, "k");
+    world.tool("t1", "delete_task", json!({"id": task.id}));
+    say(cx, window, &pane, "ャーニャー");
+    assert!(read(cx, |s| s.busy && s.pending.is_some()));
+    (world, window, pane, helper.id)
+}
+
+fn words_sent_to_the_helper(
+    cx: &mut TestAppContext,
+    world: &World,
+    window: AnyWindowHandle,
+    helper: &str,
+) -> String {
+    world.tool(
+        "a1",
+        "ask_bot",
+        json!({"bot_id": helper, "message": "一番獰悪な種族"}),
+    );
+    world.reply(text_reply("煮て食う。"));
+    world.reply(text_reply("話である。"));
+    click(cx, window, "ai-allow");
+    wait(cx, "生れたかと", |s| !s.busy);
+    world
+        .sent()
+        .iter()
+        .map(|sent| sent.2["messages"].to_string())
+        .find(|m| m.contains("一番獰悪な種族") && m.contains("が送った指示"))
+        .expect("たばに届く")
+}
+
+#[gpui_kit::test]
+fn a_bot_asked_after_a_follow_up_gets_both_messages_of_the_user(cx: &mut TestAppContext) {
+    let (world, window, pane, helper) = busy_chat_with_helper(cx);
+    world.route("CONTINUE");
+    say(cx, window, &pane, "吾輩は猫であ？");
+    wait(cx, "感じがあったば", |s| s.queued.len() == 1);
+
+    let to_helper = words_sent_to_the_helper(cx, &world, window, &helper);
+    assert!(
+        to_helper.contains("ユーザーの発言は「ャーニャー\\n吾輩は猫であ？」"),
+        "{to_helper}"
+    );
+}
+
+#[gpui_kit::test]
+fn a_bot_asked_after_an_edit_gets_the_edited_words_of_the_user(cx: &mut TestAppContext) {
+    let (world, window, _pane, helper) = busy_chat_with_helper(cx);
+    assert!(session(cx).update(cx, |s, cx| s.edit_message(0, "は何だかフワフワした感", cx)));
+
+    let to_helper = words_sent_to_the_helper(cx, &world, window, &helper);
+    assert!(
+        to_helper.contains("ユーザーの発言は「は何だかフワフワした感」"),
+        "{to_helper}"
+    );
+}
+
+#[gpui_kit::test]
 fn asking_a_missing_bot_fails_with_the_reason(cx: &mut TestAppContext) {
     let (world, window, pane, _helper) = chat_with_helper(cx);
     world.tool(
