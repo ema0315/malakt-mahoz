@@ -26,6 +26,7 @@ const fn px(value: f32) -> Pixels {
 
 pub const GAP: Duration = Duration::from_secs(60);
 pub const SETTLE: Duration = Duration::from_secs(3);
+pub const RETRY_SHOWN: Duration = Duration::from_millis(600);
 pub const PRICES_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 const PRICES_FILE: &str = "model-prices.json";
 const SERVICES: [&str; 9] = [
@@ -48,7 +49,11 @@ pub enum Plan {
 }
 
 const RECORDED_NOTE: &str = "usage.recorded";
-const USED_NOTE: &str = "usage.used";
+const METER_NOTE: &str = "usage.meter";
+const ASK_NOTE: &str = "usage.ask";
+const ASK_USED: &str = "used";
+const ASK_RETRY: &str = "retry";
+const ASK_OPENED: &str = "opened";
 
 impl Plan {
     const ALL: [Plan; 3] = [Plan::ChatGpt, Plan::Cursor, Plan::Go];
@@ -244,14 +249,40 @@ pub fn init(config: AiConfig, cx: &mut App) {
         cx,
     );
     crate::ipc::on_note(
-        USED_NOTE,
+        METER_NOTE,
         |body, _, cx| {
             let Some(plan) = body["plan"].as_str().and_then(Plan::named) else {
                 return;
             };
+            let read = match serde_json::from_value::<Meter>(body["meter"].clone()) {
+                Ok(meter) => Ok(meter),
+                Err(_) => Err(body["error"].as_str().unwrap_or_default().to_owned()),
+            };
             shared(cx).update(cx, |usage, cx| {
-                if usage.meters.contains_key(&plan) {
-                    usage.soon(plan, cx);
+                usage.took(plan, read);
+                cx.notify();
+            });
+        },
+        cx,
+    );
+    crate::ipc::on_note(
+        ASK_NOTE,
+        |body, from, cx| {
+            let Some(plan) = body["plan"].as_str().and_then(Plan::named) else {
+                return;
+            };
+            if crate::ipc::is_child(cx) {
+                return;
+            }
+            let ask = body["ask"].as_str().unwrap_or_default().to_owned();
+            shared(cx).update(cx, |usage, cx| match ask.as_str() {
+                ASK_USED => usage.soon(plan, cx),
+                ASK_RETRY => usage.retry(Billing::Plan(plan), cx),
+                _ => {
+                    usage.opened(Billing::Plan(plan), cx);
+                    if !usage.meter_loading(plan) {
+                        usage.tell(plan, Some(from), cx);
+                    }
                 }
             });
         },
@@ -338,12 +369,6 @@ pub fn record(service: &'static str, model: &str, tokens: Tokens, cx: &mut App) 
 pub fn used(plan: Plan, cx: &mut App) {
     if let Some(usage) = present(cx) {
         usage.update(cx, |usage, cx| usage.soon(plan, cx));
-        crate::ipc::send_note(
-            None,
-            USED_NOTE,
-            serde_json::json!({ "plan": plan.name() }),
-            cx,
-        );
     }
 }
 
@@ -358,6 +383,10 @@ impl Usage {
 
     pub fn meter_error(&self, plan: Plan) -> Option<SharedString> {
         self.meters.get(&plan).and_then(|f| f.error.clone())
+    }
+
+    pub fn meter_loading(&self, plan: Plan) -> bool {
+        self.meters.get(&plan).is_some_and(|f| f.loading)
     }
 
     fn reload(&mut self, service: &'static str, cx: &mut Context<Self>) {
@@ -396,7 +425,7 @@ impl Usage {
                     .get(&plan)
                     .is_none_or(|f| f.at.is_none() && !f.loading)
                 {
-                    self.fetch(plan, cx);
+                    self.read(plan, ASK_OPENED, Duration::ZERO, cx);
                 }
             }
             Billing::Api(service) => {
@@ -418,7 +447,7 @@ impl Usage {
                     .and_then(|f| f.at)
                     .is_some_and(|at| at.elapsed() < GAP);
                 if !fresh {
-                    self.fetch(plan, cx);
+                    self.read(plan, ASK_OPENED, Duration::ZERO, cx);
                 }
             }
             Billing::Api(service) => {
@@ -434,7 +463,7 @@ impl Usage {
 
     pub fn retry(&mut self, billing: Billing, cx: &mut Context<Self>) {
         match billing {
-            Billing::Plan(plan) => self.fetch(plan, cx),
+            Billing::Plan(plan) => self.read(plan, ASK_RETRY, RETRY_SHOWN, cx),
             Billing::Api(service) => {
                 self.prices_error = None;
                 self.reload(service, cx);
@@ -444,20 +473,72 @@ impl Usage {
         }
     }
 
-    fn soon(&mut self, plan: Plan, cx: &mut Context<Self>) {
+    fn asks(&self, plan: Plan, ask: &str, cx: &mut Context<Self>) -> bool {
+        crate::ipc::is_child(cx)
+            && crate::ipc::send_note(
+                None,
+                ASK_NOTE,
+                serde_json::json!({ "plan": plan.name(), "ask": ask }),
+                cx,
+            )
+    }
+
+    fn read(&mut self, plan: Plan, ask: &str, shown: Duration, cx: &mut Context<Self>) {
+        if self.asks(plan, ask, cx) {
+            self.meters.entry(plan).or_default().loading = true;
+            cx.notify();
+        } else {
+            self.fetch(plan, shown, cx);
+        }
+    }
+
+    fn tell(&self, plan: Plan, to: Option<u64>, cx: &mut Context<Self>) {
+        let Some(entry) = self.meters.get(&plan) else {
+            return;
+        };
+        let told = match (&entry.error, &entry.meter) {
+            (Some(error), _) => serde_json::json!({ "plan": plan.name(), "error": error }),
+            (None, meter) => serde_json::json!({ "plan": plan.name(), "meter": meter }),
+        };
+        crate::ipc::send_note(to, METER_NOTE, told, cx);
+    }
+
+    fn took(&mut self, plan: Plan, read: Result<Meter, String>) {
         let entry = self.meters.entry(plan).or_default();
+        entry.at = Some(Instant::now());
+        entry.loading = false;
+        match read {
+            Ok(meter) => {
+                entry.meter = Some(meter);
+                entry.error = None;
+            }
+            Err(e) => entry.error = Some(malakt_ai::brief(&e).to_owned().into()),
+        }
+    }
+
+    fn soon(&mut self, plan: Plan, cx: &mut Context<Self>) {
+        if self.asks(plan, ASK_USED, cx) {
+            return;
+        }
+        let entry = self.meters.entry(plan).or_default();
+        if entry.later.is_some() {
+            return;
+        }
+        let wait = entry
+            .at
+            .map_or(SETTLE, |at| GAP.saturating_sub(at.elapsed()).max(SETTLE));
         entry.later = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(SETTLE).await;
+            cx.background_executor().timer(wait).await;
             let _ = this.update(cx, |usage, cx| {
                 if let Some(entry) = usage.meters.get_mut(&plan) {
                     entry.later = None;
                 }
-                usage.fetch(plan, cx);
+                usage.fetch(plan, Duration::ZERO, cx);
             });
         }));
     }
 
-    fn fetch(&mut self, plan: Plan, cx: &mut Context<Self>) {
+    fn fetch(&mut self, plan: Plan, shown: Duration, cx: &mut Context<Self>) {
         let entry = self.meters.entry(plan).or_default();
         if entry.loading {
             entry.again = true;
@@ -468,23 +549,18 @@ impl Usage {
         let (config, talk) = (self.config.clone(), self.talk.clone());
         let shell = crate::term::ai_shell(cx);
         cx.spawn(async move |this, cx| {
+            let shown = cx.background_executor().timer(shown);
             let read = cx
                 .background_executor()
                 .spawn(async move { read_meter(plan, &config, &shell, &*talk) })
                 .await;
+            shown.await;
             let _ = this.update(cx, |usage, cx| {
+                usage.took(plan, read);
+                usage.tell(plan, None, cx);
                 let entry = usage.meters.entry(plan).or_default();
-                entry.loading = false;
-                entry.at = Some(Instant::now());
-                match read {
-                    Ok(meter) => {
-                        entry.meter = Some(meter);
-                        entry.error = None;
-                    }
-                    Err(e) => entry.error = Some(e.into()),
-                }
                 if std::mem::take(&mut entry.again) {
-                    usage.fetch(plan, cx);
+                    usage.fetch(plan, Duration::ZERO, cx);
                 }
                 cx.notify();
             });
@@ -1065,7 +1141,7 @@ fn usage_panel(provider: Provider, billing: Billing, cx: &App) -> AnyElement {
         .px_4()
         .py_3()
         .test_support();
-    let error_line = |text: SharedString| {
+    let error_line = |text: SharedString, loading: bool| {
         div()
             .id("ai-usage-error")
             .aria_label(text.clone())
@@ -1089,6 +1165,7 @@ fn usage_panel(provider: Provider, billing: Billing, cx: &App) -> AnyElement {
                     .flex_none()
                     .icon(app_icon("rotate-cw"))
                     .tooltip("再読み込み")
+                    .loading(loading)
                     .on_click(move |_, _, cx| {
                         shared(cx).update(cx, |usage, cx| usage.retry(billing, cx))
                     }),
@@ -1102,8 +1179,8 @@ fn usage_panel(provider: Provider, billing: Billing, cx: &App) -> AnyElement {
             let Some(meter) = usage.meter(plan) else {
                 let body = body.child(head(provider.label().into(), None, None, cx));
                 return match usage.meter_error(plan) {
-                    Some(e) if !loading => body.child(error_line(e)),
-                    _ => body.child(
+                    Some(e) => body.child(error_line(e, loading)),
+                    None => body.child(
                         div()
                             .text_sm()
                             .text_color(theme.muted_foreground)
@@ -1154,7 +1231,7 @@ fn usage_panel(provider: Provider, billing: Billing, cx: &App) -> AnyElement {
                 body = body.child(priced("ai-usage-spend", "従量", text, cx).test_support());
             }
             if let Some(e) = usage.meter_error(plan) {
-                body = body.child(error_line(e));
+                body = body.child(error_line(e, loading));
             }
             body.into_any_element()
         }
@@ -1166,7 +1243,7 @@ fn usage_panel(provider: Provider, billing: Billing, cx: &App) -> AnyElement {
                 cx,
             ));
             match usage.bill(service) {
-                Err(e) => body.child(error_line(e)).into_any_element(),
+                Err(e) => body.child(error_line(e, false)).into_any_element(),
                 Ok(None) => body
                     .child(
                         div()

@@ -324,11 +324,16 @@ pub fn codex(
 ) -> Result<Meter, String> {
     let spec = shell.program_spec("codex", &CODEX_ARGS);
     let place = shell.label();
-    let lines = talk(&spec, &codex_requests(version)).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => format!("{place} に codex がありません"),
-        std::io::ErrorKind::UnexpectedEof => format!("{place} の codex が途中で終了しました"),
-        std::io::ErrorKind::TimedOut => format!("{place} の codex の応答がありません"),
-        _ => format!("{place} の codex を起動できません"),
+    let lines = talk(&spec, &codex_requests(version)).map_err(|e| {
+        let said = e.get_ref().map(ToString::to_string).unwrap_or_default();
+        let headline = match e.kind() {
+            std::io::ErrorKind::NotFound => format!("{place} に codex がありません"),
+            std::io::ErrorKind::ConnectionRefused => format!("{place} を起動できません"),
+            std::io::ErrorKind::UnexpectedEof => format!("{place} の codex が途中で終了しました"),
+            std::io::ErrorKind::TimedOut => format!("{place} の codex の応答がありません"),
+            _ => format!("{place} の codex を起動できません"),
+        };
+        crate::fault(&headline, said)
     })?;
     codex_meter(&lines, email)
 }
@@ -786,6 +791,37 @@ mod tests {
         assert_eq!(
             codex("0.1.2", None, &wsl, &ended).unwrap_err(),
             "WSL の q7xk2mvp の codex が途中で終了しました"
+        );
+        let said = |_: &crate::shell::Spec, _: &[String]| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "q7xk2mvp: y9fz3wqd",
+            ))
+        };
+        let error = codex("0.1.2", None, &wsl, &said).unwrap_err();
+        assert_eq!(
+            crate::brief(&error),
+            "WSL の q7xk2mvp の codex が途中で終了しました"
+        );
+        assert!(error.ends_with("\nq7xk2mvp: y9fz3wqd"));
+        let refused = |_: &crate::shell::Spec, _: &[String]| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::ConnectionRefused,
+                "q7xk2mvp\nWsl/Service/y9fz3wqd",
+            ))
+        };
+        let error = codex("0.1.2", None, &wsl, &refused).unwrap_err();
+        assert_eq!(crate::brief(&error), "WSL の q7xk2mvp を起動できません");
+        assert!(error.ends_with("\nWsl/Service/y9fz3wqd"));
+        let missing = |_: &crate::shell::Spec, _: &[String]| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "q7xk2mvp: codex: y9fz3wqd",
+            ))
+        };
+        assert_eq!(
+            crate::brief(&codex("0.1.2", None, &wsl, &missing).unwrap_err()),
+            "WSL の q7xk2mvp に codex がありません"
         );
     }
 
