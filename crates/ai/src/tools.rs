@@ -3341,7 +3341,7 @@ pub fn execute(
         })?,
         "get_artifact" => {
             let artifact = store.artifact(required(args, "id")?).map_err(core)?;
-            let old = match args.get("version").and_then(Value::as_i64) {
+            let old = match args.get("revision").and_then(Value::as_i64) {
                 Some(n) => Some(store.artifact_version(&artifact.id, n).map_err(core)?),
                 None => None,
             };
@@ -3387,8 +3387,12 @@ pub fn execute(
                             .collect(),
                         None => artifact_files_json(store, &artifact.id)?,
                     };
-                    if let Some(n) = old.as_ref().and(args.get("version")) {
-                        out["version"] = n.clone();
+                    match old.as_ref().and(args.get("revision")) {
+                        Some(n) => out["revision"] = n.clone(),
+                        None => {
+                            out["version"] =
+                                json!(store.artifact_stamp(&artifact.id).map_err(core)?)
+                        }
                     }
                     out
                 }
@@ -3414,9 +3418,9 @@ pub fn execute(
             .collect(),
         "restore_artifact_version" => {
             let n = args
-                .get("version")
+                .get("revision")
                 .and_then(Value::as_i64)
-                .ok_or("version に版の番号を渡してください")?;
+                .ok_or("revision に版の番号を渡してください")?;
             let artifact = store
                 .restore_artifact(required(args, "id")?, n)
                 .map_err(core)?;
@@ -3542,6 +3546,7 @@ pub fn execute(
             let artifact = store.update_artifact(id, &patch).map_err(core)?;
             let mut out = artifact_json(&artifact);
             out["files"] = artifact_files_json(store, &artifact.id)?;
+            out["version"] = json!(store.artifact_stamp(&artifact.id).map_err(core)?);
             out
         }
         "delete_artifact" => {
@@ -3838,7 +3843,7 @@ pub fn summary(name: &str, args: &Value) -> String {
         "list_artifact_versions" => "アーティファクトの版の一覧を取得".into(),
         "restore_artifact_version" => format!(
             "アーティファクトを版 {} に戻す",
-            args.get("version")
+            args.get("revision")
                 .map(Value::to_string)
                 .unwrap_or_default()
         ),
@@ -5413,14 +5418,14 @@ mod tests {
             .collect();
         assert_eq!(shown, [(2, true, 2, 1), (1, false, 1, 0)]);
         assert_eq!(versions[0]["by"], "自分");
-        let first = run(&mut store, "get_artifact", json!({"id": id, "version": 1}));
+        let first = run(&mut store, "get_artifact", json!({"id": id, "revision": 1}));
         assert_eq!(first["content"], "<p>w3nq</p>");
-        assert_eq!(first["version"], 1);
+        assert_eq!(first["revision"], 1);
         assert_eq!(
             run(
                 &mut store,
                 "get_artifact",
-                json!({"id": id, "version": 1, "path": "a.txt"})
+                json!({"id": id, "revision": 1, "path": "a.txt"})
             )["content"],
             "h2kd"
         );
@@ -5430,7 +5435,7 @@ mod tests {
         let back = run(
             &mut store,
             "restore_artifact_version",
-            json!({"id": id, "version": 1}),
+            json!({"id": id, "revision": 1}),
         );
         assert_eq!(back["restored"], 1);
         assert_eq!(
@@ -5441,7 +5446,7 @@ mod tests {
         assert_eq!(versions.as_array().unwrap().len(), 3);
         assert_eq!(versions[0]["restored"], 1);
         assert_eq!(
-            run(&mut store, "get_artifact", json!({"id": id, "version": 2}))["content"],
+            run(&mut store, "get_artifact", json!({"id": id, "revision": 2}))["content"],
             "<p>r4ty</p>\n<p>w8dz</p>"
         );
     }

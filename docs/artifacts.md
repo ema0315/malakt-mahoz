@@ -33,7 +33,7 @@ AI bot が読んだあとや書いたあとで、ユーザーやほかの bot �
 - 版はアーティファクトを削除すると一緒に消え、`Ctrl/⌘ + Z` で戻る
 - 書き出しに入り、読み込みで戻る
 
-AI bot は `list_artifact_versions` で版の一覧を、`get_artifact` の `version` で古い版を読み、`restore_artifact_version` で戻します。
+AI bot は `list_artifact_versions` で版の一覧を、`get_artifact` の `revision` で古い版を読み、`restore_artifact_version` で戻します。
 
 中身は 3 種類です。
 
