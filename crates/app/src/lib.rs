@@ -576,6 +576,11 @@ pub(crate) fn close_all_when_locked(cx: &mut App) -> bool {
     if !db::locked(cx) {
         return false;
     }
+    end_app_soon(cx);
+    true
+}
+
+pub(crate) fn end_app_soon(cx: &mut App) {
     cx.spawn(async move |cx| {
         cx.update(|cx| {
             if !ask_parent_to_quit(cx) {
@@ -584,7 +589,10 @@ pub(crate) fn close_all_when_locked(cx: &mut App) -> bool {
         })
     })
     .detach();
-    true
+}
+
+pub(crate) fn closing_ends_app(window: &Window, cx: &App) -> bool {
+    db::locked(cx) || session::main_window(cx) == Some(window.window_handle())
 }
 
 pub(crate) fn guard_close(handle: AnyWindowHandle, cx: &mut App) {

@@ -1636,6 +1636,7 @@ fn the_small_window_bar_has_the_window_menu(cx: &mut TestAppContext) {
     cx.update_window(popup, |_, window, cx| {
         window.render_frame(cx);
         window.press("up", cx);
+        window.press("up", cx);
         window.press("enter", cx);
     })
     .unwrap();

@@ -407,10 +407,18 @@ pub(crate) fn window_menu(
         )
     })
     .separator()
+    .when(!crate::closing_ends_app(window, cx), |menu| {
+        menu.item(
+            PopupMenuItem::new("ウィンドウを閉じる")
+                .icon(Icon::new(IconName::WindowClose))
+                .on_click(|_, window, cx| crate::close_window(window, cx)),
+        )
+    })
     .item(
-        PopupMenuItem::new("閉じる")
-            .icon(Icon::new(IconName::WindowClose))
-            .on_click(|_, window, cx| crate::close_window(window, cx)),
+        PopupMenuItem::new("終了")
+            .icon(app_icon("power"))
+            .action(Box::new(crate::Quit))
+            .on_click(|_, _, cx| crate::end_app_soon(cx)),
     )
 }
 
