@@ -2025,6 +2025,7 @@ struct Conv {
     unread: HashSet<usize>,
     edits: Vec<Edit>,
     asked: HashMap<usize, SharedString>,
+    turn_user: Option<String>,
     allowed: Vec<String>,
     lack_noticed: HashSet<Lack>,
     conversation: String,
@@ -2076,6 +2077,7 @@ impl Conv {
             unread: HashSet::new(),
             edits: Vec::new(),
             asked: HashMap::new(),
+            turn_user: None,
             allowed: Vec::new(),
             lack_noticed: HashSet::new(),
             conversation: malakt_core::new_id(),
@@ -9348,6 +9350,7 @@ impl Session {
             unread,
             edits,
             asked,
+            turn_user,
             allowed,
             lack_noticed,
             conversation,
@@ -10236,7 +10239,11 @@ impl Session {
         }
         for edit in std::mem::take(&mut self.edits) {
             let note = edit.note();
-            self.turn_user = Some(edit.new.clone());
+            self.turn_user = Some(match self.turn_user.take() {
+                Some(said) if said.contains(&edit.old) => said.replacen(&edit.old, &edit.new, 1),
+                Some(said) => format!("{said}\n{}", edit.new),
+                None => edit.new.clone(),
+            });
             self.turns.push(Turn::User(edit.new.clone() + &note));
             if !find_sources(&edit.new).is_empty() {
                 links.push((self.turns.len() - 1, edit.new));
@@ -11361,10 +11368,12 @@ impl Session {
                 if !parts.is_empty() {
                     s.turns.push(Turn::Files(parts));
                 }
-                s.turn_user = match s.ask_note.is_some() {
-                    true => s.asked_user.clone(),
-                    false => Some(text.clone()),
-                };
+                if text != REACTION_TURN {
+                    s.turn_user = match s.ask_note.is_some() {
+                        true => s.asked_user.clone(),
+                        false => Some(text.clone()),
+                    };
+                }
                 s.turns.push(Turn::User(format!("{text}{extra}")));
                 s.turns.len() - 1
             })

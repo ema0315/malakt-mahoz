@@ -2197,6 +2197,37 @@ every_place!(
     shows_a_failure_in_one_short_line_here
 );
 
+fn sends_the_words_said_here_to_another_bot_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    world.reply(tool_reply(
+        "a1",
+        "ask_bot",
+        json!({"bot_id": world.b.id, "message": "一番獰悪な種族"}),
+    ));
+    world.say_back("煮て食う。");
+    world.say_back("話である。");
+    say_here(cx, &here, "どこで生れたか");
+    until_here(cx, &here, "とんと見当がつかぬ", |s| !s.busy);
+
+    let to_other = world
+        .sent
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|sent| sent["messages"].to_string())
+        .find(|m| m.contains("一番獰悪な種族") && m.contains("が送った指示"))
+        .unwrap_or_else(|| panic!("{spot:?}"));
+    assert!(
+        to_other.contains("ユーザーの発言は「どこで生れたか」"),
+        "{spot:?}: {to_other}"
+    );
+}
+every_place!(
+    every_place_sends_the_words_said_here_to_another_bot,
+    sends_the_words_said_here_to_another_bot_here
+);
+
 fn switches_its_bot_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());
