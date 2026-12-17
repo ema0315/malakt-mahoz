@@ -130,6 +130,7 @@ pub enum Event {
     Zoom(Zoom),
     Lock,
     Translate,
+    EditPage,
     Key(String),
     Data {
         from: String,
@@ -2163,6 +2164,7 @@ impl Terms {
                     | Event::Zoom(_)
                     | Event::Lock
                     | Event::Translate
+                    | Event::EditPage
                     | Event::Key(_)
                     | Event::PdfSaved { .. }
             ) {
@@ -2242,6 +2244,10 @@ impl Terms {
             }
             Event::Translate => {
                 self.translate_page(id, cx);
+                return;
+            }
+            Event::EditPage => {
+                self.edit_page(id, cx);
                 return;
             }
             Event::Key(key) => {
@@ -2428,6 +2434,7 @@ impl Terms {
             | Event::Zoom(_)
             | Event::Lock
             | Event::Translate
+            | Event::EditPage
             | Event::Key(_)
             | Event::Data { .. }
             | Event::Notice { .. }
@@ -5119,11 +5126,15 @@ impl Render for BrowserPane {
             }))
             .children(crate::artifact::id_in(&url).map(|_| {
                 feel::gloss(
-                    tool("browser-artifact-edit", "pencil", "編集")
-                        .selected(editing)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.terms.update(cx, |terms, cx| terms.edit_page(id, cx))
-                        })),
+                    tool(
+                        "browser-artifact-edit",
+                        "pencil",
+                        crate::artifact::EDIT_LABEL,
+                    )
+                    .selected(editing)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.terms.update(cx, |terms, cx| terms.edit_page(id, cx))
+                    })),
                 )
             }))
             .children(crate::artifact::id_in(&url).map(|artifact| {
