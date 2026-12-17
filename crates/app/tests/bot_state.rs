@@ -9537,6 +9537,66 @@ every_place!(
     picks_the_ai_of_its_own_bot_in_the_settings_here
 );
 
+fn picks_the_usage_shell_in_the_model_settings_here(cx: &mut TestAppContext, spot: Spot) {
+    use malakt_mahoz::term;
+    let world = start(cx);
+    let mut account = malakt_ai::chatgpt::Account::for_this_pc();
+    account.client_id = Some("oaiapp_app_test".into());
+    account.email = Some("qm9z4s7s@ij8nrifm.example".into());
+    account.refresh_token = Some("rt_test".into());
+    account.save(&*world.config.keys).unwrap();
+    let profiles: Vec<malakt_term::Profile> = ["q7xk2mvp", "h3nd8wzr"]
+        .iter()
+        .map(|distro| malakt_term::Profile {
+            id: format!("wsl:{distro}"),
+            name: (*distro).into(),
+            kind: malakt_term::profile::Kind::Wsl,
+            program: "wsl.exe".into(),
+            args: vec!["-d".into(), (*distro).into()],
+        })
+        .collect();
+    cx.update(|cx| {
+        term::shared(cx).update(cx, |terms, cx| {
+            terms.set_profiles(profiles, cx);
+            terms.set_ai_profile(Some("wsl:q7xk2mvp"), cx);
+        })
+    });
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let on = here.cx(cx);
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(Provider::OpenAi, cx)));
+    until_here(cx, &here, "ChatGPT のサインイン", |s| {
+        s.on_chatgpt_plan()
+    });
+    click_here(cx, &here, "ai-menu");
+    pick_menu_item_here(cx, &here, "設定");
+    rest_here(cx, &here);
+    wait_label_here(cx, &here, "AI のタブと同じ（q7xk2mvp）", false, spot);
+
+    click_here(cx, &here, "usage-shell-choice");
+    pick_menu_item_here(cx, &here, "h3nd8wzr");
+    rest_here(cx, &here);
+    cx.run_until_parked();
+    rest_here(cx, &here);
+    let chosen =
+        |cx: &mut TestAppContext| cx.update(|cx| term::shared(cx).read(cx).usage_profile.clone());
+    assert_eq!(chosen(cx).as_deref(), Some("wsl:h3nd8wzr"), "{spot:?}");
+    let seen = here
+        .cx(cx)
+        .update(|cx| term::shared(cx).read(cx).usage_profile.clone());
+    assert_eq!(seen.as_deref(), Some("wsl:h3nd8wzr"), "{spot:?}");
+    wait_label_here(cx, &here, "h3nd8wzr", false, spot);
+    assert_eq!(
+        cx.update(|cx| term::ai_shell(cx)).name(),
+        "q7xk2mvp",
+        "{spot:?}"
+    );
+}
+every_place!(
+    every_place_picks_the_usage_shell_in_the_model_settings,
+    picks_the_usage_shell_in_the_model_settings_here
+);
+
 fn tells_the_bot_its_tool_failed_the_same_way_again_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.a.id.clone());
