@@ -677,6 +677,7 @@ pub struct AiPane {
     spot: crate::chat_spot::Held,
     md_cache:
         std::cell::RefCell<std::collections::HashMap<usize, (SharedString, SharedString, bool)>>,
+    md_paths: std::cell::Cell<Option<malakt_core::localpath::Kinds>>,
     tray_mark: u64,
     _subscriptions: Vec<Subscription>,
 }
@@ -1157,6 +1158,7 @@ impl AiPane {
             stream_follow: None,
             spot: Default::default(),
             md_cache: Default::default(),
+            md_paths: Default::default(),
             tray_mark: 0,
             _subscriptions: subscriptions,
         }
@@ -3345,6 +3347,10 @@ impl AiPane {
 
     fn md_text(&self, ix: usize, text: &SharedString, mine: bool, cx: &App) -> SharedString {
         let mut cache = self.md_cache.borrow_mut();
+        let paths = crate::path_chip::kinds(cx);
+        if self.md_paths.replace(Some(paths)) != Some(paths) {
+            cache.clear();
+        }
         if let Some((source, out, _)) = cache.get(&ix) {
             if source == text {
                 return out.clone();
@@ -3367,7 +3373,8 @@ impl AiPane {
             };
             let runs = self.session.read(cx).agent_runs();
             let ids: Vec<&str> = runs.iter().map(|run| run.id.as_str()).collect();
-            (malakt_core::markdown::with_agent_ids(&out, &ids), refs)
+            let out = malakt_core::markdown::with_agent_ids(&out, &ids);
+            (malakt_core::markdown::with_paths(&out, paths), refs)
         };
         let out: SharedString = out.into();
         cache.insert(ix, (text.clone(), out.clone(), refs));
