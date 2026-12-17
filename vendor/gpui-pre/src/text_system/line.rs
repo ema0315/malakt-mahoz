@@ -543,6 +543,19 @@ fn paint_line(
         &mut Window,
     ),
 ) -> Result<()> {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(ink) = window.text_ink() {
+        let bounds = Bounds {
+            origin,
+            size: size(
+                align_width.unwrap_or(layout.width),
+                line_height * (wrap_boundaries.len() + 1) as f32,
+            ),
+        };
+        if bounds.intersects(&window.content_mask().bounds) {
+            window.record_text_ink(bounds, ink);
+        }
+    }
     if let Some(halo) = window.text_halo() {
         paint_line_halo(
             origin,
@@ -815,16 +828,18 @@ fn paint_line_halo(
     cx: &mut App,
 ) -> Result<()> {
     #[cfg(any(test, feature = "test-support"))]
-    window.record_text_halo(
-        Bounds {
+    {
+        let bounds = Bounds {
             origin,
             size: size(
                 align_width.unwrap_or(layout.width),
                 line_height * (wrap_boundaries.len() + 1) as f32,
             ),
-        },
-        halo,
-    );
+        };
+        if bounds.intersects(&window.content_mask().bounds) {
+            window.record_text_halo(bounds, halo);
+        }
+    }
     window.paint_layer(|window| {
         let padding_top = (line_height - layout.ascent - layout.descent) / 2.;
         let baseline_offset = point(px(0.), padding_top + layout.ascent);

@@ -899,7 +899,8 @@ impl AiSettings {
         let alpha = shadow.alpha.unwrap_or(crate::backdrop::SHADOW_ALPHA);
         let width = shadow.width.unwrap_or(crate::backdrop::SHADOW_WIDTH);
         let blur = shadow.blur.unwrap_or(crate::backdrop::SHADOW_BLUR);
-        let sample = |halo: TextHalo, cx: &App| {
+        let letter: Hsla = scene.text.map_or(theme.foreground, |hex| rgb(hex).into());
+        let sample = |halo: TextHalo, _: &App| {
             div()
                 .size(px(28.))
                 .flex()
@@ -907,38 +908,79 @@ impl AiSettings {
                 .justify_center()
                 .rounded(px(4.))
                 .overflow_hidden()
-                .bg(cx.theme().foreground)
-                .text_color(cx.theme().foreground)
+                .bg(letter)
+                .text_color(letter)
                 .text_halo(halo)
                 .child("A")
         };
+        let standard: Hsla = scene
+            .text
+            .map(crate::backdrop::opposite)
+            .map_or(theme.background, |hex| rgb(hex).into());
         let base = TextHalo {
             color: shadow
                 .color
-                .map_or(theme.background, |hex| rgb(hex).into())
+                .map_or(standard, |hex| rgb(hex).into())
                 .alpha(alpha),
             solid: width,
             blur,
         };
-        let mut chips: Vec<(usize, ElementId, String, bool, Shadow, AnyElement)> = Vec::new();
+        let shadowed = |shadow: Shadow| scene.clone().with_shadow(shadow);
+        let mut chips: Vec<(usize, ElementId, String, bool, Scene, AnyElement)> = Vec::new();
         for (ix, color) in [None, Some(0xffffff), Some(0x000000)]
             .into_iter()
             .enumerate()
         {
-            let fill: Hsla = color.map_or(theme.background, |hex| rgb(hex).into());
+            let ink: Hsla = color.map_or(theme.foreground, |hex| rgb(hex).into());
+            let around = color
+                .map(crate::backdrop::opposite)
+                .map_or(theme.background, |hex| rgb(hex).into());
             chips.push((
                 0,
-                ("ai-bot-shadow-color", ix).into(),
+                ("ai-bot-text-color", ix).into(),
                 match color {
-                    None => "影の色 テーマ".into(),
-                    Some(0xffffff) => "影の色 白".into(),
-                    Some(_) => "影の色 黒".into(),
+                    None => "文字の色 テーマ".into(),
+                    Some(0xffffff) => "文字の色 白".into(),
+                    Some(_) => "文字の色 黒".into(),
+                },
+                scene.text == color,
+                scene.clone().with_text(color),
+                div()
+                    .size(px(28.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(4.))
+                    .overflow_hidden()
+                    .bg(hsla(0., 0., 0.5, 1.))
+                    .text_color(ink)
+                    .text_halo(TextHalo {
+                        color: around,
+                        ..base
+                    })
+                    .child("A")
+                    .into_any_element(),
+            ));
+        }
+        for (ix, color) in [None, Some(0xffffff), Some(0x000000)]
+            .into_iter()
+            .enumerate()
+        {
+            let fill: Hsla = color.map_or(standard, |hex| rgb(hex).into());
+            chips.push((
+                1,
+                ("ai-bot-shadow-color", ix).into(),
+                match (color, scene.text) {
+                    (None, None) => "影の色 テーマ".into(),
+                    (None, Some(_)) => "影の色 文字の反対".into(),
+                    (Some(0xffffff), _) => "影の色 白".into(),
+                    (Some(_), _) => "影の色 黒".into(),
                 },
                 shadow.color == color,
-                Shadow {
+                shadowed(Shadow {
                     color,
                     ..shadow.clone()
-                },
+                }),
                 div()
                     .size(px(24.))
                     .rounded_full()
@@ -950,14 +992,14 @@ impl AiSettings {
         }
         for (ix, level) in SHADOW_ALPHAS.into_iter().enumerate() {
             chips.push((
-                1,
+                2,
                 ("ai-bot-shadow-alpha", ix).into(),
                 format!("影の濃さ {}%", (level * 100.).round()),
                 alpha == level,
-                Shadow {
+                shadowed(Shadow {
                     alpha: (level != crate::backdrop::SHADOW_ALPHA).then_some(level),
                     ..shadow.clone()
-                },
+                }),
                 sample(
                     TextHalo {
                         color: base.color.alpha(level),
@@ -970,14 +1012,14 @@ impl AiSettings {
         }
         for (ix, level) in SHADOW_WIDTHS.into_iter().enumerate() {
             chips.push((
-                2,
+                3,
                 ("ai-bot-shadow-width", ix).into(),
                 format!("影の幅 {level}px"),
                 width == level,
-                Shadow {
+                shadowed(Shadow {
                     width: (level != crate::backdrop::SHADOW_WIDTH).then_some(level),
                     ..shadow.clone()
-                },
+                }),
                 sample(
                     TextHalo {
                         solid: level,
@@ -990,14 +1032,14 @@ impl AiSettings {
         }
         for (ix, level) in SHADOW_BLURS.into_iter().enumerate() {
             chips.push((
-                3,
+                4,
                 ("ai-bot-shadow-blur", ix).into(),
                 format!("影のぼかし {level}px"),
                 blur == level,
-                Shadow {
+                shadowed(Shadow {
                     blur: (level != crate::backdrop::SHADOW_BLUR).then_some(level),
                     ..shadow.clone()
-                },
+                }),
                 sample(
                     TextHalo {
                         blur: level,
@@ -1008,10 +1050,10 @@ impl AiSettings {
                 .into_any_element(),
             ));
         }
-        let mut groups: Vec<Vec<AnyElement>> = (0..4).map(|_| Vec::new()).collect();
+        let mut groups: Vec<Vec<AnyElement>> = (0..5).map(|_| Vec::new()).collect();
         for (group, id, label, selected, choice, face) in chips {
             let bot_id = bot.id.clone();
-            let key = scene.clone().with_shadow(choice).key();
+            let key = choice.key();
             let label = SharedString::from(label);
             groups[group].push(
                 div()

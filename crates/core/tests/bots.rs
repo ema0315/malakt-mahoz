@@ -1002,6 +1002,38 @@ fn bubble_colors_are_saved_in_one_spelling_and_read_per_speaker_and_theme() {
 }
 
 #[test]
+fn a_background_keeps_the_text_color_between_its_layers_and_its_shadow() {
+    use malakt_core::bots::Scene;
+    let mut store = Store::open_in_memory().unwrap();
+    let bot = store.ai_bots().unwrap().remove(0);
+    let saved = store
+        .update_ai_bot(
+            &bot.id,
+            &BotPatch {
+                background: Some(Some(
+                    "shadow:alpha=0.4 text:#FFF lines:#2f3a55 vivid".into(),
+                )),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let key = "lines:#2f3a55 vivid text:#ffffff shadow:alpha=0.4";
+    assert_eq!(saved.background.as_deref(), Some(key));
+    assert_eq!(store.ai_bot(&bot.id).unwrap(), saved);
+    let scene = saved.scene();
+    assert_eq!(scene.text, Some(0xffffff));
+    assert_eq!(Scene::parse(key).unwrap(), scene);
+    assert_eq!(
+        scene.clone().with_text(Some(0x000000)).key().as_deref(),
+        Some("lines:#2f3a55 vivid text:#000000 shadow:alpha=0.4")
+    );
+    assert_eq!(
+        scene.with_text(None).key().as_deref(),
+        Some("lines:#2f3a55 vivid shadow:alpha=0.4")
+    );
+}
+
+#[test]
 fn a_background_keeps_the_text_shadow_after_its_layers() {
     use malakt_core::bots::{Scene, Shadow};
     let mut store = Store::open_in_memory().unwrap();

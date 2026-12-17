@@ -121,6 +121,7 @@ const IMAGE_KEYS: &[&str] = &["alpha", "veil", "fit"];
 const MOTION_KEYS: &[&str] = &["alpha", "angle", "count", "size", "speed", "shape", "seed"];
 const SHADOW_KEYS: &[&str] = &["alpha", "width", "blur"];
 pub const SHADOW: &str = "shadow";
+pub const TEXT: &str = "text";
 pub const BUILT_IN_SHAPES: [&str; 3] = ["star", "dot", "rays"];
 
 fn number(key: &str, value: &str) -> Result<f32, String> {
@@ -256,6 +257,7 @@ impl Shadow {
 pub struct Scene {
     pub vivid: bool,
     pub layers: Vec<Layer>,
+    pub text: Option<u32>,
     pub shadow: Option<Shadow>,
 }
 
@@ -314,7 +316,7 @@ pub fn unquote(text: &str) -> &str {
 }
 
 const KINDS: &str = "tint・fade・lines・image・sparkle・float・spin・fall";
-const EXTRAS: &str = "vivid・shadow";
+const EXTRAS: &str = "vivid・text・shadow";
 
 fn keys_of(kind: &str) -> &'static [&'static str] {
     match kind {
@@ -435,6 +437,8 @@ impl Scene {
                 scene.vivid = true;
             } else if is_shadow(&token) {
                 scene.shadow = Some(Shadow::parse(&token)?);
+            } else if is_extra(&token, TEXT) {
+                scene.text = Some(text_color(&token)?);
             } else {
                 scene.layers.push(layer_of(&token)?);
             }
@@ -463,6 +467,7 @@ impl Scene {
         if vivid {
             words.push(VIVID.into());
         }
+        words.extend(self.text.map(|color| format!("{TEXT}:#{color:06x}")));
         words.extend(self.shadow.as_ref().map(Shadow::key));
         Some(words.join(" "))
     }
@@ -562,6 +567,11 @@ impl Scene {
         self
     }
 
+    pub fn with_text(mut self, text: Option<u32>) -> Self {
+        self.text = text;
+        self
+    }
+
     pub fn still(mut self) -> Self {
         self.layers
             .retain(|layer| matches!(layer, Layer::Paint(..)));
@@ -570,11 +580,21 @@ impl Scene {
 }
 
 fn is_shadow(token: &str) -> bool {
+    is_extra(token, SHADOW)
+}
+
+fn is_extra(token: &str, extra: &str) -> bool {
     token
         .split_once(':')
         .map_or(token, |(kind, _)| kind)
         .trim()
-        .eq_ignore_ascii_case(SHADOW)
+        .eq_ignore_ascii_case(extra)
+}
+
+fn text_color(token: &str) -> Result<u32, String> {
+    let body = token.split_once(':').map_or("", |(_, body)| body.trim());
+    hex(body)
+        .ok_or_else(|| format!("{TEXT} には色を 1 つだけ #rrggbb か #rgb の形で書いてください"))
 }
 
 pub fn is_shape_word(shape: &str) -> bool {

@@ -22,7 +22,7 @@ use crate::{
     SpriteAnimation, SpriteAnimationId, StrikethroughStyle, Style, SubpixelSprite, Subscription,
     TextShimmer,
     SystemWindowTab, SystemWindowTabController, TabStopMap, Task, TextInputConfiguration,
-    TextHalo, TextInputStateChange, TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState,
+    TextHalo, TextInk, TextInputStateChange, TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState,
     TransformationMatrix, Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance,
     WindowBounds, WindowControls, WindowDecorations, WindowInsets, WindowOptions, WindowParams,
     WindowTextSystem, WindowVisibility, point, prelude::*, px, rems, size, transparent_black,
@@ -1077,6 +1077,8 @@ pub(crate) struct Frame {
     #[cfg(any(test, feature = "test-support"))]
     text_halos: Vec<(Bounds<Pixels>, TextHalo)>,
     #[cfg(any(test, feature = "test-support"))]
+    text_inks: Vec<(Bounds<Pixels>, TextInk)>,
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) drawn_views: Vec<(EntityId, &'static str)>,
     #[cfg(any(feature = "inspector", debug_assertions))]
     pub(crate) next_inspector_instance_ids: FxHashMap<Rc<crate::InspectorElementPath>, usize>,
@@ -1104,6 +1106,8 @@ pub(crate) struct PaintIndex {
     text_shimmers_index: usize,
     #[cfg(any(test, feature = "test-support"))]
     text_halos_index: usize,
+    #[cfg(any(test, feature = "test-support"))]
+    text_inks_index: usize,
     mouse_listeners_index: usize,
     window_control_hitboxes_index: usize,
     input_handlers_index: usize,
@@ -1146,6 +1150,8 @@ impl Frame {
             #[cfg(any(test, feature = "test-support"))]
             text_halos: Vec::new(),
             #[cfg(any(test, feature = "test-support"))]
+            text_inks: Vec::new(),
+            #[cfg(any(test, feature = "test-support"))]
             drawn_views: Vec::new(),
 
             #[cfg(any(feature = "inspector", debug_assertions))]
@@ -1179,6 +1185,7 @@ impl Frame {
             self.debug_bounds_records.clear();
             self.text_shimmers.clear();
             self.text_halos.clear();
+            self.text_inks.clear();
             self.drawn_views.clear();
         }
 
@@ -1284,6 +1291,7 @@ pub struct Window {
     pub(crate) element_opacity: f32,
     text_shimmer: Option<TextShimmer>,
     text_halo: Option<TextHalo>,
+    text_ink: Option<TextInk>,
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
     rounded_clip_stack: Vec<(Bounds<Pixels>, Corners<Pixels>)>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
@@ -2503,6 +2511,7 @@ impl Window {
             element_opacity: 1.0,
             text_shimmer: None,
             text_halo: None,
+            text_ink: None,
             requested_autoscroll: None,
             last_text_input_configuration: None,
             focused_text_input: None,
@@ -3423,6 +3432,36 @@ impl Window {
         self.text_halo
     }
 
+    /// Paints the neutral text and the still icons inside `f` in `ink`'s color, in place of
+    /// their own. `None` paints them in their own color.
+    pub fn with_text_ink<R>(&mut self, ink: Option<TextInk>, f: impl FnOnce(&mut Self) -> R) -> R {
+        let outer = std::mem::replace(&mut self.text_ink, ink);
+        let result = f(self);
+        self.text_ink = outer;
+        result
+    }
+
+    /// The ink the text painted now is painted in.
+    pub fn text_ink(&self) -> Option<TextInk> {
+        self.text_ink
+    }
+
+    fn inked(&self, color: Hsla) -> Hsla {
+        self.text_ink.map_or(color, |ink| ink.paint(color))
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn record_text_ink(&mut self, bounds: Bounds<Pixels>, ink: TextInk) {
+        self.next_frame.text_inks.push((bounds, ink));
+    }
+
+    /// Returns the bounds of the texts painted in an ink in the most recently rendered frame,
+    /// with the ink.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn text_inks(&self) -> Vec<(Bounds<Pixels>, TextInk)> {
+        self.rendered_frame.text_inks.clone()
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn record_text_halo(&mut self, bounds: Bounds<Pixels>, halo: TextHalo) {
         self.next_frame.text_halos.push((bounds, halo));
@@ -3852,9 +3891,8 @@ impl Window {
             pad: 0,
             bounds: self.underline_bounds(origin, width, style),
             content_mask: self.snapped_content_mask(),
-            color: style
-                .color
-                .unwrap_or_default()
+            color: self
+                .inked(style.color.unwrap_or_default())
                 .opacity(self.element_opacity()),
             thickness: self.snap_stroke(style.thickness),
             wavy: style.wavy.into(),
@@ -4671,6 +4709,8 @@ impl Window {
             text_shimmers_index: self.next_frame.text_shimmers.len(),
             #[cfg(any(test, feature = "test-support"))]
             text_halos_index: self.next_frame.text_halos.len(),
+            #[cfg(any(test, feature = "test-support"))]
+            text_inks_index: self.next_frame.text_inks.len(),
             mouse_listeners_index: self.next_frame.mouse_listeners.len(),
             window_control_hitboxes_index: self.next_frame.window_control_hitboxes.len(),
             input_handlers_index: self.next_frame.input_handlers.len(),
@@ -4699,6 +4739,11 @@ impl Window {
         self.next_frame.text_halos.extend_from_slice(
             &self.rendered_frame.text_halos
                 [range.start.text_halos_index..range.end.text_halos_index],
+        );
+        #[cfg(any(test, feature = "test-support"))]
+        self.next_frame.text_inks.extend_from_slice(
+            &self.rendered_frame.text_inks
+                [range.start.text_inks_index..range.end.text_inks_index],
         );
         self.next_frame.cursor_styles.extend(
             self.rendered_frame.cursor_styles
@@ -5546,7 +5591,7 @@ impl Window {
             bounds,
             content_mask: self.snapped_content_mask(),
             thickness: self.snap_stroke(style.thickness),
-            color: style.color.unwrap_or_default().opacity(opacity),
+            color: self.inked(style.color.unwrap_or_default()).opacity(opacity),
             wavy: false.into(),
         });
     }
@@ -5569,6 +5614,7 @@ impl Window {
     ) -> Result<()> {
         self.invalidator.debug_assert_paint();
 
+        let color = self.inked(color);
         let element_opacity = self.element_opacity();
         let scale_factor = self.scale_factor();
         let glyph_origin = origin.scale(scale_factor);
@@ -5843,6 +5889,7 @@ impl Window {
     ) -> Result<()> {
         self.invalidator.debug_assert_paint();
 
+        let color = self.inked(color);
         let element_opacity = self.element_opacity();
         let bounds = self.snap_bounds(bounds);
 
