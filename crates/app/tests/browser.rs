@@ -7609,6 +7609,15 @@ fn the_history_of_a_page_shows_an_old_version_and_restores_it_here(
         visible(&mut on, window, ("artifact-version-restore", 1usize)),
         "{spot:?}"
     );
+    for choice in [
+        malakt_mahoz::theme::Choice::Light,
+        malakt_mahoz::theme::Choice::Dark,
+    ] {
+        ui(&mut on, window, |window, cx| {
+            malakt_mahoz::theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(&mut on, window, &format!("{spot:?} {choice:?}"));
+    }
 
     click(&mut on, window, ("artifact-version-restore", 1usize));
     pump(cx, &mut on);
