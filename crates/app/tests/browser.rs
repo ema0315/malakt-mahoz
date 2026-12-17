@@ -3838,6 +3838,89 @@ every_shell_place!(
     a_composed_page_follows_its_frame_and_parts_here
 );
 
+fn a_page_rewrites_what_is_wired_into_it_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    let world = start_for(cx, spot);
+    let layout = "<textarea></textarea><malakt-slot as=\"page\"></malakt-slot>";
+    let frame = make_artifact(cx, None, "q7xk2mvp", layout);
+    let game = make_artifact(cx, None, "w3n8c5rd", "<p>吾輩は猫である。</p>");
+    let other = make_artifact(cx, None, "t6rc1vbn", "<p>何でも薄暗い</p>");
+    let made = make_composed(cx, "p5tj2xnc", &frame, &[&game]);
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let world = here.world.as_ref().unwrap_or(&world);
+    let url = malakt_mahoz::artifact::page_url(&made);
+    click(&mut on, window, "browser-new");
+    let tab = terms(&mut on, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    input_and_press(&mut on, window, &malakt_core::artifact::url(&made), "enter");
+    pump(cx, &mut on);
+    let fake = world.fake(tab);
+    assert_eq!(*fake.url.borrow(), url, "{spot:?}");
+    set_artifact_body(cx, &other, "<p>じめじめした所で</p>");
+    pump(cx, &mut on);
+    let ask = |cx: &mut TestAppContext, on: &mut TestAppContext, call: u64, asked: Value| {
+        let asked = json!({"id": call, "name": asked["name"], "args": asked["args"]});
+        world.send(
+            tab,
+            Event::Data {
+                from: url.clone(),
+                asked: asked.to_string(),
+            },
+        );
+        pump(cx, on);
+        let answer = page_answer(on, window, &fake, call);
+        let answer = answer.strip_suffix(");").unwrap_or(&answer);
+        serde_json::from_str::<Value>(answer).unwrap()
+    };
+
+    let read = ask(cx, &mut on, 1, json!({"name": "parts"}));
+    let part = &read["ok"][0];
+    assert_eq!(part["id"], game.as_str(), "{spot:?}: {read}");
+    assert_eq!(part["content"], "<p>吾輩は猫である。</p>", "{spot:?}");
+    assert_eq!(reloads(&fake), 0, "{spot:?}");
+
+    let quiet = json!({"name": "save_part", "args": {
+        "id": game, "content": "<p>名前はまだ無い。</p>", "at": part["updated_at"], "reload": false,
+    }});
+    let saved = ask(cx, &mut on, 2, quiet);
+    assert!(saved["ok"]["updated_at"].is_i64(), "{spot:?}: {saved}");
+    assert_eq!(
+        artifact_body(cx, &game).as_deref(),
+        Some("<p>名前はまだ無い。</p>"),
+        "{spot:?}"
+    );
+    assert_eq!(reloads(&fake), 0, "{spot:?}");
+
+    let stale = json!({"name": "save_part", "args": {
+        "id": game, "content": "<p>どこで生れたか</p>", "at": part["updated_at"],
+    }});
+    let refused = ask(cx, &mut on, 3, stale);
+    assert!(
+        refused["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("ほかの場所で書き換えられました")),
+        "{spot:?}: {refused}"
+    );
+    assert_eq!(reloads(&fake), 0, "{spot:?}");
+    let loud = json!({"name": "save_part", "args": {
+        "id": game, "content": "<p>どこで生れたか</p>", "at": saved["ok"]["updated_at"],
+    }});
+    ask(cx, &mut on, 4, loud);
+    assert_eq!(
+        artifact_body(cx, &game).as_deref(),
+        Some("<p>どこで生れたか</p>"),
+        "{spot:?}"
+    );
+    assert_eq!(reloads(&fake), 1, "{spot:?}");
+
+    set_artifact_body(cx, &game, "<p>とんと見当がつかぬ。</p>");
+    pump(cx, &mut on);
+    assert_eq!(reloads(&fake), 2, "{spot:?}");
+}
+every_shell_place!(
+    every_shell_place_lets_a_page_rewrite_what_is_wired_into_it,
+    a_page_rewrites_what_is_wired_into_it_here
+);
+
 fn make_markdown(cx: &mut TestAppContext, title: &str, body: &str) -> String {
     cx.update(|cx| {
         malakt_mahoz::db::shared(cx).update(cx, |db, cx| {

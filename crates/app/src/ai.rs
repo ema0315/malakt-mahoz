@@ -583,8 +583,8 @@ fn choice_options(args: &Value) -> Result<Vec<SharedString>, String> {
     Ok(options.into_iter().map(SharedString::from).collect())
 }
 
-pub const MAX_CHOICES: usize = 4;
-const MAX_CHOICE_CHARS: usize = 40;
+pub use malakt_ai::tools::MAX_CHOICES;
+use malakt_ai::tools::MAX_CHOICE_CHARS;
 
 const REACTION_DELAY: std::time::Duration = std::time::Duration::from_secs(2);
 const REACTION_TURN: &str = "（ユーザーの発言ではなく、リアクションの知らせです。リアクションから、返事が足りない・違っている・分かりにくいと読めるとき（👎 🤔 ❓ 😢 など）だけ、短く答えてください。喜び・お礼・了解のリアクション（👍 ❤️ 😁 🙏 など）には、文章もリアクションも返さず、何も書かずに終えてください。）";

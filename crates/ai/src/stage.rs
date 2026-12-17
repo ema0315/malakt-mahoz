@@ -1073,7 +1073,10 @@ mod tests {
         let text = run_tool(
             &mut store,
             "create_artifact",
-            json!({"title": "w3n8c5rd", "kind": "markdown", "content": "# 吾輩は猫である。"}),
+            json!({
+                "title": "w3n8c5rd", "kind": "markdown", "content": "# 吾輩は猫である。",
+                "frame": "none",
+            }),
         );
         let made = run_tool(
             &mut store,

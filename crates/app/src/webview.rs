@@ -358,11 +358,11 @@ fn artifact_response(
         crate::artifact::reply(
             uri.host().unwrap_or_default(),
             uri.path(),
-            |id| {
+            |id, part| {
                 let unsaved = |id: &str| crate::artifact::unsaved(view, id);
-                malakt_core::artifact::page_over(path, id, &unsaved)
+                malakt_core::artifact::page_over(path, id, part, &unsaved)
             },
-            |id, file| malakt_core::artifact::read_file_from(path, id, file),
+            |id, part, file| malakt_core::artifact::read_file_from(path, id, part, file),
         )
     } else {
         crate::artifact::Reply {

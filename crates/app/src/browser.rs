@@ -1285,10 +1285,22 @@ impl Terms {
             let Some(shared) = cx.try_global::<crate::db::Shared>().map(|s| s.0.clone()) else {
                 return;
             };
-            shared.update(cx, |db, _| {
+            let Some(shown) = crate::artifact::id_in(from) else {
+                return;
+            };
+            let answer = shared.update(cx, |db, cx| {
                 let unlocked = db.unlocked;
-                crate::artifact::answer(asked, &mut db.store, unlocked)
-            })
+                let answer = crate::artifact::answer(asked, &shown, &mut db.store, unlocked);
+                let wrote = answer.as_ref().map(|answer| answer.wrote);
+                if wrote.is_some_and(|wrote| wrote != crate::artifact::Wrote::Nothing) {
+                    cx.notify();
+                }
+                answer
+            });
+            if answer.as_ref().map(|answer| answer.wrote) == Some(crate::artifact::Wrote::Quietly) {
+                self.stamp_artifact(id, cx);
+            }
+            answer.map(|answer| answer.script)
         };
         let Some(script) = script else {
             return;
