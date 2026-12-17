@@ -81,7 +81,7 @@ fn single_patches() -> Vec<(&'static str, BotPatch)> {
         (
             "background",
             BotPatch {
-                background: Some(Some("fade".into())),
+                background: Some(Some("fade text:#ffffff".into())),
                 ..Default::default()
             },
         ),
@@ -107,7 +107,7 @@ fn two_full_bots(store: &mut Store) -> (AiBot, AiBot) {
                 motion: Some(Motion::Bounce),
                 memory: Some("うわりと浮いた時ばか".into()),
                 check_in: Some(Some("08:30".into())),
-                background: Some(Some("tint:#3e63dd".into())),
+                background: Some(Some("tint:#3e63dd text:#000000".into())),
                 bubbles: Some(Some("bot:fill=#ffe4f0,text=#8a1f5c".into())),
                 ..Default::default()
             },
@@ -122,7 +122,7 @@ fn two_full_bots(store: &mut Store) -> (AiBot, AiBot) {
                 motion: Some(Motion::Sway),
                 memory: Some("吾輩はここで始め".into()),
                 check_in: Some(Some("18:00".into())),
-                background: Some(Some("lines".into())),
+                background: Some(Some("lines text:#ffffff".into())),
                 bubbles: Some(Some("me:fill=#30a46c me.dark:border=#12a594".into())),
                 ..Default::default()
             },

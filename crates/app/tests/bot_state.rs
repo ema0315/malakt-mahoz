@@ -581,6 +581,7 @@ fn open_settings_do_not_overwrite_a_bot_changed_elsewhere(cx: &mut TestAppContex
                 BotPatch {
                     name: Some(name.clone()),
                     instructions: Some(text.clone()),
+                    background: Some(Some(format!("tint text:#{:06x}", n * 0x0f0f0f))),
                     ..Default::default()
                 },
             );
