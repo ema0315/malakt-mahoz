@@ -449,8 +449,7 @@ impl Usage {
                 let fresh = self
                     .meters
                     .get(&plan)
-                    .and_then(|f| f.at)
-                    .is_some_and(|at| at.elapsed() < GAP);
+                    .is_some_and(|f| f.loading || f.at.is_some_and(|at| at.elapsed() < GAP));
                 if !fresh {
                     self.read(plan, ASK_OPENED, Duration::ZERO, cx);
                 }

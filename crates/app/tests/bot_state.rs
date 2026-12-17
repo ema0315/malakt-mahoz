@@ -3040,6 +3040,35 @@ every_place!(
 static CURSOR_DOWN: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> =
     std::sync::LazyLock::new(Mutex::default);
 
+fn reads_plan_usage_once_while_it_is_opened_again_here(cx: &mut TestAppContext, spot: Spot) {
+    use malakt_mahoz::usage::{Billing, Plan};
+    let key = format!("cur-once-{spot:?}");
+    let world = start(cx);
+    world.config.keys.set(Provider::Cursor, &key).unwrap();
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let on = here.cx(cx);
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(Provider::Cursor, cx)));
+    for _ in 0..3 {
+        here.cx(cx).update(|cx| {
+            malakt_mahoz::usage::shared(cx).update(cx, |usage, cx| {
+                usage.opened(Billing::Plan(Plan::Cursor), cx)
+            })
+        });
+    }
+    wait_label_here(cx, &here, "使用量 残り 15%", true, spot);
+    for _ in 0..50 {
+        cx.run_until_parked();
+        here.cx(cx).run_until_parked();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(cursor_reads(&key), 1, "{spot:?}");
+}
+every_place!(
+    every_place_reads_plan_usage_once_while_it_is_opened_again_here,
+    reads_plan_usage_once_while_it_is_opened_again_here
+);
+
 fn retries_plan_usage_here(cx: &mut TestAppContext, spot: Spot) {
     let key = format!("cur-down-{spot:?}");
     CURSOR_DOWN.lock().unwrap().insert(key.clone());
