@@ -17,8 +17,9 @@ const MAX_WIDTH: f32 = 320.;
 
 pub fn extensions() -> MarkdownExtensions {
     MarkdownExtensions::default()
-        .parser_revision(1)
+        .parser_revision(2)
         .plugin(crate::ref_chip::RefChip)
+        .plugin(crate::path_chip::PathChip)
         .plugin(TaskChip)
         .plugin(crate::artifact_chip::ArtifactChip)
 }
@@ -28,7 +29,7 @@ pub(crate) fn extensions_in(
 ) -> MarkdownExtensions {
     extensions()
         .plugin(crate::agent_id_chip::AgentIdChip { pane: pane.clone() })
-        .parser_revision(2)
+        .parser_revision(3)
 }
 
 struct TaskChip;

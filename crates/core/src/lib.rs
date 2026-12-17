@@ -32,6 +32,7 @@ pub mod icon;
 pub mod intake;
 pub mod issueref;
 pub mod links;
+pub mod localpath;
 pub mod lock;
 pub mod markdown;
 pub mod mention;
