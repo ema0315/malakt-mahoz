@@ -423,6 +423,7 @@ pub struct Page {
     pub(crate) artifact_at: Option<(String, Option<i64>)>,
     rereading: bool,
     untitled: bool,
+    draft: Option<String>,
     pub(crate) engine: Option<Rc<dyn Engine>>,
     pub(crate) opened: Option<u64>,
     pub(crate) window: Option<WindowId>,
@@ -567,6 +568,7 @@ impl Page {
             artifact_at: None,
             rereading: false,
             untitled: false,
+            draft: None,
             engine: None,
             opened: None,
             window: None,
@@ -1279,6 +1281,16 @@ impl Terms {
         let script = if let Some((call, text)) = crate::artifact::copy_asked(asked) {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
             Some(crate::artifact::copied(call))
+        } else if let Some((call, draft)) = crate::artifact::draft_asked(asked, from) {
+            let Some(page) = self.page_mut(id) else {
+                return;
+            };
+            if let crate::artifact::Draft::Keep(text) = draft {
+                page.draft = text;
+                Some(crate::artifact::draft_answer(call, None))
+            } else {
+                Some(crate::artifact::draft_answer(call, page.draft.as_deref()))
+            }
         } else {
             let Some(shared) = cx.try_global::<crate::db::Shared>().map(|s| s.0.clone()) else {
                 return;
@@ -2364,6 +2376,9 @@ impl Terms {
                 untitled = done && page.untitled;
                 if !url.is_empty() {
                     page.url = url;
+                    if !crate::artifact::editing(&page.url) {
+                        page.draft = None;
+                    }
                 }
                 if done && catching {
                     if let Some(engine) = &page.engine {

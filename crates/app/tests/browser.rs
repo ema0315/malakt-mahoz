@@ -4045,6 +4045,138 @@ every_shell_place!(
     a_page_is_rewritten_where_it_is_shown_here
 );
 
+fn what_is_being_written_on_a_page_stays_with_its_tab_here(
+    cx: &mut TestAppContext,
+    spot: ShellSpot,
+) {
+    let world = start_for(cx, spot);
+    let made = make_markdown(cx, "w3n8c5rd", "名前はまだ無い。\n");
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let world = here.world.as_ref().unwrap_or(&world);
+    let url = malakt_mahoz::artifact::page_url(&made);
+    let edit = format!("{url}.edit/");
+    let open = |cx: &mut TestAppContext, on: &mut TestAppContext| {
+        click(on, window, "browser-new");
+        let tab = terms(on, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+        input_and_press(on, window, &malakt_core::artifact::url(&made), "enter");
+        pump(cx, on);
+        tab
+    };
+    let moved = |cx: &mut TestAppContext, on: &mut TestAppContext, tab: u64, to: &str| {
+        to.clone_into(&mut world.fake(tab).url.borrow_mut());
+        for done in [false, true] {
+            let url = to.to_owned();
+            world.send(tab, Event::Load { done, url });
+        }
+        pump(cx, on);
+    };
+    let ask = |cx: &mut TestAppContext,
+               on: &mut TestAppContext,
+               tab: u64,
+               from: &str,
+               call: u64,
+               draft: Option<Value>| {
+        let asked = match draft {
+            Some(draft) => json!({"id": call, "name": "direct_draft", "args": {"draft": draft}}),
+            None => json!({"id": call, "name": "direct_draft_read", "args": {}}),
+        };
+        let (from, asked) = (from.to_owned(), asked.to_string());
+        world.send(tab, Event::Data { from, asked });
+        pump(cx, on);
+        let answer = page_answer(on, window, &world.fake(tab), call);
+        let answer = answer.strip_suffix(");").unwrap_or(&answer);
+        serde_json::from_str::<Value>(answer).unwrap()
+    };
+
+    let tab = open(cx, &mut on);
+    moved(cx, &mut on, tab, &edit);
+    assert_eq!(
+        ask(cx, &mut on, tab, &edit, 1, None),
+        json!({"ok": null}),
+        "{spot:?}"
+    );
+    let typed = json!("どこで生れたか");
+    assert_eq!(
+        ask(cx, &mut on, tab, &edit, 2, Some(typed.clone())),
+        json!({"ok": null}),
+        "{spot:?}"
+    );
+    assert_eq!(
+        ask(cx, &mut on, tab, &edit, 3, None),
+        json!({"ok": typed}),
+        "{spot:?}"
+    );
+    moved(cx, &mut on, tab, &edit);
+    assert_eq!(
+        ask(cx, &mut on, tab, &edit, 4, None),
+        json!({"ok": typed}),
+        "{spot:?}"
+    );
+    let outside = ask(cx, &mut on, tab, &url, 5, None);
+    assert!(outside["error"].is_string(), "{spot:?}: {outside}");
+    assert_eq!(
+        artifact_body(cx, &made).as_deref(),
+        Some("名前はまだ無い。\n"),
+        "{spot:?}"
+    );
+
+    let beside = open(cx, &mut on);
+    assert_ne!(beside, tab, "{spot:?}");
+    moved(cx, &mut on, beside, &edit);
+    assert_eq!(
+        ask(cx, &mut on, beside, &edit, 6, None),
+        json!({"ok": null}),
+        "{spot:?}"
+    );
+    assert_eq!(
+        ask(
+            cx,
+            &mut on,
+            beside,
+            &edit,
+            7,
+            Some(json!("とんと見当がつかぬ"))
+        ),
+        json!({"ok": null}),
+        "{spot:?}"
+    );
+    click(&mut on, window, ("browser-tab", tab as usize));
+    pump(cx, &mut on);
+    assert_eq!(
+        ask(cx, &mut on, tab, &edit, 8, None),
+        json!({"ok": typed}),
+        "{spot:?}"
+    );
+    assert_eq!(
+        ask(cx, &mut on, tab, &edit, 9, Some(Value::Null)),
+        json!({"ok": null}),
+        "{spot:?}"
+    );
+    assert_eq!(
+        ask(cx, &mut on, tab, &edit, 10, None),
+        json!({"ok": null}),
+        "{spot:?}"
+    );
+
+    assert_eq!(
+        ask(cx, &mut on, tab, &edit, 11, Some(typed.clone())),
+        json!({"ok": null}),
+        "{spot:?}"
+    );
+    moved(cx, &mut on, tab, &url);
+    moved(cx, &mut on, tab, &edit);
+    assert_eq!(
+        ask(cx, &mut on, tab, &edit, 12, None),
+        json!({"ok": null}),
+        "{spot:?}"
+    );
+}
+every_shell_place!(
+    every_shell_place_keeps_what_is_being_written_on_a_page_with_its_tab,
+    what_is_being_written_on_a_page_stays_with_its_tab_here
+);
+
 fn a_browser_opens_what_is_dropped_here(cx: &mut TestAppContext, spot: ShellSpot) {
     let world = start_for(cx, spot);
     let here = shell_place(cx, spot);

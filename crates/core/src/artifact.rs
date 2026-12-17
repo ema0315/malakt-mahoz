@@ -759,7 +759,7 @@ impl Store {
     }
 
     pub fn save_direct(&mut self, page: &str, edits: &[DirectEdit]) -> Result<Vec<Artifact>> {
-        let mut patches = Vec::with_capacity(edits.len());
+        let mut patches: Vec<(Id, Patch)> = Vec::with_capacity(edits.len());
         for edit in edits {
             if !same_id(&edit.id, page) && !self.artifact_has_part(page, &edit.id)? {
                 return Err(Error::Invalid(
@@ -785,11 +785,23 @@ impl Store {
                     )))
                 }
             };
+            if body == now.body {
+                continue;
+            }
             let patch = Patch {
                 body: Some(body),
                 ..Default::default()
             };
-            patches.push((now.id, patch));
+            match patches.iter().find(|(id, _)| *id == now.id) {
+                Some((_, held)) if held.body == patch.body => {}
+                Some(_) => {
+                    return Err(Error::Invalid(format!(
+                        "「{}」が、このページの 2 か所で別々に書き換えられています。片方だけを書き換えてください",
+                        now.title
+                    )))
+                }
+                None => patches.push((now.id, patch)),
+            }
         }
         let patches: Vec<(&str, &Patch)> = patches
             .iter()
@@ -2272,6 +2284,69 @@ mod tests {
     }
 
     #[test]
+    fn a_part_shown_in_two_places_is_saved_from_the_place_that_was_rewritten() {
+        use crate::direct::Piece;
+        let mut store = Store::open_in_memory().unwrap();
+        let written = "名前はまだ無い。\n";
+        let text = store
+            .create_artifact(None, "w3n8c5rd", Kind::Markdown, written)
+            .unwrap();
+        let frame = store
+            .create_artifact(None, "q7xk2mvp", Kind::Html, FRAME)
+            .unwrap();
+        let made = store
+            .create_artifact(
+                None,
+                "p5tj2xnc",
+                Kind::Composed,
+                &wired(Some(&frame.id), &[("main", &text.id), ("side", &text.id)]),
+            )
+            .unwrap();
+        let shown = store.artifact_direct_page(&made.id).unwrap();
+        let region = format!("data-malakt-edit=\"{}\"", text.id);
+        assert_eq!(shown.matches(&region).count(), 2, "{shown}");
+
+        let edit = |html: Option<&str>| DirectEdit {
+            id: text.id.clone(),
+            at: text.updated_at,
+            wrote: Wrote::Blocks(vec![match html {
+                Some(html) => Piece::Html(html.into()),
+                None => Piece::Keep(0, written.len() - 1),
+            }]),
+        };
+        let apart = [
+            edit(Some("<p>どこで生れたか</p>")),
+            edit(Some("<p>とんと見当がつかぬ</p>")),
+        ];
+        let Err(Error::Invalid(refused)) = store.save_direct(&made.id, &apart) else {
+            panic!("何でも薄暗い");
+        };
+        assert!(
+            refused.contains("2 か所で別々に書き換えられています"),
+            "{refused}"
+        );
+        assert_eq!(store.artifact(&text.id).unwrap(), text);
+
+        let one = [edit(Some("<p>どこで生れたか</p>")), edit(None)];
+        let saved = store.save_direct(&made.id, &one).unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].body, "どこで生れたか\n");
+        let alike = DirectEdit {
+            at: saved[0].updated_at,
+            wrote: Wrote::Blocks(vec![Piece::Html("<p>とんと見当がつかぬ</p>".into())]),
+            id: text.id.clone(),
+        };
+        let saved = store
+            .save_direct(&made.id, &[alike.clone(), alike])
+            .unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(
+            store.artifact(&text.id).unwrap().body,
+            "とんと見当がつかぬ\n"
+        );
+    }
+
+    #[test]
     fn a_page_is_rewritten_where_it_is_shown_and_saved_into_what_it_was_made_from() {
         use crate::direct::Piece;
         let mut store = Store::open_in_memory().unwrap();
@@ -2351,10 +2426,8 @@ mod tests {
             wrote,
         };
         let untouched = [edit(&text, Wrote::Blocks(kept.clone()))];
-        assert_eq!(
-            store.save_direct(&made.id, &untouched).unwrap(),
-            [text.clone()]
-        );
+        assert!(store.save_direct(&made.id, &untouched).unwrap().is_empty());
+        assert_eq!(store.artifact(&text.id).unwrap(), text);
 
         let typed = vec![
             kept[0].clone(),
