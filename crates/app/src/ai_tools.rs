@@ -294,7 +294,7 @@ struct Views {
     tick: u64,
     pending: HashMap<u64, (u64, ViewAnswer)>,
     next: u64,
-    asking: Option<String>,
+    asking: Option<Option<String>>,
 }
 
 type ViewAnswer = async_channel::Sender<Result<String, String>>;
@@ -392,7 +392,11 @@ pub fn init(cx: &mut App) {
 }
 
 pub fn asking(cx: &mut App) -> Option<String> {
-    cx.default_global::<Views>().asking.clone()
+    cx.default_global::<Views>().asking.clone().flatten()
+}
+
+pub fn bot_asking(cx: &mut App) -> bool {
+    cx.default_global::<Views>().asking.is_some()
 }
 
 pub fn run_view_tool_elsewhere(
@@ -496,7 +500,7 @@ pub fn run_view_tool(
     cx: &mut App,
 ) -> Result<String, String> {
     let (window, view) = target(cx).ok_or("タスクのウィンドウが開いていません")?;
-    cx.default_global::<Views>().asking = of;
+    cx.default_global::<Views>().asking = Some(of);
     let result = window.update(cx, |_, window, cx| {
         view.update(cx, |this, cx| this.run_ai_tool(name, args, window, cx))
     });
