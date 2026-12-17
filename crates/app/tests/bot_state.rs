@@ -128,11 +128,14 @@ fn start_with(cx: &mut TestAppContext, store: Store, bots: (AiBot, AiBot, AiBot)
                         "auth/exchange_user_api_key" => {
                             json!({"accessToken": format!("{}-w8dz", key.trim_start_matches("Bearer "))})
                         }
-                        "aiserver.v1.DashboardService/GetCurrentPeriodUsage" => json!({
-                            "billingCycleEnd": "1766880000000",
-                            "planUsage": {"totalPercentUsed": 62, "autoPercentUsed": 40, "apiPercentUsed": cursor_api_percent(&key)},
-                            "spendLimitUsage": {"individualUsed": 320, "individualLimit": 2000}
-                        }),
+                        "aiserver.v1.DashboardService/GetCurrentPeriodUsage" => {
+                            *CURSOR_READS.lock().unwrap().entry(key.clone()).or_default() += 1;
+                            json!({
+                                "billingCycleEnd": "1766880000000",
+                                "planUsage": {"totalPercentUsed": 62, "autoPercentUsed": 40, "apiPercentUsed": cursor_api_percent(&key)},
+                                "spendLimitUsage": {"individualUsed": 320, "individualLimit": 2000}
+                            })
+                        }
                         _ => json!({"planInfo": {"planName": "Pro"}}),
                     });
                 }
@@ -3000,6 +3003,18 @@ fn plan_usage_is_read_at_start_before_any_window_is_drawn(cx: &mut TestAppContex
 static CURSOR_USED_MORE: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> =
     std::sync::LazyLock::new(Mutex::default);
 
+static CURSOR_READS: std::sync::LazyLock<Mutex<std::collections::HashMap<String, usize>>> =
+    std::sync::LazyLock::new(Mutex::default);
+
+fn cursor_reads(key: &str) -> usize {
+    CURSOR_READS
+        .lock()
+        .unwrap()
+        .get(&format!("Bearer {key}-w8dz"))
+        .copied()
+        .unwrap_or(0)
+}
+
 fn cursor_api_percent(authorization: &str) -> u32 {
     let more = CURSOR_USED_MORE
         .lock()
@@ -3022,16 +3037,38 @@ fn reads_plan_usage_again_after_a_reply_here(cx: &mut TestAppContext, spot: Spot
     let talk = on.update(|cx| here.chat.read(cx).session().clone());
     on.update(|cx| talk.update(cx, |s, cx| s.set_provider(Provider::Cursor, cx)));
     wait_label_here(cx, &here, "使用量 残り 15%", true, spot);
-    CURSOR_USED_MORE.lock().unwrap().insert(key);
-    cx.update(|cx| malakt_mahoz::usage::used(malakt_mahoz::usage::Plan::Cursor, cx));
+    assert_eq!(cursor_reads(&key), 1, "{spot:?}");
+    assert_eq!(
+        here.cx(cx).update(|cx| malakt_mahoz::ipc::is_child(cx)),
+        matches!(spot, Spot::Child)
+    );
+    CURSOR_USED_MORE.lock().unwrap().insert(key.clone());
+    let before = cursor_reads(&key);
+    for _ in 0..3 {
+        here.cx(cx)
+            .update(|cx| malakt_mahoz::usage::used(malakt_mahoz::usage::Plan::Cursor, cx));
+        cx.run_until_parked();
+        here.cx(cx).run_until_parked();
+        cx.executor().advance_clock(malakt_mahoz::usage::SETTLE);
+        here.cx(cx)
+            .executor()
+            .advance_clock(malakt_mahoz::usage::SETTLE);
+    }
     cx.run_until_parked();
     here.cx(cx).run_until_parked();
     assert!(labeled_here(cx, &here, "使用量 残り 15%", true));
-    cx.executor().advance_clock(malakt_mahoz::usage::SETTLE);
+    assert_eq!(cursor_reads(&key), before, "{spot:?}");
+    cx.executor().advance_clock(malakt_mahoz::usage::GAP);
     here.cx(cx)
         .executor()
-        .advance_clock(malakt_mahoz::usage::SETTLE);
+        .advance_clock(malakt_mahoz::usage::GAP);
     wait_label_here(cx, &here, "使用量 残り 9%", true, spot);
+    for _ in 0..50 {
+        cx.run_until_parked();
+        here.cx(cx).run_until_parked();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(cursor_reads(&key), before + 1, "{spot:?}");
 }
 every_place!(
     every_place_reads_plan_usage_again_after_a_reply_here,
@@ -3040,6 +3077,35 @@ every_place!(
 
 static CURSOR_DOWN: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> =
     std::sync::LazyLock::new(Mutex::default);
+
+fn reads_plan_usage_once_while_it_is_opened_again_here(cx: &mut TestAppContext, spot: Spot) {
+    use malakt_mahoz::usage::{Billing, Plan};
+    let key = format!("cur-once-{spot:?}");
+    let world = start(cx);
+    world.config.keys.set(Provider::Cursor, &key).unwrap();
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let on = here.cx(cx);
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(Provider::Cursor, cx)));
+    for _ in 0..3 {
+        here.cx(cx).update(|cx| {
+            malakt_mahoz::usage::shared(cx).update(cx, |usage, cx| {
+                usage.opened(Billing::Plan(Plan::Cursor), cx)
+            })
+        });
+    }
+    wait_label_here(cx, &here, "使用量 残り 15%", true, spot);
+    for _ in 0..50 {
+        cx.run_until_parked();
+        here.cx(cx).run_until_parked();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(cursor_reads(&key), 1, "{spot:?}");
+}
+every_place!(
+    every_place_reads_plan_usage_once_while_it_is_opened_again_here,
+    reads_plan_usage_once_while_it_is_opened_again_here
+);
 
 fn retries_plan_usage_here(cx: &mut TestAppContext, spot: Spot) {
     let key = format!("cur-down-{spot:?}");
@@ -3053,16 +3119,112 @@ fn retries_plan_usage_here(cx: &mut TestAppContext, spot: Spot) {
     wait_label_here(cx, &here, "使用量", true, spot);
     click_here(cx, &here, "ai-usage");
     wait_label_here(cx, &here, "Cursor に接続できません", false, spot);
+    let reading = |cx: &mut TestAppContext| {
+        here.cx(cx).update(|cx| {
+            malakt_mahoz::usage::shared(cx)
+                .read(cx)
+                .meter_loading(malakt_mahoz::usage::Plan::Cursor)
+        })
+    };
+    let settle = |cx: &mut TestAppContext| {
+        for _ in 0..200 {
+            cx.run_until_parked();
+            here.cx(cx).run_until_parked();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    let shown = |cx: &mut TestAppContext| {
+        cx.executor()
+            .advance_clock(malakt_mahoz::usage::RETRY_SHOWN);
+        here.cx(cx)
+            .executor()
+            .advance_clock(malakt_mahoz::usage::RETRY_SHOWN);
+    };
+    assert!(!reading(cx), "{spot:?}");
+    ui(&mut here.cx(cx), here.window, |window, cx| {
+        window.click("ai-usage-retry", cx)
+    });
+    settle(cx);
+    assert!(reading(cx), "{spot:?}");
+    assert!(
+        labeled_here(cx, &here, "Cursor に接続できません", false),
+        "{spot:?}"
+    );
+    shown(cx);
+    settle(cx);
+    assert!(!reading(cx), "{spot:?}");
+    wait_label_here(cx, &here, "Cursor に接続できません", false, spot);
     CURSOR_DOWN.lock().unwrap().remove(&key);
     ui(&mut here.cx(cx), here.window, |window, cx| {
         window.click("ai-usage-retry", cx)
     });
+    settle(cx);
+    shown(cx);
     for label in ["プラン 残り 38%", "Auto 残り 60%", "API 残り 15%"] {
         wait_label_here(cx, &here, label, false, spot);
     }
     wait_label_here(cx, &here, "使用量 残り 15%", true, spot);
 }
 every_place!(every_place_retries_plan_usage_here, retries_plan_usage_here);
+
+fn keeps_the_counts_of_a_refused_wsl_beside_the_short_error_here(
+    cx: &mut TestAppContext,
+    spot: Spot,
+) {
+    use malakt_mahoz::usage::Plan;
+    let world = start(cx);
+    let mut account = malakt_ai::chatgpt::Account::for_this_pc();
+    account.client_id = Some("q7xk2mvp".into());
+    account.email = Some("y9fz3wqd@q7xk2mvp.example".into());
+    account.refresh_token = Some("w8dz".into());
+    account.save(&*world.config.keys).unwrap();
+    let load = malakt_ai::shell::WslLoad { live: 1, recent: 2 };
+    let note = malakt_ai::shell::wsl_refusal_note(5, load, Some((3, 4)));
+    let said = format!("猫である\n{note}");
+    cx.update(|cx| {
+        malakt_mahoz::usage::set_talk(
+            Arc::new(move |_, _| {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::ConnectionRefused,
+                    said.clone(),
+                ))
+            }),
+            cx,
+        )
+    });
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let on = here.cx(cx);
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(Provider::OpenAi, cx)));
+    let told = |cx: &mut TestAppContext| {
+        here.cx(cx).update(|cx| {
+            let usage = malakt_mahoz::usage::shared(cx).read(cx);
+            (
+                usage.meter_error(Plan::ChatGpt),
+                usage.meter_error_note(Plan::ChatGpt),
+            )
+        })
+    };
+    for _ in 0..1500 {
+        cx.run_until_parked();
+        here.cx(cx).run_until_parked();
+        if told(cx).0.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let (error, kept) = told(cx);
+    let error = error.unwrap_or_default();
+    assert!(error.ends_with("を起動できません"), "{spot:?} {error}");
+    assert_eq!(kept.as_deref(), Some(note.as_str()), "{spot:?}");
+    click_here(cx, &here, "ai-usage");
+    wait_label_here(cx, &here, &error, false, spot);
+    assert!(!labeled_here(cx, &here, "猫である", false), "{spot:?}");
+}
+every_place!(
+    every_place_keeps_the_counts_of_a_refused_wsl_beside_the_short_error_here,
+    keeps_the_counts_of_a_refused_wsl_beside_the_short_error_here
+);
 
 fn picks_cursor_effort_and_fast_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
