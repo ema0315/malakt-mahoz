@@ -53,6 +53,9 @@ const SCRIPT: &str = r#"(() => {
   let later = 0;
   let given = [];
   let kept = null;
+  let base = [];
+  let rest = [];
+  let gone = false;
   const regions = () => Array.from(doc.querySelectorAll("[data-malakt-edit]"));
   const bare = (node) => {
     const copy = node.cloneNode(true);
@@ -109,18 +112,38 @@ const SCRIPT: &str = r#"(() => {
   };
   const changed = () => !!doc && JSON.stringify(written()) !== before;
   const rewritten = () => written().filter((part, i) => JSON.stringify(part) !== given[i]);
-  const areas = () => (about.kind === "html" ? [doc.body] : regions());
-  const stamp = (area) => (area.dataset.malaktEdit ? Number(area.dataset.at) : about.at);
-  const draft = () => {
+  const areas = () => {
+    const seen = new Map();
+    return (about.kind === "html" ? [doc.body] : regions()).map((el) => {
+      const id = el.dataset.malaktEdit || about.id;
+      const nth = seen.get(id) || 0;
+      seen.set(id, nth + 1);
+      return { el, id, nth };
+    });
+  };
+  const stamp = (el) => (el.dataset.malaktEdit ? Number(el.dataset.at) : about.at);
+  const restamp = (el, at) => {
+    if (el.dataset.malaktEdit) el.dataset.at = String(at);
+    else about.at = at;
+  };
+  const draft = (fresh) => {
     doc.querySelectorAll("input[type=checkbox]")
       .forEach((box) => box.toggleAttribute("checked", box.checked));
-    const now = areas().map((area) => ({ at: stamp(area), html: area.innerHTML }));
-    return JSON.stringify({ id: about.id, areas: now });
+    const now = areas().filter((area, i) => area.el.innerHTML !== base[i])
+      .map(({ el, id, nth }) => ({ id, nth, at: stamp(el), html: el.innerHTML }));
+    const all = now.concat(rest);
+    return all.length ? { areas: all, fresh: !!fresh } : null;
   };
   const keep = (now) => {
-    if (now === kept) return;
-    kept = now;
+    const text = now && JSON.stringify(now);
+    if (text === kept) return;
+    kept = text;
     window.malakt.call("direct_draft", { draft: now }).catch(() => {});
+  };
+  const flush = () => {
+    clearTimeout(later);
+    later = 0;
+    if (doc && !busy && !gone) keep(draft());
   };
   const unlock = () => {
     regions().filter((region) => region.dataset.kind === "markdown").forEach((region) => {
@@ -128,32 +151,34 @@ const SCRIPT: &str = r#"(() => {
     });
   };
   const restore = async () => {
-    let text = null;
-    try { text = await window.malakt.call("direct_draft_read", {}); } catch (_) { return; }
-    if (!text || !doc) return;
-    let was = null;
-    try { was = JSON.parse(text); } catch (_) { return; }
     const now = areas();
-    const fits = was.id === about.id && Array.isArray(was.areas) && was.areas.length === now.length
-      && was.areas.every((area, i) => area.at === stamp(now[i]));
-    if (!fits) {
-      tell("書いている間にほかの場所で書き換えられたので、書きかけを戻せませんでした");
-      keep(null);
-      return;
-    }
-    was.areas.forEach((area, i) => { now[i].innerHTML = area.html; });
+    const shown = now.map(({ el, id, nth }) => ({ id, nth, at: stamp(el) }));
+    let back = null;
+    try { back = await window.malakt.call("direct_draft_read", { areas: shown }); } catch (_) { return; }
+    if (!back || !doc) return;
+    back.areas.forEach((was, i) => {
+      if (!was) return;
+      now[i].el.innerHTML = was.html;
+      restamp(now[i].el, was.at);
+    });
+    rest = back.rest;
     unlock();
-    kept = text;
+    const held = draft();
+    kept = held && JSON.stringify(held);
+    if (back.stale) {
+      tell("書いている間にほかの場所で書き換えられました");
+      again.hidden = false;
+    }
     save.disabled = busy || !changed();
   };
   const tell = (text) => { note.textContent = text; note.hidden = !text; };
   const mark = () => {
     clearTimeout(timer);
     timer = setTimeout(() => { save.disabled = busy || !changed(); }, 120);
-    clearTimeout(later);
-    later = setTimeout(() => keep(changed() ? draft() : null), 400);
+    if (!later) later = setTimeout(flush, 400);
   };
   const leave = () => {
+    gone = true;
     try {
       sessionStorage.setItem(SCROLL, String((frame.contentWindow && frame.contentWindow.scrollY) || 0));
     } catch (_) {}
@@ -161,11 +186,11 @@ const SCRIPT: &str = r#"(() => {
   };
   const send = async () => {
     if (busy || !changed()) return;
+    flush();
     busy = true;
     save.disabled = true;
     tell("");
     try {
-      clearTimeout(later);
       await window.malakt.call("direct_save", { parts: rewritten() });
       leave();
     } catch (e) {
@@ -188,8 +213,8 @@ const SCRIPT: &str = r#"(() => {
     style.setAttribute("data-malakt-own", "");
     style.textContent = "[data-malakt-edit]{outline:none;cursor:text}";
     (doc.head || doc.documentElement).appendChild(style);
-    const areas = about.kind === "html" ? [doc.body] : regions();
-    areas.forEach((area) => { area.contentEditable = "true"; });
+    const shown = areas();
+    shown.forEach((area) => { area.el.contentEditable = "true"; });
     first = new Map();
     unlock();
     regions().filter((region) => region.dataset.kind === "markdown").forEach((region) => {
@@ -198,6 +223,7 @@ const SCRIPT: &str = r#"(() => {
         if (key) first.set(region.dataset.malaktEdit + " " + key, el.outerHTML);
       });
     });
+    base = shown.map((area) => area.el.innerHTML);
     given = written().map((part) => JSON.stringify(part));
     before = JSON.stringify(written());
     doc.addEventListener("input", mark);
@@ -206,7 +232,8 @@ const SCRIPT: &str = r#"(() => {
     doc.addEventListener("click", (e) => {
       if (e.target.closest && e.target.closest("a[href]")) e.preventDefault();
     }, true);
-    if (!areas.length) {
+    frame.contentWindow.addEventListener("blur", flush);
+    if (!shown.length) {
       tell("ここには、表示の上で書き換えられる文がありません");
       cancel.textContent = "閉じる";
       save.hidden = true;
@@ -223,9 +250,13 @@ const SCRIPT: &str = r#"(() => {
   cancel.addEventListener("click", leave);
   again.addEventListener("click", () => {
     clearTimeout(later);
-    keep(null);
+    keep(draft(true));
+    gone = true;
     location.reload();
   });
+  window.addEventListener("pagehide", flush);
+  window.addEventListener("blur", flush);
+  document.addEventListener("visibilitychange", flush);
   Object.defineProperty(window, "__malaktDirect", {
     value: Object.freeze({
       close: () => {

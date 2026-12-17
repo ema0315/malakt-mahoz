@@ -423,7 +423,7 @@ pub struct Page {
     pub(crate) artifact_at: Option<(String, Option<i64>)>,
     rereading: bool,
     untitled: bool,
-    draft: Option<String>,
+    draft: Option<(String, malakt_core::direct::Draft)>,
     pub(crate) engine: Option<Rc<dyn Engine>>,
     pub(crate) opened: Option<u64>,
     pub(crate) window: Option<WindowId>,
@@ -1285,11 +1285,22 @@ impl Terms {
             let Some(page) = self.page_mut(id) else {
                 return;
             };
-            if let crate::artifact::Draft::Keep(text) = draft {
-                page.draft = text;
-                Some(crate::artifact::draft_answer(call, None))
-            } else {
-                Some(crate::artifact::draft_answer(call, page.draft.as_deref()))
+            let Some(shown) = crate::artifact::id_in(from) else {
+                return;
+            };
+            match draft {
+                crate::artifact::Draft::Keep(draft) => {
+                    page.draft = draft.map(|draft| (shown, draft));
+                    Some(crate::artifact::draft_answer(call, None))
+                }
+                crate::artifact::Draft::Read(areas) => {
+                    let kept = page.draft.as_ref().filter(|(of, _)| *of == shown);
+                    let back = kept.map(|(_, draft)| draft.back(&areas));
+                    if let Some(back) = &back {
+                        page.draft = back.left().map(|draft| (shown, draft));
+                    }
+                    Some(crate::artifact::draft_answer(call, back.as_ref()))
+                }
             }
         } else {
             let Some(shared) = cx.try_global::<crate::db::Shared>().map(|s| s.0.clone()) else {
@@ -2376,9 +2387,9 @@ impl Terms {
                 untitled = done && page.untitled;
                 if !url.is_empty() {
                     page.url = url;
-                    if !crate::artifact::editing(&page.url) {
-                        page.draft = None;
-                    }
+                    let shown = crate::artifact::id_in(&page.url)
+                        .filter(|_| crate::artifact::editing(&page.url));
+                    page.draft.take_if(|(of, _)| Some(&*of) != shown.as_ref());
                 }
                 if done && catching {
                     if let Some(engine) = &page.engine {

@@ -256,8 +256,8 @@ pub struct Answer {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Draft {
-    Keep(Option<String>),
-    Read,
+    Keep(Option<malakt_core::direct::Draft>),
+    Read(Vec<malakt_core::direct::Area>),
 }
 
 pub fn draft_asked(text: &str, from: &str) -> Option<(u64, Draft)> {
@@ -268,14 +268,21 @@ pub fn draft_asked(text: &str, from: &str) -> Option<(u64, Draft)> {
     let call = asked.get("id")?.as_u64()?;
     let name = asked.get("name")?.as_str()?;
     if name == crate::artifact_direct::KEEP {
-        let draft = asked.pointer("/args/draft").and_then(|d| d.as_str());
-        return Some((call, Draft::Keep(draft.map(str::to_owned))));
+        let draft = match asked.pointer("/args/draft") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(draft) => Some(serde_json::from_value(draft.clone()).ok()?),
+        };
+        return Some((call, Draft::Keep(draft)));
     }
-    (name == crate::artifact_direct::KEPT).then_some((call, Draft::Read))
+    if name != crate::artifact_direct::KEPT {
+        return None;
+    }
+    let shown = asked.pointer("/args/areas")?.clone();
+    Some((call, Draft::Read(serde_json::from_value(shown).ok()?)))
 }
 
-pub fn draft_answer(call: u64, draft: Option<&str>) -> String {
-    let reply = serde_json::json!({ "ok": draft });
+pub fn draft_answer(call: u64, back: Option<&malakt_core::direct::Back>) -> String {
+    let reply = serde_json::json!({ "ok": back });
     format!("window.__malaktData({call}, {reply});")
 }
 

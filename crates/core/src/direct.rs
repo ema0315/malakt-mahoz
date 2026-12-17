@@ -1,6 +1,7 @@
 use crate::artifact::markdown_html;
 use crate::{Error, Result};
 use markdown::mdast::Node;
+use serde::{Deserialize, Serialize};
 
 pub const BLOCK: &str = "data-md";
 
@@ -171,6 +172,72 @@ pub fn rewritten(source: &str, pieces: &[Piece]) -> Result<String> {
     Ok(written.out)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Area {
+    pub id: String,
+    #[serde(default)]
+    pub nth: usize,
+    pub at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub html: Option<String>,
+}
+
+impl Area {
+    fn is(&self, other: &Area) -> bool {
+        self.id == other.id && self.nth == other.nth
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Draft {
+    pub areas: Vec<Area>,
+    #[serde(default)]
+    pub fresh: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
+pub struct Back {
+    pub areas: Vec<Option<Area>>,
+    pub rest: Vec<Area>,
+    pub stale: bool,
+}
+
+impl Draft {
+    pub fn back(&self, shown: &[Area]) -> Back {
+        let written = |now: &Area| self.areas.iter().find(|was| was.is(now));
+        let areas: Vec<Option<Area>> = shown
+            .iter()
+            .map(|now| {
+                written(now)
+                    .filter(|was| was.at == now.at || !self.fresh)
+                    .cloned()
+            })
+            .collect();
+        let gone = |was: &&Area| !self.fresh && !shown.iter().any(|now| now.is(was));
+        let rest: Vec<Area> = self.areas.iter().filter(gone).cloned().collect();
+        let moved =
+            |(was, now): (&Option<Area>, &Area)| was.as_ref().is_some_and(|w| w.at != now.at);
+        let stale = !rest.is_empty() || areas.iter().zip(shown).any(moved);
+        Back { areas, rest, stale }
+    }
+}
+
+impl Back {
+    pub fn left(&self) -> Option<Draft> {
+        let areas: Vec<Area> = self
+            .areas
+            .iter()
+            .flatten()
+            .chain(&self.rest)
+            .cloned()
+            .collect();
+        (!areas.is_empty()).then_some(Draft {
+            areas,
+            fresh: false,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -232,5 +299,73 @@ mod tests {
             "とんと[見当][q7]がつかぬ。\n\n# 吾輩は猫である\n名前はまだ無い。\n\n[q7]: https://q7xk2mvp.example/\n"
         );
         assert!(rewritten(SOURCE, &[Piece::Keep(2, 9)]).is_err());
+    }
+
+    fn area(id: &str, at: i64, html: Option<&str>) -> Area {
+        Area {
+            id: id.into(),
+            nth: 0,
+            at,
+            html: html.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn what_was_being_written_comes_back_until_the_page_is_read_again() {
+        let mine = area("k4tz9qwe", 3, Some("<p>名前はまだ無い。</p>"));
+        let other = area("m8rv2xjh", 5, Some("<p>どこで生れたか</p>"));
+        let draft = Draft {
+            areas: vec![mine.clone(), other.clone()],
+            fresh: false,
+        };
+        let same = [area("k4tz9qwe", 3, None), area("m8rv2xjh", 5, None)];
+        let back = draft.back(&same);
+        assert_eq!(back.areas, [Some(mine.clone()), Some(other.clone())]);
+        assert_eq!((back.rest.len(), back.stale), (0, false));
+        assert_eq!(back.left(), Some(draft.clone()));
+
+        let rewritten = [area("k4tz9qwe", 3, None), area("m8rv2xjh", 6, None)];
+        let back = draft.back(&rewritten);
+        assert_eq!(back.areas, [Some(mine.clone()), Some(other.clone())]);
+        assert!(back.stale);
+        assert_eq!(back.left(), Some(draft.clone()));
+
+        let without = [area("k4tz9qwe", 3, None)];
+        let back = draft.back(&without);
+        assert_eq!(back.areas, [Some(mine.clone())]);
+        assert_eq!(back.rest, [other.clone()]);
+        assert!(back.stale);
+        assert_eq!(back.left(), Some(draft.clone()));
+
+        let fresh = Draft {
+            fresh: true,
+            ..draft.clone()
+        };
+        let back = fresh.back(&rewritten);
+        assert_eq!(back.areas, [Some(mine.clone()), None]);
+        assert_eq!((back.rest.len(), back.stale), (0, false));
+        let left = Draft {
+            areas: vec![mine.clone()],
+            fresh: false,
+        };
+        assert_eq!(back.left(), Some(left));
+        assert_eq!(fresh.back(&[area("m8rv2xjh", 6, None)]).left(), None);
+
+        let twice = Area {
+            nth: 1,
+            ..mine.clone()
+        };
+        let draft = Draft {
+            areas: vec![twice.clone()],
+            fresh: false,
+        };
+        let shown = [
+            area("k4tz9qwe", 3, None),
+            Area {
+                html: None,
+                ..twice.clone()
+            },
+        ];
+        assert_eq!(draft.back(&shown).areas, [None, Some(twice)]);
     }
 }
