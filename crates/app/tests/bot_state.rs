@@ -3195,7 +3195,7 @@ fn keeps_the_counts_of_a_refused_wsl_beside_the_short_error_here(
     let here = place(cx, &world, spot, &world.a.id.clone());
     let on = here.cx(cx);
     let talk = on.update(|cx| here.chat.read(cx).session().clone());
-    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(Provider::OpenAi, cx)));
+    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(Provider::ChatGpt, cx)));
     let told = |cx: &mut TestAppContext| {
         here.cx(cx).update(|cx| {
             let usage = malakt_mahoz::usage::shared(cx).read(cx);
@@ -4024,7 +4024,7 @@ fn keeps_the_usage_shell_inside_the_round_corners_here(cx: &mut TestAppContext, 
     let here = place(cx, &world, spot, &world.a.id.clone());
     let on = here.cx(cx);
     let talk = on.update(|cx| here.chat.read(cx).session().clone());
-    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(Provider::OpenAi, cx)));
+    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(Provider::ChatGpt, cx)));
     until_here(cx, &here, "ChatGPT のサインイン", |s| {
         s.on_chatgpt_plan()
     });
@@ -10270,7 +10270,7 @@ fn picks_the_usage_shell_in_the_model_settings_here(cx: &mut TestAppContext, spo
     let here = place(cx, &world, spot, &world.a.id.clone());
     let on = here.cx(cx);
     let talk = on.update(|cx| here.chat.read(cx).session().clone());
-    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(Provider::OpenAi, cx)));
+    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(Provider::ChatGpt, cx)));
     until_here(cx, &here, "ChatGPT のサインイン", |s| {
         s.on_chatgpt_plan()
     });

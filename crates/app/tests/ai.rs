@@ -687,7 +687,7 @@ fn the_key_is_saved_to_the_keychain_from_settings(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_chatgpt_account_is_used_instead_of_the_api_key(cx: &mut TestAppContext) {
+fn chatgpt_uses_the_account_and_chatgpt_api_uses_the_api_key(cx: &mut TestAppContext) {
     let world = start(cx);
     world
         .keys
@@ -701,7 +701,7 @@ fn the_chatgpt_account_is_used_instead_of_the_api_key(cx: &mut TestAppContext) {
     let (window, view) = open(cx, wide());
     let pane = open_chat(cx, window, &view);
     menu(cx, window, 0);
-    pick_service(cx, window, Provider::OpenAi);
+    pick_service(cx, window, Provider::ChatGpt);
     wait(cx, "ものを見たしかも", |s| {
         s.key != KeyState::Unknown
     });
@@ -749,15 +749,47 @@ fn the_chatgpt_account_is_used_instead_of_the_api_key(cx: &mut TestAppContext) {
     assert_eq!(saved.refresh_token.as_deref(), Some("rt_next"));
 
     open_settings(cx, window, &pane);
-    click(cx, window, "ai-chatgpt-sign-out");
-    wait(cx, "しかもあとで聞く", |s| {
+    pick_service(cx, window, Provider::OpenAi);
+    wait(cx, "ものを見たしかも", |s| {
+        s.key != KeyState::Unknown
+    });
+    assert_eq!(
+        read(cx, |s| s.key.clone()),
+        KeyState::Present {
+            masked: "••••5678".into(),
+            source: Source::Keychain
+        }
+    );
+    ui(cx, window, |window, _| {
+        assert!(window.find("ai-key-state").visible());
+        assert!(window.try_find("ai-chatgpt-state").is_none());
+        assert!(window.try_find("ai-chatgpt-sign-in").is_none());
+    });
+    assert_eq!(Provider::ChatGpt.label(), "ChatGPT");
+    assert_eq!(Provider::OpenAi.label(), "ChatGPT (API)");
+    world.reply(json!({"choices": [{"finish_reason": "stop", "message": {"content": "恐ろ"}}]}));
+    say(cx, window, &pane, "名前はまだ無い。");
+    wait(cx, "かしその当", |s| !s.busy);
+    let sent = world.sent();
+    assert_eq!(sent.len(), 3);
+    let (url, headers, _) = &sent[2];
+    assert_eq!(url, "https://api.openai.com/v1/chat/completions");
+    assert!(headers.contains(&("authorization".into(), "Bearer sk-proj-12345678".into())));
+
+    open_settings(cx, window, &pane);
+    pick_service(cx, window, Provider::ChatGpt);
+    wait(cx, "ものを見たしかも", |s| {
         matches!(
             s.key,
             KeyState::Present {
-                source: Source::Keychain,
+                source: Source::ChatGpt,
                 ..
             }
         )
+    });
+    click(cx, window, "ai-chatgpt-sign-out");
+    wait(cx, "しかもあとで聞く", |s| {
+        s.key == KeyState::Missing
     });
     assert!(!malakt_ai::chatgpt::Account::load(&*world.keys)
         .unwrap()
@@ -766,7 +798,7 @@ fn the_chatgpt_account_is_used_instead_of_the_api_key(cx: &mut TestAppContext) {
     ui(cx, window, |window, _| {
         assert!(window.find("ai-chatgpt-sign-in").visible());
         assert!(window.find("ai-chatgpt-error").visible());
-        assert!(window.find("ai-key-state").visible());
+        assert!(window.try_find("ai-key-state").is_none());
     });
 }
 
@@ -6277,7 +6309,7 @@ fn the_chatgpt_usage_is_read_by_codex_in_the_shell_chosen_in_the_model_settings(
     let pane = open_chat(cx, window, &view);
     open_settings(cx, window, &pane);
     assert!(!found(cx, window, "usage-shell-choice"));
-    pick_service(cx, window, Provider::OpenAi);
+    pick_service(cx, window, Provider::ChatGpt);
     wait(cx, "ものを見たしかも", |s| s.on_chatgpt_plan());
     let distros = |cx: &mut TestAppContext, count: usize| {
         for _ in 0..200 {
@@ -16312,4 +16344,159 @@ fn staged_files_stay_with_their_chat_and_go_with_it_and_when_the_app_quits(
 
     cx.update(malakt_mahoz::session::quitting);
     assert!(!world.files.path().join("staged").exists());
+}
+
+fn openai_choices(store: &mut Store) {
+    let choice =
+        |provider: &str| json!({"provider": provider, "model": "gpt-6.2-sol", "effort": "high"});
+    let settings = [
+        ("ai.provider", "openai".to_owned()),
+        ("ai.model.openai", "gpt-6.2-sol".to_owned()),
+        (
+            "ai.efforts",
+            json!({"openai:gpt-6.2-sol": "high", "claude:claude-opus-5-5": "low"}).to_string(),
+        ),
+        (
+            "ai.listed",
+            json!({"openai": {"models": ["gpt-6.2-sol"]}}).to_string(),
+        ),
+        (
+            "ai.bot.ai",
+            json!({"k3vq8rmz": choice("openai"), "p9wd2xne": choice("claude")}).to_string(),
+        ),
+        (
+            "ai.routine.ai",
+            json!({"t5hc7jyb": choice("openai")}).to_string(),
+        ),
+        (
+            "ai.chat.r2mx6qwa",
+            json!({"id": "r2mx6qwa", "items": [], "ai": choice("openai")}).to_string(),
+        ),
+    ];
+    for (key, value) in settings {
+        store.set_setting(key, Some(&value)).unwrap();
+    }
+}
+
+fn signed_in_keys() -> MemoryKeys {
+    let keys = MemoryKeys::default();
+    let mut account = malakt_ai::chatgpt::Account::for_this_pc();
+    account.client_id = Some("oaiapp_app_test".into());
+    account.refresh_token = Some("rt_test".into());
+    account.save(&keys).unwrap();
+    keys
+}
+
+fn saved(store: &Store, key: &str) -> Value {
+    serde_json::from_str(&store.setting(key).unwrap().unwrap()).unwrap()
+}
+
+#[gpui_kit::test]
+fn choices_of_a_signed_in_chatgpt_move_to_chatgpt_once(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    openai_choices(&mut store);
+    ai::split_chatgpt(&mut store, &signed_in_keys()).unwrap();
+    assert_eq!(
+        store.setting("ai.provider").unwrap().as_deref(),
+        Some("chatgpt")
+    );
+    assert_eq!(
+        store.setting("ai.model.chatgpt").unwrap().as_deref(),
+        Some("gpt-6.2-sol")
+    );
+    assert_eq!(
+        saved(&store, "ai.efforts"),
+        json!({"openai:gpt-6.2-sol": "high", "chatgpt:gpt-6.2-sol": "high", "claude:claude-opus-5-5": "low"})
+    );
+    assert_eq!(
+        saved(&store, "ai.listed"),
+        json!({"chatgpt": {"models": ["gpt-6.2-sol"]}})
+    );
+    let bots = saved(&store, "ai.bot.ai");
+    assert_eq!(bots["k3vq8rmz"]["provider"], "chatgpt");
+    assert_eq!(bots["p9wd2xne"]["provider"], "claude");
+    assert_eq!(
+        saved(&store, "ai.routine.ai")["t5hc7jyb"]["provider"],
+        "chatgpt"
+    );
+    assert_eq!(
+        saved(&store, "ai.chat.r2mx6qwa")["ai"]["provider"],
+        "chatgpt"
+    );
+
+    store.set_setting("ai.provider", Some("openai")).unwrap();
+    ai::split_chatgpt(&mut store, &signed_in_keys()).unwrap();
+    assert_eq!(
+        store.setting("ai.provider").unwrap().as_deref(),
+        Some("openai")
+    );
+
+    store.set_setting("ai.provider", Some("chatgpt")).unwrap();
+    let _world = start_with(cx, store);
+    assert_eq!(read(cx, |s| s.provider), Provider::ChatGpt);
+    assert_eq!(read(cx, |s| s.model().to_owned()), "gpt-6.2-sol");
+    assert_eq!(read(cx, |s| s.effort), Effort::High);
+    assert_eq!(read(cx, |s| s.bot_choice("k3vq8rmz").provider), "chatgpt");
+}
+
+#[test]
+fn choices_stay_on_chatgpt_api_without_a_signed_in_account() {
+    let mut store = Store::open_in_memory().unwrap();
+    openai_choices(&mut store);
+    let before = [
+        "ai.provider",
+        "ai.efforts",
+        "ai.listed",
+        "ai.bot.ai",
+        "ai.chat.r2mx6qwa",
+    ]
+    .map(|key| store.setting(key).unwrap());
+    ai::split_chatgpt(&mut store, &MemoryKeys::default()).unwrap();
+    let after = [
+        "ai.provider",
+        "ai.efforts",
+        "ai.listed",
+        "ai.bot.ai",
+        "ai.chat.r2mx6qwa",
+    ]
+    .map(|key| store.setting(key).unwrap());
+    assert_eq!(before, after);
+    assert_eq!(store.setting("ai.model.chatgpt").unwrap(), None);
+    ai::split_chatgpt(&mut store, &signed_in_keys()).unwrap();
+    assert_eq!(
+        store.setting("ai.provider").unwrap().as_deref(),
+        Some("openai")
+    );
+}
+
+#[gpui_kit::test]
+fn an_empty_chatgpt_chat_offers_the_sign_in_and_not_the_api_key(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world
+        .keys
+        .set(Provider::OpenAi, "sk-proj-12345678")
+        .unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    menu(cx, window, 0);
+    pick_service(cx, window, Provider::ChatGpt);
+    wait(cx, "ものを見たしかも", |s| {
+        s.key != KeyState::Unknown
+    });
+    assert_eq!(read(cx, |s| s.key.clone()), KeyState::Missing);
+    ui(cx, window, |window, _| {
+        assert!(window.find("ai-chatgpt-sign-in").visible());
+        assert!(window.try_find("ai-key-state").is_none());
+        assert!(window.try_find("ai-key-input").is_none());
+    });
+    click(cx, window, "ai-settings-toggle");
+    assert!(!cx.update(|cx| pane.read(cx).settings_open));
+    ui(cx, window, |window, _| {
+        assert!(window.find("ai-empty-sign-in").visible());
+        assert!(window.try_find("ai-empty-key").is_none());
+    });
+    let session = session(cx);
+    let blocked = cx.update(|cx| session.read(cx).send_blocked("名前はまだ無い。", cx));
+    assert_eq!(blocked, Some(ai::UNSENT_SIGNED_OUT));
+    assert!(world.sent().is_empty());
 }

@@ -120,7 +120,7 @@ pub fn price_service(provider: Provider) -> Option<&'static str> {
             "mistral" => Some("mistral"),
             _ => None,
         },
-        Provider::OpenCodeGo | Provider::Cursor | Provider::Local => None,
+        Provider::ChatGpt | Provider::OpenCodeGo | Provider::Cursor | Provider::Local => None,
     }
 }
 

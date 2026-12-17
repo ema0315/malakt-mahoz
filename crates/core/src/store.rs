@@ -1589,6 +1589,16 @@ impl Store {
             .optional()?)
     }
 
+    pub fn setting_keys(&self, pattern: &str) -> Result<Vec<String>> {
+        let mut statement = self
+            .conn
+            .prepare_cached("SELECT key FROM settings WHERE key GLOB ?1 ORDER BY key")?;
+        let keys = statement
+            .query_map(params![pattern], |r| r.get(0))?
+            .collect::<std::result::Result<Vec<String>, _>>()?;
+        Ok(keys)
+    }
+
     pub fn set_setting(&mut self, key: &str, value: Option<&str>) -> Result<()> {
         match value {
             Some(v) => self.conn.execute(
@@ -3052,6 +3062,15 @@ mod tests {
         assert_eq!(s.setting("k").unwrap().as_deref(), Some("v2"));
         s.set_setting("k", None).unwrap();
         assert_eq!(s.setting("k").unwrap(), None);
+    }
+
+    #[test]
+    fn setting_keys_lists_the_keys_that_match_the_pattern() {
+        let mut s = store();
+        s.set_setting("q7.b.x2", Some("1")).unwrap();
+        s.set_setting("q7.b.k9", Some("2")).unwrap();
+        s.set_setting("q7.bz", Some("3")).unwrap();
+        assert_eq!(s.setting_keys("q7.b.*").unwrap(), ["q7.b.k9", "q7.b.x2"]);
     }
 
     #[test]
