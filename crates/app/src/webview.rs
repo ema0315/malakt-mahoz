@@ -362,7 +362,10 @@ fn artifact_response(
                 let unsaved = |id: &str| crate::artifact::unsaved(view, id);
                 malakt_core::artifact::page_over(path, id, part, &unsaved)
             },
-            |id, part, file| malakt_core::artifact::read_file_from(path, id, part, file),
+            |id, part, file| {
+                let unsaved = |id: &str| crate::artifact::unsaved(view, id);
+                malakt_core::artifact::read_file_from(path, id, part, file, &unsaved)
+            },
         )
     } else {
         crate::artifact::Reply {
