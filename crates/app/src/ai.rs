@@ -1960,7 +1960,7 @@ pub struct Session {
     pub asked: HashMap<usize, SharedString>,
     ask_note: Option<String>,
     asked_user: Option<String>,
-    turn_user: Option<String>,
+    turn_user: Vec<String>,
     pub thread: Option<ThreadOf>,
     thread_note: Option<String>,
     pub threads: Vec<ThreadInfo>,
@@ -2025,7 +2025,7 @@ struct Conv {
     unread: HashSet<usize>,
     edits: Vec<Edit>,
     asked: HashMap<usize, SharedString>,
-    turn_user: Option<String>,
+    turn_user: Vec<String>,
     allowed: Vec<String>,
     lack_noticed: HashSet<Lack>,
     conversation: String,
@@ -2077,7 +2077,7 @@ impl Conv {
             unread: HashSet::new(),
             edits: Vec::new(),
             asked: HashMap::new(),
-            turn_user: None,
+            turn_user: Vec::new(),
             allowed: Vec::new(),
             lack_noticed: HashSet::new(),
             conversation: malakt_core::new_id(),
@@ -2759,7 +2759,7 @@ impl Session {
             asked: HashMap::new(),
             ask_note: None,
             asked_user: None,
-            turn_user: None,
+            turn_user: Vec::new(),
             thread: None,
             thread_note: None,
             threads,
@@ -4730,7 +4730,7 @@ impl Session {
                     s.current_bot(cx)?,
                     s.conversation.clone(),
                     s.place.clone(),
-                    s.turn_user.clone(),
+                    (!s.turn_user.is_empty()).then(|| s.turn_user.join("\n")),
                 ))
             })
             .map_err(gone)??;
@@ -9174,7 +9174,7 @@ impl Session {
         self.reaction_wait = None;
         self.asked.clear();
         self.asked_user = None;
-        self.turn_user = None;
+        self.turn_user.clear();
         self.allowed.clear();
         self.attached.clear();
         self.attached_workspaces.clear();
@@ -10226,10 +10226,7 @@ impl Session {
                     .extend(parts.iter().map(|p| p.hash.clone()));
                 self.turns.push(Turn::Files(parts));
             }
-            self.turn_user = Some(match self.turn_user.take() {
-                Some(said) => format!("{said}\n{}", queued.text),
-                None => queued.text.clone(),
-            });
+            self.turn_user.push(queued.text.clone());
             self.turns
                 .push(Turn::User(format!("{}{extra}", queued.text)));
             if !find_sources(&queued.text).is_empty() {
@@ -10239,11 +10236,10 @@ impl Session {
         }
         for edit in std::mem::take(&mut self.edits) {
             let note = edit.note();
-            self.turn_user = Some(match self.turn_user.take() {
-                Some(said) if said.contains(&edit.old) => said.replacen(&edit.old, &edit.new, 1),
-                Some(said) => format!("{said}\n{}", edit.new),
-                None => edit.new.clone(),
-            });
+            match self.turn_user.iter_mut().find(|said| **said == edit.old) {
+                Some(said) => said.clone_from(&edit.new),
+                None => self.turn_user.push(edit.new.clone()),
+            }
             self.turns.push(Turn::User(edit.new.clone() + &note));
             if !find_sources(&edit.new).is_empty() {
                 links.push((self.turns.len() - 1, edit.new));
@@ -11370,8 +11366,8 @@ impl Session {
                 }
                 if text != REACTION_TURN {
                     s.turn_user = match s.ask_note.is_some() {
-                        true => s.asked_user.clone(),
-                        false => Some(text.clone()),
+                        true => s.asked_user.clone().into_iter().collect(),
+                        false => vec![text.clone()],
                     };
                 }
                 s.turns.push(Turn::User(format!("{text}{extra}")));
