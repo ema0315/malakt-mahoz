@@ -3364,6 +3364,7 @@ pub fn execute(
                         }
                     }
                     out["files"] = artifact_files_json(store, &artifact.id)?;
+                    out["version"] = json!(store.artifact_stamp(&artifact.id).map_err(core)?);
                     out
                 }
             }
@@ -3486,6 +3487,7 @@ pub fn execute(
             let artifact = store.update_artifact(id, &patch).map_err(core)?;
             let mut out = artifact_json(&artifact);
             out["files"] = artifact_files_json(store, &artifact.id)?;
+            out["version"] = json!(store.artifact_stamp(&artifact.id).map_err(core)?);
             out
         }
         "delete_artifact" => {

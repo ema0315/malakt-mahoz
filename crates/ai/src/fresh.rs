@@ -10,9 +10,14 @@ pub const HEAD: &str = "\n\n（アプリからの知らせ: 書き換えられ�
 
 const GUIDE: &str = "bot が前に読んだあと、または書いたあとで、ユーザーかほかの場所が次のアーティファクトを書き換えました。前の中身ではなく、この今の中身を元に作業してください。content のないものは、get_artifact で今の中身を読んでから作業してください。staged が true のものは、前に stage_files で書き出しています。CLI に今の中身を渡すときは、stage_files で書き出し直してください。";
 
+enum Seen {
+    Body(String),
+    Version(i64),
+}
+
 #[derive(Default)]
 struct Known {
-    bodies: BTreeMap<String, String>,
+    bodies: BTreeMap<String, Seen>,
     staged: BTreeSet<String>,
 }
 
@@ -49,7 +54,10 @@ impl Known {
         match call.name.as_str() {
             "get_artifact" if args["path"].as_str().is_none_or(|p| p.trim().is_empty()) => {
                 let Some(out) = out else {
-                    self.bodies.remove(&asked);
+                    match clipped_version(output) {
+                        Some(version) => self.bodies.insert(asked, Seen::Version(version)),
+                        None => self.bodies.remove(&asked),
+                    };
                     return;
                 };
                 self.page(&out);
@@ -66,7 +74,8 @@ impl Known {
                     None => &out,
                 };
                 if let Some(id) = made["id"].as_str() {
-                    self.bodies.insert(id.to_owned(), content.to_owned());
+                    self.bodies
+                        .insert(id.to_owned(), Seen::Body(content.to_owned()));
                 }
             }
             "update_artifact" => {
@@ -74,20 +83,29 @@ impl Known {
                     .as_str()
                     .is_some_and(|f| !f.trim().is_empty());
                 let edits = crate::tools::artifact_edits(args).ok().flatten();
+                let version = out.as_ref().and_then(|out| out["version"].as_i64());
+                if let (Some(Seen::Version(_)), Some(version), false, None) =
+                    (self.bodies.get(&asked), version, folder, written(args))
+                {
+                    self.bodies.insert(asked, Seen::Version(version));
+                    return;
+                }
                 match (written(args), edits, folder) {
                     (_, _, true) => {
                         self.bodies.remove(&asked);
                     }
                     (Some(content), _, false) => {
-                        self.bodies.insert(asked, content.to_owned());
+                        self.bodies.insert(asked, Seen::Body(content.to_owned()));
                     }
                     (None, Some(edits), false) => {
-                        let after = self
-                            .bodies
-                            .get(&asked)
-                            .and_then(|before| crate::tools::edited_artifact(before, &edits).ok());
+                        let after = match self.bodies.get(&asked) {
+                            Some(Seen::Body(before)) => {
+                                crate::tools::edited_artifact(before, &edits).ok()
+                            }
+                            Some(Seen::Version(_)) | None => None,
+                        };
                         match after {
-                            Some(after) => self.bodies.insert(asked, after),
+                            Some(after) => self.bodies.insert(asked, Seen::Body(after)),
                             None => self.bodies.remove(&asked),
                         };
                     }
@@ -112,7 +130,9 @@ impl Known {
     fn page(&mut self, out: &Value) {
         let Some(id) = out["id"].as_str() else { return };
         match out["content"].as_str() {
-            Some(content) => self.bodies.insert(id.to_owned(), content.to_owned()),
+            Some(content) => self
+                .bodies
+                .insert(id.to_owned(), Seen::Body(content.to_owned())),
             None => self.bodies.remove(id),
         };
     }
@@ -133,6 +153,16 @@ impl Known {
     }
 }
 
+fn clipped_version(output: &str) -> Option<i64> {
+    let at = output.rfind("\"version\":")?;
+    let rest = output[at + "\"version\":".len()..].trim_start();
+    let end = rest
+        .char_indices()
+        .find(|&(ix, c)| !(c.is_ascii_digit() || (ix == 0 && c == '-')))
+        .map_or(rest.len(), |(ix, _)| ix);
+    rest[..end].parse().ok()
+}
+
 fn written(args: &Value) -> Option<&str> {
     let lone = args["folder"].as_str().is_none_or(|f| f.trim().is_empty())
         && args.get("parts").is_none_or(|p| match p {
@@ -150,11 +180,19 @@ pub fn note(store: &Store, turns: &[Turn]) -> Option<String> {
     let mut known = Known::default();
     known.read(turns);
     let mut entries = Vec::new();
-    for (id, body) in &known.bodies {
+    for (id, seen) in &known.bodies {
         let Ok(now) = store.artifact(id) else {
             continue;
         };
-        if now.kind == Kind::Composed || now.body == *body {
+        let changed = match seen {
+            Seen::Body(body) => now.kind != Kind::Composed && now.body != *body,
+            Seen::Version(version) => store
+                .artifact_stamp(id)
+                .ok()
+                .flatten()
+                .is_some_and(|stamp| stamp != *version),
+        };
+        if !changed {
             continue;
         }
         let mut entry = json!({
@@ -162,7 +200,7 @@ pub fn note(store: &Store, turns: &[Turn]) -> Option<String> {
             "title": now.title,
             "kind": now.kind.as_str(),
         });
-        if now.body.chars().count() <= crate::MAX_TOOL_OUTPUT_CHARS {
+        if now.kind != Kind::Composed && now.body.chars().count() <= crate::MAX_TOOL_OUTPUT_CHARS {
             entry["content"] = json!(now.body);
         }
         if known.staged.contains(id) {
@@ -200,6 +238,13 @@ mod tests {
             let output = crate::tools::execute(&mut self.store, None, name, &args).unwrap();
             self.saw(name, args, output.clone());
             serde_json::from_str(&output).unwrap()
+        }
+
+        fn call_clipped(&mut self, name: &str, args: Value) {
+            let output = crate::tools::execute(&mut self.store, None, name, &args).unwrap();
+            let shown = crate::clip_tail(&output, crate::MAX_TOOL_OUTPUT_CHARS);
+            assert_ne!(shown, output);
+            self.saw(name, args, shown);
         }
 
         fn saw(&mut self, name: &str, args: Value, output: String) {
@@ -308,6 +353,43 @@ mod tests {
         assert_eq!(
             told[0]["content"],
             "<p>どこで生れたか</p><p>名前はまだ無い。</p>"
+        );
+    }
+
+    #[test]
+    fn a_page_too_long_to_read_whole_is_still_followed_after_the_bot_read_it() {
+        let mut talk = Talk::new();
+        let long = "<p>吾輩は猫である。</p>".repeat(2_000);
+        let page = talk
+            .store
+            .create_artifact(None, "q7xk2mvp", Kind::Html, &format!("{long}<p>名前</p>"))
+            .unwrap();
+        talk.call_clipped("get_artifact", json!({"id": page.id}));
+        talk.call(
+            "update_artifact",
+            json!({"id": page.id, "edits": [{"old": "<p>名前</p>", "new": "<p>名前はまだ無い。</p>"}]}),
+        );
+        assert_eq!(talk.says("どこで生れたか"), None);
+
+        talk.user_writes(&page.id, "<p>とんと見当がつかぬ。</p>");
+        assert_eq!(
+            talk.says("何でも薄暗い"),
+            Some(json!([{
+                "id": page.id,
+                "title": "q7xk2mvp",
+                "kind": "html",
+                "content": "<p>とんと見当がつかぬ。</p>",
+            }]))
+        );
+        assert_eq!(talk.says("じめじめした所で"), None);
+
+        talk.user_writes(&page.id, &long);
+        talk.call_clipped("get_artifact", json!({"id": page.id}));
+        assert_eq!(talk.says("ニャーニャー泣いていた"), None);
+        talk.user_writes(&page.id, &format!("{long}<p>名前</p>"));
+        assert_eq!(
+            talk.says("事だけは記憶している"),
+            Some(json!([{"id": page.id, "title": "q7xk2mvp", "kind": "html"}]))
         );
     }
 

@@ -1493,10 +1493,13 @@ mod tests {
             json!({"id": page["id"], "folder": out["artifacts"][0]["path"]}),
         );
 
-        assert_eq!(
-            run_tool(&mut store, "get_artifact", json!({"id": page["id"]})),
-            before
-        );
+        let mut after = run_tool(&mut store, "get_artifact", json!({"id": page["id"]}));
+        let mut before = before;
+        assert_ne!(after["version"], before["version"]);
+        for read in [&mut after, &mut before] {
+            read.as_object_mut().unwrap().remove("version");
+        }
+        assert_eq!(after, before);
     }
 
     #[test]
