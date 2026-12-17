@@ -229,6 +229,68 @@ pub fn with_agent_ids(source: &str, ids: &[&str]) -> String {
     out
 }
 
+pub fn with_paths(source: &str, kinds: crate::localpath::Kinds) -> String {
+    let likely = source.contains(['\\', '/']);
+    if !likely {
+        return source.to_owned();
+    }
+    let Some(root) = parse(source) else {
+        return source.to_owned();
+    };
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    path_walk(&root, source, kinds, &mut edits);
+    if edits.is_empty() {
+        return source.to_owned();
+    }
+    let mut out = String::with_capacity(source.len() + edits.len() * 64);
+    let mut from = 0;
+    for (start, end, text) in &edits {
+        out.push_str(&source[from..*start]);
+        out.push_str(text);
+        from = *end;
+    }
+    out.push_str(&source[from..]);
+    out
+}
+
+fn path_walk(
+    node: &Node,
+    source: &str,
+    kinds: crate::localpath::Kinds,
+    edits: &mut Vec<(usize, usize, String)>,
+) {
+    let span = node
+        .position()
+        .map(|p| (p.start.offset, p.end.offset))
+        .filter(|&(start, end)| source.get(start..end).is_some());
+    match (node, span) {
+        (Node::Link(_) | Node::LinkReference(_) | Node::Code(_) | Node::Html(_), _) => {}
+        (Node::InlineCode(code), Some((start, end))) => {
+            if let Some(path) = crate::localpath::path_of(&code.value, kinds) {
+                let url = crate::localpath::url(path);
+                edits.push((start, end, format!("[{}]({url})", &source[start..end])));
+            }
+        }
+        (Node::Text(_), Some((start, end))) => {
+            let slice = &source[start..end];
+            for range in crate::localpath::find(slice, kinds) {
+                let written = &slice[range.clone()];
+                let url = crate::localpath::url(written);
+                edits.push((
+                    start + range.start,
+                    start + range.end,
+                    format!("[{written}]({url})"),
+                ));
+            }
+        }
+        _ => {
+            for child in node.children().into_iter().flatten() {
+                path_walk(child, source, kinds, edits);
+            }
+        }
+    }
+}
+
 fn agent_link(id: &str) -> String {
     format!("[{id}]({}{id})", crate::issueref::AGENT)
 }
@@ -585,6 +647,31 @@ mod tests {
             assert_eq!(with_agent_ids(kept, &ids), kept);
         }
         assert_eq!(with_agent_ids("名前はまだ無い", &ids), "名前はまだ無い");
+    }
+
+    #[test]
+    fn paths_in_a_reply_become_chips() {
+        let kinds = crate::localpath::Kinds::on(true, Some("k3vn8rtc"));
+        let file = r"C:\Users\q7xk2mvp\Downloads\y9fz3wqd.pdf";
+        let source = format!("保存先：\n`{file}`\n\n吾輩は /mnt/c/q7xk2mvp に置いた");
+        let chipped = with_paths(&source, kinds);
+        assert_eq!(
+            chipped,
+            format!(
+                "保存先：\n[`{file}`]({})\n\n吾輩は [/mnt/c/q7xk2mvp]({}) に置いた",
+                crate::localpath::url(file),
+                crate::localpath::url("/mnt/c/q7xk2mvp")
+            )
+        );
+        assert_eq!(copied(&chipped), source);
+        for kept in [
+            "`/v1/models`",
+            "```\n/home/q7xk2mvp\n```",
+            "[a](https://q7xk2mvp.example/home/a)",
+            "名前はまだ無い",
+        ] {
+            assert_eq!(with_paths(kept, kinds), kept);
+        }
     }
 
     #[test]

@@ -8591,6 +8591,127 @@ every_place!(
     continues_the_cli_from_its_id_in_a_reply_here
 );
 
+static PATHS_SEEN: Mutex<Vec<(&str, std::path::PathBuf)>> = Mutex::new(Vec::new());
+
+fn record_paths(cx: &TestAppContext) {
+    cx.update(|cx| {
+        cx.set_global(malakt_mahoz::path_chip::PathOs {
+            reveal: |path| {
+                PATHS_SEEN.lock().unwrap().push(("reveal", path.to_owned()));
+                Ok(())
+            },
+            open: |path, _| PATHS_SEEN.lock().unwrap().push(("open", path.to_owned())),
+        })
+    });
+}
+
+fn path_seen(
+    cx: &mut TestAppContext,
+    here: &Here,
+    what: &str,
+    path: &std::path::Path,
+    before: usize,
+) -> bool {
+    let on = here.cx(cx);
+    for _ in 0..300 {
+        cx.run_until_parked();
+        on.run_until_parked();
+        let seen = PATHS_SEEN.lock().unwrap();
+        let count = seen.iter().filter(|(w, p)| *w == what && p == path).count();
+        if count > before {
+            return true;
+        }
+        drop(seen);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    false
+}
+
+fn seen_count(what: &str, path: &std::path::Path) -> usize {
+    PATHS_SEEN
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(w, p)| *w == what && p == path)
+        .count()
+}
+
+fn opens_a_path_in_a_reply_in_the_file_manager_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let on = here.cx(cx);
+    record_paths(cx);
+    record_paths(&on);
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("k3vn8rtc");
+    std::fs::create_dir(&folder).unwrap();
+    let file = folder.join("q7xk2mvp.pdf");
+    std::fs::write(&file, "q7xk2mvp").unwrap();
+    let text = format!(
+        "`{}` 吾輩は猫である。`{}`",
+        file.display(),
+        folder.display()
+    );
+    let talk = match spot {
+        Spot::Child => session(cx),
+        _ => on.update(|cx| here.chat.read(cx).session().clone()),
+    };
+    cx.update(|cx| {
+        talk.update(cx, |s, cx| {
+            s.items.push(Item::Assistant(text.clone().into()));
+            cx.notify();
+        })
+    });
+    let chipped = on
+        .update(|cx| malakt_core::markdown::with_paths(&text, malakt_mahoz::path_chip::kinds(cx)));
+    let second = chipped.rfind("[`").unwrap();
+    let file_chip = (malakt_mahoz::path_chip::NAME, 0usize);
+    let folder_chip = (malakt_mahoz::path_chip::NAME, second);
+    for _ in 0..300 {
+        cx.run_until_parked();
+        if found_here(cx, &here, folder_chip) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(found_here(cx, &here, file_chip), "{spot:?}");
+
+    let before = seen_count("reveal", &file);
+    click_here(cx, &here, file_chip);
+    assert!(path_seen(cx, &here, "reveal", &file, before), "{spot:?}");
+
+    let before = seen_count("open", &folder);
+    click_here(cx, &here, folder_chip);
+    assert!(path_seen(cx, &here, "open", &folder, before), "{spot:?}");
+
+    let right_click = |cx: &mut TestAppContext| {
+        use gpui_kit::{Modifiers, MouseButton, VisualTestContext};
+        let at = bounds_here(cx, &here, file_chip).center();
+        let on = here.cx(cx);
+        let mut v = VisualTestContext::from_window(here.window, &on);
+        v.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+        v.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+        v.run_until_parked();
+    };
+    let before = seen_count("open", &file);
+    right_click(cx);
+    pick_menu_item_here(cx, &here, malakt_mahoz::path_chip::OPEN);
+    assert!(path_seen(cx, &here, "open", &file, before), "{spot:?}");
+
+    right_click(cx);
+    pick_menu_item_here(cx, &here, malakt_mahoz::path_chip::COPY);
+    on.run_until_parked();
+    assert_eq!(
+        on.update(|cx| cx.read_from_clipboard().and_then(|i| i.text())),
+        Some(file.display().to_string()),
+        "{spot:?}"
+    );
+}
+every_place!(
+    every_place_opens_a_path_in_a_reply_in_the_file_manager,
+    opens_a_path_in_a_reply_in_the_file_manager_here
+);
+
 #[cfg(unix)]
 #[gpui_kit::test]
 fn continuing_the_cli_keeps_the_terminal_pane_of_the_same_window(cx: &mut TestAppContext) {

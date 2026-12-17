@@ -3367,7 +3367,11 @@ impl AiPane {
             };
             let runs = self.session.read(cx).agent_runs();
             let ids: Vec<&str> = runs.iter().map(|run| run.id.as_str()).collect();
-            (malakt_core::markdown::with_agent_ids(&out, &ids), refs)
+            let out = malakt_core::markdown::with_agent_ids(&out, &ids);
+            (
+                malakt_core::markdown::with_paths(&out, crate::path_chip::kinds(cx)),
+                refs,
+            )
         };
         let out: SharedString = out.into();
         cache.insert(ix, (text.clone(), out.clone(), refs));
