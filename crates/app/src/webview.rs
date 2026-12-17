@@ -1065,6 +1065,20 @@ fn customize_menu(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Res
             }
             index += 1;
         }
+        if link.is_none() && crate::artifact::page_menu_edit(&shown) {
+            let separator = unsafe {
+                environment.CreateContextMenuItem(
+                    &HSTRING::new(),
+                    None,
+                    COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR,
+                )?
+            };
+            let edit = custom(&HSTRING::from(crate::artifact::EDIT_LABEL), Event::EditPage)?;
+            unsafe {
+                items.InsertValueAtIndex(0, &separator)?;
+                items.InsertValueAtIndex(0, &edit)?;
+            }
+        }
         if let (Some(url), false) = (&link, opened) {
             let separator = unsafe {
                 environment.CreateContextMenuItem(
@@ -1151,6 +1165,7 @@ mod mac_menu {
             will_open_menu;
         let chosen: unsafe extern "C-unwind" fn(&AnyObject, Sel, &AnyObject) = translate_chosen;
         let new_tab: unsafe extern "C-unwind" fn(&AnyObject, Sel, &AnyObject) = new_tab_chosen;
+        let edit: unsafe extern "C-unwind" fn(&AnyObject, Sel, &AnyObject) = edit_chosen;
         let added = unsafe {
             objc2::ffi::class_addMethod(
                 class,
@@ -1179,6 +1194,16 @@ mod mac_menu {
                         unsafe extern "C-unwind" fn(&AnyObject, Sel, &AnyObject),
                         Imp,
                     >(new_tab),
+                    c"v@:@".as_ptr(),
+                )
+                .as_bool()
+                && objc2::ffi::class_addMethod(
+                    class,
+                    sel!(malaktEdit:),
+                    std::mem::transmute::<
+                        unsafe extern "C-unwind" fn(&AnyObject, Sel, &AnyObject),
+                        Imp,
+                    >(edit),
                     c"v@:@".as_ptr(),
                 )
                 .as_bool()
@@ -1253,7 +1278,7 @@ mod mac_menu {
                     unsafe { msg_send![&**item, identifier] };
                 id.is_some_and(|id| id.to_string() == OPEN_IN_NEW_WINDOW)
             });
-        if let Some((at, _)) = opens_link {
+        if let Some((at, _)) = &opens_link {
             let tab = unsafe {
                 NSMenuItem::initWithTitle_action_keyEquivalent(
                     NSMenuItem::alloc(mtm),
@@ -1263,7 +1288,7 @@ mod mac_menu {
                 )
             };
             unsafe { tab.setTarget(Some(this)) };
-            menu.insertItem_atIndex(&tab, at + 1);
+            menu.insertItem_atIndex(&tab, *at + 1);
         }
         let view = unsafe { &*(this as *const AnyObject as *const WKWebView) };
         let shown = unsafe { view.URL() }
@@ -1271,6 +1296,19 @@ mod mac_menu {
             .map(|url| url.to_string())
             .unwrap_or_default();
         let shown = crate::artifact::canonical(&shown).into_owned();
+        if opens_link.is_none() && crate::artifact::page_menu_edit(&shown) {
+            let edit = unsafe {
+                NSMenuItem::initWithTitle_action_keyEquivalent(
+                    NSMenuItem::alloc(mtm),
+                    &NSString::from_str(crate::artifact::EDIT_LABEL),
+                    Some(sel!(malaktEdit:)),
+                    &NSString::from_str(""),
+                )
+            };
+            unsafe { edit.setTarget(Some(this)) };
+            menu.insertItem_atIndex(&NSMenuItem::separatorItem(mtm), 0);
+            menu.insertItem_atIndex(&edit, 0);
+        }
         let Some(title) = crate::browser::translate::page_menu_label(&shown) else {
             return;
         };
@@ -1296,6 +1334,13 @@ mod mac_menu {
         }
     }
 
+    unsafe extern "C-unwind" fn edit_chosen(this: &AnyObject, _: Sel, _: &AnyObject) {
+        let send = SENDERS.with_borrow(|senders| senders.get(&key(this)).cloned());
+        if let Some(send) = send {
+            send(Event::EditPage);
+        }
+    }
+
     unsafe extern "C-unwind" fn translate_chosen(this: &AnyObject, _: Sel, _: &AnyObject) {
         let send = SENDERS.with_borrow(|senders| senders.get(&key(this)).cloned());
         if let Some(send) = send {
@@ -1316,6 +1361,16 @@ fn customize_menu(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Res
             use webkit2gtk::HitTestResultExt;
             let shown = webview.uri().map(|u| u.to_string()).unwrap_or_default();
             let shown = crate::artifact::canonical(&shown).into_owned();
+            if !hit.context_is_link() && crate::artifact::page_menu_edit(&shown) {
+                let action = webkit2gtk::gio::SimpleAction::new("malakt-edit", None);
+                let send = send.clone();
+                action.connect_activate(move |_, _| send(Event::EditPage));
+                menu.insert(&ContextMenuItem::new_separator(), 0);
+                menu.insert(
+                    &ContextMenuItem::from_gaction(&action, crate::artifact::EDIT_LABEL, None),
+                    0,
+                );
+            }
             if hit.context_is_link() {
                 let url = hit
                     .link_uri()

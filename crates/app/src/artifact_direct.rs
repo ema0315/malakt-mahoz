@@ -9,6 +9,11 @@ pub const DIRECT_PATH: &str = "/.direct/";
 pub const SAVE: &str = "direct_save";
 pub const KEEP: &str = "direct_draft";
 pub const KEPT: &str = "direct_draft_read";
+pub const SAVE_KEY: &str = if cfg!(target_os = "macos") {
+    "⌘Enter / ⌘S"
+} else {
+    "Ctrl+Enter / Ctrl+S"
+};
 pub const TOGGLE: &str =
     "(window.__malaktDirect ? window.__malaktDirect.close() : window.malakt && window.malakt.edit());";
 
@@ -201,7 +206,8 @@ const SCRIPT: &str = r#"(() => {
     }
   };
   const keys = (e) => {
-    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "s") {
+    if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.isComposing) return;
+    if (e.key === "Enter" || e.key.toLowerCase() === "s") {
       e.preventDefault();
       send();
     }
@@ -300,7 +306,7 @@ pub fn page(editing: &core::Editing) -> String {
          <div id=\"bar\"><span id=\"note\" hidden></span>\
          <button id=\"again\" hidden>読み直す</button>\
          <button id=\"cancel\">キャンセル</button>\
-         <button id=\"save\" disabled>保存</button></div>\
+         <button id=\"save\" title=\"{SAVE_KEY}\" disabled>保存</button></div>\
          <script>const about = {about};{SCRIPT}</script></body></html>",
         escaped(&editing.title)
     )

@@ -284,6 +284,7 @@ pub fn browser_help() -> Vec<(&'static str, &'static str)> {
             "拡大 / 縮小 / 100%",
         ),
         (pick("Ctrl+P", "⌘P"), "印刷・PDF に保存"),
+        (crate::artifact_direct::SAVE_KEY, "ページの上の編集を保存"),
         (pick("Ctrl+J", "⌥⌘L"), "ダウンロード"),
         (pick("F11", "⌃⌘F"), "全画面"),
     ]
