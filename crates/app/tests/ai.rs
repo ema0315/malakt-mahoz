@@ -10376,7 +10376,7 @@ fn two_agents_running(
         &fake,
         format!(
             "#!/bin/sh\np=\"$(cat)\"\necho start >> '{log}'\nsleep {secs}\n\
-         case \"$p\" in b) sleep 0.6;; esac\necho end >> '{log}'\necho りは何だか\n",
+         case \"$p\" in b*) sleep 0.6;; esac\necho end >> '{log}'\necho りは何だか\n",
             log = log.display()
         ),
     );
