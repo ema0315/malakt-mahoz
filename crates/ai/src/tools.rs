@@ -3418,6 +3418,7 @@ pub fn execute(
         }
         "update_artifact" => {
             let id = required(args, "id")?;
+            let previous = store.artifact_stamp(id).map_err(core)?;
             let folder = optional(args, "folder").filter(|f| !f.trim().is_empty());
             let edits = artifact_edits(args)?;
             let wiring = match artifact_wiring(store, args)? {
@@ -3488,6 +3489,7 @@ pub fn execute(
             let mut out = artifact_json(&artifact);
             out["files"] = artifact_files_json(store, &artifact.id)?;
             out["version"] = json!(store.artifact_stamp(&artifact.id).map_err(core)?);
+            out["previous_version"] = json!(previous);
             out
         }
         "delete_artifact" => {
