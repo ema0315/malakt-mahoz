@@ -57,6 +57,9 @@ pub enum Cmd {
     SetAiProfile {
         id: Option<String>,
     },
+    SetUsageProfile {
+        id: Option<String>,
+    },
     SetPrintSetup {
         setup: crate::print_setup::PrintSetup,
     },
@@ -291,6 +294,7 @@ macro_rules! plain_fields {
             profiles,
             profile,
             ai_profile,
+            usage_profile,
             next,
             place,
             error,
@@ -425,6 +429,7 @@ impl ipc::Shared for Terms {
             Cmd::HoverNotice { hovered } => self.hover_notice(hovered, cx),
             Cmd::AddToCursor => self.add_to_cursor(cx),
             Cmd::SetAiProfile { id } => self.set_ai_profile(id.as_deref(), cx),
+            Cmd::SetUsageProfile { id } => self.set_usage_profile(id.as_deref(), cx),
             Cmd::SetPrintSetup { setup } => {
                 if let Err(error) = self.set_print_setup(setup, cx) {
                     self.fail(error, cx);

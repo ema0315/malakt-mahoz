@@ -6094,6 +6094,167 @@ fn the_shell_of_the_ai_tab_can_be_chosen(cx: &mut TestAppContext) {
     assert_eq!(cx.update(|cx| term::ai_shell(cx)), standard);
 }
 
+fn wsl_profiles(distros: &[&str]) -> Vec<malakt_term::Profile> {
+    distros
+        .iter()
+        .map(|distro| malakt_term::Profile {
+            id: format!("wsl:{distro}"),
+            name: (*distro).into(),
+            kind: malakt_term::profile::Kind::Wsl,
+            program: "wsl.exe".into(),
+            args: vec!["-d".into(), (*distro).into()],
+        })
+        .collect()
+}
+
+#[gpui_kit::test]
+fn the_usage_shell_follows_the_ai_tab_shell_until_chosen_and_is_kept_across_a_restart(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    use malakt_mahoz::term;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    let _world = start_with(a, Store::open(&path).unwrap());
+    a.update(|cx| {
+        term::shared(cx).update(cx, |terms, cx| {
+            terms.set_profiles(wsl_profiles(&["q7xk2mvp", "h3nd8wzr"]), cx)
+        })
+    });
+    assert_eq!(a.update(|cx| term::usage_shell(cx)), Shell::standard());
+    a.update(|cx| {
+        term::shared(cx).update(cx, |terms, cx| {
+            terms.set_ai_profile(Some("wsl:q7xk2mvp"), cx)
+        })
+    });
+    assert_eq!(a.update(|cx| term::usage_shell(cx)).name(), "q7xk2mvp");
+    a.update(|cx| {
+        term::shared(cx).update(cx, |terms, cx| {
+            terms.set_usage_profile(Some("wsl:h3nd8wzr"), cx)
+        })
+    });
+    assert_eq!(a.update(|cx| term::usage_shell(cx)).name(), "h3nd8wzr");
+    assert_eq!(a.update(|cx| term::ai_shell(cx)).name(), "q7xk2mvp");
+    let saved = store(a, |s| s.setting("ai.usage_shell").unwrap());
+    assert_eq!(saved.as_deref(), Some("wsl:h3nd8wzr"));
+
+    let _again = start_with(b, Store::open(&path).unwrap());
+    b.update(|cx| {
+        let terms = term::shared(cx).read(cx);
+        assert_eq!(terms.usage_profile.as_deref(), Some("wsl:h3nd8wzr"));
+        assert_eq!(terms.ai_profile.as_deref(), Some("wsl:q7xk2mvp"));
+    });
+    assert_eq!(b.update(|cx| term::usage_shell(cx)).name(), "h3nd8wzr");
+    b.update(|cx| term::shared(cx).update(cx, |terms, cx| terms.set_usage_profile(None, cx)));
+    assert_eq!(b.update(|cx| term::usage_shell(cx)).name(), "q7xk2mvp");
+    assert_eq!(store(b, |s| s.setting("ai.usage_shell").unwrap()), None);
+}
+
+#[gpui_kit::test]
+fn the_chatgpt_usage_is_read_by_codex_in_the_shell_chosen_in_the_model_settings(
+    cx: &mut TestAppContext,
+) {
+    use malakt_mahoz::term;
+
+    let world = start(cx);
+    let spawned: Arc<Mutex<Vec<Vec<String>>>> = Arc::default();
+    let seen = spawned.clone();
+    cx.update(|cx| {
+        malakt_mahoz::usage::set_talk(
+            Arc::new(move |spec: &Spec, _: &[String]| {
+                seen.lock()
+                    .unwrap()
+                    .push(std::iter::once(spec.program.clone()).chain(spec.args.clone()).collect());
+                Ok(vec![
+                    json!({"id": 0, "result": {}}).to_string(),
+                    json!({"id": 1, "result": {"account": {"type": "chatgpt", "email": "qm9z4s7s@ij8nrifm.example", "planType": "plus"}}}).to_string(),
+                    json!({"id": 2, "result": {"rateLimits": {"primary": {"usedPercent": 7, "windowDurationMins": 300}}}}).to_string(),
+                ])
+            }),
+            cx,
+        )
+    });
+    let mut account = malakt_ai::chatgpt::Account::for_this_pc();
+    account.client_id = Some("oaiapp_app_test".into());
+    account.email = Some("qm9z4s7s@ij8nrifm.example".into());
+    account.refresh_token = Some("rt_test".into());
+    account.save(&*world.keys).unwrap();
+    cx.update(|cx| {
+        term::shared(cx).update(cx, |terms, cx| {
+            terms.set_profiles(wsl_profiles(&["q7xk2mvp", "h3nd8wzr"]), cx);
+            terms.set_ai_profile(Some("wsl:q7xk2mvp"), cx);
+        })
+    });
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    open_settings(cx, window, &pane);
+    assert!(!found(cx, window, "usage-shell-choice"));
+    pick_service(cx, window, Provider::OpenAi);
+    wait(cx, "ものを見たしかも", |s| s.on_chatgpt_plan());
+    let distros = |cx: &mut TestAppContext, count: usize| {
+        for _ in 0..200 {
+            if spawned.lock().unwrap().len() >= count {
+                break;
+            }
+            cx.executor().advance_clock(Duration::from_millis(50));
+            cx.run_until_parked();
+        }
+        let spawned = spawned.lock().unwrap();
+        assert_eq!(spawned.len(), count);
+        assert!(spawned.iter().all(|args| args[0] == "wsl.exe"));
+        spawned
+            .iter()
+            .map(|args| args[2].clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(distros(cx, 1), ["q7xk2mvp"]);
+
+    reveal(cx, window, "ai-chat", "usage-shell-choice");
+    let shows = |window: &mut gpui_kit::Window, label: &str| {
+        window
+            .find_all_by_label(label)
+            .into_iter()
+            .any(|e| e.visible() && e.path().contains(&"usage-shell-choice-name".into()))
+    };
+    ui(cx, window, |window, _| {
+        assert!(shows(window, "AI のタブと同じ（q7xk2mvp）"));
+        assert!(!window.find("usage-shell-choice-reset").visible());
+    });
+    click(cx, window, "usage-shell-choice");
+    pick_menu_item(cx, window, "h3nd8wzr");
+    assert_eq!(cx.update(|cx| term::usage_shell(cx)).name(), "h3nd8wzr");
+    assert_eq!(distros(cx, 2), ["q7xk2mvp", "h3nd8wzr"]);
+    ui(cx, window, |window, _| {
+        assert!(shows(window, "h3nd8wzr"));
+        assert!(window.find("usage-shell-choice-reset").visible());
+    });
+
+    cx.update(|cx| {
+        term::shared(cx).update(cx, |terms, cx| {
+            terms.set_ai_profile(Some("wsl:h3nd8wzr"), cx)
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(spawned.lock().unwrap().len(), 2);
+
+    click(cx, window, "usage-shell-choice-reset");
+    assert_eq!(cx.update(|cx| term::usage_shell(cx)).name(), "h3nd8wzr");
+    cx.update(|cx| {
+        term::shared(cx).update(cx, |terms, cx| {
+            terms.set_ai_profile(Some("wsl:q7xk2mvp"), cx)
+        })
+    });
+    assert_eq!(distros(cx, 3), ["q7xk2mvp", "h3nd8wzr", "q7xk2mvp"]);
+    assert_eq!(
+        cx.update(|cx| malakt_mahoz::usage::shared(cx)
+            .read(cx)
+            .meter(malakt_mahoz::usage::Plan::ChatGpt)
+            .and_then(|m| m.plan.clone())),
+        Some("Plus".into())
+    );
+}
+
 #[cfg(unix)]
 #[gpui_kit::test]
 fn endless_output_stays_bounded_and_can_be_stopped(cx: &mut TestAppContext) {
