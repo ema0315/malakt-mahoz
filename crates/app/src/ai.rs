@@ -1113,6 +1113,7 @@ pub const UNSENT_EMPTY: &str = "未入力";
 pub const UNSENT_LOCKED: &str = "ロック中";
 pub const UNSENT_LOADING: &str = "ファイルの読み込み中";
 pub const UNSENT_NO_KEY: &str = "API キーなし";
+pub const UNSENT_SIGNED_OUT: &str = "ChatGPT にサインインしていません";
 pub const UNSENT_KEY_FAILED: &str = "API キーの読み込みエラー";
 
 pub const CHAT_WIDTH: f32 = 440.;
@@ -2182,9 +2183,124 @@ pub struct SharedSession(pub Entity<Session>);
 
 impl Global for SharedSession {}
 
+const CHATGPT_SPLIT_SETTING: &str = "ai.chatgpt_split";
+
+pub fn split_chatgpt(store: &mut malakt_core::Store, keys: &dyn KeyStore) -> Result<(), String> {
+    let text = |e: malakt_core::Error| e.to_string();
+    if store
+        .setting(CHATGPT_SPLIT_SETTING)
+        .map_err(text)?
+        .is_some()
+    {
+        return Ok(());
+    }
+    let signed_in = match chatgpt::Account::load(keys) {
+        Ok(account) => account.is_some_and(|account| account.signed_in()),
+        Err(_) => return Ok(()),
+    };
+    if signed_in {
+        let (api, plan) = (Provider::OpenAi.as_str(), Provider::ChatGpt.as_str());
+        if store.setting("ai.provider").map_err(text)?.as_deref() == Some(api) {
+            store.set_setting("ai.provider", Some(plan)).map_err(text)?;
+        }
+        for (from, to) in [
+            (
+                setting_key(Provider::OpenAi),
+                setting_key(Provider::ChatGpt),
+            ),
+            (
+                coordinator_key(Provider::OpenAi),
+                coordinator_key(Provider::ChatGpt),
+            ),
+        ] {
+            if let Some(value) = store.setting(&from).map_err(text)? {
+                store.set_setting(&to, Some(&value)).map_err(text)?;
+            }
+        }
+        let chats = store.setting_keys(&chat_key("*")).map_err(text)?;
+        let mut change = |key: &str, edit: &dyn Fn(&mut Value) -> bool| -> Result<(), String> {
+            let Some(saved) = store.setting(key).map_err(text)? else {
+                return Ok(());
+            };
+            let Ok(mut value) = serde_json::from_str::<Value>(&saved) else {
+                return Ok(());
+            };
+            if edit(&mut value) {
+                store
+                    .set_setting(key, Some(&value.to_string()))
+                    .map_err(text)?;
+            }
+            Ok(())
+        };
+        let plan_choice = |choice: &mut Value| {
+            let api_choice = choice["provider"] == api;
+            if api_choice {
+                choice["provider"] = plan.into();
+            }
+            api_choice
+        };
+        change(EFFORTS_SETTING, &|value| {
+            let Some(map) = value.as_object_mut() else {
+                return false;
+            };
+            let copies: Vec<(String, Value)> = map
+                .iter()
+                .filter_map(|(k, v)| {
+                    let model = k.strip_prefix(&format!("{api}:"))?;
+                    Some((format!("{plan}:{model}"), v.clone()))
+                })
+                .collect();
+            let changed = !copies.is_empty();
+            map.extend(copies);
+            changed
+        })?;
+        change(LISTED_SETTING, &|value| {
+            let Some(map) = value.as_object_mut() else {
+                return false;
+            };
+            match map.remove(api) {
+                Some(listed) => {
+                    map.insert(plan.to_owned(), listed);
+                    true
+                }
+                None => false,
+            }
+        })?;
+        for key in [BOT_AI_SETTING, ROUTINE_AI_SETTING] {
+            change(key, &|value| {
+                let mut changed = false;
+                for choice in value
+                    .as_object_mut()
+                    .into_iter()
+                    .flat_map(|m| m.values_mut())
+                {
+                    changed |= plan_choice(choice);
+                }
+                changed
+            })?;
+        }
+        for key in chats.iter().map(String::as_str).chain([CHAT_SETTING]) {
+            change(key, &|chat| plan_choice(&mut chat["ai"]))?;
+        }
+    }
+    store
+        .set_setting(CHATGPT_SPLIT_SETTING, Some("1"))
+        .map_err(text)
+}
+
 pub fn init(config: AiConfig, cx: &mut App) {
     let db = db::shared(cx);
+    let split = if crate::ipc::is_child(cx) {
+        Ok(())
+    } else {
+        db.update(cx, |db, _| split_chatgpt(&mut db.store, &*config.keys))
+    };
     let session = cx.new(|cx| Session::new(db.clone(), config, cx));
+    if let Err(e) = split {
+        session.update(cx, |s, _| {
+            s.error = Some(format!("ChatGPT の設定を分けられませんでした: {e}").into())
+        });
+    }
     mirror::share(&session, mirror::ROOT.to_owned(), cx);
     mirror::forget_child_windows(&session, cx);
     cx.set_global(SharedSession(session));
@@ -6443,6 +6559,9 @@ impl Session {
             KeyState::Missing | KeyState::Failed(_) => {
                 let note: SharedString = match &key {
                     KeyState::Failed(e) => format!("API キーを読めませんでした: {e}").into(),
+                    _ if provider == Provider::ChatGpt => {
+                        "ChatGPT にサインインしていないので、AI はリンクを読み込めません".into()
+                    }
                     _ => format!(
                         "{} の API キーがないので、AI はリンクを読み込めません",
                         provider.label()
@@ -9028,7 +9147,7 @@ impl Session {
                 match result {
                     Ok(_) => {
                         this.chatgpt_error = None;
-                        if this.provider == Provider::OpenAi {
+                        if this.provider == Provider::ChatGpt {
                             this.refresh_key(cx);
                         }
                     }
@@ -9069,7 +9188,7 @@ impl Session {
             let _ = this.update(cx, |this, cx| {
                 this.chatgpt = ChatGptSignIn::Idle;
                 this.chatgpt_error = result.err().map(Into::into);
-                if this.provider == Provider::OpenAi {
+                if this.provider == Provider::ChatGpt {
                     this.refresh_key(cx);
                 }
                 cx.notify();
@@ -9125,12 +9244,9 @@ impl Session {
                             .map(|m| (m.id.clone(), m.name.clone()))
                             .collect::<Vec<_>>());
                     }
-                    if provider == Provider::OpenAi {
-                        let found = keys::lookup(&*config.keys, provider, |n| (config.env)(n))?;
-                        if found.is_some_and(|(_, source)| source == Source::ChatGpt) {
-                            let token = chatgpt::access_token(&*config.keys, &*config.form)?;
-                            return chatgpt::models(&token, &*config.get);
-                        }
+                    if provider == Provider::ChatGpt {
+                        let token = chatgpt::access_token(&*config.keys, &*config.form)?;
+                        return chatgpt::models(&token, &*config.get);
                     }
                     if let Some(compat) = provider.compat() {
                         if compat.base.is_empty() {
@@ -9986,6 +10102,7 @@ impl Session {
 
     pub fn send_blocked(&self, text: &str, cx: &App) -> Option<&'static str> {
         self.refuses(text, cx).or(match self.key {
+            KeyState::Missing if self.provider == Provider::ChatGpt => Some(UNSENT_SIGNED_OUT),
             KeyState::Missing if self.provider.needs_key() => Some(UNSENT_NO_KEY),
             KeyState::Failed(_) => Some(UNSENT_KEY_FAILED),
             _ => None,
@@ -12237,8 +12354,7 @@ impl Session {
         let mut reply = wire::parse(wire, &response)?;
         reply.used = malakt_ai::usage::tokens(wire, &response)
             .map(|t| t.input + t.output + t.cache_read + t.cache_write);
-        let source = chatgpt::Account::from_secret(key).map(|_| keys::Source::ChatGpt);
-        match crate::usage::billing(provider, source) {
+        match crate::usage::billing(provider) {
             crate::usage::Billing::Api(service) => {
                 if let Some(tokens) = malakt_ai::usage::tokens(wire, &response) {
                     cx.update(|cx| crate::usage::record(service, model, tokens, cx));

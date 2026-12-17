@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Provider {
     Claude,
+    ChatGpt,
     OpenAi,
     OpenCode,
     OpenCodeGo,
@@ -241,8 +242,9 @@ impl<'de> serde::Deserialize<'de> for Provider {
 }
 
 impl Provider {
-    pub const ALL: [Provider; 12] = [
+    pub const ALL: [Provider; 13] = [
         Provider::Claude,
+        Provider::ChatGpt,
         Provider::OpenAi,
         Provider::OpenCode,
         Provider::OpenCodeGo,
@@ -270,6 +272,7 @@ impl Provider {
     pub fn as_str(self) -> &'static str {
         match self {
             Provider::Claude => "claude",
+            Provider::ChatGpt => "chatgpt",
             Provider::OpenAi => "openai",
             Provider::OpenCode => "opencode",
             Provider::OpenCodeGo => "opencode-go",
@@ -286,7 +289,8 @@ impl Provider {
     pub fn label(self) -> &'static str {
         match self {
             Provider::Claude => "Claude",
-            Provider::OpenAi => "ChatGPT",
+            Provider::ChatGpt => "ChatGPT",
+            Provider::OpenAi => "ChatGPT (API)",
             Provider::OpenCode => "OpenCode",
             Provider::OpenCodeGo => "OpenCode Go",
             Provider::Cursor => "Cursor",
@@ -298,6 +302,7 @@ impl Provider {
     pub fn env_var(self) -> &'static str {
         match self {
             Provider::Claude => "ANTHROPIC_API_KEY",
+            Provider::ChatGpt => "",
             Provider::OpenAi => "OPENAI_API_KEY",
             Provider::OpenCode | Provider::OpenCodeGo => "OPENCODE_API_KEY",
             Provider::Cursor => "CURSOR_API_KEY",
@@ -318,7 +323,7 @@ impl Provider {
                 "claude-sonnet-5-5",
                 "claude-haiku-5-5",
             ],
-            Provider::OpenAi => &[
+            Provider::ChatGpt | Provider::OpenAi => &[
                 "gpt-6.2-astra",
                 "gpt-6.2-sol",
                 "gpt-6.1-terra",
@@ -656,6 +661,7 @@ pub fn endpoint(provider: Provider, model: &str, key: &str) -> Result<Endpoint, 
             prefix_ttl: None,
             plan: false,
         }),
+        Provider::ChatGpt => Err("ChatGPT にサインインしてください".into()),
         Provider::OpenCode | Provider::OpenCodeGo => {
             Err("OpenCode の送り先は、モデルの一覧から決めます".into())
         }
@@ -915,6 +921,7 @@ mod tests {
 
         assert!(endpoint(Provider::Cursor, "", "k").is_err());
         assert!(endpoint(Provider::OpenCodeGo, "glm-5.3", "k").is_err());
+        assert!(endpoint(Provider::ChatGpt, "gpt-6.2-sol", "k").is_err());
     }
 
     fn catalog() -> Vec<CatalogModel> {
@@ -1012,7 +1019,8 @@ mod tests {
             rows,
             [
                 ("claude", "Claude", "ANTHROPIC_API_KEY", "claude-opus-5-5"),
-                ("openai", "ChatGPT", "OPENAI_API_KEY", "gpt-6.2-astra"),
+                ("chatgpt", "ChatGPT", "", "gpt-6.2-astra"),
+                ("openai", "ChatGPT (API)", "OPENAI_API_KEY", "gpt-6.2-astra"),
                 (
                     "opencode",
                     "OpenCode",
