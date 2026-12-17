@@ -10249,6 +10249,16 @@ impl Session {
         steered.then_some(links)
     }
 
+    fn tell_fresh_artifacts(&mut self, cx: &mut Context<Self>) {
+        let Some(note) = malakt_ai::fresh::note(&self.db.read(cx).store, &self.turns) else {
+            return;
+        };
+        match self.turns.last_mut() {
+            Some(Turn::User(message)) => message.push_str(&note),
+            _ => self.turns.push(Turn::User(note)),
+        }
+    }
+
     async fn add_sources(
         this: &Live,
         config: &AiConfig,
@@ -11478,6 +11488,8 @@ impl Session {
         let mut later: Option<Vec<SharedString>> = None;
         let mut nudged = false;
         loop {
+            this.update(cx, |s, cx| s.tell_fresh_artifacts(cx))
+                .map_err(gone)?;
             let result = Self::complete(
                 this,
                 config,

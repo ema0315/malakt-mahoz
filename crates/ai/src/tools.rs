@@ -700,7 +700,7 @@ fn artifact_wired_json(
     Ok((frame, Value::Array(parts)))
 }
 
-fn artifact_edits(args: &Value) -> Result<Option<Vec<Value>>, String> {
+pub(crate) fn artifact_edits(args: &Value) -> Result<Option<Vec<Value>>, String> {
     let edits = match args.get("edits") {
         None | Some(Value::Null) => return Ok(None),
         Some(Value::String(text)) if text.trim().is_empty() => return Ok(None),
@@ -715,7 +715,7 @@ fn artifact_edits(args: &Value) -> Result<Option<Vec<Value>>, String> {
     }
 }
 
-fn edited_artifact(body: &str, edits: &[Value]) -> Result<String, String> {
+pub(crate) fn edited_artifact(body: &str, edits: &[Value]) -> Result<String, String> {
     let mut body = body.to_owned();
     for (n, edit) in edits.iter().enumerate() {
         let n = n + 1;
