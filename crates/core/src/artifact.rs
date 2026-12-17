@@ -348,8 +348,17 @@ pub fn read_file_from(
     file: &str,
     unsaved: Unsaved,
 ) -> Result<Option<Vec<u8>>> {
-    let conn = read_only(path)?;
-    served_file(&conn, &shown_part(&conn, id, part, unsaved)?, file)
+    file_in(&read_only(path)?, id, part, file, unsaved)
+}
+
+fn file_in(
+    conn: &Connection,
+    id: &str,
+    part: Option<&str>,
+    file: &str,
+    unsaved: Unsaved,
+) -> Result<Option<Vec<u8>>> {
+    served_file(conn, &shown_part(conn, id, part, unsaved)?, file)
 }
 
 fn read_file(conn: &Connection, id: &str, file: &str) -> Result<Option<Vec<u8>>> {
@@ -570,10 +579,13 @@ pub fn page_over(
     part: Option<&str>,
     unsaved: Unsaved,
 ) -> Result<String> {
-    let conn = read_only(path)?;
-    let id = shown_part(&conn, id, part, unsaved)?;
+    page_in(&read_only(path)?, id, part, unsaved)
+}
+
+fn page_in(conn: &Connection, id: &str, part: Option<&str>, unsaved: Unsaved) -> Result<String> {
+    let id = shown_part(conn, id, part, unsaved)?;
     let shelf = |id: &str| {
-        Ok(found(&conn, id)?.map(|saved| match unsaved(&saved.id) {
+        Ok(found(conn, id)?.map(|saved| match unsaved(&saved.id) {
             Some(body) => Artifact { body, ..saved },
             None => saved,
         }))
@@ -704,14 +716,18 @@ impl Store {
             .any(|held| same_id(held, part)))
     }
 
-    pub fn artifact_part_page(&self, id: &str, part: &str) -> Result<String> {
-        let part = shown_part(&self.conn, id, Some(part), &|_| None)?;
-        self.artifact_page(&part)
+    pub fn artifact_part_page(&self, id: &str, part: &str, unsaved: Unsaved) -> Result<String> {
+        page_in(&self.conn, id, Some(part), unsaved)
     }
 
-    pub fn artifact_part_file(&self, id: &str, part: &str, path: &str) -> Result<Option<Vec<u8>>> {
-        let part = shown_part(&self.conn, id, Some(part), &|_| None)?;
-        served_file(&self.conn, &part, path)
+    pub fn artifact_part_file(
+        &self,
+        id: &str,
+        part: &str,
+        path: &str,
+        unsaved: Unsaved,
+    ) -> Result<Option<Vec<u8>>> {
+        file_in(&self.conn, id, Some(part), path, unsaved)
     }
 
     pub fn artifact_sources(&self, id: &str) -> Result<Vec<Artifact>> {
@@ -1931,7 +1947,12 @@ mod tests {
             )
         );
         let alone = store.artifact_page(&game.id).unwrap();
-        assert_eq!(store.artifact_part_page(&made.id, &game.id).unwrap(), alone);
+        assert_eq!(
+            store
+                .artifact_part_page(&made.id, &game.id, &|_| None)
+                .unwrap(),
+            alone
+        );
         assert_eq!(
             page_over(&path, &made.id, Some(&game.id.to_lowercase()), &|_| None).unwrap(),
             alone
@@ -1946,7 +1967,7 @@ mod tests {
         );
         assert_eq!(
             store
-                .artifact_part_file(&made.id, &game.id, "y9fz3wqd.js")
+                .artifact_part_file(&made.id, &game.id, "y9fz3wqd.js", &|_| None)
                 .unwrap(),
             Some(b"let a = 1;".to_vec())
         );
@@ -1954,7 +1975,7 @@ mod tests {
         for outside in [&frame.id, &made.id] {
             assert!(!store.artifact_has_part(&made.id, outside).unwrap());
             assert!(matches!(
-                store.artifact_part_page(&made.id, outside),
+                store.artifact_part_page(&made.id, outside, &|_| None),
                 Err(Error::NotFound(_))
             ));
         }

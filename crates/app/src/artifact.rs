@@ -851,11 +851,11 @@ mod tests {
                 &host,
                 path,
                 |id, part| match part {
-                    Some(part) => store.artifact_part_page(id, part),
+                    Some(part) => store.artifact_part_page(id, part, &|_| None),
                     None => store.artifact_page(id),
                 },
                 |id, part, file| match part {
-                    Some(part) => store.artifact_part_file(id, part, file),
+                    Some(part) => store.artifact_part_file(id, part, file, &|_| None),
                     None => store.artifact_served_file(id, file),
                 },
             )
