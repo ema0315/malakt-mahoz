@@ -4072,49 +4072,52 @@ fn what_is_being_written_on_a_page_stays_with_its_tab_here(
         }
         pump(cx, on);
     };
-    let ask = |cx: &mut TestAppContext,
-               on: &mut TestAppContext,
-               tab: u64,
-               from: &str,
-               call: u64,
-               draft: Option<Value>| {
-        let asked = match draft {
-            Some(draft) => json!({"id": call, "name": "direct_draft", "args": {"draft": draft}}),
-            None => json!({"id": call, "name": "direct_draft_read", "args": {}}),
+    let send =
+        |cx: &mut TestAppContext, on: &mut TestAppContext, tab: u64, from: &str, asked: Value| {
+            let call = asked["id"].as_u64().unwrap();
+            let (from, asked) = (from.to_owned(), asked.to_string());
+            world.send(tab, Event::Data { from, asked });
+            pump(cx, on);
+            let answer = page_answer(on, window, &world.fake(tab), call);
+            let answer = answer.strip_suffix(");").unwrap_or(&answer);
+            serde_json::from_str::<Value>(answer).unwrap()
         };
-        let (from, asked) = (from.to_owned(), asked.to_string());
-        world.send(tab, Event::Data { from, asked });
-        pump(cx, on);
-        let answer = page_answer(on, window, &world.fake(tab), call);
-        let answer = answer.strip_suffix(");").unwrap_or(&answer);
-        serde_json::from_str::<Value>(answer).unwrap()
+    let keep =
+        |cx: &mut TestAppContext, on: &mut TestAppContext, tab: u64, call: u64, draft: Value| {
+            let asked = json!({"id": call, "name": "direct_draft", "args": {"draft": draft}});
+            send(cx, on, tab, &edit, asked)
+        };
+    let read = |cx: &mut TestAppContext,
+                on: &mut TestAppContext,
+                tab: u64,
+                from: &str,
+                call: u64,
+                at: i64| {
+        let shown = json!([{"id": made, "nth": 0, "at": at}]);
+        let asked = json!({"id": call, "name": "direct_draft_read", "args": {"areas": shown}});
+        send(cx, on, tab, from, asked)
     };
+    let area = |html: &str| json!({"id": made, "nth": 0, "at": 7, "html": html});
+    let typed = area("<p>どこで生れたか</p>");
+    let draft = json!({"areas": [typed], "fresh": false});
+    let back = json!({"ok": {"areas": [typed], "rest": [], "stale": false}});
 
     let tab = open(cx, &mut on);
     moved(cx, &mut on, tab, &edit);
     assert_eq!(
-        ask(cx, &mut on, tab, &edit, 1, None),
-        json!({"ok": null}),
-        "{spot:?}"
-    );
-    let typed = json!("どこで生れたか");
-    assert_eq!(
-        ask(cx, &mut on, tab, &edit, 2, Some(typed.clone())),
+        read(cx, &mut on, tab, &edit, 1, 7),
         json!({"ok": null}),
         "{spot:?}"
     );
     assert_eq!(
-        ask(cx, &mut on, tab, &edit, 3, None),
-        json!({"ok": typed}),
+        keep(cx, &mut on, tab, 2, draft.clone()),
+        json!({"ok": null}),
         "{spot:?}"
     );
+    assert_eq!(read(cx, &mut on, tab, &edit, 3, 7), back, "{spot:?}");
     moved(cx, &mut on, tab, &edit);
-    assert_eq!(
-        ask(cx, &mut on, tab, &edit, 4, None),
-        json!({"ok": typed}),
-        "{spot:?}"
-    );
-    let outside = ask(cx, &mut on, tab, &url, 5, None);
+    assert_eq!(read(cx, &mut on, tab, &edit, 4, 7), back, "{spot:?}");
+    let outside = read(cx, &mut on, tab, &url, 5, 7);
     assert!(outside["error"].is_string(), "{spot:?}: {outside}");
     assert_eq!(
         artifact_body(cx, &made).as_deref(),
@@ -4126,49 +4129,65 @@ fn what_is_being_written_on_a_page_stays_with_its_tab_here(
     assert_ne!(beside, tab, "{spot:?}");
     moved(cx, &mut on, beside, &edit);
     assert_eq!(
-        ask(cx, &mut on, beside, &edit, 6, None),
+        read(cx, &mut on, beside, &edit, 6, 7),
         json!({"ok": null}),
         "{spot:?}"
     );
+    let other = json!({"areas": [area("<p>とんと見当がつかぬ</p>")], "fresh": false});
     assert_eq!(
-        ask(
-            cx,
-            &mut on,
-            beside,
-            &edit,
-            7,
-            Some(json!("とんと見当がつかぬ"))
-        ),
+        keep(cx, &mut on, beside, 7, other),
         json!({"ok": null}),
         "{spot:?}"
     );
     click(&mut on, window, ("browser-tab", tab as usize));
     pump(cx, &mut on);
+    assert_eq!(read(cx, &mut on, tab, &edit, 8, 7), back, "{spot:?}");
+
+    let stale = json!({"ok": {"areas": [typed], "rest": [], "stale": true}});
+    assert_eq!(read(cx, &mut on, tab, &edit, 9, 8), stale, "{spot:?}");
+    assert_eq!(read(cx, &mut on, tab, &edit, 10, 8), stale, "{spot:?}");
+    let fresh = json!({"areas": [typed], "fresh": true});
     assert_eq!(
-        ask(cx, &mut on, tab, &edit, 8, None),
-        json!({"ok": typed}),
-        "{spot:?}"
-    );
-    assert_eq!(
-        ask(cx, &mut on, tab, &edit, 9, Some(Value::Null)),
+        keep(cx, &mut on, tab, 11, fresh),
         json!({"ok": null}),
         "{spot:?}"
     );
     assert_eq!(
-        ask(cx, &mut on, tab, &edit, 10, None),
+        read(cx, &mut on, tab, &edit, 12, 8),
+        json!({"ok": {"areas": [null], "rest": [], "stale": false}}),
+        "{spot:?}"
+    );
+    assert_eq!(
+        read(cx, &mut on, tab, &edit, 13, 8),
         json!({"ok": null}),
         "{spot:?}"
     );
 
     assert_eq!(
-        ask(cx, &mut on, tab, &edit, 11, Some(typed.clone())),
+        keep(cx, &mut on, tab, 14, draft.clone()),
+        json!({"ok": null}),
+        "{spot:?}"
+    );
+    assert_eq!(
+        keep(cx, &mut on, tab, 15, Value::Null),
+        json!({"ok": null}),
+        "{spot:?}"
+    );
+    assert_eq!(
+        read(cx, &mut on, tab, &edit, 16, 7),
+        json!({"ok": null}),
+        "{spot:?}"
+    );
+
+    assert_eq!(
+        keep(cx, &mut on, tab, 17, draft.clone()),
         json!({"ok": null}),
         "{spot:?}"
     );
     moved(cx, &mut on, tab, &url);
     moved(cx, &mut on, tab, &edit);
     assert_eq!(
-        ask(cx, &mut on, tab, &edit, 12, None),
+        read(cx, &mut on, tab, &edit, 18, 7),
         json!({"ok": null}),
         "{spot:?}"
     );
