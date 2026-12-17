@@ -8313,6 +8313,58 @@ every_place!(
     composes_a_page_and_fixes_its_markdown_here
 );
 
+fn gives_the_bot_the_artifact_the_user_rewrote_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    world.reply(tool_reply(
+        "f1",
+        "create_artifact",
+        json!({"title": "q7xk2mvp", "kind": "markdown", "content": "# 吾輩は猫である。"}),
+    ));
+    world.say_back("名前はまだ無い。");
+    say_here(cx, &here, "どこで生れたか");
+    until_here(cx, &here, "とんと見当がつかぬ。", |s| {
+        s.pending.is_none() && !s.busy && s.items.len() >= 3
+    });
+    let made = cx.update(|cx| {
+        let all = db::shared(cx).read(cx).store.artifacts().unwrap();
+        all.iter()
+            .find(|a| a.title == "q7xk2mvp")
+            .unwrap()
+            .id
+            .clone()
+    });
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            let patch = malakt_core::artifact::Patch {
+                body: Some("# 何でも薄暗い".into()),
+                ..Default::default()
+            };
+            db.store.update_artifact(&made, &patch).unwrap();
+        })
+    });
+
+    let before = world.sent_count();
+    world.say_back("じめじめした所で");
+    say_here(cx, &here, "ニャーニャー泣いていた");
+    until_here(cx, &here, "事だけは記憶している", |s| {
+        s.pending.is_none() && !s.busy && world.sent_count() > before
+    });
+    let sent = world.sent.lock().unwrap();
+    let head = "書き換えられたアーティファクト";
+    assert!(
+        !sent[before - 1]["messages"].to_string().contains(head),
+        "{spot:?}"
+    );
+    let asked = sent.last().unwrap()["messages"].to_string();
+    assert!(asked.contains(head), "{spot:?}: {asked}");
+    assert!(asked.contains("# 何でも薄暗い"), "{spot:?}: {asked}");
+}
+every_place!(
+    every_place_gives_the_bot_the_artifact_the_user_rewrote,
+    gives_the_bot_the_artifact_the_user_rewrote_here
+);
+
 fn asks_which_framework_shows_the_markdown_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.a.id.clone());

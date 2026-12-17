@@ -8,6 +8,7 @@ pub mod cursor;
 pub mod files;
 pub mod forge;
 pub mod forge_watch;
+pub mod fresh;
 pub mod github;
 pub mod http;
 pub mod keys;
