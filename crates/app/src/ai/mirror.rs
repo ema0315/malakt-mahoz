@@ -147,6 +147,10 @@ pub enum Cmd {
         text: String,
         place: String,
     },
+    SendNow {
+        text: String,
+        place: String,
+    },
     SetArrange {
         on: bool,
     },
@@ -227,6 +231,9 @@ pub enum Cmd {
         ix: usize,
     },
     WaitingBack {
+        ix: usize,
+    },
+    WaitingNow {
         ix: usize,
     },
     WaitingToParallel {
@@ -953,6 +960,9 @@ impl ipc::Shared for Session {
             Cmd::Send { text, place } => {
                 self.send(&text, place, cx);
             }
+            Cmd::SendNow { text, place } => {
+                self.send_now(&text, place, cx);
+            }
             Cmd::SetArrange { on } => self.set_arrange(on, cx),
             Cmd::SetAutoRun { on } => self.set_auto_run(on, cx),
             Cmd::SetBot { id } => self.set_bot(&id, cx),
@@ -982,6 +992,7 @@ impl ipc::Shared for Session {
             Cmd::UndoTrack { id } => self.undo_track(&id, cx),
             Cmd::Unqueue { ix } => self.unqueue(ix, cx),
             Cmd::WaitingBack { ix } => self.waiting_back(ix, cx),
+            Cmd::WaitingNow { ix } => self.waiting_now(ix, cx),
             Cmd::WaitingToParallel { ix } => self.waiting_to_parallel(ix, cx),
             Cmd::SetError { error } => self.set_error(error, cx),
             Cmd::PutShell { place, of } => self.put_shell(place, of, cx),
