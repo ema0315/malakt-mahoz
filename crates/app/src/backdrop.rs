@@ -454,15 +454,34 @@ pub const SHADOW_WIDTH: f32 = 1.5;
 pub const SHADOW_BLUR: f32 = 1.5;
 
 pub fn halo(bot: &AiBot, cx: &App) -> TextHalo {
-    let shadow = bot.scene().shadow.unwrap_or_default();
+    let scene = bot.scene();
+    let shadow = scene.shadow.unwrap_or_default();
     let color = shadow
         .color
+        .or(scene.text.map(opposite))
         .map_or(cx.theme().background, |hex| rgb(hex).into());
     TextHalo {
         color: color.alpha(shadow.alpha.unwrap_or(SHADOW_ALPHA).clamp(0., 1.)),
         solid: shadow.width.unwrap_or(SHADOW_WIDTH).max(0.),
         blur: shadow.blur.unwrap_or(SHADOW_BLUR).max(0.),
     }
+}
+
+pub fn opposite(text: u32) -> u32 {
+    if Hsla::from(rgb(text)).l > 0.5 {
+        0x000000
+    } else {
+        0xffffff
+    }
+}
+
+pub fn ink(bot: &AiBot, cx: &App) -> Option<TextInk> {
+    let theme = cx.theme();
+    bot.scene().text.map(|hex| TextInk {
+        color: rgb(hex).into(),
+        ground: theme.background,
+        text: theme.foreground,
+    })
 }
 
 pub fn layer(bot: &AiBot, viewport: Size<Pixels>, cx: &App) -> Option<AnyElement> {

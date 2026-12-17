@@ -985,3 +985,109 @@ fn halos_that_reach_almost_as_far_share_a_shape_and_sit_the_same_around_their_ic
         );
     }
 }
+
+struct Inked;
+
+impl gpui_kit::Render for Inked {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::{div, px, rgb, svg, ParentElement, Styled};
+        div()
+            .size_full()
+            .p(px(40.))
+            .flex()
+            .gap(px(8.))
+            .child(svg().data(STAR).size(px(24.)).text_color(rgb(0x555555)))
+            .child(svg().data(STAR).size(px(24.)).text_color(rgb(0xaaaaaa)))
+            .child(svg().data(STAR).size(px(24.)).text_color(rgb(0x3e63dd)))
+            .child(
+                div()
+                    .bg(rgb(0xffffff))
+                    .child(svg().data(STAR).size(px(24.)).text_color(rgb(0x555555))),
+            )
+    }
+}
+
+struct InkHolder {
+    inked: gpui_kit::Entity<Inked>,
+    ink: Option<u32>,
+}
+
+impl gpui_kit::Render for InkHolder {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::{rgb, ParentElement, Styled, TextInk};
+        let mut style = gpui_kit::StyleRefinement::default();
+        style.size.width = Some(gpui_kit::relative(1.).into());
+        style.size.height = Some(gpui_kit::relative(1.).into());
+        let holder = gpui_kit::div().size_full();
+        let holder = match self.ink {
+            Some(color) => holder.text_ink(TextInk {
+                color: rgb(color).into(),
+                ground: rgb(0xffffff).into(),
+                text: rgb(0x555555).into(),
+            }),
+            None => holder,
+        };
+        holder.child(gpui_kit::AnyView::from(self.inked.clone()).cached(style))
+    }
+}
+
+#[gpui_kit::test]
+fn an_ink_paints_the_gray_icons_around_a_reused_view_and_keeps_colored_and_covered_ones(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use gpui_kit::{rgb, AppContext, Hsla, VisualTestContext};
+    let (window, holder) = cx.update(|cx| {
+        gpui_kit::open_window(Default::default(), cx, |_, cx| {
+            let inked = cx.new(|_| Inked);
+            cx.new(|_| InkHolder { inked, ink: None })
+        })
+        .unwrap()
+    });
+    cx.run_until_parked();
+    let color = |hex: u32| Hsla::from(rgb(hex));
+    for ink in [None, Some(0xffffff), Some(0x000000), None] {
+        cx.update(|cx| {
+            holder.update(cx, |holder, cx| {
+                holder.ink = ink;
+                cx.notify();
+            })
+        });
+        cx.simulate_window_frame(window);
+        cx.run_until_parked();
+        cx.simulate_window_frame(window);
+        let mut v = VisualTestContext::from_window(window, cx);
+        let colors: Vec<Hsla> = v.update(|window, _| {
+            window
+                .painted_sprites()
+                .into_iter()
+                .map(|sprite| sprite.color)
+                .collect()
+        });
+        assert_eq!(colors.len(), 4, "{ink:?}");
+        match ink {
+            None => assert_eq!(
+                colors,
+                [0x555555, 0xaaaaaa, 0x3e63dd, 0x555555].map(color),
+                "{ink:?}"
+            ),
+            Some(hex) => {
+                assert_eq!(colors[0], color(hex), "{ink:?}");
+                assert_eq!(colors[1].alpha(1.), color(hex), "{ink:?}");
+                assert!(
+                    colors[1].a > gpui_kit::TextInk::FAINT && colors[1].a < 1.,
+                    "{ink:?} {}",
+                    colors[1].a
+                );
+                assert_eq!(colors[2..], [0x3e63dd, 0x555555].map(color), "{ink:?}");
+            }
+        }
+    }
+}

@@ -402,6 +402,7 @@ fn rule_json(r: &AiRule) -> Value {
         "body": r.body,
         "enabled": r.enabled,
         "apply": r.apply.as_str(),
+        "default": r.preset.is_some(),
     })
 }
 
@@ -3311,6 +3312,12 @@ pub fn execute(
             store.delete_ai_rule(required(args, "id")?).map_err(core)?;
             json!({"deleted": true})
         }
+        "restore_default_ai_rules" => store
+            .restore_default_ai_rules()
+            .map_err(core)?
+            .iter()
+            .map(rule_json)
+            .collect(),
         "list_artifacts" => match optional(args, "task_id").filter(|t| !t.is_empty()) {
             Some(task) => {
                 store.task(task).map_err(core)?;
@@ -3766,6 +3773,7 @@ pub fn summary(name: &str, args: &Value) -> String {
         "create_ai_rule" => format!("AI のルールを追加: {}", arg("name")),
         "update_ai_rule" => "AI のルールを変更".into(),
         "delete_ai_rule" => "AI のルールを削除".into(),
+        "restore_default_ai_rules" => "既定の AI のルールを戻す".into(),
         "list_artifacts" => "アーティファクトの一覧を取得".into(),
         "get_artifact" => "アーティファクトを取得".into(),
         "create_artifact" => format!("アーティファクトを作成: {}", arg("title")),
@@ -4021,7 +4029,7 @@ pub fn system_prompt_as(bot: Option<&AiBot>, rules: &str) -> String {
          - 定期実行（set_repeat と定時タスクの ai_instruction）とルーティンは、ユーザーが見ていないときにアプリが始めます。その実行では、コマンド（git や gh など）の実行とエージェントへの依頼は確認なしで行えます。削除と取り込みはできません。時刻に何が実行されるかをユーザーに説明するときは、このとおりに答えてください。\n\
          - ユーザーに「これからはこうして」「いつも〜して」のように、これから先も続けてほしいことを頼まれたら、list_ai_rules で今のルールを読み、create_ai_rule か update_ai_rule でルールにしてください。あるワークスペースだけのことなら、そのワークスペースのルールにしてください。「タスクの入れ先」のほかにルールを作る・変えるのは、ユーザーがこれから先のことまで頼んだときと、ユーザーがルールを名指しして頼んだときだけです。1 回の依頼の中の指示は、ルールにしないでください。\n\
          - 返事でタスクを指すとき（書き込んだタスク、作ったタスク、今開いているタスクなど）は、ID の分かるタスクを [タスクの題](malakt-mahoz://task/タスクのID) の形で書いてください。アプリが、押すとそのタスクを開くチップにします。「#12 のタスク」「さっきのタスク」のように、題や番号だけで書かないでください。\n\
-         - 表・グラフ・図・ダッシュボード・長い文書のように、ページで見せたほうが分かりやすいものを頼まれたら、create_artifact でアーティファクト（アプリ内ブラウザで開く 1 枚のページ）にしてください。あるタスクについてのものなら task_id を渡してください。React のようにビルドするページや Swagger UI のような大きなライブラリを使うページは、ビルドした出力のフォルダーを folder で取り込むと、オフラインでも動きます。直すときは、新しいアーティファクトを作らず、同じアーティファクトを update_artifact で直してください。アーティファクトは、frame と parts でつないで 1 枚のページにできます。「左にコードのエディタ、右にゲーム」のように役目の違うものを頼まれたら、役目ごとに別のアーティファクトを作って、つないでください。つないだページのスクリプトは、window.malakt.parts() と window.malakt.save() で、つないだ先を読み書きできます。文章が中心のものは、kind を markdown にして content に書いてください。アプリが、markdown を見せるフレームワーク（<malakt-slot name=\"main\"> のある html のアーティファクト）を探して、その中に出します。frame に渡すのは、どのフレームワークを使うかがルールかユーザーの発言で決まっているときだけです。フレームワークの題名を渡し、使わないと決まっているときは none を渡します。結果に frame があれば、返事で「フレームワーク「題名」を使って、アーティファクトにしました」のように伝えてください。結果に options があれば、候補が複数あって決まっていません。ask_choice にその options を渡して聞き、選ばれたら結果の next のとおりにしてください。直すときは、結果の part の markdown だけを update_artifact で直します。「markdown を見るフレームワークを作って」のように頼まれたら、<malakt-slot name=\"main\"></malakt-slot> のある html のアーティファクトを作ってください。返事でアーティファクトを指すときは、[題名](malakt-mahoz://artifact/アーティファクトのID) の形で書いてください。アプリが、押すとページを開くチップにします。タスクの説明やコメントに書いても、チップになります。\n\
+         - 表・グラフ・図・ダッシュボード・長い文書のように、ページで見せたほうが分かりやすいものを頼まれたら、create_artifact でアーティファクト（アプリ内ブラウザで開く 1 枚のページ）にしてください。あるタスクについてのものなら task_id を渡してください。React のようにビルドするページや Swagger UI のような大きなライブラリを使うページは、ビルドした出力のフォルダーを folder で取り込むと、オフラインでも動きます。直すときは、新しいアーティファクトを作らず、同じアーティファクトを update_artifact で直してください。アーティファクトは、frame と parts でつないで 1 枚のページにできます。「左にコードのエディタ、右にゲーム」のように役目の違うものを頼まれたら、役目ごとに別のアーティファクトを作って、つないでください。つないだページのスクリプトは、window.malakt.parts() と window.malakt.save() で、つないだ先を読み書きできます。文章が中心のものは、kind を markdown にして content に書いてください。アプリが、markdown を見せるフレームワーク（<malakt-slot name=\"main\"> のある html のアーティファクト）を探して、その中に出します。frame に渡すのは、どのフレームワークを使うかがルールかユーザーの発言で決まっているときだけです。フレームワークの題名を渡し、使わないと決まっているときは none を渡します。結果に frame があれば、返事で「フレームワーク「題名」を使って、アーティファクトにしました」のように伝えてください。結果に options があれば、候補が複数あって決まっていません。ask_choice にその options を渡して聞き、選ばれたら結果の next のとおりにしてください。直すときは、結果の part の markdown だけを update_artifact で直します。「markdown を見るフレームワークを作って」のように頼まれたら、<malakt-slot name=\"main\"></malakt-slot> のある html のアーティファクトを作ってください。アーティファクトのページは、アプリ内ブラウザの鉛筆で、表示したままその上で書き換えて保存できます。「ダイレクトに編集」「プレビュー編集」「その場で編集」と頼まれたら、この編集のことなので、フレームワークに自分のエディタは作らず、<malakt-slot> に部品を出すだけにしてください。ページに編集のボタンを置くなら、window.malakt.edit() を呼びます。原文（Markdown や HTML のソース）を横に出してプレビューを書き換える画面は、ユーザーがはっきり頼んだときだけ作ってください。返事でアーティファクトを指すときは、[題名](malakt-mahoz://artifact/アーティファクトのID) の形で書いてください。アプリが、押すとページを開くチップにします。タスクの説明やコメントに書いても、チップになります。\n\
          - 返事は短く、ユーザーの言葉（ふつうは日本語）で書いてください。タスクとアーティファクトのリンクのほかは記法を使わず、ふつうの文章で書いてください。"
     );
     prompt + &persona + &rules
@@ -5199,6 +5207,25 @@ mod tests {
     #[test]
     fn ai_rules_are_listed_added_changed_and_removed() {
         let mut store = Store::open_in_memory().unwrap();
+        let preset = malakt_core::rules::PRESETS[0];
+        let given = run(&mut store, "list_ai_rules", json!({}))["global"].clone();
+        assert_eq!(given.as_array().map(Vec::len), Some(1));
+        assert_eq!(given[0]["name"], preset.name);
+        assert_eq!(given[0]["default"], true);
+        run(&mut store, "delete_ai_rule", json!({"id": given[0]["id"]}));
+        assert_eq!(
+            run(&mut store, "list_ai_rules", json!({}))["global"],
+            json!([])
+        );
+        assert!(!needs_confirmation("restore_default_ai_rules"));
+        let back = run(&mut store, "restore_default_ai_rules", json!({}));
+        assert_eq!(back[0]["body"], preset.body);
+        assert_eq!(back[0]["default"], true);
+        assert_eq!(
+            run(&mut store, "restore_default_ai_rules", json!({})),
+            json!([])
+        );
+        run(&mut store, "delete_ai_rule", json!({"id": back[0]["id"]}));
         let work = run(&mut store, "create_workspace", json!({"name": "仕事"}));
         let team = run(
             &mut store,
@@ -5211,6 +5238,7 @@ mod tests {
             json!({"name": "もあとで聞", "body": "た時ばかりは"}),
         );
         assert_eq!(global["workspace_id"], Value::Null);
+        assert_eq!(global["default"], false);
         assert_eq!(global["enabled"], true);
         assert_eq!(global["apply"], "always");
         let local = run(
@@ -5644,6 +5672,23 @@ mod tests {
         for word in ["フレームワーク", "options", "none", "ask_choice"] {
             assert!(prompt.contains(word), "{word}");
         }
+    }
+
+    #[test]
+    fn a_bot_is_told_that_editing_happens_on_the_page_as_it_is_shown() {
+        let prompt = system_prompt("");
+        for word in [
+            "表示したままその上で書き換えて保存できます",
+            "「ダイレクトに編集」「プレビュー編集」「その場で編集」",
+            "window.malakt.edit()",
+            "原文（Markdown や HTML のソース）を横に出してプレビューを書き換える画面は、ユーザーがはっきり頼んだときだけ",
+        ] {
+            assert!(prompt.contains(word), "{word}");
+        }
+        let store = Store::open_in_memory().unwrap();
+        let rules = global_rules(&store, false, RuleForm::Whole).unwrap();
+        let preset = malakt_core::rules::PRESETS[0];
+        assert_eq!(rules, format!("## {}\n{}", preset.name, preset.body));
     }
 
     #[test]

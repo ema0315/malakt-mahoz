@@ -23,7 +23,6 @@ use crate::render::{app_icon, col, row};
 use crate::shadow::{Elevate, Elevation};
 use crate::term::{self, Terms};
 
-pub mod edit;
 pub(crate) mod remote;
 pub mod translate;
 
@@ -305,7 +304,6 @@ pub trait Engine {
         done: Box<dyn Fn(bool) + Send + 'static>,
     ) -> Result<(), String>;
     fn move_into(&self, window: &mut Window) -> Result<(), String>;
-    fn show_unsaved(&self, bodies: Vec<(String, String)>) -> Result<(), String>;
 }
 
 pub struct Setup {
@@ -423,9 +421,9 @@ pub struct Page {
     pub(crate) popup_window: Option<AnyWindowHandle>,
     pub(crate) reader: Option<Instant>,
     pub(crate) artifact_at: Option<(String, Option<i64>)>,
-    pub edit: Option<edit::PageEdit>,
     rereading: bool,
     untitled: bool,
+    draft: Option<String>,
     pub(crate) engine: Option<Rc<dyn Engine>>,
     pub(crate) opened: Option<u64>,
     pub(crate) window: Option<WindowId>,
@@ -491,8 +489,6 @@ pub struct PageShown {
     #[serde(default)]
     opened: Option<u64>,
     #[serde(default)]
-    edit: Option<edit::PageEdit>,
-    #[serde(default)]
     rereading: bool,
 }
 
@@ -518,7 +514,6 @@ impl Page {
                     .map(|_| (0, self.wanted || self.engine.is_none())),
             },
             opened: self.opened,
-            edit: self.edit.clone(),
             rereading: self.rereading,
         })
     }
@@ -540,10 +535,7 @@ impl Page {
         self.engine.is_none() && self.held.is_some_and(|(at, shown)| at != me && shown)
     }
 
-    fn take(&mut self, shown: PageShown) -> bool {
-        let rewritten =
-            edit::unsaved_of(self.edit.as_ref()) != edit::unsaved_of(shown.edit.as_ref());
-        self.edit = shown.edit;
+    fn take(&mut self, shown: PageShown) {
         self.rereading = shown.rereading;
         self.url = shown.url;
         self.title = shown.title;
@@ -558,7 +550,6 @@ impl Page {
         self.find_missing = shown.find_missing;
         self.held = shown.held;
         self.opened = shown.opened;
-        rewritten
     }
 
     fn new(id: u64, url: String) -> Self {
@@ -575,9 +566,9 @@ impl Page {
             popup_window: None,
             reader: None,
             artifact_at: None,
-            edit: None,
             rereading: false,
             untitled: false,
+            draft: None,
             engine: None,
             opened: None,
             window: None,
@@ -852,10 +843,7 @@ impl Terms {
                     Page::new(shown.id, shown.url.clone())
                 }
             };
-            let rewritten = page.take(shown);
-            if rewritten {
-                self.rewritten_pages.push((page.id, true));
-            }
+            page.take(shown);
             self.pages.push(page);
         }
         for gone in old {
@@ -1168,6 +1156,18 @@ impl Terms {
         cx.notify();
     }
 
+    pub fn edit_page(&mut self, id: u64, cx: &mut Context<Self>) {
+        if self.ask_owner(cx, || term::mirror::Cmd::EditPage { id }) {
+            return;
+        }
+        let Some(engine) = self.page(id).and_then(|page| page.engine.clone()) else {
+            return;
+        };
+        if let Err(error) = engine.eval(crate::artifact_direct::TOGGLE, Box::new(|_| {})) {
+            self.fail(format!("編集を開けませんでした: {error}"), cx);
+        }
+    }
+
     pub fn translate_page(&mut self, id: u64, cx: &mut Context<Self>) {
         let Some(url) = self.page(id).map(|p| p.url.clone()) else {
             return;
@@ -1281,16 +1281,23 @@ impl Terms {
         let script = if let Some((call, text)) = crate::artifact::copy_asked(asked) {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
             Some(crate::artifact::copied(call))
+        } else if let Some((call, draft)) = crate::artifact::draft_asked(asked, from) {
+            let Some(page) = self.page_mut(id) else {
+                return;
+            };
+            if let crate::artifact::Draft::Keep(text) = draft {
+                page.draft = text;
+                Some(crate::artifact::draft_answer(call, None))
+            } else {
+                Some(crate::artifact::draft_answer(call, page.draft.as_deref()))
+            }
         } else {
             let Some(shared) = cx.try_global::<crate::db::Shared>().map(|s| s.0.clone()) else {
                 return;
             };
-            let Some(shown) = crate::artifact::id_in(from) else {
-                return;
-            };
             let answer = shared.update(cx, |db, cx| {
                 let unlocked = db.unlocked;
-                let answer = crate::artifact::answer(asked, &shown, &mut db.store, unlocked);
+                let answer = crate::artifact::answer(asked, from, &mut db.store, unlocked);
                 let wrote = answer.as_ref().map(|answer| answer.wrote);
                 if wrote.is_some_and(|wrote| wrote != crate::artifact::Wrote::Nothing) {
                     cx.notify();
@@ -1891,12 +1898,11 @@ impl Terms {
         if self.remote {
             return;
         }
-        let urls: Vec<&str> = self
+        let urls: Vec<std::borrow::Cow<str>> = self
             .pages
             .iter()
-            .filter(|p| !p.popup)
-            .map(|p| p.url.as_str())
-            .filter(|url| *url != BLANK && opens_inside(url))
+            .filter(|p| !p.popup && p.url != BLANK && opens_inside(&p.url))
+            .map(|p| crate::artifact::shown_url(&p.url))
             .collect();
         let value = (!urls.is_empty()).then(|| json!(urls).to_string());
         let tasks: Vec<Option<&str>> = self
@@ -2041,7 +2047,9 @@ impl Terms {
                     }
                 };
                 let before = page.artifact_at.replace(now.clone());
-                if before.is_some_and(|before| before != now) {
+                if before.is_some_and(|before| before != now)
+                    && !crate::artifact::editing(&page.url)
+                {
                     if let Some(engine) = page.engine.clone() {
                         page.forget_shot();
                         if let Err(e) = engine.reload() {
@@ -2368,6 +2376,9 @@ impl Terms {
                 untitled = done && page.untitled;
                 if !url.is_empty() {
                     page.url = url;
+                    if !crate::artifact::editing(&page.url) {
+                        page.draft = None;
+                    }
                 }
                 if done && catching {
                     if let Some(engine) = &page.engine {
@@ -2739,7 +2750,6 @@ impl Terms {
                     page.loading = true;
                     engine.load(&url).err().map(|e| (url, e))
                 });
-                let unsaved = engine.show_unsaved(edit::shown_unsaved(page)).err();
                 page.engine = Some(engine);
                 cx.defer(crate::extensions::check);
                 page.rounded = None;
@@ -2750,9 +2760,6 @@ impl Terms {
                 self.ask_owner(cx, || term::mirror::Cmd::Hosted { page: id, gen });
                 if let Some((url, error)) = failed {
                     self.fail(format!("{url} を開けませんでした: {error}"), cx);
-                }
-                if let Some(error) = unsaved {
-                    self.fail(format!("書いた中身をページに出せませんでした: {error}"), cx);
                 }
             }
             Some(Err(e)) => {
@@ -3261,7 +3268,6 @@ pub struct BrowserPane {
     side_task: Option<String>,
     side_resize: Option<(f32, f32)>,
     width: Rc<Cell<Pixels>>,
-    edit: edit::EditBox,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -3321,7 +3327,6 @@ impl BrowserPane {
             side_task: None,
             side_resize: None,
             width: Rc::new(Cell::new(Pixels::ZERO)),
-            edit: edit::EditBox::new(window, cx),
             _subscriptions: subscriptions,
         }
     }
@@ -3656,7 +3661,7 @@ fn bar_text(url: &str) -> String {
     if url == BLANK {
         String::new()
     } else {
-        url.to_owned()
+        crate::artifact::shown_url(url).into_owned()
     }
 }
 
@@ -4958,7 +4963,7 @@ impl Render for BrowserPane {
         let side_on = self.terms.read(cx).task_side;
         let has_task = task.is_some();
         self.sync_side(task.filter(|_| side_on), window, cx);
-        let editing = self.sync_edit(id, &url, window, cx);
+        let editing = crate::artifact::editing(&url);
         if page_focused && !elsewhere && !self.focus.is_focused(window) {
             self.leave_bar(window, cx);
             window.focus(&self.focus, cx);
@@ -5101,12 +5106,12 @@ impl Render for BrowserPane {
                     }),
                 )
             }))
-            .children(crate::artifact::id_in(&url).map(|artifact| {
+            .children(crate::artifact::id_in(&url).map(|_| {
                 feel::gloss(
                     tool("browser-artifact-edit", "pencil", "編集")
-                        .selected(editing.is_some())
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.toggle_edit(id, &artifact, window, cx)
+                        .selected(editing)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.terms.update(cx, |terms, cx| terms.edit_page(id, cx))
                         })),
                 )
             }))
@@ -5217,32 +5222,6 @@ impl Render for BrowserPane {
                 .child(page_view(id, shot, theme.background))
                 .child(self.print.clone())
                 .into_any_element()
-        };
-        let body = match &editing {
-            Some(editing) => {
-                let stacked =
-                    self.width.get() / crate::UI_SCALE < gpui_kit::px(edit::STACKED_UNDER);
-                div()
-                    .flex()
-                    .when(stacked, |d| d.flex_col())
-                    .when(!stacked, |d| d.flex_row())
-                    .flex_1()
-                    .min_h_0()
-                    .min_w_0()
-                    .child(self.edit_panel(id, editing, stacked, cx))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .flex_basis(gpui_kit::px(0.))
-                            .min_w_0()
-                            .min_h_0()
-                            .child(body),
-                    )
-                    .into_any_element()
-            }
-            None => body,
         };
         let root = div()
             .id("browser")

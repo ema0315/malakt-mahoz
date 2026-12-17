@@ -1039,8 +1039,14 @@ fn header_menu_locks_the_app(cx: &mut TestAppContext) {
 
     right_click_header(cx);
     ui(cx, window, |window, _| {
-        for label in ["ロックする", "新しいウィンドウ", "設定", "全画面", "閉じる"]
-        {
+        for label in [
+            "ロックする",
+            "新しいウィンドウ",
+            "設定",
+            "全画面",
+            "ウィンドウを閉じる",
+            "終了",
+        ] {
             assert!(window.try_find_by_label(label).is_some(), "{label} がない");
         }
     });
@@ -1063,7 +1069,8 @@ fn header_menu_locks_the_app(cx: &mut TestAppContext) {
 
     right_click_header(cx);
     ui(cx, window, |window, _| {
-        assert!(window.try_find_by_label("閉じる").is_some());
+        assert!(window.try_find_by_label("終了").is_some());
+        assert!(window.try_find_by_label("ウィンドウを閉じる").is_none());
         assert!(window.try_find_by_label("設定").is_none());
     });
     pick(cx, window, "ロックする");
@@ -8139,12 +8146,66 @@ fn header_spot(cx: &mut TestAppContext, window: AnyWindowHandle) -> Point<Pixels
     at.unwrap()
 }
 
-fn close_from_the_window_menu(cx: &mut TestAppContext, window: AnyWindowHandle, at: Point<Pixels>) {
+fn open_window_menu(cx: &mut TestAppContext, window: AnyWindowHandle, at: Point<Pixels>) {
     let mut v = gpui_kit::VisualTestContext::from_window(window, cx);
     v.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
     v.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
     v.run_until_parked();
-    pick(cx, window, "閉じる");
+}
+
+fn window_menu_has(cx: &mut TestAppContext, window: AnyWindowHandle, label: &str) -> bool {
+    let mut found = false;
+    ui(cx, window, |window, _| {
+        found = window.try_find_by_label(label).is_some();
+    });
+    found
+}
+
+fn close_from_the_window_menu(cx: &mut TestAppContext, window: AnyWindowHandle, at: Point<Pixels>) {
+    open_window_menu(cx, window, at);
+    pick(cx, window, "ウィンドウを閉じる");
+}
+
+fn quit_from_the_window_menu(cx: &mut TestAppContext, window: AnyWindowHandle, at: Point<Pixels>) {
+    open_window_menu(cx, window, at);
+    pick(cx, window, "終了");
+}
+
+#[gpui_kit::test]
+fn the_main_window_menu_offers_only_quit(cx: &mut TestAppContext) {
+    use malakt_mahoz::session;
+    start(cx);
+    cx.update(malakt_mahoz::quit_when_main_closes);
+    let (main, _) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    let (second, _) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| session::main_window(cx)), Some(main));
+
+    let in_main = header_spot(cx, main);
+    open_window_menu(cx, main, in_main);
+    assert!(window_menu_has(cx, main, "終了"));
+    assert!(!window_menu_has(cx, main, "ウィンドウを閉じる"));
+    press(cx, main, "escape");
+
+    let in_second = header_spot(cx, second);
+    open_window_menu(cx, second, in_second);
+    assert!(window_menu_has(cx, second, "終了"));
+    assert!(window_menu_has(cx, second, "ウィンドウを閉じる"));
+}
+
+#[gpui_kit::test]
+fn quit_in_the_window_menu_of_another_window_ends_the_app(cx: &mut TestAppContext) {
+    use malakt_mahoz::session;
+    start(cx);
+    cx.update(malakt_mahoz::quit_when_main_closes);
+    let (_main, _) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    let (second, _) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    cx.run_until_parked();
+    let in_second = header_spot(cx, second);
+
+    quit_from_the_window_menu(cx, second, in_second);
+    assert_eq!(cx.update(|cx| cx.windows().len()), 0);
+    assert!(cx.update(session::is_quitting));
 }
 
 fn os_close(cx: &mut TestAppContext, window: AnyWindowHandle) -> bool {
@@ -8159,7 +8220,7 @@ fn os_close(cx: &mut TestAppContext, window: AnyWindowHandle) -> bool {
 }
 
 #[gpui_kit::test]
-fn closing_any_window_from_its_menu_while_locked_closes_every_window(cx: &mut TestAppContext) {
+fn quitting_from_the_menu_while_locked_closes_every_window(cx: &mut TestAppContext) {
     use malakt_mahoz::session;
     start(cx);
     cx.update(malakt_mahoz::quit_when_main_closes);
@@ -8178,7 +8239,7 @@ fn closing_any_window_from_its_menu_while_locked_closes_every_window(cx: &mut Te
     enable_lock(cx);
     cx.update(db::lock_now);
     cx.run_until_parked();
-    close_from_the_window_menu(cx, second, in_second);
+    quit_from_the_window_menu(cx, second, in_second);
     assert_eq!(cx.update(|cx| cx.windows().len()), 0);
     assert!(cx.update(session::is_quitting));
     assert_eq!(cx.update(|cx| session::saved(cx)).len(), 2);
@@ -11209,7 +11270,7 @@ fn panes_split_evenly_and_come_back_to_even(cx: &mut TestAppContext) {
     v.simulate_mouse_up(at.unwrap(), MouseButton::Right, Modifiers::default());
     v.run_until_parked();
     ui(cx, window, |window, _| {
-        assert!(window.try_find_by_label("閉じる").is_some());
+        assert!(window.try_find_by_label("ウィンドウを閉じる").is_some());
         assert!(window.try_find_by_label("幅を均等にする").is_none());
     });
 }

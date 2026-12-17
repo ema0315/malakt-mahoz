@@ -584,6 +584,7 @@ fn open_settings_do_not_overwrite_a_bot_changed_elsewhere(cx: &mut TestAppContex
                 BotPatch {
                     name: Some(name.clone()),
                     instructions: Some(text.clone()),
+                    background: Some(Some(format!("tint text:#{:06x}", n * 0x0f0f0f))),
                     ..Default::default()
                 },
             );
@@ -2200,6 +2201,37 @@ every_place!(
     shows_a_failure_in_one_short_line_here
 );
 
+fn sends_the_words_said_here_to_another_bot_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    world.reply(tool_reply(
+        "a1",
+        "ask_bot",
+        json!({"bot_id": world.b.id, "message": "一番獰悪な種族"}),
+    ));
+    world.say_back("煮て食う。");
+    world.say_back("話である。");
+    say_here(cx, &here, "どこで生れたか");
+    until_here(cx, &here, "とんと見当がつかぬ", |s| !s.busy);
+
+    let to_other = world
+        .sent
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|sent| sent["messages"].to_string())
+        .find(|m| m.contains("一番獰悪な種族") && m.contains("が送った指示"))
+        .unwrap_or_else(|| panic!("{spot:?}"));
+    assert!(
+        to_other.contains("ユーザーの発言は「どこで生れたか」"),
+        "{spot:?}: {to_other}"
+    );
+}
+every_place!(
+    every_place_sends_the_words_said_here_to_another_bot,
+    sends_the_words_said_here_to_another_bot_here
+);
+
 fn switches_its_bot_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());
@@ -2652,7 +2684,13 @@ fn shows_context_size_here(cx: &mut TestAppContext, spot: Spot) {
     );
     click_here(cx, &here, "ai-usage");
     wait_label_here(cx, &here, "コンテキスト 5.4K / 1M 1%", false, spot);
-    let parts = ["システムプロンプト", "ツール定義", "アプリの補足", "会話"];
+    let parts = [
+        "システムプロンプト",
+        "ルール",
+        "ツール定義",
+        "アプリの補足",
+        "会話",
+    ];
     assert_eq!(
         context_parts_here(cx, &here),
         (parts.len(), parts.map(String::from).to_vec()),
@@ -3977,6 +4015,48 @@ fn keeps_the_settings_inside_the_round_corners_here(cx: &mut TestAppContext, spo
 every_place!(
     every_place_keeps_the_settings_inside_the_round_corners,
     keeps_the_settings_inside_the_round_corners_here
+);
+
+fn keeps_the_usage_shell_inside_the_round_corners_here(cx: &mut TestAppContext, spot: Spot) {
+    use malakt_mahoz::theme::{self, Choice};
+    let world = start(cx);
+    sign_in_chatgpt_with_two_wsl_shells(cx, &world);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let on = here.cx(cx);
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(Provider::OpenAi, cx)));
+    until_here(cx, &here, "ChatGPT のサインイン", |s| {
+        s.on_chatgpt_plan()
+    });
+    click_here(cx, &here, "ai-menu");
+    pick_menu_item_here(cx, &here, "設定");
+    rest_here(cx, &here);
+    wait_label_here(cx, &here, "AI のタブと同じ（q7xk2mvp）", false, spot);
+    let mut on = here.cx(cx);
+    let window = here.window;
+    for chosen in [None, Some("wsl:h3nd8wzr")] {
+        on.update(|cx| {
+            malakt_mahoz::term::shared(cx)
+                .update(cx, |terms, cx| terms.set_usage_profile(chosen, cx))
+        });
+        cx.run_until_parked();
+        for choice in [Choice::Light, Choice::Dark] {
+            ui(&mut on, window, |window, cx| {
+                theme::set(choice, window, cx).unwrap()
+            });
+            settle_settings(&mut on, window);
+            assert!(found_here(cx, &here, "usage-shell-choice"), "{spot:?}");
+            round_corners_show_what_is_around(
+                &mut on,
+                window,
+                &format!("{spot:?} {chosen:?} {choice:?}"),
+            );
+        }
+    }
+}
+every_place!(
+    every_place_keeps_the_usage_shell_inside_the_round_corners,
+    keeps_the_usage_shell_inside_the_round_corners_here
 );
 
 fn streams_without_redrawing_the_rest_here(cx: &mut TestAppContext, spot: Spot) {
@@ -7143,6 +7223,113 @@ every_place!(
     a_text_shadow_changes_with_its_chips_only_behind_its_bot
 );
 
+fn a_text_color_changes_with_its_chips_only_behind_its_bot(cx: &mut TestAppContext, spot: Spot) {
+    use gpui_kit::component::ActiveTheme;
+    use gpui_kit::{rgb, Hsla, TextHalo, TextInk};
+    let world = start(cx);
+    let (a, b) = (world.a.id.clone(), world.b.id.clone());
+    let (left, right) = two_places(cx, &world, spot);
+    let saved = |cx: &mut TestAppContext, here: &Here, id: &str| {
+        let id = id.to_owned();
+        here.cx(cx).update(|cx| {
+            db::shared(cx)
+                .read(cx)
+                .store
+                .ai_bot(&id)
+                .unwrap()
+                .background
+        })
+    };
+    let looks = |cx: &mut TestAppContext, here: &Here, id: &str| {
+        let pills = bounds_here(cx, here, "ai-pick-model");
+        let input = bounds_here(cx, here, "ai-input");
+        let (inks, halos) = here
+            .cx(cx)
+            .update_window(here.window, |_, window, _| {
+                (window.text_inks(), window.text_halo_looks())
+            })
+            .unwrap();
+        assert!(inks.iter().all(|(text, _)| !input.intersects(text)), "{id}");
+        (
+            inks.into_iter()
+                .filter(|(text, _)| pills.contains(&text.center()))
+                .map(|(_, ink)| ink)
+                .collect::<Vec<_>>(),
+            halos
+                .into_iter()
+                .filter(|(text, _)| pills.contains(&text.center()))
+                .map(|(_, halo)| halo)
+                .collect::<Vec<_>>(),
+        )
+    };
+    click_here(cx, &right, "ai-empty-face");
+    assert!(
+        !found_here(cx, &right, ("ai-bot-text-color", 0usize)),
+        "{spot:?}"
+    );
+    click_here(cx, &right, ("ai-bot-backdrop", 1usize));
+    assert_eq!(saved(cx, &right, &b).as_deref(), Some("tint"), "{spot:?}");
+    let (inks, _) = looks(cx, &right, &b);
+    assert!(inks.is_empty(), "{spot:?} {inks:?}");
+
+    scroll_up_here(cx, &right, -160.);
+    for (ix, hex, around) in [(1usize, 0xffffff, 0x000000), (2, 0x000000, 0xffffff)] {
+        click_here(cx, &right, ("ai-bot-text-color", ix));
+        assert_eq!(
+            saved(cx, &right, &b),
+            Some(format!("tint text:#{hex:06x}")),
+            "{spot:?}"
+        );
+        let (theme_ground, theme_text) = right
+            .cx(cx)
+            .update(|cx| (cx.theme().background, cx.theme().foreground));
+        let (inks, halos) = looks(cx, &right, &b);
+        assert!(!inks.is_empty(), "{spot:?}");
+        for ink in &inks {
+            assert_eq!(
+                *ink,
+                TextInk {
+                    color: rgb(hex).into(),
+                    ground: theme_ground,
+                    text: theme_text,
+                },
+                "{spot:?}"
+            );
+            assert_eq!(ink.paint(theme_text), Hsla::from(rgb(hex)), "{spot:?}");
+        }
+        assert!(!halos.is_empty(), "{spot:?}");
+        assert!(
+            halos.iter().all(|halo| *halo
+                == TextHalo {
+                    color: rgb(around).into(),
+                    solid: 1.5,
+                    blur: 1.5,
+                }),
+            "{spot:?} {halos:?}"
+        );
+        assert_eq!(saved(cx, &left, &a), None, "{spot:?}");
+        let backdrop = bounds_here(cx, &right, "ai-backdrop");
+        let elsewhere: Vec<_> = left
+            .cx(cx)
+            .update_window(left.window, |_, window, _| window.text_inks())
+            .unwrap()
+            .into_iter()
+            .filter(|(text, _)| left.window != right.window || !backdrop.intersects(text))
+            .collect();
+        assert!(elsewhere.is_empty(), "{spot:?} {backdrop:?} {elsewhere:?}");
+    }
+
+    click_here(cx, &right, ("ai-bot-text-color", 0usize));
+    assert_eq!(saved(cx, &right, &b).as_deref(), Some("tint"), "{spot:?}");
+    let (inks, _) = looks(cx, &right, &b);
+    assert!(inks.is_empty(), "{spot:?} {inks:?}");
+    assert_eq!(read(cx, |s| s.error.clone()), None, "{spot:?}");
+}
+every_place!(
+    every_place_changes_the_text_color_only_behind_its_bot,
+    a_text_color_changes_with_its_chips_only_behind_its_bot
+);
+
 fn a_wide_text_shadow_stays_inside_the_round_corners_of_its_chips(
     cx: &mut TestAppContext,
     spot: Spot,
@@ -9697,6 +9884,117 @@ fn picks_the_ai_of_its_own_bot_in_the_settings_here(cx: &mut TestAppContext, spo
 every_place!(
     every_place_picks_the_ai_of_its_own_bot_in_the_settings,
     picks_the_ai_of_its_own_bot_in_the_settings_here
+);
+
+fn sign_in_chatgpt_with_two_wsl_shells(cx: &mut TestAppContext, world: &World) {
+    use malakt_mahoz::term;
+    let mut account = malakt_ai::chatgpt::Account::for_this_pc();
+    account.client_id = Some("oaiapp_app_test".into());
+    account.email = Some("qm9z4s7s@ij8nrifm.example".into());
+    account.refresh_token = Some("rt_test".into());
+    account.save(&*world.config.keys).unwrap();
+    let profiles: Vec<malakt_term::Profile> = ["q7xk2mvp", "h3nd8wzr"]
+        .iter()
+        .map(|distro| malakt_term::Profile {
+            id: format!("wsl:{distro}"),
+            name: (*distro).into(),
+            kind: malakt_term::profile::Kind::Wsl,
+            program: "wsl.exe".into(),
+            args: vec!["-d".into(), (*distro).into()],
+        })
+        .collect();
+    cx.update(|cx| {
+        term::shared(cx).update(cx, |terms, cx| {
+            terms.set_profiles(profiles, cx);
+            terms.set_ai_profile(Some("wsl:q7xk2mvp"), cx);
+        })
+    });
+}
+
+fn usage_shell_saved(cx: &mut TestAppContext) -> (Option<String>, Option<String>) {
+    cx.update(|cx| {
+        (
+            malakt_mahoz::term::shared(cx)
+                .read(cx)
+                .usage_profile
+                .clone(),
+            db::shared(cx)
+                .read(cx)
+                .store
+                .setting("ai.usage_shell")
+                .unwrap(),
+        )
+    })
+}
+
+fn picks_the_usage_shell_in_the_model_settings_here(cx: &mut TestAppContext, spot: Spot) {
+    use malakt_mahoz::term;
+    let world = start(cx);
+    sign_in_chatgpt_with_two_wsl_shells(cx, &world);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let on = here.cx(cx);
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(Provider::OpenAi, cx)));
+    until_here(cx, &here, "ChatGPT のサインイン", |s| {
+        s.on_chatgpt_plan()
+    });
+    click_here(cx, &here, "ai-menu");
+    pick_menu_item_here(cx, &here, "設定");
+    rest_here(cx, &here);
+    wait_label_here(cx, &here, "AI のタブと同じ（q7xk2mvp）", false, spot);
+    press_here(cx, &here, "escape");
+    rest_here(cx, &here);
+    assert!(!pane_flag(cx, &here, |p| p.settings_open), "{spot:?}");
+    assert_eq!(usage_shell_saved(cx), (None, None), "{spot:?}");
+    click_here(cx, &here, "ai-menu");
+    pick_menu_item_here(cx, &here, "設定");
+    rest_here(cx, &here);
+    wait_label_here(cx, &here, "AI のタブと同じ（q7xk2mvp）", false, spot);
+
+    click_here(cx, &here, "usage-shell-choice");
+    pick_menu_item_here(cx, &here, "h3nd8wzr");
+    rest_here(cx, &here);
+    cx.run_until_parked();
+    rest_here(cx, &here);
+    let chosen =
+        |cx: &mut TestAppContext| cx.update(|cx| term::shared(cx).read(cx).usage_profile.clone());
+    assert_eq!(chosen(cx).as_deref(), Some("wsl:h3nd8wzr"), "{spot:?}");
+    let seen = here
+        .cx(cx)
+        .update(|cx| term::shared(cx).read(cx).usage_profile.clone());
+    assert_eq!(seen.as_deref(), Some("wsl:h3nd8wzr"), "{spot:?}");
+    wait_label_here(cx, &here, "h3nd8wzr", false, spot);
+    assert_eq!(
+        cx.update(|cx| term::ai_shell(cx)).name(),
+        "q7xk2mvp",
+        "{spot:?}"
+    );
+
+    cx.update(|cx| {
+        term::shared(cx).update(cx, |terms, cx| {
+            terms.set_usage_profile(Some("wsl:q7xk2mvp"), cx)
+        })
+    });
+    rest_here(cx, &here);
+    let mut shown = Vec::new();
+    ui(&mut here.cx(cx), here.window, |window, _| {
+        shown = window
+            .elements()
+            .iter()
+            .filter(|e| e.visible() && e.path().contains(&"usage-shell-choice-name".into()))
+            .filter_map(|e| e.label().map(str::to_owned))
+            .collect();
+    });
+    assert_eq!(shown, ["q7xk2mvp"], "{spot:?}");
+    press_here(cx, &here, "escape");
+    rest_here(cx, &here);
+    assert!(!pane_flag(cx, &here, |p| p.settings_open), "{spot:?}");
+    let kept = Some("wsl:q7xk2mvp".to_owned());
+    assert_eq!(usage_shell_saved(cx), (kept.clone(), kept), "{spot:?}");
+}
+every_place!(
+    every_place_picks_the_usage_shell_in_the_model_settings,
+    picks_the_usage_shell_in_the_model_settings_here
 );
 
 fn tells_the_bot_its_tool_failed_the_same_way_again_here(cx: &mut TestAppContext, spot: Spot) {

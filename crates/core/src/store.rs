@@ -1776,7 +1776,7 @@ impl Store {
             crate::alert::save(&tx, a)?;
         }
         for r in &data.ai_rules {
-            crate::rules::save(&tx, r)?;
+            crate::rules::import(&tx, r)?;
         }
         for b in &data.ai_bots {
             crate::bots::save(&tx, b)?;

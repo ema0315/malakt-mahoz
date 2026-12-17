@@ -306,6 +306,11 @@ pub struct Style {
     /// background as opaque as half, or more, paints its own text without one.
     pub text_halo: Option<TextHalo>,
 
+    /// The color the neutral text and still icons inside are painted in, in place of their own.
+    /// A transparent color paints them in their own color. An element with a background as
+    /// opaque as half, or more, paints its own text in its own color.
+    pub text_ink: Option<TextInk>,
+
     /// The grid columns of this element
     /// Roughly equivalent to the Tailwind `grid-cols-<number>`
     pub grid_cols: Option<GridTemplate>,
@@ -371,6 +376,48 @@ impl From<Hsla> for TextHalo {
 impl From<Rgba> for TextHalo {
     fn from(color: Rgba) -> Self {
         Hsla::from(color).into()
+    }
+}
+
+/// The color the neutral text and still icons inside an element take in place of their own.
+///
+/// Text in a color of little chroma takes `color`, as strongly as it stood out from `ground`
+/// next to `text`, the color that stands out from `ground` the most: text in `text` takes
+/// `color` itself, and fainter text a fainter `color`. Text in a color of more chroma keeps it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct TextInk {
+    /// The color the neutral text takes. A transparent color keeps every color.
+    pub color: Hsla,
+    /// The ground the text stands out from.
+    pub ground: Hsla,
+    /// The color that stands out from `ground` the most.
+    pub text: Hsla,
+}
+
+impl TextInk {
+    /// The chroma above which text keeps its own color.
+    pub const CHROMA: f32 = 0.3;
+    /// How strongly `color` shows in the text that stood out from the ground the least.
+    pub const FAINT: f32 = 0.45;
+
+    /// An ink that keeps every color.
+    pub fn none() -> Self {
+        Self {
+            color: Hsla::transparent_black(),
+            ground: Hsla::transparent_black(),
+            text: Hsla::transparent_black(),
+        }
+    }
+
+    /// The color that text in `color` is painted in.
+    pub fn paint(&self, color: Hsla) -> Hsla {
+        if self.color.is_transparent() || color.s * (1. - (2. * color.l - 1.).abs()) > Self::CHROMA {
+            return color;
+        }
+        let span = (self.text.l - self.ground.l).abs().max(0.01);
+        let stands = ((color.l - self.ground.l).abs() / span).clamp(0., 1.);
+        self.color
+            .alpha(self.color.a * color.a * (stands + Self::FAINT * (1. - stands)))
     }
 }
 
@@ -817,8 +864,11 @@ impl Style {
         window.paint_inset_shadows(bounds, corner_radii, &self.box_shadow);
 
         let halo = self.halo_inside(window.text_halo());
-        if halo != window.text_halo() {
-            window.with_text_halo(halo, |window| continuation(window, cx))
+        let ink = self.ink_inside(window.text_ink());
+        if halo != window.text_halo() || ink != window.text_ink() {
+            window.with_text_halo(halo, |window| {
+                window.with_text_ink(ink, |window| continuation(window, cx))
+            })
         } else {
             continuation(window, cx)
         }
@@ -846,18 +896,30 @@ impl Style {
     /// The halo the text inside this element is painted over, when the text around it is
     /// painted over `outer`.
     pub fn halo_inside(&self, outer: Option<TextHalo>) -> Option<TextHalo> {
-        let covers = self
-            .background
+        match self.text_halo {
+            Some(halo) => (!halo.color.is_transparent()).then_some(halo),
+            None if self.covers_its_text() => None,
+            None => outer,
+        }
+    }
+
+    /// The ink the text inside this element is painted in, when the text around it is painted
+    /// in `outer`.
+    pub fn ink_inside(&self, outer: Option<TextInk>) -> Option<TextInk> {
+        match self.text_ink {
+            Some(ink) => (!ink.color.is_transparent()).then_some(ink),
+            None if self.covers_its_text() => None,
+            None => outer,
+        }
+    }
+
+    fn covers_its_text(&self) -> bool {
+        self.background
             .as_ref()
             .and_then(Fill::color)
             .is_some_and(|color| {
                 matches!(color.tag, BackgroundTag::Solid) && color.solid.a >= 0.5
-            });
-        match self.text_halo {
-            Some(halo) => (!halo.color.is_transparent()).then_some(halo),
-            None if covers => None,
-            None => outer,
-        }
+            })
     }
 
     fn is_border_visible(&self) -> bool {
@@ -909,6 +971,7 @@ impl Default for Style {
             mouse_cursor: None,
             opacity: None,
             text_halo: None,
+            text_ink: None,
             grid_rows: None,
             grid_cols: None,
             grid_location: None,

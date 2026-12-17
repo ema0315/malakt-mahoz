@@ -2616,6 +2616,19 @@ fn rules_in(cx: &mut TestAppContext, workspace: Option<&str>) -> Vec<malakt_core
     cx.update(|cx| db::shared(cx).read(cx).store.ai_rules(workspace).unwrap())
 }
 
+fn without_default_rules(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            for rule in db.store.ai_rules(None).unwrap() {
+                if rule.preset.is_some() {
+                    db.store.delete_ai_rule(&rule.id).unwrap();
+                }
+            }
+            cx.notify();
+        })
+    });
+}
+
 fn add_rule(cx: &mut TestAppContext, workspace: Option<&str>, name: &str, body: &str) -> String {
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
@@ -2629,6 +2642,7 @@ fn add_rule(cx: &mut TestAppContext, workspace: Option<&str>, name: &str, body: 
 #[gpui_kit::test]
 fn rules_written_in_settings_reach_the_ai(cx: &mut TestAppContext) {
     let (world, window, view, pane) = chat(cx, "k");
+    without_default_rules(cx);
     let settings = |cx: &mut TestAppContext, open: bool| {
         ui(cx, window, |window, cx| {
             view.update(cx, |v, cx| {
@@ -2722,6 +2736,7 @@ fn rules_written_in_settings_reach_the_ai(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn escape_while_naming_a_rule_keeps_the_settings_open(cx: &mut TestAppContext) {
     let _world = start(cx);
+    without_default_rules(cx);
     add_rule(cx, None, "た時", "た時ばかりは");
     let (window, view) = open(cx, wide());
     open_section(
@@ -2738,6 +2753,77 @@ fn escape_while_naming_a_rule_keeps_the_settings_open(cx: &mut TestAppContext) {
     assert!(ui_find(cx, window, "ai-rule-name").is_none());
     press(cx, window, "escape");
     cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::state::Modal::None));
+}
+
+#[gpui_kit::test]
+fn the_default_rule_is_removed_and_brought_back_in_settings(cx: &mut TestAppContext) {
+    let (world, window, view, pane) = chat(cx, "k");
+    let workspace = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let workspace = db.store.create_workspace(None, "仕事").unwrap();
+            cx.notify();
+            workspace.id
+        })
+    });
+    add_rule(cx, None, "た時", "た時ばかりは");
+    let given = rules_in(cx, None);
+    assert_eq!(given.len(), 2);
+    assert_eq!(given[0].name, "編集は表示の上で");
+    assert_eq!(given[0].preset.as_deref(), Some("direct-edit"));
+    assert!(given[0].enabled);
+
+    world.reply(text_reply("はい。"));
+    say(cx, window, &pane, "泣いていた");
+    wait(cx, "かしその当", |s| !s.busy && s.items.len() >= 2);
+    let system = world.sent()[0].2["system"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        system.contains(&format!(
+            "- 編集は表示の上で（ID: {}）: 編集できるページや画面を作るときは、表示したままの見た目の上で、文字を直接書き換える形にする。",
+            given[0].id
+        )),
+        "{system}"
+    );
+
+    open_section(
+        cx,
+        window,
+        &view,
+        malakt_mahoz::state::CustomizeSection::AiRules,
+    );
+    assert!(!found(cx, window, ("ai-rule-restore", 0usize)));
+    click(cx, window, ("ai-rule", 0usize));
+    click(cx, window, ("ai-rule-delete", 0usize));
+    let left = rules_in(cx, None);
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].name, "た時");
+    assert!(found(cx, window, ("ai-rule-restore", 0usize)));
+
+    click(cx, window, ("ai-rule-restore", 0usize));
+    cx.run_until_parked();
+    let back = rules_in(cx, None);
+    assert_eq!(back.len(), 2);
+    assert_eq!(back[0].id, left[0].id);
+    assert_eq!(back[1].name, given[0].name);
+    assert_eq!(back[1].body, given[0].body);
+    assert_eq!(back[1].preset.as_deref(), Some("direct-edit"));
+    assert!(!found(cx, window, ("ai-rule-restore", 0usize)));
+
+    click(cx, window, ("ai-rule", 1usize));
+    click(cx, window, ("ai-rule-delete", 1usize));
+    assert!(found(cx, window, ("ai-rule-restore", 0usize)));
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            v.close_top_dialog(window, cx);
+            v.open_workspace_settings(&workspace, window, cx)
+        });
+    });
+    click(cx, window, "ws-rules");
+    assert!(ui_find(cx, window, "ai-rule-add").is_some());
+    assert!(!found(cx, window, ("ai-rule-restore", 0usize)));
+    assert_eq!(rules_in(cx, Some(&workspace)).len(), 0);
 }
 
 fn write_rule(cx: &mut TestAppContext, window: AnyWindowHandle, ix: usize, name: &str, body: &str) {
@@ -2785,6 +2871,7 @@ fn workspace_rules_reach_the_ai_in_that_workspace(cx: &mut TestAppContext) {
             (workspace.id, team.id)
         })
     });
+    without_default_rules(cx);
     add_rule(cx, None, "た時", "た時ばかりは");
     let (window, view) = open(cx, wide());
 
@@ -6094,6 +6181,167 @@ fn the_shell_of_the_ai_tab_can_be_chosen(cx: &mut TestAppContext) {
     assert_eq!(cx.update(|cx| term::ai_shell(cx)), standard);
 }
 
+fn wsl_profiles(distros: &[&str]) -> Vec<malakt_term::Profile> {
+    distros
+        .iter()
+        .map(|distro| malakt_term::Profile {
+            id: format!("wsl:{distro}"),
+            name: (*distro).into(),
+            kind: malakt_term::profile::Kind::Wsl,
+            program: "wsl.exe".into(),
+            args: vec!["-d".into(), (*distro).into()],
+        })
+        .collect()
+}
+
+#[gpui_kit::test]
+fn the_usage_shell_follows_the_ai_tab_shell_until_chosen_and_is_kept_across_a_restart(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    use malakt_mahoz::term;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    let _world = start_with(a, Store::open(&path).unwrap());
+    a.update(|cx| {
+        term::shared(cx).update(cx, |terms, cx| {
+            terms.set_profiles(wsl_profiles(&["q7xk2mvp", "h3nd8wzr"]), cx)
+        })
+    });
+    assert_eq!(a.update(|cx| term::usage_shell(cx)), Shell::standard());
+    a.update(|cx| {
+        term::shared(cx).update(cx, |terms, cx| {
+            terms.set_ai_profile(Some("wsl:q7xk2mvp"), cx)
+        })
+    });
+    assert_eq!(a.update(|cx| term::usage_shell(cx)).name(), "q7xk2mvp");
+    a.update(|cx| {
+        term::shared(cx).update(cx, |terms, cx| {
+            terms.set_usage_profile(Some("wsl:h3nd8wzr"), cx)
+        })
+    });
+    assert_eq!(a.update(|cx| term::usage_shell(cx)).name(), "h3nd8wzr");
+    assert_eq!(a.update(|cx| term::ai_shell(cx)).name(), "q7xk2mvp");
+    let saved = store(a, |s| s.setting("ai.usage_shell").unwrap());
+    assert_eq!(saved.as_deref(), Some("wsl:h3nd8wzr"));
+
+    let _again = start_with(b, Store::open(&path).unwrap());
+    b.update(|cx| {
+        let terms = term::shared(cx).read(cx);
+        assert_eq!(terms.usage_profile.as_deref(), Some("wsl:h3nd8wzr"));
+        assert_eq!(terms.ai_profile.as_deref(), Some("wsl:q7xk2mvp"));
+    });
+    assert_eq!(b.update(|cx| term::usage_shell(cx)).name(), "h3nd8wzr");
+    b.update(|cx| term::shared(cx).update(cx, |terms, cx| terms.set_usage_profile(None, cx)));
+    assert_eq!(b.update(|cx| term::usage_shell(cx)).name(), "q7xk2mvp");
+    assert_eq!(store(b, |s| s.setting("ai.usage_shell").unwrap()), None);
+}
+
+#[gpui_kit::test]
+fn the_chatgpt_usage_is_read_by_codex_in_the_shell_chosen_in_the_model_settings(
+    cx: &mut TestAppContext,
+) {
+    use malakt_mahoz::term;
+
+    let world = start(cx);
+    let spawned: Arc<Mutex<Vec<Vec<String>>>> = Arc::default();
+    let seen = spawned.clone();
+    cx.update(|cx| {
+        malakt_mahoz::usage::set_talk(
+            Arc::new(move |spec: &Spec, _: &[String]| {
+                seen.lock()
+                    .unwrap()
+                    .push(std::iter::once(spec.program.clone()).chain(spec.args.clone()).collect());
+                Ok(vec![
+                    json!({"id": 0, "result": {}}).to_string(),
+                    json!({"id": 1, "result": {"account": {"type": "chatgpt", "email": "qm9z4s7s@ij8nrifm.example", "planType": "plus"}}}).to_string(),
+                    json!({"id": 2, "result": {"rateLimits": {"primary": {"usedPercent": 7, "windowDurationMins": 300}}}}).to_string(),
+                ])
+            }),
+            cx,
+        )
+    });
+    let mut account = malakt_ai::chatgpt::Account::for_this_pc();
+    account.client_id = Some("oaiapp_app_test".into());
+    account.email = Some("qm9z4s7s@ij8nrifm.example".into());
+    account.refresh_token = Some("rt_test".into());
+    account.save(&*world.keys).unwrap();
+    cx.update(|cx| {
+        term::shared(cx).update(cx, |terms, cx| {
+            terms.set_profiles(wsl_profiles(&["q7xk2mvp", "h3nd8wzr"]), cx);
+            terms.set_ai_profile(Some("wsl:q7xk2mvp"), cx);
+        })
+    });
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    open_settings(cx, window, &pane);
+    assert!(!found(cx, window, "usage-shell-choice"));
+    pick_service(cx, window, Provider::OpenAi);
+    wait(cx, "ものを見たしかも", |s| s.on_chatgpt_plan());
+    let distros = |cx: &mut TestAppContext, count: usize| {
+        for _ in 0..200 {
+            if spawned.lock().unwrap().len() >= count {
+                break;
+            }
+            cx.executor().advance_clock(Duration::from_millis(50));
+            cx.run_until_parked();
+        }
+        let spawned = spawned.lock().unwrap();
+        assert_eq!(spawned.len(), count);
+        assert!(spawned.iter().all(|args| args[0] == "wsl.exe"));
+        spawned
+            .iter()
+            .map(|args| args[2].clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(distros(cx, 1), ["q7xk2mvp"]);
+
+    reveal(cx, window, "ai-chat", "usage-shell-choice");
+    let shows = |window: &mut gpui_kit::Window, label: &str| {
+        window
+            .find_all_by_label(label)
+            .into_iter()
+            .any(|e| e.visible() && e.path().contains(&"usage-shell-choice-name".into()))
+    };
+    ui(cx, window, |window, _| {
+        assert!(shows(window, "AI のタブと同じ（q7xk2mvp）"));
+        assert!(!window.find("usage-shell-choice-reset").visible());
+    });
+    click(cx, window, "usage-shell-choice");
+    pick_menu_item(cx, window, "h3nd8wzr");
+    assert_eq!(cx.update(|cx| term::usage_shell(cx)).name(), "h3nd8wzr");
+    assert_eq!(distros(cx, 2), ["q7xk2mvp", "h3nd8wzr"]);
+    ui(cx, window, |window, _| {
+        assert!(shows(window, "h3nd8wzr"));
+        assert!(window.find("usage-shell-choice-reset").visible());
+    });
+
+    cx.update(|cx| {
+        term::shared(cx).update(cx, |terms, cx| {
+            terms.set_ai_profile(Some("wsl:h3nd8wzr"), cx)
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(spawned.lock().unwrap().len(), 2);
+
+    click(cx, window, "usage-shell-choice-reset");
+    assert_eq!(cx.update(|cx| term::usage_shell(cx)).name(), "h3nd8wzr");
+    cx.update(|cx| {
+        term::shared(cx).update(cx, |terms, cx| {
+            terms.set_ai_profile(Some("wsl:q7xk2mvp"), cx)
+        })
+    });
+    assert_eq!(distros(cx, 3), ["q7xk2mvp", "h3nd8wzr", "q7xk2mvp"]);
+    assert_eq!(
+        cx.update(|cx| malakt_mahoz::usage::shared(cx)
+            .read(cx)
+            .meter(malakt_mahoz::usage::Plan::ChatGpt)
+            .and_then(|m| m.plan.clone())),
+        Some("Plus".into())
+    );
+}
+
 #[cfg(unix)]
 #[gpui_kit::test]
 fn endless_output_stays_bounded_and_can_be_stopped(cx: &mut TestAppContext) {
@@ -9118,6 +9366,7 @@ fn what_a_bot_writes_is_by_that_bot(cx: &mut TestAppContext) {
 fn an_agent_run_can_be_resumed_in_a_terminal(cx: &mut TestAppContext) {
     let (world, task) = start_with_task(cx, "PR #12 のレビュー");
     world.keys.set(Provider::Claude, "k").unwrap();
+    without_default_rules(cx);
     let (window, view) = open(cx, wide());
     let pane = open_chat(cx, window, &view);
 
@@ -9286,6 +9535,7 @@ fn a_big_request_is_split_into_tasks_and_run_in_parallel(cx: &mut TestAppContext
     use malakt_mahoz::ai::JobState;
     let (world, task) = start_with_task(cx, "PR #1 のレビュー");
     world.keys.set(Provider::Claude, "k").unwrap();
+    without_default_rules(cx);
     let (window, view) = open(cx, wide());
     let pane = open_chat(cx, window, &view);
 
@@ -10899,47 +11149,6 @@ fn a_bot_asked_by_a_bot_gets_the_words_of_the_user(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_bot_asked_after_a_parallel_message_gets_the_words_of_its_turn(cx: &mut TestAppContext) {
-    let mut store = Store::open_in_memory().unwrap();
-    let helper = store.create_ai_bot("たば", "かったから").unwrap();
-    let task = store
-        .create_task(None, &TaskDraft::titled("消さないで"))
-        .unwrap();
-    let (world, window, _view, pane) = chat_with(cx, store, "k");
-    world.tool("t1", "delete_task", json!({"id": task.id}));
-    say(cx, window, &pane, "ャーニャー");
-    assert!(read(cx, |s| s.busy && s.pending.is_some()));
-    world.route("NEW");
-    world.reply(text_reply("ぷうわ 200 した所。"));
-    say(cx, window, &pane, "吾輩は猫であ？");
-    wait(cx, "ワした感じがあった", |s| {
-        s.parallel.len() == 1 && s.parallel[0].done
-    });
-
-    world.tool(
-        "a1",
-        "ask_bot",
-        json!({"bot_id": helper.id, "message": "一番獰悪な種族"}),
-    );
-    world.reply(text_reply("煮て食う。"));
-    world.reply(text_reply("話である。"));
-    click(cx, window, "ai-allow");
-    wait(cx, "生れたかと", |s| !s.busy);
-
-    let to_helper = world
-        .sent()
-        .iter()
-        .map(|sent| sent.2["messages"].to_string())
-        .find(|m| m.contains("一番獰悪な種族") && m.contains("が送った指示"))
-        .expect("たばに届く");
-    assert!(
-        to_helper.contains("ユーザーの発言は「ャーニャー」"),
-        "{to_helper}"
-    );
-    assert!(!to_helper.contains("吾輩は猫であ？"), "{to_helper}");
-}
-
-#[gpui_kit::test]
 fn a_short_follow_up_reaches_the_bot_with_the_first_request_and_ends_in_the_rewritten_artifact(
     cx: &mut TestAppContext,
 ) {
@@ -11006,9 +11215,9 @@ fn busy_chat_with_helper(
     cx: &mut TestAppContext,
 ) -> (World, AnyWindowHandle, Entity<AiPane>, String) {
     let mut store = Store::open_in_memory().unwrap();
-    let helper = store.create_ai_bot("たば", "かったから").unwrap();
+    let helper = store.create_ai_bot("k4wq8zn2", "かったから").unwrap();
     let task = store
-        .create_task(None, &TaskDraft::titled("消さないで"))
+        .create_task(None, &TaskDraft::titled("名前はまだ無い"))
         .unwrap();
     let (world, window, _view, pane) = chat_with(cx, store, "k");
     world.tool("t1", "delete_task", json!({"id": task.id}));
@@ -11017,12 +11226,7 @@ fn busy_chat_with_helper(
     (world, window, pane, helper.id)
 }
 
-fn words_sent_to_the_helper(
-    cx: &mut TestAppContext,
-    world: &World,
-    window: AnyWindowHandle,
-    helper: &str,
-) -> String {
+fn helper_is_asked(world: &World, helper: &str) {
     world.tool(
         "a1",
         "ask_bot",
@@ -11030,14 +11234,45 @@ fn words_sent_to_the_helper(
     );
     world.reply(text_reply("煮て食う。"));
     world.reply(text_reply("話である。"));
-    click(cx, window, "ai-allow");
-    wait(cx, "生れたかと", |s| !s.busy);
+}
+
+fn sent_to_the_helper(world: &World) -> String {
     world
         .sent()
         .iter()
         .map(|sent| sent.2["messages"].to_string())
         .find(|m| m.contains("一番獰悪な種族") && m.contains("が送った指示"))
-        .expect("たばに届く")
+        .expect("k4wq8zn2")
+}
+
+fn words_sent_to_the_helper(
+    cx: &mut TestAppContext,
+    world: &World,
+    window: AnyWindowHandle,
+    helper: &str,
+) -> String {
+    helper_is_asked(world, helper);
+    click(cx, window, "ai-allow");
+    wait(cx, "生れたかと", |s| !s.busy);
+    sent_to_the_helper(world)
+}
+
+#[gpui_kit::test]
+fn a_bot_asked_after_a_parallel_message_gets_the_words_of_its_turn(cx: &mut TestAppContext) {
+    let (world, window, pane, helper) = busy_chat_with_helper(cx);
+    world.route("NEW");
+    world.reply(text_reply("ぷうわ 200 した所。"));
+    say(cx, window, &pane, "吾輩は猫であ？");
+    wait(cx, "ワした感じがあった", |s| {
+        s.parallel.len() == 1 && s.parallel[0].done
+    });
+
+    let to_helper = words_sent_to_the_helper(cx, &world, window, &helper);
+    assert!(
+        to_helper.contains("ユーザーの発言は「ャーニャー」"),
+        "{to_helper}"
+    );
+    assert!(!to_helper.contains("吾輩は猫であ？"), "{to_helper}");
 }
 
 #[gpui_kit::test]
@@ -11062,6 +11297,63 @@ fn a_bot_asked_after_an_edit_gets_the_edited_words_of_the_user(cx: &mut TestAppC
     let to_helper = words_sent_to_the_helper(cx, &world, window, &helper);
     assert!(
         to_helper.contains("ユーザーの発言は「は何だかフワフワした感」"),
+        "{to_helper}"
+    );
+}
+
+#[gpui_kit::test]
+fn a_bot_asked_after_a_follow_up_and_an_edit_gets_the_edit_and_the_follow_up(
+    cx: &mut TestAppContext,
+) {
+    let (world, window, pane, helper) = busy_chat_with_helper(cx);
+    world.route("CONTINUE");
+    say(cx, window, &pane, "吾輩は猫であ？");
+    wait(cx, "感じがあったば", |s| s.queued.len() == 1);
+    assert!(session(cx).update(cx, |s, cx| s.edit_message(0, "は何だかフワフワした感", cx)));
+
+    let to_helper = words_sent_to_the_helper(cx, &world, window, &helper);
+    assert!(
+        to_helper.contains("ユーザーの発言は「は何だかフワフワした感\\n吾輩は猫であ？」"),
+        "{to_helper}"
+    );
+}
+
+#[gpui_kit::test]
+fn a_bot_asked_in_one_chat_gets_the_words_said_in_that_chat(cx: &mut TestAppContext) {
+    let (world, window, pane, helper) = busy_chat_with_helper(cx);
+    let first = read(cx, |s| s.chat_id().to_owned());
+    session(cx).update(cx, |s, cx| s.clear(cx));
+    cx.run_until_parked();
+    world.reply(text_reply("とんと見当がつかぬ。"));
+    say(cx, window, &pane, "吾輩は猫であ？");
+    wait(cx, "何でも薄暗い", |s| !s.busy && s.items.len() == 2);
+
+    session(cx).update(cx, |s, cx| s.open_chat(&first, cx));
+    cx.run_until_parked();
+    assert!(read(cx, |s| s.busy && s.pending.is_some()));
+    let to_helper = words_sent_to_the_helper(cx, &world, window, &helper);
+    assert!(
+        to_helper.contains("ユーザーの発言は「ャーニャー」"),
+        "{to_helper}"
+    );
+}
+
+#[gpui_kit::test]
+fn a_bot_asked_after_a_reaction_gets_the_last_words_of_the_user(cx: &mut TestAppContext) {
+    let (world, window, pane, helper) = chat_with_helper(cx);
+    world.reply(text_reply("とんと見当がつかぬ。"));
+    say(cx, window, &pane, "どこで生れたか");
+    wait(cx, "何でも薄暗い", |s| !s.busy);
+
+    helper_is_asked(&world, &helper);
+    session(cx).update(cx, |s, cx| s.toggle_reaction(1, "👎", cx));
+    cx.executor().advance_clock(Duration::from_secs(3));
+    wait(cx, "じめじめした所", |s| {
+        !s.busy && world.sent().len() == 4
+    });
+    let to_helper = sent_to_the_helper(&world);
+    assert!(
+        to_helper.contains("ユーザーの発言は「どこで生れたか」"),
         "{to_helper}"
     );
 }
@@ -14367,6 +14659,7 @@ fn the_bots_and_shell_windows_left_open_come_back_at_startup(cx: &mut TestAppCon
     });
     assert!(read(cx, |s| s.chat_window.is_none()));
     assert_eq!(cx.update(|cx| view.read(cx).ai_open), !before);
+    assert_eq!(read(cx, |s| s.shell_place), ShellPlace::Closed);
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| v.reveal_shell(window, cx))
     });
@@ -15689,6 +15982,7 @@ fn a_conversation_over_the_window_is_shortened_and_the_pool_keeps_every_word(
         parts,
         [
             Part::System,
+            Part::Rules,
             Part::Tools,
             Part::Notes,
             Part::Talk,

@@ -214,6 +214,8 @@ pub struct Usage {
     prices: Option<Arc<Prices>>,
     prices_loading: bool,
     prices_error: Option<SharedString>,
+    codex_profile: Option<String>,
+    _codex_watch: Option<Subscription>,
 }
 
 struct SharedUsage(Entity<Usage>);
@@ -229,6 +231,8 @@ pub fn init(config: AiConfig, cx: &mut App) {
         prices: None,
         prices_loading: false,
         prices_error: None,
+        codex_profile: None,
+        _codex_watch: None,
     });
     cx.set_global(SharedUsage(usage));
     crate::ipc::on_note(
@@ -296,11 +300,28 @@ pub fn start(cx: &mut App) {
         return;
     };
     let plans = signed_plans(&usage.read(cx).config);
+    let terms = cx
+        .try_global::<crate::term::SharedTerms>()
+        .map(|t| t.0.clone());
     usage.update(cx, |usage, cx| {
+        if let Some(terms) = terms {
+            usage.codex_profile = codex_profile(terms.read(cx));
+            usage._codex_watch = Some(cx.observe(&terms, |usage, terms, cx| {
+                let wanted = codex_profile(terms.read(cx));
+                usage.follow_codex_shell(wanted, cx)
+            }));
+        }
         for plan in plans {
             usage.ensure(Billing::Plan(plan), cx);
         }
     });
+}
+
+fn codex_profile(terms: &crate::term::Terms) -> Option<String> {
+    terms
+        .usage_profile
+        .clone()
+        .or_else(|| terms.ai_profile.clone())
 }
 
 fn signed_plans(config: &AiConfig) -> Vec<Plan> {
@@ -510,6 +531,16 @@ impl Usage {
         crate::ipc::send_note(to, METER_NOTE, told, cx);
     }
 
+    fn follow_codex_shell(&mut self, wanted: Option<String>, cx: &mut Context<Self>) {
+        if wanted == self.codex_profile {
+            return;
+        }
+        self.codex_profile = wanted;
+        if self.meters.contains_key(&Plan::ChatGpt) && !crate::ipc::is_child(cx) {
+            self.fetch(Plan::ChatGpt, Duration::ZERO, cx);
+        }
+    }
+
     fn took(&mut self, plan: Plan, read: Result<Meter, String>) {
         let entry = self.meters.entry(plan).or_default();
         entry.at = Some(Instant::now());
@@ -558,7 +589,7 @@ impl Usage {
         entry.loading = true;
         cx.notify();
         let (config, talk) = (self.config.clone(), self.talk.clone());
-        let shell = crate::term::ai_shell(cx);
+        let shell = crate::term::usage_shell(cx);
         cx.spawn(async move |this, cx| {
             let shown = cx.background_executor().timer(shown);
             let read = cx

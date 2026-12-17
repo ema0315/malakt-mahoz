@@ -6119,6 +6119,13 @@ impl MainView {
             cx.notify();
             return;
         }
+        let chat_elsewhere =
+            self.hosted.is_some() || self.ai_session.read(cx).chat_window.is_some();
+        if chat_elsewhere && !crate::ai_tools::bot_asking(cx) {
+            crate::open_shell_window(cx);
+            cx.notify();
+            return;
+        }
         let asked = of.is_some();
         if asked || self.ai_session.read(cx).shell_place != ShellPlace::Docked {
             self.ai_session

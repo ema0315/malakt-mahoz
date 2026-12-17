@@ -108,7 +108,10 @@ pub fn outline(colors: BubbleColors, radius: Pixels) -> Option<Div> {
 
 pub trait Bubble: Styled + Sized {
     fn bubble(self, colors: BubbleColors) -> Self {
-        let mut this = self.bg(colors.fill).text_color(colors.text);
+        let mut this = self
+            .bg(colors.fill)
+            .text_color(colors.text)
+            .text_ink(TextInk::none());
         if let Some(halo) = colors.halo {
             this = this.text_halo(TextHalo {
                 color: halo,

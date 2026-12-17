@@ -9,6 +9,7 @@ pub mod app_look;
 mod app_look_view;
 pub mod artifact;
 mod artifact_chip;
+pub mod artifact_direct;
 pub mod artifact_list;
 pub mod artifact_net;
 mod artifact_net_view;
@@ -575,6 +576,11 @@ pub(crate) fn close_all_when_locked(cx: &mut App) -> bool {
     if !db::locked(cx) {
         return false;
     }
+    end_app_soon(cx);
+    true
+}
+
+pub(crate) fn end_app_soon(cx: &mut App) {
     cx.spawn(async move |cx| {
         cx.update(|cx| {
             if !ask_parent_to_quit(cx) {
@@ -583,7 +589,10 @@ pub(crate) fn close_all_when_locked(cx: &mut App) -> bool {
         })
     })
     .detach();
-    true
+}
+
+pub(crate) fn closing_ends_app(window: &Window, cx: &App) -> bool {
+    db::locked(cx) || session::main_window(cx) == Some(window.window_handle())
 }
 
 pub(crate) fn guard_close(handle: AnyWindowHandle, cx: &mut App) {
@@ -1112,6 +1121,21 @@ pub fn open_ai_window_anywhere(mode: PaneMode, cx: &mut App) -> Result<Option<ip
     }
     let handle = open_ai_window(mode, cx)?;
     Ok(Some(ipc::win_ref(handle, cx)))
+}
+
+pub(crate) fn open_shell_window(cx: &mut App) {
+    let opened = open_ai_window_anywhere(PaneMode::ShellWindow, cx);
+    ai::shared(cx).update(cx, |s, cx| match opened {
+        Ok(None) => {}
+        Ok(Some(handle)) => {
+            let of = s.shell_of.clone();
+            s.put_shell(ai::ShellPlace::Window(handle), of, cx)
+        }
+        Err(e) => s.set_error(
+            Some(format!("ターミナルのウィンドウを開けませんでした: {e}").into()),
+            cx,
+        ),
+    });
 }
 
 pub fn open_ai_window(mode: PaneMode, cx: &mut App) -> Result<AnyWindowHandle> {

@@ -46,7 +46,6 @@ struct Fake {
     shots: Cell<usize>,
     pdf: RefCell<Option<browser::PdfDone>>,
     pdf_setup: RefCell<Vec<(PrintSetup, Option<Vec<u32>>)>>,
-    unsaved: RefCell<Vec<(String, String)>>,
 }
 
 struct FakeEngine(Rc<Fake>);
@@ -58,10 +57,6 @@ impl Drop for FakeEngine {
 }
 
 impl Engine for FakeEngine {
-    fn show_unsaved(&self, bodies: Vec<(String, String)>) -> Result<(), String> {
-        *self.0.unsaved.borrow_mut() = bodies;
-        Ok(())
-    }
     fn load(&self, url: &str) -> Result<(), String> {
         self.0.calls.borrow_mut().push(format!("load {url}"));
         *self.0.url.borrow_mut() = url.to_owned();
@@ -1640,6 +1635,7 @@ fn the_small_window_bar_has_the_window_menu(cx: &mut TestAppContext) {
     assert!(!fake.visible.get(), "輩は猫である名前はまだ無い");
     cx.update_window(popup, |_, window, cx| {
         window.render_frame(cx);
+        window.press("up", cx);
         window.press("up", cx);
         window.press("enter", cx);
     })
@@ -3932,317 +3928,254 @@ fn make_markdown(cx: &mut TestAppContext, title: &str, body: &str) -> String {
     })
 }
 
-fn page_edit(cx: &mut TestAppContext, tab: u64) -> Option<browser::edit::PageEdit> {
-    terms(cx, |t| t.page(tab).and_then(|page| page.edit.clone()))
-}
-
-fn unsaved_in(fake: &Fake, id: &str) -> Option<String> {
-    let unsaved = fake.unsaved.borrow();
-    let found = unsaved.iter().find(|(of, _)| of == id);
-    found.map(|(_, body)| body.clone())
-}
-
-fn written(cx: &mut TestAppContext, tab: u64) -> Vec<Option<String>> {
-    page_edit(cx, tab)
-        .map(|edit| edit.sources.into_iter().map(|s| s.text).collect())
-        .unwrap_or_default()
-}
-
-fn an_artifact_is_written_beside_its_page_here(cx: &mut TestAppContext, spot: ShellSpot) {
+fn a_page_is_rewritten_where_it_is_shown_here(cx: &mut TestAppContext, spot: ShellSpot) {
     let world = start_for(cx, spot);
-    let frame = make_artifact(
-        cx,
-        None,
-        "q7xk2mvp",
-        "<article><malakt-slot></malakt-slot></article>",
-    );
-    let text = make_markdown(cx, "w3n8c5rd", "吾輩は猫である。");
+    let layout = "<article><malakt-slot></malakt-slot></article>";
+    let frame = make_artifact(cx, None, "q7xk2mvp", layout);
+    let written = "# 吾輩は猫である\n\n名前はまだ無い。\n";
+    let text = make_markdown(cx, "w3n8c5rd", written);
+    let other = make_markdown(cx, "t6rc1vbn", "何でも薄暗い");
     let made = make_composed(cx, "p5tj2xnc", &frame, &[&text]);
     let here = shell_place(cx, spot);
     let (window, mut on) = (here.window, here.app);
     let world = here.world.as_ref().unwrap_or(&world);
-    click(&mut on, window, "browser-new");
-    let beside = terms(&mut on, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
-    input_and_press(&mut on, window, &malakt_core::artifact::url(&text), "enter");
-    pump(cx, &mut on);
-    let other = world.fake(beside);
-    click(&mut on, window, "browser-new");
-    pump(cx, &mut on);
-    ui(&mut on, window, |_, _| {});
-    let tab = terms(&mut on, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
-    assert_ne!(tab, beside, "{spot:?}");
-    let shown = malakt_core::artifact::url(&made);
-    ui(&mut on, window, |window, cx| {
-        window.click("browser-url", cx);
-        window.input(&shown, cx);
-        window.press("enter", cx);
-    });
-    pump(cx, &mut on);
-    ui(&mut on, window, |_, _| {});
-    let fake = world.fake(tab);
-    let saved =
-        |cx: &mut TestAppContext| [&text, &frame, &made].map(|id| artifact_now(cx, id).unwrap());
-    let before = saved(cx);
-
-    click(&mut on, window, "browser-artifact-edit");
-    pump(cx, &mut on);
-    let opened = page_edit(&mut on, tab).expect("{spot:?}");
-    assert_eq!(
-        opened
-            .sources
-            .iter()
-            .map(|s| s.title.as_str())
-            .collect::<Vec<_>>(),
-        ["w3n8c5rd", "q7xk2mvp", "p5tj2xnc"],
-        "{spot:?}"
-    );
-    click(&mut on, window, "browser-edit-close");
-    pump(cx, &mut on);
-    assert_eq!(page_edit(&mut on, tab), None, "{spot:?}");
-    assert_eq!(saved(cx), before, "{spot:?}");
-    assert_eq!(reloads(&fake), 0, "{spot:?}");
-
-    click(&mut on, window, "browser-artifact-edit");
-    pump(cx, &mut on);
-    input(&mut on, window, "名前はまだ無い。");
-    assert_eq!(unsaved_in(&fake, &text), None, "{spot:?}");
-    on.executor().advance_clock(browser::edit::PREVIEW_AFTER);
-    pump(cx, &mut on);
-    let draft = "名前はまだ無い。吾輩は猫である。".to_owned();
-    assert_eq!(unsaved_in(&fake, &text), Some(draft.clone()), "{spot:?}");
-    assert_eq!(reloads(&fake), 1, "{spot:?}");
-    assert_eq!(unsaved_in(&other, &text), None, "{spot:?}");
-    assert_eq!(reloads(&other), 0, "{spot:?}");
-    assert_eq!(saved(cx), before, "{spot:?}");
-
-    let shown = malakt_mahoz::artifact::page_url(&made);
-    let tab_shows = |on: &mut TestAppContext| {
-        terms(on, |t| {
-            t.page(tab).map(|p| (p.label().to_string(), p.busy()))
-        })
-    };
-    world.send(tab, Event::Title("p5tj2xnc".into()));
-    world.send(
-        tab,
-        Event::Load {
-            done: true,
-            url: shown.clone(),
-        },
-    );
-    pump(cx, &mut on);
-    world.send(
-        tab,
-        Event::Load {
-            done: false,
-            url: shown.clone(),
-        },
-    );
-    world.send(tab, Event::Title(String::new()));
-    pump(cx, &mut on);
-    assert_eq!(
-        tab_shows(&mut on),
-        Some(("p5tj2xnc".to_owned(), false)),
-        "{spot:?}"
-    );
-    world.send(
-        tab,
-        Event::Load {
-            done: true,
-            url: shown.clone(),
-        },
-    );
-    world.send(tab, Event::Title("p5tj2xnc".into()));
-    pump(cx, &mut on);
-    on.executor().advance_clock(browser::TITLE_WAIT);
-    pump(cx, &mut on);
-    assert_eq!(
-        tab_shows(&mut on),
-        Some(("p5tj2xnc".to_owned(), false)),
-        "{spot:?}"
-    );
-    world.send(tab, Event::Title(String::new()));
-    world.send(
-        tab,
-        Event::Load {
-            done: true,
-            url: shown,
-        },
-    );
-    pump(cx, &mut on);
-    on.executor().advance_clock(browser::TITLE_WAIT);
-    pump(cx, &mut on);
-    assert_eq!(
-        tab_shows(&mut on),
-        Some(("アーティファクト".to_owned(), false)),
-        "{spot:?}"
-    );
-    world.send(tab, Event::Title("p5tj2xnc".into()));
-    pump(cx, &mut on);
-
-    set_artifact_body(cx, &frame, "<section><malakt-slot></malakt-slot></section>");
-    pump(cx, &mut on);
-    let seen = reloads(&fake);
-    click(&mut on, window, ("browser-edit-source", 1usize));
-    pump(cx, &mut on);
-    input(&mut on, window, "<p>どこで生れたか</p>");
-    on.executor().advance_clock(browser::edit::PREVIEW_AFTER);
-    pump(cx, &mut on);
-    let framed = "<p>どこで生れたか</p><section><malakt-slot></malakt-slot></section>".to_owned();
-    assert_eq!(
-        written(&mut on, tab),
-        [Some(draft.clone()), Some(framed.clone()), None],
-        "{spot:?}"
-    );
-    assert_eq!(unsaved_in(&fake, &frame), Some(framed.clone()), "{spot:?}");
-    assert_eq!(reloads(&fake), seen + 1, "{spot:?}");
-
-    set_artifact_body(cx, &text, "何でも薄暗いじめじめした所で");
-    pump(cx, &mut on);
-    let elsewhere = saved(cx);
-    click(&mut on, window, "browser-edit-save");
-    pump(cx, &mut on);
-    assert_eq!(saved(cx), elsewhere, "{spot:?}");
-    ui(&mut on, window, |window, _| {
-        assert!(window.find("browser-edit-error").visible(), "{spot:?}");
-    });
-    click(&mut on, window, "browser-edit-reload");
-    pump(cx, &mut on);
-    assert_eq!(
-        written(&mut on, tab),
-        [None, Some(framed.clone()), None],
-        "{spot:?}"
-    );
-    assert_eq!(unsaved_in(&fake, &text), None, "{spot:?}");
-    let seen = reloads(&fake);
-    press(&mut on, window, "secondary-s");
-    pump(cx, &mut on);
-    assert_eq!(reloads(&fake), seen + 1, "{spot:?}");
-    let after = saved(cx);
-    assert_eq!(after[0], elsewhere[0], "{spot:?}");
-    assert_eq!(after[1].body, framed, "{spot:?}");
-    assert_eq!(after[2], elsewhere[2], "{spot:?}");
-    assert_eq!(written(&mut on, tab), [None, None, None], "{spot:?}");
-    assert_eq!(unsaved_in(&fake, &frame), None, "{spot:?}");
-
-    click(&mut on, window, "browser-artifact-edit");
-    pump(cx, &mut on);
-    assert_eq!(page_edit(&mut on, tab), None, "{spot:?}");
-    assert_eq!(saved(cx), after, "{spot:?}");
-
-    click(&mut on, window, "browser-artifact-edit");
-    pump(cx, &mut on);
-    for width in [1500., 700.] {
-        gpui_kit::VisualTestContext::from_window(window, &on)
-            .simulate_resize(gpui_kit::size(gpui_kit::px(width), gpui_kit::px(900.)));
-        pump(cx, &mut on);
-        for choice in [
-            malakt_mahoz::theme::Choice::Light,
-            malakt_mahoz::theme::Choice::Dark,
-        ] {
-            ui(&mut on, window, |window, cx| {
-                malakt_mahoz::theme::set(choice, window, cx).unwrap()
-            });
-            ui(&mut on, window, |window, _| {
-                assert!(window.find("browser-edit").visible(), "{spot:?}");
-            });
-            round_corners_show_what_is_around(
-                &mut on,
-                window,
-                &format!("{spot:?} {choice:?} {width}"),
-            );
-        }
-    }
-}
-every_shell_place!(
-    every_shell_place_writes_an_artifact_beside_its_page,
-    an_artifact_is_written_beside_its_page_here
-);
-
-fn a_part_wired_beside_its_page_shows_before_it_is_saved_here(
-    cx: &mut TestAppContext,
-    spot: ShellSpot,
-) {
-    let world = start_for(cx, spot);
-    let frame = make_artifact(
-        cx,
-        None,
-        "q7xk2mvp",
-        "<body><malakt-slot as=\"page\"></malakt-slot></body>",
-    );
-    let first = make_artifact(cx, None, "w3n8c5rd", "<p>吾輩は猫である。</p>");
-    let second = cx.update(|cx| {
-        malakt_mahoz::db::shared(cx).update(cx, |db, cx| {
-            let kind = malakt_core::artifact::Kind::Html;
-            let files = [("y9fz3wqd.js".to_owned(), b"let a = 1;".to_vec())];
-            let made = db
-                .store
-                .create_artifact_with_files(
-                    None,
-                    "t6rc1vbn",
-                    kind,
-                    "<p>名前はまだ無い。</p>",
-                    &files,
-                )
-                .unwrap();
-            cx.notify();
-            made.id
-        })
-    });
-    let made = make_composed(cx, "p5tj2xnc", &frame, &[&first]);
-    let here = shell_place(cx, spot);
-    let (window, mut on) = (here.window, here.app);
-    let world = here.world.as_ref().unwrap_or(&world);
+    let url = malakt_mahoz::artifact::page_url(&made);
+    let edit = format!("{url}.edit/");
     click(&mut on, window, "browser-new");
     let tab = terms(&mut on, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
     input_and_press(&mut on, window, &malakt_core::artifact::url(&made), "enter");
     pump(cx, &mut on);
     let fake = world.fake(tab);
-    let alone = store(cx, |s| s.artifact_page(&second).unwrap());
-    let beside = |cx: &mut TestAppContext, fake: &Fake| {
-        let draft = |id: &str| unsaved_in(fake, id);
-        store(cx, |s| {
-            let page = s.artifact_part_page(&made, &second, &draft).ok();
-            let file = s.artifact_part_file(&made, &second, "y9fz3wqd.js", &draft);
-            (page, file.ok().flatten())
-        })
+    assert_eq!(*fake.url.borrow(), url, "{spot:?}");
+    set_artifact_body(cx, &other, "じめじめした所で");
+    pump(cx, &mut on);
+    let toggled = |fake: &Fake| {
+        let asked = format!("eval {}", malakt_mahoz::artifact_direct::TOGGLE);
+        fake.calls.borrow().iter().filter(|c| **c == asked).count()
     };
-    assert_eq!(beside(cx, &fake), (None, None), "{spot:?}");
+    let shown = |on: &mut TestAppContext| terms(on, |t| t.page(tab).unwrap().url.clone());
+    let moved = |cx: &mut TestAppContext, on: &mut TestAppContext, to: &str| {
+        to.clone_into(&mut fake.url.borrow_mut());
+        for done in [false, true] {
+            let url = to.to_owned();
+            world.send(tab, Event::Load { done, url });
+        }
+        pump(cx, on);
+    };
+    let ask = |cx: &mut TestAppContext, on: &mut TestAppContext, from: &str, call: u64, at: i64| {
+        let blocks = json!([{"keep": [0, 23]}, {"html": "<p>名前は<b>まだ</b>無い。</p>"}]);
+        let parts = json!([{"id": text, "at": at, "blocks": blocks}]);
+        let asked = json!({"id": call, "name": "direct_save", "args": {"parts": parts}});
+        let (from, asked) = (from.to_owned(), asked.to_string());
+        world.send(tab, Event::Data { from, asked });
+        pump(cx, on);
+        let answer = page_answer(on, window, &fake, call);
+        let answer = answer.strip_suffix(");").unwrap_or(&answer);
+        serde_json::from_str::<Value>(answer).unwrap()
+    };
+    let at = |cx: &mut TestAppContext| store(cx, |s| s.artifact(&text).unwrap().updated_at);
 
+    assert_eq!(toggled(&fake), 0, "{spot:?}");
     click(&mut on, window, "browser-artifact-edit");
     pump(cx, &mut on);
-    click(&mut on, window, ("browser-edit-source", 2usize));
-    pump(cx, &mut on);
-    let before = artifact_now(cx, &made).unwrap();
-    let seen = reloads(&fake);
-    let rewired = wired(Some(&frame), &[&second]);
-    ui(&mut on, window, |window, cx| {
-        window.press("secondary-a", cx);
-        window.input(&rewired, cx);
-    });
-    on.executor().advance_clock(browser::edit::PREVIEW_AFTER);
-    pump(cx, &mut on);
-    assert_eq!(unsaved_in(&fake, &made), Some(rewired.clone()), "{spot:?}");
-    assert_eq!(reloads(&fake), seen + 1, "{spot:?}");
-    assert_eq!(artifact_now(cx, &made).unwrap(), before, "{spot:?}");
+    assert_eq!(toggled(&fake), 1, "{spot:?}");
+    moved(cx, &mut on, &edit);
+    assert_eq!(shown(&mut on), edit, "{spot:?}");
     assert_eq!(
-        beside(cx, &fake),
-        (Some(alone.clone()), Some(b"let a = 1;".to_vec())),
+        setting(cx, "browser.tabs"),
+        Some(json!([url]).to_string()),
         "{spot:?}"
     );
 
-    press(&mut on, window, "secondary-s");
+    let first = at(cx);
+    set_artifact_body(cx, &text, "# 吾輩は猫である\n\nどこで生れたか\n");
     pump(cx, &mut on);
-    assert_eq!(artifact_now(cx, &made).unwrap().body, rewired, "{spot:?}");
-    assert_eq!(unsaved_in(&fake, &made), None, "{spot:?}");
+    assert_eq!(reloads(&fake), 0, "{spot:?}");
+    let refused = ask(cx, &mut on, &edit, 1, first);
+    assert!(
+        refused["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("ほかの場所で書き換えられました")),
+        "{spot:?}: {refused}"
+    );
     assert_eq!(
-        beside(cx, &fake),
-        (Some(alone), Some(b"let a = 1;".to_vec())),
+        artifact_body(cx, &text).as_deref(),
+        Some("# 吾輩は猫である\n\nどこで生れたか\n"),
+        "{spot:?}"
+    );
+
+    let now = at(cx);
+    let outside = ask(cx, &mut on, &url, 2, now);
+    assert!(outside["error"].is_string(), "{spot:?}: {outside}");
+    assert_eq!(at(cx), now, "{spot:?}");
+    let saved = ask(cx, &mut on, &edit, 3, now);
+    assert_eq!(saved["ok"]["saved"], 1, "{spot:?}: {saved}");
+    assert_eq!(
+        artifact_body(cx, &text).as_deref(),
+        Some("# 吾輩は猫である\n\n名前は**まだ**無い。\n"),
+        "{spot:?}"
+    );
+    assert_eq!(reloads(&fake), 0, "{spot:?}");
+    assert_eq!(
+        artifact_body(cx, &other).as_deref(),
+        Some("じめじめした所で"),
+        "{spot:?}"
+    );
+    moved(cx, &mut on, &url);
+    assert_eq!(shown(&mut on), url, "{spot:?}");
+    assert_eq!(reloads(&fake), 0, "{spot:?}");
+
+    cx.update(|cx| {
+        malakt_mahoz::db::shared(cx).update(cx, |db, cx| {
+            assert!(db.store.undo().unwrap());
+            cx.notify();
+        })
+    });
+    pump(cx, &mut on);
+    assert_eq!(
+        artifact_body(cx, &text).as_deref(),
+        Some("# 吾輩は猫である\n\nどこで生れたか\n"),
+        "{spot:?}"
+    );
+    click(&mut on, window, "browser-artifact-edit");
+    pump(cx, &mut on);
+    assert_eq!(toggled(&fake), 2, "{spot:?}");
+}
+every_shell_place!(
+    every_shell_place_rewrites_a_page_where_it_is_shown,
+    a_page_is_rewritten_where_it_is_shown_here
+);
+
+fn what_is_being_written_on_a_page_stays_with_its_tab_here(
+    cx: &mut TestAppContext,
+    spot: ShellSpot,
+) {
+    let world = start_for(cx, spot);
+    let made = make_markdown(cx, "w3n8c5rd", "名前はまだ無い。\n");
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let world = here.world.as_ref().unwrap_or(&world);
+    let url = malakt_mahoz::artifact::page_url(&made);
+    let edit = format!("{url}.edit/");
+    let open = |cx: &mut TestAppContext, on: &mut TestAppContext| {
+        click(on, window, "browser-new");
+        let tab = terms(on, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+        input_and_press(on, window, &malakt_core::artifact::url(&made), "enter");
+        pump(cx, on);
+        tab
+    };
+    let moved = |cx: &mut TestAppContext, on: &mut TestAppContext, tab: u64, to: &str| {
+        to.clone_into(&mut world.fake(tab).url.borrow_mut());
+        for done in [false, true] {
+            let url = to.to_owned();
+            world.send(tab, Event::Load { done, url });
+        }
+        pump(cx, on);
+    };
+    let ask = |cx: &mut TestAppContext,
+               on: &mut TestAppContext,
+               tab: u64,
+               from: &str,
+               call: u64,
+               draft: Option<Value>| {
+        let asked = match draft {
+            Some(draft) => json!({"id": call, "name": "direct_draft", "args": {"draft": draft}}),
+            None => json!({"id": call, "name": "direct_draft_read", "args": {}}),
+        };
+        let (from, asked) = (from.to_owned(), asked.to_string());
+        world.send(tab, Event::Data { from, asked });
+        pump(cx, on);
+        let answer = page_answer(on, window, &world.fake(tab), call);
+        let answer = answer.strip_suffix(");").unwrap_or(&answer);
+        serde_json::from_str::<Value>(answer).unwrap()
+    };
+
+    let tab = open(cx, &mut on);
+    moved(cx, &mut on, tab, &edit);
+    assert_eq!(
+        ask(cx, &mut on, tab, &edit, 1, None),
+        json!({"ok": null}),
+        "{spot:?}"
+    );
+    let typed = json!("どこで生れたか");
+    assert_eq!(
+        ask(cx, &mut on, tab, &edit, 2, Some(typed.clone())),
+        json!({"ok": null}),
+        "{spot:?}"
+    );
+    assert_eq!(
+        ask(cx, &mut on, tab, &edit, 3, None),
+        json!({"ok": typed}),
+        "{spot:?}"
+    );
+    moved(cx, &mut on, tab, &edit);
+    assert_eq!(
+        ask(cx, &mut on, tab, &edit, 4, None),
+        json!({"ok": typed}),
+        "{spot:?}"
+    );
+    let outside = ask(cx, &mut on, tab, &url, 5, None);
+    assert!(outside["error"].is_string(), "{spot:?}: {outside}");
+    assert_eq!(
+        artifact_body(cx, &made).as_deref(),
+        Some("名前はまだ無い。\n"),
+        "{spot:?}"
+    );
+
+    let beside = open(cx, &mut on);
+    assert_ne!(beside, tab, "{spot:?}");
+    moved(cx, &mut on, beside, &edit);
+    assert_eq!(
+        ask(cx, &mut on, beside, &edit, 6, None),
+        json!({"ok": null}),
+        "{spot:?}"
+    );
+    assert_eq!(
+        ask(
+            cx,
+            &mut on,
+            beside,
+            &edit,
+            7,
+            Some(json!("とんと見当がつかぬ"))
+        ),
+        json!({"ok": null}),
+        "{spot:?}"
+    );
+    click(&mut on, window, ("browser-tab", tab as usize));
+    pump(cx, &mut on);
+    assert_eq!(
+        ask(cx, &mut on, tab, &edit, 8, None),
+        json!({"ok": typed}),
+        "{spot:?}"
+    );
+    assert_eq!(
+        ask(cx, &mut on, tab, &edit, 9, Some(Value::Null)),
+        json!({"ok": null}),
+        "{spot:?}"
+    );
+    assert_eq!(
+        ask(cx, &mut on, tab, &edit, 10, None),
+        json!({"ok": null}),
+        "{spot:?}"
+    );
+
+    assert_eq!(
+        ask(cx, &mut on, tab, &edit, 11, Some(typed.clone())),
+        json!({"ok": null}),
+        "{spot:?}"
+    );
+    moved(cx, &mut on, tab, &url);
+    moved(cx, &mut on, tab, &edit);
+    assert_eq!(
+        ask(cx, &mut on, tab, &edit, 12, None),
+        json!({"ok": null}),
         "{spot:?}"
     );
 }
 every_shell_place!(
-    every_shell_place_shows_a_part_wired_beside_its_page_before_it_is_saved,
-    a_part_wired_beside_its_page_shows_before_it_is_saved_here
+    every_shell_place_keeps_what_is_being_written_on_a_page_with_its_tab,
+    what_is_being_written_on_a_page_stays_with_its_tab_here
 );
 
 fn a_browser_opens_what_is_dropped_here(cx: &mut TestAppContext, spot: ShellSpot) {
@@ -5863,6 +5796,50 @@ fn a_link_in_a_bots_window_of_another_process_opens_in_the_shell_of_a_task_windo
         assert!(window.find(("browser-tab", tab as usize)).visible());
     });
     assert_eq!(a.update(|cx| cx.active_window()), Some(main_window));
+}
+
+#[gpui_kit::test]
+fn links_beside_a_bots_window_open_in_a_browser_window(cx: &mut TestAppContext) {
+    let _world = start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = open(cx);
+    let bots = cx.update(|cx| {
+        let bots = malakt_mahoz::open_ai_window(malakt_mahoz::PaneMode::ChatWindow, cx).unwrap();
+        let at = malakt_mahoz::ipc::win_ref(bots, cx);
+        ai::shared(cx).update(cx, |s, cx| s.set_chat_window(Some(at), cx));
+        bots
+    });
+    cx.run_until_parked();
+    let id = task_with(cx, "[q7xk2mvp](https://ij8nrifm.example/doc)");
+    open_task(cx, window, &view, &id);
+
+    ui(cx, window, |window, cx| {
+        window.click_at("detail-description", ON_LINK, cx)
+    });
+    let shell = match cx.update(|cx| ai::shared(cx).read(cx).shell_place) {
+        ShellPlace::Window(at) => cx
+            .update(|cx| malakt_mahoz::ipc::local_window(at, cx))
+            .expect("m3vd8wpa"),
+        other => panic!("x8rd2wnf: {other:?}"),
+    };
+    let first = terms(cx, |t| t.active_page().map(|p| p.id)).expect("k3vq9mzt");
+    assert!(cx.update(|cx| !view.read(cx).ai_open));
+    assert!(!found(cx, bots, "browser-page"));
+    ui(cx, shell, |window, _| {
+        assert!(window.find(("browser-tab", first as usize)).visible());
+    });
+
+    cx.update_window(bots, |_, window, cx| {
+        browser::open("https://q7zt3wkp.example/b", window, cx)
+    })
+    .unwrap();
+    ui(cx, shell, |_, _| {});
+    let second = terms(cx, |t| t.active_page().map(|p| p.id)).expect("p2hw7ncv");
+    assert_ne!(second, first);
+    assert_eq!(cx.update(|cx| cx.windows().len()), 3);
+    assert!(!found(cx, bots, "browser-page"));
+    ui(cx, shell, |window, _| {
+        assert!(window.find(("browser-tab", second as usize)).visible());
+    });
 }
 
 fn put_shell_in_a_pane(cx: &mut TestAppContext, window: AnyWindowHandle, view: &Entity<MainView>) {

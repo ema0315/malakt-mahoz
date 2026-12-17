@@ -20,6 +20,7 @@ pub mod mirror;
 
 const PROFILE_SETTING: &str = "term.profile";
 const AI_SHELL_SETTING: &str = "ai.shell";
+const USAGE_SHELL_SETTING: &str = "ai.usage_shell";
 
 pub const RETRIES: u32 = 3;
 pub const RETRY_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
@@ -171,6 +172,7 @@ pub struct Terms {
     profiles: Option<Vec<Profile>>,
     pub profile: Option<String>,
     pub ai_profile: Option<String>,
+    pub usage_profile: Option<String>,
     pub(crate) next: u64,
     pub place: Option<(usize, usize)>,
     pub error: Option<SharedString>,
@@ -214,7 +216,6 @@ pub struct Terms {
     pub(crate) saves_after_preview: std::collections::HashMap<(u64, u64), Vec<(u64, PathBuf)>>,
     pub net: crate::artifact_net::Net,
     pub(crate) net_waiting: Vec<crate::artifact_net::Waiting>,
-    pub(crate) rewritten_pages: Vec<(u64, bool)>,
 }
 
 pub struct SharedTerms(pub Entity<Terms>);
@@ -231,6 +232,13 @@ pub fn command_shell(cx: &App) -> (Shell, bool) {
 pub fn ai_shell(cx: &App) -> Shell {
     match cx.try_global::<SharedTerms>() {
         Some(terms) => terms.0.read(cx).ai_shell(),
+        None => Shell::standard(),
+    }
+}
+
+pub fn usage_shell(cx: &App) -> Shell {
+    match cx.try_global::<SharedTerms>() {
+        Some(terms) => terms.0.read(cx).usage_shell(),
         None => Shell::standard(),
     }
 }
@@ -263,6 +271,11 @@ impl Terms {
             .store
             .setting(AI_SHELL_SETTING)
             .unwrap_or_default();
+        let usage_profile = db
+            .read(cx)
+            .store
+            .setting(USAGE_SHELL_SETTING)
+            .unwrap_or_default();
         let (page_events, events) = async_channel::unbounded();
         cx.spawn(async move |this, cx| {
             while let Ok((id, event)) = events.recv().await {
@@ -286,6 +299,7 @@ impl Terms {
             profiles: None,
             profile,
             ai_profile,
+            usage_profile,
             next: 1,
             place: None,
             error: None,
@@ -329,7 +343,6 @@ impl Terms {
             saves_after_preview: Default::default(),
             net: Default::default(),
             net_waiting: Vec::new(),
-            rewritten_pages: Vec::new(),
         };
         if !remote {
             terms.reload_net(cx);
@@ -385,12 +398,44 @@ impl Terms {
     }
 
     pub fn ai_shell(&self) -> Shell {
-        let Some(id) = self.ai_profile.as_deref() else {
-            return Shell::standard();
-        };
+        match self.ai_profile.as_deref() {
+            Some(id) => self.shell_of_profile_id(id),
+            None => Shell::standard(),
+        }
+    }
+
+    pub fn usage_shell(&self) -> Shell {
+        match self.usage_profile.as_deref() {
+            Some(id) => self.shell_of_profile_id(id),
+            None => self.ai_shell(),
+        }
+    }
+
+    fn shell_of_profile_id(&self, id: &str) -> Shell {
         match self.profiles().iter().find(|p| p.id == id) {
             Some(profile) => Shell::of_profile(profile),
             None => shell_of_id(id),
+        }
+    }
+
+    pub fn set_usage_profile(&mut self, id: Option<&str>, cx: &mut Context<Self>) {
+        if self.ask_owner(cx, || mirror::Cmd::SetUsageProfile {
+            id: id.map(str::to_owned),
+        }) {
+            return;
+        }
+        if self.usage_profile.as_deref() == id {
+            return;
+        }
+        let saved = self
+            .db
+            .update(cx, |db, _| db.store.set_setting(USAGE_SHELL_SETTING, id));
+        match saved {
+            Ok(()) => {
+                self.usage_profile = id.map(str::to_owned);
+                cx.notify();
+            }
+            Err(e) => self.fail(format!("使用量のシェルを保存できませんでした: {e}"), cx),
         }
     }
 

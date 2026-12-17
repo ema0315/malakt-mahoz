@@ -6,7 +6,7 @@ use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use malakt_core::rules::{AiRule, Apply, RulePatch};
+use malakt_core::rules::{AiRule, Apply, Preset, RulePatch};
 use malakt_core::{Store, Workspace};
 
 use super::{
@@ -94,6 +94,11 @@ impl AiSettings {
                 s.select_all(window, cx);
             });
         });
+    }
+
+    pub fn restore_default_rule(&mut self, key: &'static str, cx: &mut Context<Self>) {
+        self.save_open_rule(cx);
+        self.write_rules(cx, |s| s.restore_default_ai_rule(key));
     }
 
     fn open_rule_now(&mut self, rule: &AiRule, window: &mut Window, cx: &mut Context<Self>) {
@@ -227,6 +232,10 @@ impl AiSettings {
         let loaded = store
             .workspaces()
             .and_then(|all| Ok((all, store.ai_rules(scope.as_deref())?)));
+        let lost = match &scope {
+            None => store.missing_default_ai_rules().unwrap_or_default(),
+            Some(_) => Vec::new(),
+        };
         let (workspaces, rules) = match loaded {
             Ok(loaded) => loaded,
             Err(error) => {
@@ -311,11 +320,16 @@ impl AiSettings {
         for (ix, rule) in rules.iter().enumerate() {
             list = list.child(self.rule_row(ix, rule, cx));
         }
+        for (ix, preset) in lost.iter().enumerate() {
+            list = list.child(self.lost_rule_row(ix, rules.len() + ix > 0, preset, cx));
+        }
         col()
             .w_full()
             .gap_2()
             .child(top)
-            .when(!rules.is_empty(), |d| d.child(list.test_support()))
+            .when(!rules.is_empty() || !lost.is_empty(), |d| {
+                d.child(list.test_support())
+            })
             .when_some(self.rules_error.clone(), |d, error| {
                 d.child(
                     div()
@@ -326,6 +340,45 @@ impl AiSettings {
                         .test_support(),
                 )
             })
+            .into_any_element()
+    }
+
+    fn lost_rule_row(
+        &self,
+        ix: usize,
+        lined: bool,
+        preset: &'static Preset,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.theme().clone();
+        let restore = button(("ai-rule-restore", ix))
+            .icon(app_icon("rotate-ccw"))
+            .tooltip("戻す")
+            .ghost()
+            .xsmall()
+            .on_click(cx.listener(move |this, _, _, cx| this.restore_default_rule(preset.key, cx)));
+        let head = row()
+            .flex_1()
+            .min_w_0()
+            .gap_2()
+            .py_1()
+            .child(
+                div()
+                    .flex_none()
+                    .child(app_icon("trash").small().text_color(theme.muted_foreground)),
+            )
+            .child(name_label(preset.name, false, theme.muted_foreground));
+        let line = row()
+            .id(("ai-rule-lost", ix))
+            .gap_1()
+            .px_3()
+            .min_h(px(36.))
+            .child(head)
+            .child(feel::gloss(restore))
+            .test_support();
+        col()
+            .when(lined, |d| d.border_t_1().border_color(theme.border))
+            .child(line)
             .into_any_element()
     }
 

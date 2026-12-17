@@ -1,6 +1,6 @@
 # gpui-pre（直したもの）
 
-crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 18 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
+crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 21 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
 
 ## 直したこと
 
@@ -89,7 +89,7 @@ crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 18 か所だけ�
 ## 版を上げるとき
 
 1. 新しい版の `gpui-pre` をこのフォルダーに写し直す（`examples`、`tests`、`Cargo.toml.orig`、`Cargo.lock`、`.cargo_vcs_info.json`、`.cargo-ok` は入れない）。`resources` は必ず入れる（Windows のビルドが `resources/windows/gpui.rc` を読む。`crates/app/tests/vendor.rs` が確かめる）。`Cargo.toml` の `[[example]]` と `[[test]]` の表は消す。
-2. `move-no-redraw.patch`、`fit-rows.patch`、`fit-keep-states.patch`、`redraw-reads.patch`、`rounded-clip.patch`、`corner-shapes.patch`、`clip-every-kind.patch`、`text-shimmer.patch`、`test-window-moves.patch`、`reuse-window-controls.patch`、`fit-reads.patch`、`moving-order.patch`、`text-halo.patch`、`list-heights.patch`、`drawn-views.patch`、`keep-inside.patch`、`text-drop.patch`、`halo-reach.patch` の順に当てる（`patch -p1 -d vendor/gpui-pre < vendor/gpui-pre/move-no-redraw.patch`、ほかも同じ）。当たらないところは、上の「直したこと」に合わせて手で直す。
+2. `move-no-redraw.patch`、`fit-rows.patch`、`fit-keep-states.patch`、`redraw-reads.patch`、`rounded-clip.patch`、`corner-shapes.patch`、`clip-every-kind.patch`、`text-shimmer.patch`、`test-window-moves.patch`、`reuse-window-controls.patch`、`fit-reads.patch`、`moving-order.patch`、`text-halo.patch`、`list-heights.patch`、`drawn-views.patch`、`keep-inside.patch`、`text-drop.patch`、`halo-reach.patch`、`text-ink.patch` の順に当てる（`patch -p1 -d vendor/gpui-pre < vendor/gpui-pre/move-no-redraw.patch`、ほかも同じ）。当たらないところは、上の「直したこと」に合わせて手で直す。
 3. 直した差分で、`.patch` を作り直す。
 4. 元の側で同じことができるようになったら、このフォルダーと `[patch.crates-io]` の行を消す。
 
@@ -127,6 +127,14 @@ crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 18 か所だけ�
 - ふちどりは `TextHalo`（色、塗りつぶす幅 `solid`、その外でぼかして消える幅 `blur`、どちらも論理ピクセル）です。`Styled::text_halo` は `TextHalo` か色を受け取り、色だけのときは `solid` 2、`blur` 2.5 です。色の濃さが、ふちどりの濃さです。
 - 塗りつぶす幅とぼかしの幅は 1/8 デバイスピクセルに丸めてから使い、ふちどりの形の `AtlasKey::GlyphHalo` と `AtlasKey::SvgHalo` もその値で持ちます。同じ形を使い回すふちどりは、外へ広げる幅も同じです（`crates/app/tests/vendor.rs` の `halos_that_reach_almost_as_far_share_a_shape_and_sit_the_same_around_their_icons`）。
 - テスト用に、ふちどりの上に描いた文字の範囲とふちどりを返す `Window::text_halo_looks` を足しました。`crates/app/tests/vendor.rs` の `a_halo_reaches_as_far_as_its_solid_part_and_blur` と、`crates/app/tests/bot_state.rs` の `every_place_changes_a_text_shadow_only_behind_its_bot` が確かめます。
+
+ある要素の中のグレーの文字とアイコンを、決めた色で描けるようにしました（`text-ink.patch`。`halo-reach.patch` のあとに当てる）。
+
+- `Styled::text_ink` と `Style::text_ink` に `TextInk`（色 `color`、地の色 `ground`、地からいちばん目立つ文字の色 `text`）を渡すと、中の文字・アイコン・下線と打ち消し線のうち、彩度の低い色（`TextInk::CHROMA` 以下）のものを `color` で描きます。`ground` から `text` と同じだけ離れた色は `color` そのもの、`ground` に近い色ほど薄い `color`（いちばん薄くて `TextInk::FAINT` 倍の濃さ）です。色の付いた文字は元の色のままです。
+- 透明な色の `TextInk`（`TextInk::none()`）を渡すと、その中は元の色です。背景を半分以上の濃さで塗った要素の中も、元の色です。
+- ふちどりと同じく、並べる段と描く段の両方で `Style::ink_inside` が中の色を決め、`cached` の view は色が前の絵と違うと描き直します（`ViewElementCacheKey.ink`）。
+- `Window::with_text_ink` と `Window::text_ink` で、描いている途中の色を変え・読めます。テスト用に、その色で描いた文字の範囲と `TextInk` を返す `Window::text_inks` を足しました。`Window::text_inks` と `Window::text_halos` は、切り抜きの外にはみ出して見えない行を入れません。
+- アプリの `crates/app/src/ai_view.rs` が、bot の背景に文字の色を決めたときに会話の画面全体に付けます。`crates/app/tests/vendor.rs` の `an_ink_paints_the_gray_icons_around_a_reused_view_and_keeps_colored_and_covered_ones` と、`crates/app/tests/bot_state.rs` の `every_place_changes_the_text_color_only_behind_its_bot` が確かめます。
 
 ドラッグ中にポインターを動かしても、ウィンドウ全体を描き直さないようにできます（`still-drag.patch`）。
 

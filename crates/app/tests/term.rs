@@ -1789,6 +1789,118 @@ fn a_shell_window_opens_in_another_process(a: &mut TestAppContext, b: &mut TestA
     });
 }
 
+fn open_bots_window(cx: &mut TestAppContext) -> AnyWindowHandle {
+    let bots = cx.update(|cx| {
+        let bots = malakt_mahoz::open_ai_window(malakt_mahoz::PaneMode::ChatWindow, cx).unwrap();
+        let at = malakt_mahoz::ipc::win_ref(bots, cx);
+        ai::shared(cx).update(cx, |s, cx| s.set_chat_window(Some(at), cx));
+        bots
+    });
+    cx.run_until_parked();
+    bots
+}
+
+fn shell_window(cx: &mut TestAppContext) -> AnyWindowHandle {
+    match cx.update(|cx| ai::shared(cx).read(cx).shell_place) {
+        ShellPlace::Window(handle) => cx
+            .update(|cx| malakt_mahoz::ipc::local_window(handle, cx))
+            .expect("q7xk2mvp"),
+        other => panic!("m3vd8wpa: {other:?}"),
+    }
+}
+
+#[gpui_kit::test]
+fn a_task_opens_its_terminal_in_a_terminal_window_beside_a_bots_window(cx: &mut TestAppContext) {
+    let (window, view) = start(cx);
+    let task = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let task = db
+                .store
+                .create_task(None, &TaskDraft::titled("吾輩は猫である"))
+                .unwrap();
+            cx.notify();
+            task.id
+        })
+    });
+    let bots = open_bots_window(cx);
+    ui(cx, window, |window, cx| {
+        view.update(cx, |view, cx| view.open_panel(&task, window, cx));
+    });
+
+    click(cx, window, "task-terminal");
+    let shell = shell_window(cx);
+    assert_eq!(cx.update(|cx| cx.windows().len()), 3);
+    assert!(cx.update(|cx| !view.read(cx).ai_open));
+    assert!(!found(cx, bots, "ai-shell"));
+    assert!(visible(cx, shell, "term-screen"));
+    wait_text(cx, "$");
+
+    click(cx, window, "task-terminal");
+    assert_eq!(shell_window(cx), shell);
+    assert_eq!(cx.update(|cx| cx.windows().len()), 3);
+    assert_eq!(terms(cx, |t| t.tabs.len()), 2);
+    assert!(!found(cx, bots, "ai-shell"));
+
+    cx.update_window(shell, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| ai::shared(cx).read(cx).shell_place),
+        ShellPlace::Closed
+    );
+    assert!(!found(cx, bots, "ai-shell"));
+    assert!(!found(cx, window, "ai-shell"));
+}
+
+#[gpui_kit::test]
+fn a_closed_terminal_window_does_not_come_back_beside_the_bot(cx: &mut TestAppContext) {
+    let (window, _view) = start(cx);
+    open_terminal(cx, window);
+    let bots = open_bots_window(cx);
+    assert!(visible(cx, bots, "ai-shell"));
+    click(cx, bots, "ai-shell-detach");
+    let shell = shell_window(cx);
+    assert!(!found(cx, bots, "ai-shell"));
+
+    cx.update_window(shell, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| ai::shared(cx).read(cx).shell_place),
+        ShellPlace::Closed
+    );
+    assert!(!found(cx, bots, "ai-shell"));
+    assert_eq!(terms(cx, |t| t.tabs.len()), 1);
+}
+
+#[gpui_kit::test]
+fn the_terminal_of_a_gone_process_closes_instead_of_moving_beside_the_bot(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    let (window, _view) = start(a);
+    let _child_main = start_child(a, b);
+    let bots = open_bots_window(a);
+    b.update(|cx| malakt_mahoz::child::open_here(&malakt_mahoz::child::Open::Shell, cx))
+        .unwrap();
+    pump(a, b);
+    let child = b.update(|cx| malakt_mahoz::ipc::here(cx));
+    let place = a.update(|cx| ai::shared(cx).read(cx).shell_place);
+    assert!(
+        matches!(place, ShellPlace::Window(w) if w.proc == child),
+        "{place:?}"
+    );
+
+    b.update(malakt_mahoz::ipc::close);
+    pump(a, b);
+    assert_eq!(
+        a.update(|cx| ai::shared(cx).read(cx).shell_place),
+        ShellPlace::Closed
+    );
+    assert!(!found(a, bots, "ai-shell"));
+    assert!(!found(a, window, "ai-shell"));
+}
+
 fn active_text(t: &Terms) -> String {
     t.active_tab()
         .map(|tab| tab.terminal.snapshot().text())

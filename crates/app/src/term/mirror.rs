@@ -57,6 +57,9 @@ pub enum Cmd {
     SetAiProfile {
         id: Option<String>,
     },
+    SetUsageProfile {
+        id: Option<String>,
+    },
     SetPrintSetup {
         setup: crate::print_setup::PrintSetup,
     },
@@ -100,7 +103,6 @@ pub enum Cmd {
     },
     EditPage {
         id: u64,
-        edit: Option<Box<crate::browser::edit::PageEdit>>,
     },
     PageStep {
         id: u64,
@@ -291,6 +293,7 @@ macro_rules! plain_fields {
             profiles,
             profile,
             ai_profile,
+            usage_profile,
             next,
             place,
             error,
@@ -388,7 +391,6 @@ impl ipc::Shared for Terms {
         }
         if let Some(pages) = ipc::field::<Vec<crate::browser::PageShown>>(&fields, "pages") {
             let (wanted, gone) = self.take_pages(pages);
-            self.show_rewritten_pages(cx);
             cx.defer(move |cx| {
                 for window in gone {
                     crate::webview::settle();
@@ -425,6 +427,7 @@ impl ipc::Shared for Terms {
             Cmd::HoverNotice { hovered } => self.hover_notice(hovered, cx),
             Cmd::AddToCursor => self.add_to_cursor(cx),
             Cmd::SetAiProfile { id } => self.set_ai_profile(id.as_deref(), cx),
+            Cmd::SetUsageProfile { id } => self.set_usage_profile(id.as_deref(), cx),
             Cmd::SetPrintSetup { setup } => {
                 if let Err(error) = self.set_print_setup(setup, cx) {
                     self.fail(error, cx);
@@ -450,7 +453,7 @@ impl ipc::Shared for Terms {
                 self.open_page_behind(&url, cx);
             }
             Cmd::Navigate { id, input } => self.navigate(id, &input, cx),
-            Cmd::EditPage { id, edit } => self.set_page_edit(id, edit.map(|edit| *edit), cx),
+            Cmd::EditPage { id } => self.edit_page(id, cx),
             Cmd::PageStep { id, step } => self.page_step(id, step, cx),
             Cmd::ZoomPage { id, step } => self.zoom_page(id, step, cx),
             Cmd::ReopenPage => {
