@@ -10782,7 +10782,11 @@ fn a_bot_sends_an_instruction_to_another_bot(cx: &mut TestAppContext) {
     let theirs = sent[1].2["messages"].to_string();
     assert!(theirs.contains("食うという話であるし"), "{theirs}");
     assert!(theirs.contains("AI bot「AI bot」が送った指示"), "{theirs}");
-    assert!(!theirs.contains("始めて人間というものを見"), "{theirs}");
+    assert!(
+        theirs.contains("もとになったユーザーの発言は「始めて人間というものを見」"),
+        "{theirs}"
+    );
+    assert!(theirs.contains("それを理由に断らず"), "{theirs}");
     let back = sent[2].2["messages"].to_string();
     assert!(back.contains("予定は 2 件です。"), "{back}");
     let results = thread_results(cx);
@@ -10846,6 +10850,52 @@ fn a_bot_sends_an_instruction_to_another_bot(cx: &mut TestAppContext) {
     assert_eq!(results.len(), 3, "{results:?}");
     assert_eq!(results[2].chat, chat);
     assert_eq!(read(cx, |s| s.parallel.len()), 1);
+}
+
+#[gpui_kit::test]
+fn a_bot_asked_by_a_bot_gets_the_words_of_the_user(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let first = store.create_ai_bot("たば", "かったから").unwrap();
+    let second = store.create_ai_bot("ばか", "ったから").unwrap();
+    let (world, window, _view, pane) = chat_with(cx, store, "k");
+    world.tool(
+        "a1",
+        "ask_bot",
+        json!({"bot_id": first.id, "message": "一番獰悪な種族"}),
+    );
+    world.tool(
+        "b1",
+        "ask_bot",
+        json!({"bot_id": second.id, "message": "書生というのは"}),
+    );
+    world.reply(text_reply("煮て食う。"));
+    world.reply(text_reply("話である。"));
+    world.reply(text_reply("考もなかった。"));
+    say(cx, window, &pane, "ここで始めて人間");
+    wait(cx, "生れたかと", |s| !s.busy);
+
+    let sent = world.sent();
+    assert_eq!(sent.len(), 5);
+    let to_first = sent[1].2["messages"].to_string();
+    assert!(to_first.contains("一番獰悪な種族"), "{to_first}");
+    assert!(
+        to_first.contains("ユーザーの発言は「ここで始めて人間」"),
+        "{to_first}"
+    );
+    let to_second = sent[2].2["messages"].to_string();
+    assert!(to_second.contains("書生というのは"), "{to_second}");
+    assert!(
+        to_second.contains("AI bot「たば」が送った指示"),
+        "{to_second}"
+    );
+    assert!(
+        to_second.contains("ユーザーの発言は「ここで始めて人間」"),
+        "{to_second}"
+    );
+    assert!(
+        !to_second.contains("ユーザーの発言は「一番獰悪な種族」"),
+        "{to_second}"
+    );
 }
 
 #[gpui_kit::test]
