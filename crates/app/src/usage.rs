@@ -107,6 +107,7 @@ pub fn asks_usage(provider: Provider) -> bool {
 struct Fetch {
     meter: Option<Meter>,
     error: Option<SharedString>,
+    note: Option<SharedString>,
     at: Option<Instant>,
     loading: bool,
     again: bool,
@@ -385,6 +386,10 @@ impl Usage {
         self.meters.get(&plan).and_then(|f| f.error.clone())
     }
 
+    pub fn meter_error_note(&self, plan: Plan) -> Option<SharedString> {
+        self.meters.get(&plan).and_then(|f| f.note.clone())
+    }
+
     pub fn meter_loading(&self, plan: Plan) -> bool {
         self.meters.get(&plan).is_some_and(|f| f.loading)
     }
@@ -497,7 +502,10 @@ impl Usage {
             return;
         };
         let told = match (&entry.error, &entry.meter) {
-            (Some(error), _) => serde_json::json!({ "plan": plan.name(), "error": error }),
+            (Some(error), _) => serde_json::json!({
+                "plan": plan.name(),
+                "error": malakt_ai::fault(error, entry.note.as_deref().unwrap_or_default()),
+            }),
             (None, meter) => serde_json::json!({ "plan": plan.name(), "meter": meter }),
         };
         crate::ipc::send_note(to, METER_NOTE, told, cx);
@@ -511,8 +519,12 @@ impl Usage {
             Ok(meter) => {
                 entry.meter = Some(meter);
                 entry.error = None;
+                entry.note = None;
             }
-            Err(e) => entry.error = Some(malakt_ai::brief(&e).to_owned().into()),
+            Err(e) => {
+                entry.error = Some(malakt_ai::brief(&e).to_owned().into());
+                entry.note = malakt_ai::shell::wsl_refusal_note_in(&e).map(|n| n.to_owned().into());
+            }
         }
     }
 
@@ -1141,7 +1153,7 @@ fn usage_panel(provider: Provider, billing: Billing, cx: &App) -> AnyElement {
         .px_4()
         .py_3()
         .test_support();
-    let error_line = |text: SharedString, loading: bool| {
+    let error_line = |text: SharedString, note: Option<SharedString>, loading: bool| {
         div()
             .id("ai-usage-error")
             .aria_label(text.clone())
@@ -1157,7 +1169,19 @@ fn usage_panel(provider: Provider, billing: Billing, cx: &App) -> AnyElement {
                     .flex_none()
                     .text_color(theme.muted_foreground),
             )
-            .child(div().flex_1().min_w_0().child(text))
+            .child(
+                div()
+                    .id("ai-usage-error-text")
+                    .flex_1()
+                    .min_w_0()
+                    .child(text)
+                    .when_some(note, |text, note| {
+                        text.tooltip(move |window, cx| {
+                            gpui_kit::component::tooltip::Tooltip::new(note.clone())
+                                .build(window, cx)
+                        })
+                    }),
+            )
             .child(
                 button("ai-usage-retry")
                     .ghost()
@@ -1179,7 +1203,7 @@ fn usage_panel(provider: Provider, billing: Billing, cx: &App) -> AnyElement {
             let Some(meter) = usage.meter(plan) else {
                 let body = body.child(head(provider.label().into(), None, None, cx));
                 return match usage.meter_error(plan) {
-                    Some(e) => body.child(error_line(e, loading)),
+                    Some(e) => body.child(error_line(e, usage.meter_error_note(plan), loading)),
                     None => body.child(
                         div()
                             .text_sm()
@@ -1231,7 +1255,7 @@ fn usage_panel(provider: Provider, billing: Billing, cx: &App) -> AnyElement {
                 body = body.child(priced("ai-usage-spend", "従量", text, cx).test_support());
             }
             if let Some(e) = usage.meter_error(plan) {
-                body = body.child(error_line(e, loading));
+                body = body.child(error_line(e, usage.meter_error_note(plan), loading));
             }
             body.into_any_element()
         }
@@ -1243,7 +1267,7 @@ fn usage_panel(provider: Provider, billing: Billing, cx: &App) -> AnyElement {
                 cx,
             ));
             match usage.bill(service) {
-                Err(e) => body.child(error_line(e, false)).into_any_element(),
+                Err(e) => body.child(error_line(e, None, false)).into_any_element(),
                 Ok(None) => body
                     .child(
                         div()

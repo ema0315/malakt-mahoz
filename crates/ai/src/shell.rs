@@ -458,9 +458,17 @@ fn running(image: &str) -> Option<usize> {
     Some(image_count(&String::from_utf8_lossy(&output.stdout), image))
 }
 
+const WSL_REFUSAL_NOTE: &str = "WSL が新しい実行を受け付けませんでした。";
+
+pub fn wsl_refusal_note_in(text: &str) -> Option<&str> {
+    text.lines()
+        .map(str::trim)
+        .find(|line| line.starts_with(WSL_REFUSAL_NOTE))
+}
+
 pub fn wsl_refusal_note(tries: usize, load: WslLoad, system: Option<(usize, usize)>) -> String {
     let mut note = format!(
-        "WSL が新しい実行を受け付けませんでした。{tries} 回試しました。\
+        "{WSL_REFUSAL_NOTE}{tries} 回試しました。\
          Windows と WSL の間の同時接続が多いと起き、減ると戻ります。\
          このアプリが動かしている WSL の実行は {} 個、直近 1 分に起こしたのは {} 個です。",
         load.live, load.recent
@@ -1676,6 +1684,11 @@ mod tests {
         ));
         assert!(wsl_refusal_note(3, load, Some((7, 9)))
             .ends_with("Windows 全体では wsl.exe が 7 個、wslhost.exe が 9 個です。"));
+        assert_eq!(
+            wsl_refusal_note_in(&format!("猫である\n{note}\n")),
+            Some(note.as_str())
+        );
+        assert_eq!(wsl_refusal_note_in("猫である"), None);
         let listed = "\"wsl.exe\",\"4205\",\"Console\",\"1\",\"9,580 K\"\r\n\"WSL.EXE\",\"6361\",\"Console\",\"1\",\"9,584 K\"\r\n";
         assert_eq!(image_count(listed, "wsl.exe"), 2);
         assert_eq!(image_count(listed, "wslhost.exe"), 0);

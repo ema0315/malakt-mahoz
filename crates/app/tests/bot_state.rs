@@ -3100,6 +3100,65 @@ fn retries_plan_usage_here(cx: &mut TestAppContext, spot: Spot) {
 }
 every_place!(every_place_retries_plan_usage_here, retries_plan_usage_here);
 
+fn keeps_the_counts_of_a_refused_wsl_beside_the_short_error_here(
+    cx: &mut TestAppContext,
+    spot: Spot,
+) {
+    use malakt_mahoz::usage::Plan;
+    let world = start(cx);
+    let mut account = malakt_ai::chatgpt::Account::for_this_pc();
+    account.client_id = Some("q7xk2mvp".into());
+    account.email = Some("y9fz3wqd@q7xk2mvp.example".into());
+    account.refresh_token = Some("w8dz".into());
+    account.save(&*world.config.keys).unwrap();
+    let load = malakt_ai::shell::WslLoad { live: 1, recent: 2 };
+    let note = malakt_ai::shell::wsl_refusal_note(5, load, Some((3, 4)));
+    let said = format!("猫である\n{note}");
+    cx.update(|cx| {
+        malakt_mahoz::usage::set_talk(
+            Arc::new(move |_, _| {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::ConnectionRefused,
+                    said.clone(),
+                ))
+            }),
+            cx,
+        )
+    });
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let on = here.cx(cx);
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(Provider::OpenAi, cx)));
+    let told = |cx: &mut TestAppContext| {
+        here.cx(cx).update(|cx| {
+            let usage = malakt_mahoz::usage::shared(cx).read(cx);
+            (
+                usage.meter_error(Plan::ChatGpt),
+                usage.meter_error_note(Plan::ChatGpt),
+            )
+        })
+    };
+    for _ in 0..1500 {
+        cx.run_until_parked();
+        here.cx(cx).run_until_parked();
+        if told(cx).0.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let (error, kept) = told(cx);
+    let error = error.unwrap_or_default();
+    assert!(error.ends_with("を起動できません"), "{spot:?} {error}");
+    assert_eq!(kept.as_deref(), Some(note.as_str()), "{spot:?}");
+    click_here(cx, &here, "ai-usage");
+    wait_label_here(cx, &here, &error, false, spot);
+    assert!(!labeled_here(cx, &here, "猫である", false), "{spot:?}");
+}
+every_place!(
+    every_place_keeps_the_counts_of_a_refused_wsl_beside_the_short_error_here,
+    keeps_the_counts_of_a_refused_wsl_beside_the_short_error_here
+);
+
 fn picks_cursor_effort_and_fast_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     world.config.keys.set(Provider::Cursor, "cur-1").unwrap();
