@@ -1,0 +1,280 @@
+import SwiftUI
+import UserNotifications
+import WebKit
+
+struct SettingsScreen: View {
+    @ObservedObject var m: Mobile
+    let edit: EditForm
+    @Binding var values: [String:String]
+    let input: (Record) -> AnyView
+    @State private var query = ""
+    @State private var connection = AIConnection()
+    @State private var original: AIConnection?
+    @State private var remove = false
+    @State private var note = ""
+    @State private var confirmClear = false
+    @State private var target: String?
+    @State private var path: [String] = []
+    @State private var lockEnabled = false
+    private let icons = ["paintpalette","gearshape","checkmark.square","folder","bubble.left.and.bubble.right","bell","person.2","arrow.triangle.2.circlepath","lock.shield","keyboard","puzzlepiece.extension"]
+    private var pages: [Record] { edit.source.rows("pages") }
+    private var groups: [Record] { pages.flatMap { $0.rows("sections") } }
+    private var changed: Bool { values != edit.values || connection != (original ?? AIConnection()) }
+
+    private func save(_ action:String? = nil) {
+        do {
+            if connection != (original ?? AIConnection()) {
+                try connection.save(m.profile)
+                original = connection
+            }
+            if (values["AiArrange"] == "true" || values["AiTrack"] == "true") && original == nil {
+                throw Failure(message:"自動処理を使うには、AI → モデル で接続を登録してください。")
+            }
+            if values != edit.values { m.save(edit,values,then:action) }
+            else if let action { m.goFromSettings(action) }
+            else { m.form = nil }
+        } catch { m.error = error.localizedDescription }
+    }
+
+    private func visit(_ action:String) {
+        if changed { target = action } else { m.goFromSettings(action) }
+    }
+
+    private var navigation: some View {
+        List {
+            ForEach(pages.indices,id:\.self) { i in
+                let category = pages[i]
+                if query.isEmpty {
+                    NavigationLink(value:category.text("id")) {
+                        Label(category.text("name"),systemImage:icons[i])
+                    }.accessibilityIdentifier("category-"+category.text("id"))
+                } else {
+                    let matching = category.rows("sections").filter { group in
+                        (category.text("name")+" "+group.text("name")+" "+group.rows("rows").map{$0.text("name")}.joined(separator:" ")).localizedCaseInsensitiveContains(query)
+                    }
+                    if !matching.isEmpty {
+                        Section(category.text("name")) {
+                            ForEach(matching,id:\.selfID) { group in
+                                NavigationLink(group.text("name"),value:"section."+group.text("id"))
+                            }
+                        }
+                    }
+                }
+            }
+            if query.isEmpty {
+                Text("v"+(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")+"  ·  "+(m.profiles[m.profile] ?? "")).font(.footnote).foregroundStyle(.secondary)
+            }
+        }.navigationTitle("設定").navigationBarTitleDisplayMode(.inline)
+        .searchable(text:$query,placement:.navigationBarDrawer(displayMode:.always),prompt:"設定を検索")
+    }
+
+    private func category(_ page:Record) -> some View {
+        List {
+            ForEach(page.rows("sections"),id:\.selfID) { section in
+                NavigationLink(value:"section."+section.text("id")) {
+                    VStack(alignment:.leading,spacing:5) {
+                        Text(section.text("name"))
+                        Text(section.rows("rows").map { $0.text("name") }.joined(separator:" · ")).lineLimit(2).font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }.navigationTitle(page.text("name")).navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var model: some View {
+        Section("モデル") {
+            Picker("サービス",selection:$connection.service) {
+                Text("OpenAI").tag("OpenAI")
+                Text("Chat Completions 互換").tag("custom")
+            }.onChange(of:connection.service) { provider in
+                connection.token = ""
+                connection.endpoint = provider == "OpenAI" ? AIConnection().endpoint : ""
+                connection.model = provider == "OpenAI" ? AIConnection().model : ""
+            }
+            if connection.service == "custom" {
+                TextField("サーバーの HTTPS URL",text:$connection.endpoint).keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
+                    .onChange(of:connection.endpoint) { _ in connection.token = "" }
+            } else { LabeledContent("サーバー",value:connection.endpoint).font(.footnote) }
+            SecureField("API キー",text:$connection.token).textInputAutocapitalization(.never).autocorrectionDisabled()
+            TextField("モデル",text:$connection.model).autocorrectionDisabled().textInputAutocapitalization(.never)
+            Text("接続情報はこの端末のキーチェーンに保存します。会話と自動処理で使用し、端末間同期や ZIP に含めません。").font(.caption).foregroundStyle(.secondary)
+            if original != nil { Button("接続と API キーを削除",role:.destructive) { remove = true } }
+        }
+    }
+
+    @ViewBuilder private func action(_ row: Record) -> some View {
+        let id = row.text("id")
+        let name = row.text("name")
+        switch id {
+        case "AiBots":
+            if let field = edit.source.rows("fields").first(where:{ $0.text("id") == "main" }) { input(field) }
+            Button("bot を追加・編集・会話") { visit("bots") }
+        case "AiRules": Button(name) { visit("AI ルール") }
+        case "AiSchedules": Button(name) { visit("定時タスク") }
+        case "AiRoutines": Button(name) { visit("bot ルーティン") }
+        case "WorkspaceSettings": Button(name) { visit("ワークスペース") }
+        case "People": Button(name) { visit("担当者") }
+        case "NewWindow": Button(name) { visit("new") }
+        case "Timer","Pomodoro": Button(name) { visit("タイマー") }
+        case "Export","Import": Button(name) { visit("インポートとエクスポート") }
+        case "Devices": Button(name) { visit("sync") }
+        case "Calendar","Reminders","CalDav":
+            if name == "期限の通知を予約" {
+                Button(name) { Task { await scheduleAlerts() } }
+            } else {
+                NavigationLink(id == "CalDav" ? "連携 · CalDAV" : name) { CalendarSync(m:m,reminders:id == "Reminders") }
+            }
+        case "LockOn":
+            Toggle("ロック",isOn:Binding(get:{lockEnabled},set:{ enabled in
+                m.authenticate {
+                    lockEnabled = enabled
+                    m.prefs.set(enabled,forKey:"lock."+m.profile)
+                    (m.window as? WorkScreen)?.resetTimer()
+                }
+            }))
+        case "LockNow": Button(name) { visit("lock") }
+        case "McpKeys","McpKeyless": NavigationLink(name) { AccessPanel(m:m,keyless:id=="McpKeyless") }
+        case "Keys","PaneKeys": NavigationLink(name) {
+            List {
+                LabeledContent("新しいウィンドウ",value:"⌘ N")
+                LabeledContent("設定",value:"⌘ ,")
+                LabeledContent("戻る",value:"⌘ [")
+                LabeledContent("進む",value:"⌘ ]")
+                LabeledContent("タブの移動",value:"⌘ 1 ～ 4")
+            }.navigationTitle(name)
+        }
+        case "BrowserData": Button("ブラウザのデータを消去",role:.destructive) { confirmClear = true }
+        case "AiService","AiCustom","AiServer","AiKey","AiModel": EmptyView()
+        case "AiCatchRecent": Button(name) { visit("通知") }
+        case "AiCatchRules": Button(name) { visit("AI ルール") }
+        case "Download0": Text("ダウンロードの保存先は共有画面の「ファイルに保存」で選びます。")
+        default: LabeledContent(name,value:"PC 版で利用").foregroundStyle(.secondary)
+        }
+    }
+
+    private func scheduleAlerts() async {
+        do {
+            let center = UNUserNotificationCenter.current()
+            guard try await center.requestAuthorization(options:[.alert,.sound]) else { throw Failure(message:"通知の許可が必要です") }
+            let snapshot = try await m.send("native",["action":"home"])
+            var count = 0
+            for row in snapshot.rows("tasks") where !["completed","cancelled"].contains(row.text("status")) {
+                guard let date = CalendarSync.date(row.text("due")),date > Date() else {continue}
+                let body = UNMutableNotificationContent()
+                body.title = values["LockedNotices"] == "hidden" ? "タスクの期限" : row.text("title")
+                body.sound = .default
+                let trigger = UNCalendarNotificationTrigger(dateMatching:Calendar.current.dateComponents([.year,.month,.day,.hour,.minute],from:date),repeats:false)
+                try await center.add(UNNotificationRequest(identifier:m.profile+"."+row.text("id"),content:body,trigger:trigger))
+                count += 1
+            }
+            note = "\(count) 件の期限通知を予約しました"
+        } catch { m.error = error.localizedDescription }
+    }
+
+    @ViewBuilder private func section(_ group:Record) -> some View {
+        let key = group.text("id")
+        Form {
+            Section {
+                Text((m.profiles[m.profile] ?? "")+"  /  "+group.text("name")).font(.caption).foregroundStyle(.secondary)
+                if key == "AiBehavior" { Text("自動処理を有効にすると、新しいタスクやコメント、メイン bot の指示と該当する AI ルールを設定した接続先へ送ります。").font(.footnote) }
+                if key == "Lock" { Text("ロック時は端末の認証で解除します。").font(.footnote) }
+                if !note.isEmpty { Text(note) }
+            }
+            if key == "AiModel" { model }
+            Section {
+                ForEach(group.rows("rows"),id:\.selfID) { row in
+                    if row.text("input") == "action" { action(row) } else { input(row) }
+                }
+            }
+        }.navigationTitle(group.text("name")).navigationBarTitleDisplayMode(.inline)
+    }
+
+    var body: some View {
+        NavigationStack(path:$path) {
+            navigation.navigationDestination(for:String.self) { route in
+                if let page = pages.first(where:{$0.text("id") == route}) { category(page) }
+                else if let group = groups.first(where:{"section."+$0.text("id") == route}) { section(group) }
+            }
+        }
+        .safeAreaInset(edge:.bottom) {
+            HStack {
+                Button(path.isEmpty ? "閉じる" : "戻る") {
+                    if path.isEmpty { m.form = nil } else { path.removeLast() }
+                }
+                Spacer()
+                if changed { Text("未保存").font(.footnote).foregroundStyle(.secondary) }
+                Button("保存") { save() }.buttonStyle(.borderedProminent)
+            }.padding(.horizontal,20).padding(.vertical,10).background(.regularMaterial)
+        }.disabled(m.busy)
+        .interactiveDismissDisabled(m.busy || changed)
+        .onAppear {
+            lockEnabled = m.prefs.bool(forKey:"lock."+m.profile)
+            do {
+                original = try AIConnection.read(m.profile)
+                connection = original ?? AIConnection()
+            } catch { m.error = error.localizedDescription }
+        }
+        .confirmationDialog("接続を削除しますか？",isPresented:$remove) {
+            Button("この端末から削除",role:.destructive) {
+                do {
+                    try AIConnection.remove(m.profile)
+                    original = nil
+                    connection = AIConnection()
+                    values["AiArrange"] = "false"
+                    values["AiTrack"] = "false"
+                } catch { m.error = error.localizedDescription }
+            }
+        }
+        .confirmationDialog("ブラウザのデータを消去しますか？",isPresented:$confirmClear) {
+            Button("消去する",role:.destructive) {
+                let data = WKWebsiteDataStore.default()
+                data.removeData(ofTypes:WKWebsiteDataStore.allWebsiteDataTypes(),modifiedSince:.distantPast) { note = "消去しました" }
+            }
+        }
+        .confirmationDialog("変更を保存して移動しますか？",isPresented:Binding(get:{target != nil},set:{if !$0 { target = nil }})) {
+            if let next = target {
+                Button("保存して移動") { save(next) }
+                Button("変更を破棄して移動",role:.destructive) { m.goFromSettings(next) }
+            }
+        }
+    }
+}
+
+private struct AccessPanel: View {
+    @ObservedObject var m:Mobile
+    let keyless:Bool
+    @State private var data = Record()
+    @State private var name = ""
+    @State private var readOnly = true
+    @State private var loading = false
+
+    private func perform(_ cmd:String,id:String = "") {
+        guard !loading else {return}
+        loading = true
+        Task {
+            defer { loading = false }
+            do {
+                data = try await m.send("native",["action":"access","command":cmd,"name":name,"read_only":readOnly,"id":id])
+                name = ""
+            } catch { m.error = error.localizedDescription }
+        }
+    }
+
+    var body:some View {
+        Form {
+            if !data.text("secret").isEmpty {
+                Section("この画面でのみ表示します") { Text(data.text("secret")).textSelection(.enabled) }
+            }
+            ForEach(data.rows(keyless ? "rules" : "keys"),id:\.selfID) { row in
+                Section(row.text("name")) {
+                    if !keyless { Text(row.text("masked")) }
+                    Text(row.flag("read_only") ? "読み取り専用" : "読み書き")
+                    Button(keyless ? "ルールを削除" : "失効",role:.destructive) { perform(keyless ? "remove_rule" : "revoke",id:row.text("id")) }
+                }
+            }
+            if !keyless { TextField("名前",text:$name) }
+            Toggle("読み取り専用",isOn:$readOnly)
+            Button(keyless ? "ルールを追加":"発行") { perform(keyless ? "add_rule":"issue") }.disabled(!keyless && name.isEmpty)
+        }.disabled(loading).onAppear { perform("list") }
+    }
+}

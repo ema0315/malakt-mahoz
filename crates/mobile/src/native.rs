@@ -2,6 +2,7 @@ mod appearance;
 mod automation;
 mod chat;
 mod documents;
+mod settings;
 use malakt_core::{
     alert,
     bots::BotPatch,
@@ -92,6 +93,18 @@ pub enum Action {
         stamp: String,
     },
     ReadNotices,
+    Arrange {
+        id: String,
+        values: Values,
+        #[serde(default)]
+        comment: bool,
+    },
+    Access {
+        command: String,
+        id: Option<String>,
+        name: Option<String>,
+        read_only: Option<bool>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -254,14 +267,21 @@ impl Action {
                     })
                     .collect::<Vec<_>>();
                 json!({"artifact":documents::list(s)?,"chats":chat::list(s)?,"schedule":schedules,"routine":routines,"rule":rules,"tasks":rows,"bots":bots,"workspaces":spaces,"people":people,"notices":notices,
-                    "total":total,"completed":completed,"appearance":appearance::home(s)?,"theme":s.setting("theme")?.unwrap_or_else(||"system".into()),
+                    "autoLock":lock::auto_after(s)?,"arrange":s.setting("ai.arrange")?.as_deref()==Some("1"),"track":s.setting("ai.track")?.as_deref()==Some("1"),"mainBot":s.main_ai_bot()?.name,"total":total,"completed":completed,"appearance":appearance::home(s)?,"theme":s.setting("theme")?.unwrap_or_else(||"system".into()),
                     "density":s.setting("density")?.unwrap_or_else(||"standard".into())})
             }
             Self::Edit {
                 kind,
                 id,
                 workspace,
-            } => serde_json::to_value(form(s, kind, id.as_deref(), workspace.as_deref(), true)?)?,
+            } => {
+                let f = form(s, kind, id.as_deref(), workspace.as_deref(), true)?;
+                let mut data = serde_json::to_value(&f)?;
+                if kind == Kind::Settings {
+                    data["pages"] = settings::navigation(&f);
+                }
+                data
+            }
             Self::Save {
                 kind,
                 id,
@@ -279,6 +299,10 @@ impl Action {
                 }
                 if current.values.keys().ne(values.keys()) {
                     return Err(invalid("項目が変わりました。開き直してください"));
+                }
+                if kind == Kind::Settings {
+                    appearance::save(s, &values, &current.values)?;
+                    settings::save(s, &values, &current.values)?;
                 }
                 let saved = save(s, kind, id.as_deref(), values)?;
                 Ok(json!({"id":saved}))
@@ -337,6 +361,48 @@ impl Action {
                 documents::check(s, &id, &stamp)?;
                 s.restore_artifact(&id, n)?;
                 Ok(json!({}))
+            })?,
+            Self::Arrange {
+                id,
+                values,
+                comment,
+            } => return chat::arrange(s, &id, values, comment),
+            Self::Access {
+                command,
+                id,
+                name,
+                read_only,
+            } => lock::write_while_unlocked(s, |s| {
+                let mut secret = None;
+                match command.as_str() {
+                    "list" => {}
+                    "issue" => {
+                        secret = Some(
+                            s.issue_access_key(
+                                name.as_deref().unwrap_or_default(),
+                                read_only.unwrap_or(true),
+                                false,
+                            )?
+                            .secret,
+                        )
+                    }
+                    "revoke" => s.revoke_access_key(id.as_deref().unwrap_or_default())?,
+                    "rotate" => {
+                        secret = Some(
+                            s.rotate_access_key(id.as_deref().unwrap_or_default())?
+                                .secret,
+                        )
+                    }
+                    "add_rule" => {
+                        s.add_keyless_rule(read_only.unwrap_or(true))?;
+                    }
+                    "remove_rule" => s.remove_keyless_rule(id.as_deref().unwrap_or_default())?,
+                    _ => return Err(invalid("操作を選んでください")),
+                }
+                let row = |key: malakt_core::access::AccessKey| json!({"id":key.id,"name":key.name,"masked":key.masked(),"read_only":key.read_only});
+                Ok(
+                    json!({"secret":secret,"keys":s.access_keys()?.into_iter().map(row).collect::<Vec<_>>(),"rules":s.keyless_rules()?.into_iter().map(row).collect::<Vec<_>>()}),
+                )
             })?,
             Self::ReadNotices => {
                 s.mark_all_notices_read()?;
@@ -684,6 +750,26 @@ fn form(
                 item.as_ref().map(|v| v.instructions.as_str()).unwrap_or(""),
             );
             if let Some(bot) = item {
+                f.text("icon", "アイコン", bot.icon.as_deref().unwrap_or_default());
+                f.choice(
+                    "motion",
+                    "動き",
+                    bot.motion.as_str(),
+                    malakt_core::bots::Motion::ALL
+                        .into_iter()
+                        .map(|m| option(m.as_str(), m.label()))
+                        .collect(),
+                );
+                f.area(
+                    "background",
+                    "会話の背景",
+                    bot.background.as_deref().unwrap_or_default(),
+                );
+                f.area(
+                    "bubbles",
+                    "吹き出し",
+                    bot.bubbles.as_deref().unwrap_or_default(),
+                );
                 f.area("memory", "記憶（この端末のみ）", &bot.memory);
                 let mut colors = vec![option("", "標準")];
                 colors.extend(
@@ -725,6 +811,7 @@ fn form(
         Kind::Settings => {
             let p = s.task_prefs()?;
             appearance::field(s, &mut f)?;
+            settings::fields(s, &mut f)?;
             f.choice(
                 "theme",
                 "明るさ",
@@ -1048,6 +1135,13 @@ fn save(s: &mut Store, kind: Kind, id: Option<&str>, v: Values) -> Result<String
                     &BotPatch {
                         name: Some(v["name"].clone()),
                         instructions: Some(v["instructions"].clone()),
+                        icon: Some(optional(&v["icon"])),
+                        motion: Some(
+                            malakt_core::bots::Motion::parse(&v["motion"])
+                                .ok_or_else(|| invalid("動きを選んでください"))?,
+                        ),
+                        background: Some(optional(&v["background"])),
+                        bubbles: Some(optional(&v["bubbles"])),
                         memory: Some(v["memory"].clone()),
                         color: Some(optional(&v["color"])),
                         ..Default::default()
@@ -1117,7 +1211,7 @@ fn save(s: &mut Store, kind: Kind, id: Option<&str>, v: Values) -> Result<String
             {
                 return Err(invalid("外観を選んでください"));
             }
-            appearance::save(s, &v["preset"])?;
+
             s.set_setting("theme", Some(&v["theme"]))?;
             s.set_setting(
                 "density",

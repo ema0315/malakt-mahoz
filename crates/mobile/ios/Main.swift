@@ -24,7 +24,7 @@ struct Transfer: Identifiable {
     let file: URL
 }
 
-private struct Failure: LocalizedError {
+struct Failure: LocalizedError {
     let message: String
     var errorDescription: String? { message }
 }
@@ -32,7 +32,17 @@ private struct Failure: LocalizedError {
 @MainActor
 final class Mobile: ObservableObject {
     private let queue = DispatchQueue(label: "mobile.store")
-    private let prefs = UserDefaults.standard
+    let prefs = UserDefaults.standard
+    @Published var windows = [WorkWindow()]
+    @Published var active = 0
+    @Published var sidebar = false { didSet { updateBar() } }
+    @Published var locked = false { didSet { updateBar() } }
+    @Published var previewTarget: Location?
+    @Published var progress: CGFloat = 0
+    @Published var movingBack = true
+    @Published var settling = false
+    @Published var draft: ResumeDraft?
+    @Published var message = ""
     @Published var profiles: [String: String]
     @Published var profile: String
     @Published var home = Record()
@@ -69,11 +79,11 @@ final class Mobile: ObservableObject {
         profile = prefs.string(forKey: "current") ?? "data"
     }
 
-    private func updateBar() {
-        navigation?.update(form == nil ? tab : "editing")
+    func updateBar() {
+        navigation?.update(form == nil && !sidebar && !locked ? tab : "editing")
     }
 
-    private func send(_ op: String, _ fields: Record = [:], target: String? = nil) async throws -> Record {
+    func send(_ op: String, _ fields: Record = [:], target: String? = nil) async throws -> Record {
         let path = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent((target ?? profile) + ".sqlite3").path
         let data = try JSONSerialization.data(withJSONObject: fields.merging(["op": op]) { _, v in v })
@@ -117,6 +127,8 @@ final class Mobile: ObservableObject {
 
     private func show(_ snapshot: Record) {
         home = snapshot
+        (window as? WorkScreen)?.resetTimer()
+        navigation?.applyTint(UIColor(hex: (snapshot["appearance"] as? Record)?.text("accent") ?? ""))
         switch home.text("theme") {
         case "dark": window?.overrideUserInterfaceStyle = .dark
         case "light": window?.overrideUserInterfaceStyle = .light
@@ -135,14 +147,11 @@ final class Mobile: ObservableObject {
     }
 
     func navigate(_ next: String) {
-        guard !busy, form == nil else { return }
+        guard !busy, form == nil, !locked, previewTarget == nil else { return }
         if next == "add" {
             if tab == "tasks" || tab == "bots" { edit(tab == "tasks" ? "task" : "bot") }
         } else if next != tab {
-            if tab == "sync" { cancel() }
-            tab = next
-            page = ""
-            refresh()
+            go(Location(tab:next))
         }
     }
 
@@ -166,10 +175,12 @@ final class Mobile: ObservableObject {
         }
     }
 
-    func save(_ edit: EditForm, _ values: [String: String]) {
+    func save(_ edit: EditForm, _ values: [String: String], then action:String? = nil) {
         perform { [self] in
             let kind = edit.source.text("kind")
             if kind == "chat" {
+                var values = values
+                if let config = try AIConnection.read(profile), values["endpoint"] == config.endpoint, values["token"]?.isEmpty == true { values["token"] = config.token }
                 var updated = edit
                 updated.source = try await send("native", ["action":"ask","original":edit.source,"values":values])
                 if form?.id == edit.id { form = updated }
@@ -180,8 +191,34 @@ final class Mobile: ObservableObject {
             fields["id"] = edit.source["id"]
             let result = try await send("native", fields)
             if kind == "workspace" && tab == "tasks" { workspace = result.text("id") }
+            if draft?.edit.id == edit.id { draft = nil }
             form = nil
             try await load()
+            if let action {
+                Task { @MainActor in self.goFromSettings(action) }
+            }
+            if kind == "task" {
+                let comment = !edit.source.text("id").isEmpty
+                if home.flag(comment ? "track" : "arrange") && (!comment || !(values["comment"] ?? "").trimmingCharacters(in:.whitespacesAndNewlines).isEmpty) {
+                    let target = profile
+                    let id = result.text("id")
+                    Task { await self.organize(id,comment:comment,target:target) }
+                }
+            }
+        }
+    }
+
+    private func organize(_ id:String, comment:Bool, target:String) async {
+        guard profile == target else { return }
+        message = "保存済み · " + home.text("mainBot") + " が処理中"
+        do {
+            guard let config = try AIConnection.read(target) else { throw Failure(message:"設定 → AI → モデル で接続先を登録してください") }
+            let reply = try await send("native",["action":"arrange","id":id,"comment":comment,"values":config.values],target:target)
+            guard profile == target else { return }
+            message = reply.text("bot") + (reply.flag("changed") ? " がタスクを更新しました" : " が確認しました。変更はありません")
+            refresh()
+        } catch {
+            if profile == target { message = "タスクは保存済みです。"+error.localizedDescription }
         }
     }
 
@@ -210,11 +247,17 @@ final class Mobile: ObservableObject {
     }
 
     private func select(_ key: String, _ name: String) async throws {
+        if tab == "sync" { cancel() }
         let snapshot = try await send("native", ["action":"home"], target:key)
         profiles[key] = name
         profile = key
         prefs.set(profiles, forKey:"profiles")
         prefs.set(key, forKey:"current")
+        draft = nil
+        message = ""
+        active = 0
+        windows = [WorkWindow()]
+        checkLock()
         query = ""
         workspace = ""
         filter = ""
@@ -391,21 +434,38 @@ final class App: UIResponder, UIApplicationDelegate {}
 
 @objc(MalaktSceneDelegate)
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+    private let shield = UIView()
+
+    func sceneWillResignActive(_ scene: UIScene) {
+        guard let window else {return}
+        shield.backgroundColor = .systemBackground
+        shield.frame = window.bounds
+        shield.autoresizingMask = [.flexibleWidth,.flexibleHeight]
+        window.addSubview(shield)
+    }
+
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        shield.removeFromSuperview()
+    }
+
     var window: UIWindow?
     private let model = Mobile()
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
         let root = UIHostingController(rootView: MobileRoot(m:model))
-        let window = UIWindow(windowScene: windowScene)
+        let window = WorkScreen(windowScene:windowScene)
+        window.model = model
         window.rootViewController = root
         self.window = window
         model.window = window
         let navigation = GlassNavigation(view: root.view) { [weak model] in model?.navigate($0) }
         model.navigation = navigation
+        navigation.model = model
         navigation.update(model.tab)
         window.makeKeyAndVisible()
-        model.refresh()
+        model.checkLock()
+        if !model.locked { model.refresh() }
         #if NAVIGATION_TEST
         Task { await NavigationTest.run(window: window, m: model) }
         #endif
@@ -413,6 +473,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func sceneDidEnterBackground(_ scene: UIScene) {
         model.cancel()
+        model.checkLock()
         if model.form?.source.text("kind") == "chat" { model.form = nil }
     }
 }

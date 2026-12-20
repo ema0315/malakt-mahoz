@@ -1,7 +1,56 @@
 import UIKit
 
 @MainActor
-final class GlassNavigation: NSObject {
+final class GlassNavigation: NSObject, UIGestureRecognizerDelegate {
+    static let height: CGFloat = 66
+    static let margin: CGFloat = 6
+    static let clearance = height + 2 * margin
+    weak var model: Mobile?
+    private var tint: UIColor?
+
+    func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+        guard let pan = gesture as? UIPanGestureRecognizer, let model else { return false }
+        let v = pan.velocity(in:pan.view)
+        return abs(v.x) > abs(v.y)*1.5 && model.canSwipe(back:v.x > 0)
+    }
+
+    func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        var view = touch.view
+        while let current = view {
+            if current === bar || current is UITextField || current is UITextView || current is UISlider { return false }
+            if let scroll = current as? UIScrollView, scroll.alwaysBounceHorizontal || scroll.contentSize.width > scroll.bounds.width + 1 { return false }
+            view = current.superview
+        }
+        return true
+    }
+
+    func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        other.view is UIScrollView
+    }
+
+    @objc private func pan(_ gesture: UIPanGestureRecognizer) {
+        guard let view = gesture.view else { return }
+        switch gesture.state {
+        case .began: model?.beginSwipe(back:gesture.velocity(in:view).x > 0)
+        case .changed: model?.swipe(gesture.translation(in:view).x / max(1,view.bounds.width))
+        case .ended: model?.finishSwipe(velocity:gesture.velocity(in:view).x)
+        case .cancelled,.failed: model?.finishSwipe(velocity:0,cancel:true)
+        default: break
+        }
+    }
+
+    func applyTint(_ color: UIColor?) {
+        tint = color
+        var style = add.configuration
+        style?.baseBackgroundColor = color ?? UIColor(red:1, green:0.57, blue:0.24, alpha:1)
+        style?.baseForegroundColor = color == nil ? UIColor(red:0.09, green:0.14, blue:0.24, alpha:1) : .white
+        add.configuration = style
+        if let current {
+            self.current = nil
+            update(current)
+        }
+    }
+
     private let send: (String) -> Void
     private let bar = UIStackView()
     private let tabs = UIStackView()
@@ -20,6 +69,11 @@ final class GlassNavigation: NSObject {
         self.send = send
         super.init()
 
+        let pan = UIPanGestureRecognizer(target:self,action:#selector(pan(_:)))
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = self
+        view.addGestureRecognizer(pan)
+        bar.accessibilityIdentifier = "bottom-navigation"
         let glass = UIVisualEffectView()
         var action = UIButton.Configuration.filled()
         #if compiler(>=6.2)
@@ -94,10 +148,10 @@ final class GlassNavigation: NSObject {
         addWidth.priority = UILayoutPriority(999)
         NSLayoutConstraint.activate([
             bar.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
-            bar.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -6),
+            bar.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -Self.margin),
             bar.widthAnchor.constraint(lessThanOrEqualToConstant: 460),
             width,
-            glass.heightAnchor.constraint(equalToConstant: 66),
+            glass.heightAnchor.constraint(equalToConstant: Self.height),
             addWidth,
             add.heightAnchor.constraint(equalToConstant: 60),
             tabs.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: 5),
@@ -126,13 +180,13 @@ final class GlassNavigation: NSObject {
                 : UIColor(red: 0.64, green: 0.24, blue: 0.02, alpha: 1)
         }
         for (offset, button) in tabs.arrangedSubviews.enumerated() {
-            button.tintColor = offset == index ? accent : .label
+            button.tintColor = offset == index ? (tint ?? accent) : .label
             button.accessibilityTraits = offset == index ? [.button, .selected] : .button
         }
         selected?.isActive = false
         selected = selection.centerXAnchor.constraint(equalTo: tabs.arrangedSubviews[index].centerXAnchor)
         selected?.isActive = true
-        UIView.animate(withDuration: animate ? 0.28 : 0, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+        UIView.animate(withDuration: animate ? 0.36 : 0, delay: 0, usingSpringWithDamping:0.88, initialSpringVelocity:0, options: [.beginFromCurrentState, .allowUserInteraction]) {
             if self.add.isHidden != (state == "sync" || state == "more") {
                 self.add.isHidden = state == "sync" || state == "more"
             }

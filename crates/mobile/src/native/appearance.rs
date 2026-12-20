@@ -82,12 +82,108 @@ pub(super) fn home(s: &Store) -> Result<Value> {
     let active = selected(&data);
     look["id"] = json!(active.map_or("custom", |p| p.id));
     look["mono"] = json!(active.is_some_and(|p| p.mono));
+    for key in [
+        "list.cards",
+        "panels.float",
+        "panel.overlay",
+        "font.family",
+        "font.mono",
+        "feel",
+        "text.zoom",
+        "app.name",
+        "app.name_hidden",
+        "app.icon",
+        "due.format",
+        "mobile.columns",
+    ] {
+        look[key] = json!(s.setting(key)?);
+    }
     Ok(look)
 }
 
 pub(super) fn field(s: &Store, form: &mut Form) -> Result<()> {
     let current = read(s)?;
     let active = selected(&current);
+    let value =
+        |key: &str, default: &str| current.get(key).cloned().unwrap_or_else(|| default.into());
+    let choices = |list: &[(&str, &str)]| {
+        list.iter()
+            .map(|(id, name)| super::option(id, name))
+            .collect::<Vec<_>>()
+    };
+    form.choice(
+        "Scene",
+        "背景の画像",
+        value("scene", ""),
+        choices(&[
+            ("", "なし"),
+            ("sky", "青い空"),
+            ("forest", "森"),
+            ("dusk", "夕暮れ"),
+        ]),
+    );
+    for (key, label, n, default, max) in [
+        ("Clear", "透明度", "scene.clear", "40", 70),
+        ("Blur", "ぼかし", "scene.blur", "30", 100),
+    ] {
+        form.add(
+            key,
+            label,
+            value(n, default),
+            "range",
+            vec![json!({"max":max})],
+        );
+    }
+    for (id, key) in [
+        ("Accent", "color.accent"),
+        ("Light", "color.background.light"),
+        ("Dark", "color.background.dark"),
+    ] {
+        form.add(id, id, value(key, ""), "color", vec![]);
+    }
+    form.choice(
+        "Feel",
+        "ホバー",
+        value("feel", ""),
+        choices(&[
+            ("", "標準"),
+            ("glass", "ガラス"),
+            ("crisp", "くっきり"),
+            ("tint", "色づく"),
+        ]),
+    );
+    form.choice(
+        "TextZoom",
+        "文字の大きさ",
+        s.setting("text.zoom")?.unwrap_or_else(|| "100".into()),
+        [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200]
+            .into_iter()
+            .map(|n| super::option(&n.to_string(), &format!("{n}%")))
+            .collect(),
+    );
+    let layout = if s.setting("list.cards")?.as_deref() == Some("1") {
+        "cards"
+    } else if value("panels.float", "") == "1" {
+        "float"
+    } else if s.setting("panel.overlay")?.as_deref() != Some("0") {
+        "overlay"
+    } else if s.setting("mobile.columns")?.as_deref() == Some("3") {
+        "three"
+    } else {
+        "split"
+    };
+    form.choice(
+        "Layouts",
+        "レイアウト",
+        layout,
+        choices(&[
+            ("overlay", "重ねる詳細"),
+            ("split", "一覧と詳細"),
+            ("three", "3 カラム"),
+            ("cards", "カード"),
+            ("float", "浮いたパネル"),
+        ]),
+    );
     let mut options = Vec::new();
     if active.is_none() {
         options.push(json!({"id":"custom","name":"カスタム","palette":palette(&current)}));
@@ -95,7 +191,13 @@ pub(super) fn field(s: &Store, form: &mut Form) -> Result<()> {
     for t in THEMES {
         options.push(json!({
             "id":t.id,"name":t.name,"palette":palette(&settings(&t)),
-            "mode":t.mode,"density":if t.compact { "compact" } else { "standard" }
+            "values":{
+            "theme":t.mode,"density":if t.compact { "compact" } else { "standard" },
+            "Scene":t.scene.unwrap_or_default(),"Clear":t.clear.to_string(),"Blur":t.blur.to_string(),
+            "Accent":t.accent.unwrap_or_default(),"Light":t.light.unwrap_or_default(),"Dark":t.dark.unwrap_or_default(),
+            "Float":t.scene.is_some().to_string(),"Feel":t.feel.unwrap_or_default(),"Cards":"false",
+            "Layouts":if t.scene.is_some(){"float"}else{"overlay"}
+            }
         }));
     }
     form.values
@@ -110,17 +212,61 @@ pub(super) fn field(s: &Store, form: &mut Form) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn save(s: &mut Store, id: &str) -> Result<()> {
-    if selected(&read(s)?).map_or("custom", |p| p.id) == id {
-        return Ok(());
+pub(super) fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
+    let changed = |id: &str| v[id] != old[id];
+    if changed("preset") {
+        let theme = THEMES
+            .iter()
+            .find(|p| p.id == v["preset"])
+            .ok_or_else(|| invalid("テーマを選んでください"))?;
+        let values = settings(theme);
+        for key in KEYS {
+            s.set_setting(key, values.get(key).map(String::as_str))?;
+        }
     }
-    let theme = THEMES
-        .iter()
-        .find(|p| p.id == id)
-        .ok_or_else(|| invalid("テーマを選んでください"))?;
-    let values = settings(theme);
-    for key in KEYS {
-        s.set_setting(key, values.get(key).map(String::as_str))?;
+    for (id, key) in [
+        ("Scene", "scene"),
+        ("Clear", "scene.clear"),
+        ("Blur", "scene.blur"),
+        ("Feel", "feel"),
+        ("Accent", "color.accent"),
+        ("Dark", "color.background.dark"),
+        ("Light", "color.background.light"),
+        ("TextZoom", "text.zoom"),
+    ] {
+        if !changed(id) {
+            continue;
+        }
+        let text = v[id].trim();
+        let valid = match id {
+            "Scene" => text.is_empty() || scene_colors(text).is_some(),
+            "Clear" => text.parse::<u8>().is_ok_and(|n| n <= 70),
+            "Blur" => text.parse::<u8>().is_ok_and(|n| n <= 100),
+            "TextZoom" => text.parse::<u16>().is_ok_and(|n| (50..=200).contains(&n)),
+            "Feel" => matches!(text, "" | "glass" | "crisp" | "tint"),
+            _ => {
+                text.is_empty()
+                    || (text.len() == 7
+                        && text.starts_with('#')
+                        && text[1..].bytes().all(|b| b.is_ascii_hexdigit()))
+            }
+        };
+        if !valid {
+            return Err(invalid(
+                "色は # と 6 桁の英数字で指定し、外観の値を確認してください",
+            ));
+        }
+        s.set_setting(key, super::optional(text).as_deref())?;
+    }
+    if changed("Layouts") {
+        let value = v["Layouts"].as_str();
+        s.set_setting(
+            "panel.overlay",
+            matches!(value, "split" | "three").then_some("0"),
+        )?;
+        s.set_setting("mobile.columns", (value == "three").then_some("3"))?;
+        s.set_setting("list.cards", (value == "cards").then_some("1"))?;
+        s.set_setting("panels.float", (value == "float").then_some("1"))?;
     }
     Ok(())
 }

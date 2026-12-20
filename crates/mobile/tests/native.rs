@@ -535,3 +535,71 @@ fn moving_to_unfiled_requires_explicitly_removing_all_secondary_workspaces() {
         id
     );
 }
+
+#[test]
+fn settings_pages_themes_and_bot_styles_follow_the_open_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("w96h4c");
+    let mut client = Client::open(&path).unwrap();
+    let request = json!({"action":"edit","kind":"settings"});
+    let first = send(&mut client, request.clone());
+    assert_eq!(first["pages"].as_array().unwrap().len(), 11);
+    assert_eq!(send(&mut client, request.clone()), first);
+    let themes = first["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["id"] == "preset")
+        .unwrap()["choices"]
+        .as_array()
+        .unwrap();
+    for preset in themes {
+        let mut updates = preset["values"].clone();
+        updates.as_object_mut().unwrap().retain(|_, v| !v.is_null());
+        updates["preset"] = preset["id"].clone();
+        save(&mut client, "settings", None, updates);
+        let view = send(&mut client, json!({"action":"home"}));
+        assert_eq!(view["appearance"]["id"], preset["id"]);
+    }
+    let bot = save(
+        &mut client,
+        "bot",
+        None,
+        json!({"name":"d3gt4f","instructions":"q6h8fa"}),
+    );
+    save(
+        &mut client,
+        "bot",
+        Some(&bot),
+        json!({"background":"fade:#112233,#abcdef","bubbles":"bot:#123456,#ffffff me:#eef1fe,#334455","motion":"bounce"}),
+    );
+    save(
+        &mut client,
+        "settings",
+        None,
+        json!({"main":bot,"AiArrange":"true","AiTrack":"true","TextZoom":"125","TaskRemember":"false","WorkspaceAiIcon":"false","DoneOn":"true","AutoLock":"5","LockedNotices":"hidden"}),
+    );
+    let old = send(&mut client, request.clone());
+    drop(client);
+    let mut pc = Store::open(&path).unwrap();
+    assert_eq!(pc.main_ai_bot().unwrap().id, bot);
+    assert_eq!(pc.setting("text.zoom").unwrap().as_deref(), Some("125"));
+    assert!(!pc.task_prefs().unwrap().remember_quick);
+    assert!(pc.done_notices().unwrap().enabled);
+    let mut reopened = Client::open(&path).unwrap();
+    assert_eq!(send(&mut reopened, request.clone()), old);
+    let chat = send(&mut reopened, json!({"action":"conversation","bot":bot}));
+    assert_eq!(chat["look"]["colors"][0], "#112233");
+    assert_eq!(chat["look"]["botLight"]["fill"], "#123456");
+    pc.set_setting("color.accent", Some("#356781")).unwrap();
+    let stale=reopened.call(&json!({"op":"native","action":"save","kind":"settings","original":old["values"],"values":old["values"]}).to_string());
+    assert!(stale.contains("別の場所で変更されました"));
+    assert_eq!(
+        pc.setting("color.accent").unwrap().as_deref(),
+        Some("#356781")
+    );
+    let mut second = Client::open(dir.path().join("p4k1vm")).unwrap();
+    let home = send(&mut second, json!({"action":"home"}));
+    assert_eq!(home["appearance"]["id"], "standard");
+    assert_eq!(home["arrange"], false);
+}

@@ -4,10 +4,15 @@
   <key>CFBundleIdentifier</key><string>app.malakt.mobile</string>
   <key>CFBundleName</key><string>Malakt Mahoz</string>
   <key>CFBundleExecutable</key><string>Malakt</string>
-  <key>CFBundleVersion</key><string>3</string>
+  <key>CFBundleVersion</key><string>4</string>
   <key>CFBundleShortVersionString</key><string>0.2</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>MinimumOSVersion</key><string>16.0</string>
+  <key>NSCalendarsUsageDescription</key><string>選択したカレンダーとタスクを照合して同期します。</string>
+  <key>NSCalendarsFullAccessUsageDescription</key><string>選択したカレンダーとタスクを照合して同期します。</string>
+  <key>NSRemindersUsageDescription</key><string>選択したリストとタスクを照合して同期します。</string>
+  <key>NSRemindersFullAccessUsageDescription</key><string>選択したリストとタスクを照合して同期します。</string>
+  <key>NSFaceIDUsageDescription</key><string>この端末のプロファイルのロックを解除します。</string>
   <key>UILaunchScreen</key><dict/>
   <key>UIApplicationSceneManifest</key>
   <dict>

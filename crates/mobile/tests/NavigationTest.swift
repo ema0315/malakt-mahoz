@@ -13,6 +13,12 @@ enum NavigationTest {
         return nil
     }
 
+    private static func list(in view:UIView) -> UICollectionView? {
+        if let v = view as? UICollectionView, v.numberOfSections > 0 && v.contentSize.height > 300 { return v }
+        for child in view.subviews { if let v = list(in:child) { return v } }
+        return nil
+    }
+
     private static func preview(in view: UIView) -> WKWebView? {
         if let page = view as? WKWebView { return page }
         for child in view.subviews {
@@ -156,11 +162,52 @@ enum NavigationTest {
         await tap("more")
         await expect("more")
         await capture("05")
+        guard let root = window.rootViewController else { fail() }
+        root.additionalSafeAreaInsets.top = 140
+        await waitFor("scrollable menu") {
+            guard let menu = list(in:window), menu.contentSize.height > menu.bounds.height,
+                  let bar = control("more",in:window) else { return false }
+            let indexes = (0..<menu.numberOfSections).filter { menu.numberOfItems(inSection:$0) > 0 }
+            guard let section = indexes.last else { return false }
+            let last = IndexPath(item:menu.numberOfItems(inSection:section)-1,section:section)
+            menu.setContentOffset(CGPoint(x:0,y:max(-menu.adjustedContentInset.top,menu.contentSize.height+menu.adjustedContentInset.bottom-menu.bounds.height)),animated:false)
+            menu.layoutIfNeeded()
+            guard let cell = menu.cellForItem(at:last) else { return false }
+            let box = cell.convert(cell.bounds,to:window)
+            let top = bar.convert(bar.bounds,to:window).minY
+            guard let hit = window.hitTest(CGPoint(x:box.midX,y:box.midY),with:nil) else {return false}
+            return box.maxY <= top && (hit === cell || hit.isDescendant(of:cell))
+        }
+        await capture("05-bottom")
+        root.additionalSafeAreaInsets.top = 0
+        m.go(Location(tab:"more",page:"インポートとエクスポート"))
+        m.beginSwipe(back:true)
+        m.swipe(0.12)
+        m.finishSwipe(velocity:0)
+        await waitFor("stay") {m.previewTarget == nil && !m.page.isEmpty}
+        m.previous()
+        await waitFor("back") {m.previewTarget == nil && m.page.isEmpty}
+        m.beginSwipe(back:false)
+        m.swipe(-0.68)
+        m.finishSwipe(velocity:-430)
+        await waitFor("forward") {m.previewTarget == nil && m.page == "インポートとエクスポート"}
+        m.previous()
+        await waitFor("return") {m.previewTarget == nil && m.page.isEmpty}
+        m.openWindow()
+        await idle()
+        guard m.tab == "tasks", m.windows.count == 2 else {fail()}
+        m.openWindow(0)
+        await idle()
+        await expect("more")
         m.edit("settings")
         await idle()
         await expect("more",title:"設定")
         await capture("06")
-        await save(["theme":"light"])
+        let pages = m.form?.source.rows("pages") ?? []
+        guard pages.count == 11, pages.flatMap({$0.rows("sections")}).count == 34,
+              pages.first(where:{$0.text("id") == "Ai"})?.rows("sections").first?.text("name") == "bot" else { fail() }
+        await save(["theme":"light","preset":"sky"])
+        guard m.home.record("appearance").text("scene") == "sky", UIImage(named:"sky-light.jpg") != nil else {fail()}
         m.page = "タイマー"
         await capture("07")
         m.page = "アーティファクト"

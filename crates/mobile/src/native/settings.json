@@ -42,7 +42,7 @@
     {"id":"People","name":"担当者","rows":[{"id":"People","name":"担当者"}]}
   ]},
   {"id":"Sync","name":"連携と同期","sections":[
-    {"id":"Sync","name":"連携と同期","rows":[{"id":"CalDav","name":"連携"}]}
+    {"id":"Sync","name":"連携と同期","rows":[{"id":"Devices","name":"端末間同期"},{"id":"Calendar","name":"カレンダー"},{"id":"Reminders","name":"リマインダー"},{"id":"CalDav","name":"連携"}]}
   ]},
   {"id":"Security","name":"セキュリティ","sections":[
     {"id":"Lock","name":"ロック","rows":[{"id":"LockOn","name":"ロック"},{"id":"AutoLock","name":"自動でロック"},{"id":"LockNow","name":"今すぐロック"},{"id":"LockedNotices","name":"ロック中の通知"}]},
