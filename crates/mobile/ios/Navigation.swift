@@ -134,9 +134,7 @@ struct SidePanel: View {
                     }
                 }
             }
-            if m.draft != nil {
-                Button { m.resumeDraft() } label: { Label("編集中の内容に戻る",systemImage:"pencil") }
-            }
+            DraftButtons(m:m)
             Button { m.openWindow() } label: { Label("新しいウィンドウ",systemImage:"plus.rectangle.on.rectangle") }
             Button { m.sidebar = false; m.edit("settings") } label: { Label("設定",systemImage:"gearshape") }
         }.padding(20).frame(maxWidth:328).background(.regularMaterial,in:RoundedRectangle(cornerRadius:28)).padding(10)

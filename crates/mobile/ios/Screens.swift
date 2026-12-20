@@ -28,7 +28,7 @@ private struct Feedback: ViewModifier {
 
     func body(content: Content) -> some View {
         content.alert("確認してください",isPresented: Binding(
-            get: { !m.error.isEmpty && (m.form != nil) == editing },
+            get: { !m.locked && !m.error.isEmpty && (m.form != nil) == editing },
             set: { if !$0 { m.error = "" } }
         )) { Button("閉じる",role:.cancel) {} } message: { Text(m.error) }
         .sheet(item:Binding(
@@ -93,6 +93,8 @@ struct MobileRoot: View {
         Menu {
             if m.prefs.bool(forKey:"lock."+m.profile) {
                 Button { m.checkLock() } label: { Label("今すぐロック",systemImage:"lock") }
+            } else {
+                Button { m.edit("settings",lockSettings:true) } label: { Label("画面ロックを設定",systemImage:"lock.shield") }
             }
             Section(m.profiles[m.profile] ?? "プロファイル") {
                 ForEach(m.profiles.keys.sorted(),id:\.self) { key in
@@ -119,7 +121,7 @@ struct MobileRoot: View {
                         Button("閉じる") { m.message = "" }
                     }.padding(10).background(.regularMaterial)
                 }
-                if m.draft != nil { Button("編集中の内容に戻る") { m.resumeDraft() }.padding(8) }
+                DraftButtons(m:m)
             }
             .padding(.bottom,GlassNavigation.clearance)
             .background(Wallpaper(look:look))
@@ -151,6 +153,7 @@ struct MobileRoot: View {
                     Spacer()
                     Image(systemName:"lock.fill").font(.system(size:40)).foregroundStyle(.secondary)
                     Text("ロックされています").font(.title2.bold())
+                    if !m.error.isEmpty { Text("本人確認ができませんでした。もう一度お試しください。").font(.footnote) }
                     Spacer()
                     Button { m.unlock() } label: {
                         Label("ロックを解除",systemImage:"person.badge.key").frame(maxWidth:.infinity)
@@ -291,13 +294,14 @@ private struct Editor: View {
     @ObservedObject var m: Mobile
     let edit: EditForm
     @State private var values: [String:String]
+    @State private var discardDraft = false
     @State private var picking = false
     @State private var confirm = false
 
     init(m: Mobile, edit: EditForm) {
         self.m = m
         self.edit = edit
-        var initial = m.draft?.edit.id == edit.id ? (m.draft?.values ?? edit.values) : edit.values
+        var initial = edit.values
         if edit.source.text("kind") == "chat",let connection = try? AIConnection.read(m.profile) {
             initial["model"] = connection.model
             initial["endpoint"] = connection.endpoint
@@ -405,6 +409,12 @@ private struct Editor: View {
         } else {
         NavigationStack {
             Form {
+                if m.drafts.contains(where:{ $0.edit.id == current.id }) {
+                    Button("この下書きを破棄",role:.destructive) { discardDraft = true }
+                        .confirmationDialog("下書きを破棄しますか？",isPresented:$discardDraft) {
+                            Button("破棄する",role:.destructive) { m.removeDraft(current) }
+                        }
+                }
                 if chat {
                     Text("指定した接続先に入力とこの会話の全文を送ります。bot の記憶は送りません。").font(.footnote)
                     if m.busy { ProgressView() }
@@ -478,10 +488,7 @@ private struct Editor: View {
                         Spacer()
                         if source.text("kind") != "stats" {
                             if !chat && values != current.values {
-                                Button("後で続ける") {
-                                    m.draft = ResumeDraft(edit:current,values:values)
-                                    m.form = nil
-                                }
+                                Button("後で続ける") { m.keepDraft(current,values) }
                             }
                             Button(chat ? "送信":"保存") { m.save(current,values) }.buttonStyle(.borderedProminent)
                         }

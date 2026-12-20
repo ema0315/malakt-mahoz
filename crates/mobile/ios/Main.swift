@@ -48,7 +48,8 @@ final class Mobile: ObservableObject {
     var interrupted: ResumeDraft?
     var pendingValues: [String:String] = [:]
     var authenticating = false
-    @Published var draft: ResumeDraft?
+    @Published var drafts: [ResumeDraft] = []
+    var draftUnavailable = false
     @Published var message = ""
     @Published var profiles: [String: String]
     @Published var profile: String
@@ -91,6 +92,7 @@ final class Mobile: ObservableObject {
         profiles = names
         profile = prefs.string(forKey: "current") ?? "data"
         locked = prefs.bool(forKey:"lock."+profile)
+        loadDrafts()
     }
 
     func updateBar() {
@@ -177,7 +179,7 @@ final class Mobile: ObservableObject {
         }
     }
 
-    func edit(_ kind: String, _ id: String? = nil, draft: String? = nil) {
+    func edit(_ kind: String, _ id: String? = nil, draft: String? = nil, lockSettings:Bool = false) {
         perform { [self] in
             var fields: Record = ["action":"edit","kind":kind]
             fields["id"] = id
@@ -185,6 +187,7 @@ final class Mobile: ObservableObject {
             var next = EditForm(source: try await send("native", fields))
             if let draft { next.source["values"] = next.values.merging(["body":draft]) { _, v in v } }
             form = next
+            if lockSettings && kind == "settings" { settingsPath = ["Security","section.Lock"] }
         }
     }
 
@@ -214,7 +217,7 @@ final class Mobile: ObservableObject {
             let result = try await send("native", fields)
             if kind == "workspace" && tab == "tasks" { workspace = result.text("id") }
             if interrupted?.edit.id == edit.id { interrupted = nil }
-            if draft?.edit.id == edit.id { draft = nil }
+            removeDraft(edit,afterSave:true)
             form = nil
             try await load()
             if let action {
@@ -276,12 +279,12 @@ final class Mobile: ObservableObject {
         profile = key
         prefs.set(profiles, forKey:"profiles")
         prefs.set(key, forKey:"current")
-        draft = nil
         interrupted = nil
         message = ""
         active = 0
         windows = [WorkWindow()]
         checkLock()
+        loadDrafts()
         query = ""
         workspace = ""
         filter = ""

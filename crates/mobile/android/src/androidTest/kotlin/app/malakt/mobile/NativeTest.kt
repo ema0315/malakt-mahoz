@@ -159,8 +159,20 @@ class NativeTest {
         ready()
         ui.onNodeWithTag("input-title").assertTextContains("名前はまだ無い。")
         ui.onNodeWithTag("input-body").performScrollTo().assertTextContains("# 吾輩は猫である。")
+        ui.onNodeWithText("後で続ける").performClick()
+        ready()
+        val folder=ui.activity.application.noBackupFilesDir
+        val draft=ResumeDraft.read(folder,model.profile).single()
+        assertEquals("名前はまだ無い。",draft.values["title"])
+        assertEquals("# 吾輩は猫である。",draft.values["body"])
+        assertTrue(ResumeDraft.read(folder,"68hr7f").isEmpty())
+        ui.onNodeWithText("再開 · ",substring=true).performClick()
+        ready()
+        ui.onNodeWithTag("input-title").assertTextContains("名前はまだ無い。")
+        ui.onNodeWithTag("input-body").performScrollTo().assertTextContains("# 吾輩は猫である。")
         ui.onNodeWithText("保存").performClick()
         ready()
+        assertTrue(ResumeDraft.read(folder,model.profile).isEmpty())
         ui.onNodeWithText("名前はまだ無い。").performClick()
         ready()
         capture(6)
@@ -233,5 +245,27 @@ class NativeTest {
         }
         ready()
         ui.onNodeWithTag("complete").assertIsOn()
+        ui.onNodeWithContentDescription("プロファイル").performClick()
+        ui.onNodeWithText("画面ロックを設定").performClick()
+        ready()
+        ui.onNodeWithText("今すぐロック").performScrollTo().assertIsNotEnabled()
+        ui.onNodeWithText("保存").performClick()
+        ready()
+        tap("add")
+        ui.onNodeWithTag("input-title").performTextInput("名前はまだ無い。")
+        ui.runOnIdle {
+            model.authentication=model.profile to true
+            model.verified(true)
+            model.background()
+        }
+        ready()
+        ui.onNodeWithTag("input-title").assertDoesNotExist()
+        ui.onNodeWithTag("unlock").assertIsDisplayed()
+        ui.runOnIdle {
+            model.authentication=model.profile to false
+            model.verified(true)
+        }
+        ready()
+        ui.onNodeWithTag("input-title").assertTextContains("名前はまだ無い。")
     }
 }

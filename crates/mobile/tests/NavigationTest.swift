@@ -288,7 +288,27 @@ enum NavigationTest {
         guard m.pendingValues["title"] == "名前はまだ無い。" else { fail() }
         await capture("12-resume")
         m.prefs.set(false,forKey:lockKey)
+        m.keepDraft(paused,m.pendingValues)
+        await expect("tasks")
+        guard m.drafts.count == 1, let again = try? ResumeDraft.read(key), again.first?.values["title"] == "名前はまだ無い。",
+              let empty = try? ResumeDraft.read("r95v4f"), empty.isEmpty else { fail() }
+        m.loadDrafts()
+        await capture("13-drafts")
+        guard let saved = m.drafts.first else { fail() }
+        m.resumeDraft(saved)
+        await expect("tasks",title:paused.source.text("title"))
+        guard m.pendingValues["title"] == "名前はまだ無い。" else { fail() }
+        m.save(saved.edit,m.pendingValues)
+        await idle()
+        await expect("tasks")
+        guard let finished = try? ResumeDraft.read(key), finished.isEmpty, m.drafts.isEmpty,
+              m.home.rows("tasks").contains(where:{$0.text("title") == "名前はまだ無い。"}) else { fail() }
+        print("Draft recovery and save passed")
+        m.displayedSetting = ""
+        m.edit("settings",lockSettings:true)
+        await waitFor("lock shortcut") { m.displayedSetting == "Lock" }
         m.form = nil
+        await expect("tasks")
         do {
             let sample = AIConnection(model:"p38kqb",token:"q5vs16")
             try sample.save(key)

@@ -95,6 +95,7 @@ fun Profiles(m:Mobile) {
         DropdownMenuItem(text={Text("プロファイルを追加")},onClick={expanded=false;m.navigate("more","プロファイル")})
         DropdownMenuItem(text={Text("設定")},onClick={expanded=false;m.edit("settings")})
         if(m.lockEnabled) DropdownMenuItem(text={Text("今すぐロック")},onClick={expanded=false;m.background()})
+        else DropdownMenuItem(text={Text("画面ロックを設定")},onClick={expanded=false;m.edit("settings",lockSettings=true)})
     }
 }
 

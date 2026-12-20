@@ -123,7 +123,10 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     var authentication:Pair<String,Boolean?>?=null
     private var timer:Job?=null
     var message by mutableStateOf("")
-    var draft by mutableStateOf<Pair<JSONObject, Map<String,String>>?>(null)
+    private val draftFolder=app.noBackupFilesDir
+    private var draftUnavailable=false
+    var drafts by mutableStateOf(emptyList<ResumeDraft>())
+        private set
     val windows=mutableStateListOf(WorkWindow())
     var active by mutableIntStateOf(0)
     var sidebar by mutableStateOf(false)
@@ -153,7 +156,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     private var session = 0
     private var poller: Job? = null
 
-    init { if(!locked) refresh() }
+    init { if(!locked) { loadDrafts(); refresh() } }
 
     fun verified(ok:Boolean) {
         val request=authentication ?: return
@@ -167,6 +170,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
             lockEnabled=it
         }
         locked=false
+        if(drafts.isEmpty()) loadDrafts()
         resetTimer()
         refresh()
     }
@@ -190,16 +194,47 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun keepDraft() {
-        val current=form ?: return
-        draft=current to editorValues.filterKeys {it!="token"}
-        closeEditor()
+    private fun loadDrafts() {
+        drafts=emptyList()
+        if(locked) return
+        try {
+            drafts=ResumeDraft.read(draftFolder,profile)
+            draftUnavailable=false
+        } catch(_:Exception) {
+            draftUnavailable=true
+            message="下書きを開けませんでした。端末のロックを解除してからもう一度お試しください。"
+        }
     }
 
-    fun resumeDraft() {
-        val (saved,values)=draft ?: return
-        openEditor(saved)
-        editorValues.putAll(values)
+    fun keepDraft() {
+        val current=form ?: return
+        if(locked || busy || current.text("kind") in listOf("chat","settings","stats")) return
+        val next=listOf(ResumeDraft(current,editorValues.filterKeys {it!="token"}))+drafts.filter { it.source!==current }
+        try {
+            check(!draftUnavailable)
+            ResumeDraft.write(draftFolder,profile,next)
+            drafts=next
+            closeEditor()
+        } catch(_:Exception) { error="下書きを残せませんでした。入力内容はこの画面に残っています。" }
+    }
+
+    fun removeDraft(source:JSONObject,afterSave:Boolean=false) {
+        if(drafts.none { it.source===source }) return
+        val next=drafts.filter { it.source!==source }
+        try {
+            ResumeDraft.write(draftFolder,profile,next)
+            drafts=next
+            if(!afterSave) closeEditor()
+        } catch(_:Exception) {
+            message=(if(afterSave) "保存しましたが、" else "")+"下書きを削除できませんでした。"
+        }
+    }
+
+    fun resumeDraft(draft:ResumeDraft) {
+        if(locked || busy || form!=null || draft !in drafts) return
+        sidebar=false
+        openEditor(draft.source)
+        editorValues.putAll(draft.values)
     }
 
     suspend fun send(request: JSONObject, target: String = profile): JSONObject {
@@ -308,11 +343,12 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         form=source
     }
 
-    fun edit(kind: String, id: String? = null, draft: String? = null) = perform {
+    fun edit(kind: String, id: String? = null, draft: String? = null, lockSettings:Boolean=false) = perform {
         val request = native("edit").put("kind",kind).put("id",id)
         if (workspace.isNotEmpty()) request.put("workspace",if (workspace=="unfiled") "" else workspace)
         val result = send(request)
         if (draft != null) result.getJSONObject("values").put("body",draft)
+        if(lockSettings && kind=="settings") result.put("openLock",true)
         openEditor(result)
     }
 
@@ -340,7 +376,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         val result = send(native("save").put("kind",kind).put("id",source.opt("id"))
             .put("original",source.getJSONObject("values")).put("values",JSONObject(fields)))
         if (kind=="workspace" && tab=="tasks") workspace = result.text("id")
-        if(draft?.first===source) draft=null
+        removeDraft(source,true)
         closeEditor()
         load()
         if(then!=null) viewModelScope.launch { yield(); if(!locked) then() }
@@ -386,8 +422,8 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         locked=lockEnabled
         profile = key
         hasAlerts=prefs.getBoolean("alerts.$key",false)
-        draft=null
         message=""
+        loadDrafts()
         active=0
         windows.clear()
         windows.add(WorkWindow())

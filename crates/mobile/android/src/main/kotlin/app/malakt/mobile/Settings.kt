@@ -23,8 +23,9 @@ fun Settings(m:Mobile, source:JSONObject) {
     val values=m.editorValues
     val pages=source.rows("pages")
     val groups=pages.flatMap { it.rows("sections") }
-    var page by remember {mutableStateOf<JSONObject?>(null)}
-    var section by remember {mutableStateOf<JSONObject?>(null)}
+    val lock=source.optBoolean("openLock")
+    var page by remember(source) {mutableStateOf(pages.firstOrNull {lock && it.text("id")=="Security"})}
+    var section by remember(source) {mutableStateOf(groups.firstOrNull {lock && it.text("id")=="Lock"})}
     DisposableEffect(section) {
         m.sensitive=section?.text("id") in listOf("AccessKeys","AiModel")
         onDispose {m.sensitive=false}

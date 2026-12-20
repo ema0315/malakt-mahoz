@@ -96,7 +96,13 @@ fun Dashboard(m: Mobile) {
             },
             bottomBar = {
                 Column {
-                    if(m.draft!=null) TextButton(onClick=m::resumeDraft,enabled=!m.busy) { Text("編集中の内容に戻る") }
+                    if(m.drafts.isNotEmpty()) LazyRow(contentPadding=PaddingValues(horizontal=12.dp)) {
+                        items(m.drafts) { draft ->
+                            TextButton(onClick={m.resumeDraft(draft)},enabled=!m.busy) {
+                                Text("再開 · "+draft.label,Modifier.widthIn(max=258.dp),maxLines=1,overflow=TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
                     if(m.message.isNotEmpty()) Row(verticalAlignment=Alignment.CenterVertically) {
                         Text(m.message,Modifier.weight(1f).padding(8.dp))
                         TextButton(onClick={m.message=""}) {Text("閉じる")}
@@ -267,6 +273,10 @@ private fun Editor(m: Mobile, form: JSONObject) {
         text={Text("本文とファイルを新しい版として保存します。現在の版も履歴に残ります。")},
         confirmButton={Button(onClick={confirm=false;m.restore(form,version)}) {Text("復元")}},
         dismissButton={TextButton(onClick={confirm=false}) {Text("キャンセル")}})
+    var discard by remember { mutableStateOf(false) }
+    if(discard) AlertDialog(onDismissRequest={discard=false},title={Text("下書きを破棄しますか？")},
+        confirmButton={TextButton(onClick={discard=false;m.removeDraft(form)}) {Text("破棄する")}},
+        dismissButton={TextButton(onClick={discard=false}) {Text("キャンセル")}})
     m.preview?.let { DocumentPreview(it) {m.preview=null} }
     ModalBottomSheet(onDismissRequest={if(!m.busy)m.closeEditor()},sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
         Row(Modifier.fillMaxWidth().padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically) {
@@ -276,6 +286,9 @@ private fun Editor(m: Mobile, form: JSONObject) {
         if(chat && m.busy) LinearProgressIndicator(modifier=Modifier.fillMaxWidth())
         Column(Modifier.imePadding().fillMaxWidth()) {
         LazyColumn(state=list,contentPadding=PaddingValues(20.dp),verticalArrangement=spaced,modifier=Modifier.weight(1f,fill=false)) {
+            if(m.drafts.any { it.source===form }) item {
+                TextButton(onClick={discard=true},enabled=!m.busy) {Text("この下書きを破棄",color=MaterialTheme.colorScheme.error)}
+            }
             if(chat) {
                 item { Text("指定した接続先に入力とこの会話の全文を送ります。bot の記憶は送りません。") }
                 form.rows("history").lastOrNull {it.text("k")=="assistant"}?.let { reply ->

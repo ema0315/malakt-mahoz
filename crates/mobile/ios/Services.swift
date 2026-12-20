@@ -54,12 +54,6 @@ extension Mobile {
         if index < active { active -= 1 }
     }
 
-    func resumeDraft() {
-        guard let draft else { return }
-        sidebar = false
-        form = draft.edit
-    }
-
     func checkLock() {
         if prefs.bool(forKey:"lock."+profile) {
             locked = true
@@ -103,6 +97,7 @@ extension Mobile {
 
     func restoreAfterAuthentication() {
         locked = false
+        if drafts.isEmpty { loadDrafts() }
         if let paused = interrupted {
             form = paused.edit
             pendingValues = paused.values
