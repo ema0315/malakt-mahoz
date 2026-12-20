@@ -1,3 +1,4 @@
+mod native;
 mod pair;
 
 use anyhow::{bail, ensure, Context, Result};
@@ -15,6 +16,10 @@ use std::path::Path;
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Request {
+    Native {
+        #[serde(flatten)]
+        action: native::Action,
+    },
     List,
     Workspace {
         name: String,
@@ -104,6 +109,7 @@ impl Client {
         let s = &mut self.store;
         ensure!(lock::allows_outside(s, now_ms() / 1000)?, "ロック中です");
         match request {
+            Request::Native { action } => return action.run(s),
             Request::List => {}
             Request::Workspace { name } => {
                 s.create_workspace(None, &name)?;

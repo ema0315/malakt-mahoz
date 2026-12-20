@@ -1,0 +1,58 @@
+plugins {
+    id 'com.android.application' version '8.9.2'
+    id 'org.jetbrains.kotlin.android' version '2.1.21'
+    id 'org.jetbrains.kotlin.plugin.compose' version '2.1.21'
+}
+
+layout.buildDirectory.set(file('../../../target/mobile-android/build'))
+
+android {
+    namespace 'app.malakt.mobile'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'app.malakt.mobile'
+        minSdk 26
+        targetSdk 35
+        ndk { abiFilters.add(providers.gradleProperty('abi').getOrElse('arm64-v8a')) }
+        versionCode 2
+        versionName '0.2'
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+    }
+    sourceSets {
+        main {
+            manifest.srcFile 'AndroidManifest.xml'
+            jniLibs.srcDirs = ['../../../target/mobile-android/jniLibs']
+            res.srcDirs = ['../../../target/mobile-android/res']
+        }
+    }
+    signingConfigs {
+        debug {
+            def key = file('../../../target/mobile-debug.p12')
+            if (key.exists()) {
+                storeFile = key
+                storePassword = 'android'
+                keyAlias = 'debug'
+                keyPassword = 'android'
+            }
+        }
+    }
+    buildFeatures { compose true }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = '17' }
+    packaging { jniLibs.useLegacyPackaging = true }
+}
+
+dependencies {
+    implementation platform('androidx.compose:compose-bom:2025.04.01')
+    implementation 'androidx.activity:activity-compose:1.10.1'
+    implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.compose.material:material-icons-core'
+    implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7'
+    androidTestImplementation platform('androidx.compose:compose-bom:2025.04.01')
+    androidTestImplementation 'androidx.compose.ui:ui-test-junit4'
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+    androidTestImplementation 'androidx.test:runner:1.6.2'
+}

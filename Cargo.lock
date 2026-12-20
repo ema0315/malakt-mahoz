@@ -5999,13 +5999,17 @@ name = "malakt-mobile"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "if-addrs",
  "jni 0.21.1",
  "malakt-core",
+ "p12-keystore",
+ "rustls",
  "serde",
  "serde_json",
  "snow",
  "tempfile",
+ "ureq",
 ]
 
 [[package]]

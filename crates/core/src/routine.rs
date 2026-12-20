@@ -315,6 +315,14 @@ impl Store {
         }
     }
 
+    pub fn finish_due_routine(&mut self, id: &str, shown_at: &str, now: &str) -> Result<()> {
+        let current = self.all_routines()?.into_iter().find(|r| r.id == id);
+        if let Some(r) = current.filter(|r| r.enabled && r.next_at == shown_at && shown_at <= now) {
+            self.advance_routine(r, now)?;
+        }
+        Ok(())
+    }
+
     fn advance_routine(&mut self, mut r: Routine, now: &str) -> Result<Option<Routine>> {
         let rule = &r.rule;
         let Some(mut day) = date(date_of(&r.next_at)) else {
@@ -340,7 +348,7 @@ impl Store {
         let started_already = last.as_deref().is_some_and(|last| last >= at.as_str());
         let run = !started_already && !r.prompt.is_empty();
         let next = rule.next_after(day);
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         if run {
             tx.execute(
                 "INSERT INTO routine_last(routine_id, at) VALUES (?1, ?2) \

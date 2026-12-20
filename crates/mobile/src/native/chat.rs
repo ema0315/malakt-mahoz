@@ -1,0 +1,467 @@
+use super::{option, Values};
+use anyhow::{ensure, Context, Result};
+use malakt_core::{lock, new_id, now_ms, Store};
+use serde_json::{json, Value};
+use std::time::Duration;
+
+const INDEX: &str = "ai.chats";
+
+fn index(s: &Store) -> Result<Value> {
+    let Some(value) = s.setting(INDEX)? else {
+        return Ok(json!({"current":null,"chats":[]}));
+    };
+    let data: Value = serde_json::from_str(&value)?;
+    ensure!(data["chats"].is_array(), "会話一覧を開けません");
+    Ok(data)
+}
+
+pub(super) fn list(s: &Store) -> Result<Vec<Value>> {
+    Ok(index(s)?["chats"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| c["mobile"] == true)
+        .map(|c| json!({"id":c["id"],"bot":c["bot"],"title":c["title"],"preview":c["preview"]}))
+        .collect())
+}
+
+fn key(id: &str) -> String {
+    format!("ai.chat.{id}")
+}
+
+fn history(s: &Store, id: &str, bot: &str) -> Result<Vec<Value>> {
+    ensure!(
+        id.len() == 26 && id.bytes().all(|b| b.is_ascii_alphanumeric()),
+        "会話を開けません"
+    );
+    let Some(text) = s.setting(&key(id))? else {
+        return Ok(Vec::new());
+    };
+    let data: Value = serde_json::from_str(&text)?;
+    ensure!(
+        data["id"] == id && data["bot"] == bot && data["mobile"] == true,
+        "会話を開けません"
+    );
+    let items = data["items"].as_array().context("会話を開けません")?;
+    ensure!(
+        items
+            .iter()
+            .all(|i| matches!(i["k"].as_str(), Some("user" | "assistant")) && i["t"].is_string()),
+        "テキスト以外の会話を含みます"
+    );
+    Ok(items.clone())
+}
+
+fn rules(s: &Store, workspace: Option<&str>, auto: bool) -> Result<String> {
+    let mut current = s.ai_rules(None)?;
+    if let Some(workspace) = workspace {
+        current.extend(s.ai_rules_in(workspace)?.into_iter().map(|(_, rule)| rule));
+    }
+    Ok(current
+        .into_iter()
+        .filter(|rule| rule.enabled && rule.apply.applies(auto) && !rule.body.trim().is_empty())
+        .map(|rule| rule.body)
+        .collect::<Vec<_>>()
+        .join("\n\n"))
+}
+
+pub(super) fn open(
+    s: &Store,
+    bot: &str,
+    id: Option<String>,
+    workspace: Option<&str>,
+    routine: Option<&str>,
+) -> Result<Value> {
+    let run = routine.map(|key| s.routine(key)).transpose()?;
+    if let Some(run) = &run {
+        ensure!(
+            run.bot_id == bot && id.is_none(),
+            "ルーティンを開き直してください"
+        );
+    }
+    let workspace = match &run {
+        Some(r) => r.workspace_id.as_deref(),
+        None => workspace.filter(|v| !v.is_empty() && *v != "unfiled"),
+    };
+    let rules = rules(s, workspace, run.is_some())?;
+    let message = run.as_ref().map_or("", |r| r.prompt.as_str());
+    let due = run.as_ref().map(|r| r.next_at.as_str());
+    let id = id.unwrap_or_else(new_id);
+    let actor = s.ai_bot(bot)?;
+    let items = history(s, &id, bot)?;
+    let notes = items
+        .iter()
+        .map(|i| {
+            let name = if i["k"] == "user" {
+                "自分"
+            } else {
+                &actor.name
+            };
+            format!("{}\n{}", name, i["t"].as_str().unwrap_or_default())
+        })
+        .collect::<Vec<_>>();
+    let mut fields = Vec::new();
+    for (key, label, input) in [
+        ("endpoint", "Chat Completions の HTTPS URL", "text"),
+        ("model", "モデル", "text"),
+        ("token", "API キー（保存しません）", "secret"),
+        ("include", "この bot の指示も送る", "toggle"),
+        ("policy", "表示した AI ルールも送る", "toggle"),
+        ("message", "メッセージ", "area"),
+    ] {
+        if key == "policy" && rules.is_empty() {
+            continue;
+        }
+        let mut field = option(key, label);
+        field["input"] = json!(input);
+        fields.push(field);
+    }
+    Ok(
+        json!({"kind":"chat","id":id,"bot":bot,"title":actor.name,"instructions":actor.instructions,
+        "routine":routine,"due":due,"workspace":workspace,"rules":rules,"history":items,"notes":notes,"files":[],"fields":fields,
+        "values":{"endpoint":"","model":"","token":"","policy":"false","include":"false","message":message}}),
+    )
+}
+
+fn complete(agent: &ureq::Agent, v: &Values, payload: &Value) -> Result<String> {
+    let url = v["endpoint"].trim();
+    let uri = url
+        .parse::<ureq::http::Uri>()
+        .context("HTTPS の URL を確認してください")?;
+    ensure!(
+        uri.scheme_str() == Some("https")
+            && uri.authority().is_some_and(|a| !a.as_str().contains('@'))
+            && uri.query().is_none(),
+        "認証情報を含まない HTTPS の URL を入力してください"
+    );
+    let mut request = agent
+        .post(url)
+        .config()
+        .https_only(true)
+        .max_redirects(0)
+        .timeout_global(Some(Duration::from_secs(60)))
+        .build();
+    if !v["token"].trim().is_empty() {
+        request = request.header("Authorization", format!("Bearer {}", v["token"].trim()));
+    }
+    let mut response = request.send_json(payload).map_err(|_| {
+        anyhow::anyhow!("API への送信に失敗しました。接続先と認証を確認してください")
+    })?;
+    ensure!(response.status().is_success(), "API への送信に失敗しました");
+    let reply: Value = response
+        .body_mut()
+        .with_config()
+        .limit(4 * 1024 * 1024)
+        .read_json()
+        .context("応答を読み取れません")?;
+    Ok(reply["choices"][0]["message"]["content"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .context("テキストの応答がありません")?
+        .into())
+}
+
+pub(super) fn ask(s: &mut Store, original: Value, v: Values, agent: &ureq::Agent) -> Result<Value> {
+    respond(s, original, v, |values, payload| {
+        complete(agent, values, payload)
+    })
+}
+
+fn respond(
+    s: &mut Store,
+    original: Value,
+    v: Values,
+    send: impl FnOnce(&Values, &Value) -> Result<String>,
+) -> Result<Value> {
+    let id = original["id"].as_str().context("会話を開けません")?;
+    let bot = original["bot"].as_str().context("bot を選択してください")?;
+    ensure!(
+        ["model", "endpoint", "message", "include", "token"]
+            .iter()
+            .all(|k| v.contains_key(*k)),
+        "入力を確認してください"
+    );
+    ensure!(
+        !v["model"].trim().is_empty() && !v["message"].trim().is_empty(),
+        "モデルとメッセージを入力してください"
+    );
+    let before = history(s, id, bot)?;
+    let actor = s.ai_bot(bot)?;
+    ensure!(
+        original["history"] == json!(before) && original["instructions"] == actor.instructions,
+        "内容が変わりました。開き直してください"
+    );
+    let workspace = original["workspace"].as_str();
+    let routine = original["routine"].as_str();
+    let mut messages = Vec::new();
+    if v["include"] == "true" && !actor.instructions.is_empty() {
+        messages.push(json!({"role":"system","content":actor.instructions}));
+    }
+    if v.get("policy").is_some_and(|v| v == "true") {
+        let current = rules(s, workspace, routine.is_some())?;
+        ensure!(
+            original["rules"] == current,
+            "ルールが変わりました。開き直してください"
+        );
+        if !current.is_empty() {
+            messages.push(json!({"role":"system","content":current}));
+        }
+    }
+    messages.extend(
+        before
+            .iter()
+            .map(|m| json!({"role":m["k"],"content":m["t"]})),
+    );
+    messages.push(json!({"role":"user","content":v["message"]}));
+    let start = now_ms();
+    let reply = send(&v, &json!({"model":v["model"].trim(),"messages":messages}))?;
+    let end = now_ms();
+    let mut items = before.clone();
+    items.push(json!({"k":"user","t":v["message"],"at":start}));
+    items.push(json!({"k":"assistant","t":reply,"at":end}));
+    let title = items[0]["t"]
+        .as_str()
+        .unwrap_or_default()
+        .chars()
+        .take(48)
+        .collect::<String>();
+    let preview = reply.chars().take(120).collect::<String>();
+    let chat = json!({"id":id,"bot":bot,"items":items,"turns":items,"mobile":true});
+    lock::write_while_unlocked(s, |s| {
+        let invalid =
+            || malakt_core::Error::Invalid("会話が更新されました。開き直してください".into());
+        if history(s, id, bot).map_err(|_| invalid())? != before {
+            return Err(invalid());
+        }
+        if let (Some(id), Some(due)) = (routine, original["due"].as_str()) {
+            s.finish_due_routine(id, due, &malakt_core::view::now())?;
+        }
+        let mut all = index(s).map_err(|_| invalid())?;
+        let chats = all["chats"].as_array_mut().ok_or_else(invalid)?;
+        chats.retain(|entry| entry["id"] != id);
+        chats.insert(0,json!({"id":id,"bot":bot,"title":title,"preview":preview,"updated":end,"mobile":true,"task":null,"comment":null}));
+        all["current"] = json!(id);
+        s.set_setting(&key(id), Some(&chat.to_string()))?;
+        s.set_setting(INDEX, Some(&all.to_string()))
+    })?;
+    open(s, bot, Some(id.to_owned()), workspace, None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn conversation_uses_the_shown_turns_and_keeps_credentials_and_memory_out_of_storage_and_messages(
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("6bcqfr");
+        let mut s = Store::open(&path).unwrap();
+        let bot = s.create_ai_bot("t7mshx", "8tmvj5").unwrap();
+        let other = s.create_ai_bot("jw3zq5", "w5g46m").unwrap();
+        s.update_ai_bot(
+            &bot.id,
+            &malakt_core::bots::BotPatch {
+                memory: Some("8rwhz6".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let form = open(&s, &bot.id, None, None, None).unwrap();
+        let mut values: Values = serde_json::from_value(form["values"].clone()).unwrap();
+        values.insert("token".into(), "c734yd".into());
+        values.insert("model".into(), "5vbk92".into());
+        values.insert("message".into(), "gs8fy6".into());
+        let sent = respond(&mut s, form, values.clone(), |_, body| {
+            assert_eq!(
+                body["messages"],
+                json!([{"role":"user","content":"gs8fy6"}])
+            );
+            Ok("h4dn32".into())
+        })
+        .unwrap();
+        values.insert("include".into(), "true".into());
+        let sent = respond(&mut s, sent, values, |_, body| {
+            assert_eq!(body["messages"][0]["content"], "8tmvj5");
+            assert_eq!(body["messages"][2]["content"], "h4dn32");
+            assert!(!body.to_string().contains("8rwhz6"));
+            Ok("4wu2m9".into())
+        })
+        .unwrap();
+        drop(s);
+        let s = Store::open(path).unwrap();
+        let rows = list(&s).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["bot"], bot.id);
+        let id = sent["id"].as_str().unwrap();
+        assert_eq!(
+            open(&s, &bot.id, Some(id.into()), None, None).unwrap(),
+            sent
+        );
+        assert_eq!(
+            open(&s, &other.id, None, None, None).unwrap()["notes"],
+            json!([])
+        );
+        assert!(!s.setting(&key(id)).unwrap().unwrap().contains("c734yd"));
+        assert!(!s.setting(INDEX).unwrap().unwrap().contains("c734yd"));
+    }
+
+    #[test]
+    fn a_due_routine_opens_as_a_draft_and_only_advances_after_a_reply() {
+        let mut s = Store::open_in_memory().unwrap();
+        let ws = s.create_workspace(None, "v2tr8h").unwrap();
+        let bot = s.create_ai_bot("7wgbj4", "dwt9pc").unwrap();
+        let policy = s.create_ai_rule(Some(&ws.id), "j8kx5h", "m5zg7q").unwrap();
+        s.update_ai_rule(
+            &policy.id,
+            &malakt_core::rules::RulePatch {
+                enabled: Some(true),
+                apply: Some(malakt_core::rules::Apply::Auto),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let now = "2024-02-17 06:14";
+        let r = s
+            .create_routine(Some(&ws.id), Some(&bot.id), "xf84kn", None, now)
+            .unwrap();
+        let r = s
+            .update_routine(
+                &r.id,
+                &malakt_core::routine::RoutinePatch {
+                    enabled: Some(true),
+                    prompt: Some("b2m6tc".into()),
+                    ..Default::default()
+                },
+                now,
+            )
+            .unwrap();
+        let draft = open(&s, &bot.id, None, None, Some(&r.id)).unwrap();
+        assert_eq!(draft["values"]["message"], "b2m6tc");
+        assert_eq!(draft["values"]["policy"], "false");
+        let expected = format!("{}\n\nm5zg7q", rules(&s, None, true).unwrap());
+        assert_eq!(draft["rules"], expected);
+        assert_eq!(s.routine(&r.id).unwrap(), r);
+        let mut values: Values = serde_json::from_value(draft["values"].clone()).unwrap();
+        values.insert("policy".into(), "true".into());
+        values.insert("model".into(), "f4tm8y".into());
+        let reply = respond(&mut s, draft, values, |_, body| {
+            assert_eq!(
+                body["messages"],
+                json!([{"role":"system","content":expected},{"role":"user","content":"b2m6tc"}])
+            );
+            Ok("mv83bz".into())
+        })
+        .unwrap();
+        assert_eq!(reply["history"][1]["t"], "mv83bz");
+        assert!(s.routine(&r.id).unwrap().next_at > r.next_at);
+    }
+
+    #[test]
+    fn https_chat_authorizes_decodes_and_persists_the_reply() {
+        use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+        use std::io::{BufRead, BufReader, Read, Write};
+        let store = p12_keystore::KeyStore::from_pkcs12(
+            include_bytes!("../../../app/tests/fixtures/server.p12"),
+            "w8dz3nq7",
+            p12_keystore::Pkcs12ImportPolicy::Relaxed,
+        )
+        .unwrap();
+        let (_, chain) = store.private_key_chain().unwrap();
+        let certs: Vec<CertificateDer<'static>> = chain
+            .certs()
+            .iter()
+            .map(|cert| cert.as_der().to_vec().into())
+            .collect();
+        let ca = ureq::tls::Certificate::from_der(certs.last().unwrap()).to_owned();
+        let server = rustls::ServerConfig::builder_with_provider(
+            rustls::crypto::ring::default_provider().into(),
+        )
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            certs,
+            PrivateKeyDer::Pkcs8(chain.key().as_der().to_vec().into()),
+        )
+        .unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("https://{}/y64ncr", listener.local_addr().unwrap());
+        let received = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(15)))
+                .unwrap();
+            let tls = rustls::ServerConnection::new(server.into()).unwrap();
+            let mut reader = BufReader::new(rustls::StreamOwned::new(tls, stream));
+            let mut headers = Vec::new();
+            for line in reader.by_ref().lines() {
+                let line = line.unwrap();
+                if line.is_empty() {
+                    break;
+                }
+                headers.push(line);
+            }
+            let length: usize = headers
+                .iter()
+                .filter_map(|line| line.split_once(':'))
+                .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+                .unwrap()
+                .1
+                .trim()
+                .parse()
+                .unwrap();
+            let mut request = vec![0; length];
+            reader.read_exact(&mut request).unwrap();
+            let answer =
+                json!({"choices":[{"message":{"role":"assistant","content":"名前はまだ無い。"}}]})
+                    .to_string();
+            let wire = reader.get_mut();
+            write!(wire,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",answer.len()).unwrap();
+            wire.flush().unwrap();
+            (headers, serde_json::from_slice::<Value>(&request).unwrap())
+        });
+        let client = ureq::Agent::new_with_config(
+            ureq::Agent::config_builder()
+                .proxy(None)
+                .tls_config(
+                    ureq::tls::TlsConfig::builder()
+                        .root_certs(ureq::tls::RootCerts::new_with_certs(&[ca]))
+                        .build(),
+                )
+                .build(),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("gz5shq");
+        let mut s = Store::open(&path).unwrap();
+        let bot = s.create_ai_bot("gh4jpv", "9afhv7").unwrap();
+        let draft = open(&s, &bot.id, None, None, None).unwrap();
+        let mut values: Values = serde_json::from_value(draft["values"].clone()).unwrap();
+        values.insert("token".into(), "f8m4pk".into());
+        values.insert("endpoint".into(), endpoint);
+        values.insert("model".into(), "rsv9ct".into());
+        values.insert("message".into(), "吾輩は猫である。".into());
+        let answered = ask(&mut s, draft, values, &client).unwrap();
+        let (headers, payload) = received.join().unwrap();
+        assert_eq!(headers[0], "POST /y64ncr HTTP/1.1");
+        assert!(headers
+            .iter()
+            .filter_map(|line| line.split_once(':'))
+            .any(|(name, value)| name.eq_ignore_ascii_case("authorization")
+                && value.trim() == "Bearer f8m4pk"));
+        assert_eq!(
+            payload,
+            json!({"model":"rsv9ct","messages":[{"role":"user","content":"吾輩は猫である。"}]})
+        );
+        assert_eq!(answered["history"][1]["t"], "名前はまだ無い。");
+        drop(s);
+        let s = Store::open(path).unwrap();
+        let id = answered["id"].as_str().unwrap();
+        assert_eq!(
+            open(&s, &bot.id, Some(id.into()), None, None).unwrap(),
+            answered
+        );
+        assert_eq!(list(&s).unwrap()[0]["preview"], "名前はまだ無い。");
+        assert!(!s.setting(&key(id)).unwrap().unwrap().contains("f8m4pk"));
+    }
+}

@@ -413,7 +413,7 @@ impl Store {
             updated_at: now,
             workspace_ids: Vec::new(),
         };
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         if is_self {
             tx.execute("UPDATE people SET is_self = 0 WHERE is_self = 1", [])?;
         }
@@ -1125,7 +1125,7 @@ impl Store {
         }
         let now = now_ms();
         let actor = self.actor.clone();
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         let write = |person: &str, before: Roles, after: Roles| -> Result<()> {
             tx.prepare_cached(
                 "UPDATE task_assignees SET roles = ?3 WHERE task_id = ?1 AND person_id = ?2",
@@ -1184,7 +1184,7 @@ impl Store {
                 .filter_map(|(p, at)| at.map(|at| (p.clone(), at)))
                 .collect();
             self.set_task_status(id, Status::InProcess)?;
-            let tx = self.conn.transaction()?;
+            let tx = self.conn.savepoint()?;
             for (person, at) in &keep {
                 tx.execute(
                     "UPDATE task_assignees SET completed_at = ?3 \
@@ -1205,7 +1205,7 @@ impl Store {
             return self.task(id);
         }
         let now = now_ms();
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         tx.execute(
             "UPDATE task_assignees SET completed_at = ?3 WHERE task_id = ?1 AND person_id = ?2",
             params![id, person_id, done.then_some(now)],
@@ -1236,6 +1236,10 @@ impl Store {
     pub fn move_task(&mut self, id: &str, workspace_id: Option<&str>) -> Result<()> {
         let old = self.task(id)?;
         self.set_task_workspace(&old, workspace_id, workspace_id.is_none())
+    }
+
+    pub fn set_primary_workspace(&mut self, id: &str, workspace: Option<&str>) -> Result<()> {
+        self.set_task_workspace(&self.task(id)?, workspace, false)
     }
 
     pub(crate) fn set_task_workspace(
@@ -1392,7 +1396,7 @@ impl Store {
             actor: self.actor.clone(),
             agent_run: new.agent_run.clone(),
         };
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         insert_comment(&tx, &comment)?;
         if let Some(root_id) = &comment.reply_to {
             tx.execute(

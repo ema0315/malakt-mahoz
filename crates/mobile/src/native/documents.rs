@@ -1,0 +1,216 @@
+use super::{invalid, option, optional, Form, Values};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use malakt_core::{
+    artifact::{self, Artifact, Composition, Kind, Part, Patch},
+    lock, new_id, Result, Store,
+};
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    fs::File,
+    io::{Read, Write},
+    path::Path,
+};
+
+fn label(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Markdown => "Markdown",
+        Kind::Html => "HTML",
+        Kind::Composed => "組み合わせ",
+    }
+}
+
+pub(super) fn list(s: &Store) -> Result<Vec<Value>> {
+    let all = s.all_tasks()?;
+    let tasks = all
+        .iter()
+        .map(|t| (&t.id, t.title.as_str()))
+        .collect::<HashMap<_, _>>();
+    Ok(s.artifacts()?.iter().map(|a|{
+        let task=a.task_id.as_ref().and_then(|t|tasks.get(t)).copied().unwrap_or("タスクなし");
+        json!({"id":a.id,"name":a.title,"task":a.task_id,"detail":format!("{}　{task}",label(a.kind))})
+    }).collect())
+}
+
+pub(super) fn fields(s: &Store, id: Option<&str>, f: &mut Form, details: bool) -> Result<()> {
+    let item = id.map(|key| s.artifact(key)).transpose()?;
+    let a = item.as_ref();
+    f.text("title", "タイトル", a.map_or("", |a| &a.title));
+    f.choice(
+        "format",
+        "形式",
+        a.map_or(Kind::Markdown, |a| a.kind).as_str(),
+        Kind::ALL
+            .iter()
+            .map(|k| option(k.as_str(), label(*k)))
+            .collect(),
+    );
+    let mut tasks = vec![option("", "なし")];
+    let mut parts = vec![];
+    if details {
+        tasks.extend(s.all_tasks()?.iter().map(|t| option(&t.id, &t.title)));
+        parts.extend(
+            s.artifacts()?
+                .iter()
+                .filter(|x| Some(x.id.as_str()) != id)
+                .map(|x| option(&x.id, &x.title)),
+        );
+    }
+    f.choice(
+        "task",
+        "関連タスク",
+        a.and_then(|a| a.task_id.as_deref()).unwrap_or_default(),
+        tasks,
+    );
+    f.area("body", "本文", a.map_or("", |a| &a.body));
+    f.add(
+        "parts",
+        "末尾に加える部品（本文は空欄または組み合わせの JSON）",
+        "",
+        "multi",
+        parts,
+    );
+    if let Some(a) = a {
+        f.values.insert("stamp".into(), a.updated_at.to_string());
+        let mut versions = vec![option("", "編集中の内容")];
+        if details {
+            for v in s.artifact_versions(&a.id)? {
+                versions.push(option(
+                    &v.n.to_string(),
+                    &format!("第 {} 版　{}　+{} −{}", v.n, v.title, v.added, v.removed),
+                ));
+            }
+            f.files.extend(
+                s.artifact_files(&a.id)?
+                    .iter()
+                    .map(|file| option(&file.path, &file.path)),
+            );
+        }
+        f.choice("version", "プレビューする版", "", versions);
+    }
+    Ok(())
+}
+
+fn body(v: &Values) -> Result<(Kind, String)> {
+    let kind = Kind::parse(&v["format"]).ok_or_else(|| invalid("形式を選んでください"))?;
+    if kind == Kind::Composed && !v["parts"].is_empty() {
+        let mut document = if v["body"].trim().is_empty() {
+            Composition::default()
+        } else {
+            Composition::parse(&v["body"])?
+        };
+        document.parts.extend(v["parts"].split(',').map(|id| Part {
+            slot: "main".into(),
+            id: id.into(),
+        }));
+        return Ok((kind, document.body()));
+    }
+    Ok((kind, v["body"].clone()))
+}
+
+pub(super) fn save(s: &mut Store, id: Option<&str>, v: &Values) -> Result<String> {
+    let (kind, body) = body(v)?;
+    let task = optional(&v["task"]);
+    let a = match id {
+        Some(id) => s.update_artifact(
+            id,
+            &Patch {
+                title: Some(v["title"].clone()),
+                body: Some(body),
+                kind: Some(kind),
+                task_id: Some(task),
+                ..Default::default()
+            },
+        )?,
+        None => s.create_artifact(task.as_deref(), &v["title"], kind, &body)?,
+    };
+    Ok(a.id)
+}
+
+pub(super) fn check(s: &Store, id: &str, stamp: &str) -> Result<Artifact> {
+    let a = s.artifact(id)?;
+    if a.updated_at.to_string() != stamp {
+        return Err(invalid("版が変わりました。開き直してください"));
+    }
+    Ok(a)
+}
+
+pub(super) fn add(s: &mut Store, id: &str, path: &str, stamp: &str) -> anyhow::Result<Value> {
+    let path = Path::new(path);
+    let name = artifact::clean_path(
+        &path
+            .file_name()
+            .ok_or_else(|| invalid("ファイル名がありません"))?
+            .to_string_lossy(),
+    )?;
+    let mut bytes = vec![];
+    File::open(path)?
+        .take(artifact::MAX_BODY_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    Ok(lock::write_while_unlocked(s, |s| {
+        check(s, id, stamp)?;
+        if s.artifact_files(id)?.iter().any(|f| f.path == name) {
+            return Err(invalid(
+                "同じ名前のファイルがあります。名前を変えてください",
+            ));
+        }
+        s.update_artifact(
+            id,
+            &Patch {
+                files: vec![(name, bytes)],
+                ..Default::default()
+            },
+        )?;
+        Ok(json!({}))
+    })?)
+}
+
+pub(super) fn bundle(s: &Store, id: &str, path: &str, stamp: &str) -> anyhow::Result<Value> {
+    let (a, files) = s.artifact_download(&check(s, id, stamp)?)?;
+    let bytes = artifact::bundle(&a, &files)?;
+    File::create_new(path)?.write_all(&bytes)?;
+    Ok(json!({}))
+}
+
+pub(super) fn preview(s: &Store, id: Option<&str>, v: &Values) -> anyhow::Result<Value> {
+    for key in ["format", "parts", "title", "body"] {
+        anyhow::ensure!(v.contains_key(key), "入力を確認してください");
+    }
+    let version = v.get("version").filter(|v| !v.is_empty());
+    let (a, files) = if let (Some(id), Some(n)) = (id, version) {
+        let (old, files) = s.artifact_version(id, n.parse()?)?;
+        if old.kind == Kind::Composed {
+            let (page, packed) = s.artifact_download(&old)?;
+            let own = s.artifact_files(id)?;
+            let mut restored = files;
+            restored.extend(
+                packed
+                    .into_iter()
+                    .filter(|(name, _)| !own.iter().any(|f| f.path == *name)),
+            );
+            (page, restored)
+        } else {
+            (old, files)
+        }
+    } else {
+        let (kind, body) = body(v)?;
+        let draft = Artifact {
+            id: id.map(str::to_owned).unwrap_or_else(new_id),
+            task_id: None,
+            title: v["title"].clone(),
+            kind,
+            body,
+            created_at: 0,
+            updated_at: 0,
+        };
+        s.artifact_download(&draft)?
+    };
+    let page = s.page_of(&a)?;
+    let total = files.iter().map(|(_, bytes)| bytes.len()).sum::<usize>() + page.len();
+    anyhow::ensure!(
+        total <= 16 * 1024 * 1024,
+        "プレビューは合計 16 MB までです。ZIP に書き出してください"
+    );
+    let assets=files.into_iter().map(|(name,data)|json!({"name":name,"mime":artifact::content_type(&name),"data":STANDARD.encode(data)})).collect::<Vec<_>>();
+    Ok(json!({"html":page,"assets":assets}))
+}

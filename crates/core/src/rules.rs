@@ -228,7 +228,7 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    pub(crate) fn all_ai_rules(&self) -> Result<Vec<AiRule>> {
+    pub fn all_ai_rules(&self) -> Result<Vec<AiRule>> {
         let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT {COLUMNS} FROM ai_rules ORDER BY position, id"
         ))?;
