@@ -22,7 +22,7 @@ cp crates/mobile/ios/Info.plist "$out"
 xcrun --sdk "$sdk" swiftc -parse-as-library -swift-version 5 -target "$triple" \
     -sdk "$(xcrun --sdk "$sdk" --show-sdk-path)" \
     -import-objc-header crates/mobile/ios/Bridge.h crates/mobile/ios/*.swift "$@" \
-    "target/$rust/debug/libmalakt_mobile.a" -framework UIKit -framework SwiftUI \
+    "target/$rust/debug/libmalakt_mobile.a" -framework UIKit -framework SwiftUI -framework WebKit \
     -framework Security -framework SystemConfiguration -framework CoreFoundation \
     -liconv -lz -lc++ -o "$out/Malakt"
 if [ "$sdk" = iphonesimulator ]; then

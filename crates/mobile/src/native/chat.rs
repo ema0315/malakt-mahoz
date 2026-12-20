@@ -52,7 +52,40 @@ fn history(s: &Store, id: &str, bot: &str) -> Result<Vec<Value>> {
     Ok(items.clone())
 }
 
-pub(super) fn open(s: &Store, bot: &str, id: Option<String>) -> Result<Value> {
+fn rules(s: &Store, workspace: Option<&str>, auto: bool) -> Result<String> {
+    let mut current = s.ai_rules(None)?;
+    if let Some(workspace) = workspace {
+        current.extend(s.ai_rules_in(workspace)?.into_iter().map(|(_, rule)| rule));
+    }
+    Ok(current
+        .into_iter()
+        .filter(|rule| rule.enabled && rule.apply.applies(auto) && !rule.body.trim().is_empty())
+        .map(|rule| rule.body)
+        .collect::<Vec<_>>()
+        .join("\n\n"))
+}
+
+pub(super) fn open(
+    s: &Store,
+    bot: &str,
+    id: Option<String>,
+    workspace: Option<&str>,
+    routine: Option<&str>,
+) -> Result<Value> {
+    let run = routine.map(|key| s.routine(key)).transpose()?;
+    if let Some(run) = &run {
+        ensure!(
+            run.bot_id == bot && id.is_none(),
+            "ルーティンを開き直してください"
+        );
+    }
+    let workspace = match &run {
+        Some(r) => r.workspace_id.as_deref(),
+        None => workspace.filter(|v| !v.is_empty() && *v != "unfiled"),
+    };
+    let rules = rules(s, workspace, run.is_some())?;
+    let message = run.as_ref().map_or("", |r| r.prompt.as_str());
+    let due = run.as_ref().map(|r| r.next_at.as_str());
     let id = id.unwrap_or_else(new_id);
     let actor = s.ai_bot(bot)?;
     let items = history(s, &id, bot)?;
@@ -73,16 +106,20 @@ pub(super) fn open(s: &Store, bot: &str, id: Option<String>) -> Result<Value> {
         ("model", "モデル", "text"),
         ("token", "API キー（保存しません）", "secret"),
         ("include", "この bot の指示も送る", "toggle"),
+        ("policy", "表示した AI ルールも送る", "toggle"),
         ("message", "メッセージ", "area"),
     ] {
+        if key == "policy" && rules.is_empty() {
+            continue;
+        }
         let mut field = option(key, label);
         field["input"] = json!(input);
         fields.push(field);
     }
     Ok(
         json!({"kind":"chat","id":id,"bot":bot,"title":actor.name,"instructions":actor.instructions,
-        "history":items,"notes":notes,"files":[],"fields":fields,
-        "values":{"endpoint":"","model":"","token":"","include":"false","message":""}}),
+        "routine":routine,"due":due,"workspace":workspace,"rules":rules,"history":items,"notes":notes,"files":[],"fields":fields,
+        "values":{"endpoint":"","model":"","token":"","policy":"false","include":"false","message":message}}),
     )
 }
 
@@ -152,9 +189,21 @@ fn respond(
         original["history"] == json!(before) && original["instructions"] == actor.instructions,
         "内容が変わりました。開き直してください"
     );
+    let workspace = original["workspace"].as_str();
+    let routine = original["routine"].as_str();
     let mut messages = Vec::new();
     if v["include"] == "true" && !actor.instructions.is_empty() {
         messages.push(json!({"role":"system","content":actor.instructions}));
+    }
+    if v.get("policy").is_some_and(|v| v == "true") {
+        let current = rules(s, workspace, routine.is_some())?;
+        ensure!(
+            original["rules"] == current,
+            "ルールが変わりました。開き直してください"
+        );
+        if !current.is_empty() {
+            messages.push(json!({"role":"system","content":current}));
+        }
     }
     messages.extend(
         before
@@ -182,6 +231,9 @@ fn respond(
         if history(s, id, bot).map_err(|_| invalid())? != before {
             return Err(invalid());
         }
+        if let (Some(id), Some(due)) = (routine, original["due"].as_str()) {
+            s.finish_due_routine(id, due, &malakt_core::view::now())?;
+        }
         let mut all = index(s).map_err(|_| invalid())?;
         let chats = all["chats"].as_array_mut().ok_or_else(invalid)?;
         chats.retain(|entry| entry["id"] != id);
@@ -190,7 +242,7 @@ fn respond(
         s.set_setting(&key(id), Some(&chat.to_string()))?;
         s.set_setting(INDEX, Some(&all.to_string()))
     })?;
-    open(s, bot, Some(id.to_owned()))
+    open(s, bot, Some(id.to_owned()), workspace, None)
 }
 
 #[cfg(test)]
@@ -213,7 +265,7 @@ mod tests {
             },
         )
         .unwrap();
-        let form = open(&s, &bot.id, None).unwrap();
+        let form = open(&s, &bot.id, None, None, None).unwrap();
         let mut values: Values = serde_json::from_value(form["values"].clone()).unwrap();
         values.insert("token".into(), "c734yd".into());
         values.insert("model".into(), "5vbk92".into());
@@ -240,9 +292,66 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["bot"], bot.id);
         let id = sent["id"].as_str().unwrap();
-        assert_eq!(open(&s, &bot.id, Some(id.into())).unwrap(), sent);
-        assert_eq!(open(&s, &other.id, None).unwrap()["notes"], json!([]));
+        assert_eq!(
+            open(&s, &bot.id, Some(id.into()), None, None).unwrap(),
+            sent
+        );
+        assert_eq!(
+            open(&s, &other.id, None, None, None).unwrap()["notes"],
+            json!([])
+        );
         assert!(!s.setting(&key(id)).unwrap().unwrap().contains("c734yd"));
         assert!(!s.setting(INDEX).unwrap().unwrap().contains("c734yd"));
+    }
+
+    #[test]
+    fn a_due_routine_opens_as_a_draft_and_only_advances_after_a_reply() {
+        let mut s = Store::open_in_memory().unwrap();
+        let ws = s.create_workspace(None, "v2tr8h").unwrap();
+        let bot = s.create_ai_bot("7wgbj4", "dwt9pc").unwrap();
+        let policy = s.create_ai_rule(Some(&ws.id), "j8kx5h", "m5zg7q").unwrap();
+        s.update_ai_rule(
+            &policy.id,
+            &malakt_core::rules::RulePatch {
+                enabled: Some(true),
+                apply: Some(malakt_core::rules::Apply::Auto),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let now = "2024-02-17 06:14";
+        let r = s
+            .create_routine(Some(&ws.id), Some(&bot.id), "xf84kn", None, now)
+            .unwrap();
+        let r = s
+            .update_routine(
+                &r.id,
+                &malakt_core::routine::RoutinePatch {
+                    enabled: Some(true),
+                    prompt: Some("b2m6tc".into()),
+                    ..Default::default()
+                },
+                now,
+            )
+            .unwrap();
+        let draft = open(&s, &bot.id, None, None, Some(&r.id)).unwrap();
+        assert_eq!(draft["values"]["message"], "b2m6tc");
+        assert_eq!(draft["values"]["policy"], "false");
+        let expected = format!("{}\n\nm5zg7q", rules(&s, None, true).unwrap());
+        assert_eq!(draft["rules"], expected);
+        assert_eq!(s.routine(&r.id).unwrap(), r);
+        let mut values: Values = serde_json::from_value(draft["values"].clone()).unwrap();
+        values.insert("policy".into(), "true".into());
+        values.insert("model".into(), "f4tm8y".into());
+        let reply = respond(&mut s, draft, values, |_, body| {
+            assert_eq!(
+                body["messages"],
+                json!([{"role":"system","content":expected},{"role":"user","content":"b2m6tc"}])
+            );
+            Ok("mv83bz".into())
+        })
+        .unwrap();
+        assert_eq!(reply["history"][1]["t"], "mv83bz");
+        assert!(s.routine(&r.id).unwrap().next_at > r.next_at);
     }
 }

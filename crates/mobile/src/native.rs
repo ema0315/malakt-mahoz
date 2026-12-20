@@ -1,8 +1,9 @@
 mod automation;
 mod chat;
+mod documents;
 use malakt_core::{
     alert,
-    bots::{BotPatch, Motion},
+    bots::BotPatch,
     estimate, history, lock, now_ms, pomodoro,
     prefs::StatsPref,
     prefs::{NewAssignee, NewDue, TaskPref, WorkspacePref},
@@ -62,11 +63,32 @@ pub enum Action {
     },
     Conversation {
         bot: String,
+        workspace: Option<String>,
+        routine: Option<String>,
         id: Option<String>,
     },
     Ask {
         original: Value,
         values: Values,
+    },
+    Preview {
+        id: Option<String>,
+        values: Values,
+    },
+    Bundle {
+        id: String,
+        path: String,
+        stamp: String,
+    },
+    AddAsset {
+        id: String,
+        path: String,
+        stamp: String,
+    },
+    Restore {
+        id: String,
+        n: i64,
+        stamp: String,
     },
     ReadNotices,
 }
@@ -74,6 +96,7 @@ pub enum Action {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
+    Artifact,
     Task,
     Workspace,
     Bot,
@@ -96,6 +119,9 @@ fn optional(text: &str) -> Option<String> {
 
 impl Action {
     pub fn run(self, s: &mut Store) -> anyhow::Result<Value> {
+        if matches!(self, Self::Home { .. } | Self::Edit { .. }) {
+            s.ensure_self()?;
+        }
         Ok(match self {
             Self::Home {
                 query,
@@ -156,7 +182,15 @@ impl Action {
                         row
                     })
                     .collect();
-                let bots: Vec<_> = s.ai_bots()?.iter().map(super::bot).collect();
+                let bots: Vec<_> = s
+                    .ai_bots()?
+                    .iter()
+                    .map(|bot| {
+                        let mut row = super::bot(bot);
+                        row["color"] = json!(bot.color);
+                        row
+                    })
+                    .collect();
                 let spaces: Vec<_> = s
                     .workspaces()?
                     .iter()
@@ -194,13 +228,15 @@ impl Action {
                     .all_routines()?
                     .iter()
                     .map(|v| {
-                        entry(
+                        let mut row = entry(
                             &v.id,
                             &v.name,
                             v.workspace_id.as_deref(),
                             v.enabled,
-                            &v.next_at,
-                        )
+                            if v.enabled { &v.next_at } else { "" },
+                        );
+                        row["bot"] = json!(v.bot_id);
+                        row
                     })
                     .collect::<Vec<_>>();
                 let rules = s
@@ -216,7 +252,7 @@ impl Action {
                         )
                     })
                     .collect::<Vec<_>>();
-                json!({"chats":chat::list(s)?,"schedule":schedules,"routine":routines,"rule":rules,"tasks":rows,"bots":bots,"workspaces":spaces,"people":people,"notices":notices,
+                json!({"artifact":documents::list(s)?,"chats":chat::list(s)?,"schedule":schedules,"routine":routines,"rule":rules,"tasks":rows,"bots":bots,"workspaces":spaces,"people":people,"notices":notices,
                     "total":total,"completed":completed,"theme":s.setting("theme")?.unwrap_or_else(||"system".into()),
                     "density":s.setting("density")?.unwrap_or_else(||"standard".into())})
             }
@@ -284,8 +320,21 @@ impl Action {
                 std::fs::File::create_new(path)?.write_all(&bytes)?;
                 json!({})
             }
-            Self::Conversation { bot, id } => return chat::open(s, &bot, id),
+            Self::Conversation {
+                bot,
+                id,
+                workspace,
+                routine,
+            } => return chat::open(s, &bot, id, workspace.as_deref(), routine.as_deref()),
             Self::Ask { original, values } => return chat::ask(s, original, values),
+            Self::Preview { id, values } => return documents::preview(s, id.as_deref(), &values),
+            Self::Bundle { id, path, stamp } => return documents::bundle(s, &id, &path, &stamp),
+            Self::AddAsset { id, path, stamp } => return documents::add(s, &id, &path, &stamp),
+            Self::Restore { id, n, stamp } => lock::write_while_unlocked(s, |s| {
+                documents::check(s, &id, &stamp)?;
+                s.restore_artifact(&id, n)?;
+                Ok(json!({}))
+            })?,
             Self::ReadNotices => {
                 s.mark_all_notices_read()?;
                 json!({})
@@ -363,6 +412,7 @@ fn form(
     details: bool,
 ) -> Result<Form> {
     let title = match kind {
+        Kind::Artifact => "アーティファクト",
         Kind::Task => "タスク",
         Kind::Workspace => "ワークスペース",
         Kind::Bot => "bot",
@@ -407,6 +457,7 @@ fn form(
             .collect::<Vec<_>>()
     };
     match kind {
+        Kind::Artifact => documents::fields(s, id, &mut f, details)?,
         Kind::Task => {
             let t = id.map(|i| s.task(i)).transpose()?;
             let ws = match &t {
@@ -534,11 +585,6 @@ fn form(
                 }
                 let repeat = s.repeat(id)?;
                 f.repeat_fields(repeat.as_ref().map(|v| &v.rule), true);
-                f.area(
-                    "repeat_ai",
-                    "繰り返し時の AI への指示（PC 用）",
-                    repeat.as_ref().map_or("", |r| r.ai.as_str()),
-                );
                 if details {
                     f.notes.extend(comments.iter().map(|v| {
                         format!("{}コメント　{}", if v.pinned { "📌 " } else { "" }, v.body)
@@ -636,24 +682,18 @@ fn form(
             );
             if let Some(bot) = item {
                 f.area("memory", "記憶（この端末のみ）", &bot.memory);
+                let mut colors = vec![option("", "標準")];
+                colors.extend(
+                    malakt_core::WORKSPACE_COLORS
+                        .into_iter()
+                        .zip(["赤", "オレンジ", "黄", "緑", "青緑", "青", "紫", "ピンク"])
+                        .map(|(id, label)| option(id, label)),
+                );
                 f.choice(
-                    "motion",
-                    "アイコンの動き（PC 用）",
-                    bot.motion.as_str(),
-                    Motion::ALL
-                        .iter()
-                        .map(|p| option(p.as_str(), p.label()))
-                        .collect(),
-                );
-                f.text(
                     "color",
-                    "色（#RRGGBB）",
+                    "アイコンの色",
                     bot.color.as_deref().unwrap_or_default(),
-                );
-                f.text(
-                    "check_in",
-                    "声をかける時刻（PC 用・HH:mm）",
-                    bot.check_in.as_deref().unwrap_or_default(),
+                    colors,
                 );
             }
         }
@@ -914,6 +954,7 @@ fn save(s: &mut Store, kind: Kind, id: Option<&str>, v: Values) -> Result<String
     match kind {
         Kind::Schedule | Kind::Routine | Kind::Rule => return automation::save(s, kind, id, &v),
         Kind::Stats => return Err(invalid("統計は読み取り専用です")),
+        Kind::Artifact => return documents::save(s, id, &v),
         Kind::Task => {
             let workspace = optional(&v["workspace"]);
 
@@ -988,10 +1029,7 @@ fn save(s: &mut Store, kind: Kind, id: Option<&str>, v: Values) -> Result<String
                     .then(|| automation::rule(&v))
                     .transpose()?;
                 let now = view::now();
-                let saved = s.set_repeat(id, rule.as_ref(), &now)?;
-                if saved.as_ref().is_some_and(|r| r.ai != v["repeat_ai"]) {
-                    s.set_repeat_ai(id, &v["repeat_ai"], &now)?;
-                }
+                s.set_repeat(id, rule.as_ref(), &now)?;
                 if !v["comment"].trim().is_empty() {
                     s.add_comment(id, None, &v["comment"])?;
                 }
@@ -1008,11 +1046,6 @@ fn save(s: &mut Store, kind: Kind, id: Option<&str>, v: Values) -> Result<String
                         instructions: Some(v["instructions"].clone()),
                         memory: Some(v["memory"].clone()),
                         color: Some(optional(&v["color"])),
-                        check_in: Some(optional(&v["check_in"])),
-                        motion: Some(
-                            Motion::parse(&v["motion"])
-                                .ok_or_else(|| invalid("動きを選んでください"))?,
-                        ),
                         ..Default::default()
                     },
                 )?;

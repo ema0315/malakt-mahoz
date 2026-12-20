@@ -144,8 +144,26 @@ enum NavigationTest {
         await save(["theme":"light"])
         m.page = "タイマー"
         await capture("07")
-        m.page = "ターミナル"
+        m.page = "アーティファクト"
+        m.edit("artifact")
+        await save(["title":"吾輩は猫である。","body":"# 吾輩は猫である。\n\n名前はまだ無い。","task":task.text("id")])
+        guard let doc = m.home.rows("artifact").first, doc.text("task") == task.text("id") else { fail() }
         await capture("08")
+        m.edit("artifact",doc.text("id"))
+        await idle()
+        await expect("more",title:"アーティファクトを編集")
+        guard let edit = m.form else { fail() }
+        await capture("08-edit")
+        m.showPreview(edit,edit.values)
+        await idle()
+        guard m.preview?.source.text("html").contains("<h1>吾輩は猫である。</h1>") == true else { fail() }
+        await waitFor("preview") { window.rootViewController?.presentedViewController?.presentedViewController != nil }
+        try? await Task.sleep(nanoseconds:1_500_000_000)
+        await capture("08-preview")
+        m.preview = nil
+        await waitFor("editor") { window.rootViewController?.presentedViewController?.presentedViewController == nil }
+        m.form = nil
+        await expect("more")
         m.page = ""
         await idle()
         m.choose(nil,"em4sq9")

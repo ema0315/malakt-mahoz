@@ -124,13 +124,12 @@ impl Form {
                     "サブタスク（各行に 1 つ）",
                     &template.subtasks.join("\n"),
                 );
-                self.area("ai", "AI への指示（PC 用）", item.map_or("", |v| &v.ai));
             }
             Kind::Routine => {
                 let entry = id.map(|key| s.routine(key)).transpose()?;
                 let item = entry.as_ref();
                 self.text("name", "名前", item.map_or("", |v| &v.name));
-                self.flag("enabled", "PC で自動実行", item.is_some_and(|v| v.enabled));
+                self.flag("enabled", "次の予定を表示", item.is_some_and(|v| v.enabled));
                 let bot = match item {
                     Some(v) => v.bot_id.clone(),
                     None => s.main_ai_bot()?.id,
@@ -144,11 +143,7 @@ impl Form {
                         .map(|b| option(&b.id, &b.name))
                         .collect(),
                 );
-                self.area(
-                    "prompt",
-                    "実行する指示（PC 用）",
-                    item.map_or("", |v| &v.prompt),
-                );
+                self.area("prompt", "会話で使う指示", item.map_or("", |v| &v.prompt));
                 self.repeat_fields(item.map(|v| &v.rule), false);
             }
             Kind::Rule => {
@@ -157,7 +152,7 @@ impl Form {
                 self.text("name", "名前", item.map_or("", |v| &v.name));
                 self.flag(
                     "enabled",
-                    "PC の AI に適用",
+                    "送信するルールの候補に含める",
                     item.is_some_and(|v| v.enabled),
                 );
                 self.choice(
@@ -231,7 +226,7 @@ pub(super) fn save(s: &mut Store, kind: Kind, id: Option<&str>, v: &Values) -> R
                 enabled,
                 rule: Some(rule),
                 task: Some(template),
-                ai: Some(v["ai"].clone()),
+                ai: None,
                 assignee_ids: Some(people),
                 due_days: Some(
                     optional(&v["due_days"])

@@ -43,7 +43,7 @@ jobs:
             adb install -t target/mobile-android/build/outputs/apk/androidTest/debug/Malakt-debug-androidTest.apk
             adb shell am instrument -w app.malakt.mobile.test/androidx.test.runner.AndroidJUnitRunner | tee android-test.log
             grep -Eq '^OK .[1-9][0-9]* tests?.' android-test.log
-            for n in 1 2 3 4 5; do adb exec-out run-as app.malakt.mobile cat files/screen-$n.png > android-$n.png; done
+            for n in 1 2 3 4 5 6 7; do adb exec-out run-as app.malakt.mobile cat files/screen-$n.png > android-$n.png; done
       - uses: actions/upload-artifact@v6
         with:
           name: android-screens

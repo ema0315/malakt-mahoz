@@ -32,6 +32,8 @@ private val icons = listOf(Icons.AutoMirrored.Filled.List,Icons.Default.AccountB
 private val status = mapOf("needs_action" to "未着手","in_process" to "進行中","completed" to "完了","cancelled" to "中止")
 private val scopes = mapOf("tasks" to "ワークスペースとタスク","bots" to "bot のみ","profile" to "両方（このプロファイル）")
 private val fields = mapOf("name" to "名前","instructions" to "指示","title" to "タイトル","status" to "状態","description" to "説明","due" to "期限","workspace" to "ワークスペース","parent" to "親")
+private val botColors = mapOf("red" to Color(0xffdf3a43),"orange" to Color(0xffff9044),"yellow" to Color(0xffe0bc13),"green" to Color(0xff38ad57),
+    "teal" to Color(0xff1ba698),"blue" to Color(0xff297ae8),"purple" to Color(0xff974bcd),"pink" to Color(0xffde427f))
 private val accent = Color(0xffff9849)
 private val ink = Color(0xff19253d)
 
@@ -50,7 +52,7 @@ fun Dashboard(m: Mobile) {
         BackHandler(m.form==null && (m.tab!="tasks" || m.page!="")) {
             when {
                 m.phase.isNotEmpty() -> m.cancel()
-                m.page.isNotEmpty() -> m.back()
+                m.page.isNotEmpty() -> m.page = ""
                 else -> m.navigate("tasks")
             }
         }
@@ -58,7 +60,7 @@ fun Dashboard(m: Mobile) {
             topBar = {
                 TopAppBar(
                     title={ Text(m.page.ifEmpty { titles.getValue(m.tab) },fontWeight=FontWeight.Bold) },
-                    navigationIcon={ if (m.page!="") IconButton(onClick=m::back) { Icon(Icons.AutoMirrored.Filled.ArrowBack,"戻る") } },
+                    navigationIcon={ if (m.page!="") IconButton(onClick={m.page=""}) { Icon(Icons.AutoMirrored.Filled.ArrowBack,"戻る") } },
                     actions={ Text(m.profiles.text(m.profile),Modifier.widthIn(max=160.dp).padding(end=18.dp),
                         maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelLarge) },
                     colors=TopAppBarDefaults.topAppBarColors(containerColor=ink,titleContentColor=Color.White,
@@ -170,7 +172,7 @@ private fun Library(m: Mobile) {
                 colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)) {
                 Row(Modifier.fillMaxWidth().padding(8.dp,gap),verticalAlignment=Alignment.CenterVertically) {
                     if(tasks) Checkbox(done,{m.toggle(row)},Modifier.testTag("complete"))
-                    else Icon(Icons.Default.AccountBox,null,Modifier.padding(10.dp))
+                    else Icon(Icons.Default.AccountBox,null,Modifier.padding(10.dp),tint=botColors[row.text("color")] ?: accent)
                     Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                         Text(row.text(if(tasks)"title" else "name"),fontWeight=FontWeight.SemiBold)
                         val meta=if(tasks) listOfNotNull(status[row.text("status")],spaces[row.text("workspace")]?:"未分類",
@@ -199,23 +201,36 @@ private fun Library(m: Mobile) {
 private fun Editor(m: Mobile, form: JSONObject) {
     val chat=form.text("kind")=="chat"
     val original=form.getJSONObject("values")
-    val values = remember(form.text("kind"),form.text("id")) {
+    val artifact=form.text("kind")=="artifact"
+    val values = remember(form.text("kind"),form.text("id"),original.text("stamp")) {
         mutableStateMapOf<String,String>().apply { original.keys().forEach { put(it,original.text(it)) } }
     }
     val list=rememberLazyListState()
     LaunchedEffect(form.strings("notes").size) {
-        if(chat) {
+        if(chat && form.strings("notes").isNotEmpty()) {
             values["message"]=""
+            values["policy"]="false"
             list.scrollToItem(0)
         }
     }
     val picker=rememberLauncherForActivityResult(OpenDocument()) { uri ->
-        if(uri!=null) m.importFile(uri,form.text("id"))
+        if(uri!=null) m.importFile(uri,form.text("id"),if(artifact)form else null)
     }
     var attachment by rememberSaveable { mutableStateOf("") }
     val writer=rememberLauncherForActivityResult(CreateDocument("application/octet-stream")) { uri ->
         if(uri!=null && attachment.isNotEmpty()) m.exportFile(uri,attachment)
     }
+    val bundle=rememberLauncherForActivityResult(CreateDocument("application/zip")) { uri ->
+        if(uri!=null) m.exportFile(uri,null,form)
+    }
+    val saved=values.all { (k,v) -> k=="version" || original.text(k)==v }
+    val version=values["version"].orEmpty()
+    var confirm by remember { mutableStateOf(false) }
+    if(confirm) AlertDialog(onDismissRequest={confirm=false},title={Text("第 $version 版を復元しますか？")},
+        text={Text("本文とファイルを新しい版として保存します。現在の版も履歴に残ります。")},
+        confirmButton={Button(onClick={confirm=false;m.restore(form,version)}) {Text("復元")}},
+        dismissButton={TextButton(onClick={confirm=false}) {Text("キャンセル")}})
+    m.preview?.let { DocumentPreview(it) {m.preview=null} }
     ModalBottomSheet(onDismissRequest={if(!m.busy)m.form=null},sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
         Row(Modifier.fillMaxWidth().padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically) {
             Text(form.text("title"),Modifier.weight(1f),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
@@ -226,14 +241,18 @@ private fun Editor(m: Mobile, form: JSONObject) {
         LazyColumn(state=list,contentPadding=PaddingValues(20.dp),verticalArrangement=spaced,modifier=Modifier.imePadding()) {
             if(chat) {
                 item { Text("指定した接続先に入力とこの会話の全文を送ります。bot の記憶は送りません。") }
+                form.rows("history").lastOrNull {it.text("k")=="assistant"}?.let { reply ->
+                    item { OutlinedButton(onClick={m.edit("artifact",draft=reply.text("t"))}) { Text("回答からアーティファクトを作る") } }
+                }
                 items(form.strings("notes").reversed()) { message ->
                     Card { SelectionContainer { Text(message,Modifier.fillMaxWidth().padding(14.dp)) } }
                 }
             }
             items(form.rows("fields").filter { field ->
                 when (field.text("id")) {
+                    "parts" -> values["format"]=="composed"
                     "weekdays" -> values["repeat"]=="week"
-                    "every","from","at","repeat_ai" -> !values["repeat"].isNullOrEmpty()
+                    "every","from","at" -> !values["repeat"].isNullOrEmpty()
                     else -> true
                 }
             },key={it.text("id")}) { field ->
@@ -248,7 +267,7 @@ private fun Editor(m: Mobile, form: JSONObject) {
                             Text(label,Modifier.weight(1f))
                             Switch(value=="true",{values[id]=it.toString()})
                         }
-                        if(chat && id=="include" && value=="true") Text(form.text("instructions"))
+                        if(chat && value=="true") Text(form.text(if(id=="include")"instructions" else "rules"))
                     }
                     "secret" -> OutlinedTextField(value,{values[id]=it},label={Text(label)},singleLine=true,
                         modifier=Modifier.fillMaxWidth(),visualTransformation=PasswordVisualTransformation(),
@@ -269,6 +288,18 @@ private fun Editor(m: Mobile, form: JSONObject) {
                         keyboardOptions=KeyboardOptions(keyboardType=if(input=="number")KeyboardType.Number else KeyboardType.Text))
                 }
             }
+            if(artifact) {
+                item {
+                    Button(onClick={m.showPreview(form,values.toMap())},enabled=!m.busy,modifier=Modifier.fillMaxWidth().testTag("preview")) {Text("プレビュー")}
+                    if(form.text("id").isNotEmpty()) {
+                        if(!saved) Text("ファイルの追加・書き出し・復元の前に編集を保存してください。")
+                        if(version.isNotEmpty()) OutlinedButton(onClick={confirm=true},enabled=saved && !m.busy) {Text("この版を復元")}
+                        OutlinedButton(onClick={bundle.launch("Artifact.zip")},enabled=saved && !m.busy) {Text("保存済みの最新版を ZIP で書き出す")}
+                        OutlinedButton(onClick={picker.launch(arrayOf("*/*"))},enabled=saved && !m.busy) {Text("素材ファイルを追加（すぐに保存）")}
+                        form.rows("files").forEach { file -> SelectionContainer { Text(file.text("name")) } }
+                    }
+                }
+            }
             if(form.text("kind")=="task" && form.text("id").isNotEmpty()) {
                 item { OutlinedButton(onClick={picker.launch(arrayOf("*/*"))}) {Text("ファイルを添付（すぐに保存）")} }
                 items(form.rows("files")) { file ->
@@ -283,10 +314,6 @@ private fun Editor(m: Mobile, form: JSONObject) {
 
 @Composable
 private fun Tools(m: Mobile) {
-    if(m.page=="ターミナル") {
-        Terminal(m)
-        return
-    }
     val reader=rememberLauncherForActivityResult(OpenDocument()) { it?.let { m.importFile(it,null) } }
     val writer=rememberLauncherForActivityResult(CreateDocument("application/zip")) { it?.let { m.exportFile(it,null) } }
     LazyColumn(modifier=content,verticalArrangement=spaced,contentPadding=PaddingValues(16.dp)) {
@@ -294,7 +321,7 @@ private fun Tools(m: Mobile) {
             "" -> {
                 item { Button(onClick={m.edit("settings")},modifier=Modifier.fillMaxWidth().testTag("settings")) { Text("設定") } }
                 item { OutlinedButton(onClick={m.edit("stats")},modifier=Modifier.fillMaxWidth()) {Text("統計")} }
-                items(listOf("プロファイル","ワークスペース","担当者","ターミナル","タイマー","通知","定時タスク","bot ルーティン","AI ルール","インポートとエクスポート")) { name ->
+                items(listOf("プロファイル","ワークスペース","担当者","アーティファクト","タイマー","通知","定時タスク","bot ルーティン","AI ルール","インポートとエクスポート")) { name ->
                     Card(onClick={m.page=name},colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)) {
                         ListItem(headlineContent={Text(name)},trailingContent={Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight,null)})
                     }
@@ -320,19 +347,22 @@ private fun Tools(m: Mobile) {
                     OutlinedButton(onClick={m.edit(kind,row.text("id"))},modifier=Modifier.fillMaxWidth()) {Text(row.text("name"))}
                 }
             }
-            "定時タスク","bot ルーティン","AI ルール" -> {
+            "アーティファクト","定時タスク","bot ルーティン","AI ルール" -> {
                 val kind=when(m.page) {
+                    "アーティファクト" -> "artifact"
                     "定時タスク" -> "schedule"
                     "bot ルーティン" -> "routine"
                     else -> "rule"
                 }
                 item {
-                    Text("ZIP を PC に取り込むと、有効な設定がタスクの作成や AI の実行に使われます。")
+                    if(kind=="routine") Text("予定を確認して会話で実行します。自動送信はしません。")
+                    if(kind=="rule") Text("送信するルールを会話で確認できます。")
                     Button(onClick={m.edit(kind)}) {Text(m.page+"を追加")}
                 }
                 items(m.home.rows(kind),key={it.text("id")}) { row ->
                     Card(onClick={m.edit(kind,row.text("id"))}) {
                         ListItem(headlineContent={Text(row.text("name"))},supportingContent={Text(row.text("detail"))})
+                        if(kind=="routine") TextButton(onClick={m.conversation(row.text("bot"),routine=row.text("id"))}) {Text("会話で実行")}
                     }
                 }
             }
@@ -347,7 +377,7 @@ private fun Tools(m: Mobile) {
             }
             "タイマー" -> item { Clocks(m) }
             "インポートとエクスポート" -> item {
-                Text("PC 版の ZIP を新しいプロファイルで開きます。元のプロファイルはそのまま残ります。")
+                Text("プロファイルの ZIP を新しいプロファイルで開きます。元のプロファイルはそのまま残ります。")
                 Button(onClick={reader.launch(arrayOf("application/zip","application/x-zip-compressed"))}) {Text("ZIP から読み込む")}
                 Spacer(Modifier.height(24.dp))
                 Text("書き出す ZIP は暗号化されません。添付や bot の記憶など機密情報を含む場合があります。安全な場所に保管してください。")
@@ -447,64 +477,6 @@ private fun SyncPanel(m: Mobile) {
                     if(m.changes.isEmpty()) Text("受信した変更はありません")
                     Button(onClick=m::applyChanges,enabled=!m.busy && m.changes.indices.all { !m.changes[it].optBoolean("conflict") || it in m.choices }) {Text("この端末に反映")}
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun Terminal(m: Mobile) {
-    var host by remember { mutableStateOf("") }
-    var user by remember { mutableStateOf("") }
-    var key by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var input by remember { mutableStateOf("") }
-    var hidden by remember { mutableStateOf(false) }
-    val window=(androidx.compose.ui.platform.LocalContext.current as? Main)?.window
-    DisposableEffect(window) {
-        window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
-        onDispose { window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
-    }
-    if(!m.terminal) {
-        Column(content.verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=spaced) {
-            Text("PC の SSH に接続",style=MaterialTheme.typography.titleLarge)
-            Text("同じ LAN の PC で確認した Ed25519 ホスト鍵の SHA256 指紋を入力します。パスワードは保存しません。画面を離れると切断します。")
-            OutlinedTextField(host,{host=it},label={Text("IPv4 アドレスとポート")},singleLine=true,modifier=Modifier.fillMaxWidth())
-            OutlinedTextField(key,{key=it},label={Text("SHA256 指紋")},modifier=Modifier.fillMaxWidth())
-            OutlinedTextField(user,{user=it},label={Text("ユーザー名")},singleLine=true,modifier=Modifier.fillMaxWidth())
-            OutlinedTextField(password,{password=it},singleLine=true,modifier=Modifier.fillMaxWidth(),label={Text("パスワード")},
-                keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password),visualTransformation=PasswordVisualTransformation())
-            Button(onClick={m.ssh(host,user,password,key);password="";input=""},
-                enabled=!m.busy && listOf(host,key,user,password).all{it.isNotEmpty()}) {Text("SSH で接続")}
-        }
-    } else {
-        val ready=m.screen.optBoolean("ready")
-        Column(content.padding(horizontal=12.dp)) {
-            Row(verticalAlignment=Alignment.CenterVertically) {
-                Text(if(ready) host else "接続中",Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis)
-                TextButton(onClick={m.scroll(20)},enabled=m.screen.optInt("offset")<m.screen.optInt("history")) {Text("前へ")}
-                TextButton(onClick={m.scroll(-20)},enabled=m.screen.optInt("offset")>0) {Text("次へ")}
-                TextButton(onClick={m.cancel();input=""}) {Text("切断")}
-            }
-            Box(Modifier.fillMaxWidth().weight(1f).background(Color(0xff0f1115),RoundedCornerShape(12.dp))
-                .padding(10.dp).verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState())) {
-                SelectionContainer { Text(m.screen.text("text"),fontFamily=FontFamily.Monospace,fontSize=13.sp,
-                    lineHeight=17.sp,color=Color(0xffd4d7dd),softWrap=false) }
-            }
-            LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                listOf("Ctrl-C" to "\u0003","Tab" to "\t","Esc" to "\u001b","↑" to "\u001b[A","↓" to "\u001b[B",
-                    "←" to "\u001b[D","→" to "\u001b[C","⌫" to "\u007f","Ctrl-D" to "\u0004").forEach { (name,key) ->
-                    item { OutlinedButton(onClick={m.type(key)},enabled=ready) {Text(name)} }
-                }
-            }
-            Row(verticalAlignment=Alignment.CenterVertically) {
-                OutlinedTextField(input,{input=it},label={Text("入力")},enabled=ready,singleLine=true,
-                    modifier=Modifier.weight(1f),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password,imeAction=ImeAction.Send),
-                    visualTransformation=if(hidden)PasswordVisualTransformation() else VisualTransformation.None,
-                    keyboardActions=KeyboardActions(onSend={m.type(input+"\r");input=""}))
-                TextButton(onClick={hidden=!hidden}) {Text(if(hidden)"表示" else "隠す")}
-                TextButton(onClick={m.type(input);input=""},enabled=ready && input.isNotEmpty()) {Text("送信")}
-                Button(onClick={m.type(input+"\r");input=""},enabled=ready) {Text("Enter")}
             }
         }
     }

@@ -35,7 +35,6 @@ class Main : ComponentActivity() {
     override fun onStop() {
         if (!isChangingConfigurations) {
             client.cancel()
-            if (client.page=="ターミナル") client.back()
             if (client.form?.text("kind")=="chat") client.form=null
         }
         super.onStop()
@@ -62,11 +61,9 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     var profile by mutableStateOf(prefs.getString("current","data")!!)
     var tab by mutableStateOf("tasks")
     var page by mutableStateOf("")
-    var terminal by mutableStateOf(false)
-    var screen by mutableStateOf(JSONObject())
-    private var offset = 0
     var home by mutableStateOf(JSONObject())
     var form by mutableStateOf<JSONObject?>(null)
+    var preview by mutableStateOf<JSONObject?>(null)
     var error by mutableStateOf("")
     var busy by mutableStateOf(false)
     var workspace by mutableStateOf("")
@@ -107,7 +104,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
             try { block() }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) {
-                if (phase.isNotEmpty() || terminal) cancel()
+                if (phase.isNotEmpty()) cancel()
                 error = failure.message ?: "操作できませんでした"
             } finally {
                 busy = false
@@ -129,20 +126,22 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     }
     fun navigate(next: String) {
         if (busy || form != null || next == tab) return
-        if (tab == "sync" || terminal) cancel()
+        if (tab == "sync") cancel()
         tab = next
         page = ""
         refresh()
     }
 
-    fun edit(kind: String, id: String? = null) = perform {
+    fun edit(kind: String, id: String? = null, draft: String? = null) = perform {
         val request = native("edit").put("kind",kind).put("id",id)
         if (workspace.isNotEmpty()) request.put("workspace",if (workspace=="unfiled") "" else workspace)
-        form = send(request)
+        val result = send(request)
+        if (draft != null) result.getJSONObject("values").put("body",draft)
+        form = result
     }
 
-    fun conversation(bot: String, id: String? = null) = perform {
-        form=send(native("conversation").put("bot",bot).put("id",id))
+    fun conversation(bot: String, id: String? = null, routine: String? = null) = perform {
+        form=send(native("conversation").put("bot",bot).put("id",id).put("routine",routine).put("workspace",workspace))
     }
 
     fun save(source: JSONObject, fields: Map<String,String>) = perform {
@@ -192,7 +191,24 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         selectProfile(key ?: UUID.randomUUID().toString(),name.trim())
     }
 
-    fun importFile(uri: Uri, task: String?) = perform {
+    fun showPreview(source: JSONObject, fields: Map<String,String>) = perform {
+        preview=send(native("preview").put("id",source.opt("id")).put("values",JSONObject(fields)))
+    }
+
+    private fun document(action: String, source: JSONObject) = native(action)
+        .put("id",source.text("id")).put("stamp",source.getJSONObject("values").text("stamp"))
+
+    private suspend fun reloadDocument(source: JSONObject) {
+        form=send(native("edit").put("kind","artifact").put("id",source.text("id")))
+        load()
+    }
+
+    fun restore(source: JSONObject, version: String) = perform {
+        send(document("restore",source).put("n",version.toLong()))
+        reloadDocument(source)
+    }
+
+    fun importFile(uri: Uri, task: String?, artifact: JSONObject? = null) = perform {
         val staging = File(cache,UUID.randomUUID().toString()).apply { mkdir() }
         try {
             val file = withContext(Dispatchers.IO) {
@@ -204,7 +220,10 @@ class Mobile(app: Application) : AndroidViewModel(app) {
                     checkNotNull(resolver.openInputStream(uri)).use { src -> dest.outputStream().use { src.copyTo(it) } }
                 }
             }
-            if (task != null) {
+            if (artifact != null) {
+                send(document("add_asset",artifact).put("path",file.absolutePath))
+                reloadDocument(artifact)
+            } else if (task != null) {
                 val result = send(native("attach").put("id",task).put("path",file.absolutePath))
                 val current = form
                 if (current != null && current.text("id")==task) {
@@ -220,10 +239,14 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         } finally { staging.deleteRecursively() }
     }
 
-    fun exportFile(uri: Uri, attachment: String?) = perform {
+    fun exportFile(uri: Uri, attachment: String?, artifact: JSONObject? = null) = perform {
         val temp = File(cache,UUID.randomUUID().toString())
         try {
-            val request = if (attachment==null) native("export") else native("copy_file").put("id",attachment)
+            val request = when {
+                artifact!=null -> document("bundle",artifact)
+                attachment!=null -> native("copy_file").put("id",attachment)
+                else -> native("export")
+            }
             send(request.put("path",temp.absolutePath))
             withContext(Dispatchers.IO) {
                 temp.inputStream().use { src -> checkNotNull(resolver.openOutputStream(uri,"wt")).use { src.copyTo(it) } }
@@ -291,50 +314,6 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun back() {
-        if (terminal) cancel()
-        page=""
-    }
-
-    fun ssh(host: String, user: String, secret: String, key: String) = perform {
-        val generation = ++session
-        terminal=true
-        send(pair("terminal").put("address",host.trim()).put("user",user.trim())
-            .put("password",secret).put("fingerprint",key.trim()))
-        if (generation!=session) return@perform
-        poller = viewModelScope.launch {
-            while(generation==session) {
-                readScreen(generation,null)
-                delay(150)
-            }
-        }
-    }
-
-    fun type(input: String) {
-        if (!terminal || !screen.optBoolean("ready")) return
-        offset=0
-        val generation=session
-        viewModelScope.launch { readScreen(generation,input) }
-    }
-
-    fun scroll(rows: Int) {
-        offset=(offset+rows).coerceIn(0,screen.optInt("history"))
-    }
-
-    private suspend fun readScreen(generation: Int, input: String?) {
-        if(generation!=session) return
-        try {
-            val output=send(pair("screen").put("input",input).put("offset",offset))
-            if(generation==session) screen=output
-        } catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) {
-            if(generation==session) {
-                cancel()
-                error=failure.message ?: "接続が終了しました"
-            }
-        }
-    }
-
     fun cancel() {
         session++
         poller?.cancel()
@@ -344,9 +323,6 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         address = ""
         changes = emptyList()
         choices.clear()
-        if (tab=="sync" || terminal) viewModelScope.launch { runCatching { send(pair("cancel")) } }
-        terminal=false
-        screen=JSONObject()
-        offset=0
+        if (tab=="sync") viewModelScope.launch { runCatching { send(pair("cancel")) } }
     }
 }

@@ -529,7 +529,7 @@ impl Store {
         let now = now_ms();
         repeat.updated_at = now;
         let actor = self.actor.clone();
-        let tx = self.conn.savepoint()?;
+        let tx = self.conn.transaction()?;
         save(&tx, &repeat)?;
         insert_change(&tx, task_id, AI_FIELD, &old, &repeat.ai, now, &actor)?;
         touch(&tx, task_id, now, &actor)?;

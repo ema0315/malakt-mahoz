@@ -14,10 +14,8 @@ serde_json.workspace = true
 snow = "0.10"
 if-addrs = "0.14"
 anyhow = "1"
-russh = { version = "0.66.2", default-features = false, features = ["ring", "cipher-aes-gcm"] }
-tokio = { version = "1", features = ["rt", "time", "net", "macros", "sync"] }
-vt100 = "0.18.1"
 ureq = { version = "3", features = ["json"] }
+base64 = "0.22"
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"

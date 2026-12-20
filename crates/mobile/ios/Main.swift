@@ -55,12 +55,10 @@ final class Mobile: ObservableObject {
     @Published var choices: [Int: Bool] = [:]
     @Published var clock = Record()
     @Published var transfer: Transfer?
+    @Published var preview: EditForm?
     var navigation: GlassNavigation?
     weak var window: UIWindow?
     private var refreshPending = false
-    @Published var terminal = false
-    @Published var screen = Record()
-    private var offset = 0
     private var session = 0
     private var poller: Task<Void, Never>?
 
@@ -111,7 +109,7 @@ final class Mobile: ObservableObject {
             }
             do { try await block() }
             catch {
-                if !phase.isEmpty || terminal { cancel() }
+                if !phase.isEmpty { cancel() }
                 self.error = error.localizedDescription
             }
         }
@@ -141,25 +139,28 @@ final class Mobile: ObservableObject {
         if next == "add" {
             if tab == "tasks" || tab == "bots" { edit(tab == "tasks" ? "task" : "bot") }
         } else if next != tab {
-            if tab == "sync" || terminal { cancel() }
+            if tab == "sync" { cancel() }
             tab = next
             page = ""
             refresh()
         }
     }
 
-    func edit(_ kind: String, _ id: String? = nil) {
+    func edit(_ kind: String, _ id: String? = nil, draft: String? = nil) {
         perform { [self] in
             var fields: Record = ["action":"edit","kind":kind]
             fields["id"] = id
             if !workspace.isEmpty { fields["workspace"] = workspace == "unfiled" ? "" : workspace }
-            form = EditForm(source: try await send("native", fields))
+            var next = EditForm(source: try await send("native", fields))
+            if let draft { next.source["values"] = next.values.merging(["body":draft]) { _, v in v } }
+            form = next
         }
     }
 
-    func conversation(_ bot: String, id: String? = nil) {
+    func conversation(_ bot: String, id: String? = nil, routine: String? = nil) {
         perform { [self] in
-            var fields: Record = ["action":"conversation","bot":bot]
+            var fields: Record = ["action":"conversation","bot":bot,"workspace":workspace]
+            fields["routine"] = routine
             fields["id"] = id
             form = EditForm(source:try await send("native",fields))
         }
@@ -229,12 +230,45 @@ final class Mobile: ObservableObject {
         perform { try await self.select(key ?? UUID().uuidString, name) }
     }
 
-    func receive(_ result: Result<URL, Error>, task: String? = nil) {
+    func showPreview(_ edit: EditForm, _ values: [String:String]) {
+        perform { [self] in
+            var fields: Record = ["action":"preview","values":values]
+            fields["id"] = edit.source["id"]
+            preview = EditForm(source:try await send("native",fields))
+        }
+    }
+
+    private func document(_ action: String, _ edit: EditForm) -> Record {
+        ["action":action,"id":edit.source.text("id"),"stamp":edit.values["stamp"] ?? ""]
+    }
+
+    private func reloadDocument(_ edit: EditForm) async throws {
+        var next = edit
+        next.source = try await send("native",["action":"edit","kind":"artifact","id":edit.source.text("id")])
+        form = next
+        try await load()
+    }
+
+    func restore(_ edit: EditForm, _ version: Int) {
+        perform { [self] in
+            var fields = document("restore",edit)
+            fields["n"] = version
+            _ = try await send("native",fields)
+            try await reloadDocument(edit)
+        }
+    }
+
+    func receive(_ result: Result<URL, Error>, task: String? = nil, artifact: EditForm? = nil) {
         perform { [self] in
             let url = try result.get()
             let access = url.startAccessingSecurityScopedResource()
             defer { if access { url.stopAccessingSecurityScopedResource() } }
-            if let task {
+            if let artifact {
+                var fields = document("add_asset",artifact)
+                fields["path"] = url.path
+                _ = try await send("native",fields)
+                try await reloadDocument(artifact)
+            } else if let task {
                 let item = try await send("native", ["action":"attach","id":task,"path":url.path])
                 if var current = form, current.source.text("id") == task {
                     current.source["files"] = current.source.rows("files") + [item]
@@ -248,15 +282,16 @@ final class Mobile: ObservableObject {
         }
     }
 
-    func export(_ attachment: Record? = nil) {
+    func export(_ attachment: Record? = nil, artifact: EditForm? = nil) {
         perform { [self] in
             let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
-            let name = attachment?.text("name") ?? "Malakt.zip"
+            let name = attachment?.text("name") ?? (artifact == nil ? "Malakt.zip" : "Artifact.zip")
             let safe = name.isEmpty || name == "." || name == ".." || name.contains("/") ? "file" : name
             let url = dir.appendingPathComponent(safe)
             var fields: Record = ["action":attachment == nil ? "export" : "copy_file", "path":url.path]
             fields["id"] = attachment?.text("id")
+            if let artifact { fields.merge(document("bundle",artifact)) { _, v in v } }
             _ = try await send("native", fields)
             transfer = Transfer(file:url)
         }
@@ -334,54 +369,6 @@ final class Mobile: ObservableObject {
         }
     }
 
-    func back() {
-        if terminal { cancel() }
-        page = ""
-    }
-
-    func ssh(_ address: String, _ user: String, _ password: String, _ fingerprint: String) {
-        perform { [self] in
-            session += 1
-            let generation = session
-            terminal = true
-            _ = try await send("terminal",["address":address.trimmingCharacters(in:.whitespacesAndNewlines),
-                "user":user,"password":password,"fingerprint":fingerprint.trimmingCharacters(in:.whitespacesAndNewlines)])
-            guard generation == session else { return }
-            poller = Task {
-                while generation == session && !Task.isCancelled {
-                    await readScreen(generation,nil)
-                    try? await Task.sleep(nanoseconds:150_000_000)
-                }
-            }
-        }
-    }
-
-    func type(_ input: String) {
-        guard terminal, screen.flag("ready") else { return }
-        offset = 0
-        let generation = session
-        Task { await readScreen(generation,input) }
-    }
-
-    func scroll(_ rows: Int) {
-        offset = max(0,min(offset + rows,screen["history"] as? Int ?? 0))
-    }
-
-    private func readScreen(_ generation: Int, _ input: String?) async {
-        guard generation == session else { return }
-        do {
-            var fields: Record = ["offset":offset]
-            fields["input"] = input
-            let result = try await send("screen",fields)
-            if generation == session { screen = result }
-        } catch {
-            if generation == session {
-                cancel()
-                self.error = error.localizedDescription
-            }
-        }
-    }
-
     func cancel() {
         session += 1
         poller?.cancel()
@@ -392,13 +379,10 @@ final class Mobile: ObservableObject {
         phase = ""
         changes = []
         choices = [:]
-        if tab == "sync" || terminal {
+        if tab == "sync" {
             let key = profile
             Task { _ = try? await send("cancel",target:key) }
         }
-        terminal = false
-        screen = [:]
-        offset = 0
     }
 }
 
@@ -427,6 +411,5 @@ final class App: UIResponder, UIApplicationDelegate {
     func applicationDidEnterBackground(_ application: UIApplication) {
         model.cancel()
         if model.form?.source.text("kind") == "chat" { model.form = nil }
-        if model.page == "ターミナル" { model.back() }
     }
 }

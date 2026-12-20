@@ -1,6 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+private let botColors: [String: Color] = ["red":.red,"orange":.orange,"yellow":.yellow,"green":.green,"teal":.teal,"blue":.blue,"purple":.purple,"pink":.pink]
 private let titles = ["tasks":"タスク", "bots":"bot", "sync":"端末間同期", "more":"その他"]
 private let statuses = ["needs_action":"未着手", "in_process":"進行中", "completed":"完了", "cancelled":"中止"]
 private let scopes = ["tasks":"ワークスペースとタスク", "bots":"bot のみ", "profile":"両方（このプロファイル）"]
@@ -45,9 +46,7 @@ struct MobileRoot: View {
                 switch m.tab {
                 case "tasks", "bots": Library(m:m)
                 case "sync": SyncPanel(m:m)
-                default:
-                    if m.page == "ターミナル" { Terminal(m:m) }
-                    else { Tools(m:m) }
+                default: Tools(m:m)
                 }
             }
             .id(m.tab + m.page + m.profile)
@@ -55,7 +54,7 @@ struct MobileRoot: View {
             .toolbar {
                 if !m.page.isEmpty {
                     ToolbarItem(placement:.navigationBarLeading) {
-                        Button { m.back() } label: { Label("戻る",systemImage:"chevron.backward") }
+                        Button { m.page = "" } label: { Label("戻る",systemImage:"chevron.backward") }
                     }
                 }
                 ToolbarItem(placement:.navigationBarTrailing) {
@@ -139,7 +138,7 @@ private struct Library: View {
                         .font(.title2).foregroundStyle(complete ? Color.green : Color.secondary)
                 }.accessibilityLabel(complete ? "再開" : "完了")
             } else {
-                Image(systemName:"bubble.left.and.bubble.right").foregroundStyle(.orange)
+                Image(systemName:"bubble.left.and.bubble.right").foregroundStyle(botColors[item.text("color")] ?? .orange)
             }
             Button { m.edit(tasks ? "task" : "bot",item.text("id")) } label: {
                 VStack(alignment:.leading,spacing:5) {
@@ -188,6 +187,7 @@ private struct Editor: View {
     let edit: EditForm
     @State private var values: [String:String]
     @State private var picking = false
+    @State private var confirm = false
 
     init(m: Mobile, edit: EditForm) {
         self.m = m
@@ -241,29 +241,55 @@ private struct Editor: View {
         }
     }
 
+    @ViewBuilder private func documentActions(_ current: EditForm) -> some View {
+        let saved = values.allSatisfy { $0.key == "version" || current.values[$0.key] == $0.value }
+        Button { m.showPreview(current,values) } label: { Label("プレビュー",systemImage:"eye") }
+        if !current.source.text("id").isEmpty {
+            if !saved { Text("ファイルの追加・書き出し・復元の前に編集を保存してください。").font(.footnote) }
+            Section {
+                if let version = Int(values["version"] ?? "") {
+                    Button("この版を復元") { confirm = true }
+                        .confirmationDialog("第 \(version) 版を新しい版として保存します。現在の版も履歴に残ります。",isPresented:$confirm,titleVisibility:.visible) {
+                            Button("復元") { m.restore(current,version) }
+                        }
+                }
+                Button("保存済みの最新版を ZIP で書き出す") { m.export(artifact:current) }
+                Button("素材ファイルを追加（すぐに保存）") { picking = true }
+                ForEach(current.source.rows("files"),id:\.selfID) { Text($0.text("name")).textSelection(.enabled) }
+            }.disabled(!saved)
+        }
+    }
+
     var body: some View {
         let current = m.form ?? edit
         let source = current.source
         let chat = source.text("kind") == "chat"
+        let artifact = source.text("kind") == "artifact"
         let notes = source.strings("notes")
         NavigationStack {
             Form {
                 if chat {
                     Text("指定した接続先に入力とこの会話の全文を送ります。bot の記憶は送りません。").font(.footnote)
                     if m.busy { ProgressView() }
+                    if let reply = source.rows("history").last(where:{ $0.text("k") == "assistant" }) {
+                        Button("回答からアーティファクトを作る") { m.edit("artifact",draft:reply.text("t")) }
+                    }
                     ForEach(notes.indices.reversed(),id:\.self) { Text(notes[$0]).textSelection(.enabled) }
                 }
                 ForEach(source.rows("fields"),id:\.selfID) { field in
                     let key = field.text("id")
-                    if key == "weekdays" {
+                    if key == "parts" {
+                        if values["format"] == "composed" { input(field) }
+                    } else if key == "weekdays" {
                         if values["repeat"] == "week" { input(field) }
-                    } else if !["every","from","at","repeat_ai"].contains(key) || values["repeat"] != "" {
+                    } else if !["every","from","at"].contains(key) || values["repeat"] != "" {
                         input(field)
                     }
-                    if chat && key == "include" && values["include"] == "true" {
-                        Text(source.text("instructions")).font(.footnote)
+                    if chat && field.text("input") == "toggle" && values[key] == "true" {
+                        Text(source.text(key == "include" ? "instructions" : "rules")).font(.footnote)
                     }
                 }
+                if artifact { documentActions(current) }
                 if source.text("kind") == "task" && !source.text("id").isEmpty {
                     Section("添付") {
                         Button("ファイルを添付（すぐに保存）") { picking = true }
@@ -279,7 +305,8 @@ private struct Editor: View {
                 }
             }.scrollDismissesKeyboard(.interactively)
             .disabled(m.busy)
-            .onChange(of:notes.count) { _ in if chat { values["message"] = "" } }
+            .onChange(of:current.values["stamp"]) { _ in if artifact { values = current.values } }
+            .onChange(of:notes.count) { _ in if chat { values["message"] = ""; values["policy"] = "false" } }
             .navigationTitle(source.text("title")).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement:.cancellationAction) { Button("閉じる") { m.form = nil }.disabled(m.busy) }
@@ -288,7 +315,8 @@ private struct Editor: View {
                 }
             }
         }.interactiveDismissDisabled(m.busy)
-        .fileImporter(isPresented:$picking,allowedContentTypes:[.item]) { m.receive($0,task:source.text("id")) }
+        .fileImporter(isPresented:$picking,allowedContentTypes:[.item]) { m.receive($0,task:source.text("id"),artifact:artifact ? current : nil) }
+        .sheet(item:$m.preview) { DocumentPreview(document:$0.source) }
         .modifier(Feedback(m:m,editing:true))
     }
 }
@@ -297,8 +325,8 @@ private struct Tools: View {
     @ObservedObject var m: Mobile
     @State private var name = ""
     @State private var importing = false
-    private let pages = ["プロファイル","ワークスペース","担当者","ターミナル","タイマー","通知","定時タスク","bot ルーティン","AI ルール","インポートとエクスポート"]
-    private let icons = ["person.crop.circle","folder","person.2","terminal","timer","bell","calendar.badge.clock","clock.arrow.circlepath","list.bullet.rectangle","archivebox"]
+    private let pages = ["プロファイル","ワークスペース","担当者","アーティファクト","タイマー","通知","定時タスク","bot ルーティン","AI ルール","インポートとエクスポート"]
+    private let icons = ["person.crop.circle","folder","person.2","doc.richtext","timer","bell","calendar.badge.clock","clock.arrow.circlepath","list.bullet.rectangle","archivebox"]
 
     var body: some View {
         List {
@@ -326,9 +354,10 @@ private struct Tools: View {
                     Button(row.text("name")) { m.edit(kind,row.text("id")) }
                 }
             case "タイマー": Clocks(m:m)
-            case "定時タスク", "bot ルーティン", "AI ルール":
-                let kind = m.page == "定時タスク" ? "schedule" : m.page == "bot ルーティン" ? "routine" : "rule"
-                Text("ZIP を PC に取り込むと、有効な設定がタスクの作成や AI の実行に使われます。").font(.footnote)
+            case "アーティファクト", "定時タスク", "bot ルーティン", "AI ルール":
+                let kind = ["アーティファクト":"artifact","定時タスク":"schedule","bot ルーティン":"routine"][m.page] ?? "rule"
+                if kind == "routine" { Text("予定を確認して会話で実行します。自動送信はしません。").font(.footnote) }
+                if kind == "rule" { Text("送信するルールを会話で確認できます。").font(.footnote) }
                 Button(m.page + "を追加") { m.edit(kind) }
                 ForEach(m.home.rows(kind),id:\.selfID) { row in
                     Button { m.edit(kind,row.text("id")) } label: {
@@ -336,6 +365,9 @@ private struct Tools: View {
                             Text(row.text("name"))
                             Text(row.text("detail")).font(.subheadline).foregroundStyle(.secondary)
                         }
+                    }
+                    if kind == "routine" {
+                        Button("会話で実行") { m.conversation(row.text("bot"),routine:row.text("id")) }
                     }
                 }
             case "通知":
@@ -346,7 +378,7 @@ private struct Tools: View {
                 }
             case "インポートとエクスポート":
                 Section {
-                    Text("PC 版の ZIP を新しいプロファイルで開きます。元のプロファイルはそのまま残ります。")
+                    Text("プロファイルの ZIP を新しいプロファイルで開きます。元のプロファイルはそのまま残ります。")
                     Button("ZIP から読み込む") { importing = true }
                 }
                 Section {
@@ -480,81 +512,5 @@ private struct SyncPanel: View {
                 }
             }
         }
-    }
-}
-
-private struct Terminal: View {
-    @ObservedObject var m: Mobile
-    @State private var host = ""
-    @State private var user = ""
-    @State private var key = ""
-    @State private var password = ""
-    @State private var input = ""
-    @State private var hidden = false
-    private let keys = [("Ctrl-C","\u{3}"),("Tab","\t"),("Esc","\u{1b}"),("↑","\u{1b}[A"),("↓","\u{1b}[B"),
-                        ("←","\u{1b}[D"),("→","\u{1b}[C"),("⌫","\u{7f}"),("Ctrl-D","\u{4}")]
-
-    private func enter() {
-        m.type(input + "\r")
-        input = ""
-    }
-
-    private var login: some View {
-        Form {
-            Section("PC の SSH に接続") {
-                Text("同じ LAN の PC で確認した Ed25519 ホスト鍵の SHA256 指紋を入力します。パスワードは保存しません。画面を離れると切断します。")
-                    .font(.subheadline)
-                TextField("IPv4 アドレスとポート",text:$host).keyboardType(.numbersAndPunctuation)
-                TextField("SHA256 指紋",text:$key,axis:.vertical)
-                TextField("ユーザー名",text:$user)
-                SecureField("パスワード",text:$password)
-                Button("SSH で接続") {
-                    m.ssh(host,user,password,key)
-                    password = ""
-                    input = ""
-                }.disabled(m.busy || host.isEmpty || user.isEmpty || password.isEmpty || key.isEmpty)
-            }
-        }
-    }
-
-    private var session: some View {
-        let ready = m.screen.flag("ready")
-        let position = m.screen["offset"] as? Int ?? 0
-        return VStack(spacing:12) {
-            HStack {
-                Text(ready ? host : "接続中").lineLimit(1)
-                Spacer()
-                Button("前へ") { m.scroll(20) }.disabled(position >= (m.screen["history"] as? Int ?? 0))
-                Button("次へ") { m.scroll(-20) }.disabled(position == 0)
-                Button("切断",role:.destructive) { input = ""; m.cancel() }
-            }
-            ScrollView([.horizontal,.vertical]) {
-                Text(m.screen.text("text")).font(.system(size:13,design:.monospaced))
-                    .foregroundStyle(.white).fixedSize().textSelection(.enabled).padding(10)
-            }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
-                .background(Color(red:0.06,green:0.07,blue:0.09)).clipShape(RoundedRectangle(cornerRadius:12))
-            ScrollView(.horizontal,showsIndicators:false) {
-                HStack {
-                    ForEach(keys.indices,id:\.self) { index in
-                        Button(keys[index].0) { m.type(keys[index].1) }.buttonStyle(.bordered)
-                    }
-                }
-            }.disabled(!ready)
-            HStack {
-                if hidden { SecureField("入力",text:$input).onSubmit { enter() } }
-                else { TextField("入力",text:$input).onSubmit { enter() } }
-                Button { hidden.toggle() } label: { Image(systemName:hidden ? "eye.slash" : "eye") }
-                    .accessibilityLabel("入力の表示を切り替え")
-                Button("送信") { m.type(input); input = "" }.disabled(input.isEmpty)
-                Button("Enter") { enter() }.buttonStyle(.borderedProminent)
-            }.disabled(!ready).textFieldStyle(.roundedBorder)
-        }.padding(.horizontal).navigationBarTitleDisplayMode(.inline).privacySensitive()
-    }
-
-    var body: some View {
-        Group {
-            if m.terminal { session }
-            else { login }
-        }.autocorrectionDisabled().textInputAutocapitalization(.never)
     }
 }

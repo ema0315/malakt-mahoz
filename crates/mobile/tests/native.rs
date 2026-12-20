@@ -109,7 +109,12 @@ fn bot_memory_and_clocks_survive_reopening_the_profile() {
         None,
         json!({"name":"v53adk","instructions":"ta5eyh"}),
     );
-    save(&mut m, "bot", Some(&id), json!({"memory":"bs6v9m"}));
+    save(
+        &mut m,
+        "bot",
+        Some(&id),
+        json!({"memory":"bs6v9m","color":"teal"}),
+    );
     save(&mut m, "focus", None, json!({"work":"40","short":"6"}));
     let task = save(&mut m, "task", None, json!({"title":"t5ac9y"}));
     let clock = send(
@@ -138,6 +143,7 @@ fn bot_memory_and_clocks_survive_reopening_the_profile() {
     drop(m);
     let pc = Store::open(path).unwrap();
     assert_eq!(pc.ai_bot(&id).unwrap().memory, "bs6v9m");
+    assert_eq!(pc.ai_bot(&id).unwrap().color.as_deref(), Some("teal"));
     assert_eq!(pc.pomodoro_settings().unwrap().short_break, 6);
 }
 
@@ -245,9 +251,13 @@ fn a_weekly_task_keeps_its_schedule_and_pinned_comments_across_reopens() {
         &mut m,
         "task",
         Some(&id),
-        json!({"comment":"m7bpk9","repeat":"week","weekdays":"0,3","at":"09:20","repeat_ai":"3hdf5g"}),
+        json!({"comment":"m7bpk9","repeat":"week","weekdays":"0,3","at":"09:20"}),
     );
     let form = send(&mut m, json!({"action":"edit","kind":"task","id":id}));
+    Store::open(&path)
+        .unwrap()
+        .set_repeat_ai(&id, "3hdf5g", &malakt_core::view::now())
+        .unwrap();
     let pin = form["values"]
         .as_object()
         .unwrap()
@@ -360,4 +370,127 @@ fn mobile_creation_inherits_links_and_later_edits_keep_the_same_task() {
     assert_eq!(t.workspace_id, Some(primary));
     assert_eq!(t.linked_workspace_ids, [another]);
     assert_eq!(t.description, "4hqyz9");
+}
+
+#[test]
+fn new_profiles_assign_the_same_self_after_reopening() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("mx5v89");
+    let mut m = Client::open(&path).unwrap();
+    let form = send(&mut m, json!({"action":"edit","kind":"task"}));
+    let id = save(&mut m, "task", None, json!({"title":"4yfh2k"}));
+    drop(m);
+    let mut m = Client::open(&path).unwrap();
+    send(&mut m, json!({"action":"home"}));
+    let s = Store::open(path).unwrap();
+    let me = s
+        .people()
+        .unwrap()
+        .into_iter()
+        .filter(|p| p.is_self)
+        .collect::<Vec<_>>();
+    assert_eq!(me.len(), 1);
+    assert_eq!(form["values"]["people"], me[0].id);
+    assert_eq!(s.task(&id).unwrap().assignee_ids, [me[0].id.clone()]);
+}
+
+#[test]
+fn edit_preview_compose_restore_and_export_artifacts_offline() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("sc8zv5");
+    let mut m = Client::open(&path).unwrap();
+    let task = save(&mut m, "task", None, json!({"title":"v49p3t"}));
+    let id = save(
+        &mut m,
+        "artifact",
+        None,
+        json!({"title":"4mf9ba","task":task,"body":"# 吾輩は猫である。"}),
+    );
+    let edit = |m: &mut Client| {
+        send(m, json!({"action":"edit","kind":"artifact","id":id}))["values"].clone()
+    };
+    let initial = edit(&mut m);
+    let file = root.path().join("r3v9dh.txt");
+    std::fs::write(&file, "h8p5vj").unwrap();
+    send(
+        &mut m,
+        json!({"action":"add_asset","id":id,"path":file,"stamp":initial["stamp"]}),
+    );
+    save(
+        &mut m,
+        "artifact",
+        Some(&id),
+        json!({"format":"html","body":"<b>名前はまだ無い。</b>"}),
+    );
+    let mut v = edit(&mut m);
+    let page = send(&mut m, json!({"action":"preview","id":id,"values":v}));
+    assert!(page["html"]
+        .as_str()
+        .unwrap()
+        .contains("<b>名前はまだ無い。</b>"));
+    assert_eq!(page["assets"][0]["name"], "r3v9dh.txt");
+    v["version"] = json!("1");
+    let first = send(&mut m, json!({"action":"preview","id":id,"values":v}));
+    assert!(first["html"]
+        .as_str()
+        .unwrap()
+        .contains("<h1>吾輩は猫である。</h1>"));
+    assert_eq!(first["assets"], json!([]));
+    let stale = m.call(
+        &json!({"op":"native","action":"restore","id":id,"n":1,"stamp":initial["stamp"]})
+            .to_string(),
+    );
+    assert!(serde_json::from_str::<Value>(&stale).unwrap()["error"].is_string());
+    send(
+        &mut m,
+        json!({"action":"restore","id":id,"n":2,"stamp":v["stamp"]}),
+    );
+    let parent = save(
+        &mut m,
+        "artifact",
+        None,
+        json!({"title":"h5r9mg","format":"composed","parts":id}),
+    );
+    let form = send(
+        &mut m,
+        json!({"action":"edit","kind":"artifact","id":parent}),
+    );
+    let preview = send(
+        &mut m,
+        json!({"action":"preview","id":parent,"values":form["values"]}),
+    );
+    assert!(preview["html"]
+        .as_str()
+        .unwrap()
+        .contains("吾輩は猫である。"));
+    let zip = root.path().join("rpa4w7.zip");
+    send(
+        &mut m,
+        json!({"action":"bundle","id":parent,"path":zip,"stamp":form["values"]["stamp"]}),
+    );
+    let home = send(&mut m, json!({"action":"home"}));
+    assert_eq!(home["artifact"].as_array().unwrap().len(), 2);
+    let archive = root.path().join("hz2c6t.zip");
+    send(&mut m, json!({"action":"export","path":archive}));
+    let mut other = Client::open(root.path().join("r8kf73")).unwrap();
+    send(&mut other, json!({"action":"import","path":archive}));
+    let restored = edit(&mut other);
+    assert_eq!(restored["task"], task);
+    let page = send(&mut other, json!({"action":"preview","id":id,"values":v}));
+    assert_eq!(page, first);
+    let latest = send(
+        &mut other,
+        json!({"action":"preview","id":id,"values":restored}),
+    );
+    assert_eq!(latest["assets"][0]["name"], "r3v9dh.txt");
+    drop(m);
+    let s = Store::open(&path).unwrap();
+    assert_eq!(s.task_artifacts(&task).unwrap()[0].id, id);
+    assert_eq!(s.artifact_versions(&id).unwrap()[0].restored, Some(2));
+    assert_eq!(s.artifact_file(&id, "r3v9dh.txt").unwrap(), b"h8p5vj");
+    let (a, files) = s.artifact_download(&s.artifact(&parent).unwrap()).unwrap();
+    assert_eq!(
+        std::fs::read(zip).unwrap(),
+        malakt_core::artifact::bundle(&a, &files).unwrap()
+    );
 }
