@@ -286,7 +286,7 @@ fn edit_task(
 fn effort(s: &Store, payload: &mut Value) -> Result<()> {
     if let Some(level) = s
         .setting("mobile.ai.effort")?
-        .filter(|x| matches!(x.as_str(), "low" | "medium" | "high" | "minimal"))
+        .filter(|x| matches!(x.as_str(), "low" | "medium" | "high" | "xhigh" | "max"))
     {
         payload["reasoning_effort"] = json!(level);
     }
@@ -327,6 +327,9 @@ fn messages_request(payload: &Value) -> Value {
         }
     }
     let mut body = json!({"messages":messages,"model":payload["model"],"max_tokens":4096});
+    if let Some(value) = payload["reasoning_effort"].as_str() {
+        body["output_config"] = json!({"effort":value});
+    }
     if !system.is_empty() {
         body["system"] = json!(system.join("\n\n"));
     }

@@ -200,6 +200,44 @@ pub(super) fn field(s: &Store, form: &mut Form) -> Result<()> {
             }
         }));
     }
+    let saved = s.setting("presets")?.unwrap_or_else(|| "[]".into());
+    let presets: Vec<Value> =
+        serde_json::from_str(&saved).map_err(|_| invalid("保存したテーマを読めません"))?;
+    for (index, theme) in presets.iter().enumerate() {
+        let get = |key: &str| theme[key].as_str().unwrap_or_default();
+        let field = |key: &str, default: &str| theme[key].as_str().unwrap_or(default).to_owned();
+        let scene = get("scene");
+        if !scene.is_empty() && scene_colors(scene).is_none() {
+            continue;
+        }
+        let floating = theme["floating"].as_bool().unwrap_or(false);
+        let cards = theme["cards"].as_bool().unwrap_or(false);
+        let mut data = Values::new();
+        for (key, name) in [
+            ("scene", "scene"),
+            ("color.accent", "accent"),
+            ("color.background.light", "light"),
+            ("color.background.dark", "dark"),
+        ] {
+            if !get(name).is_empty() {
+                data.insert(key.into(), get(name).into());
+            }
+        }
+        let clear = theme["clear"].as_u64().unwrap_or(40).min(70).to_string();
+        let blur = theme["blur"].as_u64().unwrap_or(30).min(100).to_string();
+        data.insert("scene.clear".into(), clear.clone());
+        data.insert("scene.blur".into(), blur.clone());
+        options.push(json!({
+            "id":format!("saved-{index}"),"name":get("name"),"palette":palette(&data),
+            "values":{"theme":field("mode","system"),"density":field("density","standard"),
+                "Scene":scene,"Clear":clear,"Blur":blur,"Accent":get("accent"),"Dark":get("dark"),"Light":get("light"),
+                "Font":theme["fonts"][0].as_str().unwrap_or(get("font")),
+                "Float":floating.to_string(),"Cards":cards.to_string(),"Feel":get("feel"),
+                "Layouts":if cards {"cards"} else if floating {"float"} else {"overlay"}}
+        }));
+    }
+    form.values.insert("presetName".into(), String::new());
+    form.values.insert("savedThemes".into(), saved);
     form.values
         .insert("appearance".into(), serde_json::to_string(&current)?);
     form.add(
@@ -214,7 +252,23 @@ pub(super) fn field(s: &Store, form: &mut Form) -> Result<()> {
 
 pub(super) fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
     let changed = |id: &str| v[id] != old[id];
-    if changed("preset") {
+    let name = v["presetName"].trim();
+    if !name.is_empty() {
+        let mut presets: Vec<Value> = serde_json::from_str(&old["savedThemes"])
+            .map_err(|_| invalid("保存したテーマを読めません"))?;
+        if presets.iter().any(|p| p["name"] == name) || THEMES.iter().any(|t| t.name == name) {
+            return Err(invalid(
+                "同じ名前のテーマがあります。別の名前で保存してください",
+            ));
+        }
+        let text = |id: &str| super::optional(v[id].trim());
+        presets.push(json!({"name":name,"mode":v["theme"],"scene":text("Scene"),"fonts":text("Font").into_iter().collect::<Vec<_>>(),
+            "accent":text("Accent"),"light":text("Light"),"dark":text("Dark"),"clear":v["Clear"].parse::<u8>().unwrap_or(40),
+            "blur":v["Blur"].parse::<u8>().unwrap_or(30),"density":v["density"],"feel":text("Feel"),
+            "cards":v["Cards"]=="true","floating":v["Float"]=="true"}));
+        s.set_setting("presets", Some(&json!(presets).to_string()))?;
+    }
+    if changed("preset") && !v["preset"].starts_with("saved-") {
         let theme = THEMES
             .iter()
             .find(|p| p.id == v["preset"])

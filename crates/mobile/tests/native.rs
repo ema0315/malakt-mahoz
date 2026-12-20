@@ -630,3 +630,35 @@ fn device_notifications_follow_the_profile_and_respect_title_privacy() {
         json!([])
     );
 }
+
+#[test]
+fn named_colors_can_be_saved_and_reapplied_after_reopening() {
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("mngyr4");
+    let mut m = Client::open(&path).unwrap();
+    save(
+        &mut m,
+        "settings",
+        None,
+        json!({"presetName":"mb2wn8","Accent":"#127369","theme":"dark","AiEffort":"xhigh"}),
+    );
+    save(
+        &mut m,
+        "settings",
+        None,
+        json!({"Accent":"#997799","theme":"light"}),
+    );
+    drop(m);
+    let mut m = Client::open(&path).unwrap();
+    let settings = send(&mut m, json!({"action":"edit","kind":"settings"}));
+    assert_eq!(settings["values"]["AiEffort"], "xhigh");
+    let options = &settings["pages"][0]["sections"][0]["rows"][0]["choices"];
+    let preset = options.as_array().unwrap().last().unwrap();
+    assert_eq!(preset["name"], "mb2wn8");
+    let mut changes = preset["values"].clone();
+    changes["preset"] = preset["id"].clone();
+    save(&mut m, "settings", None, changes);
+    let result = send(&mut m, json!({"action":"home"}));
+    assert_eq!(result["theme"], "dark");
+    assert_eq!(result["appearance"]["accent"], "#127369");
+}

@@ -46,6 +46,15 @@ struct MobileRoot: View {
 
     private var look: Record { m.home.record("appearance") }
 
+    private var font: Font {
+        let size = 17 * (CGFloat(Int(look.text("text.zoom")) ?? 100)/100)
+        let family = look.text("font.family")
+        if !family.isEmpty && (UIFont(name:family,size:size) != nil || !UIFont.fontNames(forFamilyName:family).isEmpty) {
+            return .custom(family,size:size)
+        }
+        return .system(size:size,design:look.flag("mono") ? .monospaced : .default)
+    }
+
     @ViewBuilder private func panel(_ route: Location, preview: Bool) -> some View {
         Group {
             switch route.tab {
@@ -150,7 +159,7 @@ struct MobileRoot: View {
             } else {
                 content
                     .background(Shortcuts(m:m))
-                    .environment(\.font, .system(size:17*(CGFloat(Int(look.text("text.zoom")) ?? 100)/100),design:look.flag("mono") ? .monospaced : .default))
+                    .environment(\.font,font)
                     .tint(look.color("accent"))
                 if m.sidebar {
                     Color.black.opacity(0.24).ignoresSafeArea().onTapGesture { m.sidebar = false }
@@ -307,7 +316,10 @@ private struct Editor: View {
         let options = field.rows("choices")
         let data = value(key)
         switch field.text("input") {
-        case "preset": ThemeStrip(options:options,values:$values)
+        case "preset":
+            ThemeStrip(options:options,values:$values)
+            TextField("今のテーマを保存（名前）",text:value("presetName"))
+            if !value("presetName").wrappedValue.isEmpty { Text("保存すると現在の配色をテーマに追加します。").font(.caption) }
         case "range":
             let limit = Double(options.first?.text("max") ?? "") ?? 100
             VStack {

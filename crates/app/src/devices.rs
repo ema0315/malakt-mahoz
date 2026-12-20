@@ -15,6 +15,16 @@ const SCOPES: [(Selection, &str); 3] = [
     (Selection::Profile, "両方（このプロファイル）"),
 ];
 
+fn review_value(field: &str, value: &str) -> String {
+    match (field, value) {
+        (_, "") => "（なし）".into(),
+        ("status", _) => malakt_core::Status::parse(value)
+            .map_or(value, |s| s.label())
+            .into(),
+        _ => value.into(),
+    }
+}
+
 #[derive(Default)]
 enum Stage {
     #[default]
@@ -280,8 +290,14 @@ impl Render for Devices {
                         col()
                             .text_sm()
                             .child(format!("{} · {field}", change.name))
-                            .child(format!("手元　{}", change.before))
-                            .child(format!("相手　{}", change.after)),
+                            .child(format!(
+                                "手元　{}",
+                                review_value(&change.field, &change.before)
+                            ))
+                            .child(format!(
+                                "相手　{}",
+                                review_value(&change.field, &change.after)
+                            )),
                     );
                     if change.conflict {
                         let index = i;
@@ -338,6 +354,7 @@ mod tests {
             })
             .unwrap()
         });
+        assert_eq!(super::review_value("status", "needs_action"), "未着手");
         let mut phone = Store::open_in_memory().unwrap();
         let ws = phone.create_workspace(None, "h5cnp6").unwrap();
         screen.update(cx, |screen, cx| {

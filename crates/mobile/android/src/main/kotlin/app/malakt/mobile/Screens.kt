@@ -517,7 +517,10 @@ fun Field(m:Mobile,form:JSONObject,field:JSONObject) {
                 val label=field.text("name")
                 val options=field.rows("choices").associate { it.text("id") to it.text("name") }
                 when (val input=field.text("input")) {
-                    "preset" -> ThemeStrip(values,field.rows("choices"))
+                    "preset" -> Column {
+                        ThemeStrip(values,field.rows("choices"))
+                        OutlinedTextField(values["presetName"].orEmpty(),{values["presetName"]=it},label={Text("今のテーマを保存（名前）")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                    }
                     "range" -> Column {
                         Text("$label　$value")
                         Slider(value.toFloatOrNull() ?: 0f,{values[id]=it.toInt().toString()},valueRange=0f..field.rows("choices").first().getInt("max").toFloat())

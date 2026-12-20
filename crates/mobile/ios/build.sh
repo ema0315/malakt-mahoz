@@ -20,6 +20,18 @@ rm -rf "$out/ui"
 cp crates/app/assets/icon/icon.png "$out/"
 cp crates/app/assets/scenes/*.jpg "$out/"
 cp crates/mobile/ios/Info.plist "$out"
+if [ "$sdk" = iphonesimulator ]; then
+    entitlements="$out.entitlements"
+    identifier=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$out/Info.plist")
+    plutil -create xml1 "$entitlements"
+    plutil -insert application-identifier -string "$identifier" "$entitlements"
+    plutil -insert keychain-access-groups -json "[\"$identifier\"]" "$entitlements"
+    set -- "$@" -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker "$entitlements"
+    if xcrun --find derq >/dev/null 2>&1; then
+        xcrun derq query -f xml -i "$entitlements" -o "$entitlements.der" --raw
+        set -- "$@" -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __ents_der -Xlinker "$entitlements.der"
+    fi
+fi
 xcrun --sdk "$sdk" swiftc -parse-as-library -swift-version 5 -target "$triple" \
     -sdk "$(xcrun --sdk "$sdk" --show-sdk-path)" \
     -import-objc-header crates/mobile/ios/Bridge.h crates/mobile/ios/*.swift "$@" \
@@ -27,10 +39,5 @@ xcrun --sdk "$sdk" swiftc -parse-as-library -swift-version 5 -target "$triple" \
     -framework EventKit -framework LocalAuthentication -framework UserNotifications -framework Security -framework SystemConfiguration -framework CoreFoundation \
     -liconv -lz -lc++ -o "$out/Malakt"
 if [ "$sdk" = iphonesimulator ]; then
-    entitlements="$out.entitlements"
-    identifier=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$out/Info.plist")
-    plutil -create xml1 "$entitlements"
-    plutil -insert application-identifier -string "$identifier" "$entitlements"
-    plutil -insert keychain-access-groups -json "[\"$identifier\"]" "$entitlements"
-    codesign --force --sign - --entitlements "$entitlements" "$out"
+    codesign --force --sign - "$out"
 fi

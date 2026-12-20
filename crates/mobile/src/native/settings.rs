@@ -69,10 +69,11 @@ pub(super) fn fields(s: &Store, f: &mut Form) -> Result<()> {
         s.setting("mobile.ai.effort")?.unwrap_or_default(),
         vec![
             option("", "標準"),
-            option("minimal", "最小"),
-            option("low", "低"),
-            option("medium", "中"),
-            option("high", "高"),
+            option("low", "low"),
+            option("medium", "medium"),
+            option("high", "high"),
+            option("xhigh", "xhigh"),
+            option("max", "max"),
         ],
     );
     let main = s.main_ai_bot()?;
