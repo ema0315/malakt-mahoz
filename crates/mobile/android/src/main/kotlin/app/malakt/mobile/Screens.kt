@@ -214,7 +214,7 @@ private fun Library(m: Mobile) {
                     Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                         Text(row.text(if(tasks)"title" else "name"),fontWeight=FontWeight.SemiBold)
                         val meta=if(tasks) listOfNotNull(status[row.text("status")],spaces[row.text("workspace")]?:"未分類",
-                            row.text("due").ifEmpty{null},row.optInt("percent").takeIf{it>0}?.let{"$it%"}).joinToString("  ·  ")
+                            row.text("deadline").ifEmpty{null},row.optInt("percent").takeIf{it>0}?.let{"$it%"}).joinToString("  ·  ")
                         else row.text("instructions").ifEmpty{"指示なし"}
                         Text(meta,style=MaterialTheme.typography.bodySmall,maxLines=2,overflow=TextOverflow.Ellipsis,
                             color=if(row.optBoolean("overdue"))MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
@@ -240,6 +240,11 @@ private fun Editor(m: Mobile, form: JSONObject) {
     val chat=form.text("kind")=="chat"
     val original=form.getJSONObject("values")
     val artifact=form.text("kind")=="artifact"
+    val primary=when(form.text("kind")) {
+        "task","artifact" -> "title"
+        "bot","workspace","person" -> "name"
+        else -> ""
+    }
     val values=m.editorValues
     val list=rememberLazyListState()
     LaunchedEffect(form.strings("notes").size) {
@@ -278,8 +283,16 @@ private fun Editor(m: Mobile, form: JSONObject) {
                 }
                 item { Transcript(form) }
             }
+            if(artifact) {
+                item {
+                    val body=form.rows("fields").first {it.text("id")=="body"}
+                    Field(m,form,body)
+                }
+            }
             items(form.rows("fields").filter { field ->
                 when (field.text("id")) {
+                    primary -> false
+                    "body" -> !artifact
                     "message" -> !chat
                     "parts" -> values["format"]=="composed"
                     "weekdays" -> values["repeat"]=="week"
@@ -291,7 +304,6 @@ private fun Editor(m: Mobile, form: JSONObject) {
             }
             if(artifact) {
                 item {
-                    Button(onClick={m.showPreview(form,values.toMap())},enabled=!m.busy,modifier=Modifier.fillMaxWidth().testTag("preview")) {Text("プレビュー")}
                     if(form.text("id").isNotEmpty()) {
                         if(!saved) Text("ファイルの追加・書き出し・復元の前に編集を保存してください。")
                         if(version.isNotEmpty()) OutlinedButton(onClick={confirm=true},enabled=saved && !m.busy) {Text("この版を復元")}
@@ -310,9 +322,13 @@ private fun Editor(m: Mobile, form: JSONObject) {
             if(form.text("kind")=="task" && form.optJSONArray("notes")?.length()!=0) item { Text("コメントと履歴",fontWeight=FontWeight.SemiBold) }
             if(!chat) items(form.strings("notes")) { SelectionContainer { Text(it,style=MaterialTheme.typography.bodyMedium) } }
         }
+        form.rows("fields").firstOrNull {it.text("id")==primary}?.let {field ->
+            Box(Modifier.fillMaxWidth().padding(horizontal=16.dp)) {Field(m,form,field)}
+        }
         if(form.text("kind")!="stats") Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically) {
             if(chat) OutlinedTextField(values["message"].orEmpty(),{values["message"]=it},label={Text("メッセージ")},maxLines=4,modifier=Modifier.weight(1f))
             else {
+                if(artifact) TextButton(onClick={m.showPreview(form,values.toMap())},enabled=!m.busy,modifier=Modifier.testTag("preview")) {Text("プレビュー")}
                 if(!saved) TextButton(onClick=m::keepDraft,enabled=!m.busy) {Text("後で続ける")}
                 Spacer(Modifier.weight(1f))
             }
@@ -512,7 +528,7 @@ fun Field(m:Mobile,form:JSONObject,field:JSONObject) {
                             Text(label,Modifier.weight(1f))
                             Switch(value=="true",{values[id]=it.toString()})
                         }
-                        if(chat && value=="true") Text(form.text(if(id=="include")"instructions" else "rules"))
+                        if(chat && value=="true") Text(if(id=="style") "返信時に会話の配色を更新します。" else form.text(if(id=="include")"instructions" else "rules"))
                     }
                     "secret" -> OutlinedTextField(value,{values[id]=it},label={Text(label)},singleLine=true,
                         modifier=Modifier.fillMaxWidth(),visualTransformation=PasswordVisualTransformation(),

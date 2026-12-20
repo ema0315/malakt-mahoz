@@ -25,6 +25,10 @@ fun Settings(m:Mobile, source:JSONObject) {
     val groups=pages.flatMap { it.rows("sections") }
     var page by remember {mutableStateOf<JSONObject?>(null)}
     var section by remember {mutableStateOf<JSONObject?>(null)}
+    DisposableEffect(section) {
+        m.sensitive=section?.text("id") in listOf("AccessKeys","AiModel")
+        onDispose {m.sensitive=false}
+    }
     var search by remember {mutableStateOf("")}
     var original by remember {mutableStateOf<Connection?>(null)}
     var config by remember {mutableStateOf<Connection?>(null)}
@@ -71,7 +75,7 @@ fun Settings(m:Mobile, source:JSONObject) {
         }
     }
     if(remove) AlertDialog(onDismissRequest={remove=false},title={Text("接続と API キーを削除しますか？")},
-        confirmButton={TextButton(onClick={remove=false;config=null;values["AiArrange"]="false";values["AiTrack"]="false"}) {Text("削除して保存を待つ")}},
+        confirmButton={TextButton(onClick={remove=false;config=null;values["AiArrange"]="false";values["AiTrack"]="false"}) {Text("保存時に削除")}},
         dismissButton={TextButton(onClick={remove=false}) {Text("キャンセル")}})
     pending?.let {target ->
         AlertDialog(onDismissRequest={pending=null},title={Text("未保存の変更があります")},
@@ -108,10 +112,13 @@ fun Settings(m:Mobile, source:JSONObject) {
                             "AiBehavior" -> item {Text("自動処理を有効にすると、新しいタスクやコメント、メイン bot の指示と該当する AI ルールを設定した接続先へ送ります。")}
                             "AiModel" -> item {
                                 Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
-                                    Choice("サービス",if(connection.endpoint==Connection().endpoint)"openai" else "custom",mapOf("openai" to "OpenAI","custom" to "Chat Completions 互換")) {
-                                        config=if(it=="openai")Connection() else Connection("","")
+                                    val providers=source.rows("services").associate {it.text("url") to it.text("name")}
+                                    val current=connection.endpoint.takeIf {it in providers}.orEmpty()
+                                    Choice("サービス",current,providers+("" to "Chat Completions 互換")) {
+                                        if(current!=it) config=if(it==Connection().endpoint) Connection() else Connection(it,"")
                                     }
-                                    OutlinedTextField(connection.endpoint,{config=connection.copy(endpoint=it,token="")},label={Text("サーバーの HTTPS URL")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                                    if(current.isEmpty()) OutlinedTextField(connection.endpoint,{config=connection.copy(endpoint=it,token="")},label={Text("サーバーの HTTPS URL")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                                    else Text(connection.endpoint,style=MaterialTheme.typography.bodySmall)
                                     OutlinedTextField(connection.token,{config=connection.copy(token=it)},label={Text("API キー")},visualTransformation=PasswordVisualTransformation(),
                                         keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password),singleLine=true,modifier=Modifier.fillMaxWidth())
                                     OutlinedTextField(connection.model,{config=connection.copy(model=it)},label={Text("モデル")},singleLine=true,modifier=Modifier.fillMaxWidth())
@@ -136,7 +143,7 @@ fun Settings(m:Mobile, source:JSONObject) {
                                     Button(onClick={visit("bots")}) {Text("bot を追加・編集・会話")}
                                 }
                                 "McpKeys","McpKeyless" -> AccessPanel(m,id=="McpKeyless")
-                                "Calendar","CalDav","Reminders" -> CalendarPanel(m,name)
+                                "Calendar","CalDav","Reminders" -> if(name=="期限の通知を予約") AlertButton(m,changed) else CalendarPanel(m,name)
                                 "Keys","PaneKeys" -> Text("戻る・進む　Alt + ← / →\n設定　Ctrl + ,\n新しいウィンドウ　Ctrl + N")
                                 "Download0" -> Text("保存時に端末のファイル選択画面で指定できます。")
                                 else -> {

@@ -105,6 +105,7 @@ pub(super) fn open(
         ("endpoint", "Chat Completions の HTTPS URL", "text"),
         ("model", "モデル", "text"),
         ("token", "API キー（保存しません）", "secret"),
+        ("style", "今回、この bot に会話の配色を任せる", "toggle"),
         ("include", "この bot の指示も送る", "toggle"),
         ("policy", "表示した AI ルールも送る", "toggle"),
         ("message", "メッセージ", "area"),
@@ -119,7 +120,7 @@ pub(super) fn open(
     Ok(
         json!({"kind":"chat","id":id,"bot":bot,"title":actor.name,"look":look(&actor),"instructions":actor.instructions,
         "routine":routine,"due":due,"workspace":workspace,"rules":rules,"history":items,"notes":notes,"files":[],"fields":fields,
-        "values":{"endpoint":"","model":"","token":"","policy":"false","include":"false","message":message}}),
+        "values":{"endpoint":"","model":"","token":"","style":"false","policy":"false","include":"false","message":message}}),
     )
 }
 
@@ -292,6 +293,66 @@ fn effort(s: &Store, payload: &mut Value) -> Result<()> {
     Ok(())
 }
 
+const CLAUDE: &str = "https://api.anthropic.com/v1/messages";
+
+pub(super) fn services() -> Value {
+    let mut items = vec![
+        json!({"name":"OpenAI","url":"https://api.openai.com/v1/chat/completions"}),
+        json!({"name":"Claude","url":CLAUDE}),
+    ];
+    for (name, base) in [
+        (
+            "Gemini",
+            "https://generativelanguage.googleapis.com/v1beta/openai",
+        ),
+        ("OpenRouter", "https://openrouter.ai/api/v1"),
+        ("xAI", "https://api.x.ai/v1"),
+        ("DeepSeek", "https://api.deepseek.com/v1"),
+        ("Groq", "https://api.groq.com/openai/v1"),
+        ("Mistral", "https://api.mistral.ai/v1"),
+    ] {
+        items.push(json!({"name":name,"url":format!("{base}/chat/completions")}));
+    }
+    Value::Array(items)
+}
+
+fn messages_request(payload: &Value) -> Value {
+    let mut messages = Vec::new();
+    let mut system = Vec::new();
+    for message in payload["messages"].as_array().into_iter().flatten() {
+        if message["role"] == "system" {
+            system.push(message["content"].as_str().unwrap_or_default());
+        } else {
+            messages.push(message);
+        }
+    }
+    let mut body = json!({"messages":messages,"model":payload["model"],"max_tokens":4096});
+    if !system.is_empty() {
+        body["system"] = json!(system.join("\n\n"));
+    }
+    body
+}
+
+fn assistant_text(reply: &Value, claude: bool) -> Result<String> {
+    let text = if claude {
+        reply["content"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|item| item["type"] == "text")
+            .filter_map(|item| item["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+    } else {
+        reply["choices"][0]["message"]["content"]
+            .as_str()
+            .unwrap_or_default()
+            .into()
+    };
+    ensure!(!text.trim().is_empty(), "テキストの応答がありません");
+    Ok(text)
+}
+
 fn complete(agent: &ureq::Agent, v: &Values, payload: &Value) -> Result<String> {
     let url = v["endpoint"].trim();
     let uri = url
@@ -310,7 +371,18 @@ fn complete(agent: &ureq::Agent, v: &Values, payload: &Value) -> Result<String> 
         .max_redirects(0)
         .timeout_global(Some(Duration::from_secs(60)))
         .build();
-    if !v["token"].trim().is_empty() {
+    let claude = url == CLAUDE;
+    let converted;
+    let payload = if claude {
+        request = request
+            .header("x-api-key", v["token"].trim())
+            .header("anthropic-version", "2023-06-01");
+        converted = messages_request(payload);
+        &converted
+    } else {
+        payload
+    };
+    if !claude && !v["token"].trim().is_empty() {
         request = request.header("Authorization", format!("Bearer {}", v["token"].trim()));
     }
     let mut response = request.send_json(payload).map_err(|_| {
@@ -323,11 +395,41 @@ fn complete(agent: &ureq::Agent, v: &Values, payload: &Value) -> Result<String> 
         .limit(4 * 1024 * 1024)
         .read_json()
         .context("応答を読み取れません")?;
-    Ok(reply["choices"][0]["message"]["content"]
-        .as_str()
-        .filter(|s| !s.trim().is_empty())
-        .context("テキストの応答がありません")?
-        .into())
+    assistant_text(&reply, claude)
+}
+
+fn styled_reply(raw: String) -> (String, Option<malakt_core::bots::BotPatch>) {
+    use malakt_core::bots::{BotPatch, Bubbles, Scene};
+    let text = raw
+        .trim()
+        .trim_start_matches("```json")
+        .trim_start_matches("```")
+        .trim_end_matches("```")
+        .trim();
+    let Ok(response) = serde_json::from_str::<Value>(text) else {
+        return (raw, None);
+    };
+    let Some(answer) = response["answer"].as_str().filter(|s| !s.trim().is_empty()) else {
+        return (raw, None);
+    };
+    let mut patch = BotPatch::default();
+    if let Some(bg) = response["background"].as_str().filter(|s| s.len() <= 256) {
+        if let Ok(scene) = Scene::parse(bg) {
+            if scene.images().is_empty() && scene.shapes().is_empty() && scene.backdrop().is_some()
+            {
+                patch.background = Some(scene.key());
+            }
+        }
+    }
+    if let Some(colors) = response["bubbles"].as_str().filter(|s| s.len() <= 512) {
+        if let Ok(bubbles) = Bubbles::parse(colors) {
+            if let Some(key) = bubbles.key() {
+                patch.bubbles = Some(Some(key));
+            }
+        }
+    }
+    let any = patch.background.is_some() || patch.bubbles.is_some();
+    (answer.into(), any.then_some(patch))
 }
 
 pub(super) fn ask(s: &mut Store, original: Value, v: Values, agent: &ureq::Agent) -> Result<Value> {
@@ -376,6 +478,10 @@ fn respond(
             messages.push(json!({"role":"system","content":current}));
         }
     }
+    let style = v.get("style").is_some_and(|value| value == "true");
+    if style {
+        messages.push(json!({"role":"system","content":"今回だけ、あなたの会話欄の色を変更できます。JSON オブジェクトで、answer に通常の回答、background に fade:#182134,#31234a の形式で背景色、bubbles に bot:#303653,#ffffff me:#6a4ab9,#ffffff の形式で両者の吹き出しの背景色と読みやすい文字色を指定してください。変更しないキーは省略します。"}));
+    }
     messages.extend(
         before
             .iter()
@@ -386,6 +492,11 @@ fn respond(
     let mut payload = json!({"model":v["model"].trim(),"messages":messages});
     effort(s, &mut payload)?;
     let reply = send(&v, &payload)?;
+    let (reply, patch) = if style {
+        styled_reply(reply)
+    } else {
+        (reply, None)
+    };
     let end = now_ms();
     let mut items = before.clone();
     items.push(json!({"k":"user","t":v["message"],"at":start}));
@@ -407,6 +518,12 @@ fn respond(
         if let (Some(id), Some(due)) = (routine, original["due"].as_str()) {
             s.finish_due_routine(id, due, &malakt_core::view::now())?;
         }
+        if let Some(patch) = patch {
+            let current = s.ai_bot(bot)?;
+            if current.background == actor.background && current.bubbles == actor.bubbles {
+                s.update_ai_bot(bot, &patch)?;
+            }
+        }
         let mut all = index(s).map_err(|_| invalid())?;
         let chats = all["chats"].as_array_mut().ok_or_else(invalid)?;
         chats.retain(|entry| entry["id"] != id);
@@ -421,6 +538,35 @@ fn respond(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn conversation_can_give_its_bot_a_single_turn_to_choose_its_own_colors() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Store::open(dir.path().join("eq7nv5")).unwrap();
+        let bot = s.create_ai_bot("w8mqtn", "xg6zfq").unwrap();
+        let original = open(&s, &bot.id, None, None, None).unwrap();
+        let mut values: Values = serde_json::from_value(original["values"].clone()).unwrap();
+        assert_eq!(values["style"], "false");
+        for (k, v) in [
+            ("style", "true"),
+            ("message", "7n6rfg"),
+            ("model", "cx852e"),
+        ] {
+            values.insert(k.into(), v.into());
+        }
+        let next=respond(&mut s,original,values,|_,payload| {
+            let request=messages_request(payload);
+            assert!(request["system"].as_str().unwrap().contains("background"));
+            assert_eq!(request["messages"][0]["content"],"7n6rfg");
+            let response=json!({"answer":"c9g8y5","background":"fade:#112233,#abcdef","bubbles":"bot:#123456,#ffffff me:#eef1fe,#334455"});
+            assistant_text(&json!({"content":[{"type":"text","text":response.to_string()}]}),true)
+        }).unwrap();
+        assert_eq!(next["values"]["style"], "false");
+        assert_eq!(next["history"][1]["t"], "c9g8y5");
+        assert_eq!(next["look"]["botLight"]["fill"], "#123456");
+        assert_eq!(s.ai_bot(&bot.id).unwrap().instructions, "xg6zfq");
+        assert_eq!(next["look"]["colors"][0], "#112233");
+    }
 
     #[test]
     fn arrangement_uses_the_main_bot_and_preserves_later_hand_edits() {

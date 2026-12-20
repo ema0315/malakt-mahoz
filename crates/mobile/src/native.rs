@@ -23,6 +23,7 @@ type Values = BTreeMap<String, String>;
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Action {
+    Alerts,
     Home {
         query: Option<String>,
         workspace: Option<String>,
@@ -137,6 +138,29 @@ impl Action {
             s.ensure_self()?;
         }
         Ok(match self {
+            Self::Alerts => {
+                let now = now_ms() / 1000;
+                let hidden = lock::locked_notices(s)? == lock::LockedNotices::Hidden;
+                let mut upcoming = Vec::new();
+                for task in s.tasks(Scope::All, &TaskFilter::default())? {
+                    if task.status.is_open() {
+                        for at in s.task_fire_times(&task.id, task.due.as_deref())? {
+                            if at > now {
+                                let title = if hidden {
+                                    "タスクの期限"
+                                } else {
+                                    &task.title
+                                };
+                                upcoming.push(
+                                    json!({"id":format!("{}-{at}",task.id),"title":title,"at":at}),
+                                );
+                            }
+                        }
+                    }
+                }
+                upcoming.sort_by_key(|item| item["at"].as_i64());
+                json!({"alerts":upcoming})
+            }
             Self::Home {
                 query,
                 workspace,
@@ -184,12 +208,21 @@ impl Action {
                     Some("new") => tasks.sort_by_key(|t| std::cmp::Reverse(t.updated_at)),
                     _ => {}
                 }
+                let due_format = view::DueFormat::from_key(s.setting("due.format")?.as_deref());
                 let rows: Vec<_> = tasks
                     .iter()
                     .map(|t| {
                         let mut row = super::task(t);
                         row["priority"] = json!(t.priority);
                         row["percent"] = json!(t.percent);
+                        if let Some(due) = &t.due {
+                            row["deadline"] = json!(view::format_due(
+                                t.start.as_deref(),
+                                due,
+                                &today,
+                                due_format
+                            ));
+                        }
                         row["labels"] = json!(t.categories);
                         row["overdue"] =
                             json!(t.status.is_open() && t.due.as_ref().is_some_and(|v| v < &today));
@@ -279,6 +312,7 @@ impl Action {
                 let mut data = serde_json::to_value(&f)?;
                 if kind == Kind::Settings {
                     data["pages"] = settings::navigation(&f);
+                    data["services"] = chat::services();
                 }
                 data
             }

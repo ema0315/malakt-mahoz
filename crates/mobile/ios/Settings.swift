@@ -17,6 +17,7 @@ struct SettingsScreen: View {
     @State private var target: String?
     private var path:[String] { m.settingsPath }
     @State private var lockEnabled = false
+    @State private var scheduled = false
     private let icons = ["paintpalette","gearshape","checkmark.square","folder","bubble.left.and.bubble.right","bell","person.2","arrow.triangle.2.circlepath","lock.shield","keyboard","puzzlepiece.extension"]
     private var pages: [Record] { edit.source.rows("pages") }
     private var groups: [Record] { pages.flatMap { $0.rows("sections") } }
@@ -84,13 +85,18 @@ struct SettingsScreen: View {
 
     private var model: some View {
         Section("モデル") {
-            Picker("サービス",selection:$connection.service) {
-                Text("OpenAI").tag("OpenAI")
+            let services = edit.source.rows("services")
+            Picker("サービス",selection:Binding(get:{ connection.service },set:{ next in
+                if connection.service != next {
+                    let url = services.first(where:{ $0.text("name") == next })?.text("url") ?? ""
+                    connection = AIConnection(service:next,endpoint:url,model:next == "OpenAI" ? AIConnection().model : "")
+                }
+            })) {
+                ForEach(services.indices,id:\.self) { i in
+                    let name = services[i].text("name")
+                    Text(name).tag(name)
+                }
                 Text("Chat Completions 互換").tag("custom")
-            }.onChange(of:connection.service) { provider in
-                connection.token = ""
-                connection.endpoint = provider == "OpenAI" ? AIConnection().endpoint : ""
-                connection.model = provider == "OpenAI" ? AIConnection().model : ""
             }
             if connection.service == "custom" {
                 TextField("サーバーの HTTPS URL",text:$connection.endpoint).keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
@@ -121,7 +127,7 @@ struct SettingsScreen: View {
         case "Devices": Button(name) { visit("sync") }
         case "Calendar","Reminders","CalDav":
             if name == "期限の通知を予約" {
-                Button(name) { Task { await scheduleAlerts() } }
+                Button(scheduled ? "期限の通知を停止" : name) { Task { await scheduleAlerts() } }
             } else {
                 NavigationLink(id == "CalDav" ? "連携 · CalDAV" : name) { CalendarSync(m:m,reminders:id == "Reminders") }
             }
@@ -156,18 +162,21 @@ struct SettingsScreen: View {
     private func scheduleAlerts() async {
         do {
             let center = UNUserNotificationCenter.current()
-            guard try await center.requestAuthorization(options:[.alert,.sound]) else { throw Failure(message:"通知の許可が必要です") }
-            let snapshot = try await m.send("native",["action":"home"])
-            var count = 0
-            for row in snapshot.rows("tasks") where !["completed","cancelled"].contains(row.text("status")) {
-                guard let date = CalendarSync.date(row.text("due")),date > Date() else {continue}
-                let body = UNMutableNotificationContent()
-                body.title = values["LockedNotices"] == "hidden" ? "タスクの期限" : row.text("title")
-                body.sound = .default
-                let trigger = UNCalendarNotificationTrigger(dateMatching:Calendar.current.dateComponents([.year,.month,.day,.hour,.minute],from:date),repeats:false)
-                try await center.add(UNNotificationRequest(identifier:m.profile+"."+row.text("id"),content:body,trigger:trigger))
-                count += 1
+            if scheduled {
+                let prefix = "alert."+m.profile+"."
+                m.prefs.set(false,forKey:"alerts."+m.profile)
+                let previous = await center.pendingNotificationRequests()
+                center.removePendingNotificationRequests(withIdentifiers:previous.map(\.identifier).filter { $0.hasPrefix(prefix) })
+                scheduled = false
+                note = "通知を停止しました"
+                return
             }
+            guard try await center.requestAuthorization(options:[.alert,.sound]) else { throw Failure(message:"通知の許可が必要です") }
+            guard values == edit.values else { throw Failure(message:"通知の変更を保存してから予約してください") }
+            let profile = m.profile
+            let count = try await m.rescheduleAlerts(profile)
+            m.prefs.set(true,forKey:"alerts."+profile)
+            scheduled = true
             note = "\(count) 件の期限通知を予約しました"
         } catch { m.error = error.localizedDescription }
     }
@@ -212,6 +221,7 @@ struct SettingsScreen: View {
         }.disabled(m.busy)
         .interactiveDismissDisabled(m.busy || changed)
         .onAppear {
+            scheduled = m.prefs.bool(forKey:"alerts."+m.profile)
             lockEnabled = m.prefs.bool(forKey:"lock."+m.profile)
             do {
                 let saved = try AIConnection.read(m.profile)
@@ -256,6 +266,8 @@ private struct AccessPanel: View {
     @State private var name = ""
     @State private var readOnly = true
     @State private var loading = false
+    @State private var confirmedID = ""
+    @State private var confirmedCommand = ""
 
     private func perform(_ cmd:String,id:String = "") {
         guard !loading else {return}
@@ -278,12 +290,54 @@ private struct AccessPanel: View {
                 Section(row.text("name")) {
                     if !keyless { Text(row.text("masked")) }
                     Text(row.flag("read_only") ? "読み取り専用" : "読み書き")
-                    Button(keyless ? "ルールを削除" : "失効",role:.destructive) { perform(keyless ? "remove_rule" : "revoke",id:row.text("id")) }
+                    if !keyless {
+                        Button("再発行") {
+                            confirmedID = row.text("id")
+                            confirmedCommand = "rotate"
+                        }
+                    }
+                    Button(keyless ? "ルールを削除" : "失効",role:.destructive) {
+                        confirmedID = row.text("id")
+                        confirmedCommand = keyless ? "remove_rule" : "revoke"
+                    }
                 }
             }
             if !keyless { TextField("名前",text:$name) }
             Toggle("読み取り専用",isOn:$readOnly)
-            Button(keyless ? "ルールを追加":"発行") { perform(keyless ? "add_rule":"issue") }.disabled(!keyless && name.isEmpty)
+            Button(keyless ? "ルールを追加":"発行") {
+                if keyless { confirmedID = ""; confirmedCommand = "add_rule" }
+                else { perform("issue") }
+            }.disabled(!keyless && name.isEmpty)
         }.disabled(loading).onAppear { perform("list") }
+        .confirmationDialog(confirmedCommand == "add_rule" ? "キーなしの接続を許可しますか？" : (keyless ? "ルールを削除しますか？" : "このキーが使えなくなります。続けますか？"),
+            isPresented:Binding(get:{!confirmedCommand.isEmpty},set:{if !$0 {confirmedCommand = ""}})) {
+            Button("実行",role:.destructive) { perform(confirmedCommand,id:confirmedID) }
+        }
+    }
+}
+
+@MainActor
+extension Mobile {
+    func rescheduleAlerts(_ target:String) async throws -> Int {
+        let center = UNUserNotificationCenter.current()
+        let scheduled = await center.pendingNotificationRequests()
+        let prefix = "alert."+target+"."
+        let previous = scheduled.map(\.identifier).filter { $0.hasPrefix(prefix) }
+        let rows = try await send("native",["action":"alerts"],target:target).rows("alerts")
+        var current = Set<String>()
+        for row in rows {
+            guard let seconds = Double(row.text("at")) else {continue}
+            let date = Date(timeIntervalSince1970:seconds)
+            guard date > Date() else {continue}
+            let body = UNMutableNotificationContent()
+            body.title = row.text("title")
+            body.sound = .default
+            let id = prefix+row.text("id")
+            let trigger = UNCalendarNotificationTrigger(dateMatching:Calendar.current.dateComponents([.year,.month,.day,.hour,.minute],from:date),repeats:false)
+            try await center.add(UNNotificationRequest(identifier:id,content:body,trigger:trigger))
+            current.insert(id)
+        }
+        center.removePendingNotificationRequests(withIdentifiers:previous.filter { !current.contains($0) })
+        return current.count
     }
 }

@@ -603,3 +603,30 @@ fn settings_pages_themes_and_bot_styles_follow_the_open_profile() {
     assert_eq!(home["appearance"]["id"], "standard");
     assert_eq!(home["arrange"], false);
 }
+
+#[test]
+fn device_notifications_follow_the_profile_and_respect_title_privacy() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut m = Client::open(dir.path().join("z3un9v")).unwrap();
+    save(
+        &mut m,
+        "settings",
+        None,
+        json!({"days":"0,1","hour":"11","LockedNotices":"hidden"}),
+    );
+    let due = malakt_core::view::add_days(&malakt_core::view::today(), 4);
+    let id = save(&mut m, "task", None, json!({"title":"ov2n7j","due":due}));
+    let plan = send(&mut m, json!({"action":"alerts"}));
+    assert_eq!(plan["alerts"].as_array().unwrap().len(), 2);
+    assert!(!plan.to_string().contains("ov2n7j"));
+    save(&mut m, "settings", None, json!({"LockedNotices":"title"}));
+    assert_eq!(
+        send(&mut m, json!({"action":"alerts"}))["alerts"][0]["title"],
+        "ov2n7j"
+    );
+    save(&mut m, "task", Some(&id), json!({"status":"completed"}));
+    assert_eq!(
+        send(&mut m, json!({"action":"alerts"}))["alerts"],
+        json!([])
+    );
+}

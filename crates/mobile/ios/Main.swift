@@ -142,6 +142,13 @@ final class Mobile: ObservableObject {
     private func show(_ snapshot: Record) {
         let timeoutChanged = home.text("autoLock") != snapshot.text("autoLock")
         home = snapshot
+        if prefs.bool(forKey:"alerts."+profile) {
+            let target = profile
+            Task {
+                do { _ = try await rescheduleAlerts(target) }
+                catch { if target == profile { message = "期限通知を更新できませんでした" } }
+            }
+        }
         if timeoutChanged { (window as? WorkScreen)?.resetTimer() }
         navigation?.applyTint(UIColor(hex: (snapshot["appearance"] as? Record)?.text("accent") ?? ""))
         switch home.text("theme") {

@@ -224,7 +224,7 @@ private struct Library: View {
         let complete = item.text("status") == "completed"
         let name = spaces.first { $0.text("id") == item.text("workspace") }?.text("name") ?? "未分類"
         let percent = item.text("percent")
-        let meta = [statuses[item.text("status")] ?? "",name,item.text("due"),percent == "0" ? "" : percent + "%"]
+        let meta = [statuses[item.text("status")] ?? "",name,item.text("deadline"),percent == "0" ? "" : percent + "%"]
         return HStack(spacing:12) {
             if tasks {
                 Button { m.toggle(item) } label: {
@@ -257,6 +257,8 @@ private struct Library: View {
                 }
                 ForEach(m.home.rows(tab),id:\.selfID) { item in
                     row(item)
+                        .listRowBackground(m.home.record("appearance").text("panels.float") == "1" ? Color(uiColor:.secondarySystemGroupedBackground).opacity(0.76) : Color(uiColor:.secondarySystemGroupedBackground))
+                        .listRowSeparator(m.home.record("appearance").text("list.cards") == "1" ? .hidden : .automatic)
                     if !tasks {
                         let id = item.text("id")
                         Button { m.conversation(id) } label: { Label("新しい会話",systemImage:"square.and.pencil") }
@@ -382,6 +384,7 @@ private struct Editor: View {
         let source = current.source
         let chat = source.text("kind") == "chat"
         let artifact = source.text("kind") == "artifact"
+        let primary = (source.text("kind") == "task" || artifact) ? "title" : (["bot","workspace","person"].contains(source.text("kind")) ? "name" : "")
         let notes = source.strings("notes")
         Group {
         if source.text("kind") == "settings" {
@@ -406,7 +409,8 @@ private struct Editor: View {
                 }
                 ForEach(source.rows("fields"),id:\.selfID) { field in
                     let key = field.text("id")
-                    if chat && ["endpoint","model","token","message"].contains(key) { EmptyView() }
+                    if key == primary { EmptyView() }
+                    else if chat && ["endpoint","model","token","message"].contains(key) { EmptyView() }
                     else if key == "background" || key == "bubbles" {
                         VStack(alignment:.leading) {
                             input(field)
@@ -425,7 +429,7 @@ private struct Editor: View {
                         input(field)
                     }
                     if chat && field.text("input") == "toggle" && values[key] == "true" {
-                        Text(source.text(key == "include" ? "instructions" : "rules")).font(.footnote)
+                        Text(key == "style" ? "返信時にこの bot の会話の背景色と吹き出しの色を更新します。" : source.text(key == "include" ? "instructions" : "rules")).font(.footnote)
                     }
                 }
                 if artifact { documentActions(current) }
@@ -445,10 +449,14 @@ private struct Editor: View {
             }.scrollDismissesKeyboard(.interactively)
             .disabled(m.busy)
             .onChange(of:current.values["stamp"]) { _ in if artifact { values = current.values } }
-            .onChange(of:notes.count) { _ in if chat { values["message"] = ""; values["policy"] = "false" } }
+            .onChange(of:notes.count) { _ in if chat { values["message"] = ""; values["policy"] = "false"; values["style"] = "false" } }
             .navigationTitle(source.text("title")).navigationBarTitleDisplayMode(.inline)
             .safeAreaInset(edge:.bottom) {
                 VStack(spacing:10) {
+                    if let field = source.rows("fields").first(where: { $0.text("id") == primary }) {
+                        TextField(field.text("name"),text:value(primary),axis:.vertical)
+                            .lineLimit(1...3).textFieldStyle(.roundedBorder)
+                    }
                     if chat {
                         TextField("メッセージ",text:value("message"),axis:.vertical)
                             .lineLimit(1...5).textFieldStyle(.roundedBorder)

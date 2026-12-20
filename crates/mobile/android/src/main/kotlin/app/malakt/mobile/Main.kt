@@ -62,7 +62,7 @@ class Main : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(statusBarStyle=androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         setContent {
-            val protect=client.lockEnabled || client.locked || client.form?.text("kind") in listOf("settings","chat")
+            val protect=client.lockEnabled || client.locked || client.sensitive || client.form?.text("kind")=="chat"
             SideEffect {
                 val flag=WindowManager.LayoutParams.FLAG_SECURE
                 if(protect) window.addFlags(flag) else window.clearFlags(flag)
@@ -98,11 +98,28 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     private val gate = Mutex()
     var profiles by mutableStateOf(JSONObject(prefs.getString("names", "{}")!!).put("data","標準"))
     var profile by mutableStateOf(prefs.getString("current","data")!!)
+    var hasAlerts by mutableStateOf(prefs.getBoolean("alerts.$profile",false))
+        private set
+
+    private suspend fun updateAlarms(enabled:Boolean) {
+        val rows=if(enabled) send(native("alerts")).rows("alerts") else emptyList()
+        val context=getApplication<Application>()
+        val target=profile
+        withContext(Dispatchers.IO) { Alerts.apply(context,target,rows) }
+    }
+
+    fun schedule(enabled:Boolean)=perform {
+        updateAlarms(enabled)
+        prefs.edit().putBoolean("alerts.$profile",enabled).apply()
+        hasAlerts=enabled
+    }
+
     val connections=Connections(prefs)
     var lockEnabled by mutableStateOf(prefs.getBoolean("lock.$profile",false))
         private set
     var locked by mutableStateOf(lockEnabled)
         private set
+    var sensitive by mutableStateOf(false)
     var authentication:Pair<String,Boolean?>?=null
     private var timer:Job?=null
     var message by mutableStateOf("")
@@ -220,6 +237,10 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         val timeout=home.text("autoLock")
         home = send(native("home").put("query",query).put("filter",filter).put("order",order).put("workspace",workspace))
         if(timeout!=home.text("autoLock")) resetTimer()
+        if(hasAlerts) {
+            try { updateAlarms(true) }
+            catch (_:Exception) {message="期限通知を更新できませんでした"}
+        }
     }
 
     fun refresh() {
@@ -309,6 +330,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
             if (form===source) {
                 editorValues["message"]=""
                 editorValues["policy"]="false"
+                editorValues["style"]="false"
                 form=reply
             }
             load()
@@ -363,6 +385,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         lockEnabled=prefs.getBoolean("lock.$key",false)
         locked=lockEnabled
         profile = key
+        hasAlerts=prefs.getBoolean("alerts.$key",false)
         draft=null
         message=""
         active=0
