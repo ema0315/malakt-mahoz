@@ -6084,6 +6084,7 @@ dependencies = [
  "snow",
  "tempfile",
  "tokio",
+ "ureq",
  "vt100",
 ]
 

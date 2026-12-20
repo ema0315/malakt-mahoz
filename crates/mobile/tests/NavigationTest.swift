@@ -119,6 +119,14 @@ enum NavigationTest {
         await save(["name":"5bep7f","instructions":"吾輩は猫である。"])
         guard m.home.rows("bots").contains(where: { $0.text("name") == "5bep7f" }) else { fail() }
         await capture("03")
+        guard let bot = m.home.rows("bots").first(where: { $0.text("name") == "5bep7f" }) else { fail() }
+        m.conversation(bot.text("id"))
+        await idle()
+        await expect("bots",title:"5bep7f")
+        guard m.form?.values["include"] == "false" && m.form?.values["token"] == "" else { fail() }
+        await capture("03-chat")
+        m.form = nil
+        await expect("bots")
         await tap("sync")
         await expect("sync")
         m.scope = "bots"

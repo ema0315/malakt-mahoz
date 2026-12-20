@@ -28,7 +28,7 @@ class Main : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(statusBarStyle=androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         setContent { Dashboard(client) }
     }
 
@@ -36,6 +36,7 @@ class Main : ComponentActivity() {
         if (!isChangingConfigurations) {
             client.cancel()
             if (client.page=="ターミナル") client.back()
+            if (client.form?.text("kind")=="chat") client.form=null
         }
         super.onStop()
     }
@@ -140,7 +141,17 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         form = send(request)
     }
 
+    fun conversation(bot: String, id: String? = null) = perform {
+        form=send(native("conversation").put("bot",bot).put("id",id))
+    }
+
     fun save(source: JSONObject, fields: Map<String,String>) = perform {
+        if (source.text("kind")=="chat") {
+            val reply=send(native("ask").put("original",source).put("values",JSONObject(fields)))
+            if (form===source) form=reply
+            load()
+            return@perform
+        }
         val kind = source.text("kind")
         val result = send(native("save").put("kind",kind).put("id",source.opt("id"))
             .put("original",source.getJSONObject("values")).put("values",JSONObject(fields)))

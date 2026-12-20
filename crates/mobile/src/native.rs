@@ -1,10 +1,11 @@
+mod automation;
+mod chat;
 use malakt_core::{
     alert,
     bots::{BotPatch, Motion},
     estimate, history, lock, now_ms, pomodoro,
     prefs::StatsPref,
     prefs::{NewAssignee, NewDue, TaskPref, WorkspacePref},
-    repeat::{Rule, Unit},
     timer,
     timing::{self, Basis, EndBasis, Period, StartBasis, WeekStart},
     view, when, DueRule, Error, Result, Role, Roles, Scope, Status, Store, TaskDefaults, TaskDraft,
@@ -59,6 +60,14 @@ pub enum Action {
         id: String,
         path: String,
     },
+    Conversation {
+        bot: String,
+        id: Option<String>,
+    },
+    Ask {
+        original: Value,
+        values: Values,
+    },
     ReadNotices,
 }
 
@@ -72,6 +81,9 @@ pub enum Kind {
     Settings,
     Focus,
     Stats,
+    Schedule,
+    Routine,
+    Rule,
 }
 
 fn invalid(message: &str) -> Error {
@@ -96,7 +108,9 @@ impl Action {
                     Some("unfiled") => Scope::Unfiled,
                     Some(id) => Scope::Workspace(id),
                 };
-                s.sweep_repeats(&view::now())?;
+                let now = view::now();
+                s.sweep_repeats(&now)?;
+                s.sweep_schedules(&now)?;
                 let mut tasks = s.tasks(
                     scope,
                     &TaskFilter {
@@ -155,7 +169,54 @@ impl Action {
                     .iter()
                     .map(|n| json!({"id":n.id,"text":n.headline(),"unread":n.is_unread()}))
                     .collect();
-                json!({"tasks":rows,"bots":bots,"workspaces":spaces,"people":people,"notices":notices,
+                let workspaces = s.workspaces()?;
+                let entry = |id: &str, name: &str, ws: Option<&str>, enabled: bool, at: &str| {
+                    let name_of = ws
+                        .and_then(|key| workspaces.iter().find(|w| w.id == key))
+                        .map_or("全体", |w| w.name.as_str());
+                    let status = if enabled { "有効" } else { "停止中" };
+                    json!({"id":id,"name":name,"detail":format!("{name_of}　{status}　{at}")})
+                };
+                let schedules = s
+                    .all_schedules()?
+                    .iter()
+                    .map(|v| {
+                        entry(
+                            &v.id,
+                            &v.title,
+                            v.workspace_id.as_deref(),
+                            v.enabled,
+                            &v.next_at,
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                let routines = s
+                    .all_routines()?
+                    .iter()
+                    .map(|v| {
+                        entry(
+                            &v.id,
+                            &v.name,
+                            v.workspace_id.as_deref(),
+                            v.enabled,
+                            &v.next_at,
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                let rules = s
+                    .all_ai_rules()?
+                    .iter()
+                    .map(|v| {
+                        entry(
+                            &v.id,
+                            &v.name,
+                            v.workspace_id.as_deref(),
+                            v.enabled,
+                            v.apply.label(),
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                json!({"chats":chat::list(s)?,"schedule":schedules,"routine":routines,"rule":rules,"tasks":rows,"bots":bots,"workspaces":spaces,"people":people,"notices":notices,
                     "total":total,"completed":completed,"theme":s.setting("theme")?.unwrap_or_else(||"system".into()),
                     "density":s.setting("density")?.unwrap_or_else(||"standard".into())})
             }
@@ -223,6 +284,8 @@ impl Action {
                 std::fs::File::create_new(path)?.write_all(&bytes)?;
                 json!({})
             }
+            Self::Conversation { bot, id } => return chat::open(s, &bot, id),
+            Self::Ask { original, values } => return chat::ask(s, original, values),
             Self::ReadNotices => {
                 s.mark_all_notices_read()?;
                 json!({})
@@ -307,6 +370,9 @@ fn form(
         Kind::Settings => "設定",
         Kind::Focus => "ポモドーロの設定",
         Kind::Stats => "統計",
+        Kind::Schedule => "定時タスク",
+        Kind::Routine => "bot ルーティン",
+        Kind::Rule => "AI ルール",
     };
     let suffix = if matches!(kind, Kind::Settings | Kind::Focus | Kind::Stats) {
         ""
@@ -395,6 +461,16 @@ fn form(
                 s.people()?.iter().map(|p| option(&p.id, &p.name)).collect(),
             );
             if let Some(task) = t.as_ref() {
+                f.add(
+                    "links",
+                    "副所属",
+                    task.linked_workspace_ids.join(","),
+                    "multi",
+                    spaces(task.workspace_id.as_deref())?
+                        .into_iter()
+                        .skip(1)
+                        .collect(),
+                );
                 let people = s.people()?;
                 for person in &task.assignee_ids {
                     let name = people
@@ -457,40 +533,7 @@ fn form(
                     }
                 }
                 let repeat = s.repeat(id)?;
-                let mut units = vec![option("", "なし")];
-                units.extend(Unit::ALL.iter().map(|u| option(u.as_str(), u.label())));
-                f.choice(
-                    "repeat",
-                    "繰り返し",
-                    repeat.as_ref().map_or("", |r| r.rule.unit.as_str()),
-                    units,
-                );
-                let rule = repeat
-                    .as_ref()
-                    .map(|r| r.rule.clone())
-                    .unwrap_or_else(|| Rule::daily(&view::today()));
-                f.add("every", "繰り返しの間隔", rule.every, "number", vec![]);
-                f.text("from", "繰り返しの基準日（YYYY-MM-DD）", &rule.from);
-                f.text(
-                    "at",
-                    "繰り返しの時刻（HH:mm）",
-                    rule.time.as_deref().unwrap_or_default(),
-                );
-                f.add(
-                    "weekdays",
-                    "繰り返す曜日（週単位）",
-                    rule.weekdays
-                        .iter()
-                        .map(u8::to_string)
-                        .collect::<Vec<_>>()
-                        .join(","),
-                    "multi",
-                    ["月", "火", "水", "木", "金", "土", "日"]
-                        .iter()
-                        .enumerate()
-                        .map(|(i, label)| option(&i.to_string(), label))
-                        .collect(),
-                );
+                f.repeat_fields(repeat.as_ref().map(|v| &v.rule), true);
                 f.area(
                     "repeat_ai",
                     "繰り返し時の AI への指示（PC 用）",
@@ -766,6 +809,9 @@ fn form(
                     .collect(),
             );
         }
+        Kind::Schedule | Kind::Routine | Kind::Rule => {
+            f.automation(s, id, workspace, spaces(None)?)?
+        }
         Kind::Stats => {
             let scope = match workspace {
                 None => Scope::All,
@@ -866,6 +912,7 @@ fn save(s: &mut Store, kind: Kind, id: Option<&str>, v: Values) -> Result<String
             .transpose()
     };
     match kind {
+        Kind::Schedule | Kind::Routine | Kind::Rule => return automation::save(s, kind, id, &v),
         Kind::Stats => return Err(invalid("統計は読み取り専用です")),
         Kind::Task => {
             let workspace = optional(&v["workspace"]);
@@ -892,6 +939,21 @@ fn save(s: &mut Store, kind: Kind, id: Option<&str>, v: Values) -> Result<String
                 .transpose()?;
             if let Some(id) = id {
                 s.set_primary_workspace(id, workspace.as_deref())?;
+                let next = ids("links");
+                let before = s.task(id)?.linked_workspace_ids;
+                for link in &before {
+                    if !next.contains(link) {
+                        s.unlink_task(id, link)?;
+                    }
+                }
+                for link in next {
+                    if !before.contains(&link) && workspace.as_ref() != Some(&link) {
+                        if workspace.is_none() {
+                            return Err(invalid("副所属を追加する前に主所属を選んでください"));
+                        }
+                        s.link_task(id, &link)?;
+                    }
+                }
                 s.update_task(id, &draft)?;
                 if let Some(before) = old {
                     for person in &draft.assignee_ids {
@@ -922,24 +984,8 @@ fn save(s: &mut Store, kind: Kind, id: Option<&str>, v: Values) -> Result<String
                         )?;
                     }
                 }
-                let rule = optional(&v["repeat"])
-                    .map(|unit| -> Result<Rule> {
-                        let unit = Unit::parse(&unit)
-                            .ok_or_else(|| invalid("繰り返しを確認してください"))?;
-                        let mut rule = Rule::of(unit, &v["from"]);
-                        rule.every = number("every")?.into();
-                        rule.time = optional(&v["at"]);
-                        if unit == Unit::Week && !v["weekdays"].is_empty() {
-                            rule.weekdays = ids("weekdays")
-                                .iter()
-                                .map(|val| {
-                                    val.parse::<u8>()
-                                        .map_err(|_| invalid("曜日を選んでください"))
-                                })
-                                .collect::<Result<_>>()?;
-                        }
-                        rule.clean()
-                    })
+                let rule = (!v["repeat"].is_empty())
+                    .then(|| automation::rule(&v))
                     .transpose()?;
                 let now = view::now();
                 let saved = s.set_repeat(id, rule.as_ref(), &now)?;
@@ -950,7 +996,7 @@ fn save(s: &mut Store, kind: Kind, id: Option<&str>, v: Values) -> Result<String
                     s.add_comment(id, None, &v["comment"])?;
                 }
             } else {
-                return Ok(s.create_task(workspace.as_deref(), &draft)?.id);
+                return Ok(s.create_task_shown(workspace.as_deref(), &draft)?.id);
             }
         }
         Kind::Bot => {

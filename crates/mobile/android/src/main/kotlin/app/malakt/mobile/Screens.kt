@@ -181,6 +181,15 @@ private fun Library(m: Mobile) {
                         if(row.strings("labels").isNotEmpty()) Text(row.strings("labels").joinToString(" · "),style=MaterialTheme.typography.labelMedium)
                     }
                 }
+                if (!tasks) {
+                    val id=row.text("id")
+                    TextButton(onClick={m.conversation(id)},modifier=Modifier.padding(horizontal=12.dp)) { Text("新しい会話") }
+                    m.home.rows("chats").filter { it.text("bot")==id }.forEach { chat ->
+                        TextButton(onClick={m.conversation(id,chat.text("id"))},modifier=Modifier.padding(horizontal=12.dp)) {
+                            Text(chat.text("title"),maxLines=1,overflow=TextOverflow.Ellipsis)
+                        }
+                    }
+                }
             }
         }
     }
@@ -188,9 +197,17 @@ private fun Library(m: Mobile) {
 
 @Composable
 private fun Editor(m: Mobile, form: JSONObject) {
+    val chat=form.text("kind")=="chat"
     val original=form.getJSONObject("values")
     val values = remember(form.text("kind"),form.text("id")) {
         mutableStateMapOf<String,String>().apply { original.keys().forEach { put(it,original.text(it)) } }
+    }
+    val list=rememberLazyListState()
+    LaunchedEffect(form.strings("notes").size) {
+        if(chat) {
+            values["message"]=""
+            list.scrollToItem(0)
+        }
     }
     val picker=rememberLauncherForActivityResult(OpenDocument()) { uri ->
         if(uri!=null) m.importFile(uri,form.text("id"))
@@ -203,20 +220,39 @@ private fun Editor(m: Mobile, form: JSONObject) {
         Row(Modifier.fillMaxWidth().padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically) {
             Text(form.text("title"),Modifier.weight(1f),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
             TextButton(onClick={m.form=null},enabled=!m.busy){Text("閉じる")}
-            if(form.text("kind")!="stats") Button(onClick={m.save(form,values.toMap())},enabled=!m.busy){Text("保存")}
+            if(form.text("kind")!="stats") Button(onClick={m.save(form,values.toMap())},enabled=!m.busy){Text(if(chat)"送信" else "保存")}
         }
-        LazyColumn(contentPadding=PaddingValues(20.dp),verticalArrangement=spaced,modifier=Modifier.imePadding()) {
-            items(form.rows("fields"),key={it.text("id")}) { field ->
+        if(chat && m.busy) LinearProgressIndicator(modifier=Modifier.fillMaxWidth())
+        LazyColumn(state=list,contentPadding=PaddingValues(20.dp),verticalArrangement=spaced,modifier=Modifier.imePadding()) {
+            if(chat) {
+                item { Text("指定した接続先に入力とこの会話の全文を送ります。bot の記憶は送りません。") }
+                items(form.strings("notes").reversed()) { message ->
+                    Card { SelectionContainer { Text(message,Modifier.fillMaxWidth().padding(14.dp)) } }
+                }
+            }
+            items(form.rows("fields").filter { field ->
+                when (field.text("id")) {
+                    "weekdays" -> values["repeat"]=="week"
+                    "every","from","at","repeat_ai" -> !values["repeat"].isNullOrEmpty()
+                    else -> true
+                }
+            },key={it.text("id")}) { field ->
                 val id=field.text("id")
                 val value=values[id].orEmpty()
                 val label=field.text("name")
                 val options=field.rows("choices").associate { it.text("id") to it.text("name") }
                 when (val input=field.text("input")) {
                     "choice" -> Choice(label,value,options) {values[id]=it}
-                    "toggle" -> Row(verticalAlignment=Alignment.CenterVertically) {
-                        Text(label,Modifier.weight(1f))
-                        Switch(value=="true",{values[id]=it.toString()})
+                    "toggle" -> Column {
+                        Row(verticalAlignment=Alignment.CenterVertically) {
+                            Text(label,Modifier.weight(1f))
+                            Switch(value=="true",{values[id]=it.toString()})
+                        }
+                        if(chat && id=="include" && value=="true") Text(form.text("instructions"))
                     }
+                    "secret" -> OutlinedTextField(value,{values[id]=it},label={Text(label)},singleLine=true,
+                        modifier=Modifier.fillMaxWidth(),visualTransformation=PasswordVisualTransformation(),
+                        keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password))
                     "multi" -> Column {
                         Text(label)
                         val selected=value.split(',').filter(String::isNotEmpty)
@@ -227,7 +263,7 @@ private fun Editor(m: Mobile, form: JSONObject) {
                             }
                         }
                     }
-                    else -> OutlinedTextField(value,{values[id]=it},label={Text(label)},modifier=Modifier.fillMaxWidth().testTag("input-$id"),
+                    else -> OutlinedTextField(value,{values[id]=it},enabled=!m.busy,label={Text(label)},modifier=Modifier.fillMaxWidth().testTag("input-$id"),
                         minLines=if(input=="area")3 else 1,singleLine=input!="area",
                         placeholder=if(input=="date")({Text("明日、または YYYY-MM-DD HH:mm")}) else null,
                         keyboardOptions=KeyboardOptions(keyboardType=if(input=="number")KeyboardType.Number else KeyboardType.Text))
@@ -240,7 +276,7 @@ private fun Editor(m: Mobile, form: JSONObject) {
                 }
             }
             if(form.text("kind")=="task" && form.optJSONArray("notes")?.length()!=0) item { Text("コメントと履歴",fontWeight=FontWeight.SemiBold) }
-            items(form.strings("notes")) { SelectionContainer { Text(it,style=MaterialTheme.typography.bodyMedium) } }
+            if(!chat) items(form.strings("notes")) { SelectionContainer { Text(it,style=MaterialTheme.typography.bodyMedium) } }
         }
     }
 }
@@ -258,7 +294,7 @@ private fun Tools(m: Mobile) {
             "" -> {
                 item { Button(onClick={m.edit("settings")},modifier=Modifier.fillMaxWidth().testTag("settings")) { Text("設定") } }
                 item { OutlinedButton(onClick={m.edit("stats")},modifier=Modifier.fillMaxWidth()) {Text("統計")} }
-                items(listOf("プロファイル","ワークスペース","担当者","ターミナル","タイマー","通知","インポートとエクスポート")) { name ->
+                items(listOf("プロファイル","ワークスペース","担当者","ターミナル","タイマー","通知","定時タスク","bot ルーティン","AI ルール","インポートとエクスポート")) { name ->
                     Card(onClick={m.page=name},colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)) {
                         ListItem(headlineContent={Text(name)},trailingContent={Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight,null)})
                     }
@@ -282,6 +318,22 @@ private fun Tools(m: Mobile) {
                 item { Button(onClick={m.edit(kind)}) { Text(m.page+"を追加") } }
                 items(m.home.rows(if(kind=="person")"people" else "workspaces")) { row ->
                     OutlinedButton(onClick={m.edit(kind,row.text("id"))},modifier=Modifier.fillMaxWidth()) {Text(row.text("name"))}
+                }
+            }
+            "定時タスク","bot ルーティン","AI ルール" -> {
+                val kind=when(m.page) {
+                    "定時タスク" -> "schedule"
+                    "bot ルーティン" -> "routine"
+                    else -> "rule"
+                }
+                item {
+                    Text("ZIP を PC に取り込むと、有効な設定がタスクの作成や AI の実行に使われます。")
+                    Button(onClick={m.edit(kind)}) {Text(m.page+"を追加")}
+                }
+                items(m.home.rows(kind),key={it.text("id")}) { row ->
+                    Card(onClick={m.edit(kind,row.text("id"))}) {
+                        ListItem(headlineContent={Text(row.text("name"))},supportingContent={Text(row.text("detail"))})
+                    }
                 }
             }
             "通知" -> {

@@ -21,6 +21,10 @@ jobs:
         with:
           gradle-version: '8.11.1'
       - run: rustup target add aarch64-linux-android x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: mobile-android
+          cache-on-failure: true
       - run: sh crates/mobile/android/build.sh
       - uses: actions/upload-artifact@v6
         with:
@@ -49,12 +53,34 @@ jobs:
         with:
           name: android-report
           path: android-test.log
-  ios:
+  ios-device:
     runs-on: macos-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
-      - run: rustup target add aarch64-apple-ios-sim aarch64-apple-ios
+      - run: rustup target add aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: mobile-device
+          cache-on-failure: true
+      - run: sh crates/mobile/ios/build.sh device
+      - run: ditto -c -k --keepParent target/aarch64-apple-ios/Malakt.app Malakt-device.zip
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ios-arm64-unsigned
+          path: Malakt-device.zip
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - run: rustup target add aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: mobile-simulator
+          cache-on-failure: true
+      - run: sh crates/mobile/ios/build.sh simulator
+      - run: sh crates/mobile/ios/build.sh simulator-test
       - name: シミュレータを起動する
         run: |
           device=$(xcrun simctl list devices available -j | jq -er '
@@ -63,8 +89,6 @@ jobs:
               | .value[] | select(.name | startswith("iPhone"))][0].udid')
           xcrun simctl boot "$device"
           echo "SIMULATOR=$device" >> "$GITHUB_ENV"
-      - run: sh crates/mobile/ios/build.sh simulator
-      - run: sh crates/mobile/ios/build.sh device
       - run: ditto -c -k --keepParent target/aarch64-apple-ios-sim/Malakt.app Malakt.zip
       - uses: actions/upload-artifact@v6
         with:
@@ -91,7 +115,6 @@ jobs:
       - name: タブと追加ボタンをシミュレータで操作する
         timeout-minutes: 4
         run: |
-          sh crates/mobile/ios/build.sh simulator-test
           xcrun simctl terminate "$SIMULATOR" app.malakt.mobile
           xcrun simctl install "$SIMULATOR" target/aarch64-apple-ios-sim/NavigationTests.app
           xcrun simctl launch --console "$SIMULATOR" app.malakt.mobile | tee navigation.log

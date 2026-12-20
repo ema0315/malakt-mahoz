@@ -263,3 +263,101 @@ fn a_weekly_task_keeps_its_schedule_and_pinned_comments_across_reopens() {
     assert_eq!(r.rule.time.as_deref(), Some("09:20"));
     assert!(pc.comments(&id).unwrap()[0].pinned);
 }
+
+#[test]
+fn scheduled_templates_and_bot_rules_round_trip_in_their_workspace() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("c4z7t6");
+    let mut m = Client::open(&path).unwrap();
+    let ws = save(&mut m, "workspace", None, json!({"name":"7qye8f"}));
+    let bot = save(&mut m, "bot", None, json!({"name":"9bca2z"}));
+    let schedule = save(
+        &mut m,
+        "schedule",
+        None,
+        json!({"title":"8cg5dy","workspace":ws,"due_days":"2","subtasks":"vrq78u","description":"m5k2rw"}),
+    );
+    let routine = save(
+        &mut m,
+        "routine",
+        None,
+        json!({"bot":bot,"name":"4bh7sr","workspace":ws,"prompt":"br35kj"}),
+    );
+    let rule = save(
+        &mut m,
+        "rule",
+        None,
+        json!({"body":"pt9y5c","name":"r8ktg3","workspace":ws,"apply":"chat"}),
+    );
+    let initial = send(&mut m, json!({"action":"home"}));
+    for (kind, id) in [
+        ("rule", &rule),
+        ("routine", &routine),
+        ("schedule", &schedule),
+    ] {
+        assert!(initial[kind]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["id"] == *id));
+        let form = send(&mut m, json!({"action":"edit","kind":kind,"id":id}));
+        assert_eq!(form["values"]["enabled"], "false");
+        save(&mut m, kind, Some(id), json!({"enabled":"true"}));
+    }
+    let zip = root.path().join("3jt9ew.zip");
+    send(&mut m, json!({"action":"export","path":zip}));
+    drop(m);
+    let mut pc = Store::open(root.path().join("da48vg")).unwrap();
+    malakt_core::archive::import_from_path(&mut pc, zip).unwrap();
+    let entry = pc.schedule(&schedule).unwrap();
+    assert!(entry.enabled);
+    assert_eq!(entry.task.subtasks, ["vrq78u"]);
+    assert_eq!(entry.due_days, Some(2));
+    assert_eq!(entry.workspace_id.as_ref(), Some(&ws));
+    let r = pc.routine(&routine).unwrap();
+    assert!(r.enabled);
+    assert_eq!(r.bot_id, bot);
+    assert_eq!(r.prompt, "br35kj");
+    let policy = pc.ai_rule(&rule).unwrap();
+    assert!(policy.enabled);
+    assert_eq!(policy.apply.as_str(), "chat");
+    assert_eq!(policy.workspace_id, Some(ws));
+}
+
+#[test]
+fn mobile_creation_inherits_links_and_later_edits_keep_the_same_task() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("drz75s");
+    let mut m = Client::open(&path).unwrap();
+    let primary = save(&mut m, "workspace", None, json!({"name":"se2d8x"}));
+    let secondary = save(&mut m, "workspace", None, json!({"name":"4e5ump"}));
+    let another = save(&mut m, "workspace", None, json!({"name":"enq6bx"}));
+    save(
+        &mut m,
+        "workspace",
+        Some(&primary),
+        json!({"links":secondary}),
+    );
+    let id = save(
+        &mut m,
+        "task",
+        None,
+        json!({"title":"mc85dk","workspace":primary}),
+    );
+    for ws in [&primary, &secondary] {
+        let home = send(&mut m, json!({"action":"home","workspace":ws}));
+        assert_eq!(home["tasks"][0]["id"], id);
+    }
+    save(&mut m, "task", Some(&id), json!({"description":"4hqyz9"}));
+    assert_eq!(
+        send(&mut m, json!({"action":"edit","kind":"task","id":id}))["values"]["links"],
+        secondary
+    );
+    save(&mut m, "task", Some(&id), json!({"links":another}));
+    drop(m);
+    let pc = Store::open(path).unwrap();
+    let t = pc.task(&id).unwrap();
+    assert_eq!(t.workspace_id, Some(primary));
+    assert_eq!(t.linked_workspace_ids, [another]);
+    assert_eq!(t.description, "4hqyz9");
+}

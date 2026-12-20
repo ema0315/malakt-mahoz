@@ -157,9 +157,24 @@ final class Mobile: ObservableObject {
         }
     }
 
+    func conversation(_ bot: String, id: String? = nil) {
+        perform { [self] in
+            var fields: Record = ["action":"conversation","bot":bot]
+            fields["id"] = id
+            form = EditForm(source:try await send("native",fields))
+        }
+    }
+
     func save(_ edit: EditForm, _ values: [String: String]) {
         perform { [self] in
             let kind = edit.source.text("kind")
+            if kind == "chat" {
+                var updated = edit
+                updated.source = try await send("native", ["action":"ask","original":edit.source,"values":values])
+                if form?.id == edit.id { form = updated }
+                try await load()
+                return
+            }
             var fields: Record = ["action":"save","kind":kind,"original":edit.values,"values":values]
             fields["id"] = edit.source["id"]
             let result = try await send("native", fields)
@@ -411,6 +426,7 @@ final class App: UIResponder, UIApplicationDelegate {
 
     func applicationDidEnterBackground(_ application: UIApplication) {
         model.cancel()
+        if model.form?.source.text("kind") == "chat" { model.form = nil }
         if model.page == "ターミナル" { model.back() }
     }
 }

@@ -63,7 +63,7 @@ impl Store {
             return Ok(task);
         }
         let now = now_ms();
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         insert(&tx, id, workspace_id, now)?;
         touch(&tx, id, now, &self.actor)?;
         insert_change(&tx, id, "link", "", workspace_id, now, &self.actor)?;
@@ -77,7 +77,7 @@ impl Store {
             return Ok(task);
         }
         let now = now_ms();
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         if task.workspace_id.as_deref() == Some(workspace_id) {
             let Some(next) = task.linked_workspace_ids.first() else {
                 return Err(Error::Invalid(
@@ -122,7 +122,7 @@ impl Store {
         if links.is_empty() {
             return Ok(task);
         }
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         for link in &links {
             insert(&tx, &task.id, link, task.created_at)?;
         }

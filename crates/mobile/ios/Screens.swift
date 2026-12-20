@@ -162,7 +162,18 @@ private struct Library: View {
                 if m.home.rows(m.tab).isEmpty {
                     Text("該当する項目がありません").foregroundStyle(.secondary)
                 }
-                ForEach(m.home.rows(m.tab),id:\.selfID) { row($0) }
+                ForEach(m.home.rows(m.tab),id:\.selfID) { item in
+                    row(item)
+                    if !tasks {
+                        let id = item.text("id")
+                        Button { m.conversation(id) } label: { Label("新しい会話",systemImage:"square.and.pencil") }
+                        ForEach(m.home.rows("chats").filter { $0.text("bot") == id },id:\.selfID) { chat in
+                            Button { m.conversation(id,id:chat.text("id")) } label: {
+                                Label(chat.text("title"),systemImage:"bubble.left").lineLimit(1)
+                            }
+                        }
+                    }
+                }
             }
         }.onAppear { search = m.query }.scrollDismissesKeyboard(.interactively)
     }
@@ -200,6 +211,8 @@ private struct Editor: View {
             }
         case "toggle":
             Toggle(title,isOn:Binding(get:{data.wrappedValue == "true"},set:{data.wrappedValue = String($0)}))
+        case "secret":
+            SecureField(title,text:data).autocorrectionDisabled().textInputAutocapitalization(.never)
         case "multi":
             DisclosureGroup(title) {
                 ForEach(options,id:\.selfID) { option in
@@ -221,17 +234,36 @@ private struct Editor: View {
                 } else {
                     TextField(field.text("input") == "date" ? "明日、または YYYY-MM-DD HH:mm" : title,text:data)
                         .keyboardType(field.text("input") == "number" ? .numberPad : .default)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled(key == "endpoint" || key == "model")
                 }
             }
         }
     }
 
     var body: some View {
-        let source = edit.source
+        let current = m.form ?? edit
+        let source = current.source
+        let chat = source.text("kind") == "chat"
         let notes = source.strings("notes")
         NavigationStack {
             Form {
-                ForEach(source.rows("fields"),id:\.selfID) { input($0) }
+                if chat {
+                    Text("指定した接続先に入力とこの会話の全文を送ります。bot の記憶は送りません。").font(.footnote)
+                    if m.busy { ProgressView() }
+                    ForEach(notes.indices.reversed(),id:\.self) { Text(notes[$0]).textSelection(.enabled) }
+                }
+                ForEach(source.rows("fields"),id:\.selfID) { field in
+                    let key = field.text("id")
+                    if key == "weekdays" {
+                        if values["repeat"] == "week" { input(field) }
+                    } else if !["every","from","at","repeat_ai"].contains(key) || values["repeat"] != "" {
+                        input(field)
+                    }
+                    if chat && key == "include" && values["include"] == "true" {
+                        Text(source.text("instructions")).font(.footnote)
+                    }
+                }
                 if source.text("kind") == "task" && !source.text("id").isEmpty {
                     Section("添付") {
                         Button("ファイルを添付（すぐに保存）") { picking = true }
@@ -240,17 +272,19 @@ private struct Editor: View {
                         }
                     }
                 }
-                if !notes.isEmpty {
+                if !chat && !notes.isEmpty {
                     Section(source.text("kind") == "task" ? "コメントと履歴" : "") {
                         ForEach(notes.indices,id:\.self) { Text(notes[$0]).font(.subheadline).textSelection(.enabled) }
                     }
                 }
             }.scrollDismissesKeyboard(.interactively)
+            .disabled(m.busy)
+            .onChange(of:notes.count) { _ in if chat { values["message"] = "" } }
             .navigationTitle(source.text("title")).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement:.cancellationAction) { Button("閉じる") { m.form = nil }.disabled(m.busy) }
                 if source.text("kind") != "stats" {
-                    ToolbarItem(placement:.confirmationAction) { Button("保存") { m.save(edit,values) }.disabled(m.busy) }
+                    ToolbarItem(placement:.confirmationAction) { Button(chat ? "送信" : "保存") { m.save(current,values) }.disabled(m.busy) }
                 }
             }
         }.interactiveDismissDisabled(m.busy)
@@ -263,8 +297,8 @@ private struct Tools: View {
     @ObservedObject var m: Mobile
     @State private var name = ""
     @State private var importing = false
-    private let pages = ["プロファイル","ワークスペース","担当者","ターミナル","タイマー","通知","インポートとエクスポート"]
-    private let icons = ["person.crop.circle","folder","person.2","terminal","timer","bell","archivebox"]
+    private let pages = ["プロファイル","ワークスペース","担当者","ターミナル","タイマー","通知","定時タスク","bot ルーティン","AI ルール","インポートとエクスポート"]
+    private let icons = ["person.crop.circle","folder","person.2","terminal","timer","bell","calendar.badge.clock","clock.arrow.circlepath","list.bullet.rectangle","archivebox"]
 
     var body: some View {
         List {
@@ -292,6 +326,18 @@ private struct Tools: View {
                     Button(row.text("name")) { m.edit(kind,row.text("id")) }
                 }
             case "タイマー": Clocks(m:m)
+            case "定時タスク", "bot ルーティン", "AI ルール":
+                let kind = m.page == "定時タスク" ? "schedule" : m.page == "bot ルーティン" ? "routine" : "rule"
+                Text("ZIP を PC に取り込むと、有効な設定がタスクの作成や AI の実行に使われます。").font(.footnote)
+                Button(m.page + "を追加") { m.edit(kind) }
+                ForEach(m.home.rows(kind),id:\.selfID) { row in
+                    Button { m.edit(kind,row.text("id")) } label: {
+                        VStack(alignment:.leading,spacing:6) {
+                            Text(row.text("name"))
+                            Text(row.text("detail")).font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
+                }
             case "通知":
                 if m.home.rows("notices").isEmpty { Text("通知はありません") }
                 else { Button("すべて既読にする") { m.markRead() } }
