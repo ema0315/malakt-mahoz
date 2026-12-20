@@ -1,0 +1,198 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+package app.malakt.mobile
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.*
+import androidx.compose.ui.unit.*
+import org.json.JSONObject
+
+@Composable
+fun Settings(m:Mobile, source:JSONObject) {
+    val host=LocalContext.current as Main
+    val values=m.editorValues
+    val pages=source.rows("pages")
+    val groups=pages.flatMap { it.rows("sections") }
+    var page by remember {mutableStateOf<JSONObject?>(null)}
+    var section by remember {mutableStateOf<JSONObject?>(null)}
+    var search by remember {mutableStateOf("")}
+    var original by remember {mutableStateOf<Connection?>(null)}
+    var config by remember {mutableStateOf<Connection?>(null)}
+    var ready by remember {mutableStateOf(false)}
+    var remove by remember {mutableStateOf(false)}
+    var pending by remember {mutableStateOf<String?>(null)}
+    val connection=config ?: Connection()
+    val changed=config!=original || values.any { (key,value) -> source.getJSONObject("values").text(key)!=value }
+    LaunchedEffect(source) {
+        try {
+            original=m.connections.read(m.profile)
+            config=original
+            ready=true
+        } catch(e:Exception) {m.error=e.message.orEmpty()}
+    }
+
+    fun go(target:String) {
+        m.closeEditor()
+        when(target) {
+            "" -> Unit
+            "lock" -> m.background()
+            "new" -> m.selectWindow()
+            "bots","sync" -> m.navigate(target)
+            else -> m.navigate("more",target)
+        }
+    }
+    fun visit(target:String) { if(changed) pending=target else go(target) }
+    fun save(target:String="") {
+        try {
+            if(config==null && (values["AiArrange"]=="true" || values["AiTrack"]=="true")) error("設定 → AI → モデル で接続先を登録してください")
+            if(config!=original) {
+                m.connections.write(m.profile,config)
+                original=config
+            }
+            m.save(source,values.toMap()) { go(target) }
+        } catch(e:Exception) { m.error=e.message.orEmpty() }
+    }
+    fun up() {
+        when {
+            section!=null -> section=null
+            page!=null -> page=null
+            search.isNotEmpty() -> search=""
+            else -> visit("")
+        }
+    }
+    if(remove) AlertDialog(onDismissRequest={remove=false},title={Text("接続と API キーを削除しますか？")},
+        confirmButton={TextButton(onClick={remove=false;config=null;values["AiArrange"]="false";values["AiTrack"]="false"}) {Text("削除して保存を待つ")}},
+        dismissButton={TextButton(onClick={remove=false}) {Text("キャンセル")}})
+    pending?.let {target ->
+        AlertDialog(onDismissRequest={pending=null},title={Text("未保存の変更があります")},
+            confirmButton={Button(onClick={pending=null;save(target)}) {Text("保存して続ける")}},
+            dismissButton={TextButton(onClick={pending=null;go(target)}) {Text("変更を破棄")}})
+    }
+    ModalBottomSheet(onDismissRequest={if(!m.busy) up()},sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true,
+        confirmValueChange={it!=SheetValue.Hidden || (!m.busy && !changed && section==null && page==null && search.isBlank())})) {
+        BackHandler { if(!m.busy) up() }
+        Column(Modifier.fillMaxWidth().fillMaxHeight(.96f).imePadding().padding(horizontal=20.dp)) {
+            Text(section?.text("name") ?: page?.text("name") ?: "設定",style=MaterialTheme.typography.headlineSmall)
+            Text(m.profiles.text(m.profile),style=MaterialTheme.typography.labelMedium)
+            val selected=section
+            val category=page
+            val displayed=when {
+                selected!=null -> selected.rows("rows")
+                category!=null -> category.rows("sections")
+                search.isBlank() -> pages
+                else -> groups.filter { group ->
+                    (group.text("name")+" "+group.rows("rows").joinToString(" "){it.text("name")}).contains(search,true)
+                }
+            }
+            key(category,selected,search) {
+                LazyColumn(Modifier.weight(1f).testTag("settings-list"),verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(vertical=16.dp)) {
+                    if(selected==null) items(displayed) { entry ->
+                        val root=category==null && search.isBlank()
+                        OutlinedButton(onClick={if(root) page=entry else section=entry},modifier=Modifier.fillMaxWidth().testTag("setting-"+entry.text("id"))) {
+                            Text(entry.text("name"),Modifier.weight(1f))
+                            Text("›")
+                        }
+                    } else {
+                        when(selected.text("id")) {
+                            "Lock" -> item {Text("起動、プロファイルの切り替え、バックグラウンド移行時にロックし、端末の画面ロックで解除します。")}
+                            "AiBehavior" -> item {Text("自動処理を有効にすると、新しいタスクやコメント、メイン bot の指示と該当する AI ルールを設定した接続先へ送ります。")}
+                            "AiModel" -> item {
+                                Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                                    Choice("サービス",if(connection.endpoint==Connection().endpoint)"openai" else "custom",mapOf("openai" to "OpenAI","custom" to "Chat Completions 互換")) {
+                                        config=if(it=="openai")Connection() else Connection("","")
+                                    }
+                                    OutlinedTextField(connection.endpoint,{config=connection.copy(endpoint=it,token="")},label={Text("サーバーの HTTPS URL")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                                    OutlinedTextField(connection.token,{config=connection.copy(token=it)},label={Text("API キー")},visualTransformation=PasswordVisualTransformation(),
+                                        keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password),singleLine=true,modifier=Modifier.fillMaxWidth())
+                                    OutlinedTextField(connection.model,{config=connection.copy(model=it)},label={Text("モデル")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                                    Text("このプロファイル専用の接続情報です。端末内で暗号化して保存し、同期や ZIP に含めません。",style=MaterialTheme.typography.bodySmall)
+                                    if(config!=null) TextButton(onClick={remove=true}) {Text("接続と API キーを削除")}
+                                }
+                            }
+                        }
+                        items(displayed) { field ->
+                            val name=field.text("name")
+                            val id=field.text("id")
+                            if(field.text("input")!="action") Field(m,source,field)
+                            else when(id) {
+                                "LockOn" -> Row(verticalAlignment=Alignment.CenterVertically) {
+                                    Text(name,Modifier.weight(1f))
+                                    Switch(m.lockEnabled,{host.authenticate(it)})
+                                }
+                                "LockNow" -> Button(onClick={visit("lock")},enabled=m.lockEnabled) {Text(name)}
+                                "AiService","AiServer","AiModel","AiKey","AiCustom" -> Unit
+                                "AiBots" -> Column {
+                                    source.rows("fields").firstOrNull {it.text("id")=="main"}?.let {Field(m,source,it)}
+                                    Button(onClick={visit("bots")}) {Text("bot を追加・編集・会話")}
+                                }
+                                "McpKeys","McpKeyless" -> AccessPanel(m,id=="McpKeyless")
+                                "Calendar","CalDav","Reminders" -> CalendarPanel(m,name)
+                                "Keys","PaneKeys" -> Text("戻る・進む　Alt + ← / →\n設定　Ctrl + ,\n新しいウィンドウ　Ctrl + N")
+                                "Download0" -> Text("保存時に端末のファイル選択画面で指定できます。")
+                                else -> {
+                                    val destination=mapOf("AiRules" to "AI ルール","AiSchedules" to "定時タスク","AiRoutines" to "bot ルーティン",
+                                        "WorkspaceSettings" to "ワークスペース","People" to "担当者","NewWindow" to "new",
+                                        "Timer" to "タイマー","Pomodoro" to "タイマー","Export" to "インポートとエクスポート",
+                                        "Import" to "インポートとエクスポート","Devices" to "sync","AiCatchRecent" to "通知","AiCatchRules" to "AI ルール")[id]
+                                    if(destination==null) Text(name+"　PC 版で利用",style=MaterialTheme.typography.bodyMedium)
+                                    else Button(onClick={visit(destination)}) {Text(name)}
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if(page==null && section==null) OutlinedTextField(search,{search=it},label={Text("設定を検索")},singleLine=true,modifier=Modifier.fillMaxWidth())
+            Row(Modifier.fillMaxWidth().padding(vertical=10.dp),verticalAlignment=Alignment.CenterVertically) {
+                TextButton(onClick={up()},enabled=!m.busy) {Text(if(page==null && section==null)"閉じる" else "戻る")}
+                Spacer(Modifier.weight(1f))
+                if(changed) Text("未保存　")
+                Button(onClick={save()},enabled=!m.busy && ready) {Text("保存")}
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccessPanel(m:Mobile,rules:Boolean) {
+    var name by remember {mutableStateOf("")}
+    var read by remember {mutableStateOf(true)}
+    var result by remember {mutableStateOf(JSONObject())}
+    var command by remember {mutableStateOf("list")}
+    var selected by remember {mutableStateOf("")}
+    var confirm by remember {mutableStateOf(false)}
+    LaunchedEffect(command) {
+        if(command.isEmpty()) return@LaunchedEffect
+        try {
+            result=m.send(native("access").put("command",command).put("id",selected).put("read_only",read).put("name",name))
+            name=""
+        } catch(e:Exception) {m.error=e.message.orEmpty()}
+        command=""
+    }
+    if(confirm) AlertDialog(onDismissRequest={confirm=false},title={Text(if(rules)"ルールを削除しますか？" else "キーを失効させますか？")},
+        confirmButton={Button(onClick={confirm=false;command=if(rules)"remove_rule" else "revoke"}) {Text("続ける")}},
+        dismissButton={TextButton(onClick={confirm=false}) {Text("キャンセル")}})
+    Column {
+        if(result.text("secret").isNotBlank()) SelectionContainer {Text("今回のみ表示します\n"+result.text("secret"))}
+        result.rows(if(rules)"rules" else "keys").forEach { row ->
+            Text(row.text("name")+" "+row.text("masked")+if(row.optBoolean("read_only"))" 読み取り専用" else " 読み書き")
+            OutlinedButton(onClick={selected=row.text("id");confirm=true},enabled=command.isEmpty()) {Text(if(rules)"削除" else "失効")}
+        }
+        if(!rules) OutlinedTextField(name,{name=it},label={Text("名前")})
+        Row(verticalAlignment=Alignment.CenterVertically) {
+            Text("読み取り専用",Modifier.weight(1f))
+            Switch(read,{read=it})
+        }
+        Button(onClick={command=if(rules)"add_rule" else "issue"},enabled=command.isEmpty() && (rules || name.isNotBlank())) {Text(if(rules)"ルールを追加" else "発行")}
+    }
+}

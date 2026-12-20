@@ -5,6 +5,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,7 +30,7 @@ import androidx.compose.ui.unit.*
 import kotlinx.coroutines.delay
 import org.json.JSONObject
 
-private val titles = mapOf("tasks" to "タスク","bots" to "bot","sync" to "端末間同期","more" to "その他")
+val titles = mapOf("tasks" to "タスク","bots" to "bot","sync" to "端末間同期","more" to "その他")
 private val icons = listOf(Icons.AutoMirrored.Filled.List,Icons.Default.AccountBox,Icons.Default.Refresh,Icons.Default.MoreVert)
 private val status = mapOf("needs_action" to "未着手","in_process" to "進行中","completed" to "完了","cancelled" to "中止")
 private val scopes = mapOf("tasks" to "ワークスペースとタスク","bots" to "bot のみ","profile" to "両方（このプロファイル）")
@@ -48,21 +51,39 @@ fun Dashboard(m: Mobile) {
         surface=Color(0xff1c2535),secondaryContainer=Color(0xff71401a),onSecondaryContainer=Color.White)
     else lightColorScheme(primary=Color(0xff9c4100),background=Color(0xfff3f5f9),
         surface=Color.White,onSurface=ink,secondaryContainer=Color(0xffffe3cc),onSecondaryContainer=ink)
-    MaterialTheme(colorScheme=colors) {
-        BackHandler(m.form==null && (m.tab!="tasks" || m.page!="")) {
+    val look=m.home.optJSONObject("appearance") ?: JSONObject()
+    val palette=colors.copy(primary=look.color("accent",colors.primary),background=look.color(if(dark)"dark" else "light",colors.background))
+    val host=LocalContext.current as Main
+    MaterialTheme(colorScheme=palette) {
+        val zoom=(look.text("text.zoom").toFloatOrNull() ?: 100f).coerceIn(50f,200f)/100f
+        if(m.locked) {
+            Surface(Modifier.fillMaxSize()) {
+                Column(Modifier.safeDrawingPadding().padding(32.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+                    Spacer(Modifier.weight(1f))
+                    Icon(Icons.Default.Lock,null,Modifier.size(52.dp))
+                    Text("ロックされています",style=MaterialTheme.typography.headlineSmall)
+                    Spacer(Modifier.weight(1f))
+                    Button(onClick={host.authenticate(null)},modifier=Modifier.fillMaxWidth().testTag("unlock")) {Text("ロックを解除")}
+                    if(m.error.isNotBlank()) Text("端末の画面ロックを確認してください。")
+                }
+            }
+            return@MaterialTheme
+        }
+        BackHandler(m.form==null && (m.sidebar || m.phase.isNotEmpty() || m.windows[m.active].back.isNotEmpty())) {
             when {
+                m.sidebar -> m.sidebar=false
                 m.phase.isNotEmpty() -> m.cancel()
-                m.page.isNotEmpty() -> m.page = ""
-                else -> m.navigate("tasks")
+                else -> m.move(true)
             }
         }
         Scaffold(
             topBar = {
                 TopAppBar(
                     title={ Text(m.page.ifEmpty { titles.getValue(m.tab) },fontWeight=FontWeight.Bold) },
-                    navigationIcon={ if (m.page!="") IconButton(onClick={m.page=""}) { Icon(Icons.AutoMirrored.Filled.ArrowBack,"戻る") } },
-                    actions={ Text(m.profiles.text(m.profile),Modifier.widthIn(max=160.dp).padding(end=18.dp),
-                        maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelLarge) },
+                    navigationIcon={ IconButton(onClick={if(m.page!="") m.move(true) else m.sidebar=true}) {
+                        if(m.page!="") Icon(Icons.AutoMirrored.Filled.ArrowBack,"戻る") else Icon(Icons.Default.Menu,"ウィンドウ")
+                    } },
+                    actions={ Profiles(m) },
                     colors=TopAppBarDefaults.topAppBarColors(containerColor=ink,titleContentColor=Color.White,
                         actionIconContentColor=Color.White,navigationIconContentColor=Color.White)
                 )
@@ -74,16 +95,31 @@ fun Dashboard(m: Mobile) {
                 ) { Icon(Icons.Default.Add,titles.getValue(m.tab)+"を追加") }
             },
             bottomBar = {
-                NavigationBar {
+                Column {
+                    if(m.draft!=null) TextButton(onClick=m::resumeDraft,enabled=!m.busy) { Text("編集中の内容に戻る") }
+                    if(m.message.isNotEmpty()) Row(verticalAlignment=Alignment.CenterVertically) {
+                        Text(m.message,Modifier.weight(1f).padding(8.dp))
+                        TextButton(onClick={m.message=""}) {Text("閉じる")}
+                    }
+                    NavigationBar {
                     titles.keys.forEachIndexed { i, id ->
                         NavigationBarItem(selected=m.tab==id,onClick={m.navigate(id)},
                             icon={ Icon(icons[i],null) },label={Text(titles.getValue(id))},modifier=Modifier.testTag(id))
                     }
                 }
             }
+            }
         ) { insets ->
-            Box(Modifier.fillMaxSize().padding(insets).imePadding(),contentAlignment=Alignment.TopCenter) {
-                key(m.tab,m.page,m.profile) {
+            Box(Modifier.fillMaxSize().padding(insets).imePadding().pointerInput(m.tab,m.page,m.phase) {
+                var distance=0f
+                detectHorizontalDragGestures(onDragStart={distance=0f},onDragEnd={
+                    if(m.phase.isEmpty() && kotlin.math.abs(distance)>size.width*.27f) m.move(distance>0)
+                }) { _,delta -> distance+=delta }
+            },contentAlignment=Alignment.TopCenter) {
+                Scene(look,dark)
+                val system=androidx.compose.ui.platform.LocalDensity.current
+                CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides Density(system.density,system.fontScale*zoom)) {
+                key(m.tab,m.page,m.profile,m.active) {
                     when (m.tab) {
                         "tasks","bots" -> Library(m)
                         "sync" -> SyncPanel(m)
@@ -92,14 +128,16 @@ fun Dashboard(m: Mobile) {
                 }
             }
         }
-        m.form?.let { Editor(m,it) }
+        }
+        if(m.sidebar) Sidebar(m)
+        m.form?.let { if(it.text("kind")=="settings") Settings(m,it) else Editor(m,it) }
         if(m.error.isNotEmpty()) AlertDialog(onDismissRequest={m.error=""},title={Text("確認してください")},
             text={Text(m.error)},confirmButton={TextButton(onClick={m.error=""}) {Text("閉じる")}})
     }
 }
 
 @Composable
-private fun Choice(label:String, value:String, items:Map<String,String>, change:(String)->Unit) {
+fun Choice(label:String, value:String, items:Map<String,String>, change:(String)->Unit) {
     var expanded by remember { mutableStateOf(false) }
     Box {
         OutlinedButton(onClick={expanded=true},modifier=Modifier.fillMaxWidth()) {
@@ -229,58 +267,27 @@ private fun Editor(m: Mobile, form: JSONObject) {
         Row(Modifier.fillMaxWidth().padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically) {
             Text(form.text("title"),Modifier.weight(1f),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
             TextButton(onClick={m.closeEditor()},enabled=!m.busy){Text("閉じる")}
-            if(form.text("kind")!="stats") Button(onClick={m.save(form,values.toMap())},enabled=!m.busy){Text(if(chat)"送信" else "保存")}
         }
         if(chat && m.busy) LinearProgressIndicator(modifier=Modifier.fillMaxWidth())
-        LazyColumn(state=list,contentPadding=PaddingValues(20.dp),verticalArrangement=spaced,modifier=Modifier.imePadding()) {
+        Column(Modifier.imePadding().fillMaxWidth()) {
+        LazyColumn(state=list,contentPadding=PaddingValues(20.dp),verticalArrangement=spaced,modifier=Modifier.weight(1f,fill=false)) {
             if(chat) {
                 item { Text("指定した接続先に入力とこの会話の全文を送ります。bot の記憶は送りません。") }
                 form.rows("history").lastOrNull {it.text("k")=="assistant"}?.let { reply ->
                     item { OutlinedButton(onClick={m.edit("artifact",draft=reply.text("t"))}) { Text("回答からアーティファクトを作る") } }
                 }
-                items(form.strings("notes").reversed()) { message ->
-                    Card { SelectionContainer { Text(message,Modifier.fillMaxWidth().padding(14.dp)) } }
-                }
+                item { Transcript(form) }
             }
             items(form.rows("fields").filter { field ->
                 when (field.text("id")) {
+                    "message" -> !chat
                     "parts" -> values["format"]=="composed"
                     "weekdays" -> values["repeat"]=="week"
                     "every","from","at" -> !values["repeat"].isNullOrEmpty()
                     else -> true
                 }
             },key={it.text("id")}) { field ->
-                val id=field.text("id")
-                val value=values[id].orEmpty()
-                val label=field.text("name")
-                val options=field.rows("choices").associate { it.text("id") to it.text("name") }
-                when (val input=field.text("input")) {
-                    "choice" -> Choice(label,value,options) {values[id]=it}
-                    "toggle" -> Column {
-                        Row(verticalAlignment=Alignment.CenterVertically) {
-                            Text(label,Modifier.weight(1f))
-                            Switch(value=="true",{values[id]=it.toString()})
-                        }
-                        if(chat && value=="true") Text(form.text(if(id=="include")"instructions" else "rules"))
-                    }
-                    "secret" -> OutlinedTextField(value,{values[id]=it},label={Text(label)},singleLine=true,
-                        modifier=Modifier.fillMaxWidth(),visualTransformation=PasswordVisualTransformation(),
-                        keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password))
-                    "multi" -> Column {
-                        Text(label)
-                        val selected=value.split(',').filter(String::isNotEmpty)
-                        options.forEach { (key,name) ->
-                            Row(verticalAlignment=Alignment.CenterVertically) {
-                                Checkbox(key in selected,{values[id]=(if(it)selected+key else selected-key).joinToString(",")})
-                                Text(name)
-                            }
-                        }
-                    }
-                    else -> OutlinedTextField(value,{values[id]=it},enabled=!m.busy,label={Text(label)},modifier=Modifier.fillMaxWidth().testTag("input-$id"),
-                        minLines=if(input=="area")3 else 1,singleLine=input!="area",
-                        placeholder=if(input=="date")({Text("明日、または YYYY-MM-DD HH:mm")}) else null,
-                        keyboardOptions=KeyboardOptions(keyboardType=if(input=="number")KeyboardType.Number else KeyboardType.Text))
-                }
+                Field(m,form,field)
             }
             if(artifact) {
                 item {
@@ -303,6 +310,15 @@ private fun Editor(m: Mobile, form: JSONObject) {
             if(form.text("kind")=="task" && form.optJSONArray("notes")?.length()!=0) item { Text("コメントと履歴",fontWeight=FontWeight.SemiBold) }
             if(!chat) items(form.strings("notes")) { SelectionContainer { Text(it,style=MaterialTheme.typography.bodyMedium) } }
         }
+        if(form.text("kind")!="stats") Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically) {
+            if(chat) OutlinedTextField(values["message"].orEmpty(),{values["message"]=it},label={Text("メッセージ")},maxLines=4,modifier=Modifier.weight(1f))
+            else {
+                if(!saved) TextButton(onClick=m::keepDraft,enabled=!m.busy) {Text("後で続ける")}
+                Spacer(Modifier.weight(1f))
+            }
+            Button(onClick={m.save(form,values.toMap())},enabled=!m.busy) {Text(if(chat)"送信" else "保存")}
+        }
+        }
     }
 }
 
@@ -316,7 +332,7 @@ private fun Tools(m: Mobile) {
                 item { Button(onClick={m.edit("settings")},modifier=Modifier.fillMaxWidth().testTag("settings")) { Text("設定") } }
                 item { OutlinedButton(onClick={m.edit("stats")},modifier=Modifier.fillMaxWidth()) {Text("統計")} }
                 items(listOf("プロファイル","ワークスペース","担当者","アーティファクト","タイマー","通知","定時タスク","bot ルーティン","AI ルール","インポートとエクスポート")) { name ->
-                    Card(onClick={m.page=name},colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)) {
+                    Card(onClick={m.navigate("more",name)},colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)) {
                         ListItem(headlineContent={Text(name)},trailingContent={Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight,null)})
                     }
                 }
@@ -475,3 +491,45 @@ private fun SyncPanel(m: Mobile) {
         }
     }
 }
+
+@Composable
+fun Field(m:Mobile,form:JSONObject,field:JSONObject) {
+    val values=m.editorValues
+    val chat=form.text("kind")=="chat"
+    val id=field.text("id")
+                val value=values[id].orEmpty()
+                val label=field.text("name")
+                val options=field.rows("choices").associate { it.text("id") to it.text("name") }
+                when (val input=field.text("input")) {
+                    "preset" -> ThemeStrip(values,field.rows("choices"))
+                    "range" -> Column {
+                        Text("$label　$value")
+                        Slider(value.toFloatOrNull() ?: 0f,{values[id]=it.toInt().toString()},valueRange=0f..field.rows("choices").first().getInt("max").toFloat())
+                    }
+                    "choice" -> Choice(label,value,options) {values[id]=it}
+                    "toggle" -> Column {
+                        Row(verticalAlignment=Alignment.CenterVertically) {
+                            Text(label,Modifier.weight(1f))
+                            Switch(value=="true",{values[id]=it.toString()})
+                        }
+                        if(chat && value=="true") Text(form.text(if(id=="include")"instructions" else "rules"))
+                    }
+                    "secret" -> OutlinedTextField(value,{values[id]=it},label={Text(label)},singleLine=true,
+                        modifier=Modifier.fillMaxWidth(),visualTransformation=PasswordVisualTransformation(),
+                        keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password))
+                    "multi" -> Column {
+                        Text(label)
+                        val selected=value.split(',').filter(String::isNotEmpty)
+                        options.forEach { (key,name) ->
+                            Row(verticalAlignment=Alignment.CenterVertically) {
+                                Checkbox(key in selected,{values[id]=(if(it)selected+key else selected-key).joinToString(",")})
+                                Text(name)
+                            }
+                        }
+                    }
+                    else -> OutlinedTextField(value,{values[id]=it},enabled=!m.busy,label={Text(label)},modifier=Modifier.fillMaxWidth().testTag("input-$id"),
+                        minLines=if(input=="area")3 else 1,singleLine=input!="area",
+                        placeholder=if(input=="date")({Text("明日、または YYYY-MM-DD HH:mm")}) else null,
+                        keyboardOptions=KeyboardOptions(keyboardType=if(input=="number")KeyboardType.Number else KeyboardType.Text))
+                }
+ }

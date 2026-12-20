@@ -14,7 +14,7 @@ enum NavigationTest {
     }
 
     private static func list(in view:UIView) -> UICollectionView? {
-        if let v = view as? UICollectionView, v.numberOfSections > 0 && v.contentSize.height > 300 { return v }
+        if let v = view as? UICollectionView, v.accessibilityIdentifier == "other-menu", v.numberOfSections > 0 && v.contentSize.height > 300 { return v }
         for child in view.subviews { if let v = list(in:child) { return v } }
         return nil
     }
@@ -164,6 +164,7 @@ enum NavigationTest {
         await capture("05")
         guard let root = window.rootViewController else { fail() }
         root.additionalSafeAreaInsets.top = 140
+        try? await Task.sleep(nanoseconds:700_000_000)
         await waitFor("scrollable menu") {
             guard let menu = list(in:window), menu.contentSize.height > menu.bounds.height,
                   let bar = control("more",in:window) else { return false }
@@ -176,6 +177,7 @@ enum NavigationTest {
             let box = cell.convert(cell.bounds,to:window)
             let top = bar.convert(bar.bounds,to:window).minY
             guard let hit = window.hitTest(CGPoint(x:box.midX,y:box.midY),with:nil) else {return false}
+            print("Menu",menu.bounds,menu.contentSize,box,top,hit.isDescendant(of:cell))
             return box.maxY <= top && (hit === cell || hit.isDescendant(of:cell))
         }
         await capture("05-bottom")

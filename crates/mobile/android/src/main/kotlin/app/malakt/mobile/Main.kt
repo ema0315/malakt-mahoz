@@ -1,6 +1,9 @@
 package app.malakt.mobile
 
 import android.app.Application
+import android.app.KeyguardManager
+import android.view.WindowManager
+import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -26,16 +29,52 @@ class Main : ComponentActivity() {
 
     private val client by viewModels<Mobile>()
 
+    private val verify = registerForActivityResult(StartActivityForResult()) { result ->
+        client.verified(result.resultCode==RESULT_OK)
+    }
+
+    fun authenticate(enable:Boolean?) {
+        val manager=getSystemService(KeyguardManager::class.java)
+        val request=manager.createConfirmDeviceCredentialIntent("Malakt Mahoz","本人確認を行います")
+        if(request==null || !manager.isDeviceSecure) {
+            client.error="端末の画面ロックを設定してからお試しください"
+            return
+        }
+        client.authentication=client.profile to enable
+        verify.launch(request)
+    }
+
+    override fun onKeyDown(keyCode:Int,event:android.view.KeyEvent):Boolean {
+        if(!client.locked && client.form==null) {
+            if(event.isAltPressed && keyCode in listOf(21,22)) { client.move(keyCode==21);return true }
+            if(event.isCtrlPressed && keyCode==android.view.KeyEvent.KEYCODE_N) { client.selectWindow();return true }
+            if(event.isCtrlPressed && keyCode==android.view.KeyEvent.KEYCODE_COMMA) { client.edit("settings");return true }
+        }
+        return super.onKeyDown(keyCode,event)
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        client.resetTimer()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(statusBarStyle=androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
-        setContent { Dashboard(client) }
+        setContent {
+            val protect=client.lockEnabled || client.locked || client.form?.text("kind") in listOf("settings","chat")
+            SideEffect {
+                val flag=WindowManager.LayoutParams.FLAG_SECURE
+                if(protect) window.addFlags(flag) else window.clearFlags(flag)
+            }
+            Dashboard(client)
+        }
     }
 
     override fun onStop() {
         if (!isChangingConfigurations) {
             client.cancel()
-            if (client.form?.text("kind")=="chat") client.closeEditor()
+            client.background()
         }
         super.onStop()
     }
@@ -59,6 +98,18 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     private val gate = Mutex()
     var profiles by mutableStateOf(JSONObject(prefs.getString("names", "{}")!!).put("data","標準"))
     var profile by mutableStateOf(prefs.getString("current","data")!!)
+    val connections=Connections(prefs)
+    var lockEnabled by mutableStateOf(prefs.getBoolean("lock.$profile",false))
+        private set
+    var locked by mutableStateOf(lockEnabled)
+        private set
+    var authentication:Pair<String,Boolean?>?=null
+    private var timer:Job?=null
+    var message by mutableStateOf("")
+    var draft by mutableStateOf<Pair<JSONObject, Map<String,String>>?>(null)
+    val windows=mutableStateListOf(WorkWindow())
+    var active by mutableIntStateOf(0)
+    var sidebar by mutableStateOf(false)
     var tab by mutableStateOf("tasks")
     var page by mutableStateOf("")
     var home by mutableStateOf(JSONObject())
@@ -85,9 +136,56 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     private var session = 0
     private var poller: Job? = null
 
-    init { refresh() }
+    init { if(!locked) refresh() }
 
-    private suspend fun send(request: JSONObject, target: String = profile): JSONObject {
+    fun verified(ok:Boolean) {
+        val request=authentication ?: return
+        authentication=null
+        if(!ok || request.first!=profile) return
+        request.second?.let {
+            if(!prefs.edit().putBoolean("lock.$profile",it).commit()) {
+                error="ロックの変更を保存できませんでした"
+                return
+            }
+            lockEnabled=it
+        }
+        locked=false
+        resetTimer()
+        refresh()
+    }
+
+    fun background() {
+        if(form?.text("kind")=="chat") editorValues["token"]=""
+        if(lockEnabled) {
+            timer?.cancel()
+            sidebar=false
+            locked=true
+            cancel()
+        }
+    }
+
+    fun resetTimer() {
+        timer?.cancel()
+        val minutes=home.text("autoLock").toLongOrNull() ?: return
+        if(lockEnabled && !locked && minutes>0) timer=viewModelScope.launch {
+            delay(minutes*60000L)
+            background()
+        }
+    }
+
+    fun keepDraft() {
+        val current=form ?: return
+        draft=current to editorValues.filterKeys {it!="token"}
+        closeEditor()
+    }
+
+    fun resumeDraft() {
+        val (saved,values)=draft ?: return
+        openEditor(saved)
+        editorValues.putAll(values)
+    }
+
+    suspend fun send(request: JSONObject, target: String = profile): JSONObject {
         val path = File(files, "$target.sqlite3").absolutePath
         return gate.withLock {
             withContext(Dispatchers.IO) {
@@ -99,7 +197,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     }
 
     private fun perform(block: suspend () -> Unit) {
-        if (busy) return
+        if (busy || locked) return
         busy = true
         error = ""
         viewModelScope.launch {
@@ -119,19 +217,57 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun load() {
+        val timeout=home.text("autoLock")
         home = send(native("home").put("query",query).put("filter",filter).put("order",order).put("workspace",workspace))
+        if(timeout!=home.text("autoLock")) resetTimer()
     }
 
     fun refresh() {
         if (busy) refreshPending = true
         else perform { load() }
     }
-    fun navigate(next: String) {
-        if (busy || form != null || next == tab) return
-        if (tab == "sync") cancel()
-        tab = next
-        page = ""
+    private fun snapshot()=windows[active].copy(current=Location(tab,page),workspace=workspace,query=query,filter=filter,order=order)
+
+    private fun show(state:WorkWindow) {
+        if(tab=="sync") cancel()
+        windows[active]=state
+        tab=state.current.tab
+        page=state.current.page
+        workspace=state.workspace
+        filter=state.filter
+        query=state.query
+        order=state.order
         refresh()
+    }
+
+    fun navigate(next:String, detail:String="") {
+        if(busy || locked || form!=null) return
+        val old=snapshot()
+        val target=Location(next,detail)
+        if(target!=old.current) show(old.copy(current=target,back=old.back+old.current,ahead=emptyList()))
+    }
+
+    fun move(back:Boolean) {
+        if(locked || busy || form!=null) return
+        val old=snapshot()
+        if(back && old.back.isNotEmpty()) show(old.copy(current=old.back.last(),back=old.back.dropLast(1),ahead=old.ahead+old.current))
+        if(!back && old.ahead.isNotEmpty()) show(old.copy(current=old.ahead.last(),back=old.back+old.current,ahead=old.ahead.dropLast(1)))
+    }
+
+    fun selectWindow(index:Int=windows.size) {
+        if(busy || locked || form!=null) return
+        windows[active]=snapshot()
+        if(index==windows.size) windows.add(WorkWindow())
+        active=index
+        sidebar=false
+        show(windows[active])
+    }
+
+    fun closeWindow(index:Int) {
+        if(busy || windows.size<2) return
+        if(index==active) selectWindow(if(index==0) 1 else index-1)
+        windows.removeAt(index)
+        if(index<active) active--
     }
 
     fun closeEditor() {
@@ -144,6 +280,10 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         val fields=source.getJSONObject("values")
         editorValues.clear()
         fields.keys().forEach { editorValues[it]=fields.text(it) }
+        if(source.text("kind")=="chat") connections.read(profile)?.let {
+            editorValues["endpoint"]=it.endpoint
+            editorValues["model"]=it.model
+        }
         form=source
     }
 
@@ -159,9 +299,13 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         openEditor(send(native("conversation").put("bot",bot).put("id",id).put("routine",routine).put("workspace",workspace)))
     }
 
-    fun save(source: JSONObject, fields: Map<String,String>) = perform {
+    fun save(source: JSONObject, fields: Map<String,String>, then:(()->Unit)?=null) = perform {
         if (source.text("kind")=="chat") {
-            val reply=send(native("ask").put("original",source).put("values",JSONObject(fields)))
+            val payload=JSONObject(fields)
+            connections.read(profile)?.let {
+                if(payload.text("endpoint")==it.endpoint && payload.text("token").isEmpty()) payload.put("token",it.token)
+            }
+            val reply=send(native("ask").put("original",source).put("values",payload))
             if (form===source) {
                 editorValues["message"]=""
                 editorValues["policy"]="false"
@@ -174,8 +318,29 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         val result = send(native("save").put("kind",kind).put("id",source.opt("id"))
             .put("original",source.getJSONObject("values")).put("values",JSONObject(fields)))
         if (kind=="workspace" && tab=="tasks") workspace = result.text("id")
+        if(draft?.first===source) draft=null
         closeEditor()
         load()
+        if(then!=null) viewModelScope.launch { yield(); if(!locked) then() }
+        if(kind=="task") {
+            val comment=source.text("id").isNotEmpty()
+            if(home.optBoolean(if(comment) "track" else "arrange") && (!comment || !fields["comment"].isNullOrBlank()))
+                organize(result.text("id"),comment,profile)
+        }
+    }
+
+    private fun organize(id:String,comment:Boolean,target:String)=viewModelScope.launch {
+        message="保存済み · "+home.text("mainBot")+" が処理中"
+        try {
+            val connection=connections.read(target) ?: error("設定 → AI → モデル で接続先を登録してください")
+            val result=send(native("arrange").put("id",id).put("comment",comment).put("values",connection.json()),target)
+            if(target==profile) {
+                message=result.text("bot")+if(result.optBoolean("changed")) " がタスクを更新しました" else " が確認しました。変更はありません"
+                refresh()
+            }
+        } catch(e:Exception) {
+            if(target==profile) message="タスクは保存済みです。"+e.message.orEmpty()
+        }
     }
 
     fun toggle(row: JSONObject) = perform {
@@ -194,8 +359,17 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         val snapshot = send(native("home"),key)
         prefs.edit().putString("names",newNames.toString()).putString("current",key).apply()
         profiles = newNames
+        if(tab=="sync") cancel()
+        lockEnabled=prefs.getBoolean("lock.$key",false)
+        locked=lockEnabled
         profile = key
+        draft=null
+        message=""
+        active=0
+        windows.clear()
+        windows.add(WorkWindow())
         home = snapshot
+        resetTimer()
         workspace = ""
         query = ""
         order = ""

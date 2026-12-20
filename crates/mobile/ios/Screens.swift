@@ -51,6 +51,7 @@ struct MobileRoot: View {
             switch route.tab {
             case "tasks","bots": Library(m:m,tab:route.tab)
             case "sync": SyncPanel(m:m)
+            case "more" where route.page.isEmpty: MenuList(m:m)
             default: Tools(m:m,page:route.page,preview:preview)
             }
         }.id(route.tab+route.page+m.profile+String(m.active))
@@ -75,7 +76,7 @@ struct MobileRoot: View {
                     .offset(x:m.movingBack ? x : -0.26*x)
                     .opacity(reduceMotion ? 1-m.progress : 1)
                     .zIndex(1)
-            }.clipped()
+            }.frame(width:geo.size.width,height:geo.size.height).clipped()
         }
     }
 
@@ -113,7 +114,7 @@ struct MobileRoot: View {
             }
             .padding(.bottom,GlassNavigation.clearance)
             .background(Wallpaper(look:look))
-            .navigationTitle(m.location.title)
+            .navigationTitle(m.location.title).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement:.navigationBarLeading) {
                     if !m.page.isEmpty {
@@ -487,9 +488,6 @@ private struct Tools: View {
     let preview:Bool
     @State private var name = ""
     @State private var importing = false
-    private let pages = ["プロファイル","ワークスペース","担当者","アーティファクト","タイマー","通知","定時タスク","bot ルーティン","AI ルール","インポートとエクスポート"]
-    private let icons = ["person.crop.circle","folder","person.2","doc.richtext","timer","bell","calendar.badge.clock","clock.arrow.circlepath","list.bullet.rectangle","archivebox"]
-
     var body: some View {
         List {
             switch page {
@@ -547,12 +545,7 @@ private struct Tools: View {
                     Text("書き出す ZIP は暗号化されません。添付や bot の記憶など機密情報を含む場合があります。安全な場所に保管してください。")
                     Button("このプロファイルを書き出す") { m.export() }
                 }
-            default:
-                Button { m.edit("settings") } label: { Label("設定",systemImage:"gearshape") }
-                Button { m.edit("stats") } label: { Label("統計",systemImage:"chart.bar") }
-                ForEach(pages.indices,id:\.self) { i in
-                    Button { m.go(Location(tab:"more",page:pages[i])) } label: { Label(pages[i],systemImage:icons[i]) }
-                }
+            default: EmptyView()
             }
         }.task {
             guard !preview, page == "タイマー" else { return }

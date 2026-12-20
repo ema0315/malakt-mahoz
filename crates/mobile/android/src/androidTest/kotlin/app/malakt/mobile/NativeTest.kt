@@ -120,6 +120,28 @@ class NativeTest {
         capture(4)
         tap("settings")
         capture(5)
+        val model=ViewModelProvider(ui.activity)[Mobile::class.java]
+        val categories=model.form!!.rows("pages")
+        assertEquals(11,categories.size)
+        assertEquals(34,categories.sumOf {it.rows("sections").size})
+        fun openSetting(id:String) {
+            ui.onNodeWithTag("settings-list").performScrollToNode(hasTestTag("setting-"+id))
+            tap("setting-"+id)
+        }
+        openSetting("Ai")
+        openSetting("AiBots")
+        ui.onNodeWithText("bot を追加・編集・会話").assertExists()
+        ui.onNodeWithText("戻る").performClick()
+        ready()
+        openSetting("AiModel")
+        ui.onNodeWithText("API キー").assertExists()
+        ui.onNodeWithText("戻る").performClick()
+        ready()
+        ui.onNodeWithText("戻る").performClick()
+        ready()
+        openSetting("Security")
+        openSetting("Lock")
+        ui.onNodeWithText("今すぐロック").performScrollTo().assertIsNotEnabled()
         ui.onNodeWithText("保存").performClick()
         ready()
         ui.onNodeWithText("統計").performClick()
@@ -180,6 +202,36 @@ class NativeTest {
         ready()
         tap("tasks")
         ui.onNodeWithTag("complete").assertIsOn()
-        ui.runOnIdle { assertEquals("",ViewModelProvider(ui.activity)[Mobile::class.java].error) }
+        ui.runOnIdle {
+            assertEquals("",model.error)
+            model.selectWindow()
+        }
+        ready()
+        ui.runOnIdle {
+            assertEquals(2,model.windows.size)
+            assertEquals("",model.workspace)
+            model.selectWindow(0)
+        }
+        ready()
+        ui.runOnIdle {
+            assertTrue(model.workspace.isNotEmpty())
+            val config=Connection(model="78m3bwh",token="3k9xb64")
+            model.connections.write("f71am6",config)
+            assertEquals(config,model.connections.read("f71am6"))
+            assertNull(model.connections.read("y7q352"))
+            model.connections.write("f71am6",null)
+            model.authentication=model.profile to true
+            model.verified(true)
+            model.background()
+        }
+        ready()
+        ui.onNodeWithTag("unlock").assertExists()
+        ui.onNodeWithTag("complete").assertDoesNotExist()
+        ui.runOnIdle {
+            model.authentication=model.profile to false
+            model.verified(true)
+        }
+        ready()
+        ui.onNodeWithTag("complete").assertIsOn()
     }
 }
