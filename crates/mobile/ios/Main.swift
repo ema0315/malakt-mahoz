@@ -387,13 +387,17 @@ final class Mobile: ObservableObject {
 }
 
 @main
-final class App: UIResponder, UIApplicationDelegate {
-    var window: UIWindow?
-    let model = Mobile()
+final class App: UIResponder, UIApplicationDelegate {}
 
-    func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+@objc(MalaktSceneDelegate)
+final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
+    private let model = Mobile()
+
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
+        guard let windowScene = scene as? UIWindowScene else { return }
         let root = UIHostingController(rootView: MobileRoot(m:model))
-        let window = UIWindow(frame: UIScreen.main.bounds)
+        let window = UIWindow(windowScene: windowScene)
         window.rootViewController = root
         self.window = window
         model.window = window
@@ -405,10 +409,9 @@ final class App: UIResponder, UIApplicationDelegate {
         #if NAVIGATION_TEST
         Task { await NavigationTest.run(window: window, m: model) }
         #endif
-        return true
     }
 
-    func applicationDidEnterBackground(_ application: UIApplication) {
+    func sceneDidEnterBackground(_ scene: UIScene) {
         model.cancel()
         if model.form?.source.text("kind") == "chat" { model.form = nil }
     }

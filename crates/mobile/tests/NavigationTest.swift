@@ -99,6 +99,11 @@ enum NavigationTest {
             fflush(stdout)
             await idle()
         }
+        await waitFor("foreground scene") {
+            guard let scene = window.windowScene, let delegate = scene.delegate as? SceneDelegate else { return false }
+            return scene.activationState == .foregroundActive && delegate.window === window &&
+                window.isKeyWindow && window.rootViewController?.viewIfLoaded?.window === window
+        }
         await idle()
         m.choose(nil,"k6cs3n")
         await idle()
