@@ -1,5 +1,6 @@
 mod native;
 mod pair;
+mod terminal;
 
 use anyhow::{bail, ensure, Context, Result};
 use malakt_core::{
@@ -19,6 +20,16 @@ enum Request {
     Native {
         #[serde(flatten)]
         action: native::Action,
+    },
+    Terminal {
+        address: String,
+        user: String,
+        password: String,
+        fingerprint: String,
+    },
+    Screen {
+        input: Option<String>,
+        offset: Option<usize>,
     },
     List,
     Workspace {
@@ -62,6 +73,7 @@ enum Stage {
     Pairing(Pair, Option<String>),
     Sending(Pair, Packet),
     Reviewing(Review),
+    Terminal(terminal::Terminal),
 }
 
 pub struct Client {
@@ -110,6 +122,22 @@ impl Client {
         ensure!(lock::allows_outside(s, now_ms() / 1000)?, "ロック中です");
         match request {
             Request::Native { action } => return action.run(s),
+            Request::Terminal {
+                address,
+                user,
+                password,
+                fingerprint,
+            } => {
+                let shell = terminal::Terminal::open(&address, user, password, fingerprint)?;
+                self.stage = Stage::Terminal(shell);
+                return Ok(json!({}));
+            }
+            Request::Screen { input, offset } => {
+                let Stage::Terminal(shell) = &self.stage else {
+                    bail!("接続していません")
+                };
+                return shell.view(input, offset.unwrap_or_default());
+            }
             Request::List => {}
             Request::Workspace { name } => {
                 s.create_workspace(None, &name)?;

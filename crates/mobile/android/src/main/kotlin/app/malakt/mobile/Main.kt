@@ -33,7 +33,10 @@ class Main : ComponentActivity() {
     }
 
     override fun onStop() {
-        if (!isChangingConfigurations) client.cancel()
+        if (!isChangingConfigurations) {
+            client.cancel()
+            if (client.page=="ターミナル") client.back()
+        }
         super.onStop()
     }
 }
@@ -58,6 +61,9 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     var profile by mutableStateOf(prefs.getString("current","data")!!)
     var tab by mutableStateOf("tasks")
     var page by mutableStateOf("")
+    var terminal by mutableStateOf(false)
+    var screen by mutableStateOf(JSONObject())
+    private var offset = 0
     var home by mutableStateOf(JSONObject())
     var form by mutableStateOf<JSONObject?>(null)
     var error by mutableStateOf("")
@@ -75,6 +81,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     var changes by mutableStateOf(emptyList<JSONObject>())
     val choices = mutableStateMapOf<Int, Boolean>()
     var clock by mutableStateOf(JSONObject())
+    private var refreshPending = false
     private var session = 0
     private var poller: Job? = null
 
@@ -99,9 +106,15 @@ class Mobile(app: Application) : AndroidViewModel(app) {
             try { block() }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) {
-                if (phase.isNotEmpty()) cancel()
+                if (phase.isNotEmpty() || terminal) cancel()
                 error = failure.message ?: "操作できませんでした"
-            } finally { busy = false }
+            } finally {
+                busy = false
+                if (refreshPending) {
+                    refreshPending = false
+                    if (error.isEmpty()) refresh()
+                }
+            }
         }
     }
 
@@ -109,10 +122,13 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         home = send(native("home").put("query",query).put("filter",filter).put("order",order).put("workspace",workspace))
     }
 
-    fun refresh() = perform { load() }
+    fun refresh() {
+        if (busy) refreshPending = true
+        else perform { load() }
+    }
     fun navigate(next: String) {
         if (busy || form != null || next == tab) return
-        if (tab == "sync") cancel()
+        if (tab == "sync" || terminal) cancel()
         tab = next
         page = ""
         refresh()
@@ -264,6 +280,50 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun back() {
+        if (terminal) cancel()
+        page=""
+    }
+
+    fun ssh(host: String, user: String, secret: String, key: String) = perform {
+        val generation = ++session
+        terminal=true
+        send(pair("terminal").put("address",host.trim()).put("user",user.trim())
+            .put("password",secret).put("fingerprint",key.trim()))
+        if (generation!=session) return@perform
+        poller = viewModelScope.launch {
+            while(generation==session) {
+                readScreen(generation,null)
+                delay(150)
+            }
+        }
+    }
+
+    fun type(input: String) {
+        if (!terminal || !screen.optBoolean("ready")) return
+        offset=0
+        val generation=session
+        viewModelScope.launch { readScreen(generation,input) }
+    }
+
+    fun scroll(rows: Int) {
+        offset=(offset+rows).coerceIn(0,screen.optInt("history"))
+    }
+
+    private suspend fun readScreen(generation: Int, input: String?) {
+        if(generation!=session) return
+        try {
+            val output=send(pair("screen").put("input",input).put("offset",offset))
+            if(generation==session) screen=output
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) {
+            if(generation==session) {
+                cancel()
+                error=failure.message ?: "接続が終了しました"
+            }
+        }
+    }
+
     fun cancel() {
         session++
         poller?.cancel()
@@ -273,6 +333,9 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         address = ""
         changes = emptyList()
         choices.clear()
-        if (tab=="sync") viewModelScope.launch { runCatching { send(pair("cancel")) } }
+        if (tab=="sync" || terminal) viewModelScope.launch { runCatching { send(pair("cancel")) } }
+        terminal=false
+        screen=JSONObject()
+        offset=0
     }
 }

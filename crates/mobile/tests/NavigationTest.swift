@@ -18,6 +18,12 @@ enum NavigationTest {
         return hit === button || hit.isDescendant(of: button)
     }
 
+    private static func fail(_ line: Int = #line) -> Never {
+        print("Navigation test stopped at line \(line)")
+        fflush(stdout)
+        exit(1)
+    }
+
     private static func waitFor(_ label: String, _ check: () async -> Bool) async {
         for _ in 0..<100 {
             if await check() { return }
@@ -29,7 +35,11 @@ enum NavigationTest {
 
     static func run(window: UIWindow, m: Mobile) async {
         func idle() async {
-            await waitFor("ready") { !m.busy && m.error.isEmpty }
+            await waitFor("ready") { !m.busy }
+            if !m.error.isEmpty {
+                print(m.error)
+                fail()
+            }
         }
         func tap(_ id: String) async {
             await idle()
@@ -42,7 +52,9 @@ enum NavigationTest {
         }
         func expect(_ id: String, title: String? = nil) async {
             await waitFor(id) {
-                guard m.tab == id, m.form?.source.text("title") == title,
+                let shown = window.rootViewController?.presentedViewController
+                guard (shown != nil) == (title != nil), shown?.isBeingPresented != true,
+                      shown?.isBeingDismissed != true, m.tab == id, m.form?.source.text("title") == title,
                       let add = control("add", in:window) else { return false }
                 for tab in ["tasks", "bots", "sync", "more"] {
                     guard let button = control(tab, in:window),
@@ -54,7 +66,8 @@ enum NavigationTest {
         }
         func save(_ changes: [String:String]) async {
             await idle()
-            guard let edit = m.form else { exit(1) }
+            guard let edit = m.form else { fail() }
+            await expect(m.tab,title:edit.source.text("title"))
             m.save(edit,edit.values.merging(changes) { _, v in v })
             await idle()
             await expect(m.tab)
@@ -66,7 +79,11 @@ enum NavigationTest {
             let image = UIGraphicsImageRenderer(bounds:window.bounds).image { _ in
                 window.drawHierarchy(in:window.bounds, afterScreenUpdates:true)
             }
-            try? image.pngData()?.write(to:url)
+            guard let bytes = image.pngData() else { fail() }
+            do { try bytes.write(to:url) } catch { fail() }
+            print("Captured \(name)")
+            fflush(stdout)
+            await idle()
         }
         await idle()
         m.choose(nil,"k6cs3n")
@@ -81,7 +98,13 @@ enum NavigationTest {
         await expect("tasks",title:"タスクを追加")
         await save(["title":"吾輩は猫である。","description":"名前はまだ無い。","status":"in_process"])
         guard let task = m.home.rows("tasks").first, task.text("workspace") == m.workspace,
-              task.text("title") == "吾輩は猫である。" else { exit(1) }
+              task.text("title") == "吾輩は猫である。" else { fail() }
+        m.workspace = "unfiled"
+        m.refresh()
+        m.workspace = task.text("workspace")
+        m.refresh()
+        await idle()
+        guard m.home.rows("tasks").first?.text("id") == task.text("id") else { fail() }
         await capture("01")
         m.edit("task",task.text("id"))
         await idle()
@@ -94,14 +117,14 @@ enum NavigationTest {
         await tap("add")
         await expect("bots",title:"botを追加")
         await save(["name":"5bep7f","instructions":"吾輩は猫である。"])
-        guard m.home.rows("bots").contains(where: { $0.text("name") == "5bep7f" }) else { exit(1) }
+        guard m.home.rows("bots").contains(where: { $0.text("name") == "5bep7f" }) else { fail() }
         await capture("03")
         await tap("sync")
         await expect("sync")
         m.scope = "bots"
         await tap("sync")
         m.navigate("add")
-        guard m.scope == "bots" && m.form == nil else { exit(1) }
+        guard m.scope == "bots" && m.form == nil else { fail() }
         await capture("04")
         await tap("more")
         await expect("more")
@@ -113,15 +136,18 @@ enum NavigationTest {
         await save(["theme":"light"])
         m.page = "タイマー"
         await capture("07")
+        m.page = "ターミナル"
+        await capture("08")
         m.page = ""
+        await idle()
         m.choose(nil,"em4sq9")
         await idle()
-        guard m.home.rows("tasks").isEmpty else { exit(1) }
+        guard m.home.rows("tasks").isEmpty else { fail() }
         m.choose(key,"k6cs3n")
         await idle()
         await expect("tasks")
-        guard m.home.rows("tasks").first?.text("status") == "completed", m.home.text("theme") == "light" else { exit(1) }
-        await capture("08")
+        guard m.home.rows("tasks").first?.text("status") == "completed", m.home.text("theme") == "light" else { fail() }
+        await capture("09")
         print("Navigation test passed")
         exit(0)
     }

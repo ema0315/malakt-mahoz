@@ -1,8 +1,14 @@
 use malakt_core::{
-    bots::BotPatch,
+    alert,
+    bots::{BotPatch, Motion},
     estimate, history, lock, now_ms, pomodoro,
+    prefs::StatsPref,
     prefs::{NewAssignee, NewDue, TaskPref, WorkspacePref},
-    timer, view, when, Error, Result, Scope, Status, Store, TaskDraft, TaskFilter,
+    repeat::{Rule, Unit},
+    timer,
+    timing::{self, Basis, EndBasis, Period, StartBasis, WeekStart},
+    view, when, DueRule, Error, Result, Role, Roles, Scope, Status, Store, TaskDefaults, TaskDraft,
+    TaskFilter,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -65,6 +71,7 @@ pub enum Kind {
     Person,
     Settings,
     Focus,
+    Stats,
 }
 
 fn invalid(message: &str) -> Error {
@@ -89,6 +96,7 @@ impl Action {
                     Some("unfiled") => Scope::Unfiled,
                     Some(id) => Scope::Workspace(id),
                 };
+                s.sweep_repeats(&view::now())?;
                 let mut tasks = s.tasks(
                     scope,
                     &TaskFilter {
@@ -141,6 +149,7 @@ impl Action {
                     .map(|w| option(&w.id, &w.name))
                     .collect();
                 let people: Vec<_> = s.people()?.iter().map(|p| option(&p.id, &p.name)).collect();
+                s.sweep_due_alerts(now_ms() / 1000)?;
                 let notices: Vec<_> = s
                     .notices(50)?
                     .iter()
@@ -161,6 +170,9 @@ impl Action {
                 original,
                 values,
             } => lock::write_while_unlocked(s, |s| {
+                if kind == Kind::Stats {
+                    return Err(invalid("統計は読み取り専用です"));
+                }
                 let current = form(s, kind, id.as_deref(), None, false)?;
                 if (id.is_some() || matches!(kind, Kind::Settings | Kind::Focus))
                     && current.values != original
@@ -256,6 +268,25 @@ impl Form {
     fn choice(&mut self, key: &str, label: &str, value: impl ToString, choices: Vec<Value>) {
         self.add(key, label, value, "choice", choices);
     }
+    fn basis(&mut self, value: Option<Basis>, inherit: bool) {
+        let mut options = Vec::new();
+        if inherit {
+            options.push(option("", "上位の設定を使う"));
+        }
+        for start in StartBasis::ALL {
+            for end in EndBasis::ALL {
+                let choice = Basis::new(start, end);
+                options.push(option(&choice.code(), &choice.label()));
+            }
+        }
+        self.choice(
+            "basis",
+            "所要時間の計測",
+            value.map(|b| b.code()).unwrap_or_default(),
+            options,
+        );
+    }
+
     fn flag(&mut self, key: &str, label: &str, value: bool) {
         self.add(key, label, value, "toggle", vec![]);
     }
@@ -275,8 +306,9 @@ fn form(
         Kind::Person => "担当者",
         Kind::Settings => "設定",
         Kind::Focus => "ポモドーロの設定",
+        Kind::Stats => "統計",
     };
-    let suffix = if matches!(kind, Kind::Settings | Kind::Focus) {
+    let suffix = if matches!(kind, Kind::Settings | Kind::Focus | Kind::Stats) {
         ""
     } else if id.is_some() {
         "を編集"
@@ -362,6 +394,31 @@ fn form(
                 "multi",
                 s.people()?.iter().map(|p| option(&p.id, &p.name)).collect(),
             );
+            if let Some(task) = t.as_ref() {
+                let people = s.people()?;
+                for person in &task.assignee_ids {
+                    let name = people
+                        .iter()
+                        .find(|p| p.id == *person)
+                        .map_or(person.as_str(), |p| p.name.as_str());
+                    f.add(
+                        &format!("roles_{person}"),
+                        &format!("{name} の役割"),
+                        task.roles_of(person).unwrap_or_default(),
+                        "multi",
+                        Role::ALL
+                            .iter()
+                            .map(|role| option(role.code(), role.label()))
+                            .collect(),
+                    );
+                    f.flag(
+                        &format!("done_{person}"),
+                        &format!("{name} の分が完了"),
+                        task.is_done_by(person),
+                    );
+                }
+            }
+            f.basis(d.time_basis, true);
             f.area("labels", "ラベル（各行に 1 つ）", &d.categories.join("\n"));
             f.area("urls", "URL（各行に 1 つ）", &d.urls.join("\n"));
             let mut parents = vec![option("", "なし")];
@@ -381,8 +438,66 @@ fn form(
             );
             if let Some(id) = id {
                 f.area("comment", "コメントを追加", "");
+                let comments = s.comments(id)?;
+                for comment in &comments {
+                    let excerpt = comment.body.chars().take(28).collect::<String>();
+                    if !comment.is_completion_report() {
+                        f.flag(
+                            &format!("pin_{}", comment.id),
+                            &format!("ピン留め　{excerpt}"),
+                            comment.pinned,
+                        );
+                    }
+                    if comment.is_thread_root() {
+                        f.flag(
+                            &format!("resolved_{}", comment.id),
+                            &format!("解決済み　{excerpt}"),
+                            comment.resolved_at.is_some(),
+                        );
+                    }
+                }
+                let repeat = s.repeat(id)?;
+                let mut units = vec![option("", "なし")];
+                units.extend(Unit::ALL.iter().map(|u| option(u.as_str(), u.label())));
+                f.choice(
+                    "repeat",
+                    "繰り返し",
+                    repeat.as_ref().map_or("", |r| r.rule.unit.as_str()),
+                    units,
+                );
+                let rule = repeat
+                    .as_ref()
+                    .map(|r| r.rule.clone())
+                    .unwrap_or_else(|| Rule::daily(&view::today()));
+                f.add("every", "繰り返しの間隔", rule.every, "number", vec![]);
+                f.text("from", "繰り返しの基準日（YYYY-MM-DD）", &rule.from);
+                f.text(
+                    "at",
+                    "繰り返しの時刻（HH:mm）",
+                    rule.time.as_deref().unwrap_or_default(),
+                );
+                f.add(
+                    "weekdays",
+                    "繰り返す曜日（週単位）",
+                    rule.weekdays
+                        .iter()
+                        .map(u8::to_string)
+                        .collect::<Vec<_>>()
+                        .join(","),
+                    "multi",
+                    ["月", "火", "水", "木", "金", "土", "日"]
+                        .iter()
+                        .enumerate()
+                        .map(|(i, label)| option(&i.to_string(), label))
+                        .collect(),
+                );
+                f.area(
+                    "repeat_ai",
+                    "繰り返し時の AI への指示（PC 用）",
+                    repeat.as_ref().map_or("", |r| r.ai.as_str()),
+                );
                 if details {
-                    f.notes.extend(s.comments(id)?.iter().map(|v| {
+                    f.notes.extend(comments.iter().map(|v| {
                         format!("{}コメント　{}", if v.pinned { "📌 " } else { "" }, v.body)
                     }));
                     f.files
@@ -408,9 +523,61 @@ fn form(
             f.choice(
                 "parent",
                 "親ワークスペース",
-                item.and_then(|w| w.parent_id).unwrap_or_default(),
+                item.as_ref()
+                    .and_then(|w| w.parent_id.clone())
+                    .unwrap_or_default(),
                 spaces(id)?,
             );
+            if let Some(w) = item {
+                f.text(
+                    "date",
+                    "基準日（YYYY-MM-DD）",
+                    w.date.as_deref().unwrap_or_default(),
+                );
+                f.basis(w.time_basis, true);
+                let defaults = s.task_defaults(&w.id)?;
+                let mut items = vec![option("", "共通設定を使う")];
+                items.extend(priority());
+                if let Some(value) = defaults.priority.filter(|p| ![0, 1, 5, 9].contains(p)) {
+                    items.push(option(
+                        &value.to_string(),
+                        view::Priority::of(value).label(),
+                    ));
+                }
+                f.choice(
+                    "priority",
+                    "既定の優先度",
+                    defaults.priority.map(|p| p.to_string()).unwrap_or_default(),
+                    items,
+                );
+                f.add(
+                    "people",
+                    "既定の担当者",
+                    defaults.assignee_ids.join(","),
+                    "multi",
+                    s.people()?.iter().map(|p| option(&p.id, &p.name)).collect(),
+                );
+                let due = match defaults.due {
+                    DueRule::None => String::new(),
+                    DueRule::Fixed { date } => date,
+                    DueRule::Relative { days } => days.to_string(),
+                };
+                f.text("due", "既定の期限（日数または YYYY-MM-DD）", &due);
+                f.text("time", "期限の時刻（HH:mm）", &defaults.due_time);
+                f.area("description", "説明の雛形", &defaults.description);
+                f.area(
+                    "labels",
+                    "既定のラベル（各行に 1 つ）",
+                    &defaults.categories.join("\n"),
+                );
+                f.add(
+                    "links",
+                    "既定の副所属",
+                    defaults.link_workspace_ids.join(","),
+                    "multi",
+                    spaces(id)?.into_iter().skip(1).collect(),
+                );
+            }
         }
         Kind::Bot => {
             let item = id.map(|i| s.ai_bot(i)).transpose()?;
@@ -426,6 +593,25 @@ fn form(
             );
             if let Some(bot) = item {
                 f.area("memory", "記憶（この端末のみ）", &bot.memory);
+                f.choice(
+                    "motion",
+                    "アイコンの動き（PC 用）",
+                    bot.motion.as_str(),
+                    Motion::ALL
+                        .iter()
+                        .map(|p| option(p.as_str(), p.label()))
+                        .collect(),
+                );
+                f.text(
+                    "color",
+                    "色（#RRGGBB）",
+                    bot.color.as_deref().unwrap_or_default(),
+                );
+                f.text(
+                    "check_in",
+                    "声をかける時刻（PC 用・HH:mm）",
+                    bot.check_in.as_deref().unwrap_or_default(),
+                );
             }
         }
         Kind::Person => {
@@ -516,6 +702,132 @@ fn form(
                 "新しいワークスペースを先頭に追加",
                 s.workspace_prefs()?.new_first,
             );
+            let alerts = s.due_alert_standard()?;
+            for (id, label, values, options, format) in [
+                (
+                    "timed",
+                    "時刻つきの期限通知",
+                    alerts.timed,
+                    alert::TIMED_CHOICES.to_vec(),
+                    alert::timed_label as fn(u32) -> String,
+                ),
+                (
+                    "days",
+                    "日付のみの期限通知",
+                    alerts.date,
+                    alert::DATE_CHOICES.to_vec(),
+                    alert::date_label as fn(u32) -> String,
+                ),
+            ] {
+                let mut all = options;
+                all.extend(&values);
+                all.sort_unstable();
+                all.dedup();
+                f.add(
+                    id,
+                    label,
+                    values
+                        .iter()
+                        .map(u32::to_string)
+                        .collect::<Vec<_>>()
+                        .join(","),
+                    "multi",
+                    all.iter()
+                        .map(|v| option(&v.to_string(), &format(*v)))
+                        .collect(),
+                );
+            }
+            f.choice(
+                "hour",
+                "日付のみの通知時刻",
+                alerts.hour,
+                (0..24)
+                    .map(|v| option(&v.to_string(), &alert::hour_label(v)))
+                    .collect(),
+            );
+            f.basis(Some(s.time_basis_standard()?), false);
+            let stats = s.stats_prefs()?;
+            f.choice(
+                "period",
+                "統計の集計期間",
+                stats.period.key(),
+                Period::ALL
+                    .iter()
+                    .map(|p| option(p.key(), p.label()))
+                    .collect(),
+            );
+            f.choice(
+                "week",
+                "週の始まり",
+                stats.week.key(),
+                WeekStart::ALL
+                    .iter()
+                    .map(|p| option(p.key(), p.label()))
+                    .collect(),
+            );
+        }
+        Kind::Stats => {
+            let scope = match workspace {
+                None => Scope::All,
+                Some("") => Scope::Unfiled,
+                Some(ws) => Scope::Workspace(ws),
+            };
+            let tasks = s.tasks(
+                scope,
+                &TaskFilter {
+                    include_descendants: true,
+                    ..Default::default()
+                },
+            )?;
+            let people = s.people()?;
+            let me = people.iter().find(|p| p.is_self).map(|p| p.id.as_str());
+            let spaces = s.workspaces()?;
+            let standard = s.time_basis_standard()?;
+            let items = tasks
+                .iter()
+                .map(|task| timing::Item {
+                    task,
+                    basis: timing::basis_of(task, &spaces, standard),
+                })
+                .collect::<Vec<_>>();
+            let prefs = s.stats_prefs()?;
+            let now = now_ms();
+            let stats = timing::stats(&items, me, now, prefs.period.since(now));
+            let charts = timing::charts_with(&items, me, now, prefs.period, prefs.week);
+            let name = match scope {
+                Scope::All => "すべて",
+                Scope::Unfiled => "未分類",
+                Scope::Workspace(ws) => spaces
+                    .iter()
+                    .find(|w| w.id == ws)
+                    .map_or("", |w| w.name.as_str()),
+            };
+            let minutes = |ms: Option<i64>| {
+                ms.map_or_else(|| "—".to_string(), |v| format!("{} 分", v / 60000))
+            };
+            f.notes.push(format!("{}　{}\n完了 {} 件　未完了 {} 件\n所要時間 {}　平均 {}　中央値 {}\n見積もり以内 {} 件　未完了で超過 {} 件",name,prefs.period.label(),stats.done,stats.open,minutes(Some(stats.total_ms)),minutes(stats.mean_ms),minutes(stats.median_ms),stats.within,stats.open_over));
+            for (label, bars) in [
+                ("完了の推移", charts.trend),
+                ("所要時間", charts.spread),
+                ("見積もりとの比率", charts.ratio),
+            ] {
+                let mut lines = vec![label.to_string()];
+                let max = bars
+                    .iter()
+                    .map(|bar| bar.total())
+                    .max()
+                    .unwrap_or_default()
+                    .max(1);
+                for bar in bars {
+                    lines.push(format!(
+                        "{}　{} 件　{}",
+                        bar.label,
+                        bar.total(),
+                        "▰".repeat((bar.total() * 9).div_ceil(max))
+                    ));
+                }
+                f.notes.push(lines.join("\n"));
+            }
         }
         Kind::Focus => {
             let p = s.pomodoro_settings()?;
@@ -541,9 +853,23 @@ fn save(s: &mut Store, kind: Kind, id: Option<&str>, v: Values) -> Result<String
             .parse::<bool>()
             .map_err(|_| invalid("選択してください"))
     };
+    let ids = |key: &str| {
+        v[key]
+            .split(',')
+            .filter(|x| !x.is_empty())
+            .map(String::from)
+            .collect::<Vec<_>>()
+    };
+    let basis = || {
+        optional(&v["basis"])
+            .map(|b| Basis::parse(&b).ok_or_else(|| invalid("計測方法を選んでください")))
+            .transpose()
+    };
     match kind {
+        Kind::Stats => return Err(invalid("統計は読み取り専用です")),
         Kind::Task => {
             let workspace = optional(&v["workspace"]);
+
             let old = id.map(|i| s.task(i)).transpose()?;
             let mut draft = old.as_ref().map(TaskDraft::from).unwrap_or_default();
             draft.title = v["title"].clone();
@@ -552,11 +878,8 @@ fn save(s: &mut Store, kind: Kind, id: Option<&str>, v: Values) -> Result<String
             draft.percent = number("percent")?;
             draft.status = status()?;
             draft.parent_id = optional(&v["parent"]);
-            draft.assignee_ids = v["people"]
-                .split(',')
-                .filter(|id| !id.is_empty())
-                .map(String::from)
-                .collect();
+            draft.assignee_ids = ids("people");
+            draft.time_basis = basis()?;
             draft.urls = v["urls"].lines().map(String::from).collect();
             draft.categories = v["labels"].lines().map(String::from).collect();
             let date = |key: &str| optional(&v[key]).map(|d| when::resolve(&d, &view::now(), None));
@@ -570,6 +893,59 @@ fn save(s: &mut Store, kind: Kind, id: Option<&str>, v: Values) -> Result<String
             if let Some(id) = id {
                 s.set_primary_workspace(id, workspace.as_deref())?;
                 s.update_task(id, &draft)?;
+                if let Some(before) = old {
+                    for person in &draft.assignee_ids {
+                        if let Some(roles) = before.roles_of(person) {
+                            let role_key = format!("roles_{person}");
+                            if v[&role_key].is_empty() {
+                                return Err(invalid("担当者の役割を選んでください"));
+                            }
+                            let next = Roles::parse(&v[&role_key]);
+                            if roles != next {
+                                s.set_assignee_roles(id, person, next)?;
+                            }
+                            let done = flag(&format!("done_{person}"))?;
+                            if done != before.is_done_by(person) {
+                                s.set_assignee_done(id, person, done)?;
+                            }
+                        }
+                    }
+                }
+                for comment in s.comments(id)? {
+                    if !comment.is_completion_report() {
+                        s.set_comment_pinned(&comment.id, flag(&format!("pin_{}", comment.id))?)?;
+                    }
+                    if comment.is_thread_root() {
+                        s.set_comment_resolved(
+                            &comment.id,
+                            flag(&format!("resolved_{}", comment.id))?,
+                        )?;
+                    }
+                }
+                let rule = optional(&v["repeat"])
+                    .map(|unit| -> Result<Rule> {
+                        let unit = Unit::parse(&unit)
+                            .ok_or_else(|| invalid("繰り返しを確認してください"))?;
+                        let mut rule = Rule::of(unit, &v["from"]);
+                        rule.every = number("every")?.into();
+                        rule.time = optional(&v["at"]);
+                        if unit == Unit::Week && !v["weekdays"].is_empty() {
+                            rule.weekdays = ids("weekdays")
+                                .iter()
+                                .map(|val| {
+                                    val.parse::<u8>()
+                                        .map_err(|_| invalid("曜日を選んでください"))
+                                })
+                                .collect::<Result<_>>()?;
+                        }
+                        rule.clean()
+                    })
+                    .transpose()?;
+                let now = view::now();
+                let saved = s.set_repeat(id, rule.as_ref(), &now)?;
+                if saved.as_ref().is_some_and(|r| r.ai != v["repeat_ai"]) {
+                    s.set_repeat_ai(id, &v["repeat_ai"], &now)?;
+                }
                 if !v["comment"].trim().is_empty() {
                     s.add_comment(id, None, &v["comment"])?;
                 }
@@ -585,6 +961,12 @@ fn save(s: &mut Store, kind: Kind, id: Option<&str>, v: Values) -> Result<String
                         name: Some(v["name"].clone()),
                         instructions: Some(v["instructions"].clone()),
                         memory: Some(v["memory"].clone()),
+                        color: Some(optional(&v["color"])),
+                        check_in: Some(optional(&v["check_in"])),
+                        motion: Some(
+                            Motion::parse(&v["motion"])
+                                .ok_or_else(|| invalid("動きを選んでください"))?,
+                        ),
                         ..Default::default()
                     },
                 )?;
@@ -601,6 +983,38 @@ fn save(s: &mut Store, kind: Kind, id: Option<&str>, v: Values) -> Result<String
                 }
                 if current.parent_id != parent {
                     s.move_workspace(id, parent.as_deref())?;
+                }
+                let date = optional(&v["date"]);
+                if date != current.date {
+                    s.set_workspace_date(id, date.as_deref())?;
+                }
+                let measure = basis()?;
+                if measure != current.time_basis {
+                    s.set_workspace_time_basis(id, measure)?;
+                }
+                let due = match v["due"].trim() {
+                    "" => DueRule::None,
+                    value => match value.parse::<i32>() {
+                        Ok(days) => DueRule::Relative { days },
+                        Err(_) => DueRule::Fixed { date: value.into() },
+                    },
+                };
+                let next = TaskDefaults {
+                    workspace_id: id.into(),
+                    assignee_ids: ids("people"),
+                    due,
+                    due_time: v["time"].clone(),
+                    priority: if v["priority"].is_empty() {
+                        None
+                    } else {
+                        Some(number("priority")?)
+                    },
+                    categories: v["labels"].lines().map(String::from).collect(),
+                    description: v["description"].clone(),
+                    link_workspace_ids: ids("links"),
+                };
+                if s.task_defaults(id)? != next {
+                    s.set_task_defaults(&next)?;
                 }
             } else {
                 return Ok(s.create_workspace(parent.as_deref(), &v["name"])?.id);
@@ -639,6 +1053,29 @@ fn save(s: &mut Store, kind: Kind, id: Option<&str>, v: Values) -> Result<String
                 s.set_task_pref(&pref)?;
             }
             s.set_workspace_pref(WorkspacePref::NewFirst(flag("first")?))?;
+            let alerts = |key: &str| {
+                ids(key)
+                    .into_iter()
+                    .map(|entry| {
+                        entry
+                            .parse::<u32>()
+                            .map_err(|_| invalid("通知時刻を選んでください"))
+                    })
+                    .collect::<Result<Vec<_>>>()
+            };
+            s.set_due_alert_timed(&alerts("timed")?)?;
+            s.set_due_alert_date(&alerts("days")?)?;
+            s.set_due_alert_hour(number("hour")?.into())?;
+            s.set_time_basis_standard(
+                basis()?.ok_or_else(|| invalid("計測方法を選んでください"))?,
+            )?;
+            s.set_stats_pref(StatsPref::Week(
+                WeekStart::parse(&v["week"])
+                    .ok_or_else(|| invalid("週の始まりを選んでください"))?,
+            ))?;
+            s.set_stats_pref(StatsPref::Period(
+                Period::parse(&v["period"]).ok_or_else(|| invalid("集計期間を選んでください"))?,
+            ))?;
         }
         Kind::Focus => {
             s.set_pomodoro_settings(&pomodoro::Settings {

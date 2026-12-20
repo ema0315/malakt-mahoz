@@ -169,3 +169,97 @@ fn an_archive_carries_a_task_and_its_files_to_a_separate_profile() {
     );
     assert_eq!(std::fs::read(copy).unwrap(), b"k6rc95");
 }
+
+#[test]
+fn shared_workspace_defaults_roles_due_notifications_and_stats_are_persistent() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("ru73f2");
+    let mut m = Client::open(&path).unwrap();
+    let space = save(&mut m, "workspace", None, json!({"name":"ph8qmb"}));
+    let user = save(&mut m, "person", None, json!({"name":"p58rye"}));
+    save(
+        &mut m,
+        "settings",
+        None,
+        json!({"timed":"5,10","days":"1,2","hour":"10","week":"monday","period":"all","basis":"created>completed","all_done":"false"}),
+    );
+    save(
+        &mut m,
+        "workspace",
+        Some(&space),
+        json!({"people":user,"priority":"5","labels":"y8txq6","description":"m54stq","due":"3","time":"11:25","basis":"assigned>completed"}),
+    );
+    let req = json!({"action":"edit","kind":"task","workspace":space});
+    let mut form = send(&mut m, req);
+    assert_eq!(form["values"]["people"], user);
+    assert_eq!(form["values"]["description"], "m54stq");
+    assert_eq!(form["values"]["priority"], "5");
+    let original = form["values"].clone();
+    form["values"]["title"] = json!("w8jv94");
+    let id = send(
+        &mut m,
+        json!({"action":"save","kind":"task","values":form["values"],"original":original}),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    save(
+        &mut m,
+        "task",
+        Some(&id),
+        json!({format!("roles_{user}"):"A,C",format!("done_{user}"):"true","basis":"created>self_done"}),
+    );
+    let report = send(
+        &mut m,
+        json!({"action":"edit","kind":"stats","workspace":space}),
+    );
+    assert_eq!(report["notes"].as_array().unwrap().len(), 4);
+    drop(m);
+    let pc = Store::open(path).unwrap();
+    assert_eq!(pc.stats_prefs().unwrap().week.key(), "monday");
+    assert_eq!(pc.stats_prefs().unwrap().period.key(), "all");
+    assert_eq!(pc.due_alert_standard().unwrap().hour, 10);
+    assert_eq!(pc.due_alert_standard().unwrap().timed, [5, 10]);
+    assert_eq!(pc.task_defaults(&space).unwrap().due_time, "11:25");
+    assert_eq!(
+        pc.workspace(&space).unwrap().time_basis.unwrap().code(),
+        "assigned>completed"
+    );
+    assert_eq!(
+        pc.time_basis_standard().unwrap().code(),
+        "created>completed"
+    );
+    let task = pc.task(&id).unwrap();
+    assert_eq!(task.time_basis.unwrap().code(), "created>self_done");
+    assert_eq!(task.roles_of(&user).unwrap().to_string(), "A,C");
+    assert!(task.is_done_by(&user));
+}
+
+#[test]
+fn a_weekly_task_keeps_its_schedule_and_pinned_comments_across_reopens() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("zm8cv5");
+    let mut m = Client::open(&path).unwrap();
+    let id = save(&mut m, "task", None, json!({"title":"v8szq5"}));
+    save(
+        &mut m,
+        "task",
+        Some(&id),
+        json!({"comment":"m7bpk9","repeat":"week","weekdays":"0,3","at":"09:20","repeat_ai":"3hdf5g"}),
+    );
+    let form = send(&mut m, json!({"action":"edit","kind":"task","id":id}));
+    let pin = form["values"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .find(|k| k.starts_with("pin_"))
+        .unwrap();
+    save(&mut m, "task", Some(&id), json!({pin:"true"}));
+    drop(m);
+    let pc = Store::open(path).unwrap();
+    let r = pc.repeat(&id).unwrap().unwrap();
+    assert_eq!(r.ai, "3hdf5g");
+    assert_eq!(r.rule.weekdays, [0, 3]);
+    assert_eq!(r.rule.time.as_deref(), Some("09:20"));
+    assert!(pc.comments(&id).unwrap()[0].pinned);
+}

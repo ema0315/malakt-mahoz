@@ -57,6 +57,10 @@ final class Mobile: ObservableObject {
     @Published var transfer: Transfer?
     var navigation: GlassNavigation?
     weak var window: UIWindow?
+    private var refreshPending = false
+    @Published var terminal = false
+    @Published var screen = Record()
+    private var offset = 0
     private var session = 0
     private var poller: Task<Void, Never>?
 
@@ -98,10 +102,16 @@ final class Mobile: ObservableObject {
         busy = true
         error = ""
         Task {
-            defer { busy = false }
+            defer {
+                busy = false
+                if refreshPending {
+                    refreshPending = false
+                    if self.error.isEmpty { refresh() }
+                }
+            }
             do { try await block() }
             catch {
-                if !phase.isEmpty { cancel() }
+                if !phase.isEmpty || terminal { cancel() }
                 self.error = error.localizedDescription
             }
         }
@@ -121,14 +131,17 @@ final class Mobile: ObservableObject {
         show(snapshot)
     }
 
-    func refresh() { perform { try await self.load() } }
+    func refresh() {
+        if busy { refreshPending = true }
+        else { perform { try await self.load() } }
+    }
 
     func navigate(_ next: String) {
         guard !busy, form == nil else { return }
         if next == "add" {
             if tab == "tasks" || tab == "bots" { edit(tab == "tasks" ? "task" : "bot") }
         } else if next != tab {
-            if tab == "sync" { cancel() }
+            if tab == "sync" || terminal { cancel() }
             tab = next
             page = ""
             refresh()
@@ -306,6 +319,54 @@ final class Mobile: ObservableObject {
         }
     }
 
+    func back() {
+        if terminal { cancel() }
+        page = ""
+    }
+
+    func ssh(_ address: String, _ user: String, _ password: String, _ fingerprint: String) {
+        perform { [self] in
+            session += 1
+            let generation = session
+            terminal = true
+            _ = try await send("terminal",["address":address.trimmingCharacters(in:.whitespacesAndNewlines),
+                "user":user,"password":password,"fingerprint":fingerprint.trimmingCharacters(in:.whitespacesAndNewlines)])
+            guard generation == session else { return }
+            poller = Task {
+                while generation == session && !Task.isCancelled {
+                    await readScreen(generation,nil)
+                    try? await Task.sleep(nanoseconds:150_000_000)
+                }
+            }
+        }
+    }
+
+    func type(_ input: String) {
+        guard terminal, screen.flag("ready") else { return }
+        offset = 0
+        let generation = session
+        Task { await readScreen(generation,input) }
+    }
+
+    func scroll(_ rows: Int) {
+        offset = max(0,min(offset + rows,screen["history"] as? Int ?? 0))
+    }
+
+    private func readScreen(_ generation: Int, _ input: String?) async {
+        guard generation == session else { return }
+        do {
+            var fields: Record = ["offset":offset]
+            fields["input"] = input
+            let result = try await send("screen",fields)
+            if generation == session { screen = result }
+        } catch {
+            if generation == session {
+                cancel()
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
     func cancel() {
         session += 1
         poller?.cancel()
@@ -316,10 +377,13 @@ final class Mobile: ObservableObject {
         phase = ""
         changes = []
         choices = [:]
-        if tab == "sync" {
+        if tab == "sync" || terminal {
             let key = profile
             Task { _ = try? await send("cancel",target:key) }
         }
+        terminal = false
+        screen = [:]
+        offset = 0
     }
 }
 
@@ -347,5 +411,6 @@ final class App: UIResponder, UIApplicationDelegate {
 
     func applicationDidEnterBackground(_ application: UIApplication) {
         model.cancel()
+        if model.page == "ターミナル" { model.back() }
     }
 }

@@ -1125,7 +1125,7 @@ impl Store {
         }
         let now = now_ms();
         let actor = self.actor.clone();
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         let write = |person: &str, before: Roles, after: Roles| -> Result<()> {
             tx.prepare_cached(
                 "UPDATE task_assignees SET roles = ?3 WHERE task_id = ?1 AND person_id = ?2",
@@ -1184,7 +1184,7 @@ impl Store {
                 .filter_map(|(p, at)| at.map(|at| (p.clone(), at)))
                 .collect();
             self.set_task_status(id, Status::InProcess)?;
-            let tx = self.conn.transaction()?;
+            let tx = self.conn.savepoint()?;
             for (person, at) in &keep {
                 tx.execute(
                     "UPDATE task_assignees SET completed_at = ?3 \
@@ -1205,7 +1205,7 @@ impl Store {
             return self.task(id);
         }
         let now = now_ms();
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         tx.execute(
             "UPDATE task_assignees SET completed_at = ?3 WHERE task_id = ?1 AND person_id = ?2",
             params![id, person_id, done.then_some(now)],

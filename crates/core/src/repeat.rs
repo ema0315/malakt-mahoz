@@ -472,7 +472,7 @@ impl Store {
         let now_ms = now_ms();
         let actor = self.actor.clone();
         let label = |r: Option<&Rule>| r.map(Rule::label).unwrap_or_default();
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         let saved = match (&old, new) {
             (_, None) => {
                 tx.execute(
@@ -529,7 +529,7 @@ impl Store {
         let now = now_ms();
         repeat.updated_at = now;
         let actor = self.actor.clone();
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         save(&tx, &repeat)?;
         insert_change(&tx, task_id, AI_FIELD, &old, &repeat.ai, now, &actor)?;
         touch(&tx, task_id, now, &actor)?;

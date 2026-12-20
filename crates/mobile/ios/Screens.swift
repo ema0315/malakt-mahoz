@@ -45,7 +45,9 @@ struct MobileRoot: View {
                 switch m.tab {
                 case "tasks", "bots": Library(m:m)
                 case "sync": SyncPanel(m:m)
-                default: Tools(m:m)
+                default:
+                    if m.page == "ターミナル" { Terminal(m:m) }
+                    else { Tools(m:m) }
                 }
             }
             .id(m.tab + m.page + m.profile)
@@ -53,7 +55,7 @@ struct MobileRoot: View {
             .toolbar {
                 if !m.page.isEmpty {
                     ToolbarItem(placement:.navigationBarLeading) {
-                        Button { m.page = "" } label: { Label("戻る",systemImage:"chevron.backward") }
+                        Button { m.back() } label: { Label("戻る",systemImage:"chevron.backward") }
                     }
                 }
                 ToolbarItem(placement:.navigationBarTrailing) {
@@ -239,7 +241,7 @@ private struct Editor: View {
                     }
                 }
                 if !notes.isEmpty {
-                    Section("コメントと履歴") {
+                    Section(source.text("kind") == "task" ? "コメントと履歴" : "") {
                         ForEach(notes.indices,id:\.self) { Text(notes[$0]).font(.subheadline).textSelection(.enabled) }
                     }
                 }
@@ -247,7 +249,9 @@ private struct Editor: View {
             .navigationTitle(source.text("title")).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement:.cancellationAction) { Button("閉じる") { m.form = nil }.disabled(m.busy) }
-                ToolbarItem(placement:.confirmationAction) { Button("保存") { m.save(edit,values) }.disabled(m.busy) }
+                if source.text("kind") != "stats" {
+                    ToolbarItem(placement:.confirmationAction) { Button("保存") { m.save(edit,values) }.disabled(m.busy) }
+                }
             }
         }.interactiveDismissDisabled(m.busy)
         .fileImporter(isPresented:$picking,allowedContentTypes:[.item]) { m.receive($0,task:source.text("id")) }
@@ -259,8 +263,8 @@ private struct Tools: View {
     @ObservedObject var m: Mobile
     @State private var name = ""
     @State private var importing = false
-    private let pages = ["プロファイル","ワークスペース","担当者","タイマー","通知","インポートとエクスポート"]
-    private let icons = ["person.crop.circle","folder","person.2","timer","bell","archivebox"]
+    private let pages = ["プロファイル","ワークスペース","担当者","ターミナル","タイマー","通知","インポートとエクスポート"]
+    private let icons = ["person.crop.circle","folder","person.2","terminal","timer","bell","archivebox"]
 
     var body: some View {
         List {
@@ -305,6 +309,7 @@ private struct Tools: View {
                 }
             default:
                 Button { m.edit("settings") } label: { Label("設定",systemImage:"gearshape") }
+                Button { m.edit("stats") } label: { Label("統計",systemImage:"chart.bar") }
                 ForEach(pages.indices,id:\.self) { i in
                     Button { m.page = pages[i] } label: { Label(pages[i],systemImage:icons[i]) }
                 }
@@ -429,5 +434,81 @@ private struct SyncPanel: View {
                 }
             }
         }
+    }
+}
+
+private struct Terminal: View {
+    @ObservedObject var m: Mobile
+    @State private var host = ""
+    @State private var user = ""
+    @State private var key = ""
+    @State private var password = ""
+    @State private var input = ""
+    @State private var hidden = false
+    private let keys = [("Ctrl-C","\u{3}"),("Tab","\t"),("Esc","\u{1b}"),("↑","\u{1b}[A"),("↓","\u{1b}[B"),
+                        ("←","\u{1b}[D"),("→","\u{1b}[C"),("⌫","\u{7f}"),("Ctrl-D","\u{4}")]
+
+    private func enter() {
+        m.type(input + "\r")
+        input = ""
+    }
+
+    private var login: some View {
+        Form {
+            Section("PC の SSH に接続") {
+                Text("同じ LAN の PC で確認した Ed25519 ホスト鍵の SHA256 指紋を入力します。パスワードは保存しません。画面を離れると切断します。")
+                    .font(.subheadline)
+                TextField("IPv4 アドレスとポート",text:$host).keyboardType(.numbersAndPunctuation)
+                TextField("SHA256 指紋",text:$key,axis:.vertical)
+                TextField("ユーザー名",text:$user)
+                SecureField("パスワード",text:$password)
+                Button("SSH で接続") {
+                    m.ssh(host,user,password,key)
+                    password = ""
+                    input = ""
+                }.disabled(m.busy || host.isEmpty || user.isEmpty || password.isEmpty || key.isEmpty)
+            }
+        }
+    }
+
+    private var session: some View {
+        let ready = m.screen.flag("ready")
+        let position = m.screen["offset"] as? Int ?? 0
+        return VStack(spacing:12) {
+            HStack {
+                Text(ready ? host : "接続中").lineLimit(1)
+                Spacer()
+                Button("前へ") { m.scroll(20) }.disabled(position >= (m.screen["history"] as? Int ?? 0))
+                Button("次へ") { m.scroll(-20) }.disabled(position == 0)
+                Button("切断",role:.destructive) { input = ""; m.cancel() }
+            }
+            ScrollView([.horizontal,.vertical]) {
+                Text(m.screen.text("text")).font(.system(size:13,design:.monospaced))
+                    .foregroundStyle(.white).fixedSize().textSelection(.enabled).padding(10)
+            }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+                .background(Color(red:0.06,green:0.07,blue:0.09)).clipShape(RoundedRectangle(cornerRadius:12))
+            ScrollView(.horizontal,showsIndicators:false) {
+                HStack {
+                    ForEach(keys.indices,id:\.self) { index in
+                        Button(keys[index].0) { m.type(keys[index].1) }.buttonStyle(.bordered)
+                    }
+                }
+            }.disabled(!ready)
+            HStack {
+                if hidden { SecureField("入力",text:$input).onSubmit { enter() } }
+                else { TextField("入力",text:$input).onSubmit { enter() } }
+                Button { hidden.toggle() } label: { Image(systemName:hidden ? "eye.slash" : "eye") }
+                    .accessibilityLabel("入力の表示を切り替え")
+                Button("送信") { m.type(input); input = "" }.disabled(input.isEmpty)
+                Button("Enter") { enter() }.buttonStyle(.borderedProminent)
+            }.disabled(!ready).textFieldStyle(.roundedBorder)
+        }.padding(.horizontal).navigationBarTitleDisplayMode(.inline).privacySensitive()
+    }
+
+    var body: some View {
+        Group {
+            if m.terminal { session }
+            else { login }
+        }.autocorrectionDisabled().textInputAutocapitalization(.never)
     }
 }

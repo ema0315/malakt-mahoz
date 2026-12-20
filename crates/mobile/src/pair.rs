@@ -27,7 +27,7 @@ pub struct Pair {
     connection: Arc<Mutex<Option<TcpStream>>>,
 }
 
-fn local(ip: Ipv4Addr) -> bool {
+pub(super) fn local(ip: Ipv4Addr) -> bool {
     ip.is_private() || ip.is_link_local() || ip.is_loopback()
 }
 

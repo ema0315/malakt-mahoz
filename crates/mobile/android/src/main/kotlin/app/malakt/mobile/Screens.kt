@@ -50,7 +50,7 @@ fun Dashboard(m: Mobile) {
         BackHandler(m.form==null && (m.tab!="tasks" || m.page!="")) {
             when {
                 m.phase.isNotEmpty() -> m.cancel()
-                m.page.isNotEmpty() -> m.page=""
+                m.page.isNotEmpty() -> m.back()
                 else -> m.navigate("tasks")
             }
         }
@@ -58,7 +58,7 @@ fun Dashboard(m: Mobile) {
             topBar = {
                 TopAppBar(
                     title={ Text(m.page.ifEmpty { titles.getValue(m.tab) },fontWeight=FontWeight.Bold) },
-                    navigationIcon={ if (m.page!="") IconButton(onClick={m.page=""}) { Icon(Icons.AutoMirrored.Filled.ArrowBack,"戻る") } },
+                    navigationIcon={ if (m.page!="") IconButton(onClick=m::back) { Icon(Icons.AutoMirrored.Filled.ArrowBack,"戻る") } },
                     actions={ Text(m.profiles.text(m.profile),Modifier.widthIn(max=160.dp).padding(end=18.dp),
                         maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelLarge) },
                     colors=TopAppBarDefaults.topAppBarColors(containerColor=ink,titleContentColor=Color.White,
@@ -203,7 +203,7 @@ private fun Editor(m: Mobile, form: JSONObject) {
         Row(Modifier.fillMaxWidth().padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically) {
             Text(form.text("title"),Modifier.weight(1f),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
             TextButton(onClick={m.form=null},enabled=!m.busy){Text("閉じる")}
-            Button(onClick={m.save(form,values.toMap())},enabled=!m.busy){Text("保存")}
+            if(form.text("kind")!="stats") Button(onClick={m.save(form,values.toMap())},enabled=!m.busy){Text("保存")}
         }
         LazyColumn(contentPadding=PaddingValues(20.dp),verticalArrangement=spaced,modifier=Modifier.imePadding()) {
             items(form.rows("fields"),key={it.text("id")}) { field ->
@@ -239,7 +239,7 @@ private fun Editor(m: Mobile, form: JSONObject) {
                     TextButton(onClick={attachment=file.text("id");writer.launch(file.text("name").substringAfterLast('/'))}) {Text(file.text("name"))}
                 }
             }
-            if(form.optJSONArray("notes")?.length()!=0) item { Text("コメントと履歴",fontWeight=FontWeight.SemiBold) }
+            if(form.text("kind")=="task" && form.optJSONArray("notes")?.length()!=0) item { Text("コメントと履歴",fontWeight=FontWeight.SemiBold) }
             items(form.strings("notes")) { SelectionContainer { Text(it,style=MaterialTheme.typography.bodyMedium) } }
         }
     }
@@ -247,13 +247,18 @@ private fun Editor(m: Mobile, form: JSONObject) {
 
 @Composable
 private fun Tools(m: Mobile) {
+    if(m.page=="ターミナル") {
+        Terminal(m)
+        return
+    }
     val reader=rememberLauncherForActivityResult(OpenDocument()) { it?.let { m.importFile(it,null) } }
     val writer=rememberLauncherForActivityResult(CreateDocument("application/zip")) { it?.let { m.exportFile(it,null) } }
     LazyColumn(modifier=content,verticalArrangement=spaced,contentPadding=PaddingValues(16.dp)) {
         when(m.page) {
             "" -> {
                 item { Button(onClick={m.edit("settings")},modifier=Modifier.fillMaxWidth().testTag("settings")) { Text("設定") } }
-                items(listOf("プロファイル","ワークスペース","担当者","タイマー","通知","インポートとエクスポート")) { name ->
+                item { OutlinedButton(onClick={m.edit("stats")},modifier=Modifier.fillMaxWidth()) {Text("統計")} }
+                items(listOf("プロファイル","ワークスペース","担当者","ターミナル","タイマー","通知","インポートとエクスポート")) { name ->
                     Card(onClick={m.page=name},colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)) {
                         ListItem(headlineContent={Text(name)},trailingContent={Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight,null)})
                     }
@@ -390,6 +395,64 @@ private fun SyncPanel(m: Mobile) {
                     if(m.changes.isEmpty()) Text("受信した変更はありません")
                     Button(onClick=m::applyChanges,enabled=!m.busy && m.changes.indices.all { !m.changes[it].optBoolean("conflict") || it in m.choices }) {Text("この端末に反映")}
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Terminal(m: Mobile) {
+    var host by remember { mutableStateOf("") }
+    var user by remember { mutableStateOf("") }
+    var key by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var input by remember { mutableStateOf("") }
+    var hidden by remember { mutableStateOf(false) }
+    val window=(androidx.compose.ui.platform.LocalContext.current as? Main)?.window
+    DisposableEffect(window) {
+        window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        onDispose { window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+    }
+    if(!m.terminal) {
+        Column(content.verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=spaced) {
+            Text("PC の SSH に接続",style=MaterialTheme.typography.titleLarge)
+            Text("同じ LAN の PC で確認した Ed25519 ホスト鍵の SHA256 指紋を入力します。パスワードは保存しません。画面を離れると切断します。")
+            OutlinedTextField(host,{host=it},label={Text("IPv4 アドレスとポート")},singleLine=true,modifier=Modifier.fillMaxWidth())
+            OutlinedTextField(key,{key=it},label={Text("SHA256 指紋")},modifier=Modifier.fillMaxWidth())
+            OutlinedTextField(user,{user=it},label={Text("ユーザー名")},singleLine=true,modifier=Modifier.fillMaxWidth())
+            OutlinedTextField(password,{password=it},singleLine=true,modifier=Modifier.fillMaxWidth(),label={Text("パスワード")},
+                keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password),visualTransformation=PasswordVisualTransformation())
+            Button(onClick={m.ssh(host,user,password,key);password="";input=""},
+                enabled=!m.busy && listOf(host,key,user,password).all{it.isNotEmpty()}) {Text("SSH で接続")}
+        }
+    } else {
+        val ready=m.screen.optBoolean("ready")
+        Column(content.padding(horizontal=12.dp)) {
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Text(if(ready) host else "接続中",Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis)
+                TextButton(onClick={m.scroll(20)},enabled=m.screen.optInt("offset")<m.screen.optInt("history")) {Text("前へ")}
+                TextButton(onClick={m.scroll(-20)},enabled=m.screen.optInt("offset")>0) {Text("次へ")}
+                TextButton(onClick={m.cancel();input=""}) {Text("切断")}
+            }
+            Box(Modifier.fillMaxWidth().weight(1f).background(Color(0xff0f1115),RoundedCornerShape(12.dp))
+                .padding(10.dp).verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState())) {
+                SelectionContainer { Text(m.screen.text("text"),fontFamily=FontFamily.Monospace,fontSize=13.sp,
+                    lineHeight=17.sp,color=Color(0xffd4d7dd),softWrap=false) }
+            }
+            LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                listOf("Ctrl-C" to "\u0003","Tab" to "\t","Esc" to "\u001b","↑" to "\u001b[A","↓" to "\u001b[B",
+                    "←" to "\u001b[D","→" to "\u001b[C","⌫" to "\u007f","Ctrl-D" to "\u0004").forEach { (name,key) ->
+                    item { OutlinedButton(onClick={m.type(key)},enabled=ready) {Text(name)} }
+                }
+            }
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                OutlinedTextField(input,{input=it},label={Text("入力")},enabled=ready,singleLine=true,
+                    modifier=Modifier.weight(1f),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password,imeAction=ImeAction.Send),
+                    visualTransformation=if(hidden)PasswordVisualTransformation() else VisualTransformation.None,
+                    keyboardActions=KeyboardActions(onSend={m.type(input+"\r");input=""}))
+                TextButton(onClick={hidden=!hidden}) {Text(if(hidden)"表示" else "隠す")}
+                TextButton(onClick={m.type(input);input=""},enabled=ready && input.isNotEmpty()) {Text("送信")}
+                Button(onClick={m.type(input+"\r");input=""},enabled=ready) {Text("Enter")}
             }
         }
     }
