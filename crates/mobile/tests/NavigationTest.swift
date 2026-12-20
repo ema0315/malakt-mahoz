@@ -1,4 +1,5 @@
 import UIKit
+import WebKit
 
 @MainActor
 enum NavigationTest {
@@ -8,6 +9,14 @@ enum NavigationTest {
         }
         for child in view.subviews {
             if let result = control(id, in: child) { return result }
+        }
+        return nil
+    }
+
+    private static func preview(in view: UIView) -> WKWebView? {
+        if let page = view as? WKWebView { return page }
+        for child in view.subviews {
+            if let page = preview(in:child) { return page }
         }
         return nil
     }
@@ -76,8 +85,13 @@ enum NavigationTest {
             await idle()
             try? await Task.sleep(nanoseconds:900_000_000)
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("screen-" + name + ".png")
+            let page = preview(in:window)
+            let snapshot = try? await page?.takeSnapshot(configuration:nil)
             let image = UIGraphicsImageRenderer(bounds:window.bounds).image { _ in
                 window.drawHierarchy(in:window.bounds, afterScreenUpdates:true)
+                if let page, let snapshot {
+                    snapshot.draw(in:page.convert(page.bounds,to:window))
+                }
             }
             guard let bytes = image.pngData() else { fail() }
             do { try bytes.write(to:url) } catch { fail() }
@@ -158,8 +172,14 @@ enum NavigationTest {
         await idle()
         guard m.preview?.source.text("html").contains("<h1>吾輩は猫である。</h1>") == true else { fail() }
         await waitFor("preview") { window.rootViewController?.presentedViewController?.presentedViewController != nil }
-        try? await Task.sleep(nanoseconds:1_500_000_000)
+        await waitFor("document") {
+            guard let page = preview(in:window), !page.isLoading, page.title == "吾輩は猫である。" else { return false }
+            return true
+        }
         await capture("08-preview")
+        guard let page = preview(in:window) else { fail() }
+        let result = await page.find("名前はまだ無い。",configuration:WKFindConfiguration())
+        guard result.matchFound else { fail() }
         m.preview = nil
         await waitFor("editor") { window.rootViewController?.presentedViewController?.presentedViewController == nil }
         m.form = nil

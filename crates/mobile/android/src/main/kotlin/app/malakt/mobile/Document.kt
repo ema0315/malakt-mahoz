@@ -22,12 +22,14 @@ private const val policy="default-src 'none'; img-src 'self' data: blob:; media-
 private class LocalFiles(document: JSONObject): WebViewClient() {
     private val assets = document.rows("assets").associateBy { it.text("name") }
 
-    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
+    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
+        request.isForMainFrame || !request.url.toString().startsWith(origin)
 
-    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse {
+    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
         val uri=request.url
+        if (uri.scheme=="data" || uri.scheme=="blob" || uri.scheme=="about") return null
         val file=if(uri.toString().startsWith(origin)) assets[uri.path?.removePrefix("/")] else null
-        if(file==null) return WebResourceResponse("text/plain","utf-8",403,"Blocked",emptyMap(),null)
+        if(file==null) return WebResourceResponse("text/plain","utf-8",403,"Blocked",emptyMap(),byteArrayOf().inputStream())
         val bytes=Base64.decode(file.text("data"),Base64.DEFAULT)
         val headers=mapOf("Content-Security-Policy" to policy,"Cache-Control" to "no-store")
         return WebResourceResponse(file.text("mime").substringBefore(';'),"utf-8",200,"OK",headers,bytes.inputStream())

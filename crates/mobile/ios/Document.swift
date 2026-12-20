@@ -2,10 +2,16 @@ import SwiftUI
 import WebKit
 
 private final class LocalFiles: NSObject, WKURLSchemeHandler, WKNavigationDelegate {
-    let files: [String:Record]
+    var files: [String:Record]
 
     init(_ document: Record) {
+        let head = """
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src malakt-document: data: blob:; media-src malakt-document: data: blob:; script-src malakt-document: 'unsafe-inline'; style-src malakt-document: 'unsafe-inline'; font-src malakt-document: data:; frame-src malakt-document:; base-uri 'none'; form-action 'none'; worker-src 'none'">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        """
         files = Dictionary(document.rows("assets").map { ($0.text("name"),$0) },uniquingKeysWith:{ first,_ in first })
+        let page = Data((head + document.text("html")).utf8)
+        files["index.html"] = ["data":page.base64EncodedString(),"mime":"text/html"]
     }
 
     func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
@@ -48,11 +54,6 @@ private struct DocumentView: UIViewRepresentable {
         view.navigationDelegate = context.coordinator
         view.allowsLinkPreview = false
         let rules = #"[{"trigger":{"url-filter":"^https?:"},"action":{"type":"block"}},{"trigger":{"url-filter":"^wss?:"},"action":{"type":"block"}},{"trigger":{"url-filter":"^ftp:"},"action":{"type":"block"}},{"trigger":{"url-filter":"^file:"},"action":{"type":"block"}}]"#
-        let head = """
-        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src malakt-document: data: blob:; media-src malakt-document: data: blob:; script-src malakt-document: 'unsafe-inline'; style-src malakt-document: 'unsafe-inline'; font-src malakt-document: data:; frame-src malakt-document:; base-uri 'none'; form-action 'none'; worker-src 'none'">
-        <meta name="viewport" content="width=device-width, initial-scale=1">
-        """
-        let html = head + document.text("html")
         WKContentRuleListStore.default().compileContentRuleList(forIdentifier:"OfflineDocument",encodedContentRuleList:rules) { [weak view] list, _ in
             guard let view else { return }
             guard let list else {
@@ -60,7 +61,9 @@ private struct DocumentView: UIViewRepresentable {
                 return
             }
             view.configuration.userContentController.add(list)
-            view.loadHTMLString(html,baseURL:URL(string:"malakt-document://local/"))
+            if let url = URL(string:"malakt-document://local/index.html") {
+                view.load(URLRequest(url:url))
+            }
         }
         return view
     }

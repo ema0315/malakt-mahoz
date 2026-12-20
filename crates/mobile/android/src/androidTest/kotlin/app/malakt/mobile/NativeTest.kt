@@ -4,6 +4,11 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
 import android.graphics.Bitmap
+import android.view.View
+import android.view.ViewGroup
+import android.view.inspector.WindowInspector
+import android.webkit.WebView
+import java.util.concurrent.atomic.AtomicBoolean
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
 import org.junit.Rule
@@ -25,6 +30,35 @@ class NativeTest {
             assertTrue(screenshot.compress(Bitmap.CompressFormat.PNG,100,it))
         }
         screenshot.recycle()
+    }
+
+    private fun previewIn(view: View): WebView? {
+        if (view is WebView) return view
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) previewIn(view.getChildAt(index))?.let { return it }
+        }
+        return null
+    }
+
+    private fun expectPreview(title: String, body: String) {
+        val matched=AtomicBoolean(false)
+        var started=false
+        ui.waitUntil(15000) {
+            ui.runOnUiThread {
+                val view=WindowInspector.getGlobalWindowViews().firstNotNullOfOrNull(::previewIn)
+                if (!started && view!=null && view.progress==100 && view.title==title) {
+                    started=true
+                    view.setFindListener { _, count, complete ->
+                        if (complete) {
+                            matched.set(count>0)
+                            view.clearMatches()
+                        }
+                    }
+                    view.findAllAsync(body)
+                }
+            }
+            matched.get()
+        }
     }
 
     private fun tap(tag: String) {
@@ -106,8 +140,11 @@ class NativeTest {
             assertTrue(model.preview?.text("html")?.contains("<h1>吾輩は猫である。</h1>")==true)
         }
         ui.onNodeWithText("プレビューを閉じる").assertExists()
-        Thread.sleep(1200)
-        capture(7)
+        try {
+            expectPreview("名前はまだ無い。","吾輩は猫である。")
+        } finally {
+            capture(7)
+        }
         ui.onNodeWithText("プレビューを閉じる").performClick()
         ready()
         ui.onNodeWithText("閉じる").performClick()
