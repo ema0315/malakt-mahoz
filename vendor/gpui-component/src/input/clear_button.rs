@@ -1,4 +1,4 @@
-use gpui::App;
+use gpui::{App, Styled, px};
 use rust_i18n::t;
 
 use crate::{
@@ -14,5 +14,7 @@ pub(crate) fn clear_button(_: &App) -> Button {
         .accessibility_label(t!("Input.Clear"))
         .text()
         .xsmall()
+        .min_w(px(24.))
+        .min_h(px(24.))
         .tab_stop(false)
 }

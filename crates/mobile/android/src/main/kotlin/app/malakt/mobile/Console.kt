@@ -13,6 +13,10 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import androidx.compose.ui.platform.LocalContext
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
+import java.io.File
 
 val defaultKeys=linkedMapOf("新しいウィンドウ" to "n","設定" to ",","戻る" to "[","進む" to "]","タスク" to "1","bot" to "2",
     "同期" to "3","その他" to "4","ターミナル" to "t","ペインを追加" to "d","次のペイン" to "j","ペインを閉じる" to "w")
@@ -57,9 +61,13 @@ fun ConsoleScreen(m:Mobile){
     val jobs=m.home.optJSONObject("jobs") ?: JSONObject()
     val face=m.home.optJSONObject("appearance")?.text("font.mono").orEmpty()
     val font=if(face.isEmpty())FontFamily.Monospace else FontFamily(android.graphics.Typeface.create(face,0))
-    fun run(command:String){
+    var programs by remember(panes){mutableStateOf(false)}
+    var proposal by remember(panes){mutableStateOf("")}
+    fun run(command:String,approved:Boolean=false){
         val line=command.trim()
         if(m.locked || busy || line.isEmpty())return
+        val shell=line.startsWith("sh ")
+        if(shell && !approved){proposal=line;return}
         pane.input=""
         if(line=="clear"){pane.output="";return}
         pane.history=(pane.history.filter {it!=line}+line).takeLast(24)
@@ -67,7 +75,7 @@ fun ConsoleScreen(m:Mobile){
         busy=true
         scope.launch {
             try{
-                val result=m.send(native("console").put("line",line),profile)
+                val result=m.send(if(shell)native("shell").put("line",line.removePrefix("sh ")) else native("console").put("line",line),profile)
                 if(m.locked || m.profile!=profile)return@launch
                 pane.output=(pane.output+"\n$ "+line+"\n"+result.text("output")).takeLast(80000)
                 if(result.optBoolean("changed"))m.refresh()
@@ -83,9 +91,16 @@ fun ConsoleScreen(m:Mobile){
             "ペインを閉じる" -> if(panes.size>1){panes.removeAt(index);index=0}
         }
     }
+    if(programs) Programs(m,{programs=false}){pane.input="run $it ";programs=false}
+    if(proposal.isNotEmpty()) AlertDialog(onDismissRequest={proposal=""},title={Text("Android のシェルで実行しますか？")},
+        text={Column(Modifier.verticalScroll(rememberScrollState())){
+            Text("アプリと同じ権限で全プロファイルのファイルにアクセスでき、通信や削除も可能です。信頼できるコマンドだけを実行してください。")
+            Text(proposal,fontFamily=font)
+        }},confirmButton={Button(onClick={run(proposal,true);proposal=""}){Text("今回だけ実行")}},
+        dismissButton={TextButton(onClick={proposal=""}){Text("キャンセル")}})
     LaunchedEffect(m.paneAction){activate(m.paneAction);m.paneAction=""}
     Column(Modifier.fillMaxSize().padding(12.dp).imePadding(),verticalArrangement=Arrangement.spacedBy(6.dp)){
-        Text("端末内のプロファイルを操作します。OS のシェルや外部プログラムは実行できません。",style=MaterialTheme.typography.bodySmall)
+        Text("run 名前 で Wasm、sh コマンド で Android のシェルを実行します。",style=MaterialTheme.typography.bodySmall)
         if(split && panes.size>1)Output(panes[(index+1)%panes.size],Modifier.weight(1f).fillMaxWidth(),font)
         Output(pane,Modifier.weight(1f).fillMaxWidth(),font)
         Row(Modifier.horizontalScroll(rememberScrollState())){
@@ -95,6 +110,7 @@ fun ConsoleScreen(m:Mobile){
             TextButton(onClick={activate("ペインを閉じる")},enabled=panes.size>1){Text("閉じる")}
         }
         Row(Modifier.horizontalScroll(rememberScrollState())){
+            TextButton(onClick={programs=true},enabled=!busy){Text("外部コマンド")}
             listOf("help","tasks","spaces","people","files","usage","tools","clear").forEach {line->
                 TextButton(onClick={run(line)},enabled=!busy){Text(line)}
             }
@@ -108,5 +124,112 @@ fun ConsoleScreen(m:Mobile){
                 keyboardOptions=KeyboardOptions(imeAction=ImeAction.Send),keyboardActions=KeyboardActions(onSend={run(pane.input)}))
             Button(onClick={run(pane.input)},enabled=!busy){Text("実行")}
         }
+    }
+}
+
+@Composable
+private fun Programs(m:Mobile,close:()->Unit,choose:(String)->Unit){
+    val context=LocalContext.current
+    val scope=rememberCoroutineScope()
+    var items by remember {mutableStateOf(emptyList<JSONObject>())}
+    var name by remember {mutableStateOf("")}
+    var note by remember {mutableStateOf("")}
+    var removal by remember {mutableStateOf<JSONObject?>(null)}
+    var busy by remember {mutableStateOf(false)}
+    fun run(action:String,uri:android.net.Uri?=null,row:JSONObject?=null) {
+        if(m.locked || busy)return
+        busy=true
+        val target=m.profile
+        val id=row?.text("id") ?: name
+        scope.launch {
+            var file:File?=null
+            try{
+                if(uri!=null) {
+                    val path=File.createTempFile("command",".wasm",context.cacheDir)
+                    file=path
+                    copyModule(context,uri,path)
+                }
+                if(m.locked || m.profile!=target)return@launch
+                val request=native("program").put("command",action).put("name",id).put("path",file?.absolutePath ?: row?.text("hash").orEmpty())
+                items=m.send(request,target).rows("items")
+                if(action=="install")name=""
+                note=mapOf("install" to "追加しました","remove" to "削除しました")[action].orEmpty()
+            }catch(e:Exception){note=e.message.orEmpty()}finally{file?.delete();busy=false}
+        }
+    }
+    val picker=rememberLauncherForActivityResult(OpenDocument()){if(it!=null)run("install",it)}
+    LaunchedEffect(m.profile){run("list")}
+    AlertDialog(onDismissRequest=close,title={Text("外部コマンド")},text={
+        Column(Modifier.verticalScroll(rememberScrollState())){
+            Text("WASI Preview 1 の .wasm を登録できます。引数と標準入力だけを渡し、ファイルや通信へのアクセスは許可しません。")
+            Text("例　tasks | run 名前")
+            items.forEach {row->
+                Row {
+                    TextButton(onClick={choose(row.text("id"))},enabled=!busy,modifier=Modifier.weight(1f)){Text(row.text("id"))}
+                    TextButton(onClick={removal=row},enabled=!busy){Text("削除")}
+                }
+            }
+            OutlinedTextField(name,{name=it},label={Text("名前（半角英数字、-、_）")},singleLine=true)
+            Button(onClick={picker.launch(arrayOf("*/*"))},enabled=!busy && name.isNotBlank()){Text("Wasm ファイルを選択")}
+            if(note.isNotEmpty())Text(note)
+        }
+    },confirmButton={TextButton(onClick=close){Text("閉じる")}})
+    removal?.let {row->
+        AlertDialog(onDismissRequest={removal=null},title={Text(row.text("id")+" を削除しますか？")},
+            confirmButton={Button(onClick={run("remove",row=row);removal=null}){Text("削除")}},
+            dismissButton={TextButton(onClick={removal=null}){Text("キャンセル")}})
+    }
+}
+
+@Composable
+fun ChatCommands(m:Mobile){
+    val jobs=m.home.optJSONObject("jobs") ?: return
+    val keys=listOf("shell","usage").filter{jobs.text(it).isNotBlank()}
+    if(keys.isEmpty())return
+    var proposal by remember{mutableStateOf("")}
+    var output by remember{mutableStateOf("")}
+    var busy by remember{mutableStateOf(false)}
+    val scope=rememberCoroutineScope()
+    Column {
+        keys.forEach {key->
+            TextButton(onClick={proposal=jobs.text(key)},enabled=!busy && !m.busy){
+                Text(if(key=="shell")"AI のコマンドを実行" else "使用量を確認")
+            }
+        }
+        if(busy)LinearProgressIndicator()
+        if(output.isNotEmpty()){
+            SelectionContainer{Text(output,fontFamily=FontFamily.Monospace)}
+            TextButton(onClick={m.editorValues["message"]=m.editorValues["message"].orEmpty()+"\n"+output}) { Text("メッセージに引用") }
+        }
+    }
+    if(proposal.isNotEmpty()){
+        val line=proposal.trim()
+        val shell=line.startsWith("sh ")
+        val pipe=shell || line.startsWith("run ")
+        AlertDialog(onDismissRequest={proposal=""},title={Text("端末で実行しますか？")},text={
+            Column(Modifier.verticalScroll(rememberScrollState())){
+                Text(line,fontFamily=FontFamily.Monospace)
+                if(pipe) Text("入力中のメッセージを標準入力に渡します。")
+                Text(if(shell)"アプリと同じ権限で全プロファイルのファイルにアクセスでき、通信や削除も可能です。" else "このプロファイルのデータが変更される場合があります。")
+            }
+        },confirmButton={Button(onClick={
+            val target=m.profile
+            val input=if(pipe)m.editorValues["message"].orEmpty() else ""
+            busy=true
+            proposal=""
+            scope.launch {
+                try{
+                    if(m.locked || target!=m.profile)return@launch
+                    val request=native(if(shell)"shell" else "console").put("line",if(shell)line.removePrefix("sh ") else line).put("input",input)
+                    val result=m.send(request,target)
+                    if(m.locked || target!=m.profile)return@launch
+                    output=result.text("output")
+                    if(result.optBoolean("changed"))m.refresh()
+                    if(result.text("created").isNotEmpty() && m.home.optBoolean("arrange")) {
+                        m.organize(result.text("created"),false,target)
+                    }
+                }catch(e:Exception){output=e.message.orEmpty()}finally{busy=false}
+            }
+        }){Text("今回だけ実行")}},dismissButton={TextButton(onClick={proposal=""}){Text("キャンセル")}})
     }
 }

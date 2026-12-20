@@ -348,6 +348,49 @@ enum NavigationTest {
             let output = try await m.send("native",["action":"plugin","command":"run","values":params])
             guard output.text("output").contains(target.text("name")) else { fail() }
             print("Wasm task command passed")
+            _ = try await m.send("native",["action":"plugin","command":"enable","values":["id":item.selfID]])
+            let detail = try await m.send("native",["action":"edit","kind":"task","id":target.selfID])
+            guard detail.rows("plugins").first?.rows("actions").first?.selfID == command.selfID else { fail() }
+            let tools = try await m.send("native",["action":"console","line":"tools"])
+            guard tools.text("output").contains("task-markdown__checklist") else { fail() }
+            guard let parent = m.home.rows("tasks").first(where:{$0.selfID==target.selfID}) else {fail()}
+            var child = ["parent_id":target.selfID,"title":"吾輩"]
+            if !parent.text("workspace").isEmpty && parent.text("workspace") != "unfiled" { child["workspace_id"] = parent.text("workspace") }
+            let arguments = String(decoding:try JSONSerialization.data(withJSONObject:child),as:UTF8.self)
+            _ = try await m.send("native",["action":"console","line":"create_task "+arguments])
+            m.refresh()
+            await idle()
+            guard let updated = m.home.rows("tasks").first(where:{$0.selfID==target.selfID}),
+                  updated.strings("columns").joined().contains("0/1") else {fail()}
+            await capture("15-columns")
+            _ = try await m.send("native",["action":"plugin","command":"disable","values":["id":item.selfID]])
+            guard let file = Bundle.main.url(forResource:"pipe",withExtension:"b64"),
+                  let bytes = Data(base64Encoded:try Data(contentsOf:file),options:.ignoreUnknownCharacters) else {fail()}
+            let temp = FileManager.default.temporaryDirectory.appendingPathComponent("r7a5s4.wasm")
+            try bytes.write(to:temp)
+            let programs = try await m.send("native",["action":"program","command":"install","name":"r7a5s4","path":temp.path])
+            guard let hash = programs.rows("items").first(where:{$0.selfID=="r7a5s4"})?.text("hash") else {fail()}
+            let piped = try await m.send("native",["action":"console","line":"tasks | grep 名前はまだ無い。 | run r7a5s4 k92cvb"])
+            guard piped.text("output").hasPrefix("k92cvb"),piped.text("output").contains("名前はまだ無い。") else {fail()}
+            _ = try await m.send("native",["action":"program","command":"remove","name":"r7a5s4","path":hash])
+            try FileManager.default.removeItem(at:temp)
+            print("WASI pipe and plugin activation passed")
+            guard let shortcut = ShortcutCommand.parse("shortcut 吾輩",input:"m8hq+v5&6d",profile:m.profile),
+                  let request = URLComponents(url:try shortcut.request(),resolvingAgainstBaseURL:false),
+                  request.queryItems?.first(where:{$0.name=="text"})?.value == "m8hq+v5&6d",
+                  let callback = request.queryItems?.first(where:{$0.name=="x-success"})?.value,
+                  let response = URL(string:callback+"?result=p2x9n4"),
+                  shortcut.result(response) == "p2x9n4" else {fail()}
+            print("Shortcut request and callback passed")
+            guard BackgroundWork.registered else {fail()}
+            let targetKey = m.profile
+            let tickKey = "last."+targetKey+".tick"
+            m.prefs.removeObject(forKey:tickKey)
+            m.prefs.set(true,forKey:"background."+targetKey)
+            let ran = await BackgroundWork.perform()
+            m.prefs.set(false,forKey:"background."+targetKey)
+            guard ran,m.prefs.double(forKey:tickKey)>0,!BackgroundWork.allowed(targetKey) else {fail()}
+            print("Background worker registration and dispatch passed")
             let login = try await m.send("native",["action":"account","command":"begin"])
             guard let link = URLComponents(string:login.text("url")), link.scheme == "https", link.host == "auth.openai.com" else { fail() }
             let end = try await m.send("native",["action":"account","command":"cancel"])

@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 private let bindings = [
     ("新しいウィンドウ","n"),("設定",","),("戻る","["),("進む","]"),
@@ -49,15 +50,23 @@ struct ConsoleScreen:View {
     @State private var index = 0
     @State private var busy = false
     @State private var split = false
+    @State private var programs = false
+    @State private var shortcut = ""
+    @State private var confirmShortcut = false
     private var fixed:Font {
         let name = m.home.record("appearance").text("font.mono")
         if UIFont(name:name,size:14) != nil { return .custom(name,size:14) }
         return .system(.footnote,design:.monospaced)
     }
 
-    private func run(_ command:String) {
+    private func run(_ command:String,confirmed:Bool = false) {
         let line = command.trimmingCharacters(in:.whitespacesAndNewlines)
         guard !busy,!m.locked,!line.isEmpty else {return}
+        if line.hasPrefix("shortcut ") && !confirmed {
+            shortcut = line
+            confirmShortcut = true
+            return
+        }
         panes[index].input = ""
         if line == "clear" { panes[index].output = ""; return }
         let profile = m.profile
@@ -68,14 +77,19 @@ struct ConsoleScreen:View {
             defer { busy = false }
             let result:String
             do {
-                let reply = try await m.send("native",["action":"console","line":line],target:profile)
-                guard !m.locked, profile == m.profile else {return}
-                result = reply.text("output")
-                if reply.flag("changed") { m.refresh() }
-                if !reply.text("created").isEmpty && m.home.flag("arrange") {
-                    await m.organize(reply.text("created"),comment:false,target:profile)
+                if let command = ShortcutCommand.parse(line,profile:profile) {
+                    result = try await m.shortcutSession.run(command)
+                } else {
+                    let reply = try await m.send("native",["action":"console","line":line],target:profile)
+                    guard !m.locked, profile == m.profile else {return}
+                    result = reply.text("output")
+                    if reply.flag("changed") { m.refresh() }
+                    if !reply.text("created").isEmpty && m.home.flag("arrange") {
+                        await m.organize(reply.text("created"),comment:false,target:profile)
+                    }
                 }
             } catch { result = error.localizedDescription }
+            guard !m.locked,m.profile == profile,panes.indices.contains(i) else {return}
             panes[i].output = String((panes[i].output+"\n$ "+line+"\n"+result).suffix(80000))
         }
     }
@@ -91,7 +105,7 @@ struct ConsoleScreen:View {
 
     var body:some View {
         VStack(spacing:10) {
-            Text("端末内のプロファイルを操作します。OS のシェルや外部プログラムは実行できません。").font(.caption)
+            Text("端末内で実行します。tasks | run 名前 で一覧を外部コマンドへ渡せます。").font(.caption)
             if split && panes.count > 1 { output((index+1)%panes.count) }
             output(index)
             HStack {
@@ -103,6 +117,8 @@ struct ConsoleScreen:View {
             HStack {
                 let jobs = m.home.record("jobs")
                 Menu("コマンド") {
+                    Button("外部コマンドを管理") { programs = true }
+                    Button("ショートカットの名前を入力") { panes[index].input = "shortcut " }
                     ForEach(["help","tasks","spaces","people","files","usage","tools","clear"],id:\.self) { line in
                         Button(line) { run(line) }
                     }
@@ -121,5 +137,139 @@ struct ConsoleScreen:View {
                 Button("実行") { run(panes[index].input) }.buttonStyle(.borderedProminent)
             }
         }.padding(12).disabled(busy)
+        .confirmationDialog("ショートカットを開きますか？",isPresented:$confirmShortcut,titleVisibility:.visible) {
+            Button("今回だけ実行") { run(shortcut,confirmed:true) }
+        } message: {
+            Text(shortcut+"\n実行結果は URL で返されます。機密情報を扱う場合は実行しないでください。")
+        }
+        .sheet(isPresented:$programs) {
+            Programs(m:m,input:Binding(get:{panes[index].input},set:{panes[index].input=$0}))
+        }
+    }
+}
+
+private struct Programs:View {
+    @ObservedObject var m:Mobile
+    @Binding var input:String
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var picking = false
+    @State private var rows:[Record] = []
+    @State private var removal:Record = [:]
+    @State private var note = ""
+    @State private var busy = false
+
+    private func perform(_ action:String,url:URL? = nil) {
+        guard !busy,!m.locked else { return }
+        let target = m.profile
+        let id = action == "remove" ? removal.selfID : name
+        let path = url?.path ?? removal.text("hash")
+        busy = true
+        Task {
+            let scoped = url?.startAccessingSecurityScopedResource() == true
+            defer {
+                if scoped { url?.stopAccessingSecurityScopedResource() }
+                busy = false
+            }
+            do {
+                let reply = try await m.send("native",["action":"program","command":action,"name":id,"path":path],target:target)
+                guard target == m.profile,!m.locked else {return}
+                rows = reply.rows("items")
+                if action == "install" { name = "" }
+                note = ["install":"追加しました","remove":"削除しました"][action] ?? ""
+            } catch { note = error.localizedDescription }
+        }
+    }
+
+    var body:some View {
+        NavigationStack {
+            Form {
+                Section("端末内のコマンド") {
+                    Text("WASI Preview 1 の .wasm ファイルを登録できます。引数と標準入力だけを渡し、ファイルや通信へのアクセスは許可しません。")
+                    Text("例　tasks | run 名前").font(.footnote.monospaced())
+                    ForEach(rows,id:\.selfID) { row in
+                        HStack {
+                            Button(row.selfID) { input = "run "+row.selfID+" "; dismiss() }
+                            Spacer()
+                            Button("削除",role:.destructive) { removal = row }
+                        }.buttonStyle(.borderless)
+                    }
+                }
+                Section("追加") {
+                    TextField("名前（半角英数字、-、_）",text:$name).autocorrectionDisabled().textInputAutocapitalization(.never)
+                    Button("Wasm ファイルを選択") { picking = true }.disabled(name.isEmpty)
+                    if !note.isEmpty { Text(note) }
+                }
+            }.disabled(busy)
+            .navigationTitle("外部コマンド")
+            .toolbar { Button("閉じる"){ dismiss() } }
+            .onAppear { perform("list") }
+            .fileImporter(isPresented:$picking,allowedContentTypes:[.data]) { result in
+                switch result {
+                case .success(let url):perform("install",url:url)
+                case .failure(let e):note = e.localizedDescription
+                }
+            }
+            .confirmationDialog(removal.selfID+" を削除しますか？",isPresented:Binding(get:{!removal.isEmpty},set:{if !$0 {removal = [:]}}),titleVisibility:.visible) {
+                Button("削除",role:.destructive){perform("remove")}
+            }
+        }
+    }
+}
+
+struct ChatCommands:View {
+    @ObservedObject var m:Mobile
+    @Binding var values:[String:String]
+    @State private var line = ""
+    @State private var confirm = false
+    @State private var output = ""
+    @State private var busy = false
+
+    private func run() {
+        guard !m.locked,!busy else {return}
+        let command = line
+        let target = m.profile
+        let input = command.hasPrefix("run ") ? values["message"] ?? "" : ""
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                if let action = ShortcutCommand.parse(command,input:values["message"] ?? "",profile:target) {
+                    let text = try await m.shortcutSession.run(action)
+                    if !m.locked,m.profile == target { output = text }
+                    return
+                }
+                let reply = try await m.send("native",["action":"console","line":command,"input":input],target:target)
+                guard !m.locked,m.profile == target else {return}
+                output = reply.text("output")
+                if reply.flag("changed") { m.refresh() }
+                if !reply.text("created").isEmpty && m.home.flag("arrange") {
+                    await m.organize(reply.text("created"),comment:false,target:target)
+                }
+            } catch { output = error.localizedDescription }
+        }
+    }
+    var body:some View {
+        let jobs = m.home.record("jobs")
+        let keys = ["shell","usage"].filter{!jobs.text($0).isEmpty}
+        if !keys.isEmpty {
+            DisclosureGroup("端末のコマンド") {
+                ForEach(keys,id:\.self) { key in
+                    Button(key == "shell" ? "AI のコマンドを実行" : "使用量を確認") {
+                        line = jobs.text(key)
+                        confirm = true
+                    }.disabled(busy || m.busy)
+                }
+                if busy { ProgressView() }
+                if !output.isEmpty {
+                    Text(output).font(.footnote.monospaced()).textSelection(.enabled)
+                    Button("メッセージに引用") { values["message",default:""] += "\n"+output }
+                }
+            }.confirmationDialog("端末で実行しますか？",isPresented:$confirm,titleVisibility:.visible) {
+                Button("今回だけ実行"){ run() }
+            } message: {
+                Text(line+"\n"+(line.hasPrefix("shortcut ") ? "入力中のメッセージをショートカットに渡します。入力と結果は URL を通るため、機密情報を含めないでください。" : line.hasPrefix("run ") ? "入力中のメッセージを標準入力に渡します。" : "このプロファイルのデータが変更される場合があります。"))
+            }
+        }
     }
 }

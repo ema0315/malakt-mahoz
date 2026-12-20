@@ -1811,6 +1811,7 @@ impl MainView {
                     row = row.child(
                         div()
                             .id(("pane-tab", tab as usize))
+                            .aria_selected(shown)
                             .flex()
                             .flex_row()
                             .items_center()

@@ -263,6 +263,9 @@ private struct Library: View {
                     Text(item.text(tasks ? "title" : "name")).font(.headline).foregroundStyle(.primary)
                     Text(tasks ? meta.filter { !$0.isEmpty }.joined(separator:"  ·  ") : item.text("instructions"))
                         .font(.subheadline).foregroundStyle(item.flag("overdue") ? Color.red : Color.secondary).lineLimit(2)
+                    if !item.strings("columns").isEmpty {
+                        Text(item.strings("columns").joined(separator:" · ")).font(.caption).foregroundStyle(.secondary)
+                    }
                     if !item.strings("labels").isEmpty {
                         Text(item.strings("labels").joined(separator:" · ")).font(.caption).foregroundStyle(.secondary)
                     }
@@ -503,6 +506,7 @@ private struct Editor: View {
                         Button("回答からアーティファクトを作る") { m.edit("artifact",draft:reply.text("t")) }
                     }
                     if !source.rows("history").isEmpty { ConversationStyle(source:source) }
+                    ChatCommands(m:m,values:$values)
                     DisclosureGroup("接続先とモデル") {
                         ForEach(source.rows("fields").filter{["endpoint","model","token"].contains($0.text("id"))},id:\.selfID) { input($0) }
                         Text("設定 → AI → モデル で登録した接続では、保存済みの API キーを使います。").font(.footnote)
@@ -541,9 +545,10 @@ private struct Editor: View {
                         input(field)
                     }
                     if chat && field.text("input") == "toggle" && values[key] == "true" {
-                        Text(key == "style" ? "返信時にこの bot の会話の背景色・動きと吹き出しの色を更新します。" : source.text(key == "include" ? "instructions" : "rules")).font(.footnote)
+                        Text(key == "tools" ? "タスク、担当者、ワークスペース、読み取り専用プラグインの結果を接続先に送信します。最大で追加3回の API 利用料がかかります。" : key == "style" ? "返信時にこの bot の会話の背景色・動きと吹き出しの色を更新します。" : source.text(key == "include" ? "instructions" : "rules")).font(.footnote)
                     }
                 }
+                if !source.rows("plugins").isEmpty || !source.text("pluginError").isEmpty { PluginDetails(m:m,source:source) }
                 if artifact { documentActions(current) }
                 if source.text("kind") == "task" && !source.text("id").isEmpty {
                     Section("添付") {
@@ -569,7 +574,7 @@ private struct Editor: View {
             }.scrollDismissesKeyboard(.interactively)
             .disabled(m.busy)
             .onChange(of:current.values["stamp"]) { _ in if artifact { values = current.values } }
-            .onChange(of:notes.count) { _ in if chat { values["message"] = ""; values["policy"] = "false"; values["style"] = "false" } }
+            .onChange(of:notes.count) { _ in if chat { values["message"] = ""; values["policy"] = "false"; values["style"] = "false"; values["tools"] = "false" } }
             .navigationTitle(source.text("title")).navigationBarTitleDisplayMode(.inline)
             .safeAreaInset(edge:.bottom) {
                 VStack(spacing:10) {

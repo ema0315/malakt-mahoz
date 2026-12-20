@@ -90,6 +90,7 @@ fun StartupSettings(m:Mobile){
     var enabled by remember {mutableStateOf(prefs.getBoolean("resume.$id",false))}
     var restart by remember {mutableStateOf(prefs.getBoolean("restart.$id",false))}
     androidx.compose.foundation.layout.Column {
+        BackgroundSettings(m)
         Text("再起動時に期限通知の予約を復元")
         Switch(restart,{restart=it;prefs.edit().putBoolean("restart.$id",it).apply()})
         Text("端末の再起動時、予約していた期限通知をアプリ名と「タスクの期限」で復元します。アプリを開くと通常の通知設定に戻ります。")

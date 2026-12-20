@@ -2,11 +2,13 @@ import SwiftUI
 
 @MainActor
 extension Mobile {
-    func pulse() async {
+    @discardableResult func pulse(scheduled:Bool = false) async -> Bool {
+        var success = true
         let target = profile
         let jobs = home.record("jobs")
         for (command,minutes) in [("tick",1),("daily",1),("routine",1),("watch",Int(jobs.text("interval")) ?? 15),("release",1440)] {
-            if Task.isCancelled || locked || busy || form != nil || target != profile || !phase.isEmpty { return }
+            if Task.isCancelled || locked || busy || form != nil || target != profile || !phase.isEmpty { return false }
+            if scheduled && !BackgroundWork.allowed(target) { return false }
             if command == "routine" && !jobs.flag("auto") { continue }
             if command == "watch" && !jobs.flag("watch") { continue }
             if command == "release" && !jobs.flag("refresh") { continue }
@@ -14,27 +16,35 @@ extension Mobile {
             let now = Date().timeIntervalSince1970
             if now - prefs.double(forKey:key) < Double(minutes*60) { continue }
             prefs.set(now,forKey:key)
-            await backgroundJob(command,target:target)
+            if !(await backgroundJob(command,target:target,scheduled:scheduled)) {
+                success = false
+                prefs.set(now-Double(minutes*60)+60,forKey:key)
+            }
         }
+        return success
     }
 
-    func backgroundJob(_ command:String,target:String,id:String = "") async {
-        guard !locked, target == profile, !Task.isCancelled else { return }
+    @discardableResult func backgroundJob(_ command:String,target:String,id:String = "",scheduled:Bool = false) async -> Bool {
+        guard !locked, target == profile, !Task.isCancelled else { return false }
         do {
             var fields = ["id":id]
             if ["watch","routine","icon","daily"].contains(command),let config = try AIConnection.read(target) {
                 fields.merge(config.values) { _,new in new }
             }
-            if command == "icon" && fields["endpoint"] == nil { return }
+            if command == "icon" && fields["endpoint"] == nil { return false }
             if command == "watch" {
                 guard let account = try AIConnection.read("github."+target) else { throw Failure(message:"設定 → AI → GitHub で接続してください") }
                 fields["github"] = account.token
             }
             let reply = try await send("native",["action":"job","command":command,"values":fields],target:target)
-            guard !locked, profile == target, !Task.isCancelled else { return }
+            guard !locked, profile == target, !Task.isCancelled else { return false }
             if !reply.text("message").isEmpty && (command != "release" || reply.flag("changed")) { message = reply.text("message") }
-            if reply.flag("changed") { refresh() }
-        } catch { if !locked && target == profile { message = error.localizedDescription } }
+            if reply.flag("changed") && !scheduled { refresh() }
+            return true
+        } catch {
+            if !locked && target == profile { message = error.localizedDescription }
+            return false
+        }
     }
 }
 

@@ -106,13 +106,8 @@ fn row_more(id: impl Into<ElementId>, active: bool, group: &SharedString, cx: &A
         })
 }
 
-fn with_more(link: impl IntoElement, more: impl IntoElement) -> Div {
-    div()
-        .relative()
-        .flex()
-        .flex_1()
-        .min_w_0()
-        .child(link)
+fn with_more(link: Stateful<Div>, more: impl IntoElement) -> impl IntoElement {
+    link.relative()
         .child(
             div()
                 .absolute()
@@ -123,6 +118,7 @@ fn with_more(link: impl IntoElement, more: impl IntoElement) -> Div {
                 .items_center()
                 .child(more),
         )
+        .test_support()
 }
 
 pub(crate) trait Framed {
@@ -912,6 +908,7 @@ pub(crate) fn chip_frame(id: impl Into<ElementId>, active: bool, cx: &App) -> St
     let theme = cx.theme();
     div()
         .id(id)
+        .aria_selected(active)
         .px_2()
         .py_0p5()
         .rounded(feel::md())
@@ -1083,6 +1080,8 @@ pub(crate) fn count_bubble(
     Some(
         div()
             .id(id)
+            .role(gpui_kit::Role::Label)
+            .aria_value(text.clone())
             .when_some(corner, |d, (top, right)| d.absolute().top(top).right(right))
             .flex()
             .flex_none()
@@ -1523,6 +1522,7 @@ impl MainView {
         let theme = cx.theme();
         row()
             .id(id)
+            .aria_selected(active)
             .flex_1()
             .min_w_0()
             .gap_2()
@@ -1550,6 +1550,7 @@ impl MainView {
         let theme = cx.theme();
         row()
             .id(id)
+            .aria_selected(active)
             .flex_1()
             .min_w_0()
             .px_3()
@@ -1849,8 +1850,7 @@ impl MainView {
                             .pr(px(MORE_ROOM))
                             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                                 this.open_bot_chat(&id, window, cx)
-                            }))
-                            .test_support(),
+                            })),
                         more,
                     )
                     .into_any_element()
@@ -2077,8 +2077,7 @@ impl MainView {
                             }
                             this.focus.focus(window, cx);
                             this.go(nav.clone(), cx)
-                        }))
-                        .test_support();
+                        }));
                     with_more(link, more).into_any_element()
                 })
                 .right_menu(move |m, _, _| menu(m));
@@ -2230,6 +2229,7 @@ impl MainView {
                     .child(
                         row()
                             .id("bots-fold")
+                            .min_h(px(20.))
                             .flex_1()
                             .min_w_0()
                             .gap_2()
@@ -2571,6 +2571,7 @@ impl MainView {
         let label: SharedString = label.into();
         div()
             .id(id)
+            .aria_selected(active)
             .relative()
             .flex()
             .flex_none()
@@ -5048,6 +5049,7 @@ impl MainView {
             let on = name == "preview";
             div()
                 .id(SharedString::from(format!("{key}-{name}")))
+                .aria_selected(active)
                 .relative()
                 .mb(px(-1.))
                 .px_3()
@@ -8328,7 +8330,7 @@ impl MainView {
         };
         let title = (ix == 0 || laid.shown[ix - 1].page() != section.page())
             .then(|| section.page().label());
-        let mut block = col().max_w(SETTINGS_CONTENT_WIDTH).gap_3().pb_8();
+        let mut block = col().w_full().max_w(SETTINGS_CONTENT_WIDTH).gap_3().pb_8();
         if let Some(title) = title {
             block = block.child(div().px_1().pb_1().text_xl().child(title));
         }
@@ -9248,7 +9250,7 @@ impl MainView {
         };
         match item.key {
             SettingKey::Themes => {
-                return edge(div().py_3())
+                return edge(div().flex_none().w_full().py_3())
                     .child(self.preset_tiles(cx))
                     .into_any_element();
             }
@@ -10169,7 +10171,7 @@ impl MainView {
                 )
         };
         let name = |text: SharedString| div().h_6().px_1().text_sm().truncate().child(text);
-        let mut tiles = row().flex_wrap().items_start().gap_1();
+        let mut tiles = row().w_full().flex_none().flex_wrap().items_start().gap_1();
         for (ix, preset) in Preset::recommended_with(&self.fonts)
             .into_iter()
             .enumerate()
@@ -10350,7 +10352,7 @@ impl MainView {
                     )
                 })
         };
-        let mut tiles = row().flex_wrap().items_start().gap_1();
+        let mut tiles = row().w_full().flex_none().flex_wrap().items_start().gap_1();
         for (ix, layout) in crate::theme::Layout::PATTERNS.into_iter().enumerate() {
             tiles = tiles.child(
                 col()

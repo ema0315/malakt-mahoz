@@ -74,6 +74,8 @@ class Main : ComponentActivity() {
     private var pulse:Job?=null
     override fun onResume() {
         super.onResume()
+        BackgroundWork.visible=true
+        if(!client.locked && client.form==null && BackgroundWork.allowed(this,client.profile))client.refresh()
         pulse?.cancel()
         pulse=CoroutineScope(Dispatchers.Main).launch {
             while(isActive) {delay(30_000);client.pulse()}
@@ -81,6 +83,7 @@ class Main : ComponentActivity() {
     }
     override fun onPause(){
         pulse?.cancel()
+        BackgroundWork.visible=false
         super.onPause()
     }
 
@@ -103,7 +106,7 @@ fun JSONObject.strings(key: String) = optJSONArray(key)?.let { a ->
 fun native(action: String) = JSONObject().put("op","native").put("action",action)
 fun pair(op: String) = JSONObject().put("op",op)
 
-class Mobile(app: Application) : AndroidViewModel(app) {
+class Mobile @JvmOverloads constructor(app: Application, private val worker:Boolean=false) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("profiles", 0)
     var shortcuts by mutableStateOf(JSONObject(prefs.getString("shortcuts","{}")!!))
     var paneAction by mutableStateOf("")
@@ -130,13 +133,13 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     private val files = app.filesDir
     private val cache = app.cacheDir
     private val resolver = app.contentResolver
-    private val gate = Mutex()
+    companion object { private val gate = Mutex() }
     var profiles by mutableStateOf(JSONObject(prefs.getString("names", "{}")!!).put("data","標準"))
     var profile by mutableStateOf(prefs.getString("current","data")!!)
     var hasAlerts by mutableStateOf(prefs.getBoolean("alerts.$profile",false))
         private set
 
-    private suspend fun updateAlarms(enabled:Boolean) {
+    suspend fun updateAlarms(enabled:Boolean) {
         val rows=if(enabled) send(native("alerts")).rows("alerts") else emptyList()
         val context=getApplication<Application>()
         val target=profile
@@ -202,7 +205,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
             page=prefs.getString("lastPage.$profile","").orEmpty()
             windows[0]=windows[0].copy(current=Location(tab,page))
         }
-        if(!locked) { loadDrafts(); refresh() }
+        if(!worker && !locked) { loadDrafts(); refresh() }
     }
 
     fun verified(ok:Boolean) {
@@ -215,6 +218,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
                 return
             }
             lockEnabled=it
+            BackgroundWork.schedule(getApplication<Application>())
         }
         locked=false
         if(drafts.isEmpty()) loadDrafts()
@@ -326,11 +330,13 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    suspend fun pulse(){
+    suspend fun pulse():Boolean{
+        var success=true
         val target=profile
-        val jobs=home.optJSONObject("jobs") ?: return
+        val jobs=home.optJSONObject("jobs") ?: return false
         for((command,minutes) in listOf("tick" to 1,"daily" to 1,"routine" to 1,"watch" to jobs.optInt("interval",15),"release" to 1440)){
-            if(!currentCoroutineContext().isActive || locked || busy || form!=null || target!=profile || phase.isNotEmpty()) return
+            if(!currentCoroutineContext().isActive || locked || busy || form!=null || target!=profile || phase.isNotEmpty()) return false
+            if(worker && !BackgroundWork.allowed(getApplication<Application>(),target))return false
             if(command=="routine" && !jobs.optBoolean("auto")) continue
             if(command=="watch" && !jobs.optBoolean("watch")) continue
             if(command=="release" && !jobs.optBoolean("refresh")) continue
@@ -338,23 +344,28 @@ class Mobile(app: Application) : AndroidViewModel(app) {
             val now=System.currentTimeMillis()
             if(now-prefs.getLong(key,0)<minutes*60_000L) continue
             prefs.edit().putLong(key,now).apply()
-            backgroundJob(command,target)
+            if(!backgroundJob(command,target)){
+                prefs.edit().putLong(key,now-minutes*60_000L+60_000L).apply()
+                success=false
+            }
         }
+        return success
     }
 
-    private suspend fun backgroundJob(command:String,target:String,id:String="") {
-        if(locked || target!=profile) return
+    private suspend fun backgroundJob(command:String,target:String,id:String=""):Boolean {
+        if(locked || target!=profile) return false
         try {
             val values=if(command in setOf("watch","routine","icon","daily")) connections.read(target)?.json() ?: JSONObject() else JSONObject()
             values.put("id",id)
-            if(command=="icon" && !values.has("endpoint")) return
+            if(command=="icon" && !values.has("endpoint")) return false
             if(command=="watch") values.put("github",connections.read("github.$target")?.token ?: error("設定 → AI → GitHub で接続してください"))
             val result=send(native("job").put("command",command).put("values",values),target)
-            if(locked || profile!=target) return
+            if(locked || profile!=target) return false
             if(result.text("message").isNotBlank() && (command!="release" || result.optBoolean("changed")))message=result.text("message")
-            if(result.optBoolean("changed")) refresh()
+            if(!worker && result.optBoolean("changed")) refresh()
+            return true
         } catch(e:CancellationException){throw e}
-        catch(e:Exception){if(!locked && profile==target) message=e.message.orEmpty()}
+        catch(e:Exception){if(!locked && profile==target) message=e.message.orEmpty();return false}
     }
 
     private suspend fun load() {
@@ -476,6 +487,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
                 editorValues["message"]=""
                 editorValues["policy"]="false"
                 editorValues["style"]="false"
+                editorValues["tools"]="false"
                 form=reply
             }
             load()
@@ -529,6 +541,8 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         val newNames = JSONObject(profiles.toString()).put(key,name)
         val snapshot = send(native("home"),key)
         prefs.edit().putString("names",newNames.toString()).putString("current",key).apply()
+        BackgroundWork.stop(getApplication<Application>())
+        BackgroundWork.schedule(getApplication<Application>())
         profiles = newNames
         if(tab=="sync") cancel()
         lockEnabled=prefs.getBoolean("lock.$key",false)

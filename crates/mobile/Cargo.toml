@@ -10,8 +10,11 @@ crate-type = ["lib", "cdylib", "staticlib"]
 
 [dependencies]
 malakt-caldav.workspace = true
+malakt-ai = { path = "../ai", default-features = false }
 url = "2"
 wasmi = {version = "0.46",default-features = false,features = ["std"]}
+wasmi_wasi = "0.46"
+shlex = "2"
 toml = { version = "0.8", default-features = false, features = ["parse"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 sha2 = "0.10"
@@ -30,6 +33,10 @@ base64 = "0.22"
 jni = "0.21"
 
 [dev-dependencies]
+wat = "1"
 tempfile = "3"
 p12-keystore = "0.4.2"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process", "fs"] }

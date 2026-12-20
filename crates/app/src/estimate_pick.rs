@@ -1,7 +1,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui_kit::base::TestSupportExt;
+use gpui_kit::base::{Disableable, TestSupportExt};
 use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme, Sizable};
@@ -377,6 +377,7 @@ impl MainView {
                 );
                 feel::gloss(
                     button(SharedString::from(format!("estimate-{key}-{icon}")))
+                        .disabled(current.nudge(unit, sign) == current)
                         .icon(app_icon(icon))
                         .tooltip(tip)
                         .ghost()

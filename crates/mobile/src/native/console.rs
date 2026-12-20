@@ -1,10 +1,10 @@
 use super::{chat, documents, Scope, Store, TaskFilter, Value};
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use serde_json::json;
 
-const HELP:&str="tasks　タスク一覧\nshow ID　タスクの詳細\nadd タイトル　タスクを追加\nspaces　ワークスペース\npeople　担当者\nfiles　アーティファクト\ncat ID　本文を表示\nusage　端末内の会話数と返信数\ntools　利用できるツール\nツール名 JSON　任意のツールの実行\nclear　画面を消去\n出力の絞り込み　| grep 検索語　| head 件数　| count";
+const HELP:&str="programs　登録した外部コマンド\nrun 名前 引数　WASI を実行（パイプ入力可）\ntasks　タスク一覧\nshow ID　タスクの詳細\nadd タイトル　タスクを追加\nspaces　ワークスペース\npeople　担当者\nfiles　アーティファクト\ncat ID　本文を表示\nusage　端末内の会話数と返信数\ntools　利用できるツール\nツール名 JSON　任意のツールの実行\nclear　画面を消去\n出力の絞り込み　| grep 検索語　| head 件数　| count";
 
-pub(super) fn run(s: &mut Store, line: &str) -> Result<Value> {
+pub(super) fn run(s: &mut Store, line: &str, input: &str) -> Result<Value> {
     ensure!(line.len() <= 16384, "コマンドが長すぎます");
     let mut parts = line.trim().split(" | ");
     let command = parts.next().unwrap_or_default();
@@ -14,6 +14,14 @@ pub(super) fn run(s: &mut Store, line: &str) -> Result<Value> {
     let mut changed = false;
     let mut text = match name {
         "help" | "" => HELP.to_owned(),
+        "programs" => crate::programs::manage(s, "list", "", "")?["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v["id"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        "run" => crate::programs::run(s, rest, input)?,
         "tasks" | "ls" => s
             .tasks(Scope::All, &TaskFilter::default())?
             .iter()
@@ -81,7 +89,16 @@ pub(super) fn run(s: &mut Store, line: &str) -> Result<Value> {
                 !changed || parts.clone().next().is_none(),
                 "変更するコマンドは単独で実行してください"
             );
-            let out = crate::mcp::execute(s, tool, &params)?;
+            let mut out = if crate::manifest::split_tool_name(tool).is_some() {
+                crate::plugins::invoke(s, tool, &params, false)?
+            } else {
+                crate::mcp::execute(s, tool, &params)?
+            };
+            if tool == "help" {
+                out.as_array_mut()
+                    .context("ツール一覧を開けません")?
+                    .extend(crate::plugins::tools(s, false)?);
+            }
             if tool == "create_task" {
                 created = out["id"].as_str().unwrap_or_default().into();
             }
@@ -91,6 +108,7 @@ pub(super) fn run(s: &mut Store, line: &str) -> Result<Value> {
     for part in parts {
         let (op, arg) = part.split_once(' ').unwrap_or((part, ""));
         text = match op {
+            "run" => crate::programs::run(s, arg, &text)?,
             "count" => text.lines().count().to_string(),
             "grep" => text
                 .lines()
@@ -102,7 +120,7 @@ pub(super) fn run(s: &mut Store, line: &str) -> Result<Value> {
                 .take(arg.parse().unwrap_or(10))
                 .collect::<Vec<_>>()
                 .join("\n"),
-            _ => anyhow::bail!("絞り込みは grep、head、count が使えます"),
+            _ => anyhow::bail!("絞り込みは grep、head、count、run が使えます"),
         };
     }
     if text.len() > 200_000 {
@@ -118,17 +136,17 @@ mod tests {
     #[test]
     fn console_shares_the_profile_and_rejects_unknown_programs() {
         let mut s = Store::open_in_memory().unwrap();
-        let reply = run(&mut s, "add 9x7ztq").unwrap();
+        let reply = run(&mut s, "add 9x7ztq", "").unwrap();
         assert_eq!(
             s.task(reply["created"].as_str().unwrap()).unwrap().title,
             "9x7ztq"
         );
         assert_eq!(
-            run(&mut s, "tasks | grep 9x7ztq | count").unwrap()["output"],
+            run(&mut s, "tasks | grep 9x7ztq | count", "").unwrap()["output"],
             "1"
         );
-        assert!(run(&mut s, "add f6vv89 | k68vr2").is_err());
-        assert!(run(&mut s, "e7ub42").is_err());
+        assert!(run(&mut s, "add f6vv89 | k68vr2", "").is_err());
+        assert!(run(&mut s, "e7ub42", "").is_err());
         assert_eq!(s.all_tasks().unwrap().len(), 1);
     }
 }

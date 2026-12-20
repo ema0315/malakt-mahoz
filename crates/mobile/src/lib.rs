@@ -1,10 +1,14 @@
 pub mod account;
+mod data_tools;
 #[path = "../../plugins/src/manifest.rs"]
 pub mod manifest;
 mod mcp;
 mod native;
 pub mod pair;
 mod plugins;
+mod programs;
+#[cfg(any(target_os = "android", all(test, unix)))]
+mod shell;
 #[path = "../../core/src/mcp_transport.rs"]
 pub mod transport;
 

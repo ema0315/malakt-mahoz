@@ -4,7 +4,7 @@
   <key>CFBundleIdentifier</key><string>app.malakt.mobile</string>
   <key>CFBundleName</key><string>Malakt Mahoz</string>
   <key>CFBundleExecutable</key><string>Malakt</string>
-  <key>CFBundleVersion</key><string>5</string>
+  <key>CFBundleVersion</key><string>6</string>
   <key>CFBundleShortVersionString</key><string>0.2</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>MinimumOSVersion</key><string>16.0</string>
@@ -13,6 +13,12 @@
   <key>NSRemindersUsageDescription</key><string>選択したリストとタスクを照合して同期します。</string>
   <key>NSRemindersFullAccessUsageDescription</key><string>選択したリストとタスクを照合して同期します。</string>
   <key>NSFaceIDUsageDescription</key><string>この端末のプロファイルのロックを解除します。</string>
+  <key>CFBundleURLTypes</key><array><dict>
+    <key>CFBundleURLName</key><string>app.malakt.mobile.shortcut</string>
+    <key>CFBundleURLSchemes</key><array><string>malakt-mahoz-result</string></array>
+  </dict></array>
+  <key>UIBackgroundModes</key><array><string>processing</string></array>
+  <key>BGTaskSchedulerPermittedIdentifiers</key><array><string>app.malakt.mobile.maintenance</string></array>
   <key>UILaunchScreen</key><dict/>
   <key>UIApplicationSceneManifest</key>
   <dict>

@@ -1,20 +1,24 @@
 use crate::manifest::{Manifest, Permission};
+use crate::programs;
 use anyhow::{ensure, Context, Result};
 use malakt_core::Store;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use wasmi::{Caller, Config, Engine, Linker, Module, StoreLimits, StoreLimitsBuilder};
+use wasmi::{Caller, Linker, Module, StoreLimits};
 
 struct Host<'a> {
     limits: StoreLimits,
+    wasi: wasmi_wasi::WasiCtx,
     db: &'a mut Store,
     manifest: &'a Manifest,
     input: Vec<u8>,
     heap: Vec<u8>,
+    vars: BTreeMap<String, Vec<u8>>,
     spans: BTreeMap<u64, u64>,
     output: Vec<u8>,
     error: bool,
     calls: u32,
+    chat: bool,
 }
 
 type Run<'a, 'b> = Caller<'a, Host<'b>>;
@@ -37,12 +41,26 @@ impl Host<'_> {
         self.spans.insert(p as u64, size);
         Ok(p as u64)
     }
+    fn take(&mut self, p: u64) -> Result<Vec<u8>, wasmi::Error> {
+        let size = self
+            .spans
+            .remove(&p)
+            .ok_or_else(|| wasmi::Error::new("参照できないメモリです"))?;
+        Ok(self.heap[range(&self.heap, p, size)?].to_vec())
+    }
+    fn key(&mut self, p: u64) -> Result<String, wasmi::Error> {
+        String::from_utf8(self.take(p)?).map_err(|_| wasmi::Error::new("変数名を確認してください"))
+    }
     fn tool(&mut self, input: &Value) -> Result<Value> {
         self.calls += 1;
         ensure!(self.calls <= 64, "ツールの回数が上限に達しました");
         let name = input["name"]
             .as_str()
             .context("ツール名を確認してください")?;
+        ensure!(
+            !self.chat || crate::data_tools::chat_read(name) || name == "list_comments",
+            "会話で許可されていないデータです"
+        );
         let args = &input["args"];
         let read = name.starts_with("get_") || name.starts_with("list_");
         ensure!(
@@ -53,20 +71,13 @@ impl Host<'_> {
             }),
             "プラグインに権限がありません"
         );
-        let mut out = crate::mcp::execute(self.db, name, args)?;
-        match name {
-            "get_task" => {
-                out["subtasks"] = json!(self
-                    .db
-                    .subtasks(args["id"].as_str().context("タスクを指定してください")?)?)
+        let actor = malakt_core::Actor::plugin(&self.manifest.name);
+        self.db.acting(actor, |db| {
+            if name == "list_comments" {
+                return Ok(json!({"comments":crate::mcp::execute(db,name,args)?}));
             }
-            "list_tasks" => return Ok(json!({"tasks":out})),
-            "list_workspaces" => return Ok(json!({"workspaces":out})),
-            "list_people" => return Ok(json!({"people":out})),
-            "list_comments" => return Ok(json!({"comments":out})),
-            _ => {}
-        }
-        Ok(out)
+            crate::data_tools::execute(db, name, args)
+        })
     }
 }
 
@@ -76,33 +87,31 @@ pub(super) fn run(
     wasm: &[u8],
     export: &str,
     input: Value,
+    chat: bool,
 ) -> Result<Value> {
-    let mut config = Config::default();
-    config.consume_fuel(true);
-    let engine = Engine::new(&config);
+    let engine = programs::engine();
     let module = Module::new(&engine, wasm)?;
     let mut vm = wasmi::Store::new(
         &engine,
         Host {
-            limits: StoreLimitsBuilder::new()
-                .memory_size(64 * 1024 * 1024)
-                .memories(1)
-                .tables(2)
-                .table_elements(65536)
-                .build(),
+            limits: programs::limits(),
+            wasi: wasmi_wasi::WasiCtxBuilder::new().build(),
             db,
             manifest: m,
             input: serde_json::to_vec(&input)?,
             heap: vec![0; 8],
             spans: BTreeMap::new(),
+            vars: BTreeMap::new(),
             output: vec![],
             error: false,
             calls: 0,
+            chat,
         },
     );
     vm.limiter(|s| &mut s.limits);
     vm.set_fuel(30_000_000)?;
     let mut linker = Linker::new(&engine);
+    programs::link(&mut linker, |s: &mut Host| &mut s.wasi)?;
     linker.func_wrap(ENV, "input_length", |s: Run| s.data().input.len() as u64)?;
     linker.func_wrap(ENV, "alloc", |mut s: Run, n: u64| s.data_mut().alloc(n))?;
     linker.func_wrap(ENV, "free", |mut s: Run, p: u64| {
@@ -157,6 +166,65 @@ pub(super) fn run(
             Ok(())
         },
     )?;
+    linker.func_wrap(
+        ENV,
+        "var_set",
+        |mut s: Run, key: u64, value: u64| -> Result<(), wasmi::Error> {
+            let h = s.data_mut();
+            let key = h.key(key)?;
+            if value == 0 {
+                h.vars.remove(&key);
+            } else {
+                let bytes = h.take(value)?;
+                h.vars.insert(key, bytes);
+            }
+            Ok(())
+        },
+    )?;
+    linker.func_wrap(
+        ENV,
+        "var_get",
+        |mut s: Run, key: u64| -> Result<u64, wasmi::Error> {
+            let h = s.data_mut();
+            let key = h.key(key)?;
+            let Some(bytes) = h.vars.get(&key).cloned() else {
+                return Ok(0);
+            };
+            let ptr = h.alloc(bytes.len() as u64)?;
+            h.heap[ptr as usize..ptr as usize + bytes.len()].copy_from_slice(&bytes);
+            Ok(ptr)
+        },
+    )?;
+    linker.func_wrap(ENV, "config_get", |mut s: Run, p: u64| {
+        s.data_mut().spans.remove(&p);
+        0u64
+    })?;
+    linker.func_wrap(ENV, "get_log_level", || i32::MAX)?;
+    for level in [
+        "log_info",
+        "log_debug",
+        "log_trace",
+        "log_error",
+        "log_warn",
+    ] {
+        linker.func_wrap(ENV, level, |mut s: Run, p: u64| {
+            s.data_mut().spans.remove(&p);
+        })?;
+    }
+    linker.func_wrap(
+        ENV,
+        "http_request",
+        |_: u64, _: u64| -> Result<u64, wasmi::Error> {
+            Err(wasmi::Error::new(
+                "プラグインからネットワークへは接続できません",
+            ))
+        },
+    )?;
+    linker.func_wrap(ENV, "http_status_code", || 0i32)?;
+    linker.func_wrap(ENV, "http_headers", || 0u64)?;
+    linker.func_wrap(ENV, "length_unsafe", |s: Run, p: u64| {
+        s.data().spans.get(&p).copied().unwrap_or_default()
+    })?;
     linker.func_wrap(ENV, "error_set", |mut s: Run, _: u64| {
         s.data_mut().error = true;
     })?;
@@ -201,5 +269,56 @@ pub(super) fn run(
         code == 0 && !vm.data().error,
         "プラグインの実行に失敗しました。権限と入力を確認してください"
     );
-    Ok(serde_json::from_slice(&vm.data().output)?)
+    let bytes = &vm.data().output;
+    if bytes.is_empty() {
+        return Ok(json!({}));
+    }
+    let text = std::str::from_utf8(bytes)?;
+    if export == "tool" {
+        return Ok(serde_json::from_str(text).unwrap_or_else(|_| json!(text)));
+    }
+    Ok(serde_json::from_str(text)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn variables_follow_the_plugin_instance_and_host_settings_stay_local() {
+        let m = super::super::parse(include_bytes!(
+            "../../../../examples/plugins/task-markdown/plugin.toml"
+        ))
+        .unwrap();
+        let mut s = Store::open_in_memory().unwrap();
+        let bytes = wat::parse_str(
+            r#"(module
+            (import "extism:host/env" "alloc" (func $alloc (param i64) (result i64)))
+            (import "extism:host/env" "store_u8" (func $store (param i64 i32)))
+            (import "extism:host/env" "var_set" (func $set (param i64 i64)))
+            (import "extism:host/env" "var_get" (func $get (param i64) (result i64)))
+            (import "extism:host/env" "length_unsafe" (func $length (param i64) (result i64)))
+            (import "extism:host/env" "log_debug" (func $debug (param i64)))
+            (import "extism:host/env" "get_log_level" (func $level (result i32)))
+            (import "extism:host/env" "config_get" (func $config (param i64) (result i64)))
+            (import "extism:host/env" "output_set" (func $output (param i64 i64)))
+            (func $byte (param $value i32)(result i64)(local $p i64)
+                (local.set $p (call $alloc (i64.const 1)))
+                (call $store (local.get $p) (local.get $value))
+                (local.get $p))
+            (func (export "tool")(result i32)(local $p i64)
+                (call $set (call $byte (i32.const 98)) (call $byte (i32.const 55)))
+                (local.set $p (call $get (call $byte (i32.const 98))))
+                (call $output (local.get $p) (call $length (local.get $p)))
+                (call $debug (call $byte (i32.const 115)))
+                (call $set (call $byte (i32.const 98)) (i64.const 0))
+                (i32.or (i32.ne (call $level) (i32.const 2147483647))
+                    (i32.wrap_i64 (call $config (call $byte (i32.const 106))))))
+        )"#,
+        )
+        .unwrap();
+        assert_eq!(
+            run(&mut s, &m, &bytes, "tool", json!({}), false).unwrap(),
+            json!(7)
+        );
+    }
 }

@@ -53,8 +53,23 @@ pub enum Action {
         fixed: Option<bool>,
         epoch: Option<u64>,
     },
+    #[cfg(target_os = "android")]
+    Shell {
+        line: String,
+        #[serde(default)]
+        input: String,
+    },
+    Program {
+        command: String,
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        path: String,
+    },
     Console {
         line: String,
+        #[serde(default)]
+        input: String,
     },
     Caldav {
         command: String,
@@ -188,7 +203,14 @@ impl Action {
                 fixed,
                 epoch,
             } => crate::mcp::manage(s, &command, port, fixed, epoch)?,
-            Self::Console { line } => console::run(s, &line)?,
+            #[cfg(target_os = "android")]
+            Self::Shell { line, input } => crate::shell::run(s, &line, &input)?,
+            Self::Program {
+                command,
+                name,
+                path,
+            } => crate::programs::manage(s, &command, &name, &path)?,
+            Self::Console { line, input } => console::run(s, &line, &input)?,
             Self::Plugin { command, values } => crate::plugins::manage(s, &command, values)?,
             Self::Job { command, values } => chat::job(s, &command, values)?,
             Self::Account { command, secret } => crate::account::handle(s, &command, secret)?,
@@ -264,7 +286,7 @@ impl Action {
                     _ => {}
                 }
                 let due_format = view::DueFormat::from_key(s.setting("due.format")?.as_deref());
-                let rows: Vec<_> = tasks
+                let mut rows: Vec<_> = tasks
                     .iter()
                     .map(|t| {
                         let mut row = super::task(t);
@@ -284,6 +306,9 @@ impl Action {
                         row
                     })
                     .collect();
+                let plugin_error = crate::plugins::columns(s, &mut rows)
+                    .err()
+                    .map(|e| e.to_string());
                 let bots: Vec<_> = s
                     .ai_bots()?
                     .iter()
@@ -356,7 +381,7 @@ impl Action {
                         )
                     })
                     .collect::<Vec<_>>();
-                json!({"artifact":documents::list(s)?,"chats":chat::list(s)?,"schedule":schedules,"routine":routines,"rule":rules,"tasks":rows,"bots":bots,"workspaces":spaces,"people":people,"notices":notices,
+                json!({"pluginError":plugin_error,"artifact":documents::list(s)?,"chats":chat::list(s)?,"schedule":schedules,"routine":routines,"rule":rules,"tasks":rows,"bots":bots,"workspaces":spaces,"people":people,"notices":notices,
                     "jobs":chat::jobs(s)?,"catch":incoming::rules(s)?,"caught":incoming::list(s)?,"autoLock":lock::auto_after(s)?,"arrange":s.setting("ai.arrange")?.as_deref()==Some("1"),"track":s.setting("ai.track")?.as_deref()==Some("1"),"mainBot":s.main_ai_bot()?.name,"total":total,"completed":completed,"appearance":appearance::home(s)?,"theme":s.setting("theme")?.unwrap_or_else(||"system".into()),
                     "density":s.setting("density")?.unwrap_or_else(||"standard".into())})
             }
@@ -367,6 +392,20 @@ impl Action {
             } => {
                 let f = form(s, kind, id.as_deref(), workspace.as_deref(), true)?;
                 let mut data = serde_json::to_value(&f)?;
+                if let Some(id) = id
+                    .as_deref()
+                    .filter(|id| !id.is_empty() && matches!(kind, Kind::Task | Kind::Workspace))
+                {
+                    let target = if kind == Kind::Task {
+                        "task"
+                    } else {
+                        "workspace"
+                    };
+                    match crate::plugins::details(s, target, id) {
+                        Ok(rows) => data["plugins"] = rows,
+                        Err(e) => data["pluginError"] = json!(e.to_string()),
+                    }
+                }
                 if kind == Kind::Settings {
                     data["pages"] = settings::navigation(&f);
                     data["services"] = chat::services();

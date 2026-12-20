@@ -55,12 +55,7 @@ pub enum Turn {
     },
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct ToolDef {
-    pub name: std::borrow::Cow<'static, str>,
-    pub description: std::borrow::Cow<'static, str>,
-    pub schema: Value,
-}
+pub use crate::api::ToolDef;
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Reply {

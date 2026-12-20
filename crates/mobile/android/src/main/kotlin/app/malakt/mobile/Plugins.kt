@@ -60,21 +60,7 @@ fun PluginsScreen(m:Mobile,folders:Boolean){
                 if(uri!=null) {
                     val path=File.createTempFile("plugin",".zip",context.cacheDir)
                     file=path
-                    withContext(Dispatchers.IO) {
-                        context.contentResolver.openInputStream(uri)!!.use { input->
-                            path.outputStream().use {out->
-                                val buffer=ByteArray(32768)
-                                var total=0
-                                while(true){
-                                    val n=input.read(buffer)
-                                    if(n<0)break
-                                    total+=n
-                                    require(total<=12*1024*1024) {"ファイルが大きすぎます"}
-                                    out.write(buffer,0,n)
-                                }
-                            }
-                        }
-                    }
+                    copyModule(context,uri,path)
                     v.put("path",path.absolutePath)
                 }
                 if(action=="save"){
@@ -84,21 +70,21 @@ fun PluginsScreen(m:Mobile,folders:Boolean){
                         val text=values[id].orEmpty()
                         if(field.optBoolean("toggle")) settings.put(id,text.toBoolean()) else settings.put(id,text)
                     }
-                    v.put("settings",settings.toString())
+                    v.put("settings",settings.toString()).put("original",pkg.getJSONObject("settings").toString())
                 }
                 if(m.profile!=profile || m.locked)return@launch
                 catalog=m.send(native("plugin").put("command",action).put("values",v),profile)
                 if(action=="install") selection=catalog.rows("packages").last().text("id")
                 if(action=="remove")selection=""
-                if(action=="run")m.refresh()
+                if(action!="list")m.refresh()
                 status=mapOf("run" to "実行しました","save" to "保存しました","install" to "追加しました","remove" to "削除しました")[action].orEmpty()
             }catch(e:Exception){status=e.message.orEmpty()}finally{file?.delete();busy=false}
         }
     }
     val picker=rememberLauncherForActivityResult(OpenDocument()) {uri-> if(uri!=null)run("install",uri)}
     LaunchedEffect(m.profile) {run("list")}
-    if(confirm.isNotBlank()) AlertDialog(onDismissRequest={confirm=""},title={Text(if(confirm=="run")"この操作に権限を許可しますか？" else "プラグインと設定を削除しますか？")},
-        text={Text(pkg.text("name")+"\n"+permissions)},confirmButton={Button(onClick={run(confirm);confirm=""}) {Text(if(confirm=="run")"今回だけ許可" else "削除")}},
+    if(confirm.isNotBlank()) AlertDialog(onDismissRequest={confirm=""},title={Text(when(confirm){"run"->"この操作に権限を許可しますか？";"enable"->"この端末で連携を許可しますか？";else->"プラグインと設定を削除しますか？"})},
+        text={Text(pkg.text("name")+"\n"+permissions)},confirmButton={Button(onClick={run(confirm);confirm=""}) {Text(when(confirm){"run"->"今回だけ許可";"enable"->"有効にする";else->"削除"})}},
         dismissButton={TextButton(onClick={confirm=""}) {Text("キャンセル")}})
     Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
         Text(if(folders)"プラグインフォルダー" else "プラグイン",style=MaterialTheme.typography.titleMedium)
@@ -111,6 +97,11 @@ fun PluginsScreen(m:Mobile,folders:Boolean){
             Button(onClick={picker.launch(arrayOf("application/zip","application/x-zip-compressed"))},enabled=!busy){Text("ZIP を選択")}
             if(pkg.text("id")!="bundled")TextButton(onClick={confirm="remove"},enabled=!busy){Text("削除")}
         }else{
+            Row(verticalAlignment=Alignment.CenterVertically){
+                Text("一覧の列・詳細・ツールを有効にする",Modifier.weight(1f))
+                Switch(pkg.optBoolean("enabled"),{if(it)confirm="enable" else run("disable")},enabled=!busy && pkg.has("id"))
+            }
+            Text("表示用の列とフィールドは読み取り専用です。タスクとワークスペースの詳細からコマンドを実行できます。",style=MaterialTheme.typography.bodySmall)
             val fields=pkg.rows("fields")
             fields.forEach { field->
                 val id=field.text("id")
@@ -129,7 +120,7 @@ fun PluginsScreen(m:Mobile,folders:Boolean){
                 Text(operation.text("input"))
                 OutlinedTextField(args,{args=it},label={Text("引数の JSON（空欄で選択タスク）")})
             }
-            Button(onClick={confirm="run"},enabled=!busy && command.isNotEmpty() && target.isNotEmpty()){Text("権限を確認して実行")}
+            Button(onClick={confirm="run"},enabled=!busy && command.isNotEmpty() && (target.isNotEmpty() || (operation.text("export")=="tool" && args.isNotBlank()))){Text("権限を確認して実行")}
         }
         if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         Text(status)
@@ -141,5 +132,71 @@ fun PluginsScreen(m:Mobile,folders:Boolean){
                 status="コピーしました"
             }){Text("コピー")}
         }
+    }
+}
+
+suspend fun copyModule(context:android.content.Context,uri:android.net.Uri,path:File) {
+    withContext(Dispatchers.IO) {
+        context.contentResolver.openInputStream(uri)!!.use { input->
+            path.outputStream().use {out->
+                val buffer=ByteArray(32768)
+                var total=0
+                while(true){
+                    val n=input.read(buffer)
+                    if(n<0)break
+                    total+=n
+                    require(total<=12*1024*1024) {"ファイルが大きすぎます"}
+                    out.write(buffer,0,n)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun PluginDetails(m:Mobile,source:JSONObject,pkg:JSONObject){
+    val context=LocalContext.current
+    val scope=rememberCoroutineScope()
+    var action by remember(pkg){mutableStateOf<JSONObject?>(null)}
+    var busy by remember(pkg){mutableStateOf(false)}
+    var output by remember(pkg){mutableStateOf("")}
+    var note by remember(pkg){mutableStateOf("")}
+    Column {
+        Text(pkg.text("name"),style=MaterialTheme.typography.titleMedium)
+        pkg.rows("fields").forEach { field->
+            Text(field.text("name"),style=MaterialTheme.typography.labelMedium)
+            SelectionContainer { Text(field.text("markdown")) }
+        }
+        pkg.rows("actions").forEach { cmd->
+            OutlinedButton(onClick={action=cmd},enabled=!busy && !m.busy){Text(cmd.text("name"))}
+        }
+        if(note.isNotEmpty())Text(note)
+        if(output.isNotEmpty()){
+            SelectionContainer {Text(output)}
+            TextButton(onClick={
+                context.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("Malakt",output))
+                note="コピーしました"
+            }){Text("コピー")}
+        }
+    }
+    action?.let {cmd->
+        AlertDialog(onDismissRequest={action=null},title={Text("保存済みの内容で実行しますか？")},
+            text={Text(pkg.strings("permissions").joinToString("\n"))},
+            confirmButton={Button(onClick={
+                action=null
+                busy=true
+                val target=m.profile
+                val args=JSONObject().put("id",pkg.text("id")).put("target",source.text("id")).put("command",cmd.text("id")).put("export","command")
+                scope.launch {
+                    try{
+                        if(m.locked || target!=m.profile)return@launch
+                        val reply=m.send(native("plugin").put("command","run").put("values",args),target)
+                        if(m.locked || target!=m.profile)return@launch
+                        note=reply.text("notice").ifEmpty {"実行しました"}
+                        output=reply.text("copy")
+                        m.refresh()
+                    }catch(e:Exception){note=e.message.orEmpty()}finally{busy=false}
+                }
+            }){Text(cmd.text("name"))}},dismissButton={TextButton(onClick={action=null}){Text("キャンセル")}})
     }
 }

@@ -90,6 +90,12 @@ impl<T: 'static> DragMoveEvent<T> {
 }
 
 impl Interactivity {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn has_click_listener(&self) -> bool {
+        !self.click_listeners.is_empty()
+    }
+
+
     /// Create an `Interactivity`, capturing the caller location in debug mode.
     #[cfg(any(feature = "inspector", debug_assertions))]
     #[track_caller]

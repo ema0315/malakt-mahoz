@@ -323,6 +323,12 @@ fn seed() -> (Store, String, String) {
 }
 
 fn fresh(cx: &mut TestAppContext, size: Size<Pixels>) -> World {
+    while cx.did_prompt_for_paths() {
+        cx.simulate_path_prompt_response(|_| None);
+    }
+    while cx.did_prompt_for_new_path() {
+        cx.simulate_new_path_selection(|_| None);
+    }
     let (store, workspace, task) = seed();
     cx.update(|cx| {
         for window in cx.windows() {
@@ -427,6 +433,31 @@ fn targets(cx: &mut TestAppContext, world: &World) -> Vec<ElementId> {
                 continue;
             };
             let name = name_of(id);
+            if matches!(
+                name.as_str(),
+                "open-notices-count" | "nav-notices-count" | "rail-notices-count"
+            ) {
+                assert_eq!(element.role(), Some(Role::Label));
+                assert!(element.value().is_some());
+                assert!(!element.clickable());
+            }
+            if !element.clickable()
+                && !matches!(
+                    element.role(),
+                    Some(
+                        Role::Button
+                            | Role::Switch
+                            | Role::CheckBox
+                            | Role::Slider
+                            | Role::RadioButton
+                            | Role::Tab
+                            | Role::ComboBox
+                    )
+                )
+                && !MUST.contains(&name.as_str())
+            {
+                continue;
+            }
             if !element.visible()
                 || element.disabled() == Some(true)
                 || matches!(
@@ -511,11 +542,37 @@ fn too_small(cx: &mut TestAppContext, world: &World) -> Vec<String> {
     .unwrap()
 }
 
+#[gpui_kit::test]
+fn system_file_actions_reach_the_platform(cx: &mut TestAppContext) {
+    let a = std::path::Path::new("n8hs6cdp");
+    let b = std::path::Path::new("fj723qvn");
+    cx.update(|cx| {
+        cx.open_with_system(a);
+        cx.reveal_path(b);
+        cx.open_with_system(a);
+    });
+    assert_eq!(cx.opened_paths(), [a, a]);
+    assert_eq!(cx.revealed_paths(), [b]);
+}
+
 fn fingerprint(cx: &mut TestAppContext, world: &World) -> String {
     frame(cx, world);
+    let external = (
+        cx.opened_paths(),
+        cx.revealed_paths(),
+        cx.opened_url(),
+        cx.did_prompt_for_paths(),
+        cx.did_prompt_for_new_path(),
+        cx.pending_prompt(),
+    );
     let elements = cx
         .update_window(world.window, |_, window, _| {
-            window
+            let visible_text = gpui_kit::base::test_support::texts(window)
+                .into_iter()
+                .filter(|t| t.visible())
+                .map(|t| t.text().to_owned())
+                .collect::<Vec<_>>();
+            let elements = window
                 .elements()
                 .iter()
                 .map(|e| {
@@ -533,7 +590,8 @@ fn fingerprint(cx: &mut TestAppContext, world: &World) -> String {
                     )
                 })
                 .collect::<Vec<_>>()
-                .join("\n")
+                .join("\n");
+            format!("{elements}\n{visible_text:?}")
         })
         .unwrap();
     cx.update(|cx| {
@@ -623,7 +681,7 @@ fn fingerprint(cx: &mut TestAppContext, world: &World) -> String {
         let theme = gpui_kit::component::Theme::global(cx);
         let clipboard = cx.read_from_clipboard().and_then(|item| item.text());
         format!(
-            "{elements}\n{state}\n{data}\n{:?} {} {:?} {:?} {} {clipboard:?} {}",
+            "{elements}\n{state}\n{data}\n{:?} {} {:?} {:?} {} {clipboard:?} {} {external:?}",
             v.color_pickers
                 .each_ref()
                 .map(|picker| (picker.read(cx).is_open(), picker.read(cx).value())),
@@ -655,14 +713,18 @@ fn click(cx: &mut TestAppContext, world: &World, id: &ElementId) -> bool {
 }
 
 fn click_outside(cx: &mut TestAppContext, world: &World) -> Option<bool> {
-    let at = cx
+    let (at, protected) = cx
         .update_window(world.window, |_, window, cx| {
             window.render_frame(cx);
-            if world.view.read(cx).issued_ticket.is_some() {
-                return None;
-            }
+            let v = world.view.read(cx);
+            let protected = v.sub_modal.is_none()
+                && v.pane_overlay.is_none()
+                && (v.issued_ticket.is_some() || v.issued_access_key.is_some());
             let dialog = window.try_find("dialog")?;
-            Some(dialog.bounds().origin - Point::new(px(4.), px(4.)))
+            Some((
+                dialog.bounds().origin - Point::new(px(4.), px(4.)),
+                protected,
+            ))
         })
         .unwrap()?;
     let before = fingerprint(cx, world);
@@ -670,6 +732,13 @@ fn click_outside(cx: &mut TestAppContext, world: &World) -> Option<bool> {
     v.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
     v.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
     v.run_until_parked();
+    if protected {
+        assert!(cx.update(|cx| {
+            let v = world.view.read(cx);
+            v.issued_ticket.is_some() || v.issued_access_key.is_some()
+        }));
+        return None;
+    }
     Some(before != fingerprint(cx, world))
 }
 
@@ -810,6 +879,12 @@ fn screens() -> Vec<(&'static str, Size<Pixels>, Setup)> {
                 v.show_appearance_section(CustomizeSection::Display, window, cx);
             })
         }),
+        ("タスクの一覧", wide, |cx, w| {
+            with_view(cx, w, |v, window, cx| {
+                v.open_appearance(window, cx);
+                v.show_appearance_section(CustomizeSection::TaskList, window, cx);
+            })
+        }),
         ("設定の AI のモデル", wide, |cx, w| {
             with_view(cx, w, |v, window, cx| {
                 v.open_appearance(window, cx);
@@ -894,6 +969,7 @@ fn screens() -> Vec<(&'static str, Size<Pixels>, Setup)> {
             use malakt_mahoz::theme::{Color, Slot};
             with_view(cx, w, |v, window, cx| {
                 v.set_font_list(false, vec!["Noto Sans".into(), "LINE Seed JP".into()], cx);
+                v.set_font_list(true, vec!["b3z9fp".into()], cx);
                 for (slot, hex) in [
                     (Slot::Accent, "#1d4ed8"),
                     (Slot::Light, "#fdf6e3"),
@@ -1046,13 +1122,189 @@ fn open_screen(cx: &mut TestAppContext, (_, size, setup): &(&str, Size<Pixels>, 
     }
 }
 
+fn reveal_page(cx: &mut TestAppContext, world: &World, id: &ElementId) {
+    let ElementId::NamedInteger(name, ix) = id else {
+        return;
+    };
+    if name.as_ref() != "settings-page" || *ix == 0 {
+        return;
+    }
+    cx.update_window(world.window, |_, window, cx| {
+        window.render_frame(cx);
+        let above = ElementId::NamedInteger(name.clone(), *ix - 1);
+        if window.try_find(above.clone()).is_some_and(|e| e.visible()) {
+            window.scroll(
+                above,
+                gpui_kit::ScrollDelta::Pixels(Point::new(px(0.), px(-48.))),
+                cx,
+            );
+        }
+    })
+    .unwrap();
+    frame(cx, world);
+}
+
+#[gpui_kit::test]
+fn expanded_settings_keep_later_pages_reachable(cx: &mut TestAppContext) {
+    cx.update(|cx| malakt_mahoz::init(Store::open_in_memory().unwrap(), cx));
+    let w = fresh(cx, window_size(1600., 2400.));
+    with_view(cx, &w, |v, window, cx| {
+        v.open_appearance(window, cx);
+        v.show_appearance_section(CustomizeSection::AiRules, window, cx);
+    });
+    frame(cx, &w);
+    let id = ElementId::NamedInteger("settings-page".into(), 9);
+    reveal_page(cx, &w, &id);
+    assert!(click(cx, &w, &id));
+    frame(cx, &w);
+    assert_eq!(
+        cx.update(|cx| w.view.read(cx).appearance_section.page()),
+        malakt_mahoz::state::SettingsPage::ALL[9]
+    );
+}
+
+fn current_choice(cx: &mut TestAppContext, world: &World, id: &ElementId) -> bool {
+    cx.update_window(world.window, |_, window, _| {
+        let Some(element) = window.try_find(id.clone()) else {
+            return false;
+        };
+        match name_of(id).as_str() {
+            "settings-page" | "customize-nav" | "pane-tab" | "p-percent" | "comment-write"
+            | "status-write" | "desc-write" | "edit-write" | "lock-none" | "lock-passkey"
+            | "task-status" | "task-priority" | "task-assignee" | "task-due" | "task-all-done"
+            | "workspace-first" | "stats-period" | "stats-week" | "app-name-shown"
+            | "app-icon-standard" | "access-entry-write" | "access-entry-read"
+            | "access-entry-lock" | "access-entry-hours" | "mcp-http-port-mode" => {
+                element.selected() == Some(true)
+            }
+            "date-today" | "peer-scope" => element.checked() == Some(true),
+            "routine" | "schedule" => element.expanded() == Some(true),
+            _ => false,
+        }
+    })
+    .unwrap()
+}
+
+fn more_buttons(cx: &mut TestAppContext, _: &()) -> BTreeSet<String> {
+    let wide = window_size(1600., 2400.);
+    let mut pressed = BTreeSet::new();
+    let mut press = |cx: &mut TestAppContext, w: &World, name: &'static str| {
+        let id = ElementId::Name(name.into());
+        let before = fingerprint(cx, w);
+        assert!(click(cx, w, &id), "{name}");
+        assert!(before != fingerprint(cx, w), "{name}");
+        pressed.insert(name.to_owned());
+    };
+    let w = fresh(cx, wide);
+    with_view(cx, &w, |v, _, cx| {
+        let id = v
+            .write(cx, |s| {
+                let mut id = w.workspace.clone();
+                for name in ["h5fm73", "f9w8tb", "e43az9", "q4jf8p"] {
+                    id = s.create_workspace(Some(&id), name)?.id;
+                }
+                Ok(id)
+            })
+            .unwrap();
+        v.reload(cx);
+        v.go(Nav::Workspace(id), cx);
+    });
+    press(cx, &w, "crumb-more");
+
+    for name in [
+        "detail-menu",
+        "comment-submit",
+        "comment-review",
+        "report-write",
+    ] {
+        let w = fresh(cx, wide);
+        with_view(cx, &w, |v, window, cx| {
+            if name == "report-write" {
+                v.write(cx, |s| s.set_task_status(&w.task, Status::Completed))
+                    .unwrap();
+                v.reload(cx);
+            }
+            v.go(Nav::All, cx);
+            v.open_panel(&w.task, window, cx);
+            if name.starts_with("comment-") {
+                v.inputs
+                    .comment
+                    .update(cx, |s, cx| s.set_value("吾輩は猫である。", window, cx));
+            }
+        });
+        press(cx, &w, name);
+    }
+    for name in ["browser-clear-cancel", "browser-clear-confirm"] {
+        let w = fresh(cx, wide);
+        with_view(cx, &w, |v, window, cx| {
+            v.open_appearance(window, cx);
+            v.show_appearance_section(CustomizeSection::Browser, window, cx);
+        });
+        press(cx, &w, "browser-clear");
+        press(cx, &w, name);
+    }
+    for name in ["account-remove-no", "account-remove-yes"] {
+        let w = fresh(cx, wide);
+        with_view(cx, &w, |v, window, cx| {
+            v.write(cx, |s| {
+                s.add_caldav_account("https://a9k6qy.example/", "b9n7fd", "y49x8j", &[], &[])
+            })
+            .unwrap();
+            v.reload(cx);
+            v.open_appearance(window, cx);
+            v.show_appearance_section(CustomizeSection::Sync, window, cx);
+        });
+        frame(cx, &w);
+        assert!(click(
+            cx,
+            &w,
+            &ElementId::NamedInteger("caldav-remove".into(), 0)
+        ));
+        press(cx, &w, name);
+    }
+    let w = fresh(cx, wide);
+    with_view(cx, &w, |v, window, cx| {
+        for _ in 0..2 {
+            let id = v.split_pane(Dir::Right, window, cx);
+            v.put_term_in_pane(id, window, cx);
+        }
+        v.pane_pick = None;
+    });
+    press(cx, &w, "pane-term-here");
+    use malakt_mahoz::profiles::{self, Profiles};
+    let base = tempfile::tempdir().unwrap();
+    let other = profiles::add(base.path(), "h86nuq").unwrap();
+    cx.update(|cx| {
+        cx.set_global(Profiles::at(
+            base.path().to_owned(),
+            String::new(),
+            std::sync::Arc::new(|_, _| Ok(())),
+        ))
+    });
+    for name in ["remove-profile-no", "remove-profile-yes"] {
+        let w = fresh(cx, wide);
+        with_view(cx, &w, |v, _, cx| {
+            v.ask_remove_profile(other.id.clone(), cx)
+        });
+        press(cx, &w, name);
+    }
+    pressed
+}
+
+#[test]
+fn further_dialogs_and_panes_respond() {
+    assert_eq!(pool(&[()], more_buttons)[0].len(), 13);
+}
+
 fn press_first(
     cx: &mut TestAppContext,
     (size, setup, first, one): &(Size<Pixels>, Setup, &[ElementId], &ElementId),
 ) -> Pressed {
     let world = fresh(cx, *size);
     setup(cx, &world);
+    reveal_page(cx, &world, one);
     let before = fingerprint(cx, &world);
+    let current = current_choice(cx, &world, one);
     if !click(cx, &world, one) {
         return Pressed::default();
     }
@@ -1060,6 +1312,7 @@ fn press_first(
     if before == after {
         return Pressed {
             found: true,
+            changed: current && current_choice(cx, &world, one),
             ..Pressed::default()
         };
     }
@@ -1067,10 +1320,6 @@ fn press_first(
         .into_iter()
         .filter(|id| !first.contains(id))
         .collect();
-    let world = fresh(cx, *size);
-    setup(cx, &world);
-    frame(cx, &world);
-    click(cx, &world, one);
     Pressed {
         found: true,
         changed: true,
@@ -1087,14 +1336,16 @@ fn press_second(
     setup(cx, &world);
     frame(cx, &world);
     click(cx, &world, one);
+    reveal_page(cx, &world, two);
     let before = fingerprint(cx, &world);
+    let current = current_choice(cx, &world, two);
     if !click(cx, &world, two) {
         return Pressed::default();
     }
     let after = fingerprint(cx, &world);
     Pressed {
         found: true,
-        changed: before != after,
+        changed: before != after || current && current_choice(cx, &world, two),
         opened: Vec::new(),
         outside: click_outside(cx, &world),
     }
@@ -1251,6 +1502,7 @@ fn every_button_responds() {
             second.extend(missing.into_iter().zip(results));
             continue;
         }
+        pressed.extend(pool(&[()], more_buttons).pop().unwrap());
         return finish(dead, pressed, overlaps, small, stuck, outside);
     }
 }
@@ -1263,29 +1515,6 @@ fn finish(
     stuck: Vec<String>,
     outside: usize,
 ) {
-    assert!(
-        overlaps.is_empty(),
-        "は書生という人間中で一番:\n{}",
-        overlaps.join("\n")
-    );
-    assert!(
-        small.is_empty(),
-        "捕えて煮て食うという話であるしか:\n{}",
-        small.join("\n")
-    );
-    assert!(
-        stuck.is_empty(),
-        "ニャーニャー泣いていた事だけは記憶して:\n{}",
-        stuck.join("\n")
-    );
-    assert!(
-        outside >= 20,
-        "かフワフワした感じがあったばかりである: {outside}"
-    );
-    println!(
-        "のを見たし {} 種類、たから別段恐ろしいとも {outside} 回",
-        pressed.len()
-    );
     let source = [
         include_str!("../src/render.rs"),
         include_str!("../src/ai_view.rs"),
@@ -1315,6 +1544,29 @@ fn finish(
             }
         }
     }
+    assert!(
+        overlaps.is_empty(),
+        "は書生という人間中で一番:\n{}",
+        overlaps.join("\n")
+    );
+    assert!(
+        small.is_empty(),
+        "捕えて煮て食うという話であるしか:\n{}",
+        small.join("\n")
+    );
+    assert!(
+        stuck.is_empty(),
+        "ニャーニャー泣いていた事だけは記憶して:\n{}",
+        stuck.join("\n")
+    );
+    assert!(
+        outside >= 20,
+        "かフワフワした感じがあったばかりである: {outside}"
+    );
+    println!(
+        "のを見たし {} 種類、たから別段恐ろしいとも {outside} 回",
+        pressed.len()
+    );
     for name in MUST {
         assert!(
             pressed.contains(*name),

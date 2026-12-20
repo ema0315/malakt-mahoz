@@ -896,3 +896,161 @@ fn desktop_services_are_selectable_and_file_intake_reuses_existing_tasks() {
     assert_eq!(tasks[0].workspace_id.as_deref(), Some(ws.as_str()));
     assert_eq!(tasks[0].status, Status::Completed);
 }
+
+#[test]
+fn wasi_programs_keep_arguments_pipes_and_profiles_separate() {
+    let dir = tempfile::tempdir().unwrap();
+    let profile = dir.path().join("wj5s2vf.sqlite3");
+    let path = dir.path().join("y53rh8.wasm");
+    let bytes=wat::parse_str(r#"(module
+        (import "wasi_snapshot_preview1" "args_get" (func $args (param i32 i32)(result i32)))
+        (import "wasi_snapshot_preview1" "fd_read" (func $read (param i32 i32 i32 i32)(result i32)))
+        (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32)(result i32)))
+        (memory (export "memory") 1)
+        (func (export "_start")
+            (drop (call $args (i32.const 64) (i32.const 256)))
+            (i32.store (i32.const 0) (i32.load (i32.const 68)))
+            (i32.store (i32.const 4) (i32.const 6))
+            (drop (call $write (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 24)))
+            (i32.store (i32.const 0) (i32.const 20000))
+            (i32.store (i32.const 4) (i32.const 8192))
+            (drop (call $read (i32.const 0) (i32.const 0) (i32.const 1) (i32.const 4)))
+            (drop (call $write (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 24)))))"#).unwrap();
+    assert_eq!(
+        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &bytes),
+        include_str!("fixtures/pipe.b64").trim()
+    );
+    std::fs::write(&path, bytes).unwrap();
+    let mut client = Client::open(&profile).unwrap();
+    let list = send(
+        &mut client,
+        json!({"action":"program","command":"install","name":"y53rh8","path":path}),
+    );
+    drop(client);
+    let mut client = Client::open(&profile).unwrap();
+    assert_eq!(
+        send(&mut client, json!({"action":"program","command":"list"})),
+        list
+    );
+    assert_eq!(
+        send(&mut client, json!({"action":"console","line":"programs"}))["output"],
+        "y53rh8"
+    );
+    let reply = send(
+        &mut client,
+        json!({"action":"console","line":"run y53rh8 'af 76d'"}),
+    );
+    assert_eq!(reply["output"], "af 76d");
+    save(
+        &mut client,
+        "task",
+        None,
+        json!({"title":"吾輩は猫である。"}),
+    );
+    let out = send(
+        &mut client,
+        json!({"action":"console","line":"tasks | run y53rh8 qx7hvb | grep 吾輩"}),
+    );
+    assert!(out["output"].as_str().unwrap().starts_with("qx7hvb"));
+    let mut other = Client::open(dir.path().join("zf8u2n.sqlite3")).unwrap();
+    assert_eq!(
+        send(&mut other, json!({"action":"program","command":"list"}))["items"],
+        json!([])
+    );
+    assert_eq!(
+        send(
+            &mut client,
+            json!({"action":"program","command":"remove","name":"y53rh8","path":list["items"][0]["hash"]})
+        )["items"],
+        json!([])
+    );
+}
+
+#[test]
+fn enabled_plugin_follows_the_profile_and_shows_its_own_columns_fields_commands_and_tools() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v3m6fb.sqlite3");
+    let mut store = Store::open(&path).unwrap();
+    let task = store.add_task_in(None, "q546rn").unwrap();
+    store
+        .create_task(
+            None,
+            &TaskDraft {
+                parent_id: Some(task.id.clone()),
+                ..TaskDraft::titled("nm7v4s")
+            },
+        )
+        .unwrap();
+    drop(store);
+    let mut client = Client::open(&path).unwrap();
+    let edit = json!({"action":"edit","kind":"task","id":task.id});
+    assert_eq!(send(&mut client, edit.clone())["plugins"], json!([]));
+    let v = json!({"id":"bundled"});
+    send(
+        &mut client,
+        json!({"action":"plugin","command":"enable","values":v}),
+    );
+    drop(client);
+    let mut client = Client::open(&path).unwrap();
+    let detail = send(&mut client, edit.clone());
+    assert_eq!(detail["plugins"][0]["actions"][0]["id"], "copy");
+    assert!(detail["plugins"][0]["fields"][0]["markdown"]
+        .as_str()
+        .unwrap()
+        .contains("0 / 1"));
+    let home = send(&mut client, json!({"action":"home"}));
+    assert!(home["tasks"].to_string().contains("0/1"));
+    let tools = send(&mut client, json!({"action":"console","line":"tools"}));
+    assert!(tools["output"]
+        .as_str()
+        .unwrap()
+        .contains("task-markdown__checklist"));
+    let line = format!("task-markdown__checklist {}", json!({"task_id":task.id}));
+    let result = send(&mut client, json!({"action":"console","line":line}));
+    assert!(result["output"].as_str().unwrap().contains("nm7v4s"));
+    let mut other = Client::open(dir.path().join("h7b2qe.sqlite3")).unwrap();
+    assert_eq!(
+        send(&mut other, json!({"action":"plugin","command":"list"}))["packages"][0]["enabled"],
+        false
+    );
+    send(
+        &mut client,
+        json!({"action":"plugin","command":"disable","values":v}),
+    );
+    assert_eq!(send(&mut client, edit)["plugins"], json!([]));
+}
+
+#[test]
+fn periodic_jobs_create_due_tasks_once_across_restarts() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a34sfe.sqlite3");
+    let mut s = Store::open(&path).unwrap();
+    let before = "2025-03-02 12:00";
+    let rule = s.create_schedule(None, "qv5k2r", None, before).unwrap();
+    s.update_schedule(
+        &rule.id,
+        &malakt_core::schedule::SchedulePatch {
+            enabled: Some(true),
+            ..Default::default()
+        },
+        before,
+    )
+    .unwrap();
+    drop(s);
+    let mut m = Client::open(&path).unwrap();
+    assert_eq!(
+        send(&mut m, json!({"action":"job","command":"settings"}))["auto"],
+        false
+    );
+    let tick = json!({"action":"job","command":"tick"});
+    assert_eq!(send(&mut m, tick.clone())["changed"], true);
+    drop(m);
+    let mut m = Client::open(&path).unwrap();
+    assert_eq!(send(&mut m, tick)["changed"], false);
+    let list = send(&mut m, json!({"action":"home"}));
+    assert!(list["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["title"] == "qv5k2r"));
+}

@@ -265,6 +265,7 @@ impl MainView {
         let cell = |id: ElementId, selected: bool, cx: &mut Context<Self>| {
             div()
                 .id(id)
+                .aria_selected(selected)
                 .size(px(52.))
                 .flex()
                 .items_center()

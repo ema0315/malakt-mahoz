@@ -141,7 +141,7 @@ fn daily(
     s: &mut Store,
     now: &str,
     mut v: Values,
-    send: impl FnOnce(&Values, &Value) -> Result<String>,
+    send: impl FnMut(&Values, &Value) -> Result<String>,
 ) -> Result<Value> {
     let (day, time) = now.split_once(' ').context("時刻を取得できません")?;
     for bot in s.ai_bots()? {
@@ -209,6 +209,7 @@ fn daily(
 pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Result<Value> {
     let agent = ureq::Agent::new_with_defaults();
     match command {
+        "settings" => Ok(jobs(s)?),
         "tick" => {
             let now = view::now();
             let repeats = s.sweep_repeats(&now)?;

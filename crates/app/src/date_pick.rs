@@ -967,6 +967,13 @@ impl MainView {
                     .gap_1()
                     .child(feel::gloss(
                         button("date-today")
+                            .map_button(|b| {
+                                b.toggled(
+                                    pick.focused == today
+                                        && pick.month == (today.year(), today.month())
+                                        && !pick.months,
+                                )
+                            })
                             .label("今日")
                             .outline()
                             .small()
@@ -1336,6 +1343,7 @@ pub(crate) fn pill(
     let theme = cx.theme();
     div()
         .id(id)
+        .aria_selected(active)
         .flex()
         .items_center()
         .min_h_7()

@@ -13,6 +13,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import kotlinx.coroutines.*
 
 class NativeTest {
     @get:Rule val ui = createAndroidComposeRule<Main>()
@@ -95,6 +96,50 @@ class NativeTest {
         }
         ready()
         capture(1)
+        val app=ui.activity.application
+        val storage=app.getSharedPreferences("profiles",0)
+        val target=storage.getString("current","data")!!
+        val scheduler=app.getSystemService(android.app.job.JobScheduler::class.java)
+        val mobile=ViewModelProvider(ui.activity)[Mobile::class.java]
+        runBlocking {
+            val catalog=mobile.send(native("plugin").put("command","list"))
+            val pkg=catalog.rows("packages").first()
+            val details=org.json.JSONObject().put("id",pkg.text("id"))
+            mobile.send(native("plugin").put("command","enable").put("values",details))
+            val task=catalog.rows("task").first{it.text("name")=="吾輩は猫である。"}
+            val form=mobile.send(native("edit").put("kind","task").put("id",task.text("id")))
+            assertEquals("copy",form.rows("plugins").first().rows("actions").first().text("id"))
+            assertTrue(mobile.send(native("console").put("line","tools")).text("output").contains("task-markdown__checklist"))
+            mobile.send(native("plugin").put("command","disable").put("values",details))
+            val bytes=InstrumentationRegistry.getInstrumentation().context.assets.open("pipe.b64").use{it.readBytes()}
+            val temp=java.io.File.createTempFile("v7u9be",".wasm",app.cacheDir)
+            temp.writeBytes(android.util.Base64.decode(bytes,android.util.Base64.DEFAULT))
+            val list=mobile.send(native("program").put("command","install").put("name","t9df2x").put("path",temp.path))
+            temp.delete()
+            val pipe=mobile.send(native("console").put("line","tasks | grep 吾輩 | run t9df2x k8q4bw")).text("output")
+            assertTrue(pipe.startsWith("k8q4bw") && pipe.contains("吾輩"))
+            val hash=list.rows("items").first{it.text("id")=="t9df2x"}.text("hash")
+            mobile.send(native("program").put("command","remove").put("name","t9df2x").put("path",hash))
+            val cmd=mobile.send(native("shell").put("line","printf 'q2sg9v' | tr a-z A-Z"))
+            assertEquals("Q2SG9V",cmd.text("output"))
+            val stdin=mobile.send(native("shell").put("line","tr a-z A-Z").put("input","x84jmw"))
+            assertEquals("X84JMW",stdin.text("output"))
+            withContext(Dispatchers.Main){
+                storage.edit().putBoolean("background.$target",true).remove("last.$target.tick").apply()
+                assertTrue(BackgroundWork.schedule(app))
+                assertNotNull(scheduler.getPendingJob(BackgroundWork.id))
+                assertTrue(BackgroundWork.perform(app))
+                assertTrue(storage.getLong("last.$target.tick",0)>0)
+                val service=android.content.Intent(app,ActiveWork::class.java)
+                app.startForegroundService(service)
+                withTimeout(10_000){while(!BackgroundWork.active)delay(50)}
+                app.startService(service.setAction("stop"))
+                withTimeout(10_000){while(BackgroundWork.active)delay(50)}
+                storage.edit().putBoolean("background.$target",false).apply()
+                assertTrue(BackgroundWork.schedule(app))
+                assertNull(scheduler.getPendingJob(BackgroundWork.id))
+            }
+        }
         tap("complete")
         ui.activityRule.scenario.recreate()
         ready()

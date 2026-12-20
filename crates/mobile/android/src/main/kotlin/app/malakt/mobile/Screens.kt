@@ -294,6 +294,7 @@ private fun LibraryList(m: Mobile,selected:String,open:(String)->Unit) {
                         else row.text("instructions").ifEmpty{"指示なし"}
                         Text(meta,style=MaterialTheme.typography.bodySmall,maxLines=2,overflow=TextOverflow.Ellipsis,
                             color=if(row.optBoolean("overdue"))MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                        if(row.strings("columns").isNotEmpty())Text(row.strings("columns").joinToString(" · "),style=MaterialTheme.typography.labelMedium)
                         if(row.strings("labels").isNotEmpty()) Text(row.strings("labels").joinToString(" · "),style=MaterialTheme.typography.labelMedium)
                     }
                 }
@@ -382,6 +383,7 @@ private fun Editor(m: Mobile, form: JSONObject) {
                     item { OutlinedButton(onClick={m.edit("artifact",draft=reply.text("t"))}) { Text("回答からアーティファクトを作る") } }
                 }
                 item { Transcript(form) }
+                item { ChatCommands(m) }
                 val jobs=m.home.optJSONObject("jobs")
                 if(jobs?.optBoolean("links")==true || jobs?.optBoolean("slack")==true) item {
                     OutlinedButton(onClick={browsing=true}) { Text("ブラウザで開いてメッセージに引用") }
@@ -418,6 +420,8 @@ private fun Editor(m: Mobile, form: JSONObject) {
                     }
                 }
             }
+            if(form.text("pluginError").isNotEmpty())item {Text(form.text("pluginError"))}
+            items(form.rows("plugins")){pkg->PluginDetails(m,form,pkg)}
             if(form.text("kind")=="task" && form.text("id").isNotEmpty()) {
                 item { OutlinedButton(onClick={picker.launch(arrayOf("*/*"))}) {Text("ファイルを添付（すぐに保存）")} }
                 items(form.rows("files")) { file ->
@@ -644,7 +648,7 @@ fun Field(m:Mobile,form:JSONObject,field:JSONObject) {
                             Text(label,Modifier.weight(1f))
                             Switch(value=="true",{values[id]=it.toString()})
                         }
-                        if(chat && value=="true") Text(if(id=="style") "返信時に会話の背景色・動きと吹き出しの色を更新します。" else form.text(if(id=="include")"instructions" else "rules"))
+                        if(chat && value=="true") Text(if(id=="tools") "タスク、担当者、ワークスペース、読み取り専用プラグインの結果を接続先に送信します。最大で追加3回の API 利用料がかかります。" else if(id=="style") "返信時に会話の背景色・動きと吹き出しの色を更新します。" else form.text(if(id=="include")"instructions" else "rules"))
                     }
                     "secret" -> OutlinedTextField(value,{values[id]=it},label={Text(label)},singleLine=true,
                         modifier=Modifier.fillMaxWidth(),visualTransformation=PasswordVisualTransformation(),

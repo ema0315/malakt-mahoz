@@ -1,6 +1,6 @@
 use crate::transport::{self, PortMode, Slot};
 use anyhow::{bail, ensure, Context, Result};
-use malakt_core::{access, lock, now_ms, Scope, Status, Store, TaskDraft, TaskFilter};
+use malakt_core::{access, lock, now_ms, Scope, Store, TaskFilter};
 use serde_json::{json, Value};
 use std::sync::{LazyLock, Mutex};
 
@@ -69,22 +69,31 @@ pub fn manage(
 }
 
 fn definitions() -> Vec<Value> {
-    [
+    let mut list:Vec<Value>=[
         ("list_tasks","タスクを一覧する","", "workspace_id"),
         ("get_task","タスクの詳細を読む","id",""),
         ("list_people","担当者を一覧する","",""),
         ("list_workspaces","ワークスペースを一覧する","",""),
         ("list_comments","コメントを読む","id",""),
         ("list_ai_rules","AI ルールを読む","","workspace_id"),
-        ("create_task","タスクを追加する","title","workspace_id description due"),
-        ("update_task","タスクを変更する","id","title description due status"),
-        ("add_comment","コメントを追加する","id body",""),
-        ("create_workspace","ワークスペースを作成する","name","parent_id"),
-        ("create_person","担当者を追加する","name",""),
     ].into_iter().map(|(name,description,required,optional)|{
         let properties:serde_json::Map<_,_>=required.split_whitespace().chain(optional.split_whitespace()).map(|k|(k.to_owned(),json!({"type":"string"}))).collect();
         json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required.split_whitespace().collect::<Vec<_>>()}})
-    }).collect()
+    }).collect();
+    for mut item in crate::data_tools::definitions() {
+        if item["name"] == "add_comment" {
+            item["inputSchema"]["properties"]["id"] =
+                json!({"type":"string","description":"task_id の別名"});
+            item["inputSchema"]["anyOf"] = json!([{"required":["task_id"]},{"required":["id"]}]);
+            item["inputSchema"]["required"] = json!(["body"]);
+        }
+        if let Some(existing) = list.iter_mut().find(|old| old["name"] == item["name"]) {
+            *existing = item;
+        } else {
+            list.push(item)
+        }
+    }
+    list
 }
 
 pub(super) fn execute(s: &mut Store, name: &str, a: &Value) -> Result<Value> {
@@ -93,11 +102,17 @@ pub(super) fn execute(s: &mut Store, name: &str, a: &Value) -> Result<Value> {
     let workspace = text("workspace_id");
     Ok(match name {
         "help" => json!(definitions()),
-        "list_tasks" => json!(s
-            .tasks(Scope::All, &TaskFilter::default())?
-            .into_iter()
-            .filter(|t| workspace.is_none_or(|w| t.is_in(w)))
-            .collect::<Vec<_>>()),
+        "list_tasks"
+            if a.get("query").is_none()
+                && a.get("include_done").is_none()
+                && workspace != Some("unfiled") =>
+        {
+            json!(s
+                .tasks(Scope::All, &TaskFilter::default())?
+                .into_iter()
+                .filter(|t| workspace.is_none_or(|w| t.is_in(w)))
+                .collect::<Vec<_>>())
+        }
         "get_task" => json!(s.task(required("id")?)?),
         "list_people" => json!(s.people()?),
         "list_workspaces" => json!(s.workspaces()?),
@@ -108,38 +123,19 @@ pub(super) fn execute(s: &mut Store, name: &str, a: &Value) -> Result<Value> {
             .filter(|r| r.enabled)
             .map(|r| json!({"id":r.id,"body":r.body}))
             .collect::<Vec<_>>()),
-        "create_task" | "update_task" => {
-            let current = if name == "update_task" {
-                Some(s.task(required("id")?)?)
-            } else {
-                None
-            };
-            let mut draft = match &current {
-                Some(t) => TaskDraft::from(t),
-                None => TaskDraft::titled(required("title")?),
-            };
-            if a.get("title").is_some() {
-                draft.title = required("title")?.into();
-            }
-            if let Some(value) = a["description"].as_str() {
-                draft.description = value.to_owned();
-            }
-            if a.get("due").is_some() {
-                draft.due = text("due").map(str::to_owned);
-            }
-            if let Some(value) = text("status") {
-                draft.status = Status::parse(value).context("状態を確認してください")?;
-            }
-            if let Some(task) = current {
-                json!(s.update_task(&task.id, &draft)?)
-            } else {
-                json!(s.create_task(workspace, &draft)?)
-            }
+        "add_comment" if a.get("task_id").is_none() => {
+            let mut args = a.clone();
+            let task = required("id")?;
+            args["task_id"] = json!(task);
+            let reply = crate::data_tools::execute(s, name, &args)?;
+            let id = reply["id"].as_str().context("コメントを確認してください")?;
+            json!(s
+                .comments(task)?
+                .into_iter()
+                .find(|c| c.id == id)
+                .context("コメントを確認してください")?)
         }
-        "add_comment" => json!(s.add_comment(required("id")?, None, required("body")?)?),
-        "create_workspace" => json!(s.create_workspace(text("parent_id"), required("name")?)?),
-        "create_person" => json!(s.create_person(required("name")?, false)?),
-        _ => bail!("利用できるコマンドは help で確認できます"),
+        _ => crate::data_tools::execute(s, name, a)?,
     })
 }
 
@@ -209,6 +205,36 @@ mod tests {
     use super::*;
     use std::io::{Read, Write};
     use std::net::TcpStream;
+    #[test]
+    fn task_fields_and_reviews_work_with_desktop_and_mobile_arguments() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.ensure_self().unwrap();
+        let tools = definitions();
+        let task = tools.iter().find(|t| t["name"] == "create_task").unwrap();
+        assert!(task["inputSchema"]["properties"]["percent"].is_object());
+        let made = execute(
+            &mut s,
+            "create_task",
+            &json!({"title":"p3am7q","percent":25}),
+        )
+        .unwrap();
+        let id = made["id"].as_str().unwrap();
+        assert_eq!(s.task(id).unwrap().percent, 25);
+        execute(&mut s, "update_task", &json!({"id":id,"percent":75})).unwrap();
+        let tasks = execute(&mut s, "list_tasks", &json!({"query":"p3am7q"})).unwrap();
+        assert_eq!(tasks["tasks"][0]["id"], id);
+        assert_eq!(s.task(id).unwrap().percent, 75);
+        execute(
+            &mut s,
+            "add_comment",
+            &json!({"task_id":id,"body":"f45hq8","review":true}),
+        )
+        .unwrap();
+        let reply = execute(&mut s, "add_comment", &json!({"id":id,"body":"r3c4ma"})).unwrap();
+        assert_eq!(reply["body"], "r3c4ma");
+        assert!(s.comments(id).unwrap().iter().any(|c| c.review));
+    }
+
     #[test]
     fn loopback_requires_a_grant_checks_each_write_and_closes_on_lock() {
         let dir = tempfile::tempdir().unwrap();

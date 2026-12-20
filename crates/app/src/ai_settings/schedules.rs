@@ -685,6 +685,7 @@ impl AiSettings {
         };
         let head = row()
             .id(("schedule", ix))
+            .aria_expanded(open)
             .flex_1()
             .min_w_0()
             .gap_2()

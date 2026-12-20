@@ -57,6 +57,7 @@ fn notifications_on_the_session_bus_reach_the_listener_except_our_own() {
     server
         .request_name("org.freedesktop.Notifications")
         .unwrap();
+    let app = Connection::session().unwrap();
     let (tx, rx) = mpsc::channel();
     let tx = std::sync::Mutex::new(tx);
     let listener = malakt_catch::listen(
@@ -64,9 +65,17 @@ fn notifications_on_the_session_bus_reach_the_listener_except_our_own() {
         Box::new(move |heard| tx.lock().unwrap().send(heard).unwrap()),
     )
     .unwrap();
-    let app = Connection::session().unwrap();
+    notify(&app, "xr82z", "m4q9b", "g5na");
     notify(&app, "q7xk2mvp", "x5gt", "e5tq");
     notify(&app, "r4tn", "w8dz", "<b>c6ni</b>");
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(10)).unwrap(),
+        Ok(Heard {
+            app: "xr82z".into(),
+            title: "m4q9b".into(),
+            body: "g5na".into(),
+        })
+    );
     let heard = rx.recv_timeout(Duration::from_secs(10)).unwrap();
     assert_eq!(
         heard,

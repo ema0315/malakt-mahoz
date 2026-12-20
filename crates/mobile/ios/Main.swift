@@ -33,6 +33,7 @@ struct Failure: LocalizedError {
 final class Mobile: ObservableObject {
     private let queue = DispatchQueue(label: "mobile.store")
     let prefs = UserDefaults.standard
+    let shortcutSession = ShortcutSession()
     @Published var wallpaper:UIImage?
     @Published var shortcuts:[String:String] = UserDefaults.standard.dictionary(forKey:"shortcuts") as? [String:String] ?? [:] { didSet { prefs.set(shortcuts,forKey:"shortcuts") } }
     @Published var windows = [WorkWindow()]
@@ -88,12 +89,13 @@ final class Mobile: ObservableObject {
     private var session = 0
     private var poller: Task<Void, Never>?
 
-    init() {
+    init(worker:Bool = false) {
         var names = prefs.dictionary(forKey: "profiles") as? [String: String] ?? [:]
         names["data"] = "標準"
         profiles = names
         profile = prefs.string(forKey: "current") ?? "data"
         locked = prefs.bool(forKey:"lock."+profile)
+        if worker { return }
         if prefs.bool(forKey:"resume."+profile),let data = prefs.data(forKey:"lastScreen."+profile),let last = try? JSONDecoder().decode(Location.self,from:data) {
             tab = last.tab
             page = last.page
@@ -507,7 +509,12 @@ final class Mobile: ObservableObject {
 }
 
 @main
-final class App: UIResponder, UIApplicationDelegate {}
+final class App: UIResponder, UIApplicationDelegate {
+    func application(_ application:UIApplication,didFinishLaunchingWithOptions launchOptions:[UIApplication.LaunchOptionsKey:Any]? = nil) -> Bool {
+        BackgroundWork.register()
+        return true
+    }
+}
 
 @objc(MalaktSceneDelegate)
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
@@ -523,6 +530,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneDidBecomeActive(_ scene: UIScene) {
+        BackgroundWork.cancel()
+        if !model.locked && model.form == nil && model.prefs.bool(forKey:"background."+model.profile) { model.refresh() }
         shield.removeFromSuperview()
         pulse?.cancel()
         pulse = Task {
@@ -557,7 +566,14 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         #endif
     }
 
+    func scene(_ scene:UIScene,openURLContexts contexts:Set<UIOpenURLContext>) {
+        for context in contexts {
+            model.shortcutSession.receive(context.url,profile:model.profile,locked:model.locked)
+        }
+    }
+
     func sceneDidEnterBackground(_ scene: UIScene) {
+        BackgroundWork.schedule()
         malakt_stop_http()
         model.cancel()
         model.checkLock()

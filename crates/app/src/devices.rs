@@ -209,6 +209,7 @@ impl Render for Devices {
                         .small()
                         .outline()
                         .selected(self.scope == scope)
+                        .map_button(|b| b.toggled(self.scope == scope))
                         .disabled(!idle)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.scope = scope;

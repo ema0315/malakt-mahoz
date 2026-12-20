@@ -155,7 +155,20 @@ struct PhotoSetting:View {
 struct StartupSettings:View {
     @ObservedObject var m:Mobile
     @State private var enabled = false
+    @State private var background = false
+    @State private var status = ""
     var body:some View {
+        Toggle("バックグラウンドで自動処理",isOn:Binding(get:{background},set:{value in
+            background = value
+            m.prefs.set(value,forKey:"background."+m.profile)
+            if !value { BackgroundWork.cancel() }
+            status = BackgroundWork.schedule()
+        })).onAppear { background = m.prefs.bool(forKey:"background."+m.profile) }
+        Text("選択中のプロファイルで定時タスク・繰り返し・期限通知を更新します。有効な bot の声かけ、ルーティン、外部サービスの確認では通信料や API 料金がかかります。実行時刻は iOS が決めます。画面ロックを設定すると休止します。").font(.caption)
+        if !status.isEmpty { Text(status).font(.footnote) }
+        if let date = m.prefs.object(forKey:"backgroundDate."+m.profile) as? Date {
+            LabeledContent(m.prefs.bool(forKey:"backgroundOK."+m.profile) ? "前回の実行" : "一部の処理に失敗",value:date.formatted())
+        }
         Toggle("起動時に前回の画面に戻る",isOn:$enabled)
             .onAppear { enabled = m.prefs.bool(forKey:"resume."+m.profile) }
             .onChange(of:enabled) { value in

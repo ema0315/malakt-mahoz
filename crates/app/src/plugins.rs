@@ -1060,7 +1060,10 @@ impl MainView {
                         .icon(app_icon("refresh-cw"))
                         .framed(cx)
                         .label("読み直す")
-                        .on_click(cx.listener(|this, _, _, cx| this.plugins_changed(cx))),
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.plugins_changed(cx);
+                            this.show_notice("プラグインを読み直しました".into());
+                        })),
                 )),
             )
     }

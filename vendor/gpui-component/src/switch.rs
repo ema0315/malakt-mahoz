@@ -247,6 +247,7 @@ impl RenderOnce for Switch {
                 .tab_index(self.tab_index)
                 .track_focus(&focus_handle)
                 .h_flex()
+                .min_h(gpui::px(24.))
                 .gap_2()
                 .items_start()
                 // `label_side` is logical: Right means after the track, which

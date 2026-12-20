@@ -104,7 +104,7 @@ fn describe(s: &Store, pkg: &Package) -> Result<Value> {
     }
     let fields=m.settings.iter().map(|f|json!({"id":f.id,"name":f.title,"toggle":f.kind==SettingKind::Toggle,"options":f.options,"value":values[&f.id]})).collect::<Vec<_>>();
     Ok(
-        json!({"id":pkg.hash,"name":m.name,"version":m.version,"folder":m.id,"description":m.description,
+        json!({"id":pkg.hash,"enabled":enabled(s,pkg),"name":m.name,"version":m.version,"folder":m.id,"description":m.description,
     "permissions":m.permissions.iter().map(|p|p.label()).collect::<Vec<_>>(),"commands":commands,"fields":fields,"settings":values}),
     )
 }
@@ -138,20 +138,37 @@ pub(super) fn manage(s: &mut Store, command: &str, v: Values) -> Result<Value> {
             fs::rename(dest.with_extension("tmp"), dest)?;
             all.push(pkg);
         }
-        "remove" | "save" | "run" => {
+        "enable" | "disable" | "remove" | "save" | "run" => {
             let pkg = all
                 .iter()
                 .find(|p| p.hash == get("id"))
                 .context("プラグインが見つかりません")?;
             let m = &pkg.manifest;
             let key = format!("mobile.plugin.{}", pkg.hash);
-            if command == "remove" {
+            let grant = dir.join(format!("{}.enabled", pkg.hash));
+            if command == "enable" {
+                fs::create_dir_all(&dir)?;
+                fs::write(grant, [])?;
+            } else if command == "disable" {
+                if grant.exists() {
+                    fs::remove_file(grant)?;
+                }
+            } else if command == "remove" {
                 ensure!(pkg.hash != "bundled", "同梱のプラグインは削除できません");
+                if grant.exists() {
+                    fs::remove_file(grant)?;
+                }
                 fs::remove_file(dir.join(format!("{}.zip", pkg.hash)))?;
                 s.set_setting(&key, None)?;
                 all.retain(|p| p.hash != get("id"));
             } else if command == "save" {
                 let raw: Value = serde_json::from_str(get("settings"))?;
+                if let Some(old) = v.get("original") {
+                    ensure!(
+                        describe(s, pkg)?["settings"] == serde_json::from_str::<Value>(old)?,
+                        "設定が変わりました。開き直してください"
+                    );
+                }
                 for f in &m.settings {
                     f.check(&raw[&f.id]).map_err(anyhow::Error::msg)?;
                 }
@@ -169,7 +186,9 @@ pub(super) fn manage(s: &mut Store, command: &str, v: Values) -> Result<Value> {
                     .context("操作が見つかりません")?;
                 let mut input = json!({"settings":details["settings"]});
                 input[export] = json!(id);
-                if c["on"] == "workspace" {
+                if export == "tool" && !get("args").trim().is_empty() {
+                    input["args"] = serde_json::from_str(get("args"))?;
+                } else if c["on"] == "workspace" {
                     input["workspace_id"] = json!(s.workspace(target)?.id);
                 } else {
                     let task = s.task(target)?;
@@ -182,8 +201,8 @@ pub(super) fn manage(s: &mut Store, command: &str, v: Values) -> Result<Value> {
                         serde_json::from_str(get("args"))?
                     };
                 }
-                let run = |s: &mut Store| runtime::run(s, m, &pkg.wasm, export, input);
-                result = if m.allows(Permission::Write) {
+                let run = |s: &mut Store| runtime::run(s, m, &pkg.wasm, export, input, false);
+                result = if m.allows(Permission::Write) && matches!(export, "command" | "tool") {
                     run(s)?
                 } else {
                     s.read_only(run)??
@@ -209,6 +228,8 @@ pub(super) fn manage(s: &mut Store, command: &str, v: Values) -> Result<Value> {
     let output = result["copy"]
         .as_str()
         .or(result["markdown"].as_str())
+        .or(result["notice"].as_str())
+        .or(result.as_str())
         .map(str::to_owned)
         .unwrap_or_else(|| {
             if result.is_null() {
@@ -217,5 +238,133 @@ pub(super) fn manage(s: &mut Store, command: &str, v: Values) -> Result<Value> {
                 result.to_string()
             }
         });
-    Ok(json!({"packages":packages,"task":tasks,"workspace":spaces,"output":output}))
+    Ok(
+        json!({"packages":packages,"task":tasks,"workspace":spaces,"output":output,"notice":result["notice"],"copy":result["copy"]}),
+    )
+}
+
+fn folder(s: &Store) -> Result<std::path::PathBuf> {
+    Ok(s.path()
+        .context("プロファイルを開いてください")?
+        .with_extension("plugins"))
+}
+
+fn enabled(s: &Store, pkg: &Package) -> bool {
+    folder(s).is_ok_and(|dir| dir.join(format!("{}.enabled", pkg.hash)).is_file())
+}
+
+fn active(s: &Store) -> Result<Vec<Package>> {
+    let Ok(dir) = folder(s) else {
+        return Ok(vec![]);
+    };
+    if !dir.is_dir() {
+        return Ok(vec![]);
+    }
+    Ok(installed(&dir)?
+        .into_iter()
+        .filter(|pkg| enabled(s, pkg))
+        .collect())
+}
+
+pub(super) fn columns(s: &mut Store, rows: &mut [Value]) -> Result<()> {
+    if rows.is_empty() {
+        return Ok(());
+    }
+    for pkg in active(s)? {
+        let m = &pkg.manifest;
+        let settings = describe(s, &pkg)?["settings"].clone();
+        for field in &m.columns {
+            for batch in rows.chunks_mut(48) {
+                let ids = batch.iter().map(|t| &t["id"]).collect::<Vec<_>>();
+                let input = json!({"column":field.id,"task_ids":ids,"settings":settings});
+                let out =
+                    s.read_only(|s| runtime::run(s, m, &pkg.wasm, "column", input, false))??;
+                for row in &mut *batch {
+                    let Some(id) = row["id"].as_str() else {
+                        continue;
+                    };
+                    if let Some(cell) = out["values"][id].as_str().filter(|c| !c.is_empty()) {
+                        ensure!(
+                            cell.chars().count() <= 200,
+                            "列の文字数が上限を超えています"
+                        );
+                        let mut columns = row["columns"]
+                            .take()
+                            .as_array()
+                            .cloned()
+                            .unwrap_or_default();
+                        columns.push(json!(format!("{}　{cell}", field.title)));
+                        row["columns"] = json!(columns);
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn details(s: &mut Store, kind: &str, id: &str) -> Result<Value> {
+    let mut sections = vec![];
+    for pkg in active(s)? {
+        let m = &pkg.manifest;
+        let info = describe(s, &pkg)?;
+        let mut fields = vec![];
+        if kind == "task" {
+            for field in &m.fields {
+                let input = json!({"field":field.id,"task_id":id,"settings":info["settings"]});
+                let out =
+                    s.read_only(|s| runtime::run(s, m, &pkg.wasm, "field", input, false))??;
+                if let Some(markdown) = out["markdown"].as_str().filter(|md| !md.is_empty()) {
+                    ensure!(
+                        markdown.chars().count() <= 100_000,
+                        "フィールドの文字数が上限を超えています"
+                    );
+                    fields.push(json!({"id":field.id,"name":field.title,"markdown":markdown}));
+                }
+            }
+        }
+        let actions = info["commands"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|c| c["on"] == kind && c["export"] == "command")
+            .collect::<Vec<_>>();
+        if !fields.is_empty() || !actions.is_empty() {
+            sections.push(json!({"id":pkg.hash,"name":m.name,"permissions":info["permissions"],"fields":fields,"actions":actions}));
+        }
+    }
+    Ok(json!(sections))
+}
+
+pub(super) fn tools(s: &Store, read_only: bool) -> Result<Vec<Value>> {
+    let mut tools = vec![];
+    for pkg in active(s)? {
+        let m = &pkg.manifest;
+        if read_only && m.allows(Permission::Write) {
+            continue;
+        }
+        for t in &m.tools {
+            tools.push(json!({"name":crate::manifest::tool_name(&m.id,&t.name),"description":t.description,"inputSchema":t.input}));
+        }
+    }
+    Ok(tools)
+}
+
+pub(super) fn invoke(s: &mut Store, name: &str, args: &Value, read_only: bool) -> Result<Value> {
+    let (id, name) =
+        crate::manifest::split_tool_name(name).context("ツール名を確認してください")?;
+    let pkg = active(s)?
+        .into_iter()
+        .find(|p| p.manifest.id == id && p.manifest.tools.iter().any(|t| t.name == name))
+        .context("プラグインが有効ではありません")?;
+    let m = &pkg.manifest;
+    let write = m.allows(Permission::Write);
+    ensure!(!read_only || !write, "読み取り専用です");
+    let input = json!({"tool":name,"args":args,"settings":describe(s,&pkg)?["settings"]});
+    let run = |s: &mut Store| runtime::run(s, m, &pkg.wasm, "tool", input, read_only);
+    if write {
+        run(s)
+    } else {
+        s.read_only(run)?
+    }
 }
