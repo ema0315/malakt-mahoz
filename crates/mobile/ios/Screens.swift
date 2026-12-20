@@ -60,13 +60,14 @@ struct MobileRoot: View {
             switch route.tab {
             case "tasks","bots": Library(m:m,tab:route.tab)
             case "sync": SyncPanel(m:m)
+            case "more" where route.page == "ブラウザ": BrowserPane(m:m)
             case "more" where route.page == "ターミナル": ConsoleScreen(m:m)
             case "more" where route.page.isEmpty: MenuList(m:m)
             default: Tools(m:m,page:route.page,preview:preview)
             }
         }.id(route.tab+route.page+m.profile+String(m.active))
         .scrollContentBackground(.hidden)
-        .background(Wallpaper(look:look))
+        .background(Wallpaper(look:look,custom:m.wallpaper))
         .allowsHitTesting(!preview && m.previewTarget == nil)
         .accessibilityHidden(preview)
     }
@@ -125,7 +126,7 @@ struct MobileRoot: View {
                 DraftButtons(m:m)
             }
             .padding(.bottom,GlassNavigation.clearance)
-            .background(Wallpaper(look:look))
+            .background(Wallpaper(look:look,custom:m.wallpaper))
             .navigationTitle(m.location.title).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement:.navigationBarLeading) {
@@ -179,6 +180,7 @@ private struct Library: View {
     let tab: String
     @State private var search = ""
     @State private var selected = ""
+    @State private var hovered = ""
     private var tasks: Bool { tab == "tasks" }
     private var look:Record { m.home.record("appearance") }
     private var split:Bool { tasks && look.text("panel.overlay") == "0" }
@@ -338,7 +340,14 @@ private struct Library: View {
                                 RoundedRectangle(cornerRadius:14).fill(.regularMaterial).shadow(color:.black.opacity(0.08),radius:3,y:2)
                             }
                         }
-                        .hoverEffect(.highlight)
+                        .overlay {
+                            if hovered == item.selfID {
+                                let feel = look.text("feel")
+                                RoundedRectangle(cornerRadius:14).fill(Color.accentColor.opacity(feel=="tint" ? 0.2 : 0.06))
+                                    .overlay(RoundedRectangle(cornerRadius:14).stroke(feel=="glass" ? Color.white.opacity(0.6) : Color.accentColor,lineWidth:feel=="crisp" ? 2 : 0.5)).allowsHitTesting(false)
+                            }
+                        }
+                        .onHover { hovered = $0 ? item.selfID : "" }
                         .listRowBackground(m.home.record("appearance").text("panels.float") == "1" ? Color(uiColor:.secondarySystemGroupedBackground).opacity(0.76) : Color(uiColor:.secondarySystemGroupedBackground))
                         .listRowSeparator(m.home.record("appearance").text("list.cards") == "1" ? .hidden : .automatic)
                     if !tasks {
@@ -365,6 +374,8 @@ private struct Editor: View {
     let edit: EditForm
     @State private var values: [String:String]
     @State private var discardDraft = false
+    @State private var deleting = false
+    @State private var browsing = false
     @State private var picking = false
     @State private var confirm = false
 
@@ -496,6 +507,9 @@ private struct Editor: View {
                         ForEach(source.rows("fields").filter{["endpoint","model","token"].contains($0.text("id"))},id:\.selfID) { input($0) }
                         Text("設定 → AI → モデル で登録した接続では、保存済みの API キーを使います。").font(.footnote)
                     }
+                    if m.home.record("jobs").flag("links") || m.home.record("jobs").flag("slack") {
+                        Button("ブラウザで開いてメッセージに引用") { browsing = true }
+                    }
                     Button("会話の背景・吹き出しを編集") { m.edit("bot",source.text("bot")) }
 
                 }
@@ -533,6 +547,14 @@ private struct Editor: View {
                         }
                     }
                 }
+                if !source.selfID.isEmpty && ["task","workspace","person","artifact","bot","schedule","rule","routine","catch"].contains(source.text("kind")) {
+                    Button("この項目を削除",role:.destructive) { deleting = true }
+                    .confirmationDialog("この項目を削除しますか？",isPresented:$deleting,titleVisibility:.visible) {
+                        Button("削除",role:.destructive) { m.deleteItem(current) }
+                    } message: {
+                        Text(source.text("kind") == "workspace" ? "子ワークスペースやここだけに所属するタスク、担当者も削除されます。" : "関連するデータと未保存の編集も失われる場合があります。")
+                    }
+                }
                 if !chat && !notes.isEmpty {
                     Section(source.text("kind") == "task" ? "コメントと履歴" : "") {
                         ForEach(notes.indices,id:\.self) { Text(notes[$0]).font(.subheadline).textSelection(.enabled) }
@@ -567,6 +589,14 @@ private struct Editor: View {
             }
         }.interactiveDismissDisabled(m.busy || (!chat && values != current.values))
         .fileImporter(isPresented:$picking,allowedContentTypes:[.item]) { m.receive($0,task:source.text("id"),artifact:artifact ? current : nil) }
+        .sheet(isPresented:$browsing) {
+            NavigationStack {
+                BrowserPane(m:m,initial:values["message"] ?? "") { excerpt in
+                    values["message",default:""] += "\n\n"+excerpt
+                    browsing = false
+                }.toolbar { Button("閉じる") { browsing = false } }
+            }
+        }
         .sheet(item:$m.preview) { DocumentPreview(document:$0.source) }
         .modifier(Feedback(m:m,editing:true))
         }

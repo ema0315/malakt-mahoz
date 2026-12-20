@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.*
@@ -54,7 +55,17 @@ fun Dashboard(m: Mobile) {
     val look=m.home.optJSONObject("appearance") ?: JSONObject()
     val palette=colors.copy(primary=look.color("accent",colors.primary),background=look.color(if(dark)"dark" else "light",colors.background))
     val host=LocalContext.current as Main
-    MaterialTheme(colorScheme=palette) {
+    val family=look.text("font.family")
+    val font=when{
+        family.isNotBlank()->FontFamily(android.graphics.Typeface.create(family,0))
+        look.optBoolean("mono")->FontFamily.Monospace
+        else -> FontFamily.Default
+    }
+    val original=MaterialTheme.typography
+    val typography=original.copy(bodyLarge=original.bodyLarge.copy(fontFamily=font),bodyMedium=original.bodyMedium.copy(fontFamily=font),
+        bodySmall=original.bodySmall.copy(fontFamily=font),titleMedium=original.titleMedium.copy(fontFamily=font),titleLarge=original.titleLarge.copy(fontFamily=font),
+        labelLarge=original.labelLarge.copy(fontFamily=font),labelMedium=original.labelMedium.copy(fontFamily=font))
+    MaterialTheme(colorScheme=palette,typography=typography) {
         val zoom=(look.text("text.zoom").toFloatOrNull() ?: 100f).coerceIn(50f,200f)/100f
         if(m.locked) {
             Surface(Modifier.fillMaxSize()) {
@@ -122,7 +133,7 @@ fun Dashboard(m: Mobile) {
                     if(m.phase.isEmpty() && kotlin.math.abs(distance)>size.width*.27f) m.move(distance>0)
                 }) { _,delta -> distance+=delta }
             },contentAlignment=Alignment.TopCenter) {
-                Scene(look,dark)
+                Scene(look,dark,m.wallpaper)
                 val system=androidx.compose.ui.platform.LocalDensity.current
                 CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides Density(system.density,system.fontScale*zoom)) {
                 key(m.tab,m.page,m.profile,m.active) {
@@ -265,10 +276,14 @@ private fun LibraryList(m: Mobile,selected:String,open:(String)->Unit) {
             val look=m.home.optJSONObject("appearance")
             val cards=look?.text("list.cards")=="1"
             val fill=if(selected==row.text("id"))MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface.copy(alpha=if(look?.text("panels.float")=="1")0.78f else 1f)
-            Card(onClick={open(row.text("id"))},
+            val hover=remember {MutableInteractionSource()}
+            val over by hover.collectIsHoveredAsState()
+            val feel=look?.text("feel").orEmpty()
+            Card(onClick={open(row.text("id"))},interactionSource=hover,
+                border=if(over)BorderStroke(if(feel=="crisp")2.dp else 1.dp,if(feel=="glass")Color.White.copy(alpha=0.65f) else MaterialTheme.colorScheme.primary)else null,
                 shape=RoundedCornerShape(if(cards)18.dp else 6.dp),
                 elevation=CardDefaults.cardElevation(defaultElevation=if(cards)4.dp else 0.dp),
-                colors=CardDefaults.cardColors(containerColor=fill)) {
+                colors=CardDefaults.cardColors(containerColor=if(over && feel=="tint") MaterialTheme.colorScheme.primaryContainer else fill)) {
                 Row(Modifier.fillMaxWidth().padding(8.dp,gap),verticalAlignment=Alignment.CenterVertically) {
                     if(tasks) Checkbox(done,{m.toggle(row)},Modifier.testTag("complete"))
                     else Icon(Icons.Default.AccountBox,null,Modifier.padding(10.dp),tint=botColors[row.text("color")] ?: accent)
@@ -307,6 +322,18 @@ private fun Editor(m: Mobile, form: JSONObject) {
         else -> ""
     }
     val values=m.editorValues
+    var browsing by remember {mutableStateOf(false)}
+    if(browsing) androidx.compose.ui.window.Dialog(onDismissRequest={browsing=false},properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)) {
+        Surface(Modifier.fillMaxSize()) {
+            Column(Modifier.imePadding()){
+                TextButton(onClick={browsing=false}) {Text("ブラウザを閉じる")}
+                BrowserPane(m,values["message"].orEmpty()){quote->
+                    values["message"]=values["message"].orEmpty()+"\n\n"+quote
+                    browsing=false
+                }
+            }
+        }
+    }
     val list=rememberLazyListState()
     LaunchedEffect(form.strings("notes").size) {
         if(chat) list.scrollToItem(0)
@@ -328,6 +355,11 @@ private fun Editor(m: Mobile, form: JSONObject) {
         text={Text("本文とファイルを新しい版として保存します。現在の版も履歴に残ります。")},
         confirmButton={Button(onClick={confirm=false;m.restore(form,version)}) {Text("復元")}},
         dismissButton={TextButton(onClick={confirm=false}) {Text("キャンセル")}})
+    var deleting by remember {mutableStateOf(false)}
+    if(deleting) AlertDialog(onDismissRequest={deleting=false},title={Text("この項目を削除しますか？")},
+        text={Text(if(form.text("kind")=="workspace")"子ワークスペースやここだけに所属するタスク、担当者も削除されます。" else "関連するデータと未保存の編集も失われる場合があります。")},
+        confirmButton={Button(onClick={deleting=false;m.deleteItem(form)}){Text("削除")}},
+        dismissButton={TextButton(onClick={deleting=false}){Text("キャンセル")}})
     var discard by remember { mutableStateOf(false) }
     if(discard) AlertDialog(onDismissRequest={discard=false},title={Text("下書きを破棄しますか？")},
         confirmButton={TextButton(onClick={discard=false;m.removeDraft(form)}) {Text("破棄する")}},
@@ -350,6 +382,10 @@ private fun Editor(m: Mobile, form: JSONObject) {
                     item { OutlinedButton(onClick={m.edit("artifact",draft=reply.text("t"))}) { Text("回答からアーティファクトを作る") } }
                 }
                 item { Transcript(form) }
+                val jobs=m.home.optJSONObject("jobs")
+                if(jobs?.optBoolean("links")==true || jobs?.optBoolean("slack")==true) item {
+                    OutlinedButton(onClick={browsing=true}) { Text("ブラウザで開いてメッセージに引用") }
+                }
             }
             if(artifact) {
                 item {
@@ -387,6 +423,9 @@ private fun Editor(m: Mobile, form: JSONObject) {
                     TextButton(onClick={attachment=file.text("id");writer.launch(file.text("name").substringAfterLast('/'))}) {Text(file.text("name"))}
                 }
             }
+            if(form.text("id").isNotEmpty() && form.text("kind") in setOf("task","workspace","person","artifact","bot","schedule","rule","routine","catch"))item{
+                TextButton(onClick={deleting=true}){Text("この項目を削除",color=MaterialTheme.colorScheme.error)}
+            }
             if(form.text("kind")=="task" && form.optJSONArray("notes")?.length()!=0) item { Text("コメントと履歴",fontWeight=FontWeight.SemiBold) }
             if(!chat) items(form.strings("notes")) { SelectionContainer { Text(it,style=MaterialTheme.typography.bodyMedium) } }
         }
@@ -408,6 +447,7 @@ private fun Editor(m: Mobile, form: JSONObject) {
 
 @Composable
 private fun Tools(m: Mobile) {
+    if(m.page=="ブラウザ"){BrowserPane(m);return}
     if(m.page=="ターミナル"){ ConsoleScreen(m);return }
     val reader=rememberLauncherForActivityResult(OpenDocument()) { it?.let { m.importFile(it,null) } }
     val writer=rememberLauncherForActivityResult(CreateDocument("application/zip")) { it?.let { m.exportFile(it,null) } }
@@ -416,7 +456,7 @@ private fun Tools(m: Mobile) {
             "" -> {
                 item { Button(onClick={m.edit("settings")},modifier=Modifier.fillMaxWidth().testTag("settings")) { Text("設定") } }
                 item { OutlinedButton(onClick={m.edit("stats")},modifier=Modifier.fillMaxWidth()) {Text("統計")} }
-                items(listOf("プロファイル","ワークスペース","担当者","アーティファクト","タイマー","通知","定時タスク","bot ルーティン","AI ルール","ターミナル","インポートとエクスポート")) { name ->
+                items(listOf("プロファイル","ワークスペース","担当者","アーティファクト","タイマー","通知","定時タスク","bot ルーティン","AI ルール","ブラウザ","ターミナル","インポートとエクスポート")) { name ->
                     Card(onClick={m.navigate("more",name)},colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)) {
                         ListItem(headlineContent={Text(name)},trailingContent={Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight,null)})
                     }

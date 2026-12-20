@@ -42,7 +42,9 @@ class Alerts : BroadcastReceiver() {
             for(id in prefs.getStringSet(profile,emptySet()).orEmpty()-ids) {
                 PendingIntent.getBroadcast(context,0,intent(id),PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)?.let {alarms.cancel(it)}
             }
-            prefs.edit().putStringSet(profile,ids).apply()
+            val times=JSONObject()
+            rows.forEach { row->times.put(row.text("id"),row.getLong("at")) }
+            prefs.edit().putStringSet(profile,ids).putString("times.$profile",times.toString()).apply()
         }
     }
 }
@@ -61,4 +63,43 @@ fun AlertButton(m:Mobile,changed:Boolean) {
             else -> m.schedule(true)
         }
     }) {Text(if(active)"期限の通知を停止" else "期限の通知を予約")}
+}
+
+class RestartAlarms:BroadcastReceiver(){
+    override fun onReceive(context:Context,intent:Intent){
+        if(intent.action!=Intent.ACTION_BOOT_COMPLETED)return
+        val settings=context.getSharedPreferences("profiles",0)
+        val alerts=context.getSharedPreferences("alerts",0)
+        val now=System.currentTimeMillis()/1000
+        for(key in settings.all.keys.filter{it.startsWith("restart.") && settings.getBoolean(it,false)}){
+            val id=key.removePrefix("restart.")
+            if(!settings.getBoolean("alerts.$id",false))continue
+            val times=JSONObject(alerts.getString("times.$id","{}").orEmpty())
+            val rows=times.keys().asSequence().filter{times.getLong(it)>now}.map{
+                JSONObject().put("id",it).put("at",times.getLong(it)).put("title","タスクの期限")
+            }.toList()
+            Alerts.apply(context,id,rows)
+        }
+    }
+}
+
+@Composable
+fun StartupSettings(m:Mobile){
+    val prefs=LocalContext.current.getSharedPreferences("profiles",0)
+    val id=m.profile
+    var enabled by remember {mutableStateOf(prefs.getBoolean("resume.$id",false))}
+    var restart by remember {mutableStateOf(prefs.getBoolean("restart.$id",false))}
+    androidx.compose.foundation.layout.Column {
+        Text("再起動時に期限通知の予約を復元")
+        Switch(restart,{restart=it;prefs.edit().putBoolean("restart.$id",it).apply()})
+        Text("端末の再起動時、予約していた期限通知をアプリ名と「タスクの期限」で復元します。アプリを開くと通常の通知設定に戻ります。")
+        Text("起動時に前回の画面に戻る")
+        Switch(enabled,{
+            enabled=it
+            val edit=prefs.edit().putBoolean("resume.$id",it)
+            if(it)edit.putString("lastTab.$id",m.tab).putString("lastPage.$id",m.page)
+            else edit.remove("lastTab.$id").remove("lastPage.$id")
+            edit.apply()
+        })
+    }
 }

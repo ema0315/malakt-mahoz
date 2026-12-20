@@ -33,6 +33,7 @@ struct Failure: LocalizedError {
 final class Mobile: ObservableObject {
     private let queue = DispatchQueue(label: "mobile.store")
     let prefs = UserDefaults.standard
+    @Published var wallpaper:UIImage?
     @Published var shortcuts:[String:String] = UserDefaults.standard.dictionary(forKey:"shortcuts") as? [String:String] ?? [:] { didSet { prefs.set(shortcuts,forKey:"shortcuts") } }
     @Published var windows = [WorkWindow()]
     @Published var active = 0
@@ -93,6 +94,12 @@ final class Mobile: ObservableObject {
         profiles = names
         profile = prefs.string(forKey: "current") ?? "data"
         locked = prefs.bool(forKey:"lock."+profile)
+        if prefs.bool(forKey:"resume."+profile),let data = prefs.data(forKey:"lastScreen."+profile),let last = try? JSONDecoder().decode(Location.self,from:data) {
+            tab = last.tab
+            page = last.page
+            windows[0].location = last
+        }
+        wallpaper = UIImage(contentsOfFile:wallpaperURL.path)
         loadDrafts()
     }
 
@@ -205,6 +212,17 @@ final class Mobile: ObservableObject {
         }
     }
 
+    func deleteItem(_ edit:EditForm) {
+        perform { [self] in
+            let kind = edit.source.text("kind")
+            _ = try await send("native",["action":"delete","kind":kind,"id":edit.source.selfID,"original":edit.values])
+            if kind == "workspace" { workspace = ""; for i in windows.indices { windows[i].workspace = "" } }
+            removeDraft(edit,afterSave:true)
+            form = nil
+            try await load()
+        }
+    }
+
     func notificationDraft(_ id:String) {
         perform { [self] in
             let result = try await send("native",["action":"incoming","command":"draft","values":["id":id]])
@@ -307,6 +325,7 @@ final class Mobile: ObservableObject {
         profiles[key] = name
         malakt_stop_http()
         profile = key
+        wallpaper = UIImage(contentsOfFile:wallpaperURL.path)
         prefs.set(profiles, forKey:"profiles")
         prefs.set(key, forKey:"current")
         interrupted = nil

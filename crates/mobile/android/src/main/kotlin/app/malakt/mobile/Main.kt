@@ -191,7 +191,19 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     private var session = 0
     private var poller: Job? = null
 
-    init { if(!locked) { loadDrafts(); refresh() } }
+    var wallpaper by mutableStateOf(prefs.getString("wallpaper.$profile","").orEmpty())
+    fun setPhoto(path:String){
+        prefs.edit().putString("wallpaper.$profile",path).apply()
+        wallpaper=path
+    }
+    init {
+        if(prefs.getBoolean("resume.$profile",false)){
+            tab=prefs.getString("lastTab.$profile","tasks").orEmpty()
+            page=prefs.getString("lastPage.$profile","").orEmpty()
+            windows[0]=windows[0].copy(current=Location(tab,page))
+        }
+        if(!locked) { loadDrafts(); refresh() }
+    }
 
     fun verified(ok:Boolean) {
         val request=authentication ?: return
@@ -366,6 +378,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         windows[active]=state
         tab=state.current.tab
         page=state.current.page
+        if(prefs.getBoolean("resume.$profile",false))prefs.edit().putString("lastTab.$profile",tab).putString("lastPage.$profile",page).apply()
         workspace=state.workspace
         filter=state.filter
         query=state.query
@@ -427,6 +440,18 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         if (draft != null) result.getJSONObject("values").put("body",draft)
         if(lockSettings && kind=="settings") result.put("openLock",true)
         openEditor(result)
+    }
+
+    fun deleteItem(source:JSONObject)=perform {
+        val kind=source.text("kind")
+        send(native("delete").put("kind",kind).put("id",source.text("id")).put("original",source.getJSONObject("values")))
+        if(kind=="workspace"){
+            workspace=""
+            windows.indices.forEach { windows[it]=windows[it].copy(workspace="") }
+        }
+        removeDraft(source,true)
+        closeEditor()
+        load()
     }
 
     fun notificationDraft(id:String)=perform {
@@ -510,6 +535,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         locked=lockEnabled
         Main.stopHttp()
         profile = key
+        wallpaper=prefs.getString("wallpaper.$key","").orEmpty()
         hasAlerts=prefs.getBoolean("alerts.$key",false)
         message=""
         loadDrafts()

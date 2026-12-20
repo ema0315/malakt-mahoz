@@ -147,6 +147,7 @@ struct SettingsScreen: View {
             }))
         case "LockNow": Button(name) { visit("lock") }.disabled(!lockEnabled)
         case "Plugins","PluginFolders": NavigationLink(name) { PluginsScreen(m:m,folders:id=="PluginFolders") }
+        case "Autostart": StartupSettings(m:m)
         case "AiChatGpt": NavigationLink(name) { PlanSettings(m:m) }
         case "AiAccount": NavigationLink(name) { OnlineSettings(m:m,github:true) }
         case "AutoUpdate": NavigationLink(name) { OnlineSettings(m:m,github:false) }
@@ -157,7 +158,7 @@ struct SettingsScreen: View {
         case "AiService","AiCustom","AiServer","AiKey","AiModel": EmptyView()
         case "AiCatchRecent": Button(name) { visit("最近の外部通知") }
         case "AiCatchRules": Button(name) { visit("外部通知のルール") }
-        case "Download0": Text("ダウンロードの保存先は共有画面の「ファイルに保存」で選びます。")
+        case "Download0": FolderSetting(m:m)
         default: LabeledContent(name,value:"PC 版で利用").foregroundStyle(.secondary)
         }
     }
@@ -198,6 +199,7 @@ struct SettingsScreen: View {
                 if !note.isEmpty { Text(note) }
             }
             if key == "AiModel" { model }
+            if key == "Backdrop" { PhotoSetting(m:m) }
             Section {
                 ForEach(group.rows("rows"),id:\.selfID) { row in
                     if row.text("input") == "action" { action(row) } else { input(row) }

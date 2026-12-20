@@ -131,6 +131,11 @@ pub enum Action {
         stamp: String,
     },
     ReadNotices,
+    Delete {
+        kind: Kind,
+        id: String,
+        original: Values,
+    },
     Arrange {
         id: String,
         values: Values,
@@ -366,6 +371,30 @@ impl Action {
                 }
                 data
             }
+            Self::Delete { kind, id, original } => lock::write_while_unlocked(s, |s| {
+                let current = form(s, kind, Some(&id), None, false)?;
+                if current.values != original {
+                    return Err(invalid("内容が変更されています。開き直してください"));
+                }
+                match kind {
+                    Kind::Task => s.delete_task(&id)?,
+                    Kind::Person => {
+                        if s.people()?.iter().any(|p| p.id == id && p.is_self) {
+                            return Err(invalid("自分は削除できません"));
+                        }
+                        s.delete_person(&id)?;
+                    }
+                    Kind::Workspace => s.delete_workspace(&id)?,
+                    Kind::Artifact => s.delete_artifact(&id)?,
+                    Kind::Bot => s.delete_ai_bot(&id)?,
+                    Kind::Routine => s.delete_routine(&id)?,
+                    Kind::Rule => s.delete_ai_rule(&id)?,
+                    Kind::Schedule => s.delete_schedule(&id)?,
+                    Kind::Catch => s.delete_catch_rule(&id)?,
+                    _ => return Err(invalid("削除できない項目です")),
+                }
+                Ok(json!({"removed":id}))
+            })?,
             Self::Save {
                 kind,
                 id,

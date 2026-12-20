@@ -272,7 +272,7 @@ impl Store {
     }
 
     pub fn delete_workspace(&mut self, id: &str) -> Result<()> {
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         crate::links::rehome_before_delete(&tx, id)?;
         tx.execute(
             "WITH RECURSIVE sub(id) AS ( \
@@ -534,7 +534,7 @@ impl Store {
     }
 
     pub fn delete_person(&mut self, id: &str) -> Result<()> {
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         let n = tx.execute("DELETE FROM people WHERE id = ?1", params![id])?;
         found(n, "担当者", id)?;
         tx.execute(

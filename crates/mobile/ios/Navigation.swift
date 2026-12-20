@@ -34,6 +34,9 @@ extension Mobile {
         tab = target.tab
         page = target.page
         windows[active].location = target
+        if prefs.bool(forKey:"resume."+profile),let data = try? JSONEncoder().encode(target) {
+            prefs.set(data,forKey:"lastScreen."+profile)
+        }
         if changed { refresh() }
     }
 

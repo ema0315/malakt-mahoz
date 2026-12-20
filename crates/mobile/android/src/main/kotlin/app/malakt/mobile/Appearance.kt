@@ -1,6 +1,9 @@
 package app.malakt.mobile
 
 import android.graphics.BitmapFactory
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
+import kotlinx.coroutines.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -22,11 +25,15 @@ fun JSONObject.color(key:String,default:Color)=text(key).toColor(default)
 fun String.toColor(default:Color)=runCatching { Color(android.graphics.Color.parseColor(this)) }.getOrDefault(default)
 
 @Composable
-fun Scene(look:JSONObject,dark:Boolean) {
+fun Scene(look:JSONObject,dark:Boolean,photo:String="") {
     val scene=look.text("scene")
     val mode=if(dark)"dark" else "light"
     val context=LocalContext.current
-    if(scene in listOf("sky","forest","dusk")) {
+    val custom=remember(photo) { if(photo.isEmpty())null else BitmapFactory.decodeFile(photo)?.asImageBitmap() }
+    if(custom!=null){
+        Image(custom,null,Modifier.fillMaxSize().blur((look.optInt("blur",0)/3).dp)
+            .alpha((look.optInt("clear",40)/100f).coerceIn(0f,1f)),contentScale=ContentScale.Crop)
+    }else if(scene in listOf("sky","forest","dusk")) {
         val bitmap=remember(scene,mode) {
             context.assets.open("$scene-$mode.jpg").use { BitmapFactory.decodeStream(it).asImageBitmap() }
         }
@@ -122,5 +129,38 @@ fun Sidebar(m:Mobile) {
                 TextButton(onClick={m.sidebar=false}) {Text("閉じる")}
             }
         }
+    }
+}
+
+@Composable
+fun PhotoSetting(m:Mobile) {
+    val context=LocalContext.current
+    val scope=rememberCoroutineScope()
+    val key=m.profile
+    val picker=rememberLauncherForActivityResult(OpenDocument()){uri->
+        if(uri!=null)scope.launch {
+            try{
+                val file=withContext(Dispatchers.IO){
+                    val bounds=BitmapFactory.Options().apply {inJustDecodeBounds=true}
+                    context.contentResolver.openInputStream(uri)?.use {BitmapFactory.decodeStream(it,null,bounds)}
+                    require(bounds.outWidth>0 && bounds.outHeight>0) {"画像を読み込めません"}
+                    val options=BitmapFactory.Options().apply {while(maxOf(bounds.outWidth,bounds.outHeight)/inSampleSize>2048)inSampleSize*=2}
+                    val bitmap=context.contentResolver.openInputStream(uri)?.use {BitmapFactory.decodeStream(it,null,options)} ?: error("画像を開けません")
+                    val file=java.io.File.createTempFile("wallpaper",".jpg",context.filesDir)
+                    file.outputStream().use {require(bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG,90,it))}
+                    file
+                }
+                if(m.profile==key && !m.locked){
+                    val old=m.wallpaper
+                    m.setPhoto(file.absolutePath)
+                    if(old.isNotEmpty())java.io.File(old).delete()
+                }else file.delete()
+            }catch(e:Exception){m.error=e.message.orEmpty()}
+        }
+    }
+    Column {
+        TextButton(onClick={picker.launch(arrayOf("image/*"))}) {Text("写真から選んで適用")}
+        Text("このプロファイルにすぐに適用します。画像を解除するまで同梱の背景より優先します。")
+        if(m.wallpaper.isNotEmpty())TextButton(onClick={java.io.File(m.wallpaper).delete();m.setPhoto("")}){Text("画像を解除してテーマの背景に戻す")}
     }
 }

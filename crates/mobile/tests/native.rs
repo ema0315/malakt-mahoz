@@ -781,3 +781,72 @@ fn external_notifications_respect_filters_and_only_prepare_a_draft() {
         json!({"action":"incoming","command":"remove","values":{"id":id}}),
     );
 }
+
+#[test]
+fn removal_checks_the_shown_version_before_deleting_a_person() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut m = Client::open(dir.path().join("vm2duz")).unwrap();
+    let id = save(&mut m, "person", None, json!({"name":"vp9d2x"}));
+    let edit = json!({"action":"edit","kind":"person","id":id});
+    let first = send(&mut m, edit.clone());
+    save(&mut m, "person", Some(&id), json!({"note":"d7uc7h"}));
+    let mut delete =
+        json!({"op":"native","action":"delete","kind":"person","id":id,"original":first["values"]});
+    assert!(m.call(&delete.to_string()).contains("error"));
+    delete["original"] = send(&mut m, edit)["values"].clone();
+    assert_eq!(send(&mut m, delete)["removed"], id);
+    assert!(send(&mut m, json!({"action":"home"}))["people"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|v| v["id"] != id));
+}
+
+#[test]
+fn settings_actions_have_a_destination_in_both_clients() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut m = Client::open(dir.path().join("mp85qm")).unwrap();
+    let edit = send(&mut m, json!({"action":"edit","kind":"settings"}));
+    let clients = [
+        include_str!("../ios/Settings.swift"),
+        include_str!("../android/src/main/kotlin/app/malakt/mobile/Settings.kt"),
+    ];
+    for category in edit["pages"].as_array().unwrap() {
+        for section in category["sections"].as_array().unwrap() {
+            for row in section["rows"].as_array().unwrap() {
+                let id = row["id"].as_str().unwrap();
+                if row["input"] == "action" {
+                    for client in clients {
+                        assert!(client.contains(&format!("\"{id}\"")), "{id}");
+                    }
+                } else {
+                    assert!(edit["values"].get(id).is_some(), "{id}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn removing_a_workspace_and_its_local_tasks_is_atomic() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut client = Client::open(dir.path().join("en3tk6")).unwrap();
+    let ws = save(&mut client, "workspace", None, json!({"name":"pf76qy"}));
+    save(
+        &mut client,
+        "task",
+        None,
+        json!({"title":"ky88r2","workspace":ws}),
+    );
+    let shown = send(
+        &mut client,
+        json!({"action":"edit","kind":"workspace","id":ws}),
+    );
+    send(
+        &mut client,
+        json!({"action":"delete","kind":"workspace","id":ws,"original":shown["values"]}),
+    );
+    let home = send(&mut client, json!({"action":"home"}));
+    assert_eq!(home["workspaces"], json!([]));
+    assert_eq!(home["tasks"], json!([]));
+}

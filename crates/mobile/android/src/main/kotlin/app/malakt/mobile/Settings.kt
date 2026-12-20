@@ -110,6 +110,7 @@ fun Settings(m:Mobile, source:JSONObject) {
                     } else {
                         when(selected.text("id")) {
                             "Lock" -> item {Text("起動、プロファイルの切り替え、バックグラウンド移行時にロックし、端末の画面ロックで解除します。")}
+                            "Backdrop" -> item {PhotoSetting(m)}
                             "AiCatch" -> item {Text("OS の通知は、アクセスを許可して「最近の通知」で取得したときに読み取ります。ルールに合うものだけを最大100件保持します。AI に送る前に下書きを確認できます。")}
                             "AiGithub" -> item {Text("定期チェックはアプリの使用中に実行します。AI への指示を入力すると、新着の件名とリポジトリ名、指示と適用ルールを設定した AI に送ります。")}
                             "NewWorkspace" -> item {Text("アイコンの自動選択では、新しいワークスペースの名前を設定した AI に送ります。")}
@@ -147,6 +148,7 @@ fun Settings(m:Mobile, source:JSONObject) {
                                     Button(onClick={visit("bots")}) {Text("bot を追加・編集・会話")}
                                 }
                                 "Plugins","PluginFolders" -> PluginsScreen(m,id=="PluginFolders")
+                                "Autostart" -> StartupSettings(m)
                                 "AiChatGpt" -> PlanSettings(m)
                                 "AiAccount","AutoUpdate" -> OnlineSettings(m,id=="AiAccount")
                                 "McpHttp" -> HttpSettings(m)
@@ -155,7 +157,7 @@ fun Settings(m:Mobile, source:JSONObject) {
                                 "BrowserData" -> ClearBrowser()
                                 "Calendar","Reminders" -> if(name=="期限の通知を予約") AlertButton(m,changed) else CalendarPanel(m,name)
                                 "Keys","PaneKeys" -> BindingSettings(m,id=="PaneKeys")
-                                "Download0" -> Text("保存時に端末のファイル選択画面で指定できます。")
+                                "Download0" -> FolderSetting(m)
                                 else -> {
                                     val destination=mapOf("AiRules" to "AI ルール","AiSchedules" to "定時タスク","AiRoutines" to "bot ルーティン",
                                         "WorkspaceSettings" to "ワークスペース","People" to "担当者","NewWindow" to "new",
