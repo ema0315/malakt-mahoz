@@ -32,7 +32,7 @@ function bridge(file) {
     close: () => child.stdin.end(),
   };
 }
-async function device(browser, id) {
+async function device(browser, id, ios = false) {
   const page = await browser.newPage({
     viewport: { width: 380, height: 740 },
     isMobile: true,
@@ -46,9 +46,16 @@ async function device(browser, id) {
     if (msg.type() === "error") errors.push(msg.text());
   });
   await page.exposeFunction("rpc", (input) => backend.call(input));
-  await page.addInitScript(() => {
-    window.Malakt = { call: window.rpc };
-  });
+  await page.addInitScript((ios) => {
+    if (ios) {
+      window.webkit = {
+        messageHandlers: {
+          malakt: { postMessage: window.rpc },
+          navigation: { postMessage: (state) => (window.iosState = state) },
+        },
+      };
+    } else window.Malakt = { call: window.rpc };
+  }, ios);
   await page.route("**/*", (route) => {
     const name = path.basename(new URL(route.request().url()).pathname);
     return ["app.css", "app.js", "index.html", "icon.png"].includes(name)
@@ -65,9 +72,47 @@ async function device(browser, id) {
   };
   return page;
 }
+async function checkIOSNavigation(browser) {
+  const page = await device(browser, "d29a6z", true);
+  const tap = (action) => page.evaluate((id) => navigateFromIOS(id), action);
+  const state = (value) => page.waitForFunction((v) => window.iosState === v, value);
+  await state("tasks");
+  assert(await page.locator("nav").isHidden());
+  assert(await page.locator("#add").isHidden());
+  await tap("add");
+  await state("editing");
+  await tap("bots");
+  assert.equal(await page.locator("dialog h2").innerText(), "タスクを追加");
+  await page.locator("#close").click();
+  await state("tasks");
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 320, height: 660 });
+  await tap("bots");
+  await state("bots");
+  await tap("add");
+  await state("editing");
+  assert.equal(await page.locator("dialog h2").innerText(), "botを追加");
+  await page.locator("dialog input").fill("qa8u3m");
+  await page.locator("form .primary").click();
+  await state("bots");
+  await page.getByText("qa8u3m").waitFor();
+  await tap("sync");
+  await state("sync");
+  await page.locator("main select").selectOption("bots");
+  await tap("sync");
+  await tap("add");
+  assert(await page.locator("dialog").isHidden());
+  assert.equal(await page.locator("main select").inputValue(), "bots");
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await tap("tasks");
+  await state("tasks");
+  await page.close();
+}
 async function run(browser) {
   const a = await device(browser, "cx93l5");
   const b = await device(browser, "s94rz6");
+  assert(await a.locator("nav").isVisible());
+  await checkIOSNavigation(browser);
   const snap = async (name, dual = false) => {
     for (const [suffix, page] of dual
       ? [

@@ -46,7 +46,9 @@ rustup target add aarch64-linux-android
 sh crates/mobile/android/build.sh
 ```
 
-iOS は Apple Silicon の Mac と Xcode を使います。シミュレータ用は起動済みのシミュレータにインストールできます。実機用の出力は未署名のアプリで、インストールには別途署名とプロビジョニングが必要です。
+iOS は Apple Silicon の Mac と Xcode を使います。Xcode 26 以降でビルドし、iOS 26 以降で起動すると、画面下部のタブと追加ボタンに Liquid Glass を使います。編集画面では両方を隠し、端末間同期では追加ボタンを隠します。iOS 16〜18 では画面内のタブと追加ボタンを使います。
+
+シミュレータ用は起動済みのシミュレータにインストールできます。実機用の出力は未署名のアプリで、インストールには別途署名とプロビジョニングが必要です。
 
 ```sh
 rustup target add aarch64-apple-ios-sim aarch64-apple-ios

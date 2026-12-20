@@ -3,6 +3,7 @@ const $ = (s) => document.querySelector(s);
 const main = $("main"),
   dialog = $("dialog");
 const names = { tasks: "タスク", bots: "bot", sync: "端末間同期" };
+const iosNavigation = window.webkit?.messageHandlers?.navigation;
 const labels = {
   needs_action: "未着手",
   in_process: "進行中",
@@ -25,6 +26,7 @@ let data,
   workspace = "",
   view = "tasks",
   scope = "tasks",
+  switching = false,
   generation = 0,
   noticeTimer;
 function el(tag, text = "", cls = "") {
@@ -171,6 +173,7 @@ function edit(kind, current) {
     }
   };
   dialog.showModal();
+  updateNavigation();
   name.focus();
 }
 function item(t, isBot = false) {
@@ -440,6 +443,24 @@ function review(changes) {
     ),
   );
 }
+function updateNavigation() {
+  if (!iosNavigation) return;
+  iosNavigation.postMessage(dialog.open ? "editing" : view);
+  document.documentElement.classList.add("ios-navigation");
+}
+async function navigateFromIOS(action) {
+  if (!iosNavigation || !data || dialog.open || switching) return;
+  if (action === "add") {
+    if (view !== "sync") $("#add").click();
+  } else if (Object.hasOwn(names, action) && action !== view) {
+    switching = true;
+    try {
+      await switchView(action);
+    } finally {
+      switching = false;
+    }
+  }
+}
 function render() {
   main.replaceChildren();
   $("h1").textContent = names[view];
@@ -452,6 +473,7 @@ function render() {
     main.append(el("div", "名前と指示をこの端末に保存します。", "panel small"));
     for (const b of data.bots) item(b, true);
   } else sync();
+  updateNavigation();
 }
 async function switchView(next) {
   generation++;
@@ -471,6 +493,7 @@ for (const b of document.querySelectorAll("nav button")) {
 }
 $("#add").onclick = () => edit(view === "bots" ? "bot" : "task");
 $("#close").onclick = () => dialog.close();
+dialog.addEventListener("close", updateNavigation);
 document.addEventListener("visibilitychange", () => {
   if (document.hidden && view === "sync") switchView("sync");
 });

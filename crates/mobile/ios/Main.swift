@@ -14,9 +14,17 @@ final class App: UIResponder, UIApplicationDelegate, WKScriptMessageHandlerWithR
         let web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = self
         web.scrollView.contentInsetAdjustmentBehavior = .never
-        web.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
         let root = UIViewController()
-        root.view = web
+        web.frame = root.view.bounds
+        web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        root.view.addSubview(web)
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            let navigation = GlassNavigation(web: web, page: page, view: root.view)
+            web.configuration.userContentController.add(navigation, name: "navigation")
+        }
+        #endif
+        web.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
         let window = UIWindow(frame: UIScreen.main.bounds)
         window.rootViewController = root
         window.makeKeyAndVisible()

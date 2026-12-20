@@ -38,13 +38,22 @@ jobs:
           path: Malakt.zip
       - name: シミュレータで起動する
         run: |
-          device=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
+          device=$(xcrun simctl list devices available -j | jq -er '
+            [.devices | to_entries[] | select(.key | contains(".iOS-"))
+              | select((.key | split(".iOS-")[1] | split("-")[0] | tonumber) >= 26)
+              | .value[] | select(.name | startswith("iPhone"))][0].udid')
           xcrun simctl bootstatus "$device" -b
+          xcrun simctl ui "$device" appearance light
           xcrun simctl install "$device" target/aarch64-apple-ios-sim/Malakt.app
           xcrun simctl launch "$device" app.malakt.mobile
           sleep 8
           xcrun simctl io "$device" screenshot launch.png
+          xcrun simctl ui "$device" appearance dark
+          sleep 2
+          xcrun simctl io "$device" screenshot dark.png
       - uses: actions/upload-artifact@v6
         with:
           name: ios-launch
-          path: launch.png
+          path: |
+            launch.png
+            dark.png

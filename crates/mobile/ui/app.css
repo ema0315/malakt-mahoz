@@ -425,3 +425,61 @@ textarea {
   color: #a03324;
   font-size: 13px;
 }
+.ios-navigation nav,
+.ios-navigation #add {
+  display: none;
+}
+.ios-navigation body {
+  padding-bottom: calc(96px + env(safe-area-inset-bottom));
+  padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+}
+.ios-navigation header {
+  margin-inline: calc(-1 * env(safe-area-inset-left))
+    calc(-1 * env(safe-area-inset-right));
+  padding-left: max(calc(20px + env(safe-area-inset-left)), (100vw - 650px) / 2);
+  padding-right: max(calc(20px + env(safe-area-inset-right)), (100vw - 650px) / 2);
+}
+.ios-navigation h1 {
+  font-size: 30px;
+}
+.ios-navigation .chips button,
+.ios-navigation .primary,
+.ios-navigation .secondary {
+  border-radius: 24px;
+}
+@media (prefers-color-scheme: dark) {
+  :root.ios-navigation {
+    color-scheme: dark;
+    background: #0f1521;
+    color: #f2f5fa;
+    --muted: #b5c2d7;
+    --edge: #374256;
+  }
+  .ios-navigation :is(.panel, .summary, .item, .chips button, dialog) {
+    background: #1c2535;
+    border-color: var(--edge);
+    color: inherit;
+  }
+  .ios-navigation :is(input, textarea, select) {
+    background: #101825;
+  }
+  .ios-navigation .chips .selected,
+  .ios-navigation .primary {
+    background: #ffae70;
+    color: var(--ink);
+  }
+  .ios-navigation :is(.secondary, .tag, .code) {
+    background: #2b3b53;
+    color: #d6e7ff;
+  }
+  .ios-navigation .tag.done {
+    background: #193e37;
+    color: #95eccb;
+  }
+  .ios-navigation :is(.tag.active, .cancel, #message) {
+    color: #ffb77b;
+  }
+  .ios-navigation .robot {
+    color: #a8cbff;
+  }
+}
