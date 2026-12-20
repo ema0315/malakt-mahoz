@@ -276,6 +276,7 @@ final class Mobile: ObservableObject {
         if tab == "sync" { cancel() }
         let snapshot = try await send("native", ["action":"home"], target:key)
         profiles[key] = name
+        malakt_stop_http()
         profile = key
         prefs.set(profiles, forKey:"profiles")
         prefs.set(key, forKey:"current")
@@ -500,6 +501,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneDidEnterBackground(_ scene: UIScene) {
+        malakt_stop_http()
         model.cancel()
         model.checkLock()
         if model.form?.source.text("kind") == "chat" { model.pendingValues["token"] = "" }

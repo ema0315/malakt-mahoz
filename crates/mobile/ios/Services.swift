@@ -56,6 +56,7 @@ extension Mobile {
 
     func checkLock() {
         if prefs.bool(forKey:"lock."+profile) {
+            malakt_stop_http()
             locked = true
             sidebar = false
             if let edit = form {

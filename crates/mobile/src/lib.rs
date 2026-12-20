@@ -1,5 +1,8 @@
+mod mcp;
 mod native;
 pub mod pair;
+#[path = "../../core/src/mcp_transport.rs"]
+pub mod transport;
 
 use anyhow::{bail, ensure, Context, Result};
 use malakt_core::{

@@ -143,8 +143,11 @@ fun Settings(m:Mobile, source:JSONObject) {
                                     source.rows("fields").firstOrNull {it.text("id")=="main"}?.let {Field(m,source,it)}
                                     Button(onClick={visit("bots")}) {Text("bot を追加・編集・会話")}
                                 }
+                                "McpHttp" -> HttpSettings(m)
                                 "McpKeys","McpKeyless" -> AccessPanel(m,id=="McpKeyless")
-                                "Calendar","CalDav","Reminders" -> if(name=="期限の通知を予約") AlertButton(m,changed) else CalendarPanel(m,name)
+                                "CalDav" -> CalDavSettings(m)
+                                "BrowserData" -> ClearBrowser()
+                                "Calendar","Reminders" -> if(name=="期限の通知を予約") AlertButton(m,changed) else CalendarPanel(m,name)
                                 "Keys","PaneKeys" -> Text("戻る・進む　Alt + ← / →\n設定　Ctrl + ,\n新しいウィンドウ　Ctrl + N")
                                 "Download0" -> Text("保存時に端末のファイル選択画面で指定できます。")
                                 else -> {
@@ -202,5 +205,70 @@ private fun AccessPanel(m:Mobile,rules:Boolean) {
             Switch(read,{read=it})
         }
         Button(onClick={command=if(rules)"add_rule" else "issue"},enabled=command.isEmpty() && (rules || name.isNotBlank())) {Text(if(rules)"ルールを追加" else "発行")}
+    }
+}
+
+@Composable
+private fun ClearBrowser(){
+    val context=LocalContext.current
+    var confirm by remember { mutableStateOf(false) }
+    var note by remember { mutableStateOf("") }
+    Column {
+        Button(onClick={confirm=true}) {Text("ブラウザのデータを消去")}
+        Text(note)
+    }
+    if(confirm) AlertDialog(onDismissRequest={confirm=false},title={Text("すべてのプロファイルのアプリ内ブラウザから Cookie とキャッシュ、サイトデータを消去しますか？")},
+        confirmButton={Button(onClick={
+            confirm=false
+            android.webkit.WebStorage.getInstance().deleteAllData()
+            android.webkit.WebView(context).apply { clearCache(true); clearHistory(); clearFormData(); destroy() }
+            android.webkit.CookieManager.getInstance().removeAllCookies {
+                android.webkit.CookieManager.getInstance().flush()
+                note="消去しました"
+            }
+        }) {Text("消去")}},dismissButton={TextButton(onClick={confirm=false}) {Text("キャンセル")}})
+}
+
+@Composable
+private fun HttpSettings(m:Mobile) {
+    var state by remember {mutableStateOf(JSONObject())}
+    var port by remember {mutableStateOf("")}
+    var fixed by remember {mutableStateOf(false)}
+    var command by remember {mutableStateOf("status")}
+    var note by remember {mutableStateOf("")}
+    val context=LocalContext.current as Main
+    DisposableEffect(context) {
+        val observer=androidx.lifecycle.LifecycleEventObserver {_,event->
+            if(event==androidx.lifecycle.Lifecycle.Event.ON_RESUME)command="status"
+        }
+        context.lifecycle.addObserver(observer)
+        onDispose {context.lifecycle.removeObserver(observer)}
+    }
+    LaunchedEffect(command) {
+        if(command.isEmpty() || m.locked) return@LaunchedEffect
+        try {
+            state=m.send(native("mcp").put("command",command).put("fixed",fixed).put("port",port.toIntOrNull() ?: 0).put("epoch",state.optLong("epoch")))
+            port=state.text("port")
+            fixed=state.optBoolean("fixed")
+            note=""
+        }catch(e:Exception){note=e.message.orEmpty()}
+        command=""
+    }
+    Column {
+        Text("HTTP 接続",style=MaterialTheme.typography.titleMedium)
+        Text("同じ端末の MCP クライアントで Authorization に Bearer とアクセスキーをスペースで区切って指定します。キーなし接続を許可すると、端末内の他のアプリも接続できます。")
+        Text("画面ロック、プロファイル変更、バックグラウンドへの移動で停止します。")
+        if(state.text("url").isEmpty()) {
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Text("ポートを固定",Modifier.weight(1f))
+                Switch(fixed,{fixed=it})
+            }
+            OutlinedTextField(port,{port=it},label={Text("優先ポート")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),singleLine=true)
+            Button(onClick={command="start"},enabled=command.isEmpty() && (port.toIntOrNull() ?: 0) in 1..65535){Text("起動")}
+        }else{
+            SelectionContainer { Text(state.text("url")) }
+            Button(onClick={command="stop"},enabled=command.isEmpty()){Text("停止")}
+        }
+        Text(note)
     }
 }

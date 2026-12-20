@@ -1,5 +1,6 @@
 mod appearance;
 mod automation;
+mod caldav;
 mod chat;
 mod documents;
 mod settings;
@@ -24,6 +25,21 @@ type Values = BTreeMap<String, String>;
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Action {
     Alerts,
+    Mcp {
+        command: String,
+        port: Option<u16>,
+        fixed: Option<bool>,
+        epoch: Option<u64>,
+    },
+    Console {
+        name: String,
+        args: Value,
+    },
+    Caldav {
+        command: String,
+        #[serde(default)]
+        values: Values,
+    },
     Home {
         query: Option<String>,
         workspace: Option<String>,
@@ -138,6 +154,14 @@ impl Action {
             s.ensure_self()?;
         }
         Ok(match self {
+            Self::Caldav { command, values } => caldav::run(s, &command, values)?,
+            Self::Mcp {
+                command,
+                port,
+                fixed,
+                epoch,
+            } => crate::mcp::manage(s, &command, port, fixed, epoch)?,
+            Self::Console { name, args } => json!({"output":crate::mcp::execute(s,&name,&args)?}),
             Self::Alerts => {
                 let now = now_ms() / 1000;
                 let hidden = lock::locked_notices(s)? == lock::LockedNotices::Hidden;

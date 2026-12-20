@@ -128,11 +128,12 @@ struct SettingsScreen: View {
         case "Timer","Pomodoro": Button(name) { visit("タイマー") }
         case "Export","Import": Button(name) { visit("インポートとエクスポート") }
         case "Devices": Button(name) { visit("sync") }
-        case "Calendar","Reminders","CalDav":
+        case "CalDav": NavigationLink(name) { CalDavSettings(m:m) }
+        case "Calendar","Reminders":
             if name == "期限の通知を予約" {
                 Button(scheduled ? "期限の通知を停止" : name) { Task { await scheduleAlerts() } }
             } else {
-                NavigationLink(id == "CalDav" ? "連携 · CalDAV" : name) { CalendarSync(m:m,reminders:id == "Reminders") }
+                NavigationLink(name) { CalendarSync(m:m,reminders:id == "Reminders") }
             }
         case "LockOn":
             Toggle("ロック",isOn:Binding(get:{lockEnabled},set:{ enabled in
@@ -143,6 +144,7 @@ struct SettingsScreen: View {
                 }
             }))
         case "LockNow": Button(name) { visit("lock") }.disabled(!lockEnabled)
+        case "McpHttp": NavigationLink(name) { HTTPSettings(m:m) }
         case "McpKeys","McpKeyless": NavigationLink(name) { AccessPanel(m:m,keyless:id=="McpKeyless") }
         case "Keys","PaneKeys": NavigationLink(name) {
             List {
@@ -343,5 +345,49 @@ extension Mobile {
         }
         center.removePendingNotificationRequests(withIdentifiers:previous.filter { !current.contains($0) })
         return current.count
+    }
+}
+
+private struct HTTPSettings: View {
+    @ObservedObject var m: Mobile
+    @State private var state: Record = [:]
+    @State private var fixed = false
+    @State private var port = ""
+    @State private var busy = false
+    @State private var note = ""
+
+    private func run(_ command:String) {
+        guard !busy, !m.locked else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                state = try await m.send("native",["action":"mcp","command":command,"port":UInt16(port) ?? 0,"fixed":fixed,"epoch":UInt64(state.text("epoch")) ?? 0])
+                fixed = state.flag("fixed")
+                port = state.text("port")
+                note = ""
+            } catch { note = error.localizedDescription }
+        }
+    }
+
+    var body:some View {
+        Form {
+            Section("同じ端末の MCP クライアントから接続") {
+                Text("アクセスキーを発行し、クライアントの Authorization に Bearer とキーをスペースで区切って指定します。キーなし接続も許可した場合は同じ端末の他のアプリも接続できます。")
+                Text("画面ロック、プロファイル変更、バックグラウンドへの移動で停止します。")
+            }
+            if state.text("url").isEmpty {
+                Toggle("ポートを固定",isOn:$fixed)
+                TextField("優先ポート",text:$port).keyboardType(.numberPad)
+                Button("起動") { run("start") }.disabled(UInt16(port) == nil || state.isEmpty)
+            } else {
+                Text(state.text("url")).textSelection(.enabled)
+                Button("コピー") { UIPasteboard.general.string = state.text("url") }
+                Button("停止",role:.destructive) { run("stop") }
+            }
+            if !note.isEmpty { Text(note) }
+        }.navigationTitle("HTTP 接続").disabled(busy)
+        .onAppear { run("status") }
+        .onReceive(NotificationCenter.default.publisher(for:UIApplication.didBecomeActiveNotification)) { _ in run("status") }
     }
 }

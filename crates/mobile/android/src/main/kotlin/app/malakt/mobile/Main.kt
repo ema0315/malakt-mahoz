@@ -24,6 +24,7 @@ import org.json.JSONObject
 class Main : ComponentActivity() {
     companion object {
         init { System.loadLibrary("malakt_mobile") }
+        @JvmStatic external fun stopHttp()
         @JvmStatic external fun call(path: String, input: String): String
     }
 
@@ -176,6 +177,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     }
 
     fun background() {
+        Main.stopHttp()
         if(form?.text("kind")=="chat") editorValues["token"]=""
         if(lockEnabled) {
             timer?.cancel()
@@ -420,6 +422,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         if(tab=="sync") cancel()
         lockEnabled=prefs.getBoolean("lock.$key",false)
         locked=lockEnabled
+        Main.stopHttp()
         profile = key
         hasAlerts=prefs.getBoolean("alerts.$key",false)
         message=""

@@ -322,6 +322,15 @@ enum NavigationTest {
             let removed = try AIConnection.read(key)
             guard removed == nil else { fail() }
             print("Keychain save, read and removal passed")
+            let catalog = try await m.send("native",["action":"caldav","command":"list"])
+            guard catalog["accounts"] != nil, catalog["workspaces"] != nil else { fail() }
+            let inactive = try await m.send("native",["action":"mcp","command":"status"])
+            let active = try await m.send("native",["action":"mcp","command":"start","port":39217,"epoch":inactive["epoch"] ?? 0])
+            guard active.text("url").hasPrefix("http://127.0.0.1:") else { fail() }
+            malakt_stop_http()
+            let stopped = try await m.send("native",["action":"mcp","command":"status"])
+            guard stopped.text("url").isEmpty, stopped.text("epoch") != inactive.text("epoch") else { fail() }
+            print("CalDAV catalog and MCP lifecycle passed")
         } catch {
             print(error.localizedDescription)
             fail()

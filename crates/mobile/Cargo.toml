@@ -8,10 +8,13 @@ license.workspace = true
 crate-type = ["lib", "cdylib", "staticlib"]
 
 [dependencies]
+malakt-caldav.workspace = true
+url = "2"
 malakt-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 snow = "0.10"
+httparse = "1"
 if-addrs = "0.14"
 anyhow = "1"
 ureq = { version = "3", features = ["json"] }

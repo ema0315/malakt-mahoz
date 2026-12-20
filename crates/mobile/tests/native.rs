@@ -662,3 +662,51 @@ fn named_colors_can_be_saved_and_reapplied_after_reopening() {
     assert_eq!(result["theme"], "dark");
     assert_eq!(result["appearance"]["accent"], "#127369");
 }
+
+#[test]
+fn caldav_accounts_link_workspaces_without_exporting_credentials() {
+    use malakt_caldav::http::Found;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("y4g5wq");
+    let mut m = Client::open(&path).unwrap();
+    let ws = save(&mut m, "workspace", None, json!({"name":"6g84t4"}));
+    let mut db = Store::open(&path).unwrap();
+    let a = db
+        .add_caldav_account(
+            "https://w4m65p.example",
+            "m4ufy3",
+            "v9c7te",
+            &[],
+            &[Found {
+                href: "/j7c4vc/".into(),
+                name: "g557p8".into(),
+                read_only: false,
+            }],
+        )
+        .unwrap();
+    let catalog = send(&mut m, json!({"action":"caldav","command":"list"}));
+    let cal = &catalog["accounts"][0]["calendars"][0]["id"];
+    let changed = send(
+        &mut m,
+        json!({"action":"caldav","command":"link","values":{"id":a.id,"calendar":cal,"workspace":ws}}),
+    );
+    assert_eq!(changed["accounts"][0]["calendars"][0]["workspace"], ws);
+    assert_eq!(
+        db.caldav_calendar_of(&ws).unwrap().unwrap().account_id,
+        a.id
+    );
+    for url in [
+        "http://w4m65p.example",
+        "https://v4a8nm.example",
+        "https://u9ks5t@w4m65p.example",
+    ] {
+        let reply=m.call(&json!({"op":"native","action":"caldav","command":"sync","values":{"id":a.id,"endpoint":url,"model":a.username,"token":"k7c3ow"}}).to_string());
+        assert!(reply.contains("error") && !reply.contains("k7c3ow"));
+    }
+    let out = send(
+        &mut m,
+        json!({"action":"caldav","command":"remove","values":{"id":a.id}}),
+    );
+    assert_eq!(out["accounts"], json!([]));
+    assert!(db.workspace(&ws).is_ok());
+}

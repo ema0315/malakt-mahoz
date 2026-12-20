@@ -118,6 +118,11 @@ struct SidePanel: View {
                 Spacer()
                 Button("閉じる") { m.sidebar = false }
             }
+            let look = m.home.record("appearance")
+            HStack {
+                if !look.text("app.icon").isEmpty { Text(look.text("app.icon")).lineLimit(1) }
+                if look.text("app.name_hidden") != "1" { Text(look.text("app.name").isEmpty ? "Malakt Mahoz" : look.text("app.name")).bold().lineLimit(1) }
+            }
             Text("ウィンドウ").font(.title2.bold())
             ScrollView {
                 VStack(spacing:8) {

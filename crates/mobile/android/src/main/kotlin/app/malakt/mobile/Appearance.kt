@@ -104,6 +104,9 @@ fun Sidebar(m:Mobile) {
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=.3f)).clickable {m.sidebar=false}) {
         Surface(Modifier.fillMaxHeight().fillMaxWidth(.84f).clickable(enabled=false){}) {
             Column(Modifier.safeDrawingPadding().padding(20.dp)) {
+                val app=m.home.optJSONObject("appearance") ?: JSONObject()
+                val label=if(app.text("app.name_hidden")=="1") "" else app.text("app.name").ifBlank {"Malakt Mahoz"}
+                Text((app.text("app.icon")+" "+label).trim(),style=MaterialTheme.typography.titleMedium,maxLines=1)
                 Text("ウィンドウ",style=MaterialTheme.typography.titleLarge)
                 LazyColumn(Modifier.weight(1f)) {
                     itemsIndexed(m.windows) { i,w ->
