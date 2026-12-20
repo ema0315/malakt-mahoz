@@ -571,7 +571,7 @@ fn settings_pages_themes_and_bot_styles_follow_the_open_profile() {
         &mut client,
         "bot",
         Some(&bot),
-        json!({"background":"fade:#112233,#abcdef","bubbles":"bot:#123456,#ffffff me:#eef1fe,#334455","motion":"bounce"}),
+        json!({"background":"fade:#112233,#abcdef sparkle","bubbles":"bot:#123456,#ffffff me:#eef1fe,#334455","motion":"bounce","checkIn":"9:5","daily":"true","botModel":"j4gq1i"}),
     );
     save(
         &mut client,
@@ -590,6 +590,20 @@ fn settings_pages_themes_and_bot_styles_follow_the_open_profile() {
     assert_eq!(send(&mut reopened, request.clone()), old);
     let chat = send(&mut reopened, json!({"action":"conversation","bot":bot}));
     assert_eq!(chat["look"]["colors"][0], "#112233");
+    assert_eq!(chat["look"]["effects"], json!(["sparkle"]));
+    let edited = send(
+        &mut reopened,
+        json!({"action":"edit","kind":"bot","id":bot}),
+    );
+    assert_eq!(edited["values"]["checkIn"], "09:05");
+    assert_eq!(edited["values"]["daily"], "true");
+    assert_eq!(edited["values"]["botModel"], "j4gq1i");
+    save(&mut reopened, "bot", Some(&bot), json!({"checkIn":""}));
+    let stopped = send(
+        &mut reopened,
+        json!({"action":"edit","kind":"bot","id":bot}),
+    );
+    assert_eq!(stopped["values"]["daily"], "false");
     assert_eq!(chat["look"]["botLight"]["fill"], "#123456");
     pc.set_setting("color.accent", Some("#356781")).unwrap();
     let stale=reopened.call(&json!({"op":"native","action":"save","kind":"settings","original":old["values"],"values":old["values"]}).to_string());

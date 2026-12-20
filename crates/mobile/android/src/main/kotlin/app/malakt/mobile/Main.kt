@@ -329,7 +329,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     suspend fun pulse(){
         val target=profile
         val jobs=home.optJSONObject("jobs") ?: return
-        for((command,minutes) in listOf("tick" to 1,"routine" to 1,"watch" to jobs.optInt("interval",15),"release" to 1440)){
+        for((command,minutes) in listOf("tick" to 1,"daily" to 1,"routine" to 1,"watch" to jobs.optInt("interval",15),"release" to 1440)){
             if(!currentCoroutineContext().isActive || locked || busy || form!=null || target!=profile || phase.isNotEmpty()) return
             if(command=="routine" && !jobs.optBoolean("auto")) continue
             if(command=="watch" && !jobs.optBoolean("watch")) continue
@@ -345,7 +345,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     private suspend fun backgroundJob(command:String,target:String,id:String="") {
         if(locked || target!=profile) return
         try {
-            val values=if(command in setOf("watch","routine","icon")) connections.read(target)?.json() ?: JSONObject() else JSONObject()
+            val values=if(command in setOf("watch","routine","icon","daily")) connections.read(target)?.json() ?: JSONObject() else JSONObject()
             values.put("id",id)
             if(command=="icon" && !values.has("endpoint")) return
             if(command=="watch") values.put("github",connections.read("github.$target")?.token ?: error("設定 → AI → GitHub で接続してください"))

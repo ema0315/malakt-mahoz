@@ -5,7 +5,7 @@ extension Mobile {
     func pulse() async {
         let target = profile
         let jobs = home.record("jobs")
-        for (command,minutes) in [("tick",1),("routine",1),("watch",Int(jobs.text("interval")) ?? 15),("release",1440)] {
+        for (command,minutes) in [("tick",1),("daily",1),("routine",1),("watch",Int(jobs.text("interval")) ?? 15),("release",1440)] {
             if Task.isCancelled || locked || busy || form != nil || target != profile || !phase.isEmpty { return }
             if command == "routine" && !jobs.flag("auto") { continue }
             if command == "watch" && !jobs.flag("watch") { continue }
@@ -22,7 +22,7 @@ extension Mobile {
         guard !locked, target == profile, !Task.isCancelled else { return }
         do {
             var fields = ["id":id]
-            if ["watch","routine","icon"].contains(command),let config = try AIConnection.read(target) {
+            if ["watch","routine","icon","daily"].contains(command),let config = try AIConnection.read(target) {
                 fields.merge(config.values) { _,new in new }
             }
             if command == "icon" && fields["endpoint"] == nil { return }

@@ -290,6 +290,8 @@ impl Action {
                     .map(|bot| {
                         let mut row = super::bot(bot);
                         row["color"] = json!(bot.color);
+                        row["motion"] = json!(bot.motion);
+                        row["badge"] = json!(chat::badge(bot.icon.as_deref()));
                         row
                     })
                     .collect();
@@ -885,6 +887,22 @@ fn form(
                     bot.bubbles.as_deref().unwrap_or_default(),
                 );
                 f.area("memory", "記憶（この端末のみ）", &bot.memory);
+                f.text(
+                    "botModel",
+                    "この bot のモデル（登録したサービス内）",
+                    &s.setting(&format!("mobile.model.{}", bot.id))?
+                        .unwrap_or_default(),
+                );
+                f.text(
+                    "checkIn",
+                    "毎日の声かけ（時刻 09:00 など、空欄で停止）",
+                    bot.check_in.as_deref().unwrap_or_default(),
+                );
+                f.flag(
+                    "daily",
+                    "声かけ時に明日までの未完了タスクの件名・期限と指示を AI に送る",
+                    s.setting(&format!("mobile.daily.{}", bot.id))?.as_deref() == Some("1"),
+                );
                 let mut colors = vec![option("", "標準")];
                 colors.extend(
                     malakt_core::WORKSPACE_COLORS
@@ -1262,9 +1280,15 @@ fn save(s: &mut Store, kind: Kind, id: Option<&str>, v: Values) -> Result<String
                         bubbles: Some(optional(&v["bubbles"])),
                         memory: Some(v["memory"].clone()),
                         color: Some(optional(&v["color"])),
-                        ..Default::default()
+                        check_in: Some(optional(&v["checkIn"])),
                     },
                 )?;
+                s.set_setting(
+                    &format!("mobile.model.{id}"),
+                    optional(&v["botModel"]).as_deref(),
+                )?;
+                let daily = v["daily"] == "true" && !v["checkIn"].trim().is_empty();
+                s.set_setting(&format!("mobile.daily.{id}"), daily.then_some("1"))?;
             } else {
                 return Ok(s.create_ai_bot(&v["name"], &v["instructions"])?.id);
             }

@@ -501,7 +501,7 @@ fn respond(
     }
     let style = v.get("style").is_some_and(|value| value == "true");
     if style {
-        messages.push(json!({"role":"system","content":"今回だけ、あなたの会話欄の色を変更できます。JSON オブジェクトで、answer に通常の回答、background に fade:#182134,#31234a の形式で背景色、bubbles に bot:#303653,#ffffff me:#6a4ab9,#ffffff の形式で両者の吹き出しの背景色と読みやすい文字色を指定してください。変更しないキーは省略します。"}));
+        messages.push(json!({"role":"system","content":"今回だけ、あなたの会話欄の色を変更できます。JSON オブジェクトで、answer に通常の回答、background に fade:#182134,#31234a の形式で背景色と必要なら半角空白に続けて sparkle、float、spin、fall の効果、bubbles に bot:#303653,#ffffff me:#6a4ab9,#ffffff の形式で両者の吹き出しの背景色と読みやすい文字色を指定してください。変更しないキーは省略します。"}));
     }
     messages.extend(
         before
@@ -510,7 +510,11 @@ fn respond(
     );
     messages.push(json!({"role":"user","content":v["message"]}));
     let start = now_ms();
-    let mut payload = json!({"model":v["model"].trim(),"messages":messages});
+    let model = s
+        .setting(&format!("mobile.model.{bot}"))?
+        .filter(|m| !m.trim().is_empty());
+    let mut payload =
+        json!({"model":model.as_deref().unwrap_or(v["model"].trim()),"messages":messages});
     effort(s, &mut payload)?;
     let reply = send(&v, &payload)?;
     let (reply, patch) = if style {

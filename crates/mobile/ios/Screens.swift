@@ -253,7 +253,7 @@ private struct Library: View {
                         .font(.title2).foregroundStyle(complete ? Color.green : Color.secondary)
                 }.accessibilityLabel(complete ? "再開" : "完了")
             } else {
-                Image(systemName:"bubble.left.and.bubble.right").foregroundStyle(botColors[item.text("color")] ?? .orange)
+                BotBadge(item:item,tint:botColors[item.text("color")] ?? .orange)
             }
             Button {
                 if split { selected = item.selfID }
@@ -522,6 +522,12 @@ private struct Editor: View {
                             input(field)
                             Menu("スタイルを選ぶ") {
                                 Button("標準") { values[key] = "" }
+                                if key == "background" {
+                                    Button("星空") { values[key] = "fade:#182134,#31234a sparkle" }
+                                    Button("泡") { values[key] = "fade:#20718a,#2c4477 float" }
+                                    Button("回転") { values[key] = "fade:#8e4ec6,#3e63dd spin" }
+                                    Button("雪") { values[key] = "fade:#475c87,#a4bce2 fall" }
+                                }
                                 Button("青い空") { values[key] = key == "background" ? "fade:#ddecff,#e7faf8" : "bot:#e2ecff,#152143 me:#235bb0,#ffffff" }
                                 Button("夕暮れ") { values[key] = key == "background" ? "fade:#fbe4ee,#ffdeba" : "bot:#fce5eb,#422433 me:#9a345b,#ffffff" }
                                 Button("夜") { values[key] = key == "background" ? "fade:#182134,#31234a" : "bot:#303653,#ffffff me:#6a4ab9,#ffffff" }
@@ -535,7 +541,7 @@ private struct Editor: View {
                         input(field)
                     }
                     if chat && field.text("input") == "toggle" && values[key] == "true" {
-                        Text(key == "style" ? "返信時にこの bot の会話の背景色と吹き出しの色を更新します。" : source.text(key == "include" ? "instructions" : "rules")).font(.footnote)
+                        Text(key == "style" ? "返信時にこの bot の会話の背景色・動きと吹き出しの色を更新します。" : source.text(key == "include" ? "instructions" : "rules")).font(.footnote)
                     }
                 }
                 if artifact { documentActions(current) }

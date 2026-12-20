@@ -286,7 +286,7 @@ private fun LibraryList(m: Mobile,selected:String,open:(String)->Unit) {
                 colors=CardDefaults.cardColors(containerColor=if(over && feel=="tint") MaterialTheme.colorScheme.primaryContainer else fill)) {
                 Row(Modifier.fillMaxWidth().padding(8.dp,gap),verticalAlignment=Alignment.CenterVertically) {
                     if(tasks) Checkbox(done,{m.toggle(row)},Modifier.testTag("complete"))
-                    else Icon(Icons.Default.AccountBox,null,Modifier.padding(10.dp),tint=botColors[row.text("color")] ?: accent)
+                    else BotBadge(row,botColors[row.text("color")] ?: accent)
                     Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                         Text(row.text(if(tasks)"title" else "name"),fontWeight=FontWeight.SemiBold)
                         val meta=if(tasks) listOfNotNull(status[row.text("status")],spaces[row.text("workspace")]?:"未分類",
@@ -405,6 +405,7 @@ private fun Editor(m: Mobile, form: JSONObject) {
                 }
             },key={it.text("id")}) { field ->
                 Field(m,form,field)
+                if(field.text("id") in setOf("background","bubbles")) ChatStyleOptions(values,field.text("id"))
             }
             if(artifact) {
                 item {
@@ -643,7 +644,7 @@ fun Field(m:Mobile,form:JSONObject,field:JSONObject) {
                             Text(label,Modifier.weight(1f))
                             Switch(value=="true",{values[id]=it.toString()})
                         }
-                        if(chat && value=="true") Text(if(id=="style") "返信時に会話の配色を更新します。" else form.text(if(id=="include")"instructions" else "rules"))
+                        if(chat && value=="true") Text(if(id=="style") "返信時に会話の背景色・動きと吹き出しの色を更新します。" else form.text(if(id=="include")"instructions" else "rules"))
                     }
                     "secret" -> OutlinedTextField(value,{values[id]=it},label={Text(label)},singleLine=true,
                         modifier=Modifier.fillMaxWidth(),visualTransformation=PasswordVisualTransformation(),

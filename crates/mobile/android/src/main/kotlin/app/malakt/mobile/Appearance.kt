@@ -1,6 +1,9 @@
 package app.malakt.mobile
 
 import android.graphics.BitmapFactory
+import androidx.compose.animation.core.*
+import androidx.compose.ui.geometry.Offset
+import kotlin.math.*
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import kotlinx.coroutines.*
@@ -75,12 +78,30 @@ fun Transcript(source:JSONObject) {
     val colors=look.strings("colors").map {it.toColor(Color.Transparent)}
     val dark=MaterialTheme.colorScheme.background.luminance()<.5f
     val brush=Brush.linearGradient(if(colors.size>1) colors else List(2){colors.firstOrNull() ?: Color.Transparent})
-    Column(Modifier.fillMaxWidth().background(brush,RoundedCornerShape(16.dp)).padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+    val effects=look.strings("effects")
+    val time=phase(8000,effects.isNotEmpty())
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(brush).drawBehind {
+        if(effects.isNotEmpty()) repeat(24){i->
+            val effect=effects[i%effects.size]
+            val part=(time.value+i*0.618f)%1f
+            val angle=part*2*PI
+            var x=((i*31+4)%97)/97f
+            var y=((i*53+7)%97)/97f
+            when(effect) {
+                "float" -> y=1f-part
+                "fall" -> y=part
+                "spin" -> { x+=cos(angle).toFloat()*0.06f; y+=sin(angle).toFloat()*0.04f }
+            }
+            val radius=if(effect=="sparkle") 2f+3*abs(sin(angle*2)).toFloat() else (3+i%6).toFloat()
+            drawCircle(Color.White.copy(alpha=0.4f),radius.dp.toPx(),Offset(x*size.width,y*size.height))
+        }
+    }.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
         source.rows("history").forEach {row ->
             val me=row.text("k")=="user"
             val style=look.optJSONObject((if(me)"me" else "bot")+(if(dark)"Dark" else "Light")) ?: JSONObject()
             val fill=style.color("fill",if(me) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface)
             Surface(Modifier.align(if(me)Alignment.End else Alignment.Start),shape=RoundedCornerShape(16.dp),
+                border=if(style.text("border").isNotEmpty())BorderStroke(1.dp,style.color("border",Color.Transparent)) else null,
                 color=fill.copy(alpha=style.optDouble("alpha",1.0).toFloat().coerceIn(0f,1f)),contentColor=style.color("text",MaterialTheme.colorScheme.onSurface)) {
                 SelectionContainer {Text(row.text("t"),Modifier.padding(12.dp))}
             }
@@ -162,5 +183,47 @@ fun PhotoSetting(m:Mobile) {
         TextButton(onClick={picker.launch(arrayOf("image/*"))}) {Text("写真から選んで適用")}
         Text("このプロファイルにすぐに適用します。画像を解除するまで同梱の背景より優先します。")
         if(m.wallpaper.isNotEmpty())TextButton(onClick={java.io.File(m.wallpaper).delete();m.setPhoto("")}){Text("画像を解除してテーマの背景に戻す")}
+    }
+}
+
+@Composable
+private fun phase(period:Int,active:Boolean):State<Float>{
+    val stopped=android.provider.Settings.Global.getFloat(LocalContext.current.contentResolver,android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,1f)==0f
+    if(!active || stopped) return remember { mutableFloatStateOf(0f) }
+    val clock=rememberInfiniteTransition(label="motion")
+    return clock.animateFloat(0f,1f,infiniteRepeatable(tween(period,easing=LinearEasing)),label="phase")
+}
+
+@Composable
+fun BotBadge(row:JSONObject,tint:Color) {
+    val motion=row.text("motion")
+    val value=phase(2400,motion.isNotEmpty() && motion!="still")
+    Box(Modifier.padding(10.dp).size(24.dp).graphicsLayer {
+        val wave=sin(value.value * 2 * PI).toFloat()
+        when(motion) {
+            "spin" -> rotationZ=value.value*360
+            "pulse" -> { scaleX=1f+abs(wave)*0.16f; scaleY=scaleX }
+            "bounce" -> translationY=-5.dp.toPx()*abs(wave)
+            "float" -> translationY=3.dp.toPx()*wave
+            "sway" -> rotationZ=wave*14f
+        }
+    },contentAlignment=Alignment.Center) {
+        if(row.text("badge").isEmpty()) Icon(Icons.Default.AccountBox,null,tint=tint) else Text(row.text("badge"))
+    }
+}
+
+@Composable
+fun ChatStyleOptions(values:MutableMap<String,String>,id:String) {
+    var expanded by remember { mutableStateOf(false) }
+    val styles=if(id=="background") mapOf(
+        "標準" to "", "青い空" to "fade:#ddecff,#e7faf8","夕暮れ" to "fade:#fbe4ee,#ffdeba","夜" to "fade:#182134,#31234a",
+        "星空" to "fade:#182134,#31234a sparkle","泡" to "fade:#20718a,#2c4477 float",
+        "回転" to "fade:#8e4ec6,#3e63dd spin","雪" to "fade:#475c87,#a4bce2 fall"
+    ) else mapOf("標準" to "","青い空" to "bot:#e2ecff,#152143 me:#235bb0,#ffffff","夕暮れ" to "bot:#fce5eb,#422433 me:#9a345b,#ffffff","夜" to "bot:#303653,#ffffff me:#6a4ab9,#ffffff")
+    Box {
+        TextButton(onClick={expanded=true}) { Text("スタイルを選ぶ") }
+        DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}) {
+            styles.forEach { (label,style) -> DropdownMenuItem(text={Text(label)},onClick={values[id]=style;expanded=false}) }
+        }
     }
 }

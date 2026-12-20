@@ -59,10 +59,13 @@ struct ConversationStyle: View {
                 .frame(maxWidth:.infinity,alignment:me ? .trailing : .leading)
             }
         }.padding(12).background {
-            if let first = colors.first {
-                if colors.count == 1 { first } else {
-                    LinearGradient(colors:colors,startPoint:.topLeading,endPoint:.bottomTrailing)
+            ZStack {
+                if let first = colors.first {
+                    if colors.count == 1 { first } else {
+                        LinearGradient(colors:colors,startPoint:.topLeading,endPoint:.bottomTrailing)
+                    }
                 }
+                ChatEffects(effects:look.strings("effects"))
             }
         }.clipShape(RoundedRectangle(cornerRadius:18))
     }
@@ -161,5 +164,59 @@ struct StartupSettings:View {
                 else { m.prefs.removeObject(forKey:"lastScreen."+m.profile) }
             }
         Text("iOS では端末のログイン時に自動でアプリを開けません。アプリを開いたときに前の画面を復元します。").font(.caption)
+    }
+}
+
+struct BotBadge: View {
+    let item: Record
+    let tint: Color
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    var body: some View {
+        let motion = item.text("motion")
+        TimelineView(.animation(minimumInterval:1.0 / 24,paused:reduced || motion == "still")) { clock in
+            let time = reduced ? 0 : clock.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:2.4)
+            let angle = time * Double.pi / 1.2
+            let wave = sin(angle)
+            let y = motion == "bounce" ? -5 * abs(wave) : (motion == "float" ? 3 * wave : 0)
+            let rotation = motion == "spin" ? angle : (motion == "sway" ? wave * 0.25 : 0)
+            Group {
+                if item.text("badge").isEmpty {
+                    Image(systemName:"bubble.left.and.bubble.right").foregroundStyle(tint)
+                } else {
+                    Text(item.text("badge")).font(.title3)
+                }
+            }
+            .frame(width:28,height:28)
+            .rotationEffect(.radians(rotation))
+            .scaleEffect(motion == "pulse" ? 1 + abs(wave) * 0.16 : 1)
+            .offset(y:y)
+        }.accessibilityHidden(true)
+    }
+}
+
+struct ChatEffects: View {
+    let effects: [String]
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    var body: some View {
+        if !effects.isEmpty {
+            TimelineView(.animation(minimumInterval:1.0 / 20,paused:reduced)) { clock in
+                let t = reduced ? 0 : clock.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:8) / 8
+                Canvas { context,size in
+                    for i in 0..<24 {
+                        let effect = effects[i % effects.count]
+                        let phase = (t + Double(i) * 0.618).truncatingRemainder(dividingBy:1)
+                        var x = Double((i * 31 + 4) % 97) / 97
+                        var y = Double((i * 53 + 7) % 97) / 97
+                        let a = phase * 2 * Double.pi
+                        if effect == "fall" { y = phase }
+                        if effect == "float" { y = 1 - phase }
+                        if effect == "spin" { x += cos(a) * 0.06; y += sin(a) * 0.04 }
+                        let base = effect == "sparkle" ? 2 + 3 * abs(sin(a * 2)) : Double(3 + i % 6)
+                        let rect = CGRect(x:x * size.width - base,y:y * size.height - base,width:2 * base,height:2 * base)
+                        context.fill(Path(ellipseIn:rect),with:.color(.white.opacity(0.4)))
+                    }
+                }
+            }.allowsHitTesting(false).accessibilityHidden(true)
+        }
     }
 }
