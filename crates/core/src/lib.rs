@@ -40,6 +40,7 @@ pub mod missed;
 pub mod model;
 pub mod notice;
 pub mod panes;
+pub mod peer;
 pub mod pomodoro;
 pub mod prefs;
 pub mod remind;

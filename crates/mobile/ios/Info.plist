@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>app.malakt.mobile</string>
+  <key>CFBundleName</key><string>Malakt Mahoz</string>
+  <key>CFBundleExecutable</key><string>Malakt</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleShortVersionString</key><string>0.1</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>MinimumOSVersion</key><string>16.0</string>
+  <key>UILaunchScreen</key><dict/>
+  <key>UIStatusBarStyle</key><string>UIStatusBarStyleLightContent</string>
+  <key>UIViewControllerBasedStatusBarAppearance</key><false/>
+  <key>NSLocalNetworkUsageDescription</key><string>選んだ端末とワークスペース、タスク、bot を直接同期します。</string>
+</dict>
+</plist>

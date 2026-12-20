@@ -95,6 +95,7 @@ mise run api        # API の定義（api/*.tsp）からツールの一覧を作
 
 ## ドキュメント
 
+- [モバイル版と端末間の同期（試験版）](docs/mobile.md)
 - [繰り返しのタスク](docs/repeat.md)
 - [定時タスク](docs/schedule.md)
 - [bot のルーティン](docs/routine.md)
