@@ -35,7 +35,7 @@ class Main : ComponentActivity() {
     override fun onStop() {
         if (!isChangingConfigurations) {
             client.cancel()
-            if (client.form?.text("kind")=="chat") client.form=null
+            if (client.form?.text("kind")=="chat") client.closeEditor()
         }
         super.onStop()
     }
@@ -63,6 +63,8 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     var page by mutableStateOf("")
     var home by mutableStateOf(JSONObject())
     var form by mutableStateOf<JSONObject?>(null)
+        private set
+    val editorValues = mutableStateMapOf<String,String>()
     var preview by mutableStateOf<JSONObject?>(null)
     var error by mutableStateOf("")
     var busy by mutableStateOf(false)
@@ -132,22 +134,39 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         refresh()
     }
 
+    fun closeEditor() {
+        form=null
+        preview=null
+        editorValues.clear()
+    }
+
+    private fun openEditor(source: JSONObject) {
+        val fields=source.getJSONObject("values")
+        editorValues.clear()
+        fields.keys().forEach { editorValues[it]=fields.text(it) }
+        form=source
+    }
+
     fun edit(kind: String, id: String? = null, draft: String? = null) = perform {
         val request = native("edit").put("kind",kind).put("id",id)
         if (workspace.isNotEmpty()) request.put("workspace",if (workspace=="unfiled") "" else workspace)
         val result = send(request)
         if (draft != null) result.getJSONObject("values").put("body",draft)
-        form = result
+        openEditor(result)
     }
 
     fun conversation(bot: String, id: String? = null, routine: String? = null) = perform {
-        form=send(native("conversation").put("bot",bot).put("id",id).put("routine",routine).put("workspace",workspace))
+        openEditor(send(native("conversation").put("bot",bot).put("id",id).put("routine",routine).put("workspace",workspace)))
     }
 
     fun save(source: JSONObject, fields: Map<String,String>) = perform {
         if (source.text("kind")=="chat") {
             val reply=send(native("ask").put("original",source).put("values",JSONObject(fields)))
-            if (form===source) form=reply
+            if (form===source) {
+                editorValues["message"]=""
+                editorValues["policy"]="false"
+                form=reply
+            }
             load()
             return@perform
         }
@@ -155,7 +174,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         val result = send(native("save").put("kind",kind).put("id",source.opt("id"))
             .put("original",source.getJSONObject("values")).put("values",JSONObject(fields)))
         if (kind=="workspace" && tab=="tasks") workspace = result.text("id")
-        form = null
+        closeEditor()
         load()
     }
 
@@ -199,7 +218,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         .put("id",source.text("id")).put("stamp",source.getJSONObject("values").text("stamp"))
 
     private suspend fun reloadDocument(source: JSONObject) {
-        form=send(native("edit").put("kind","artifact").put("id",source.text("id")))
+        openEditor(send(native("edit").put("kind","artifact").put("id",source.text("id"))))
         load()
     }
 

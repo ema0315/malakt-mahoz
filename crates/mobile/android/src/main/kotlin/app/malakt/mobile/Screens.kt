@@ -202,16 +202,10 @@ private fun Editor(m: Mobile, form: JSONObject) {
     val chat=form.text("kind")=="chat"
     val original=form.getJSONObject("values")
     val artifact=form.text("kind")=="artifact"
-    val values = remember(form.text("kind"),form.text("id"),original.text("stamp")) {
-        mutableStateMapOf<String,String>().apply { original.keys().forEach { put(it,original.text(it)) } }
-    }
+    val values=m.editorValues
     val list=rememberLazyListState()
     LaunchedEffect(form.strings("notes").size) {
-        if(chat && form.strings("notes").isNotEmpty()) {
-            values["message"]=""
-            values["policy"]="false"
-            list.scrollToItem(0)
-        }
+        if(chat) list.scrollToItem(0)
     }
     val picker=rememberLauncherForActivityResult(OpenDocument()) { uri ->
         if(uri!=null) m.importFile(uri,form.text("id"),if(artifact)form else null)
@@ -231,10 +225,10 @@ private fun Editor(m: Mobile, form: JSONObject) {
         confirmButton={Button(onClick={confirm=false;m.restore(form,version)}) {Text("復元")}},
         dismissButton={TextButton(onClick={confirm=false}) {Text("キャンセル")}})
     m.preview?.let { DocumentPreview(it) {m.preview=null} }
-    ModalBottomSheet(onDismissRequest={if(!m.busy)m.form=null},sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
+    ModalBottomSheet(onDismissRequest={if(!m.busy)m.closeEditor()},sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
         Row(Modifier.fillMaxWidth().padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically) {
             Text(form.text("title"),Modifier.weight(1f),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
-            TextButton(onClick={m.form=null},enabled=!m.busy){Text("閉じる")}
+            TextButton(onClick={m.closeEditor()},enabled=!m.busy){Text("閉じる")}
             if(form.text("kind")!="stats") Button(onClick={m.save(form,values.toMap())},enabled=!m.busy){Text(if(chat)"送信" else "保存")}
         }
         if(chat && m.busy) LinearProgressIndicator(modifier=Modifier.fillMaxWidth())

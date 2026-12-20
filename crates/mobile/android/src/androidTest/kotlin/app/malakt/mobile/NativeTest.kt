@@ -50,8 +50,12 @@ class NativeTest {
                     started=true
                     view.setFindListener { _, count, complete ->
                         if (complete) {
-                            matched.set(count>0)
                             view.clearMatches()
+                            if (count>0) view.postVisualStateCallback(1,object : WebView.VisualStateCallback() {
+                                override fun onComplete(requestId: Long) {
+                                    view.postOnAnimation { view.postOnAnimation { matched.set(true) } }
+                                }
+                            })
                         }
                     }
                     view.findAllAsync(body)
@@ -128,6 +132,11 @@ class NativeTest {
         ready()
         ui.onNodeWithTag("input-title").performTextInput("名前はまだ無い。")
         ui.onNodeWithTag("input-body").performScrollTo().performTextInput("# 吾輩は猫である。")
+        ready()
+        ui.activityRule.scenario.recreate()
+        ready()
+        ui.onNodeWithTag("input-title").assertTextContains("名前はまだ無い。")
+        ui.onNodeWithTag("input-body").performScrollTo().assertTextContains("# 吾輩は猫である。")
         ui.onNodeWithText("保存").performClick()
         ready()
         ui.onNodeWithText("名前はまだ無い。").performClick()
@@ -142,6 +151,21 @@ class NativeTest {
         ui.onNodeWithText("プレビューを閉じる").assertExists()
         try {
             expectPreview("名前はまだ無い。","吾輩は猫である。")
+            val automation=InstrumentationRegistry.getInstrumentation().uiAutomation
+            ui.waitUntil(10000) {
+                val screen=automation.takeScreenshot()
+                val shot=screen.copy(Bitmap.Config.ARGB_8888,false)
+                screen.recycle()
+                try {
+                    val colors=HashSet<Int>()
+                    for (y in shot.height/6 until shot.height*2/3 step 3) {
+                        for (x in shot.width/10 until shot.width*9/10 step 3) colors.add(shot.getPixel(x,y))
+                    }
+                    colors.size>8
+                } finally {
+                    shot.recycle()
+                }
+            }
         } finally {
             capture(7)
         }
