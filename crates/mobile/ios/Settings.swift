@@ -144,6 +144,7 @@ struct SettingsScreen: View {
                 }
             }))
         case "LockNow": Button(name) { visit("lock") }.disabled(!lockEnabled)
+        case "Plugins","PluginFolders": NavigationLink(name) { PluginsScreen(m:m,folders:id=="PluginFolders") }
         case "McpHttp": NavigationLink(name) { HTTPSettings(m:m) }
         case "McpKeys","McpKeyless": NavigationLink(name) { AccessPanel(m:m,keyless:id=="McpKeyless") }
         case "Keys","PaneKeys": NavigationLink(name) {

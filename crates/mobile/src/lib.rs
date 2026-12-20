@@ -1,6 +1,9 @@
+#[path = "../../plugins/src/manifest.rs"]
+pub mod manifest;
 mod mcp;
 mod native;
 pub mod pair;
+mod plugins;
 #[path = "../../core/src/mcp_transport.rs"]
 pub mod transport;
 

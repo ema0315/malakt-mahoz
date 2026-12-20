@@ -25,6 +25,11 @@ type Values = BTreeMap<String, String>;
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Action {
     Alerts,
+    Plugin {
+        command: String,
+        #[serde(default)]
+        values: Values,
+    },
     Mcp {
         command: String,
         port: Option<u16>,
@@ -162,6 +167,7 @@ impl Action {
                 epoch,
             } => crate::mcp::manage(s, &command, port, fixed, epoch)?,
             Self::Console { name, args } => json!({"output":crate::mcp::execute(s,&name,&args)?}),
+            Self::Plugin { command, values } => crate::plugins::manage(s, &command, values)?,
             Self::Alerts => {
                 let now = now_ms() / 1000;
                 let hidden = lock::locked_notices(s)? == lock::LockedNotices::Hidden;

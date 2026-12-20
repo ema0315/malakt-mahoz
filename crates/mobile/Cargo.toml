@@ -10,6 +10,10 @@ crate-type = ["lib", "cdylib", "staticlib"]
 [dependencies]
 malakt-caldav.workspace = true
 url = "2"
+wasmi = {version = "0.46",default-features = false,features = ["std"]}
+toml = { version = "0.8", default-features = false, features = ["parse"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+sha2 = "0.10"
 malakt-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true

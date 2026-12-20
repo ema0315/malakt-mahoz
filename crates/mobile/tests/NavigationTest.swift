@@ -331,6 +331,13 @@ enum NavigationTest {
             let stopped = try await m.send("native",["action":"mcp","command":"status"])
             guard stopped.text("url").isEmpty, stopped.text("epoch") != inactive.text("epoch") else { fail() }
             print("CalDAV catalog and MCP lifecycle passed")
+            let plugins = try await m.send("native",["action":"plugin","command":"list"])
+            guard let item = plugins.rows("packages").first, let command = item.rows("commands").first(where:{$0.text("export") == "command" && $0.text("on") == "task"}),
+                  let target = plugins.rows("task").first(where:{$0.text("name") == "名前はまだ無い。"}) else { fail() }
+            let params = ["id":item.selfID,"command":command.selfID,"target":target.selfID,"export":"command"]
+            let output = try await m.send("native",["action":"plugin","command":"run","values":params])
+            guard output.text("output").contains(target.text("name")) else { fail() }
+            print("Wasm task command passed")
         } catch {
             print(error.localizedDescription)
             fail()

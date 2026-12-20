@@ -106,7 +106,3 @@ struct CalDavSettings: View {
         .onAppear { run("list") }
     }
 }
-
-private extension Dictionary where Key == String, Value == Any {
-    var selfID: String { text("id") }
-}

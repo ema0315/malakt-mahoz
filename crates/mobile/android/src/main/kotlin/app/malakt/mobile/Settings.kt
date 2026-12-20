@@ -143,6 +143,7 @@ fun Settings(m:Mobile, source:JSONObject) {
                                     source.rows("fields").firstOrNull {it.text("id")=="main"}?.let {Field(m,source,it)}
                                     Button(onClick={visit("bots")}) {Text("bot を追加・編集・会話")}
                                 }
+                                "Plugins","PluginFolders" -> PluginsScreen(m,id=="PluginFolders")
                                 "McpHttp" -> HttpSettings(m)
                                 "McpKeys","McpKeyless" -> AccessPanel(m,id=="McpKeyless")
                                 "CalDav" -> CalDavSettings(m)

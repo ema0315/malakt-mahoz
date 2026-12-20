@@ -710,3 +710,38 @@ fn caldav_accounts_link_workspaces_without_exporting_credentials() {
     assert_eq!(out["accounts"], json!([]));
     assert!(db.workspace(&ws).is_ok());
 }
+
+#[test]
+fn installed_wasm_reads_real_mobile_tasks_and_runs_all_four_exports() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut m = Client::open(dir.path().join("z6tr3s")).unwrap();
+    let ws = save(&mut m, "workspace", None, json!({"name":"g5v42w"}));
+    let id = save(
+        &mut m,
+        "task",
+        None,
+        json!({"title":"吾輩は猫である。","workspace":ws}),
+    );
+    let pkg = send(&mut m, json!({"action":"plugin","command":"list"}));
+    let p = &pkg["packages"][0];
+    let mut settings = p["settings"].clone();
+    settings["heading"] = json!("s5f56r");
+    send(
+        &mut m,
+        json!({"action":"plugin","command":"save","values":{"id":p["id"],"settings":settings.to_string()}}),
+    );
+    for c in p["commands"].as_array().unwrap() {
+        let target = if c["on"] == "workspace" { &ws } else { &id };
+        let r = send(
+            &mut m,
+            json!({"action":"plugin","command":"run","values":{"id":p["id"],"command":c["id"],"export":c["export"],"target":target}}),
+        );
+        if c["export"] == "command" || c["export"] == "tool" {
+            let out = r["output"].as_str().unwrap();
+            assert!(
+                out.contains("吾輩は猫である。") && out.contains("s5f56r"),
+                "{out}"
+            );
+        }
+    }
+}
