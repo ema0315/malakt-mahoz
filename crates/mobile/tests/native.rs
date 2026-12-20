@@ -494,3 +494,44 @@ fn edit_preview_compose_restore_and_export_artifacts_offline() {
         malakt_core::artifact::bundle(&a, &files).unwrap()
     );
 }
+
+#[test]
+fn moving_to_unfiled_requires_explicitly_removing_all_secondary_workspaces() {
+    let root = tempfile::tempdir().unwrap();
+    let mut m = Client::open(root.path().join("m5tj2k")).unwrap();
+    let primary = save(&mut m, "workspace", None, json!({"name":"c86bf2"}));
+    let link = save(&mut m, "workspace", None, json!({"name":"b3td7n"}));
+    let id = save(
+        &mut m,
+        "task",
+        None,
+        json!({"title":"7hjf4s","workspace":primary}),
+    );
+    save(&mut m, "task", Some(&id), json!({"links":link}));
+    let original = send(&mut m, json!({"action":"edit","kind":"task","id":id}))["values"].clone();
+    let mut fields = original.clone();
+    fields["workspace"] = json!("");
+    let result=m.call(&json!({"op":"native","action":"save","kind":"task","id":id,"original":original,"values":fields}).to_string());
+    assert!(serde_json::from_str::<Value>(&result).unwrap()["error"]
+        .as_str()
+        .unwrap()
+        .contains("副所属"));
+    let held = send(&mut m, json!({"action":"edit","kind":"task","id":id}));
+    assert_eq!(held["values"], original);
+    save(
+        &mut m,
+        "task",
+        Some(&id),
+        json!({"workspace":"","links":""}),
+    );
+    for ws in [primary, link] {
+        assert_eq!(
+            send(&mut m, json!({"action":"home","workspace":ws}))["tasks"],
+            json!([])
+        );
+    }
+    assert_eq!(
+        send(&mut m, json!({"action":"home","workspace":"unfiled"}))["tasks"][0]["id"],
+        id
+    );
+}

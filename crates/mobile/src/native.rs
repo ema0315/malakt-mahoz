@@ -979,8 +979,11 @@ fn save(s: &mut Store, kind: Kind, id: Option<&str>, v: Values) -> Result<String
                 })
                 .transpose()?;
             if let Some(id) = id {
-                s.set_primary_workspace(id, workspace.as_deref())?;
                 let next = ids("links");
+                if workspace.is_none() && !next.is_empty() {
+                    return Err(invalid("未分類にするには副所属をすべて外してください"));
+                }
+                s.set_primary_workspace(id, workspace.as_deref())?;
                 let before = s.task(id)?.linked_workspace_ids;
                 for link in &before {
                     if !next.contains(link) {
@@ -989,9 +992,6 @@ fn save(s: &mut Store, kind: Kind, id: Option<&str>, v: Values) -> Result<String
                 }
                 for link in next {
                     if !before.contains(&link) && workspace.as_ref() != Some(&link) {
-                        if workspace.is_none() {
-                            return Err(invalid("副所属を追加する前に主所属を選んでください"));
-                        }
                         s.link_task(id, &link)?;
                     }
                 }
