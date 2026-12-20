@@ -369,6 +369,15 @@ impl Store {
     }
 
     pub fn create_ai_bot(&mut self, name: &str, instructions: &str) -> Result<AiBot> {
+        self.create_ai_bot_with_id(new_id(), name, instructions)
+    }
+
+    pub(crate) fn create_ai_bot_with_id(
+        &mut self,
+        id: Id,
+        name: &str,
+        instructions: &str,
+    ) -> Result<AiBot> {
         let name = if name.trim().is_empty() {
             NEW_BOT_NAME.to_owned()
         } else {
@@ -380,7 +389,7 @@ impl Store {
                 .query_row("SELECT MAX(position) FROM ai_bots", [], |r| r.get(0))?;
         let now = now_ms();
         let bot = AiBot {
-            id: new_id(),
+            id,
             name,
             instructions,
             icon: None,
