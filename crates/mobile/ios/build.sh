@@ -27,5 +27,10 @@ xcrun --sdk "$sdk" swiftc -parse-as-library -swift-version 5 -target "$triple" \
     -framework EventKit -framework LocalAuthentication -framework UserNotifications -framework Security -framework SystemConfiguration -framework CoreFoundation \
     -liconv -lz -lc++ -o "$out/Malakt"
 if [ "$sdk" = iphonesimulator ]; then
-    codesign --force --sign - "$out"
+    entitlements="$out.entitlements"
+    identifier=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$out/Info.plist")
+    plutil -create xml1 "$entitlements"
+    plutil -insert application-identifier -string "$identifier" "$entitlements"
+    plutil -insert keychain-access-groups -json "[\"$identifier\"]" "$entitlements"
+    codesign --force --sign - --entitlements "$entitlements" "$out"
 fi

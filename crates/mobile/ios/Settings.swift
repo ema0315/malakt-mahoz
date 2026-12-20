@@ -10,6 +10,7 @@ struct SettingsScreen: View {
     @State private var query = ""
     @State private var connection = AIConnection()
     @State private var original: AIConnection?
+    @State private var storageWarning = ""
     @State private var remove = false
     @State private var discard = false
     @State private var note = ""
@@ -26,6 +27,7 @@ struct SettingsScreen: View {
     private func save(_ action:String? = nil) {
         do {
             if connection != (original ?? AIConnection()) {
+                guard storageWarning.isEmpty else { throw Failure(message:storageWarning) }
                 try connection.save(m.profile)
                 original = connection
             }
@@ -86,6 +88,7 @@ struct SettingsScreen: View {
     private var model: some View {
         Section("モデル") {
             let services = edit.source.rows("services")
+            if !storageWarning.isEmpty { Text(storageWarning).foregroundStyle(.orange) }
             Picker("サービス",selection:Binding(get:{ connection.service },set:{ next in
                 if connection.service != next {
                     let url = services.first(where:{ $0.text("name") == next })?.text("url") ?? ""
@@ -227,7 +230,8 @@ struct SettingsScreen: View {
                 let saved = try AIConnection.read(m.profile)
                 original = saved
                 connection = saved ?? AIConnection()
-            } catch { m.error = error.localizedDescription }
+                storageWarning = ""
+            } catch { storageWarning = "キーチェーンを開けません。端末のロック解除と署名の設定を確認してください。会話画面の一時入力は利用できます。" }
         }
         .confirmationDialog("未保存の変更があります",isPresented:$discard) {
             Button("保存して閉じる") { save() }

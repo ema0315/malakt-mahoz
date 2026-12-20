@@ -202,7 +202,7 @@ final class Mobile: ObservableObject {
             let kind = edit.source.text("kind")
             if kind == "chat" {
                 var values = values
-                if let config = try AIConnection.read(profile), values["endpoint"] == config.endpoint, values["token"]?.isEmpty == true { values["token"] = config.token }
+                if values["token"]?.isEmpty == true, let config = try? AIConnection.read(profile), values["endpoint"] == config.endpoint { values["token"] = config.token }
                 var updated = edit
                 updated.source = try await send("native", ["action":"ask","original":edit.source,"values":values])
                 if form?.id == edit.id { form = updated }

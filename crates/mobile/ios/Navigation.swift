@@ -122,16 +122,15 @@ struct SidePanel: View {
             ScrollView {
                 VStack(spacing:8) {
                     ForEach(Array(m.windows.enumerated()),id:\.element.id) { index, item in
-                        Button { m.openWindow(index) } label: {
-                            HStack {
-                                Image(systemName:index == m.active ? "checkmark.circle.fill" : "rectangle")
-                                Text(item.location.title)
-                                Spacer()
-                                if m.windows.count > 1 {
-                                    Button { m.closeWindow(index) } label: { Image(systemName:"xmark").padding(8) }.accessibilityLabel("ウィンドウを閉じる")
-                                }
-                            }.padding(12).background(.thinMaterial,in:RoundedRectangle(cornerRadius:15))
-                        }
+                        HStack {
+                            Button { m.openWindow(index) } label: {
+                                Label(item.location.title,systemImage:index == m.active ? "checkmark.circle.fill" : "rectangle")
+                                    .frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,10).contentShape(Rectangle())
+                            }
+                            if m.windows.count > 1 {
+                                Button { m.closeWindow(index) } label: { Image(systemName:"xmark").frame(width:44,height:44) }.accessibilityLabel("ウィンドウを閉じる")
+                            }
+                        }.padding(.horizontal,12).background(.thinMaterial,in:RoundedRectangle(cornerRadius:15))
                     }
                 }
             }

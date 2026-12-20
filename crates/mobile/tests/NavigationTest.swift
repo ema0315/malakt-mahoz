@@ -211,6 +211,7 @@ enum NavigationTest {
         for page in pages {
             let category = page.text("id")
             m.settingsPath = [category]
+            try? await Task.sleep(nanoseconds:450_000_000)
             if category == "Ai" { await capture("06-ai") }
             for group in page.rows("sections") {
                 let section = group.text("id")
@@ -288,6 +289,19 @@ enum NavigationTest {
         await capture("12-resume")
         m.prefs.set(false,forKey:lockKey)
         m.form = nil
+        do {
+            let sample = AIConnection(model:"p38kqb",token:"q5vs16")
+            try sample.save(key)
+            let restored = try AIConnection.read(key)
+            guard restored == sample else { fail() }
+            try AIConnection.remove(key)
+            let removed = try AIConnection.read(key)
+            guard removed == nil else { fail() }
+            print("Keychain save, read and removal passed")
+        } catch {
+            print(error.localizedDescription)
+            fail()
+        }
         let resultURL = FileManager.default.temporaryDirectory.appendingPathComponent("navigation-result.txt")
         let run = ProcessInfo.processInfo.environment["MALAKT_NAVIGATION_RUN"] ?? ""
         let message = "Navigation test passed " + run
