@@ -1,5 +1,5 @@
 mod native;
-mod pair;
+pub mod pair;
 
 use anyhow::{bail, ensure, Context, Result};
 use malakt_core::{
@@ -294,4 +294,8 @@ mod ios {
     unsafe extern "C" fn malakt_free(value: *mut c_char) {
         drop(CString::from_raw(value));
     }
+}
+
+pub fn settings_catalog() -> Value {
+    serde_json::from_str(include_str!("native/settings.json")).expect("設定の一覧")
 }

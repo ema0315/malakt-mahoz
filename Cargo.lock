@@ -5958,6 +5958,7 @@ dependencies = [
  "malakt-core",
  "malakt-guard",
  "malakt-media",
+ "malakt-mobile",
  "malakt-passkey",
  "malakt-plugins",
  "malakt-reminders",

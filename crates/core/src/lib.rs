@@ -4,6 +4,7 @@ pub mod access;
 pub mod actor;
 pub mod ai_usage;
 pub mod alert;
+pub mod appearance;
 pub mod archive;
 pub mod artifact;
 pub mod artifact_net;

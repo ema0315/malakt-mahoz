@@ -1,3 +1,4 @@
+mod appearance;
 mod automation;
 mod chat;
 mod documents;
@@ -253,7 +254,7 @@ impl Action {
                     })
                     .collect::<Vec<_>>();
                 json!({"artifact":documents::list(s)?,"chats":chat::list(s)?,"schedule":schedules,"routine":routines,"rule":rules,"tasks":rows,"bots":bots,"workspaces":spaces,"people":people,"notices":notices,
-                    "total":total,"completed":completed,"theme":s.setting("theme")?.unwrap_or_else(||"system".into()),
+                    "total":total,"completed":completed,"appearance":appearance::home(s)?,"theme":s.setting("theme")?.unwrap_or_else(||"system".into()),
                     "density":s.setting("density")?.unwrap_or_else(||"standard".into())})
             }
             Self::Edit {
@@ -723,9 +724,10 @@ fn form(
         }
         Kind::Settings => {
             let p = s.task_prefs()?;
+            appearance::field(s, &mut f)?;
             f.choice(
                 "theme",
-                "外観",
+                "明るさ",
                 s.setting("theme")?.unwrap_or_else(|| "system".into()),
                 vec![
                     option("system", "システムに合わせる"),
@@ -1115,6 +1117,7 @@ fn save(s: &mut Store, kind: Kind, id: Option<&str>, v: Values) -> Result<String
             {
                 return Err(invalid("外観を選んでください"));
             }
+            appearance::save(s, &v["preset"])?;
             s.set_setting("theme", Some(&v["theme"]))?;
             s.set_setting(
                 "density",

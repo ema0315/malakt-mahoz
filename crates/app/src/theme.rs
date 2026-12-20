@@ -90,12 +90,7 @@ impl Scene {
     }
 
     pub fn colors(&self) -> Option<[Color; 3]> {
-        let hex = match self {
-            Scene::Sky => ["#1f6fd0", "#eaf3fc", "#0c1830"],
-            Scene::Forest => ["#4f8a3c", "#edf4ea", "#0b1712"],
-            Scene::Dusk => ["#c0507a", "#fbf0ec", "#160f26"],
-            _ => return None,
-        };
+        let hex = malakt_core::appearance::scene_colors(&self.key()?)?;
         Some(hex.map(|hex| Color::parse(hex).expect("正しい色")))
     }
 }
@@ -448,86 +443,39 @@ pub struct Preset {
 }
 
 impl Preset {
-    fn plain(name: &str) -> Self {
-        Preset {
-            name: name.into(),
-            mode: None,
-            scene: Scene::None,
-            look: Look::default(),
-            clear: DEFAULT_CLEAR,
-            blur: DEFAULT_BLUR,
-            cards: false,
-            floating: false,
-            density: Density::Standard,
-            feel: Feel::Standard,
-        }
-    }
-
-    fn glass(name: &str, scene: Scene, mode: Choice, clear: u8, blur: u8) -> Self {
-        Preset {
-            mode: Some(mode),
-            scene,
-            clear,
-            blur,
-            floating: true,
-            feel: Feel::Glass,
-            ..Preset::plain(name)
-        }
-    }
-
-    fn tinted(name: &str, mode: Choice, accent: &str, page: &str) -> Self {
-        let (accent, page) = (Color::parse(accent), Color::parse(page));
-        let dark = mode == Choice::Dark;
-        Preset {
-            mode: Some(mode),
-            look: Look {
-                fonts: Vec::new(),
-                accent,
-                light: page.filter(|_| !dark),
-                dark: page.filter(|_| dark),
-            },
-            feel: Feel::Tint,
-            ..Preset::plain(name)
-        }
-    }
-
     pub fn recommended() -> Vec<Preset> {
         Preset::recommended_with(&[])
     }
 
     pub fn recommended_with(installed: &[String]) -> Vec<Preset> {
-        use Choice::{Dark, Light};
         let mono = MONO_FONTS
             .iter()
             .find(|name| installed.iter().any(|have| have == *name))
             .map(|name| (*name).to_owned());
-        let dense = |mut preset: Preset, font: Option<String>| {
-            preset.density = Density::Compact;
-            preset.feel = Feel::Crisp;
-            preset.look.fonts = font.into_iter().collect();
-            preset
-        };
-        vec![
-            Preset::plain("標準"),
-            Preset::glass("ガラスと青い空", Scene::Sky, Light, 50, 30),
-            Preset::glass("ダークフォレスト", Scene::Forest, Dark, 45, 25),
-            Preset::glass("夕暮れ", Scene::Dusk, Light, 45, 30),
-            Preset::glass("星空", Scene::Sky, Dark, 50, 10),
-            Preset::glass("朝の森", Scene::Forest, Light, 40, 30),
-            Preset::glass("宵の空", Scene::Dusk, Dark, 50, 20),
-            Preset::tinted("さくら", Light, "#c2477a", "#fdf1f5"),
-            Preset::tinted("紙とインク", Light, "#7a4a1e", "#f6f0e2"),
-            Preset::tinted("ミッドナイト", Dark, "#6aa7ff", "#0d1424"),
-            dense(Preset::tinted("ノート風", Dark, "#8f7bf0", "#1e1e1e"), None),
-            dense(
-                Preset::tinted("エディタ風", Dark, "#2f8fe0", "#1f1f1f"),
-                mono.clone(),
-            ),
-            dense(
-                Preset::tinted("明るいエディタ風", Light, "#005fb8", "#f8f8f8"),
-                mono,
-            ),
-        ]
+        malakt_core::appearance::THEMES
+            .iter()
+            .map(|p| Preset {
+                name: p.name.into(),
+                mode: p.mode.map(Choice::from_key),
+                scene: p.scene.map(Scene::from_key).unwrap_or_default(),
+                look: Look {
+                    fonts: mono.iter().filter(|_| p.mono).cloned().collect(),
+                    accent: p.accent.and_then(Color::parse),
+                    light: p.light.and_then(Color::parse),
+                    dark: p.dark.and_then(Color::parse),
+                },
+                clear: p.clear,
+                blur: p.blur,
+                cards: false,
+                floating: p.scene.is_some(),
+                density: if p.compact {
+                    Density::Compact
+                } else {
+                    Density::Standard
+                },
+                feel: Feel::from_key(p.feel),
+            })
+            .collect()
     }
 
     pub fn same_look(&self, other: &Preset) -> bool {

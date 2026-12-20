@@ -8769,6 +8769,17 @@ impl MainView {
             .collect()
     }
 
+    #[cfg(test)]
+    pub(crate) fn current_settings(
+        &self,
+        cx: &App,
+    ) -> Vec<(&'static str, &'static str, &'static str)> {
+        self.customize_settings(cx)
+            .into_iter()
+            .map(|s| (s.section.page().label(), s.section.label(), s.name))
+            .collect()
+    }
+
     fn customize_settings(&self, cx: &App) -> Vec<Setting> {
         use crate::state::CustomizeSection as Section;
         let mut themes = String::from("プリセット 見本 保存");
@@ -9102,6 +9113,7 @@ impl MainView {
                 None,
                 list(&[
                     "同期",
+                    "端末間同期", "スマホ", "ペアリング", "照合コード",
                     "連携",
                     "取り込み",
                     "インポート",

@@ -226,6 +226,7 @@ enum Target {
 }
 
 pub struct CalDavSettings {
+    devices: Entity<crate::devices::Devices>,
     db: Entity<Db>,
     syncer: Entity<Syncer>,
     url: Entity<InputState>,
@@ -274,6 +275,7 @@ impl CalDavSettings {
             );
         }
         CalDavSettings {
+            devices: cx.new(|cx| crate::devices::Devices::new(window, cx)),
             db,
             syncer,
             url,
@@ -1621,7 +1623,7 @@ impl Render for CalDavSettings {
             .flat_map(|(_, cals)| cals.iter())
             .filter_map(|c| Some((c.workspace_id.clone()?, c.name.clone())))
             .collect();
-        let mut list = col().w_full().gap_1();
+        let mut list = col().w_full().gap_1().child(self.devices.clone());
         if crate::reminders::is_app(cx) && crate::reminders::enabled(cx) {
             list = list.child(self.reminders_row(cx));
         }
@@ -1792,6 +1794,35 @@ mod tests {
             window.press("enter", cx);
         });
         cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn the_phone_catalog_contains_every_visible_desktop_setting(cx: &mut TestAppContext) {
+        start(cx);
+        let (_, view) = open(cx);
+        let catalog = malakt_mobile::settings_catalog();
+        for (page, section, name) in cx.update(|cx| view.read(cx).current_settings(cx)) {
+            let p = catalog
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["name"] == page)
+                .unwrap();
+            let group = p["sections"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["name"] == section)
+                .unwrap();
+            assert!(
+                group["rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|r| r["name"] == name),
+                "{page} / {section} / {name}"
+            );
+        }
     }
 
     #[gpui_kit::test]
