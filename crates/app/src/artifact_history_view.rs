@@ -187,6 +187,7 @@ impl HistoryView {
             .px_2()
             .py_1()
             .rounded(feel::md())
+            .overflow_hidden()
             .border_1()
             .border_color(if chosen {
                 theme.primary

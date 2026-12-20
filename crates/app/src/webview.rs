@@ -343,7 +343,9 @@ fn leaves_artifact(from: Option<&str>, url: &str) -> bool {
     {
         return false;
     }
+    let page = crate::artifact::id_in(&format!("artifact://{from}/"));
     crate::artifact::host(url).as_deref() != Some(from)
+        && (page.is_none() || crate::artifact::id_in(url) != page)
 }
 
 fn artifact_response(
@@ -2600,6 +2602,12 @@ mod tests {
         assert!(!leaves_artifact(from, "about:blank"));
         assert!(!leaves_artifact(from, "data:text/plain,q7xk2mvp"));
         assert!(leaves_artifact(from, "artifact://az3r8wq/"));
+        let old = crate::artifact::version_url("q7xk2mvp", "z3r8wq", 2);
+        assert!(!leaves_artifact(from, &old));
+        assert!(!leaves_artifact(
+            crate::artifact::host(&old).as_deref(),
+            "artifact://aq7xk2mvp/"
+        ));
         assert!(leaves_artifact(from, "https://ij8nrifm.example/"));
         assert!(!leaves_artifact(None, "https://ij8nrifm.example/"));
     }

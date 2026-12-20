@@ -3,7 +3,10 @@ use std::collections::HashMap;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
-use super::{found, page, read_file, read_only, same_id, tree, Artifact, Files, Kind, Patch};
+use super::{
+    found, page, read_file, read_only, same_id, tree, Artifact, Composition, Files, Kind, Patch,
+    Shelf,
+};
 use crate::actor::Actor;
 use crate::attachment::{hash_of, pack, unpack};
 use crate::model::{now_ms, Id};
@@ -102,11 +105,16 @@ pub(crate) fn install(conn: &Connection) -> Result<()> {
 }
 
 pub(crate) fn seal(conn: &Connection, by: &Actor, restored: Option<(&str, i64)>) -> Result<()> {
-    let touched: Vec<Id> = {
+    let mut touched: Vec<Id> = {
         let mut stmt = conn.prepare_cached("SELECT id FROM temp.artifact_touched ORDER BY id")?;
         let rows = stmt.query_map([], |r| r.get(0))?;
         rows.collect::<rusqlite::Result<_>>()?
     };
+    if let Some((id, _)) = restored {
+        if !touched.iter().any(|known| same_id(known, id)) {
+            touched.push(id.to_owned());
+        }
+    }
     if touched.is_empty() {
         return Ok(());
     }
@@ -225,7 +233,7 @@ fn record(
         .map(|(path, data)| (path.clone(), hash_of(data)))
         .collect();
     let last = latest(conn, &artifact.id)?;
-    if let Some(last) = &last {
+    if let Some(last) = last.as_ref().filter(|_| restored.is_none()) {
         if last.title == artifact.title
             && last.kind == artifact.kind
             && last.body == body
@@ -325,18 +333,80 @@ fn shown_in(conn: &Connection, page: &str, id: &str) -> Result<Id> {
         .ok_or_else(|| Error::NotFound(format!("アーティファクト {page} の中の {id}")))
 }
 
-fn version_page_in(conn: &Connection, page_id: &str, id: &str, n: i64) -> Result<String> {
-    let id = shown_in(conn, page_id, id)?;
-    let (old, _) = version_in(conn, &id, n)?;
-    let shelf = |x: &str| {
-        if same_id(x, &old.id) {
-            Ok(Some(old.clone()))
-        } else {
-            found(conn, x)
-        }
+fn inside(shelf: Shelf, root: &str) -> Result<Vec<Id>> {
+    let mut found = Vec::new();
+    walk(shelf, root, root, &mut found)?;
+    Ok(found)
+}
+
+fn walk(shelf: Shelf, root: &str, at: &str, found: &mut Vec<Id>) -> Result<()> {
+    let Some(made) = shelf(at)?.filter(|a| a.kind == Kind::Composed) else {
+        return Ok(());
     };
-    let shown =
-        shelf(page_id)?.ok_or_else(|| Error::NotFound(format!("アーティファクト {page_id}")))?;
+    let Ok(made) = Composition::parse(&made.body) else {
+        return Ok(());
+    };
+    for id in made.ids() {
+        if same_id(id, root) || found.iter().any(|known| same_id(known, id)) {
+            continue;
+        }
+        if let Some(held) = shelf(id)? {
+            found.push(held.id.clone());
+            walk(shelf, root, &held.id, found)?;
+        }
+    }
+    Ok(())
+}
+
+struct Then {
+    old: Artifact,
+    files: Files,
+}
+
+impl Then {
+    fn of(conn: &Connection, page: &str, id: &str, n: i64) -> Result<Then> {
+        let id = shown_in(conn, page, id)?;
+        let (old, files) = version_in(conn, &id, n)?;
+        Ok(Then { old, files })
+    }
+
+    fn shelf<'a>(&'a self, conn: &'a Connection) -> impl Fn(&str) -> Result<Option<Artifact>> + 'a {
+        move |x: &str| {
+            if same_id(x, &self.old.id) {
+                Ok(Some(self.old.clone()))
+            } else {
+                found(conn, x)
+            }
+        }
+    }
+
+    fn shown(&self, conn: &Connection, page: &str, part: Option<&str>) -> Result<Artifact> {
+        let shelf = self.shelf(conn);
+        let missing = || Error::NotFound(format!("アーティファクト {page}"));
+        let page = shelf(page)?.ok_or_else(missing)?;
+        let Some(part) = part else {
+            return Ok(page);
+        };
+        let held = inside(&shelf, &page.id)?
+            .into_iter()
+            .find(|held| same_id(held, part))
+            .ok_or_else(|| {
+                Error::NotFound(format!("アーティファクト {} の部品 {part}", page.id))
+            })?;
+        shelf(&held)?.ok_or_else(missing)
+    }
+}
+
+fn version_page_in(
+    conn: &Connection,
+    page_id: &str,
+    id: &str,
+    n: i64,
+    part: Option<&str>,
+) -> Result<String> {
+    let then = Then::of(conn, page_id, id, n)?;
+    let shown = then.shown(conn, page_id, part)?;
+    let shelf = then.shelf(conn);
     page(&shelf, &shown)
 }
 
@@ -345,13 +415,16 @@ fn version_file_in(
     page_id: &str,
     id: &str,
     n: i64,
+    part: Option<&str>,
     file: &str,
 ) -> Result<Option<Vec<u8>>> {
-    let id = shown_in(conn, page_id, id)?;
-    let (_, files) = version_in(conn, &id, n)?;
-    for holder in holders(conn, page_id)? {
-        let held = if same_id(&holder, &id) {
-            files
+    let then = Then::of(conn, page_id, id, n)?;
+    let shown = then.shown(conn, page_id, part)?;
+    let mut holders = vec![shown.id.clone()];
+    holders.extend(inside(&then.shelf(conn), &shown.id)?);
+    for holder in holders {
+        let held = if same_id(&holder, &then.old.id) {
+            then.files
                 .iter()
                 .find(|(path, _)| path == file)
                 .map(|(_, data)| data.clone())
@@ -365,8 +438,14 @@ fn version_file_in(
     Ok(None)
 }
 
-pub fn version_page_from(path: &std::path::Path, page: &str, id: &str, n: i64) -> Result<String> {
-    version_page_in(&read_only(path)?, page, id, n)
+pub fn version_page_from(
+    path: &std::path::Path,
+    page: &str,
+    id: &str,
+    n: i64,
+    part: Option<&str>,
+) -> Result<String> {
+    version_page_in(&read_only(path)?, page, id, n, part)
 }
 
 pub fn version_file_from(
@@ -374,11 +453,11 @@ pub fn version_file_from(
     page: &str,
     id: &str,
     n: i64,
+    part: Option<&str>,
     file: &str,
 ) -> Result<Option<Vec<u8>>> {
-    version_file_in(&read_only(path)?, page, id, n, file)
+    version_file_in(&read_only(path)?, page, id, n, part, file)
 }
-
 impl Store {
     pub fn artifact_versions(&self, id: &str) -> Result<Vec<Version>> {
         let now = self.artifact(id)?;
@@ -412,8 +491,14 @@ impl Store {
         version_in(&self.conn, id, n)
     }
 
-    pub fn artifact_version_page(&self, page: &str, id: &str, n: i64) -> Result<String> {
-        version_page_in(&self.conn, page, id, n)
+    pub fn artifact_version_page(
+        &self,
+        page: &str,
+        id: &str,
+        n: i64,
+        part: Option<&str>,
+    ) -> Result<String> {
+        version_page_in(&self.conn, page, id, n, part)
     }
 
     pub fn artifact_version_file(
@@ -421,9 +506,10 @@ impl Store {
         page: &str,
         id: &str,
         n: i64,
+        part: Option<&str>,
         file: &str,
     ) -> Result<Option<Vec<u8>>> {
-        version_file_in(&self.conn, page, id, n, file)
+        version_file_in(&self.conn, page, id, n, part, file)
     }
 
     pub fn restore_artifact(&mut self, id: &str, n: i64) -> Result<Artifact> {
@@ -622,6 +708,23 @@ mod tests {
     }
 
     #[test]
+    fn restoring_a_version_with_the_content_on_top_still_adds_a_version() {
+        let mut store = Store::open_in_memory().unwrap();
+        let made = store
+            .create_artifact(None, "q7xk2mvp", Kind::Markdown, "w3nq")
+            .unwrap();
+        store.update_artifact(&made.id, &body("h2kd")).unwrap();
+        store.update_artifact(&made.id, &body("w3nq")).unwrap();
+        assert_eq!(numbers(&store, &made.id), [3, 2, 1]);
+
+        store.restore_artifact(&made.id, 1).unwrap();
+        let after = store.artifact_versions(&made.id).unwrap();
+        assert_eq!(numbers(&store, &made.id), [4, 3, 2, 1]);
+        assert_eq!(after[0].restored, Some(1));
+        assert_eq!(after[0].body, after[1].body);
+    }
+
+    #[test]
     fn undo_and_redo_put_new_versions_on_top() {
         let mut store = Store::open_in_memory().unwrap();
         let made = store
@@ -718,9 +821,76 @@ mod tests {
             .artifact_page(&page.id)
             .unwrap()
             .contains("名前はまだ無い。"));
-        let old = store.artifact_version_page(&page.id, &part.id, 1).unwrap();
+        let old = store
+            .artifact_version_page(&page.id, &part.id, 1, None)
+            .unwrap();
         assert!(old.contains("吾輩は猫である。"));
         assert!(!old.contains("名前はまだ無い。"));
+    }
+
+    #[test]
+    fn an_old_composed_page_shows_the_parts_and_files_it_had() {
+        let mut store = Store::open_in_memory().unwrap();
+        let frame = store
+            .create_artifact(
+                None,
+                "z3r8",
+                Kind::Html,
+                "<main><malakt-slot name=\"main\" as=\"page\"></malakt-slot></main>",
+            )
+            .unwrap();
+        let mut part = |title: &str, text: &str, js: &[u8]| {
+            store
+                .create_artifact_with_files(
+                    None,
+                    title,
+                    Kind::Html,
+                    &format!("<p>{text}</p><script src=\"app.js\"></script>"),
+                    &[("app.js".into(), js.to_vec())],
+                )
+                .unwrap()
+        };
+        let first = part("w3nq", "吾輩は猫である。", b"let a = 1;");
+        let second = part("h2kd", "名前はまだ無い。", b"let a = 2;");
+        let with = |part: &Artifact| Composition {
+            frame: Some(frame.id.clone()),
+            parts: vec![Part {
+                slot: MAIN_SLOT.into(),
+                id: part.id.clone(),
+            }],
+        };
+        let page = store
+            .create_artifact(None, "q7xk2mvp", Kind::Composed, &with(&first).body())
+            .unwrap();
+        store
+            .update_artifact(&page.id, &body(&with(&second).body()))
+            .unwrap();
+
+        let old = store
+            .artifact_version_page(&page.id, &page.id, 1, None)
+            .unwrap();
+        assert!(old.contains(&crate::artifact::part_path(&first.id)));
+        assert!(!old.contains(&crate::artifact::part_path(&second.id)));
+        let inner = store
+            .artifact_version_page(&page.id, &page.id, 1, Some(&first.id))
+            .unwrap();
+        assert!(inner.contains("吾輩は猫である。"));
+        for part in [None, Some(first.id.as_str())] {
+            assert_eq!(
+                store
+                    .artifact_version_file(&page.id, &page.id, 1, part, "app.js")
+                    .unwrap()
+                    .unwrap(),
+                b"let a = 1;"
+            );
+        }
+        assert_eq!(
+            store
+                .artifact_version_file(&page.id, &page.id, 2, None, "app.js")
+                .unwrap()
+                .unwrap(),
+            b"let a = 2;"
+        );
     }
 
     #[test]
@@ -746,14 +916,14 @@ mod tests {
             .unwrap();
         assert_eq!(
             store
-                .artifact_version_file(&made.id, &made.id, 1, "app.js")
+                .artifact_version_file(&made.id, &made.id, 1, None, "app.js")
                 .unwrap()
                 .unwrap(),
             b"let a = 1;"
         );
         assert_eq!(
             store
-                .artifact_version_file(&made.id, &made.id, 2, "app.js")
+                .artifact_version_file(&made.id, &made.id, 2, None, "app.js")
                 .unwrap()
                 .unwrap(),
             b"let a = 2;"

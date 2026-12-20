@@ -17,30 +17,26 @@ pub fn editing(url: &str) -> bool {
     path.is_some_and(|path| path.starts_with(crate::artifact_direct::EDIT_PATH))
 }
 
-pub const VERSION_PATH: &str = "/.v/";
+const VERSION_MARK: &str = "-v";
 
 pub fn version_url(page: &str, id: &str, n: i64) -> String {
     format!(
-        "{}{}/{n}/",
-        page_url(page).trim_end_matches('/').to_owned() + VERSION_PATH,
+        "{PREFIX}a{}{VERSION_MARK}{}-{n}/",
+        page.to_ascii_lowercase(),
         id.to_ascii_lowercase()
     )
 }
 
 pub fn version_in(url: &str) -> Option<(String, i64)> {
-    let url = canonical(url.trim());
-    let rest = strip_ignore_case(&url, PREFIX)?;
-    let path = &rest[rest.find('/')?..];
-    let (id, n) = version_asked(path)?;
-    Some((id.to_owned(), n))
+    let host = host(url)?;
+    let (_, version) = host.split_once(VERSION_MARK)?;
+    let (id, n) = version.split_once('-')?;
+    let n = n.parse().ok()?;
+    alphanumeric(id).then(|| (id.to_owned(), n))
 }
 
-fn version_asked(path: &str) -> Option<(&str, i64)> {
-    let rest = path.strip_prefix(VERSION_PATH)?;
-    let mut parts = rest.splitn(3, '/');
-    let id = parts.next()?;
-    let n = parts.next()?.parse().ok()?;
-    (!id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric())).then_some((id, n))
+fn alphanumeric(id: &str) -> bool {
+    !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric())
 }
 
 pub const EDIT_LABEL: &str = "編集";
@@ -105,8 +101,12 @@ pub fn host(url: &str) -> Option<String> {
 
 pub fn id_in(url: &str) -> Option<String> {
     let host = host(url)?;
-    let id = host.strip_prefix('a')?;
-    (!id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric())).then(|| id.to_owned())
+    let page = host.strip_prefix('a')?;
+    let id = match page.split_once(VERSION_MARK) {
+        Some((id, _)) if version_in(url).is_some() => id,
+        _ => page,
+    };
+    alphanumeric(id).then(|| id.to_owned())
 }
 
 pub fn target(text: &str) -> Option<String> {
@@ -145,7 +145,7 @@ pub const DATA_PREFIX: &str = "data:";
 
 pub const DATA_SCRIPT: &str = r#"(() => {
   const here = location.protocol === "artifact:" ||
-    (location.protocol === "http:" && /^artifact\.a[0-9a-z]+$/i.test(location.hostname));
+    (location.protocol === "http:" && /^artifact\.a[0-9a-z]+(-v[0-9a-z]+-[0-9]+)?$/i.test(location.hostname));
   if (!here || window.top !== window) return;
   const waiting = new Map();
   let next = 0;
@@ -189,7 +189,8 @@ pub const DATA_SCRIPT: &str = r#"(() => {
   const SCROLL = "malakt-direct-scroll";
   const edit = () => {
     try { sessionStorage.setItem(SCROLL, String(window.scrollY || 0)); } catch (_) {}
-    location.replace("/.edit/");
+    const page = location.host.replace(/-v[0-9a-z]+-[0-9]+$/i, "");
+    location.replace(location.protocol + "//" + page + "/.edit/");
   };
   if (location.pathname !== "/.edit/") {
     window.addEventListener("load", () => {
@@ -494,13 +495,13 @@ pub enum Shown<'a> {
     Part(&'a str),
     Edit,
     Direct,
-    Version(&'a str, i64),
+    Version(&'a str, i64, Option<&'a str>),
 }
 
 impl<'a> Shown<'a> {
     pub fn part(self) -> Option<&'a str> {
         match self {
-            Shown::Part(part) => Some(part),
+            Shown::Part(part) | Shown::Version(_, _, Some(part)) => Some(part),
             _ => None,
         }
     }
@@ -513,18 +514,22 @@ pub fn reply(
     read_file: impl FnOnce(&str, Shown, &str) -> malakt_core::Result<Option<Vec<u8>>>,
 ) -> Reply {
     use crate::artifact_direct::{DIRECT_PATH, EDIT_PATH};
-    let Some(id) = id_in(&format!("{PREFIX}{host}/")) else {
+    let place = format!("{PREFIX}{host}/");
+    let Some(id) = id_in(&place) else {
         return not_found();
     };
-    let (shown, path) = if path == EDIT_PATH {
+    let version = version_in(&place);
+    let (shown, path) = if let Some((version, n)) = &version {
+        match part_asked(path) {
+            Some((part, rest)) => (Shown::Version(version, *n, Some(part)), rest),
+            None => (Shown::Version(version, *n, None), path),
+        }
+    } else if path == EDIT_PATH {
         (Shown::Edit, "")
     } else if let Some(rest) = path.strip_prefix(DIRECT_PATH) {
         (Shown::Direct, rest)
     } else if let Some((part, rest)) = part_asked(path) {
         (Shown::Part(part), rest)
-    } else if let Some((version, n)) = version_asked(path) {
-        let skip = VERSION_PATH.len() + version.len() + 1 + n.to_string().len();
-        (Shown::Version(version, n), path.get(skip..).unwrap_or(""))
     } else {
         (Shown::Page, path)
     };
@@ -561,7 +566,9 @@ pub fn shown_from(path: &std::path::Path, id: &str, shown: Shown) -> malakt_core
         Shown::Part(part) => core::page_over(path, id, Some(part)),
         Shown::Edit => Ok(crate::artifact_direct::page(&core::editing_from(path, id)?)),
         Shown::Direct => core::direct_from(path, id),
-        Shown::Version(version, n) => core::history::version_page_from(path, id, version, n),
+        Shown::Version(version, n, part) => {
+            core::history::version_page_from(path, id, version, n, part)
+        }
     }
 }
 
@@ -572,7 +579,9 @@ pub fn file_from(
     file: &str,
 ) -> malakt_core::Result<Option<Vec<u8>>> {
     match shown {
-        Shown::Version(version, n) => core::history::version_file_from(path, id, version, n, file),
+        Shown::Version(version, n, part) => {
+            core::history::version_file_from(path, id, version, n, part, file)
+        }
         shown => core::read_file_from(path, id, shown.part(), file),
     }
 }
@@ -798,7 +807,22 @@ mod tests {
         for name in [PARTS, SAVE_PART, RENDER_MARKDOWN] {
             assert!(DATA_SCRIPT.contains(&format!("call(\"{name}\"")), "{name}");
         }
-        assert!(DATA_SCRIPT.contains("location.replace(\"/.edit/\")"));
+        assert!(DATA_SCRIPT.contains("page + \"/.edit/\""));
+        let old = version_url("q7xk2mvp", "z3r8wq", 2);
+        let edit = format!("{}.edit/", page_url("q7xk2mvp"));
+        let script_host = regex::Regex::new(r"/(\^artifact[^/]*\$)/i").unwrap();
+        let shown = script_host.captures(DATA_SCRIPT).unwrap()[1].to_owned();
+        let shown = regex::Regex::new(&format!("(?i){shown}")).unwrap();
+        let windows = |url: &str| host(url).map(|h| format!("artifact.{h}")).unwrap();
+        assert!(shown.is_match(&windows(&old)));
+        assert!(shown.is_match(&windows(&page_url("q7xk2mvp"))));
+        let back = regex::Regex::new(r"replace\(/(-v[^/]+\$)/i").unwrap();
+        let back = back.captures(DATA_SCRIPT).unwrap()[1].to_owned();
+        let back = regex::Regex::new(&format!("(?i){back}")).unwrap();
+        let page = back
+            .replace(host(&old).as_deref().unwrap(), "")
+            .into_owned();
+        assert_eq!(format!("artifact://{page}/.edit/"), edit);
         assert!(DATA_SCRIPT.contains("Object.freeze({ call, parts, save, render, edit })"));
     }
 
@@ -1029,40 +1053,38 @@ mod tests {
             )
             .unwrap();
         let place = version_url(&made.id, &made.id, 1);
-        assert_eq!(
-            place,
-            format!(
-                "artifact://a{}/.v/{}/1/",
-                made.id.to_ascii_lowercase(),
-                made.id.to_ascii_lowercase()
-            )
-        );
-        assert_eq!(version_in(&place), Some((made.id.to_ascii_lowercase(), 1)));
-        assert_eq!(id_in(&place), Some(made.id.to_ascii_lowercase()));
+        let lower = made.id.to_ascii_lowercase();
+        assert_eq!(place, format!("artifact://a{lower}-v{lower}-1/"));
+        assert_eq!(version_in(&place), Some((lower.clone(), 1)));
+        assert_eq!(id_in(&place), Some(lower.clone()));
         assert_eq!(version_in(&page_url(&made.id)), None);
+        assert_eq!(target(&format!("{place}app.js")), Some(place.clone()));
 
-        let host = host(&place).unwrap();
-        let get = |path: &str| {
+        let get = |place: &str, path: &str| {
             reply(
-                &host,
+                &host(place).unwrap(),
                 path,
                 |id, shown| match shown {
-                    Shown::Version(version, n) => store.artifact_version_page(id, version, n),
+                    Shown::Version(version, n, part) => {
+                        store.artifact_version_page(id, version, n, part)
+                    }
                     _ => store.artifact_page(id),
                 },
                 |id, shown, file| match shown {
-                    Shown::Version(version, n) => store.artifact_version_file(id, version, n, file),
+                    Shown::Version(version, n, part) => {
+                        store.artifact_version_file(id, version, n, part, file)
+                    }
                     _ => store.artifact_served_file(id, file),
                 },
             )
         };
         let text = |reply: Reply| String::from_utf8(reply.body).unwrap();
-        let old = format!("/.v/{}/1/", made.id.to_ascii_lowercase());
-        assert!(text(get(&old)).contains("<p>w3nq</p>"));
-        assert_eq!(get(&format!("{old}app.js")).body, b"let a = 1;");
-        assert!(text(get("/")).contains("<p>h2kd</p>"));
-        assert_eq!(get("/app.js").body, b"let a = 2;");
-        assert_eq!(get(&format!("/.v/{}/9/", made.id)).status, 404);
+        let now = page_url(&made.id);
+        assert!(text(get(&place, "/")).contains("<p>w3nq</p>"));
+        assert_eq!(get(&place, "/app.js").body, b"let a = 1;");
+        assert!(text(get(&now, "/")).contains("<p>h2kd</p>"));
+        assert_eq!(get(&now, "/app.js").body, b"let a = 2;");
+        assert_eq!(get(&version_url(&made.id, &made.id, 9), "/").status, 404);
     }
 
     #[test]
