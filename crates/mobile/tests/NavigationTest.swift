@@ -93,7 +93,9 @@ enum NavigationTest {
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("screen-" + name + ".png")
             let page = preview(in:window)
             let snapshot = try? await page?.takeSnapshot(configuration:nil)
-            let image = UIGraphicsImageRenderer(bounds:window.bounds).image { _ in
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            let image = UIGraphicsImageRenderer(bounds:window.bounds,format:format).image { _ in
                 window.drawHierarchy(in:window.bounds, afterScreenUpdates:true)
                 if let page, let snapshot {
                     snapshot.draw(in:page.convert(page.bounds,to:window))
@@ -215,6 +217,8 @@ enum NavigationTest {
             if category == "Ai" { await capture("06-ai") }
             for group in page.rows("sections") {
                 let section = group.text("id")
+                print("Opening setting \(section)")
+                fflush(stdout)
                 m.displayedSetting = ""
                 m.settingsPath = [category,"section."+section]
                 await waitFor(section) { m.displayedSetting == section }
