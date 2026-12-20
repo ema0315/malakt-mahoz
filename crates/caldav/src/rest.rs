@@ -61,11 +61,12 @@ impl Api {
     pub fn new(name: &'static str, base: &str, headers: Vec<(&'static str, String)>) -> Self {
         let agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
+            .max_redirects(0)
             .timeout_global(Some(TIMEOUT))
             .user_agent(concat!("malakt-mahoz/", env!("CARGO_PKG_VERSION")))
             .tls_config(
                 ureq::tls::TlsConfig::builder()
-                    .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                    .root_certs(crate::server_roots())
                     .build(),
             )
             .build()

@@ -864,3 +864,35 @@ fn removing_a_workspace_and_its_local_tasks_is_atomic() {
     assert_eq!(home["workspaces"], json!([]));
     assert_eq!(home["tasks"], json!([]));
 }
+
+#[test]
+fn desktop_services_are_selectable_and_file_intake_reuses_existing_tasks() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("w5p6zy");
+    let mut m = Client::open(&db).unwrap();
+    let ws = save(&mut m, "workspace", None, json!({"name":"bxza5w"}));
+    let list = send(&mut m, json!({"action":"caldav","command":"list"}));
+    let services = list["services"].as_array().unwrap();
+    for kind in malakt_caldav::service::Kind::SERVICES {
+        assert!(services
+            .iter()
+            .any(|r| r["id"] == kind.tag() && r["name"] == kind.name()));
+    }
+    let path = dir.path().join("s1nv8q.data");
+    std::fs::write(
+        &path,
+        "Task ID,Task Name,Task Content,Status\nbkv81n,pq2zvc,k5qfgp,complete\n",
+    )
+    .unwrap();
+    let req = json!({"action":"caldav","command":"import","values":{"path":path,"workspace":ws,"provider":"clickup"}});
+    send(&mut m, req.clone());
+    send(&mut m, req);
+    let store = Store::open(&db).unwrap();
+    let tasks = store
+        .tasks(malakt_core::Scope::All, &Default::default())
+        .unwrap();
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].title, "pq2zvc");
+    assert_eq!(tasks[0].workspace_id.as_deref(), Some(ws.as_str()));
+    assert_eq!(tasks[0].status, Status::Completed);
+}

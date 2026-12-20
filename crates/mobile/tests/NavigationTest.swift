@@ -113,6 +113,7 @@ enum NavigationTest {
                 window.isKeyWindow && window.rootViewController?.viewIfLoaded?.window === window
         }
         await idle()
+        await waitFor("dark appearance") { window.traitCollection.userInterfaceStyle == .dark }
         m.choose(nil,"k6cs3n")
         await idle()
         let key = m.profile
@@ -272,6 +273,7 @@ enum NavigationTest {
         await expect("more")
         m.page = ""
         await idle()
+        await waitFor("light appearance") { window.traitCollection.userInterfaceStyle == .light }
         m.choose(nil,"em4sq9")
         await idle()
         guard m.home.rows("tasks").isEmpty else { fail() }
@@ -336,6 +338,8 @@ enum NavigationTest {
             malakt_stop_http()
             let stopped = try await m.send("native",["action":"mcp","command":"status"])
             guard stopped.text("url").isEmpty, stopped.text("epoch") != inactive.text("epoch") else { fail() }
+            let available = try await m.send("native",["action":"caldav","command":"list"])
+            guard available.rows("services").count == 8 else { fail() }
             print("CalDAV catalog and MCP lifecycle passed")
             let plugins = try await m.send("native",["action":"plugin","command":"list"])
             guard let item = plugins.rows("packages").first, let command = item.rows("commands").first(where:{$0.text("export") == "command" && $0.text("on") == "task"}),

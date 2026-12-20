@@ -30,9 +30,13 @@ sleep 8
 kill -0 "$pid"
 xcrun simctl io "$device" screenshot launch.png
 xcrun simctl ui "$device" appearance dark
-sleep 2
-kill -0 "$pid"
-xcrun simctl io "$device" screenshot dark.png
+for _ in {1..20}; do
+    sleep 2
+    kill -0 "$pid"
+    xcrun simctl io "$device" screenshot dark.png
+    if ! cmp -s launch.png dark.png; then break; fi
+done
+if cmp -s launch.png dark.png; then exit 1; fi
 test -s launch.png
 test -s dark.png
 stage "Install navigation tests"

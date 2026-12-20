@@ -721,3 +721,11 @@ pub fn sync<S: Server + ?Sized>(server: &mut S, input: &Input) -> Outcome {
 
 #[cfg(test)]
 mod tests;
+
+fn server_roots() -> ureq::tls::RootCerts {
+    if cfg!(target_os = "android") {
+        ureq::tls::RootCerts::WebPki
+    } else {
+        ureq::tls::RootCerts::PlatformVerifier
+    }
+}
