@@ -369,9 +369,7 @@ impl Review {
                         ..old.as_ref().map(TaskDraft::from).unwrap_or_default()
                     };
                     if let Some(task) = old {
-                        if task.workspace_id.as_deref() != workspace {
-                            s.move_task(id, workspace)?;
-                        }
+                        s.set_task_workspace(&task, workspace, false)?;
                         s.update_task(id, &draft)?;
                     } else {
                         s.create_task_with_id(id.into(), workspace, &draft)?;
@@ -389,19 +387,7 @@ fn optional(value: &str) -> Option<&str> {
 
 impl Store {
     fn peer_write<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
-        self.conn.execute_batch("BEGIN IMMEDIATE")?;
-        let result = self.acting(Actor::sync("peer"), |s| {
-            if !lock::allows_outside(s, crate::now_ms() / 1000)? {
-                return Err(Error::Invalid("ロック中です".into()));
-            }
-            let value = f(s)?;
-            s.conn.execute_batch("COMMIT")?;
-            Ok(value)
-        });
-        if result.is_err() && !self.conn.is_autocommit() {
-            self.conn.execute_batch("ROLLBACK")?;
-        }
-        result
+        lock::write_while_unlocked(self, |s| s.acting(Actor::sync("peer"), f))
     }
 
     pub fn peer_packet(&mut self, selection: Selection) -> Result<Packet> {

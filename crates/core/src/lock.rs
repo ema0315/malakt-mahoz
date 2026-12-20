@@ -22,6 +22,25 @@ pub fn allows_outside(store: &Store, now: i64) -> Result<bool> {
     Ok(open_at.is_some_and(|at| (now - at).abs() <= OPEN_FOR))
 }
 
+pub fn write_while_unlocked<T>(
+    store: &mut Store,
+    write: impl FnOnce(&mut Store) -> Result<T>,
+) -> Result<T> {
+    store.conn.execute_batch("BEGIN IMMEDIATE")?;
+    let result = (|| {
+        if !allows_outside(store, crate::now_ms() / 1000)? {
+            return Err(crate::Error::Invalid("ロック中です".into()));
+        }
+        let value = write(store)?;
+        store.conn.execute_batch("COMMIT")?;
+        Ok(value)
+    })();
+    if result.is_err() && !store.conn.is_autocommit() {
+        store.conn.execute_batch("ROLLBACK")?;
+    }
+    result
+}
+
 const AUTO_KEY: &str = "lock.auto_minutes";
 
 pub const AUTO_CHOICES: [u32; 7] = [1, 5, 10, 15, 30, 60, 120];
@@ -110,6 +129,35 @@ pub fn disable(store: &mut Store) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn another_writer_cannot_change_a_task_between_read_and_save() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("9dfx2g");
+        let mut editor = Store::open(&path).unwrap();
+        let mut other = Store::open(&path).unwrap();
+        other.conn.busy_timeout(std::time::Duration::ZERO).unwrap();
+        let id = editor
+            .create_task(None, &crate::TaskDraft::titled("hj8q4c"))
+            .unwrap()
+            .id;
+        let saved = write_while_unlocked(&mut editor, |s| {
+            let mut draft = crate::TaskDraft::from(&s.task(&id)?);
+            let err = other
+                .update_task(&id, &crate::TaskDraft::titled("p5kw78"))
+                .unwrap_err();
+            assert!(matches!(err, crate::Error::Db(e)
+                if e.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy)));
+            draft.title = "j2k4ng".into();
+            s.update_task(&id, &draft)
+        })
+        .unwrap();
+        assert_eq!(other.task(&id).unwrap(), saved);
+        other
+            .update_task(&id, &crate::TaskDraft::titled("p5kw78"))
+            .unwrap();
+        assert_eq!(editor.task(&id).unwrap().title, "p5kw78");
+    }
 
     #[test]
     fn lock_lifecycle() {

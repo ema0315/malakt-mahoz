@@ -1235,6 +1235,16 @@ impl Store {
 
     pub fn move_task(&mut self, id: &str, workspace_id: Option<&str>) -> Result<()> {
         let old = self.task(id)?;
+        self.set_task_workspace(&old, workspace_id, workspace_id.is_none())
+    }
+
+    pub(crate) fn set_task_workspace(
+        &mut self,
+        old: &Task,
+        workspace_id: Option<&str>,
+        clear_links: bool,
+    ) -> Result<()> {
+        let id = &old.id;
         if old.workspace_id.as_deref() == workspace_id {
             return Ok(());
         }
@@ -1254,8 +1264,8 @@ impl Store {
             params![id, workspace_id, position, now, self.actor],
         )?;
         tx.execute(
-            "DELETE FROM task_links WHERE task_id = ?1 AND (?2 IS NULL OR workspace_id = ?2)",
-            params![id, workspace_id],
+            "DELETE FROM task_links WHERE task_id = ?1 AND (?3 OR workspace_id = ?2)",
+            params![id, workspace_id, clear_links],
         )?;
         insert_change(
             &tx,
