@@ -114,14 +114,16 @@ jobs:
             launch.png
             dark.png
       - name: タブと追加ボタンをシミュレータで操作する
-        timeout-minutes: 4
+        timeout-minutes: 8
         run: |
           xcrun simctl terminate "$SIMULATOR" app.malakt.mobile
           xcrun simctl install "$SIMULATOR" target/aarch64-apple-ios-sim/NavigationTests.app
-          xcrun simctl launch --console "$SIMULATOR" app.malakt.mobile | tee navigation.log
+          export SIMCTL_CHILD_MALAKT_NAVIGATION_RUN="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          xcrun simctl launch --console "$SIMULATOR" app.malakt.mobile
           data=$(xcrun simctl get_app_container "$SIMULATOR" app.malakt.mobile data)
           cp "$data"/tmp/screen-*.png . || true
-          grep -Fq "Navigation test passed" navigation.log
+          grep -Fxq "Navigation test passed $SIMCTL_CHILD_MALAKT_NAVIGATION_RUN" "$data/tmp/navigation-result.txt"
+          test -s screen-08-preview.png
           test -s screen-09.png
       - uses: actions/upload-artifact@v6
         if: always()

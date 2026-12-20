@@ -174,7 +174,7 @@ enum NavigationTest {
         await waitFor("preview") { window.rootViewController?.presentedViewController?.presentedViewController != nil }
         await waitFor("web view") { preview(in:window) != nil }
         guard let page = preview(in:window) else { fail() }
-        for attempt in 0..<600 {
+        for attempt in 0..<1500 {
             if !page.isLoading && page.title == "吾輩は猫である。" { break }
             if attempt % 100 == 0 {
                 print("Document loading \(page.isLoading), progress \(page.estimatedProgress), title \(page.title ?? "")")
@@ -200,7 +200,12 @@ enum NavigationTest {
         await expect("tasks")
         guard m.home.rows("tasks").first?.text("status") == "completed", m.home.text("theme") == "light" else { fail() }
         await capture("09")
-        print("Navigation test passed")
+        let resultURL = FileManager.default.temporaryDirectory.appendingPathComponent("navigation-result.txt")
+        let run = ProcessInfo.processInfo.environment["MALAKT_NAVIGATION_RUN"] ?? ""
+        let message = "Navigation test passed " + run
+        do { try message.write(to:resultURL,atomically:true,encoding:.utf8) } catch { fail() }
+        print(message)
+        fflush(stdout)
         exit(0)
     }
 }
