@@ -127,14 +127,10 @@ pub fn lookup(
             .filter(|key| !key.is_empty())
             .map(|key| (key, Source::Env))
     };
-    if provider == Provider::OpenAi {
-        match crate::chatgpt::Account::load(store) {
-            Ok(Some(account)) if account.signed_in() => {
-                return Ok(Some((account.secret(), Source::ChatGpt)))
-            }
-            Ok(_) => {}
-            Err(error) => return from_env().map(Some).ok_or(error),
-        }
+    if provider == Provider::ChatGpt {
+        return Ok(crate::chatgpt::Account::load(store)?
+            .filter(|account| account.signed_in())
+            .map(|account| (account.secret(), Source::ChatGpt)));
     }
     let found = match store.get(provider) {
         Ok(Some(key)) => Ok(Some((key, Source::Keychain))),
@@ -260,7 +256,7 @@ mod tests {
     }
 
     #[test]
-    fn a_signed_in_chatgpt_account_is_used_before_an_api_key() {
+    fn chatgpt_uses_the_account_and_chatgpt_api_uses_the_api_key() {
         let keys = MemoryKeys::default();
         keys.set(Provider::OpenAi, "r5vbn8qk").unwrap();
         let account = crate::chatgpt::Account {
@@ -270,17 +266,23 @@ mod tests {
             refresh_token: Some("g6yl1rfu".into()),
         };
         account.save(&keys).unwrap();
-        let (secret, source) = lookup(&keys, Provider::OpenAi, no_env).unwrap().unwrap();
+        let (secret, source) = lookup(&keys, Provider::ChatGpt, no_env).unwrap().unwrap();
         assert_eq!(source, Source::ChatGpt);
         assert_eq!(secret, account.secret());
         assert_eq!(shown(&secret, source), "t8ks2nwe@q7xk2mvp.example");
+        assert_eq!(
+            lookup(&keys, Provider::OpenAi, no_env),
+            Ok(Some(("r5vbn8qk".into(), Source::Keychain)))
+        );
         assert_eq!(lookup(&keys, Provider::Claude, no_env).unwrap(), None);
     }
 
     #[test]
-    fn a_signed_out_chatgpt_account_falls_back_to_the_api_key() {
+    fn chatgpt_without_a_signed_in_account_has_no_key() {
         let keys = MemoryKeys::default();
         keys.set(Provider::OpenAi, "r5vbn8qk").unwrap();
+        let env = |_: &str| Some("sk-env".to_owned());
+        assert_eq!(lookup(&keys, Provider::ChatGpt, env), Ok(None));
         crate::chatgpt::Account {
             host_id: "x3mz7tqa".into(),
             client_id: Some("p0cw4hjd".into()),
@@ -289,10 +291,7 @@ mod tests {
         }
         .save(&keys)
         .unwrap();
-        assert_eq!(
-            lookup(&keys, Provider::OpenAi, no_env),
-            Ok(Some(("r5vbn8qk".into(), Source::Keychain)))
-        );
+        assert_eq!(lookup(&keys, Provider::ChatGpt, env), Ok(None));
     }
 
     #[test]

@@ -72,7 +72,7 @@ impl Plan {
 
     fn provider(self) -> Provider {
         match self {
-            Plan::ChatGpt => Provider::OpenAi,
+            Plan::ChatGpt => Provider::ChatGpt,
             Plan::Cursor => Provider::Cursor,
             Plan::Go => Provider::OpenCodeGo,
         }
@@ -86,9 +86,9 @@ pub enum Billing {
     Free,
 }
 
-pub fn billing(provider: Provider, source: Option<Source>) -> Billing {
+pub fn billing(provider: Provider) -> Billing {
     match provider {
-        Provider::OpenAi if source == Some(Source::ChatGpt) => Billing::Plan(Plan::ChatGpt),
+        Provider::ChatGpt => Billing::Plan(Plan::ChatGpt),
         Provider::Cursor => Billing::Plan(Plan::Cursor),
         Provider::OpenCodeGo => Billing::Plan(Plan::Go),
         provider => meter::price_service(provider).map_or(Billing::Free, Billing::Api),
@@ -328,11 +328,10 @@ fn signed_plans(config: &AiConfig) -> Vec<Plan> {
     [Plan::ChatGpt, Plan::Cursor, Plan::Go]
         .into_iter()
         .filter(|plan| {
-            let provider = plan.provider();
-            keys::lookup(&*config.keys, provider, |n| (config.env)(n))
+            keys::lookup(&*config.keys, plan.provider(), |n| (config.env)(n))
                 .ok()
                 .flatten()
-                .is_some_and(|(_, source)| billing(provider, Some(source)) == Billing::Plan(*plan))
+                .is_some()
         })
         .collect()
 }
@@ -878,7 +877,7 @@ pub fn pill(
     cx: &mut App,
 ) -> Option<AnyElement> {
     let source = source_of(key);
-    let billing = billing(provider, source);
+    let billing = billing(provider);
     if source.is_none() || billing == Billing::Free {
         return context.map(|context| context_pill(context, cx));
     }
@@ -1361,7 +1360,7 @@ fn usage_panel(provider: Provider, billing: Billing, cx: &App) -> AnyElement {
 mod tests {
     use super::{
         asks_usage, bill, billing, left_percent, left_text, money, reset_label, used_fraction,
-        Billing, Plan, Prices, Provider, Source, UsageRow,
+        Billing, Plan, Prices, Provider, UsageRow,
     };
 
     #[test]
@@ -1441,20 +1440,11 @@ mod tests {
 
     #[test]
     fn each_service_is_billed_by_plan_or_by_api() {
-        assert_eq!(
-            billing(Provider::OpenAi, Some(Source::ChatGpt)),
-            Billing::Plan(Plan::ChatGpt)
-        );
-        assert_eq!(
-            billing(Provider::OpenAi, Some(Source::Keychain)),
-            Billing::Api("openai")
-        );
-        assert_eq!(
-            billing(Provider::Cursor, Some(Source::Env)),
-            Billing::Plan(Plan::Cursor)
-        );
-        assert_eq!(billing(Provider::OpenCodeGo, None), Billing::Plan(Plan::Go));
-        assert_eq!(billing(Provider::Local, None), Billing::Free);
+        assert_eq!(billing(Provider::ChatGpt), Billing::Plan(Plan::ChatGpt));
+        assert_eq!(billing(Provider::OpenAi), Billing::Api("openai"));
+        assert_eq!(billing(Provider::Cursor), Billing::Plan(Plan::Cursor));
+        assert_eq!(billing(Provider::OpenCodeGo), Billing::Plan(Plan::Go));
+        assert_eq!(billing(Provider::Local), Billing::Free);
         assert!(asks_usage(Provider::OpenCode));
         assert!(!asks_usage(Provider::Claude));
         assert!(!asks_usage(Provider::Compat(
