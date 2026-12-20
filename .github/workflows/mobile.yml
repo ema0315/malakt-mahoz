@@ -1,0 +1,50 @@
+name: Mobile
+on:
+  pull_request:
+    paths:
+      - crates/mobile/**
+      - crates/core/**
+      - Cargo.lock
+      - .github/workflows/mobile.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - run: rustup target add aarch64-linux-android
+      - run: sh crates/mobile/android/build.sh
+      - uses: actions/upload-artifact@v6
+        with:
+          name: android-arm64-debug
+          path: target/malakt-debug.apk
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - run: rustup target add aarch64-apple-ios-sim aarch64-apple-ios
+      - run: sh crates/mobile/ios/build.sh simulator
+      - run: sh crates/mobile/ios/build.sh device
+      - run: ditto -c -k --keepParent target/aarch64-apple-ios-sim/Malakt.app Malakt.zip
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ios-arm64-simulator
+          path: Malakt.zip
+      - name: シミュレータで起動する
+        run: |
+          device=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" target/aarch64-apple-ios-sim/Malakt.app
+          xcrun simctl launch "$device" app.malakt.mobile
+          sleep 8
+          xcrun simctl io "$device" screenshot launch.png
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ios-launch
+          path: launch.png

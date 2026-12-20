@@ -143,6 +143,15 @@ impl Store {
     }
 
     pub fn create_workspace(&mut self, parent_id: Option<&str>, name: &str) -> Result<Workspace> {
+        self.create_workspace_with_id(new_id(), parent_id, name)
+    }
+
+    pub(crate) fn create_workspace_with_id(
+        &mut self,
+        id: Id,
+        parent_id: Option<&str>,
+        name: &str,
+    ) -> Result<Workspace> {
         let name = required_line(name, "ワークスペース名")?;
         if let Some(p) = parent_id {
             self.workspace(p)?;
@@ -155,7 +164,7 @@ impl Store {
         };
         let position: i64 = self.conn.query_row(sql, params![parent_id], |r| r.get(0))?;
         let ws = Workspace {
-            id: new_id(),
+            id,
             parent_id: parent_id.map(str::to_owned),
             name,
             date: None,
@@ -538,6 +547,15 @@ impl Store {
     }
 
     pub fn create_task(&mut self, workspace_id: Option<&str>, draft: &TaskDraft) -> Result<Task> {
+        self.create_task_with_id(new_id(), workspace_id, draft)
+    }
+
+    pub(crate) fn create_task_with_id(
+        &mut self,
+        id: Id,
+        workspace_id: Option<&str>,
+        draft: &TaskDraft,
+    ) -> Result<Task> {
         let draft = clean_draft(draft)?;
         if let Some(w) = workspace_id {
             self.workspace(w)?;
@@ -546,7 +564,7 @@ impl Store {
             self.task(parent_id)?;
         }
         let now = now_ms();
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         let position: i64 = tx.query_row(
             "SELECT COALESCE(MAX(position), -1) + 1 FROM tasks WHERE workspace_id IS ?1",
             params![workspace_id],
@@ -554,7 +572,7 @@ impl Store {
         )?;
         let assigned_at = (!draft.assignee_ids.is_empty()).then_some(now);
         let task = Task {
-            id: new_id(),
+            id,
             workspace_id: workspace_id.map(str::to_owned),
             title: draft.title,
             description: draft.description,
@@ -928,7 +946,7 @@ impl Store {
             old.assigned_at
         };
         let actor = self.actor.clone();
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         let mut changed = false;
         let mut record = |field: &str, a: String, b: String| -> Result<()> {
             if a != b {
@@ -1224,7 +1242,7 @@ impl Store {
             self.workspace(w)?;
         }
         let now = now_ms();
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         let position: i64 = tx.query_row(
             "SELECT COALESCE(MAX(position), -1) + 1 FROM tasks WHERE workspace_id IS ?1",
             params![workspace_id],
