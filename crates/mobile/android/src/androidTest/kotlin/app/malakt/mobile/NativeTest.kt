@@ -164,7 +164,7 @@ class NativeTest {
         ui.onNodeWithText("名前はまだ無い。").performClick()
         ready()
         capture(6)
-        ui.onNodeWithTag("preview").performScrollTo().performClick()
+        ui.onNodeWithTag("preview").assertIsDisplayed().assertIsEnabled().performClick()
         ready()
         ui.runOnIdle {
             val model = ViewModelProvider(ui.activity)[Mobile::class.java]
