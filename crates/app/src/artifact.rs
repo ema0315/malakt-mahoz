@@ -145,7 +145,7 @@ pub const DATA_PREFIX: &str = "data:";
 
 pub const DATA_SCRIPT: &str = r#"(() => {
   const here = location.protocol === "artifact:" ||
-    (location.protocol === "http:" && /^artifact\.a[0-9a-z]+$/i.test(location.hostname));
+    (location.protocol === "http:" && /^artifact\.a[0-9a-z]+(-v[0-9a-z]+-[0-9]+)?$/i.test(location.hostname));
   if (!here || window.top !== window) return;
   const waiting = new Map();
   let next = 0;
@@ -189,7 +189,8 @@ pub const DATA_SCRIPT: &str = r#"(() => {
   const SCROLL = "malakt-direct-scroll";
   const edit = () => {
     try { sessionStorage.setItem(SCROLL, String(window.scrollY || 0)); } catch (_) {}
-    location.replace("/.edit/");
+    const page = location.host.replace(/-v[0-9a-z]+-[0-9]+$/i, "");
+    location.replace(location.protocol + "//" + page + "/.edit/");
   };
   if (location.pathname !== "/.edit/") {
     window.addEventListener("load", () => {
@@ -806,7 +807,22 @@ mod tests {
         for name in [PARTS, SAVE_PART, RENDER_MARKDOWN] {
             assert!(DATA_SCRIPT.contains(&format!("call(\"{name}\"")), "{name}");
         }
-        assert!(DATA_SCRIPT.contains("location.replace(\"/.edit/\")"));
+        assert!(DATA_SCRIPT.contains("page + \"/.edit/\""));
+        let old = version_url("q7xk2mvp", "z3r8wq", 2);
+        let edit = format!("{}.edit/", page_url("q7xk2mvp"));
+        let script_host = regex::Regex::new(r"/(\^artifact[^/]*\$)/i").unwrap();
+        let shown = script_host.captures(DATA_SCRIPT).unwrap()[1].to_owned();
+        let shown = regex::Regex::new(&format!("(?i){shown}")).unwrap();
+        let windows = |url: &str| host(url).map(|h| format!("artifact.{h}")).unwrap();
+        assert!(shown.is_match(&windows(&old)));
+        assert!(shown.is_match(&windows(&page_url("q7xk2mvp"))));
+        let back = regex::Regex::new(r"replace\(/(-v[^/]+\$)/i").unwrap();
+        let back = back.captures(DATA_SCRIPT).unwrap()[1].to_owned();
+        let back = regex::Regex::new(&format!("(?i){back}")).unwrap();
+        let page = back
+            .replace(host(&old).as_deref().unwrap(), "")
+            .into_owned();
+        assert_eq!(format!("artifact://{page}/.edit/"), edit);
         assert!(DATA_SCRIPT.contains("Object.freeze({ call, parts, save, render, edit })"));
     }
 
