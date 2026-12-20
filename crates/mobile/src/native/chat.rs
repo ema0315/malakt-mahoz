@@ -123,7 +123,7 @@ pub(super) fn open(
     )
 }
 
-fn complete(v: &Values, payload: &Value) -> Result<String> {
+fn complete(agent: &ureq::Agent, v: &Values, payload: &Value) -> Result<String> {
     let url = v["endpoint"].trim();
     let uri = url
         .parse::<ureq::http::Uri>()
@@ -134,13 +134,13 @@ fn complete(v: &Values, payload: &Value) -> Result<String> {
             && uri.query().is_none(),
         "認証情報を含まない HTTPS の URL を入力してください"
     );
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    let mut request = agent
+        .post(url)
+        .config()
         .https_only(true)
         .max_redirects(0)
         .timeout_global(Some(Duration::from_secs(60)))
-        .build()
-        .into();
-    let mut request = agent.post(url);
+        .build();
     if !v["token"].trim().is_empty() {
         request = request.header("Authorization", format!("Bearer {}", v["token"].trim()));
     }
@@ -161,8 +161,10 @@ fn complete(v: &Values, payload: &Value) -> Result<String> {
         .into())
 }
 
-pub(super) fn ask(s: &mut Store, original: Value, v: Values) -> Result<Value> {
-    respond(s, original, v, complete)
+pub(super) fn ask(s: &mut Store, original: Value, v: Values, agent: &ureq::Agent) -> Result<Value> {
+    respond(s, original, v, |values, payload| {
+        complete(agent, values, payload)
+    })
 }
 
 fn respond(
@@ -353,5 +355,113 @@ mod tests {
         .unwrap();
         assert_eq!(reply["history"][1]["t"], "mv83bz");
         assert!(s.routine(&r.id).unwrap().next_at > r.next_at);
+    }
+
+    #[test]
+    fn https_chat_authorizes_decodes_and_persists_the_reply() {
+        use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+        use std::io::{BufRead, BufReader, Read, Write};
+        let store = p12_keystore::KeyStore::from_pkcs12(
+            include_bytes!("../../../app/tests/fixtures/server.p12"),
+            "w8dz3nq7",
+            p12_keystore::Pkcs12ImportPolicy::Relaxed,
+        )
+        .unwrap();
+        let (_, chain) = store.private_key_chain().unwrap();
+        let certs: Vec<CertificateDer<'static>> = chain
+            .certs()
+            .iter()
+            .map(|cert| cert.as_der().to_vec().into())
+            .collect();
+        let ca = ureq::tls::Certificate::from_der(certs.last().unwrap()).to_owned();
+        let server = rustls::ServerConfig::builder_with_provider(
+            rustls::crypto::ring::default_provider().into(),
+        )
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            certs,
+            PrivateKeyDer::Pkcs8(chain.key().as_der().to_vec().into()),
+        )
+        .unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("https://{}/y64ncr", listener.local_addr().unwrap());
+        let received = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(15)))
+                .unwrap();
+            let tls = rustls::ServerConnection::new(server.into()).unwrap();
+            let mut reader = BufReader::new(rustls::StreamOwned::new(tls, stream));
+            let mut headers = Vec::new();
+            for line in reader.by_ref().lines() {
+                let line = line.unwrap();
+                if line.is_empty() {
+                    break;
+                }
+                headers.push(line);
+            }
+            let length: usize = headers
+                .iter()
+                .filter_map(|line| line.split_once(':'))
+                .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+                .unwrap()
+                .1
+                .trim()
+                .parse()
+                .unwrap();
+            let mut request = vec![0; length];
+            reader.read_exact(&mut request).unwrap();
+            let answer =
+                json!({"choices":[{"message":{"role":"assistant","content":"名前はまだ無い。"}}]})
+                    .to_string();
+            let wire = reader.get_mut();
+            write!(wire,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",answer.len()).unwrap();
+            wire.flush().unwrap();
+            (headers, serde_json::from_slice::<Value>(&request).unwrap())
+        });
+        let client = ureq::Agent::new_with_config(
+            ureq::Agent::config_builder()
+                .proxy(None)
+                .tls_config(
+                    ureq::tls::TlsConfig::builder()
+                        .root_certs(ureq::tls::RootCerts::new_with_certs(&[ca]))
+                        .build(),
+                )
+                .build(),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("gz5shq");
+        let mut s = Store::open(&path).unwrap();
+        let bot = s.create_ai_bot("gh4jpv", "9afhv7").unwrap();
+        let draft = open(&s, &bot.id, None, None, None).unwrap();
+        let mut values: Values = serde_json::from_value(draft["values"].clone()).unwrap();
+        values.insert("token".into(), "f8m4pk".into());
+        values.insert("endpoint".into(), endpoint);
+        values.insert("model".into(), "rsv9ct".into());
+        values.insert("message".into(), "吾輩は猫である。".into());
+        let answered = ask(&mut s, draft, values, &client).unwrap();
+        let (headers, payload) = received.join().unwrap();
+        assert_eq!(headers[0], "POST /y64ncr HTTP/1.1");
+        assert!(headers
+            .iter()
+            .filter_map(|line| line.split_once(':'))
+            .any(|(name, value)| name.eq_ignore_ascii_case("authorization")
+                && value.trim() == "Bearer f8m4pk"));
+        assert_eq!(
+            payload,
+            json!({"model":"rsv9ct","messages":[{"role":"user","content":"吾輩は猫である。"}]})
+        );
+        assert_eq!(answered["history"][1]["t"], "名前はまだ無い。");
+        drop(s);
+        let s = Store::open(path).unwrap();
+        let id = answered["id"].as_str().unwrap();
+        assert_eq!(
+            open(&s, &bot.id, Some(id.into()), None, None).unwrap(),
+            answered
+        );
+        assert_eq!(list(&s).unwrap()[0]["preview"], "名前はまだ無い。");
+        assert!(!s.setting(&key(id)).unwrap().unwrap().contains("f8m4pk"));
     }
 }

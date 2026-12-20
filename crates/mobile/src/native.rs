@@ -326,7 +326,9 @@ impl Action {
                 workspace,
                 routine,
             } => return chat::open(s, &bot, id, workspace.as_deref(), routine.as_deref()),
-            Self::Ask { original, values } => return chat::ask(s, original, values),
+            Self::Ask { original, values } => {
+                return chat::ask(s, original, values, &ureq::Agent::new_with_defaults())
+            }
             Self::Preview { id, values } => return documents::preview(s, id.as_deref(), &values),
             Self::Bundle { id, path, stamp } => return documents::bundle(s, &id, &path, &stamp),
             Self::AddAsset { id, path, stamp } => return documents::add(s, &id, &path, &stamp),
