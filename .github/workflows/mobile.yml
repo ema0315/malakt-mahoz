@@ -1,0 +1,39 @@
+name: Mobile
+on:
+  pull_request:
+    paths:
+      - crates/mobile/**
+      - crates/core/**
+      - Cargo.lock
+      - .github/workflows/mobile.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add aarch64-linux-android
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - run: sh crates/mobile/android/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-arm64-debug
+          path: target/malakt-debug.apk
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add aarch64-apple-ios-sim aarch64-apple-ios
+      - run: sh crates/mobile/ios/build.sh simulator
+      - run: sh crates/mobile/ios/build.sh device
+      - run: ditto -c -k --keepParent target/aarch64-apple-ios-sim/Malakt.app Malakt.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-arm64-simulator
+          path: Malakt.zip
