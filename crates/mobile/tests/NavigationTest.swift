@@ -147,8 +147,14 @@ enum NavigationTest {
         guard m.home.rows("bots").contains(where: { $0.text("name") == "5bep7f" }) else { fail() }
         await capture("03")
         guard let bot = m.home.rows("bots").first(where: { $0.text("name") == "5bep7f" }) else { fail() }
+        m.edit("bot",bot.text("id"))
+        await idle()
+        await save(["background":"fade:#182134,#31234a sparkle","motion":"bounce","checkIn":"09:05","botModel":"xn3v7k"])
+        guard m.home.rows("bots").first(where:{ $0.text("id") == bot.text("id") })?.text("motion") == "bounce" else { fail() }
         m.conversation(bot.text("id"))
         await idle()
+        guard m.form?.source.record("look").strings("effects") == ["sparkle"] else { fail() }
+        print("Bot motion and conversation effects passed")
         await expect("bots",title:"5bep7f")
         guard m.form?.values["include"] == "false" && m.form?.values["token"] == "" else { fail() }
         await capture("03-chat")
@@ -222,7 +228,7 @@ enum NavigationTest {
                 m.displayedSetting = ""
                 m.settingsPath = [category,"section."+section]
                 await waitFor(section) { m.displayedSetting == section }
-                if ["Theme","AiModel","Lock","Sync","AiBots"].contains(section) { await capture("06-"+section) }
+                await capture("06-"+section)
                 m.settingsPath = [category]
                 try? await Task.sleep(nanoseconds:400_000_000)
             }

@@ -53,3 +53,7 @@ grep -Fx "Navigation test passed $SIMCTL_CHILD_MALAKT_NAVIGATION_RUN" "$result"
 test -s "$data/tmp/screen-08-preview.png"
 test -s "$data/tmp/screen-09.png"
 test -s "$data/tmp/screen-13-drafts.png"
+test -s "$data/tmp/screen-14-console.png"
+export LC_ALL=C
+sections=("$data"/tmp/screen-06-[A-Z]*.png)
+test "${#sections[@]}" -eq 34
