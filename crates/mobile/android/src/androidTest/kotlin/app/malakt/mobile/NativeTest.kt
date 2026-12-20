@@ -157,11 +157,14 @@ class NativeTest {
                 val shot=screen.copy(Bitmap.Config.ARGB_8888,false)
                 screen.recycle()
                 try {
-                    val colors=HashSet<Int>()
-                    for (y in shot.height/6 until shot.height*2/3 step 3) {
-                        for (x in shot.width/10 until shot.width*9/10 step 3) colors.add(shot.getPixel(x,y))
+                    fun hasText(top: Int, bottom: Int): Boolean {
+                        val colors=HashSet<Int>()
+                        for (y in top until bottom step 2) {
+                            for (x in shot.width/10 until shot.width*9/10 step 2) colors.add(shot.getPixel(x,y))
+                        }
+                        return colors.size>8
                     }
-                    colors.size>8
+                    hasText(shot.height/16,shot.height/6) && hasText(shot.height/5,shot.height*2/3)
                 } finally {
                     shot.recycle()
                 }

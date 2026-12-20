@@ -10,6 +10,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.zIndex
+import android.view.ViewOutlineProvider
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -42,17 +45,23 @@ fun DocumentPreview(document: JSONObject, close: ()->Unit) {
     Dialog(onDismissRequest=close,properties=DialogProperties(usePlatformDefaultWidth=false)) {
         Surface(Modifier.fillMaxSize()) {
             Column {
-                Row(Modifier.fillMaxWidth().padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically) {
-                    Text("プレビュー",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
-                    TextButton(onClick=close) { Text("プレビューを閉じる") }
-                }
-                Row(Modifier.fillMaxWidth().padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically) {
-                    Text("信頼できる文書のスクリプトを実行",Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
-                    Switch(scripts,{scripts=it})
+                Surface(Modifier.fillMaxWidth().zIndex(1f)) {
+                    Column {
+                        Row(Modifier.fillMaxWidth().padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically) {
+                            Text("プレビュー",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+                            TextButton(onClick=close) { Text("プレビューを閉じる") }
+                        }
+                        Row(Modifier.fillMaxWidth().padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically) {
+                            Text("信頼できる文書のスクリプトを実行",Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
+                            Switch(scripts,{scripts=it})
+                        }
+                    }
                 }
                 key(scripts) {
-                    AndroidView(modifier=Modifier.fillMaxSize(),factory={ctx ->
+                    AndroidView(modifier=Modifier.fillMaxWidth().weight(1f).clipToBounds(),factory={ctx ->
                         WebView(ctx).apply {
+                            outlineProvider=ViewOutlineProvider.BOUNDS
+                            clipToOutline=true
                             settings.allowFileAccess=false
                             settings.allowContentAccess=false
                             settings.blockNetworkLoads=true
