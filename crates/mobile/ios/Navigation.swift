@@ -150,14 +150,15 @@ struct Shortcuts: View {
     @ObservedObject var m:Mobile
     var body:some View {
         Group {
-            Button("新しいウィンドウ") { m.openWindow() }.keyboardShortcut("n")
-            Button("設定") { m.edit("settings") }.keyboardShortcut(",")
-            Button("戻る") { m.previous() }.keyboardShortcut("[")
-            Button("進む") { m.beginSwipe(back:false);m.finishSwipe(velocity:-900) }.keyboardShortcut("]")
-            Button("タスク") { m.navigate("tasks") }.keyboardShortcut("1")
-            Button("bot") { m.navigate("bots") }.keyboardShortcut("2")
-            Button("同期") { m.navigate("sync") }.keyboardShortcut("3")
-            Button("その他") { m.navigate("more") }.keyboardShortcut("4")
+            Button("新しいウィンドウ") { m.openWindow() }.keyboardShortcut(m.key("新しいウィンドウ"))
+            Button("設定") { m.edit("settings") }.keyboardShortcut(m.key("設定"))
+            Button("戻る") { m.previous() }.keyboardShortcut(m.key("戻る"))
+            Button("進む") { m.beginSwipe(back:false);m.finishSwipe(velocity:-900) }.keyboardShortcut(m.key("進む"))
+            Button("ターミナル") { m.go(Location(tab:"more",page:"ターミナル")) }.keyboardShortcut(m.key("ターミナル"))
+            Button("タスク") { m.navigate("tasks") }.keyboardShortcut(m.key("タスク"))
+            Button("bot") { m.navigate("bots") }.keyboardShortcut(m.key("bot"))
+            Button("同期") { m.navigate("sync") }.keyboardShortcut(m.key("同期"))
+            Button("その他") { m.navigate("more") }.keyboardShortcut(m.key("その他"))
         }.frame(width:0,height:0).opacity(0).accessibilityHidden(true)
     }
 }

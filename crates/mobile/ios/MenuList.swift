@@ -15,7 +15,7 @@ final class MenuController:UICollectionViewController {
         ("ワークスペース","folder"),("担当者","person.2"),("アーティファクト","doc.richtext"),
         ("タイマー","timer"),("通知","bell"),("定時タスク","calendar.badge.clock"),
         ("bot ルーティン","clock.arrow.circlepath"),("AI ルール","list.bullet.rectangle"),
-        ("インポートとエクスポート","archivebox")
+        ("ターミナル","terminal"),("インポートとエクスポート","archivebox")
     ]
 
     init(_ model:Mobile) {

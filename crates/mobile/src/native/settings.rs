@@ -52,7 +52,7 @@ pub(super) fn fields(s: &Store, f: &mut Form) -> Result<()> {
     f.flag(
         "WorkspaceAiIcon",
         "アイコンの自動選択",
-        s.workspace_prefs()?.ai_icon,
+        s.workspace_prefs()?.ai_icon && s.setting("mobile.icon.enabled")?.as_deref()==Some("1"),
     );
     f.choice(
         "DueFormat",
@@ -211,6 +211,7 @@ pub(super) fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
     }
     if changed("WorkspaceAiIcon") {
         s.set_workspace_pref(WorkspacePref::AiIcon(on("WorkspaceAiIcon")?))?;
+        s.set_setting("mobile.icon.enabled",on("WorkspaceAiIcon")?.then_some("1"))?;
     }
     if changed("AiEffort") {
         s.set_setting(

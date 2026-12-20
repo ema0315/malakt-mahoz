@@ -60,6 +60,7 @@ struct MobileRoot: View {
             switch route.tab {
             case "tasks","bots": Library(m:m,tab:route.tab)
             case "sync": SyncPanel(m:m)
+            case "more" where route.page == "ターミナル": ConsoleScreen(m:m)
             case "more" where route.page.isEmpty: MenuList(m:m)
             default: Tools(m:m,page:route.page,preview:preview)
             }
@@ -177,7 +178,13 @@ private struct Library: View {
     @ObservedObject var m: Mobile
     let tab: String
     @State private var search = ""
+    @State private var selected = ""
     private var tasks: Bool { tab == "tasks" }
+    private var look:Record { m.home.record("appearance") }
+    private var split:Bool { tasks && look.text("panel.overlay") == "0" }
+    private var three:Bool { look.text("mobile.columns") == "3" }
+    private var current:Record? { m.home.rows("tasks").first(where:{$0.selfID==selected}) ?? m.home.rows("tasks").first }
+
     private var spaces: [Record] { m.home.rows("workspaces") }
 
     private func chip(_ key: String, _ name: String) -> some View {
@@ -209,7 +216,7 @@ private struct Library: View {
                 HStack {
                     chip("","すべて")
                     chip("unfiled","未分類")
-                    ForEach(spaces,id:\.selfID) { chip($0.text("id"),$0.text("name")) }
+                    ForEach(spaces,id:\.selfID) { chip($0.text("id"),$0.text("badge")+$0.text("name")) }
                     Button { m.edit("workspace") } label: { Label("ワークスペース",systemImage:"plus") }
                         .buttonStyle(.bordered)
                 }
@@ -246,7 +253,10 @@ private struct Library: View {
             } else {
                 Image(systemName:"bubble.left.and.bubble.right").foregroundStyle(botColors[item.text("color")] ?? .orange)
             }
-            Button { m.edit(tasks ? "task" : "bot",item.text("id")) } label: {
+            Button {
+                if split { selected = item.selfID }
+                else { m.edit(tasks ? "task" : "bot",item.text("id")) }
+            } label: {
                 VStack(alignment:.leading,spacing:5) {
                     Text(item.text(tasks ? "title" : "name")).font(.headline).foregroundStyle(.primary)
                     Text(tasks ? meta.filter { !$0.isEmpty }.joined(separator:"  ·  ") : item.text("instructions"))
@@ -259,7 +269,58 @@ private struct Library: View {
         }.buttonStyle(.plain).padding(.vertical,["roomy":14.0,"compact":0.0][m.home.text("density")] ?? 6)
     }
 
-    var body: some View {
+    private var side:some View {
+        ScrollView {
+            VStack(alignment:.leading,spacing:12) {
+                Text("ワークスペース").font(.headline)
+                chip("","すべて")
+                chip("unfiled","未分類")
+                ForEach(spaces,id:\.selfID) { chip($0.selfID,$0.text("badge")+$0.text("name")) }
+                Button("追加") { m.edit("workspace") }
+            }
+        }.padding(10).frame(width:190).background(.thinMaterial)
+    }
+
+    @ViewBuilder private var detail:some View {
+        if let item = current {
+            VStack(alignment:.leading,spacing:10) {
+                ScrollView {
+                    VStack(alignment:.leading,spacing:10) {
+                        Text(item.text("title")).font(.title2.bold())
+                        Text([statuses[item.text("status")] ?? "",item.text("deadline"),item.text("percent")+"%"].filter{!$0.isEmpty}.joined(separator:"　")).font(.subheadline)
+                        Text(item.text("description")).textSelection(.enabled)
+                        Text(item.strings("labels").joined(separator:"　")).foregroundStyle(.secondary)
+                    }.frame(maxWidth:.infinity,alignment:.leading)
+                }
+                HStack {
+                    Button(item.text("status") == "completed" ? "再開" : "完了") { m.toggle(item) }.buttonStyle(.bordered)
+                    Spacer()
+                    Button("詳細を編集") { m.edit("task",item.selfID) }.buttonStyle(.borderedProminent)
+                }
+            }.padding(16).background(.regularMaterial,in:RoundedRectangle(cornerRadius:22)).padding(8)
+        }
+    }
+
+    var body:some View {
+        if split {
+            GeometryReader { proxy in
+                if proxy.size.width >= 680 {
+                    HStack(spacing:0) {
+                        if three && proxy.size.width >= 900 {side}
+                        results
+                        detail.frame(width:proxy.size.width*0.4)
+                    }
+                } else {
+                    VStack(spacing:0) {
+                        results
+                        if current != nil { detail.frame(height:proxy.size.height*0.37) }
+                    }
+                }
+            }
+        } else { results }
+    }
+
+    private var results: some View {
         List {
             if tasks { summary }
             else { Text("名前と指示は同期できます。記憶はこの端末に残ります。").font(.subheadline) }
@@ -269,6 +330,15 @@ private struct Library: View {
                 }
                 ForEach(m.home.rows(tab),id:\.selfID) { item in
                     row(item)
+                        .padding(look.text("list.cards") == "1" ? 10 : 0)
+                        .background {
+                            if split && current?.selfID == item.selfID {
+                                RoundedRectangle(cornerRadius:14).fill(Color.accentColor.opacity(0.14))
+                            } else if look.text("list.cards") == "1" {
+                                RoundedRectangle(cornerRadius:14).fill(.regularMaterial).shadow(color:.black.opacity(0.08),radius:3,y:2)
+                            }
+                        }
+                        .hoverEffect(.highlight)
                         .listRowBackground(m.home.record("appearance").text("panels.float") == "1" ? Color(uiColor:.secondarySystemGroupedBackground).opacity(0.76) : Color(uiColor:.secondarySystemGroupedBackground))
                         .listRowSeparator(m.home.record("appearance").text("list.cards") == "1" ? .hidden : .automatic)
                     if !tasks {
@@ -541,8 +611,9 @@ private struct Tools: View {
                     Button(row.text("badge")+row.text("name")) { m.edit(kind,row.text("id")) }
                 }
             case "タイマー": Clocks(m:m)
-            case "アーティファクト", "定時タスク", "bot ルーティン", "AI ルール":
-                let kind = ["アーティファクト":"artifact","定時タスク":"schedule","bot ルーティン":"routine"][page] ?? "rule"
+            case "最近の外部通知": IncomingList(m:m)
+            case "アーティファクト", "定時タスク", "bot ルーティン", "AI ルール", "外部通知のルール":
+                let kind = ["アーティファクト":"artifact","定時タスク":"schedule","bot ルーティン":"routine","外部通知のルール":"catch"][page] ?? "rule"
                 if kind == "routine" { Text(m.home.record("jobs").flag("auto") ? "アプリの使用中に実行します。結果は bot の会話から確認できます。" : "予定を確認して会話で実行します。自動送信はしません。").font(.footnote) }
                 if kind == "rule" { Text("送信するルールを会話で確認できます。").font(.footnote) }
                 Button(page + "を追加") { m.edit(kind) }
@@ -553,6 +624,7 @@ private struct Tools: View {
                             Text(row.text("detail")).font(.subheadline).foregroundStyle(.secondary)
                         }
                     }
+                    if kind == "catch" { RemoveFilter(m:m,id:row.selfID) }
                     if kind == "routine" {
                         Button("会話で実行") { m.conversation(row.text("bot"),routine:row.text("id")) }
                     }

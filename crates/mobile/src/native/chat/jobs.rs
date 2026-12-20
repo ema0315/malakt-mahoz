@@ -44,7 +44,11 @@ pub(in crate::native) fn jobs(s: &Store) -> malakt_core::Result<Value> {
         .unwrap_or(15)
         .clamp(1, 1440);
     Ok(
-        json!({"icon":s.workspace_prefs()?.ai_icon,"auto":yes("ai.auto_run")?,
+        json!({"icon":s.workspace_prefs()?.ai_icon && yes("mobile.icon.enabled")?,"auto":yes("ai.auto_run")?,
+        "os":yes("catch.os")?,"browser":yes("catch.browser")?,
+        "links":yes("ai.browser_links")?,"slack":yes("ai.slack_browser")?,
+        "ask":s.setting("mobile.download.ask")?.as_deref()!=Some("0"),
+        "pattern":s.setting("mobile.download.pattern")?,
         "watch":yes("ai.watch.enabled")?,"interval":interval,"shell":s.setting("mobile.ai.shell")?,
         "usage":s.setting("mobile.ai.usage_shell")?,"refresh":yes("mobile.update")?,
         "releases":format!("{}/releases",env!("CARGO_PKG_REPOSITORY"))}),

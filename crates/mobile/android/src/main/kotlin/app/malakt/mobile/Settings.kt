@@ -27,7 +27,7 @@ fun Settings(m:Mobile, source:JSONObject) {
     var page by remember(source) {mutableStateOf(pages.firstOrNull {lock && it.text("id")=="Security"})}
     var section by remember(source) {mutableStateOf(groups.firstOrNull {lock && it.text("id")=="Lock"})}
     DisposableEffect(section) {
-        m.sensitive=section?.text("id") in listOf("AccessKeys","AiModel")
+        m.sensitive=section?.text("id") in listOf("AccessKeys","AiModel","AiGithub")
         onDispose {m.sensitive=false}
     }
     var search by remember {mutableStateOf("")}
@@ -110,6 +110,7 @@ fun Settings(m:Mobile, source:JSONObject) {
                     } else {
                         when(selected.text("id")) {
                             "Lock" -> item {Text("起動、プロファイルの切り替え、バックグラウンド移行時にロックし、端末の画面ロックで解除します。")}
+                            "AiCatch" -> item {Text("OS の通知は、アクセスを許可して「最近の通知」で取得したときに読み取ります。ルールに合うものだけを最大100件保持します。AI に送る前に下書きを確認できます。")}
                             "AiGithub" -> item {Text("定期チェックはアプリの使用中に実行します。AI への指示を入力すると、新着の件名とリポジトリ名、指示と適用ルールを設定した AI に送ります。")}
                             "NewWorkspace" -> item {Text("アイコンの自動選択では、新しいワークスペースの名前を設定した AI に送ります。")}
                             "AiBehavior" -> item {Text("オート実行では、実行時刻を過ぎたルーティンの指示をアプリの使用中に送信します。自動処理を有効にすると、新しいタスクやコメント、メイン bot の指示と該当する AI ルールを設定した接続先へ送ります。")}
@@ -153,13 +154,13 @@ fun Settings(m:Mobile, source:JSONObject) {
                                 "CalDav" -> CalDavSettings(m)
                                 "BrowserData" -> ClearBrowser()
                                 "Calendar","Reminders" -> if(name=="期限の通知を予約") AlertButton(m,changed) else CalendarPanel(m,name)
-                                "Keys","PaneKeys" -> Text("戻る・進む　Alt + ← / →\n設定　Ctrl + ,\n新しいウィンドウ　Ctrl + N")
+                                "Keys","PaneKeys" -> BindingSettings(m,id=="PaneKeys")
                                 "Download0" -> Text("保存時に端末のファイル選択画面で指定できます。")
                                 else -> {
                                     val destination=mapOf("AiRules" to "AI ルール","AiSchedules" to "定時タスク","AiRoutines" to "bot ルーティン",
                                         "WorkspaceSettings" to "ワークスペース","People" to "担当者","NewWindow" to "new",
                                         "Timer" to "タイマー","Pomodoro" to "タイマー","Export" to "インポートとエクスポート",
-                                        "Import" to "インポートとエクスポート","Devices" to "sync","AiCatchRecent" to "通知","AiCatchRules" to "AI ルール")[id]
+                                        "Import" to "インポートとエクスポート","Devices" to "sync","AiCatchRecent" to "最近の外部通知","AiCatchRules" to "外部通知のルール")[id]
                                     if(destination==null) Text(name+"　PC 版で利用",style=MaterialTheme.typography.bodyMedium)
                                     else Button(onClick={visit(destination)}) {Text(name)}
                                 }

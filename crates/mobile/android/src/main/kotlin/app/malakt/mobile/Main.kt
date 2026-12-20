@@ -48,8 +48,7 @@ class Main : ComponentActivity() {
     override fun onKeyDown(keyCode:Int,event:android.view.KeyEvent):Boolean {
         if(!client.locked && client.form==null) {
             if(event.isAltPressed && keyCode in listOf(21,22)) { client.move(keyCode==21);return true }
-            if(event.isCtrlPressed && keyCode==android.view.KeyEvent.KEYCODE_N) { client.selectWindow();return true }
-            if(event.isCtrlPressed && keyCode==android.view.KeyEvent.KEYCODE_COMMA) { client.edit("settings");return true }
+            if(event.isCtrlPressed && client.shortcut(event.getUnicodeChar(0).toChar().lowercase())) return true
         }
         return super.onKeyDown(keyCode,event)
     }
@@ -106,6 +105,28 @@ fun pair(op: String) = JSONObject().put("op",op)
 
 class Mobile(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("profiles", 0)
+    var shortcuts by mutableStateOf(JSONObject(prefs.getString("shortcuts","{}")!!))
+    var paneAction by mutableStateOf("")
+    fun keyText(name:String)=shortcuts.text(name).ifEmpty {defaultKeys.getValue(name)}
+    fun bind(name:String,key:String){
+        shortcuts=if(name.isEmpty())JSONObject() else JSONObject(shortcuts.toString()).put(name,key)
+        prefs.edit().putString("shortcuts",shortcuts.toString()).apply()
+    }
+    fun shortcut(key:String):Boolean{
+        when(val name=defaultKeys.keys.firstOrNull {keyText(it)==key} ?:return false){
+            "新しいウィンドウ" -> selectWindow()
+            "設定" -> edit("settings")
+            "戻る" -> move(true)
+            "進む" -> move(false)
+            "タスク" -> navigate("tasks")
+            "bot" -> navigate("bots")
+            "同期" -> navigate("sync")
+            "その他" -> navigate("more")
+            "ターミナル" -> navigate("more",name)
+            else -> if(page=="ターミナル") paneAction=name else return false
+        }
+        return true
+    }
     private val files = app.filesDir
     private val cache = app.cacheDir
     private val resolver = app.contentResolver
@@ -314,6 +335,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         try {
             val values=if(command in setOf("watch","routine","icon")) connections.read(target)?.json() ?: JSONObject() else JSONObject()
             values.put("id",id)
+            if(command=="icon" && !values.has("endpoint")) return
             if(command=="watch") values.put("github",connections.read("github.$target")?.token ?: error("設定 → AI → GitHub で接続してください"))
             val result=send(native("job").put("command",command).put("values",values),target)
             if(locked || profile!=target) return
@@ -407,6 +429,13 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         openEditor(result)
     }
 
+    fun notificationDraft(id:String)=perform {
+        val result=send(native("incoming").put("command","draft").put("values",JSONObject().put("id",id)))
+        val draft=send(native("conversation").put("bot",result.text("bot")))
+        draft.getJSONObject("values").put("message",result.text("message"))
+        openEditor(draft)
+    }
+
     fun conversation(bot: String, id: String? = null, routine: String? = null) = perform {
         openEditor(send(native("conversation").put("bot",bot).put("id",id).put("routine",routine).put("workspace",workspace)))
     }
@@ -446,7 +475,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun organize(id:String,comment:Boolean,target:String)=viewModelScope.launch {
+    fun organize(id:String,comment:Boolean,target:String)=viewModelScope.launch {
         message="保存済み · "+home.text("mainBot")+" が処理中"
         try {
             val connection=connections.read(target) ?: error("設定 → AI → モデル で接続先を登録してください")

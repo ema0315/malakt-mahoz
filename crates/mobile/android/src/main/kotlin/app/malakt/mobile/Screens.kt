@@ -105,7 +105,7 @@ fun Dashboard(m: Mobile) {
                     }
                     if(m.message.isNotEmpty()) Row(verticalAlignment=Alignment.CenterVertically) {
                         Text(m.message,Modifier.weight(1f).padding(8.dp))
-                        TextButton(onClick={m.message=""}) {Text("閉じる")}
+                        TextButton(onClick={m.message=""}) {Text("案内を閉じる")}
                     }
                     NavigationBar {
                     titles.keys.forEachIndexed { i, id ->
@@ -163,10 +163,60 @@ private val content = Modifier.widthIn(max=700.dp).fillMaxWidth()
 private val spaced = Arrangement.spacedBy(12.dp)
 
 @Composable
-private fun Library(m: Mobile) {
+private fun Library(m:Mobile) {
+    val look=m.home.optJSONObject("appearance") ?: JSONObject()
+    val rows=m.home.rows("tasks")
+    val split=m.tab=="tasks" && look.text("panel.overlay")=="0"
+    var selected by remember(m.active,m.profile) {mutableStateOf("")}
+    val current=rows.find {it.text("id")==selected} ?: rows.firstOrNull()
+    if(!split || current==null) LibraryList(m,""){m.edit(if(m.tab=="tasks")"task" else "bot",it)}
+    else BoxWithConstraints(Modifier.fillMaxSize()) {
+        if(maxWidth>=680.dp) {
+            val three=look.text("mobile.columns")=="3" && maxWidth>=900.dp
+            Row(Modifier.fillMaxSize()) {
+                if(three) LazyColumn(Modifier.width(195.dp).padding(8.dp)) {
+                    item {Text("ワークスペース",style=MaterialTheme.typography.titleMedium)}
+                    item {TextButton(onClick={m.workspace="";m.refresh()}){Text("すべて")}}
+                    item {TextButton(onClick={m.workspace="unfiled";m.refresh()}){Text("未分類")}}
+                    items(m.home.rows("workspaces")){row->
+                        TextButton(onClick={m.workspace=row.text("id");m.refresh()}){Text(row.text("badge")+row.text("name"))}
+                    }
+                    item {TextButton(onClick={m.edit("workspace")}){Text("追加")}}
+                }
+                Box(Modifier.weight(1.35f)){LibraryList(m,current.text("id")){selected=it}}
+                InlineTask(m,current,Modifier.weight(1f).fillMaxHeight())
+            }
+        }else Column(Modifier.fillMaxSize()){
+            Box(Modifier.weight(1.6f)){LibraryList(m,current.text("id")){selected=it}}
+            InlineTask(m,current,Modifier.weight(1f).fillMaxWidth())
+        }
+    }
+}
+
+@Composable
+private fun InlineTask(m:Mobile,task:JSONObject,modifier:Modifier) {
+    Surface(modifier.padding(8.dp),shape=RoundedCornerShape(22.dp),tonalElevation=4.dp) {
+        Column(Modifier.padding(14.dp)) {
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                Text(task.text("title"),style=MaterialTheme.typography.titleLarge)
+                Text(listOf(status[task.text("status")].orEmpty(),task.text("deadline"),task.text("percent")+"%").filter {it.isNotEmpty()}.joinToString("  ·  "))
+                SelectionContainer {Text(task.text("description"))}
+                Text(task.strings("labels").joinToString("  ·  "))
+            }
+            Row {
+                OutlinedButton(onClick={m.toggle(task)}){Text(if(task.text("status")=="completed")"再開" else "完了")}
+                Spacer(Modifier.weight(1f))
+                Button(onClick={m.edit("task",task.text("id"))}) { Text("詳細を編集") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryList(m: Mobile,selected:String,open:(String)->Unit) {
     val tasks = m.tab=="tasks"
     val rows = m.home.rows(m.tab)
-    val spaces = m.home.rows("workspaces").associate { it.text("id") to it.text("name") }
+    val spaces = m.home.rows("workspaces").associate { it.text("id") to it.text("badge")+it.text("name") }
     val gap = when (m.home.text("density")) { "compact"->4.dp; "roomy"->18.dp; else->10.dp }
     val list=rememberLazyListState()
     LaunchedEffect(m.workspace,m.query,m.order,m.filter) { list.scrollToItem(0) }
@@ -212,8 +262,13 @@ private fun Library(m: Mobile) {
         if (rows.isEmpty()) item { Text("該当する項目がありません",Modifier.padding(24.dp)) }
         items(rows,key={it.text("id")}) { row ->
             val done=row.text("status")=="completed"
-            Card(onClick={m.edit(if(tasks)"task" else "bot",row.text("id"))},
-                colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)) {
+            val look=m.home.optJSONObject("appearance")
+            val cards=look?.text("list.cards")=="1"
+            val fill=if(selected==row.text("id"))MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface.copy(alpha=if(look?.text("panels.float")=="1")0.78f else 1f)
+            Card(onClick={open(row.text("id"))},
+                shape=RoundedCornerShape(if(cards)18.dp else 6.dp),
+                elevation=CardDefaults.cardElevation(defaultElevation=if(cards)4.dp else 0.dp),
+                colors=CardDefaults.cardColors(containerColor=fill)) {
                 Row(Modifier.fillMaxWidth().padding(8.dp,gap),verticalAlignment=Alignment.CenterVertically) {
                     if(tasks) Checkbox(done,{m.toggle(row)},Modifier.testTag("complete"))
                     else Icon(Icons.Default.AccountBox,null,Modifier.padding(10.dp),tint=botColors[row.text("color")] ?: accent)
@@ -353,6 +408,7 @@ private fun Editor(m: Mobile, form: JSONObject) {
 
 @Composable
 private fun Tools(m: Mobile) {
+    if(m.page=="ターミナル"){ ConsoleScreen(m);return }
     val reader=rememberLauncherForActivityResult(OpenDocument()) { it?.let { m.importFile(it,null) } }
     val writer=rememberLauncherForActivityResult(CreateDocument("application/zip")) { it?.let { m.exportFile(it,null) } }
     LazyColumn(modifier=content,verticalArrangement=spaced,contentPadding=PaddingValues(16.dp)) {
@@ -360,7 +416,7 @@ private fun Tools(m: Mobile) {
             "" -> {
                 item { Button(onClick={m.edit("settings")},modifier=Modifier.fillMaxWidth().testTag("settings")) { Text("設定") } }
                 item { OutlinedButton(onClick={m.edit("stats")},modifier=Modifier.fillMaxWidth()) {Text("統計")} }
-                items(listOf("プロファイル","ワークスペース","担当者","アーティファクト","タイマー","通知","定時タスク","bot ルーティン","AI ルール","インポートとエクスポート")) { name ->
+                items(listOf("プロファイル","ワークスペース","担当者","アーティファクト","タイマー","通知","定時タスク","bot ルーティン","AI ルール","ターミナル","インポートとエクスポート")) { name ->
                     Card(onClick={m.navigate("more",name)},colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)) {
                         ListItem(headlineContent={Text(name)},trailingContent={Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight,null)})
                     }
@@ -386,11 +442,13 @@ private fun Tools(m: Mobile) {
                     OutlinedButton(onClick={m.edit(kind,row.text("id"))},modifier=Modifier.fillMaxWidth()) {Text(row.text("badge")+row.text("name"))}
                 }
             }
-            "アーティファクト","定時タスク","bot ルーティン","AI ルール" -> {
+            "最近の外部通知" -> item { IncomingList(m) }
+            "アーティファクト","定時タスク","bot ルーティン","AI ルール","外部通知のルール" -> {
                 val kind=when(m.page) {
                     "アーティファクト" -> "artifact"
                     "定時タスク" -> "schedule"
                     "bot ルーティン" -> "routine"
+                    "外部通知のルール" -> "catch"
                     else -> "rule"
                 }
                 item {
@@ -401,6 +459,7 @@ private fun Tools(m: Mobile) {
                 items(m.home.rows(kind),key={it.text("id")}) { row ->
                     Card(onClick={m.edit(kind,row.text("id"))}) {
                         ListItem(headlineContent={Text(row.text("name"))},supportingContent={Text(row.text("detail"))})
+                        if(kind=="catch") RemoveFilter(m,row.text("id"))
                         if(kind=="routine") TextButton(onClick={m.conversation(row.text("bot"),routine=row.text("id"))}) {Text("会話で実行")}
                     }
                 }

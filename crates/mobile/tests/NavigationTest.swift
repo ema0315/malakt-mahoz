@@ -343,6 +343,10 @@ enum NavigationTest {
             let end = try await m.send("native",["action":"account","command":"cancel"])
             guard !end.flag("pending") else { fail() }
             print("Account login start and cancel passed")
+            let result = try await m.send("native",["action":"console","line":"tasks | grep 名前はまだ無い。 | count"])
+            guard result.text("output") == "1" else { fail() }
+            m.go(Location(tab:"more",page:"ターミナル"))
+            await capture("14-console")
         } catch {
             print(error.localizedDescription)
             fail()

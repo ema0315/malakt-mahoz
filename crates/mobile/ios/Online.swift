@@ -25,6 +25,7 @@ extension Mobile {
             if ["watch","routine","icon"].contains(command),let config = try AIConnection.read(target) {
                 fields.merge(config.values) { _,new in new }
             }
+            if command == "icon" && fields["endpoint"] == nil { return }
             if command == "watch" {
                 guard let account = try AIConnection.read("github."+target) else { throw Failure(message:"設定 → AI → GitHub で接続してください") }
                 fields["github"] = account.token

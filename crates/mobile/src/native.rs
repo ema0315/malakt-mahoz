@@ -2,7 +2,9 @@ mod appearance;
 mod automation;
 mod caldav;
 mod chat;
+mod console;
 mod documents;
+mod incoming;
 mod settings;
 use malakt_core::{
     alert,
@@ -25,6 +27,11 @@ type Values = BTreeMap<String, String>;
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Action {
     Alerts,
+    Incoming {
+        command: String,
+        #[serde(default)]
+        values: Values,
+    },
     Account {
         command: String,
         #[serde(default)]
@@ -47,8 +54,7 @@ pub enum Action {
         epoch: Option<u64>,
     },
     Console {
-        name: String,
-        args: Value,
+        line: String,
     },
     Caldav {
         command: String,
@@ -153,6 +159,7 @@ pub enum Kind {
     Schedule,
     Routine,
     Rule,
+    Catch,
 }
 
 fn invalid(message: &str) -> Error {
@@ -176,10 +183,11 @@ impl Action {
                 fixed,
                 epoch,
             } => crate::mcp::manage(s, &command, port, fixed, epoch)?,
-            Self::Console { name, args } => json!({"output":crate::mcp::execute(s,&name,&args)?}),
+            Self::Console { line } => console::run(s, &line)?,
             Self::Plugin { command, values } => crate::plugins::manage(s, &command, values)?,
             Self::Job { command, values } => chat::job(s, &command, values)?,
             Self::Account { command, secret } => crate::account::handle(s, &command, secret)?,
+            Self::Incoming { command, values } => incoming::run(s, &command, &values)?,
             Self::Alerts => {
                 let now = now_ms() / 1000;
                 let hidden = lock::locked_notices(s)? == lock::LockedNotices::Hidden;
@@ -342,7 +350,7 @@ impl Action {
                     })
                     .collect::<Vec<_>>();
                 json!({"artifact":documents::list(s)?,"chats":chat::list(s)?,"schedule":schedules,"routine":routines,"rule":rules,"tasks":rows,"bots":bots,"workspaces":spaces,"people":people,"notices":notices,
-                    "jobs":chat::jobs(s)?,"autoLock":lock::auto_after(s)?,"arrange":s.setting("ai.arrange")?.as_deref()==Some("1"),"track":s.setting("ai.track")?.as_deref()==Some("1"),"mainBot":s.main_ai_bot()?.name,"total":total,"completed":completed,"appearance":appearance::home(s)?,"theme":s.setting("theme")?.unwrap_or_else(||"system".into()),
+                    "jobs":chat::jobs(s)?,"catch":incoming::rules(s)?,"caught":incoming::list(s)?,"autoLock":lock::auto_after(s)?,"arrange":s.setting("ai.arrange")?.as_deref()==Some("1"),"track":s.setting("ai.track")?.as_deref()==Some("1"),"mainBot":s.main_ai_bot()?.name,"total":total,"completed":completed,"appearance":appearance::home(s)?,"theme":s.setting("theme")?.unwrap_or_else(||"system".into()),
                     "density":s.setting("density")?.unwrap_or_else(||"standard".into())})
             }
             Self::Edit {
@@ -568,6 +576,7 @@ fn form(
         Kind::Schedule => "定時タスク",
         Kind::Routine => "bot ルーティン",
         Kind::Rule => "AI ルール",
+        Kind::Catch => "外部通知のルール",
     };
     let suffix = if matches!(kind, Kind::Settings | Kind::Focus | Kind::Stats) {
         ""
@@ -1016,6 +1025,7 @@ fn form(
                     .collect(),
             );
         }
+        Kind::Catch => incoming::fields(s, id, &mut f)?,
         Kind::Schedule | Kind::Routine | Kind::Rule => {
             f.automation(s, id, workspace, spaces(None)?)?
         }
@@ -1119,6 +1129,7 @@ fn save(s: &mut Store, kind: Kind, id: Option<&str>, v: Values) -> Result<String
             .transpose()
     };
     match kind {
+        Kind::Catch => return incoming::save(s, id, &v),
         Kind::Schedule | Kind::Routine | Kind::Rule => return automation::save(s, kind, id, &v),
         Kind::Stats => return Err(invalid("統計は読み取り専用です")),
         Kind::Artifact => return documents::save(s, id, &v),

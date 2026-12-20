@@ -152,19 +152,11 @@ struct SettingsScreen: View {
         case "AutoUpdate": NavigationLink(name) { OnlineSettings(m:m,github:false) }
         case "McpHttp": NavigationLink(name) { HTTPSettings(m:m) }
         case "McpKeys","McpKeyless": NavigationLink(name) { AccessPanel(m:m,keyless:id=="McpKeyless") }
-        case "Keys","PaneKeys": NavigationLink(name) {
-            List {
-                LabeledContent("新しいウィンドウ",value:"⌘ N")
-                LabeledContent("設定",value:"⌘ ,")
-                LabeledContent("戻る",value:"⌘ [")
-                LabeledContent("進む",value:"⌘ ]")
-                LabeledContent("タブの移動",value:"⌘ 1 ～ 4")
-            }.navigationTitle(name)
-        }
+        case "Keys","PaneKeys": NavigationLink(name) { BindingSettings(m:m,panes:id=="PaneKeys").navigationTitle(name) }
         case "BrowserData": Button("ブラウザのデータを消去",role:.destructive) { confirmClear = true }
         case "AiService","AiCustom","AiServer","AiKey","AiModel": EmptyView()
-        case "AiCatchRecent": Button(name) { visit("通知") }
-        case "AiCatchRules": Button(name) { visit("AI ルール") }
+        case "AiCatchRecent": Button(name) { visit("最近の外部通知") }
+        case "AiCatchRules": Button(name) { visit("外部通知のルール") }
         case "Download0": Text("ダウンロードの保存先は共有画面の「ファイルに保存」で選びます。")
         default: LabeledContent(name,value:"PC 版で利用").foregroundStyle(.secondary)
         }
@@ -198,6 +190,7 @@ struct SettingsScreen: View {
             Section {
                 Text((m.profiles[m.profile] ?? "")+"  /  "+group.text("name")).font(.caption).foregroundStyle(.secondary)
                 if key == "AiBehavior" { Text("自動処理を有効にすると、新しいタスクやコメント、メイン bot の指示と該当する AI ルールを設定した接続先へ送ります。").font(.footnote) }
+                if key == "AiCatch" { Text("保存後に「最近の通知」で取得します。iOS では、このアプリに届いた通知が対象です。パターンに合うものだけを最大100件保持します。AI に送る前に下書きを確認できます。").font(.footnote) }
                 if key == "AiGithub" { Text("定期チェックはアプリの使用中に実行します。AI への指示を入力すると、新着の件名とリポジトリ名、指示と適用ルールを設定した AI に送ります。").font(.footnote) }
                 if key == "AiBehavior" { Text("オート実行では、実行時刻を過ぎたルーティンの指示をアプリの使用中に送信します。").font(.footnote) }
                 if key == "NewWorkspace" { Text("アイコンの自動選択では、新しいワークスペースの名前を設定した AI に送ります。").font(.footnote) }

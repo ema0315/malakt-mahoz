@@ -33,6 +33,7 @@ struct Failure: LocalizedError {
 final class Mobile: ObservableObject {
     private let queue = DispatchQueue(label: "mobile.store")
     let prefs = UserDefaults.standard
+    @Published var shortcuts:[String:String] = UserDefaults.standard.dictionary(forKey:"shortcuts") as? [String:String] ?? [:] { didSet { prefs.set(shortcuts,forKey:"shortcuts") } }
     @Published var windows = [WorkWindow()]
     @Published var active = 0
     @Published var sidebar = false { didSet { updateBar() } }
@@ -204,6 +205,17 @@ final class Mobile: ObservableObject {
         }
     }
 
+    func notificationDraft(_ id:String) {
+        perform { [self] in
+            let result = try await send("native",["action":"incoming","command":"draft","values":["id":id]])
+            var open = try await send("native",["action":"conversation","bot":result.text("bot")])
+            var values = open.record("values")
+            values["message"] = result.text("message")
+            open["values"] = values
+            form = EditForm(source:open)
+        }
+    }
+
     func conversation(_ bot: String, id: String? = nil, routine: String? = nil) {
         perform { [self] in
             var fields: Record = ["action":"conversation","bot":bot,"workspace":workspace]
@@ -251,7 +263,7 @@ final class Mobile: ObservableObject {
         }
     }
 
-    private func organize(_ id:String, comment:Bool, target:String) async {
+    func organize(_ id:String, comment:Bool, target:String) async {
         guard profile == target else { return }
         message = "保存済み · " + home.text("mainBot") + " が処理中"
         do {

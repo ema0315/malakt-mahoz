@@ -1,0 +1,134 @@
+use super::{chat, documents, Scope, Store, TaskFilter, Value};
+use anyhow::{ensure, Result};
+use serde_json::json;
+
+const HELP:&str="tasks　タスク一覧\nshow ID　タスクの詳細\nadd タイトル　タスクを追加\nspaces　ワークスペース\npeople　担当者\nfiles　アーティファクト\ncat ID　本文を表示\nusage　端末内の会話数と返信数\ntools　利用できるツール\nツール名 JSON　任意のツールの実行\nclear　画面を消去\n出力の絞り込み　| grep 検索語　| head 件数　| count";
+
+pub(super) fn run(s: &mut Store, line: &str) -> Result<Value> {
+    ensure!(line.len() <= 16384, "コマンドが長すぎます");
+    let mut parts = line.trim().split(" | ");
+    let command = parts.next().unwrap_or_default();
+    let (name, rest) = command.split_once(' ').unwrap_or((command, ""));
+    let rest = rest.trim();
+    let mut created = String::new();
+    let mut changed = false;
+    let mut text = match name {
+        "help" | "" => HELP.to_owned(),
+        "tasks" | "ls" => s
+            .tasks(Scope::All, &TaskFilter::default())?
+            .iter()
+            .map(|t| format!("{}  {}  {}", t.id, t.status.label(), t.title))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        "spaces" => s
+            .workspaces()?
+            .iter()
+            .map(|w| format!("{}  {}", w.id, w.name))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        "people" => s
+            .people()?
+            .iter()
+            .map(|w| format!("{}  {}", w.id, w.name))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        "files" => documents::list(s)?
+            .iter()
+            .map(|a| {
+                format!(
+                    "{}  {}",
+                    a["id"].as_str().unwrap_or_default(),
+                    a["name"].as_str().unwrap_or_default()
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        "cat" => s.artifact(rest)?.body,
+        "show" => serde_json::to_string_pretty(&s.task(rest)?)?,
+        "usage" => {
+            let chats = chat::list(s)?;
+            let mut replies = 0;
+            for c in &chats {
+                if let Some(raw) =
+                    s.setting(&format!("ai.chat.{}", c["id"].as_str().unwrap_or_default()))?
+                {
+                    let v: Value = serde_json::from_str(&raw)?;
+                    replies += v["items"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter(|m| m["k"] == "assistant")
+                        .count();
+                }
+            }
+            format!("この端末の会話 {} 件　返信 {} 件", chats.len(), replies)
+        }
+        _ => {
+            let (tool, params) = match name {
+                "add" => ("create_task", json!({"title":rest})),
+                "tools" => ("help", json!({})),
+                _ => (
+                    name,
+                    if rest.is_empty() {
+                        json!({})
+                    } else {
+                        serde_json::from_str(rest)?
+                    },
+                ),
+            };
+            changed = !(tool.starts_with("get_") || tool.starts_with("list_") || tool == "help");
+            ensure!(
+                !changed || parts.clone().next().is_none(),
+                "変更するコマンドは単独で実行してください"
+            );
+            let out = crate::mcp::execute(s, tool, &params)?;
+            if tool == "create_task" {
+                created = out["id"].as_str().unwrap_or_default().into();
+            }
+            serde_json::to_string_pretty(&out)?
+        }
+    };
+    for part in parts {
+        let (op, arg) = part.split_once(' ').unwrap_or((part, ""));
+        text = match op {
+            "count" => text.lines().count().to_string(),
+            "grep" => text
+                .lines()
+                .filter(|l| l.contains(arg))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            "head" => text
+                .lines()
+                .take(arg.parse().unwrap_or(10))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            _ => anyhow::bail!("絞り込みは grep、head、count が使えます"),
+        };
+    }
+    if text.len() > 200_000 {
+        text.truncate(text.floor_char_boundary(200_000));
+        text.push_str("\n…");
+    }
+    Ok(json!({"output":text,"changed":changed,"created":created}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn console_shares_the_profile_and_rejects_unknown_programs() {
+        let mut s = Store::open_in_memory().unwrap();
+        let reply = run(&mut s, "add 9x7ztq").unwrap();
+        assert_eq!(
+            s.task(reply["created"].as_str().unwrap()).unwrap().title,
+            "9x7ztq"
+        );
+        assert_eq!(
+            run(&mut s, "tasks | grep 9x7ztq | count").unwrap()["output"],
+            "1"
+        );
+        assert!(run(&mut s, "add f6vv89 | k68vr2").is_err());
+        assert!(run(&mut s, "e7ub42").is_err());
+        assert_eq!(s.all_tasks().unwrap().len(), 1);
+    }
+}

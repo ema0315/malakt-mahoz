@@ -745,3 +745,39 @@ fn installed_wasm_reads_real_mobile_tasks_and_runs_all_four_exports() {
         }
     }
 }
+
+#[test]
+fn external_notifications_respect_filters_and_only_prepare_a_draft() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut m = Client::open(dir.path().join("w7a4ss")).unwrap();
+    let id = save(
+        &mut m,
+        "catch",
+        None,
+        json!({"name":"cm58rr","app":"c77xj9","text":"d4v4w5","skip":"s8qk4r","enabled":"true","prompt":"g6k2he"}),
+    );
+    let capture = json!({"action":"incoming","command":"capture","values":{"source":"browser","app":"c77xj9","title":"d4v4w5","body":"p34p7s"}});
+    assert_eq!(send(&mut m, capture.clone())["changed"], false);
+    save(&mut m, "settings", None, json!({"AiCatchBrowser":"true"}));
+    let mut excluded = capture.clone();
+    excluded["values"]["body"] = json!("s8qk4r");
+    assert_eq!(send(&mut m, excluded)["changed"], false);
+    assert_eq!(send(&mut m, capture.clone())["changed"], true);
+    let again = send(&mut m, capture);
+    assert_eq!(again["changed"], false);
+    let key = &again["items"][0]["id"];
+    let draft = send(
+        &mut m,
+        json!({"action":"incoming","command":"draft","values":{"id":key}}),
+    );
+    assert!(draft["message"].as_str().unwrap().contains("g6k2he"));
+    let done = send(
+        &mut m,
+        json!({"action":"incoming","command":"dismiss","values":{"id":key}}),
+    );
+    assert_eq!(done["items"], json!([]));
+    send(
+        &mut m,
+        json!({"action":"incoming","command":"remove","values":{"id":id}}),
+    );
+}
