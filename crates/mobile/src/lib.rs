@@ -72,6 +72,15 @@ fn bot(b: &malakt_core::bots::AiBot) -> Value {
     json!({"id":b.id,"name":b.name,"instructions":b.instructions})
 }
 
+fn check_original(current: Value, original: Option<Value>) -> malakt_core::Result<()> {
+    if Some(current) != original {
+        return Err(malakt_core::Error::Invalid(
+            "別の場所で変更されました。開き直してください".into(),
+        ));
+    }
+    Ok(())
+}
+
 impl Client {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         Ok(Self {
@@ -109,17 +118,16 @@ impl Client {
                 original,
             } => {
                 if let Some(id) = id {
-                    let old = s.task(&id)?;
-                    ensure!(
-                        Some(task(&old)) == original,
-                        "別の場所で変更されました。開き直してください"
-                    );
-                    let mut draft = TaskDraft::from(&old);
-                    draft.title = title;
-                    draft.description = description;
-                    draft.status = status;
-                    draft.due = due;
-                    s.update_task(&id, &draft)?;
+                    lock::write_while_unlocked(s, |s| {
+                        let old = s.task(&id)?;
+                        check_original(task(&old), original)?;
+                        let mut draft = TaskDraft::from(&old);
+                        draft.title = title;
+                        draft.description = description;
+                        draft.status = status;
+                        draft.due = due;
+                        s.update_task(&id, &draft)
+                    })?;
                 } else {
                     s.create_task(
                         workspace.as_deref(),
@@ -140,18 +148,17 @@ impl Client {
                 original,
             } => {
                 if let Some(id) = id {
-                    ensure!(
-                        Some(bot(&s.ai_bot(&id)?)) == original,
-                        "別の場所で変更されました。開き直してください"
-                    );
-                    s.update_ai_bot(
-                        &id,
-                        &BotPatch {
-                            name: Some(name),
-                            instructions: Some(instructions),
-                            ..Default::default()
-                        },
-                    )?;
+                    lock::write_while_unlocked(s, |s| {
+                        check_original(bot(&s.ai_bot(&id)?), original)?;
+                        s.update_ai_bot(
+                            &id,
+                            &BotPatch {
+                                name: Some(name),
+                                instructions: Some(instructions),
+                                ..Default::default()
+                            },
+                        )
+                    })?;
                 } else {
                     s.create_ai_bot(&name, &instructions)?;
                 }

@@ -160,3 +160,130 @@ fn concurrent_fields_merge_and_overlaps_require_an_explicit_choice() {
     assert!(pending.apply(&mut b, &[]).is_err());
     assert_eq!(b.task(&id).unwrap().title, "w9t8i3");
 }
+
+#[test]
+fn syncing_the_primary_workspace_preserves_local_memberships() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("v9km2gt");
+    let mut pc = Store::open(&path).unwrap();
+    let mut phone = Store::open_in_memory().unwrap();
+    let home = pc.create_workspace(None, "f73kyp").unwrap().id;
+    let second = pc.create_workspace(None, "xb8f3q").unwrap().id;
+    let third = pc.create_workspace(None, "zh52wk").unwrap().id;
+    let id = pc
+        .create_task(Some(&home), &TaskDraft::titled("nv2fg9"))
+        .unwrap()
+        .id;
+    pc.link_task(&id, &second).unwrap();
+    let before = pc.link_task(&id, &third).unwrap().linked_workspace_ids;
+    let sync = |from: &mut Store, to: &mut Store| {
+        let incoming = from.peer_packet(Selection::Tasks).unwrap();
+        to.peer_packet(Selection::Tasks)
+            .unwrap()
+            .review(incoming)
+            .unwrap()
+            .apply(to, &[])
+            .unwrap();
+    };
+    sync(&mut pc, &mut phone);
+    assert!(phone.task(&id).unwrap().linked_workspace_ids.is_empty());
+    phone.move_task(&id, None).unwrap();
+    sync(&mut phone, &mut pc);
+    drop(pc);
+    let mut pc = Store::open(&path).unwrap();
+    let task = pc.task(&id).unwrap();
+    assert_eq!(task.workspace_id, None);
+    assert_eq!(task.linked_workspace_ids, before);
+    phone.move_task(&id, Some(&second)).unwrap();
+    sync(&mut phone, &mut pc);
+    let task = pc.task(&id).unwrap();
+    assert_eq!(task.workspace_id, Some(second));
+    assert_eq!(task.linked_workspace_ids, [third]);
+}
+
+#[test]
+fn a_retried_task_edit_keeps_desktop_priority_and_assignees() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("ps8k4a");
+    let mut pc = Store::open(&path).unwrap();
+    let id = pc
+        .create_task(None, &TaskDraft::titled("x6uh45"))
+        .unwrap()
+        .id;
+    let mut client = Client::open(&path).unwrap();
+    let read = |c: &mut Client| call(c, json!({"op":"list"}))["tasks"][0].clone();
+    let edit = |original: Value| {
+        json!({"op":"task","id":id,"original":original,
+        "title":"8d4hgf","description":"","status":"needs_action"})
+    };
+    let original = read(&mut client);
+    let current = pc.update_task(&id, &TaskDraft::titled("w8w7jg")).unwrap();
+    let response: Value = serde_json::from_str(&client.call(&edit(original).to_string())).unwrap();
+    assert!(response["error"]
+        .as_str()
+        .unwrap()
+        .contains("開き直してください"));
+    assert_eq!(pc.task(&id).unwrap(), current);
+    let refreshed = read(&mut client);
+    let person = pc.create_person("vj7t2p", false).unwrap().id;
+    let draft = TaskDraft {
+        priority: 3,
+        assignee_ids: vec![person.clone()],
+        ..TaskDraft::from(&current)
+    };
+    pc.update_task(&id, &draft).unwrap();
+    call(&mut client, edit(refreshed));
+    drop(client);
+    drop(pc);
+    let saved = Store::open(path).unwrap().task(&id).unwrap();
+    assert_eq!(saved.title, "8d4hgf");
+    assert_eq!(saved.priority, 3);
+    assert_eq!(saved.assignee_ids, [person]);
+}
+
+#[test]
+fn bot_edits_recheck_instructions_and_keep_private_memory() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("xm75h2");
+    let mut pc = Store::open(&path).unwrap();
+    let id = pc.create_ai_bot("bc7x5a", "qa2ktr").unwrap().id;
+    let mut client = Client::open(&path).unwrap();
+    let read = |c: &mut Client| {
+        call(c, json!({"op":"list"}))["bots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b["id"] == id)
+            .unwrap()
+            .clone()
+    };
+    let edit = |original: Value| {
+        json!({"op":"bot","id":id,"original":original,
+        "name":"d85gne","instructions":"42fugk"})
+    };
+    let original = read(&mut client);
+    let current = pc
+        .update_ai_bot(
+            &id,
+            &BotPatch {
+                instructions: Some("rw2xz8".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let response: Value = serde_json::from_str(&client.call(&edit(original).to_string())).unwrap();
+    assert!(response["error"]
+        .as_str()
+        .unwrap()
+        .contains("開き直してください"));
+    assert_eq!(pc.ai_bot(&id).unwrap(), current);
+    let refreshed = read(&mut client);
+    pc.remember_ai_bot(&id, "r8me5u").unwrap();
+    call(&mut client, edit(refreshed));
+    drop(client);
+    drop(pc);
+    let saved = Store::open(path).unwrap().ai_bot(&id).unwrap();
+    assert_eq!(saved.name, "d85gne");
+    assert_eq!(saved.instructions, "42fugk");
+    assert_eq!(saved.memory, "r8me5u");
+}
