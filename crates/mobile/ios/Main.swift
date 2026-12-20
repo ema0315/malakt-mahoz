@@ -41,6 +41,13 @@ final class Mobile: ObservableObject {
     @Published var progress: CGFloat = 0
     @Published var movingBack = true
     @Published var settling = false
+    #if NAVIGATION_TEST
+    var displayedSetting = ""
+    #endif
+    @Published var settingsPath: [String] = []
+    var interrupted: ResumeDraft?
+    var pendingValues: [String:String] = [:]
+    var authenticating = false
     @Published var draft: ResumeDraft?
     @Published var message = ""
     @Published var profiles: [String: String]
@@ -48,7 +55,13 @@ final class Mobile: ObservableObject {
     @Published var home = Record()
     @Published var tab = "tasks" { didSet { updateBar() } }
     @Published var page = ""
-    @Published var form: EditForm? { didSet { updateBar() } }
+    @Published var form: EditForm? { didSet {
+        if form?.id != oldValue?.id {
+            pendingValues = [:]
+            if form?.source.text("kind") == "settings" && interrupted?.edit.id != form?.id { settingsPath = [] }
+        }
+        updateBar()
+    } }
     @Published var busy = false
     @Published var error = ""
     @Published var query = ""
@@ -77,6 +90,7 @@ final class Mobile: ObservableObject {
         names["data"] = "標準"
         profiles = names
         profile = prefs.string(forKey: "current") ?? "data"
+        locked = prefs.bool(forKey:"lock."+profile)
     }
 
     func updateBar() {
@@ -106,7 +120,7 @@ final class Mobile: ObservableObject {
     }
 
     private func perform(_ block: @escaping @MainActor () async throws -> Void) {
-        guard !busy else { return }
+        guard !busy, !locked else { return }
         busy = true
         error = ""
         Task {
@@ -126,8 +140,9 @@ final class Mobile: ObservableObject {
     }
 
     private func show(_ snapshot: Record) {
+        let timeoutChanged = home.text("autoLock") != snapshot.text("autoLock")
         home = snapshot
-        (window as? WorkScreen)?.resetTimer()
+        if timeoutChanged { (window as? WorkScreen)?.resetTimer() }
         navigation?.applyTint(UIColor(hex: (snapshot["appearance"] as? Record)?.text("accent") ?? ""))
         switch home.text("theme") {
         case "dark": window?.overrideUserInterfaceStyle = .dark
@@ -191,6 +206,7 @@ final class Mobile: ObservableObject {
             fields["id"] = edit.source["id"]
             let result = try await send("native", fields)
             if kind == "workspace" && tab == "tasks" { workspace = result.text("id") }
+            if interrupted?.edit.id == edit.id { interrupted = nil }
             if draft?.edit.id == edit.id { draft = nil }
             form = nil
             try await load()
@@ -254,6 +270,7 @@ final class Mobile: ObservableObject {
         prefs.set(profiles, forKey:"profiles")
         prefs.set(key, forKey:"current")
         draft = nil
+        interrupted = nil
         message = ""
         active = 0
         windows = [WorkWindow()]
@@ -267,6 +284,7 @@ final class Mobile: ObservableObject {
         page = ""
         tab = "tasks"
         show(snapshot)
+        (window as? WorkScreen)?.resetTimer()
     }
 
     func choose(_ key: String?, _ name: String) {
@@ -474,6 +492,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func sceneDidEnterBackground(_ scene: UIScene) {
         model.cancel()
         model.checkLock()
-        if model.form?.source.text("kind") == "chat" { model.form = nil }
+        if model.form?.source.text("kind") == "chat" { model.pendingValues["token"] = "" }
     }
 }

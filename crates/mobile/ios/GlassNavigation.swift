@@ -40,6 +40,7 @@ final class GlassNavigation: NSObject, UIGestureRecognizerDelegate {
     }
 
     func applyTint(_ color: UIColor?) {
+        guard tint != color else {return}
         tint = color
         var style = add.configuration
         style?.baseBackgroundColor = color ?? UIColor(red:1, green:0.57, blue:0.24, alpha:1)

@@ -62,38 +62,61 @@ extension Mobile {
 
     func checkLock() {
         if prefs.bool(forKey:"lock."+profile) {
+            locked = true
+            sidebar = false
+            if let edit = form {
+                var fields = pendingValues.isEmpty ? edit.values : pendingValues
+                if edit.source.text("kind") == "chat" { fields["token"] = "" }
+                interrupted = ResumeDraft(edit:edit,values:fields)
+            }
             form = nil
             transfer = nil
             preview = nil
             cancel()
-            locked = true
-            navigation?.update("editing")
+            error = ""
         }
     }
 
     func authenticate(_ action:@escaping () -> Void) {
+        guard !authenticating else { return }
+        let target = profile
+        authenticating = true
         Task {
+            defer { authenticating = false }
             do {
-                if try await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason:"プロファイルを開くために本人確認を行います") { action() }
-            } catch { self.error = error.localizedDescription }
+                let context = LAContext()
+                guard try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason:"本人確認を行います"),
+                      profile == target, window?.windowScene?.activationState != .background else { return }
+                action()
+            } catch { self.error = "認証できませんでした。もう一度お試しください。" }
         }
     }
 
     func unlock() {
         authenticate { [self] in
-            locked = false
+            restoreAfterAuthentication()
             (window as? WorkScreen)?.resetTimer()
             updateBar()
             refresh()
         }
     }
 
+    func restoreAfterAuthentication() {
+        locked = false
+        if let paused = interrupted {
+            form = paused.edit
+            pendingValues = paused.values
+            interrupted = nil
+        }
+    }
+
     func goFromSettings(_ action:String) {
+        guard !locked else {return}
         form = nil
         switch action {
         case "bots","sync","tasks": navigate(action)
         case "new": openWindow()
-        case "lock": locked = true; updateBar()
+        case "lock": checkLock()
         default: go(Location(tab:"more",page:action))
         }
     }

@@ -32,7 +32,7 @@ private struct Feedback: ViewModifier {
             set: { if !$0 { m.error = "" } }
         )) { Button("閉じる",role:.cancel) {} } message: { Text(m.error) }
         .sheet(item:Binding(
-            get: { (m.form != nil) == editing ? m.transfer : nil },
+            get: { !m.locked && (m.form != nil) == editing ? m.transfer : nil },
             set: { m.transfer = $0 }
         )) { ShareFile(transfer:$0) }
     }
@@ -81,6 +81,9 @@ struct MobileRoot: View {
 
     private var profileMenu: some View {
         Menu {
+            if m.prefs.bool(forKey:"lock."+m.profile) {
+                Button { m.checkLock() } label: { Label("今すぐロック",systemImage:"lock") }
+            }
             Section(m.profiles[m.profile] ?? "プロファイル") {
                 ForEach(m.profiles.keys.sorted(),id:\.self) { key in
                     Button { if key != m.profile { m.choose(key,m.profiles[key] ?? "") } } label: {
@@ -134,7 +137,15 @@ struct MobileRoot: View {
     var body: some View {
         ZStack(alignment:.leading) {
             if m.locked {
-                Button { m.unlock() } label: { Label("ロックを解除",systemImage:"lock.fill") }.frame(maxWidth:.infinity)
+                VStack(spacing:24) {
+                    Spacer()
+                    Image(systemName:"lock.fill").font(.system(size:40)).foregroundStyle(.secondary)
+                    Text("ロックされています").font(.title2.bold())
+                    Spacer()
+                    Button { m.unlock() } label: {
+                        Label("ロックを解除",systemImage:"person.badge.key").frame(maxWidth:.infinity)
+                    }.buttonStyle(.borderedProminent).controlSize(.large)
+                }.padding(28).background(Color(uiColor:.systemBackground).ignoresSafeArea())
             } else {
                 content
                     .background(Shortcuts(m:m))
@@ -279,6 +290,7 @@ private struct Editor: View {
             initial["model"] = connection.model
             initial["endpoint"] = connection.endpoint
         }
+        if edit.id == m.form?.id && !m.pendingValues.isEmpty { initial = m.pendingValues }
         _values = State(initialValue:initial)
     }
 
@@ -370,6 +382,7 @@ private struct Editor: View {
         let chat = source.text("kind") == "chat"
         let artifact = source.text("kind") == "artifact"
         let notes = source.strings("notes")
+        Group {
         if source.text("kind") == "settings" {
             SettingsScreen(m:m,edit:current,values:$values,input:{AnyView(input($0))})
                 .modifier(Feedback(m:m,editing:true))
@@ -458,6 +471,12 @@ private struct Editor: View {
         .fileImporter(isPresented:$picking,allowedContentTypes:[.item]) { m.receive($0,task:source.text("id"),artifact:artifact ? current : nil) }
         .sheet(item:$m.preview) { DocumentPreview(document:$0.source) }
         .modifier(Feedback(m:m,editing:true))
+        }
+        }.onChange(of:values) { next in
+            if m.form?.id == edit.id {
+                m.pendingValues = next
+                if chat { m.pendingValues["token"] = "" }
+            }
         }
     }
 }

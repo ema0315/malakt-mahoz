@@ -206,6 +206,21 @@ enum NavigationTest {
         let pages = m.form?.source.rows("pages") ?? []
         guard pages.count == 11, pages.flatMap({$0.rows("sections")}).count == 34,
               pages.first(where:{$0.text("id") == "Ai"})?.rows("sections").first?.text("name") == "bot" else { fail() }
+        for page in pages {
+            let category = page.text("id")
+            m.settingsPath = [category]
+            if category == "Ai" { await capture("06-ai") }
+            for group in page.rows("sections") {
+                let section = group.text("id")
+                m.displayedSetting = ""
+                m.settingsPath = [category,"section."+section]
+                await waitFor(section) { m.displayedSetting == section }
+                if ["Theme","AiModel","Lock","Sync","AiBots"].contains(section) { await capture("06-"+section) }
+                m.settingsPath = [category]
+                try? await Task.sleep(nanoseconds:400_000_000)
+            }
+        }
+        m.settingsPath = []
         await save(["theme":"light","preset":"sky"])
         guard m.home.record("appearance").text("scene") == "sky", UIImage(named:"sky-light.jpg") != nil else {fail()}
         m.page = "タイマー"
@@ -252,6 +267,25 @@ enum NavigationTest {
         await expect("tasks")
         guard m.home.rows("tasks").first?.text("status") == "completed", m.home.text("theme") == "light" else { fail() }
         await capture("09")
+        m.sidebar = true
+        await capture("10-sidebar")
+        m.sidebar = false
+        m.edit("task")
+        await idle()
+        guard let paused = m.form else { fail() }
+        m.pendingValues = paused.values.merging(["title":"名前はまだ無い。"]) { _,v in v }
+        let lockKey = "lock."+m.profile
+        m.prefs.set(true,forKey:lockKey)
+        m.checkLock()
+        await waitFor("locked") { m.locked && m.form == nil && root.presentedViewController == nil }
+        guard let tab = control("tasks",in:window), !reachable(tab,in:window), m.interrupted?.edit.id == paused.id else { fail() }
+        await capture("11-lock")
+        m.restoreAfterAuthentication()
+        await expect("tasks",title:paused.source.text("title"))
+        guard m.pendingValues["title"] == "名前はまだ無い。" else { fail() }
+        await capture("12-resume")
+        m.prefs.set(false,forKey:lockKey)
+        m.form = nil
         let resultURL = FileManager.default.temporaryDirectory.appendingPathComponent("navigation-result.txt")
         let run = ProcessInfo.processInfo.environment["MALAKT_NAVIGATION_RUN"] ?? ""
         let message = "Navigation test passed " + run

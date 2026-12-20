@@ -11,10 +11,11 @@ struct SettingsScreen: View {
     @State private var connection = AIConnection()
     @State private var original: AIConnection?
     @State private var remove = false
+    @State private var discard = false
     @State private var note = ""
     @State private var confirmClear = false
     @State private var target: String?
-    @State private var path: [String] = []
+    private var path:[String] { m.settingsPath }
     @State private var lockEnabled = false
     private let icons = ["paintpalette","gearshape","checkmark.square","folder","bubble.left.and.bubble.right","bell","person.2","arrow.triangle.2.circlepath","lock.shield","keyboard","puzzlepiece.extension"]
     private var pages: [Record] { edit.source.rows("pages") }
@@ -132,7 +133,7 @@ struct SettingsScreen: View {
                     (m.window as? WorkScreen)?.resetTimer()
                 }
             }))
-        case "LockNow": Button(name) { visit("lock") }
+        case "LockNow": Button(name) { visit("lock") }.disabled(!lockEnabled)
         case "McpKeys","McpKeyless": NavigationLink(name) { AccessPanel(m:m,keyless:id=="McpKeyless") }
         case "Keys","PaneKeys": NavigationLink(name) {
             List {
@@ -177,7 +178,7 @@ struct SettingsScreen: View {
             Section {
                 Text((m.profiles[m.profile] ?? "")+"  /  "+group.text("name")).font(.caption).foregroundStyle(.secondary)
                 if key == "AiBehavior" { Text("自動処理を有効にすると、新しいタスクやコメント、メイン bot の指示と該当する AI ルールを設定した接続先へ送ります。").font(.footnote) }
-                if key == "Lock" { Text("ロック時は端末の認証で解除します。").font(.footnote) }
+                if key == "Lock" { Text("ロックをオンにすると、起動時、プロファイル切り替え時、バックグラウンドに移ったときにロックします。端末の生体認証またはパスコードで解除できます。").font(.footnote) }
                 if !note.isEmpty { Text(note) }
             }
             if key == "AiModel" { model }
@@ -187,10 +188,13 @@ struct SettingsScreen: View {
                 }
             }
         }.navigationTitle(group.text("name")).navigationBarTitleDisplayMode(.inline)
+        #if NAVIGATION_TEST
+        .onAppear { m.displayedSetting = key }
+        #endif
     }
 
     var body: some View {
-        NavigationStack(path:$path) {
+        NavigationStack(path:$m.settingsPath) {
             navigation.navigationDestination(for:String.self) { route in
                 if let page = pages.first(where:{$0.text("id") == route}) { category(page) }
                 else if let group = groups.first(where:{"section."+$0.text("id") == route}) { section(group) }
@@ -199,7 +203,7 @@ struct SettingsScreen: View {
         .safeAreaInset(edge:.bottom) {
             HStack {
                 Button(path.isEmpty ? "閉じる" : "戻る") {
-                    if path.isEmpty { m.form = nil } else { path.removeLast() }
+                    if path.isEmpty { if changed { discard = true } else { m.form = nil } } else { m.settingsPath.removeLast() }
                 }
                 Spacer()
                 if changed { Text("未保存").font(.footnote).foregroundStyle(.secondary) }
@@ -210,9 +214,14 @@ struct SettingsScreen: View {
         .onAppear {
             lockEnabled = m.prefs.bool(forKey:"lock."+m.profile)
             do {
-                original = try AIConnection.read(m.profile)
-                connection = original ?? AIConnection()
+                let saved = try AIConnection.read(m.profile)
+                original = saved
+                connection = saved ?? AIConnection()
             } catch { m.error = error.localizedDescription }
+        }
+        .confirmationDialog("未保存の変更があります",isPresented:$discard) {
+            Button("保存して閉じる") { save() }
+            Button("破棄して閉じる",role:.destructive) { m.form = nil }
         }
         .confirmationDialog("接続を削除しますか？",isPresented:$remove) {
             Button("この端末から削除",role:.destructive) {
