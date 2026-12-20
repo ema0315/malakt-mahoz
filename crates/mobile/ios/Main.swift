@@ -29,6 +29,9 @@ final class App: UIResponder, UIApplicationDelegate, WKScriptMessageHandlerWithR
         window.rootViewController = root
         window.makeKeyAndVisible()
         self.window = window
+        #if NAVIGATION_TEST
+        Task { await NavigationTest.run(window: window, web: web) }
+        #endif
         return true
     }
 

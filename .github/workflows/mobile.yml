@@ -51,9 +51,18 @@ jobs:
           xcrun simctl ui "$device" appearance dark
           sleep 2
           xcrun simctl io "$device" screenshot dark.png
+          echo "SIMULATOR=$device" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v6
         with:
           name: ios-launch
           path: |
             launch.png
             dark.png
+      - name: タブと追加ボタンをシミュレータで操作する
+        timeout-minutes: 4
+        run: |
+          sh crates/mobile/ios/build.sh simulator-test
+          xcrun simctl terminate "$SIMULATOR" app.malakt.mobile
+          xcrun simctl install "$SIMULATOR" target/aarch64-apple-ios-sim/NavigationTests.app
+          xcrun simctl launch --console "$SIMULATOR" app.malakt.mobile | tee navigation.log
+          grep -Fq "Navigation test passed" navigation.log

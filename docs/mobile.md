@@ -57,7 +57,9 @@ xcrun simctl install booted target/aarch64-apple-ios-sim/Malakt.app
 sh crates/mobile/ios/build.sh device
 ```
 
-画面テストは Playwright と Chromium を使います。テスト用の独立した 2 つの DB を作り、プライベート IPv4 インターフェイスで一時的に待ち受けます。画面のファイルはローカルから読みます。
+シミュレータでは通常の起動画面をライトとダークで確認したあと、テスト専用のビルドでタブと追加ボタンを操作します。ボタンを押せる位置、選択中のタブ、表示された画面、編集時と同期時のボタンの表示を確かめます。テスト用のコードは通常のビルドには含めません。
+
+画面テストは Playwright と Chromium を使います。端末ごとに独立した DB を作り、プライベート IPv4 インターフェイスで一時的に待ち受けます。画面のファイルはローカルから読みます。
 
 ```sh
 cargo test --locked -p malakt-core -p malakt-mobile
