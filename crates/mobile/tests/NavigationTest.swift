@@ -172,12 +172,18 @@ enum NavigationTest {
         await idle()
         guard m.preview?.source.text("html").contains("<h1>吾輩は猫である。</h1>") == true else { fail() }
         await waitFor("preview") { window.rootViewController?.presentedViewController?.presentedViewController != nil }
-        await waitFor("document") {
-            guard let page = preview(in:window), !page.isLoading, page.title == "吾輩は猫である。" else { return false }
-            return true
+        await waitFor("web view") { preview(in:window) != nil }
+        guard let page = preview(in:window) else { fail() }
+        for attempt in 0..<600 {
+            if !page.isLoading && page.title == "吾輩は猫である。" { break }
+            if attempt % 100 == 0 {
+                print("Document loading \(page.isLoading), progress \(page.estimatedProgress), title \(page.title ?? "")")
+                fflush(stdout)
+            }
+            try? await Task.sleep(nanoseconds:100_000_000)
         }
         await capture("08-preview")
-        guard let page = preview(in:window) else { fail() }
+        guard !page.isLoading && page.title == "吾輩は猫である。" else { fail() }
         let result = try? await page.find("名前はまだ無い。",configuration:WKFindConfiguration())
         guard result?.matchFound == true else { fail() }
         m.preview = nil

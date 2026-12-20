@@ -2,16 +2,19 @@ import SwiftUI
 import WebKit
 
 private final class LocalFiles: NSObject, WKURLSchemeHandler, WKNavigationDelegate {
-    var files: [String:Record]
+    private let files: [String:Record]
+    let status: Binding<String>
 
-    init(_ document: Record) {
+    init(_ document: Record, status: Binding<String>) {
+        self.status = status
         let head = """
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src malakt-document: data: blob:; media-src malakt-document: data: blob:; script-src malakt-document: 'unsafe-inline'; style-src malakt-document: 'unsafe-inline'; font-src malakt-document: data:; frame-src malakt-document:; base-uri 'none'; form-action 'none'; worker-src 'none'">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         """
-        files = Dictionary(document.rows("assets").map { ($0.text("name"),$0) },uniquingKeysWith:{ first,_ in first })
+        var assets = Dictionary(document.rows("assets").map { ($0.text("name"),$0) },uniquingKeysWith:{ first,_ in first })
         let page = Data((head + document.text("html")).utf8)
-        files["index.html"] = ["data":page.base64EncodedString(),"mime":"text/html"]
+        assets["index.html"] = ["data":page.base64EncodedString(),"mime":"text/html"]
+        files = assets
     }
 
     func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
@@ -30,6 +33,22 @@ private final class LocalFiles: NSObject, WKURLSchemeHandler, WKNavigationDelega
 
     func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {}
 
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        status.wrappedValue = ""
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        status.wrappedValue = error.localizedDescription
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        status.wrappedValue = error.localizedDescription
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        status.wrappedValue = "プレビューを閉じて開き直してください。"
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         let scheme = navigationAction.request.url?.scheme
@@ -42,7 +61,9 @@ private struct DocumentView: UIViewRepresentable {
     let document: Record
     let scripts: Bool
 
-    func makeCoordinator() -> LocalFiles { LocalFiles(document) }
+    @Binding var status: String
+
+    func makeCoordinator() -> LocalFiles { LocalFiles(document,status:$status) }
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
@@ -53,11 +74,11 @@ private struct DocumentView: UIViewRepresentable {
         let view = WKWebView(frame:.zero,configuration:config)
         view.navigationDelegate = context.coordinator
         view.allowsLinkPreview = false
-        let rules = #"[{"trigger":{"url-filter":"^https?:"},"action":{"type":"block"}},{"trigger":{"url-filter":"^wss?:"},"action":{"type":"block"}},{"trigger":{"url-filter":"^ftp:"},"action":{"type":"block"}},{"trigger":{"url-filter":"^file:"},"action":{"type":"block"}}]"#
+        let rules = #"[{"trigger":{"url-filter":"^http"},"action":{"type":"block"}},{"trigger":{"url-filter":"^ws"},"action":{"type":"block"}},{"trigger":{"url-filter":"^ftp"},"action":{"type":"block"}},{"trigger":{"url-filter":"^file"},"action":{"type":"block"}}]"#
         WKContentRuleListStore.default().compileContentRuleList(forIdentifier:"OfflineDocument",encodedContentRuleList:rules) { [weak view] list, _ in
             guard let view else { return }
             guard let list else {
-                view.loadHTMLString("<p>外部通信を制限できないため表示を中止しました。</p>",baseURL:nil)
+                status = "外部通信を制限できないため表示を中止しました。"
                 return
             }
             view.configuration.userContentController.add(list)
@@ -69,19 +90,28 @@ private struct DocumentView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: WKWebView, context: Context) {}
-    static func dismantleUIView(_ view: WKWebView, coordinator: LocalFiles) { view.stopLoading() }
+    static func dismantleUIView(_ view: WKWebView, coordinator: LocalFiles) {
+        view.navigationDelegate = nil
+        view.stopLoading()
+    }
 }
 
 struct DocumentPreview: View {
     let document: Record
     @Environment(\.dismiss) private var dismiss
     @State private var scripts = false
+    @State private var status = "loading"
 
     var body: some View {
         NavigationStack {
             VStack {
                 Toggle("信頼できる文書のスクリプトを実行",isOn:$scripts).font(.footnote).padding(.horizontal)
-                DocumentView(document:document,scripts:scripts).id(scripts)
+                DocumentView(document:document,scripts:scripts,status:$status).id(scripts)
+                    .onChange(of:scripts) { _ in status = "loading" }
+                    .overlay {
+                        if status == "loading" { ProgressView("文書を読み込み中") }
+                        else if !status.isEmpty { Text(status).padding() }
+                    }
             }
             .navigationTitle("プレビュー")
             .navigationBarTitleDisplayMode(.inline)
