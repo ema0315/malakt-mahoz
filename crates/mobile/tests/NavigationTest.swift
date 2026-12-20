@@ -178,8 +178,8 @@ enum NavigationTest {
         }
         await capture("08-preview")
         guard let page = preview(in:window) else { fail() }
-        let result = await page.find("名前はまだ無い。",configuration:WKFindConfiguration())
-        guard result.matchFound else { fail() }
+        let result = try? await page.find("名前はまだ無い。",configuration:WKFindConfiguration())
+        guard result?.matchFound == true else { fail() }
         m.preview = nil
         await waitFor("editor") { window.rootViewController?.presentedViewController?.presentedViewController == nil }
         m.form = nil
