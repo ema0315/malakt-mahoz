@@ -383,7 +383,7 @@ private fun Tools(m: Mobile) {
                 val kind=if(m.page=="担当者")"person" else "workspace"
                 item { Button(onClick={m.edit(kind)}) { Text(m.page+"を追加") } }
                 items(m.home.rows(if(kind=="person")"people" else "workspaces")) { row ->
-                    OutlinedButton(onClick={m.edit(kind,row.text("id"))},modifier=Modifier.fillMaxWidth()) {Text(row.text("name"))}
+                    OutlinedButton(onClick={m.edit(kind,row.text("id"))},modifier=Modifier.fillMaxWidth()) {Text(row.text("badge")+row.text("name"))}
                 }
             }
             "アーティファクト","定時タスク","bot ルーティン","AI ルール" -> {
@@ -394,7 +394,7 @@ private fun Tools(m: Mobile) {
                     else -> "rule"
                 }
                 item {
-                    if(kind=="routine") Text("予定を確認して会話で実行します。自動送信はしません。")
+                    if(kind=="routine") Text(if(m.home.optJSONObject("jobs")?.optBoolean("auto")==true) "アプリの使用中に実行します。結果は bot の会話から確認できます。" else "予定を確認して会話で実行します。自動送信はしません。")
                     if(kind=="rule") Text("送信するルールを会話で確認できます。")
                     Button(onClick={m.edit(kind)}) {Text(m.page+"を追加")}
                 }

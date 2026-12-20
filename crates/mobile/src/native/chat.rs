@@ -305,6 +305,7 @@ pub(super) fn services() -> Value {
     let mut items = vec![
         json!({"name":"OpenAI","url":"https://api.openai.com/v1/chat/completions"}),
         json!({"name":"Claude","url":CLAUDE}),
+        json!({"name":"ChatGPT","url":crate::account::RESPONSES_URL}),
     ];
     for (name, base) in [
         (
@@ -382,7 +383,15 @@ fn complete(agent: &ureq::Agent, v: &Values, payload: &Value) -> Result<String> 
         .build();
     let claude = url == CLAUDE;
     let converted;
-    let payload = if claude {
+    let plan = url == crate::account::RESPONSES_URL;
+    let payload = if plan {
+        ensure!(
+            !v["token"].is_empty(),
+            "ChatGPT アカウントでサインインしてください"
+        );
+        converted = crate::account::request(payload);
+        &converted
+    } else if claude {
         request = request
             .header("x-api-key", v["token"].trim())
             .header("anthropic-version", "2023-06-01");
@@ -404,6 +413,9 @@ fn complete(agent: &ureq::Agent, v: &Values, payload: &Value) -> Result<String> 
         .limit(4 * 1024 * 1024)
         .read_json()
         .context("応答を読み取れません")?;
+    if plan {
+        return crate::account::answer(&reply);
+    }
     assistant_text(&reply, claude)
 }
 
@@ -543,6 +555,9 @@ fn respond(
     })?;
     open(s, bot, Some(id.to_owned()), workspace, None)
 }
+
+mod jobs;
+pub(super) use jobs::{badge, job, jobs};
 
 #[cfg(test)]
 mod tests {

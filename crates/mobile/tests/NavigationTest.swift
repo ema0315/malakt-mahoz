@@ -338,6 +338,11 @@ enum NavigationTest {
             let output = try await m.send("native",["action":"plugin","command":"run","values":params])
             guard output.text("output").contains(target.text("name")) else { fail() }
             print("Wasm task command passed")
+            let login = try await m.send("native",["action":"account","command":"begin"])
+            guard let link = URLComponents(string:login.text("url")), link.scheme == "https", link.host == "auth.openai.com" else { fail() }
+            let end = try await m.send("native",["action":"account","command":"cancel"])
+            guard !end.flag("pending") else { fail() }
+            print("Account login start and cancel passed")
         } catch {
             print(error.localizedDescription)
             fail()

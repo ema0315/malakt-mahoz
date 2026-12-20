@@ -110,7 +110,9 @@ fun Settings(m:Mobile, source:JSONObject) {
                     } else {
                         when(selected.text("id")) {
                             "Lock" -> item {Text("起動、プロファイルの切り替え、バックグラウンド移行時にロックし、端末の画面ロックで解除します。")}
-                            "AiBehavior" -> item {Text("自動処理を有効にすると、新しいタスクやコメント、メイン bot の指示と該当する AI ルールを設定した接続先へ送ります。")}
+                            "AiGithub" -> item {Text("定期チェックはアプリの使用中に実行します。AI への指示を入力すると、新着の件名とリポジトリ名、指示と適用ルールを設定した AI に送ります。")}
+                            "NewWorkspace" -> item {Text("アイコンの自動選択では、新しいワークスペースの名前を設定した AI に送ります。")}
+                            "AiBehavior" -> item {Text("オート実行では、実行時刻を過ぎたルーティンの指示をアプリの使用中に送信します。自動処理を有効にすると、新しいタスクやコメント、メイン bot の指示と該当する AI ルールを設定した接続先へ送ります。")}
                             "AiModel" -> item {
                                 Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
                                     val providers=source.rows("services").associate {it.text("url") to it.text("name")}
@@ -120,7 +122,7 @@ fun Settings(m:Mobile, source:JSONObject) {
                                     }
                                     if(current.isEmpty()) OutlinedTextField(connection.endpoint,{config=connection.copy(endpoint=it,token="")},label={Text("サーバーの HTTPS URL")},singleLine=true,modifier=Modifier.fillMaxWidth())
                                     else Text(connection.endpoint,style=MaterialTheme.typography.bodySmall)
-                                    OutlinedTextField(connection.token,{config=connection.copy(token=it)},label={Text("API キー")},visualTransformation=PasswordVisualTransformation(),
+                                    if(connection.endpoint!=planEndpoint) OutlinedTextField(connection.token,{config=connection.copy(token=it)},label={Text("API キー")},visualTransformation=PasswordVisualTransformation(),
                                         keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password),singleLine=true,modifier=Modifier.fillMaxWidth())
                                     OutlinedTextField(connection.model,{config=connection.copy(model=it)},label={Text("モデル")},singleLine=true,modifier=Modifier.fillMaxWidth())
                                     Text("このプロファイル専用の接続情報です。端末内で暗号化して保存し、同期や ZIP に含めません。",style=MaterialTheme.typography.bodySmall)
@@ -144,6 +146,8 @@ fun Settings(m:Mobile, source:JSONObject) {
                                     Button(onClick={visit("bots")}) {Text("bot を追加・編集・会話")}
                                 }
                                 "Plugins","PluginFolders" -> PluginsScreen(m,id=="PluginFolders")
+                                "AiChatGpt" -> PlanSettings(m)
+                                "AiAccount","AutoUpdate" -> OnlineSettings(m,id=="AiAccount")
                                 "McpHttp" -> HttpSettings(m)
                                 "McpKeys","McpKeyless" -> AccessPanel(m,id=="McpKeyless")
                                 "CalDav" -> CalDavSettings(m)
@@ -271,5 +275,73 @@ private fun HttpSettings(m:Mobile) {
             Button(onClick={command="stop"},enabled=command.isEmpty()){Text("停止")}
         }
         Text(note)
+    }
+}
+
+@Composable
+private fun OnlineSettings(m:Mobile,github:Boolean) {
+    val context=LocalContext.current
+    val target=m.profile
+    val key="github.$target"
+    val jobs=m.home.optJSONObject("jobs") ?: JSONObject()
+    var enabled by remember {mutableStateOf(jobs.optBoolean("refresh"))}
+    var token by remember {mutableStateOf("")}
+    var account by remember {mutableStateOf("")}
+    var command by remember {mutableStateOf("")}
+    var response by remember {mutableStateOf(JSONObject())}
+    var note by remember {mutableStateOf("")}
+    var remove by remember {mutableStateOf(false)}
+    LaunchedEffect(target) {
+        if(github)try {account=m.connections.read(key)?.model.orEmpty()}catch(e:Exception){note=e.message.orEmpty()}
+    }
+    LaunchedEffect(command) {
+        if(command.isEmpty() || m.locked) return@LaunchedEffect
+        try {
+            if(command=="remove") {
+                m.connections.write(key,null)
+                token="";account="";note="接続を削除しました";response=JSONObject()
+                return@LaunchedEffect
+            }
+            val values=JSONObject().put("enabled",(!enabled).toString())
+            if(github)values.put("github",token.ifEmpty {m.connections.read(key)?.token.orEmpty()})
+            val result=m.send(native("job").put("command",command).put("values",values),target)
+            if(m.locked || target!=m.profile) return@LaunchedEffect
+            if(command=="release_auto"){enabled=result.optBoolean("refresh");m.refresh();return@LaunchedEffect}
+            if(github) {
+                if(token.isNotEmpty())m.connections.write(key,Connection("https://api.github.com",result.text("account"),token))
+                account=result.text("account");token=""
+            }
+            note=result.text("message")
+            response=result
+        } catch(e:Exception){note=e.message.orEmpty()}finally{command=""}
+    }
+    if(remove)AlertDialog(onDismissRequest={remove=false},title={Text("接続を削除しますか？")},
+        confirmButton={Button(onClick={command="remove";remove=false}){Text("削除")}},
+        dismissButton={TextButton(onClick={remove=false}){Text("キャンセル")}})
+    Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
+        if(github) {
+            Text("GitHub　"+account,style=MaterialTheme.typography.titleMedium)
+            Text("通知を読み取れるアクセストークンを入力してください。認証情報はこの端末で暗号化し、同期しません。")
+            OutlinedTextField(token,{token=it},label={Text("アクセストークン")},singleLine=true,enabled=command.isEmpty(),
+                keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password),visualTransformation=PasswordVisualTransformation())
+            Button(onClick={command="github"},enabled=command.isEmpty() && (token.isNotEmpty()||account.isNotEmpty())) {Text(if(token.isEmpty())"今すぐ確認" else "確認して保存")}
+            if(account.isNotEmpty())TextButton(onClick={remove=true},enabled=command.isEmpty()){Text("接続を削除")}
+        }else{
+            Text("アプリの使用中に1日1回、公開版を確認します。インストールは配布ページから行います。")
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Text("自動で確認",Modifier.weight(1f))
+                Switch(enabled,{command="release_auto"},enabled=command.isEmpty())
+            }
+            Button(onClick={command="release"},enabled=command.isEmpty()){Text("今すぐ確認")}
+            TextButton(onClick={try {
+                context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(jobs.text("releases"))))
+            } catch(e:Exception){note=e.message.orEmpty()}}) { Text("配布ページを開く") }
+        }
+        if(command.isNotEmpty())LinearProgressIndicator(Modifier.fillMaxWidth())
+        Text(note)
+        response.rows("rows").forEach { row->
+            Text(row.text("repo"),style=MaterialTheme.typography.bodySmall)
+            SelectionContainer {Text(row.text("name"))}
+        }
     }
 }

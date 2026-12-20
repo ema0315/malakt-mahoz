@@ -72,6 +72,19 @@ class Main : ComponentActivity() {
         }
     }
 
+    private var pulse:Job?=null
+    override fun onResume() {
+        super.onResume()
+        pulse?.cancel()
+        pulse=CoroutineScope(Dispatchers.Main).launch {
+            while(isActive) {delay(30_000);client.pulse()}
+        }
+    }
+    override fun onPause(){
+        pulse?.cancel()
+        super.onPause()
+    }
+
     override fun onStop() {
         if (!isChangingConfigurations) {
             client.cancel()
@@ -243,7 +256,17 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         val path = File(files, "$target.sqlite3").absolutePath
         return gate.withLock {
             withContext(Dispatchers.IO) {
-                val out = JSONObject(Main.call(path, request.toString()))
+                val values=request.optJSONObject("values")
+                val outgoing=if(request.text("action") in setOf("ask","arrange","job") && values?.text("endpoint")==planEndpoint && values.text("token").isEmpty()) {
+                    check(!locked && profile==target)
+                    val saved=connections.read("plan.$target") ?: error("設定 → AI → ChatGPT アカウントでサインインしてください")
+                    val renewal=JSONObject(Main.call(path,native("account").put("command","token").put("secret",saved.token).toString()))
+                    if(renewal.has("error"))error(renewal.text("error"))
+                    connections.savePlan(target,renewal)
+                    check(!locked && profile==target)
+                    JSONObject(request.toString()).apply {getJSONObject("values").put("token",renewal.text("token"))}
+                }else request
+                val out = JSONObject(Main.call(path, outgoing.toString()))
                 if (out.has("error")) throw IllegalStateException(out.text("error"))
                 out
             }
@@ -268,6 +291,36 @@ class Mobile(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
+    }
+
+    suspend fun pulse(){
+        val target=profile
+        val jobs=home.optJSONObject("jobs") ?: return
+        for((command,minutes) in listOf("tick" to 1,"routine" to 1,"watch" to jobs.optInt("interval",15),"release" to 1440)){
+            if(!currentCoroutineContext().isActive || locked || busy || form!=null || target!=profile || phase.isNotEmpty()) return
+            if(command=="routine" && !jobs.optBoolean("auto")) continue
+            if(command=="watch" && !jobs.optBoolean("watch")) continue
+            if(command=="release" && !jobs.optBoolean("refresh")) continue
+            val key="last.$target.$command"
+            val now=System.currentTimeMillis()
+            if(now-prefs.getLong(key,0)<minutes*60_000L) continue
+            prefs.edit().putLong(key,now).apply()
+            backgroundJob(command,target)
+        }
+    }
+
+    private suspend fun backgroundJob(command:String,target:String,id:String="") {
+        if(locked || target!=profile) return
+        try {
+            val values=if(command in setOf("watch","routine","icon")) connections.read(target)?.json() ?: JSONObject() else JSONObject()
+            values.put("id",id)
+            if(command=="watch") values.put("github",connections.read("github.$target")?.token ?: error("設定 → AI → GitHub で接続してください"))
+            val result=send(native("job").put("command",command).put("values",values),target)
+            if(locked || profile!=target) return
+            if(result.text("message").isNotBlank() && (command!="release" || result.optBoolean("changed")))message=result.text("message")
+            if(result.optBoolean("changed")) refresh()
+        } catch(e:CancellationException){throw e}
+        catch(e:Exception){if(!locked && profile==target) message=e.message.orEmpty()}
     }
 
     private suspend fun load() {
@@ -382,6 +435,10 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         closeEditor()
         load()
         if(then!=null) viewModelScope.launch { yield(); if(!locked) then() }
+        if(kind=="workspace" && source.text("id").isEmpty() && home.optJSONObject("jobs")?.optBoolean("icon")==true){
+            val selected=profile
+            viewModelScope.launch {backgroundJob("icon",selected,result.text("id"))}
+        }
         if(kind=="task") {
             val comment=source.text("id").isNotEmpty()
             if(home.optBoolean(if(comment) "track" else "arrange") && (!comment || !fields["comment"].isNullOrBlank()))

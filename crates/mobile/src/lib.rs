@@ -1,3 +1,4 @@
+pub mod account;
 #[path = "../../plugins/src/manifest.rs"]
 pub mod manifest;
 mod mcp;

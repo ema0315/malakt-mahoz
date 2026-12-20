@@ -3,6 +3,7 @@ name = "malakt-mobile"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [lib]
 crate-type = ["lib", "cdylib", "staticlib"]
@@ -18,6 +19,7 @@ malakt-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 snow = "0.10"
+getrandom = "0.3"
 httparse = "1"
 if-addrs = "0.14"
 anyhow = "1"

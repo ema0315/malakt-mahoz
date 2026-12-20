@@ -100,8 +100,21 @@ final class Mobile: ObservableObject {
     }
 
     func send(_ op: String, _ fields: Record = [:], target: String? = nil) async throws -> Record {
+        let active = target ?? profile
+        var fields = fields
+        if op == "native", ["ask","arrange","job"].contains(fields.text("action")),
+           var values = fields["values"] as? [String:String], values["endpoint"] == planEndpoint, values["token"]?.isEmpty == true {
+            guard !locked, active == profile, let saved = try AIConnection.read("plan."+active) else {
+                throw Failure(message:"設定 → AI → ChatGPT アカウントでサインインしてください")
+            }
+            let renewal = try await send("native",["action":"account","command":"token","secret":saved.token],target:active)
+            try savePlan(renewal,profile:active)
+            guard !locked, profile == active else { throw Failure(message:"プロファイルがロックされました") }
+            values["token"] = renewal.text("token")
+            fields["values"] = values
+        }
         let path = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent((target ?? profile) + ".sqlite3").path
+            .appendingPathComponent(active + ".sqlite3").path
         let data = try JSONSerialization.data(withJSONObject: fields.merging(["op": op]) { _, v in v })
         let input = String(decoding: data, as: UTF8.self)
         let output: Data = try await withCheckedThrowingContinuation { continuation in
@@ -222,6 +235,10 @@ final class Mobile: ObservableObject {
             try await load()
             if let action {
                 Task { @MainActor in self.goFromSettings(action) }
+            }
+            if kind == "workspace" && edit.source.text("id").isEmpty && home.record("jobs").flag("icon") {
+                let target = profile
+                Task { await self.backgroundJob("icon",target:target,id:result.text("id")) }
             }
             if kind == "task" {
                 let comment = !edit.source.text("id").isEmpty
@@ -466,6 +483,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     private let shield = UIView()
 
     func sceneWillResignActive(_ scene: UIScene) {
+        pulse?.cancel()
         guard let window else {return}
         shield.backgroundColor = .systemBackground
         shield.frame = window.bounds
@@ -475,8 +493,16 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func sceneDidBecomeActive(_ scene: UIScene) {
         shield.removeFromSuperview()
+        pulse?.cancel()
+        pulse = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds:30_000_000_000)
+                if !Task.isCancelled { await model.pulse() }
+            }
+        }
     }
 
+    private var pulse:Task<Void,Never>?
     var window: UIWindow?
     private let model = Mobile()
 

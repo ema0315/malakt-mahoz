@@ -538,12 +538,12 @@ private struct Tools: View {
                 let kind = person ? "person" : "workspace"
                 Button(page + "を追加") { m.edit(kind) }
                 ForEach(m.home.rows(person ? "people" : "workspaces"),id:\.selfID) { row in
-                    Button(row.text("name")) { m.edit(kind,row.text("id")) }
+                    Button(row.text("badge")+row.text("name")) { m.edit(kind,row.text("id")) }
                 }
             case "タイマー": Clocks(m:m)
             case "アーティファクト", "定時タスク", "bot ルーティン", "AI ルール":
                 let kind = ["アーティファクト":"artifact","定時タスク":"schedule","bot ルーティン":"routine"][page] ?? "rule"
-                if kind == "routine" { Text("予定を確認して会話で実行します。自動送信はしません。").font(.footnote) }
+                if kind == "routine" { Text(m.home.record("jobs").flag("auto") ? "アプリの使用中に実行します。結果は bot の会話から確認できます。" : "予定を確認して会話で実行します。自動送信はしません。").font(.footnote) }
                 if kind == "rule" { Text("送信するルールを会話で確認できます。").font(.footnote) }
                 Button(page + "を追加") { m.edit(kind) }
                 ForEach(m.home.rows(kind),id:\.selfID) { row in

@@ -105,7 +105,9 @@ struct SettingsScreen: View {
                 TextField("サーバーの HTTPS URL",text:$connection.endpoint).keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
                     .onChange(of:connection.endpoint) { _ in connection.token = "" }
             } else { LabeledContent("サーバー",value:connection.endpoint).font(.footnote) }
-            SecureField("API キー",text:$connection.token).textInputAutocapitalization(.never).autocorrectionDisabled()
+            if connection.endpoint != planEndpoint {
+                SecureField("API キー",text:$connection.token).textInputAutocapitalization(.never).autocorrectionDisabled()
+            }
             TextField("モデル",text:$connection.model).autocorrectionDisabled().textInputAutocapitalization(.never)
             Text("接続情報はこの端末のキーチェーンに保存します。会話と自動処理で使用し、端末間同期や ZIP に含めません。").font(.caption).foregroundStyle(.secondary)
             if original != nil { Button("接続と API キーを削除",role:.destructive) { remove = true } }
@@ -145,6 +147,9 @@ struct SettingsScreen: View {
             }))
         case "LockNow": Button(name) { visit("lock") }.disabled(!lockEnabled)
         case "Plugins","PluginFolders": NavigationLink(name) { PluginsScreen(m:m,folders:id=="PluginFolders") }
+        case "AiChatGpt": NavigationLink(name) { PlanSettings(m:m) }
+        case "AiAccount": NavigationLink(name) { OnlineSettings(m:m,github:true) }
+        case "AutoUpdate": NavigationLink(name) { OnlineSettings(m:m,github:false) }
         case "McpHttp": NavigationLink(name) { HTTPSettings(m:m) }
         case "McpKeys","McpKeyless": NavigationLink(name) { AccessPanel(m:m,keyless:id=="McpKeyless") }
         case "Keys","PaneKeys": NavigationLink(name) {
@@ -193,6 +198,9 @@ struct SettingsScreen: View {
             Section {
                 Text((m.profiles[m.profile] ?? "")+"  /  "+group.text("name")).font(.caption).foregroundStyle(.secondary)
                 if key == "AiBehavior" { Text("自動処理を有効にすると、新しいタスクやコメント、メイン bot の指示と該当する AI ルールを設定した接続先へ送ります。").font(.footnote) }
+                if key == "AiGithub" { Text("定期チェックはアプリの使用中に実行します。AI への指示を入力すると、新着の件名とリポジトリ名、指示と適用ルールを設定した AI に送ります。").font(.footnote) }
+                if key == "AiBehavior" { Text("オート実行では、実行時刻を過ぎたルーティンの指示をアプリの使用中に送信します。").font(.footnote) }
+                if key == "NewWorkspace" { Text("アイコンの自動選択では、新しいワークスペースの名前を設定した AI に送ります。").font(.footnote) }
                 if key == "Lock" { Text("ロックをオンにすると、起動時、プロファイル切り替え時、バックグラウンドに移ったときにロックします。端末の生体認証またはパスコードで解除できます。").font(.footnote) }
                 if !note.isEmpty { Text(note) }
             }

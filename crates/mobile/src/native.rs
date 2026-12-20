@@ -25,6 +25,16 @@ type Values = BTreeMap<String, String>;
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Action {
     Alerts,
+    Account {
+        command: String,
+        #[serde(default)]
+        secret: String,
+    },
+    Job {
+        command: String,
+        #[serde(default)]
+        values: Values,
+    },
     Plugin {
         command: String,
         #[serde(default)]
@@ -168,6 +178,8 @@ impl Action {
             } => crate::mcp::manage(s, &command, port, fixed, epoch)?,
             Self::Console { name, args } => json!({"output":crate::mcp::execute(s,&name,&args)?}),
             Self::Plugin { command, values } => crate::plugins::manage(s, &command, values)?,
+            Self::Job { command, values } => chat::job(s, &command, values)?,
+            Self::Account { command, secret } => crate::account::handle(s, &command, secret)?,
             Self::Alerts => {
                 let now = now_ms() / 1000;
                 let hidden = lock::locked_notices(s)? == lock::LockedNotices::Hidden;
@@ -271,7 +283,7 @@ impl Action {
                 let spaces: Vec<_> = s
                     .workspaces()?
                     .iter()
-                    .map(|w| option(&w.id, &w.name))
+                    .map(|w| json!({"id":w.id,"name":w.name,"icon":w.icon,"badge":chat::badge(w.icon.as_deref())}))
                     .collect();
                 let people: Vec<_> = s.people()?.iter().map(|p| option(&p.id, &p.name)).collect();
                 s.sweep_due_alerts(now_ms() / 1000)?;
@@ -330,7 +342,7 @@ impl Action {
                     })
                     .collect::<Vec<_>>();
                 json!({"artifact":documents::list(s)?,"chats":chat::list(s)?,"schedule":schedules,"routine":routines,"rule":rules,"tasks":rows,"bots":bots,"workspaces":spaces,"people":people,"notices":notices,
-                    "autoLock":lock::auto_after(s)?,"arrange":s.setting("ai.arrange")?.as_deref()==Some("1"),"track":s.setting("ai.track")?.as_deref()==Some("1"),"mainBot":s.main_ai_bot()?.name,"total":total,"completed":completed,"appearance":appearance::home(s)?,"theme":s.setting("theme")?.unwrap_or_else(||"system".into()),
+                    "jobs":chat::jobs(s)?,"autoLock":lock::auto_after(s)?,"arrange":s.setting("ai.arrange")?.as_deref()==Some("1"),"track":s.setting("ai.track")?.as_deref()==Some("1"),"mainBot":s.main_ai_bot()?.name,"total":total,"completed":completed,"appearance":appearance::home(s)?,"theme":s.setting("theme")?.unwrap_or_else(||"system".into()),
                     "density":s.setting("density")?.unwrap_or_else(||"standard".into())})
             }
             Self::Edit {
@@ -602,7 +614,7 @@ fn form(
             };
             let d = match &t {
                 Some(task) => TaskDraft::from(task),
-                None => s.new_task_draft(ws.as_deref(), "", &view::today())?,
+                None => s.quick_draft(ws.as_deref())?,
             };
             f.text("title", "タイトル", &d.title);
             f.choice(
@@ -1189,7 +1201,9 @@ fn save(s: &mut Store, kind: Kind, id: Option<&str>, v: Values) -> Result<String
                     s.add_comment(id, None, &v["comment"])?;
                 }
             } else {
-                return Ok(s.create_task_shown(workspace.as_deref(), &draft)?.id);
+                let task = s.create_task_shown(workspace.as_deref(), &draft)?;
+                s.remember_quick(workspace.as_deref(), &draft)?;
+                return Ok(task.id);
             }
         }
         Kind::Bot => {
