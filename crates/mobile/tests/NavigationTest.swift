@@ -1,5 +1,4 @@
 import UIKit
-import WebKit
 
 @MainActor
 enum NavigationTest {
@@ -28,40 +27,101 @@ enum NavigationTest {
         exit(1)
     }
 
-    static func run(window: UIWindow, web: WKWebView) async {
+    static func run(window: UIWindow, m: Mobile) async {
+        func idle() async {
+            await waitFor("ready") { !m.busy && m.error.isEmpty }
+        }
         func tap(_ id: String) async {
+            await idle()
             await waitFor(id) {
                 guard let button = control(id, in: window), reachable(button, in: window) else { return false }
                 button.sendActions(for: .primaryActionTriggered)
                 return true
             }
+            await idle()
         }
-        func expect(_ id: String, _ title: String, editing: Bool = false) async {
-            await waitFor(title) {
-                let selector = editing ? "dialog[open] h2" : "h1"
-                let result = try? await web.evaluateJavaScript("document.querySelector('\(selector)')?.textContent")
-                guard result as? String == title, let add = control("add", in: window) else { return false }
-                for tab in ["tasks", "bots", "sync"] {
-                    guard let button = control(tab, in: window),
+        func expect(_ id: String, title: String? = nil) async {
+            await waitFor(id) {
+                guard m.tab == id, m.form?.source.text("title") == title,
+                      let add = control("add", in:window) else { return false }
+                for tab in ["tasks", "bots", "sync", "more"] {
+                    guard let button = control(tab, in:window),
                           button.accessibilityTraits.contains(.selected) == (tab == id),
-                          reachable(button, in: window) == !editing else { return false }
+                          reachable(button, in:window) == (title == nil) else { return false }
                 }
-                return reachable(add, in: window) == (!editing && id != "sync")
+                return reachable(add, in:window) == (title == nil && (id == "tasks" || id == "bots"))
             }
         }
-        await expect("tasks", "タスク")
+        func save(_ changes: [String:String]) async {
+            await idle()
+            guard let edit = m.form else { exit(1) }
+            m.save(edit,edit.values.merging(changes) { _, v in v })
+            await idle()
+            await expect(m.tab)
+        }
+        func capture(_ name: String) async {
+            await idle()
+            try? await Task.sleep(nanoseconds:900_000_000)
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("screen-" + name + ".png")
+            let image = UIGraphicsImageRenderer(bounds:window.bounds).image { _ in
+                window.drawHierarchy(in:window.bounds, afterScreenUpdates:true)
+            }
+            try? image.pngData()?.write(to:url)
+        }
+        await idle()
+        m.choose(nil,"k6cs3n")
+        await idle()
+        let key = m.profile
+        await expect("tasks")
+        m.edit("workspace")
+        await save(["name":"m5zx82"])
+        await tap("add")
+        await expect("tasks",title:"タスクを追加")
+        m.navigate("bots")
+        await expect("tasks",title:"タスクを追加")
+        await save(["title":"吾輩は猫である。","description":"名前はまだ無い。","status":"in_process"])
+        guard let task = m.home.rows("tasks").first, task.text("workspace") == m.workspace,
+              task.text("title") == "吾輩は猫である。" else { exit(1) }
+        await capture("01")
+        m.edit("task",task.text("id"))
+        await idle()
+        await capture("02")
+        await save(["comment":"名前はまだ無い。"])
+        m.toggle(task)
+        await idle()
         await tap("bots")
-        await expect("bots", "bot")
+        await expect("bots")
         await tap("add")
-        await expect("bots", "botを追加", editing: true)
-        _ = try? await web.evaluateJavaScript("document.getElementById('close').click()")
-        await expect("bots", "bot")
+        await expect("bots",title:"botを追加")
+        await save(["name":"5bep7f","instructions":"吾輩は猫である。"])
+        guard m.home.rows("bots").contains(where: { $0.text("name") == "5bep7f" }) else { exit(1) }
+        await capture("03")
         await tap("sync")
-        await expect("sync", "端末間同期")
-        await tap("tasks")
-        await expect("tasks", "タスク")
-        await tap("add")
-        await expect("tasks", "タスクを追加", editing: true)
+        await expect("sync")
+        m.scope = "bots"
+        await tap("sync")
+        m.navigate("add")
+        guard m.scope == "bots" && m.form == nil else { exit(1) }
+        await capture("04")
+        await tap("more")
+        await expect("more")
+        await capture("05")
+        m.edit("settings")
+        await idle()
+        await expect("more",title:"設定")
+        await capture("06")
+        await save(["theme":"light"])
+        m.page = "タイマー"
+        await capture("07")
+        m.page = ""
+        m.choose(nil,"em4sq9")
+        await idle()
+        guard m.home.rows("tasks").isEmpty else { exit(1) }
+        m.choose(key,"k6cs3n")
+        await idle()
+        await expect("tasks")
+        guard m.home.rows("tasks").first?.text("status") == "completed", m.home.text("theme") == "light" else { exit(1) }
+        await capture("08")
         print("Navigation test passed")
         exit(0)
     }

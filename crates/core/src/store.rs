@@ -413,7 +413,7 @@ impl Store {
             updated_at: now,
             workspace_ids: Vec::new(),
         };
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         if is_self {
             tx.execute("UPDATE people SET is_self = 0 WHERE is_self = 1", [])?;
         }
@@ -1238,6 +1238,10 @@ impl Store {
         self.set_task_workspace(&old, workspace_id, workspace_id.is_none())
     }
 
+    pub fn set_primary_workspace(&mut self, id: &str, workspace: Option<&str>) -> Result<()> {
+        self.set_task_workspace(&self.task(id)?, workspace, false)
+    }
+
     pub(crate) fn set_task_workspace(
         &mut self,
         old: &Task,
@@ -1392,7 +1396,7 @@ impl Store {
             actor: self.actor.clone(),
             agent_run: new.agent_run.clone(),
         };
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         insert_comment(&tx, &comment)?;
         if let Some(root_id) = &comment.reply_to {
             tx.execute(

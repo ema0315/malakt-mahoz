@@ -15,13 +15,14 @@ if [ "${1:-simulator}" = simulator-test ]; then
 else
     set --
 fi
-mkdir -p "$out/ui"
-cp crates/mobile/ui/* crates/app/assets/icon/icon.png "$out/ui/"
+mkdir -p "$out"
+rm -rf "$out/ui"
+cp crates/app/assets/icon/icon.png "$out/"
 cp crates/mobile/ios/Info.plist "$out"
 xcrun --sdk "$sdk" swiftc -parse-as-library -swift-version 5 -target "$triple" \
     -sdk "$(xcrun --sdk "$sdk" --show-sdk-path)" \
     -import-objc-header crates/mobile/ios/Bridge.h crates/mobile/ios/*.swift "$@" \
-    "target/$rust/debug/libmalakt_mobile.a" -framework UIKit -framework WebKit \
+    "target/$rust/debug/libmalakt_mobile.a" -framework UIKit -framework SwiftUI \
     -framework Security -framework SystemConfiguration -framework CoreFoundation \
     -liconv -lz -lc++ -o "$out/Malakt"
 if [ "$sdk" = iphonesimulator ]; then

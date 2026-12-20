@@ -17,12 +17,28 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
-      - run: rustup target add aarch64-linux-android
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - run: rustup target add aarch64-linux-android x86_64-linux-android
       - run: sh crates/mobile/android/build.sh
       - uses: actions/upload-artifact@v6
         with:
           name: android-arm64-debug
           path: target/malakt-debug.apk
+      - run: sh crates/mobile/android/build.sh emulator
+      - run: sudo setfacl -m u:"$USER":rw /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          disable-animations: true
+          script: gradle -p crates/mobile/android -Pabi=x86_64 connectedDebugAndroidTest
+      - uses: actions/upload-artifact@v6
+        if: failure()
+        with:
+          name: android-report
+          path: target/mobile-android/build/reports/androidTests/
   ios:
     runs-on: macos-latest
     timeout-minutes: 25
@@ -66,3 +82,9 @@ jobs:
           xcrun simctl install "$SIMULATOR" target/aarch64-apple-ios-sim/NavigationTests.app
           xcrun simctl launch --console "$SIMULATOR" app.malakt.mobile | tee navigation.log
           grep -Fq "Navigation test passed" navigation.log
+          data=$(xcrun simctl get_app_container "$SIMULATOR" app.malakt.mobile data)
+          cp "$data"/tmp/screen-*.png .
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ios-screens
+          path: screen-*.png

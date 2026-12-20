@@ -466,7 +466,7 @@ impl Store {
         settings.validate()?;
         let mut timer = self.pomodoro_timer()?;
         timer.follow(settings);
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         put(&tx, SETTINGS_KEY, &serde_json::to_string(settings)?)?;
         put(&tx, TIMER_KEY, &serde_json::to_string(&timer)?)?;
         tx.commit()?;
@@ -636,7 +636,7 @@ impl Store {
     }
 }
 
-fn put(tx: &rusqlite::Transaction, key: &str, value: &str) -> Result<()> {
+fn put(tx: &rusqlite::Connection, key: &str, value: &str) -> Result<()> {
     tx.execute(
         "INSERT INTO settings(key, value) VALUES (?1, ?2) \
          ON CONFLICT(key) DO UPDATE SET value = excluded.value",

@@ -1,12 +1,8 @@
-#if compiler(>=6.2)
 import UIKit
-import WebKit
 
-@available(iOS 26.0, *)
 @MainActor
-final class GlassNavigation: NSObject, WKScriptMessageHandler {
-    private weak var web: WKWebView?
-    private let page: URL
+final class GlassNavigation: NSObject {
+    private let send: (String) -> Void
     private let bar = UIStackView()
     private let tabs = UIStackView()
     private let add = UIButton(type: .system)
@@ -16,15 +12,26 @@ final class GlassNavigation: NSObject, WKScriptMessageHandler {
     private let items = [
         ("tasks", "タスク", "checklist"),
         ("bots", "bot", "bubble.left.and.bubble.right"),
-        ("sync", "端末間同期", "arrow.triangle.2.circlepath")
+        ("sync", "同期", "arrow.triangle.2.circlepath"),
+        ("more", "その他", "ellipsis")
     ]
 
-    init(web: WKWebView, page: URL, view: UIView) {
-        self.web = web
-        self.page = page
+    init(view: UIView, send: @escaping (String) -> Void) {
+        self.send = send
         super.init()
 
-        let glass = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+        let glass = UIVisualEffectView()
+        var action = UIButton.Configuration.filled()
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            glass.effect = UIGlassEffect(style: .regular)
+            action = .prominentGlass()
+        } else {
+            glass.effect = UIBlurEffect(style: .systemMaterial)
+        }
+        #else
+        glass.effect = UIBlurEffect(style: .systemMaterial)
+        #endif
         glass.layer.cornerRadius = 33
         glass.layer.cornerCurve = .continuous
         glass.clipsToBounds = true
@@ -65,7 +72,6 @@ final class GlassNavigation: NSObject, WKScriptMessageHandler {
         tabs.addInteraction(UILargeContentViewerInteraction())
         glass.contentView.addSubview(tabs)
 
-        var action = UIButton.Configuration.prominentGlass()
         action.image = UIImage(systemName: "plus", withConfiguration: UIImage.SymbolConfiguration(pointSize: 22, weight: .semibold))
         action.baseBackgroundColor = UIColor(red: 1, green: 0.57, blue: 0.24, alpha: 1)
         action.baseForegroundColor = UIColor(red: 0.09, green: 0.14, blue: 0.24, alpha: 1)
@@ -104,14 +110,7 @@ final class GlassNavigation: NSObject, WKScriptMessageHandler {
         ])
     }
 
-    private func send(_ action: String) {
-        guard let web, web.url == page, !bar.isHidden else { return }
-        web.callAsyncJavaScript("await navigateFromIOS(action)", arguments: ["action": action], in: nil, in: .page, completionHandler: nil)
-    }
-
-    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.frameInfo.isMainFrame, message.webView === web, web?.url == page,
-              let state = message.body as? String else { return }
+    func update(_ state: String) {
         guard state != current else { return }
         current = state
         guard let index = items.firstIndex(where: { $0.0 == state }) else {
@@ -134,11 +133,10 @@ final class GlassNavigation: NSObject, WKScriptMessageHandler {
         selected = selection.centerXAnchor.constraint(equalTo: tabs.arrangedSubviews[index].centerXAnchor)
         selected?.isActive = true
         UIView.animate(withDuration: animate ? 0.28 : 0, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
-            if self.add.isHidden != (state == "sync") {
-                self.add.isHidden = state == "sync"
+            if self.add.isHidden != (state == "sync" || state == "more") {
+                self.add.isHidden = state == "sync" || state == "more"
             }
             self.bar.layoutIfNeeded()
         }
     }
 }
-#endif
