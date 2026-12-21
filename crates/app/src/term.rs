@@ -245,6 +245,38 @@ pub fn usage_shell(cx: &App) -> Shell {
     }
 }
 
+pub fn profile_shell(id: Option<&str>, cx: &App) -> Shell {
+    match (cx.try_global::<SharedTerms>(), id) {
+        (Some(terms), Some(id)) => terms.0.read(cx).shell_of_profile_id(id),
+        (Some(terms), None) => terms.0.read(cx).ai_shell(),
+        (None, _) => Shell::standard(),
+    }
+}
+
+pub fn profile_label(id: Option<&str>, cx: &App) -> String {
+    let named = id.and_then(|id| {
+        let terms = cx.try_global::<SharedTerms>()?.0.read(cx);
+        let profile = terms.profiles().iter().find(|p| p.id == id)?;
+        Some(profile.name.clone())
+    });
+    named.unwrap_or_else(|| profile_shell(id, cx).name())
+}
+
+pub fn shell_choices(cx: &App) -> Vec<(String, Option<String>)> {
+    let mut out = vec![(format!("AI のタブと同じ（{}）", ai_shell(cx).name()), None)];
+    if let Some(terms) = cx.try_global::<SharedTerms>() {
+        out.extend(
+            terms
+                .0
+                .read(cx)
+                .profiles()
+                .iter()
+                .map(|p| (p.name.clone(), Some(p.id.clone()))),
+        );
+    }
+    out
+}
+
 pub fn init(cx: &mut App) {
     let db = db::shared(cx);
     let child = crate::ipc::is_child(cx);

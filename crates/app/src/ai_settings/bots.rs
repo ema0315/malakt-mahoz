@@ -608,11 +608,17 @@ impl AiSettings {
         });
         let session = self.session.read(cx);
         let ai = super::choice::buttons(
-            ["ai-bot-service", "ai-bot-model", "ai-bot-effort"],
+            [
+                "ai-bot-service",
+                "ai-bot-model",
+                "ai-bot-effort",
+                "ai-bot-shell",
+            ],
             session,
             Some(session.bot_choice(&bot.id)),
             None,
             pick_ai,
+            cx,
         );
 
         col()

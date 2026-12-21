@@ -13,7 +13,7 @@ use crate::ai::{Choice, Session};
 
 pub type PickChoice = Rc<dyn Fn(Option<Choice>, &mut App)>;
 
-pub type Names = [&'static str; 3];
+pub type Names = [&'static str; 4];
 
 pub fn buttons(
     names: Names,
@@ -21,6 +21,7 @@ pub fn buttons(
     choice: Option<Choice>,
     unset: Option<&'static str>,
     pick: PickChoice,
+    cx: &App,
 ) -> Div {
     let provider = choice
         .as_ref()
@@ -134,6 +135,39 @@ pub fn buttons(
             }
         });
     out = out.child(model);
+
+    if provider.is_agent() {
+        let shown = crate::term::profile_label(choice.shell.as_deref(), cx);
+        let shell = button(names[3])
+            .accessibility_label(format!("シェル: {shown}"))
+            .label(shown)
+            .outline()
+            .small()
+            .dropdown_caret(true)
+            .tooltip("シェル")
+            .pop_menu({
+                let (pick, chosen) = (pick.clone(), choice.clone());
+                move |mut menu, _, cx| {
+                    for (label, id) in crate::term::shell_choices(cx) {
+                        let pick = pick.clone();
+                        let checked = id == chosen.shell;
+                        let to = Choice {
+                            shell: id,
+                            ..chosen.clone()
+                        };
+                        menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
+                            move |_, _, cx| {
+                                if !checked {
+                                    pick(Some(to.clone()), cx)
+                                }
+                            },
+                        ));
+                    }
+                    menu
+                }
+            });
+        out = out.child(shell);
+    }
 
     out.when(provider.supports_effort(), |d| {
         let effort = button(names[2])

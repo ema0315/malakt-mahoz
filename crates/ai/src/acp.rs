@@ -1,10 +1,10 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
 use crate::provider::CatalogModel;
-use crate::shell::{self, Event, Follow, Spec};
+use crate::shell::{self, Event, Follow, Shell, Spec};
 
 pub const PROTOCOL_VERSION: u64 = 1;
 pub const MODELS_WAIT: Duration = Duration::from_secs(60);
@@ -532,17 +532,34 @@ pub fn command_words(line: &str) -> Vec<String> {
     words
 }
 
-pub fn spec(name: &str, command: &str, cwd: &Path) -> Result<Spec, String> {
+#[derive(Debug, Clone)]
+pub struct Launch {
+    pub spec: Spec,
+    pub dir: PathBuf,
+}
+
+pub fn launch(name: &str, command: &str, dir: &Path, shell: &Shell) -> Result<Launch, String> {
     let mut words = command_words(command).into_iter();
     let Some(program) = words.next() else {
         return Err(format!(
             "{name} のコマンドが入っていません。「設定」の「名前と接続先」に入れてください"
         ));
     };
-    let mut spec = Spec::direct(&program, words.collect());
+    let (mut spec, agent_dir) = if shell.is_wsl() {
+        let text = dir.display().to_string();
+        (
+            shell.program_spec(command.trim(), &[]),
+            PathBuf::from(malakt_term::drop::wsl_path(&text)),
+        )
+    } else {
+        (Spec::direct(&program, words.collect()), dir.to_path_buf())
+    };
     spec.keep_stdin = true;
-    spec.cwd = Some(cwd.to_path_buf());
-    Ok(spec)
+    spec.cwd = Some(dir.to_path_buf());
+    Ok(Launch {
+        spec,
+        dir: agent_dir,
+    })
 }
 
 pub fn start_failure(name: &str, program: &str, error: &std::io::Error) -> String {
@@ -558,10 +575,13 @@ pub fn ended_early(name: &str, output: &str) -> String {
     crate::fault(&format!("{name} が返事の途中で終わりました。"), output)
 }
 
-pub fn list_models(name: &str, spec: &Spec, wait: Duration) -> Result<Vec<CatalogModel>, String> {
-    let cwd = spec.cwd.clone().unwrap_or_else(std::env::temp_dir);
-    let mut turn = Turn::models(name, &cwd);
-    let mut spec = spec.clone();
+pub fn list_models(
+    name: &str,
+    launch: &Launch,
+    wait: Duration,
+) -> Result<Vec<CatalogModel>, String> {
+    let mut turn = Turn::models(name, &launch.dir);
+    let mut spec = launch.spec.clone();
     spec.stdin = Some(turn.opening());
     let (tx, rx) = std::sync::mpsc::channel::<Event>();
     let handle = shell::spawn(&spec, move |event| {
@@ -853,14 +873,44 @@ mod tests {
             ["npx", "-y", "q7xk 2mvp", r"C:\h3nd 8wzr\a.cmd", "acp"]
         );
         assert_eq!(command_words(r#"a "" b"#), ["a", "", "b"]);
-        let spec = spec("k3vn8rtc", "y9fz3wqd --acp", &cwd()).unwrap();
+        let here = Shell::Unix {
+            program: "bash".into(),
+        };
+        let launch = launch("k3vn8rtc", "y9fz3wqd --acp", &cwd(), &here).unwrap();
         assert_eq!(
-            (spec.program.as_str(), spec.args.clone()),
+            (launch.spec.program.as_str(), launch.spec.args.clone()),
             ("y9fz3wqd", vec!["--acp".to_owned()])
         );
-        assert!(spec.keep_stdin);
-        assert_eq!(spec.cwd, Some(cwd()));
-        assert!(super::spec("k3vn8rtc", "  ", &cwd()).is_err());
+        assert!(launch.spec.keep_stdin);
+        assert_eq!(launch.spec.cwd, Some(cwd()));
+        assert_eq!(launch.dir, cwd());
+        assert!(super::launch("k3vn8rtc", "  ", &cwd(), &here).is_err());
+    }
+
+    #[test]
+    fn an_agent_in_wsl_starts_through_the_distribution_in_the_same_folder() {
+        let wsl = Shell::Wsl {
+            distro: "q7xk2mvp".into(),
+        };
+        let dir = Path::new(r"C:\h3nd8wzr\malakt-mahoz-acp");
+        let launch = launch("k3vn8rtc", " npx -y y9fz3wqd-acp ", dir, &wsl).unwrap();
+        assert_eq!(launch.spec.program, "wsl.exe");
+        assert_eq!(launch.spec.args[..2], ["-d", "q7xk2mvp"]);
+        assert_eq!(
+            launch.spec.env,
+            [(
+                "MALAKT_MAHOZ_COMMAND".to_owned(),
+                "npx -y y9fz3wqd-acp".to_owned()
+            )]
+        );
+        assert!(launch.spec.keep_stdin && launch.spec.tells_start);
+        assert_eq!(launch.spec.cwd.as_deref(), Some(dir));
+        assert_eq!(launch.dir, Path::new("/mnt/c/h3nd8wzr/malakt-mahoz-acp"));
+        let mut turn = Turn::models("k3vn8rtc", &launch.dir);
+        turn.opening();
+        turn.line(&reply(0, json!({"protocolVersion": 1})).to_string());
+        let asked: Value = serde_json::from_str(&turn.take_writes()[0]).unwrap();
+        assert_eq!(asked["params"]["cwd"], "/mnt/c/h3nd8wzr/malakt-mahoz-acp");
     }
 
     #[cfg(unix)]
@@ -880,15 +930,25 @@ mod tests {
         )
         .unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let spec = spec("k3vn8rtc", &program.display().to_string(), dir.path()).unwrap();
+        let here = Shell::Unix {
+            program: "sh".into(),
+        };
+        let found = launch(
+            "k3vn8rtc",
+            &program.display().to_string(),
+            dir.path(),
+            &here,
+        )
+        .unwrap();
         let started = Instant::now();
-        let listed = list_models("k3vn8rtc", &spec, Duration::from_secs(20)).unwrap();
+        let listed = list_models("k3vn8rtc", &found, Duration::from_secs(20)).unwrap();
         assert!(started.elapsed() < Duration::from_secs(20));
         assert_eq!(
             listed.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
             ["default", "y9fz3wqd"]
         );
-        let missing = super::spec("k3vn8rtc", "y9fz3wqd-p2wd7ksn-absent", dir.path()).unwrap();
+        let missing =
+            super::launch("k3vn8rtc", "y9fz3wqd-p2wd7ksn-absent", dir.path(), &here).unwrap();
         assert_eq!(
             list_models("k3vn8rtc", &missing, Duration::from_secs(5)).unwrap_err(),
             "k3vn8rtc のコマンド y9fz3wqd-p2wd7ksn-absent が見つかりません。入れてから送り直してください"

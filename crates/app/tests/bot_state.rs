@@ -3387,6 +3387,84 @@ fn fake_acp_agent(dir: &std::path::Path) -> String {
 }
 
 #[cfg(unix)]
+fn add_acp_agent(cx: &mut TestAppContext, dir: &std::path::Path) -> Provider {
+    let command = fake_acp_agent(dir);
+    let owner = session(cx);
+    cx.update(|cx| {
+        owner.update(cx, |s, cx| {
+            let added = s.add_custom(cx).expect("サービスを足せる");
+            s.edit_custom(
+                added,
+                "k3vn8rtc",
+                &command,
+                malakt_ai::provider::Shape::Acp,
+                cx,
+            );
+        })
+    });
+    cx.run_until_parked();
+    read(cx, |s| {
+        s.providers()
+            .into_iter()
+            .find(|p| p.label() == "k3vn8rtc")
+            .unwrap()
+    })
+}
+
+#[cfg(unix)]
+fn runs_an_acp_agent_in_the_shell_chosen_beside_the_model_here(
+    cx: &mut TestAppContext,
+    spot: Spot,
+) {
+    let world = start(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let agent = add_acp_agent(cx, dir.path());
+    cx.update(|cx| {
+        malakt_mahoz::term::shared(cx).update(cx, |terms, cx| {
+            terms.set_profiles(vec![profile("q7xk2mvp", "/bin/sh")], cx)
+        })
+    });
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let talk = here
+        .cx(cx)
+        .update(|cx| here.chat.read(cx).session().clone());
+    assert!(!found_here(cx, &here, "ai-pick-shell"), "{spot:?}");
+    here.cx(cx)
+        .update(|cx| talk.update(cx, |s, cx| s.set_provider(agent, cx)));
+    here.cx(cx).run_until_parked();
+    click_here(cx, &here, "ai-pick-shell");
+    pick_menu_item_here(cx, &here, "q7xk2mvp");
+    here.cx(cx).run_until_parked();
+    let chosen = here.cx(cx).update(|cx| talk.read(cx).choice());
+    assert_eq!(chosen.shell.as_deref(), Some("q7xk2mvp"), "{spot:?}");
+    say_here(cx, &here, "吾輩は猫である");
+    wait_here(cx, &here, "ACP の返事");
+    let lines = here.cx(cx).update(|cx| {
+        talk.read(cx)
+            .shell
+            .iter()
+            .map(|l| l.text.to_string())
+            .collect::<Vec<_>>()
+    });
+    assert!(
+        lines.iter().any(|l| l.contains("（q7xk2mvp、会話 ")),
+        "{spot:?} {lines:?}"
+    );
+    click_here(cx, &here, "ai-context");
+    assert!(found_here(cx, &here, "ai-context-shell"), "{spot:?}");
+    assert_eq!(
+        here.cx(cx).update(|cx| talk.read(cx).items.last().cloned()),
+        Some(Item::Assistant("名前はまだ無い。".into())),
+        "{spot:?}"
+    );
+}
+#[cfg(unix)]
+every_place!(
+    every_place_runs_an_acp_agent_in_the_shell_chosen_beside_the_model_here,
+    runs_an_acp_agent_in_the_shell_chosen_beside_the_model_here
+);
+
+#[cfg(unix)]
 fn talks_through_an_acp_agent_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let dir = tempfile::tempdir().unwrap();

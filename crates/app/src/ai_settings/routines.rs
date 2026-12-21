@@ -571,11 +571,17 @@ impl AiSettings {
         });
         let session = self.session.read(cx);
         let ai = super::choice::buttons(
-            ["routine-service", "routine-model", "routine-effort"],
+            [
+                "routine-service",
+                "routine-model",
+                "routine-effort",
+                "routine-shell",
+            ],
             session,
             session.routine_choice(&r.id),
             Some("bot の AI"),
             pick_ai,
+            cx,
         );
 
         let pick: Pick = std::rc::Rc::new({
