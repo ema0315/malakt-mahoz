@@ -1,5 +1,14 @@
-use crate::wire::Wire;
 use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Wire {
+    Messages,
+    Chat,
+    Responses,
+    Cursor,
+    Ollama,
+    Gemini,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Provider {
@@ -158,7 +167,7 @@ impl Compat {
             "Codex (ACP)",
             "npx -y @agentclientprotocol/codex-acp",
         ),
-        Compat::agent("acp-gemini", "Gemini CLI (ACP)", "gemini --acp"),
+        Compat::agent("acp-agy", "Antigravity (ACP)", "agy acp"),
         Compat::agent("acp-copilot", "GitHub Copilot (ACP)", "copilot --acp"),
         Compat::agent("acp-cursor", "Cursor (ACP)", "cursor-agent acp"),
         Compat::agent(
@@ -650,6 +659,7 @@ pub struct CatalogModel {
     pub tools: Option<bool>,
     pub vision: Option<bool>,
     pub context: Option<u32>,
+    #[cfg(feature = "desktop")]
     #[serde(default)]
     pub cursor: Option<crate::cursor::Entry>,
 }
@@ -703,6 +713,7 @@ pub fn parse_catalog(response: &serde_json::Value) -> Result<Vec<CatalogModel>, 
             tools: None,
             vision: None,
             context: None,
+            #[cfg(feature = "desktop")]
             cursor: None,
         });
     }
@@ -845,7 +856,7 @@ pub fn parse_models(response: &serde_json::Value) -> Result<Vec<(String, Option<
         .collect())
 }
 
-fn parse_gemini_models(
+pub fn parse_gemini_models(
     response: &serde_json::Value,
 ) -> Result<Vec<(String, Option<String>)>, String> {
     let models = response
@@ -1166,7 +1177,7 @@ mod tests {
                 ("mistral", "Mistral", "MISTRAL_API_KEY", ""),
                 ("acp-claude", "Claude Code (ACP)", "", ""),
                 ("acp-codex", "Codex (ACP)", "", ""),
-                ("acp-gemini", "Gemini CLI (ACP)", "", ""),
+                ("acp-agy", "Antigravity (ACP)", "", ""),
                 ("acp-copilot", "GitHub Copilot (ACP)", "", ""),
                 ("acp-cursor", "Cursor (ACP)", "", ""),
                 ("acp-grok", "Grok Build (ACP)", "", ""),

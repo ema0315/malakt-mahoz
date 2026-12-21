@@ -226,9 +226,18 @@ enum NavigationTest {
         m.previous()
         await waitFor("return") {m.previewTarget == nil && m.page.isEmpty}
         m.terminal().panes[0].input = "tasks"
-        m.openWindow()
+        let choices=m.home.rows("panes")
+        guard let all=choices.first(where:{$0.selfID=="tasks"}),
+              choices.contains(where:{$0.selfID=="unfiled" && $0.text("workspace")=="unfiled"}),
+              choices.contains(where:{$0.text("bot")==bot.selfID}) else {fail()}
+        m.choosingPane=true
+        await capture("20-choose")
+        m.choosingPane=false
+        await expect("more")
+        guard m.windows.count==1 else {fail()}
+        m.openWindow(pane:all)
         await idle()
-        guard m.terminal().panes[0].input.isEmpty else {fail()}
+        guard m.canRevealMenu, m.terminal().panes[0].input.isEmpty else {fail()}
         guard m.tab == "tasks", m.windows.count == 2 else {fail()}
         m.openWindow(0)
         await idle()
@@ -355,6 +364,22 @@ enum NavigationTest {
         m.sidebar = true
         await capture("10-sidebar")
         m.sidebar = false
+        for choice in m.home.rows("panes").filter({["timer","focus"].contains($0.selfID)}) {
+            let initialWindow=m.active
+            m.openWindow(pane:choice)
+            await idle()
+            guard m.tab=="more", m.page==choice.text("page") else {fail()}
+            m.tick()
+            await idle()
+            guard m.clock.rows("faces").count==10,m.clock.rows("focusFaces").count==10 else {fail()}
+            await capture("21-"+choice.selfID)
+            let added=m.active
+            m.openWindow(initialWindow)
+            await idle()
+            m.closeWindow(added)
+            await idle()
+        }
+        await expect("tasks")
         m.edit("task")
         await idle()
         guard let paused = m.form else { fail() }
@@ -400,6 +425,53 @@ enum NavigationTest {
             let removed = try AIConnection.read(key)
             guard removed == nil else { fail() }
             print("Keychain save, read and removal passed")
+            let services=m.home.rows("services")
+            guard let planRow=services.first(where:{$0.selfID=="chatgpt"}),
+                  let apiRow=services.first(where:{$0.selfID=="openai"}) else {fail()}
+            let choiceGroups=ModelChoices(rows:services).groups(matching:planRow.text("name"),services:true)
+            guard choiceGroups.contains(where:{$0.name=="サブスク" && $0.items.contains(where:{$0.selfID==planRow.selfID})}),
+                  choiceGroups.contains(where:{$0.name=="API" && $0.items.contains(where:{$0.selfID==apiRow.selfID})}) else {fail()}
+            let temporary="q9st7b"
+            var api=AIConnection.make(apiRow)
+            api.token="r5mt28"
+            try api.saveChoice(temporary,options:services,original:nil)
+            let plan=try AIConnection.choice(planRow,options:services,original:api,profile:temporary)
+            guard plan.plan,plan.model==planRow.text("model"),!plan.model.isEmpty,plan.token.isEmpty else {fail()}
+            guard ModelChoices(rows:planRow.rows("models")).groups(matching:plan.model.uppercased()).first?.name=="おすすめ" else {fail()}
+            do {try plan.saveChoice(temporary,options:services,original:api);fail()}
+            catch {guard error.localizedDescription=="ChatGPT アカウントでサインインしてください" else {fail()}}
+            try savePlan(["secret":"d5jg7r"],profile:temporary)
+            try plan.saveChoice(temporary,options:services,original:api)
+            guard try AIConnection.read(temporary)==plan,
+                  try AIConnection.choice(apiRow,options:services,original:plan,profile:temporary)==api,
+                  try AIConnection.read("plan."+temporary)?.token=="d5jg7r" else {fail()}
+            for id in [temporary,"plan."+temporary,"option.openai."+temporary] {try AIConnection.remove(id)}
+            var missing=plan
+            missing.model=""
+            do {try missing.validate();fail()}
+            catch {guard error.localizedDescription=="モデルを一覧から選択するか、モデル名を入力してください" else {fail()}}
+            m.displayedSetting=""
+            m.edit("settings",aiSettings:true,service:"chatgpt")
+            await idle()
+            await expect("tasks",title:"設定")
+            await waitFor("inline AI") {m.displayedSetting=="AiModel"}
+            await capture("18-plan")
+            for key in ["services","models"] {
+                m.showChoices=key
+                await capture("19-"+key)
+                m.showChoices=""
+                try? await Task.sleep(nanoseconds:700_000_000)
+            }
+            m.settingsPath=[]
+            try? await Task.sleep(nanoseconds:600_000_000)
+            m.checkDiscard=true
+            await capture("22-discard")
+            m.checkDiscard=false
+            try? await Task.sleep(nanoseconds:600_000_000)
+            m.form=nil
+            await expect("tasks")
+            m.displayedSetting=""
+            print("Account, service and model selection passed")
             let remote = AIConnection(service:"wss",endpoint:"wss://vg53xk.example/p4yn8c",model:"default",token:"fx52zk",cwd:"/h74ma9")
             try remote.save(key)
             guard try AIConnection.read(key) == remote else { fail() }
@@ -417,7 +489,7 @@ enum NavigationTest {
             m.edit("settings")
             await idle()
             await expect("tasks",title:"設定")
-            m.settingsPath = ["Ai","section.AiModel"]
+            m.settingsPath = ["Ai"]
             await waitFor("ACP") { m.displayedSetting == "AiModel" }
             await capture("16-acp")
             m.form = nil
@@ -438,6 +510,11 @@ enum NavigationTest {
                   answer.record("values").text("acpAgent") == acpConfig.endpoint,
                   answer.text("acpUsage") == "コンテキスト 73 / 8192 トークン" else {fail()}
             await capture("17-usage")
+            guard !m.isRunning(bot.selfID) else {fail()}
+            m.showChoices="history"
+            await capture("23-history")
+            m.showChoices=""
+            try? await Task.sleep(nanoseconds:450_000_000)
             m.form = nil
             await expect("tasks")
             m.conversation(bot.selfID,id:answer.selfID)

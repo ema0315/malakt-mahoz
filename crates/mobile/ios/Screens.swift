@@ -1,7 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-private let botColors: [String: Color] = ["red":.red,"orange":.orange,"yellow":.yellow,"green":.green,"teal":.teal,"blue":.blue,"purple":.purple,"pink":.pink]
+let botColors: [String: Color] = ["red":.red,"orange":.orange,"yellow":.yellow,"green":.green,"teal":.teal,"blue":.blue,"purple":.purple,"pink":.pink]
 private let titles = ["tasks":"タスク", "bots":"bot", "sync":"端末間同期", "more":"その他"]
 private let statuses = ["needs_action":"未着手", "in_process":"進行中", "completed":"完了", "cancelled":"中止"]
 private let scopes = ["tasks":"ワークスペースとタスク", "bots":"bot のみ", "profile":"両方（このプロファイル）","work":"仕事一式（添付を含む）","bot_details":"bot・記憶・会話の装飾"]
@@ -84,7 +84,6 @@ struct MobileRoot: View {
             }
         }.id(route.tab+route.page+m.profile+String(m.active))
         .scrollContentBackground(.hidden)
-        .background(Wallpaper(look:look,custom:m.wallpaper))
         .allowsHitTesting(!preview && m.previewTarget == nil)
         .accessibilityHidden(preview)
     }
@@ -92,19 +91,19 @@ struct MobileRoot: View {
     private var deck: some View {
         GeometryReader { geo in
             let width = geo.size.width
-            let x = reduceMotion ? 0 : width*m.progress
+            let x = reduceMotion || m.previewTarget == nil ? 0 : width*m.progress
             ZStack {
                 if let target = m.previewTarget {
                     panel(target,preview:true)
-                        .offset(x:reduceMotion ? 0 : (m.movingBack ? -0.26 : 1)*(width-x))
+                        .offset(x:reduceMotion ? 0 : (m.movingBack ? -1 : 1)*(width-x))
                         .opacity(reduceMotion ? m.progress : 1)
                         .zIndex(m.movingBack ? 0 : 2)
                 }
                 panel(m.location,preview:false)
-                    .offset(x:m.movingBack ? x : -0.26*x)
+                    .offset(x:m.movingBack ? x : -x)
                     .opacity(reduceMotion ? 1-m.progress : 1)
                     .zIndex(1)
-            }.frame(width:geo.size.width,height:geo.size.height).clipped()
+            }.frame(width:geo.size.width,height:geo.size.height).clipped().background(Wallpaper(look:look,custom:m.wallpaper))
         }
     }
 
@@ -164,7 +163,7 @@ struct MobileRoot: View {
         }
         .sheet(item:$m.form) { edit in Editor(m:m, edit:edit).dynamicTypeSize(textSize).environment(\.font,font).id(edit.id)
                 .environment(\.defaultMinListRowHeight,rowHeight)
-                .presentationDetents(m.lowerEditor ? [.medium,.large] : [.large])
+                .presentationDetents(m.lowerEditor && edit.source.text("kind") != "chat" ? [.medium,.large] : [.large])
                 .presentationDragIndicator(m.lowerEditor ? .visible : .automatic) }
     }
 
@@ -194,6 +193,7 @@ struct MobileRoot: View {
                 }
             }
         }.modifier(Feedback(m:m,editing:false))
+        .sheet(isPresented:$m.choosingPane) { PaneChooser(m:m) }
     }
 }
 
@@ -275,7 +275,7 @@ private struct Library: View {
                         .font(.title2).foregroundStyle(complete ? Color.green : Color.secondary)
                 }.accessibilityLabel(complete ? "再開" : "完了")
             } else {
-                BotBadge(item:item,tint:botColors[item.text("color")] ?? .orange)
+                BotBadge(item:item,tint:botColors[item.text("color")] ?? .orange,moving:m.isRunning(item.selfID))
             }
             Button {
                 if split { selected = item.selfID }
@@ -394,7 +394,7 @@ extension Dictionary where Key == String, Value == Any {
     var selfID: String { text("id") }
 }
 
-private struct AgentUsage: View {
+struct AgentUsage: View {
     let text: String
     @State private var showing = false
 
@@ -428,8 +428,9 @@ private struct Editor: View {
         self.edit = edit
         var initial = edit.values
         if edit.source.text("kind") == "chat",let connection = try? AIConnection.read(m.profile) {
-            initial["model"] = connection.model
+            initial["model"] = edit.source.text("botModel").isEmpty ? connection.model : edit.source.text("botModel")
             initial["endpoint"] = connection.endpoint
+            initial["provider"] = connection.selection(m.home.rows("services"))
         }
         if edit.id == m.form?.id && !m.pendingValues.isEmpty { initial = m.pendingValues }
         _values = State(initialValue:initial)
@@ -444,7 +445,14 @@ private struct Editor: View {
         let title = field.text("name")
         let options = field.rows("choices")
         let data = value(key)
-        switch field.text("input") {
+        switch key == "botModel" ? "model" : field.text("input") {
+        case "font": FontSelection(label:title,mono:key == "MonoFont",selected:data)
+        case "icon": IconSetting(value:data)
+        case "style": ChatStyleSetting(title:title,bubbles:key == "bubbles",styles:options,value:data)
+        case "time": DailyTimeSetting(title:title,value:data)
+        case "model": OptionalModel(title:title,rows:m.availableModels(),selected:data)
+        case "number": NumberSetting(title:title,text:data,limits:key == "AiWatchMinutes" ? 1...1440 : 0...999999,unit:key == "AiWatchMinutes" ? "分" : "")
+
         case "preset":
             ThemeStrip(options:options,values:$values)
             TextField("今のテーマを保存（名前）",text:value("presetName"))
@@ -456,17 +464,13 @@ private struct Editor: View {
                 Slider(value:Binding(get:{Double(data.wrappedValue) ?? 0},set:{data.wrappedValue = String(Int($0))}),in:0...limit,step:1)
             }
         case "color":
-            HStack {
-                ColorPicker(title,selection:Binding(get:{Color(uiColor:UIColor(hex:data.wrappedValue) ?? .systemBlue)},set:{color in
-                    var r:CGFloat = 0, g:CGFloat = 0, b:CGFloat = 0, a:CGFloat = 1
-                    if UIColor(color).getRed(&r,green:&g,blue:&b,alpha:&a) {
-                        data.wrappedValue = String(format:"#%02x%02x%02x",Int(r*255),Int(g*255),Int(b*255))
-                    }
-                }),supportsOpacity:false)
-                Button("標準") { data.wrappedValue = "" }.buttonStyle(.borderless)
-            }
+            ColorSetting(title:title,key:key,scene:options.first(where:{$0.selfID == values["Scene"]})?.text("name") ?? "",value:data)
         case "choice":
-            Picker(title,selection:data) {
+            if key == "TextZoom" { NumberSetting(title:title,text:data,limits:50...200,unit:"%") }
+            Picker(key == "TextZoom" ? "倍率の候補" : title,selection:data) {
+                if key == "TextZoom" && !options.contains(where:{$0.selfID == data.wrappedValue}) {
+                    Text(data.wrappedValue+"%").tag(data.wrappedValue)
+                }
                 ForEach(options,id:\.selfID) { Text($0.text("name")).tag($0.text("id")) }
             }
         case "toggle":
@@ -520,6 +524,46 @@ private struct Editor: View {
         }
     }
 
+    @ViewBuilder private func options(_ source:Record) -> some View {
+        let local=values["endpoint"]?.hasPrefix("acp://local/") == true
+        Section("接続先") {
+            if local, let choice=source.rows("fields").first(where:{$0.selfID=="acpAgent"}) { input(choice) }
+            if values["provider"] == "chatgpt" && values["endpoint"] == planEndpoint {
+                LabeledContent("サービス",value:"ChatGPT・サインイン")
+                Button("今回だけ別の接続先を指定") {values["provider"]=nil;values["endpoint"]="";values["token"]=""}
+            } else {
+                ForEach(source.rows("fields").filter{ $0.selfID=="endpoint" || ($0.selfID=="token" && !local) },id:\.selfID) { field in
+                    input(field)
+                }
+                if values["provider"] == nil,let field=source.rows("fields").first(where:{$0.selfID=="model"}) {input(field)}
+            }
+            Text("入力と会話の全文を指定した接続先に送ります。bot の記憶は送りません。").font(.footnote)
+        }
+        Section("今回の許可") {
+            ForEach(source.rows("fields").filter{$0.text("input")=="toggle"},id:\.selfID) { field in
+                let key=field.selfID
+                input(field)
+                    if values[key] == "true" {
+                        Text(key == "expanded_read" ? "予定、作業記録、通知、アーティファクト、bot・ルール・ワークスペースの設定などの読み取り結果が接続先に送られます。最大で追加3回の API 利用料がかかります。" : key == "expanded_write" ? "一括変更は最大12件。削除は単独で確認します。自動処理の設定を有効にすると通信や利用料が発生する場合があります。" : key == "propose" ? "タスクなどの変更や有効なプラグインの操作を提案します。操作の定義だけを送り、確認するまで実行しません。" : key == "tools" ? "タスク、担当者、ワークスペース、読み取り専用プラグインの結果を接続先に送信します。最大で追加3回の API 利用料がかかります。" : key == "style" ? "返信時にこの bot の会話の背景色・動きと吹き出しの色を更新します。" : source.text(key == "include" ? "instructions" : "rules")).font(.footnote)
+                    }
+            }
+        }
+        Section {
+            ChatCommands(m:m,values:$values)
+            if m.home.record("jobs").flag("links") || m.home.record("jobs").flag("slack") {
+                Button("ブラウザで開いてメッセージに引用") {browsing=true}
+            }
+        }
+        .sheet(isPresented:$browsing) {
+            NavigationStack {
+                BrowserPane(m:m,initial:values["message"] ?? "") { excerpt in
+                    values["message",default:""] += "\n\n"+excerpt
+                    browsing = false
+                }.toolbar { Button("閉じる") { browsing = false } }
+            }
+        }
+    }
+
     var body: some View {
         let current = m.form ?? edit
         let source = current.source
@@ -531,6 +575,10 @@ private struct Editor: View {
         if source.text("kind") == "settings" {
             SettingsScreen(m:m,edit:current,values:$values,input:{AnyView(input($0))})
                 .modifier(Feedback(m:m,editing:true))
+        } else if chat {
+            NativeConversation(m:m,edit:current,values:$values) { options(source) }
+                .modifier(Feedback(m:m,editing:true))
+            .onChange(of:source.rows("history").count) { _ in if chat { values["message"] = ""; values["policy"] = "false"; values["style"] = "false"; values["tools"] = "false"; values["propose"] = "false"; values["expanded_read"] = "false"; values["expanded_write"] = "false" } }
         } else {
         NavigationStack {
             Form {
@@ -540,70 +588,20 @@ private struct Editor: View {
                             Button("破棄する",role:.destructive) { m.removeDraft(current) }
                         }
                 }
-                if chat {
-                    Text("指定した接続先に入力とこの会話の全文を送ります。bot の記憶は送りません。").font(.footnote)
-                    if m.busy { ProgressView() }
-                    if let reply = source.rows("history").last(where:{ $0.text("k") == "assistant" }) {
-                        Button("回答からアーティファクトを作る") { m.edit("artifact",draft:reply.text("t")) }
-                    }
-                    if !source.rows("history").isEmpty || !source.record("look").rows("layers").isEmpty { ConversationStyle(source:source) }
-                    if !source.text("result").isEmpty {
-                        DisclosureGroup("端末での実行結果") {
-                            Text(verbatim:source.text("result")).font(.footnote.monospaced()).textSelection(.enabled)
-                        }
-                    }
-                    let local = values["endpoint"]?.hasPrefix("acp://local/") == true
-                    if local, let choice = source.rows("fields").first(where:{ $0.selfID == "acpAgent" }) {
-                        input(choice)
-                    }
-                    ChatCommands(m:m,values:$values)
-                    DisclosureGroup("接続先とモデル") {
-                        let keys = local ? ["endpoint","model"] : ["endpoint","model","token"]
-                        ForEach(source.rows("fields").filter{ keys.contains($0.selfID) },id:\.selfID) { input($0) }
-                        Text("接続先は設定 → AI → モデル で選択できます。端末内の ACP にキーは渡しません。").font(.footnote)
-                    }
-                    if m.home.record("jobs").flag("links") || m.home.record("jobs").flag("slack") {
-                        Button("ブラウザで開いてメッセージに引用") { browsing = true }
-                    }
-                    Button("会話の背景・吹き出しを編集") { m.edit("bot",source.text("bot")) }
-
-                }
                 ForEach(source.rows("fields"),id:\.selfID) { field in
                     let key = field.text("id")
                     if key == primary { EmptyView() }
-                    else if chat && ["acpAgent","endpoint","model","token","message"].contains(key) { EmptyView() }
                     else if key == "icon" && source.text("kind") == "bot" {
                         let icon = values[key] ?? ""
                         if !icon.hasPrefix("data:image/png;base64,") && !icon.hasPrefix("custom-") { input(field) }
                         BotImagePicker(m:m,id:source.selfID,icon:value(key))
                     }
-                    else if key == "background" || key == "bubbles" {
-                        VStack(alignment:.leading) {
-                            input(field)
-                            Menu("スタイルを選ぶ") {
-                                Button("標準") { values[key] = "" }
-                                if key == "background" {
-                                    Button("星の森") { values[key] = "image:forest tint:#182134,alpha=0.4 sparkle:#fff5a9,shape=star,count=18" }
-                                    Button("夕暮れの光") { values[key] = "image:dusk float:#ffdfb8,shape=rays,count=12" }
-                                    Button("星空") { values[key] = "fade:#182134,#31234a sparkle" }
-                                    Button("泡") { values[key] = "fade:#20718a,#2c4477 float" }
-                                    Button("回転") { values[key] = "fade:#8e4ec6,#3e63dd spin" }
-                                    Button("雪") { values[key] = "fade:#475c87,#a4bce2 fall" }
-                                }
-                                Button("青い空") { values[key] = key == "background" ? "fade:#ddecff,#e7faf8" : "bot:#e2ecff,#152143 me:#235bb0,#ffffff" }
-                                Button("夕暮れ") { values[key] = key == "background" ? "fade:#fbe4ee,#ffdeba" : "bot:#fce5eb,#422433 me:#9a345b,#ffffff" }
-                                Button("夜") { values[key] = key == "background" ? "fade:#182134,#31234a" : "bot:#303653,#ffffff me:#6a4ab9,#ffffff" }
-                            }
-                        }
-                    } else if key == "parts" {
+                    else if key == "parts" {
                         if values["format"] == "composed" { input(field) }
                     } else if key == "weekdays" {
                         if values["repeat"] == "week" { input(field) }
                     } else if !["every","from","at"].contains(key) || values["repeat"] != "" {
                         input(field)
-                    }
-                    if chat && field.text("input") == "toggle" && values[key] == "true" {
-                        Text(key == "expanded_read" ? "予定、作業記録、通知、アーティファクト、bot・ルール・ワークスペースの設定などの読み取り結果が接続先に送られます。最大で追加3回の API 利用料がかかります。" : key == "expanded_write" ? "一括変更は最大12件。削除は単独で確認します。自動処理の設定を有効にすると通信や利用料が発生する場合があります。" : key == "propose" ? "タスクなどの変更や有効なプラグインの操作を提案します。操作の定義だけを送り、確認するまで実行しません。" : key == "tools" ? "タスク、担当者、ワークスペース、読み取り専用プラグインの結果を接続先に送信します。最大で追加3回の API 利用料がかかります。" : key == "style" ? "返信時にこの bot の会話の背景色・動きと吹き出しの色を更新します。" : source.text(key == "include" ? "instructions" : "rules")).font(.footnote)
                     }
                 }
                 if !source.rows("plugins").isEmpty || !source.text("pluginError").isEmpty { PluginDetails(m:m,source:source) }
@@ -632,7 +630,7 @@ private struct Editor: View {
                         Text(source.text("kind") == "workspace" ? "子ワークスペースやここだけに所属するタスク、担当者も削除されます。" : "関連するデータと未保存の編集も失われる場合があります。")
                     }
                 }
-                if !chat && !notes.isEmpty {
+                if !notes.isEmpty {
                     Section(source.text("kind") == "task" ? "コメントと履歴" : "") {
                         ForEach(notes.indices,id:\.self) { Text(notes[$0]).font(.subheadline).textSelection(.enabled) }
                     }
@@ -640,7 +638,6 @@ private struct Editor: View {
             }.scrollDismissesKeyboard(.interactively)
             .disabled(m.busy)
             .onChange(of:current.values["stamp"]) { _ in if artifact { values = current.values } }
-            .onChange(of:notes.count) { _ in if chat { values["message"] = ""; values["policy"] = "false"; values["style"] = "false"; values["tools"] = "false"; values["propose"] = "false"; values["expanded_read"] = "false"; values["expanded_write"] = "false" } }
             .navigationTitle(source.text("title")).navigationBarTitleDisplayMode(.inline)
             .safeAreaInset(edge:.bottom) {
                 VStack(spacing:10) {
@@ -648,42 +645,27 @@ private struct Editor: View {
                         TextField(field.text("name"),text:value(primary),axis:.vertical)
                             .lineLimit(1...3).textFieldStyle(.roundedBorder)
                     }
-                    if chat {
-                        if !source.text("acpUsage").isEmpty {
-                            AgentUsage(text:source.text("acpUsage"))
-                        }
-                        TextField("メッセージ",text:value("message"),axis:.vertical)
-                            .lineLimit(1...5).textFieldStyle(.roundedBorder)
-                    }
                     HStack {
                         Button("閉じる") { m.form = nil }
                         Spacer()
                         if source.text("kind") != "stats" {
-                            if chat ? (source.text("routine").isEmpty && !(values["message"] ?? "").isEmpty) : (values != current.values) {
-                                Button("後で続ける") { m.keepDraft(current,values) }
-                            }
-                            if chat,let request = source["pending"] as? Record {
-                                ProposalReview(m:m,edit:current,request:request)
-                            } else {
-                                Button(chat ? "送信":"保存") { m.save(current,values) }.buttonStyle(.borderedProminent)
-                            }
+                            if values != current.values { Button("後で続ける") { m.keepDraft(current,values) } }
+                            Button("保存") { m.save(current,values) }.buttonStyle(.borderedProminent)
                         }
                     }
-                }.disabled(m.busy).padding(.horizontal,18).padding(.vertical,10).background(.regularMaterial)
+                }.disabled(m.busy).padding(.horizontal,16).padding(.vertical,10).floatingGlass().padding(.horizontal,10).padding(.bottom,5)
             }
-        }.interactiveDismissDisabled(m.busy || (!chat && values != current.values))
+        }.interactiveDismissDisabled(m.busy || values != current.values)
         .fileImporter(isPresented:$picking,allowedContentTypes:[.item]) { m.receive($0,task:source.text("id"),artifact:artifact ? current : nil,schedule:source.text("kind")=="schedule") }
-        .sheet(isPresented:$browsing) {
-            NavigationStack {
-                BrowserPane(m:m,initial:values["message"] ?? "") { excerpt in
-                    values["message",default:""] += "\n\n"+excerpt
-                    browsing = false
-                }.toolbar { Button("閉じる") { browsing = false } }
-            }
-        }
         .sheet(item:$m.preview) { DocumentPreview(document:$0.source) }
         .modifier(Feedback(m:m,editing:true))
         }
+        }.onChange(of:values["endpoint"]) { next in
+            if chat,let id=values["provider"],let row=m.home.rows("services").first(where:{$0.selfID==id}),
+               let config=try? AIConnection.choice(row,options:m.home.rows("services"),original:AIConnection.read(m.profile),profile:m.profile),next != config.endpoint {
+                values["provider"]=nil
+                values["token"]=""
+            }
         }.onChange(of:values) { next in
             if m.form?.id == edit.id {
                 m.pendingValues = next
@@ -724,7 +706,19 @@ private struct Tools: View {
                 ForEach(m.home.rows(person ? "people" : "workspaces"),id:\.selfID) { row in
                     Button(row.text("badge")+row.text("name")) { m.edit(kind,row.text("id")) }
                 }
-            case "タイマー": Clocks(m:m)
+            case "ホーム":
+                Section("期限が近いタスク") {
+                    ForEach(m.home.rows("tasks").filter{!$0.text("deadline").isEmpty && $0.text("status") != "completed"}.sorted{$0.text("deadline")<$1.text("deadline")}.prefix(8),id:\.selfID) { task in
+                        Button(task.text("title")) { m.edit("task",task.selfID) }
+                    }
+                }
+                Section("ワークスペース") {
+                    ForEach(m.home.rows("workspaces"),id:\.selfID) { space in
+                        Button(space.text("name")) { m.workspace = space.selfID;m.navigate("tasks") }
+                    }
+                }
+            case "会話の一覧": ConversationHistory(m:m,current:"",actor:"",open:{bot,id in m.conversation(bot,id:id)})
+            case "タイマー","ポモドーロ": Clocks(m:m,focus:page == "ポモドーロ")
             case "最近の外部通知": IncomingList(m:m)
             case "アーティファクト", "定時タスク", "bot ルーティン", "AI ルール", "外部通知のルール":
                 let kind = ["アーティファクト":"artifact","定時タスク":"schedule","bot ルーティン":"routine","外部通知のルール":"catch"][page] ?? "rule"
@@ -761,54 +755,12 @@ private struct Tools: View {
             default: EmptyView()
             }
         }.task {
-            guard !preview, page == "タイマー" else { return }
+            guard !preview, ["タイマー","ポモドーロ"].contains(page) else { return }
             while !Task.isCancelled {
                 if m.form == nil && m.error.isEmpty && !m.busy { m.tick() }
                 try? await Task.sleep(nanoseconds:1_000_000_000)
             }
         }.fileImporter(isPresented:$importing,allowedContentTypes:[.zip]) { m.receive($0) }
-    }
-}
-
-private struct Clocks: View {
-    @ObservedObject var m: Mobile
-    @State private var minutes = ""
-    var body: some View {
-        let state = m.clock
-        Section("ポモドーロ  " + state.text("phase")) {
-            Text(state.text("focus")).font(.largeTitle.monospacedDigit())
-            Picker("作業",selection:Binding(get:{state.text("task")},set:{m.tick("select",task:$0)})) {
-                Text("指定なし").tag("")
-                ForEach(m.home.rows("tasks"),id:\.selfID) { Text($0.text("title")).tag($0.text("id")) }
-            }
-            HStack {
-                Button(state.flag("active") ? "一時停止" : "開始") { m.tick(state.flag("active") ? "pause" : "work") }
-                Spacer()
-                Button("スキップ") { m.tick("skip") }
-                Spacer()
-                Button("終了") { m.tick("stop") }
-            }.buttonStyle(.borderless)
-            Button("作業と休憩の設定") { m.edit("focus") }
-        }
-        Section {
-            Picker("モード",selection:Binding(get:{state.text("mode")},set:{m.tick($0)})) {
-                Text("カウントダウン").tag("countdown")
-                Text("ストップウォッチ").tag("stopwatch")
-            }.pickerStyle(.segmented)
-            Text(state.text("timer")).font(.largeTitle.monospacedDigit())
-            if state.text("mode") == "countdown" {
-                HStack {
-                    TextField("分",text:$minutes).keyboardType(.numberPad)
-                    Button("時間を設定") { m.tick("length",length:(Int(minutes) ?? 0) * 60) }
-                        .disabled(!(1...1440).contains(Int(minutes) ?? 0))
-                }
-            }
-            HStack {
-                Button(state.flag("running") ? "一時停止" : "開始") { m.tick(state.flag("running") ? "hold" : "start") }
-                Spacer()
-                Button("リセット") { m.tick("reset") }
-            }.buttonStyle(.borderless)
-        }
     }
 }
 
@@ -886,7 +838,7 @@ private struct SyncPanel: View {
     }
 }
 
-private struct ProposalReview:View {
+struct ProposalReview:View {
     @ObservedObject var m:Mobile
     let edit:EditForm
     let request:Record

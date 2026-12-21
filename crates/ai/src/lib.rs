@@ -32,7 +32,6 @@ pub mod local;
 #[cfg(feature = "desktop")]
 pub mod page;
 pub mod picture;
-#[cfg(feature = "desktop")]
 pub mod provider;
 #[cfg(feature = "desktop")]
 pub mod shell;

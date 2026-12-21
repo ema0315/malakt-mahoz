@@ -25,8 +25,33 @@ pub(super) fn list(s: &Store) -> Result<Vec<Value>> {
         .into_iter()
         .flatten()
         .filter(|c| c["mobile"] == true)
-        .map(|c| json!({"id":c["id"],"bot":c["bot"],"title":c["title"],"preview":c["preview"]}))
+        .map(|c| json!({"id":c["id"],"bot":c["bot"],"title":c["title"],"preview":c["preview"],"updated":c["updated"],"model":c["model"],"elapsed":c["elapsed"]}))
         .collect())
+}
+
+pub(super) fn delete(s: &mut Store, id: &str, bot: &str, updated: i64) -> Result<()> {
+    lock::write_while_unlocked(s, |s| {
+        let invalid = || super::invalid("会話が変更されました。履歴を開き直してください");
+        let mut all = index(s).map_err(|_| invalid())?;
+        let entries = all["chats"].as_array_mut().ok_or_else(invalid)?;
+        let i = entries
+            .iter()
+            .position(|c| {
+                c["mobile"] == true && c["id"] == id && c["bot"] == bot && c["updated"] == updated
+            })
+            .ok_or_else(invalid)?;
+        if history(s, id, bot).map_err(|_| invalid())?.is_empty() {
+            return Err(invalid());
+        }
+        entries.remove(i);
+        if all["current"] == id {
+            all["current"] = Value::Null;
+        }
+        s.set_setting(&key(id), None)?;
+        s.set_setting(&format!("mobile.acp.chat.{id}"), None)?;
+        s.set_setting(INDEX, Some(&all.to_string()))
+    })?;
+    Ok(())
 }
 
 fn key(id: &str) -> String {
@@ -145,7 +170,7 @@ pub(super) fn open(
         fields.push(field);
     }
     Ok(
-        json!({"kind":"chat","id":id,"bot":bot,"title":actor.name,"look":look(s,&actor),"instructions":actor.instructions,
+        json!({"kind":"chat","id":id,"bot":bot,"title":actor.name,"look":look(s,&actor),"instructions":actor.instructions,"botModel":s.setting(&format!("mobile.model.{bot}"))?,
         "pending":pending(s,&id)?,"routine":routine,"due":due,"workspace":workspace,"rules":rules,"history":items,"notes":notes,"files":[],"fields":fields,
         "values":{"acpAgent":selected,"endpoint":"","model":"","token":"","tools":"false","expanded_read":"false","propose":"false","expanded_write":"false","style":"false","policy":"false","include":"false","message":message}}),
     )
@@ -336,29 +361,8 @@ fn effort(s: &Store, payload: &mut Value) -> Result<()> {
     Ok(())
 }
 
-const CLAUDE: &str = "https://api.anthropic.com/v1/messages";
-
-pub(super) fn services() -> Value {
-    let mut items = vec![
-        json!({"name":"OpenAI","url":"https://api.openai.com/v1/chat/completions"}),
-        json!({"name":"Claude","url":CLAUDE}),
-        json!({"name":"ChatGPT","url":crate::account::RESPONSES_URL}),
-    ];
-    for (name, base) in [
-        (
-            "Gemini",
-            "https://generativelanguage.googleapis.com/v1beta/openai",
-        ),
-        ("OpenRouter", "https://openrouter.ai/api/v1"),
-        ("xAI", "https://api.x.ai/v1"),
-        ("DeepSeek", "https://api.deepseek.com/v1"),
-        ("Groq", "https://api.groq.com/openai/v1"),
-        ("Mistral", "https://api.mistral.ai/v1"),
-    ] {
-        items.push(json!({"name":name,"url":format!("{base}/chat/completions")}));
-    }
-    Value::Array(items)
-}
+pub(crate) mod services;
+use services::CLAUDE;
 
 fn messages_request(payload: &Value) -> Value {
     let mut messages = Vec::new();
@@ -411,6 +415,17 @@ fn complete(
     if local.is_some() || url.starts_with("wss:") {
         return acp::prompt(local, v, payload, usage);
     }
+    use malakt_ai::provider::Wire;
+    let destination = services::destination(v, payload)?;
+    let url = destination.as_ref().map_or(url, |d| d.url.as_str());
+    let wire = destination.as_ref().map_or_else(
+        || match url {
+            CLAUDE => Wire::Messages,
+            crate::account::RESPONSES_URL => Wire::Responses,
+            _ => Wire::Chat,
+        },
+        |d| d.wire,
+    );
     let uri = url
         .parse::<ureq::http::Uri>()
         .context("HTTPS の URL を確認してください")?;
@@ -427,28 +442,35 @@ fn complete(
         .max_redirects(0)
         .timeout_global(Some(Duration::from_secs(60)))
         .build();
-    let claude = url == CLAUDE;
-    let converted;
-    let plan = url == crate::account::RESPONSES_URL;
-    let payload = if plan {
-        ensure!(
-            !v["token"].is_empty(),
-            "ChatGPT アカウントでサインインしてください"
-        );
-        converted = crate::account::request(payload);
-        &converted
-    } else if claude {
+    if let Some(dest) = &destination {
+        for (name, value) in &dest.headers {
+            request = request.header(*name, value.as_str());
+        }
+    } else if wire == Wire::Messages {
         request = request
             .header("x-api-key", v["token"].trim())
             .header("anthropic-version", "2023-06-01");
-        converted = messages_request(payload);
-        &converted
-    } else {
-        payload
-    };
-    if !claude && !v["token"].trim().is_empty() {
+    } else if !v["token"].trim().is_empty() {
         request = request.header("Authorization", format!("Bearer {}", v["token"].trim()));
+    } else if wire == Wire::Responses {
+        anyhow::bail!("ChatGPT アカウントでサインインしてください")
     }
+    let converted;
+    let payload = match wire {
+        Wire::Responses => {
+            converted = crate::account::request(payload);
+            &converted
+        }
+        Wire::Messages => {
+            converted = messages_request(payload);
+            &converted
+        }
+        Wire::Gemini => {
+            converted = services::gemini(payload);
+            &converted
+        }
+        _ => payload,
+    };
     let mut response = request.send_json(payload).map_err(|_| {
         anyhow::anyhow!("API への送信に失敗しました。接続先と認証を確認してください")
     })?;
@@ -459,10 +481,11 @@ fn complete(
         .limit(4 * 1024 * 1024)
         .read_json()
         .context("応答を読み取れません")?;
-    if plan {
-        return crate::account::answer(&reply);
+    match wire {
+        Wire::Responses => crate::account::answer(&reply),
+        Wire::Gemini => services::gemini_answer(&reply),
+        _ => assistant_text(&reply, wire == Wire::Messages),
     }
-    assistant_text(&reply, claude)
 }
 
 fn styled_reply(raw: String) -> (String, Option<malakt_core::bots::BotPatch>) {
@@ -671,12 +694,22 @@ fn respond(
         }
     }
     let override_bot = agents::route(s, bot, &mut v)?;
-    let model = s
-        .setting(&format!("mobile.model.{bot}"))?
-        .filter(|m| !override_bot && !m.trim().is_empty());
+    let model = s.setting(&format!("mobile.model.{bot}"))?.filter(|m| {
+        !override_bot
+            && !m.trim().is_empty()
+            && !v.get("selectedModel").is_some_and(|v| v == "true")
+    });
     let mut payload =
         json!({"model":model.as_deref().unwrap_or(v["model"].trim()),"messages":messages});
-    effort(s, &mut payload)?;
+    if let Some(choice) = v.get("effort") {
+        let level =
+            malakt_ai::provider::Effort::parse(choice).context("考える深さを選んでください")?;
+        if level != malakt_ai::provider::Effort::Default {
+            payload["reasoning_effort"] = json!(level.as_str());
+        }
+    } else {
+        effort(s, &mut payload)?;
+    }
     let using_tools = ["tools", "expanded_read", "propose", "expanded_write"]
         .iter()
         .any(|key| v.get(*key).is_some_and(|x| x == "true"));
@@ -693,7 +726,7 @@ fn respond(
     let end = now_ms();
     let mut items = before.clone();
     items.push(json!({"k":"user","t":v["message"],"at":start}));
-    items.push(json!({"k":"assistant","t":reply,"at":end}));
+    items.push(json!({"k":"assistant","t":reply,"at":end,"model":payload["model"],"elapsed":(end-start).max(0)}));
     let title = items[0]["t"]
         .as_str()
         .unwrap_or_default()
@@ -727,7 +760,7 @@ fn respond(
         let mut all = index(s).map_err(|_| invalid())?;
         let chats = all["chats"].as_array_mut().ok_or_else(invalid)?;
         chats.retain(|entry| entry["id"] != id);
-        chats.insert(0,json!({"id":id,"bot":bot,"title":title,"preview":preview,"updated":end,"mobile":true,"task":null,"comment":null}));
+        chats.insert(0,json!({"id":id,"bot":bot,"title":title,"preview":preview,"updated":end,"model":payload["model"],"elapsed":(end-start).max(0),"mobile":true,"task":null,"comment":null}));
         all["current"] = json!(id);
         if local {
             agents::save(s, "chat", id, &v)?;
@@ -744,6 +777,40 @@ pub(super) use jobs::{badge, job, jobs};
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn conversation_keeps_the_selected_model_and_only_the_reviewed_history_can_be_removed() {
+        let mut s = Store::open_in_memory().unwrap();
+        let bot = s.create_ai_bot("q7xe82", "pn3b4m").unwrap();
+        s.set_setting(&format!("mobile.model.{}", bot.id), Some("r26bg9"))
+            .unwrap();
+        let chat = open(&s, &bot.id, None, None, None).unwrap();
+        let mut values: Values = serde_json::from_value(chat["values"].clone()).unwrap();
+        for (k, v) in [
+            ("selectedModel", "true"),
+            ("model", "c35dzq"),
+            ("message", "h8mk45"),
+            ("effort", "high"),
+        ] {
+            values.insert(k.into(), v.into());
+        }
+        let reply = respond(&mut s, chat, values, |_, body| {
+            assert_eq!(body["model"], "c35dzq");
+            assert_eq!(body["reasoning_effort"], "high");
+            Ok("fj48a6".into())
+        })
+        .unwrap();
+        let row = &list(&s).unwrap()[0];
+        let id = reply["id"].as_str().unwrap();
+        let updated = row["updated"].as_i64().unwrap();
+        assert_eq!(row["model"], "c35dzq");
+        assert!(delete(&mut s, id, &bot.id, updated - 1).is_err());
+        assert!(delete(&mut s, id, "d5dx4v", updated).is_err());
+        assert_eq!(history(&s, id, &bot.id).unwrap().len(), 2);
+        delete(&mut s, id, &bot.id, updated).unwrap();
+        assert!(list(&s).unwrap().is_empty());
+        assert!(history(&s, id, &bot.id).unwrap().is_empty());
+    }
 
     #[test]
     fn chat_proposals_survive_reopening_and_apply_the_reviewed_change_once() {

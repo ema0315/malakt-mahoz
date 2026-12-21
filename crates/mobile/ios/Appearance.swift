@@ -41,7 +41,6 @@ struct ConversationStyle: View {
     var body: some View {
         let look = source.record("look")
         let history = source.rows("history")
-        let layers = look.rows("layers")
         VStack(spacing:12) {
             ForEach(history.indices,id:\.self) { i in
                 let item = history[i]
@@ -58,13 +57,18 @@ struct ConversationStyle: View {
                 .overlay(shape.stroke(style.color("border") ?? .clear,lineWidth:1))
                 .frame(maxWidth:.infinity,alignment:me ? .trailing : .leading)
             }
-        }.frame(maxWidth:.infinity,minHeight:history.isEmpty ? 90 : nil).padding(12).background {
-            ZStack {
-                ForEach(layers.indices,id:\.self) { i in
-                    ChatLayer(layer:layers[i])
-                }
-            }
-        }.clipShape(RoundedRectangle(cornerRadius:18))
+        }.frame(maxWidth:.infinity).padding(.vertical,12)
+    }
+}
+
+struct ChatBackground:View {
+    let source:Record
+    var body:some View {
+        let layers = source.record("look").rows("layers")
+        ZStack {
+            Color(uiColor:.systemGroupedBackground)
+            ForEach(layers.indices,id:\.self) { i in ChatLayer(layer:layers[i]) }
+        }.clipped().allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 
@@ -233,30 +237,36 @@ struct StartupSettings:View {
 struct BotBadge: View {
     let item: Record
     let tint: Color
+    var moving = false
+    var size:CGFloat = 34
     @Environment(\.accessibilityReduceMotion) private var reduced
+
+    private var face:some View {
+        ZStack {
+            Circle().fill(tint.opacity(0.14))
+            if let data = Data(base64Encoded:item.text("badgeImage")), let picture = UIImage(data:data) {
+                Image(uiImage:picture).resizable().scaledToFill()
+            } else if item.text("badge").isEmpty {
+                Image(systemName:"bubble.left.and.bubble.right.fill").font(.system(size:size*0.5)).foregroundStyle(tint)
+            } else {
+                Text(item.text("badge")).font(.system(size:size*0.55))
+            }
+        }.frame(width:size,height:size).clipShape(Circle()).accessibilityHidden(true)
+    }
+
     var body: some View {
         let motion = item.text("motion")
-        let picture = Data(base64Encoded:item.text("badgeImage")).flatMap { UIImage(data:$0) }
-        TimelineView(.animation(minimumInterval:1.0 / 24,paused:reduced || motion == "still")) { clock in
-            let time = reduced ? 0 : clock.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:2.4)
-            let angle = time * Double.pi / 1.2
-            let wave = sin(angle)
-            let y = motion == "bounce" ? -5 * abs(wave) : (motion == "float" ? 3 * wave : 0)
-            let rotation = motion == "spin" ? angle : (motion == "sway" ? wave * 0.25 : 0)
-            Group {
-                if let picture {
-                    Image(uiImage:picture).resizable().scaledToFit()
-                } else if item.text("badge").isEmpty {
-                    Image(systemName:"bubble.left.and.bubble.right").foregroundStyle(tint)
-                } else {
-                    Text(item.text("badge")).font(.title3)
-                }
+        if moving && !reduced && !motion.isEmpty && motion != "still" {
+            let icon = face
+            TimelineView(.animation(minimumInterval:1.0/24)) { clock in
+                let time = clock.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:2.4)
+                let angle = time * Double.pi / 1.2
+                let wave = sin(angle)
+                let y = motion == "bounce" ? -5 * abs(wave) : (motion == "float" ? 3 * wave : 0)
+                let rotation = motion == "spin" ? angle : (motion == "sway" ? wave * 0.25 : 0)
+                icon.rotationEffect(.radians(rotation)).scaleEffect(motion == "pulse" ? 1 + abs(wave) * 0.16 : 1).offset(y:y)
             }
-            .frame(width:28,height:28)
-            .rotationEffect(.radians(rotation))
-            .scaleEffect(motion == "pulse" ? 1 + abs(wave) * 0.16 : 1)
-            .offset(y:y)
-        }.accessibilityHidden(true)
+        } else { face }
     }
 }
 
@@ -365,7 +375,7 @@ struct BotImagePicker: View {
     var body: some View {
         HStack {
             if icon.hasPrefix("custom-") || icon.hasPrefix("data:image/png;base64,") {
-                if let picture = preview { Image(uiImage:picture).resizable().scaledToFit().frame(width:44,height:44) }
+                if let picture = preview { Image(uiImage:picture).resizable().scaledToFill().frame(width:44,height:44).clipShape(Circle()) }
                 Button("画像を解除") { selection = nil; icon = "" }
             }
             PhotosPicker("アイコン画像を選択",selection:$selection,matching:.images)

@@ -307,6 +307,10 @@ mod ios {
     }
 }
 
+pub fn ai_services() -> Value {
+    native::chat::services::catalog()
+}
+
 pub fn settings_catalog() -> Value {
     serde_json::from_str(include_str!("native/settings.json")).expect("設定の一覧")
 }

@@ -199,6 +199,20 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker:Bool
     }
     var error by mutableStateOf("")
     var busy by mutableStateOf(false)
+    private var runningBot by mutableStateOf("")
+    fun isRunning(id:String)=!locked && id.isNotEmpty() && runningBot=="$profile.$id"
+    var choosingPane by mutableStateOf(false)
+    val modelCache=mutableStateMapOf<String,List<JSONObject>>()
+    fun availableModels(config:Connection?=null):List<JSONObject>{
+        val rows=home.rows("services")
+        val active=config ?: runCatching{connections.read(profile)}.getOrNull()
+        val id=active?.selection(rows) ?: "openai"
+        modelCache["$profile.$id."+active?.endpoint.orEmpty()]?.let{return it}
+        val result=rows.firstOrNull{it.text("id")==id}?.rows("models").orEmpty().toMutableList()
+        val model=active?.model.orEmpty()
+        if(model.isNotEmpty() && result.none {it.text("id")==model})result.add(JSONObject().put("id",model).put("name",model).put("group","選択中"))
+        return result
+    }
     var workspace by mutableStateOf("")
     var filter by mutableStateOf("")
     var order by mutableStateOf("")
@@ -331,11 +345,17 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker:Bool
     suspend fun send(request: JSONObject, target: String = profile): JSONObject {
         val path = File(files, "$target.sqlite3").absolutePath
         return gate.withLock {
-            withContext(Dispatchers.IO) {
+            val actor=when(request.text("action")){
+                "ask" -> request.optJSONObject("original")?.text("bot").orEmpty()
+                "arrange" -> home.text("mainBotId")
+                else -> ""
+            }
+            if(actor.isNotEmpty())runningBot="$target.$actor"
+            try { withContext(Dispatchers.IO) {
                 val values=request.optJSONObject("values")
-                val outgoing=if(request.text("action") in setOf("ask","arrange","job") && values?.text("endpoint")==planEndpoint && values.text("token").isEmpty()) {
+                val outgoing=if(request.text("action") in setOf("ask","arrange","job","models") && values?.text("provider")=="chatgpt" && values.text("endpoint")==planEndpoint && values.text("token").isEmpty()) {
                     check(!locked && profile==target)
-                    val saved=connections.read("plan.$target") ?: error("設定 → AI → ChatGPT アカウントでサインインしてください")
+                    val saved=connections.read("plan.$target") ?: error("設定 → AI で ChatGPT を選び、サインインしてください")
                     val renewal=JSONObject(Main.call(path,native("account").put("command","token").put("secret",saved.token).toString()))
                     if(renewal.has("error"))error(renewal.text("error"))
                     connections.savePlan(target,renewal)
@@ -345,7 +365,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker:Bool
                 val out = JSONObject(Main.call(path, outgoing.toString()))
                 if (out.has("error")) throw IllegalStateException(out.text("error"))
                 out
-            }
+            } } finally {if(actor.isNotEmpty())runningBot=""}
         }
     }
 
@@ -498,16 +518,24 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker:Bool
         if(!back && old.ahead.isNotEmpty()) show(old.copy(current=old.ahead.last(),back=old.back+old.current,ahead=old.ahead.dropLast(1)))
     }
 
-    fun selectWindow(index:Int=windows.size,duplicate:Boolean=false) {
+    fun selectWindow(index:Int=windows.size,duplicate:Boolean=false,pane:JSONObject?=null) {
         if(busy || locked || form!=null || index !in 0..windows.size || (duplicate && index==windows.size)) return
         windows[active]=snapshot()
         if(duplicate){
             val item=windows[index]
             windows.add(item.copy(terminal=TerminalSession(),name=item.name.ifEmpty {item.current.page.ifEmpty {titles[item.current.tab].orEmpty()}}+" のコピー"))
+        }else if(pane!=null) {
+            windows.add(WorkWindow(name=pane.text("name"),workspace=pane.text("workspace"),
+                bot=pane.text("bot"),chat=pane.text("chat"),current=Location(pane.text("tab").ifBlank{"more"},pane.text("page"))))
         }else if(index==windows.size) windows.add(WorkWindow())
         active=if(duplicate)windows.lastIndex else index
         sidebar=false
-        show(windows[active])
+        val selected=windows[active]
+        if(selected.bot.isNotEmpty() && selected.current.tab=="bots"){
+            applyWindow(selected)
+            conversation(selected.bot,selected.chat.ifEmpty { null })
+        } else show(selected)
+        saveWindows()
     }
 
     fun closeWindow(index:Int) {
@@ -530,16 +558,19 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker:Bool
         fields.keys().forEach { editorValues[it]=fields.text(it) }
         if(source.text("kind")=="chat") connections.read(profile)?.let {
             editorValues["endpoint"]=it.endpoint
-            editorValues["model"]=it.model
+            editorValues["provider"]=it.selection(home.rows("services"))
+            editorValues["model"]=source.text("botModel").ifBlank {it.model}
         }
         form=source
     }
 
-    fun edit(kind: String, id: String? = null, draft: String? = null, lockSettings:Boolean=false) = perform {
+    fun edit(kind: String, id: String? = null, draft: String? = null, lockSettings:Boolean=false,aiSettings:Boolean=false,service:String="") = perform {
         val request = native("edit").put("kind",kind).put("id",id)
         if (workspace.isNotEmpty()) request.put("workspace",if (workspace=="unfiled") "" else workspace)
         val result = send(request)
         if (draft != null) result.getJSONObject("values").put("body",draft)
+        if(service.isNotEmpty())result.put("chooseService",service)
+        if(aiSettings && kind=="settings")result.put("openAi",true)
         if(lockSettings && kind=="settings") result.put("openLock",true)
         openEditor(result)
     }
@@ -564,7 +595,18 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker:Bool
     }
 
     fun conversation(bot: String, id: String? = null, routine: String? = null) = perform {
-        openEditor(send(native("conversation").put("bot",bot).put("id",id).put("routine",routine).put("workspace",workspace)))
+        val next=send(native("conversation").put("bot",bot).put("id",id).put("routine",routine).put("workspace",workspace))
+        if(windows[active].bot.isNotEmpty() && tab=="bots"){
+            windows[active]=windows[active].copy(bot=bot,chat=next.text("id"))
+            saveWindows()
+        }
+        openEditor(next)
+    }
+
+    fun deleteChat(item:JSONObject)=perform {
+        send(native("delete_chat").put("id",item.text("id")).put("bot",item.text("bot")).put("updated",item.getLong("updated")))
+        if(form?.text("kind")=="chat" && form?.text("id")==item.text("id"))closeEditor()
+        load()
     }
 
     fun review(source:JSONObject,approve:Boolean) = perform {
@@ -590,9 +632,16 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker:Bool
     fun save(source: JSONObject, fields: Map<String,String>, then:(()->Unit)?=null) = perform {
         if (source.text("kind")=="chat") {
             val payload=JSONObject(fields)
-            connections.read(profile)?.let {
+            val saved=connections.read(profile)
+            val services=home.rows("services")
+            val id=payload.text("provider")
+            val config=if(id.isNotEmpty() && services.any {it.text("id")==id} && saved?.selection(services)!=id)
+                connections.read("option.$id.$profile")?.takeIf{it.selection(services)==id} else saved
+            config?.let {
                 if(payload.text("endpoint")==it.endpoint) {
-                    if(payload.text("token").isEmpty())payload.put("token",it.token)
+                    payload.put("provider",if(it.plan)"chatgpt" else it.provider)
+                    if(it.plan)payload.put("token","")
+                    else if(payload.text("token").isEmpty())payload.put("token",it.token)
                     it.cwd?.let {path->payload.put("cwd",path)}
                     if(it.endpoint.startsWith(localAgent))payload.put("profileModel",it.model)
                 }
@@ -634,7 +683,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker:Bool
     fun organize(id:String,comment:Boolean,target:String)=viewModelScope.launch {
         message="保存済み · "+home.text("mainBot")+" が処理中"
         try {
-            val connection=connections.read(target) ?: error("設定 → AI → モデル で接続先を登録してください")
+            val connection=connections.read(target) ?: error("設定 → AI で接続先を登録してください")
             val result=send(native("arrange").put("id",id).put("comment",comment).put("values",connection.json()),target)
             if(target==profile) {
                 message=result.text("bot")+if(result.optBoolean("changed")) " がタスクを更新しました" else " が確認しました。変更はありません"

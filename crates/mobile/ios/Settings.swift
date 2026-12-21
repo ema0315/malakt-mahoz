@@ -12,6 +12,10 @@ struct SettingsScreen: View {
     @State private var original: AIConnection?
     @State private var storageWarning = ""
     @State private var remove = false
+    @State private var savedChoice = false
+    @State private var choosingService = false
+    @State private var loaded = false
+    @State private var signed = false
     @State private var discard = false
     @State private var note = ""
     @State private var confirmClear = false
@@ -26,7 +30,7 @@ struct SettingsScreen: View {
     private let icons = ["paintpalette","gearshape","checkmark.square","folder","bubble.left.and.bubble.right","bell","person.2","arrow.triangle.2.circlepath","lock.shield","keyboard","puzzlepiece.extension"]
     private var pages: [Record] { edit.source.rows("pages") }
     private var groups: [Record] { pages.flatMap { $0.rows("sections") } }
-    private var changed: Bool { values != edit.values || connection != (original ?? AIConnection()) }
+    private var changed: Bool { values != edit.values || connection != initial }
 
     private func save(_ action:String? = nil, approvedRemoval:Bool = false) {
         if !approvedRemoval && !removals.isEmpty {
@@ -34,13 +38,13 @@ struct SettingsScreen: View {
             return
         }
         do {
-            if connection != (original ?? AIConnection()) {
+            if connection != initial {
                 guard storageWarning.isEmpty else { throw Failure(message:storageWarning) }
-                try connection.save(m.profile)
+                try connection.saveChoice(m.profile,options:services,original:original)
                 original = connection
             }
             if (values["AiArrange"] == "true" || values["AiTrack"] == "true") && original == nil {
-                throw Failure(message:"自動処理を使うには、AI → モデル で接続を登録してください。")
+                throw Failure(message:"自動処理を使うには、AI で接続を登録してください。")
             }
             if values != edit.values { m.save(edit,values,then:action) }
             else if let action { m.goFromSettings(action) }
@@ -57,7 +61,7 @@ struct SettingsScreen: View {
             ForEach(pages.indices,id:\.self) { i in
                 let category = pages[i]
                 if query.isEmpty {
-                    NavigationLink(value:category.text("id")) {
+                    NavigationLink(value:category.rows("sections").count == 1 ? "section."+(category.rows("sections").first?.selfID ?? "") : category.selfID) {
                         Label(category.text("name"),systemImage:icons[i])
                     }.accessibilityIdentifier("category-"+category.text("id"))
                 } else {
@@ -82,7 +86,8 @@ struct SettingsScreen: View {
 
     private func category(_ page:Record) -> some View {
         List {
-            ForEach(page.rows("sections"),id:\.selfID) { section in
+            if page.selfID == "Ai" { model }
+            ForEach(page.rows("sections").filter { $0.selfID != "AiModel" },id:\.selfID) { section in
                 NavigationLink(value:"section."+section.text("id")) {
                     VStack(alignment:.leading,spacing:5) {
                         Text(section.text("name"))
@@ -91,49 +96,110 @@ struct SettingsScreen: View {
                 }
             }
         }.navigationTitle(page.text("name")).navigationBarTitleDisplayMode(.inline)
+        .scrollDismissesKeyboard(.interactively)
+        #if NAVIGATION_TEST
+        .onAppear { if page.selfID == "Ai" { m.displayedSetting = "AiModel" } }
+        #endif
     }
 
-    private var model: some View {
-        Section("モデル") {
-            let services = edit.source.rows("services")
+    private var services:[Record] { edit.source.rows("services") }
+    private var choice:Record { services.first(where: { $0.selfID == connection.selection(services) }) ?? [:] }
+    private var initial:AIConnection {
+        if let original { return original }
+        guard let row = services.first(where:{$0.selfID=="openai"}) else { return AIConnection() }
+        return AIConnection.make(row)
+    }
+    private var discardHint:String {
+        "保存しなかった設定の変更は破棄されます。" + (signed ? "ChatGPT のサインイン状態は維持されます。" : "")
+    }
+
+    private func select(_ row:Record) {
+        if connection.selection(services) == row.selfID { return }
+        do {
+            let config = try AIConnection.choice(row,options:services,original:original,profile:m.profile)
+            connection = config
+            savedChoice = try AIConnection.read("option."+row.selfID+"."+m.profile) != nil
+        } catch { m.error = error.localizedDescription }
+    }
+
+    private var serviceMenu:some View {
+        Button { choosingService = true } label: {
+            HStack {
+                Text("サービス").foregroundStyle(.primary)
+                Spacer()
+                Text(choice.text("name"))
+                Image(systemName:"chevron.up.chevron.down").font(.caption)
+            }
+        }
+        .sheet(isPresented:$choosingService) {
+            ChoiceList(rows:services,selected:Binding(get:{choice.selfID},set:{ id in
+                if let row = services.first(where:{$0.selfID == id}) { select(row) }
+            }),services:true)
+        }
+        #if NAVIGATION_TEST
+        .onChange(of:m.showChoices) { value in choosingService = value == "services" }
+        #endif
+    }
+
+    @ViewBuilder private var model:some View {
+        Section {
+            serviceMenu
             if !storageWarning.isEmpty { Text(storageWarning).foregroundStyle(.orange) }
-            Picker("サービス",selection:Binding(get:{ connection.service },set:{ next in
-                if connection.service != next {
-                    let url = services.first(where:{ $0.text("name") == next })?.text("url") ?? ""
-                    switch next {
-                    case "acp": connection = AIConnection(service:next,endpoint:"acp://local/",model:"default")
-                    case "wss": connection = AIConnection(service:next,endpoint:"wss://",model:"default",cwd:"/")
-                    default: connection = AIConnection(service:next,endpoint:url,model:next == "OpenAI" ? AIConnection().model : "")
+            switch choice.text("kind") {
+            case "plan":
+                PlanSettings(m:m,signed:$signed)
+            case "agent","acp","wss":
+                if choice.text("kind") == "agent" {
+                    Picker("接続方法",selection:Binding(get:{connection.service=="wss"},set:{ next in
+                        if let original, original.selection(services) == choice.selfID, (original.service=="wss")==next {
+                            connection = original
+                        } else { connection = AIConnection.make(choice,remote:next) }
+                    })) {
+                        Text("端末内").tag(false)
+                        Text("WebSocket").tag(true)
+                    }.pickerStyle(.segmented)
+                    Text("このエージェントに対応する WASI ファイルか ACP サーバーを指定してください。").font(.footnote).foregroundStyle(.secondary)
+                }
+                AgentConnection(m:m,connection:$connection).id(choice.selfID)
+            default:
+                if ["custom","local"].contains(choice.text("kind")) {
+                    if choice.text("kind") == "custom" {
+                        TextField("サービス名",text:Binding(get:{connection.nickname ?? ""},set:{connection.nickname = $0}))
                     }
+                    TextField("サーバーのベース URL（HTTPS）",text:Binding(get:{connection.endpoint},set:{
+                        if connection.endpoint != $0 { connection.endpoint = $0;connection.token = "" }
+                    })).keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
                 }
-            })) {
-                ForEach(services.indices,id:\.self) { i in
-                    let name = services[i].text("name")
-                    Text(name).tag(name)
+                SecureField("API キー",text:$connection.token).textInputAutocapitalization(.never).autocorrectionDisabled()
+                if choice.selfID == "openai" {
+                    Text("OpenAI の API キーで利用します。ChatGPT のプランとは別に利用料がかかります。").font(.footnote).foregroundStyle(.secondary)
                 }
-                Text("ACP・端末内").tag("acp")
-                Text("ACP・WebSocket").tag("wss")
-                Text("Chat Completions 互換").tag("custom")
             }
-            if ["acp","wss"].contains(connection.service) {
-                AgentConnection(m:m,connection:$connection)
-            } else {
-                serverFields
+        } header: { Text(choice.text("group")) }
+        let fields = groups.first(where:{ $0.selfID == "AiModel" })?.rows("rows") ?? []
+        Section {
+            if !["agent","acp","wss"].contains(choice.text("kind")) {
+                ProviderModels(m:m,connection:$connection,row:choice,signed:signed,automatic:!savedChoice && original?.selection(services) != choice.selfID).id(choice.selfID)
             }
-            Text("接続情報はこの端末のキーチェーンに保存します。会話と自動処理で使用し、端末間同期や ZIP に含めません。").font(.caption).foregroundStyle(.secondary)
-            if original != nil { Button("接続と API キーを削除",role:.destructive) { remove = true } }
+            if choice.flag("effort"),let effort = fields.first(where:{ $0.selfID == "AiEffort" }) { input(effort) }
         }
-    }
-
-    @ViewBuilder private var serverFields: some View {
-        if connection.service == "custom" {
-            TextField("サーバーの HTTPS URL",text:$connection.endpoint).keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
-                .onChange(of:connection.endpoint) { _ in connection.token = "" }
-        } else { LabeledContent("サーバー",value:connection.endpoint).font(.footnote) }
-        if connection.endpoint != planEndpoint {
-            SecureField("API キー",text:$connection.token).textInputAutocapitalization(.never).autocorrectionDisabled()
+        Section {
+            DisclosureGroup("詳細設定") {
+                if let field = fields.first(where:{$0.selfID == "AiCoordinator"}) {
+                    OptionalModel(title:field.text("name"),rows:m.availableModels(connection),selected:Binding(get:{values["AiCoordinator"] ?? ""},set:{values["AiCoordinator"]=$0}))
+                    Text("タスクの自動整理などで別のモデルを使う場合に指定します。空欄なら選択中のモデルを使います。").font(.footnote)
+                }
+                if connection.plan,let field = fields.first(where:{$0.selfID == "AiUsageShell"}) {
+                    input(field)
+                    Text("使用量を確認する端末内コマンドです。通常は空欄で使えます。").font(.footnote)
+                }
+                if savedChoice || original?.selection(services) == choice.selfID {
+                    Button("このサービスの接続設定を削除",role:.destructive) { remove = true }
+                }
+            }
+        } footer: {
+            Text("保存した接続はサービスごとにキーチェーンで保護し、端末間同期や ZIP に含めません。")
         }
-        TextField("モデル",text:$connection.model).autocorrectionDisabled().textInputAutocapitalization(.never)
     }
 
     @ViewBuilder private func action(_ row: Record) -> some View {
@@ -149,7 +215,7 @@ struct SettingsScreen: View {
         case "WorkspaceSettings": Button(name) { visit("ワークスペース") }
         case "People": Button(name) { visit("担当者") }
         case "NewWindow": Button(name) { visit("new") }
-        case "Timer","Pomodoro": Button(name) { visit("タイマー") }
+        case "Timer","Pomodoro": Button(name) { visit(id == "Pomodoro" ? "ポモドーロ" : "タイマー") }
         case "Export","Import": Button(name) { visit("インポートとエクスポート") }
         case "Devices": Button(name) { visit("sync") }
         case "CalDav": NavigationLink(name) { CalDavSettings(m:m) }
@@ -172,7 +238,7 @@ struct SettingsScreen: View {
         case "LockNow": Button(name) { visit("lock") }.disabled(!lockEnabled)
         case "Plugins","PluginFolders": NavigationLink(name) { PluginsScreen(m:m,folders:id=="PluginFolders") }
         case "Autostart": StartupSettings(m:m)
-        case "AiChatGpt": NavigationLink(name) { PlanSettings(m:m) }
+        case "AiChatGpt": EmptyView()
         case "AiAccount": NavigationLink(name) { OnlineSettings(m:m,github:true) }
         case "AutoUpdate": NavigationLink(name) { OnlineSettings(m:m,github:false) }
         case "McpHttp": NavigationLink(name) { HTTPSettings(m:m) }
@@ -212,6 +278,8 @@ struct SettingsScreen: View {
     @ViewBuilder private func section(_ group:Record) -> some View {
         let key = group.text("id")
         Form {
+            if key == "AiModel" { model }
+            else {
             Section {
                 Text((m.profiles[m.profile] ?? "")+"  /  "+group.text("name")).font(.caption).foregroundStyle(.secondary)
                 if key == "AiBehavior" { Text("自動処理を有効にすると、新しいタスクやコメント、メイン bot の指示と該当する AI ルールを設定した接続先へ送ります。").font(.footnote) }
@@ -222,7 +290,6 @@ struct SettingsScreen: View {
                 if key == "Lock" { Text("ロックをオンにすると、起動時、プロファイル切り替え時、バックグラウンドに移ったときにロックします。端末の生体認証またはパスコードで解除できます。").font(.footnote) }
                 if !note.isEmpty { Text(note) }
             }
-            if key == "AiModel" { model }
             if key == "Layout" {
                 Toggle("入力画面を下半分から開く",isOn:$m.lowerEditor)
                 Text("この端末ですぐに反映します。上端を引き上げると全体を表示できます。").font(.caption)
@@ -232,6 +299,7 @@ struct SettingsScreen: View {
                 ForEach(group.rows("rows"),id:\.selfID) { row in
                     if row.text("input") == "action" { action(row) } else { input(row) }
                 }
+            }
             }
         }.scrollDismissesKeyboard(.interactively).navigationTitle(group.text("name")).navigationBarTitleDisplayMode(.inline)
         #if NAVIGATION_TEST
@@ -252,20 +320,27 @@ struct SettingsScreen: View {
                     if path.isEmpty { if changed { discard = true } else { m.form = nil } } else { m.settingsPath.removeLast() }
                 }
                 Spacer()
-                if values != edit.values && connection == (original ?? AIConnection()) {
+                if values != edit.values && connection == initial {
                     Button("後で続ける") { m.keepDraft(edit,values) }
                 } else if changed { Text("未保存").font(.footnote).foregroundStyle(.secondary) }
                 Button("保存") { save() }.buttonStyle(.borderedProminent)
-            }.padding(.horizontal,20).padding(.vertical,10).background(.regularMaterial)
+            }.padding(.horizontal,18).padding(.vertical,8).floatingGlass().padding(.horizontal,12).padding(.bottom,6)
         }.disabled(m.busy)
         .interactiveDismissDisabled(m.busy || changed)
         .onAppear {
+            guard !loaded else { return }
+            loaded = true
             scheduled = m.prefs.bool(forKey:"alerts."+m.profile)
             lockEnabled = m.prefs.bool(forKey:"lock."+m.profile)
             do {
                 let saved = try AIConnection.read(m.profile)
                 original = saved
-                connection = saved ?? AIConnection()
+                signed = try AIConnection.read("plan."+m.profile) != nil
+                connection = saved ?? initial
+                if let requested=edit.source["chooseService"] as? String,let row=services.first(where:{$0.selfID==requested}) { select(row) }
+                else if signed, saved == nil, let row = services.first(where:{$0.selfID=="chatgpt"}) {
+                    select(row)
+                }
                 storageWarning = ""
             } catch { storageWarning = "キーチェーンを開けません。端末のロック解除と署名の設定を確認してください。会話画面の一時入力は利用できます。" }
         }
@@ -275,18 +350,26 @@ struct SettingsScreen: View {
         } message: { _ in
             Text(removals.joined(separator:"、")+" を削除します。現在の配色は引き続き使えます。")
         }
-        .confirmationDialog("未保存の変更があります",isPresented:$discard) {
+        #if NAVIGATION_TEST
+        .onChange(of:m.checkDiscard) { value in discard = value }
+        #endif
+        .alert("変更を保存しますか？",isPresented:$discard) {
             Button("保存して閉じる") { save() }
             Button("破棄して閉じる",role:.destructive) { m.removeDraft(edit);m.form = nil }
-        }
-        .confirmationDialog("接続を削除しますか？",isPresented:$remove) {
+            Button("編集に戻る",role:.cancel) {}
+        } message: { Text(discardHint) }
+        .confirmationDialog("このサービスの接続設定を削除しますか？",isPresented:$remove,titleVisibility:.visible) {
             Button("この端末から削除",role:.destructive) {
                 do {
-                    try AIConnection.remove(m.profile)
-                    original = nil
-                    connection = AIConnection()
-                    values["AiArrange"] = "false"
-                    values["AiTrack"] = "false"
+                    try AIConnection.remove("option."+choice.selfID+"."+m.profile)
+                    if original?.selection(services) == choice.selfID {
+                        try AIConnection.remove(m.profile)
+                        original = nil
+                        values["AiArrange"] = "false"
+                        values["AiTrack"] = "false"
+                    }
+                    savedChoice = false
+                    connection = initial
                 } catch { m.error = error.localizedDescription }
             }
         }
@@ -296,12 +379,11 @@ struct SettingsScreen: View {
                 data.removeData(ofTypes:WKWebsiteDataStore.allWebsiteDataTypes(),modifiedSince:.distantPast) { note = "消去しました" }
             }
         }
-        .confirmationDialog("変更を保存して移動しますか？",isPresented:Binding(get:{target != nil},set:{if !$0 { target = nil }})) {
-            if let next = target {
-                Button("保存して移動") { save(next) }
-                Button("変更を破棄して移動",role:.destructive) { m.goFromSettings(next) }
-            }
-        }
+        .alert("変更を保存して移動しますか？",isPresented:Binding(get:{target != nil},set:{if !$0 { target = nil }}),presenting:target) { next in
+            Button("保存して移動") { save(next) }
+            Button("破棄して移動",role:.destructive) { m.removeDraft(edit);m.goFromSettings(next) }
+            Button("編集に戻る",role:.cancel) {}
+        } message: { _ in Text(discardHint) }
     }
 }
 
@@ -418,8 +500,8 @@ private struct HTTPSettings: View {
             }
             if state.text("url").isEmpty {
                 Toggle("ポートを固定",isOn:$fixed)
-                TextField("優先ポート",text:$port).keyboardType(.numberPad)
-                Button("起動") { run("start") }.disabled(UInt16(port) == nil || state.isEmpty)
+                NumberSetting(title:"優先ポート",text:$port,limits:1...65535)
+                Button("起動") { run("start") }.disabled((UInt16(port) ?? 0) == 0 || state.isEmpty)
             } else {
                 Text(state.text("url")).textSelection(.enabled)
                 Button("コピー") { UIPasteboard.general.string = state.text("url") }
@@ -446,6 +528,7 @@ private struct AgentConnection: View {
     @State private var checking = false
     @State private var note = ""
     @State private var models: [String] = []
+    @State private var chooseModel = false
     private var local: Bool { connection.service == "acp" }
 
     private func check() {
@@ -479,7 +562,7 @@ private struct AgentConnection: View {
                 Button("選択・追加") { programs = true }
                     .sheet(isPresented:$programs) {
                         Programs(m:m,input:.constant(""),selectAgent:{ row in
-                            connection = AIConnection(service:"acp",endpoint:"acp://local/"+row.selfID+"/"+row.text("hash"),model:"default")
+                            connection = AIConnection(service:"acp",endpoint:"acp://local/"+row.selfID+"/"+row.text("hash"),model:"default",provider:connection.provider)
                         })
                     }
                 Text("ACP v1 に対応する WASI を端末内で実行します。PC・通信・API キーは不要です。").font(.footnote)
@@ -495,12 +578,12 @@ private struct AgentConnection: View {
             Button(checking ? "確認中…" : "接続を確認・モデルを取得") { check() }
                 .disabled(checking || (local && connection.endpoint == "acp://local/"))
             if !note.isEmpty { Text(note).font(.footnote) }
-            if !models.isEmpty {
-                Picker("利用可能なモデル",selection:$connection.model) {
-                    ForEach(Array(Set(models + ["default",connection.model])).sorted(),id:\.self) { id in Text(id).tag(id) }
-                }
-            } else {
-                TextField("モデル",text:$connection.model).autocorrectionDisabled().textInputAutocapitalization(.never)
+            Button { chooseModel = true } label: {
+                LabeledContent("モデル",value:connection.model == "default" ? "エージェントの標準" : connection.model)
+            }.sheet(isPresented:$chooseModel) {
+                ChoiceList(rows:[["id":"default","name":"エージェントの標準","group":"おすすめ"]] +
+                    models.filter{$0 != "default"}.map{["id":$0,"name":$0,"group":"利用可能なモデル"]},
+                    selected:$connection.model)
             }
             Text("default でエージェントの標準モデルを使います。端末のファイルやシェルの使用要求は拒否します。").font(.caption).foregroundStyle(.secondary)
         }

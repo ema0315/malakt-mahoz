@@ -6,7 +6,7 @@ use gpui_kit::*;
 use malakt_ai::provider::Access;
 use malakt_ai::Provider;
 
-use crate::ai::{KeyState, Session};
+use crate::ai::Session;
 use crate::feel::{self, Lit};
 use crate::render::app_icon;
 
@@ -58,9 +58,11 @@ pub fn model_groups(session: &Session, query: &str) -> Vec<(SharedString, Vec<Sh
         .filter(|m| matches(m))
         .collect();
     let mut rest: Vec<SharedString> = Vec::new();
+    let mut seen: std::collections::HashSet<&SharedString> = presets.iter().collect();
     let current = SharedString::from(session.model().to_owned());
     for m in session.listed.iter().chain(std::iter::once(&current)) {
-        if !m.is_empty() && matches(m) && !presets.contains(m) && !rest.contains(m) {
+        if !m.is_empty() && !seen.contains(m) && matches(m) {
+            seen.insert(m);
             rest.push(m.clone());
         }
     }
@@ -171,7 +173,7 @@ pub struct AiPicker {
     input: Entity<InputState>,
     open: Option<Kind>,
     cursor: usize,
-    scroll: ScrollHandle,
+    scroll: UniformListScrollHandle,
     name: &'static str,
     _subscriptions: Vec<Subscription>,
 }
@@ -193,7 +195,7 @@ impl AiPicker {
                         InputEvent::PressEnter { .. } => this.confirm(window, cx),
                         InputEvent::Change => {
                             this.cursor = this.first_row(cx);
-                            this.scroll.scroll_to_item(this.cursor);
+                            this.reveal(this.cursor);
                             cx.notify();
                         }
                         _ => {}
@@ -206,7 +208,7 @@ impl AiPicker {
             input,
             open: None,
             cursor: 0,
-            scroll: ScrollHandle::new(),
+            scroll: UniformListScrollHandle::new(),
             name,
             _subscriptions: subscriptions,
         }
@@ -265,16 +267,15 @@ impl AiPicker {
             s.focus(window, cx);
         });
         if kind == Kind::Model {
-            self.session.update(cx, |s, cx| {
-                let local = s.provider == Provider::Local && !s.local_searching;
-                if local || (!s.listed_fresh && matches!(s.key, KeyState::Present { .. })) {
-                    s.fetch_models(cx);
-                }
-            });
+            self.session.update(cx, |s, cx| s.want_models(cx));
         }
         self.cursor = self.first_row(cx);
-        self.scroll.scroll_to_item(self.cursor);
+        self.reveal(self.cursor);
         cx.notify();
+    }
+
+    fn reveal(&self, ix: usize) {
+        self.scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
     }
 
     pub fn hide(&mut self, kind: Kind, cx: &mut Context<Self>) {
@@ -315,7 +316,7 @@ impl AiPicker {
             }
         }
         self.cursor = at;
-        self.scroll.scroll_to_item(at);
+        self.reveal(at);
         cx.notify();
     }
 
@@ -362,8 +363,12 @@ impl AiPicker {
         ) = match entry {
             Entry::Head(text) => {
                 return div()
+                    .w_full()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .justify_end()
                     .px_2()
-                    .pt_2()
                     .pb_1()
                     .text_xs()
                     .text_color(theme.muted_foreground)
@@ -430,6 +435,7 @@ impl AiPicker {
         };
         div()
             .id((self.name, ix))
+            .w_full()
             .flex()
             .flex_row()
             .flex_none()
@@ -506,24 +512,28 @@ pub fn access_badge(access: Access, cx: &App) -> AnyElement {
 impl Render for AiPicker {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let rows = self.rows(cx);
-        let mut list = div()
-            .id((self.name, 10_000usize))
-            .flex()
-            .flex_col()
-            .max_h(px(320.))
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .p_1();
-        let mut foot = None;
-        for (ix, entry) in rows.iter().enumerate() {
-            let row = self.row(ix, entry, cx);
-            if *entry == Entry::Add {
-                foot = Some(row);
-            } else {
-                list = list.child(row);
-            }
-        }
+        let rows = std::rc::Rc::new(self.rows(cx));
+        let foot = (rows.last() == Some(&Entry::Add)).then(|| {
+            let ix = rows.len() - 1;
+            self.row(ix, &rows[ix], cx)
+        });
+        let count = rows.len() - usize::from(foot.is_some());
+        let measured = rows.iter().position(Entry::selectable);
+        let shown = rows.clone();
+        let list = uniform_list(
+            (self.name, 10_000usize),
+            count,
+            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                range
+                    .map(|ix| this.row(ix, &shown[ix], cx))
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .with_width_from_item(measured)
+        .with_sizing_behavior(ListSizingBehavior::Infer)
+        .max_h(px(320.))
+        .track_scroll(&self.scroll)
+        .p_1();
         div()
             .flex()
             .flex_col()

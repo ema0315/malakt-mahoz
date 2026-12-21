@@ -13,17 +13,16 @@ const val planEndpoint="https://api.openai.com/v1/responses"
 
 fun Connections.savePlan(profile:String,result:JSONObject){
     require(result.text("secret").isNotBlank()) {"認証情報を取得できません"}
-    write("plan.$profile",Connection(planEndpoint,"ChatGPT",result.text("secret")))
+    write("plan.$profile",Connection(planEndpoint,"ChatGPT",result.text("secret"),provider="session"))
 }
 
 @Composable
-fun PlanSettings(m:Mobile) {
+fun PlanSettings(m:Mobile,signed:Boolean,onSigned:(Boolean)->Unit) {
     val context=LocalContext.current
     val scope=rememberCoroutineScope()
     val profile=m.profile
     val key="plan.$profile"
     var waiting by remember {mutableStateOf(false)}
-    var signed by remember {mutableStateOf(false)}
     var busy by remember {mutableStateOf(false)}
     var note by remember {mutableStateOf("")}
     var confirm by remember {mutableStateOf(false)}
@@ -32,18 +31,19 @@ fun PlanSettings(m:Mobile) {
         busy=true
         try {
             val saved=m.connections.read(key)
-            signed=saved!=null
+            onSigned(saved!=null)
             val result=m.send(native("account").put("command",command).put("secret",saved?.token.orEmpty()),profile)
             if(command=="logout"){
                 m.connections.write(key,null)
-                signed=false
+                m.modelCache.remove("$profile.chatgpt.$planEndpoint")
+                onSigned(false)
                 note=if(result.optBoolean("revoked"))"サインアウトしました" else "端末から削除しました。ChatGPT 側でも接続を解除してください。"
                 return
             }
             if(result.text("secret").isNotEmpty()) {
                 m.connections.savePlan(profile,result)
-                signed=true
-                note="サインインしました。モデル設定のサービスで ChatGPT を選んでください。"
+                onSigned(true)
+                note="サインインしました。モデルを選んで保存してください。"
             }
             if(command=="begin"){
                 val url=Uri.parse(result.text("url"))
@@ -61,7 +61,7 @@ fun PlanSettings(m:Mobile) {
     }
     Column {
         Text("ChatGPT アカウント",style=MaterialTheme.typography.titleMedium)
-        Text("サインイン後にサービスで ChatGPT を選び、利用可能なモデルを入力してください。認証情報はこの端末で暗号化し、同期しません。")
+        if(!signed) Text("ChatGPT のプランで利用します。API キーは不要です。")
         if(note.isNotEmpty())Text(note)
         if(waiting){
             Text("ブラウザで許可したあと、この画面に戻ってください。")
@@ -69,8 +69,8 @@ fun PlanSettings(m:Mobile) {
         }else if(signed){
             Text("サインイン中")
             TextButton(onClick={confirm=true},enabled=!busy){Text("サインアウト")}
-        }else Button(onClick={scope.launch{run("begin")}},enabled=!busy){Text("サインイン")}
-        TextButton(onClick={try{
+        }else Button(onClick={scope.launch{run("begin")}},enabled=!busy){Text("ChatGPT にサインイン")}
+        if(signed)TextButton(onClick={try{
             context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://chatgpt.com/settings/usage")))
         }catch(e:Exception){note=e.message.orEmpty()}}){Text("使用量を確認する")}
     }

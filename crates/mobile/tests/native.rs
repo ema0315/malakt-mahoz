@@ -139,6 +139,27 @@ fn bot_memory_and_clocks_survive_reopening_the_profile() {
         assert_eq!(clock["active"], cmd == "work");
         assert_eq!(clock["running"], cmd == "start");
     }
+    let t = send(
+        &mut m,
+        json!({"action":"clock","command":"duration","task":"2:05"}),
+    );
+    assert_eq!(t["timer"], "02:05");
+    assert_eq!(t["faces"].as_array().unwrap().len(), 10);
+    assert_eq!(t["focusFaces"].as_array().unwrap().len(), 10);
+    assert_eq!(
+        send(&mut m, json!({"action":"clock","command":"add"}))["length"],
+        185
+    );
+    send(
+        &mut m,
+        json!({"action":"clock","command":"face","task":"hourglass"}),
+    );
+    let selected = send(
+        &mut m,
+        json!({"action":"clock","command":"focusFace","task":"tomato"}),
+    );
+    assert_eq!(selected["face"], "hourglass");
+    assert_eq!(selected["focusFace"], "tomato");
     send(&mut m, json!({"action":"read_notices"}));
     drop(m);
     let pc = Store::open(path).unwrap();
@@ -586,6 +607,28 @@ fn settings_pages_themes_and_bot_styles_follow_the_open_profile() {
     let first = send(&mut client, request.clone());
     assert_eq!(first["pages"].as_array().unwrap().len(), 11);
     assert_eq!(send(&mut client, request.clone()), first);
+    let fields = first["fields"].as_array().unwrap();
+    let field = |id: &str| fields.iter().find(|f| f["id"] == id).unwrap();
+    for (index, id) in ["Accent", "Light", "Dark"].into_iter().enumerate() {
+        assert_eq!(field(id)["input"], "color");
+        for scene in field("Scene")["choices"].as_array().unwrap().iter().skip(1) {
+            let name = scene["id"].as_str().unwrap();
+            let color = malakt_core::appearance::scene_colors(name).unwrap()[index];
+            assert!(field(id)["choices"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v["id"] == name && v["name"] == color));
+        }
+    }
+    for (id, kind) in [
+        ("Font", "font"),
+        ("MonoFont", "font"),
+        ("AiCoordinator", "model"),
+        ("AiWatchMinutes", "number"),
+    ] {
+        assert_eq!(field(id)["input"], kind);
+    }
     let themes = first["fields"]
         .as_array()
         .unwrap()

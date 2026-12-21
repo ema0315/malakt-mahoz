@@ -9,6 +9,8 @@ struct Location: Equatable, Codable {
 struct WorkWindow: Identifiable, Codable {
     var id = UUID()
     var name = ""
+    var bot:String?
+    var chat:String?
     var location = Location(tab:"tasks")
     var back: [Location] = []
     var forward: [Location] = []
@@ -28,7 +30,7 @@ extension Mobile {
     var location: Location { Location(tab:tab,page:page) }
 
     func go(_ target: Location) {
-        guard target != location, form == nil, !busy else { return }
+        guard target != location, form == nil, !busy, previewTarget == nil, !settling else { return }
         windows[active].back.append(location)
         windows[active].forward.removeAll()
         showLocation(target)
@@ -44,8 +46,13 @@ extension Mobile {
         if changed { refresh() }
     }
 
+    var canRevealMenu:Bool {
+        !busy && !locked && form == nil && !sidebar && !settling && transfer == nil && error.isEmpty &&
+        previewTarget == nil && phase.isEmpty && windows[active].back.isEmpty
+    }
+
     func canSwipe(back: Bool) -> Bool {
-        guard !busy, form == nil, transfer == nil, !sidebar, !locked, phase.isEmpty,
+        guard previewTarget == nil, !busy, form == nil, transfer == nil, !sidebar, !locked, phase.isEmpty,
               error.isEmpty, previewTarget == nil, !settling else { return false }
         return !(back ? windows[active].back : windows[active].forward).isEmpty
     }
@@ -137,7 +144,7 @@ extension Mobile {
         saveWindows()
     }
 
-    func openWindow(_ index: Int? = nil, duplicate:Bool = false) {
+    func openWindow(_ index: Int? = nil, duplicate:Bool = false,pane:Record? = nil) {
         guard !busy,form == nil,!locked,previewTarget == nil else { return }
         if let index,!windows.indices.contains(index) { return }
         if tab == "sync" { cancel() }
@@ -147,11 +154,22 @@ extension Mobile {
             item.id = UUID()
             item.name = (item.name.isEmpty ? item.location.title : item.name)+" のコピー"
             windows.append(item)
+        } else if let pane {
+            var entry = WorkWindow()
+            entry.location = Location(tab:pane.text("tab").isEmpty ? "more":pane.text("tab"),page:pane.text("page"))
+            entry.workspace = pane.text("workspace")
+            entry.name = pane.text("name")
+            entry.bot = pane["bot"] as? String
+            entry.chat = pane["chat"] as? String
+            windows.append(entry)
         } else if index == nil { windows.append(WorkWindow()) }
         active = duplicate ? windows.count-1 : (index ?? windows.count-1)
         restoreWindow()
         sidebar = false
-        refresh()
+        saveWindows()
+        let entry = windows[active]
+        if entry.location.tab == "bots",let bot = entry.bot { conversation(bot,id:entry.chat) }
+        else { refresh() }
     }
 
     private func restoreWindow() {
@@ -200,7 +218,7 @@ struct SidePanel: View {
                                 Button("下へ移動") { m.reorderWindow(index,index+1) }.disabled(index+1==m.windows.count)
                                 Button("ウィンドウを閉じる",role:.destructive) { m.closeWindow(index) }.disabled(m.windows.count<2)
                             } label: { Image(systemName:"ellipsis.circle").frame(width:44,height:44) }.accessibilityLabel("ウィンドウの操作")
-                        }.padding(.horizontal,12).background(.thinMaterial,in:RoundedRectangle(cornerRadius:15))
+                        }.padding(.horizontal,12).background(index == m.active ? Color.accentColor.opacity(0.16) : Color.clear,in:RoundedRectangle(cornerRadius:16))
                     }
                 }
             }
@@ -219,9 +237,14 @@ struct SidePanel: View {
                 }
             }
             DraftButtons(m:m)
-            Button { m.openWindow() } label: { Label("新しいウィンドウ",systemImage:"plus.rectangle.on.rectangle") }
+            Button { m.choosingPane = true } label: { Label("新しいウィンドウ",systemImage:"plus.rectangle.on.rectangle") }
             Button { m.sidebar = false; m.edit("settings") } label: { Label("設定",systemImage:"gearshape") }
-        }.padding(20).frame(maxWidth:328).background(.regularMaterial,in:RoundedRectangle(cornerRadius:28)).padding(10)
+        }.padding(18).frame(maxWidth:340,maxHeight:.infinity).floatingGlass(radius:32).padding(10)
+        .simultaneousGesture(DragGesture(minimumDistance:24).onEnded { drag in
+            if drag.translation.width < -56 && abs(drag.translation.height) < -drag.translation.width {
+                withAnimation(.easeOut(duration:0.22)) { m.sidebar = false }
+            }
+        })
     }
 }
 
@@ -235,7 +258,7 @@ struct Shortcuts: View {
                 Button("ウィンドウを複製") {m.openWindow(m.active,duplicate:true)}.keyboardShortcut(m.key("ウィンドウを複製"))
                 Button("ウィンドウを閉じる") {m.closeWindow(m.active)}.keyboardShortcut(m.key("ウィンドウを閉じる"))
             }
-            Button("新しいウィンドウ") { m.openWindow() }.keyboardShortcut(m.key("新しいウィンドウ"))
+            Button("新しいウィンドウ") { m.choosingPane = true }.keyboardShortcut(m.key("新しいウィンドウ"))
             Button("設定") { m.edit("settings") }.keyboardShortcut(m.key("設定"))
             Button("戻る") { m.previous() }.keyboardShortcut(m.key("戻る"))
             Button("進む") { m.beginSwipe(back:false);m.finishSwipe(velocity:-900) }.keyboardShortcut(m.key("進む"))
@@ -245,5 +268,58 @@ struct Shortcuts: View {
             Button("同期") { m.navigate("sync") }.keyboardShortcut(m.key("同期"))
             Button("その他") { m.navigate("more") }.keyboardShortcut(m.key("その他"))
         }.frame(width:0,height:0).opacity(0).accessibilityHidden(true)
+    }
+}
+
+struct PaneChooser: View {
+    @ObservedObject var m: Mobile
+    @State private var search = ""
+    @State private var selected = ""
+    @Environment(\.dismiss) private var dismiss
+    private var rows:[Record] {
+        m.home.rows("panes").filter {search.isEmpty || ($0.text("name")+" "+$0.text("hint")).localizedCaseInsensitiveContains(search)}
+    }
+    private var current:Record? { rows.first(where:{$0.selfID == selected}) ?? rows.first }
+
+    var body:some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing:18) {
+                    if let current {
+                        VStack(spacing:12) {
+                            if let bot = m.home.rows("bots").first(where:{$0.selfID==current.text("bot")}) {
+                                BotBadge(item:bot,tint:.accentColor,size:56)
+                            } else {
+                                Image(systemName:current.text("icon")).font(.system(size:46)).foregroundStyle(.secondary)
+                            }
+                            Text(verbatim:current.text("name")).font(.headline)
+                            Text(current.text("hint")).font(.footnote).foregroundStyle(.secondary)
+                        }.frame(maxWidth:.infinity,minHeight:178).floatingGlass(radius:24)
+                    } else { Text("一致する候補がありません") }
+                    LazyVGrid(columns:[GridItem(.adaptive(minimum:142),spacing:8)],spacing:8) {
+                        ForEach(rows,id:\.selfID) { row in
+                            Button { selected = row.selfID } label: {
+                                Label(row.text("name"),systemImage:row.text("icon")).font(.subheadline)
+                                    .frame(maxWidth:.infinity,minHeight:44,alignment:.leading).padding(.horizontal,10)
+                                    .background(current?.selfID == row.selfID ? Color.accentColor.opacity(0.16) : Color.clear,in:RoundedRectangle(cornerRadius:14))
+                            }
+                        }
+                    }
+                }.padding(16)
+            }.navigationTitle("新しいウィンドウ").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement:.cancellationAction) { Button("キャンセル"){dismiss()} } }
+            .safeAreaInset(edge:.bottom) {
+                HStack {
+                    Image(systemName:"magnifyingglass")
+                    TextField("ペインの名前",text:$search).autocorrectionDisabled().onSubmit { open() }
+                    Button("開く") { open() }.buttonStyle(.borderedProminent).disabled(current==nil || m.busy)
+                }.padding(12).floatingGlass().padding(.horizontal)
+            }
+        }
+    }
+    private func open() {
+        guard let current else { return }
+        dismiss()
+        m.openWindow(pane:current)
     }
 }

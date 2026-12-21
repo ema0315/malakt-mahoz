@@ -13,7 +13,7 @@ final class MenuController:UICollectionViewController {
     let links = [
         ("設定","gearshape"),("統計","chart.bar"),("プロファイル","person.crop.circle"),
         ("ワークスペース","folder"),("担当者","person.2"),("アーティファクト","doc.richtext"),
-        ("タイマー","timer"),("通知","bell"),("定時タスク","calendar.badge.clock"),
+        ("タイマー","alarm"),("ポモドーロ","timer"),("通知","bell"),("定時タスク","calendar.badge.clock"),
         ("bot ルーティン","clock.arrow.circlepath"),("AI ルール","list.bullet.rectangle"),
         ("ブラウザ","safari"),("ターミナル","terminal"),("インポートとエクスポート","archivebox")
     ]

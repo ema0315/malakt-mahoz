@@ -11,6 +11,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -96,7 +97,6 @@ fun Transcript(source:JSONObject) {
     val look=source.optJSONObject("look") ?: JSONObject()
     val dark=MaterialTheme.colorScheme.background.luminance()<.5f
     Box(Modifier.fillMaxWidth().heightIn(min=90.dp).clip(RoundedCornerShape(16.dp))) {
-        look.rows("layers").forEach {ChatLayer(it,Modifier.matchParentSize())}
         Column(Modifier.fillMaxWidth().padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
         source.rows("history").forEach {row ->
             val me=row.text("k")=="user"
@@ -173,7 +173,7 @@ fun Sidebar(m:Mobile) {
                         Button(onClick={m.windows[editing]=m.windows[editing].copy(name=name.trim());editing=-1;m.saveWindows()}) {Text("保存")}
                     }
                 }
-                Button(onClick={m.selectWindow()}) {Text("新しいウィンドウ")}
+                Button(onClick={m.choosingPane=true}) {Text("新しいウィンドウ")}
                 TextButton(onClick={m.sidebar=false}) {Text("閉じる")}
             }
         }
@@ -222,10 +222,10 @@ private fun phase(period:Int,active:Boolean):State<Float>{
 }
 
 @Composable
-fun BotBadge(row:JSONObject,tint:Color) {
-    val motion=row.text("motion")
+fun BotBadge(row:JSONObject,tint:Color,moving:Boolean=false,size:Int=32) {
+    val motion=if(moving)row.text("motion") else "still"
     val value=phase(2400,motion.isNotEmpty() && motion!="still")
-    Box(Modifier.padding(10.dp).size(24.dp).graphicsLayer {
+    Box(Modifier.size(size.dp).graphicsLayer {
         val wave=sin(value.value * 2 * PI).toFloat()
         when(motion) {
             "spin" -> rotationZ=value.value*360
@@ -234,33 +234,37 @@ fun BotBadge(row:JSONObject,tint:Color) {
             "float" -> translationY=3.dp.toPx()*wave
             "sway" -> rotationZ=wave*14f
         }
-    },contentAlignment=Alignment.Center) {
+    }.clip(CircleShape).background(tint.copy(alpha=.14f)),contentAlignment=Alignment.Center) {
         val custom=botImage(row.text("badgeImage"))
-        if(custom!=null) Image(custom,null,Modifier.fillMaxSize(),contentScale=ContentScale.Fit)
-        else if(row.text("badge").isEmpty()) Icon(Icons.Default.AccountBox,null,tint=tint) else Text(row.text("badge"))
+        if(custom!=null) Image(custom,null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
+        else if(row.text("badge").isEmpty()) Icon(Icons.Default.AccountBox,null,Modifier.size((size*.62f).dp),tint=tint) else Text(row.text("badge"))
     }
 }
 
+private val styleColors=Regex("(?<=[:,=])#(?:[a-fA-F0-9]{6}|[a-fA-F0-9]{3})(?![a-fA-F0-9])")
+
 @Composable
-fun ChatStyleOptions(values:MutableMap<String,String>,id:String) {
-    var expanded by remember { mutableStateOf(false) }
-    val styles=if(id=="background") mapOf(
-        "標準" to "", "青い空" to "fade:#ddecff,#e7faf8","夕暮れ" to "fade:#fbe4ee,#ffdeba","夜" to "fade:#182134,#31234a",
-        "星の森" to "image:forest tint:#182134,alpha=0.4 sparkle:#fff5a9,shape=star,count=18",
-        "夕暮れの光" to "image:dusk float:#ffdfb8,shape=rays,count=12",
-        "星空" to "fade:#182134,#31234a sparkle","泡" to "fade:#20718a,#2c4477 float",
-        "回転" to "fade:#8e4ec6,#3e63dd spin","雪" to "fade:#475c87,#a4bce2 fall"
-    ) else mapOf("標準" to "","青い空" to "bot:#e2ecff,#152143 me:#235bb0,#ffffff","夕暮れ" to "bot:#fce5eb,#422433 me:#9a345b,#ffffff","夜" to "bot:#303653,#ffffff me:#6a4ab9,#ffffff")
-    Box {
-        TextButton(onClick={expanded=true}) { Text("スタイルを選ぶ") }
-        DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}) {
-            styles.forEach { (label,style) -> DropdownMenuItem(text={Text(label)},onClick={values[id]=style;expanded=false}) }
+fun ChatStyleOptions(label:String,bubbles:Boolean,value:String,styles:Map<String,String>,change:(String)->Unit) {
+    var custom by remember { mutableStateOf(false) }
+    val colors=remember(value){styleColors.findAll(value).toList()}
+    val labels=listOf("bot の背景","bot の文字","自分の背景","自分の文字")
+    val simple=bubbles && colors.size==4 && value.startsWith("bot:") && value.contains(" me:")
+    Column {
+        Choice(label,value,if(value in styles)styles else styles+(value to "カスタム"),change)
+        colors.forEachIndexed{index,match->
+            val token=match.value
+            val full=if(token.length==4)"#"+token.drop(1).map{"$it$it"}.joinToString("") else token
+            ColorSetting(if(simple)labels[index] else label+"の色 "+(index+1),"",full,""){hex->
+                change(value.replaceRange(match.range,hex))
+            }
         }
+        TextButton(onClick={custom=!custom}){Text(label+"のカスタムスタイル")}
+        if(custom)OutlinedTextField(value,change,label={Text("スタイル")},modifier=Modifier.fillMaxWidth())
     }
 }
 
 @Composable
-private fun ChatLayer(layer:JSONObject,modifier:Modifier) {
+fun ChatLayer(layer:JSONObject,modifier:Modifier) {
     val kind=layer.text("kind")
     val colors=layer.strings("colors").map {it.toColor(Color.Transparent)}.ifEmpty {listOf(Color.White)}
     val surface=modifier.alpha(layer.optDouble("alpha",1.0).toFloat())
@@ -377,9 +381,57 @@ fun BotImagePicker(m:Mobile,id:String,icon:String,change:(String)->Unit) {
     Row(verticalAlignment=Alignment.CenterVertically) {
         if(customBotIcon(icon)){
             val data=if(icon.startsWith(iconData))icon.removePrefix(iconData) else m.home.rows("bots").firstOrNull {it.text("id")==id}?.text("badgeImage").orEmpty()
-            botImage(data)?.let {Image(it,null,Modifier.size(44.dp),contentScale=ContentScale.Fit)}
+            botImage(data)?.let {Image(it,null,Modifier.size(44.dp).clip(CircleShape),contentScale=ContentScale.Crop)}
             TextButton(onClick={change("")}) {Text("画像を解除")}
         }
         TextButton(onClick={picker.launch(arrayOf("image/*"))}) {Text("アイコン画像を選択")}
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PaneChooser(m:Mobile){
+    var query by remember { mutableStateOf("") }
+    var selected by remember { mutableStateOf("") }
+    val options=m.home.rows("panes").filter {(it.text("name")+" "+it.text("hint")).contains(query,true)}
+    val current=options.firstOrNull{it.text("id")==selected} ?: options.firstOrNull()
+    ModalBottomSheet(onDismissRequest={m.choosingPane=false},sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)){
+        Column(Modifier.fillMaxWidth().fillMaxHeight(.9f).imePadding().padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+            Text("新しいウィンドウ",style=MaterialTheme.typography.titleLarge)
+            LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                item {
+                    Surface(shape=RoundedCornerShape(22.dp),tonalElevation=4.dp){
+                        Column(Modifier.fillMaxWidth().heightIn(min=164.dp).padding(16.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
+                            if(current==null) Text("一致する候補がありません") else {
+                                val actor=m.home.rows("bots").firstOrNull {it.text("id")==current.text("bot")}
+                                if(actor!=null)BotBadge(actor,MaterialTheme.colorScheme.primary,size=56)
+                                else Icon(when(current.text("id")){
+                                    "home" -> Icons.Default.Home
+                                    "chats" -> Icons.Default.Email
+                                    "timer","focus" -> Icons.Default.Refresh
+                                    "notices" -> Icons.Default.Notifications
+                                    "console" -> Icons.Default.KeyboardArrowRight
+                                    else -> Icons.Default.CheckCircle
+                                },null,Modifier.size(48.dp))
+                                Text(current.text("name"),style=MaterialTheme.typography.titleMedium)
+                                Text(current.text("hint"),style=MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+                items(options.chunked(2)) { pair ->
+                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        pair.forEach{entry->
+                            FilterChip(selected=current===entry,onClick={selected=entry.text("id")},label={Text(entry.text("name"))},modifier=Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(query,{query=it},singleLine=true,label={Text("ペインの名前")},modifier=Modifier.weight(1f))
+                Button(onClick={m.choosingPane=false;m.selectWindow(pane=current)},enabled=current!=null && !m.busy){Text("開く")}
+            }
+            TextButton(onClick={m.choosingPane=false}){Text("キャンセル")}
+        }
     }
 }

@@ -1,4 +1,5 @@
 import UIKit
+import SwiftUI
 
 @MainActor
 final class GlassNavigation: NSObject, UIGestureRecognizerDelegate {
@@ -7,11 +8,12 @@ final class GlassNavigation: NSObject, UIGestureRecognizerDelegate {
     static let clearance = height + 2 * margin
     weak var model: Mobile?
     private var tint: UIColor?
+    private var revealing = false
 
     func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
         guard let pan = gesture as? UIPanGestureRecognizer, let model else { return false }
         let v = pan.velocity(in:pan.view)
-        return abs(v.x) > abs(v.y)*1.5 && model.canSwipe(back:v.x > 0)
+        return abs(v.x) > abs(v.y)*1.5 && (model.canSwipe(back:v.x > 0) || (v.x > 0 && model.canRevealMenu))
     }
 
     func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
@@ -31,10 +33,23 @@ final class GlassNavigation: NSObject, UIGestureRecognizerDelegate {
     @objc private func pan(_ gesture: UIPanGestureRecognizer) {
         guard let view = gesture.view else { return }
         switch gesture.state {
-        case .began: model?.beginSwipe(back:gesture.velocity(in:view).x > 0)
-        case .changed: model?.swipe(gesture.translation(in:view).x / max(1,view.bounds.width))
-        case .ended: model?.finishSwipe(velocity:gesture.velocity(in:view).x)
-        case .cancelled,.failed: model?.finishSwipe(velocity:0,cancel:true)
+        case .began:
+            let back = gesture.velocity(in:view).x > 0
+            revealing = back && model?.canRevealMenu == true
+            if !revealing { model?.beginSwipe(back:back) }
+        case .changed:
+            if !revealing { model?.swipe(gesture.translation(in:view).x / max(1,view.bounds.width)) }
+        case .ended:
+            let velocity = gesture.velocity(in:view).x
+            if revealing {
+                revealing = false
+                if let model, model.canRevealMenu, gesture.translation(in:view).x > 62 || velocity > 570 {
+                    withAnimation(.easeOut(duration:UIAccessibility.isReduceMotionEnabled ? 0.1 : 0.24)) { model.sidebar = true }
+                }
+            } else { model?.finishSwipe(velocity:velocity) }
+        case .cancelled,.failed:
+            revealing = false
+            model?.finishSwipe(velocity:0,cancel:true)
         default: break
         }
     }

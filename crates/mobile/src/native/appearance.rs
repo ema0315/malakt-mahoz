@@ -111,17 +111,13 @@ pub(super) fn field(s: &Store, form: &mut Form) -> Result<()> {
             .map(|(id, name)| super::option(id, name))
             .collect::<Vec<_>>()
     };
-    form.choice(
-        "Scene",
-        "背景の画像",
-        value("scene", ""),
-        choices(&[
-            ("", "なし"),
-            ("sky", "青い空"),
-            ("forest", "森"),
-            ("dusk", "夕暮れ"),
-        ]),
-    );
+    let scenes = [
+        ("", "なし"),
+        ("sky", "青い空"),
+        ("forest", "森"),
+        ("dusk", "夕暮れ"),
+    ];
+    form.choice("Scene", "背景の画像", value("scene", ""), choices(&scenes));
     for (key, label, n, default, max) in [
         ("Clear", "透明度", "scene.clear", "40", 70),
         ("Blur", "ぼかし", "scene.blur", "30", 100),
@@ -134,12 +130,21 @@ pub(super) fn field(s: &Store, form: &mut Form) -> Result<()> {
             vec![json!({"max":max})],
         );
     }
-    for (id, key) in [
+    for (index, (id, key)) in [
         ("Accent", "color.accent"),
         ("Light", "color.background.light"),
         ("Dark", "color.background.dark"),
-    ] {
-        form.add(id, id, value(key, ""), "color", vec![]);
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let defaults = scenes
+            .iter()
+            .filter_map(|(scene, _)| {
+                scene_colors(scene).map(|colors| super::option(scene, colors[index]))
+            })
+            .collect();
+        form.add(id, id, value(key, ""), "color", defaults);
     }
     form.choice(
         "Feel",
@@ -352,9 +357,11 @@ pub(super) fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
             }
         };
         if !valid {
-            return Err(invalid(
-                "色は # と 6 桁の英数字で指定し、外観の値を確認してください",
-            ));
+            return Err(invalid(match id {
+                "TextZoom" => "文字の大きさは 50〜200% の範囲で指定してください",
+                "Accent" | "Dark" | "Light" => "色を選び直すか、標準に戻してください",
+                _ => "背景と表示の設定を確認してください",
+            }));
         }
         s.set_setting(key, super::optional(text).as_deref())?;
     }

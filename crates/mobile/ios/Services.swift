@@ -8,6 +8,44 @@ struct AIConnection: Codable, Equatable {
     var model = "gpt-4.1-mini"
     var token = ""
     var cwd: String? = nil
+    var provider: String? = nil
+    var nickname: String? = nil
+
+    var plan: Bool { provider == "chatgpt" || (provider == nil && service == "ChatGPT" && endpoint == planEndpoint) }
+
+    func selection(_ options:[Record]) -> String {
+        if let provider { return provider }
+        if plan { return "chatgpt" }
+        if ["acp","wss","custom"].contains(service) { return service }
+        return options.first { $0.text("url") == endpoint && !endpoint.isEmpty }?.selfID ?? "custom"
+    }
+
+    static func make(_ row:Record, remote:Bool = false) -> AIConnection {
+        let id = row.selfID
+        let agent = ["agent","wss","acp"].contains(row.text("kind"))
+        let wss = agent && (remote || id == "wss")
+        return AIConnection(service:agent ? (wss ? "wss" : "acp") : row.text("name"),
+            endpoint:wss ? "wss://" : row.text("url"),model:row.text("model"),cwd:wss ? "/" : nil,provider:id)
+    }
+
+    static func choice(_ row:Record,options:[Record],original:AIConnection?,profile:String) throws -> AIConnection {
+        if let original, original.selection(options) == row.selfID { return original }
+        if let saved = try read("option."+row.selfID+"."+profile), saved.selection(options) == row.selfID {
+            return saved
+        }
+        return make(row)
+    }
+
+    func saveChoice(_ profile:String, options:[Record], original:AIConnection?) throws {
+        try validate()
+        if plan, try AIConnection.read("plan."+profile) == nil {
+            throw Failure(message:"ChatGPT アカウントでサインインしてください")
+        }
+        if let original, original.selection(options) != selection(options) {
+            try original.save("option."+original.selection(options)+"."+profile)
+        }
+        try save(profile)
+    }
 
     static func query(_ profile: String) -> [String:Any] {
         [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:"app.malakt.mobile.ai",kSecAttrAccount as String:profile]
@@ -24,19 +62,26 @@ struct AIConnection: Codable, Equatable {
     }
 
     func validate() throws {
+        guard !model.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {
+            throw Failure(message:"モデルを一覧から選択するか、モデル名を入力してください")
+        }
+        if plan {
+            guard endpoint == planEndpoint, token.isEmpty else {
+                throw Failure(message:"ChatGPT はサインインで利用します。サービスを選び直してください")
+            }
+            return
+        }
         if service == "acp" {
-            guard endpoint.range(of:"^acp://local/[a-zA-Z0-9_-]{1,48}/[a-f0-9]{64}$",options:.regularExpression) != nil,
-                  token.isEmpty, !model.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {
-                throw Failure(message:"端末のエージェントとモデルを選択してください")
+            guard endpoint.range(of:"^acp://local/[a-zA-Z0-9_-]{1,48}/[a-f0-9]{64}$",options:.regularExpression) != nil, token.isEmpty else {
+                throw Failure(message:"「選択・追加」で端末のエージェントを選択してください")
             }
             return
         }
         let remote = service == "wss"
+        if remote && !(cwd ?? "/").hasPrefix("/") { throw Failure(message:"作業フォルダは / から始めてください") }
         guard let url = URLComponents(string:endpoint), url.scheme == (remote ? "wss":"https"),
-              !remote || (cwd ?? "/").hasPrefix("/"), url.host?.isEmpty == false,
-              url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
-              !model.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {
-            throw Failure(message:remote ? "認証情報を含まない WSS URL、/ からの作業パスとモデルを指定してください" : "認証情報を含まない HTTPS URL とモデルを指定してください")
+              url.host?.isEmpty == false, url.user == nil, url.password == nil, url.query == nil, url.fragment == nil else {
+            throw Failure(message:remote ? "認証情報を含まない WSS URL を入力してください" : "認証情報を含まない HTTPS URL を入力してください")
         }
     }
 
@@ -58,6 +103,8 @@ struct AIConnection: Codable, Equatable {
 
     var values: [String:String] {
         var fields = ["endpoint":endpoint,"model":model,"token":token]
+        if let provider { fields["provider"] = provider }
+        if plan { fields["provider"] = "chatgpt" }
         if service == "wss" { fields["cwd"] = cwd ?? "/" }
         return fields
     }
@@ -131,7 +178,7 @@ extension Mobile {
         form = nil
         switch action {
         case "bots","sync","tasks": navigate(action)
-        case "new": openWindow()
+        case "new": choosingPane = true
         case "lock": checkLock()
         default: go(Location(tab:"more",page:action))
         }

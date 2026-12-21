@@ -1,7 +1,7 @@
 mod appearance;
 mod automation;
 mod caldav;
-mod chat;
+pub(crate) mod chat;
 mod console;
 mod documents;
 mod incoming;
@@ -27,6 +27,9 @@ type Values = BTreeMap<String, String>;
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Action {
     Alerts,
+    Models {
+        values: Values,
+    },
     Acp {
         values: Values,
     },
@@ -139,6 +142,11 @@ pub enum Action {
         routine: Option<String>,
         id: Option<String>,
     },
+    DeleteChat {
+        id: String,
+        bot: String,
+        updated: i64,
+    },
     ReviewProposal {
         id: String,
         bot: String,
@@ -229,6 +237,7 @@ impl Action {
             } => crate::mcp::manage(s, &command, port, fixed, epoch)?,
             #[cfg(target_os = "android")]
             Self::Shell { line, input } => crate::shell::run(s, &line, &input)?,
+            Self::Models { values } => chat::services::models(&values)?,
             Self::Acp { values } => chat::acp::check(s, &values)?,
             Self::Program {
                 command,
@@ -448,8 +457,36 @@ impl Action {
                         )
                     })
                     .collect::<Vec<_>>();
-                json!({"pluginError":plugin_error,"artifact":documents::list(s)?,"chats":chat::list(s)?,"schedule":schedules,"routine":routines,"rule":rules,"tasks":rows,"bots":bots,"workspaces":spaces,"people":people,"notices":notices,
-                    "jobs":chat::jobs(s)?,"catch":incoming::rules(s)?,"caught":incoming::list(s)?,"autoLock":lock::auto_after(s)?,"arrange":s.setting("ai.arrange")?.as_deref()==Some("1"),"track":s.setting("ai.track")?.as_deref()==Some("1"),"mainBot":s.main_ai_bot()?.name,"total":total,"completed":completed,"appearance":appearance::home(s)?,"theme":s.setting("theme")?.unwrap_or_else(||"system".into()),
+                let main_bot = s.main_ai_bot()?;
+                let mut panes = vec![
+                    json!({"id":"home","name":"ホーム","page":"ホーム","hint":"期限が近いタスクとワークスペース","icon":"house"}),
+                    json!({"id":"tasks","name":"すべてのタスク","tab":"tasks","hint":"全ワークスペースのタスク","icon":"checklist"}),
+                    json!({"id":"unfiled","name":"未所属","tab":"tasks","workspace":"unfiled","hint":"ワークスペースに属さないタスク","icon":"tray"}),
+                ];
+                panes.extend(spaces.iter().map(|item|json!({"id":format!("workspace.{}",item["id"]),"workspace":item["id"],"name":item["name"],"tab":"tasks","icon":"folder","hint":"ワークスペース"})));
+                panes.extend(bots.iter().map(|item|json!({"id":format!("bot.{}",item["id"]),"name":item["name"],"bot":item["id"],"tab":"bots","hint":"bot と会話","icon":"bubble.left"})));
+                for (id, name, icon, hint) in [
+                    (
+                        "chats",
+                        "会話の一覧",
+                        "bubble.left.and.bubble.right",
+                        "bot との会話履歴",
+                    ),
+                    ("console", "ターミナル", "terminal", "端末内のシェル"),
+                    (
+                        "timer",
+                        "タイマー",
+                        "alarm",
+                        "カウントダウンとストップウォッチ",
+                    ),
+                    ("focus", "ポモドーロ", "timer", "作業時間と休憩"),
+                    ("artifacts", "アーティファクト", "doc", "保存した成果物"),
+                    ("notices", "通知", "bell", "最近の通知"),
+                ] {
+                    panes.push(json!({"id":id,"name":name,"page":name,"icon":icon,"hint":hint}));
+                }
+                json!({"panes":panes,"mainBotId":main_bot.id,"services":crate::ai_services(),"effort":s.setting("mobile.ai.effort")?.unwrap_or_default(),"pluginError":plugin_error,"artifact":documents::list(s)?,"chats":chat::list(s)?,"schedule":schedules,"routine":routines,"rule":rules,"tasks":rows,"bots":bots,"workspaces":spaces,"people":people,"notices":notices,
+                    "jobs":chat::jobs(s)?,"catch":incoming::rules(s)?,"caught":incoming::list(s)?,"autoLock":lock::auto_after(s)?,"arrange":s.setting("ai.arrange")?.as_deref()==Some("1"),"track":s.setting("ai.track")?.as_deref()==Some("1"),"mainBot":main_bot.name,"total":total,"completed":completed,"appearance":appearance::home(s)?,"theme":s.setting("theme")?.unwrap_or_else(||"system".into()),
                     "density":s.setting("density")?.unwrap_or_else(||"standard".into())})
             }
             Self::Edit {
@@ -475,7 +512,7 @@ impl Action {
                 }
                 if kind == Kind::Settings {
                     data["pages"] = settings::navigation(&f);
-                    data["services"] = chat::services();
+                    data["services"] = crate::ai_services();
                 }
                 data
             }
@@ -600,6 +637,10 @@ impl Action {
                 workspace,
                 routine,
             } => return chat::open(s, &bot, id, workspace.as_deref(), routine.as_deref()),
+            Self::DeleteChat { id, bot, updated } => {
+                chat::delete(s, &id, &bot, updated)?;
+                json!({})
+            }
             Self::ReviewProposal {
                 id,
                 bot,
@@ -1014,25 +1055,52 @@ fn form(
             );
             chat::agents::field(s, &mut f, "bot", id)?;
             if let Some(bot) = item {
-                f.text("icon", "アイコン", bot.icon.as_deref().unwrap_or_default());
+                f.add(
+                    "icon",
+                    "アイコン",
+                    bot.icon.as_deref().unwrap_or_default(),
+                    "icon",
+                    vec![],
+                );
                 f.choice(
                     "motion",
-                    "動き",
+                    "処理中の動き",
                     bot.motion.as_str(),
                     malakt_core::bots::Motion::ALL
                         .into_iter()
                         .map(|m| option(m.as_str(), m.label()))
                         .collect(),
                 );
-                f.area(
+                f.add(
                     "background",
                     "会話の背景",
                     bot.background.as_deref().unwrap_or_default(),
+                    "style",
+                    vec![
+                        option("","標準"),
+                        option("fade:#ddecff,#e7faf8","青い空"),
+                        option("fade:#fbe4ee,#ffdeba","夕暮れ"),
+                        option("fade:#182134,#31234a","夜"),
+                        option("image:forest tint:#182134,alpha=0.4 sparkle:#fff5a9,shape=star,count=18","星の森"),
+                        option("image:dusk float:#ffdfb8,shape=rays,count=12","夕暮れの光"),
+                        option("fade:#182134,#31234a sparkle","星空"),
+                        option("fade:#20718a,#2c4477 float","泡"),
+                        option("fade:#8e4ec6,#3e63dd spin","回転"),
+                        option("fade:#475c87,#a4bce2 fall","雪"),
+                        option("tint:#303653,alpha=1","単色"),
+                    ],
                 );
-                f.area(
+                f.add(
                     "bubbles",
                     "吹き出し",
                     bot.bubbles.as_deref().unwrap_or_default(),
+                    "style",
+                    vec![
+                        option("", "標準"),
+                        option("bot:#e2ecff,#152143 me:#235bb0,#ffffff", "青い空"),
+                        option("bot:#fce5eb,#422433 me:#9a345b,#ffffff", "夕暮れ"),
+                        option("bot:#303653,#ffffff me:#6a4ab9,#ffffff", "夜"),
+                    ],
                 );
                 f.area(
                     "memory",
@@ -1045,10 +1113,12 @@ fn form(
                     &s.setting(&format!("mobile.model.{}", bot.id))?
                         .unwrap_or_default(),
                 );
-                f.text(
+                f.add(
                     "checkIn",
-                    "毎日の声かけ（時刻 09:00 など、空欄で停止）",
+                    "毎日の声かけ",
                     bot.check_in.as_deref().unwrap_or_default(),
+                    "time",
+                    vec![],
                 );
                 f.flag(
                     "daily",
@@ -1583,10 +1653,26 @@ fn clock(
     task: Option<String>,
     length: Option<i64>,
 ) -> Result<Value> {
+    use malakt_core::face::{self, Face, Owner};
     let at = now_ms();
+    if matches!(command, Some("face" | "focusFace")) {
+        let owner = if command == Some("face") {
+            Owner::Timer
+        } else {
+            Owner::Pomodoro
+        };
+        let face = task
+            .as_deref()
+            .and_then(Face::parse)
+            .ok_or_else(|| invalid("表示テーマを選んでください"))?;
+        lock::write_while_unlocked(s, |s| s.set_face(owner, face))?;
+    }
     let pomo = match command {
         Some("work") => s.pomodoro(pomodoro::Op::Start { task: None }, at)?,
-        Some("select") => s.pomodoro(pomodoro::Op::SetTask(task.filter(|v| !v.is_empty())), at)?,
+        Some("select") => s.pomodoro(
+            pomodoro::Op::SetTask(task.clone().filter(|v| !v.is_empty())),
+            at,
+        )?,
         Some("pause") => s.pomodoro(pomodoro::Op::Pause, at)?,
         Some("stop") => s.pomodoro(pomodoro::Op::Stop, at)?,
         Some("skip") => s.pomodoro(pomodoro::Op::Skip, at)?,
@@ -1596,6 +1682,15 @@ fn clock(
         Some("start") => s.timer(timer::Op::Start, at)?,
         Some("hold") => s.timer(timer::Op::Pause, at)?,
         Some("reset") => s.timer(timer::Op::Reset, at)?,
+        Some("add") => s.timer(timer::Op::Add(60), at)?,
+        Some("duration") => s.timer(
+            timer::Op::SetLength(
+                task.as_deref()
+                    .and_then(timer::parse_length)
+                    .ok_or_else(|| invalid("時間を入力してください"))?,
+            ),
+            at,
+        )?,
         Some("length") => s.timer(
             timer::Op::SetLength(length.ok_or_else(|| invalid("時間を選んでください"))?),
             at,
@@ -1604,8 +1699,40 @@ fn clock(
         Some("countdown") => s.timer(timer::Op::SetMode(timer::Mode::Countdown), at)?,
         _ => s.timer_now(at)?,
     };
+    let faces = |owner: Owner| {
+        owner
+            .faces()
+            .iter()
+            .map(|face| option(face.as_str(), face.label()))
+            .collect::<Vec<_>>()
+    };
+    let countdown = timer.mode == timer::Mode::Countdown;
+    let status = match timer.run() {
+        timer::Run::Paused => "一時停止中".into(),
+        timer::Run::Done => "終わりました".into(),
+        _ if countdown => timer::length_label(timer.length),
+        _ => timer.mode.label().to_owned(),
+    };
+    let seconds = (timer.shown_ms(at) + if countdown { 999 } else { 0 }) / 1000;
+    let focus_seconds = (pomo.remaining_ms(at) + 999) / 1000;
+    let glyphs = |seconds| {
+        let (h, m, s) = face::split(seconds);
+        let mut units = vec![];
+        if h > 0 {
+            units.push(format!("{}時", face::kanji(h)));
+        }
+        units.push(format!("{}分", face::kanji(m)));
+        units.push(format!("{}秒", face::kanji(s)));
+        units
+    };
+    let rounds = s.pomodoro_settings()?.rounds;
     Ok(
-        json!({"phase":pomo.phase.label(),"task":pomo.task_id,"focus":pomodoro::clock_label(pomo.remaining_ms(at)),
+        json!({"faces":faces(Owner::Timer),"focusFaces":faces(Owner::Pomodoro),
+        "face":s.face(Owner::Timer)?.as_str(),"focusFace":s.face(Owner::Pomodoro)?.as_str(),
+        "seconds":seconds,"progress":timer.progress(at),"focusProgress":pomo.progress(at),"focusSeconds":focus_seconds,
+        "kanji":glyphs(seconds),"focusKanji":glyphs(focus_seconds),"status":status,"run":timer.run().as_str(),
+        "length":timer.length,"rounds":rounds,"done":pomo.done,"focusRun":pomo.run().as_str(),
+        "phase":pomo.phase.label(),"task":pomo.task_id,"focus":pomodoro::clock_label(pomo.remaining_ms(at)),
         "active":pomo.running(),"timer":timer.label(at),"running":timer.running(),"mode":timer.mode.as_str()}),
     )
 }

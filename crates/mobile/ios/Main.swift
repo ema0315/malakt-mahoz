@@ -47,6 +47,8 @@ final class Mobile: ObservableObject {
     @Published var settling = false
     #if NAVIGATION_TEST
     var displayedSetting = ""
+    @Published var showChoices = ""
+    @Published var checkDiscard = false
     #endif
     @Published var settingsPath: [String] = []
     var interrupted: ResumeDraft?
@@ -78,6 +80,22 @@ final class Mobile: ObservableObject {
         updateBar()
     } }
     @Published var busy = false
+    @Published private var runningBots:[UUID:String] = [:]
+    @Published var choosingPane = false
+    @Published var modelCache:[String:[Record]] = [:]
+    func availableModels(_ saved:AIConnection? = nil) -> [Record] {
+        let rows = home.rows("services")
+        let active = saved ?? (try? AIConnection.read(profile))
+        let id = active?.selection(rows) ?? "openai"
+        let endpoint = active?.endpoint ?? ""
+        if let cached = modelCache[profile+"."+id+"."+endpoint] { return cached }
+        var result = rows.first(where:{$0.selfID == id})?.rows("models") ?? []
+        if let key = active?.model, !key.isEmpty, !result.contains(where:{$0.selfID == key}) {
+            result.append(["id":key,"name":key,"group":"選択中"])
+        }
+        return result
+    }
+    func isRunning(_ id:String) -> Bool { !locked && !id.isEmpty && runningBots.values.contains(profile+"."+id) }
     @Published var error = ""
     @Published var query = ""
     @Published var workspace = ""
@@ -124,10 +142,14 @@ final class Mobile: ObservableObject {
     func send(_ op: String, _ fields: Record = [:], target: String? = nil) async throws -> Record {
         let active = target ?? profile
         var fields = fields
-        if op == "native", ["ask","arrange","job"].contains(fields.text("action")),
-           var values = fields["values"] as? [String:String], values["endpoint"] == planEndpoint, values["token"]?.isEmpty == true {
+        let ticket = UUID()
+        let actor = fields.text("action") == "ask" ? fields.record("original").text("bot") : (fields.text("action") == "arrange" ? home.text("mainBotId") : "")
+        if !actor.isEmpty { runningBots[ticket] = active+"."+actor }
+        defer { if !actor.isEmpty { runningBots[ticket] = nil } }
+        if op == "native", ["ask","arrange","job","models"].contains(fields.text("action")),
+           var values = fields["values"] as? [String:String], values["provider"] == "chatgpt", values["endpoint"] == planEndpoint, values["token"]?.isEmpty == true {
             guard !locked, active == profile, let saved = try AIConnection.read("plan."+active) else {
-                throw Failure(message:"設定 → AI → ChatGPT アカウントでサインインしてください")
+                throw Failure(message:"設定 → AI で ChatGPT を選び、サインインしてください")
             }
             let renewal = try await send("native",["action":"account","command":"token","secret":saved.token],target:active)
             try savePlan(renewal,profile:active)
@@ -215,14 +237,16 @@ final class Mobile: ObservableObject {
         }
     }
 
-    func edit(_ kind: String, _ id: String? = nil, draft: String? = nil, lockSettings:Bool = false) {
+    func edit(_ kind: String, _ id: String? = nil, draft: String? = nil, lockSettings:Bool = false, aiSettings:Bool = false, service:String = "") {
         perform { [self] in
             var fields: Record = ["action":"edit","kind":kind]
             fields["id"] = id
             if !workspace.isEmpty { fields["workspace"] = workspace == "unfiled" ? "" : workspace }
             var next = EditForm(source: try await send("native", fields))
+            if !service.isEmpty { next.source["chooseService"] = service }
             if let draft { next.source["values"] = next.values.merging(["body":draft]) { _, v in v } }
             form = next
+            if aiSettings && kind == "settings" { settingsPath = ["Ai"] }
             if lockSettings && kind == "settings" { settingsPath = ["Security","section.Lock"] }
         }
     }
@@ -268,7 +292,22 @@ final class Mobile: ObservableObject {
             var fields: Record = ["action":"conversation","bot":bot,"workspace":workspace]
             fields["routine"] = routine
             fields["id"] = id
-            form = EditForm(source:try await send("native",fields))
+            let next = EditForm(source:try await send("native",fields))
+            if windows[active].bot != nil && tab == "bots" {
+                windows[active].bot = bot
+                windows[active].chat = next.source.selfID
+                saveWindows()
+            }
+            form = next
+        }
+    }
+
+    func deleteChat(_ row:Record) {
+        perform { [self] in
+            guard let stamp=row["updated"] as? NSNumber else {throw Failure(message:"履歴を開き直してください")}
+            _ = try await send("native",["action":"delete_chat","id":row.selfID,"bot":row.text("bot"),"updated":stamp])
+            if form?.source.text("kind")=="chat" && form?.source.selfID == row.selfID { form=nil }
+            try await load()
         }
     }
 
@@ -307,8 +346,15 @@ final class Mobile: ObservableObject {
             let kind = edit.source.text("kind")
             if kind == "chat" {
                 var values = values
-                if let config = try? AIConnection.read(profile), values["endpoint"] == config.endpoint {
-                    if values["token"]?.isEmpty == true { values["token"] = config.token }
+                var config = try AIConnection.read(profile)
+                if let id=values["provider"],let row=home.rows("services").first(where:{$0.selfID == id}),config?.selection(home.rows("services")) != id {
+                    let alt=try AIConnection.read("option."+id+"."+profile)
+                    config = alt?.selection(home.rows("services")) == row.selfID ? alt : nil
+                }
+                if let config, values["endpoint"] == config.endpoint {
+                    values["provider"] = config.values["provider"]
+                    if config.plan { values["token"] = "" }
+                    else if values["token"]?.isEmpty == true { values["token"] = config.token }
                     if config.service == "wss" { values["cwd"] = config.cwd ?? "/" }
                     if config.service == "acp" { values["profileModel"] = config.model }
                 }
@@ -349,7 +395,7 @@ final class Mobile: ObservableObject {
         guard profile == target else { return }
         message = "保存済み · " + home.text("mainBot") + " が処理中"
         do {
-            guard let config = try AIConnection.read(target) else { throw Failure(message:"設定 → AI → モデル で接続先を登録してください") }
+            guard let config = try AIConnection.read(target) else { throw Failure(message:"設定 → AI で接続先を登録してください") }
             let reply = try await send("native",["action":"arrange","id":id,"comment":comment,"values":config.values],target:target)
             guard profile == target else { return }
             message = reply.text("bot") + (reply.flag("changed") ? " がタスクを更新しました" : " が確認しました。変更はありません")

@@ -1,10 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0">
 <dict>
+  <key>NSAppleMusicUsageDescription</key><string>ポモドーロの音楽ボタンから再生や曲送りを操作します。</string>
   <key>CFBundleIdentifier</key><string>app.malakt.mobile</string>
   <key>CFBundleName</key><string>Malakt Mahoz</string>
   <key>CFBundleExecutable</key><string>Malakt</string>
-  <key>CFBundleVersion</key><string>10</string>
+  <key>CFBundleVersion</key><string>11</string>
   <key>CFBundleShortVersionString</key><string>0.2</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>MinimumOSVersion</key><string>16.0</string>

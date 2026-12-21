@@ -37,7 +37,14 @@ pub(super) fn fields(s: &Store, f: &mut Form) -> Result<()> {
         f.flag(id, id, s.setting(key)?.map_or(default, |v| v == "1"));
     }
     for &(id, key) in TEXT {
-        f.text(id, id, &s.setting(key)?.unwrap_or_default());
+        let input = match id {
+            "MonoFont" | "Font" => "font",
+            "AiCoordinator" => "model",
+            "AiWatchMinutes" => "number",
+            "AppIcon" => "icon",
+            _ => "text",
+        };
+        f.add(id, id, s.setting(key)?.unwrap_or_default(), input, vec![]);
     }
     f.flag(
         "AppNameShown",
@@ -191,6 +198,14 @@ pub(super) fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
     }
     for &(id, key) in TEXT {
         if changed(id) {
+            if id == "AiWatchMinutes"
+                && !v[id].is_empty()
+                && !v[id]
+                    .parse::<u16>()
+                    .is_ok_and(|minutes| (1..=1440).contains(&minutes))
+            {
+                return Err(invalid("確認間隔は 1〜1440 分で指定してください"));
+            }
             s.set_setting(key, super::optional(v[id].trim()).as_deref())?;
         }
     }
