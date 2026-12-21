@@ -10612,3 +10612,31 @@ every_place!(
     every_place_tells_the_bot_its_tool_failed_the_same_way_again,
     tells_the_bot_its_tool_failed_the_same_way_again_here
 );
+
+fn keeps_the_bot_picker_in_the_middle_of_the_bar_here(cx: &mut TestAppContext, spot: Spot) {
+    use malakt_mahoz::theme;
+    let world = start(cx);
+    cx.update(|cx| theme::set_floating(true, cx).unwrap());
+    let here = place(cx, &world, spot, &world.first.id.clone());
+    let mut on = here.cx(cx);
+    ui(&mut on, here.window, |_, _| {});
+    let bar = bounds_here(cx, &here, "ai-bar");
+    let pick = bounds_here(cx, &here, "ai-bot-pick");
+    let mut top = bar.top();
+    if let Some(pane) = here.pane {
+        let strip = bounds_here(cx, &here, ("pane-bar", pane as usize));
+        assert!(strip.bottom() <= bar.top(), "{spot:?} {strip:?} {bar:?}");
+        top = top.max(strip.bottom());
+    }
+    let above = pick.top() - top;
+    assert_eq!(
+        above,
+        bar.bottom() - gpui_kit::px(1.) - pick.bottom(),
+        "{spot:?} {bar:?} {pick:?}"
+    );
+    assert_eq!(f32::from(above).fract(), 0., "{spot:?} {above:?}");
+}
+every_place!(
+    every_place_keeps_the_bot_picker_in_the_middle_of_the_bar,
+    keeps_the_bot_picker_in_the_middle_of_the_bar_here
+);

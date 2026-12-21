@@ -426,7 +426,41 @@ pub fn shrink(bytes: &[u8]) -> Result<Vec<u8>, String> {
 pub const CUSTOM_IMAGE_PX: u32 = 256;
 
 pub fn custom_image(name: &str, cx: &App) -> Option<Arc<RenderImage>> {
-    custom_picture(name, CUSTOM_IMAGE_PX, cx)
+    load_picture(name, CUSTOM_IMAGE_PX, true, cx)
+}
+
+const SEEN_ALPHA: u8 = 16;
+
+pub fn center_drawing(pixels: image::RgbaImage) -> image::RgbaImage {
+    let (width, height) = pixels.dimensions();
+    let seen = pixels
+        .enumerate_pixels()
+        .filter(|(_, _, pixel)| pixel.0[3] >= SEEN_ALPHA)
+        .fold(None, |edges: Option<(u32, u32, u32, u32)>, (x, y, _)| {
+            Some(match edges {
+                None => (x, y, x, y),
+                Some((left, top, right, bottom)) => {
+                    (left.min(x), top.min(y), right.max(x), bottom.max(y))
+                }
+            })
+        });
+    let Some((left, top, right, bottom)) = seen else {
+        return pixels;
+    };
+    let shift = |before: u32, after: u32| (i64::from(after) - i64::from(before)) / 2;
+    let dx = shift(left, width - 1 - right);
+    let dy = shift(top, height - 1 - bottom);
+    if dx == 0 && dy == 0 {
+        return pixels;
+    }
+    let mut centered = image::RgbaImage::new(width, height);
+    for (x, y, pixel) in pixels.enumerate_pixels() {
+        let (to_x, to_y) = (i64::from(x) + dx, i64::from(y) + dy);
+        if (0..i64::from(width)).contains(&to_x) && (0..i64::from(height)).contains(&to_y) {
+            centered.put_pixel(to_x as u32, to_y as u32, *pixel);
+        }
+    }
+    centered
 }
 
 pub fn pixels_of(bytes: &[u8], px: u32) -> Option<image::RgbaImage> {
@@ -441,12 +475,16 @@ pub fn pixels_of(bytes: &[u8], px: u32) -> Option<image::RgbaImage> {
         .map(|picture| picture.into_rgba8())
 }
 
-type Pictures = Mutex<HashMap<(String, u32), Arc<RenderImage>>>;
+type Pictures = Mutex<HashMap<(String, u32, bool), Arc<RenderImage>>>;
 
 pub fn custom_picture(name: &str, px: u32, cx: &App) -> Option<Arc<RenderImage>> {
+    load_picture(name, px, false, cx)
+}
+
+fn load_picture(name: &str, px: u32, centered: bool, cx: &App) -> Option<Arc<RenderImage>> {
     static LOADED: OnceLock<Pictures> = OnceLock::new();
     let loaded = LOADED.get_or_init(Default::default);
-    let key = (name.to_owned(), px);
+    let key = (name.to_owned(), px, centered);
     if let Some(image) = loaded.lock().ok()?.get(&key) {
         return Some(image.clone());
     }
@@ -456,6 +494,9 @@ pub fn custom_picture(name: &str, px: u32, cx: &App) -> Option<Arc<RenderImage>>
         .custom_icon(name)
         .ok()??;
     let mut pixels = pixels_of(&bytes, px)?;
+    if centered {
+        pixels = center_drawing(pixels);
+    }
     for pixel in pixels.pixels_mut() {
         pixel.0.swap(0, 2);
     }
@@ -575,5 +616,29 @@ mod tests {
 
         assert!(shrink(b"lorem ipsum").is_err());
         assert!(shrink(b"<p>lorem</p>").is_err());
+    }
+
+    #[test]
+    fn round_icons_center_the_drawing_and_keep_its_size() {
+        let ink = image::Rgba([0x21, 0x21, 0x26, 0xff]);
+        let mut low = image::RgbaImage::new(10, 10);
+        for y in 3..10 {
+            for x in 2..8 {
+                low.put_pixel(x, y, ink);
+            }
+        }
+        let centered = center_drawing(low);
+        let rows: Vec<u32> = (0..10)
+            .filter(|&y| (0..10).any(|x| centered.get_pixel(x, y).0[3] > 0))
+            .collect();
+        let columns: Vec<u32> = (0..10)
+            .filter(|&x| (0..10).any(|y| centered.get_pixel(x, y).0[3] > 0))
+            .collect();
+        assert_eq!(rows, (2..9).collect::<Vec<_>>());
+        assert_eq!(columns, (2..8).collect::<Vec<_>>());
+        assert_eq!(*centered.get_pixel(4, 4), ink);
+
+        let photo = image::RgbaImage::from_pixel(10, 10, ink);
+        assert_eq!(center_drawing(photo.clone()), photo);
     }
 }

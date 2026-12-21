@@ -19188,3 +19188,39 @@ fn the_shown_pane_tab_stands_out(cx: &mut TestAppContext) {
     assert_eq!(look(cx, 1), (true, true));
     assert_eq!(look(cx, 2), (false, false));
 }
+
+#[gpui_kit::test]
+fn round_icons_show_the_drawing_in_the_middle_and_backdrops_keep_it_as_drawn(
+    cx: &mut TestAppContext,
+) {
+    let mut drawing = image::RgbaImage::new(64, 64);
+    for y in 16..64 {
+        for x in 8..56 {
+            drawing.put_pixel(x, y, image::Rgba([0x21, 0x21, 0x26, 0xff]));
+        }
+    }
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(drawing)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let mut store = Store::open_in_memory().unwrap();
+    let name = store.add_custom_icon(png.get_ref()).unwrap();
+    cx.update(|cx| malakt_mahoz::init(store, cx));
+
+    let inked_rows = |image: &gpui_kit::RenderImage| -> (usize, usize) {
+        let bytes = image.as_bytes(0).unwrap();
+        let rows: Vec<usize> = bytes
+            .chunks(64 * 4)
+            .enumerate()
+            .filter(|(_, row)| row.chunks(4).any(|pixel| pixel[3] > 0))
+            .map(|(y, _)| y)
+            .collect();
+        (rows[0], *rows.last().unwrap())
+    };
+    cx.update(|cx| {
+        let icon = malakt_mahoz::icons::custom_image(&name, cx).unwrap();
+        assert_eq!(inked_rows(&icon), (8, 55));
+        let backdrop = malakt_mahoz::icons::custom_picture(&name, 64, cx).unwrap();
+        assert_eq!(inked_rows(&backdrop), (16, 63));
+    });
+}
