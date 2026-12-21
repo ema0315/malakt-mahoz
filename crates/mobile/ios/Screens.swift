@@ -446,7 +446,7 @@ private struct Editor: View {
         let options = field.rows("choices")
         let data = value(key)
         switch key == "botModel" ? "model" : field.text("input") {
-        case "font": FontSelection(label:title,mono:key == "MonoFont",selected:data)
+        case "font": FontSelection(m:m,label:title,mono:key == "MonoFont",selected:data)
         case "icon": IconSetting(value:data)
         case "style": ChatStyleSetting(title:title,bubbles:key == "bubbles",styles:options,value:data)
         case "time": DailyTimeSetting(title:title,value:data)

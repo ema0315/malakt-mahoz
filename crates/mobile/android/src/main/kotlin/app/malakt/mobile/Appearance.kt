@@ -104,7 +104,7 @@ fun Transcript(source:JSONObject) {
             val fill=style.color("fill",if(me) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface)
             Surface(Modifier.align(if(me)Alignment.End else Alignment.Start),shape=RoundedCornerShape(16.dp),
                 border=if(style.text("border").isNotEmpty())BorderStroke(1.dp,style.color("border",Color.Transparent)) else null,
-                color=fill.copy(alpha=style.optDouble("alpha",1.0).toFloat().coerceIn(0f,1f)),contentColor=style.color("text",MaterialTheme.colorScheme.onSurface)) {
+                color=fill.copy(alpha=style.optDouble("alpha",1.0).toFloat().coerceIn(0f,1f)),contentColor=style.color("text",if(me) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface)) {
                 SelectionContainer {Text(row.text("t"),Modifier.padding(12.dp))}
             }
         }

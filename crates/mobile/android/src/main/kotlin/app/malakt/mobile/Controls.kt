@@ -12,6 +12,7 @@ import androidx.compose.ui.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -74,7 +75,7 @@ fun NumberSetting(title:String,value:String,limits:IntRange,unit:String,change:(
     Row(verticalAlignment=Alignment.CenterVertically) {
         TextButton(onClick={change((n-1).coerceIn(limits).toString())}){Text("−")}
         OutlinedTextField(value,{v->if(v.length<=limits.last.toString().length && v.all {it in '0'..'9'})change(v)},
-            label={Text(title)},suffix={Text(unit)},singleLine=true,modifier=Modifier.weight(1f),isError=invalid,
+            label={Text(title)},suffix={Text(unit)},singleLine=true,modifier=Modifier.weight(1f).testTag("numeric-input"),isError=invalid,
             keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number))
         TextButton(onClick={change((n+1).coerceIn(limits).toString())}){Text("＋")}
     }
@@ -100,11 +101,11 @@ fun ColorSetting(label:String,id:String,value:String,scene:String,change:(String
         var v by remember{mutableFloatStateOf(initial[2])}
         val rgb=android.graphics.Color.HSVToColor(floatArrayOf(h,s,v))
         AlertDialog(onDismissRequest={open=false},title={Text(label)},text={
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 Box(Modifier.fillMaxWidth().height(62.dp).background(Color(rgb),MaterialTheme.shapes.medium))
                 Text("色相");Slider(h,{h=it},valueRange=0f..360f)
                 Text("彩度");Slider(s,{s=it})
-                Text("明るさ");Slider(v,{v=it})
+                Text("明るさ");Slider(v,{v=it},modifier=Modifier.testTag("brightness"))
             }
         },confirmButton={Button(onClick={change("#%06X".format(rgb and 0xffffff));open=false}){Text("選択")}},
             dismissButton={TextButton(onClick={open=false}){Text("キャンセル")}})

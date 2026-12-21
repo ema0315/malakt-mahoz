@@ -53,7 +53,16 @@ struct ConversationStyle: View {
                 }
                 .padding(12)
                 .foregroundStyle(style.color("text") ?? Color.primary)
-                .background((style.color("fill") ?? (me ? Color.accentColor.opacity(0.16) : Color(uiColor:.secondarySystemGroupedBackground))).opacity(Double(style.text("alpha")) ?? 1),in:shape)
+                .background {
+                    ZStack {
+                        if let fill = style.color("fill") {
+                            shape.fill(fill)
+                        } else {
+                            shape.fill(Color(uiColor:.secondarySystemGroupedBackground))
+                            if me { shape.fill(Color.accentColor.opacity(0.16)) }
+                        }
+                    }.opacity(Double(style.text("alpha")) ?? 1)
+                }
                 .overlay(shape.stroke(style.color("border") ?? .clear,lineWidth:1))
                 .frame(maxWidth:.infinity,alignment:me ? .trailing : .leading)
             }

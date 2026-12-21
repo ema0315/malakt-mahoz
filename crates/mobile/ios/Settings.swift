@@ -91,7 +91,10 @@ struct SettingsScreen: View {
                 NavigationLink(value:"section."+section.text("id")) {
                     VStack(alignment:.leading,spacing:5) {
                         Text(section.text("name"))
-                        Text(section.rows("rows").map { $0.text("name") }.joined(separator:" · ")).lineLimit(2).font(.footnote).foregroundStyle(.secondary)
+                        let detail = section.rows("rows").map { $0.text("name") }.filter { $0 != section.text("name") }
+                        if !detail.isEmpty {
+                            Text(detail.joined(separator:" · ")).lineLimit(2).font(.footnote).foregroundStyle(.secondary)
+                        }
                     }
                 }
             }

@@ -59,7 +59,8 @@ struct Clocks:View {
     }
     private var bar:some View {
         HStack(spacing:4) {
-            Label(focus ? "ポモドーロ":"タイマー",systemImage:focus ? "timer":"alarm").font(.subheadline)
+            let name = state.rows(key+"s").first(where:{$0.selfID == face})?.text("name") ?? ""
+            Label(name,systemImage:focus ? "timer":"alarm").font(.subheadline).lineLimit(1)
             Spacer()
             if !focus {
                 tool("hourglass","カウントダウン"){m.tick("countdown")}.background(mode ? Color.secondary.opacity(0.18):.clear,in:Circle())

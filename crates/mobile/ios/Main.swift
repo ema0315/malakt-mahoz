@@ -48,6 +48,7 @@ final class Mobile: ObservableObject {
     #if NAVIGATION_TEST
     var displayedSetting = ""
     @Published var showChoices = ""
+    var fontListReady = ""
     @Published var checkDiscard = false
     #endif
     @Published var settingsPath: [String] = []

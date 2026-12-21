@@ -1,6 +1,7 @@
 package app.malakt.mobile
 
 import androidx.compose.ui.test.*
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
 import android.graphics.Bitmap
@@ -348,6 +349,40 @@ class NativeTest {
         fun openThemes() {
             openSetting("Appearance")
             openSetting("Theme")
+        }
+        openSetting("Appearance")
+        openSetting("Look")
+        capture(8)
+        ui.onNodeWithText("フォント").performClick()
+        ui.waitUntil(15000) { ui.onAllNodesWithText("あいうえお  AaBb  012345").fetchSemanticsNodes().isNotEmpty() }
+        capture(9)
+        ui.onNodeWithText("閉じる").performClick()
+        ui.onNodeWithText("アクセント").performScrollTo().performClick()
+        ui.onNodeWithTag("brightness").performSemanticsAction(SemanticsActions.SetProgress) { it(0.54f) }
+        capture(10)
+        ui.onNodeWithText("選択").performClick()
+        ui.runOnIdle {
+            val picked=model.editorValues["Accent"].orEmpty()
+            assertTrue(picked.matches(Regex("#[0-9A-F]{6}")))
+            val color=android.graphics.Color.parseColor(picked)
+            val expected=android.graphics.Color.HSVToColor(floatArrayOf(0f,0f,0.54f))
+            assertEquals(android.graphics.Color.red(expected),maxOf(android.graphics.Color.red(color),android.graphics.Color.green(color),android.graphics.Color.blue(color)))
+        }
+        ui.onNodeWithText("戻る").performClick()
+        openSetting("Display")
+        ui.onNodeWithTag("numeric-input").performTextReplacement("126")
+        ui.runOnIdle {assertEquals("126",model.editorValues["TextZoom"])}
+        ui.onNodeWithTag("numeric-input").performTextReplacement("8r7")
+        ui.runOnIdle {assertEquals("126",model.editorValues["TextZoom"])}
+        ui.onNodeWithText("戻る").performClick()
+        ui.onNodeWithText("保存").performClick()
+        ready()
+        tap("settings")
+        ui.runOnIdle {
+            assertEquals("126",model.editorValues["TextZoom"])
+            assertTrue(model.editorValues["Accent"].orEmpty().matches(Regex("#[0-9a-fA-F]{6}")))
+            model.editorValues["TextZoom"]="100"
+            model.editorValues["Accent"]=""
         }
         openThemes()
         ui.runOnIdle { model.editorValues["presetName"]="f8x2kw" }

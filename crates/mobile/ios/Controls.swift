@@ -52,6 +52,7 @@ struct ColorSetting:View {
 }
 
 struct FontSelection:View {
+    @ObservedObject var m:Mobile
     let label:String
     let mono:Bool
     @Binding var selected:String
@@ -87,9 +88,15 @@ struct FontSelection:View {
                         guard let font = UIFont(name:name,size:18) else { return false }
                         return !mono || font.fontDescriptor.symbolicTraits.contains(.traitMonoSpace)
                     }.sorted()
+                    #if NAVIGATION_TEST
+                    if !fonts.isEmpty { m.fontListReady = mono ? "MonoFont" : "Font" }
+                    #endif
                 }
             }
         }
+        #if NAVIGATION_TEST
+        .onChange(of:m.showChoices) { choice in open = choice == (mono ? "MonoFont" : "Font") }
+        #endif
     }
 }
 

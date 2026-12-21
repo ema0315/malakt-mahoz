@@ -73,7 +73,7 @@ fun Clocks(m: Mobile,focus:Boolean) {
     }
     Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(12.dp),horizontalAlignment=Alignment.CenterHorizontally){
         Row(verticalAlignment=Alignment.CenterVertically){
-            Text(if(focus)"ポモドーロ" else "タイマー",Modifier.weight(1f))
+            Text(state.rows(key+"s").firstOrNull{it.text("id")==face}?.text("name").orEmpty(),Modifier.weight(1f),maxLines=1)
             if(!focus){
                 TextButton(onClick={m.tick("countdown")},contentPadding=PaddingValues(2.dp)){Text("カウントダウン",fontWeight=if(countdown)FontWeight.Bold else FontWeight.Normal,fontSize=12.sp)}
                 TextButton(onClick={m.tick("stopwatch")},contentPadding=PaddingValues(2.dp)){Text("ストップウォッチ",fontWeight=if(countdown)FontWeight.Normal else FontWeight.Bold,fontSize=12.sp)}

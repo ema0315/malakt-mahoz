@@ -1,3 +1,4 @@
+import SwiftUI
 import UIKit
 import WebKit
 
@@ -272,6 +273,17 @@ enum NavigationTest {
                 m.settingsPath = [category,"section."+section]
                 await waitFor(section) { m.displayedSetting == section }
                 await capture("06-"+section)
+                if section == "Look" {
+                    guard ColorSetting.hex(Color(uiColor:UIColor(hex:"#127369") ?? .clear)) == "#127369" else { fail() }
+                    for key in ["Font","MonoFont"] {
+                        m.fontListReady = ""
+                        m.showChoices = key
+                        await waitFor(key) { m.fontListReady == key }
+                        await capture("24-"+key)
+                        m.showChoices = ""
+                        try? await Task.sleep(nanoseconds:700_000_000)
+                    }
+                }
                 m.settingsPath = [category]
                 try? await Task.sleep(nanoseconds:400_000_000)
             }
