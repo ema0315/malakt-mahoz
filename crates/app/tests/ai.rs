@@ -10403,12 +10403,14 @@ fn two_agents_running(
     let (window, view) = open(cx, wide());
     let pane = open_chat(cx, window, &view);
     let (fake, log) = (dir.join("claude"), dir.join("log"));
+    let gate = dir.join("z7vyq4");
     fake_agent(
         cx,
         &fake,
         format!(
-            "#!/bin/sh\np=\"$(cat)\"\necho start >> '{log}'\nsleep {secs}\n\
+            "#!/bin/sh\np=\"$(cat)\"\necho start >> '{log}'\nn=0\nwhile [ ! -f '{gate}' ]; do n=$((n+1)); [ $n -lt 500 ] || exit 1; sleep 0.05; done\nsleep {secs}\n\
          case \"$p\" in b*) sleep 0.6;; esac\necho end >> '{log}'\necho りは何だか\n",
+            gate = gate.display(),
             log = log.display()
         ),
     );
@@ -10437,6 +10439,8 @@ fn two_agents_running(
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(10));
     }
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "start\nstart\n");
+    std::fs::write(gate, []).unwrap();
     (read(cx, |s| s.chat_id().to_owned()), log)
 }
 
@@ -12468,6 +12472,25 @@ fn the_ai_calls_a_tool_a_plugin_added(cx: &mut TestAppContext) {
         text["markdown"],
         "## たしかも\n- [ ] ここで始め\n  - [ ] いと"
     );
+
+    #[cfg(unix)]
+    {
+        sh_terminals(cx);
+        for _ in 0..3 {
+            let id = cx.update(|cx| {
+                malakt_mahoz::term::shared(cx)
+                    .update(cx, |terms, cx| terms.open(None, None, cx))
+                    .unwrap()
+            });
+            cx.run_until_parked();
+            assert!(terminal_tabs(cx).iter().any(|tab| tab.0 == id));
+            cx.update(|cx| {
+                malakt_mahoz::term::shared(cx).update(cx, |terms, cx| terms.end(id, cx))
+            });
+            cx.run_until_parked();
+            assert!(!terminal_tabs(cx).iter().any(|tab| tab.0 == id));
+        }
+    }
 
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
