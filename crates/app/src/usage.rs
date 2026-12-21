@@ -49,6 +49,7 @@ pub enum Plan {
     Codex,
     ClaudeCode,
     GrokBuild,
+    Antigravity,
 }
 
 const RECORDED_NOTE: &str = "usage.recorded";
@@ -59,13 +60,14 @@ const ASK_RETRY: &str = "retry";
 const ASK_OPENED: &str = "opened";
 
 impl Plan {
-    const ALL: [Plan; 6] = [
+    const ALL: [Plan; 7] = [
         Plan::ChatGpt,
         Plan::Cursor,
         Plan::Go,
         Plan::Codex,
         Plan::ClaudeCode,
         Plan::GrokBuild,
+        Plan::Antigravity,
     ];
 
     fn name(self) -> &'static str {
@@ -76,11 +78,15 @@ impl Plan {
             Plan::Codex => "codex",
             Plan::ClaudeCode => "claude-code",
             Plan::GrokBuild => "grok-build",
+            Plan::Antigravity => "antigravity",
         }
     }
 
     pub fn runs_agent(self) -> bool {
-        matches!(self, Plan::Codex | Plan::ClaudeCode | Plan::GrokBuild)
+        matches!(
+            self,
+            Plan::Codex | Plan::ClaudeCode | Plan::GrokBuild | Plan::Antigravity
+        )
     }
 
     fn named(name: &str) -> Option<Plan> {
@@ -95,6 +101,7 @@ impl Plan {
             Plan::Codex => agent(CODEX_AGENT),
             Plan::ClaudeCode => agent(CLAUDE_AGENT),
             Plan::GrokBuild => agent(GROK_AGENT),
+            Plan::Antigravity => agent(AGY_AGENT),
         }
     }
 }
@@ -103,6 +110,7 @@ const CODEX_AGENT: &str = "acp-codex";
 const CLAUDE_AGENT: &str = "acp-claude";
 const CURSOR_AGENT: &str = "acp-cursor";
 const GROK_AGENT: &str = "acp-grok";
+const AGY_AGENT: &str = "acp-agy";
 
 fn agent(id: &str) -> Provider {
     Provider::ALL
@@ -127,6 +135,7 @@ pub fn billing(provider: Provider) -> Billing {
         provider if provider.as_str() == CLAUDE_AGENT => Billing::Plan(Plan::ClaudeCode),
         provider if provider.as_str() == CURSOR_AGENT => Billing::Plan(Plan::Cursor),
         provider if provider.as_str() == GROK_AGENT => Billing::Plan(Plan::GrokBuild),
+        provider if provider.as_str() == AGY_AGENT => Billing::Plan(Plan::Antigravity),
         provider => meter::price_service(provider).map_or(Billing::Free, Billing::Api),
     }
 }
@@ -254,6 +263,7 @@ pub struct Usage {
     _codex_watch: Option<Subscription>,
     agent_profiles: HashMap<Plan, Option<String>>,
     credentials: Arc<CredentialsFn>,
+    run: Arc<RunFn>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -261,6 +271,8 @@ pub struct AgentShell {
     pub label: String,
     pub profile: Option<String>,
 }
+
+pub type RunFn = dyn Fn(&str, &malakt_ai::shell::Shell) -> Result<String, String> + Send + Sync;
 
 pub type CredentialsFn =
     dyn Fn(&meter::SignIn, &malakt_ai::shell::Shell) -> Result<String, String> + Send + Sync;
@@ -283,6 +295,7 @@ pub fn init(config: AiConfig, cx: &mut App) {
         credentials: Arc::new(|sign_in: &meter::SignIn, shell: &malakt_ai::shell::Shell| {
             sign_in.read(shell)
         }),
+        run: Arc::new(meter::run_in),
         _codex_watch: None,
     });
     cx.set_global(SharedUsage(usage));
@@ -403,6 +416,10 @@ pub fn present(cx: &App) -> Option<Entity<Usage>> {
 
 pub fn set_claude_credentials(read: Arc<CredentialsFn>, cx: &mut App) {
     shared(cx).update(cx, |usage, _| usage.credentials = read);
+}
+
+pub fn set_shell_run(run: Arc<RunFn>, cx: &mut App) {
+    shared(cx).update(cx, |usage, _| usage.run = run);
 }
 
 pub fn set_talk(talk: Arc<TalkFn>, cx: &mut App) {
@@ -664,6 +681,7 @@ impl Usage {
         cx.notify();
         let (config, talk) = (self.config.clone(), self.talk.clone());
         let credentials = self.credentials.clone();
+        let run = self.run.clone();
         let shell = if plan.runs_agent() {
             let profile = self.agent_profiles.get(&plan).cloned().flatten();
             crate::term::profile_shell(profile.as_deref(), cx)
@@ -674,7 +692,9 @@ impl Usage {
             let shown = cx.background_executor().timer(shown);
             let read = cx
                 .background_executor()
-                .spawn(async move { read_meter(plan, &config, &shell, &*talk, &*credentials) })
+                .spawn(
+                    async move { read_meter(plan, &config, &shell, &*talk, &*credentials, &*run) },
+                )
                 .await;
             shown.await;
             let _ = this.update(cx, |usage, cx| {
@@ -721,6 +741,7 @@ fn read_meter(
     shell: &malakt_ai::shell::Shell,
     talk: &meter::TalkDyn<'_>,
     credentials: &CredentialsFn,
+    run: &RunFn,
 ) -> Result<Meter, String> {
     let found = keys::lookup(&*config.keys, plan.provider(), |n| (config.env)(n))?;
     match plan {
@@ -732,6 +753,11 @@ fn read_meter(
         Plan::GrokBuild => {
             let text = credentials(&meter::GROK_SIGN_IN, shell)?;
             meter::grok_build(&text, malakt_core::now_ms() / 1000, &*config.get)
+        }
+        Plan::Antigravity => {
+            let output = run(meter::AGY_USAGE, shell)
+                .map_err(|e| format!("{e}。agy を最新にして、サインインしてください"))?;
+            meter::antigravity_meter(&output)
         }
         Plan::ChatGpt => {
             let email = malakt_ai::chatgpt::Account::load(&*config.keys)?.and_then(|a| a.email);
@@ -1571,8 +1597,9 @@ mod tests {
         assert_eq!(billing(Provider::OpenAi), Billing::Api("openai"));
         assert_eq!(billing(Provider::Cursor), Billing::Plan(Plan::Cursor));
         assert_eq!(billing(Provider::OpenCodeGo), Billing::Plan(Plan::Go));
-        use super::{agent, CLAUDE_AGENT, CODEX_AGENT, CURSOR_AGENT, GROK_AGENT};
+        use super::{agent, AGY_AGENT, CLAUDE_AGENT, CODEX_AGENT, CURSOR_AGENT, GROK_AGENT};
         assert_eq!(billing(agent(GROK_AGENT)), Billing::Plan(Plan::GrokBuild));
+        assert_eq!(billing(agent(AGY_AGENT)), Billing::Plan(Plan::Antigravity));
         assert_eq!(billing(agent(CODEX_AGENT)), Billing::Plan(Plan::Codex));
         assert_eq!(
             billing(agent(CLAUDE_AGENT)),

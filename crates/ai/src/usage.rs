@@ -17,6 +17,8 @@ pub const CLAUDE_PAGE: &str = "https://claude.ai/settings/usage";
 pub const CLAUDE_USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
 pub const CLAUDE_BETA: &str = "oauth-2025-04-20";
 pub const GROK_PAGE: &str = "https://grok.com";
+pub const AGY_PAGE: &str = "https://antigravity.google";
+pub const AGY_USAGE: &str = "agy usage --json";
 pub const GROK_USAGE_URL: &str = "https://cli-chat-proxy.grok.com/v1/billing?format=credits";
 pub const CLAUDE_KEYCHAIN: [&str; 4] = [
     "find-generic-password",
@@ -768,6 +770,117 @@ pub fn grok_build(credentials: &str, now: i64, get: &GetDyn<'_>) -> Result<Meter
     grok_meter(&value)
 }
 
+pub fn run_in(command: &str, shell: &crate::shell::Shell) -> Result<String, String> {
+    let place = shell.label();
+    match crate::shell::run(&shell.spec(command)) {
+        Ok((Some(0), out, _)) => Ok(out),
+        Ok(_) => Err(format!("{place} で {command} が失敗しました")),
+        Err(e) => Err(crate::fault(&format!("{place} を起動できません"), e)),
+    }
+}
+
+fn agy_window(window: &str) -> String {
+    let window = window.trim().to_ascii_lowercase();
+    let count = |unit: char| {
+        window
+            .strip_suffix(unit)
+            .and_then(|n| n.parse::<i64>().ok())
+    };
+    match window.as_str() {
+        "weekly" | "week" => window_label(10080),
+        "daily" | "day" => window_label(1440),
+        "monthly" | "month" => window_label(43200),
+        _ => count('h')
+            .map(|h| window_label(h * 60))
+            .or_else(|| count('d').map(|d| window_label(d * 1440)))
+            .unwrap_or(window),
+    }
+}
+
+fn first_text<'a>(map: &'a serde_json::Map<String, Value>, keys: &[&str]) -> Option<&'a str> {
+    keys.iter()
+        .find_map(|k| map.get(*k).and_then(Value::as_str))
+        .filter(|t| !t.trim().is_empty())
+}
+
+const AGY_NAMES: [&str; 8] = [
+    "display_name",
+    "displayName",
+    "model_group",
+    "modelGroup",
+    "group",
+    "name",
+    "label",
+    "title",
+];
+
+fn agy_windows(value: &Value, group: Option<&str>, hint: Option<&str>, out: &mut Vec<Window>) {
+    match value {
+        Value::Array(items) => items
+            .iter()
+            .for_each(|item| agy_windows(item, group, None, out)),
+        Value::Object(map) => {
+            let left = number(map.get("remaining_fraction").unwrap_or(&Value::Null))
+                .or_else(|| number(map.get("remainingFraction").unwrap_or(&Value::Null)))
+                .or_else(|| {
+                    number(map.get("remaining_percentage").unwrap_or(&Value::Null))
+                        .map(|p| p / 100.)
+                });
+            let Some(left) = left else {
+                let group = first_text(map, &AGY_NAMES).or(group);
+                for (key, item) in map {
+                    agy_windows(item, group, Some(key), out);
+                }
+                return;
+            };
+            if map.get("disabled").and_then(Value::as_bool) == Some(true) {
+                return;
+            }
+            let own = first_text(map, &["window", "kind", "period"])
+                .map(agy_window)
+                .or_else(|| first_text(map, &AGY_NAMES).map(str::to_owned))
+                .or_else(|| hint.map(str::to_owned));
+            let label = match (group, own) {
+                (Some(group), Some(own)) => format!("{group} {own}"),
+                (Some(group), None) => group.to_owned(),
+                (None, Some(own)) => own,
+                (None, None) => "上限".to_owned(),
+            };
+            let resets_at = ["reset_time", "resetTime", "reset_at", "resetAt"]
+                .iter()
+                .find_map(|k| map.get(*k).and_then(seconds_of));
+            out.push(Window {
+                label,
+                percent: ((1. - left) * 100.).clamp(0., 100.),
+                resets_at,
+            });
+        }
+        _ => {}
+    }
+}
+
+pub fn antigravity_meter(output: &str) -> Result<Meter, String> {
+    let unreadable = || "Antigravity の使用量の返事を読めませんでした".to_owned();
+    let start = output.find(['{', '[']).ok_or_else(unreadable)?;
+    let value = serde_json::Deserializer::from_str(&output[start..])
+        .into_iter::<Value>()
+        .next()
+        .and_then(Result::ok)
+        .ok_or_else(unreadable)?;
+    let mut windows = Vec::new();
+    agy_windows(&value, None, None, &mut windows);
+    if windows.is_empty() {
+        return Err("Antigravity の返事に使用量の枠がありません".into());
+    }
+    Ok(Meter {
+        service: "Antigravity".into(),
+        plan: None,
+        windows,
+        spend: None,
+        page: AGY_PAGE.into(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1243,5 +1356,40 @@ mod tests {
             CLAUDE_SIGN_IN.command(),
             "cat \"${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.credentials.json\""
         );
+    }
+
+    #[test]
+    fn antigravity_reads_the_windows_of_each_model_group_from_agy_usage() {
+        let output = format!(
+            "q7xk2mvp\n{}\n",
+            json!({"groups": [
+                {"name": "Gemini Pro", "buckets": [
+                    {"window": "5h", "remaining_fraction": 0.75, "reset_time": "2026-12-14T09:00:00Z"},
+                    {"window": "weekly", "remaining_fraction": 0.4}
+                ]},
+                {"name": "Claude", "buckets": [
+                    {"window": "5h", "remaining_fraction": 1, "disabled": true}
+                ]}
+            ]})
+        );
+        let meter = antigravity_meter(&output).unwrap();
+        assert_eq!(meter.service, "Antigravity");
+        assert_eq!(
+            meter.windows,
+            [
+                Window {
+                    label: "Gemini Pro 5 時間".into(),
+                    percent: 25.,
+                    resets_at: Some(1_797_238_800)
+                },
+                Window {
+                    label: "Gemini Pro 週間".into(),
+                    percent: 60.,
+                    resets_at: None
+                }
+            ]
+        );
+        assert_eq!(meter.page, AGY_PAGE);
+        assert_eq!(AGY_USAGE, "agy usage --json");
     }
 }

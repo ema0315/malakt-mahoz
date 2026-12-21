@@ -158,7 +158,7 @@ impl Compat {
             "Codex (ACP)",
             "npx -y @agentclientprotocol/codex-acp",
         ),
-        Compat::agent("acp-gemini", "Gemini CLI (ACP)", "gemini --acp"),
+        Compat::agent("acp-agy", "Antigravity (ACP)", "agy acp"),
         Compat::agent("acp-copilot", "GitHub Copilot (ACP)", "copilot --acp"),
         Compat::agent("acp-cursor", "Cursor (ACP)", "cursor-agent acp"),
         Compat::agent(
@@ -1166,7 +1166,7 @@ mod tests {
                 ("mistral", "Mistral", "MISTRAL_API_KEY", ""),
                 ("acp-claude", "Claude Code (ACP)", "", ""),
                 ("acp-codex", "Codex (ACP)", "", ""),
-                ("acp-gemini", "Gemini CLI (ACP)", "", ""),
+                ("acp-agy", "Antigravity (ACP)", "", ""),
                 ("acp-copilot", "GitHub Copilot (ACP)", "", ""),
                 ("acp-cursor", "Cursor (ACP)", "", ""),
                 ("acp-grok", "Grok Build (ACP)", "", ""),
