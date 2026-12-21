@@ -7771,7 +7771,7 @@ impl AiPane {
                                 }
                                 for (id, label) in rows {
                                     let id = *id;
-                                    menu = menu.item(
+                                    menu = menu.item_with_menu(
                                         PopupMenuItem::new(label.clone())
                                             .icon(app_icon("terminal"))
                                             .on_click(move |_, _, cx| {
@@ -7779,6 +7779,7 @@ impl AiPane {
                                                     terms.activate(Some(id), cx)
                                                 })
                                             }),
+                                        move |menu, _, _| background_tab_menu(menu, id),
                                     );
                                 }
                             }
@@ -7837,6 +7838,21 @@ impl AiPane {
 }
 
 type BackgroundGroup = (Option<SharedString>, Vec<(u64, SharedString)>);
+
+fn background_tab_menu(menu: PopupMenu, id: u64) -> PopupMenu {
+    menu.item(
+        PopupMenuItem::new("表示")
+            .icon(app_icon("app-window"))
+            .on_click(move |_, _, cx| {
+                term::shared(cx).update(cx, |terms, cx| terms.activate(Some(id), cx))
+            }),
+    )
+    .item(
+        PopupMenuItem::new("終了")
+            .icon(app_icon("power"))
+            .on_click(move |_, _, cx| term::shared(cx).update(cx, |terms, cx| terms.end(id, cx))),
+    )
+}
 
 struct GroupEdit {
     tab: u64,

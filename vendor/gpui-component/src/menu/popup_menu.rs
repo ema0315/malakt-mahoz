@@ -15,10 +15,12 @@ use gpui::{
 use gpui::{ClickEvent, Half, MouseDownEvent, OwnedMenuItem, Point, Subscription};
 use gpui_base::{LayoutDirection, LogicalStyledExt as _, TestSupportExt as _};
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 const CONTEXT: &str = "PopupMenu";
+
+type MenuBuilder = Rc<dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>;
 
 /// How many frames a newly opened scrollable menu waits for its items to be
 /// measured before it gives up scrolling to the checked item.
@@ -309,6 +311,13 @@ pub struct PopupMenu {
     /// Indexes of the items added as options that can be checked, so an
     /// unchecked one reports its state rather than reading as a command.
     checkable: HashSet<usize>,
+    /// Builders of the menus that a right click opens on an item, by the
+    /// item's index.
+    item_menus: HashMap<usize, MenuBuilder>,
+    /// The menu a right click opened on an item, with that item's index.
+    secondary: Option<(usize, Entity<PopupMenu>)>,
+    /// Whether this menu was opened by a right click on a parent's item.
+    is_secondary: bool,
 
     /// The parent menu of this menu, if this is a submenu
     parent_menu: Option<WeakEntity<Self>>,
@@ -357,6 +366,9 @@ impl PopupMenu {
             max_height: None,
             check_side: Side::Left,
             checkable: HashSet::new(),
+            item_menus: HashMap::new(),
+            secondary: None,
+            is_secondary: false,
             bounds: Bounds::default(),
             scrollable: false,
             scroll_to_checked_frames: SCROLL_TO_CHECKED_FRAMES,
@@ -744,6 +756,18 @@ impl PopupMenu {
         self
     }
 
+    /// Add a menu item with its own menu, which a right click on the item
+    /// opens beside it.
+    pub fn item_with_menu(
+        mut self,
+        item: impl Into<PopupMenuItem>,
+        f: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
+    ) -> Self {
+        self.item_menus.insert(self.menu_items.len(), Rc::new(f));
+        self.menu_items.push(item.into());
+        self
+    }
+
     /// Add menu item.
     pub fn item(mut self, item: impl Into<PopupMenuItem>) -> Self {
         let item: PopupMenuItem = item.into();
@@ -778,6 +802,8 @@ impl PopupMenu {
     ) {
         let mut menu = std::mem::replace(self, Self::new(cx));
         menu.menu_items.clear();
+        menu.item_menus.clear();
+        menu.secondary = None;
         menu.selected_index = None;
         *self = f(menu, window, cx);
         cx.notify();
@@ -848,6 +874,11 @@ impl PopupMenu {
     }
 
     pub(crate) fn active_submenu(&self) -> Option<Entity<PopupMenu>> {
+        if let Some((at, menu)) = &self.secondary {
+            if self.selected_index == Some(*at) {
+                return Some(menu.clone());
+            }
+        }
         if let Some(ix) = self.selected_index {
             if let Some(item) = self.menu_items.get(ix) {
                 return match item {
@@ -869,6 +900,52 @@ impl PopupMenu {
             .iter()
             .enumerate()
             .filter(|(_, item)| item.is_clickable())
+    }
+
+    fn secondary_at(&self, ix: usize) -> Option<&Entity<PopupMenu>> {
+        self.secondary
+            .as_ref()
+            .filter(|(at, _)| *at == ix)
+            .map(|(_, menu)| menu)
+    }
+
+    fn open_secondary(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(f) = self.item_menus.get(&ix).cloned() else {
+            return;
+        };
+        let parent = cx.entity().downgrade();
+        let priority = self.priority + 1;
+        let action_context = self.action_context.clone();
+        let previous_focus = self.previous_focus_handle.clone();
+        let trigger_focus = self.trigger_focus_handle.clone();
+        let menu = PopupMenu::build(window, cx, move |menu, window, cx| f(menu, window, cx));
+        menu.update(cx, |menu, cx| {
+            menu.parent_menu = Some(parent);
+            menu.priority = priority;
+            menu.is_secondary = true;
+            menu.action_context = action_context;
+            menu.previous_focus_handle = previous_focus;
+            menu.trigger_focus_handle = trigger_focus;
+            menu.focus_handle.focus(window, cx);
+        });
+        self.selected_index = Some(ix);
+        self.secondary = Some((ix, menu));
+        cx.notify();
+    }
+
+    fn cancel(&mut self, action: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
+        let parent = self.parent_menu.as_ref().and_then(|parent| parent.upgrade());
+        match parent.filter(|_| self.is_secondary) {
+            Some(parent) => {
+                cx.stop_propagation();
+                parent.update(cx, |parent, cx| {
+                    parent.secondary = None;
+                    parent.focus_handle.focus(window, cx);
+                    cx.notify();
+                });
+            }
+            None => self.dismiss(action, window, cx),
+        }
     }
 
     fn on_click(
@@ -1284,7 +1361,9 @@ impl PopupMenu {
             .selected_index
             .and_then(|ix| match self.menu_items.get(ix) {
                 Some(PopupMenuItem::Submenu { menu, .. }) => Some(menu.read(cx).bounds.size.width),
-                _ => None,
+                _ => self
+                    .secondary_at(ix)
+                    .map(|menu| menu.read(cx).bounds.size.width),
             })
             .filter(|width| *width > Pixels::ZERO)
             .unwrap_or(bounds.size.width);
@@ -1333,7 +1412,10 @@ impl PopupMenu {
         const EDGE_PADDING: Pixels = px(4.);
         const INNER_PADDING: Rems = rems(0.5);
 
-        let is_submenu = matches!(item, PopupMenuItem::Submenu { .. });
+        let secondary = self.secondary_at(ix).filter(|_| selected).cloned();
+        let is_submenu =
+            matches!(item, PopupMenuItem::Submenu { .. }) || secondary.is_some();
+        let has_menu = self.item_menus.contains_key(&ix);
 
         let (item_height, radius) = match self.size {
             Size::Small => (rems(1.25), options.radius.half()),
@@ -1360,6 +1442,9 @@ impl PopupMenu {
                         this.focus_handle.focus(window, cx);
                     }
                     this.selected_index = Some(ix);
+                    if this.secondary.as_ref().is_some_and(|(at, _)| *at != ix) {
+                        this.secondary = None;
+                    }
                 } else if !is_submenu
                     && this.selected_index == Some(ix)
                     // A key press ends hover under a still pointer; keep the
@@ -1375,9 +1460,16 @@ impl PopupMenu {
             .when_some(item.a11y_label(), |this, label| this.aria_label(label))
             .checked(
                 (item.is_checked() || self.checkable.contains(&ix)).then(|| item.is_checked()),
-            );
+            )
+            .when(has_menu, |this| {
+                this.on_secondary_down(cx.listener(move |this, _, window, cx| {
+                    this.open_secondary(ix, window, cx)
+                }))
+            });
 
-        match item {
+        let (anchor, left) = self.submenu_anchor;
+        let priority = self.priority;
+        let element = match item {
             PopupMenuItem::Separator => this
                 .h_auto()
                 .p_0()
@@ -1548,7 +1640,28 @@ impl PopupMenu {
                         .with_priority(self.priority + 1)
                     })
                 }),
-        }
+        };
+        element.when_some(secondary, |this, menu| {
+            let is_bottom_pos = matches!(anchor, Anchor::BottomLeft | Anchor::BottomRight);
+            this.child(
+                deferred(
+                    anchored()
+                        .anchor(anchor)
+                        .child(
+                            div()
+                                .id("item-menu")
+                                .test_support()
+                                .occlude()
+                                .when(is_bottom_pos, |this| this.bottom_0())
+                                .when(!is_bottom_pos, |this| this.top_neg_1())
+                                .left(left)
+                                .child(menu),
+                        )
+                        .snap_to_window_with_margin(Edges::all(EDGE_PADDING)),
+                )
+                .with_priority(priority + 1),
+            )
+        })
     }
 }
 
@@ -1621,7 +1734,7 @@ impl Render for PopupMenu {
             .on_action(cx.listener(Self::select_left))
             .on_action(cx.listener(Self::select_right))
             .on_action(cx.listener(Self::confirm))
-            .on_action(cx.listener(Self::dismiss))
+            .on_action(cx.listener(Self::cancel))
             .on_mouse_down_out(cx.listener(Self::on_mouse_down_out))
             .popover_style(cx)
             .text_color(cx.theme().popover_foreground)

@@ -917,6 +917,36 @@ fn pick_from_menu(
     });
 }
 
+fn menu_row(window: &gpui_kit::Window, label: &str) -> gpui_kit::test::ElementSnapshot {
+    window
+        .find_all_by_label(label)
+        .into_iter()
+        .find(|row| row.role() == Some(gpui_kit::Role::MenuItem))
+        .unwrap()
+}
+
+fn right_click_label(cx: &mut TestAppContext, window: AnyWindowHandle, label: &str) {
+    let mut center = Point::default();
+    ui(cx, window, |window, _| {
+        center = menu_row(window, label).bounds().center()
+    });
+    let mut v = VisualTestContext::from_window(window, cx);
+    v.simulate_mouse_move(center, None, Modifiers::default());
+    v.simulate_mouse_down(center, MouseButton::Right, Modifiers::default());
+    v.simulate_mouse_up(center, MouseButton::Right, Modifiers::default());
+    v.run_until_parked();
+}
+
+fn click_label(cx: &mut TestAppContext, window: AnyWindowHandle, label: &str) {
+    ui(cx, window, |window, cx| {
+        let center = window.find_by_label(label).bounds().center();
+        window.pointer_move(center, None, cx);
+        window.pointer_down(center, MouseButton::Left, cx);
+        window.pointer_up(center, MouseButton::Left, cx);
+    });
+    cx.run_until_parked();
+}
+
 #[gpui_kit::test]
 fn a_finished_shell_restarts_in_the_same_tab(cx: &mut TestAppContext) {
     let (window, _view) = start(cx);
@@ -1268,6 +1298,50 @@ fn a_closed_tab_comes_back_here(cx: &mut TestAppContext, spot: ShellSpot) {
     pick_from_menu(cx, window, ("term-tab", 2usize), "終了");
     wait(cx, "どこで生れたか", |t| {
         t.tabs.len() == 1 && t.order() == [1] && t.background().is_empty()
+    });
+
+    click(cx, window, "term-new");
+    wait(cx, "とんと見当がつかぬ", |t| t.order() == [1, 3]);
+    let label = terms(cx, |t| t.tab(3).unwrap().label());
+    click(cx, window, ("term-close", 3usize));
+    wait(cx, "何でも薄暗いじめじめした所で", |t| {
+        t.background() == [3]
+    });
+    click(cx, window, "term-background");
+    right_click_label(cx, window, &label);
+    ui(cx, window, |window, _| {
+        assert!(window.find_by_label("終了").visible());
+        assert!(window.find_by_label("表示").visible());
+    });
+    press_keys(cx, window, &["escape"]);
+    ui(cx, window, |window, _| {
+        assert!(window.try_find_by_label("終了").is_none());
+        assert!(menu_row(window, &label).visible());
+    });
+    right_click_label(cx, window, &label);
+    click_label(cx, window, "表示");
+    wait(
+        cx,
+        "ニャーニャー泣いていた事だけは記憶している",
+        |t| t.order() == [1, 3] && t.background().is_empty() && t.active == Some(3),
+    );
+
+    click(cx, window, ("term-close", 3usize));
+    wait(
+        cx,
+        "吾輩はここで始めて人間というものを見た",
+        |t| t.background() == [3],
+    );
+    click(cx, window, "term-background");
+    right_click_label(cx, window, &label);
+    click_label(cx, window, "終了");
+    wait(
+        cx,
+        "しかもあとで聞くとそれは書生という人間中で一番獰悪な種族であったそうだ",
+        |t| t.tabs.len() == 1 && t.order() == [1] && t.background().is_empty(),
+    );
+    ui(cx, window, |window, _| {
+        assert!(window.try_find("term-background").is_none());
     });
 }
 every_shell_place!(
