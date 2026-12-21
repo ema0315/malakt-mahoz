@@ -654,8 +654,8 @@ pub fn endpoint(provider: Provider, model: &str, key: &str) -> Result<Endpoint, 
             })
         }
         Provider::OpenAi => Ok(Endpoint {
-            wire: Wire::Chat,
-            url: "https://api.openai.com/v1/chat/completions".into(),
+            wire: Wire::Responses,
+            url: "https://api.openai.com/v1/responses".into(),
             headers: vec![("authorization", format!("Bearer {key}"))],
             fallbacks: false,
             prefix_ttl: None,
@@ -916,7 +916,9 @@ mod tests {
             .any(|(name, _)| *name == "anthropic-beta"));
 
         let openai = endpoint(Provider::OpenAi, "gpt-6.2-sol", "k").unwrap();
-        assert_eq!(openai.wire, Wire::Chat);
+        assert_eq!(openai.wire, Wire::Responses);
+        assert_eq!(openai.url, "https://api.openai.com/v1/responses");
+        assert!(!openai.plan);
         assert_eq!(openai.headers, vec![("authorization", "Bearer k".into())]);
 
         assert!(endpoint(Provider::Cursor, "", "k").is_err());
