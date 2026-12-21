@@ -3348,6 +3348,150 @@ every_place!(
     picks_cursor_effort_and_fast_here
 );
 
+#[cfg(unix)]
+fn fake_acp_agent(dir: &std::path::Path) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let options = json!([
+        {"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "default",
+         "options": [{"value": "default", "name": "Default"}, {"value": "y9fz3wqd", "name": "Y9fz"}]},
+        {"id": "effort", "name": "Effort", "category": "thought_level", "type": "select", "currentValue": "default",
+         "options": [{"value": "default", "name": "Default"}, {"value": "high", "name": "High"}]}
+    ]);
+    let chunk = |text: &str| {
+        json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "h3nd8wzr",
+               "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}}})
+    };
+    let new = json!({"sessionId": "h3nd8wzr", "configOptions": options});
+    let set = json!({"configOptions": options});
+    let script = format!(
+        "#!/bin/sh\n\
+         log=\"$(dirname \"$0\")/said.jsonl\"\n\
+         while IFS= read -r line; do\n\
+           printf '%s\\n' \"$line\" >> \"$log\"\n\
+           head=${{line%%'\"params\"'*}}\n\
+           id=$(printf '%s' \"$head\" | sed -n 's/.*\"id\":\\([0-9]*\\).*/\\1/p')\n\
+           case \"$head\" in\n\
+             *'\"initialize\"'*) echo '{{\"jsonrpc\":\"2.0\",\"id\":'$id',\"result\":{{\"protocolVersion\":1}}}}' ;;\n\
+             *'\"session/new\"'*) echo '{{\"jsonrpc\":\"2.0\",\"id\":'$id',\"result\":{new}}}' ;;\n\
+             *'\"session/set_config_option\"'*) echo '{{\"jsonrpc\":\"2.0\",\"id\":'$id',\"result\":{set}}}' ;;\n\
+             *'\"session/prompt\"'*) echo '{a}'; sleep 1; echo '{b}'; echo '{{\"jsonrpc\":\"2.0\",\"id\":'$id',\"result\":{{\"stopReason\":\"end_turn\"}}}}' ;;\n\
+           esac\n\
+         done\n",
+        a = chunk("名前は"),
+        b = chunk("まだ無い。"),
+    );
+    let program = dir.join("q7xk2mvp-acp");
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    program.display().to_string()
+}
+
+#[cfg(unix)]
+fn talks_through_an_acp_agent_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let command = fake_acp_agent(dir.path());
+    let owner = session(cx);
+    cx.update(|cx| {
+        owner.update(cx, |s, cx| {
+            let added = s.add_custom(cx).expect("サービスを足せる");
+            s.edit_custom(
+                added,
+                "k3vn8rtc",
+                &command,
+                malakt_ai::provider::Shape::Acp,
+                cx,
+            );
+        })
+    });
+    cx.run_until_parked();
+    let agent = read(cx, |s| {
+        s.providers()
+            .into_iter()
+            .find(|p| p.label() == "k3vn8rtc")
+            .unwrap()
+    });
+    assert!(agent.is_agent() && !agent.needs_key());
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let mut on = here.cx(cx);
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(agent, cx)));
+    let listed = |on: &mut TestAppContext| {
+        on.update(|cx| {
+            talk.read(cx)
+                .listed
+                .iter()
+                .map(|m| m.to_string())
+                .collect::<Vec<_>>()
+        })
+    };
+    for _ in 0..1500 {
+        cx.run_until_parked();
+        on.run_until_parked();
+        if !listed(&mut on).is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(listed(&mut on), ["default", "y9fz3wqd"], "{spot:?}");
+    on.update(|cx| {
+        talk.update(cx, |s, cx| {
+            s.set_model("y9fz3wqd", cx);
+            s.set_effort(malakt_ai::Effort::High, cx);
+        })
+    });
+    on.run_until_parked();
+    assert_eq!(
+        on.update(|cx| talk.read(cx).model_label("y9fz3wqd")),
+        "Y9fz"
+    );
+    say_here(cx, &here, "吾輩は猫である");
+    wait_here(cx, &here, "ACP の返事");
+    let items = on.update(|cx| talk.read(cx).items.clone());
+    assert_eq!(
+        items.last().cloned(),
+        Some(Item::Assistant("名前はまだ無い。".into())),
+        "{spot:?}"
+    );
+    let said: Vec<Value> = std::fs::read_to_string(dir.path().join("said.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let methods: Vec<&str> = said.iter().filter_map(|m| m["method"].as_str()).collect();
+    assert_eq!(
+        methods[methods.len() - 5..],
+        [
+            "initialize",
+            "session/new",
+            "session/set_config_option",
+            "session/set_config_option",
+            "session/prompt"
+        ],
+        "{spot:?}"
+    );
+    let set: Vec<(&str, &str)> = said
+        .iter()
+        .filter(|m| m["method"] == "session/set_config_option")
+        .map(|m| {
+            (
+                m["params"]["configId"].as_str().unwrap(),
+                m["params"]["value"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(set, [("model", "y9fz3wqd"), ("effort", "high")], "{spot:?}");
+    let prompt = said.last().unwrap()["params"]["prompt"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(prompt.contains("## ユーザー\n吾輩は猫である"), "{spot:?}");
+}
+#[cfg(unix)]
+every_place!(
+    every_place_talks_through_an_acp_agent_here,
+    talks_through_an_acp_agent_here
+);
+
 fn opens_a_task_chip_in_the_main_window(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let (main, view) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
@@ -6182,20 +6326,7 @@ fn a_pane_in_another_process_shows_the_picked_bot_before_the_owner_answers(
 }
 
 fn pick_menu_item(cx: &mut TestAppContext, window: AnyWindowHandle, label: &str) {
-    use gpui_kit::test::{TestEventExt, TestQueryExt};
-    use gpui_kit::MouseButton;
-    ui(cx, window, |window, cx| {
-        let found: Vec<_> = window
-            .find_all_by_label(label)
-            .into_iter()
-            .filter(|e| format!("{:?}", e.path()).contains("popup-menu"))
-            .collect();
-        assert_eq!(found.len(), 1, "{label}");
-        let center = found[0].bounds().center();
-        window.pointer_move(center, None, cx);
-        window.pointer_down(center, MouseButton::Left, cx);
-        window.pointer_up(center, MouseButton::Left, cx);
-    });
+    ui(cx, window, |window, cx| click_menu_item(window, label, cx));
 }
 
 fn hover(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<gpui_kit::ElementId>) {

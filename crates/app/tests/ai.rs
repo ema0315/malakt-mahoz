@@ -497,9 +497,16 @@ fn open_settings(cx: &mut TestAppContext, window: AnyWindowHandle, pane: &Entity
 }
 
 fn pick_service(cx: &mut TestAppContext, window: AnyWindowHandle, provider: Provider) {
-    let ix = Provider::ALL.iter().position(|p| *p == provider).unwrap();
     click(cx, window, "ai-service-open");
-    click(cx, window, ("ai-service-row", ix + 1));
+    let label = provider.short_label();
+    input(cx, window, label);
+    let ix = read(cx, |s| {
+        malakt_mahoz::ai_pick::entries(malakt_mahoz::ai_pick::Kind::Service, label, s)
+            .iter()
+            .position(|e| *e == malakt_mahoz::ai_pick::Entry::Service(provider))
+    })
+    .unwrap();
+    click(cx, window, ("ai-service-row", ix));
 }
 
 fn menu(cx: &mut TestAppContext, window: AnyWindowHandle, n: usize) {
@@ -3461,7 +3468,8 @@ fn a_service_with_its_own_url_is_added_used_and_removed(cx: &mut TestAppContext)
     let (window, view) = open(cx, wide());
     let pane = open_chat(cx, window, &view);
     click(cx, window, "ai-pick-provider");
-    press_keys(cx, window, &["up", "enter"]);
+    input(cx, window, "q7xk2mvp");
+    press(cx, window, "enter");
     assert_eq!(
         read(cx, |s| (s.provider.as_str(), s.provider.label())),
         ("custom-1", "サービス 1")
@@ -3516,6 +3524,72 @@ fn a_service_with_its_own_url_is_added_used_and_removed(cx: &mut TestAppContext)
     assert_eq!(read(cx, |s| s.providers().len()), Provider::ALL.len());
     let saved = cx.update(|cx| db::shared(cx).read(cx).store.setting("ai.custom").unwrap());
     assert_eq!(saved.as_deref(), Some("[]"));
+}
+
+#[gpui_kit::test]
+fn services_are_grouped_by_plan_api_and_acp(cx: &mut TestAppContext) {
+    use malakt_mahoz::ai_pick::{entries, Entry, Kind};
+    start(cx);
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    let shared = session(cx);
+    let custom = cx
+        .update(|cx| shared.update(cx, |s, cx| s.add_custom(cx)))
+        .unwrap();
+    open_settings(cx, window, &pane);
+    reveal(cx, window, "ai-chat", "ai-key-input");
+    let key_row = |cx: &mut TestAppContext| found(cx, window, "ai-key-input");
+    reveal(cx, window, "ai-chat", "ai-custom-url");
+    click_input_press(cx, window, "ai-custom-url", "y9fz3wqd --acp", "enter");
+    click(cx, window, ("ai-custom-shape", 3usize));
+    let agent = read(cx, |s| s.provider);
+    assert_eq!(agent, custom);
+    assert!(agent.is_agent() && agent.is_custom());
+    assert_eq!(agent.compat().unwrap().base, "y9fz3wqd --acp");
+    assert!(!key_row(cx));
+    assert!(found(cx, window, "ai-custom-url"));
+
+    let rows = read(cx, |s| entries(Kind::Service, "", s));
+    let heads: Vec<String> = rows
+        .iter()
+        .filter_map(|e| match e {
+            Entry::Head(text) => Some(text.to_string()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        heads,
+        ["サブスクリプション", "API", "ACP エージェント", "ローカル"]
+    );
+    let under = |name: &str| -> Vec<Provider> {
+        let at = rows
+            .iter()
+            .position(|e| *e == Entry::Head(name.to_owned().into()))
+            .unwrap();
+        rows[at + 1..]
+            .iter()
+            .map_while(|e| match e {
+                Entry::Service(p) => Some(*p),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(
+        under("サブスクリプション"),
+        [Provider::ChatGpt, Provider::OpenCodeGo, Provider::Cursor]
+    );
+    assert_eq!(under("ローカル"), [Provider::Local]);
+    let agents = under("ACP エージェント");
+    assert_eq!(agents.first().unwrap().short_label(), "Claude Code");
+    assert_eq!(agents.last(), Some(&agent));
+    assert!(agents.iter().all(|p| p.is_agent()));
+    assert!(under("API").contains(&Provider::Claude));
+
+    let found: Vec<Entry> = read(cx, |s| entries(Kind::Service, "サブスク", s))
+        .into_iter()
+        .filter(|e| matches!(e, Entry::Service(_)))
+        .collect();
+    assert_eq!(found.len(), 3);
 }
 
 #[gpui_kit::test]
@@ -13653,20 +13727,7 @@ fn a_schedule_is_folded_edited_from_its_menus_and_deleted(cx: &mut TestAppContex
 }
 
 fn pick_menu_item(cx: &mut TestAppContext, window: AnyWindowHandle, label: &str) {
-    use gpui_kit::test::TestEventExt;
-    use gpui_kit::MouseButton;
-    ui(cx, window, |window, cx| {
-        let found: Vec<_> = window
-            .find_all_by_label(label)
-            .into_iter()
-            .filter(|e| format!("{:?}", e.path()).contains("popup-menu"))
-            .collect();
-        assert_eq!(found.len(), 1, "{label}");
-        let center = found[0].bounds().center();
-        window.pointer_move(center, None, cx);
-        window.pointer_down(center, MouseButton::Left, cx);
-        window.pointer_up(center, MouseButton::Left, cx);
-    });
+    ui(cx, window, |window, cx| click_menu_item(window, label, cx));
 }
 
 fn routine_shown_open(cx: &mut TestAppContext, window: AnyWindowHandle) -> bool {

@@ -5,6 +5,7 @@ use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::Sizable;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use malakt_ai::provider::Access;
 use malakt_ai::Effort;
 
 use super::row;
@@ -28,10 +29,20 @@ pub fn buttons(
         (Some(p), _) => p.label().into(),
         (None, label) => label.unwrap_or_default().into(),
     };
-    let services: Vec<(SharedString, Choice)> = session
-        .providers()
+    let providers = session.providers();
+    let services: Vec<(SharedString, Vec<(SharedString, Choice)>)> = Access::ALL
         .into_iter()
-        .map(|p| (p.label().into(), session.choice_of(p, None)))
+        .map(|access| {
+            (
+                SharedString::from(access.group()),
+                providers
+                    .iter()
+                    .filter(|p| p.access() == access)
+                    .map(|p| (p.label().into(), session.choice_of(*p, None)))
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .filter(|(_, rows)| !rows.is_empty())
         .collect();
     let service = button(names[0])
         .accessibility_label(format!("サービス: {service_label}"))
@@ -51,16 +62,20 @@ pub fn buttons(
                             .on_click(move |_, _, cx| pick(None, cx)),
                     );
                 }
-                for (label, to) in &services {
-                    let (pick, to) = (pick.clone(), to.clone());
-                    let checked = chosen.as_ref().is_some_and(|c| c.provider == to.provider);
-                    menu = menu.item(PopupMenuItem::new(label.clone()).checked(checked).on_click(
-                        move |_, _, cx| {
-                            if !checked {
-                                pick(Some(to.clone()), cx)
-                            }
-                        },
-                    ));
+                for (group, rows) in &services {
+                    menu = menu.label(group.clone());
+                    for (label, to) in rows {
+                        let (pick, to) = (pick.clone(), to.clone());
+                        let checked = chosen.as_ref().is_some_and(|c| c.provider == to.provider);
+                        menu =
+                            menu.item(PopupMenuItem::new(label.clone()).checked(checked).on_click(
+                                move |_, _, cx| {
+                                    if !checked {
+                                        pick(Some(to.clone()), cx)
+                                    }
+                                },
+                            ));
+                    }
                 }
                 menu
             }

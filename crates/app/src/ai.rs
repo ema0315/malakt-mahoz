@@ -3510,7 +3510,7 @@ impl Session {
     }
 
     pub fn can_parallel(&self) -> bool {
-        self.provider != Provider::Cursor && (!self.worker || self.guest)
+        !self.provider.runs_cli() && (!self.worker || self.guest)
     }
 
     fn routes_sends(&self) -> bool {
@@ -7312,7 +7312,7 @@ impl Session {
         }) {
             return;
         }
-        if !self.db.read(cx).unlocked || self.provider == Provider::Cursor {
+        if !self.db.read(cx).unlocked || self.provider.runs_cli() {
             return;
         }
         let config = self.config.clone();
@@ -8704,7 +8704,7 @@ impl Session {
         if let Some(compat) = provider.compat() {
             if !self.listed_fresh
                 && !compat.base.is_empty()
-                && matches!(self.key, KeyState::Present { .. })
+                && (compat.is_agent() || matches!(self.key, KeyState::Present { .. }))
             {
                 self.fetch_models(cx);
             }
@@ -9242,6 +9242,19 @@ impl Session {
                             .collect::<Vec<_>>();
                         return Ok::<_, String>((models, Some(catalog)));
                     }
+                    if let Some(compat) = provider.compat().filter(|c| c.is_agent()) {
+                        let spec = malakt_ai::acp::spec(compat.name, compat.base, &acp_dir()?)?;
+                        let catalog = malakt_ai::acp::list_models(
+                            compat.name,
+                            &spec,
+                            malakt_ai::acp::MODELS_WAIT,
+                        )?;
+                        let models = catalog
+                            .iter()
+                            .map(|m| (m.id.clone(), m.name.clone()))
+                            .collect::<Vec<_>>();
+                        return Ok((models, Some(catalog)));
+                    }
                     let listed = || -> Result<Vec<(String, Option<String>)>, String> {
                     if let Some(url) = provider.catalog_url() {
                         let catalog = fetch_catalog(&config, url)?;
@@ -9258,7 +9271,7 @@ impl Session {
                     if let Some(compat) = provider.compat() {
                         if compat.base.is_empty() {
                             return Err(format!(
-                                "{} の URL が入っていません。「設定」の「名前と URL」に入れてください",
+                                "{} の URL が入っていません。「設定」の「名前と接続先」に入れてください",
                                 compat.name
                             ));
                         }
@@ -10229,10 +10242,7 @@ impl Session {
                 files: std::mem::take(&mut self.files),
                 shown,
             };
-            if self.agent_wait.waiting
-                || self.auto
-                || self.own_command
-                || self.provider == Provider::Cursor
+            if self.agent_wait.waiting || self.auto || self.own_command || self.provider.runs_cli()
             {
                 self.queued.push(queued);
                 self.agent_wait.poke();
@@ -12233,6 +12243,43 @@ impl Session {
             return Self::request_local(this, config, key, request, show, cx).await;
         }
 
+        if let Some(compat) = provider.compat().filter(|c| c.is_agent()) {
+            let Value::String(prompt) = wire::body(Wire::Cursor, &request) else {
+                return Err(format!("{} に渡す文章を作れませんでした", compat.name));
+            };
+            let chars = prompt.chars().count();
+            let mut spec = malakt_ai::acp::spec(compat.name, compat.base, &acp_dir()?)?;
+            let cwd = spec.cwd.clone().unwrap_or_else(std::env::temp_dir);
+            let mut turn =
+                malakt_ai::acp::Turn::reply(compat.name, &cwd, prompt, model, effort.wire());
+            spec.stdin = Some(turn.opening());
+            spec.display = format!("{} （会話 {chars} 文字）", compat.base);
+            if show {
+                this.reach(cx, false, |s, cx| {
+                    if s.streaming.take().is_some() {
+                        cx.notify();
+                    }
+                })
+                .map_err(gone)?;
+            }
+            let program = spec.program.clone();
+            let output = Self::run_command_following(this, spec, None, Some((&mut turn, show)), cx)
+                .await
+                .map_err(|e| malakt_ai::acp::start_failure(compat.name, &program, &e))?;
+            let text = match turn.outcome() {
+                Some(Ok(text)) => text.clone(),
+                Some(Err(error)) => return Err(error.clone()),
+                None => {
+                    return Err(malakt_ai::acp::ended_early(
+                        compat.name,
+                        &clip_tail(output.all.trim(), 2000),
+                    ))
+                }
+            };
+            let reply = wire::parse(Wire::Cursor, &serde_json::json!({ "result": text }))?;
+            return Ok((Wire::Cursor, reply));
+        }
+
         if provider == Provider::Cursor {
             let Value::String(prompt) = wire::body(Wire::Cursor, &request) else {
                 return Err("Cursor に渡す文章を作れませんでした".into());
@@ -13425,7 +13472,7 @@ impl Session {
         this: &Live,
         spec: Spec,
         limit: Option<std::time::Duration>,
-        mut follow: Option<(&mut malakt_ai::cursor::CliStream, bool)>,
+        mut follow: Option<(&mut dyn malakt_ai::shell::Follow, bool)>,
         cx: &mut AsyncApp,
     ) -> std::io::Result<Output> {
         let dropped = || std::io::Error::other("チャットが閉じられました");
@@ -13498,7 +13545,15 @@ impl Session {
                                             .filter(|text| !text.is_empty());
                                         shown = true;
                                     }
-                                    if stream.result().is_some() {
+                                    for write in stream.take_writes() {
+                                        if let Err(e) = handle.write_line(&write) {
+                                            s.push_shell(
+                                                LineKind::Err,
+                                                &format!("送れませんでした: {e}"),
+                                            );
+                                        }
+                                    }
+                                    if stream.done() {
                                         output.code = Some(0);
                                         finished = true;
                                         s.running = None;
@@ -13718,6 +13773,13 @@ fn fetch_catalog(config: &AiConfig, url: &str) -> Result<Vec<CatalogModel>, Stri
     let value: Value = serde_json::from_str(&text)
         .map_err(|e| malakt_ai::fault("OpenCode のモデルの一覧を読めませんでした。", e))?;
     provider::parse_catalog(&value)
+}
+
+fn acp_dir() -> Result<std::path::PathBuf, String> {
+    let dir = std::env::temp_dir().join("malakt-mahoz-acp");
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("{} を作れませんでした: {e}", dir.display()))?;
+    Ok(dir)
 }
 
 fn cursor_spec(program: &str, model: &str, key: &str, prompt: String) -> Result<Spec, String> {

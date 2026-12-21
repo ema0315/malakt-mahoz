@@ -3,6 +3,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use malakt_ai::provider::Access;
 use malakt_ai::Provider;
 
 use crate::ai::{KeyState, Session};
@@ -42,9 +43,6 @@ pub enum PickerEvent {
     Added,
 }
 
-const HEAD_SERVICES: &str = "サービス";
-const HEAD_COMPAT: &str = "OpenAI 互換";
-const HEAD_CUSTOM: &str = "追加したサービス";
 const HEAD_PRESETS: &str = "おすすめ";
 
 pub fn model_groups(session: &Session, query: &str) -> Vec<(SharedString, Vec<SharedString>)> {
@@ -116,22 +114,18 @@ pub fn entries(kind: Kind, query: &str, session: &Session) -> Vec<Entry> {
                 query.is_empty()
                     || p.label().to_lowercase().contains(&query)
                     || p.as_str().contains(&query)
+                    || p.access().badge().to_lowercase().contains(&query)
                     || p.compat()
                         .is_some_and(|c| c.base.to_lowercase().contains(&query))
             };
-            let head_of = |p: &Provider| match p.compat() {
-                None => HEAD_SERVICES,
-                Some(c) if c.is_custom() => HEAD_CUSTOM,
-                Some(_) => HEAD_COMPAT,
-            };
-            for head in [HEAD_SERVICES, HEAD_COMPAT, HEAD_CUSTOM] {
+            for access in Access::ALL {
                 let group: Vec<Provider> = providers
                     .iter()
                     .copied()
-                    .filter(|p| head_of(p) == head && hit(p))
+                    .filter(|p| p.access() == access && hit(p))
                     .collect();
                 if !group.is_empty() {
-                    out.push(Entry::Head(head.into()));
+                    out.push(Entry::Head(access.group().into()));
                     out.extend(group.into_iter().map(Entry::Service));
                 }
             }
@@ -378,13 +372,21 @@ impl AiPicker {
             }
             Entry::Service(p) => {
                 let host = p.compat().filter(|c| c.is_custom()).map(|c| {
+                    if c.is_agent() {
+                        return SharedString::from(
+                            malakt_ai::acp::command_words(c.base)
+                                .into_iter()
+                                .next()
+                                .unwrap_or_default(),
+                        );
+                    }
                     let rest = c.base.split_once("://").map_or(c.base, |(_, rest)| rest);
                     SharedString::from(rest.split('/').next().unwrap_or_default().to_owned())
                 });
                 (
                     *p == session.provider,
                     None,
-                    p.label().into(),
+                    p.short_label().into(),
                     host.filter(|h| !h.is_empty()),
                     p.compat()
                         .map(|c| c.base.into())
@@ -408,6 +410,10 @@ impl AiPicker {
             Entry::Add => (false, Some("plus"), "サービスを追加".into(), None, None),
         };
         let active = self.cursor == ix;
+        let badge = match entry {
+            Entry::Service(p) => Some(p.access()),
+            _ => None,
+        };
         let chosen = entry.clone();
         let abilities = match entry {
             Entry::Model { provider, id } if *provider == session.provider => {
@@ -463,6 +469,7 @@ impl AiPicker {
                         .child(hint),
                 )
             })
+            .when_some(badge, |d, access| d.child(access_badge(access, cx)))
             .when_some(tip, |d, tip| {
                 d.tooltip(move |window, cx| {
                     gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
@@ -480,6 +487,20 @@ impl AiPicker {
             .test_support()
             .into_any_element()
     }
+}
+
+pub fn access_badge(access: Access, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    div()
+        .flex_none()
+        .px_1()
+        .rounded(feel::md())
+        .border_1()
+        .border_color(theme.border)
+        .text_xs()
+        .text_color(theme.muted_foreground)
+        .child(access.badge())
+        .into_any_element()
 }
 
 impl Render for AiPicker {

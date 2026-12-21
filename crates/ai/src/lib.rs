@@ -1,3 +1,4 @@
+pub mod acp;
 pub mod agent;
 pub mod ansi;
 pub mod api;

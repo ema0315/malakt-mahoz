@@ -239,7 +239,7 @@ impl AiRow {
         match self {
             AiRow::Bots => "bot",
             AiRow::Service => "サービス",
-            AiRow::Custom => "名前と URL",
+            AiRow::Custom => "名前と接続先",
             AiRow::Server => "サーバー",
             AiRow::Model => "モデル",
             AiRow::Effort => "考える深さ",
@@ -302,9 +302,9 @@ impl AiRow {
         match self {
             AiRow::Bots => "AI bot ボット キャラクター 名前 インストラクション 指示 アイコン 動き アニメーション 吹き出し 記憶 覚えたこと",
             AiRow::Service => {
-                "AI Claude ChatGPT OpenCode Cursor プロバイダー 接続先 ローカル Ollama LM Studio Gemini Google OpenRouter xAI Grok DeepSeek Groq Mistral OpenAI 互換"
+                "AI Claude ChatGPT OpenCode Cursor プロバイダー 接続先 ローカル Ollama LM Studio Gemini Google OpenRouter xAI Grok DeepSeek Groq Mistral OpenAI 互換 ACP エージェント Claude Code Codex Copilot goose Qwen pi"
             }
-            AiRow::Custom => "AI サービス 接続先 ベース URL OpenAI 互換 追加 削除",
+            AiRow::Custom => "AI サービス 接続先 ベース URL OpenAI 互換 ACP エージェント コマンド 追加 削除",
             AiRow::Server => {
                 "AI ローカル Ollama LM Studio llama.cpp vLLM LocalAI Jan URL ポート localhost"
             }
@@ -370,10 +370,10 @@ impl AiRow {
             AiRow::Custom => pick.provider.is_custom(),
             AiRow::Server => pick.provider == Provider::Local,
             AiRow::Effort => pick.provider.supports_effort() || !pick.cursor_controls().is_empty(),
-            AiRow::Coordinator => session.provider != Provider::Cursor,
+            AiRow::Coordinator => !session.provider.runs_cli(),
             AiRow::ChatGpt => pick.provider == Provider::ChatGpt,
             AiRow::UsageShell => pick.on_chatgpt_plan(),
-            AiRow::Key => pick.provider != Provider::ChatGpt,
+            AiRow::Key => pick.provider != Provider::ChatGpt && !pick.provider.is_agent(),
             AiRow::WatchMinutes | AiRow::WatchInstruction => session.watch.enabled,
             AiRow::CatchOs => crate::catch::shared(cx).read(cx).supported,
             AiRow::CatchRecent => !crate::catch::shared(cx).read(cx).recent.is_empty(),
@@ -1082,7 +1082,7 @@ impl AiSettings {
                     .child(
                         Input::new(&self.custom_url)
                             .id("ai-custom-url")
-                            .aria_label("ベース URL")
+                            .aria_label(shape.unwrap_or(Shape::OpenAi).target_label())
                             .small()
                             .flex_1(),
                     )
@@ -1178,13 +1178,18 @@ impl AiSettings {
                         .small()
                         .w_full()
                         .justify_between()
-                        .label(if model.is_empty() && provider.compat().is_some() {
-                            SharedString::from("未選択")
-                        } else if model.is_empty() {
-                            SharedString::from("標準のモデル")
-                        } else {
-                            session.model_label(&model)
-                        })
+                        .label(
+                            if model.is_empty()
+                                && provider.compat().is_some()
+                                && !provider.is_agent()
+                            {
+                                SharedString::from("未選択")
+                            } else if model.is_empty() {
+                                SharedString::from("標準のモデル")
+                            } else {
+                                session.model_label(&model)
+                            },
+                        )
                         .when(!model.is_empty(), |b| b.tooltip(model.clone()))
                         .dropdown_caret(true)
                         .selected(model_open)

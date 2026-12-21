@@ -5158,7 +5158,7 @@ impl AiPane {
         pills.push({
             let (shown, tip): (SharedString, SharedString) = if !model.is_empty() {
                 (session.model_label(&model), model.clone().into())
-            } else if provider.compat().is_some() {
+            } else if provider.compat().is_some() && !provider.is_agent() {
                 ("未選択".into(), "モデル".into())
             } else {
                 ("標準のモデル".into(), "モデル".into())

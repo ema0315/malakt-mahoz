@@ -996,7 +996,21 @@ impl CliStream {
     }
 }
 
-fn fenced_calls(text: &str) -> String {
+impl crate::shell::Follow for CliStream {
+    fn line(&mut self, line: &str) -> bool {
+        CliStream::line(self, line)
+    }
+
+    fn shown(&self) -> &str {
+        CliStream::shown(self)
+    }
+
+    fn done(&self) -> bool {
+        self.result.is_some()
+    }
+}
+
+pub(crate) fn fenced_calls(text: &str) -> String {
     let open = format!("```{}", crate::wire::CURSOR_FENCE);
     let mut kept = String::new();
     let mut rest = text;
