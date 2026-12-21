@@ -49,6 +49,7 @@ pub mod estimate_pick;
 pub mod extensions;
 pub mod faces;
 pub mod far_drag;
+pub mod favicon;
 mod feel;
 pub mod file_drag;
 pub mod fonts;

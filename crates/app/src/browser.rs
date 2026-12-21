@@ -32,6 +32,7 @@ const MENU_WINDOW: Duration = Duration::from_secs(120);
 pub const BLANK: &str = "about:blank";
 const TABS_SETTING: &str = "browser.tabs";
 const TAB_TASKS_SETTING: &str = "browser.tab_tasks";
+const TAB_ICONS_SETTING: &str = "browser.tab_icons";
 const TAB_GROUPS_SETTING: &str = "browser.tab_groups";
 const TASK_SIDE_SETTING: &str = "browser.task_side";
 const TASK_SIDE_WIDTH_SETTING: &str = "browser.task_side.width";
@@ -108,6 +109,7 @@ pub enum Event {
         url: String,
     },
     Title(String),
+    Icon(String),
     Moved,
     NewTab(String),
     FollowLink(String),
@@ -413,6 +415,7 @@ pub struct Page {
     pub id: u64,
     pub url: String,
     pub title: Option<SharedString>,
+    pub(crate) icon: Option<(String, String)>,
     pub loading: bool,
     pub can_back: bool,
     pub can_forward: bool,
@@ -477,6 +480,8 @@ pub struct PageShown {
     id: u64,
     url: String,
     title: Option<SharedString>,
+    #[serde(default)]
+    icon: Option<(String, String)>,
     loading: bool,
     can_back: bool,
     can_forward: bool,
@@ -499,6 +504,7 @@ impl Page {
             id: self.id,
             url: self.url.clone(),
             title: self.title.clone(),
+            icon: self.icon.clone(),
             loading: self.loading,
             can_back: self.can_back,
             can_forward: self.can_forward,
@@ -540,6 +546,7 @@ impl Page {
         self.rereading = shown.rereading;
         self.url = shown.url;
         self.title = shown.title;
+        self.icon = shown.icon;
         self.loading = shown.loading;
         self.can_back = shown.can_back;
         self.can_forward = shown.can_forward;
@@ -558,6 +565,7 @@ impl Page {
             id,
             url,
             title: None,
+            icon: None,
             loading: false,
             can_back: false,
             can_forward: false,
@@ -635,6 +643,15 @@ impl Page {
 
     pub fn zoom_badge(&self) -> bool {
         !is_actual_size(self.zoom) || self.zoom_recent || self.zoom_leaving
+    }
+
+    pub fn icon_url(&self) -> Option<&str> {
+        let (of, url) = self.icon.as_ref()?;
+        (crate::favicon::origin(&self.url).as_deref() == Some(of.as_str())).then_some(url.as_str())
+    }
+
+    fn set_icon(&mut self, url: Option<String>) {
+        self.icon = url.and_then(|url| crate::favicon::origin(&self.url).map(|of| (of, url)));
     }
 
     pub fn label(&self) -> SharedString {
@@ -1928,6 +1945,16 @@ impl Terms {
             .iter()
             .any(Option::is_some)
             .then(|| json!(tasks).to_string());
+        let icons: Vec<Option<&str>> = self
+            .pages
+            .iter()
+            .filter(|p| !p.popup && p.url != BLANK && opens_inside(&p.url))
+            .map(Page::icon_url)
+            .collect();
+        let icons = icons
+            .iter()
+            .any(Option::is_some)
+            .then(|| json!(icons).to_string());
         if value != self.saved_pages {
             let saved = self.db.update(cx, |db, _| {
                 db.store.set_setting(TABS_SETTING, value.as_deref())
@@ -1944,6 +1971,18 @@ impl Terms {
             match saved {
                 Ok(()) => self.saved_page_tasks = tasks,
                 Err(e) => self.fail(format!("ブラウザのタブを保存できませんでした: {e}"), cx),
+            }
+        }
+        if icons != self.saved_page_icons {
+            let saved = self.db.update(cx, |db, _| {
+                db.store.set_setting(TAB_ICONS_SETTING, icons.as_deref())
+            });
+            match saved {
+                Ok(()) => self.saved_page_icons = icons,
+                Err(e) => self.fail(
+                    format!("ブラウザのタブのアイコンを保存できませんでした: {e}"),
+                    cx,
+                ),
             }
         }
         let groups = self.saved_groups_text();
@@ -2123,8 +2162,36 @@ impl Terms {
             }
             vec![None; urls.len()]
         };
+        let saved_icons = match self.db.read(cx).store.setting(TAB_ICONS_SETTING) {
+            Ok(saved) => saved,
+            Err(e) => {
+                self.fail(
+                    format!("ブラウザのタブのアイコンを読めませんでした: {e}"),
+                    cx,
+                );
+                None
+            }
+        };
+        let icons: Vec<Option<String>> = match saved_icons.as_deref() {
+            Some(text) => match serde_json::from_str(text) {
+                Ok(icons) => icons,
+                Err(e) => {
+                    self.fail(
+                        format!("ブラウザのタブのアイコンを読めませんでした: {e}"),
+                        cx,
+                    );
+                    Vec::new()
+                }
+            },
+            None => Vec::new(),
+        };
+        let icons = if icons.len() == urls.len() {
+            icons
+        } else {
+            vec![None; urls.len()]
+        };
         let mut ids = Vec::with_capacity(urls.len());
-        for (url, task) in urls.into_iter().zip(tasks) {
+        for ((url, task), icon) in urls.into_iter().zip(tasks).zip(icons) {
             if !opens_inside(&url) {
                 continue;
             }
@@ -2132,11 +2199,13 @@ impl Terms {
             self.next += 1;
             let mut page = Page::new(id, url);
             page.task = task;
+            page.set_icon(icon);
             self.pages.push(page);
             ids.push(id);
         }
         self.saved_pages = Some(saved);
         self.saved_page_tasks = saved_tasks;
+        self.saved_page_icons = saved_icons;
         self.restore_groups(&ids, cx);
     }
 
@@ -2379,6 +2448,7 @@ impl Terms {
         let catching = crate::catch::catching(cx);
         let mut script_failed = None;
         let mut untitled = false;
+        let mut icon = None;
         let Some(page) = self.page_mut(id) else {
             return;
         };
@@ -2419,6 +2489,7 @@ impl Terms {
                     page.title = (!title.is_empty()).then(|| title.to_owned().into());
                 }
             }
+            Event::Icon(url) => icon = Some(url),
             Event::Focused => {
                 page.focused = true;
                 page.forget_shot();
@@ -2451,6 +2522,15 @@ impl Terms {
             }
             (page.can_back, page.can_forward) = engine.history();
         }
+        if let Some(url) = icon {
+            page.set_icon(Some(url));
+            if let Some(url) = page.icon_url().map(str::to_owned) {
+                self.favicon_again(&url);
+            }
+        }
+        let Some(page) = self.page_mut(id) else {
+            return;
+        };
         let shown = crate::artifact::id_in(&page.url);
         let known = page.artifact_at.as_ref().map(|(id, _)| id);
         if shown.is_none() {
