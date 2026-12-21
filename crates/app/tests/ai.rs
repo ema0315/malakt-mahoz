@@ -9327,6 +9327,73 @@ fn agents_get_the_bot_instructions_and_the_rules(cx: &mut TestAppContext) {
 
 #[cfg(unix)]
 #[gpui_kit::test]
+fn urls_an_agent_made_for_a_task_are_pasted_into_its_urls(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let task = store
+        .create_task(None, &TaskDraft::titled("q7xk2mvp"))
+        .unwrap();
+    let (world, window, _view, pane) = chat_with(cx, store, "k");
+
+    let dir = tempfile::tempdir().unwrap();
+    let (fake, log) = (dir.path().join("claude"), dir.path().join("log"));
+    fake_agent(
+        cx,
+        &fake,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = \"-p\" ]; then cat >> '{log}'; echo z9pq4w >> '{log}'; \
+             echo 吾輩は猫である。; echo '作った URL: https://k3vd9wqa.example/o/r/pull/3'; fi\n",
+            log = log.display()
+        ),
+    );
+
+    let work = dir.path().to_string_lossy().into_owned();
+    world.tool(
+        "t1",
+        "run_agents",
+        json!({"agent": "claude", "dir": work, "jobs": [
+            {"title": "名前はまだ無い", "prompt": "PR を作って", "task_id": task.id},
+        ]}),
+    );
+    world.tool(
+        "t2",
+        "run_agent",
+        json!({"agent": "claude", "prompt": "PR を見て", "dir": work}),
+    );
+    world.reply(text_reply("吾輩は猫である。"));
+    say(cx, window, &pane, "claude で PR を作って");
+    click(cx, window, "ai-allow");
+    wait(cx, "名前はまだ無い", |s| {
+        s.pending
+            .as_ref()
+            .is_some_and(|p| p.text.contains("PR を見て"))
+    });
+    click(cx, window, "ai-allow");
+    wait(cx, "吾輩は猫", |s| !s.busy && s.pending.is_none());
+
+    let urls = cx.update(|cx| db::shared(cx).read(cx).store.task(&task.id).unwrap().urls);
+    assert_eq!(urls, ["https://k3vd9wqa.example/o/r/pull/3"]);
+
+    let got = std::fs::read_to_string(&log).unwrap();
+    let asked: Vec<&str> = got.split("z9pq4w").collect();
+    assert!(asked[0].contains("PR を作って"), "{got}");
+    assert!(asked[0].contains(malakt_ai::agent::MADE_URLS_ASK), "{got}");
+    assert!(asked[1].contains("PR を見て"), "{got}");
+    assert!(!asked[1].contains(malakt_ai::agent::MADE_URLS_ASK), "{got}");
+
+    let report = world
+        .sent()
+        .iter()
+        .map(|(_, _, body)| body["messages"].to_string())
+        .find(|m| m.contains("## 名前はまだ無い"))
+        .unwrap();
+    assert!(
+        report.contains("タスクの URL 欄に貼った URL: https://k3vd9wqa.example/o/r/pull/3"),
+        "{report}"
+    );
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
 fn what_a_bot_writes_is_by_that_bot(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let main = store.ai_bots().unwrap().remove(0);
@@ -9670,7 +9737,11 @@ fn a_big_request_is_split_into_tasks_and_run_in_parallel(cx: &mut TestAppContext
     let logged = std::fs::read_to_string(&log).unwrap();
     let (mut now, mut most) = (0i32, 0i32);
     for line in logged.lines() {
-        now += if line.starts_with("start") { 1 } else { -1 };
+        if line.starts_with("start") {
+            now += 1;
+        } else if line.starts_with("end") {
+            now -= 1;
+        }
         most = most.max(now);
     }
     assert_eq!(most, 3, "{logged}");
@@ -9708,7 +9779,10 @@ fn a_big_request_is_split_into_tasks_and_run_in_parallel(cx: &mut TestAppContext
         match body {
             Some(body) => {
                 assert_eq!(comments.len(), 1);
-                assert_eq!(comments[0].body, body);
+                assert_eq!(
+                    comments[0].body,
+                    format!("{body}{}", malakt_ai::agent::MADE_URLS_ASK)
+                );
                 assert_eq!(comments[0].agent_run, job.run);
                 assert!(malakt_ai::agent::is_session(&job.run.as_ref().unwrap().id));
             }
