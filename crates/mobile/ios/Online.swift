@@ -2,9 +2,11 @@ import SwiftUI
 
 @MainActor
 extension Mobile {
-    @discardableResult func pulse(scheduled:Bool = false) async -> Bool {
+    @discardableResult func pulse(scheduled:Bool = false, manual:Bool = false) async -> Bool {
         var success = true
         let target = profile
+        guard BackgroundWork.begin(target) else {return false}
+        defer {BackgroundWork.finish(target)}
         let jobs = home.record("jobs")
         for (command,minutes) in [("tick",1),("daily",1),("routine",1),("watch",Int(jobs.text("interval")) ?? 15),("release",1440)] {
             if Task.isCancelled || locked || busy || form != nil || target != profile || !phase.isEmpty { return false }
@@ -14,9 +16,12 @@ extension Mobile {
             if command == "release" && !jobs.flag("refresh") { continue }
             let key = "last."+target+"."+command
             let now = Date().timeIntervalSince1970
-            if now - prefs.double(forKey:key) < Double(minutes*60) { continue }
+            if !(manual && command=="tick") && now - prefs.double(forKey:key) < Double(minutes*60) { continue }
             prefs.set(now,forKey:key)
-            if !(await backgroundJob(command,target:target,scheduled:scheduled)) {
+            let ok=await backgroundJob(command,target:target,scheduled:scheduled)
+            if Task.isCancelled || target != profile || locked || (scheduled && !BackgroundWork.allowed(target)) {return false}
+            BackgroundWork.record(target,command,ok)
+            if !ok {
                 success = false
                 prefs.set(now-Double(minutes*60)+60,forKey:key)
             }

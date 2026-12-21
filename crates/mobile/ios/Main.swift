@@ -96,11 +96,7 @@ final class Mobile: ObservableObject {
         profile = prefs.string(forKey: "current") ?? "data"
         locked = prefs.bool(forKey:"lock."+profile)
         if worker { return }
-        if prefs.bool(forKey:"resume."+profile),let data = prefs.data(forKey:"lastScreen."+profile),let last = try? JSONDecoder().decode(Location.self,from:data) {
-            tab = last.tab
-            page = last.page
-            windows[0].location = last
-        }
+        restoreWindows()
         wallpaper = UIImage(contentsOfFile:wallpaperURL.path)
         loadDrafts()
     }
@@ -189,6 +185,7 @@ final class Mobile: ObservableObject {
     }
 
     func refresh() {
+        saveWindows()
         if busy { refreshPending = true }
         else { perform { try await self.load() } }
     }
@@ -347,6 +344,8 @@ final class Mobile: ObservableObject {
     private func select(_ key: String, _ name: String) async throws {
         if tab == "sync" { cancel() }
         let snapshot = try await send("native", ["action":"home"], target:key)
+        saveWindows()
+        BackgroundWork.cancel()
         profiles[key] = name
         malakt_stop_http()
         profile = key
@@ -367,7 +366,9 @@ final class Mobile: ObservableObject {
         clock = [:]
         page = ""
         tab = "tasks"
+        restoreWindows()
         show(snapshot)
+        if !locked { refresh() }
         (window as? WorkScreen)?.resetTimer()
     }
 
@@ -596,6 +597,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneDidEnterBackground(_ scene: UIScene) {
+        model.saveWindows()
         BackgroundWork.schedule()
         malakt_stop_http()
         model.cancel()

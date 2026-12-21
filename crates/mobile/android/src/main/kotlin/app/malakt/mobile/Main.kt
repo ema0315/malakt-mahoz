@@ -200,11 +200,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker:Bool
         wallpaper=path
     }
     init {
-        if(prefs.getBoolean("resume.$profile",false)){
-            tab=prefs.getString("lastTab.$profile","tasks").orEmpty()
-            page=prefs.getString("lastPage.$profile","").orEmpty()
-            windows[0]=windows[0].copy(current=Location(tab,page))
-        }
+        if(!worker) restoreWindows()
         if(!worker && !locked) { loadDrafts(); refresh() }
     }
 
@@ -227,6 +223,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker:Bool
     }
 
     fun background() {
+        saveWindows()
         Main.stopHttp()
         if(form?.text("kind")=="chat") editorValues["token"]=""
         if(lockEnabled) {
@@ -330,7 +327,13 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker:Bool
         }
     }
 
-    suspend fun pulse():Boolean{
+    suspend fun pulse(manual:Boolean=false):Boolean{
+        val target=profile
+        if(!BackgroundWork.begin(target))return false
+        return try {runJobs(manual)} finally {BackgroundWork.finish(target)}
+    }
+
+    private suspend fun runJobs(manual:Boolean):Boolean{
         var success=true
         val target=profile
         val jobs=home.optJSONObject("jobs") ?: return false
@@ -342,9 +345,13 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker:Bool
             if(command=="release" && !jobs.optBoolean("refresh")) continue
             val key="last.$target.$command"
             val now=System.currentTimeMillis()
-            if(now-prefs.getLong(key,0)<minutes*60_000L) continue
+            if(!(manual && command=="tick") && now-prefs.getLong(key,0)<minutes*60_000L) continue
             prefs.edit().putLong(key,now).apply()
-            if(!backgroundJob(command,target)){
+            val ok=backgroundJob(command,target)
+            currentCoroutineContext().ensureActive()
+            if(locked || target!=profile || (worker && !BackgroundWork.allowed(getApplication<Application>(),target)))return false
+            BackgroundWork.record(getApplication<Application>(),target,command,ok)
+            if(!ok){
                 prefs.edit().putLong(key,now-minutes*60_000L+60_000L).apply()
                 success=false
             }
@@ -379,6 +386,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker:Bool
     }
 
     fun refresh() {
+        saveWindows()
         if (busy) refreshPending = true
         else perform { load() }
     }
@@ -387,14 +395,51 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker:Bool
     private fun show(state:WorkWindow) {
         if(tab=="sync") cancel()
         windows[active]=state
+        applyWindow(state)
+        refresh()
+    }
+
+    private fun applyWindow(state:WorkWindow) {
         tab=state.current.tab
         page=state.current.page
-        if(prefs.getBoolean("resume.$profile",false))prefs.edit().putString("lastTab.$profile",tab).putString("lastPage.$profile",page).apply()
         workspace=state.workspace
         filter=state.filter
         query=state.query
         order=state.order
-        refresh()
+    }
+
+    fun saveWindows(){
+        if(worker || !prefs.getBoolean("resume.$profile",false))return
+        val list=windows.mapIndexed {i,w -> (if(i==active)snapshot() else w).toRecord()}
+        val record=JSONObject().put("active",active).put("windows",org.json.JSONArray(list))
+        prefs.edit().putString("windows.$profile",record.toString()).apply()
+    }
+
+    fun restoreWindows(){
+        if(!prefs.getBoolean("resume.$profile",false))return
+        val session=runCatching {
+            val data=JSONObject(prefs.getString("windows.$profile","{}")!!)
+            val restored=data.rows("windows").map {it.toWorkWindow()}
+            val index=data.getInt("active")
+            require(index in restored.indices)
+            index to restored
+        }.getOrNull()
+        if(session!=null) {
+            windows.clear()
+            windows.addAll(session.second)
+            active=session.first
+        }else {
+            windows[0]=WorkWindow(current=Location(prefs.getString("lastTab.$profile","tasks")!!,prefs.getString("lastPage.$profile","")!!))
+        }
+        applyWindow(windows[active])
+    }
+
+    fun reorderWindow(from:Int,to:Int){
+        if(busy || locked || from !in windows.indices || to !in windows.indices)return
+        val selected=windows[active]
+        windows.add(to,windows.removeAt(from))
+        active=windows.indexOfFirst {it===selected}
+        saveWindows()
     }
 
     fun navigate(next:String, detail:String="") {
@@ -411,20 +456,24 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker:Bool
         if(!back && old.ahead.isNotEmpty()) show(old.copy(current=old.ahead.last(),back=old.back+old.current,ahead=old.ahead.dropLast(1)))
     }
 
-    fun selectWindow(index:Int=windows.size) {
-        if(busy || locked || form!=null) return
+    fun selectWindow(index:Int=windows.size,duplicate:Boolean=false) {
+        if(busy || locked || form!=null || index !in 0..windows.size || (duplicate && index==windows.size)) return
         windows[active]=snapshot()
-        if(index==windows.size) windows.add(WorkWindow())
-        active=index
+        if(duplicate){
+            val item=windows[index]
+            windows.add(item.copy(name=item.name.ifEmpty {item.current.page.ifEmpty {titles[item.current.tab].orEmpty()}}+" のコピー"))
+        }else if(index==windows.size) windows.add(WorkWindow())
+        active=if(duplicate)windows.lastIndex else index
         sidebar=false
         show(windows[active])
     }
 
     fun closeWindow(index:Int) {
-        if(busy || windows.size<2) return
+        if(busy || locked || form!=null || index !in windows.indices || windows.size<2) return
         if(index==active) selectWindow(if(index==0) 1 else index-1)
         windows.removeAt(index)
         if(index<active) active--
+        saveWindows()
     }
 
     fun closeEditor() {
@@ -557,6 +606,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker:Bool
     }
 
     private suspend fun selectProfile(key: String, name: String) {
+        saveWindows()
         val newNames = JSONObject(profiles.toString()).put(key,name)
         val snapshot = send(native("home"),key)
         prefs.edit().putString("names",newNames.toString()).putString("current",key).apply()
@@ -585,6 +635,8 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker:Bool
         endpoint = ""
         page = ""
         tab = "tasks"
+        restoreWindows()
+        if(!locked)refresh()
     }
 
     fun chooseProfile(key: String?, name: String) = perform {

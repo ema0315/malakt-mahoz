@@ -7,6 +7,26 @@ enum BackgroundWork {
     private(set) static var registered = false
     private static var active:Task<Void,Never>?
     private static var running:BGTask?
+    private static var working=false
+    private static var processing=Set<String>()
+    static let labels = [("tick","定時・繰り返し"),("daily","毎日の声かけ"),("routine","ルーティン"),("watch","GitHub の通知"),("release","更新の確認"),("alerts","期限通知"),("settings","設定の読み込み")]
+
+    static func begin(_ target:String)->Bool { processing.insert(target).inserted }
+    static func finish(_ target:String) {processing.remove(target)}
+    static func record(_ target:String,_ job:String,_ ok:Bool) {
+        let prefs=UserDefaults.standard
+        prefs.set(Date(),forKey:"checked."+target+"."+job)
+        prefs.set(ok,forKey:"ok."+target+"."+job)
+    }
+
+    static func history(_ target:String)->[String] {
+        let prefs=UserDefaults.standard
+        return labels.compactMap { job,label in
+            guard let at=prefs.object(forKey:"checked."+target+"."+job) as? Date else {return nil}
+            let result=prefs.bool(forKey:"ok."+target+"."+job) ? "確認済み" : "失敗"
+            return label+"　"+result+"　"+at.formatted(date:.abbreviated,time:.shortened)
+        }
+    }
 
     static func complete(_ task:BGTask,success:Bool) {
         guard running === task else {return}
@@ -59,22 +79,39 @@ enum BackgroundWork {
         } catch { return "予約できません。端末のバックグラウンド更新設定を確認してください。" }
     }
 
-    static func perform() async -> Bool {
+    static func perform(manual:Bool=false) async -> Bool {
         let target = UserDefaults.standard.string(forKey:"current") ?? "data"
-        guard allowed(target) else { return false }
+        guard !working,allowed(target),!processing.contains(target) else { return false }
+        working=true
+        let prefs=UserDefaults.standard
+        var success=false
+        defer {
+            working=false
+            if allowed(target) {
+                prefs.set(Date(),forKey:"backgroundDate."+target)
+                prefs.set(success,forKey:"backgroundOK."+target)
+            }
+        }
         let model = Mobile(worker:true)
+        var step="settings"
         do {
-            let jobs = try await model.send("native",["action":"job","command":"settings"],target:target)
-            guard allowed(target) else { return false }
-            model.home = ["jobs":jobs]
-            let success = await model.pulse(scheduled:true)
-            guard allowed(target) else { return false }
-            if model.prefs.bool(forKey:"alerts."+target) { _ = try await model.rescheduleAlerts(target) }
-            guard allowed(target) else { return false }
-            model.prefs.set(Date(),forKey:"backgroundDate."+target)
-            model.prefs.set(success,forKey:"backgroundOK."+target)
+            let jobs=try await model.send("native",["action":"job","command":"settings"],target:target)
+            guard allowed(target) else {return false}
+            record(target,step,true)
+            model.home=["jobs":jobs]
+            let ok=await model.pulse(scheduled:true,manual:manual)
+            guard allowed(target) else {return false}
+            if prefs.bool(forKey:"alerts."+target) {
+                step="alerts"
+                _=try await model.rescheduleAlerts(target)
+                record(target,step,true)
+            }
+            success=ok && allowed(target)
             return success
-        } catch { return false }
+        } catch {
+            if allowed(target) {record(target,step,false)}
+            return false
+        }
     }
 
     static func cancel() { active?.cancel() }

@@ -41,6 +41,8 @@ jobs:
             gradle -p crates/mobile/android -Pabi=x86_64 assembleDebugAndroidTest
             adb install -t target/malakt-x86_64-debug.apk
             adb install -t target/mobile-android/build/outputs/apk/androidTest/debug/Malakt-debug-androidTest.apk
+            adb shell pm grant app.malakt.mobile android.permission.READ_CALENDAR
+            adb shell pm grant app.malakt.mobile android.permission.WRITE_CALENDAR
             adb shell am instrument -w app.malakt.mobile.test/androidx.test.runner.AndroidJUnitRunner | tee android-test.log
             for n in 1 2 3 4 5 6 7; do adb exec-out run-as app.malakt.mobile cat files/screen-$n.png > android-$n.png; done
             grep -Eq '^OK .[1-9][0-9]* tests?.' android-test.log

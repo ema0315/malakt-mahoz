@@ -150,11 +150,13 @@ enum NavigationTest {
         guard let bot = m.home.rows("bots").first(where: { $0.text("name") == "5bep7f" }) else { fail() }
         m.edit("bot",bot.text("id"))
         await idle()
-        await save(["background":"fade:#182134,#31234a sparkle","motion":"bounce","checkIn":"09:05","botModel":"xn3v7k"])
+        await save(["background":"image:dusk fade:#182134,#31234a,alpha=0.35 sparkle:#ffeedd,shape=star,count=18","motion":"bounce","checkIn":"09:05","botModel":"xn3v7k"])
         guard m.home.rows("bots").first(where:{ $0.text("id") == bot.text("id") })?.text("motion") == "bounce" else { fail() }
         m.conversation(bot.text("id"))
         await idle()
         guard m.form?.source.record("look").strings("effects") == ["sparkle"] else { fail() }
+        guard let layers=m.form?.source.record("look").rows("layers"),layers.count==3,
+              layers.first?.text("kind")=="image",layers.last?.text("shape")=="star" else {fail()}
         print("Bot motion and conversation effects passed")
         await expect("bots",title:"5bep7f")
         guard m.form?.values["include"] == "false" && m.form?.values["token"] == "" else { fail() }
@@ -283,6 +285,36 @@ enum NavigationTest {
         await idle()
         await expect("tasks")
         guard m.home.rows("tasks").first?.text("status") == "completed", m.home.text("theme") == "light" else { fail() }
+        m.prefs.set(true,forKey:"resume."+key)
+        m.windows[m.active].name="吾輩は猫である。"
+        m.query="吾輩"
+        m.order="due"
+        m.openWindow(m.active,duplicate:true)
+        await idle()
+        let copyID=m.windows[m.active].id
+        m.query="名前"
+        m.reorderWindow(m.active,0)
+        let restored=Mobile()
+        guard restored.windows.count==2,restored.active==0,restored.windows[0].id==copyID,
+              restored.windows[1].query=="吾輩",restored.query=="名前",restored.order=="due",
+              restored.windows[1].name=="吾輩は猫である。" else {fail()}
+        m.closeWindow(0)
+        await idle()
+        guard Mobile().windows.count==1,m.query=="吾輩" else {fail()}
+        m.query=""
+        m.order=""
+        m.refresh()
+        await idle()
+        let planned:Record=["title":"吾輩","description":"","due":"2027-05-24","status":"completed"]
+        var current=planned
+        current["status"]="needs_action"
+        guard CalendarSync.difference(planned,current,reminders:false).isEmpty,
+              CalendarSync.difference(planned,current,reminders:true)=="更新　完了",
+              CalendarSync.difference(planned,nil,reminders:true)=="追加",
+              CalendarSync.stamp(CalendarSync.date("2027-05-24"),day:true)=="2027-05-24" else {fail()}
+        current["due"]="2027-05-25"
+        guard CalendarSync.difference(planned,current,reminders:true)=="更新　期限・完了" else {fail()}
+        print("Window restore and calendar review passed")
         await capture("09")
         m.sidebar = true
         await capture("10-sidebar")
@@ -390,6 +422,11 @@ enum NavigationTest {
             m.prefs.removeObject(forKey:tickKey)
             m.prefs.set(true,forKey:"background."+targetKey)
             let ran = await BackgroundWork.perform()
+            guard BackgroundWork.history(targetKey).contains(where:{$0.contains("定時・繰り返し")}),
+                  BackgroundWork.begin(targetKey) else {fail()}
+            let overlapping=await BackgroundWork.perform(manual:true)
+            BackgroundWork.finish(targetKey)
+            guard !overlapping else {fail()}
             m.prefs.set(false,forKey:"background."+targetKey)
             guard ran,m.prefs.double(forKey:tickKey)>0,!BackgroundWork.allowed(targetKey) else {fail()}
             print("Background worker registration and dispatch passed")

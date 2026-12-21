@@ -1317,6 +1317,7 @@ fn save(s: &mut Store, kind: Kind, id: Option<&str>, v: Values) -> Result<String
         }
         Kind::Bot => {
             if let Some(id) = id {
+                let background = chat::layers::resolve(s, &v["background"])?;
                 s.update_ai_bot(
                     id,
                     &BotPatch {
@@ -1327,7 +1328,7 @@ fn save(s: &mut Store, kind: Kind, id: Option<&str>, v: Values) -> Result<String
                             malakt_core::bots::Motion::parse(&v["motion"])
                                 .ok_or_else(|| invalid("動きを選んでください"))?,
                         ),
-                        background: Some(optional(&v["background"])),
+                        background: Some(background),
                         bubbles: Some(optional(&v["bubbles"])),
                         memory: Some(v["memory"].clone()),
                         color: Some(optional(&v["color"])),

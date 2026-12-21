@@ -1,8 +1,8 @@
 package app.malakt.mobile
 
 import android.Manifest.permission.*
+import android.content.ContentProviderOperation
 import android.content.ContentResolver
-import android.content.ContentUris
 import android.content.ContentValues
 import android.provider.CalendarContract.*
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -33,29 +33,32 @@ private fun calendars(resolver:ContentResolver,write:Boolean):Map<String,String>
     return rows
 }
 
-private fun events(resolver:ContentResolver,calendar:String,id:String?=null):List<JSONObject> {
+internal fun events(resolver:ContentResolver,calendar:String,id:String?=null,days:Int=90,alerts:Boolean=false):List<JSONObject> {
     val start=LocalDate.now().atStartOfDay(ZoneId.systemDefault())
-    val filter=if(id==null) "dtstart>=? AND dtstart<?" else "_id=?"
-    val args=if(id==null) arrayOf(calendar,start.toInstant().toEpochMilli().toString(),start.plusDays(90).toInstant().toEpochMilli().toString()) else arrayOf(calendar,id)
+    val filter=if(id==null) "((allDay=0 AND dtstart>=? AND dtstart<?) OR (allDay=1 AND dtstart>=? AND dtstart<?))" else "_id=?"
+    val day=start.toLocalDate().atStartOfDay(ZoneOffset.UTC)
+    val args=if(id==null) arrayOf(calendar,start.toInstant().toEpochMilli().toString(),start.plusDays(days.toLong()).toInstant().toEpochMilli().toString(),day.toInstant().toEpochMilli().toString(),day.plusDays(days.toLong()).toInstant().toEpochMilli().toString()) else arrayOf(calendar,id)
     val rows=mutableListOf<JSONObject>()
-    resolver.query(Events.CONTENT_URI,arrayOf(Events._ID,Events.TITLE,Events.DESCRIPTION,Events.DTSTART,Events.ALL_DAY,Events.DTEND),
+    resolver.query(Events.CONTENT_URI,arrayOf(Events._ID,Events.TITLE,Events.DESCRIPTION,Events.DTSTART,Events.ALL_DAY,Events.DTEND,Events.HAS_ALARM),
         "calendar_id=? AND deleted=0 AND rrule IS NULL AND rdate IS NULL AND original_id IS NULL AND $filter",args,"dtstart ASC")?.use { c ->
         while(c.moveToNext()) {
+            if(alerts && c.getInt(6)==0)continue
             val instant=Instant.ofEpochMilli(c.getLong(3))
             val due=if(c.getInt(4)==1) instant.atZone(ZoneOffset.UTC).toLocalDate().toString() else instant.atZone(ZoneId.systemDefault()).format(stamp)
             rows+=JSONObject().put("id",c.getString(0)).put("title",c.getString(1).orEmpty()).put("description",c.getString(2).orEmpty())
-                .put("due",due).put("duration",c.getLong(5)-c.getLong(3))
+                .put("due",due).put("start",c.getLong(3)).put("alarm",c.getInt(6)!=0).put("duration",c.getLong(5)-c.getLong(3))
         }
     }
     return rows
 }
 
-private fun writeEvent(resolver:ContentResolver,calendar:String,task:JSONObject,old:JSONObject?,remind:Boolean):String {
+internal fun writeEvent(resolver:ContentResolver,calendar:String,task:JSONObject,old:JSONObject?,remind:Boolean):String {
     val day=task.text("due").length==10
     val start=date(task.text("due"))
-    val duration=if(day)86400000L else old?.optLong("duration")?.takeIf { it>0 } ?: 3600000L
+    val duration=old?.optLong("duration")?.takeIf { it>0 && day==(old.text("due").length==10) } ?: if(day)86400000L else 3600000L
     val fields=ContentValues().apply {
         put(Events.CALENDAR_ID,calendar.toLong())
+        if(remind)put(Events.HAS_ALARM,1)
         put(Events.TITLE,task.text("title"))
         put(Events.DESCRIPTION,task.text("description"))
         put(Events.DTSTART,start)
@@ -63,21 +66,43 @@ private fun writeEvent(resolver:ContentResolver,calendar:String,task:JSONObject,
         put(Events.ALL_DAY,if(day)1 else 0)
         put(Events.EVENT_TIMEZONE,if(day)"UTC" else ZoneId.systemDefault().id)
     }
-    val id=if(old!=null) {
-        val key=old.text("id")
-        check(resolver.update(ContentUris.withAppendedId(Events.CONTENT_URI,key.toLong()),fields,"calendar_id=?",arrayOf(calendar))==1)
-        key
-    } else resolver.insert(Events.CONTENT_URI,fields)?.lastPathSegment ?: error("カレンダーに追加できませんでした")
-    if(remind) {
-        val exists=resolver.query(Reminders.CONTENT_URI,arrayOf(Reminders._ID),"event_id=? AND minutes=0",arrayOf(id),null)?.use {it.moveToFirst()} ?: false
-        if(!exists) resolver.insert(Reminders.CONTENT_URI,ContentValues().apply {
-            put(Reminders.EVENT_ID,id.toLong())
-            put(Reminders.MINUTES,0)
-            put(Reminders.METHOD,Reminders.METHOD_ALERT)
-        }) ?: error("予定は保存済みです。通知を設定できませんでした")
+    val ops=arrayListOf<ContentProviderOperation>()
+    val id=old?.text("id")
+    if(id!=null) {
+        ops+=ContentProviderOperation.newUpdate(Events.CONTENT_URI)
+            .withSelection("_id=? AND calendar_id=? AND deleted=0 AND dtstart=? AND (title=? OR (title IS NULL AND ?='')) AND (description=? OR (description IS NULL AND ?='')) AND rrule IS NULL AND rdate IS NULL AND original_id IS NULL",
+                arrayOf(id,calendar,old.text("start"),old.text("title"),old.text("title"),old.text("description"),old.text("description")))
+            .withValues(fields).withExpectedCount(1).build()
+    } else ops+=ContentProviderOperation.newInsert(Events.CONTENT_URI).withValues(fields).build()
+    if(remind && old?.optBoolean("alarm")!=true){
+        val alarm=ContentProviderOperation.newInsert(Reminders.CONTENT_URI)
+            .withValue(Reminders.MINUTES,0).withValue(Reminders.METHOD,Reminders.METHOD_ALERT)
+        if(id==null) alarm.withValueBackReference(Reminders.EVENT_ID,0)
+        else alarm.withValue(Reminders.EVENT_ID,id.toLong())
+        ops+=alarm.build()
     }
-    return id
+    val result=resolver.applyBatch(android.provider.CalendarContract.AUTHORITY,ops)
+    return id ?: result.first().uri?.lastPathSegment ?: error("予定を保存できませんでした")
 }
+
+data class CalendarChange(val source:JSONObject,val before:JSONObject?,val missing:Boolean,val addAlert:Boolean) {
+    val id=source.text("id")
+    val diff=when {
+        missing -> "連携先を確認してください"
+        before==null -> "追加"
+        else -> buildList {
+            for((key,name) in listOf("title" to "件名","description" to "説明","due" to "期限"))
+                if(source.text(key)!=before.text(key)) add(name)
+            if(addAlert && !before.optBoolean("alarm"))add("通知")
+        }.joinToString("・").let {if(it.isEmpty())"" else "更新　$it"}
+    }
+    val selectable= !missing && diff.isNotEmpty()
+    fun verifyTask(task:JSONObject,current:JSONObject) {
+        check(listOf("title","description","due").all {task.text(it)==current.text(it)}) {"タスクが更新されました。一覧を読み込み直してください"}
+    }
+}
+
+private fun JSONObject.summary()=text("title")+"　"+text("due")
 
 @Composable
 fun CalendarPanel(m:Mobile,label:String) {
@@ -89,11 +114,44 @@ fun CalendarPanel(m:Mobile,label:String) {
     var receiving by remember {mutableStateOf(!reminders)}
     var selection by remember {mutableStateOf("")}
     var options by remember {mutableStateOf<Map<String,String>>(emptyMap())}
-    var rows by remember {mutableStateOf<List<JSONObject>>(emptyList())}
+    var rows by remember {mutableStateOf<List<CalendarChange>>(emptyList())}
+    var selected by remember {mutableStateOf(emptySet<String>())}
+    var changesOnly by remember {mutableStateOf(true)}
+    var days by remember {mutableIntStateOf(90)}
+    val changes=rows.filter {it.selectable}
+    val profile=m.profile
     var note by remember {mutableStateOf("")}
+    fun clear(){rows=emptyList();selected=emptySet();note=""}
     var loading by remember {mutableStateOf(false)}
     var expanded by remember {mutableStateOf(false)}
     val prefix=m.profile+"."+selection+"."
+    suspend fun applyChange(change:CalendarChange){
+        val stale="連携先が更新されました。一覧を読み込み直してください"
+        val task=if(receiving)change.before else change.source
+        val event=if(receiving)change.source else change.before
+        val id=task?.text("id")
+        val key=event?.text("id")
+        check(m.profile==profile && !m.locked && change.selectable){stale}
+        if(key!=null)check(links.getString(prefix+key,null)==id){stale}
+        else check(links.all.none {it.key.startsWith(prefix) && it.value==id}){stale}
+        val original=m.send(native("edit").put("kind","task").put("id",id),profile).getJSONObject("values")
+        if(task!=null)change.verifyTask(task,original)
+        check(m.profile==profile && !m.locked){stale}
+        if(receiving) {
+            val now=withContext(Dispatchers.IO){ events(resolver,selection,key,alerts=reminders).singleOrNull() }
+            check(now?.toString()==event?.toString() && m.profile==profile && !m.locked){stale}
+            val next=JSONObject(original.toString())
+            for(field in listOf("title","description","due"))next.put(field,change.source.text(field))
+            val saved=m.send(native("save").put("kind","task").put("id",id).put("original",original).put("values",next),profile)
+            links.edit().putString(prefix+key,saved.text("id")).apply()
+        } else {
+            withContext(Dispatchers.IO) {
+                if(key!=null)check(events(resolver,selection,key).singleOrNull()?.toString()==event?.toString()){stale}
+                val saved=writeEvent(resolver,selection,change.source,event,reminders)
+                links.edit().putString(prefix+saved,id).apply()
+            }
+        }
+    }
     fun run(action:suspend ()->Unit) {
         if(loading) return
         loading=true
@@ -113,46 +171,78 @@ fun CalendarPanel(m:Mobile,label:String) {
     Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
         OutlinedButton(onClick={expanded=!expanded}) {Text(label)}
         if(expanded) {
-            Text(if(reminders)"選んだタスクを予定として登録し、開始時に通知します。" else "端末に登録されたカレンダーを利用します。今日から 90 日間の単発予定を取り込めます。")
-            Text("選んだ項目だけ、名前・説明・期限を上書きします。削除は同期しません。")
-            if(!reminders) Choice("同期の方向",if(receiving)"in" else "out",mapOf("in" to "タスクへ読み込む","out" to "端末に書き出す")) {
-                receiving=it=="in"
-                options=emptyMap()
-                rows=emptyList()
-                selection=""
-            }
-            if(options.isEmpty()) Button(onClick={request.launch(if(receiving)arrayOf(READ_CALENDAR) else arrayOf(READ_CALENDAR,WRITE_CALENDAR))}) {Text("アクセスを許可して一覧を開く")}
-            else {
-                Choice("カレンダー",selection,options) {selection=it;rows=emptyList()}
-                Button(onClick={run {
-                    rows=if(receiving) withContext(Dispatchers.IO) {events(resolver,selection)}
-                         else m.send(native("home")).rows("tasks").filter {it.text("due").isNotBlank()}
-                    note="対象 "+rows.size+" 件"
-                }},enabled=!loading) {Text("一覧を読み込む")}
+            Text(if(reminders)"通知付きの単発予定を取り込みます。書き出し時、通知のない予定には開始時の通知を追加します。完了状態は同期しません。" else "選択した期間の単発予定が対象です。")
+            Text("名前・説明・期限を選んだ方向へ反映します。削除は同期しません。")
+            if(!loading){
+                Choice("同期の方向",if(receiving)"in" else "out",mapOf("in" to "タスクへ読み込む","out" to "端末に書き出す")) {
+                    receiving=it=="in"
+                    options=emptyMap()
+                    clear()
+                    selection=""
+                }
+                if(receiving)Choice("読み込み期間",days.toString(),mapOf("30" to "30日","90" to "90日","365" to "365日")) {days=it.toInt();clear()}
+                if(options.isEmpty()) Button(onClick={request.launch(if(receiving)arrayOf(READ_CALENDAR) else arrayOf(READ_CALENDAR,WRITE_CALENDAR))}) {Text("アクセスを許可して一覧を開く")}
+                else {
+                    Choice("カレンダー",selection,options) {selection=it;clear()}
+                    Button(onClick={run {
+                        clear()
+                        val tasks=m.send(native("home"),profile).rows("tasks")
+                        val targets=tasks.associateBy { it.text("id") }
+                        val mappings=links.all.filterKeys {it.startsWith(prefix)}.entries.associate {it.key.removePrefix(prefix) to it.value.toString()}
+                        val reverse=mappings.entries.associate {it.value to it.key}
+                        val preview=withContext(Dispatchers.IO){
+                            if(receiving) events(resolver,selection,days=days,alerts=reminders).map {item->
+                                val target=mappings[item.text("id")]
+                                val before=target?.let {targets[it]}
+                                CalendarChange(item,before,target!=null && before==null,false)
+                            } else tasks.filter {it.text("due").isNotBlank()}.map {item->
+                                val target=reverse[item.text("id")]
+                                val before=target?.let {events(resolver,selection,it).singleOrNull()}
+                                CalendarChange(item,before,target!=null && before==null,reminders)
+                            }
+                        }
+                        check(m.profile==profile && !m.locked)
+                        rows=preview
+                        note="全 "+preview.size+"件　変更 "+preview.count{it.selectable}+"件　要確認 "+preview.count{it.missing}+"件"
+                    }}) {Text("一覧を読み込む")}
+                }
             }
             Text(note)
-            rows.forEach { row ->
-                val id=row.text("id")
-                val target=if(receiving)links.getString(prefix+id,null) else links.all.entries.firstOrNull {it.key.startsWith(prefix) && it.value==id}?.key?.removePrefix(prefix)
-                OutlinedButton(onClick={run {
-                    if(receiving) {
-                        val original=m.send(native("edit").put("kind","task").put("id",target)).getJSONObject("values")
-                        val next=JSONObject(original.toString())
-                        for(field in listOf("title","description","due")) next.put(field,row.text(field))
-                        val task=m.send(native("save").put("kind","task").put("id",target).put("original",original).put("values",next))
-                        links.edit().putString(prefix+id,task.text("id")).apply()
-                    } else {
-                        val event=withContext(Dispatchers.IO) {
-                            val old=target?.let { events(resolver,selection,it).singleOrNull() ?: error("連携先を確認してください") }
-                            writeEvent(resolver,selection,row,old,reminders)
-                        }
-                        links.edit().putString(prefix+event,id).apply()
-                    }
-                    rows=rows-row
-                    note="反映しました"
-                    m.refresh()
-                }},enabled=!loading,modifier=Modifier.fillMaxWidth()) {Text((if(target==null)"追加　" else "更新　")+row.text("title")+" "+row.text("due"))}
+            if(loading)LinearProgressIndicator()
+            if(rows.isNotEmpty()) {
+                Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+                    Checkbox(changesOnly,{changesOnly=it})
+                    Text("変更のある項目だけ表示")
+                }
+                TextButton(onClick={selected=if(selected.isEmpty())changes.map {it.id}.toSet() else emptySet()},enabled=changes.isNotEmpty() && !loading){
+                    Text(if(selected.isEmpty())"変更をすべて選択" else "選択を解除")
+                }
             }
+            rows.filter {!changesOnly || it.diff.isNotEmpty()}.forEach { change ->
+                OutlinedButton(onClick={
+                    selected=if(change.id in selected)selected-change.id else selected+change.id
+                },enabled=!loading && change.selectable,modifier=Modifier.fillMaxWidth()) {
+                    Column(Modifier.fillMaxWidth()) {
+                        Text((if(change.id in selected)"✓ " else "")+change.diff.ifEmpty {"変更なし"})
+                        change.before?.let {Text("現在　"+it.summary(),style=MaterialTheme.typography.bodySmall)}
+                        Text(change.source.summary())
+                        val description=change.before?.text("description").orEmpty()
+                        if(description!=change.source.text("description"))Text("説明　"+description+" → "+change.source.text("description"),style=MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+            if(selected.isNotEmpty())Button(onClick={run {
+                val chosen=rows.filter {it.id in selected}
+                try {
+                    for(row in chosen){
+                        applyChange(row)
+                        rows=rows-row
+                        selected=selected-row.id
+                    }
+                    clear()
+                    note=chosen.size.toString()+"件を反映しました"
+                }finally {m.refresh()}
+            }},enabled=!loading,modifier=Modifier.fillMaxWidth()) {Text("選択した "+selected.size+" 件を反映")}
         }
     }
 }

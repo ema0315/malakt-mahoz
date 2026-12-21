@@ -6,8 +6,9 @@ struct Location: Equatable, Codable {
     var title: String { page.isEmpty ? (["tasks":"タスク","bots":"bot","sync":"端末間同期","more":"その他"][tab] ?? "") : page }
 }
 
-struct WorkWindow: Identifiable {
-    let id = UUID()
+struct WorkWindow: Identifiable, Codable {
+    var id = UUID()
+    var name = ""
     var location = Location(tab:"tasks")
     var back: [Location] = []
     var forward: [Location] = []
@@ -15,6 +16,11 @@ struct WorkWindow: Identifiable {
     var workspace = ""
     var filter = ""
     var order = ""
+}
+
+private struct WindowSession:Codable {
+    var windows:[WorkWindow]
+    var active:Int
 }
 
 @MainActor
@@ -34,9 +40,7 @@ extension Mobile {
         tab = target.tab
         page = target.page
         windows[active].location = target
-        if prefs.bool(forKey:"resume."+profile),let data = try? JSONEncoder().encode(target) {
-            prefs.set(data,forKey:"lastScreen."+profile)
-        }
+        saveWindows()
         if changed { refresh() }
     }
 
@@ -90,16 +94,67 @@ extension Mobile {
         finishSwipe(velocity:900)
     }
 
-    func openWindow(_ index: Int? = nil) {
-        guard !busy,form == nil else { return }
+    private func snapshot() -> WorkWindow {
+        var state = windows[active]
+        state.location = location
+        state.query = query
+        state.workspace = workspace
+        state.filter = filter
+        state.order = order
+        return state
+    }
+
+    func saveWindows() {
+        guard prefs.bool(forKey:"resume."+profile),windows.indices.contains(active) else { return }
+        var session = WindowSession(windows:windows,active:active)
+        session.windows[active] = snapshot()
+        let key = "windows."+profile
+        if let data = try? JSONEncoder().encode(session),prefs.data(forKey:key) != data {
+            prefs.set(data,forKey:key)
+        }
+    }
+
+    func restoreWindows() {
+        guard prefs.bool(forKey:"resume."+profile) else {return}
+        if let data = prefs.data(forKey:"windows."+profile),
+           let session = try? JSONDecoder().decode(WindowSession.self,from:data),
+           session.windows.indices.contains(session.active) {
+            windows = session.windows
+            active = session.active
+        } else if let data = prefs.data(forKey:"lastScreen."+profile),
+                  let old = try? JSONDecoder().decode(Location.self,from:data) {
+            windows[0].location = old
+        }
+        restoreWindow()
+    }
+
+    func reorderWindow(_ from:Int,_ to:Int) {
+        guard windows.indices.contains(from), windows.indices.contains(to), !busy, !locked else {return}
+        let id = windows[active].id
+        let item = windows.remove(at:from)
+        windows.insert(item,at:to)
+        active = windows.firstIndex { $0.id == id } ?? 0
+        saveWindows()
+    }
+
+    func openWindow(_ index: Int? = nil, duplicate:Bool = false) {
+        guard !busy,form == nil,!locked,previewTarget == nil else { return }
+        if let index,!windows.indices.contains(index) { return }
         if tab == "sync" { cancel() }
-        windows[active].location = location
-        windows[active].query = query
-        windows[active].workspace = workspace
-        windows[active].filter = filter
-        windows[active].order = order
-        if index == nil { windows.append(WorkWindow()) }
-        active = index ?? windows.count - 1
+        windows[active] = snapshot()
+        if duplicate {
+            var item = windows[index ?? active]
+            item.id = UUID()
+            item.name = (item.name.isEmpty ? item.location.title : item.name)+" のコピー"
+            windows.append(item)
+        } else if index == nil { windows.append(WorkWindow()) }
+        active = duplicate ? windows.count-1 : (index ?? windows.count-1)
+        restoreWindow()
+        sidebar = false
+        refresh()
+    }
+
+    private func restoreWindow() {
         let next = windows[active]
         query = next.query
         workspace = next.workspace
@@ -107,12 +162,12 @@ extension Mobile {
         order = next.order
         tab = next.location.tab
         page = next.location.page
-        sidebar = false
-        refresh()
     }
 }
 
 struct SidePanel: View {
+    @State private var editing:UUID?
+    @State private var name = ""
     @ObservedObject var m: Mobile
     var body: some View {
         VStack(alignment:.leading,spacing:16) {
@@ -132,14 +187,35 @@ struct SidePanel: View {
                     ForEach(Array(m.windows.enumerated()),id:\.element.id) { index, item in
                         HStack {
                             Button { m.openWindow(index) } label: {
-                                Label(item.location.title,systemImage:index == m.active ? "checkmark.circle.fill" : "rectangle")
-                                    .frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,10).contentShape(Rectangle())
+                                VStack(alignment:.leading,spacing:3) {
+                                    Label(item.name.isEmpty ? item.location.title : item.name,systemImage:index == m.active ? "checkmark.circle.fill" : "rectangle")
+                                    let query = index == m.active ? m.query : item.query
+                                    Text([item.name.isEmpty ? "" : item.location.title,query].filter{!$0.isEmpty}.joined(separator:" · ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                }.frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,10).contentShape(Rectangle())
                             }
-                            if m.windows.count > 1 {
-                                Button { m.closeWindow(index) } label: { Image(systemName:"xmark").frame(width:44,height:44) }.accessibilityLabel("ウィンドウを閉じる")
-                            }
+                            Menu {
+                                Button("名前を変更") { name=item.name;editing=item.id }
+                                Button("複製") { m.openWindow(index,duplicate:true) }
+                                Button("上へ移動") { m.reorderWindow(index,index-1) }.disabled(index==0)
+                                Button("下へ移動") { m.reorderWindow(index,index+1) }.disabled(index+1==m.windows.count)
+                                Button("ウィンドウを閉じる",role:.destructive) { m.closeWindow(index) }.disabled(m.windows.count<2)
+                            } label: { Image(systemName:"ellipsis.circle").frame(width:44,height:44) }.accessibilityLabel("ウィンドウの操作")
                         }.padding(.horizontal,12).background(.thinMaterial,in:RoundedRectangle(cornerRadius:15))
                     }
+                }
+            }
+            if let editing {
+                TextField("ウィンドウ名",text:$name).textFieldStyle(.roundedBorder)
+                HStack {
+                    Button("キャンセル"){ self.editing=nil }
+                    Spacer()
+                    Button("保存"){
+                        if let i=m.windows.firstIndex(where:{$0.id==editing}) {
+                            m.windows[i].name=name.trimmingCharacters(in:.whitespacesAndNewlines)
+                            m.saveWindows()
+                        }
+                        self.editing=nil
+                    }.buttonStyle(.borderedProminent)
                 }
             }
             DraftButtons(m:m)

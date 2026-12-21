@@ -66,8 +66,18 @@ class Connections(private val prefs:SharedPreferences) {
 
 data class Location(val tab:String="tasks",val page:String="")
 data class WorkWindow(
+    val name:String="",
     val current:Location=Location(),
     val back:List<Location> = emptyList(),
     val ahead:List<Location> = emptyList(),
     val workspace:String="",val query:String="",val filter:String="",val order:String=""
 )
+
+private fun Location.json()=JSONObject().put("tab",tab).put("page",page)
+private fun JSONObject.location()=Location(text("tab"),text("page"))
+fun WorkWindow.toRecord()=JSONObject().put("name",name).put("current",current.json())
+    .put("workspace",workspace).put("query",query).put("filter",filter).put("order",order)
+    .put("back",org.json.JSONArray(back.map {it.json()})).put("ahead",org.json.JSONArray(ahead.map {it.json()}))
+fun JSONObject.toWorkWindow()=WorkWindow(name=text("name"),current=getJSONObject("current").location(),
+    workspace=text("workspace"),query=text("query"),filter=text("filter"),order=text("order"),
+    back=rows("back").map {it.location()},ahead=rows("ahead").map {it.location()})

@@ -142,6 +142,8 @@ struct SettingsScreen: View {
                 m.authenticate {
                     lockEnabled = enabled
                     m.prefs.set(enabled,forKey:"lock."+m.profile)
+                    if enabled {BackgroundWork.cancel()}
+                    _=BackgroundWork.schedule()
                     (m.window as? WorkScreen)?.resetTimer()
                 }
             }))

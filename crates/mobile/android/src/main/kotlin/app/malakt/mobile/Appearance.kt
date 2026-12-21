@@ -75,27 +75,10 @@ fun ThemeStrip(values:MutableMap<String,String>,options:List<JSONObject>) {
 @Composable
 fun Transcript(source:JSONObject) {
     val look=source.optJSONObject("look") ?: JSONObject()
-    val colors=look.strings("colors").map {it.toColor(Color.Transparent)}
     val dark=MaterialTheme.colorScheme.background.luminance()<.5f
-    val brush=Brush.linearGradient(if(colors.size>1) colors else List(2){colors.firstOrNull() ?: Color.Transparent})
-    val effects=look.strings("effects")
-    val time=phase(8000,effects.isNotEmpty())
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(brush).drawBehind {
-        if(effects.isNotEmpty()) repeat(24){i->
-            val effect=effects[i%effects.size]
-            val part=(time.value+i*0.618f)%1f
-            val angle=part*2*PI
-            var x=((i*31+4)%97)/97f
-            var y=((i*53+7)%97)/97f
-            when(effect) {
-                "float" -> y=1f-part
-                "fall" -> y=part
-                "spin" -> { x+=cos(angle).toFloat()*0.06f; y+=sin(angle).toFloat()*0.04f }
-            }
-            val radius=if(effect=="sparkle") 2f+3*abs(sin(angle*2)).toFloat() else (3+i%6).toFloat()
-            drawCircle(Color.White.copy(alpha=0.4f),radius.dp.toPx(),Offset(x*size.width,y*size.height))
-        }
-    }.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+    Box(Modifier.fillMaxWidth().heightIn(min=90.dp).clip(RoundedCornerShape(16.dp))) {
+        look.rows("layers").forEach {ChatLayer(it,Modifier.matchParentSize())}
+        Column(Modifier.fillMaxWidth().padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
         source.rows("history").forEach {row ->
             val me=row.text("k")=="user"
             val style=look.optJSONObject((if(me)"me" else "bot")+(if(dark)"Dark" else "Light")) ?: JSONObject()
@@ -105,6 +88,7 @@ fun Transcript(source:JSONObject) {
                 color=fill.copy(alpha=style.optDouble("alpha",1.0).toFloat().coerceIn(0f,1f)),contentColor=style.color("text",MaterialTheme.colorScheme.onSurface)) {
                 SelectionContainer {Text(row.text("t"),Modifier.padding(12.dp))}
             }
+        }
         }
     }
 }
@@ -129,6 +113,8 @@ fun Profiles(m:Mobile) {
 
 @Composable
 fun Sidebar(m:Mobile) {
+    var editing by remember {mutableStateOf(-1)}
+    var name by remember {mutableStateOf("")}
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=.3f)).clickable {m.sidebar=false}) {
         Surface(Modifier.fillMaxHeight().fillMaxWidth(.84f).clickable(enabled=false){}) {
             Column(Modifier.safeDrawingPadding().padding(20.dp)) {
@@ -140,10 +126,32 @@ fun Sidebar(m:Mobile) {
                     itemsIndexed(m.windows) { i,w ->
                         Row(verticalAlignment=Alignment.CenterVertically) {
                             TextButton(onClick={m.selectWindow(i)},modifier=Modifier.weight(1f)) {
-                                Text((if(i==m.active)"✓ " else "")+w.current.page.ifEmpty {titles[w.current.tab].orEmpty()})
+                                val title=w.current.page.ifEmpty {titles[w.current.tab].orEmpty()}
+                                Column {
+                                    Text((if(i==m.active)"✓ " else "")+w.name.ifEmpty {title},maxLines=2)
+                                    val hint=listOf(if(w.name.isEmpty())"" else title,if(i==m.active)m.query else w.query).filter {it.isNotEmpty()}
+                                    if(hint.isNotEmpty())Text(hint.joinToString(" · "),style=MaterialTheme.typography.bodySmall,maxLines=1)
+                                }
                             }
-                            IconButton(onClick={m.closeWindow(i)},enabled=m.windows.size>1) {Icon(Icons.Default.Close,"閉じる")}
+                            var menu by remember {mutableStateOf(false)}
+                            Box {
+                                IconButton(onClick={menu=true}) {Icon(Icons.Default.MoreVert,"ウィンドウの操作")}
+                                DropdownMenu(expanded=menu,onDismissRequest={menu=false}) {
+                                    DropdownMenuItem(text={Text("名前を変更")},onClick={menu=false;editing=i;name=w.name})
+                                    DropdownMenuItem(text={Text("複製")},onClick={menu=false;m.selectWindow(i,true)})
+                                    DropdownMenuItem(text={Text("上へ移動")},enabled=i>0,onClick={menu=false;editing=-1;m.reorderWindow(i,i-1)})
+                                    DropdownMenuItem(text={Text("下へ移動")},enabled=i<m.windows.lastIndex,onClick={menu=false;editing=-1;m.reorderWindow(i,i+1)})
+                                    DropdownMenuItem(text={Text("ウィンドウを閉じる")},enabled=m.windows.size>1,onClick={menu=false;editing=-1;m.closeWindow(i)})
+                                }
+                            }
                         }
+                    }
+                }
+                if(editing in m.windows.indices) {
+                    OutlinedTextField(name,{name=it},label={Text("ウィンドウ名")},singleLine=true)
+                    Row {
+                        TextButton(onClick={editing=-1}) {Text("キャンセル")}
+                        Button(onClick={m.windows[editing]=m.windows[editing].copy(name=name.trim());editing=-1;m.saveWindows()}) {Text("保存")}
                     }
                 }
                 Button(onClick={m.selectWindow()}) {Text("新しいウィンドウ")}
@@ -217,6 +225,8 @@ fun ChatStyleOptions(values:MutableMap<String,String>,id:String) {
     var expanded by remember { mutableStateOf(false) }
     val styles=if(id=="background") mapOf(
         "標準" to "", "青い空" to "fade:#ddecff,#e7faf8","夕暮れ" to "fade:#fbe4ee,#ffdeba","夜" to "fade:#182134,#31234a",
+        "星の森" to "image:forest tint:#182134,alpha=0.4 sparkle:#fff5a9,shape=star,count=18",
+        "夕暮れの光" to "image:dusk float:#ffdfb8,shape=rays,count=12",
         "星空" to "fade:#182134,#31234a sparkle","泡" to "fade:#20718a,#2c4477 float",
         "回転" to "fade:#8e4ec6,#3e63dd spin","雪" to "fade:#475c87,#a4bce2 fall"
     ) else mapOf("標準" to "","青い空" to "bot:#e2ecff,#152143 me:#235bb0,#ffffff","夕暮れ" to "bot:#fce5eb,#422433 me:#9a345b,#ffffff","夜" to "bot:#303653,#ffffff me:#6a4ab9,#ffffff")
@@ -224,6 +234,84 @@ fun ChatStyleOptions(values:MutableMap<String,String>,id:String) {
         TextButton(onClick={expanded=true}) { Text("スタイルを選ぶ") }
         DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}) {
             styles.forEach { (label,style) -> DropdownMenuItem(text={Text(label)},onClick={values[id]=style;expanded=false}) }
+        }
+    }
+}
+
+@Composable
+private fun ChatLayer(layer:JSONObject,modifier:Modifier) {
+    val kind=layer.text("kind")
+    val colors=layer.strings("colors").map {it.toColor(Color.Transparent)}.ifEmpty {listOf(Color.White)}
+    val surface=modifier.alpha(layer.optDouble("alpha",1.0).toFloat())
+    if(kind=="image"){
+        val bitmap=remember(layer){
+            val bytes=android.util.Base64.decode(layer.text("bitmap"),android.util.Base64.DEFAULT)
+            val options=BitmapFactory.Options().apply { inJustDecodeBounds=true }
+            BitmapFactory.decodeByteArray(bytes,0,bytes.size,options)
+            while(max(options.outWidth,options.outHeight)/options.inSampleSize.coerceAtLeast(1)>1600) {
+                options.inSampleSize=options.inSampleSize.coerceAtLeast(1)*2
+            }
+            options.inJustDecodeBounds=false
+            BitmapFactory.decodeByteArray(bytes,0,bytes.size,options)?.asImageBitmap()
+        }
+        val scale=when(layer.text("fit")){
+            "contain" -> ContentScale.Fit
+            "fill" -> ContentScale.FillBounds
+            "none" -> ContentScale.None
+            else -> ContentScale.Crop
+        }
+        if(bitmap!=null) Box(surface) {
+            Image(bitmap,null,Modifier.matchParentSize(),contentScale=scale)
+            Box(Modifier.matchParentSize().background(Color.Black.copy(alpha=layer.optDouble("veil",0.0).toFloat())))
+        }
+        return
+    }
+    val time=phase(8000,kind in setOf("spin","fall","float","sparkle"))
+    Canvas(surface) {
+        when(kind){
+            "fade","tint" -> {
+                val a=layer.optDouble("angle",45.0)*PI/180
+                val offset=Offset(center.x*cos(a).toFloat(),center.y*sin(a).toFloat())
+                if(colors.size==1)drawRect(colors[0])
+                else drawRect(Brush.linearGradient(colors,center-offset,center+offset))
+            }
+            "lines" -> {
+                val gap=layer.optDouble("gap",20.0).toFloat().dp.toPx()
+                val width=layer.optDouble("width",1.0).toFloat().dp.toPx()
+                repeat(min(1024,(size.height/gap).toInt()+1)){ i ->
+                    drawLine(colors[i%colors.size],Offset(0f,i*gap),Offset(size.width,i*gap),width)
+                }
+            }
+            else -> repeat(layer.optInt("count",24)){i->
+                val part=(time.value*layer.optDouble("speed",1.0)+i*0.618)%1.0
+                val angle=part*2*PI
+                val seed=layer.optInt("seed",0)
+                var x=((i*31+4+seed)%97)/97f
+                var y=((i*53+7+seed)%97)/97f
+                when(kind) {
+                    "float" -> y=1f-part.toFloat()
+                    "fall" -> y=part.toFloat()
+                    "spin" -> { x+=cos(angle).toFloat()*0.06f; y+=sin(angle).toFloat()*0.04f }
+                }
+                val low=layer.optDouble("min",6.0)
+                val diameter=low+(layer.optDouble("max",16.0)-low)*(i%7)/6
+                val ratio=if(kind=="sparkle") .35+.65*abs(sin(angle*2)) else 1.0
+                val radius=(diameter*ratio/2).toFloat().dp.toPx()
+                val color=colors[i%colors.size]
+                val at=Offset(x*size.width,y*size.height)
+                val count=when(layer.text("shape")){"star"->10;"rays"->16;else->0}
+                if(count==0)drawCircle(color,radius,at)
+                else drawPath(Path().apply {
+                    repeat(count){j->
+                        val r=radius*(if(j%2==0)1f else if(count==10).43f else .23f)
+                        val a=j*2*PI/count-PI/2+(if(kind=="spin")angle else 0.0)
+                        val px=at.x+r*cos(a).toFloat()
+                        val py=at.y+r*sin(a).toFloat()
+                        if(j==0)moveTo(px,py) else lineTo(px,py)
+                    }
+                    close()
+                },color)
+            }
         }
     }
 }

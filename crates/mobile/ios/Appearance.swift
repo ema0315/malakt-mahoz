@@ -41,7 +41,7 @@ struct ConversationStyle: View {
     var body: some View {
         let look = source.record("look")
         let history = source.rows("history")
-        let colors = look.strings("colors").compactMap { UIColor(hex:$0).map { Color(uiColor:$0) } }
+        let layers = look.rows("layers")
         VStack(spacing:12) {
             ForEach(history.indices,id:\.self) { i in
                 let item = history[i]
@@ -58,14 +58,11 @@ struct ConversationStyle: View {
                 .overlay(shape.stroke(style.color("border") ?? .clear,lineWidth:1))
                 .frame(maxWidth:.infinity,alignment:me ? .trailing : .leading)
             }
-        }.padding(12).background {
+        }.frame(maxWidth:.infinity,minHeight:history.isEmpty ? 90 : nil).padding(12).background {
             ZStack {
-                if let first = colors.first {
-                    if colors.count == 1 { first } else {
-                        LinearGradient(colors:colors,startPoint:.topLeading,endPoint:.bottomTrailing)
-                    }
+                ForEach(layers.indices,id:\.self) { i in
+                    ChatLayer(layer:layers[i])
                 }
-                ChatEffects(effects:look.strings("effects"))
             }
         }.clipShape(RoundedRectangle(cornerRadius:18))
     }
@@ -156,6 +153,8 @@ struct StartupSettings:View {
     @ObservedObject var m:Mobile
     @State private var enabled = false
     @State private var background = false
+    @State private var checking = false
+    @State private var history:[String] = []
     @State private var status = ""
     var body:some View {
         Toggle("バックグラウンドで自動処理",isOn:Binding(get:{background},set:{value in
@@ -163,8 +162,28 @@ struct StartupSettings:View {
             m.prefs.set(value,forKey:"background."+m.profile)
             if !value { BackgroundWork.cancel() }
             status = BackgroundWork.schedule()
-        })).onAppear { background = m.prefs.bool(forKey:"background."+m.profile) }
+        })).onAppear { background = m.prefs.bool(forKey:"background."+m.profile);history=BackgroundWork.history(m.profile) }
         Text("選択中のプロファイルで定時タスク・繰り返し・期限通知を更新します。有効な bot の声かけ、ルーティン、外部サービスの確認では通信料や API 料金がかかります。実行時刻は iOS が決めます。画面ロックを設定すると休止します。").font(.caption)
+        if background {
+            if m.prefs.bool(forKey:"lock."+m.profile) {
+                Text("画面ロック設定中は休止しています。")
+            } else {
+                Button(checking ? "確認中…" : "今すぐ確認") {
+                    let target=m.profile
+                    checking=true
+                    Task {
+                        defer {checking=false}
+                        let ok=await BackgroundWork.perform(manual:true)
+                        guard !m.locked,target==m.profile else {return}
+                        history=BackgroundWork.history(target)
+                        status=ok ? "定時タスクと実行時刻を迎えた処理を確認しました" : "未完了の処理があります。実行状況と設定を確認してください。"
+                        m.refresh()
+                    }
+                }.disabled(checking)
+                Text("今すぐ確認では、有効な処理のうち実行時刻を迎えたものを実行します。").font(.caption)
+            }
+        }
+        ForEach(history,id:\.self) { item in Text(item).font(.caption) }
         if !status.isEmpty { Text(status).font(.footnote) }
         if let date = m.prefs.object(forKey:"backgroundDate."+m.profile) as? Date {
             LabeledContent(m.prefs.bool(forKey:"backgroundOK."+m.profile) ? "前回の実行" : "一部の処理に失敗",value:date.formatted())
@@ -173,10 +192,10 @@ struct StartupSettings:View {
             .onAppear { enabled = m.prefs.bool(forKey:"resume."+m.profile) }
             .onChange(of:enabled) { value in
                 m.prefs.set(value,forKey:"resume."+m.profile)
-                if value { m.prefs.set(try? JSONEncoder().encode(m.location),forKey:"lastScreen."+m.profile) }
-                else { m.prefs.removeObject(forKey:"lastScreen."+m.profile) }
+                if value { m.saveWindows() }
+                else { m.prefs.removeObject(forKey:"lastScreen."+m.profile);m.prefs.removeObject(forKey:"windows."+m.profile) }
             }
-        Text("iOS では端末のログイン時に自動でアプリを開けません。アプリを開いたときに前の画面を復元します。").font(.caption)
+        Text("iOS では端末のログイン時に自動でアプリを開けません。アプリを開いたときにウィンドウの名前、順序、検索語、絞り込みと移動履歴を端末内に保存し、復元します。").font(.caption)
     }
 }
 
@@ -207,29 +226,94 @@ struct BotBadge: View {
     }
 }
 
-struct ChatEffects: View {
-    let effects: [String]
+private struct ChatLayer:View {
+    let layer:Record
     @Environment(\.accessibilityReduceMotion) private var reduced
-    var body: some View {
-        if !effects.isEmpty {
-            TimelineView(.animation(minimumInterval:1.0 / 20,paused:reduced)) { clock in
-                let t = reduced ? 0 : clock.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:8) / 8
+    private var kind:String { layer.text("kind") }
+    private func number(_ key:String)->Double { Double(layer.text(key)) ?? 0 }
+    private var palette:[Color] {
+        layer.strings("colors").compactMap { UIColor(hex:$0).map {Color(uiColor:$0)} }
+    }
+
+    @ViewBuilder private var picture:some View {
+        if let bytes=Data(base64Encoded:layer.text("bitmap")),
+           let src=CGImageSourceCreateWithData(bytes as CFData,nil),
+           let thumb=CGImageSourceCreateThumbnailAtIndex(src,0,[kCGImageSourceCreateThumbnailFromImageAlways:true,kCGImageSourceThumbnailMaxPixelSize:1600,kCGImageSourceCreateThumbnailWithTransform:true] as CFDictionary) {
+            let image=Image(uiImage:UIImage(cgImage:thumb))
+            GeometryReader { box in
+                Group {
+                    switch layer.text("fit") {
+                    case "none": image
+                    case "contain": image.resizable().scaledToFit()
+                    case "fill": image.resizable()
+                    default: image.resizable().scaledToFill()
+                    }
+                }.frame(width:box.size.width,height:box.size.height).clipped()
+                    .overlay(Color.black.opacity(number("veil")))
+            }
+        }
+    }
+
+    private func symbol(_ x:Double,_ y:Double,_ r:Double,_ a:Double)->Path {
+        let shape=layer.text("shape")
+        guard shape == "star" || shape == "rays" else {
+            return Path(ellipseIn:CGRect(x:x-r,y:y-r,width:2*r,height:2*r))
+        }
+        let count=shape == "star" ? 10 : 16
+        var path=Path()
+        for j in 0..<count {
+            let length=j%2 == 0 ? r : r * (count == 10 ? 0.43 : 0.23)
+            let angle=a+Double(j)*2*Double.pi/Double(count)-Double.pi/2
+            let p=CGPoint(x:x+cos(angle)*length,y:y+sin(angle)*length)
+            if j==0 {path.move(to:p)} else {path.addLine(to:p)}
+        }
+        path.closeSubpath()
+        return path
+    }
+
+    private func particles(time:Double,colors:[Color])->some View {
+        Canvas { context,size in
+            let seed=Int(number("seed"))
+            for i in 0..<Int(number("count")) {
+                let phase=(time*number("speed")+Double(i)*0.618).truncatingRemainder(dividingBy:1)
+                var x=Double((i*31+4+seed)%97)/97
+                var y=Double((i*53+7+seed)%97)/97
+                let a=phase*2*Double.pi
+                if kind=="fall" { y=phase }
+                if kind=="float" { y=1-phase }
+                if kind=="spin" { x+=cos(a)*0.06;y+=sin(a)*0.04 }
+                let scale=kind=="sparkle" ? 0.35+0.65*abs(sin(a*2)) : 1
+                let base=number("min")+(number("max")-number("min"))*Double(i%7)/6
+                let path=symbol(x*size.width,y*size.height,base*scale/2,kind=="spin" ? a : 0)
+                context.fill(path,with:.color(colors.isEmpty ? .white : colors[i%colors.count]))
+            }
+        }
+    }
+
+    var body:some View {
+        let colors=palette
+        let a=number("angle")*Double.pi/180
+        Group {
+            switch kind {
+            case "image": picture
+            case "lines":
                 Canvas { context,size in
-                    for i in 0..<24 {
-                        let effect = effects[i % effects.count]
-                        let phase = (t + Double(i) * 0.618).truncatingRemainder(dividingBy:1)
-                        var x = Double((i * 31 + 4) % 97) / 97
-                        var y = Double((i * 53 + 7) % 97) / 97
-                        let a = phase * 2 * Double.pi
-                        if effect == "fall" { y = phase }
-                        if effect == "float" { y = 1 - phase }
-                        if effect == "spin" { x += cos(a) * 0.06; y += sin(a) * 0.04 }
-                        let base = effect == "sparkle" ? 2 + 3 * abs(sin(a * 2)) : Double(3 + i % 6)
-                        let rect = CGRect(x:x * size.width - base,y:y * size.height - base,width:2 * base,height:2 * base)
-                        context.fill(Path(ellipseIn:rect),with:.color(.white.opacity(0.4)))
+                    let gap=max(4,number("gap"))
+                    for j in 0..<min(1024,Int(size.height/gap)+1) {
+                        let rect=CGRect(x:0,y:Double(j)*gap,width:size.width,height:number("width"))
+                        context.fill(Path(rect),with:.color(colors.isEmpty ? .white : colors[j%colors.count]))
                     }
                 }
-            }.allowsHitTesting(false).accessibilityHidden(true)
-        }
+            case "fade","tint":
+                if colors.count<2 { colors.first ?? .clear }
+                else {
+                    LinearGradient(colors:colors,startPoint:UnitPoint(x:0.5-cos(a)/2,y:0.5-sin(a)/2),endPoint:UnitPoint(x:0.5+cos(a)/2,y:0.5+sin(a)/2))
+                }
+            default:
+                TimelineView(.animation(minimumInterval:1.0/20,paused:reduced)) { clock in
+                    particles(time:reduced ? 0 : clock.date.timeIntervalSinceReferenceDate/8,colors:colors)
+                }
+            }
+        }.opacity(number("alpha")).allowsHitTesting(false).accessibilityHidden(true)
     }
 }

@@ -98,9 +98,10 @@ fun StartupSettings(m:Mobile){
         Switch(enabled,{
             enabled=it
             val edit=prefs.edit().putBoolean("resume.$id",it)
-            if(it)edit.putString("lastTab.$id",m.tab).putString("lastPage.$id",m.page)
-            else edit.remove("lastTab.$id").remove("lastPage.$id")
+            if(!it)edit.remove("lastTab.$id").remove("lastPage.$id").remove("windows.$id")
             edit.apply()
+            if(it)m.saveWindows()
         })
+        Text("ウィンドウの名前、順序、検索語、絞り込みと移動履歴を端末内に保存し、復元します。")
     }
 }

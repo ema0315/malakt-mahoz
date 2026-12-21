@@ -4,6 +4,10 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
 import android.graphics.Bitmap
+import org.json.JSONObject
+import android.provider.CalendarContract
+import android.provider.CalendarContract.Calendars
+import android.content.ContentValues
 import android.view.View
 import android.view.ViewGroup
 import android.view.inspector.WindowInspector
@@ -79,7 +83,53 @@ class NativeTest {
         ui.onNodeWithText(text,substring=true).assertExists()
     }
 
+    private fun calendarRoundTrip() {
+        val resolver=ui.activity.contentResolver
+        val account=java.util.UUID.randomUUID().toString()
+        val uri=Calendars.CONTENT_URI.buildUpon()
+            .appendQueryParameter(CalendarContract.CALLER_IS_SYNCADAPTER,"true")
+            .appendQueryParameter(Calendars.ACCOUNT_NAME,account)
+            .appendQueryParameter(Calendars.ACCOUNT_TYPE,CalendarContract.ACCOUNT_TYPE_LOCAL)
+            .build()
+        val created=resolver.insert(uri,ContentValues().apply {
+            put(Calendars.ACCOUNT_NAME,account)
+            put(Calendars.ACCOUNT_TYPE,CalendarContract.ACCOUNT_TYPE_LOCAL)
+            put(Calendars.OWNER_ACCOUNT,account)
+            put(Calendars.NAME,account)
+            put(Calendars.CALENDAR_DISPLAY_NAME,account)
+            put(Calendars.CALENDAR_COLOR,0xff487ab1.toInt())
+            put(Calendars.CALENDAR_ACCESS_LEVEL,Calendars.CAL_ACCESS_OWNER)
+            put(Calendars.CALENDAR_TIME_ZONE,java.time.ZoneId.systemDefault().id)
+            put(Calendars.VISIBLE,1)
+            put(Calendars.SYNC_EVENTS,1)
+        })!!
+        val calendar=created.lastPathSegment!!
+        try {
+            val day=java.time.LocalDate.now().plusDays(33).toString()
+            val task=JSONObject().put("id","p6u4l1").put("title","吾輩は猫である。").put("due",day).put("description","名前はまだ無い。")
+            val event=writeEvent(resolver,calendar,task,null,true)
+            assertTrue(events(resolver,calendar,days=30).isEmpty())
+            val row=events(resolver,calendar,days=90,alerts=true).single()
+            assertEquals(event,row.text("id"))
+            assertEquals(day,row.text("due"))
+            assertFalse(CalendarChange(row,task,false,false).selectable)
+            task.put("due",day+" 13:25")
+            val change=CalendarChange(task,row,false,true)
+            assertEquals("更新　期限",change.diff)
+            assertTrue(runCatching {change.verifyTask(row,task)}.isFailure)
+            assertEquals(event,writeEvent(resolver,calendar,task,row,true))
+            val updated=events(resolver,calendar,days=365,alerts=true).single()
+            assertEquals(day+" 13:25",updated.text("due"))
+            assertEquals(3600000L,updated.getLong("duration"))
+            assertEquals(1,resolver.query(CalendarContract.Reminders.CONTENT_URI,arrayOf(CalendarContract.Reminders._ID),
+                "event_id=?",arrayOf(event),null)!!.use {it.count})
+        } finally {
+            resolver.delete(uri,"_id=? AND account_name=?",arrayOf(calendar,account))
+        }
+    }
+
     @Test fun editAndRestore() {
+        calendarRoundTrip()
         ready()
         ui.onNodeWithText("＋ ワークスペース").performScrollTo().performClick()
         ready()
@@ -130,6 +180,9 @@ class NativeTest {
                 assertNotNull(scheduler.getPendingJob(BackgroundWork.id))
                 assertTrue(BackgroundWork.perform(app))
                 assertTrue(storage.getLong("last.$target.tick",0)>0)
+                assertTrue(BackgroundWork.history(app,target).any {it.contains("定時・繰り返し")})
+                assertTrue(BackgroundWork.begin(target))
+                try {assertFalse(BackgroundWork.perform(app,manual=true))} finally {BackgroundWork.finish(target)}
                 val service=android.content.Intent(app,ActiveWork::class.java)
                 app.startForegroundService(service)
                 withTimeout(10_000){while(!BackgroundWork.active)delay(50)}
@@ -140,6 +193,33 @@ class NativeTest {
                 assertNull(scheduler.getPendingJob(BackgroundWork.id))
             }
         }
+        ui.runOnIdle {
+            storage.edit().putBoolean("resume.$target",true).apply()
+            mobile.windows[0]=mobile.windows[0].copy(name="吾輩",back=listOf(Location("more")))
+            mobile.query="吾輩"
+            mobile.selectWindow(0,true)
+        }
+        ready()
+        ui.runOnIdle {
+            mobile.query="名前"
+            mobile.reorderWindow(mobile.active,0)
+            val restored=Mobile(app,worker=true)
+            restored.restoreWindows()
+            assertEquals(2,restored.windows.size)
+            assertEquals(0,restored.active)
+            assertEquals("名前",restored.query)
+            assertEquals("吾輩",restored.windows[1].query)
+            assertEquals(listOf(Location("more")),restored.windows[0].back)
+            mobile.closeWindow(0)
+        }
+        ready()
+        ui.runOnIdle {
+            assertEquals("吾輩",mobile.query)
+            mobile.windows[0]=WorkWindow()
+            mobile.query=""
+            mobile.refresh()
+        }
+        ready()
         tap("complete")
         ui.activityRule.scenario.recreate()
         ready()
@@ -149,6 +229,15 @@ class NativeTest {
         ui.onNodeWithTag("input-instructions").performTextInput("名前はまだ無い。")
         save("name","h6zm9r")
         capture(2)
+        runBlocking {
+            val id=mobile.home.rows("bots").first {it.text("name")=="h6zm9r"}.text("id")
+            val original=mobile.send(native("edit").put("kind","bot").put("id",id)).getJSONObject("values")
+            val next=JSONObject(original.toString()).put("background","image:dusk sparkle:#ffeecc,shape=star,count=18")
+            mobile.send(native("save").put("kind","bot").put("id",id).put("original",original).put("values",next))
+            val layers=mobile.send(native("conversation").put("bot",id)).getJSONObject("look").rows("layers")
+            assertEquals("image",layers.first().text("kind"))
+            assertEquals("star",layers.last().text("shape"))
+        }
         ui.onAllNodesWithText("新しい会話").onFirst().performClick()
         ready()
         ui.runOnIdle {

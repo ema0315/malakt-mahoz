@@ -4,6 +4,8 @@ use malakt_core::{lock, new_id, now_ms, Store};
 use serde_json::{json, Value};
 use std::time::Duration;
 
+pub(super) mod layers;
+
 const INDEX: &str = "ai.chats";
 
 fn index(s: &Store) -> Result<Value> {
@@ -111,7 +113,7 @@ pub(super) fn open(
             "toggle",
         ),
         ("propose", "今回だけ変更案を受け取る", "toggle"),
-        ("style", "今回、この bot に会話の配色を任せる", "toggle"),
+        ("style", "今回、この bot に会話の装飾を任せる", "toggle"),
         ("include", "この bot の指示も送る", "toggle"),
         ("policy", "表示した AI ルールも送る", "toggle"),
         ("message", "メッセージ", "area"),
@@ -124,13 +126,13 @@ pub(super) fn open(
         fields.push(field);
     }
     Ok(
-        json!({"kind":"chat","id":id,"bot":bot,"title":actor.name,"look":look(&actor),"instructions":actor.instructions,
+        json!({"kind":"chat","id":id,"bot":bot,"title":actor.name,"look":look(s,&actor),"instructions":actor.instructions,
         "pending":pending(s,&id)?,"routine":routine,"due":due,"workspace":workspace,"rules":rules,"history":items,"notes":notes,"files":[],"fields":fields,
         "values":{"endpoint":"","model":"","token":"","tools":"false","propose":"false","style":"false","policy":"false","include":"false","message":message}}),
     )
 }
 
-fn look(actor: &malakt_core::bots::AiBot) -> Value {
+fn look(s: &Store, actor: &malakt_core::bots::AiBot) -> Value {
     use malakt_core::bots::{Backdrop, Speaker};
     let scene = actor.scene();
     let rgb = |n: u32| format!("#{n:06x}");
@@ -145,7 +147,7 @@ fn look(actor: &malakt_core::bots::AiBot) -> Value {
         let b = bubbles.look(speaker, dark);
         json!({"fill":b.fill.map(rgb),"text":b.text.or(scene.text).map(rgb),"border":b.border.map(rgb),"alpha":b.alpha.unwrap_or(1.)})
     };
-    json!({"kind":kind,"colors":colors.into_iter().map(rgb).collect::<Vec<_>>(),
+    json!({"layers":layers::render(s,&scene),"kind":kind,"colors":colors.into_iter().map(rgb).collect::<Vec<_>>(),
     "effects":scene.style().effects.iter().map(|e|e.as_str()).collect::<Vec<_>>(),
     "botLight":bubble(Speaker::Bot,false),"meLight":bubble(Speaker::Me,false),
     "botDark":bubble(Speaker::Bot,true),"meDark":bubble(Speaker::Me,true)})
@@ -442,8 +444,7 @@ fn styled_reply(raw: String) -> (String, Option<malakt_core::bots::BotPatch>) {
     let mut patch = BotPatch::default();
     if let Some(bg) = response["background"].as_str().filter(|s| s.len() <= 256) {
         if let Ok(scene) = Scene::parse(bg) {
-            if scene.images().is_empty() && scene.shapes().is_empty() && scene.backdrop().is_some()
-            {
+            if layers::permitted(&scene) {
                 patch.background = Some(scene.key());
             }
         }
@@ -587,7 +588,7 @@ fn respond(
     }
     let style = v.get("style").is_some_and(|value| value == "true");
     if style {
-        messages.push(json!({"role":"system","content":"今回だけ、あなたの会話欄の色を変更できます。JSON オブジェクトで、answer に通常の回答、background に fade:#182134,#31234a の形式で背景色と必要なら半角空白に続けて sparkle、float、spin、fall の効果、bubbles に bot:#303653,#ffffff me:#6a4ab9,#ffffff の形式で両者の吹き出しの背景色と読みやすい文字色を指定してください。変更しないキーは省略します。"}));
+        messages.push(json!({"role":"system","content":"今回だけ、あなたの会話欄を装飾できます。JSON オブジェクトで、answer に通常の回答、background に fade:#182134,#31234a のようなグラデーション、tint:#334455、lines:#ffffff,width=1,gap=20、同梱画像 image:sky・image:forest・image:dusk、動き sparkle・float・spin・fall のレイヤーを半角空白で最大8層。例えば image:dusk fade:#182134,#31234a,alpha=0.5 sparkle:#ffdd88,shape=star,count=20,size=6-14,speed=1 。形は star・dot・rays、bubbles に bot:#303653,#ffffff me:#6a4ab9,#ffffff の形式で両者の吹き出しの背景色と読みやすい文字色を指定してください。変更しないキーは省略します。"}));
     }
     messages.extend(
         before
@@ -639,9 +640,12 @@ fn respond(
         if let (Some(id), Some(due)) = (routine, original["due"].as_str()) {
             s.finish_due_routine(id, due, &malakt_core::view::now())?;
         }
-        if let Some(patch) = patch {
+        if let Some(mut patch) = patch {
             let current = s.ai_bot(bot)?;
             if current.background == actor.background && current.bubbles == actor.bubbles {
+                if let Some(Some(raw)) = &patch.background {
+                    patch.background = Some(layers::resolve(s, raw)?);
+                }
                 s.update_ai_bot(bot, &patch)?;
             }
         }
@@ -790,6 +794,54 @@ mod tests {
         assert_eq!(next["look"]["botLight"]["fill"], "#123456");
         assert_eq!(s.ai_bot(&bot.id).unwrap().instructions, "xg6zfq");
         assert_eq!(next["look"]["colors"][0], "#112233");
+    }
+
+    #[test]
+    fn approved_layers_survive_reopen_without_exposing_other_images() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("j32z68");
+        let mut s = Store::open(&path).unwrap();
+        let bot = s.create_ai_bot("a0p6re", "xc5s9u").unwrap();
+        let original = open(&s, &bot.id, None, None, None).unwrap();
+        let mut values: Values = serde_json::from_value(original["values"].clone()).unwrap();
+        for (k, v) in [
+            ("style", "true"),
+            ("message", "ui89er"),
+            ("model", "qm84nk"),
+        ] {
+            values.insert(k.into(), v.into());
+        }
+        let response = json!({"answer":"p5j1ye","background":"image:dusk fade:#303054,#627ba1,alpha=0.5 sparkle:#ffeedd,shape=star,count=18,size=6-12 lines:#ffffff,gap=30","bubbles":"bot:#123456,#ffffff"});
+        let reply = respond(&mut s, original, values, |_, _| Ok(response.to_string())).unwrap();
+        let image = s.ai_bot(&bot.id).unwrap().scene().images().remove(0);
+        assert!(s
+            .custom_icon(&image)
+            .unwrap()
+            .unwrap()
+            .starts_with(&[255, 216, 255]));
+        drop(s);
+        let s = Store::open(&path).unwrap();
+        let again = open(
+            &s,
+            &bot.id,
+            Some(reply["id"].as_str().unwrap().to_owned()),
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(reply["look"], again["look"]);
+        let layers = &again["look"]["layers"];
+        assert_eq!(layers[0]["kind"], "image");
+        assert_eq!(layers[1]["alpha"], 0.5);
+        assert_eq!(layers[2]["shape"], "star");
+        assert_eq!(layers[2]["count"], 18);
+        assert_eq!(layers[3]["gap"], 30.0);
+        assert_eq!(again["values"]["style"], "false");
+        assert!(styled_reply(
+            json!({"answer":"r9ta5s","background":format!("image:{image}")}).to_string()
+        )
+        .1
+        .is_none());
     }
 
     #[test]

@@ -505,7 +505,7 @@ private struct Editor: View {
                     if let reply = source.rows("history").last(where:{ $0.text("k") == "assistant" }) {
                         Button("回答からアーティファクトを作る") { m.edit("artifact",draft:reply.text("t")) }
                     }
-                    if !source.rows("history").isEmpty { ConversationStyle(source:source) }
+                    if !source.rows("history").isEmpty || !source.record("look").rows("layers").isEmpty { ConversationStyle(source:source) }
                     if !source.text("result").isEmpty {
                         DisclosureGroup("端末での実行結果") {
                             Text(verbatim:source.text("result")).font(.footnote.monospaced()).textSelection(.enabled)
@@ -532,6 +532,8 @@ private struct Editor: View {
                             Menu("スタイルを選ぶ") {
                                 Button("標準") { values[key] = "" }
                                 if key == "background" {
+                                    Button("星の森") { values[key] = "image:forest tint:#182134,alpha=0.4 sparkle:#fff5a9,shape=star,count=18" }
+                                    Button("夕暮れの光") { values[key] = "image:dusk float:#ffdfb8,shape=rays,count=12" }
                                     Button("星空") { values[key] = "fade:#182134,#31234a sparkle" }
                                     Button("泡") { values[key] = "fade:#20718a,#2c4477 float" }
                                     Button("回転") { values[key] = "fade:#8e4ec6,#3e63dd spin" }
