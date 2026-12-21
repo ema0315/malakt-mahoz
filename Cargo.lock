@@ -9923,8 +9923,6 @@ dependencies = [
 [[package]]
 name = "system-interface"
 version = "0.27.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "793c129dc854011ec12edd57e4c4e9cecb950534c6708539ba81eb82b308bf47"
 dependencies = [
  "bitflags 2.13.2",
  "cap-fs-ext",
@@ -9932,6 +9930,7 @@ dependencies = [
  "fd-lock",
  "io-lifetimes 2.0.4",
  "rustix 0.38.44",
+ "rustix 1.1.6",
  "windows-sys 0.61.2",
  "winx",
 ]
