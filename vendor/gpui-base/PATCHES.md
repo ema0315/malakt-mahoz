@@ -1,6 +1,6 @@
 # gpui-base（直したもの）
 
-crates.io の `gpui-base` 0.11.0 をそのまま写し、次の 7 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
+crates.io の `gpui-base` 0.11.0 をそのまま写し、次の 8 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
 
 ## 直したこと
 
@@ -46,9 +46,14 @@ crates.io の `gpui-base` 0.11.0 をそのまま写し、次の 7 か所だけ�
 - 1 行の入力欄では改行を除きます。書き換えられない入力欄では何もしません。
 - `vendor/gpui-component` の `Input` が使います。
 
+文の中に置いた部品（`InlineElement`）が行より広いとき、行の幅で組み直します（`narrow-objects.patch`）。
+
+- 元は、部品をはじめに測った幅のまま描き、狭いペインでは部品が行の外へ出ていました。
+- 行より広い部品は、高さを保ったまま行の幅で組み直します。中の名前を `text_ellipsis` で切る部品は、行の幅に収まります。
+
 ## 版を上げるとき
 
 1. 新しい版の `gpui-base` をこのフォルダーに写し直す（`Cargo.toml.orig`、`Cargo.lock`、`.cargo_vcs_info.json`、`.cargo-ok` は入れない）。
-2. `far-blocks.patch`・`code-actions.patch`・`selection-regions.patch`・`follow-text-color.patch`・`link-right-click.patch`・`caret-edges.patch`・`drop-text.patch` を当てる（`patch -p1 -d vendor/gpui-base < vendor/gpui-base/far-blocks.patch`）。当たらないところは、上の「直したこと」に合わせて手で直す。
+2. `far-blocks.patch`・`code-actions.patch`・`selection-regions.patch`・`follow-text-color.patch`・`link-right-click.patch`・`caret-edges.patch`・`drop-text.patch`・`narrow-objects.patch` を当てる（`patch -p1 -d vendor/gpui-base < vendor/gpui-base/far-blocks.patch`）。当たらないところは、上の「直したこと」に合わせて手で直す。
 3. 直した差分でそれぞれのパッチを作り直す。
 4. 元の側で同じことができるようになったら、このフォルダーと `[patch.crates-io]` を消す。

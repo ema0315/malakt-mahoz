@@ -8927,6 +8927,60 @@ every_place!(
     opens_a_path_in_a_reply_in_the_file_manager_here
 );
 
+fn keeps_a_long_path_chip_inside_the_reply_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let on = here.cx(cx);
+    record_paths(cx);
+    record_paths(&on);
+    let dir = tempfile::tempdir().unwrap();
+    let folder = ["k3vn8rtcq7xk2mvp", "w9zd4hbnx2fj6lqe", "r5ty8upmc3gs7nva"]
+        .iter()
+        .fold(dir.path().to_path_buf(), |path, name| path.join(name));
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("p2mx7qkv9dzr4wnt.pdf");
+    std::fs::write(&file, "q7xk2mvp").unwrap();
+    let talk = match spot {
+        Spot::Child => session(cx),
+        _ => on.update(|cx| here.chat.read(cx).session().clone()),
+    };
+    let at = cx.update(|cx| {
+        talk.update(cx, |s, cx| {
+            s.items
+                .push(Item::Assistant(format!("`{}`", file.display()).into()));
+            cx.notify();
+            s.items.len() - 1
+        })
+    });
+    let chip = (malakt_mahoz::path_chip::NAME, 0usize);
+    for _ in 0..300 {
+        cx.run_until_parked();
+        if found_here(cx, &here, chip) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    for width in [900., 640., 480., 360.] {
+        gpui_kit::VisualTestContext::from_window(here.window, &here.cx(cx))
+            .simulate_resize(gpui_kit::size(px(width), px(800.)));
+        cx.run_until_parked();
+        here.cx(cx).run_until_parked();
+        let shown = bounds_here(cx, &here, chip);
+        let reply = bounds_here(cx, &here, ("ai-assistant", at));
+        assert!(
+            shown.left() >= reply.left() && shown.right() <= reply.right(),
+            "{spot:?} {width}: {shown:?} {reply:?}"
+        );
+    }
+    let before = seen_count("reveal", &file);
+    click_here(cx, &here, chip);
+    assert!(path_seen(cx, &here, "reveal", &file, before), "{spot:?}");
+}
+every_place!(
+    every_place_keeps_a_long_path_chip_inside_the_reply,
+    keeps_a_long_path_chip_inside_the_reply_here
+);
+
 #[cfg(unix)]
 #[gpui_kit::test]
 fn continuing_the_cli_keeps_the_terminal_pane_of_the_same_window(cx: &mut TestAppContext) {

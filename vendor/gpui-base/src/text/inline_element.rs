@@ -3,8 +3,9 @@ use gpui::{AnyElement, IntoElement, Pixels, TextStyle};
 /// A GPUI element participating as one atomic object in a text line.
 ///
 /// Use native GPUI styles, events and components on the element. TextView
-/// measures its intrinsic size and wraps around the whole object. Fixed-width
-/// elements keep their actual size; constrain them with GPUI styles as needed.
+/// measures its intrinsic size and wraps around the whole object. An element
+/// wider than the line is laid out again at the line's width and keeps its
+/// height; let it shrink with GPUI styles, such as an ellipsized label.
 pub struct InlineElement {
     pub(crate) element: AnyElement,
     pub(crate) baseline: Option<Pixels>,

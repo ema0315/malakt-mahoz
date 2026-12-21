@@ -1,0 +1,79 @@
+diff --git a/src/text/inline_element.rs b/src/text/inline_element.rs
+index cf63806..ed99de9 100644
+--- a/src/text/inline_element.rs
++++ b/src/text/inline_element.rs
+@@ -3,8 +3,9 @@ use gpui::{AnyElement, IntoElement, Pixels, TextStyle};
+ /// A GPUI element participating as one atomic object in a text line.
+ ///
+ /// Use native GPUI styles, events and components on the element. TextView
+-/// measures its intrinsic size and wraps around the whole object. Fixed-width
+-/// elements keep their actual size; constrain them with GPUI styles as needed.
++/// measures its intrinsic size and wraps around the whole object. An element
++/// wider than the line is laid out again at the line's width and keeps its
++/// height; let it shrink with GPUI styles, such as an ellipsized label.
+ pub struct InlineElement {
+     pub(crate) element: AnyElement,
+     pub(crate) baseline: Option<Pixels>,
+diff --git a/src/text/inline_object.rs b/src/text/inline_object.rs
+index 73aac96..a5263bc 100644
+--- a/src/text/inline_object.rs
++++ b/src/text/inline_object.rs
+@@ -45,6 +45,7 @@ pub(super) struct MeasuredInlineObject {
+     text: SharedString,
+     font_size: Pixels,
+     text_style: TextStyle,
++    narrowed: bool,
+ }
+ 
+ impl MeasuredInlineObject {
+@@ -78,6 +79,7 @@ impl MeasuredInlineObject {
+             text,
+             font_size,
+             text_style: style.clone(),
++            narrowed: false,
+         };
+         if let Some(presentation) = presentation {
+             // The wrapper carries inherited marks into both layout and painting.
+@@ -106,8 +108,16 @@ impl MeasuredInlineObject {
+ 
+     pub fn fit_text(mut self, width: Option<Pixels>) -> Self {
+         // GPUI has no general subtree scale. Only our own plain-text fallback
+-        // can be proportionally fitted; custom elements retain their real size.
+-        if self.content.is_none() {
++        // can be proportionally fitted. A custom element wider than the line
++        // keeps its height and is laid out again at the line's width.
++        if self.content.is_some() {
++            if let Some(width) = width
++                && width < self.metrics.size.width
++            {
++                self.metrics.size.width = width.max(Pixels::ZERO);
++                self.narrowed = true;
++            }
++        } else {
+             let scale = width.map_or(1., |width| {
+                 (width.max(Pixels::ZERO) / self.metrics.size.width).min(1.)
+             });
+@@ -128,7 +138,7 @@ impl MeasuredInlineObject {
+                     .borrow_mut()
+                     .take()
+                     .expect("inline element painted once per frame"),
+-                true,
++                !self.narrowed,
+             );
+         }
+         let text = StyledText::new(self.text.clone())
+@@ -485,8 +495,13 @@ mod tests {
+             );
+             assert_eq!(measured.metrics.size, size(px(48.), px(14.)));
+             assert_eq!(measured.metrics.baseline, px(10.));
++            let wide = measured.clone().fit_text(Some(px(60.)));
++            assert_eq!(wide.metrics.size, size(px(48.), px(14.)));
++            assert!(!wide.narrowed);
+             let narrow = measured.fit_text(Some(px(20.)));
+-            assert_eq!(narrow.metrics.size, size(px(48.), px(14.)));
++            assert_eq!(narrow.metrics.size, size(px(20.), px(14.)));
++            assert_eq!(narrow.metrics.baseline, px(10.));
++            assert!(narrow.narrowed);
+         });
+     }
+ 
