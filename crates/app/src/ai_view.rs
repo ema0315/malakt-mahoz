@@ -5567,7 +5567,7 @@ impl AiPane {
             row()
                 .id("ai-bar")
                 .flex_none()
-                .h(BAR)
+                .h(BAR + gpui_kit::px(1.))
                 .pl_3()
                 .pr_2()
                 .gap_0p5()
