@@ -8656,6 +8656,7 @@ fn automatic_work_uses_the_ai_of_the_main_bot(cx: &mut TestAppContext) {
         provider: "claude".into(),
         model: model.into(),
         effort: Effort::Default,
+        shell: None,
     };
     cx.update(|cx| {
         shared.update(cx, |s, cx| {
@@ -11624,6 +11625,7 @@ fn each_bot_keeps_its_own_ai(cx: &mut TestAppContext) {
         provider: "claude".into(),
         model: "claude-haiku-5-5".into(),
         effort: Effort::Low,
+        shell: None,
     };
     let before = now(cx);
     assert_eq!(before.provider, "claude");
@@ -11667,6 +11669,7 @@ fn each_bot_keeps_its_own_ai(cx: &mut TestAppContext) {
         provider: "claude".into(),
         model: "claude-fable-5-2".into(),
         effort: Effort::Default,
+        shell: None,
     };
     cx.update(|cx| shared.update(cx, |s, cx| s.set_bot_choice(&first.id, fable.clone(), cx)));
     assert_eq!(now(cx).provider, "deepseek");
@@ -11683,6 +11686,118 @@ fn each_bot_keeps_its_own_ai(cx: &mut TestAppContext) {
     let saved: Value = serde_json::from_str(&saved).unwrap();
     assert_eq!(saved[&first.id]["model"], "claude-fable-5-2");
     assert_eq!(saved[&helper.id]["provider"], "deepseek");
+}
+
+#[gpui_kit::test]
+fn the_shell_of_an_acp_agent_is_chosen_in_the_model_settings(cx: &mut TestAppContext) {
+    use malakt_mahoz::term;
+    let _world = start(cx);
+    cx.update(|cx| {
+        term::shared(cx).update(cx, |terms, cx| {
+            terms.set_profiles(wsl_profiles(&["q7xk2mvp", "h3nd8wzr"]), cx)
+        })
+    });
+    let shared = session(cx);
+    cx.update(|cx| {
+        shared.update(cx, |s, cx| {
+            let added = s.add_custom(cx).unwrap();
+            s.edit_custom(
+                added,
+                "k3vn8rtc",
+                "y9fz3wqd-p2wd7ksn-absent",
+                malakt_ai::provider::Shape::Acp,
+                cx,
+            );
+            s.set_provider(Provider::Claude, cx);
+        })
+    });
+    let agent = read(cx, |s| {
+        s.providers()
+            .into_iter()
+            .find(|p| p.label() == "k3vn8rtc")
+            .unwrap()
+    });
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    open_settings(cx, window, &pane);
+    assert!(!found(cx, window, "agent-shell-choice"));
+    pick_service(cx, window, agent);
+    reveal(cx, window, "ai-chat", "agent-shell-choice");
+    click(cx, window, "agent-shell-choice");
+    pick_menu_item(cx, window, "h3nd8wzr");
+    assert_eq!(
+        read(cx, |s| s.agent_profile.clone()).as_deref(),
+        Some("wsl:h3nd8wzr")
+    );
+    assert_eq!(
+        cx.update(|cx| shared.read(cx).agent_shell(cx)).name(),
+        "h3nd8wzr"
+    );
+    click(cx, window, "agent-shell-choice-reset");
+    assert_eq!(read(cx, |s| s.agent_profile.clone()), None);
+}
+
+#[gpui_kit::test]
+fn each_bot_keeps_the_shell_of_its_acp_agent_across_a_restart(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    use malakt_mahoz::ai::Choice;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    let mut store = Store::open(&path).unwrap();
+    let first = store.ai_bots().unwrap().remove(0);
+    let helper = store.create_ai_bot("たば", "").unwrap();
+    drop(store);
+    let _world = start_with(a, Store::open(&path).unwrap());
+    let codex = *Provider::ALL
+        .iter()
+        .find(|p| p.as_str() == "acp-codex")
+        .unwrap();
+    let shared = session(a);
+    let now = |cx: &mut TestAppContext| read(cx, |s| s.choice());
+    a.update(|cx| {
+        shared.update(cx, |s, cx| {
+            s.set_bot(&first.id, cx);
+            s.set_provider(codex, cx);
+            s.set_agent_profile(Some("wsl:q7xk2mvp"), cx);
+            s.set_bot(&helper.id, cx);
+            s.set_provider(codex, cx);
+            s.set_agent_profile(None, cx);
+        })
+    });
+    assert_eq!(now(a).shell, None);
+    a.update(|cx| shared.update(cx, |s, cx| s.set_bot(&first.id, cx)));
+    assert_eq!(now(a).shell.as_deref(), Some("wsl:q7xk2mvp"));
+    a.update(|cx| shared.update(cx, |s, cx| s.set_provider(Provider::Claude, cx)));
+    assert_eq!(now(a).shell, None);
+    a.update(|cx| shared.update(cx, |s, cx| s.set_provider(codex, cx)));
+    assert_eq!(now(a).shell.as_deref(), Some("wsl:q7xk2mvp"));
+    let claude = Choice {
+        provider: "claude".into(),
+        model: "claude-haiku-5-5".into(),
+        effort: Effort::Default,
+        shell: Some("wsl:q7xk2mvp".into()),
+    };
+    a.update(|cx| shared.update(cx, |s, cx| s.set_bot_choice(&helper.id, claude, cx)));
+    assert_eq!(read(a, |s| s.bot_choice(&helper.id)).shell, None);
+
+    let _again = start_with(b, Store::open(&path).unwrap());
+    let shared = session(b);
+    assert_eq!(
+        read(b, |s| s.bot_choice(&first.id)),
+        Choice {
+            provider: "acp-codex".into(),
+            model: String::new(),
+            effort: Effort::Default,
+            shell: Some("wsl:q7xk2mvp".into()),
+        }
+    );
+    b.update(|cx| shared.update(cx, |s, cx| s.set_bot(&first.id, cx)));
+    assert_eq!(
+        read(b, |s| (s.provider, s.agent_profile.clone())),
+        (codex, Some("wsl:q7xk2mvp".to_owned()))
+    );
 }
 
 #[gpui_kit::test]
@@ -11713,6 +11828,7 @@ fn a_routine_runs_on_its_bot_or_its_own_ai(cx: &mut TestAppContext) {
         provider: "claude".into(),
         model: model.into(),
         effort: Effort::Default,
+        shell: None,
     };
     cx.update(|cx| {
         shared.update(cx, |s, cx| {

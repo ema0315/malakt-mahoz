@@ -1856,6 +1856,7 @@ pub struct Session {
     pub provider: Provider,
     models: HashMap<Provider, String>,
     pub effort: Effort,
+    pub agent_profile: Option<String>,
     efforts: HashMap<String, Effort>,
     cursor_params: HashMap<String, String>,
     bot_ai: HashMap<String, Choice>,
@@ -2424,6 +2425,8 @@ pub struct Choice {
     pub provider: String,
     pub model: String,
     pub effort: Effort,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell: Option<String>,
 }
 
 type ChatMark = (usize, usize, String, Option<Choice>);
@@ -2436,11 +2439,17 @@ fn choice_from(v: &Value) -> Option<Choice> {
             .as_str()
             .and_then(Effort::parse)
             .unwrap_or(Effort::Default),
+        shell: v["shell"].as_str().map(str::to_owned),
     })
 }
 
 fn choice_json(c: &Choice) -> Value {
-    serde_json::json!({"provider": c.provider, "model": c.model, "effort": c.effort.as_str()})
+    let mut out =
+        serde_json::json!({"provider": c.provider, "model": c.model, "effort": c.effort.as_str()});
+    if let Some(shell) = &c.shell {
+        out["shell"] = Value::String(shell.clone());
+    }
+    out
 }
 
 fn choices_from(json: &str) -> Result<HashMap<String, Choice>, String> {
@@ -2750,6 +2759,7 @@ impl Session {
                 .cloned()
                 .unwrap_or_else(|| provider.default_model().to_owned()),
             effort,
+            shell: None,
         };
         let mut this = Self {
             db,
@@ -2758,6 +2768,7 @@ impl Session {
             provider,
             models,
             effort,
+            agent_profile: None,
             efforts,
             cursor_params,
             bot_ai,
@@ -6150,6 +6161,10 @@ impl Session {
             provider: self.provider.as_str().to_owned(),
             model: self.model().to_owned(),
             effort: self.effort,
+            shell: self
+                .agent_profile
+                .clone()
+                .filter(|_| self.provider.is_agent()),
         }
     }
 
@@ -6193,6 +6208,11 @@ impl Session {
             provider: provider.as_str().to_owned(),
             model,
             effort,
+            shell: if provider.is_agent() && provider == self.provider {
+                self.agent_profile.clone()
+            } else {
+                None
+            },
         }
     }
 
@@ -6208,6 +6228,9 @@ impl Session {
         }
         if !provider.supports_effort() {
             choice.effort = Effort::Default;
+        }
+        if !provider.is_agent() {
+            choice.shell = None;
         }
         Some(choice)
     }
@@ -6306,7 +6329,7 @@ impl Session {
         if self.choice() == *choice {
             return;
         }
-        let moved = self.provider != provider;
+        let moved = self.provider != provider || self.agent_profile != choice.shell;
         self.provider = provider;
         self.models.insert(provider, choice.model.clone());
         self.effort = if provider.supports_effort() {
@@ -6314,6 +6337,7 @@ impl Session {
         } else {
             Effort::Default
         };
+        self.agent_profile = choice.shell.clone().filter(|_| provider.is_agent());
         if moved {
             self.listed.clear();
             self.restore_listed();
@@ -8766,6 +8790,27 @@ impl Session {
         }
     }
 
+    pub fn set_agent_profile(&mut self, id: Option<&str>, cx: &mut Context<Self>) {
+        if self.ask_owner(cx, || Cmd::SetAgentProfile {
+            id: id.map(str::to_owned),
+        }) {
+            return;
+        }
+        if self.agent_profile.as_deref() == id {
+            return;
+        }
+        self.agent_profile = id.map(str::to_owned);
+        self.listed.clear();
+        self.listed_fresh = false;
+        self.catalog_fresh = false;
+        self.remember(cx);
+        cx.notify();
+    }
+
+    pub fn agent_shell(&self, cx: &App) -> malakt_ai::shell::Shell {
+        crate::term::profile_shell(self.agent_profile.as_deref(), cx)
+    }
+
     pub fn set_effort(&mut self, effort: Effort, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::SetEffort { effort }) {
             return;
@@ -9224,6 +9269,7 @@ impl Session {
             return;
         }
         let (config, provider) = (self.config.clone(), self.provider);
+        let shell = self.agent_shell(cx);
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -9243,10 +9289,11 @@ impl Session {
                         return Ok::<_, String>((models, Some(catalog)));
                     }
                     if let Some(compat) = provider.compat().filter(|c| c.is_agent()) {
-                        let spec = malakt_ai::acp::spec(compat.name, compat.base, &acp_dir()?)?;
+                        let launch =
+                            malakt_ai::acp::launch(compat.name, compat.base, &acp_dir()?, &shell)?;
                         let catalog = malakt_ai::acp::list_models(
                             compat.name,
-                            &spec,
+                            &launch,
                             malakt_ai::acp::MODELS_WAIT,
                         )?;
                         let models = catalog
@@ -12248,12 +12295,20 @@ impl Session {
                 return Err(format!("{} に渡す文章を作れませんでした", compat.name));
             };
             let chars = prompt.chars().count();
-            let mut spec = malakt_ai::acp::spec(compat.name, compat.base, &acp_dir()?)?;
-            let cwd = spec.cwd.clone().unwrap_or_else(std::env::temp_dir);
+            let (shell, shown) = this
+                .update(cx, |s, cx| {
+                    (
+                        s.agent_shell(cx),
+                        crate::term::profile_label(s.agent_profile.as_deref(), cx),
+                    )
+                })
+                .map_err(gone)?;
+            let launch = malakt_ai::acp::launch(compat.name, compat.base, &acp_dir()?, &shell)?;
             let mut turn =
-                malakt_ai::acp::Turn::reply(compat.name, &cwd, prompt, model, effort.wire());
+                malakt_ai::acp::Turn::reply(compat.name, &launch.dir, prompt, model, effort.wire());
+            let mut spec = launch.spec;
             spec.stdin = Some(turn.opening());
-            spec.display = format!("{} （会話 {chars} 文字）", compat.base);
+            spec.display = format!("{} （{shown}、会話 {chars} 文字）", compat.base);
             if show {
                 this.reach(cx, false, |s, cx| {
                     if s.streaming.take().is_some() {

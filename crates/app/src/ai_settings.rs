@@ -10,6 +10,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use malakt_ai::keys::Source;
 use malakt_ai::{Effort, Provider};
+use std::rc::Rc;
 
 use crate::ai::{self, GithubAccount, KeyState, Session, Watch, WATCH_MINUTES};
 use crate::ai_pick::{AiPicker, Kind, PickerEvent};
@@ -151,6 +152,7 @@ pub enum AiRow {
     Server,
     Model,
     Effort,
+    AgentShell,
     Coordinator,
     ChatGpt,
     UsageShell,
@@ -175,7 +177,7 @@ pub enum AiRow {
 }
 
 impl AiRow {
-    pub const ALL: [AiRow; 27] = [
+    pub const ALL: [AiRow; 28] = [
         AiRow::Bots,
         AiRow::Service,
         AiRow::Custom,
@@ -185,6 +187,7 @@ impl AiRow {
         AiRow::Key,
         AiRow::Model,
         AiRow::Effort,
+        AiRow::AgentShell,
         AiRow::Coordinator,
         AiRow::AutoRun,
         AiRow::Arrange,
@@ -213,6 +216,7 @@ impl AiRow {
             | AiRow::Server
             | AiRow::Model
             | AiRow::Effort
+            | AiRow::AgentShell
             | AiRow::Coordinator
             | AiRow::ChatGpt
             | AiRow::UsageShell
@@ -243,6 +247,7 @@ impl AiRow {
             AiRow::Server => "サーバー",
             AiRow::Model => "モデル",
             AiRow::Effort => "考える深さ",
+            AiRow::AgentShell => "シェル",
             AiRow::Coordinator => "振り分けのモデル",
             AiRow::ChatGpt => "ChatGPT アカウント",
             AiRow::UsageShell => "使用量のシェル",
@@ -287,6 +292,7 @@ impl AiRow {
             }
             AiRow::Shell => "AI のコマンドを動かすシェル",
             AiRow::UsageShell => "使用量を読む codex を動かすシェル",
+            AiRow::AgentShell => "ACP エージェントを起動するシェル",
             AiRow::Account => "gh でログインしているアカウント",
             AiRow::Watch => {
                 "タスクの issue・プルリクエストに進展があれば、AI がタスクにコメントする"
@@ -310,6 +316,7 @@ impl AiRow {
             }
             AiRow::Model => "AI",
             AiRow::Effort => "AI 考える",
+            AiRow::AgentShell => "AI ACP エージェント シェル ターミナル プロファイル WSL PowerShell",
             AiRow::ChatGpt => "AI ChatGPT OpenAI サインイン ログイン プラン SSO",
             AiRow::Key => "AI キー 鍵",
             AiRow::Shell => "ターミナル シェル",
@@ -359,6 +366,7 @@ impl AiRow {
                 | AiRow::Custom
                 | AiRow::Model
                 | AiRow::Effort
+                | AiRow::AgentShell
                 | AiRow::Key
                 | AiRow::ChatGpt
         )
@@ -373,6 +381,7 @@ impl AiRow {
             AiRow::Coordinator => !session.provider.runs_cli(),
             AiRow::ChatGpt => pick.provider == Provider::ChatGpt,
             AiRow::UsageShell => pick.on_chatgpt_plan(),
+            AiRow::AgentShell => pick.provider.is_agent(),
             AiRow::Key => pick.provider != Provider::ChatGpt && !pick.provider.is_agent(),
             AiRow::WatchMinutes | AiRow::WatchInstruction => session.watch.enabled,
             AiRow::CatchOs => crate::catch::shared(cx).read(cx).supported,
@@ -1488,6 +1497,7 @@ impl AiSettings {
             ),
             AiRow::Shell => self.shell_choice(cx).into_any_element(),
             AiRow::UsageShell => self.usage_shell_choice(cx).into_any_element(),
+            AiRow::AgentShell => self.agent_shell_choice(cx).into_any_element(),
             AiRow::Account => {
                 let (account, signed_in): (SharedString, bool) = match session.github() {
                     GithubAccount::Login(login) => (format!("@{login}").into(), true),
@@ -1749,7 +1759,34 @@ impl AiSettings {
             standard,
             shown,
             "標準に戻す",
-            |id, cx| crate::term::shared(cx).update(cx, |terms, cx| terms.set_ai_profile(id, cx)),
+            Rc::new(|id, cx| {
+                crate::term::shared(cx).update(cx, |terms, cx| terms.set_ai_profile(id, cx))
+            }),
+            cx,
+        )
+    }
+
+    fn agent_shell_choice(&self, cx: &mut Context<Self>) -> Div {
+        let chosen = self.pick.read(cx).agent_profile.clone();
+        let follow = crate::term::shell_choices(cx)
+            .into_iter()
+            .next()
+            .map(|(label, _)| label)
+            .unwrap_or_default();
+        let shown = match chosen {
+            Some(_) => crate::term::profile_label(chosen.as_deref(), cx),
+            None => follow.clone(),
+        };
+        let pick = self.pick.downgrade();
+        profile_choice(
+            "agent-shell-choice",
+            chosen,
+            follow,
+            shown,
+            "AI のタブと同じにする",
+            Rc::new(move |id, cx| {
+                let _ = pick.update(cx, |s, cx| s.set_agent_profile(id, cx));
+            }),
             cx,
         )
     }
@@ -1768,9 +1805,9 @@ impl AiSettings {
             follow,
             shown,
             "AI のタブと同じにする",
-            |id, cx| {
+            Rc::new(|id, cx| {
                 crate::term::shared(cx).update(cx, |terms, cx| terms.set_usage_profile(id, cx))
-            },
+            }),
             cx,
         )
     }
@@ -1821,13 +1858,15 @@ impl Render for AiSettings {
     }
 }
 
+type SetProfile = Rc<dyn Fn(Option<&str>, &mut App)>;
+
 fn profile_choice(
     id: &'static str,
     chosen: Option<String>,
     unset: String,
     shown: String,
     reset_tip: &'static str,
-    set: fn(Option<&str>, &mut App),
+    set: SetProfile,
     cx: &mut Context<AiSettings>,
 ) -> Div {
     let terms = crate::term::shared(cx).read(cx);
@@ -1861,15 +1900,19 @@ fn profile_choice(
                 )
                 .child(app_icon("chevron-down").small().text_color(muted)),
         )
-        .pop_menu(move |mut menu, _, _| {
-            for (label, checked, id) in options.iter().cloned() {
-                menu = menu.item(
-                    PopupMenuItem::new(label)
-                        .checked(checked)
-                        .on_click(move |_, _, cx| set(id.as_deref(), cx)),
-                );
+        .pop_menu({
+            let set = set.clone();
+            move |mut menu, _, _| {
+                for (label, checked, id) in options.iter().cloned() {
+                    let set = set.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(label)
+                            .checked(checked)
+                            .on_click(move |_, _, cx| set(id.as_deref(), cx)),
+                    );
+                }
+                menu
             }
-            menu
         });
     row()
         .gap_1()

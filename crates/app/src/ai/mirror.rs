@@ -176,6 +176,9 @@ pub enum Cmd {
     SetEffort {
         effort: Effort,
     },
+    SetAgentProfile {
+        id: Option<String>,
+    },
     SetCursorParam {
         id: String,
         value: String,
@@ -382,6 +385,7 @@ macro_rules! plain_fields {
         $m!(
             provider,
             effort,
+            agent_profile,
             efforts,
             cursor_params,
             bot_ai,
@@ -971,6 +975,7 @@ impl ipc::Shared for Session {
             Cmd::SetChatsShown { shown } => self.set_chats_shown(shown, cx),
             Cmd::SetCoordinator { model } => self.set_coordinator(model.as_deref(), cx),
             Cmd::SetEffort { effort } => self.set_effort(effort, cx),
+            Cmd::SetAgentProfile { id } => self.set_agent_profile(id.as_deref(), cx),
             Cmd::SetCursorParam { id, value } => self.set_cursor_param(&id, &value, cx),
             Cmd::SetLocalUrl { url } => self.set_local_url(&url, cx),
             Cmd::SetModel { model } => self.set_model(&model, cx),

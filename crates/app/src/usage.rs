@@ -739,7 +739,22 @@ fn source_of(key: &KeyState) -> Option<Source> {
     }
 }
 
-fn context_pill(context: ContextSize, cx: &App) -> AnyElement {
+pub const SHELL_LABEL: &str = "シェル";
+
+fn shell_line(shell: &str, cx: &App) -> impl IntoElement {
+    line(
+        SHELL_LABEL,
+        div()
+            .text_color(cx.theme().foreground)
+            .child(shell.to_owned()),
+        cx,
+    )
+    .id("ai-context-shell")
+    .aria_label(format!("{SHELL_LABEL} {shell}"))
+    .test_support()
+}
+
+fn context_pill(context: ContextSize, shell: Option<String>, cx: &App) -> AnyElement {
     let text = context.text();
     let label = format!("{CONTEXT_LABEL} {text}");
     gpui_kit::component::popover::Popover::new("ai-context-menu")
@@ -769,7 +784,11 @@ fn context_pill(context: ContextSize, cx: &App) -> AnyElement {
             div()
                 .px_4()
                 .py_3()
+                .flex()
+                .flex_col()
+                .gap_3()
                 .child(context_gauge(&context, cx))
+                .when_some(shell.as_deref(), |d, shell| d.child(shell_line(shell, cx)))
                 .into_any_element()
         })
         .into_any_element()
@@ -874,12 +893,13 @@ pub fn pill(
     provider: Provider,
     key: &KeyState,
     context: Option<ContextSize>,
+    shell: Option<String>,
     cx: &mut App,
 ) -> Option<AnyElement> {
     let source = source_of(key);
     let billing = billing(provider);
     if source.is_none() || billing == Billing::Free {
-        return context.map(|context| context_pill(context, cx));
+        return context.map(|context| context_pill(context, shell, cx));
     }
     let usage = present(cx)?;
     let started = usage.read(cx).started(billing);
