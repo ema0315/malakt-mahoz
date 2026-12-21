@@ -70,6 +70,25 @@ fun ThemeStrip(values:MutableMap<String,String>,options:List<JSONObject>) {
             }
         }
     }
+    val saved=options.filter { it.text("id").startsWith("saved-") }
+    if(saved.isNotEmpty()) {
+        var expanded by remember {mutableStateOf(false)}
+        TextButton(onClick={expanded=!expanded}) {Text(if(expanded)"管理を閉じる" else "保存したテーマを管理")}
+        if(expanded) saved.forEach { option ->
+            val name=option.text("name")
+            val rename="rename."+option.text("id")
+            val remove="remove."+option.text("id")
+            if(remove in values) {
+                Text("保存時に削除　"+name)
+                TextButton(onClick={values.remove(remove)}) {Text("削除を取り消す")}
+            } else {
+                OutlinedTextField(values[rename] ?: name,{
+                    if(it==name) values.remove(rename) else values[rename]=it
+                },label={Text("テーマの名前")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                TextButton(onClick={values[remove]=name}) {Text("削除する",color=MaterialTheme.colorScheme.error)}
+            }
+        }
+    }
 }
 
 @Composable

@@ -500,7 +500,7 @@ impl Action {
                 kind,
                 id,
                 original,
-                values,
+                mut values,
             } => lock::write_while_unlocked(s, |s| {
                 if kind == Kind::Stats {
                     return Err(invalid("統計は読み取り専用です"));
@@ -510,6 +510,9 @@ impl Action {
                     && current.values != original
                 {
                     return Err(invalid("別の場所で変更されました。開き直してください"));
+                }
+                if kind == Kind::Settings {
+                    appearance::save_presets(s, &mut values, &current.values)?;
                 }
                 if current.values.keys().ne(values.keys()) {
                     return Err(invalid("項目が変わりました。開き直してください"));

@@ -15,6 +15,10 @@ struct SettingsScreen: View {
     @State private var discard = false
     @State private var note = ""
     @State private var confirmClear = false
+    @State private var removalTarget: String?
+    private var removals:[String] {
+        values.filter { $0.key.hasPrefix("remove.saved-") }.values.sorted()
+    }
     @State private var target: String?
     private var path:[String] { m.settingsPath }
     @State private var lockEnabled = false
@@ -24,7 +28,11 @@ struct SettingsScreen: View {
     private var groups: [Record] { pages.flatMap { $0.rows("sections") } }
     private var changed: Bool { values != edit.values || connection != (original ?? AIConnection()) }
 
-    private func save(_ action:String? = nil) {
+    private func save(_ action:String? = nil, approvedRemoval:Bool = false) {
+        if !approvedRemoval && !removals.isEmpty {
+            removalTarget = action ?? ""
+            return
+        }
         do {
             if connection != (original ?? AIConnection()) {
                 guard storageWarning.isEmpty else { throw Failure(message:storageWarning) }
@@ -194,8 +202,8 @@ struct SettingsScreen: View {
                 Text((m.profiles[m.profile] ?? "")+"  /  "+group.text("name")).font(.caption).foregroundStyle(.secondary)
                 if key == "AiBehavior" { Text("自動処理を有効にすると、新しいタスクやコメント、メイン bot の指示と該当する AI ルールを設定した接続先へ送ります。").font(.footnote) }
                 if key == "AiCatch" { Text("保存後に「最近の通知」で取得します。このアプリの通知を取得できます。他のアプリの通知は本文を貼り付けてください。パターンに合うものだけを保存します。AI に送る前に下書きを確認できます。").font(.footnote) }
-                if key == "AiGithub" { Text("定期チェックはアプリの使用中に実行します。AI への指示を入力すると、新着の件名とリポジトリ名、指示と適用ルールを設定した AI に送ります。").font(.footnote) }
-                if key == "AiBehavior" { Text("オート実行では、実行時刻を過ぎたルーティンの指示をアプリの使用中に送信します。").font(.footnote) }
+                if key == "AiGithub" { Text("定期チェックはアプリの使用中と、バックグラウンドの自動処理が許可されたときに実行します。AI への指示を入力すると、新着の件名とリポジトリ名、指示と適用ルールを設定した AI に送ります。").font(.footnote) }
+                if key == "AiBehavior" { Text("オート実行では、アプリの使用中やバックグラウンド処理の実行時に、予定時刻を過ぎたルーティンの指示を送信します。").font(.footnote) }
                 if key == "NewWorkspace" { Text("アイコンの自動選択では、新しいワークスペースの名前を設定した AI に送ります。").font(.footnote) }
                 if key == "Lock" { Text("ロックをオンにすると、起動時、プロファイル切り替え時、バックグラウンドに移ったときにロックします。端末の生体認証またはパスコードで解除できます。").font(.footnote) }
                 if !note.isEmpty { Text(note) }
@@ -246,6 +254,12 @@ struct SettingsScreen: View {
                 connection = saved ?? AIConnection()
                 storageWarning = ""
             } catch { storageWarning = "キーチェーンを開けません。端末のロック解除と署名の設定を確認してください。会話画面の一時入力は利用できます。" }
+        }
+        .alert("保存したテーマを削除しますか？",isPresented:Binding(get:{removalTarget != nil},set:{if !$0 {removalTarget=nil}}),presenting:removalTarget) { destination in
+            Button("削除して保存",role:.destructive) { save(destination.isEmpty ? nil : destination,approvedRemoval:true) }
+            Button("キャンセル",role:.cancel) {}
+        } message: { _ in
+            Text(removals.joined(separator:"、")+" を削除します。現在の配色は引き続き使えます。")
         }
         .confirmationDialog("未保存の変更があります",isPresented:$discard) {
             Button("保存して閉じる") { save() }

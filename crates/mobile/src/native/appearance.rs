@@ -250,24 +250,70 @@ pub(super) fn field(s: &Store, form: &mut Form) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
-    let changed = |id: &str| v[id] != old[id];
-    let name = v["presetName"].trim();
-    if !name.is_empty() {
-        let mut presets: Vec<Value> = serde_json::from_str(&old["savedThemes"])
-            .map_err(|_| invalid("保存したテーマを読めません"))?;
-        if presets.iter().any(|p| p["name"] == name) || THEMES.iter().any(|t| t.name == name) {
-            return Err(invalid(
-                "同じ名前のテーマがあります。別の名前で保存してください",
-            ));
+pub(super) fn save_presets(s: &mut Store, v: &mut Values, old: &Values) -> Result<()> {
+    let name = v.get("presetName").map_or("", |x| x.trim()).to_owned();
+    let editing = v
+        .keys()
+        .any(|key| key.starts_with("rename.saved-") || key.starts_with("remove.saved-"));
+    if name.is_empty() && !editing {
+        return Ok(());
+    }
+    let entries: Vec<Value> = serde_json::from_str(&old["savedThemes"])
+        .map_err(|_| invalid("保存したテーマを読めません"))?;
+    let mut presets = Vec::new();
+    let mut changed_names = vec![];
+    for (index, mut entry) in entries.into_iter().enumerate() {
+        let rename = v.remove(&format!("rename.saved-{index}"));
+        if let Some(expected) = v.remove(&format!("remove.saved-{index}")) {
+            if entry["name"] != expected {
+                return Err(invalid("削除するテーマを確認してください"));
+            }
+            continue;
         }
+        if let Some(new_name) = rename {
+            let next = new_name.trim();
+            if next.is_empty() || !entry["name"].is_string() {
+                return Err(invalid("テーマの名前を入力してください"));
+            }
+            if entry["name"] != next {
+                entry["name"] = json!(next);
+                changed_names.push(presets.len());
+            }
+        }
+        presets.push(entry);
+    }
+    if old.keys().ne(v.keys()) {
+        return Err(invalid("項目が変わりました。開き直してください"));
+    }
+    if !name.is_empty() {
+        changed_names.push(presets.len());
         let text = |id: &str| super::optional(v[id].trim());
         presets.push(json!({"name":name,"mode":v["theme"],"scene":text("Scene"),"fonts":text("Font").into_iter().collect::<Vec<_>>(),
             "accent":text("Accent"),"light":text("Light"),"dark":text("Dark"),"clear":v["Clear"].parse::<u8>().unwrap_or(40),
             "blur":v["Blur"].parse::<u8>().unwrap_or(30),"density":v["density"],"feel":text("Feel"),
             "cards":v["Cards"]=="true","floating":v["Float"]=="true"}));
-        s.set_setting("presets", Some(&json!(presets).to_string()))?;
     }
+    for index in changed_names {
+        let name = presets[index]["name"].as_str().unwrap_or_default();
+        if presets
+            .iter()
+            .enumerate()
+            .any(|(i, p)| i != index && p["name"] == name)
+            || name == "カスタム"
+            || THEMES.iter().any(|t| t.name == name)
+        {
+            return Err(invalid(
+                "同じ名前のテーマがあります。別の名前で保存してください",
+            ));
+        }
+    }
+    let saved = (!presets.is_empty()).then(|| json!(presets).to_string());
+    s.set_setting("presets", saved.as_deref())?;
+    Ok(())
+}
+
+pub(super) fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
+    let changed = |id: &str| v[id] != old[id];
     if changed("preset") && !v["preset"].starts_with("saved-") {
         let theme = THEMES
             .iter()

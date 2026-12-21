@@ -313,6 +313,35 @@ class NativeTest {
             ui.onNodeWithTag("settings-list").performScrollToNode(hasTestTag("setting-"+id))
             tap("setting-"+id)
         }
+        fun openThemes() {
+            openSetting("Appearance")
+            openSetting("Theme")
+        }
+        openThemes()
+        ui.runOnIdle { model.editorValues["presetName"]="f8x2kw" }
+        ui.onNodeWithText("保存").performClick()
+        ready()
+        tap("settings")
+        openThemes()
+        ui.onNodeWithText("保存したテーマを管理").performScrollTo().performClick()
+        ui.onNodeWithText("削除する").performScrollTo().performClick()
+        ui.onNodeWithText("削除を取り消す").performScrollTo().performClick()
+        ui.runOnIdle {
+            assertFalse(model.editorValues.containsKey("remove.saved-0"))
+            model.editorValues["rename.saved-0"]="pv73tq"
+        }
+        ui.onNodeWithText("保存").performClick()
+        ready()
+        tap("settings")
+        openThemes()
+        ui.onNodeWithText("保存したテーマを管理").performScrollTo().performClick()
+        ui.onNodeWithText("削除する").performScrollTo().performClick()
+        ui.onNodeWithText("保存時に削除　pv73tq").assertExists()
+        ui.onNodeWithText("保存").performClick()
+        ui.onNodeWithText("削除して保存").performClick()
+        ready()
+        tap("settings")
+        ui.runOnIdle {assertEquals("[]",model.editorValues["savedThemes"])}
         openSetting("Ai")
         openSetting("AiBots")
         ui.onNodeWithText("bot を追加・編集・会話").assertExists()

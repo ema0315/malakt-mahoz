@@ -238,6 +238,14 @@ enum NavigationTest {
         m.edit("settings")
         await idle()
         await expect("more",title:"設定")
+        await save(["presetName":"q8g4vh"])
+        m.edit("settings")
+        await idle()
+        guard let entry=m.form, entry.values["savedThemes"]?.contains("q8g4vh")==true else {fail()}
+        await save(["rename.saved-0":"s6r2wm"])
+        m.edit("settings")
+        await idle()
+        guard let renamed=m.form,renamed.values["savedThemes"]?.contains("s6r2wm")==true else {fail()}
         await capture("06")
         let pages = m.form?.source.rows("pages") ?? []
         guard pages.count == 11, pages.flatMap({$0.rows("sections")}).count == 34,
@@ -260,7 +268,12 @@ enum NavigationTest {
             }
         }
         m.settingsPath = []
-        await save(["theme":"light","preset":"sky"])
+        await save(["theme":"light","preset":"sky","remove.saved-0":"s6r2wm"])
+        m.edit("settings")
+        await idle()
+        guard m.form?.values["savedThemes"]=="[]" else {fail()}
+        m.form=nil
+        await expect("more")
         guard m.home.record("appearance").text("scene") == "sky", UIImage(named:"sky-light.jpg") != nil else {fail()}
         m.page = "タイマー"
         await capture("07")

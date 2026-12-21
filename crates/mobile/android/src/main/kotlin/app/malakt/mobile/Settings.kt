@@ -36,6 +36,8 @@ fun Settings(m:Mobile, source:JSONObject) {
     var ready by remember {mutableStateOf(false)}
     var remove by remember {mutableStateOf(false)}
     var pending by remember {mutableStateOf<String?>(null)}
+    var removalTarget by remember(source) {mutableStateOf<String?>(null)}
+    val removals=values.filterKeys { it.startsWith("remove.saved-") }.values.sorted()
     val connection=config ?: Connection()
     val changed=config!=original || values.any { (key,value) -> source.getJSONObject("values").text(key)!=value }
     LaunchedEffect(source) {
@@ -57,7 +59,11 @@ fun Settings(m:Mobile, source:JSONObject) {
         }
     }
     fun visit(target:String) { if(changed) pending=target else go(target) }
-    fun save(target:String="") {
+    fun save(target:String="",approvedRemoval:Boolean=false) {
+        if(!approvedRemoval && removals.isNotEmpty()) {
+            removalTarget=target
+            return
+        }
         try {
             if(config==null && (values["AiArrange"]=="true" || values["AiTrack"]=="true")) error("設定 → AI → モデル で接続先を登録してください")
             if(config!=original) {
@@ -78,6 +84,12 @@ fun Settings(m:Mobile, source:JSONObject) {
     if(remove) AlertDialog(onDismissRequest={remove=false},title={Text("接続と API キーを削除しますか？")},
         confirmButton={TextButton(onClick={remove=false;config=null;values["AiArrange"]="false";values["AiTrack"]="false"}) {Text("保存時に削除")}},
         dismissButton={TextButton(onClick={remove=false}) {Text("キャンセル")}})
+    removalTarget?.let {target ->
+        AlertDialog(onDismissRequest={removalTarget=null},title={Text("保存したテーマを削除しますか？")},
+            text={Text(removals.joinToString("、")+" を削除します。現在の配色は引き続き使えます。")},
+            confirmButton={TextButton(onClick={removalTarget=null;save(target,true)}) {Text("削除して保存",color=MaterialTheme.colorScheme.error)}},
+            dismissButton={TextButton(onClick={removalTarget=null}) {Text("キャンセル")}})
+    }
     pending?.let {target ->
         AlertDialog(onDismissRequest={pending=null},title={Text("未保存の変更があります")},
             confirmButton={Button(onClick={pending=null;save(target)}) {Text("保存して続ける")}},
@@ -124,9 +136,9 @@ fun Settings(m:Mobile, source:JSONObject) {
                             }
                             "Backdrop" -> item {PhotoSetting(m)}
                             "AiCatch" -> item {Text("OS の通知は、アクセスを許可して「最近の通知」で取得したときに読み取ります。ルールに合うものだけを保存します。AI に送る前に下書きを確認できます。")}
-                            "AiGithub" -> item {Text("定期チェックはアプリの使用中に実行します。AI への指示を入力すると、新着の件名とリポジトリ名、指示と適用ルールを設定した AI に送ります。")}
+                            "AiGithub" -> item {Text("定期チェックはアプリの使用中と、バックグラウンドの自動処理が許可されたときに実行します。AI への指示を入力すると、新着の件名とリポジトリ名、指示と適用ルールを設定した AI に送ります。")}
                             "NewWorkspace" -> item {Text("アイコンの自動選択では、新しいワークスペースの名前を設定した AI に送ります。")}
-                            "AiBehavior" -> item {Text("オート実行では、実行時刻を過ぎたルーティンの指示をアプリの使用中に送信します。自動処理を有効にすると、新しいタスクやコメント、メイン bot の指示と該当する AI ルールを設定した接続先へ送ります。")}
+                            "AiBehavior" -> item {Text("オート実行では、アプリの使用中やバックグラウンド処理の実行時に、予定時刻を過ぎたルーティンの指示を送信します。自動処理を有効にすると、新しいタスクやコメント、メイン bot の指示と該当する AI ルールを設定した接続先へ送ります。")}
                             "AiModel" -> item {
                                 Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
                                     val providers=source.rows("services").associate {it.text("url") to it.text("name")}

@@ -101,6 +101,37 @@ struct ThemeStrip: View {
                 }
             }.padding(2)
         }
+        let saved = options.filter { $0.text("id").hasPrefix("saved-") }
+        if !saved.isEmpty {
+            DisclosureGroup("保存したテーマを管理") {
+                ForEach(saved,id:\.selfID) { item in
+                    SavedThemeRow(item:item,values:$values)
+                }
+            }
+        }
+    }
+}
+
+private struct SavedThemeRow: View {
+    let item: Record
+    @Binding var values: [String:String]
+
+    var body: some View {
+        let name = item.text("name")
+        let rename = "rename."+item.selfID
+        let remove = "remove."+item.selfID
+        VStack(alignment:.leading,spacing:6) {
+            if values[remove] == nil {
+                TextField("テーマの名前",text:Binding(
+                    get:{ values[rename] ?? name },
+                    set:{ values[rename] = $0 == name ? nil : $0 }
+                )).textFieldStyle(.roundedBorder)
+                Button("削除する",role:.destructive) { values[remove] = name }
+            } else {
+                Text("保存時に削除　"+name)
+                Button("削除を取り消す") { values[remove] = nil }
+            }
+        }.padding(.vertical,4).buttonStyle(.borderless)
     }
 }
 

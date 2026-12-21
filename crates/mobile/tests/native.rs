@@ -1169,3 +1169,64 @@ fn mobile_completion_ticket_checks_task_and_writes_the_report_once() {
     assert_eq!(db.comments(&task).unwrap().len(), 1);
     assert_eq!(db.task(&task).unwrap().status, Status::Completed);
 }
+
+#[test]
+fn saved_theme_edits_preserve_the_active_palette_and_require_the_original_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("g7kb3q");
+    let mut m = Client::open(&path).unwrap();
+    for name in ["kr5z8q", "t2mp7j"] {
+        save(
+            &mut m,
+            "settings",
+            None,
+            json!({"presetName":name,"Accent":"#3727AA"}),
+        );
+    }
+    let previous = send(&mut m, json!({"action":"edit","kind":"settings"}));
+    let reject = |m: &mut Client, change: Value| {
+        let mut v = previous["values"].clone();
+        for (k, x) in change.as_object().unwrap() {
+            v[k] = x.clone();
+        }
+        let req = json!({"op":"native","action":"save","kind":"settings","original":previous["values"],"values":v});
+        let answer: Value = serde_json::from_str(&m.call(&req.to_string())).unwrap();
+        assert!(answer["error"].is_string(), "{change}");
+    };
+    reject(&mut m, json!({"rename.saved-0":" t2mp7j "}));
+    reject(&mut m, json!({"rename.saved-0":""}));
+    reject(
+        &mut m,
+        json!({"rename.saved-1":previous["pages"][0]["sections"][0]["rows"][0]["choices"][0]["name"]}),
+    );
+    reject(
+        &mut m,
+        json!({"rename.saved-0":malakt_core::appearance::THEMES[0].name}),
+    );
+    reject(&mut m, json!({"remove.saved-0":"t2mp7j"}));
+    reject(&mut m, json!({"remove.saved-7":"kr5z8q"}));
+    reject(&mut m, json!({"remove.saved-0":"kr5z8q","Accent":"z8y7j3"}));
+    let before = send(&mut m, json!({"action":"home"}))["appearance"].clone();
+    save(
+        &mut m,
+        "settings",
+        None,
+        json!({"remove.saved-0":"kr5z8q","rename.saved-1":" m93vjk "}),
+    );
+    reject(&mut m, json!({"remove.saved-0":"kr5z8q"}));
+    drop(m);
+    let mut m = Client::open(&path).unwrap();
+    let updated = send(&mut m, json!({"action":"edit","kind":"settings"}));
+    let list: Vec<Value> =
+        serde_json::from_str(updated["values"]["savedThemes"].as_str().unwrap()).unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0]["name"], "m93vjk");
+    assert_eq!(list[0]["accent"], "#3727AA");
+    save(&mut m, "settings", None, json!({"remove.saved-0":"m93vjk"}));
+    assert_eq!(send(&mut m, json!({"action":"home"}))["appearance"], before);
+    assert!(Store::open(path)
+        .unwrap()
+        .setting("presets")
+        .unwrap()
+        .is_none());
+}
