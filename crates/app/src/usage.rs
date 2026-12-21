@@ -46,6 +46,9 @@ pub enum Plan {
     ChatGpt,
     Cursor,
     Go,
+    Codex,
+    ClaudeCode,
+    GrokBuild,
 }
 
 const RECORDED_NOTE: &str = "usage.recorded";
@@ -56,14 +59,28 @@ const ASK_RETRY: &str = "retry";
 const ASK_OPENED: &str = "opened";
 
 impl Plan {
-    const ALL: [Plan; 3] = [Plan::ChatGpt, Plan::Cursor, Plan::Go];
+    const ALL: [Plan; 6] = [
+        Plan::ChatGpt,
+        Plan::Cursor,
+        Plan::Go,
+        Plan::Codex,
+        Plan::ClaudeCode,
+        Plan::GrokBuild,
+    ];
 
     fn name(self) -> &'static str {
         match self {
             Plan::ChatGpt => "chatgpt",
             Plan::Cursor => "cursor",
             Plan::Go => "go",
+            Plan::Codex => "codex",
+            Plan::ClaudeCode => "claude-code",
+            Plan::GrokBuild => "grok-build",
         }
+    }
+
+    pub fn runs_agent(self) -> bool {
+        matches!(self, Plan::Codex | Plan::ClaudeCode | Plan::GrokBuild)
     }
 
     fn named(name: &str) -> Option<Plan> {
@@ -75,8 +92,23 @@ impl Plan {
             Plan::ChatGpt => Provider::ChatGpt,
             Plan::Cursor => Provider::Cursor,
             Plan::Go => Provider::OpenCodeGo,
+            Plan::Codex => agent(CODEX_AGENT),
+            Plan::ClaudeCode => agent(CLAUDE_AGENT),
+            Plan::GrokBuild => agent(GROK_AGENT),
         }
     }
+}
+
+const CODEX_AGENT: &str = "acp-codex";
+const CLAUDE_AGENT: &str = "acp-claude";
+const CURSOR_AGENT: &str = "acp-cursor";
+const GROK_AGENT: &str = "acp-grok";
+
+fn agent(id: &str) -> Provider {
+    Provider::ALL
+        .into_iter()
+        .find(|p| p.as_str() == id)
+        .expect("組み込みの ACP エージェント")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,6 +123,10 @@ pub fn billing(provider: Provider) -> Billing {
         Provider::ChatGpt => Billing::Plan(Plan::ChatGpt),
         Provider::Cursor => Billing::Plan(Plan::Cursor),
         Provider::OpenCodeGo => Billing::Plan(Plan::Go),
+        provider if provider.as_str() == CODEX_AGENT => Billing::Plan(Plan::Codex),
+        provider if provider.as_str() == CLAUDE_AGENT => Billing::Plan(Plan::ClaudeCode),
+        provider if provider.as_str() == CURSOR_AGENT => Billing::Plan(Plan::Cursor),
+        provider if provider.as_str() == GROK_AGENT => Billing::Plan(Plan::GrokBuild),
         provider => meter::price_service(provider).map_or(Billing::Free, Billing::Api),
     }
 }
@@ -216,7 +252,18 @@ pub struct Usage {
     prices_error: Option<SharedString>,
     codex_profile: Option<String>,
     _codex_watch: Option<Subscription>,
+    agent_profiles: HashMap<Plan, Option<String>>,
+    credentials: Arc<CredentialsFn>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentShell {
+    pub label: String,
+    pub profile: Option<String>,
+}
+
+pub type CredentialsFn =
+    dyn Fn(&meter::SignIn, &malakt_ai::shell::Shell) -> Result<String, String> + Send + Sync;
 
 struct SharedUsage(Entity<Usage>);
 
@@ -232,6 +279,10 @@ pub fn init(config: AiConfig, cx: &mut App) {
         prices_loading: false,
         prices_error: None,
         codex_profile: None,
+        agent_profiles: HashMap::new(),
+        credentials: Arc::new(|sign_in: &meter::SignIn, shell: &malakt_ai::shell::Shell| {
+            sign_in.read(shell)
+        }),
         _codex_watch: None,
     });
     cx.set_global(SharedUsage(usage));
@@ -280,13 +331,19 @@ pub fn init(config: AiConfig, cx: &mut App) {
                 return;
             }
             let ask = body["ask"].as_str().unwrap_or_default().to_owned();
-            shared(cx).update(cx, |usage, cx| match ask.as_str() {
-                ASK_USED => usage.soon(plan, cx),
-                ASK_RETRY => usage.retry(Billing::Plan(plan), cx),
-                _ => {
-                    usage.opened(Billing::Plan(plan), cx);
-                    if !usage.meter_loading(plan) {
-                        usage.tell(plan, Some(from), cx);
+            let profile = body["profile"].as_str().map(str::to_owned);
+            shared(cx).update(cx, |usage, cx| {
+                if plan.runs_agent() {
+                    usage.agent_profiles.insert(plan, profile);
+                }
+                match ask.as_str() {
+                    ASK_USED => usage.soon(plan, cx),
+                    ASK_RETRY => usage.retry(Billing::Plan(plan), cx),
+                    _ => {
+                        usage.opened(Billing::Plan(plan), cx);
+                        if !usage.meter_loading(plan) {
+                            usage.tell(plan, Some(from), cx);
+                        }
                     }
                 }
             });
@@ -342,6 +399,10 @@ pub fn shared(cx: &App) -> Entity<Usage> {
 
 pub fn present(cx: &App) -> Option<Entity<Usage>> {
     cx.try_global::<SharedUsage>().map(|u| u.0.clone())
+}
+
+pub fn set_claude_credentials(read: Arc<CredentialsFn>, cx: &mut App) {
+    shared(cx).update(cx, |usage, _| usage.credentials = read);
 }
 
 pub fn set_talk(talk: Arc<TalkFn>, cx: &mut App) {
@@ -502,7 +563,11 @@ impl Usage {
             && crate::ipc::send_note(
                 None,
                 ASK_NOTE,
-                serde_json::json!({ "plan": plan.name(), "ask": ask }),
+                serde_json::json!({
+                    "plan": plan.name(),
+                    "ask": ask,
+                    "profile": self.agent_profiles.get(&plan).cloned().flatten(),
+                }),
                 cx,
             )
     }
@@ -528,6 +593,16 @@ impl Usage {
             (None, meter) => serde_json::json!({ "plan": plan.name(), "meter": meter }),
         };
         crate::ipc::send_note(to, METER_NOTE, told, cx);
+    }
+
+    fn use_profile(&mut self, plan: Plan, profile: Option<String>, cx: &mut Context<Self>) {
+        if self.agent_profiles.get(&plan) == Some(&profile) {
+            return;
+        }
+        let known = self.agent_profiles.insert(plan, profile).is_some();
+        if known && self.meters.contains_key(&plan) {
+            self.read(plan, ASK_OPENED, Duration::ZERO, cx);
+        }
     }
 
     fn follow_codex_shell(&mut self, wanted: Option<String>, cx: &mut Context<Self>) {
@@ -588,12 +663,18 @@ impl Usage {
         entry.loading = true;
         cx.notify();
         let (config, talk) = (self.config.clone(), self.talk.clone());
-        let shell = crate::term::usage_shell(cx);
+        let credentials = self.credentials.clone();
+        let shell = if plan.runs_agent() {
+            let profile = self.agent_profiles.get(&plan).cloned().flatten();
+            crate::term::profile_shell(profile.as_deref(), cx)
+        } else {
+            crate::term::usage_shell(cx)
+        };
         cx.spawn(async move |this, cx| {
             let shown = cx.background_executor().timer(shown);
             let read = cx
                 .background_executor()
-                .spawn(async move { read_meter(plan, &config, &shell, &*talk) })
+                .spawn(async move { read_meter(plan, &config, &shell, &*talk, &*credentials) })
                 .await;
             shown.await;
             let _ = this.update(cx, |usage, cx| {
@@ -639,9 +720,19 @@ fn read_meter(
     config: &AiConfig,
     shell: &malakt_ai::shell::Shell,
     talk: &meter::TalkDyn<'_>,
+    credentials: &CredentialsFn,
 ) -> Result<Meter, String> {
     let found = keys::lookup(&*config.keys, plan.provider(), |n| (config.env)(n))?;
     match plan {
+        Plan::Codex => meter::codex(env!("CARGO_PKG_VERSION"), None, shell, talk),
+        Plan::ClaudeCode => {
+            let text = credentials(&meter::CLAUDE_SIGN_IN, shell)?;
+            meter::claude_code(&text, malakt_core::now_ms(), &*config.get)
+        }
+        Plan::GrokBuild => {
+            let text = credentials(&meter::GROK_SIGN_IN, shell)?;
+            meter::grok_build(&text, malakt_core::now_ms() / 1000, &*config.get)
+        }
         Plan::ChatGpt => {
             let email = malakt_ai::chatgpt::Account::load(&*config.keys)?.and_then(|a| a.email);
             meter::codex(env!("CARGO_PKG_VERSION"), email.as_deref(), shell, talk)
@@ -739,7 +830,22 @@ fn source_of(key: &KeyState) -> Option<Source> {
     }
 }
 
-fn context_pill(context: ContextSize, cx: &App) -> AnyElement {
+pub const SHELL_LABEL: &str = "シェル";
+
+fn shell_line(shell: &str, cx: &App) -> impl IntoElement {
+    line(
+        SHELL_LABEL,
+        div()
+            .text_color(cx.theme().foreground)
+            .child(shell.to_owned()),
+        cx,
+    )
+    .id("ai-context-shell")
+    .aria_label(format!("{SHELL_LABEL} {shell}"))
+    .test_support()
+}
+
+fn context_pill(context: ContextSize, shell: Option<String>, cx: &App) -> AnyElement {
     let text = context.text();
     let label = format!("{CONTEXT_LABEL} {text}");
     gpui_kit::component::popover::Popover::new("ai-context-menu")
@@ -769,7 +875,11 @@ fn context_pill(context: ContextSize, cx: &App) -> AnyElement {
             div()
                 .px_4()
                 .py_3()
+                .flex()
+                .flex_col()
+                .gap_3()
                 .child(context_gauge(&context, cx))
+                .when_some(shell.as_deref(), |d, shell| d.child(shell_line(shell, cx)))
                 .into_any_element()
         })
         .into_any_element()
@@ -874,14 +984,24 @@ pub fn pill(
     provider: Provider,
     key: &KeyState,
     context: Option<ContextSize>,
+    agent: Option<AgentShell>,
     cx: &mut App,
 ) -> Option<AnyElement> {
     let source = source_of(key);
     let billing = billing(provider);
+    let shell = agent.as_ref().map(|a| a.label.clone());
     if source.is_none() || billing == Billing::Free {
-        return context.map(|context| context_pill(context, cx));
+        return context.map(|context| context_pill(context, shell, cx));
     }
     let usage = present(cx)?;
+    if let (Billing::Plan(plan), Some(agent)) = (billing, &agent) {
+        let moved =
+            plan.runs_agent() && usage.read(cx).agent_profiles.get(&plan) != Some(&agent.profile);
+        if moved {
+            let (usage, profile) = (usage.clone(), agent.profile.clone());
+            cx.defer(move |cx| usage.update(cx, |u, cx| u.use_profile(plan, profile, cx)));
+        }
+    }
     let started = usage.read(cx).started(billing);
     if !started {
         cx.defer({
@@ -959,7 +1079,9 @@ pub fn pill(
                             )
                             .on_click(|_, _, _| {}),
                     )
-                    .content(move |_, _, cx| panel(provider, billing, context.clone(), cx)),
+                    .content(move |_, _, cx| {
+                        panel(provider, billing, context.clone(), shell.clone(), cx)
+                    }),
             )
             .into_any_element(),
     )
@@ -1148,12 +1270,13 @@ fn panel(
     provider: Provider,
     billing: Billing,
     context: Option<ContextSize>,
+    shell: Option<String>,
     cx: &App,
 ) -> AnyElement {
     let usage = usage_panel(provider, billing, cx);
-    let Some(context) = context else {
+    if context.is_none() && shell.is_none() {
         return usage;
-    };
+    }
     div()
         .flex()
         .flex_col()
@@ -1162,9 +1285,13 @@ fn panel(
             div()
                 .px_4()
                 .py_3()
+                .flex()
+                .flex_col()
+                .gap_3()
                 .border_t_1()
                 .border_color(cx.theme().border)
-                .child(context_gauge(&context, cx)),
+                .when_some(context, |d, context| d.child(context_gauge(&context, cx)))
+                .when_some(shell, |d, shell| d.child(shell_line(&shell, cx))),
         )
         .into_any_element()
 }
@@ -1444,6 +1571,15 @@ mod tests {
         assert_eq!(billing(Provider::OpenAi), Billing::Api("openai"));
         assert_eq!(billing(Provider::Cursor), Billing::Plan(Plan::Cursor));
         assert_eq!(billing(Provider::OpenCodeGo), Billing::Plan(Plan::Go));
+        use super::{agent, CLAUDE_AGENT, CODEX_AGENT, CURSOR_AGENT, GROK_AGENT};
+        assert_eq!(billing(agent(GROK_AGENT)), Billing::Plan(Plan::GrokBuild));
+        assert_eq!(billing(agent(CODEX_AGENT)), Billing::Plan(Plan::Codex));
+        assert_eq!(
+            billing(agent(CLAUDE_AGENT)),
+            Billing::Plan(Plan::ClaudeCode)
+        );
+        assert_eq!(billing(agent(CURSOR_AGENT)), Billing::Plan(Plan::Cursor));
+        assert!(Plan::ALL.iter().all(|p| Plan::named(p.name()) == Some(*p)));
         assert_eq!(billing(Provider::Local), Billing::Free);
         assert!(asks_usage(Provider::OpenCode));
         assert!(!asks_usage(Provider::Claude));

@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 use std::time::Duration;
 
 pub(super) mod acp;
+pub(super) mod agents;
 pub(super) mod layers;
 
 const INDEX: &str = "ai.chats";
@@ -104,6 +105,13 @@ pub(super) fn open(
         })
         .collect::<Vec<_>>();
     let mut fields = Vec::new();
+    let (selected, choices) = match routine {
+        Some(id) => agents::choices(s, "routine", Some(id))?,
+        None => agents::choices(s, "chat", Some(&id))?,
+    };
+    if !choices.is_empty() {
+        fields.push(json!({"input":"choice","id":"acpAgent","name":"この会話の端末内 ACP","choices":choices}));
+    }
     for (key, label, input) in [
         ("endpoint", "接続先（HTTPS / WSS / 端末内 ACP）", "text"),
         ("model", "モデル", "text"),
@@ -139,7 +147,7 @@ pub(super) fn open(
     Ok(
         json!({"kind":"chat","id":id,"bot":bot,"title":actor.name,"look":look(s,&actor),"instructions":actor.instructions,
         "pending":pending(s,&id)?,"routine":routine,"due":due,"workspace":workspace,"rules":rules,"history":items,"notes":notes,"files":[],"fields":fields,
-        "values":{"endpoint":"","model":"","token":"","tools":"false","expanded_read":"false","propose":"false","expanded_write":"false","style":"false","policy":"false","include":"false","message":message}}),
+        "values":{"acpAgent":selected,"endpoint":"","model":"","token":"","tools":"false","expanded_read":"false","propose":"false","expanded_write":"false","style":"false","policy":"false","include":"false","message":message}}),
     )
 }
 
@@ -164,14 +172,18 @@ fn look(s: &Store, actor: &malakt_core::bots::AiBot) -> Value {
     "botDark":bubble(Speaker::Bot,true),"meDark":bubble(Speaker::Me,true)})
 }
 
-pub(super) fn arrange(s: &mut Store, id: &str, v: Values, comment: bool) -> Result<Value> {
+pub(super) fn arrange(s: &mut Store, id: &str, mut v: Values, comment: bool) -> Result<Value> {
     let local = acp::local(s, &v)?;
+    if local.is_some() {
+        agents::route(s, &s.main_ai_bot()?.id, &mut v)?;
+    }
     edit_task(s, id, &v, comment, |body| {
         complete(
             local.as_deref(),
             &ureq::Agent::new_with_defaults(),
             &v,
             body,
+            &mut None,
         )
     })
 }
@@ -393,10 +405,11 @@ fn complete(
     agent: &ureq::Agent,
     v: &Values,
     payload: &Value,
+    usage: &mut Option<String>,
 ) -> Result<String> {
     let url = v["endpoint"].trim();
     if local.is_some() || url.starts_with("wss:") {
-        return acp::prompt(local, v, payload);
+        return acp::prompt(local, v, payload, usage);
     }
     let uri = url
         .parse::<ureq::http::Uri>()
@@ -586,15 +599,20 @@ fn with_tools(
 
 pub(super) fn ask(s: &mut Store, original: Value, v: Values, agent: &ureq::Agent) -> Result<Value> {
     let local = acp::local(s, &v)?;
-    respond(s, original, v, |values, payload| {
-        complete(local.as_deref(), agent, values, payload)
-    })
+    let mut usage = None;
+    let mut chat = respond(s, original, v, |values, payload| {
+        complete(local.as_deref(), agent, values, payload, &mut usage)
+    })?;
+    if let Some(text) = usage {
+        chat["acpUsage"] = json!(text);
+    }
+    Ok(chat)
 }
 
 fn respond(
     s: &mut Store,
     original: Value,
-    v: Values,
+    mut v: Values,
     mut send: impl FnMut(&Values, &Value) -> Result<String>,
 ) -> Result<Value> {
     let id = original["id"].as_str().context("会話を開けません")?;
@@ -646,9 +664,16 @@ fn respond(
     );
     messages.push(json!({"role":"user","content":v["message"]}));
     let start = now_ms();
+    let local = v["endpoint"].starts_with(acp::LOCAL);
+    if local && !v.contains_key("acpAgent") {
+        if let Some(selected) = original["values"]["acpAgent"].as_str() {
+            v.insert("acpAgent".into(), selected.to_string());
+        }
+    }
+    let override_bot = agents::route(s, bot, &mut v)?;
     let model = s
         .setting(&format!("mobile.model.{bot}"))?
-        .filter(|m| !m.trim().is_empty());
+        .filter(|m| !override_bot && !m.trim().is_empty());
     let mut payload =
         json!({"model":model.as_deref().unwrap_or(v["model"].trim()),"messages":messages});
     effort(s, &mut payload)?;
@@ -704,6 +729,9 @@ fn respond(
         chats.retain(|entry| entry["id"] != id);
         chats.insert(0,json!({"id":id,"bot":bot,"title":title,"preview":preview,"updated":end,"mobile":true,"task":null,"comment":null}));
         all["current"] = json!(id);
+        if local {
+            agents::save(s, "chat", id, &v)?;
+        }
         s.set_setting(&key(id), Some(&chat.to_string()))?;
         s.set_setting(INDEX, Some(&all.to_string()))
     })?;

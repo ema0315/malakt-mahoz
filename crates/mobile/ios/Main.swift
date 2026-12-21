@@ -310,6 +310,7 @@ final class Mobile: ObservableObject {
                 if let config = try? AIConnection.read(profile), values["endpoint"] == config.endpoint {
                     if values["token"]?.isEmpty == true { values["token"] = config.token }
                     if config.service == "wss" { values["cwd"] = config.cwd ?? "/" }
+                    if config.service == "acp" { values["profileModel"] = config.model }
                 }
                 var updated = edit
                 updated.source = try await send("native", ["action":"ask","original":edit.source,"values":values])

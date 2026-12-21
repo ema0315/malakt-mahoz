@@ -26,7 +26,7 @@
   ]},
   {"id":"Ai","name":"AI","sections":[
     {"id":"AiBots","name":"bot","rows":[{"id":"AiBots","name":"bot"}]},
-    {"id":"AiModel","name":"モデル","rows":[{"id":"AiService","name":"サービス"},{"id":"AiCustom","name":"名前と接続先"},{"id":"AiServer","name":"サーバー"},{"id":"AiChatGpt","name":"ChatGPT アカウント"},{"id":"AiUsageShell","name":"使用量のシェル"},{"id":"AiKey","name":"API キー"},{"id":"AiModel","name":"モデル"},{"id":"AiEffort","name":"考える深さ"},{"id":"AiCoordinator","name":"振り分けのモデル"}]},
+    {"id":"AiModel","name":"モデル","rows":[{"id":"AiService","name":"サービス"},{"id":"AiCustom","name":"名前と接続先"},{"id":"AiServer","name":"サーバー"},{"id":"AiChatGpt","name":"ChatGPT アカウント"},{"id":"AiUsageShell","name":"使用量のシェル"},{"id":"AiKey","name":"API キー"},{"id":"AiModel","name":"モデル"},{"id":"AiEffort","name":"考える深さ"},{"id":"AiAgentShell","name":"シェル"},{"id":"AiCoordinator","name":"振り分けのモデル"}]},
     {"id":"AiBehavior","name":"動作","rows":[{"id":"AiAutoRun","name":"オート実行"},{"id":"AiArrange","name":"新しいタスクを整える"},{"id":"AiTrack","name":"コメントから進捗を更新する"},{"id":"AiBrowserLinks","name":"リンクのブラウザ取得"},{"id":"AiSlackBrowser","name":"Slack をブラウザで読む"},{"id":"AiShell","name":"AI のタブのシェル"}]},
     {"id":"AiRules","name":"ルール","rows":[{"id":"AiRules","name":"ルール"}]},
     {"id":"AiRoutines","name":"ルーティン","rows":[{"id":"AiRoutines","name":"ルーティン"}]},

@@ -1242,6 +1242,7 @@ fn acp_fixture(first: &str, second: &str) -> Vec<u8> {
         ),
         chunk(first),
         chunk(second),
+        json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"x3b6rn","update":{"sessionUpdate":"usage_update","used":73,"size":8192}}}),
         result(4, json!({"stopReason":"end_turn"})),
     ];
     let mut data = String::new();
@@ -1313,6 +1314,7 @@ fn acp_stdio_checks_models_and_reopens_the_completed_bot_conversation() {
         json!({"action":"ask","original":chat,"values":v}),
     );
     assert_eq!(answer["history"][1]["t"], "吾輩は猫である。");
+    assert_eq!(answer["acpUsage"], "コンテキスト 73 / 8192 トークン");
     drop(client);
     let mut client = Client::open(&profile).unwrap();
     let reopened = send(
@@ -1320,6 +1322,7 @@ fn acp_stdio_checks_models_and_reopens_the_completed_bot_conversation() {
         json!({"action":"conversation","bot":bot,"id":answer["id"]}),
     );
     assert_eq!(reopened["history"], answer["history"]);
+    assert!(reopened.get("acpUsage").is_none());
     let again = send(
         &mut client,
         json!({"action":"ask","original":reopened,"values":v}),
@@ -1448,4 +1451,99 @@ fn bot_photo_round_trips_and_clearing_it_keeps_the_other_bot_and_source() {
         Store::open(&path).unwrap().custom_icon(id).unwrap(),
         Some(png)
     );
+}
+
+#[test]
+fn acp_bot_routine_and_conversation_choose_independent_pinned_agents() {
+    let dir = tempfile::tempdir().unwrap();
+    let profile = dir.path().join("z7gs4p");
+    let path = dir.path().join("ge4z7y.wasm");
+    let mut client = Client::open(&profile).unwrap();
+    let install = |client: &mut Client, name: &str, text: &str| {
+        std::fs::write(&path, acp_fixture(text, "。")).unwrap();
+        let list = send(
+            client,
+            json!({"action":"program","command":"install","name":name,"path":path}),
+        );
+        let item = list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == name)
+            .unwrap();
+        format!("acp://local/{name}/{}", item["hash"].as_str().unwrap())
+    };
+    let first = install(&mut client, "jf8tz3", "吾輩は猫である");
+    let other = install(&mut client, "w3g7cx", "名前はまだ無い");
+    let bot = save(
+        &mut client,
+        "bot",
+        None,
+        json!({"name":"v53tcp","acpAgent":other}),
+    );
+    let routine = save(
+        &mut client,
+        "routine",
+        None,
+        json!({"bot":bot,"name":"7bpg9z","prompt":"v3p8tf","acpAgent":first}),
+    );
+    let chat = send(&mut client, json!({"action":"conversation","bot":bot}));
+    let mut v =
+        json!({"endpoint":first,"token":"","model":"default","message":"h7uq4x","include":"true"});
+    let answer = send(
+        &mut client,
+        json!({"action":"ask","original":chat,"values":v}),
+    );
+    assert_eq!(answer["history"][1]["t"], "名前はまだ無い。");
+    let draft = send(
+        &mut client,
+        json!({"action":"conversation","bot":bot,"routine":routine}),
+    );
+    assert_eq!(draft["values"]["acpAgent"], first);
+    let run = send(
+        &mut client,
+        json!({"action":"ask","original":draft,"values":v}),
+    );
+    assert_eq!(run["history"][1]["t"], "吾輩は猫である。");
+    v["acpAgent"] = json!("profile");
+    let switched = send(
+        &mut client,
+        json!({"action":"ask","original":answer,"values":v}),
+    );
+    assert_eq!(switched["history"][3]["t"], "吾輩は猫である。");
+    drop(client);
+    let mut client = Client::open(&profile).unwrap();
+    let reopened = send(
+        &mut client,
+        json!({"action":"conversation","bot":bot,"id":switched["id"]}),
+    );
+    assert_eq!(reopened["values"]["acpAgent"], "profile");
+    v["acpAgent"] = json!(other);
+    let pinned = send(
+        &mut client,
+        json!({"action":"ask","original":reopened,"values":v}),
+    );
+    assert_eq!(pinned["history"][5]["t"], "名前はまだ無い。");
+    assert_eq!(pinned["values"]["acpAgent"], other);
+    let hash = other.rsplit('/').next().unwrap();
+    send(
+        &mut client,
+        json!({"action":"program","command":"remove","name":"w3g7cx","path":hash}),
+    );
+    let replacement = install(&mut client, "w3g7cx", "吾輩は猫である");
+    let request = json!({"op":"native","action":"ask","original":pinned,"values":v});
+    let failed: Value = serde_json::from_str(&client.call(&request.to_string())).unwrap();
+    assert!(failed["error"].is_string());
+    let stale = send(
+        &mut client,
+        json!({"action":"conversation","bot":bot,"id":pinned["id"]}),
+    );
+    assert_eq!(stale["history"], pinned["history"]);
+    assert_eq!(stale["values"]["acpAgent"], other);
+    v["acpAgent"] = json!(replacement);
+    let next = send(
+        &mut client,
+        json!({"action":"ask","original":stale,"values":v}),
+    );
+    assert_eq!(next["history"][7]["t"], "吾輩は猫である。");
 }

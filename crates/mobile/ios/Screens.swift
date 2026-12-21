@@ -394,6 +394,24 @@ extension Dictionary where Key == String, Value == Any {
     var selfID: String { text("id") }
 }
 
+private struct AgentUsage: View {
+    let text: String
+    @State private var showing = false
+
+    var body: some View {
+        Button { showing = true } label: {
+            Label("ACP 使用状況　"+String(text.prefix(55)),systemImage:"gauge").font(.caption).lineLimit(1)
+        }.sheet(isPresented:$showing) {
+            NavigationStack {
+                ScrollView { Text(verbatim:text).textSelection(.enabled).padding() }
+                    .navigationTitle("ACP 使用状況")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { Button("閉じる") { showing = false } }
+            }.presentationDetents([.medium,.large])
+        }
+    }
+}
+
 private struct Editor: View {
     @ObservedObject var m: Mobile
     let edit: EditForm
@@ -534,9 +552,14 @@ private struct Editor: View {
                             Text(verbatim:source.text("result")).font(.footnote.monospaced()).textSelection(.enabled)
                         }
                     }
+                    let local = values["endpoint"]?.hasPrefix("acp://local/") == true
+                    if local, let choice = source.rows("fields").first(where:{ $0.selfID == "acpAgent" }) {
+                        input(choice)
+                    }
                     ChatCommands(m:m,values:$values)
                     DisclosureGroup("接続先とモデル") {
-                        ForEach(source.rows("fields").filter{["endpoint","model","token"].contains($0.text("id")) && ($0.text("id") != "token" || values["endpoint"]?.hasPrefix("acp://") != true)},id:\.selfID) { input($0) }
+                        let keys = local ? ["endpoint","model"] : ["endpoint","model","token"]
+                        ForEach(source.rows("fields").filter{ keys.contains($0.selfID) },id:\.selfID) { input($0) }
                         Text("接続先は設定 → AI → モデル で選択できます。端末内の ACP にキーは渡しません。").font(.footnote)
                     }
                     if m.home.record("jobs").flag("links") || m.home.record("jobs").flag("slack") {
@@ -548,7 +571,7 @@ private struct Editor: View {
                 ForEach(source.rows("fields"),id:\.selfID) { field in
                     let key = field.text("id")
                     if key == primary { EmptyView() }
-                    else if chat && ["endpoint","model","token","message"].contains(key) { EmptyView() }
+                    else if chat && ["acpAgent","endpoint","model","token","message"].contains(key) { EmptyView() }
                     else if key == "icon" && source.text("kind") == "bot" {
                         let icon = values[key] ?? ""
                         if !icon.hasPrefix("data:image/png;base64,") && !icon.hasPrefix("custom-") { input(field) }
@@ -626,6 +649,9 @@ private struct Editor: View {
                             .lineLimit(1...3).textFieldStyle(.roundedBorder)
                     }
                     if chat {
+                        if !source.text("acpUsage").isEmpty {
+                            AgentUsage(text:source.text("acpUsage"))
+                        }
                         TextField("メッセージ",text:value("message"),axis:.vertical)
                             .lineLimit(1...5).textFieldStyle(.roundedBorder)
                     }

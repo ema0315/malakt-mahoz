@@ -179,7 +179,7 @@ struct SettingsScreen: View {
         case "McpKeys","McpKeyless": NavigationLink(name) { AccessPanel(m:m,keyless:id=="McpKeyless") }
         case "Keys","PaneKeys": NavigationLink(name) { BindingSettings(m:m,panes:id=="PaneKeys").navigationTitle(name) }
         case "BrowserData": Button("ブラウザのデータを消去",role:.destructive) { confirmClear = true }
-        case "AiService","AiCustom","AiServer","AiKey","AiModel": EmptyView()
+        case "AiService","AiCustom","AiServer","AiKey","AiModel","AiAgentShell": EmptyView()
         case "AiCatchRecent": Button(name) { visit("最近の外部通知") }
         case "AiCatchRules": Button(name) { visit("外部通知のルール") }
         case "Download0": FolderSetting(m:m)
@@ -460,9 +460,11 @@ private struct AgentConnection: View {
                 let reply = try await m.send("native",["action":"acp","values":selected.values],target:target)
                 guard !m.locked, m.profile == target, connection == selected else { return }
                 models = reply.strings("models")
+                let usage = reply.text("acpUsage")
                 let efforts = reply.strings("efforts")
                 note = reply.text("current").isEmpty ? "接続できました" : "接続できました　"+reply.text("current")
                 if !efforts.isEmpty { note += "\n考える深さ　" + efforts.joined(separator:" / ") }
+                if !usage.isEmpty { note += "\n"+usage }
             } catch {
                 if connection == selected { note = error.localizedDescription }
             }
@@ -473,7 +475,7 @@ private struct AgentConnection: View {
         Group {
             if local {
                 let name = connection.endpoint.dropFirst("acp://local/".count).split(separator:"/").first
-                LabeledContent("エージェント",value:name.map { String($0) } ?? "未選択")
+                LabeledContent("シェル",value:"WASI・"+(name.map { String($0) } ?? "未選択"))
                 Button("選択・追加") { programs = true }
                     .sheet(isPresented:$programs) {
                         Programs(m:m,input:.constant(""),selectAgent:{ row in
@@ -484,6 +486,7 @@ private struct AgentConnection: View {
             } else {
                 TextField("サーバーの WSS URL",text:Binding(get:{connection.endpoint},set:{connection.endpoint = $0; connection.token = ""}))
                     .keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
+                LabeledContent("シェル",value:"サーバーで管理")
                 TextField("サーバーの作業フォルダ",text:Binding(get:{connection.cwd ?? "/"},set:{connection.cwd = $0}))
                     .autocorrectionDisabled().textInputAutocapitalization(.never)
                 SecureField("Bearer トークン（任意）",text:$connection.token).textInputAutocapitalization(.never).autocorrectionDisabled()

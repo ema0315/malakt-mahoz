@@ -334,6 +334,7 @@ fn fresh(cx: &mut TestAppContext, size: Size<Pixels>) -> World {
         for window in cx.windows() {
             let _ = window.update(cx, |_, window, _| window.remove_window());
         }
+        cx.set_global(malakt_mahoz::app_look::AppLook::read(&store).unwrap());
         db::shared(cx).update(cx, |db, _| {
             db.store = store;
             db.unlocked = true;

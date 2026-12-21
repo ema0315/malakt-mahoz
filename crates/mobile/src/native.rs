@@ -1012,6 +1012,7 @@ fn form(
                 "指示",
                 item.as_ref().map(|v| v.instructions.as_str()).unwrap_or(""),
             );
+            chat::agents::field(s, &mut f, "bot", id)?;
             if let Some(bot) = item {
                 f.text("icon", "アイコン", bot.icon.as_deref().unwrap_or_default());
                 f.choice(
@@ -1226,6 +1227,9 @@ fn form(
         Kind::Catch => incoming::fields(s, id, &mut f)?,
         Kind::Schedule | Kind::Routine | Kind::Rule => {
             f.automation(s, id, workspace, spaces(None)?)?;
+            if kind == Kind::Routine {
+                chat::agents::field(s, &mut f, "routine", id)?;
+            }
             if kind == Kind::Schedule && details {
                 if let Some(id) = id {
                     f.files
@@ -1448,8 +1452,11 @@ fn save(s: &mut Store, kind: Kind, id: Option<&str>, v: Values) -> Result<String
                 )?;
                 let daily = v["daily"] == "true" && !v["checkIn"].trim().is_empty();
                 s.set_setting(&format!("mobile.daily.{id}"), daily.then_some("1"))?;
+                chat::agents::save(s, "bot", id, &v)?;
             } else {
-                return Ok(s.create_ai_bot(&v["name"], &v["instructions"])?.id);
+                let id = s.create_ai_bot(&v["name"], &v["instructions"])?.id;
+                chat::agents::save(s, "bot", &id, &v)?;
+                return Ok(id);
             }
         }
         Kind::Workspace => {

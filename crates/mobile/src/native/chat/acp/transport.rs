@@ -273,7 +273,7 @@ mod tests {
                 request
             };
             let init = exchange(
-                json!({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{}}}),
+                json!({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"quota":{}}}}),
             );
             assert_eq!(init["method"], "initialize");
             assert_eq!(init["params"]["clientCapabilities"]["terminal"], false);
@@ -281,6 +281,11 @@ mod tests {
                 init["params"]["clientCapabilities"]["fs"]["writeTextFile"],
                 false
             );
+            let quota = exchange(
+                json!({"jsonrpc":"2.0","id":6,"result":{"pools":[{"poolId":"fq3tk6","meters":[{"meterId":"zc5ph7","usedPercent":20}]}]}}),
+            );
+            assert_eq!(quota["method"], "quota/status");
+            assert_eq!(quota["params"], json!({}));
             let new = exchange(
                 json!({"jsonrpc":"2.0","id":2,"result":{"sessionId":"y5wr3p","configOptions":[{"category":"model","id":"d9ur8b","type":"select","currentValue":"v7ye4q","options":[{"group":"w2zs8j","options":[{"value":"fd4q5z"}]}]}]}}),
             );
@@ -310,6 +315,9 @@ mod tests {
             assert_eq!(fs["error"]["code"], -32601);
             for msg in [
                 update("h4pzc2", "agent_message_chunk", "k8qy7w"),
+                json!({"jsonrpc":"2.0","method":"quota/status_update","params":{"pools":[{"poolId":"fq3tk6","meters":[{"meterId":"zc5ph7","label":"fj6t9k","remaining":71,"unit":"pv38ts"}]}]}}),
+                json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"y5wr3p","update":{"sessionUpdate":"usage_update","used":82,"size":422,"cost":{"amount":0.04,"currency":"jx8tp4"}}}}),
+                json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"h4pzc2","update":{"sessionUpdate":"usage_update","used":29,"size":56}}}),
                 update("y5wr3p", "agent_message_chunk", "名前は"),
                 update("y5wr3p", "agent_message_chunk", "まだ無い。"),
                 json!({"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}),
@@ -329,5 +337,10 @@ mod tests {
         peer.join().unwrap();
         assert_eq!(turn.answer, "名前はまだ無い。");
         assert_eq!(turn.current, "fd4q5z");
+        assert_eq!(turn.quota.as_deref(), Some("fj6t9k 残り 71 pv38ts"));
+        assert_eq!(
+            turn.context.as_deref(),
+            Some("コンテキスト 82 / 422 トークン　費用 0.04 jx8tp4")
+        );
     }
 }

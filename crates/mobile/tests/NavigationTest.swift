@@ -422,10 +422,31 @@ enum NavigationTest {
             await capture("16-acp")
             m.form = nil
             await expect("tasks")
-            let conversation = try await m.send("native",["action":"conversation","bot":bot.selfID])
-            let question = acpConfig.values.merging(["message":"名前はまだ無い。","include":"true"]) { _,v in v }
-            let answer = try await m.send("native",["action":"ask","original":conversation,"values":question])
-            guard answer.rows("history").last?.text("t") == "吾輩は猫である。" else {fail()}
+            m.conversation(bot.selfID)
+            await idle()
+            await expect("tasks",title:bot.text("name"))
+            guard let conversation = m.form else { fail() }
+            let agents = conversation.source.rows("fields").first(where:{$0.selfID == "acpAgent"})?.rows("choices")
+            guard agents?.contains(where:{$0.selfID == acpConfig.endpoint}) == true else { fail() }
+            var question = conversation.values.merging(acpConfig.values) { _,v in v }
+            question["message"] = "名前はまだ無い。"
+            question["include"] = "true"
+            question["acpAgent"] = acpConfig.endpoint
+            m.save(conversation,question)
+            await idle()
+            guard let answer = m.form?.source, answer.rows("history").last?.text("t") == "吾輩は猫である。",
+                  answer.record("values").text("acpAgent") == acpConfig.endpoint,
+                  answer.text("acpUsage") == "コンテキスト 73 / 8192 トークン" else {fail()}
+            await capture("17-usage")
+            m.form = nil
+            await expect("tasks")
+            m.conversation(bot.selfID,id:answer.selfID)
+            await idle()
+            await expect("tasks",title:bot.text("name"))
+            guard m.form?.values["acpAgent"] == acpConfig.endpoint else { fail() }
+            await capture("17-agent")
+            m.form = nil
+            await expect("tasks")
             _ = try await m.send("native",["action":"program","command":"remove","name":"f8te4v","path":digest])
             try FileManager.default.removeItem(at:wasm)
             try AIConnection.remove(key)

@@ -594,6 +594,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker:Bool
                 if(payload.text("endpoint")==it.endpoint) {
                     if(payload.text("token").isEmpty())payload.put("token",it.token)
                     it.cwd?.let {path->payload.put("cwd",path)}
+                    if(it.endpoint.startsWith(localAgent))payload.put("profileModel",it.model)
                 }
             }
             val reply=send(native("ask").put("original",source).put("values",payload))

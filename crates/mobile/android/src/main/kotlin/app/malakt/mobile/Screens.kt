@@ -430,6 +430,7 @@ private fun Editor(m: Mobile, form: JSONObject) {
                     "body" -> !artifact
                     "message" -> !chat
                     "token" -> !chat || values["endpoint"]?.startsWith(localAgent)!=true
+                    "acpAgent" -> !chat || values["endpoint"]?.startsWith(localAgent)==true
                     "parts" -> values["format"]=="composed"
                     "weekdays" -> values["repeat"]=="week"
                     "every","from","at" -> !values["repeat"].isNullOrEmpty()
@@ -473,6 +474,13 @@ private fun Editor(m: Mobile, form: JSONObject) {
         }
         form.rows("fields").firstOrNull {it.text("id")==primary}?.let {field ->
             Box(Modifier.fillMaxWidth().padding(horizontal=16.dp)) {Field(m,form,field)}
+        }
+        if(chat && form.text("acpUsage").isNotEmpty()) {
+            val usage=form.text("acpUsage")
+            var open by remember(usage){mutableStateOf(false)}
+            TextButton(onClick={open=true}){Text("ACP 使用状況　"+usage.lineSequence().first(),maxLines=1,overflow=TextOverflow.Ellipsis)}
+            if(open) AlertDialog(onDismissRequest={open=false},title={Text("ACP 使用状況")},
+                text={LazyColumn { item { Text(usage) } }},confirmButton={TextButton(onClick={open=false}){Text("閉じる")}})
         }
         if(form.text("kind")!="stats") Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically) {
             if(chat) OutlinedTextField(values["message"].orEmpty(),{values["message"]=it},label={Text("メッセージ")},maxLines=4,modifier=Modifier.weight(1f))

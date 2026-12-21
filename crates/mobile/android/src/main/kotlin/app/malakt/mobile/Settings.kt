@@ -179,7 +179,7 @@ fun Settings(m:Mobile, source:JSONObject) {
                                     Switch(m.lockEnabled,{host.authenticate(it)})
                                 }
                                 "LockNow" -> Button(onClick={visit("lock")},enabled=m.lockEnabled) {Text(name)}
-                                "AiService","AiServer","AiModel","AiKey","AiCustom" -> Unit
+                                "AiService","AiServer","AiModel","AiKey","AiCustom","AiAgentShell" -> Unit
                                 "AiBots" -> Column {
                                     source.rows("fields").firstOrNull {it.text("id")=="main"}?.let {Field(m,source,it)}
                                     Button(onClick={visit("bots")}) {Text("bot を追加・編集・会話")}
@@ -404,7 +404,7 @@ private fun AgentConnection(m:Mobile,connection:Connection,change:(Connection)->
     var models by remember(connection.endpoint,connection.cwd,connection.token) {mutableStateOf(emptyList<String>())}
     val selection by rememberUpdatedState(connection)
     if(connection.cwd==null) {
-        Text("エージェント　"+connection.endpoint.removePrefix(localAgent).substringBefore('/').ifEmpty {"未選択"})
+        Text("シェル　WASI・"+connection.endpoint.removePrefix(localAgent).substringBefore('/').ifEmpty {"未選択"})
         OutlinedButton(onClick={programs=true}) {Text("選択・追加")}
         if(programs) Programs(m,{programs=false},agent=true) {row->
             change(Connection(localAgent+row.text("id")+"/"+row.text("hash"),"default"))
@@ -413,6 +413,7 @@ private fun AgentConnection(m:Mobile,connection:Connection,change:(Connection)->
         Text("ACP v1 に対応する WASI を端末内で実行します。PC・通信・API キーは不要です。")
     } else {
         OutlinedTextField(connection.endpoint,{change(connection.copy(endpoint=it,token=""))},label={Text("サーバーの WSS URL")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Uri),singleLine=true,modifier=Modifier.fillMaxWidth())
+        Text("シェル　サーバーで管理")
         OutlinedTextField(connection.cwd,{change(connection.copy(cwd=it))},label={Text("サーバーの作業フォルダ")},singleLine=true,modifier=Modifier.fillMaxWidth())
         OutlinedTextField(connection.token,{change(connection.copy(token=it))},label={Text("Bearer トークン（任意）")},visualTransformation=PasswordVisualTransformation(),
             keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password),singleLine=true,modifier=Modifier.fillMaxWidth())
@@ -429,6 +430,7 @@ private fun AgentConnection(m:Mobile,connection:Connection,change:(Connection)->
                 if(!m.locked && m.profile==target && selection==connection) {
                     models=reply.strings("models")
                     note="接続できました　"+reply.text("current")
+                    reply.text("acpUsage").takeIf {it.isNotBlank()}?.let {note+="\n"+it}
                     val levels=reply.strings("efforts")
                     if(levels.isNotEmpty())note+="\n考える深さ　"+levels.joinToString(" / ")
                 }

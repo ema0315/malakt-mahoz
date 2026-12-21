@@ -227,14 +227,14 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
             select_icon(
                 s,
                 id,
-                |body| complete(local.as_deref(), &agent, &v, body),
+                |body| complete(local.as_deref(), &agent, &v, body, &mut None),
                 &model,
             )
         }
         "daily" => {
             let local = super::acp::local(s, &v)?;
             daily(s, &view::now(), v, |values, body| {
-                complete(local.as_deref(), &agent, values, body)
+                complete(local.as_deref(), &agent, values, body, &mut None)
             })
         }
         "routine" => {

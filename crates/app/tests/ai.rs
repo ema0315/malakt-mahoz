@@ -235,6 +235,16 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
             if url == "https://gitea.com/api/v1/repos/o/r/issues/2/comments" {
                 return Ok("[]".into());
             }
+            if url == malakt_ai::usage::CLAUDE_USAGE_URL {
+                if !headers.contains(&("authorization", "Bearer q7xk2mvp-claude".into())) {
+                    return Err("拒否（401）".into());
+                }
+                return Ok(json!({
+                    "five_hour": {"utilization": 25, "resets_at": "2099-01-01T00:00:00Z"},
+                    "seven_day": {"utilization": 60, "resets_at": null}
+                })
+                .to_string());
+            }
             if *lists_down.lock().unwrap()
                 && (url.ends_with("/go/v1/models") || url == "https://api.cursor.com/v1/models")
             {
@@ -6458,6 +6468,91 @@ fn the_chatgpt_usage_is_read_by_codex_in_the_shell_chosen_in_the_model_settings(
     );
 }
 
+#[gpui_kit::test]
+fn the_plan_left_of_codex_and_claude_code_over_acp_is_read_in_the_agents_shell(
+    cx: &mut TestAppContext,
+) {
+    use malakt_mahoz::term;
+    use malakt_mahoz::usage::Plan;
+
+    let _world = start(cx);
+    let spawned: Arc<Mutex<Vec<Vec<String>>>> = Arc::default();
+    let seen = spawned.clone();
+    let read_in: Arc<Mutex<Vec<String>>> = Arc::default();
+    let shells = read_in.clone();
+    cx.update(|cx| {
+        malakt_mahoz::usage::set_talk(
+            Arc::new(move |spec: &Spec, _: &[String]| {
+                seen.lock()
+                    .unwrap()
+                    .push(std::iter::once(spec.program.clone()).chain(spec.args.clone()).collect());
+                Ok(vec![
+                    json!({"id": 1, "result": {"account": {"type": "chatgpt", "planType": "pro"}}}).to_string(),
+                    json!({"id": 2, "result": {"rateLimits": {"primary": {"usedPercent": 30, "windowDurationMins": 300}}}}).to_string(),
+                ])
+            }),
+            cx,
+        );
+        malakt_mahoz::usage::set_claude_credentials(
+            Arc::new(move |sign_in: &malakt_ai::usage::SignIn, shell: &malakt_ai::shell::Shell| {
+                assert_eq!(sign_in.name, "Claude Code");
+                shells.lock().unwrap().push(shell.name());
+                Ok(json!({"claudeAiOauth": {"accessToken": "q7xk2mvp-claude",
+                    "subscriptionType": "max"}})
+                .to_string())
+            }),
+            cx,
+        );
+        term::shared(cx).update(cx, |terms, cx| {
+            terms.set_profiles(wsl_profiles(&["q7xk2mvp", "h3nd8wzr"]), cx);
+            terms.set_ai_profile(Some("wsl:q7xk2mvp"), cx);
+        })
+    });
+    let agent = |id: &str| *Provider::ALL.iter().find(|p| p.as_str() == id).unwrap();
+    let shared = session(cx);
+    cx.update(|cx| {
+        shared.update(cx, |s, cx| {
+            s.set_provider(agent("acp-codex"), cx);
+            s.set_agent_profile(Some("wsl:h3nd8wzr"), cx);
+        })
+    });
+    let (window, view) = open(cx, wide());
+    open_chat(cx, window, &view);
+    let meter = |cx: &mut TestAppContext, plan: Plan| {
+        for _ in 0..200 {
+            let found = cx.update(|cx| {
+                malakt_mahoz::usage::shared(cx)
+                    .read(cx)
+                    .meter(plan)
+                    .map(|m| (m.service.clone(), m.plan.clone(), m.windows[0].percent))
+            });
+            if let Some(found) = found {
+                return found;
+            }
+            cx.executor().advance_clock(Duration::from_millis(50));
+            cx.run_until_parked();
+        }
+        panic!("{plan:?}");
+    };
+    assert_eq!(
+        meter(cx, Plan::Codex),
+        ("ChatGPT".into(), Some("Pro".into()), 30.)
+    );
+    let spawned = spawned.lock().unwrap().clone();
+    assert_eq!(spawned.len(), 1);
+    assert_eq!(spawned[0][..3], ["wsl.exe", "-d", "h3nd8wzr"]);
+    assert!(found(cx, window, "ai-usage-face"));
+
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_provider(agent("acp-claude"), cx)));
+    assert_eq!(
+        meter(cx, Plan::ClaudeCode),
+        ("Claude".into(), Some("Max".into()), 25.)
+    );
+    assert_eq!(read_in.lock().unwrap().clone(), ["h3nd8wzr"]);
+    click(cx, window, "ai-usage");
+    assert!(found(cx, window, "ai-context-shell"));
+}
+
 #[cfg(unix)]
 #[gpui_kit::test]
 fn endless_output_stays_bounded_and_can_be_stopped(cx: &mut TestAppContext) {
@@ -8656,6 +8751,7 @@ fn automatic_work_uses_the_ai_of_the_main_bot(cx: &mut TestAppContext) {
         provider: "claude".into(),
         model: model.into(),
         effort: Effort::Default,
+        shell: None,
     };
     cx.update(|cx| {
         shared.update(cx, |s, cx| {
@@ -11628,6 +11724,7 @@ fn each_bot_keeps_its_own_ai(cx: &mut TestAppContext) {
         provider: "claude".into(),
         model: "claude-haiku-5-5".into(),
         effort: Effort::Low,
+        shell: None,
     };
     let before = now(cx);
     assert_eq!(before.provider, "claude");
@@ -11671,6 +11768,7 @@ fn each_bot_keeps_its_own_ai(cx: &mut TestAppContext) {
         provider: "claude".into(),
         model: "claude-fable-5-2".into(),
         effort: Effort::Default,
+        shell: None,
     };
     cx.update(|cx| shared.update(cx, |s, cx| s.set_bot_choice(&first.id, fable.clone(), cx)));
     assert_eq!(now(cx).provider, "deepseek");
@@ -11687,6 +11785,118 @@ fn each_bot_keeps_its_own_ai(cx: &mut TestAppContext) {
     let saved: Value = serde_json::from_str(&saved).unwrap();
     assert_eq!(saved[&first.id]["model"], "claude-fable-5-2");
     assert_eq!(saved[&helper.id]["provider"], "deepseek");
+}
+
+#[gpui_kit::test]
+fn the_shell_of_an_acp_agent_is_chosen_in_the_model_settings(cx: &mut TestAppContext) {
+    use malakt_mahoz::term;
+    let _world = start(cx);
+    cx.update(|cx| {
+        term::shared(cx).update(cx, |terms, cx| {
+            terms.set_profiles(wsl_profiles(&["q7xk2mvp", "h3nd8wzr"]), cx)
+        })
+    });
+    let shared = session(cx);
+    cx.update(|cx| {
+        shared.update(cx, |s, cx| {
+            let added = s.add_custom(cx).unwrap();
+            s.edit_custom(
+                added,
+                "k3vn8rtc",
+                "y9fz3wqd-p2wd7ksn-absent",
+                malakt_ai::provider::Shape::Acp,
+                cx,
+            );
+            s.set_provider(Provider::Claude, cx);
+        })
+    });
+    let agent = read(cx, |s| {
+        s.providers()
+            .into_iter()
+            .find(|p| p.label() == "k3vn8rtc")
+            .unwrap()
+    });
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    open_settings(cx, window, &pane);
+    assert!(!found(cx, window, "agent-shell-choice"));
+    pick_service(cx, window, agent);
+    reveal(cx, window, "ai-chat", "agent-shell-choice");
+    click(cx, window, "agent-shell-choice");
+    pick_menu_item(cx, window, "h3nd8wzr");
+    assert_eq!(
+        read(cx, |s| s.agent_profile.clone()).as_deref(),
+        Some("wsl:h3nd8wzr")
+    );
+    assert_eq!(
+        cx.update(|cx| shared.read(cx).agent_shell(cx)).name(),
+        "h3nd8wzr"
+    );
+    click(cx, window, "agent-shell-choice-reset");
+    assert_eq!(read(cx, |s| s.agent_profile.clone()), None);
+}
+
+#[gpui_kit::test]
+fn each_bot_keeps_the_shell_of_its_acp_agent_across_a_restart(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    use malakt_mahoz::ai::Choice;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    let mut store = Store::open(&path).unwrap();
+    let first = store.ai_bots().unwrap().remove(0);
+    let helper = store.create_ai_bot("たば", "").unwrap();
+    drop(store);
+    let _world = start_with(a, Store::open(&path).unwrap());
+    let codex = *Provider::ALL
+        .iter()
+        .find(|p| p.as_str() == "acp-codex")
+        .unwrap();
+    let shared = session(a);
+    let now = |cx: &mut TestAppContext| read(cx, |s| s.choice());
+    a.update(|cx| {
+        shared.update(cx, |s, cx| {
+            s.set_bot(&first.id, cx);
+            s.set_provider(codex, cx);
+            s.set_agent_profile(Some("wsl:q7xk2mvp"), cx);
+            s.set_bot(&helper.id, cx);
+            s.set_provider(codex, cx);
+            s.set_agent_profile(None, cx);
+        })
+    });
+    assert_eq!(now(a).shell, None);
+    a.update(|cx| shared.update(cx, |s, cx| s.set_bot(&first.id, cx)));
+    assert_eq!(now(a).shell.as_deref(), Some("wsl:q7xk2mvp"));
+    a.update(|cx| shared.update(cx, |s, cx| s.set_provider(Provider::Claude, cx)));
+    assert_eq!(now(a).shell, None);
+    a.update(|cx| shared.update(cx, |s, cx| s.set_provider(codex, cx)));
+    assert_eq!(now(a).shell.as_deref(), Some("wsl:q7xk2mvp"));
+    let claude = Choice {
+        provider: "claude".into(),
+        model: "claude-haiku-5-5".into(),
+        effort: Effort::Default,
+        shell: Some("wsl:q7xk2mvp".into()),
+    };
+    a.update(|cx| shared.update(cx, |s, cx| s.set_bot_choice(&helper.id, claude, cx)));
+    assert_eq!(read(a, |s| s.bot_choice(&helper.id)).shell, None);
+
+    let _again = start_with(b, Store::open(&path).unwrap());
+    let shared = session(b);
+    assert_eq!(
+        read(b, |s| s.bot_choice(&first.id)),
+        Choice {
+            provider: "acp-codex".into(),
+            model: String::new(),
+            effort: Effort::Default,
+            shell: Some("wsl:q7xk2mvp".into()),
+        }
+    );
+    b.update(|cx| shared.update(cx, |s, cx| s.set_bot(&first.id, cx)));
+    assert_eq!(
+        read(b, |s| (s.provider, s.agent_profile.clone())),
+        (codex, Some("wsl:q7xk2mvp".to_owned()))
+    );
 }
 
 #[gpui_kit::test]
@@ -11717,6 +11927,7 @@ fn a_routine_runs_on_its_bot_or_its_own_ai(cx: &mut TestAppContext) {
         provider: "claude".into(),
         model: model.into(),
         effort: Effort::Default,
+        shell: None,
     };
     cx.update(|cx| {
         shared.update(cx, |s, cx| {

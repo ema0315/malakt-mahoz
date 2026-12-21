@@ -5120,6 +5120,7 @@ impl AiPane {
         };
         let mut pills = Vec::new();
         let usage_key = session.key.clone();
+        let agent_profile = session.agent_profile.clone();
         let open = self.picker.read(cx).open();
         let focus = self.picker.read(cx).focus_handle(cx);
         let picker = |id: &'static str, kind: Kind, trigger: Unpressed| {
@@ -5205,6 +5206,31 @@ impl AiPane {
                     .into_any_element(),
             );
         }
+        if provider.is_agent() {
+            let chosen = session.agent_profile.clone();
+            let shown = crate::term::profile_label(chosen.as_deref(), cx);
+            let pane = pane.clone();
+            pills.push(
+                pill("ai-pick-shell", shown.into(), "シェル".into())
+                    .pop_menu_at(Anchor::BottomLeft, move |mut menu, _, cx| {
+                        for (label, id) in crate::term::shell_choices(cx) {
+                            let pane = pane.clone();
+                            let checked = id == chosen;
+                            menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
+                                move |_, _, cx| {
+                                    let _ = pane.update(cx, |this, cx| {
+                                        this.session.update(cx, |s, cx| {
+                                            s.set_agent_profile(id.as_deref(), cx)
+                                        });
+                                    });
+                                },
+                            ));
+                        }
+                        menu
+                    })
+                    .into_any_element(),
+            );
+        }
         let values = session.cursor_values(&model);
         for (ix, control) in session.cursor_controls().into_iter().enumerate() {
             let current = malakt_ai::cursor::param_value(&values, &control.id)
@@ -5250,7 +5276,11 @@ impl AiPane {
             );
         }
         let context = session.context_meter();
-        if let Some(usage) = crate::usage::pill(provider, &usage_key, context, cx) {
+        let agent = provider.is_agent().then(|| crate::usage::AgentShell {
+            label: crate::term::profile_label(agent_profile.as_deref(), cx),
+            profile: agent_profile.clone(),
+        });
+        if let Some(usage) = crate::usage::pill(provider, &usage_key, context, agent, cx) {
             pills.push(usage);
         }
         pills

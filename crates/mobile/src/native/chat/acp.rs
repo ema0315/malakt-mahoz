@@ -5,9 +5,10 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
 mod transport;
+mod usage;
 
 const LIMIT: usize = 4 * 1024 * 1024;
-const LOCAL: &str = "acp://local/";
+pub(super) const LOCAL: &str = "acp://local/";
 
 pub(super) fn local(s: &Store, v: &Values) -> Result<Option<PathBuf>> {
     if v.get("endpoint").is_some_and(|u| u.starts_with(LOCAL)) {
@@ -20,10 +21,19 @@ pub(in crate::native) fn check(s: &Store, v: &Values) -> Result<Value> {
     let local = local(s, v)?;
     let model = v.get("model").context("モデルを指定してください")?;
     let turn = run(local.as_deref(), v, model, None, None)?;
-    Ok(json!({"models":turn.models,"current":turn.current,"efforts":turn.efforts}))
+    let mut result = json!({"models":turn.models,"current":turn.current,"efforts":turn.efforts});
+    if let Some(text) = turn.usage() {
+        result["acpUsage"] = json!(text);
+    }
+    Ok(result)
 }
 
-pub(super) fn prompt(directory: Option<&Path>, v: &Values, payload: &Value) -> Result<String> {
+pub(super) fn prompt(
+    directory: Option<&Path>,
+    v: &Values,
+    payload: &Value,
+    usage: &mut Option<String>,
+) -> Result<String> {
     let messages = payload["messages"]
         .as_array()
         .context("会話を確認してください")?;
@@ -49,6 +59,7 @@ pub(super) fn prompt(directory: Option<&Path>, v: &Values, payload: &Value) -> R
         !turn.answer.trim().is_empty(),
         "ACP からテキストの応答がありません"
     );
+    *usage = turn.usage();
     Ok(turn.answer)
 }
 
@@ -96,6 +107,8 @@ struct Turn {
     current: String,
     prompt: Option<Value>,
     answer: String,
+    quota: Option<String>,
+    context: Option<String>,
     available: usize,
     frames: u32,
 }
@@ -125,9 +138,26 @@ impl Turn {
             current: String::new(),
             prompt,
             answer: String::new(),
+            quota: None,
+            context: None,
             available: LIMIT,
             frames: 4096,
         })
+    }
+
+    fn usage(&self) -> Option<String> {
+        let rows = [&self.quota, &self.context]
+            .into_iter()
+            .flatten()
+            .filter(|s| !s.is_empty())
+            .cloned()
+            .collect::<Vec<_>>();
+        (!rows.is_empty()).then(|| rows.join("\n"))
+    }
+
+    fn session_new(&mut self) -> Value {
+        self.step = 2;
+        json!({"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":self.cwd,"mcpServers":[]}})
     }
 
     fn start(&self) -> Value {
@@ -165,8 +195,14 @@ impl Turn {
                     json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Method not found"}}),
                 ));
             }
+            if method == "quota/status_update" && self.quota.is_some() {
+                self.quota = Some(usage::quota(params));
+            }
             if method == "session/update" && self.step == 4 && params["sessionId"] == self.session {
                 let update = &params["update"];
+                if update["sessionUpdate"] == "usage_update" {
+                    self.context = usage::context(update);
+                }
                 if update["sessionUpdate"] == "agent_message_chunk"
                     && update["content"]["type"] == "text"
                 {
@@ -180,6 +216,12 @@ impl Turn {
             return Ok(None);
         }
         ensure!(msg["id"] == self.step, "ACP の応答 ID が一致しません");
+        if self.step == 6 {
+            if msg.get("error").is_none() {
+                self.quota = Some(usage::quota(&msg["result"]));
+            }
+            return Ok(Some(self.session_new()));
+        }
         if let Some(error) = msg.get("error") {
             if error["code"] == -32000 {
                 bail!("ACP の認証が必要です。接続先の認証方法を確認してください")
@@ -198,10 +240,14 @@ impl Turn {
                     result["protocolVersion"] == 1,
                     "ACP v1 に対応したエージェントを選択してください"
                 );
-                self.step = 2;
-                Ok(Some(
-                    json!({"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":self.cwd,"mcpServers":[]}}),
-                ))
+                if result["agentCapabilities"]["quota"].is_object() {
+                    self.quota = Some(String::new());
+                    self.step = 6;
+                    return Ok(Some(
+                        json!({"jsonrpc":"2.0","id":6,"method":"quota/status","params":{}}),
+                    ));
+                }
+                Ok(Some(self.session_new()))
             }
             2 => {
                 self.session = result["sessionId"]
