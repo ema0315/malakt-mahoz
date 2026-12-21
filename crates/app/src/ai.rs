@@ -1870,6 +1870,8 @@ pub struct Session {
     pub listed: Vec<SharedString>,
     pub listed_fresh: bool,
     catalog_fresh: bool,
+    listed_tried: bool,
+    models_fetching: Option<(Provider, Option<String>)>,
     listed_cache: HashMap<String, Listed>,
     model_names: HashMap<String, String>,
     catalog: Option<(Provider, Arc<Vec<CatalogModel>>)>,
@@ -2333,6 +2335,15 @@ pub fn follow_lock(unlocked: bool, cx: &mut App) {
     });
 }
 
+fn same_source(a: Provider, b: Provider) -> bool {
+    let target = |p: Provider| p.compat().map(|c| (c.base, c.shape));
+    a == b && target(a) == target(b)
+}
+
+fn same_fetch(a: &(Provider, Option<String>), b: &(Provider, Option<String>)) -> bool {
+    same_source(a.0, b.0) && a.1 == b.1
+}
+
 pub fn shared(cx: &App) -> Entity<Session> {
     cx.global::<SharedSession>().0.clone()
 }
@@ -2781,6 +2792,8 @@ impl Session {
             listed: Vec::new(),
             listed_fresh: false,
             catalog_fresh: false,
+            listed_tried: false,
+            models_fetching: None,
             listed_cache,
             model_names,
             catalog: None,
@@ -8599,6 +8612,7 @@ impl Session {
     fn restore_listed(&mut self) {
         self.listed_fresh = false;
         self.catalog_fresh = false;
+        self.listed_tried = false;
         if self.provider == Provider::Local || !self.listed.is_empty() {
             return;
         }
@@ -8728,6 +8742,7 @@ impl Session {
         if let Some(compat) = provider.compat() {
             if !self.listed_fresh
                 && !compat.base.is_empty()
+                && !(compat.is_agent() && self.listed_tried)
                 && (compat.is_agent() || matches!(self.key, KeyState::Present { .. }))
             {
                 self.fetch_models(cx);
@@ -8803,6 +8818,7 @@ impl Session {
         self.listed.clear();
         self.listed_fresh = false;
         self.catalog_fresh = false;
+        self.listed_tried = false;
         self.remember(cx);
         cx.notify();
     }
@@ -9260,6 +9276,22 @@ impl Session {
         )
     }
 
+    pub fn want_models(&mut self, cx: &mut Context<Self>) {
+        if self.ask_owner(cx, || Cmd::WantModels) {
+            return;
+        }
+        if self.provider == Provider::Local {
+            if !self.local_searching {
+                self.search_local(cx);
+            }
+            return;
+        }
+        let tried_agent = self.provider.is_agent() && self.listed_tried;
+        if !self.listed_fresh && !tried_agent && matches!(self.key, KeyState::Present { .. }) {
+            self.fetch_models(cx);
+        }
+    }
+
     pub fn fetch_models(&mut self, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::FetchModels) {
             return;
@@ -9268,6 +9300,16 @@ impl Session {
             self.search_local(cx);
             return;
         }
+        let fetching = (self.provider, self.agent_profile.clone());
+        if self
+            .models_fetching
+            .as_ref()
+            .is_some_and(|other| same_fetch(other, &fetching))
+        {
+            return;
+        }
+        self.models_fetching = Some(fetching.clone());
+        self.listed_tried = true;
         let (config, provider) = (self.config.clone(), self.provider);
         let shell = self.agent_shell(cx);
         cx.spawn(async move |this, cx| {
@@ -9362,8 +9404,14 @@ impl Session {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                let target = |p: Provider| p.compat().map(|c| (c.base, c.shape));
-                if this.provider != provider || target(this.provider) != target(provider) {
+                if this
+                    .models_fetching
+                    .as_ref()
+                    .is_some_and(|other| same_fetch(other, &fetching))
+                {
+                    this.models_fetching = None;
+                }
+                if !same_source(this.provider, provider) {
                     return;
                 }
                 match result {

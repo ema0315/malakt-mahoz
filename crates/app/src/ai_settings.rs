@@ -3,7 +3,6 @@ use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::menu::PopupMenuItem;
-use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme, Disableable, Selectable, Sizable};
 use gpui_kit::prelude::FluentBuilder;
@@ -431,6 +430,7 @@ pub struct AiSettings {
     schedules_error: Option<SharedString>,
     schedule_attaching: usize,
     pub model_open: bool,
+    model_scroll: UniformListScrollHandle,
     pub service_picker: Entity<AiPicker>,
     custom_name: Entity<InputState>,
     custom_url: Entity<InputState>,
@@ -692,6 +692,7 @@ impl AiSettings {
             schedules_error: None,
             schedule_attaching: 0,
             model_open: false,
+            model_scroll: UniformListScrollHandle::new(),
             service_picker,
             custom_name,
             custom_url,
@@ -823,12 +824,7 @@ impl AiSettings {
         self.model_open = !self.model_open;
         if self.model_open {
             self.model_input.update(cx, |s, cx| s.focus(window, cx));
-            self.pick.update(cx, |s, cx| {
-                let local = s.provider == Provider::Local && !s.local_searching;
-                if local || (!s.listed_fresh && matches!(s.key, KeyState::Present { .. })) {
-                    s.fetch_models(cx);
-                }
-            });
+            self.pick.update(cx, |s, cx| s.want_models(cx));
         }
         cx.notify();
     }
@@ -1617,89 +1613,119 @@ impl AiSettings {
         }
     }
 
+    fn model_row(&self, at: Option<usize>, m: &SharedString, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let Some(ix) = at else {
+            return div()
+                .w_full()
+                .h_full()
+                .flex()
+                .flex_col()
+                .justify_end()
+                .px_2()
+                .pb_1()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(m.clone())
+                .into_any_element();
+        };
+        let session = self.pick.read(cx);
+        let active = m.as_ref() == session.model();
+        let chosen = m.clone();
+        row()
+            .id(("ai-model", ix))
+            .w_full()
+            .gap_2()
+            .px_2()
+            .py_1()
+            .rounded(feel::md())
+            .items_center()
+            .text_sm()
+            .cursor_pointer()
+            .when(active, |d| d.bg(theme.accent))
+            .lit(theme.muted, cx)
+            .active(|s| s.opacity(0.6))
+            .child(
+                div()
+                    .w_4()
+                    .flex_none()
+                    .when(active, |d| d.child(app_icon("check").size_4())),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(session.model_label(m)),
+            )
+            .children(
+                session
+                    .model_abilities(m)
+                    .into_iter()
+                    .map(|(icon, _)| app_icon(icon).size_3p5().text_color(theme.muted_foreground)),
+            )
+            .tooltip({
+                let abilities: Vec<&str> = session
+                    .model_abilities(m)
+                    .into_iter()
+                    .map(|(_, name)| name)
+                    .collect();
+                let tip: SharedString = if abilities.is_empty() {
+                    m.clone()
+                } else {
+                    format!("{m}（{}）", abilities.join("・")).into()
+                };
+                move |window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                }
+            })
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.pick.update(cx, |s, cx| s.set_model(&chosen, cx));
+                this.model_input
+                    .update(cx, |s, cx| s.set_value("", window, cx));
+                this.model_open = false;
+                cx.notify();
+            }))
+            .test_support()
+            .into_any_element()
+    }
+
     fn model_list(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let session = self.pick.read(cx);
         let provider = session.provider;
-        let model = session.model().to_owned();
-        let mut models = col()
-            .id("ai-model-list")
-            .max_h(px(260.))
-            .overflow_y_scrollbar()
-            .p_1();
-        let mut ix = 0usize;
         let groups = self.model_groups(cx);
         let none = groups.is_empty();
+        let mut items: Vec<(Option<usize>, SharedString)> = Vec::new();
+        let mut ix = 0usize;
         for (group, names) in groups {
-            models = models.child(
-                div()
-                    .px_2()
-                    .pt_2()
-                    .pb_1()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(group),
-            );
+            items.push((None, group));
             for m in names {
-                let active = m.as_ref() == model;
-                let chosen = m.clone();
-                models = models.child(
-                    row()
-                        .id(("ai-model", ix))
-                        .gap_2()
-                        .px_2()
-                        .py_1()
-                        .rounded(feel::md())
-                        .items_center()
-                        .text_sm()
-                        .cursor_pointer()
-                        .when(active, |d| d.bg(theme.accent))
-                        .lit(theme.muted, cx)
-                        .active(|s| s.opacity(0.6))
-                        .child(
-                            div()
-                                .w_4()
-                                .flex_none()
-                                .when(active, |d| d.child(app_icon("check").size_4())),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .child(session.model_label(&m)),
-                        )
-                        .children(session.model_abilities(&m).into_iter().map(|(icon, _)| {
-                            app_icon(icon).size_3p5().text_color(theme.muted_foreground)
-                        }))
-                        .tooltip({
-                            let abilities: Vec<&str> = session
-                                .model_abilities(&m)
-                                .into_iter()
-                                .map(|(_, name)| name)
-                                .collect();
-                            let tip: SharedString = if abilities.is_empty() {
-                                m.clone()
-                            } else {
-                                format!("{m}（{}）", abilities.join("・")).into()
-                            };
-                            move |window, cx| {
-                                gpui_kit::component::tooltip::Tooltip::new(tip.clone())
-                                    .build(window, cx)
-                            }
-                        })
-                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                            this.pick.update(cx, |s, cx| s.set_model(&chosen, cx));
-                            this.model_input
-                                .update(cx, |s, cx| s.set_value("", window, cx));
-                            this.model_open = false;
-                            cx.notify();
-                        }))
-                        .test_support(),
-                );
+                items.push((Some(ix), m));
                 ix += 1;
             }
         }
+        let measured = items.iter().position(|(at, _)| at.is_some());
+        let count = items.len();
+        let list = uniform_list(
+            "ai-model-rows",
+            count,
+            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                range
+                    .map(|i| this.model_row(items[i].0, &items[i].1, cx))
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .with_width_from_item(measured)
+        .with_sizing_behavior(ListSizingBehavior::Infer)
+        .max_h(px(260.))
+        .track_scroll(&self.model_scroll)
+        .p_1();
+        let mut models = div()
+            .id("ai-model-list")
+            .relative()
+            .child(list)
+            .child(crate::scroll::bar("ai-model-list", &self.model_scroll));
         if none {
             models = models.child(
                 div()
@@ -1732,6 +1758,7 @@ impl AiSettings {
                     .when(
                         provider == Provider::Claude
                             || provider.catalog_url().is_some()
+                            || provider.is_agent()
                             || session.on_chatgpt_plan(),
                         |d| {
                             d.child(feel::gloss(

@@ -3570,6 +3570,85 @@ every_place!(
     talks_through_an_acp_agent_here
 );
 
+#[cfg(unix)]
+fn starts_an_agent_once_for_its_models_here(cx: &mut TestAppContext, spot: Spot) {
+    use std::os::unix::fs::PermissionsExt;
+    let world = start(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("q7xk2mvp-acp");
+    std::fs::write(
+        &program,
+        "#!/bin/sh\necho x >> \"$(dirname \"$0\")/started\"\nexit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let started = || {
+        std::fs::read_to_string(dir.path().join("started"))
+            .map(|s| s.lines().count())
+            .unwrap_or(0)
+    };
+    let owner = session(cx);
+    let agent = cx.update(|cx| {
+        owner.update(cx, |s, cx| {
+            let added = s.add_custom(cx).expect("サービスを足せる");
+            s.edit_custom(
+                added,
+                "k3vn8rtc",
+                &program.display().to_string(),
+                malakt_ai::provider::Shape::Acp,
+                cx,
+            );
+            let agent = s.provider;
+            s.set_provider(Provider::Claude, cx);
+            agent
+        })
+    });
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let mut on = here.cx(cx);
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    let settle = |cx: &mut TestAppContext, on: &mut TestAppContext| {
+        for _ in 0..50 {
+            cx.run_until_parked();
+            on.run_until_parked();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    settle(cx, &mut on);
+    let before = started();
+    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(agent, cx)));
+    settle(cx, &mut on);
+    assert_eq!(started(), before + 1, "{spot:?}");
+    assert!(
+        on.update(|cx| talk.read(cx).error.is_some()),
+        "{spot:?}: 一覧を聞けなかったことが出る"
+    );
+    for _ in 0..3 {
+        on.update(|cx| talk.update(cx, |s, cx| s.want_models(cx)));
+        settle(cx, &mut on);
+    }
+    assert_eq!(
+        started(),
+        before + 1,
+        "{spot:?}: 開き直しても起動し直さない"
+    );
+    on.update(|cx| talk.update(cx, |s, cx| s.fetch_models(cx)));
+    settle(cx, &mut on);
+    assert_eq!(started(), before + 2, "{spot:?}: 更新を押すと聞き直す");
+    on.update(|cx| {
+        talk.update(cx, |s, cx| {
+            s.set_agent_profile(Some("q7xk2mvp"), cx);
+            s.want_models(cx);
+        })
+    });
+    settle(cx, &mut on);
+    assert_eq!(started(), before + 3, "{spot:?}: シェルを変えると聞き直す");
+}
+#[cfg(unix)]
+every_place!(
+    every_place_starts_an_agent_once_for_its_models_here,
+    starts_an_agent_once_for_its_models_here
+);
+
 fn opens_a_task_chip_in_the_main_window(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let (main, view) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
