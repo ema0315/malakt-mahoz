@@ -767,14 +767,24 @@ fn chatgpt_uses_the_account_and_chatgpt_api_uses_the_api_key(cx: &mut TestAppCon
     });
     assert_eq!(Provider::ChatGpt.label(), "ChatGPT");
     assert_eq!(Provider::OpenAi.label(), "ChatGPT (API)");
-    world.reply(json!({"choices": [{"finish_reason": "stop", "message": {"content": "恐ろ"}}]}));
+    world.reply(json!({"status": "completed", "output": [
+        {"type": "message", "content": [{"type": "output_text", "text": "恐ろ"}]},
+    ]}));
     say(cx, window, &pane, "名前はまだ無い。");
     wait(cx, "かしその当", |s| !s.busy);
     let sent = world.sent();
     assert_eq!(sent.len(), 3);
-    let (url, headers, _) = &sent[2];
-    assert_eq!(url, "https://api.openai.com/v1/chat/completions");
+    let (url, headers, body) = &sent[2];
+    assert_eq!(url, "https://api.openai.com/v1/responses");
     assert!(headers.contains(&("authorization".into(), "Bearer sk-proj-12345678".into())));
+    assert_eq!(body["store"], false);
+    assert!(body.get("stream").is_none());
+    assert!(body.get("messages").is_none());
+    assert_eq!(body["tools"][0]["type"], "function");
+    assert_eq!(
+        read(cx, |s| s.items.last().cloned()),
+        Some(Item::Assistant("恐ろ".into()))
+    );
 
     open_settings(cx, window, &pane);
     pick_service(cx, window, Provider::ChatGpt);

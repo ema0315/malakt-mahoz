@@ -12327,7 +12327,7 @@ impl Session {
         request.prefix_ttl = endpoint.prefix_ttl;
         request.plan = endpoint.plan;
         let mut body = wire::body(endpoint.wire, &request);
-        if endpoint.wire == Wire::Chat && provider != Provider::OpenAi {
+        if endpoint.wire == Wire::Chat {
             body["stream"] = true.into();
             if crate::usage::asks_usage(provider) {
                 body["stream_options"] = serde_json::json!({"include_usage": true});

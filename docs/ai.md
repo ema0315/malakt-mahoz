@@ -45,7 +45,7 @@ API キーを入れたとき（ローカル AI は、選んだとき）だけ動
 - **ChatGPT アカウント**: サービスは「ChatGPT」と「ChatGPT (API)」の 2 つです。「ChatGPT」は ChatGPT のアカウントでサインインして、そのプラン（Go・Plus・Pro・Business）の使用量で使い、「ChatGPT (API)」は OpenAI の API キーで使って API の料金がかかります。「設定」の「モデル」でサービスを ChatGPT にし、「ChatGPT アカウント」の「ChatGPT で続ける」を押すと、ブラウザで OpenAI のサインインの画面が開きます。OpenAI の [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source) のオープンソースのアプリ向けの流れ（PKCE、戻り先は `http://127.0.0.1:1455/auth/callback`）で、クライアントの秘密もパートナーの API キーも使いません
   - 最初のサインインでアプリを登録し、発行された client_id とこの PC の ID を次のサインインでも使います
   - キーチェーンには client_id・この PC の ID・メールアドレス・リフレッシュトークンだけを入れます（Windows の資格情報マネージャーは 1 つ 2560 バイトまでのため）。アクセストークン（1 時間）はメモリの中だけに持ち、切れる前にリフレッシュトークンで更新して、替わったリフレッシュトークンを保存し直します。リフレッシュトークンが使えなくなったら、サインインし直すよう出します
-  - 「ChatGPT」は API キーを使いません（API キーの行も出しません）。「ChatGPT (API)」はサインインしていても API キーを使います。サインアウトすると、ChatGPT の側でリフレッシュトークンを無効にしてから手元のトークンを消します
+  - 「ChatGPT」は API キーを使いません（API キーの行も出しません）。「ChatGPT (API)」はサインインしていても API キーを使い、`https://api.openai.com/v1/responses`（Responses API、`store: false`）に送ります。GPT-6 の世代のモデルは、考える深さとツールを一緒に渡すと Chat Completions API では断るためです。サインアウトすると、ChatGPT の側でリフレッシュトークンを無効にしてから手元のトークンを消します
   - 前の版でサインインしていたときに ChatGPT を選んでいた bot・ルーティン・会話は、アップデートのあとも「ChatGPT」のままです
   - 呼び出しは `https://api.openai.com/v1/responses`（Responses API、`store: false`・`stream: true`）で、ツールは名前空間 `malakt` にまとめて渡します。モデルの一覧は「モデル」の一覧の取得で `https://api.openai.com/v1/models` から読みます。プランの使用量の上限に達したら、[使用量の画面](https://chatgpt.com/settings/usage) を案内します
   - 入力欄の下の使用量は、codex CLI の `codex app-server` で読みます。codex を動かすシェルは「モデル」の「使用量のシェル」で選びます。標準は「AI のタブのシェル」と同じシェルです
