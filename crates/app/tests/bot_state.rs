@@ -2840,6 +2840,60 @@ fn shows_plan_usage_here(cx: &mut TestAppContext, spot: Spot) {
 }
 every_place!(every_place_shows_plan_usage_here, shows_plan_usage_here);
 
+fn shows_the_chatgpt_account_of_its_own_bot_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    world
+        .config
+        .keys
+        .set(Provider::OpenAi, "sk-proj-q7xk2mvp")
+        .unwrap();
+    let mut account = malakt_ai::chatgpt::Account::for_this_pc();
+    account.client_id = Some("oaiapp_w3pq8zkd".into());
+    account.email = Some("qm9z4s7s@ij8nrifm.example".into());
+    account.refresh_token = Some("rt_v6tn2kcl".into());
+    account.save(&*world.config.keys).unwrap();
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let on = here.cx(cx);
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    let shared = on.update(|cx| ai::shared(cx));
+    let apart = talk != shared;
+    if apart {
+        on.update(|cx| shared.update(cx, |s, cx| s.set_provider(Provider::OpenAi, cx)));
+    }
+    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(Provider::ChatGpt, cx)));
+    let chat = here.chat.clone();
+    on.update(|cx| {
+        chat.update(cx, |pane, cx| {
+            pane.settings_open = true;
+            cx.notify();
+        })
+    });
+    for _ in 0..1500 {
+        cx.run_until_parked();
+        here.cx(cx).run_until_parked();
+        if found_here(cx, &here, "ai-chatgpt-sign-out")
+            || found_here(cx, &here, "ai-chatgpt-sign-in")
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(found_here(cx, &here, "ai-chatgpt-sign-out"), "{spot:?}");
+    assert!(!found_here(cx, &here, "ai-chatgpt-sign-in"), "{spot:?}");
+    assert!(on.update(|cx| talk.read(cx).on_chatgpt_plan()), "{spot:?}");
+    if apart {
+        assert_eq!(
+            on.update(|cx| shared.read(cx).provider),
+            Provider::OpenAi,
+            "{spot:?}"
+        );
+    }
+}
+every_place!(
+    every_place_shows_the_chatgpt_account_of_its_own_bot_here,
+    shows_the_chatgpt_account_of_its_own_bot_here
+);
+
 fn usage_tip_here(cx: &mut TestAppContext, here: &Here) -> Vec<String> {
     let mut lines = Vec::new();
     ui(&mut here.cx(cx), here.window, |window, _| {
