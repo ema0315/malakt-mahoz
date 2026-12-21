@@ -16856,3 +16856,57 @@ fn an_empty_chatgpt_chat_offers_the_sign_in_and_not_the_api_key(cx: &mut TestApp
     assert_eq!(blocked, Some(ai::UNSENT_SIGNED_OUT));
     assert!(world.sent().is_empty());
 }
+
+#[gpui_kit::test]
+fn the_model_picker_draws_only_the_rows_in_view(cx: &mut TestAppContext) {
+    use malakt_mahoz::ai_pick::{entries, Entry, Kind};
+    let (_world, window, _view, _pane) = chat(cx, "k");
+    let shared = session(cx);
+    cx.update(|cx| {
+        shared.update(cx, |s, _| {
+            s.listed = (0..300).map(|i| format!("w8pt{i:03}").into()).collect();
+        })
+    });
+    click(cx, window, "ai-pick-model");
+    let drawn = |cx: &mut TestAppContext| {
+        let mut drawn = Vec::new();
+        ui(cx, window, |window, _| {
+            drawn = (0..320usize)
+                .filter(|ix| window.try_find(("ai-pick-row", *ix)).is_some())
+                .collect();
+        });
+        drawn
+    };
+    let first = drawn(cx);
+    assert!(first.len() >= 5 && first.len() < 30, "{first:?}");
+
+    let rows = read(cx, |s| entries(Kind::Model, "", s));
+    let model = read(cx, |s| s.model().to_owned());
+    let mut at = rows
+        .iter()
+        .position(|e| matches!(e, Entry::Model { id, .. } if id.as_ref() == model))
+        .unwrap();
+    for _ in 0..120 {
+        at += 1;
+        while !matches!(rows[at], Entry::Model { .. }) {
+            at += 1;
+        }
+    }
+    press_keys(cx, window, &["down"; 120]);
+    assert!(drawn(cx).contains(&at), "{at}");
+    press(cx, window, "enter");
+    let Entry::Model { id, .. } = &rows[at] else {
+        unreachable!()
+    };
+    assert_eq!(read(cx, |s| s.model().to_owned()), id.as_ref());
+
+    menu(cx, window, 0);
+    click(cx, window, "ai-model-open");
+    let mut listed = Vec::new();
+    ui(cx, window, |window, _| {
+        listed = (0..320usize)
+            .filter(|ix| window.try_find(("ai-model", *ix)).is_some())
+            .collect();
+    });
+    assert!(listed.len() >= 5 && listed.len() < 30, "{listed:?}");
+}
