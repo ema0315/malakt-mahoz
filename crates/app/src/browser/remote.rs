@@ -313,6 +313,7 @@ pub(crate) fn run(engine: &Rc<dyn Engine>, op: Op, parent: Option<Peer>) -> Resu
 pub enum Note {
     Load { done: bool, url: String },
     Title { title: String },
+    Icon { url: String },
     Moved,
     NewTab { url: String },
     Closed,
@@ -332,6 +333,7 @@ impl Note {
         Some(match event.clone() {
             Event::Load { done, url } => Self::Load { done, url },
             Event::Title(title) => Self::Title { title },
+            Event::Icon(url) => Self::Icon { url },
             Event::Moved => Self::Moved,
             Event::NewTab(url) => Self::NewTab { url },
             Event::Closed => Self::Closed,
@@ -361,6 +363,7 @@ impl Note {
         match self {
             Self::Load { done, url } => Event::Load { done, url },
             Self::Title { title } => Event::Title(title),
+            Self::Icon { url } => Event::Icon(url),
             Self::Moved => Event::Moved,
             Self::NewTab { url } => Event::NewTab(url),
             Self::Closed => Event::Closed,

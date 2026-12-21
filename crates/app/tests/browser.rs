@@ -3794,6 +3794,106 @@ fn a_browser_works_here(cx: &mut TestAppContext, spot: ShellSpot) {
 }
 every_shell_place!(every_shell_place_browses, a_browser_works_here);
 
+const RED_ICON: &str = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='red'/%3E%3C/svg%3E";
+
+fn a_tab_shows_the_icon_of_its_page_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    let world = start_for(cx, spot);
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let world = here.world.as_ref().unwrap_or(&world);
+    click(&mut on, window, "browser-new");
+    let tab = terms(&mut on, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    input_and_press(&mut on, window, "ij8nrifm.example/a", "enter");
+    move_page(
+        world,
+        tab,
+        "https://ij8nrifm.example/a",
+        Event::Load {
+            done: true,
+            url: "https://ij8nrifm.example/a".into(),
+        },
+    );
+    pump(cx, &mut on);
+    let icon = ("browser-tab-favicon", tab as usize);
+    assert!(!found(&mut on, window, icon), "{spot:?}");
+    world.send(tab, Event::Icon(RED_ICON.into()));
+    pump(cx, &mut on);
+    assert!(visible(&mut on, window, icon), "{spot:?}");
+    assert!(
+        visible(&mut on, window, ("browser-tab", tab as usize)),
+        "{spot:?}"
+    );
+    move_page(
+        world,
+        tab,
+        "https://w3n8c5rd.example/",
+        Event::Load {
+            done: false,
+            url: "https://w3n8c5rd.example/".into(),
+        },
+    );
+    pump(cx, &mut on);
+    assert!(!found(&mut on, window, icon), "{spot:?}");
+}
+every_shell_place!(
+    every_shell_place_shows_the_page_icon_on_its_tab,
+    a_tab_shows_the_icon_of_its_page_here
+);
+
+#[gpui_kit::test]
+fn tab_icons_come_back_after_a_restart(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    store
+        .set_setting(
+            "browser.tabs",
+            Some(r#"["https://ij8nrifm.example/a","https://w3n8c5rd.example/b"]"#),
+        )
+        .unwrap();
+    let icons = json!([RED_ICON, null]).to_string();
+    store
+        .set_setting("browser.tab_icons", Some(&icons))
+        .unwrap();
+    let world = start(cx, store);
+    let (window, _view) = open(cx);
+    let tabs: Vec<u64> = terms(cx, |t| t.pages.iter().map(|p| p.id).collect());
+    open_shell(cx, window);
+    assert!(world.made.borrow().is_empty());
+    assert!(visible(
+        cx,
+        window,
+        ("browser-tab-favicon", tabs[0] as usize)
+    ));
+    assert!(!found(
+        cx,
+        window,
+        ("browser-tab-favicon", tabs[1] as usize)
+    ));
+    let saved = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            malakt_mahoz::db::shared(cx)
+                .read(cx)
+                .store
+                .setting("browser.tab_icons")
+                .unwrap()
+        })
+    };
+    click(cx, window, ("browser-tab", tabs[1] as usize));
+    click(cx, window, ("browser-tab", tabs[0] as usize));
+    assert_eq!(saved(cx).as_deref(), Some(icons.as_str()));
+    click(cx, window, ("browser-tab", tabs[1] as usize));
+    world.send(tabs[1], Event::Icon(RED_ICON.into()));
+    ui(cx, window, |_, _| {});
+    assert!(visible(
+        cx,
+        window,
+        ("browser-tab-favicon", tabs[1] as usize)
+    ));
+    assert_eq!(saved(cx), Some(json!([RED_ICON, RED_ICON]).to_string()));
+    click(cx, window, ("browser-tab", tabs[0] as usize));
+    click(cx, window, ("term-close", tabs[0] as usize));
+    assert_eq!(saved(cx), Some(json!([RED_ICON]).to_string()));
+}
+
 fn a_composed_page_follows_its_frame_and_parts_here(cx: &mut TestAppContext, spot: ShellSpot) {
     let world = start_for(cx, spot);
     let frame = make_artifact(
