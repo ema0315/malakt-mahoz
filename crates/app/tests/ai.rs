@@ -235,6 +235,16 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
             if url == "https://gitea.com/api/v1/repos/o/r/issues/2/comments" {
                 return Ok("[]".into());
             }
+            if url == malakt_ai::usage::CLAUDE_USAGE_URL {
+                if !headers.contains(&("authorization", "Bearer q7xk2mvp-claude".into())) {
+                    return Err("拒否（401）".into());
+                }
+                return Ok(json!({
+                    "five_hour": {"utilization": 25, "resets_at": "2099-01-01T00:00:00Z"},
+                    "seven_day": {"utilization": 60, "resets_at": null}
+                })
+                .to_string());
+            }
             if *lists_down.lock().unwrap()
                 && (url.ends_with("/go/v1/models") || url == "https://api.cursor.com/v1/models")
             {
@@ -6456,6 +6466,91 @@ fn the_chatgpt_usage_is_read_by_codex_in_the_shell_chosen_in_the_model_settings(
             .and_then(|m| m.plan.clone())),
         Some("Plus".into())
     );
+}
+
+#[gpui_kit::test]
+fn the_plan_left_of_codex_and_claude_code_over_acp_is_read_in_the_agents_shell(
+    cx: &mut TestAppContext,
+) {
+    use malakt_mahoz::term;
+    use malakt_mahoz::usage::Plan;
+
+    let _world = start(cx);
+    let spawned: Arc<Mutex<Vec<Vec<String>>>> = Arc::default();
+    let seen = spawned.clone();
+    let read_in: Arc<Mutex<Vec<String>>> = Arc::default();
+    let shells = read_in.clone();
+    cx.update(|cx| {
+        malakt_mahoz::usage::set_talk(
+            Arc::new(move |spec: &Spec, _: &[String]| {
+                seen.lock()
+                    .unwrap()
+                    .push(std::iter::once(spec.program.clone()).chain(spec.args.clone()).collect());
+                Ok(vec![
+                    json!({"id": 1, "result": {"account": {"type": "chatgpt", "planType": "pro"}}}).to_string(),
+                    json!({"id": 2, "result": {"rateLimits": {"primary": {"usedPercent": 30, "windowDurationMins": 300}}}}).to_string(),
+                ])
+            }),
+            cx,
+        );
+        malakt_mahoz::usage::set_claude_credentials(
+            Arc::new(move |sign_in: &malakt_ai::usage::SignIn, shell: &malakt_ai::shell::Shell| {
+                assert_eq!(sign_in.name, "Claude Code");
+                shells.lock().unwrap().push(shell.name());
+                Ok(json!({"claudeAiOauth": {"accessToken": "q7xk2mvp-claude",
+                    "subscriptionType": "max"}})
+                .to_string())
+            }),
+            cx,
+        );
+        term::shared(cx).update(cx, |terms, cx| {
+            terms.set_profiles(wsl_profiles(&["q7xk2mvp", "h3nd8wzr"]), cx);
+            terms.set_ai_profile(Some("wsl:q7xk2mvp"), cx);
+        })
+    });
+    let agent = |id: &str| *Provider::ALL.iter().find(|p| p.as_str() == id).unwrap();
+    let shared = session(cx);
+    cx.update(|cx| {
+        shared.update(cx, |s, cx| {
+            s.set_provider(agent("acp-codex"), cx);
+            s.set_agent_profile(Some("wsl:h3nd8wzr"), cx);
+        })
+    });
+    let (window, view) = open(cx, wide());
+    open_chat(cx, window, &view);
+    let meter = |cx: &mut TestAppContext, plan: Plan| {
+        for _ in 0..200 {
+            let found = cx.update(|cx| {
+                malakt_mahoz::usage::shared(cx)
+                    .read(cx)
+                    .meter(plan)
+                    .map(|m| (m.service.clone(), m.plan.clone(), m.windows[0].percent))
+            });
+            if let Some(found) = found {
+                return found;
+            }
+            cx.executor().advance_clock(Duration::from_millis(50));
+            cx.run_until_parked();
+        }
+        panic!("{plan:?}");
+    };
+    assert_eq!(
+        meter(cx, Plan::Codex),
+        ("ChatGPT".into(), Some("Pro".into()), 30.)
+    );
+    let spawned = spawned.lock().unwrap().clone();
+    assert_eq!(spawned.len(), 1);
+    assert_eq!(spawned[0][..3], ["wsl.exe", "-d", "h3nd8wzr"]);
+    assert!(found(cx, window, "ai-usage-face"));
+
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_provider(agent("acp-claude"), cx)));
+    assert_eq!(
+        meter(cx, Plan::ClaudeCode),
+        ("Claude".into(), Some("Max".into()), 25.)
+    );
+    assert_eq!(read_in.lock().unwrap().clone(), ["h3nd8wzr"]);
+    click(cx, window, "ai-usage");
+    assert!(found(cx, window, "ai-context-shell"));
 }
 
 #[cfg(unix)]

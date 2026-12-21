@@ -12332,6 +12332,9 @@ impl Session {
                 }
             };
             let reply = wire::parse(Wire::Cursor, &serde_json::json!({ "result": text }))?;
+            if let crate::usage::Billing::Plan(plan) = crate::usage::billing(provider) {
+                cx.update(|cx| crate::usage::used(plan, cx));
+            }
             return Ok((Wire::Cursor, reply));
         }
 

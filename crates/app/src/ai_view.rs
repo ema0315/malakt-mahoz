@@ -5276,10 +5276,11 @@ impl AiPane {
             );
         }
         let context = session.context_meter();
-        let shell = provider
-            .is_agent()
-            .then(|| crate::term::profile_label(agent_profile.as_deref(), cx));
-        if let Some(usage) = crate::usage::pill(provider, &usage_key, context, shell, cx) {
+        let agent = provider.is_agent().then(|| crate::usage::AgentShell {
+            label: crate::term::profile_label(agent_profile.as_deref(), cx),
+            profile: agent_profile.clone(),
+        });
+        if let Some(usage) = crate::usage::pill(provider, &usage_key, context, agent, cx) {
             pills.push(usage);
         }
         pills
