@@ -497,9 +497,16 @@ fn open_settings(cx: &mut TestAppContext, window: AnyWindowHandle, pane: &Entity
 }
 
 fn pick_service(cx: &mut TestAppContext, window: AnyWindowHandle, provider: Provider) {
-    let ix = Provider::ALL.iter().position(|p| *p == provider).unwrap();
     click(cx, window, "ai-service-open");
-    click(cx, window, ("ai-service-row", ix + 1));
+    let label = provider.short_label();
+    input(cx, window, label);
+    let ix = read(cx, |s| {
+        malakt_mahoz::ai_pick::entries(malakt_mahoz::ai_pick::Kind::Service, label, s)
+            .iter()
+            .position(|e| *e == malakt_mahoz::ai_pick::Entry::Service(provider))
+    })
+    .unwrap();
+    click(cx, window, ("ai-service-row", ix));
 }
 
 fn menu(cx: &mut TestAppContext, window: AnyWindowHandle, n: usize) {
@@ -767,14 +774,24 @@ fn chatgpt_uses_the_account_and_chatgpt_api_uses_the_api_key(cx: &mut TestAppCon
     });
     assert_eq!(Provider::ChatGpt.label(), "ChatGPT");
     assert_eq!(Provider::OpenAi.label(), "ChatGPT (API)");
-    world.reply(json!({"choices": [{"finish_reason": "stop", "message": {"content": "恐ろ"}}]}));
+    world.reply(json!({"status": "completed", "output": [
+        {"type": "message", "content": [{"type": "output_text", "text": "恐ろ"}]},
+    ]}));
     say(cx, window, &pane, "名前はまだ無い。");
     wait(cx, "かしその当", |s| !s.busy);
     let sent = world.sent();
     assert_eq!(sent.len(), 3);
-    let (url, headers, _) = &sent[2];
-    assert_eq!(url, "https://api.openai.com/v1/chat/completions");
+    let (url, headers, body) = &sent[2];
+    assert_eq!(url, "https://api.openai.com/v1/responses");
     assert!(headers.contains(&("authorization".into(), "Bearer sk-proj-12345678".into())));
+    assert_eq!(body["store"], false);
+    assert!(body.get("stream").is_none());
+    assert!(body.get("messages").is_none());
+    assert_eq!(body["tools"][0]["type"], "function");
+    assert_eq!(
+        read(cx, |s| s.items.last().cloned()),
+        Some(Item::Assistant("恐ろ".into()))
+    );
 
     open_settings(cx, window, &pane);
     pick_service(cx, window, Provider::ChatGpt);
@@ -3451,7 +3468,8 @@ fn a_service_with_its_own_url_is_added_used_and_removed(cx: &mut TestAppContext)
     let (window, view) = open(cx, wide());
     let pane = open_chat(cx, window, &view);
     click(cx, window, "ai-pick-provider");
-    press_keys(cx, window, &["up", "enter"]);
+    input(cx, window, "q7xk2mvp");
+    press(cx, window, "enter");
     assert_eq!(
         read(cx, |s| (s.provider.as_str(), s.provider.label())),
         ("custom-1", "サービス 1")
@@ -3506,6 +3524,72 @@ fn a_service_with_its_own_url_is_added_used_and_removed(cx: &mut TestAppContext)
     assert_eq!(read(cx, |s| s.providers().len()), Provider::ALL.len());
     let saved = cx.update(|cx| db::shared(cx).read(cx).store.setting("ai.custom").unwrap());
     assert_eq!(saved.as_deref(), Some("[]"));
+}
+
+#[gpui_kit::test]
+fn services_are_grouped_by_plan_api_and_acp(cx: &mut TestAppContext) {
+    use malakt_mahoz::ai_pick::{entries, Entry, Kind};
+    start(cx);
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    let shared = session(cx);
+    let custom = cx
+        .update(|cx| shared.update(cx, |s, cx| s.add_custom(cx)))
+        .unwrap();
+    open_settings(cx, window, &pane);
+    reveal(cx, window, "ai-chat", "ai-key-input");
+    let key_row = |cx: &mut TestAppContext| found(cx, window, "ai-key-input");
+    reveal(cx, window, "ai-chat", "ai-custom-url");
+    click_input_press(cx, window, "ai-custom-url", "y9fz3wqd --acp", "enter");
+    click(cx, window, ("ai-custom-shape", 3usize));
+    let agent = read(cx, |s| s.provider);
+    assert_eq!(agent, custom);
+    assert!(agent.is_agent() && agent.is_custom());
+    assert_eq!(agent.compat().unwrap().base, "y9fz3wqd --acp");
+    assert!(!key_row(cx));
+    assert!(found(cx, window, "ai-custom-url"));
+
+    let rows = read(cx, |s| entries(Kind::Service, "", s));
+    let heads: Vec<String> = rows
+        .iter()
+        .filter_map(|e| match e {
+            Entry::Head(text) => Some(text.to_string()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        heads,
+        ["サブスクリプション", "API", "ACP エージェント", "ローカル"]
+    );
+    let under = |name: &str| -> Vec<Provider> {
+        let at = rows
+            .iter()
+            .position(|e| *e == Entry::Head(name.to_owned().into()))
+            .unwrap();
+        rows[at + 1..]
+            .iter()
+            .map_while(|e| match e {
+                Entry::Service(p) => Some(*p),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(
+        under("サブスクリプション"),
+        [Provider::ChatGpt, Provider::OpenCodeGo, Provider::Cursor]
+    );
+    assert_eq!(under("ローカル"), [Provider::Local]);
+    let agents = under("ACP エージェント");
+    assert_eq!(agents.first().unwrap().short_label(), "Claude Code");
+    assert_eq!(agents.last(), Some(&agent));
+    assert!(agents.iter().all(|p| p.is_agent()));
+    assert!(under("API").contains(&Provider::Claude));
+
+    let found: Vec<Entry> = read(cx, |s| entries(Kind::Service, "サブスク", s))
+        .into_iter()
+        .filter(|e| matches!(e, Entry::Service(_)))
+        .collect();
+    assert_eq!(found.len(), 3);
 }
 
 #[gpui_kit::test]
@@ -9317,6 +9401,73 @@ fn agents_get_the_bot_instructions_and_the_rules(cx: &mut TestAppContext) {
 
 #[cfg(unix)]
 #[gpui_kit::test]
+fn urls_an_agent_made_for_a_task_are_pasted_into_its_urls(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let task = store
+        .create_task(None, &TaskDraft::titled("q7xk2mvp"))
+        .unwrap();
+    let (world, window, _view, pane) = chat_with(cx, store, "k");
+
+    let dir = tempfile::tempdir().unwrap();
+    let (fake, log) = (dir.path().join("claude"), dir.path().join("log"));
+    fake_agent(
+        cx,
+        &fake,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = \"-p\" ]; then cat >> '{log}'; echo z9pq4w >> '{log}'; \
+             echo 吾輩は猫である。; echo '作った URL: https://k3vd9wqa.example/o/r/pull/3'; fi\n",
+            log = log.display()
+        ),
+    );
+
+    let work = dir.path().to_string_lossy().into_owned();
+    world.tool(
+        "t1",
+        "run_agents",
+        json!({"agent": "claude", "dir": work, "jobs": [
+            {"title": "名前はまだ無い", "prompt": "PR を作って", "task_id": task.id},
+        ]}),
+    );
+    world.tool(
+        "t2",
+        "run_agent",
+        json!({"agent": "claude", "prompt": "PR を見て", "dir": work}),
+    );
+    world.reply(text_reply("吾輩は猫である。"));
+    say(cx, window, &pane, "claude で PR を作って");
+    click(cx, window, "ai-allow");
+    wait(cx, "名前はまだ無い", |s| {
+        s.pending
+            .as_ref()
+            .is_some_and(|p| p.text.contains("PR を見て"))
+    });
+    click(cx, window, "ai-allow");
+    wait(cx, "吾輩は猫", |s| !s.busy && s.pending.is_none());
+
+    let urls = cx.update(|cx| db::shared(cx).read(cx).store.task(&task.id).unwrap().urls);
+    assert_eq!(urls, ["https://k3vd9wqa.example/o/r/pull/3"]);
+
+    let got = std::fs::read_to_string(&log).unwrap();
+    let asked: Vec<&str> = got.split("z9pq4w").collect();
+    assert!(asked[0].contains("PR を作って"), "{got}");
+    assert!(asked[0].contains(malakt_ai::agent::MADE_URLS_ASK), "{got}");
+    assert!(asked[1].contains("PR を見て"), "{got}");
+    assert!(!asked[1].contains(malakt_ai::agent::MADE_URLS_ASK), "{got}");
+
+    let report = world
+        .sent()
+        .iter()
+        .map(|(_, _, body)| body["messages"].to_string())
+        .find(|m| m.contains("## 名前はまだ無い"))
+        .unwrap();
+    assert!(
+        report.contains("タスクの URL 欄に貼った URL: https://k3vd9wqa.example/o/r/pull/3"),
+        "{report}"
+    );
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
 fn what_a_bot_writes_is_by_that_bot(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let main = store.ai_bots().unwrap().remove(0);
@@ -9660,7 +9811,11 @@ fn a_big_request_is_split_into_tasks_and_run_in_parallel(cx: &mut TestAppContext
     let logged = std::fs::read_to_string(&log).unwrap();
     let (mut now, mut most) = (0i32, 0i32);
     for line in logged.lines() {
-        now += if line.starts_with("start") { 1 } else { -1 };
+        if line.starts_with("start") {
+            now += 1;
+        } else if line.starts_with("end") {
+            now -= 1;
+        }
         most = most.max(now);
     }
     assert_eq!(most, 3, "{logged}");
@@ -9698,7 +9853,10 @@ fn a_big_request_is_split_into_tasks_and_run_in_parallel(cx: &mut TestAppContext
         match body {
             Some(body) => {
                 assert_eq!(comments.len(), 1);
-                assert_eq!(comments[0].body, body);
+                assert_eq!(
+                    comments[0].body,
+                    format!("{body}{}", malakt_ai::agent::MADE_URLS_ASK)
+                );
                 assert_eq!(comments[0].agent_run, job.run);
                 assert!(malakt_ai::agent::is_session(&job.run.as_ref().unwrap().id));
             }
@@ -13592,20 +13750,7 @@ fn a_schedule_is_folded_edited_from_its_menus_and_deleted(cx: &mut TestAppContex
 }
 
 fn pick_menu_item(cx: &mut TestAppContext, window: AnyWindowHandle, label: &str) {
-    use gpui_kit::test::TestEventExt;
-    use gpui_kit::MouseButton;
-    ui(cx, window, |window, cx| {
-        let found: Vec<_> = window
-            .find_all_by_label(label)
-            .into_iter()
-            .filter(|e| format!("{:?}", e.path()).contains("popup-menu"))
-            .collect();
-        assert_eq!(found.len(), 1, "{label}");
-        let center = found[0].bounds().center();
-        window.pointer_move(center, None, cx);
-        window.pointer_down(center, MouseButton::Left, cx);
-        window.pointer_up(center, MouseButton::Left, cx);
-    });
+    ui(cx, window, |window, cx| click_menu_item(window, label, cx));
 }
 
 fn routine_shown_open(cx: &mut TestAppContext, window: AnyWindowHandle) -> bool {

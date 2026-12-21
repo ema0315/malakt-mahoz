@@ -5,6 +5,36 @@ use malakt_core::{
 };
 use serde_json::{json, Value};
 
+pub(in crate::native) fn badge(s: &Store, icon: Option<&str>) -> Option<String> {
+    let name = icon.filter(|id| malakt_core::icon::is_custom(id))?;
+    let bytes = s.custom_icon(name).ok()??;
+    let png = malakt_ai::picture::badge_png(&bytes)?;
+    Some(base64::engine::general_purpose::STANDARD.encode(png))
+}
+
+pub(in crate::native) fn save_badge(
+    s: &mut Store,
+    icon: &str,
+) -> malakt_core::Result<Option<String>> {
+    let Some(body) = icon.strip_prefix("data:image/png;base64,") else {
+        return Ok(super::super::optional(icon));
+    };
+    let invalid = || malakt_core::Error::Invalid("アイコンの画像を選び直してください".into());
+    if body.len() > malakt_core::icon::MAX_CUSTOM_ICON_BYTES * 2 {
+        return Err(invalid());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(body)
+        .map_err(|_| invalid())?;
+    if bytes.len() > malakt_core::icon::MAX_CUSTOM_ICON_BYTES
+        || !bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+        || malakt_ai::picture::badge_png(&bytes).is_none()
+    {
+        return Err(invalid());
+    }
+    s.add_custom_icon(&bytes).map(Some)
+}
+
 fn wallpaper(name: &str) -> Option<&'static [u8]> {
     Some(match name {
         "sky" => include_bytes!("../../../../app/assets/scenes/sky-light.jpg"),

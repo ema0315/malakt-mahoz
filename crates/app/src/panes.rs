@@ -2222,7 +2222,7 @@ impl MainView {
             let right = if rect.x + rect.w >= 0.999 { gap } else { half };
             let bottom = if rect.y + rect.h >= 0.999 { gap } else { half };
             let (inset_right, inset_bottom, top) = if floating {
-                (right - gap, bottom - gap, bar_height + px(1.))
+                (right - gap, bottom - gap, half + bar_height + px(1.))
             } else {
                 (px(0.), px(0.), bar_height)
             };

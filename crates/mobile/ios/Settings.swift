@@ -460,7 +460,9 @@ private struct AgentConnection: View {
                 let reply = try await m.send("native",["action":"acp","values":selected.values],target:target)
                 guard !m.locked, m.profile == target, connection == selected else { return }
                 models = reply.strings("models")
+                let efforts = reply.strings("efforts")
                 note = reply.text("current").isEmpty ? "接続できました" : "接続できました　"+reply.text("current")
+                if !efforts.isEmpty { note += "\n考える深さ　" + efforts.joined(separator:" / ") }
             } catch {
                 if connection == selected { note = error.localizedDescription }
             }

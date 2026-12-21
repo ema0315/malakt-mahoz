@@ -236,6 +236,7 @@ struct BotBadge: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     var body: some View {
         let motion = item.text("motion")
+        let picture = Data(base64Encoded:item.text("badgeImage")).flatMap { UIImage(data:$0) }
         TimelineView(.animation(minimumInterval:1.0 / 24,paused:reduced || motion == "still")) { clock in
             let time = reduced ? 0 : clock.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:2.4)
             let angle = time * Double.pi / 1.2
@@ -243,7 +244,9 @@ struct BotBadge: View {
             let y = motion == "bounce" ? -5 * abs(wave) : (motion == "float" ? 3 * wave : 0)
             let rotation = motion == "spin" ? angle : (motion == "sway" ? wave * 0.25 : 0)
             Group {
-                if item.text("badge").isEmpty {
+                if let picture {
+                    Image(uiImage:picture).resizable().scaledToFit()
+                } else if item.text("badge").isEmpty {
                     Image(systemName:"bubble.left.and.bubble.right").foregroundStyle(tint)
                 } else {
                     Text(item.text("badge")).font(.title3)
@@ -346,5 +349,37 @@ private struct ChatLayer:View {
                 }
             }
         }.opacity(number("alpha")).allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+struct BotImagePicker: View {
+    @ObservedObject var m: Mobile
+    let id: String
+    @Binding var icon: String
+    @State private var selection: PhotosPickerItem?
+    private var preview: UIImage? {
+        let data = icon.hasPrefix("data:image/png;base64,") ? String(icon.dropFirst("data:image/png;base64,".count)) : m.home.rows("bots").first(where:{$0.selfID == id})?.text("badgeImage") ?? ""
+        return Data(base64Encoded:data).flatMap { UIImage(data:$0) }
+    }
+
+    var body: some View {
+        HStack {
+            if icon.hasPrefix("custom-") || icon.hasPrefix("data:image/png;base64,") {
+                if let picture = preview { Image(uiImage:picture).resizable().scaledToFit().frame(width:44,height:44) }
+                Button("画像を解除") { selection = nil; icon = "" }
+            }
+            PhotosPicker("アイコン画像を選択",selection:$selection,matching:.images)
+        }.buttonStyle(.borderless).task(id:selection) {
+            guard let selection else { return }
+            let profile = m.profile
+            do {
+                guard let data = try await selection.loadTransferable(type:Data.self), data.count <= 20*1024*1024,
+                      let source = CGImageSourceCreateWithData(data as CFData,nil),
+                      let thumb = CGImageSourceCreateThumbnailAtIndex(source,0,[kCGImageSourceCreateThumbnailFromImageAlways:true,kCGImageSourceCreateThumbnailWithTransform:true,kCGImageSourceThumbnailMaxPixelSize:160] as CFDictionary),
+                      let png = UIImage(cgImage:thumb).pngData(), png.count <= 256*1024 else { throw Failure(message:"画像を開けません。20 MB 以内の写真を選択してください") }
+                guard !Task.isCancelled, !m.locked, profile == m.profile else { return }
+                icon = "data:image/png;base64," + png.base64EncodedString()
+            } catch { if !Task.isCancelled { m.error = error.localizedDescription } }
+        }
     }
 }

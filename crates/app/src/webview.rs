@@ -2040,6 +2040,7 @@ fn open_view(
             .with_hotkeys_zoom(false)
             .with_initialization_script(FOCUS_SCRIPT)
             .with_initialization_script_for_main_only(MOVE_SCRIPT, true)
+            .with_initialization_script_for_main_only(crate::favicon::SCRIPT, true)
             .with_initialization_script_for_main_only(ZOOM_SCRIPT, false)
             .with_initialization_script_for_main_only(popup_script(), false)
             .with_initialization_script_for_main_only(key_script(), false)
@@ -2080,6 +2081,8 @@ fn open_view(
                                 send(Event::Popup(url.to_owned()));
                             } else if let Some(hint) = window_hint(body) {
                                 send(Event::WindowHint(hint));
+                            } else if let Some(url) = body.strip_prefix(crate::favicon::PREFIX) {
+                                send(Event::Icon(url.to_owned()));
                             } else if let Some(key) = body.strip_prefix("key:") {
                                 send(Event::Key(key.to_owned()));
                             }

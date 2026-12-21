@@ -286,9 +286,15 @@ mod tests {
             );
             assert_eq!(new["method"], "session/new");
             assert_eq!(new["params"], json!({"cwd":"/vx4ju7","mcpServers":[]}));
-            let select = exchange(json!({"jsonrpc":"2.0","id":3,"result":{"configOptions":[]}}));
+            let select = exchange(
+                json!({"jsonrpc":"2.0","id":3,"result":{"configOptions":[{"category":"thought_level","id":"ph38vp","type":"select","currentValue":"default","options":[{"value":"default"},{"value":"high"}]}]}}),
+            );
             assert_eq!(select["method"], "session/set_config_option");
             assert_eq!(select["params"]["value"], "fd4q5z");
+            let effort = exchange(json!({"jsonrpc":"2.0","id":5,"result":{"configOptions":[]}}));
+            assert_eq!(effort["method"], "session/set_config_option");
+            assert_eq!(effort["params"]["configId"], "ph38vp");
+            assert_eq!(effort["params"]["value"], "high");
             let ask = exchange(
                 json!({"jsonrpc":"2.0","id":"s8yk3n","method":"session/request_permission","params":{"sessionId":"y5wr3p"}}),
             );
@@ -312,12 +318,13 @@ mod tests {
             }
             assert!(agent.read().unwrap().is_close());
         });
-        let turn = Turn::new(
+        let mut turn = Turn::new(
             "fd4q5z",
             "/vx4ju7",
             Some(json!([{"type":"text","text":"吾輩は猫である。"}])),
         )
         .unwrap();
+        turn.effort = Some("high".into());
         let turn = websocket(&url, "ym9pt6", turn, roots).unwrap();
         peer.join().unwrap();
         assert_eq!(turn.answer, "名前はまだ無い。");

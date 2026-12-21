@@ -1,5 +1,6 @@
 use super::{Result, Store, Values};
 use anyhow::{bail, ensure, Context};
+use malakt_ai::acp_options::{current, legacy_models, values};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -18,8 +19,8 @@ pub(super) fn local(s: &Store, v: &Values) -> Result<Option<PathBuf>> {
 pub(in crate::native) fn check(s: &Store, v: &Values) -> Result<Value> {
     let local = local(s, v)?;
     let model = v.get("model").context("モデルを指定してください")?;
-    let turn = run(local.as_deref(), v, model, None)?;
-    Ok(json!({"models":turn.models,"current":turn.current}))
+    let turn = run(local.as_deref(), v, model, None, None)?;
+    Ok(json!({"models":turn.models,"current":turn.current,"efforts":turn.efforts}))
 }
 
 pub(super) fn prompt(directory: Option<&Path>, v: &Values, payload: &Value) -> Result<String> {
@@ -37,7 +38,13 @@ pub(super) fn prompt(directory: Option<&Path>, v: &Values, payload: &Value) -> R
     let model = payload["model"]
         .as_str()
         .context("モデルを指定してください")?;
-    let turn = run(directory, v, model, Some(Value::Array(blocks)))?;
+    let turn = run(
+        directory,
+        v,
+        model,
+        payload["reasoning_effort"].as_str(),
+        Some(Value::Array(blocks)),
+    )?;
     ensure!(
         !turn.answer.trim().is_empty(),
         "ACP からテキストの応答がありません"
@@ -45,7 +52,13 @@ pub(super) fn prompt(directory: Option<&Path>, v: &Values, payload: &Value) -> R
     Ok(turn.answer)
 }
 
-fn run(directory: Option<&Path>, v: &Values, model: &str, prompt: Option<Value>) -> Result<Turn> {
+fn run(
+    directory: Option<&Path>,
+    v: &Values,
+    model: &str,
+    effort: Option<&str>,
+    prompt: Option<Value>,
+) -> Result<Turn> {
     let endpoint = v.get("endpoint").context("接続先を指定してください")?;
     let token = v.get("token").map(String::as_str).unwrap_or_default();
     let cwd = v
@@ -53,7 +66,8 @@ fn run(directory: Option<&Path>, v: &Values, model: &str, prompt: Option<Value>)
         .map(String::as_str)
         .filter(|x| !x.is_empty())
         .unwrap_or("/");
-    let turn = Turn::new(model.trim(), cwd, prompt)?;
+    let mut turn = Turn::new(model.trim(), cwd, prompt)?;
+    turn.effort = effort.map(str::to_string);
     if let Some(directory) = directory {
         ensure!(
             token.is_empty() && cwd == "/",
@@ -76,6 +90,9 @@ struct Turn {
     cwd: String,
     session: String,
     models: Vec<String>,
+    effort: Option<String>,
+    efforts: Vec<String>,
+    effort_id: Option<String>,
     current: String,
     prompt: Option<Value>,
     answer: String,
@@ -102,6 +119,9 @@ impl Turn {
             cwd: cwd.into(),
             session: String::new(),
             models: vec![],
+            effort: None,
+            efforts: vec![],
+            effort_id: None,
             current: String::new(),
             prompt,
             answer: String::new(),
@@ -189,23 +209,15 @@ impl Turn {
                     .filter(|v| !v.is_empty())
                     .context("ACP のセッションを作れません")?
                     .into();
+                self.read_efforts(result);
                 let config = result["configOptions"]
                     .as_array()
                     .into_iter()
                     .flatten()
                     .find(|c| c["category"] == "model" && c["type"] == "select");
                 let (method, params) = if let Some(option) = config {
-                    self.current = option["currentValue"].as_str().unwrap_or_default().into();
-                    for group in option["options"].as_array().into_iter().flatten() {
-                        let rows = group["options"]
-                            .as_array()
-                            .map(Vec::as_slice)
-                            .unwrap_or_else(|| std::slice::from_ref(group));
-                        self.models.extend(
-                            rows.iter()
-                                .filter_map(|opt| opt["value"].as_str().map(str::to_owned)),
-                        );
-                    }
+                    self.current = current(option);
+                    self.models = values(option).into_iter().map(|(id, _)| id).collect();
                     (
                         "session/set_config_option",
                         json!({"sessionId":self.session,"configId":option["id"],"value":self.model}),
@@ -215,11 +227,9 @@ impl Turn {
                         .as_str()
                         .unwrap_or_default()
                         .into();
-                    self.models = result["models"]["availableModels"]
-                        .as_array()
+                    self.models = legacy_models(&result["models"])
                         .into_iter()
-                        .flatten()
-                        .filter_map(|opt| opt["modelId"].as_str().map(str::to_owned))
+                        .map(|(id, _)| id)
                         .collect();
                     (
                         "session/set_model",
@@ -233,12 +243,14 @@ impl Turn {
                         json!({"jsonrpc":"2.0","id":3,"method":method,"params":params}),
                     ));
                 }
-                Ok(self.send_prompt())
+                Ok(self.configure_effort())
             }
             3 => {
                 self.current = self.model.clone();
-                Ok(self.send_prompt())
+                self.read_efforts(result);
+                Ok(self.configure_effort())
             }
+            5 => Ok(self.send_prompt()),
             4 => {
                 match result["stopReason"].as_str() {
                     Some("end_turn") => self.step = 0,
@@ -252,6 +264,41 @@ impl Turn {
             }
             _ => unreachable!(),
         }
+    }
+
+    fn read_efforts(&mut self, result: &Value) {
+        let Some(options) = result["configOptions"].as_array() else {
+            return;
+        };
+        self.efforts.clear();
+        self.effort_id = None;
+        if let Some(option) = options
+            .iter()
+            .find(|c| c["category"] == "thought_level" && c["type"] == "select")
+        {
+            self.efforts = values(option)
+                .into_iter()
+                .map(|(id, _)| id)
+                .filter(|id| id != "default")
+                .collect();
+            if self
+                .effort
+                .as_ref()
+                .is_some_and(|v| v != &current(option) && self.efforts.contains(v))
+            {
+                self.effort_id = option["id"].as_str().map(str::to_string);
+            }
+        }
+    }
+
+    fn configure_effort(&mut self) -> Option<Value> {
+        if let Some(id) = self.effort_id.take() {
+            self.step = 5;
+            return Some(
+                json!({"jsonrpc":"2.0","id":5,"method":"session/set_config_option","params":{"sessionId":self.session,"configId":id,"value":self.effort}}),
+            );
+        }
+        self.send_prompt()
     }
 
     fn send_prompt(&mut self) -> Option<Value> {

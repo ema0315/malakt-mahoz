@@ -1,4 +1,7 @@
 #[cfg(feature = "desktop")]
+pub mod acp;
+pub mod acp_options;
+#[cfg(feature = "desktop")]
 pub mod agent;
 #[cfg(feature = "desktop")]
 pub mod ansi;

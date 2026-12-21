@@ -18,16 +18,18 @@ pub enum Shape {
     OpenAi,
     Claude,
     Gemini,
+    Acp,
 }
 
 impl Shape {
-    pub const ALL: [Shape; 3] = [Shape::OpenAi, Shape::Claude, Shape::Gemini];
+    pub const ALL: [Shape; 4] = [Shape::OpenAi, Shape::Claude, Shape::Gemini, Shape::Acp];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Shape::OpenAi => "openai",
             Shape::Claude => "claude",
             Shape::Gemini => "gemini",
+            Shape::Acp => "acp",
         }
     }
 
@@ -40,6 +42,7 @@ impl Shape {
             Shape::OpenAi => "OpenAI 互換",
             Shape::Claude => "Claude 互換",
             Shape::Gemini => "Gemini 互換",
+            Shape::Acp => "ACP",
         }
     }
 
@@ -47,6 +50,14 @@ impl Shape {
         match self {
             Shape::OpenAi | Shape::Claude => "https://example.com/v1",
             Shape::Gemini => "https://example.com/v1beta",
+            Shape::Acp => "npx -y @agentclientprotocol/claude-agent-acp",
+        }
+    }
+
+    pub fn target_label(self) -> &'static str {
+        match self {
+            Shape::Acp => "コマンド",
+            _ => "ベース URL",
         }
     }
 
@@ -56,11 +67,12 @@ impl Shape {
             headers.push(("anthropic-version", ANTHROPIC_VERSION_COMPAT.to_owned()));
         }
         if !key.is_empty() {
-            headers.push(match self {
-                Shape::OpenAi => ("authorization", format!("Bearer {key}")),
-                Shape::Claude => ("x-api-key", key.to_owned()),
-                Shape::Gemini => ("x-goog-api-key", key.to_owned()),
-            });
+            match self {
+                Shape::OpenAi => headers.push(("authorization", format!("Bearer {key}"))),
+                Shape::Claude => headers.push(("x-api-key", key.to_owned())),
+                Shape::Gemini => headers.push(("x-goog-api-key", key.to_owned())),
+                Shape::Acp => {}
+            }
         }
         headers
     }
@@ -135,13 +147,47 @@ impl Compat {
         },
     ];
 
+    pub const AGENTS: [Compat; 9] = [
+        Compat::agent(
+            "acp-claude",
+            "Claude Code (ACP)",
+            "npx -y @agentclientprotocol/claude-agent-acp",
+        ),
+        Compat::agent(
+            "acp-codex",
+            "Codex (ACP)",
+            "npx -y @agentclientprotocol/codex-acp",
+        ),
+        Compat::agent("acp-gemini", "Gemini CLI (ACP)", "gemini --acp"),
+        Compat::agent("acp-copilot", "GitHub Copilot (ACP)", "copilot --acp"),
+        Compat::agent("acp-cursor", "Cursor (ACP)", "cursor-agent acp"),
+        Compat::agent("acp-opencode", "OpenCode (ACP)", "opencode acp"),
+        Compat::agent("acp-goose", "goose (ACP)", "goose acp"),
+        Compat::agent("acp-qwen", "Qwen Code (ACP)", "qwen --acp"),
+        Compat::agent("acp-pi", "pi (ACP)", "npx -y pi-acp"),
+    ];
+
+    const fn agent(id: &'static str, name: &'static str, command: &'static str) -> Compat {
+        Compat {
+            id,
+            name,
+            base: command,
+            shape: Shape::Acp,
+            env: "",
+        }
+    }
+
+    pub fn is_agent(&self) -> bool {
+        self.shape == Shape::Acp
+    }
+
     pub const CUSTOM: &'static str = "custom-";
 
     pub fn custom(number: u32, name: &str, base: &str, shape: Shape) -> &'static Compat {
         Box::leak(Box::new(Compat {
             id: Box::leak(format!("{}{number}", Self::CUSTOM).into_boxed_str()),
             name: Box::leak(name.trim().to_owned().into_boxed_str()),
-            base: Box::leak(normalize_base(base).into_boxed_str()),
+            base: Box::leak(normalize_target(base, shape).into_boxed_str()),
             shape,
             env: "",
         }))
@@ -150,7 +196,7 @@ impl Compat {
     pub fn custom_cached(number: u32, name: &str, base: &str, shape: Shape) -> &'static Compat {
         static MADE: std::sync::Mutex<Vec<&'static Compat>> = std::sync::Mutex::new(Vec::new());
         let id = format!("{}{number}", Self::CUSTOM);
-        let base = normalize_base(base);
+        let base = normalize_target(base, shape);
         let name = name.trim();
         let mut made = MADE
             .lock()
@@ -190,6 +236,13 @@ impl Compat {
 
     pub fn number(&self) -> Option<u32> {
         self.id.strip_prefix(Self::CUSTOM)?.parse().ok()
+    }
+}
+
+pub fn normalize_target(target: &str, shape: Shape) -> String {
+    match shape {
+        Shape::Acp => target.trim().to_owned(),
+        _ => normalize_base(target),
     }
 }
 
@@ -242,7 +295,7 @@ impl<'de> serde::Deserialize<'de> for Provider {
 }
 
 impl Provider {
-    pub const ALL: [Provider; 13] = [
+    pub const ALL: [Provider; 22] = [
         Provider::Claude,
         Provider::ChatGpt,
         Provider::OpenAi,
@@ -256,6 +309,15 @@ impl Provider {
         Provider::Compat(&Compat::BUILT_IN[3]),
         Provider::Compat(&Compat::BUILT_IN[4]),
         Provider::Compat(&Compat::BUILT_IN[5]),
+        Provider::Compat(&Compat::AGENTS[0]),
+        Provider::Compat(&Compat::AGENTS[1]),
+        Provider::Compat(&Compat::AGENTS[2]),
+        Provider::Compat(&Compat::AGENTS[3]),
+        Provider::Compat(&Compat::AGENTS[4]),
+        Provider::Compat(&Compat::AGENTS[5]),
+        Provider::Compat(&Compat::AGENTS[6]),
+        Provider::Compat(&Compat::AGENTS[7]),
+        Provider::Compat(&Compat::AGENTS[8]),
     ];
 
     pub fn compat(self) -> Option<&'static Compat> {
@@ -267,6 +329,31 @@ impl Provider {
 
     pub fn is_custom(self) -> bool {
         self.compat().is_some_and(Compat::is_custom)
+    }
+
+    pub fn is_agent(self) -> bool {
+        self.compat().is_some_and(Compat::is_agent)
+    }
+
+    pub fn access(self) -> Access {
+        match self {
+            Provider::ChatGpt | Provider::OpenCodeGo | Provider::Cursor => Access::Plan,
+            Provider::Local => Access::Local,
+            provider if provider.is_agent() => Access::Acp,
+            _ => Access::Api,
+        }
+    }
+
+    pub fn short_label(self) -> &'static str {
+        let label = self.label();
+        [" (ACP)", " (API)"]
+            .iter()
+            .find_map(|tail| label.strip_suffix(tail))
+            .unwrap_or(label)
+    }
+
+    pub fn runs_cli(self) -> bool {
+        self == Provider::Cursor || self.is_agent()
     }
 
     pub fn as_str(self) -> &'static str {
@@ -312,7 +399,7 @@ impl Provider {
     }
 
     pub fn needs_key(self) -> bool {
-        self != Provider::Local && !self.is_custom()
+        self != Provider::Local && !self.is_custom() && !self.is_agent()
     }
 
     pub fn models(self) -> &'static [&'static str] {
@@ -387,6 +474,36 @@ impl Provider {
             Provider::OpenCode => Some("https://opencode.ai/inference/v1/models"),
             Provider::OpenCodeGo => Some("https://opencode.ai/inference/go/v1/models"),
             _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Access {
+    Plan,
+    Api,
+    Acp,
+    Local,
+}
+
+impl Access {
+    pub const ALL: [Access; 4] = [Access::Plan, Access::Api, Access::Acp, Access::Local];
+
+    pub fn group(self) -> &'static str {
+        match self {
+            Access::Plan => "サブスクリプション",
+            Access::Api => "API",
+            Access::Acp => "ACP エージェント",
+            Access::Local => "ローカル",
+        }
+    }
+
+    pub fn badge(self) -> &'static str {
+        match self {
+            Access::Plan => "サブスク",
+            Access::Api => "API",
+            Access::Acp => "ACP",
+            Access::Local => "ローカル",
         }
     }
 }
@@ -654,8 +771,8 @@ pub fn endpoint(provider: Provider, model: &str, key: &str) -> Result<Endpoint, 
             })
         }
         Provider::OpenAi => Ok(Endpoint {
-            wire: Wire::Chat,
-            url: "https://api.openai.com/v1/chat/completions".into(),
+            wire: Wire::Responses,
+            url: "https://api.openai.com/v1/responses".into(),
             headers: vec![("authorization", format!("Bearer {key}"))],
             fallbacks: false,
             prefix_ttl: None,
@@ -670,12 +787,9 @@ pub fn endpoint(provider: Provider, model: &str, key: &str) -> Result<Endpoint, 
         Provider::Compat(compat) => {
             if compat.base.is_empty() {
                 return Err(format!(
-                    "{} の URL が入っていません。「設定」の「名前と URL」に入れてください",
+                    "{} の URL が入っていません。「設定」の「名前と接続先」に入れてください",
                     compat.name
                 ));
-            }
-            if model.is_empty() {
-                return Err(format!("{} のモデルを選んでください", compat.name));
             }
             let (wire, url) = match compat.shape {
                 Shape::OpenAi => (Wire::Chat, format!("{}/chat/completions", compat.base)),
@@ -687,7 +801,13 @@ pub fn endpoint(provider: Provider, model: &str, key: &str) -> Result<Endpoint, 
                         format!("{}/models/{model}:generateContent", compat.base),
                     )
                 }
+                Shape::Acp => {
+                    return Err(format!("{} は ACP のコマンドで呼び出します", compat.name))
+                }
             };
+            if model.is_empty() {
+                return Err(format!("{} のモデルを選んでください", compat.name));
+            }
             Ok(Endpoint {
                 wire,
                 url,
@@ -916,7 +1036,9 @@ mod tests {
             .any(|(name, _)| *name == "anthropic-beta"));
 
         let openai = endpoint(Provider::OpenAi, "gpt-6.2-sol", "k").unwrap();
-        assert_eq!(openai.wire, Wire::Chat);
+        assert_eq!(openai.wire, Wire::Responses);
+        assert_eq!(openai.url, "https://api.openai.com/v1/responses");
+        assert!(!openai.plan);
         assert_eq!(openai.headers, vec![("authorization", "Bearer k".into())]);
 
         assert!(endpoint(Provider::Cursor, "", "k").is_err());
@@ -1036,6 +1158,15 @@ mod tests {
                 ("deepseek", "DeepSeek", "DEEPSEEK_API_KEY", ""),
                 ("groq", "Groq", "GROQ_API_KEY", ""),
                 ("mistral", "Mistral", "MISTRAL_API_KEY", ""),
+                ("acp-claude", "Claude Code (ACP)", "", ""),
+                ("acp-codex", "Codex (ACP)", "", ""),
+                ("acp-gemini", "Gemini CLI (ACP)", "", ""),
+                ("acp-copilot", "GitHub Copilot (ACP)", "", ""),
+                ("acp-cursor", "Cursor (ACP)", "", ""),
+                ("acp-opencode", "OpenCode (ACP)", "", ""),
+                ("acp-goose", "goose (ACP)", "", ""),
+                ("acp-qwen", "Qwen Code (ACP)", "", ""),
+                ("acp-pi", "pi (ACP)", "", ""),
             ]
         );
         assert_eq!(Provider::Claude.models().len(), 4);
@@ -1106,6 +1237,76 @@ mod tests {
     }
 
     #[test]
+    fn services_are_grouped_by_how_they_are_paid_for() {
+        let of = |id: &str| Provider::parse(id).unwrap();
+        let rows: Vec<(&str, Access, &str)> = [
+            "claude",
+            "chatgpt",
+            "openai",
+            "opencode-go",
+            "cursor",
+            "local",
+            "gemini",
+            "acp-claude",
+        ]
+        .iter()
+        .map(|id| (*id, of(id).access(), of(id).short_label()))
+        .collect();
+        assert_eq!(
+            rows,
+            [
+                ("claude", Access::Api, "Claude"),
+                ("chatgpt", Access::Plan, "ChatGPT"),
+                ("openai", Access::Api, "ChatGPT"),
+                ("opencode-go", Access::Plan, "OpenCode Go"),
+                ("cursor", Access::Plan, "Cursor"),
+                ("local", Access::Local, "ローカル AI"),
+                ("gemini", Access::Api, "Gemini"),
+                ("acp-claude", Access::Acp, "Claude Code"),
+            ]
+        );
+        let groups: Vec<(&str, &str)> =
+            Access::ALL.iter().map(|a| (a.group(), a.badge())).collect();
+        assert_eq!(
+            groups,
+            [
+                ("サブスクリプション", "サブスク"),
+                ("API", "API"),
+                ("ACP エージェント", "ACP"),
+                ("ローカル", "ローカル"),
+            ]
+        );
+    }
+
+    #[test]
+    fn acp_agents_run_a_command_without_a_key() {
+        let agents: Vec<Provider> = Provider::ALL.into_iter().filter(|p| p.is_agent()).collect();
+        assert_eq!(agents.len(), Compat::AGENTS.len());
+        for agent in &agents {
+            assert!(!agent.needs_key() && agent.runs_cli() && agent.supports_effort());
+            assert!(endpoint(*agent, "", "")
+                .unwrap_err()
+                .contains("ACP のコマンド"));
+        }
+        assert!(Provider::Cursor.runs_cli() && !Provider::Claude.runs_cli());
+        let custom = Provider::Compat(Compat::custom(
+            3,
+            "q7xk2mvp",
+            " y9fz3wqd --acp/messages/ ",
+            Shape::Acp,
+        ));
+        assert!(custom.is_agent() && custom.is_custom() && !custom.needs_key());
+        assert_eq!(custom.compat().unwrap().base, "y9fz3wqd --acp/messages/");
+        assert_eq!(custom.access(), Access::Acp);
+        assert_eq!(Shape::Acp.target_label(), "コマンド");
+        assert_eq!(Shape::OpenAi.target_label(), "ベース URL");
+        let saved = serde_json::to_value(custom).unwrap();
+        let read: Provider = serde_json::from_value(saved).unwrap();
+        assert_eq!(read.compat().unwrap().shape, Shape::Acp);
+        assert_eq!(read.compat().unwrap().base, "y9fz3wqd --acp/messages/");
+    }
+
+    #[test]
     fn efforts_and_shapes_have_labels() {
         let efforts: Vec<&str> = Effort::ALL.iter().map(|e| e.label()).collect();
         assert_eq!(efforts, ["標準", "low", "medium", "high", "xhigh", "max"]);
@@ -1119,6 +1320,7 @@ mod tests {
                 ("OpenAI 互換", "https://example.com/v1"),
                 ("Claude 互換", "https://example.com/v1"),
                 ("Gemini 互換", "https://example.com/v1beta"),
+                ("ACP", "npx -y @agentclientprotocol/claude-agent-acp"),
             ]
         );
         assert!(Provider::Claude.supports_effort());

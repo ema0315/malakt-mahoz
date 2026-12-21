@@ -179,6 +179,7 @@ impl MarkdownPlugin for PathChip {
             .h(context.line_height())
             .child(
                 div()
+                    .min_w_0()
                     .font_family(cx.theme().mono_font_family.clone())
                     .child(feel::gloss(
                         button((NAME, at))

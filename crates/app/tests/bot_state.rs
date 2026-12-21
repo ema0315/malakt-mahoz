@@ -2840,6 +2840,60 @@ fn shows_plan_usage_here(cx: &mut TestAppContext, spot: Spot) {
 }
 every_place!(every_place_shows_plan_usage_here, shows_plan_usage_here);
 
+fn shows_the_chatgpt_account_of_its_own_bot_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    world
+        .config
+        .keys
+        .set(Provider::OpenAi, "sk-proj-q7xk2mvp")
+        .unwrap();
+    let mut account = malakt_ai::chatgpt::Account::for_this_pc();
+    account.client_id = Some("oaiapp_w3pq8zkd".into());
+    account.email = Some("qm9z4s7s@ij8nrifm.example".into());
+    account.refresh_token = Some("rt_v6tn2kcl".into());
+    account.save(&*world.config.keys).unwrap();
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let on = here.cx(cx);
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    let shared = on.update(|cx| ai::shared(cx));
+    let apart = talk != shared;
+    if apart {
+        on.update(|cx| shared.update(cx, |s, cx| s.set_provider(Provider::OpenAi, cx)));
+    }
+    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(Provider::ChatGpt, cx)));
+    let chat = here.chat.clone();
+    on.update(|cx| {
+        chat.update(cx, |pane, cx| {
+            pane.settings_open = true;
+            cx.notify();
+        })
+    });
+    for _ in 0..1500 {
+        cx.run_until_parked();
+        here.cx(cx).run_until_parked();
+        if found_here(cx, &here, "ai-chatgpt-sign-out")
+            || found_here(cx, &here, "ai-chatgpt-sign-in")
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(found_here(cx, &here, "ai-chatgpt-sign-out"), "{spot:?}");
+    assert!(!found_here(cx, &here, "ai-chatgpt-sign-in"), "{spot:?}");
+    assert!(on.update(|cx| talk.read(cx).on_chatgpt_plan()), "{spot:?}");
+    if apart {
+        assert_eq!(
+            on.update(|cx| shared.read(cx).provider),
+            Provider::OpenAi,
+            "{spot:?}"
+        );
+    }
+}
+every_place!(
+    every_place_shows_the_chatgpt_account_of_its_own_bot_here,
+    shows_the_chatgpt_account_of_its_own_bot_here
+);
+
 fn usage_tip_here(cx: &mut TestAppContext, here: &Here) -> Vec<String> {
     let mut lines = Vec::new();
     ui(&mut here.cx(cx), here.window, |window, _| {
@@ -3292,6 +3346,150 @@ fn picks_cursor_effort_and_fast_here(cx: &mut TestAppContext, spot: Spot) {
 every_place!(
     every_place_picks_cursor_effort_and_fast_here,
     picks_cursor_effort_and_fast_here
+);
+
+#[cfg(unix)]
+fn fake_acp_agent(dir: &std::path::Path) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let options = json!([
+        {"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "default",
+         "options": [{"value": "default", "name": "Default"}, {"value": "y9fz3wqd", "name": "Y9fz"}]},
+        {"id": "effort", "name": "Effort", "category": "thought_level", "type": "select", "currentValue": "default",
+         "options": [{"value": "default", "name": "Default"}, {"value": "high", "name": "High"}]}
+    ]);
+    let chunk = |text: &str| {
+        json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "h3nd8wzr",
+               "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}}})
+    };
+    let new = json!({"sessionId": "h3nd8wzr", "configOptions": options});
+    let set = json!({"configOptions": options});
+    let script = format!(
+        "#!/bin/sh\n\
+         log=\"$(dirname \"$0\")/said.jsonl\"\n\
+         while IFS= read -r line; do\n\
+           printf '%s\\n' \"$line\" >> \"$log\"\n\
+           head=${{line%%'\"params\"'*}}\n\
+           id=$(printf '%s' \"$head\" | sed -n 's/.*\"id\":\\([0-9]*\\).*/\\1/p')\n\
+           case \"$head\" in\n\
+             *'\"initialize\"'*) echo '{{\"jsonrpc\":\"2.0\",\"id\":'$id',\"result\":{{\"protocolVersion\":1}}}}' ;;\n\
+             *'\"session/new\"'*) echo '{{\"jsonrpc\":\"2.0\",\"id\":'$id',\"result\":{new}}}' ;;\n\
+             *'\"session/set_config_option\"'*) echo '{{\"jsonrpc\":\"2.0\",\"id\":'$id',\"result\":{set}}}' ;;\n\
+             *'\"session/prompt\"'*) echo '{a}'; sleep 1; echo '{b}'; echo '{{\"jsonrpc\":\"2.0\",\"id\":'$id',\"result\":{{\"stopReason\":\"end_turn\"}}}}' ;;\n\
+           esac\n\
+         done\n",
+        a = chunk("名前は"),
+        b = chunk("まだ無い。"),
+    );
+    let program = dir.join("q7xk2mvp-acp");
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    program.display().to_string()
+}
+
+#[cfg(unix)]
+fn talks_through_an_acp_agent_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let command = fake_acp_agent(dir.path());
+    let owner = session(cx);
+    cx.update(|cx| {
+        owner.update(cx, |s, cx| {
+            let added = s.add_custom(cx).expect("サービスを足せる");
+            s.edit_custom(
+                added,
+                "k3vn8rtc",
+                &command,
+                malakt_ai::provider::Shape::Acp,
+                cx,
+            );
+        })
+    });
+    cx.run_until_parked();
+    let agent = read(cx, |s| {
+        s.providers()
+            .into_iter()
+            .find(|p| p.label() == "k3vn8rtc")
+            .unwrap()
+    });
+    assert!(agent.is_agent() && !agent.needs_key());
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let mut on = here.cx(cx);
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(agent, cx)));
+    let listed = |on: &mut TestAppContext| {
+        on.update(|cx| {
+            talk.read(cx)
+                .listed
+                .iter()
+                .map(|m| m.to_string())
+                .collect::<Vec<_>>()
+        })
+    };
+    for _ in 0..1500 {
+        cx.run_until_parked();
+        on.run_until_parked();
+        if !listed(&mut on).is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(listed(&mut on), ["default", "y9fz3wqd"], "{spot:?}");
+    on.update(|cx| {
+        talk.update(cx, |s, cx| {
+            s.set_model("y9fz3wqd", cx);
+            s.set_effort(malakt_ai::Effort::High, cx);
+        })
+    });
+    on.run_until_parked();
+    assert_eq!(
+        on.update(|cx| talk.read(cx).model_label("y9fz3wqd")),
+        "Y9fz"
+    );
+    say_here(cx, &here, "吾輩は猫である");
+    wait_here(cx, &here, "ACP の返事");
+    let items = on.update(|cx| talk.read(cx).items.clone());
+    assert_eq!(
+        items.last().cloned(),
+        Some(Item::Assistant("名前はまだ無い。".into())),
+        "{spot:?}"
+    );
+    let said: Vec<Value> = std::fs::read_to_string(dir.path().join("said.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let methods: Vec<&str> = said.iter().filter_map(|m| m["method"].as_str()).collect();
+    assert_eq!(
+        methods[methods.len() - 5..],
+        [
+            "initialize",
+            "session/new",
+            "session/set_config_option",
+            "session/set_config_option",
+            "session/prompt"
+        ],
+        "{spot:?}"
+    );
+    let set: Vec<(&str, &str)> = said
+        .iter()
+        .filter(|m| m["method"] == "session/set_config_option")
+        .map(|m| {
+            (
+                m["params"]["configId"].as_str().unwrap(),
+                m["params"]["value"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(set, [("model", "y9fz3wqd"), ("effort", "high")], "{spot:?}");
+    let prompt = said.last().unwrap()["params"]["prompt"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(prompt.contains("## ユーザー\n吾輩は猫である"), "{spot:?}");
+}
+#[cfg(unix)]
+every_place!(
+    every_place_talks_through_an_acp_agent_here,
+    talks_through_an_acp_agent_here
 );
 
 fn opens_a_task_chip_in_the_main_window(cx: &mut TestAppContext, spot: Spot) {
@@ -6128,20 +6326,7 @@ fn a_pane_in_another_process_shows_the_picked_bot_before_the_owner_answers(
 }
 
 fn pick_menu_item(cx: &mut TestAppContext, window: AnyWindowHandle, label: &str) {
-    use gpui_kit::test::{TestEventExt, TestQueryExt};
-    use gpui_kit::MouseButton;
-    ui(cx, window, |window, cx| {
-        let found: Vec<_> = window
-            .find_all_by_label(label)
-            .into_iter()
-            .filter(|e| format!("{:?}", e.path()).contains("popup-menu"))
-            .collect();
-        assert_eq!(found.len(), 1, "{label}");
-        let center = found[0].bounds().center();
-        window.pointer_move(center, None, cx);
-        window.pointer_down(center, MouseButton::Left, cx);
-        window.pointer_up(center, MouseButton::Left, cx);
-    });
+    ui(cx, window, |window, cx| click_menu_item(window, label, cx));
 }
 
 fn hover(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<gpui_kit::ElementId>) {
@@ -8927,6 +9112,60 @@ every_place!(
     opens_a_path_in_a_reply_in_the_file_manager_here
 );
 
+fn keeps_a_long_path_chip_inside_the_reply_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let on = here.cx(cx);
+    record_paths(cx);
+    record_paths(&on);
+    let dir = tempfile::tempdir().unwrap();
+    let folder = ["k3vn8rtcq7xk2mvp", "w9zd4hbnx2fj6lqe", "r5ty8upmc3gs7nva"]
+        .iter()
+        .fold(dir.path().to_path_buf(), |path, name| path.join(name));
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("p2mx7qkv9dzr4wnt.pdf");
+    std::fs::write(&file, "q7xk2mvp").unwrap();
+    let talk = match spot {
+        Spot::Child => session(cx),
+        _ => on.update(|cx| here.chat.read(cx).session().clone()),
+    };
+    let at = cx.update(|cx| {
+        talk.update(cx, |s, cx| {
+            s.items
+                .push(Item::Assistant(format!("`{}`", file.display()).into()));
+            cx.notify();
+            s.items.len() - 1
+        })
+    });
+    let chip = (malakt_mahoz::path_chip::NAME, 0usize);
+    for _ in 0..300 {
+        cx.run_until_parked();
+        if found_here(cx, &here, chip) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    for width in [900., 640., 480., 360.] {
+        gpui_kit::VisualTestContext::from_window(here.window, &here.cx(cx))
+            .simulate_resize(gpui_kit::size(px(width), px(800.)));
+        cx.run_until_parked();
+        here.cx(cx).run_until_parked();
+        let shown = bounds_here(cx, &here, chip);
+        let reply = bounds_here(cx, &here, ("ai-assistant", at));
+        assert!(
+            shown.left() >= reply.left() && shown.right() <= reply.right(),
+            "{spot:?} {width}: {shown:?} {reply:?}"
+        );
+    }
+    let before = seen_count("reveal", &file);
+    click_here(cx, &here, chip);
+    assert!(path_seen(cx, &here, "reveal", &file, before), "{spot:?}");
+}
+every_place!(
+    every_place_keeps_a_long_path_chip_inside_the_reply,
+    keeps_a_long_path_chip_inside_the_reply_here
+);
+
 #[cfg(unix)]
 #[gpui_kit::test]
 fn continuing_the_cli_keeps_the_terminal_pane_of_the_same_window(cx: &mut TestAppContext) {
@@ -10372,4 +10611,32 @@ fn tells_the_bot_its_tool_failed_the_same_way_again_here(cx: &mut TestAppContext
 every_place!(
     every_place_tells_the_bot_its_tool_failed_the_same_way_again,
     tells_the_bot_its_tool_failed_the_same_way_again_here
+);
+
+fn keeps_the_bot_picker_in_the_middle_of_the_bar_here(cx: &mut TestAppContext, spot: Spot) {
+    use malakt_mahoz::theme;
+    let world = start(cx);
+    cx.update(|cx| theme::set_floating(true, cx).unwrap());
+    let here = place(cx, &world, spot, &world.first.id.clone());
+    let mut on = here.cx(cx);
+    ui(&mut on, here.window, |_, _| {});
+    let bar = bounds_here(cx, &here, "ai-bar");
+    let pick = bounds_here(cx, &here, "ai-bot-pick");
+    let mut top = bar.top();
+    if let Some(pane) = here.pane {
+        let strip = bounds_here(cx, &here, ("pane-bar", pane as usize));
+        assert!(strip.bottom() <= bar.top(), "{spot:?} {strip:?} {bar:?}");
+        top = top.max(strip.bottom());
+    }
+    let above = pick.top() - top;
+    assert_eq!(
+        above,
+        bar.bottom() - gpui_kit::px(1.) - pick.bottom(),
+        "{spot:?} {bar:?} {pick:?}"
+    );
+    assert_eq!(f32::from(above).fract(), 0., "{spot:?} {above:?}");
+}
+every_place!(
+    every_place_keeps_the_bot_picker_in_the_middle_of_the_bar,
+    keeps_the_bot_picker_in_the_middle_of_the_bar_here
 );

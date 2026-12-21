@@ -45,6 +45,7 @@ pub(super) struct MeasuredInlineObject {
     text: SharedString,
     font_size: Pixels,
     text_style: TextStyle,
+    narrowed: bool,
 }
 
 impl MeasuredInlineObject {
@@ -78,6 +79,7 @@ impl MeasuredInlineObject {
             text,
             font_size,
             text_style: style.clone(),
+            narrowed: false,
         };
         if let Some(presentation) = presentation {
             // The wrapper carries inherited marks into both layout and painting.
@@ -106,8 +108,16 @@ impl MeasuredInlineObject {
 
     pub fn fit_text(mut self, width: Option<Pixels>) -> Self {
         // GPUI has no general subtree scale. Only our own plain-text fallback
-        // can be proportionally fitted; custom elements retain their real size.
-        if self.content.is_none() {
+        // can be proportionally fitted. A custom element wider than the line
+        // keeps its height and is laid out again at the line's width.
+        if self.content.is_some() {
+            if let Some(width) = width
+                && width < self.metrics.size.width
+            {
+                self.metrics.size.width = width.max(Pixels::ZERO);
+                self.narrowed = true;
+            }
+        } else {
             let scale = width.map_or(1., |width| {
                 (width.max(Pixels::ZERO) / self.metrics.size.width).min(1.)
             });
@@ -128,7 +138,7 @@ impl MeasuredInlineObject {
                     .borrow_mut()
                     .take()
                     .expect("inline element painted once per frame"),
-                true,
+                !self.narrowed,
             );
         }
         let text = StyledText::new(self.text.clone())
@@ -485,8 +495,13 @@ mod tests {
             );
             assert_eq!(measured.metrics.size, size(px(48.), px(14.)));
             assert_eq!(measured.metrics.baseline, px(10.));
+            let wide = measured.clone().fit_text(Some(px(60.)));
+            assert_eq!(wide.metrics.size, size(px(48.), px(14.)));
+            assert!(!wide.narrowed);
             let narrow = measured.fit_text(Some(px(20.)));
-            assert_eq!(narrow.metrics.size, size(px(48.), px(14.)));
+            assert_eq!(narrow.metrics.size, size(px(20.), px(14.)));
+            assert_eq!(narrow.metrics.baseline, px(10.));
+            assert!(narrow.narrowed);
         });
     }
 

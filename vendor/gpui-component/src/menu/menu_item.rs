@@ -1,7 +1,7 @@
 use crate::{ActiveTheme, Disableable, StyledExt, h_flex};
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    MouseDownEvent, ParentElement, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
     StyleRefinement, Styled, Window, accesskit::Toggled, prelude::FluentBuilder as _,
 };
 use gpui_base::{LogicalStyledExt as _, TestSupportExt as _};
@@ -17,6 +17,7 @@ pub(crate) struct MenuItemElement {
     checked: Option<bool>,
     on_click: Option<Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>>,
     on_hover: Option<Box<dyn Fn(&bool, &mut Window, &mut App) + 'static>>,
+    on_secondary_down: Option<Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App) + 'static>>,
     children: SmallVec<[AnyElement; 2]>,
 }
 
@@ -33,6 +34,7 @@ impl MenuItemElement {
             checked: None,
             on_click: None,
             on_hover: None,
+            on_secondary_down: None,
             children: SmallVec::new(),
         }
     }
@@ -69,6 +71,15 @@ impl MenuItemElement {
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_click = Some(Box::new(handler));
+        self
+    }
+
+    /// Set a handler for a right mouse button press on the MenuItem.
+    pub(crate) fn on_secondary_down(
+        mut self,
+        handler: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_secondary_down = Some(Box::new(handler));
         self
     }
 
@@ -138,6 +149,12 @@ impl RenderOnce for MenuItemElement {
                 .when(self.selected, |this| {
                     this.bg(cx.theme().tokens.accent)
                         .text_color(cx.theme().accent_foreground)
+                })
+                .when_some(self.on_secondary_down, |this, handler| {
+                    this.on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                        cx.stop_propagation();
+                        handler(event, window, cx);
+                    })
                 })
                 .when_some(self.on_click, |this, on_click| {
                     this.on_mouse_down(MouseButton::Left, move |_, _, cx| {

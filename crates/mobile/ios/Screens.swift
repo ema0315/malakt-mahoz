@@ -549,6 +549,11 @@ private struct Editor: View {
                     let key = field.text("id")
                     if key == primary { EmptyView() }
                     else if chat && ["endpoint","model","token","message"].contains(key) { EmptyView() }
+                    else if key == "icon" && source.text("kind") == "bot" {
+                        let icon = values[key] ?? ""
+                        if !icon.hasPrefix("data:image/png;base64,") && !icon.hasPrefix("custom-") { input(field) }
+                        BotImagePicker(m:m,id:source.selfID,icon:value(key))
+                    }
                     else if key == "background" || key == "bubbles" {
                         VStack(alignment:.leading) {
                             input(field)

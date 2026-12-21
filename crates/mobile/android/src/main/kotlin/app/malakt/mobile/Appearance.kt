@@ -235,7 +235,9 @@ fun BotBadge(row:JSONObject,tint:Color) {
             "sway" -> rotationZ=wave*14f
         }
     },contentAlignment=Alignment.Center) {
-        if(row.text("badge").isEmpty()) Icon(Icons.Default.AccountBox,null,tint=tint) else Text(row.text("badge"))
+        val custom=botImage(row.text("badgeImage"))
+        if(custom!=null) Image(custom,null,Modifier.fillMaxSize(),contentScale=ContentScale.Fit)
+        else if(row.text("badge").isEmpty()) Icon(Icons.Default.AccountBox,null,tint=tint) else Text(row.text("badge"))
     }
 }
 
@@ -332,5 +334,52 @@ private fun ChatLayer(layer:JSONObject,modifier:Modifier) {
                 },color)
             }
         }
+    }
+}
+
+private const val iconData="data:image/png;base64,"
+
+fun customBotIcon(icon:String)=icon.startsWith(iconData) || icon.startsWith("custom-")
+
+@Composable
+private fun botImage(value:String):ImageBitmap?=remember(value) {
+    if(value.isEmpty() || value.length>512*1024)null
+    else runCatching {
+        val bytes=android.util.Base64.decode(value,android.util.Base64.DEFAULT)
+        val bounds=BitmapFactory.Options().apply { inJustDecodeBounds=true }
+        BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)
+        if(bounds.outWidth in 1..256 && bounds.outHeight in 1..256)BitmapFactory.decodeByteArray(bytes,0,bytes.size)?.asImageBitmap() else null
+    }.getOrNull()
+}
+
+@Composable
+fun BotImagePicker(m:Mobile,id:String,icon:String,change:(String)->Unit) {
+    val context=LocalContext.current
+    val scope=rememberCoroutineScope()
+    val key=m.profile
+    val picker=rememberLauncherForActivityResult(OpenDocument()){uri->
+        if(uri!=null)scope.launch {
+            try {
+                val value=withContext(Dispatchers.IO){
+                    val bounds=BitmapFactory.Options().apply { inJustDecodeBounds=true }
+                    context.contentResolver.openInputStream(uri)?.use {BitmapFactory.decodeStream(it,null,bounds)}
+                    require(bounds.outWidth>0 && bounds.outHeight>0) {"画像を読み込めません"}
+                    val options=BitmapFactory.Options().apply {while(maxOf(bounds.outWidth,bounds.outHeight)/inSampleSize>160)inSampleSize*=2}
+                    val bitmap=context.contentResolver.openInputStream(uri)?.use {BitmapFactory.decodeStream(it,null,options)} ?: error("画像を開けません")
+                    val out=java.io.ByteArrayOutputStream()
+                    require(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out) && out.size()<=256*1024){"アイコンの画像を選び直してください"}
+                    iconData+android.util.Base64.encodeToString(out.toByteArray(),android.util.Base64.NO_WRAP)
+                }
+                if(m.profile==key && !m.locked)change(value)
+            }catch(e:Exception){if(m.profile==key && !m.locked)m.error=e.message.orEmpty()}
+        }
+    }
+    Row(verticalAlignment=Alignment.CenterVertically) {
+        if(customBotIcon(icon)){
+            val data=if(icon.startsWith(iconData))icon.removePrefix(iconData) else m.home.rows("bots").firstOrNull {it.text("id")==id}?.text("badgeImage").orEmpty()
+            botImage(data)?.let {Image(it,null,Modifier.size(44.dp),contentScale=ContentScale.Fit)}
+            TextButton(onClick={change("")}) {Text("画像を解除")}
+        }
+        TextButton(onClick={picker.launch(arrayOf("image/*"))}) {Text("アイコン画像を選択")}
     }
 }

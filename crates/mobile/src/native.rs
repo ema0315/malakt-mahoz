@@ -381,6 +381,9 @@ impl Action {
                         row["color"] = json!(bot.color);
                         row["motion"] = json!(bot.motion);
                         row["badge"] = json!(chat::badge(bot.icon.as_deref()));
+                        if let Some(png) = chat::layers::badge(s, bot.icon.as_deref()) {
+                            row["badgeImage"] = json!(png);
+                        }
                         row
                     })
                     .collect();
@@ -1421,12 +1424,13 @@ fn save(s: &mut Store, kind: Kind, id: Option<&str>, v: Values) -> Result<String
         Kind::Bot => {
             if let Some(id) = id {
                 let background = chat::layers::resolve(s, &v["background"])?;
+                let icon = chat::layers::save_badge(s, &v["icon"])?;
                 s.update_ai_bot(
                     id,
                     &BotPatch {
                         name: Some(v["name"].clone()),
                         instructions: Some(v["instructions"].clone()),
-                        icon: Some(optional(&v["icon"])),
+                        icon: Some(icon),
                         motion: Some(
                             malakt_core::bots::Motion::parse(&v["motion"])
                                 .ok_or_else(|| invalid("動きを選んでください"))?,

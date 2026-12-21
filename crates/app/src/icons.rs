@@ -3,7 +3,7 @@ use std::io::Read;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use gpui_kit::{App, RenderImage};
-pub use malakt_ai::picture::{shrink_file_to, shrink_to};
+pub use malakt_ai::picture::{center_drawing, shrink_file_to, shrink_to};
 
 static DATA: &str = include_str!("../assets/icons/lucide.tsv");
 
@@ -426,7 +426,7 @@ pub fn shrink(bytes: &[u8]) -> Result<Vec<u8>, String> {
 pub const CUSTOM_IMAGE_PX: u32 = 256;
 
 pub fn custom_image(name: &str, cx: &App) -> Option<Arc<RenderImage>> {
-    custom_picture(name, CUSTOM_IMAGE_PX, cx)
+    load_picture(name, CUSTOM_IMAGE_PX, true, cx)
 }
 
 pub fn pixels_of(bytes: &[u8], px: u32) -> Option<image::RgbaImage> {
@@ -441,12 +441,16 @@ pub fn pixels_of(bytes: &[u8], px: u32) -> Option<image::RgbaImage> {
         .map(|picture| picture.into_rgba8())
 }
 
-type Pictures = Mutex<HashMap<(String, u32), Arc<RenderImage>>>;
+type Pictures = Mutex<HashMap<(String, u32, bool), Arc<RenderImage>>>;
 
 pub fn custom_picture(name: &str, px: u32, cx: &App) -> Option<Arc<RenderImage>> {
+    load_picture(name, px, false, cx)
+}
+
+fn load_picture(name: &str, px: u32, centered: bool, cx: &App) -> Option<Arc<RenderImage>> {
     static LOADED: OnceLock<Pictures> = OnceLock::new();
     let loaded = LOADED.get_or_init(Default::default);
-    let key = (name.to_owned(), px);
+    let key = (name.to_owned(), px, centered);
     if let Some(image) = loaded.lock().ok()?.get(&key) {
         return Some(image.clone());
     }
@@ -456,6 +460,9 @@ pub fn custom_picture(name: &str, px: u32, cx: &App) -> Option<Arc<RenderImage>>
         .custom_icon(name)
         .ok()??;
     let mut pixels = pixels_of(&bytes, px)?;
+    if centered {
+        pixels = center_drawing(pixels);
+    }
     for pixel in pixels.pixels_mut() {
         pixel.0.swap(0, 2);
     }
@@ -575,5 +582,29 @@ mod tests {
 
         assert!(shrink(b"lorem ipsum").is_err());
         assert!(shrink(b"<p>lorem</p>").is_err());
+    }
+
+    #[test]
+    fn round_icons_center_the_drawing_and_keep_its_size() {
+        let ink = image::Rgba([0x21, 0x21, 0x26, 0xff]);
+        let mut low = image::RgbaImage::new(10, 10);
+        for y in 3..10 {
+            for x in 2..8 {
+                low.put_pixel(x, y, ink);
+            }
+        }
+        let centered = center_drawing(low);
+        let rows: Vec<u32> = (0..10)
+            .filter(|&y| (0..10).any(|x| centered.get_pixel(x, y).0[3] > 0))
+            .collect();
+        let columns: Vec<u32> = (0..10)
+            .filter(|&x| (0..10).any(|y| centered.get_pixel(x, y).0[3] > 0))
+            .collect();
+        assert_eq!(rows, (2..9).collect::<Vec<_>>());
+        assert_eq!(columns, (2..8).collect::<Vec<_>>());
+        assert_eq!(*centered.get_pixel(4, 4), ink);
+
+        let photo = image::RgbaImage::from_pixel(10, 10, ink);
+        assert_eq!(center_drawing(photo.clone()), photo);
     }
 }

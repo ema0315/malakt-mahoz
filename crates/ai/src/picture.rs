@@ -111,11 +111,84 @@ fn shrink_svg(bytes: &[u8], px: u32) -> Result<Vec<u8>, String> {
     pixmap.encode_png().map_err(|error| error.to_string())
 }
 
+const SEEN_ALPHA: u8 = 16;
+
+pub fn center_drawing(pixels: image::RgbaImage) -> image::RgbaImage {
+    let (width, height) = pixels.dimensions();
+    let seen = pixels
+        .enumerate_pixels()
+        .filter(|(_, _, pixel)| pixel.0[3] >= SEEN_ALPHA)
+        .fold(None, |edges: Option<(u32, u32, u32, u32)>, (x, y, _)| {
+            Some(match edges {
+                None => (x, y, x, y),
+                Some((left, top, right, bottom)) => {
+                    (left.min(x), top.min(y), right.max(x), bottom.max(y))
+                }
+            })
+        });
+    let Some((left, top, right, bottom)) = seen else {
+        return pixels;
+    };
+    let shift = |before: u32, after: u32| (i64::from(after) - i64::from(before)) / 2;
+    let dx = shift(left, width - 1 - right);
+    let dy = shift(top, height - 1 - bottom);
+    if dx == 0 && dy == 0 {
+        return pixels;
+    }
+    let mut centered = image::RgbaImage::new(width, height);
+    for (x, y, pixel) in pixels.enumerate_pixels() {
+        let (to_x, to_y) = (i64::from(x) + dx, i64::from(y) + dy);
+        if (0..i64::from(width)).contains(&to_x) && (0..i64::from(height)).contains(&to_y) {
+            centered.put_pixel(to_x as u32, to_y as u32, *pixel);
+        }
+    }
+    centered
+}
+
+pub fn badge_png(bytes: &[u8]) -> Option<Vec<u8>> {
+    let svg;
+    let source = if malakt_core::icon::is_svg(bytes) {
+        svg = shrink_svg(bytes, 96).ok()?;
+        svg.as_slice()
+    } else {
+        bytes
+    };
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(source))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(4096);
+    limits.max_image_height = Some(4096);
+    limits.max_alloc = Some(32 * 1024 * 1024);
+    reader.limits(limits);
+    let decoded = reader.decode().ok()?;
+    let drawing = if decoded.width() > 96 || decoded.height() > 96 {
+        decoded.resize(96, 96, image::imageops::FilterType::Lanczos3)
+    } else {
+        decoded
+    };
+    let mut png = std::io::Cursor::new(Vec::new());
+    center_drawing(drawing.into_rgba8())
+        .write_to(&mut png, image::ImageFormat::Png)
+        .ok()?;
+    Some(png.into_inner())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="#f9c"/></svg>"##;
+
+    #[test]
+    fn badge_centers_the_visible_part_of_an_svg_without_changing_the_canvas() {
+        let left = SVG.replace("rect width=\"40\"", "rect width=\"10\"");
+        let png = badge_png(left.as_bytes()).unwrap();
+        assert_eq!(size_of(&png), (96, 48));
+        let badge = image::load_from_memory(&png).unwrap().into_rgba8();
+        assert_eq!(badge.get_pixel(10, 24).0[3], 0);
+        assert_eq!(badge.get_pixel(48, 24).0[3], 255);
+    }
 
     fn size_of(png: &[u8]) -> (u32, u32) {
         let picture = image::load_from_memory_with_format(png, image::ImageFormat::Png).unwrap();

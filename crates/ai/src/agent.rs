@@ -398,6 +398,40 @@ pub fn brief(bot: &str, instructions: &str, rules: &str) -> String {
     text
 }
 
+pub const MADE_URLS_HEAD: &str = "作った URL:";
+
+pub const MADE_URLS_ASK: &str = "\n\n（アプリから）この作業でプルリクエスト、issue、ブランチ、公開したページのように URL のあるものを作ったら、\
+     結果の最後に、作ったものごとに「作った URL: 」と URL だけを書いた行を足してください。\
+     アプリが、その URL をタスクの URL 欄に貼ります。";
+
+pub fn made_urls(text: &str) -> Vec<String> {
+    let head = MADE_URLS_HEAD.trim_end_matches(':');
+    let mut out: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let line = line.trim_start_matches(|c: char| c.is_whitespace() || "-*>`#".contains(c));
+        let Some(rest) = line
+            .strip_prefix(head)
+            .or_else(|| line.strip_prefix(&head.replace(' ', "")))
+        else {
+            continue;
+        };
+        let rest = rest.trim_start_matches(|c: char| c.is_whitespace() || "*:：".contains(c));
+        for word in rest.split(|c: char| c.is_whitespace() || "<>()[]`*、,。".contains(c)) {
+            let Some(url) = word
+                .contains("://")
+                .then(|| malakt_core::weblink::clean(word))
+                .flatten()
+            else {
+                continue;
+            };
+            if !out.contains(&url) {
+                out.push(url);
+            }
+        }
+    }
+    out
+}
+
 pub fn new_session() -> String {
     let mut b = [0u8; 16];
     getrandom::fill(&mut b).expect("OS の乱数を読めません");
@@ -737,6 +771,23 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn made_urls_are_read_from_the_lines_the_agent_was_asked_for() {
+        assert!(MADE_URLS_ASK.contains(&format!("「{MADE_URLS_HEAD} 」")));
+        let text = "q7xk2mvp を直しました。https://k3vd9wqa.example/pull/7 も読みました。\n\
+                    作った URL: https://q7xk2mvp.example/o/r/pull/3\n\
+                    - **作った URL:** <https://q7xk2mvp.example/o/r/tree/b8x2>\n\
+                    作ったURL：https://q7xk2mvp.example/o/r/pull/3。\n";
+        assert_eq!(
+            made_urls(text),
+            [
+                "https://q7xk2mvp.example/o/r/pull/3",
+                "https://q7xk2mvp.example/o/r/tree/b8x2",
+            ]
+        );
+        assert!(made_urls("作った URL はありません").is_empty());
+    }
 
     const ID: &str = "4c35b0a3-163a-48d9-824a-913de2903ac6";
 

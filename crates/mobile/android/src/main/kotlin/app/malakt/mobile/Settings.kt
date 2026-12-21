@@ -429,6 +429,8 @@ private fun AgentConnection(m:Mobile,connection:Connection,change:(Connection)->
                 if(!m.locked && m.profile==target && selection==connection) {
                     models=reply.strings("models")
                     note="接続できました　"+reply.text("current")
+                    val levels=reply.strings("efforts")
+                    if(levels.isNotEmpty())note+="\n考える深さ　"+levels.joinToString(" / ")
                 }
             }catch(e:Exception) {
                 if(selection==connection)note=e.message.orEmpty()

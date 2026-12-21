@@ -1295,7 +1295,10 @@ fn acp_stdio_checks_models_and_reopens_the_completed_bot_conversation() {
     );
     let mut v = json!({"endpoint":endpoint,"model":"default","token":""});
     let info = send(&mut client, json!({"action":"acp","values":v}));
-    assert_eq!(info, json!({"models":["xn3v7k"],"current":"xn3v7k"}));
+    assert_eq!(
+        info,
+        json!({"models":["xn3v7k"],"current":"xn3v7k","efforts":[]})
+    );
     let bot = save(
         &mut client,
         "bot",
@@ -1382,5 +1385,67 @@ fn acp_arrangement_uses_the_main_bot_and_requires_the_selected_module() {
     assert!(
         reply.contains("内容が変わりました。エージェントを選び直してください"),
         "{reply}"
+    );
+}
+
+#[test]
+fn bot_photo_round_trips_and_clearing_it_keeps_the_other_bot_and_source() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("q3m7pf.sqlite3");
+    let png =
+        malakt_ai::picture::shrink_to(include_bytes!("../../app/assets/scenes/dusk-dark.jpg"), 96)
+            .unwrap();
+    let mut client = Client::open(&path).unwrap();
+    let first = save(
+        &mut client,
+        "bot",
+        None,
+        json!({"name":"zf7k59","instructions":"j4gs8p"}),
+    );
+    let other = save(
+        &mut client,
+        "bot",
+        None,
+        json!({"name":"ft63ut","instructions":"p68jn3"}),
+    );
+    save(
+        &mut client,
+        "bot",
+        Some(&first),
+        json!({"icon":format!("data:image/png;base64,{}",STANDARD.encode(&png)),"motion":"spin"}),
+    );
+    drop(client);
+    let mut client = Client::open(&path).unwrap();
+    let form = send(
+        &mut client,
+        json!({"action":"edit","kind":"bot","id":first}),
+    );
+    let id = form["values"]["icon"].as_str().unwrap();
+    assert!(malakt_core::icon::is_custom(id));
+    let home = send(&mut client, json!({"action":"home"}));
+    let rows = home["bots"].as_array().unwrap();
+    let selected = rows.iter().find(|b| b["id"] == first).unwrap();
+    assert_eq!(selected["motion"], "spin");
+    assert_eq!(
+        selected["badgeImage"],
+        STANDARD.encode(malakt_ai::picture::badge_png(&png).unwrap())
+    );
+    assert!(rows
+        .iter()
+        .find(|b| b["id"] == other)
+        .unwrap()
+        .get("badgeImage")
+        .is_none());
+    save(&mut client, "bot", Some(&first), json!({"icon":""}));
+    let home = send(&mut client, json!({"action":"home"}));
+    assert!(home["bots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|b| b.get("badgeImage").is_none()));
+    assert_eq!(
+        Store::open(&path).unwrap().custom_icon(id).unwrap(),
+        Some(png)
     );
 }

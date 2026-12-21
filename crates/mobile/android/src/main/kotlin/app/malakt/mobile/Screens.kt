@@ -436,7 +436,11 @@ private fun Editor(m: Mobile, form: JSONObject) {
                     else -> true
                 }
             },key={it.text("id")}) { field ->
-                Field(m,form,field)
+                if(form.text("kind")=="bot" && field.text("id")=="icon"){
+                    val icon=values["icon"].orEmpty()
+                    if(!customBotIcon(icon))Field(m,form,field)
+                    BotImagePicker(m,form.text("id"),icon){values["icon"]=it}
+                }else Field(m,form,field)
                 if(field.text("id") in setOf("background","bubbles")) ChatStyleOptions(values,field.text("id"))
             }
             if(artifact) {

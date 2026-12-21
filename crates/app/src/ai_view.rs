@@ -5158,7 +5158,7 @@ impl AiPane {
         pills.push({
             let (shown, tip): (SharedString, SharedString) = if !model.is_empty() {
                 (session.model_label(&model), model.clone().into())
-            } else if provider.compat().is_some() {
+            } else if provider.compat().is_some() && !provider.is_agent() {
                 ("未選択".into(), "モデル".into())
             } else {
                 ("標準のモデル".into(), "モデル".into())
@@ -5567,7 +5567,7 @@ impl AiPane {
             row()
                 .id("ai-bar")
                 .flex_none()
-                .h(BAR)
+                .h(BAR + gpui_kit::px(1.))
                 .pl_3()
                 .pr_2()
                 .gap_0p5()
@@ -7287,6 +7287,7 @@ impl AiPane {
         };
         let tab = |id: ElementId,
                    icon: &str,
+                   favicon: Option<(usize, std::sync::Arc<RenderImage>)>,
                    label: SharedString,
                    on: bool,
                    bot: Option<(usize, Option<&AiBot>)>| {
@@ -7297,7 +7298,16 @@ impl AiPane {
                     .relative()
                     .flex_none()
                     .size_4()
-                    .child(crate::feel::tab_icon(app_icon(icon).size_4(), on, cx))
+                    .map(|d| match favicon.clone() {
+                        Some((tab, image)) => d.child(
+                            div()
+                                .id(("browser-tab-favicon", tab))
+                                .size_4()
+                                .child(img(image).size_4())
+                                .test_support(),
+                        ),
+                        None => d.child(crate::feel::tab_icon(app_icon(icon).size_4(), on, cx)),
+                    })
                     .when_some(bot, |d, (tab, look)| {
                         d.child(
                             div()
@@ -7359,6 +7369,7 @@ impl AiPane {
             tab(
                 "term-tab-ai".into(),
                 "bot",
+                None,
                 ai_label.clone(),
                 active.is_none(),
                 None,
@@ -7415,6 +7426,7 @@ impl AiPane {
         self.tab_shown.set(Some(active));
         let pane = cx.entity().downgrade();
         let mut segments: Vec<(Option<u64>, Vec<AnyElement>)> = Vec::new();
+        let mut favicons_wanted: Vec<String> = Vec::new();
         for id in terms.order() {
             let group_here = terms.group_of(id).map(|group| (group.id, group.collapsed));
             if let Some((group, true)) = group_here {
@@ -7430,15 +7442,25 @@ impl AiPane {
                     .and_then(|bot| bots.iter().find(|look| look.id == bot.as_ref()));
                 (id as usize, look)
             });
-            let (element_id, icon, label, loading) = match terms.tab(id) {
-                Some(item) => (("term-tab", id as usize), "terminal", item.label(), false),
+            let (element_id, icon, favicon, label, loading) = match terms.tab(id) {
+                Some(item) => (
+                    ("term-tab", id as usize),
+                    "terminal",
+                    None,
+                    item.label(),
+                    false,
+                ),
                 None => match terms.page(id) {
-                    Some(page) => (
-                        ("browser-tab", id as usize),
-                        "globe",
-                        page.label(),
-                        page.busy(),
-                    ),
+                    Some(page) => {
+                        favicons_wanted.extend(terms.favicon_wanted(page));
+                        (
+                            ("browser-tab", id as usize),
+                            "globe",
+                            terms.favicon(page).map(|image| (id as usize, image)),
+                            page.label(),
+                            page.busy(),
+                        )
+                    }
                     None => continue,
                 },
             };
@@ -7452,7 +7474,7 @@ impl AiPane {
                     .scroll_to_item(segments.len() - usize::from(joins));
             }
             let on = active == Some(id);
-            let mut item = tab(element_id.into(), icon, label, on, by_bot);
+            let mut item = tab(element_id.into(), icon, favicon, label, on, by_bot);
             if loading && !(compact && !on) {
                 item = item.child(div().flex_none().child(Spinner::new().xsmall()));
             }
@@ -7643,6 +7665,16 @@ impl AiPane {
             Some(profile) => format!("新しいターミナル（{}）", profile.name).into(),
             None => "新しいターミナル".into(),
         };
+        if !favicons_wanted.is_empty() {
+            let shared = shared.clone();
+            cx.defer(move |cx| {
+                shared.update(cx, |terms, cx| {
+                    for url in favicons_wanted {
+                        terms.want_favicon(url, cx);
+                    }
+                })
+            });
+        }
         row()
             .flex_1()
             .min_w_0()
@@ -7771,7 +7803,7 @@ impl AiPane {
                                 }
                                 for (id, label) in rows {
                                     let id = *id;
-                                    menu = menu.item(
+                                    menu = menu.item_with_menu(
                                         PopupMenuItem::new(label.clone())
                                             .icon(app_icon("terminal"))
                                             .on_click(move |_, _, cx| {
@@ -7779,6 +7811,7 @@ impl AiPane {
                                                     terms.activate(Some(id), cx)
                                                 })
                                             }),
+                                        move |menu, _, _| background_tab_menu(menu, id),
                                     );
                                 }
                             }
@@ -7837,6 +7870,21 @@ impl AiPane {
 }
 
 type BackgroundGroup = (Option<SharedString>, Vec<(u64, SharedString)>);
+
+fn background_tab_menu(menu: PopupMenu, id: u64) -> PopupMenu {
+    menu.item(
+        PopupMenuItem::new("表示")
+            .icon(app_icon("app-window"))
+            .on_click(move |_, _, cx| {
+                term::shared(cx).update(cx, |terms, cx| terms.activate(Some(id), cx))
+            }),
+    )
+    .item(
+        PopupMenuItem::new("終了")
+            .icon(app_icon("power"))
+            .on_click(move |_, _, cx| term::shared(cx).update(cx, |terms, cx| terms.end(id, cx))),
+    )
+}
 
 struct GroupEdit {
     tab: u64,
