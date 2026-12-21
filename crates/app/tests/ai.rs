@@ -6469,9 +6469,7 @@ fn the_chatgpt_usage_is_read_by_codex_in_the_shell_chosen_in_the_model_settings(
 }
 
 #[gpui_kit::test]
-fn the_plan_left_of_codex_and_claude_code_over_acp_is_read_in_the_agents_shell(
-    cx: &mut TestAppContext,
-) {
+fn the_plan_left_of_agents_over_acp_is_read_in_the_agents_shell(cx: &mut TestAppContext) {
     use malakt_mahoz::term;
     use malakt_mahoz::usage::Plan;
 
@@ -6480,6 +6478,8 @@ fn the_plan_left_of_codex_and_claude_code_over_acp_is_read_in_the_agents_shell(
     let seen = spawned.clone();
     let read_in: Arc<Mutex<Vec<String>>> = Arc::default();
     let shells = read_in.clone();
+    let ran_in: Arc<Mutex<Vec<String>>> = Arc::default();
+    let ran = ran_in.clone();
     cx.update(|cx| {
         malakt_mahoz::usage::set_talk(
             Arc::new(move |spec: &Spec, _: &[String]| {
@@ -6499,6 +6499,16 @@ fn the_plan_left_of_codex_and_claude_code_over_acp_is_read_in_the_agents_shell(
                 shells.lock().unwrap().push(shell.name());
                 Ok(json!({"claudeAiOauth": {"accessToken": "q7xk2mvp-claude",
                     "subscriptionType": "max"}})
+                .to_string())
+            }),
+            cx,
+        );
+        malakt_mahoz::usage::set_shell_run(
+            Arc::new(move |command: &str, shell: &malakt_ai::shell::Shell| {
+                assert_eq!(command, "agy usage --json");
+                ran.lock().unwrap().push(shell.name());
+                Ok(json!({"groups": [{"name": "Gemini Pro", "buckets": [
+                    {"window": "weekly", "remaining_fraction": 0.6}]}]})
                 .to_string())
             }),
             cx,
@@ -6549,6 +6559,13 @@ fn the_plan_left_of_codex_and_claude_code_over_acp_is_read_in_the_agents_shell(
         ("Claude".into(), Some("Max".into()), 25.)
     );
     assert_eq!(read_in.lock().unwrap().clone(), ["h3nd8wzr"]);
+
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_provider(agent("acp-agy"), cx)));
+    assert_eq!(
+        meter(cx, Plan::Antigravity),
+        ("Antigravity".into(), None, 40.)
+    );
+    assert_eq!(ran_in.lock().unwrap().clone(), ["h3nd8wzr"]);
     click(cx, window, "ai-usage");
     assert!(found(cx, window, "ai-context-shell"));
 }
