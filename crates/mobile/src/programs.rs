@@ -71,7 +71,7 @@ pub(crate) fn limits() -> StoreLimits {
         .build()
 }
 
-fn execute(engine: &Engine, module: &Module, args: &[String], input: &str) -> Result<String> {
+fn execute(module: &Module, args: &[String], input: &str) -> Result<String> {
     let output = WritePipe::new(Capture::default());
     let wasi = WasiCtxBuilder::new()
         .args(args)?
@@ -79,6 +79,21 @@ fn execute(engine: &Engine, module: &Module, args: &[String], input: &str) -> Re
         .stdout(Box::new(output.clone()))
         .stderr(Box::new(output.clone()))
         .build();
+    let code = invoke(module, wasi)?;
+    let buf = output
+        .try_into_inner()
+        .ok()
+        .context("出力を読み取れません")?;
+    ensure!(!buf.full, "出力は 200 KB までです");
+    let mut text = String::from_utf8_lossy(&buf.data).into_owned();
+    if code != 0 {
+        text.push_str(&format!("\n終了コード {code}"))
+    }
+    Ok(text)
+}
+
+pub(crate) fn invoke(module: &Module, wasi: WasiCtx) -> Result<i32> {
+    let engine = module.engine();
     let mut vm = wasmi::Store::new(
         engine,
         Process {
@@ -94,21 +109,21 @@ fn execute(engine: &Engine, module: &Module, args: &[String], input: &str) -> Re
     let result = instance
         .get_typed_func::<(), ()>(&vm, "_start")?
         .call(&mut vm, ());
-    drop(vm);
-    let buf = output
-        .try_into_inner()
-        .ok()
-        .context("出力を読み取れません")?;
-    ensure!(!buf.full, "出力は 200 KB までです");
-    let mut text = String::from_utf8_lossy(&buf.data).into_owned();
-    if let Err(e) = result {
-        match e.i32_exit_status() {
-            Some(0) => (),
-            Some(code) => text.push_str(&format!("\n終了コード {code}")),
-            None => return Err(e.into()),
-        }
+    match result {
+        Ok(()) => Ok(0),
+        Err(e) => e.i32_exit_status().ok_or_else(|| e.into()),
     }
-    Ok(text)
+}
+
+pub(crate) fn pinned(directory: &Path, name: &str, hash: &str) -> Result<Module> {
+    ensure!(valid(name), "端末のエージェントを選んでください");
+    let bytes = read(&directory.join(format!("{name}.wasm")))
+        .context("端末のエージェントを登録し直してください")?;
+    ensure!(
+        digest(&bytes) == hash,
+        "内容が変わりました。エージェントを選び直してください"
+    );
+    Ok(Module::new(&engine(), &bytes)?)
 }
 
 fn valid(name: &str) -> bool {
@@ -119,7 +134,7 @@ fn valid(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
-fn directory(s: &Store) -> Result<std::path::PathBuf> {
+pub(crate) fn directory(s: &Store) -> Result<std::path::PathBuf> {
     Ok(s.path()
         .context("プロファイルを開いてください")?
         .with_extension("commands"))
@@ -203,5 +218,5 @@ pub(crate) fn run(s: &Store, command: &str, input: &str) -> Result<String> {
         .context("外部コマンドを追加してください")?;
     let engine = engine();
     let module = Module::new(&engine, &bytes)?;
-    execute(&engine, &module, &args, input)
+    execute(&module, &args, input)
 }

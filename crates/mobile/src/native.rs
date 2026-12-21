@@ -27,6 +27,9 @@ type Values = BTreeMap<String, String>;
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Action {
     Alerts,
+    Acp {
+        values: Values,
+    },
     Incoming {
         command: String,
         #[serde(default)]
@@ -226,6 +229,7 @@ impl Action {
             } => crate::mcp::manage(s, &command, port, fixed, epoch)?,
             #[cfg(target_os = "android")]
             Self::Shell { line, input } => crate::shell::run(s, &line, &input)?,
+            Self::Acp { values } => chat::acp::check(s, &values)?,
             Self::Program {
                 command,
                 name,

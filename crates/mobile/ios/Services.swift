@@ -7,6 +7,7 @@ struct AIConnection: Codable, Equatable {
     var endpoint = "https://api.openai.com/v1/chat/completions"
     var model = "gpt-4.1-mini"
     var token = ""
+    var cwd: String? = nil
 
     static func query(_ profile: String) -> [String:Any] {
         [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:"app.malakt.mobile.ai",kSecAttrAccount as String:profile]
@@ -22,12 +23,25 @@ struct AIConnection: Codable, Equatable {
         return try JSONDecoder().decode(Self.self,from:data)
     }
 
-    func save(_ profile: String) throws {
-        guard let url = URLComponents(string:endpoint), url.scheme == "https", url.host?.isEmpty == false,
+    func validate() throws {
+        if service == "acp" {
+            guard endpoint.range(of:"^acp://local/[a-zA-Z0-9_-]{1,48}/[a-f0-9]{64}$",options:.regularExpression) != nil,
+                  token.isEmpty, !model.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {
+                throw Failure(message:"端末のエージェントとモデルを選択してください")
+            }
+            return
+        }
+        let remote = service == "wss"
+        guard let url = URLComponents(string:endpoint), url.scheme == (remote ? "wss":"https"),
+              !remote || (cwd ?? "/").hasPrefix("/"), url.host?.isEmpty == false,
               url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
               !model.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {
-            throw Failure(message:"認証情報を含まない HTTPS URL とモデルを指定してください")
+            throw Failure(message:remote ? "認証情報を含まない WSS URL、/ からの作業パスとモデルを指定してください" : "認証情報を含まない HTTPS URL とモデルを指定してください")
         }
+    }
+
+    func save(_ profile: String) throws {
+        try validate()
         let query = Self.query(profile)
         let values:Record = [kSecValueData as String:try JSONEncoder().encode(self), kSecAttrAccessible as String:kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
         var status = SecItemUpdate(query as CFDictionary,values as CFDictionary)
@@ -42,7 +56,11 @@ struct AIConnection: Codable, Equatable {
         if status != errSecSuccess && status != errSecItemNotFound { throw Failure(message:"接続を削除できません") }
     }
 
-    var values: [String:String] { ["endpoint":endpoint,"model":model,"token":token] }
+    var values: [String:String] {
+        var fields = ["endpoint":endpoint,"model":model,"token":token]
+        if service == "wss" { fields["cwd"] = cwd ?? "/" }
+        return fields
+    }
 }
 
 @MainActor

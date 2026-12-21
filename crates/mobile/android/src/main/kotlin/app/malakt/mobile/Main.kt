@@ -591,7 +591,10 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker:Bool
         if (source.text("kind")=="chat") {
             val payload=JSONObject(fields)
             connections.read(profile)?.let {
-                if(payload.text("endpoint")==it.endpoint && payload.text("token").isEmpty()) payload.put("token",it.token)
+                if(payload.text("endpoint")==it.endpoint) {
+                    if(payload.text("token").isEmpty())payload.put("token",it.token)
+                    it.cwd?.let {path->payload.put("cwd",path)}
+                }
             }
             val reply=send(native("ask").put("original",source).put("values",payload))
             removeDraft(source,true)

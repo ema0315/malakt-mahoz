@@ -100,26 +100,40 @@ struct SettingsScreen: View {
             Picker("サービス",selection:Binding(get:{ connection.service },set:{ next in
                 if connection.service != next {
                     let url = services.first(where:{ $0.text("name") == next })?.text("url") ?? ""
-                    connection = AIConnection(service:next,endpoint:url,model:next == "OpenAI" ? AIConnection().model : "")
+                    switch next {
+                    case "acp": connection = AIConnection(service:next,endpoint:"acp://local/",model:"default")
+                    case "wss": connection = AIConnection(service:next,endpoint:"wss://",model:"default",cwd:"/")
+                    default: connection = AIConnection(service:next,endpoint:url,model:next == "OpenAI" ? AIConnection().model : "")
+                    }
                 }
             })) {
                 ForEach(services.indices,id:\.self) { i in
                     let name = services[i].text("name")
                     Text(name).tag(name)
                 }
+                Text("ACP・端末内").tag("acp")
+                Text("ACP・WebSocket").tag("wss")
                 Text("Chat Completions 互換").tag("custom")
             }
-            if connection.service == "custom" {
-                TextField("サーバーの HTTPS URL",text:$connection.endpoint).keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
-                    .onChange(of:connection.endpoint) { _ in connection.token = "" }
-            } else { LabeledContent("サーバー",value:connection.endpoint).font(.footnote) }
-            if connection.endpoint != planEndpoint {
-                SecureField("API キー",text:$connection.token).textInputAutocapitalization(.never).autocorrectionDisabled()
+            if ["acp","wss"].contains(connection.service) {
+                AgentConnection(m:m,connection:$connection)
+            } else {
+                serverFields
             }
-            TextField("モデル",text:$connection.model).autocorrectionDisabled().textInputAutocapitalization(.never)
             Text("接続情報はこの端末のキーチェーンに保存します。会話と自動処理で使用し、端末間同期や ZIP に含めません。").font(.caption).foregroundStyle(.secondary)
             if original != nil { Button("接続と API キーを削除",role:.destructive) { remove = true } }
         }
+    }
+
+    @ViewBuilder private var serverFields: some View {
+        if connection.service == "custom" {
+            TextField("サーバーの HTTPS URL",text:$connection.endpoint).keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
+                .onChange(of:connection.endpoint) { _ in connection.token = "" }
+        } else { LabeledContent("サーバー",value:connection.endpoint).font(.footnote) }
+        if connection.endpoint != planEndpoint {
+            SecureField("API キー",text:$connection.token).textInputAutocapitalization(.never).autocorrectionDisabled()
+        }
+        TextField("モデル",text:$connection.model).autocorrectionDisabled().textInputAutocapitalization(.never)
     }
 
     @ViewBuilder private func action(_ row: Record) -> some View {
@@ -422,5 +436,75 @@ private struct HTTPSettings: View {
         }.navigationTitle("HTTP 接続").disabled(busy)
         .onAppear { run("status") }
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.didBecomeActiveNotification)) { _ in run("status") }
+    }
+}
+
+private struct AgentConnection: View {
+    @ObservedObject var m: Mobile
+    @Binding var connection: AIConnection
+    @State private var programs = false
+    @State private var checking = false
+    @State private var note = ""
+    @State private var models: [String] = []
+    private var local: Bool { connection.service == "acp" }
+
+    private func check() {
+        let target = m.profile
+        let selected = connection
+        checking = true
+        note = ""
+        Task {
+            defer { checking = false }
+            do {
+                try selected.validate()
+                let reply = try await m.send("native",["action":"acp","values":selected.values],target:target)
+                guard !m.locked, m.profile == target, connection == selected else { return }
+                models = reply.strings("models")
+                note = reply.text("current").isEmpty ? "接続できました" : "接続できました　"+reply.text("current")
+            } catch {
+                if connection == selected { note = error.localizedDescription }
+            }
+        }
+    }
+
+    var body: some View {
+        Group {
+            if local {
+                let name = connection.endpoint.dropFirst("acp://local/".count).split(separator:"/").first
+                LabeledContent("エージェント",value:name.map { String($0) } ?? "未選択")
+                Button("選択・追加") { programs = true }
+                    .sheet(isPresented:$programs) {
+                        Programs(m:m,input:.constant(""),selectAgent:{ row in
+                            connection = AIConnection(service:"acp",endpoint:"acp://local/"+row.selfID+"/"+row.text("hash"),model:"default")
+                        })
+                    }
+                Text("ACP v1 に対応する WASI を端末内で実行します。PC・通信・API キーは不要です。").font(.footnote)
+            } else {
+                TextField("サーバーの WSS URL",text:Binding(get:{connection.endpoint},set:{connection.endpoint = $0; connection.token = ""}))
+                    .keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
+                TextField("サーバーの作業フォルダ",text:Binding(get:{connection.cwd ?? "/"},set:{connection.cwd = $0}))
+                    .autocorrectionDisabled().textInputAutocapitalization(.never)
+                SecureField("Bearer トークン（任意）",text:$connection.token).textInputAutocapitalization(.never).autocorrectionDisabled()
+                Text("WebSocket 対応の ACP サーバーに会話を送ります。サーバー側で行える操作を確認してください。").font(.footnote)
+            }
+            Button(checking ? "確認中…" : "接続を確認・モデルを取得") { check() }
+                .disabled(checking || (local && connection.endpoint == "acp://local/"))
+            if !note.isEmpty { Text(note).font(.footnote) }
+            if !models.isEmpty {
+                Picker("利用可能なモデル",selection:$connection.model) {
+                    ForEach(Array(Set(models + ["default",connection.model])).sorted(),id:\.self) { id in Text(id).tag(id) }
+                }
+            } else {
+                TextField("モデル",text:$connection.model).autocorrectionDisabled().textInputAutocapitalization(.never)
+            }
+            Text("default でエージェントの標準モデルを使います。端末のファイルやシェルの使用要求は拒否します。").font(.caption).foregroundStyle(.secondary)
+        }
+        .onChange(of:connection) { _ in
+            note = ""
+            if !models.contains(connection.model) && connection.model != "default" { models = [] }
+        }
+        .onChange(of:connection.endpoint) { _ in models = [] }
+        .onChange(of:connection.token) { _ in models = [] }
+        .onChange(of:connection.cwd) { _ in models = [] }
     }
 }

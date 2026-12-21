@@ -4,6 +4,7 @@ use malakt_core::{lock, new_id, now_ms, Store};
 use serde_json::{json, Value};
 use std::time::Duration;
 
+pub(super) mod acp;
 pub(super) mod layers;
 
 const INDEX: &str = "ai.chats";
@@ -104,7 +105,7 @@ pub(super) fn open(
         .collect::<Vec<_>>();
     let mut fields = Vec::new();
     for (key, label, input) in [
-        ("endpoint", "Chat Completions の HTTPS URL", "text"),
+        ("endpoint", "接続先（HTTPS / WSS / 端末内 ACP）", "text"),
         ("model", "モデル", "text"),
         ("token", "API キー（保存しません）", "secret"),
         (
@@ -164,8 +165,14 @@ fn look(s: &Store, actor: &malakt_core::bots::AiBot) -> Value {
 }
 
 pub(super) fn arrange(s: &mut Store, id: &str, v: Values, comment: bool) -> Result<Value> {
+    let local = acp::local(s, &v)?;
     edit_task(s, id, &v, comment, |body| {
-        complete(&ureq::Agent::new_with_defaults(), &v, body)
+        complete(
+            local.as_deref(),
+            &ureq::Agent::new_with_defaults(),
+            &v,
+            body,
+        )
     })
 }
 
@@ -381,8 +388,16 @@ fn assistant_text(reply: &Value, claude: bool) -> Result<String> {
     Ok(text)
 }
 
-fn complete(agent: &ureq::Agent, v: &Values, payload: &Value) -> Result<String> {
+fn complete(
+    local: Option<&std::path::Path>,
+    agent: &ureq::Agent,
+    v: &Values,
+    payload: &Value,
+) -> Result<String> {
     let url = v["endpoint"].trim();
+    if local.is_some() || url.starts_with("wss:") {
+        return acp::prompt(local, v, payload);
+    }
     let uri = url
         .parse::<ureq::http::Uri>()
         .context("HTTPS の URL を確認してください")?;
@@ -570,8 +585,9 @@ fn with_tools(
 }
 
 pub(super) fn ask(s: &mut Store, original: Value, v: Values, agent: &ureq::Agent) -> Result<Value> {
+    let local = acp::local(s, &v)?;
     respond(s, original, v, |values, payload| {
-        complete(agent, values, payload)
+        complete(local.as_deref(), agent, values, payload)
     })
 }
 

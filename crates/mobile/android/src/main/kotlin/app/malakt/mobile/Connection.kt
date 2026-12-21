@@ -15,10 +15,27 @@ import org.json.JSONObject
 data class Connection(
     val endpoint:String="https://api.openai.com/v1/chat/completions",
     val model:String="gpt-4.1-mini",
-    val token:String=""
+    val token:String="",
+    val cwd:String?=null
 ) {
-    fun json()=JSONObject().put("endpoint",endpoint).put("model",model).put("token",token)
+    fun json()=JSONObject().put("endpoint",endpoint).put("model",model).put("token",token).put("cwd",cwd)
+
+    fun validate() {
+        if(endpoint.startsWith(localAgent)) {
+            require(Regex("acp://local/[a-zA-Z0-9_-]{1,48}/[a-f0-9]{64}").matches(endpoint) && token.isEmpty() && cwd==null && model.isNotBlank()) {
+                "端末のエージェントとモデルを選択してください"
+            }
+            return
+        }
+        val uri=runCatching { URI(endpoint) }.getOrNull()
+        val scheme=if(cwd!=null)"wss" else "https"
+        require(uri!=null && uri.scheme==scheme && !uri.host.isNullOrEmpty() && uri.userInfo==null && uri.query==null && uri.fragment==null && model.isNotBlank() && (cwd==null || cwd.startsWith("/"))) {
+            if(cwd==null)"認証情報を含まない HTTPS URL とモデルを指定してください" else "認証情報を含まない WSS URL、/ からの作業パスとモデルを指定してください"
+        }
+    }
 }
+
+const val localAgent="acp://local/"
 
 class Connections(private val prefs:SharedPreferences) {
     private val alias="app.malakt.mobile.ai"
@@ -41,7 +58,7 @@ class Connections(private val prefs:SharedPreferences) {
             cipher.init(Cipher.DECRYPT_MODE,key(),GCMParameterSpec(128,bytes,0,12))
             cipher.updateAAD(profile.toByteArray())
             val value=JSONObject(String(cipher.doFinal(bytes,12,bytes.size-12),Charsets.UTF_8))
-            Connection(value.text("endpoint"),value.text("model"),value.text("token"))
+            Connection(value.text("endpoint"),value.text("model"),value.text("token"),if(value.has("cwd"))value.text("cwd") else null)
         } catch (_:Exception) { error("保存した接続を開けません。AI の設定を確認してください") }
     }
 
@@ -49,10 +66,7 @@ class Connections(private val prefs:SharedPreferences) {
         val editor=prefs.edit()
         if(config==null) editor.remove("ai.$profile")
         else {
-            val url=runCatching { URI(config.endpoint) }.getOrNull()
-            require(url!=null && url.scheme=="https" && !url.host.isNullOrEmpty() && url.userInfo==null && url.query==null && url.fragment==null && config.model.isNotBlank()) {
-                "認証情報を含まない HTTPS URL とモデルを指定してください"
-            }
+            config.validate()
             val cipher=Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE,key())
             check(cipher.iv.size==12)

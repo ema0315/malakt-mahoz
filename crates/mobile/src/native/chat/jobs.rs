@@ -223,11 +223,20 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
                 .setting("mobile.ai.coordinator")?
                 .filter(|m| !m.is_empty())
                 .unwrap_or_else(|| v["model"].clone());
-            select_icon(s, id, |body| complete(&agent, &v, body), &model)
+            let local = super::acp::local(s, &v)?;
+            select_icon(
+                s,
+                id,
+                |body| complete(local.as_deref(), &agent, &v, body),
+                &model,
+            )
         }
-        "daily" => daily(s, &view::now(), v, |values, body| {
-            complete(&agent, values, body)
-        }),
+        "daily" => {
+            let local = super::acp::local(s, &v)?;
+            daily(s, &view::now(), v, |values, body| {
+                complete(local.as_deref(), &agent, values, body)
+            })
+        }
         "routine" => {
             ensure!(enabled(s, "ai.auto_run")?, "オート実行は無効です");
             let now = view::now();

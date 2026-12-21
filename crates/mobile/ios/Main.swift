@@ -307,7 +307,10 @@ final class Mobile: ObservableObject {
             let kind = edit.source.text("kind")
             if kind == "chat" {
                 var values = values
-                if values["token"]?.isEmpty == true, let config = try? AIConnection.read(profile), values["endpoint"] == config.endpoint { values["token"] = config.token }
+                if let config = try? AIConnection.read(profile), values["endpoint"] == config.endpoint {
+                    if values["token"]?.isEmpty == true { values["token"] = config.token }
+                    if config.service == "wss" { values["cwd"] = config.cwd ?? "/" }
+                }
                 var updated = edit
                 updated.source = try await send("native", ["action":"ask","original":edit.source,"values":values])
                 removeDraft(edit,afterSave:true)

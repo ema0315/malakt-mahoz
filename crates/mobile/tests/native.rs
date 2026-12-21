@@ -1230,3 +1230,157 @@ fn saved_theme_edits_preserve_the_active_palette_and_require_the_original_list()
         .unwrap()
         .is_none());
 }
+
+fn acp_fixture(first: &str, second: &str) -> Vec<u8> {
+    let result = |id: u8, result: Value| json!({"jsonrpc":"2.0","id":id,"result":result});
+    let chunk = |text: &str| json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"x3b6rn","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":text}}}});
+    let frames = [
+        result(1, json!({"protocolVersion":1,"agentCapabilities":{}})),
+        result(
+            2,
+            json!({"sessionId":"x3b6rn","models":{"currentModelId":"xn3v7k","availableModels":[{"modelId":"xn3v7k","name":"xn3v7k"}]}}),
+        ),
+        chunk(first),
+        chunk(second),
+        result(4, json!({"stopReason":"end_turn"})),
+    ];
+    let mut data = String::new();
+    let mut calls = String::new();
+    for (i, msg) in frames.iter().enumerate() {
+        let bytes = format!("{msg}\n");
+        let start = 128 + i * 1024;
+        let escaped: String = bytes.bytes().map(|b| format!("\\{b:02x}")).collect();
+        data.push_str(&format!(r#"(data (i32.const {start}) "{escaped}")"#));
+        if i < 3 {
+            calls.push_str("(call $consume)(if (i32.eqz (i32.load (i32.const 16))) (then return))");
+        }
+        let cut = bytes.len() - 3;
+        calls.push_str(&format!("(call $send (i32.const {start})(i32.const {cut}))(call $send (i32.const {})(i32.const 3))",start+cut));
+    }
+    wat::parse_str(format!(r#"(module
+        (import "wasi_snapshot_preview1" "fd_read" (func $read (param i32 i32 i32 i32)(result i32)))
+        (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32)(result i32)))
+        (memory (export "memory") 1)
+        {data}
+        (func $consume
+            (i32.store (i32.const 0) (i32.const 8192))
+            (i32.store (i32.const 4) (i32.const 57344))
+            (drop (call $read (i32.const 0)(i32.const 0)(i32.const 1)(i32.const 16))))
+        (func $send (param i32 i32)
+            (i32.store (i32.const 0) (local.get 0))
+            (i32.store (i32.const 4) (local.get 1))
+            (drop (call $write (i32.const 1)(i32.const 0)(i32.const 1)(i32.const 16))))
+        (func (export "_start") {calls}))"#)).unwrap()
+}
+
+#[test]
+fn acp_stdio_checks_models_and_reopens_the_completed_bot_conversation() {
+    let dir = tempfile::tempdir().unwrap();
+    let profile = dir.path().join("nj864v.sqlite3");
+    let path = dir.path().join("dg2v5u.wasm");
+    let bytes = acp_fixture("吾輩は", "猫である。");
+    assert_eq!(
+        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &bytes),
+        include_str!("fixtures/acp.b64").trim()
+    );
+    std::fs::write(&path, bytes).unwrap();
+    let mut client = Client::open(&profile).unwrap();
+    let list = send(
+        &mut client,
+        json!({"action":"program","command":"install","name":"dg2v5u","path":path}),
+    );
+    let endpoint = format!(
+        "acp://local/dg2v5u/{}",
+        list["items"][0]["hash"].as_str().unwrap()
+    );
+    let mut v = json!({"endpoint":endpoint,"model":"default","token":""});
+    let info = send(&mut client, json!({"action":"acp","values":v}));
+    assert_eq!(info, json!({"models":["xn3v7k"],"current":"xn3v7k"}));
+    let bot = save(
+        &mut client,
+        "bot",
+        None,
+        json!({"name":"c8j3yp","instructions":"n3gf7z"}),
+    );
+    let chat = send(&mut client, json!({"action":"conversation","bot":bot}));
+    v["message"] = json!("名前はまだ無い。");
+    v["include"] = json!("true");
+    let answer = send(
+        &mut client,
+        json!({"action":"ask","original":chat,"values":v}),
+    );
+    assert_eq!(answer["history"][1]["t"], "吾輩は猫である。");
+    drop(client);
+    let mut client = Client::open(&profile).unwrap();
+    let reopened = send(
+        &mut client,
+        json!({"action":"conversation","bot":bot,"id":answer["id"]}),
+    );
+    assert_eq!(reopened["history"], answer["history"]);
+    let again = send(
+        &mut client,
+        json!({"action":"ask","original":reopened,"values":v}),
+    );
+    assert_eq!(again["history"][3]["t"], "吾輩は猫である。");
+}
+
+#[test]
+fn acp_arrangement_uses_the_main_bot_and_requires_the_selected_module() {
+    let dir = tempfile::tempdir().unwrap();
+    let profile = dir.path().join("kj76rs.sqlite3");
+    let path = dir.path().join("zv3q4f.wasm");
+    std::fs::write(
+        &path,
+        acp_fixture(r#"{"priority":1,"#, r#""title":"吾輩は猫である。"}"#),
+    )
+    .unwrap();
+    let mut client = Client::open(&profile).unwrap();
+    let list = send(
+        &mut client,
+        json!({"action":"program","command":"install","name":"zv3q4f","path":path}),
+    );
+    let hash = list["items"][0]["hash"].as_str().unwrap();
+    let endpoint = format!("acp://local/zv3q4f/{hash}");
+    let v = json!({"endpoint":endpoint,"model":"default","token":""});
+    let bot = save(
+        &mut client,
+        "bot",
+        None,
+        json!({"name":"u4wh7m","instructions":"ry652d"}),
+    );
+    save(
+        &mut client,
+        "settings",
+        None,
+        json!({"main":bot,"AiArrange":"true"}),
+    );
+    let id = save(
+        &mut client,
+        "task",
+        None,
+        json!({"title":"名前はまだ無い。"}),
+    );
+    let request = json!({"action":"arrange","values":v,"id":id});
+    let applied = send(&mut client, request.clone());
+    assert_eq!(applied["bot"], "u4wh7m");
+    assert_eq!(applied["changed"], true);
+    let task = Store::open(&profile).unwrap().task(&id).unwrap();
+    assert_eq!(task.title, "吾輩は猫である。");
+    assert_eq!(task.priority, 1);
+    send(
+        &mut client,
+        json!({"action":"program","command":"remove","name":"zv3q4f","path":hash}),
+    );
+    std::fs::write(&path, acp_fixture("{}", " ")).unwrap();
+    send(
+        &mut client,
+        json!({"action":"program","command":"install","name":"zv3q4f","path":path}),
+    );
+    let mut retry = request;
+    retry["op"] = json!("native");
+    let reply = client.call(&retry.to_string());
+    assert!(
+        reply.contains("内容が変わりました。エージェントを選び直してください"),
+        "{reply}"
+    );
+}

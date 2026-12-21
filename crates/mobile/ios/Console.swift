@@ -247,9 +247,10 @@ private struct TicketReport:View {
     }
 }
 
-private struct Programs:View {
+struct Programs:View {
     @ObservedObject var m:Mobile
     @Binding var input:String
+    var selectAgent: ((Record) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var picking = false
@@ -285,10 +286,15 @@ private struct Programs:View {
             Form {
                 Section("端末内のコマンド") {
                     Text("WASI Preview 1 の .wasm ファイルを登録できます。引数と標準入力だけを渡し、ファイルや通信へのアクセスは許可しません。")
-                    Text("例　tasks | run 名前").font(.footnote.monospaced())
+                    if selectAgent == nil { Text("例　tasks | run 名前").font(.footnote.monospaced()) }
+                    else { Text("ACP v1 の標準入出力に対応したファイルを追加し、登録名をタップして選択します。") }
                     ForEach(rows,id:\.selfID) { row in
                         HStack {
-                            Button(row.selfID) { input = "run "+row.selfID+" "; dismiss() }
+                            Button(row.selfID) {
+                                if let selectAgent { selectAgent(row) }
+                                else { input = "run "+row.selfID+" " }
+                                dismiss()
+                            }
                             Spacer()
                             Button("削除",role:.destructive) { removal = row }
                         }.buttonStyle(.borderless)
@@ -300,7 +306,7 @@ private struct Programs:View {
                     if !note.isEmpty { Text(note) }
                 }
             }.disabled(busy)
-            .navigationTitle("外部コマンド")
+            .navigationTitle(selectAgent == nil ? "外部コマンド" : "ACP エージェント")
             .toolbar { Button("閉じる"){ dismiss() } }
             .onAppear { perform("list") }
             .fileImporter(isPresented:$picking,allowedContentTypes:[.data]) { result in

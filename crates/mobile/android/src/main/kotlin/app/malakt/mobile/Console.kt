@@ -106,7 +106,7 @@ fun ConsoleScreen(m:Mobile){
             "ペインを閉じる" -> if(panes.size>1){panes.removeAt(index);index=0}
         }
     }
-    if(programs) Programs(m,{programs=false}){pane.input="run $it ";programs=false}
+    if(programs) Programs(m,{programs=false}){pane.input="run "+it.text("id")+" ";programs=false}
     if(proposal.isNotEmpty()) AlertDialog(onDismissRequest={proposal=""},title={Text("Android のシェルで実行しますか？")},
         text={Column(Modifier.verticalScroll(rememberScrollState())){
             Text("アプリと同じ権限で全プロファイルのファイルにアクセスでき、通信や削除も可能です。信頼できるコマンドだけを実行してください。")
@@ -209,7 +209,7 @@ private fun TicketReport(m:Mobile,close:()->Unit){
 }
 
 @Composable
-private fun Programs(m:Mobile,close:()->Unit,choose:(String)->Unit){
+fun Programs(m:Mobile,close:()->Unit,agent:Boolean=false,choose:(JSONObject)->Unit){
     val context=LocalContext.current
     val scope=rememberCoroutineScope()
     var items by remember {mutableStateOf(emptyList<JSONObject>())}
@@ -240,13 +240,13 @@ private fun Programs(m:Mobile,close:()->Unit,choose:(String)->Unit){
     }
     val picker=rememberLauncherForActivityResult(OpenDocument()){if(it!=null)run("install",it)}
     LaunchedEffect(m.profile){run("list")}
-    AlertDialog(onDismissRequest=close,title={Text("外部コマンド")},text={
+    AlertDialog(onDismissRequest=close,title={Text(if(agent)"ACP エージェント" else "外部コマンド")},text={
         Column(Modifier.verticalScroll(rememberScrollState())){
             Text("WASI Preview 1 の .wasm を登録できます。引数と標準入力だけを渡し、ファイルや通信へのアクセスは許可しません。")
-            Text("例　tasks | run 名前")
+            Text(if(agent)"ACP v1 の標準入出力に対応したファイルを追加し、登録名をタップして選択します。" else "例　tasks | run 名前")
             items.forEach {row->
                 Row {
-                    TextButton(onClick={choose(row.text("id"))},enabled=!busy,modifier=Modifier.weight(1f)){Text(row.text("id"))}
+                    TextButton(onClick={choose(row)},enabled=!busy,modifier=Modifier.weight(1f)){Text(row.text("id"))}
                     TextButton(onClick={removal=row},enabled=!busy){Text("削除")}
                 }
             }

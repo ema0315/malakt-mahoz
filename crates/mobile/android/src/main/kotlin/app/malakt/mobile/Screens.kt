@@ -429,6 +429,7 @@ private fun Editor(m: Mobile, form: JSONObject) {
                     primary -> false
                     "body" -> !artifact
                     "message" -> !chat
+                    "token" -> !chat || values["endpoint"]?.startsWith(localAgent)!=true
                     "parts" -> values["format"]=="composed"
                     "weekdays" -> values["repeat"]=="week"
                     "every","from","at" -> !values["repeat"].isNullOrEmpty()

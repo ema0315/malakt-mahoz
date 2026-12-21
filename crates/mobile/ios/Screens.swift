@@ -536,8 +536,8 @@ private struct Editor: View {
                     }
                     ChatCommands(m:m,values:$values)
                     DisclosureGroup("接続先とモデル") {
-                        ForEach(source.rows("fields").filter{["endpoint","model","token"].contains($0.text("id"))},id:\.selfID) { input($0) }
-                        Text("設定 → AI → モデル で登録した接続では、保存済みの API キーを使います。").font(.footnote)
+                        ForEach(source.rows("fields").filter{["endpoint","model","token"].contains($0.text("id")) && ($0.text("id") != "token" || values["endpoint"]?.hasPrefix("acp://") != true)},id:\.selfID) { input($0) }
+                        Text("接続先は設定 → AI → モデル で選択できます。端末内の ACP にキーは渡しません。").font(.footnote)
                     }
                     if m.home.record("jobs").flag("links") || m.home.record("jobs").flag("slack") {
                         Button("ブラウザで開いてメッセージに引用") { browsing = true }

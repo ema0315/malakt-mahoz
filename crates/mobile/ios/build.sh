@@ -20,7 +20,7 @@ rm -rf "$out/ui"
 cp crates/app/assets/icon/icon.png "$out/"
 cp crates/app/assets/scenes/*.jpg "$out/"
 cp crates/mobile/ios/Info.plist "$out"
-if [ "$out" = "target/$rust/NavigationTests.app" ]; then cp crates/mobile/tests/fixtures/pipe.b64 "$out"; fi
+if [ "$out" = "target/$rust/NavigationTests.app" ]; then cp crates/mobile/tests/fixtures/pipe.b64 crates/mobile/tests/fixtures/acp.b64 "$out"; fi
 if [ "$sdk" = iphonesimulator ]; then
     entitlements="$out.entitlements"
     identifier=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$out/Info.plist")

@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.unit.*
 import org.json.JSONObject
+import kotlinx.coroutines.launch
 
 @Composable
 fun Settings(m:Mobile, source:JSONObject) {
@@ -142,15 +143,27 @@ fun Settings(m:Mobile, source:JSONObject) {
                             "AiModel" -> item {
                                 Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
                                     val providers=source.rows("services").associate {it.text("url") to it.text("name")}
-                                    val current=connection.endpoint.takeIf {it in providers}.orEmpty()
-                                    Choice("サービス",current,providers+("" to "Chat Completions 互換")) {
-                                        if(current!=it) config=if(it==Connection().endpoint) Connection() else Connection(it,"")
+                                    val current=when {
+                                        connection.cwd!=null -> "wss://"
+                                        connection.endpoint.startsWith(localAgent) -> localAgent
+                                        else -> connection.endpoint.takeIf {it in providers}.orEmpty()
                                     }
-                                    if(current.isEmpty()) OutlinedTextField(connection.endpoint,{config=connection.copy(endpoint=it,token="")},label={Text("サーバーの HTTPS URL")},singleLine=true,modifier=Modifier.fillMaxWidth())
-                                    else Text(connection.endpoint,style=MaterialTheme.typography.bodySmall)
-                                    if(connection.endpoint!=planEndpoint) OutlinedTextField(connection.token,{config=connection.copy(token=it)},label={Text("API キー")},visualTransformation=PasswordVisualTransformation(),
-                                        keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password),singleLine=true,modifier=Modifier.fillMaxWidth())
-                                    OutlinedTextField(connection.model,{config=connection.copy(model=it)},label={Text("モデル")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                                    Choice("サービス",current,providers+mapOf(localAgent to "ACP・端末内","wss://" to "ACP・WebSocket","" to "Chat Completions 互換")) {
+                                        if(current!=it)config=when(it) {
+                                            localAgent -> Connection(it,"default")
+                                            "wss://" -> Connection(it,"default",cwd="/")
+                                            Connection().endpoint -> Connection()
+                                            else -> Connection(it,"")
+                                        }
+                                    }
+                                    if(current==localAgent || current=="wss://") AgentConnection(m,connection){config=it}
+                                    else {
+                                        if(current.isEmpty()) OutlinedTextField(connection.endpoint,{config=connection.copy(endpoint=it,token="")},label={Text("サーバーの HTTPS URL")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                                        else Text(connection.endpoint,style=MaterialTheme.typography.bodySmall)
+                                        if(connection.endpoint!=planEndpoint) OutlinedTextField(connection.token,{config=connection.copy(token=it)},label={Text("API キー")},visualTransformation=PasswordVisualTransformation(),
+                                            keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password),singleLine=true,modifier=Modifier.fillMaxWidth())
+                                        OutlinedTextField(connection.model,{config=connection.copy(model=it)},label={Text("モデル")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                                    }
                                     Text("このプロファイル専用の接続情報です。端末内で暗号化して保存し、同期や ZIP に含めません。",style=MaterialTheme.typography.bodySmall)
                                     if(config!=null) TextButton(onClick={remove=true}) {Text("接続と API キーを削除")}
                                 }
@@ -380,4 +393,50 @@ private fun OnlineSettings(m:Mobile,github:Boolean) {
             SelectionContainer {Text(row.text("name"))}
         }
     }
+}
+
+@Composable
+private fun AgentConnection(m:Mobile,connection:Connection,change:(Connection)->Unit) {
+    val scope=rememberCoroutineScope()
+    var programs by remember {mutableStateOf(false)}
+    var checking by remember {mutableStateOf(false)}
+    var note by remember(connection) {mutableStateOf("")}
+    var models by remember(connection.endpoint,connection.cwd,connection.token) {mutableStateOf(emptyList<String>())}
+    val selection by rememberUpdatedState(connection)
+    if(connection.cwd==null) {
+        Text("エージェント　"+connection.endpoint.removePrefix(localAgent).substringBefore('/').ifEmpty {"未選択"})
+        OutlinedButton(onClick={programs=true}) {Text("選択・追加")}
+        if(programs) Programs(m,{programs=false},agent=true) {row->
+            change(Connection(localAgent+row.text("id")+"/"+row.text("hash"),"default"))
+            programs=false
+        }
+        Text("ACP v1 に対応する WASI を端末内で実行します。PC・通信・API キーは不要です。")
+    } else {
+        OutlinedTextField(connection.endpoint,{change(connection.copy(endpoint=it,token=""))},label={Text("サーバーの WSS URL")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Uri),singleLine=true,modifier=Modifier.fillMaxWidth())
+        OutlinedTextField(connection.cwd,{change(connection.copy(cwd=it))},label={Text("サーバーの作業フォルダ")},singleLine=true,modifier=Modifier.fillMaxWidth())
+        OutlinedTextField(connection.token,{change(connection.copy(token=it))},label={Text("Bearer トークン（任意）")},visualTransformation=PasswordVisualTransformation(),
+            keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password),singleLine=true,modifier=Modifier.fillMaxWidth())
+        Text("WebSocket 対応の ACP サーバーに会話を送ります。サーバー側で行える操作を確認してください。")
+    }
+    OutlinedButton(enabled=!checking && connection.endpoint!=localAgent,onClick={
+        val target=m.profile
+        checking=true
+        note=""
+        scope.launch {
+            try {
+                connection.validate()
+                val reply=m.send(native("acp").put("values",connection.json()),target)
+                if(!m.locked && m.profile==target && selection==connection) {
+                    models=reply.strings("models")
+                    note="接続できました　"+reply.text("current")
+                }
+            }catch(e:Exception) {
+                if(selection==connection)note=e.message.orEmpty()
+            }finally {checking=false}
+        }
+    }) { Text(if(checking)"確認中…" else "接続を確認・モデルを取得") }
+    if(note.isNotEmpty()) Text(note)
+    if(models.isNotEmpty())Choice("利用可能なモデル",connection.model,(listOf("default")+models).associateWith{it}) {change(connection.copy(model=it))}
+    else OutlinedTextField(connection.model,{change(connection.copy(model=it))},label={Text("モデル")},singleLine=true,modifier=Modifier.fillMaxWidth())
+    Text("default でエージェントの標準モデルを使います。端末のファイルやシェルの使用要求は拒否します。",style=MaterialTheme.typography.bodySmall)
 }

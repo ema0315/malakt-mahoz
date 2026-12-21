@@ -400,6 +400,36 @@ enum NavigationTest {
             let removed = try AIConnection.read(key)
             guard removed == nil else { fail() }
             print("Keychain save, read and removal passed")
+            let remote = AIConnection(service:"wss",endpoint:"wss://vg53xk.example/p4yn8c",model:"default",token:"fx52zk",cwd:"/h74ma9")
+            try remote.save(key)
+            guard try AIConnection.read(key) == remote else { fail() }
+            guard let agentFile = Bundle.main.url(forResource:"acp",withExtension:"b64"),
+                  let module = Data(base64Encoded:try Data(contentsOf:agentFile),options:.ignoreUnknownCharacters) else { fail() }
+            let wasm = FileManager.default.temporaryDirectory.appendingPathComponent("f8te4v.wasm")
+            try module.write(to:wasm)
+            let installed = try await m.send("native",["action":"program","command":"install","name":"f8te4v","path":wasm.path])
+            guard let digest = installed.rows("items").first(where:{$0.selfID=="f8te4v"})?.text("hash") else {fail()}
+            let acpConfig = AIConnection(service:"acp",endpoint:"acp://local/f8te4v/"+digest,model:"default")
+            try acpConfig.save(key)
+            guard try AIConnection.read(key) == acpConfig else {fail()}
+            let status = try await m.send("native",["action":"acp","values":acpConfig.values])
+            guard status.strings("models") == ["xn3v7k"] else {fail()}
+            m.edit("settings")
+            await idle()
+            await expect("tasks",title:"設定")
+            m.settingsPath = ["Ai","section.AiModel"]
+            await waitFor("ACP") { m.displayedSetting == "AiModel" }
+            await capture("16-acp")
+            m.form = nil
+            await expect("tasks")
+            let conversation = try await m.send("native",["action":"conversation","bot":bot.selfID])
+            let question = acpConfig.values.merging(["message":"名前はまだ無い。","include":"true"]) { _,v in v }
+            let answer = try await m.send("native",["action":"ask","original":conversation,"values":question])
+            guard answer.rows("history").last?.text("t") == "吾輩は猫である。" else {fail()}
+            _ = try await m.send("native",["action":"program","command":"remove","name":"f8te4v","path":digest])
+            try FileManager.default.removeItem(at:wasm)
+            try AIConnection.remove(key)
+            print("ACP model discovery, local conversation and secure connections passed")
             let catalog = try await m.send("native",["action":"caldav","command":"list"])
             guard catalog["accounts"] != nil, catalog["workspaces"] != nil else { fail() }
             let inactive = try await m.send("native",["action":"mcp","command":"status"])
