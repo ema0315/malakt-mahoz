@@ -337,10 +337,18 @@ pub(super) fn details(s: &mut Store, kind: &str, id: &str) -> Result<Value> {
 }
 
 pub(super) fn tools(s: &Store, read_only: bool) -> Result<Vec<Value>> {
+    tool_list(s, read_only.then_some(false))
+}
+
+pub(super) fn write_tools(s: &Store) -> Result<Vec<Value>> {
+    tool_list(s, Some(true))
+}
+
+fn tool_list(s: &Store, writable: Option<bool>) -> Result<Vec<Value>> {
     let mut tools = vec![];
     for pkg in active(s)? {
         let m = &pkg.manifest;
-        if read_only && m.allows(Permission::Write) {
+        if writable.is_some_and(|flag| flag != m.allows(Permission::Write)) {
             continue;
         }
         for t in &m.tools {
@@ -367,4 +375,18 @@ pub(super) fn invoke(s: &mut Store, name: &str, args: &Value, read_only: bool) -
     } else {
         s.read_only(run)?
     }
+}
+
+pub(super) fn write_identity(s: &Store, name: &str) -> Result<(String, String)> {
+    let (id, name) = crate::manifest::split_tool_name(name).context("未対応の操作です")?;
+    let pkg = active(s)?
+        .into_iter()
+        .find(|p| {
+            p.manifest.id == id
+                && p.manifest.allows(Permission::Write)
+                && p.manifest.tools.iter().any(|t| t.name == name)
+        })
+        .context("有効なプラグインがありません")?;
+    let digest = Sha256::digest(json!([pkg.hash, describe(s, &pkg)?["settings"]]).to_string());
+    Ok((pkg.manifest.name, format!("{digest:x}")))
 }

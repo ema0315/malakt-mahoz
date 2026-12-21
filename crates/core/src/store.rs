@@ -435,7 +435,7 @@ impl Store {
             updated_at: now,
             workspace_ids: vec![root],
         };
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         insert_person(&tx, &person)?;
         put_person_workspaces(&tx, &person)?;
         tx.commit()?;

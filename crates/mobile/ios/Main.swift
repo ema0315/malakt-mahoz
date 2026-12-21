@@ -245,6 +245,29 @@ final class Mobile: ObservableObject {
         }
     }
 
+    func review(_ edit:EditForm, approve:Bool) {
+        guard form?.id == edit.id,let request = edit.source["pending"] as? Record else { return }
+        let target = profile
+        perform { [self] in
+            guard target == profile,!locked,form?.id == edit.id else {return}
+            let reply = try await send("native",["action":"review_proposal","id":edit.source.text("id"),"bot":edit.source.text("bot"),"expected":request,"approve":approve],target:target)
+            guard target == profile,!locked else { return }
+            if form?.id == edit.id {
+                var updated = edit
+                updated.source.removeValue(forKey:"pending")
+                updated.source["history"] = reply["history"]
+                updated.source["result"] = reply.text("output")
+                form = updated
+            }
+            try await load()
+            let comment = !reply.text("comment").isEmpty
+            let id = reply.text(comment ? "comment" : "created")
+            if !id.isEmpty,home.flag(comment ? "track" : "arrange") {
+                Task { await self.organize(id,comment:comment,target:target) }
+            }
+        }
+    }
+
     func save(_ edit: EditForm, _ values: [String: String], then action:String? = nil) {
         perform { [self] in
             let kind = edit.source.text("kind")

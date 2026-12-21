@@ -122,6 +122,12 @@ pub enum Action {
         routine: Option<String>,
         id: Option<String>,
     },
+    ReviewProposal {
+        id: String,
+        bot: String,
+        expected: Value,
+        approve: bool,
+    },
     Ask {
         original: Value,
         values: Values,
@@ -505,6 +511,12 @@ impl Action {
                 workspace,
                 routine,
             } => return chat::open(s, &bot, id, workspace.as_deref(), routine.as_deref()),
+            Self::ReviewProposal {
+                id,
+                bot,
+                expected,
+                approve,
+            } => return chat::proposal::review(s, &id, &bot, &expected, approve),
             Self::Ask { original, values } => {
                 return chat::ask(s, original, values, &ureq::Agent::new_with_defaults())
             }

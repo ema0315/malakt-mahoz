@@ -506,6 +506,11 @@ private struct Editor: View {
                         Button("回答からアーティファクトを作る") { m.edit("artifact",draft:reply.text("t")) }
                     }
                     if !source.rows("history").isEmpty { ConversationStyle(source:source) }
+                    if !source.text("result").isEmpty {
+                        DisclosureGroup("端末での実行結果") {
+                            Text(verbatim:source.text("result")).font(.footnote.monospaced()).textSelection(.enabled)
+                        }
+                    }
                     ChatCommands(m:m,values:$values)
                     DisclosureGroup("接続先とモデル") {
                         ForEach(source.rows("fields").filter{["endpoint","model","token"].contains($0.text("id"))},id:\.selfID) { input($0) }
@@ -545,7 +550,7 @@ private struct Editor: View {
                         input(field)
                     }
                     if chat && field.text("input") == "toggle" && values[key] == "true" {
-                        Text(key == "tools" ? "タスク、担当者、ワークスペース、読み取り専用プラグインの結果を接続先に送信します。最大で追加3回の API 利用料がかかります。" : key == "style" ? "返信時にこの bot の会話の背景色・動きと吹き出しの色を更新します。" : source.text(key == "include" ? "instructions" : "rules")).font(.footnote)
+                        Text(key == "propose" ? "タスクなどの変更や有効なプラグインの操作を提案します。操作の定義だけを送り、確認するまで実行しません。" : key == "tools" ? "タスク、担当者、ワークスペース、読み取り専用プラグインの結果を接続先に送信します。最大で追加3回の API 利用料がかかります。" : key == "style" ? "返信時にこの bot の会話の背景色・動きと吹き出しの色を更新します。" : source.text(key == "include" ? "instructions" : "rules")).font(.footnote)
                     }
                 }
                 if !source.rows("plugins").isEmpty || !source.text("pluginError").isEmpty { PluginDetails(m:m,source:source) }
@@ -574,7 +579,7 @@ private struct Editor: View {
             }.scrollDismissesKeyboard(.interactively)
             .disabled(m.busy)
             .onChange(of:current.values["stamp"]) { _ in if artifact { values = current.values } }
-            .onChange(of:notes.count) { _ in if chat { values["message"] = ""; values["policy"] = "false"; values["style"] = "false"; values["tools"] = "false" } }
+            .onChange(of:notes.count) { _ in if chat { values["message"] = ""; values["policy"] = "false"; values["style"] = "false"; values["tools"] = "false"; values["propose"] = "false" } }
             .navigationTitle(source.text("title")).navigationBarTitleDisplayMode(.inline)
             .safeAreaInset(edge:.bottom) {
                 VStack(spacing:10) {
@@ -593,7 +598,11 @@ private struct Editor: View {
                             if !chat && values != current.values {
                                 Button("後で続ける") { m.keepDraft(current,values) }
                             }
-                            Button(chat ? "送信":"保存") { m.save(current,values) }.buttonStyle(.borderedProminent)
+                            if chat,let request = source["pending"] as? Record {
+                                ProposalReview(m:m,edit:current,request:request)
+                            } else {
+                                Button(chat ? "送信":"保存") { m.save(current,values) }.buttonStyle(.borderedProminent)
+                            }
                         }
                     }
                 }.disabled(m.busy).padding(.horizontal,18).padding(.vertical,10).background(.regularMaterial)
@@ -810,5 +819,38 @@ private struct SyncPanel: View {
                 }
             }
         }
+    }
+}
+
+private struct ProposalReview:View {
+    @ObservedObject var m:Mobile
+    let edit:EditForm
+    let request:Record
+    @State private var reviewing = false
+
+    var body:some View {
+        Button("変更案を確認") { reviewing = true }
+            .buttonStyle(.borderedProminent)
+            .sheet(isPresented:$reviewing) {
+                NavigationStack {
+                    ScrollView {
+                        VStack(alignment:.leading,spacing:16) {
+                            Text(verbatim:request.text("label")).font(.headline)
+                            if !request.text("target").isEmpty { Text(verbatim:request.text("target")) }
+                            Text(verbatim:request.text("name")).font(.caption.monospaced())
+                            Text(verbatim:request.text("args")).font(.body.monospaced()).textSelection(.enabled)
+                            Text("このプロファイルに反映します。実行結果は自動で送信しません。").font(.footnote)
+                        }.frame(maxWidth:.infinity,alignment:.leading).padding()
+                    }.navigationTitle("変更案の確認")
+                    .safeAreaInset(edge:.bottom) {
+                        VStack {
+                            Button("今回だけ実行") { reviewing = false; m.review(edit,approve:true) }
+                                .buttonStyle(.borderedProminent)
+                            Button("変更案を取り消す") { reviewing = false; m.review(edit,approve:false) }
+                        }.disabled(m.busy || m.locked).padding()
+                    }
+                }
+            }
+            .onChange(of:m.locked) { if $0 { reviewing = false } }
     }
 }

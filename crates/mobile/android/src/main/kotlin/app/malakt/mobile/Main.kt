@@ -476,6 +476,24 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker:Bool
         openEditor(send(native("conversation").put("bot",bot).put("id",id).put("routine",routine).put("workspace",workspace)))
     }
 
+    fun review(source:JSONObject,approve:Boolean) = perform {
+        val target=profile
+        if(form!==source || locked)return@perform
+        val request=source.getJSONObject("pending")
+        val reply=send(native("review_proposal").put("id",source.text("id")).put("bot",source.text("bot"))
+            .put("expected",request).put("approve",approve),target)
+        if(profile!=target || locked)return@perform
+        if(form===source) {
+            val updated=JSONObject(source.toString())
+            updated.remove("pending")
+            form=updated.put("history",reply.getJSONArray("history")).put("result",reply.text("output"))
+        }
+        load()
+        val comment=reply.text("comment").isNotEmpty()
+        val id=reply.text(if(comment)"comment" else "created")
+        if(id.isNotEmpty() && home.optBoolean(if(comment)"track" else "arrange"))organize(id,comment,target)
+    }
+
     fun save(source: JSONObject, fields: Map<String,String>, then:(()->Unit)?=null) = perform {
         if (source.text("kind")=="chat") {
             val payload=JSONObject(fields)
@@ -488,6 +506,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker:Bool
                 editorValues["policy"]="false"
                 editorValues["style"]="false"
                 editorValues["tools"]="false"
+                editorValues["propose"]="false"
                 form=reply
             }
             load()

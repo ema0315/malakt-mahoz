@@ -383,6 +383,11 @@ private fun Editor(m: Mobile, form: JSONObject) {
                     item { OutlinedButton(onClick={m.edit("artifact",draft=reply.text("t"))}) { Text("回答からアーティファクトを作る") } }
                 }
                 item { Transcript(form) }
+                if(form.text("result").isNotEmpty())item {
+                    var expanded by remember(form){mutableStateOf(false)}
+                    TextButton(onClick={expanded=!expanded}) { Text("端末での実行結果") }
+                    if(expanded)SelectionContainer { Text(form.text("result"),fontFamily=FontFamily.Monospace) }
+                }
                 item { ChatCommands(m) }
                 val jobs=m.home.optJSONObject("jobs")
                 if(jobs?.optBoolean("links")==true || jobs?.optBoolean("slack")==true) item {
@@ -444,7 +449,9 @@ private fun Editor(m: Mobile, form: JSONObject) {
                 if(!saved) TextButton(onClick=m::keepDraft,enabled=!m.busy) {Text("後で続ける")}
                 Spacer(Modifier.weight(1f))
             }
-            Button(onClick={m.save(form,values.toMap())},enabled=!m.busy) {Text(if(chat)"送信" else "保存")}
+            val request=form.optJSONObject("pending")
+            if(chat && request!=null)ProposalReview(m,form,request)
+            else Button(onClick={m.save(form,values.toMap())},enabled=!m.busy) {Text(if(chat)"送信" else "保存")}
         }
         }
     }
@@ -648,7 +655,7 @@ fun Field(m:Mobile,form:JSONObject,field:JSONObject) {
                             Text(label,Modifier.weight(1f))
                             Switch(value=="true",{values[id]=it.toString()})
                         }
-                        if(chat && value=="true") Text(if(id=="tools") "タスク、担当者、ワークスペース、読み取り専用プラグインの結果を接続先に送信します。最大で追加3回の API 利用料がかかります。" else if(id=="style") "返信時に会話の背景色・動きと吹き出しの色を更新します。" else form.text(if(id=="include")"instructions" else "rules"))
+                        if(chat && value=="true") Text(if(id=="propose") "タスクなどの変更や有効なプラグインの操作を提案します。操作の定義だけを送り、確認するまで実行しません。" else if(id=="tools") "タスク、担当者、ワークスペース、読み取り専用プラグインの結果を接続先に送信します。最大で追加3回の API 利用料がかかります。" else if(id=="style") "返信時に会話の背景色・動きと吹き出しの色を更新します。" else form.text(if(id=="include")"instructions" else "rules"))
                     }
                     "secret" -> OutlinedTextField(value,{values[id]=it},label={Text(label)},singleLine=true,
                         modifier=Modifier.fillMaxWidth(),visualTransformation=PasswordVisualTransformation(),
@@ -669,3 +676,19 @@ fun Field(m:Mobile,form:JSONObject,field:JSONObject) {
                         keyboardOptions=KeyboardOptions(keyboardType=if(input=="number")KeyboardType.Number else KeyboardType.Text))
                 }
  }
+
+@Composable
+private fun ProposalReview(m:Mobile,form:JSONObject,request:JSONObject) {
+    var open by remember(form){mutableStateOf(false)}
+    Button(onClick={open=true},enabled=!m.busy){ Text("変更案を確認") }
+    if(open && !m.locked)AlertDialog(onDismissRequest={open=false},title={Text("変更案の確認")},text={
+        Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+            Text(request.text("label"),fontWeight=FontWeight.Bold)
+            if(request.text("target").isNotEmpty())Text(request.text("target"))
+            Text(request.text("name"),fontFamily=FontFamily.Monospace)
+            SelectionContainer { Text(request.text("args"),fontFamily=FontFamily.Monospace) }
+            Text("このプロファイルに反映します。実行結果は自動で送信しません。")
+        }
+    },confirmButton={Button(onClick={open=false;m.review(form,true)},enabled=!m.busy){Text("今回だけ実行")}},
+        dismissButton={TextButton(onClick={open=false;m.review(form,false)},enabled=!m.busy){Text("変更案を取り消す")}})
+}

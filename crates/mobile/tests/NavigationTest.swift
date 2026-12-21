@@ -158,6 +158,8 @@ enum NavigationTest {
         print("Bot motion and conversation effects passed")
         await expect("bots",title:"5bep7f")
         guard m.form?.values["include"] == "false" && m.form?.values["token"] == "" else { fail() }
+        guard m.form?.values["propose"] == "false",m.form?.values["tools"] == "false",
+              m.form?.source.rows("fields").contains(where:{$0.selfID == "propose" && $0.text("input") == "toggle"}) == true else { fail() }
         await capture("03-chat")
         m.form = nil
         await expect("bots")

@@ -991,7 +991,7 @@ impl Store {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         save(&tx, &part)?;
         save(&tx, &page)?;
         for file in &files {

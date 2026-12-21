@@ -151,6 +151,11 @@ class NativeTest {
         capture(2)
         ui.onAllNodesWithText("新しい会話").onFirst().performClick()
         ready()
+        ui.runOnIdle {
+            assertEquals("false",mobile.editorValues["propose"])
+            assertEquals("false",mobile.editorValues["tools"])
+            assertTrue(mobile.form!!.rows("fields").any { it.text("id")=="propose" && it.text("input")=="toggle" })
+        }
         ui.onNodeWithText("送信").assertExists()
         ui.onNodeWithText("閉じる").performClick()
         ready()
