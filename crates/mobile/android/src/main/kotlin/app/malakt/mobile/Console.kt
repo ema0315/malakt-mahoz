@@ -73,6 +73,8 @@ fun ConsoleScreen(m:Mobile){
     val jobs=m.home.optJSONObject("jobs") ?: JSONObject()
     val font=m.monoFont()
     var programs by remember(panes){mutableStateOf(false)}
+    var ticket by remember(panes,m.profile){mutableStateOf(false)}
+    if(ticket && !m.locked)TicketReport(m){ticket=false}
     var proposal by remember(panes){mutableStateOf("")}
     fun run(command:String,approved:Boolean=false){
         val line=command.trim()
@@ -125,6 +127,7 @@ fun ConsoleScreen(m:Mobile){
         }
         Row(Modifier.horizontalScroll(rememberScrollState())){
             TextButton(onClick={programs=true},enabled=!busy){Text("外部コマンド")}
+            TextButton(onClick={ticket=true},enabled=!busy){Text("完了チケット")}
             listOf("help","tasks","spaces","people","files","usage","tools","clear").forEach {line->
                 TextButton(onClick={run(line)},enabled=!busy){Text(line)}
             }
@@ -137,6 +140,70 @@ fun ConsoleScreen(m:Mobile){
             OutlinedTextField(pane.input,{pane.input=it},label={Text("コマンド")},singleLine=true,modifier=Modifier.weight(1f),enabled=!busy,
                 keyboardOptions=KeyboardOptions(imeAction=ImeAction.Send),keyboardActions=KeyboardActions(onSend={run(pane.input)}))
             Button(onClick={run(pane.input)},enabled=!busy){Text("実行")}
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TicketReport(m:Mobile,close:()->Unit){
+    val profile=remember {m.profile}
+    val scope=rememberCoroutineScope()
+    var secret by remember {mutableStateOf("")}
+    var stamp by remember {mutableStateOf("")}
+    var taskTitle by remember {mutableStateOf("")}
+    var report by remember {mutableStateOf("")}
+    var note by remember {mutableStateOf("")}
+    var sending by remember {mutableStateOf(false)}
+    DisposableEffect(m){
+        m.sensitive=true
+        onDispose {m.sensitive=false}
+    }
+    fun submit(){
+        if(sending || m.locked || profile!=m.profile)return
+        val confirm=stamp.isNotEmpty()
+        val request=native("ticket").put("secret",secret)
+        if(confirm)request.put("expected",stamp).put("body",report)
+        sending=true
+        note=""
+        scope.launch {
+            try{
+                val response=m.send(request,profile)
+                if(m.locked || profile!=m.profile)return@launch
+                if(confirm){
+                    secret=""
+                    report=""
+                    m.message="完了報告を確認しました"
+                    m.refresh()
+                    close()
+                }else{
+                    taskTitle=response.text("title")+"\n"+response.text("scope")
+                    stamp=response.text("stamp")
+                }
+            }catch(e:Exception){
+                stamp=""
+                note=e.message.orEmpty()
+            }finally{sending=false}
+        }
+    }
+    ModalBottomSheet(onDismissRequest={if(!sending)close()}){
+        Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+            Text("完了チケット",style=MaterialTheme.typography.titleLarge)
+            if(stamp.isEmpty()){
+                Text("発行元のプロファイルで、チケットを使って完了を報告します。")
+                OutlinedTextField(secret,{secret=it},label={Text("チケット")},singleLine=true,enabled=!sending,modifier=Modifier.fillMaxWidth(),
+                    keyboardOptions=KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Password),
+                    visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation())
+                Button(onClick={submit()},enabled=!sending && secret.isNotBlank()){Text("対象を確認")}
+            }else{
+                Text("完了を報告するタスク")
+                Text(taskTitle)
+                OutlinedTextField(report,{report=it},label={Text("完了報告")},enabled=!sending,modifier=Modifier.fillMaxWidth(),minLines=2,maxLines=5)
+                Button(onClick={submit()},enabled=!sending && report.isNotBlank()){Text("完了を報告")}
+                TextButton(onClick={stamp="";secret="";report=""},enabled=!sending){Text("チケットを変更")}
+            }
+            if(note.isNotEmpty())Text(note)
+            TextButton(onClick=close,enabled=!sending){Text("閉じる")}
         }
     }
 }

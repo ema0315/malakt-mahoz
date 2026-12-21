@@ -519,7 +519,7 @@ impl Store {
             return Ok(timer);
         }
         self.undo_mark()?;
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         for log in logs {
             let task_id = match log.task_id {
                 Some(id) => {

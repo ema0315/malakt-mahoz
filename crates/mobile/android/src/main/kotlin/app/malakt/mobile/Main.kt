@@ -716,7 +716,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker:Bool
         reloadDocument(source)
     }
 
-    fun importFile(uri: Uri, task: String?, artifact: JSONObject? = null) = perform {
+    fun importFile(uri: Uri, task: String?, artifact: JSONObject? = null,schedule:Boolean=false) = perform {
         val staging = File(cache,UUID.randomUUID().toString()).apply { mkdir() }
         try {
             val file = withContext(Dispatchers.IO) {
@@ -732,7 +732,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker:Bool
                 send(document("add_asset",artifact).put("path",file.absolutePath))
                 reloadDocument(artifact)
             } else if (task != null) {
-                val result = send(native("attach").put("id",task).put("path",file.absolutePath))
+                val result = send(native("attach").put("id",task).put("path",file.absolutePath).put("schedule",schedule))
                 val current = form
                 if (current != null && current.text("id")==task) {
                     val list = current.getJSONArray("files")
@@ -747,12 +747,23 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker:Bool
         } finally { staging.deleteRecursively() }
     }
 
-    fun exportFile(uri: Uri, attachment: String?, artifact: JSONObject? = null) = perform {
+    fun detach(source:JSONObject,file:JSONObject)=perform {
+        if(form!==source)return@perform
+        val id=file.text("id")
+        send(native("detach").put("id",id).put("parent",source.text("id")).put("schedule",source.text("kind")=="schedule"))
+        if(form===source){
+            val files=org.json.JSONArray()
+            source.rows("files").filterNot{it.text("id")==id}.forEach {files.put(it)}
+            form=JSONObject(source.toString()).put("files",files)
+        }
+    }
+
+    fun exportFile(uri: Uri, attachment: String?, artifact: JSONObject? = null,schedule:Boolean=false) = perform {
         val temp = File(cache,UUID.randomUUID().toString())
         try {
             val request = when {
                 artifact!=null -> document("bundle",artifact)
-                attachment!=null -> native("copy_file").put("id",attachment)
+                attachment!=null -> native("copy_file").put("id",attachment).put("schedule",schedule)
                 else -> native("export")
             }
             send(request.put("path",temp.absolutePath))

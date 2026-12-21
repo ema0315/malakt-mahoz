@@ -432,6 +432,16 @@ enum NavigationTest {
             _ = try await m.send("native",["action":"program","command":"remove","name":"r7a5s4","path":hash])
             try FileManager.default.removeItem(at:temp)
             print("WASI pipe and plugin activation passed")
+            let testTask = try await m.send("native",["action":"console","line":"add 吾輩"])
+            let issueArgs = String(decoding:try JSONSerialization.data(withJSONObject:["task_id":testTask.text("created")]),as:UTF8.self)
+            let issued = try await m.send("native",["action":"console","line":"issue_ticket "+issueArgs])
+            guard let ticketInfo = try JSONSerialization.jsonObject(with:Data(issued.text("output").utf8)) as? Record else {fail()}
+            let completionToken = ticketInfo.text("ticket")
+            let ticketCheck = try await m.send("native",["action":"ticket","secret":completionToken])
+            guard ticketCheck.text("title")=="吾輩",!ticketCheck.text("stamp").isEmpty else {fail()}
+            let ticketDone = try await m.send("native",["action":"ticket","secret":completionToken,"expected":ticketCheck.text("stamp"),"body":"名前はまだ無い。"])
+            guard !ticketDone.selfID.isEmpty else {fail()}
+            print("Ticket review and redemption passed")
             guard let shortcut = ShortcutCommand.parse("shortcut 吾輩",input:"m8hq+v5&6d",profile:m.profile),
                   let request = URLComponents(url:try shortcut.request(),resolvingAgainstBaseURL:false),
                   request.queryItems?.first(where:{$0.name=="text"})?.value == "m8hq+v5&6d",

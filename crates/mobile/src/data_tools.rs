@@ -18,7 +18,9 @@ pub(super) fn chat_read(name: &str) -> bool {
 }
 
 pub(super) fn allowed(name: &str, write: bool) -> bool {
-    api::tool(Group::Data, name).is_some_and(|t| available(t) && t.writes == write)
+    api::tool(Group::Data, name).is_some_and(|t| {
+        available(t) && (t.writes || matches!(t.name, "timer" | "pomodoro")) == write
+    })
 }
 
 pub(super) fn definitions() -> impl Iterator<Item = Value> {
@@ -42,5 +44,9 @@ pub(super) fn execute(s: &mut Store, name: &str, args: &Value) -> Result<Value> 
     );
     let author = s.people()?.into_iter().find(|p| p.is_self).map(|p| p.id);
     let out = tools::execute(s, author.as_deref(), name, args).map_err(anyhow::Error::msg)?;
-    Ok(serde_json::from_str(&out)?)
+    let mut result: Value = serde_json::from_str(&out)?;
+    if name == "issue_ticket" {
+        result["usage"] = json!("発行した端末の同じプロファイルで「ターミナル → 完了チケット」を開き、チケットと完了報告を入力してください");
+    }
+    Ok(result)
 }

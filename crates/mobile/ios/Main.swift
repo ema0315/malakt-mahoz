@@ -451,7 +451,7 @@ final class Mobile: ObservableObject {
         }
     }
 
-    func receive(_ result: Result<URL, Error>, task: String? = nil, artifact: EditForm? = nil) {
+    func receive(_ result: Result<URL, Error>, task: String? = nil, artifact: EditForm? = nil, schedule:Bool = false) {
         perform { [self] in
             let url = try result.get()
             let access = url.startAccessingSecurityScopedResource()
@@ -462,7 +462,7 @@ final class Mobile: ObservableObject {
                 _ = try await send("native",fields)
                 try await reloadDocument(artifact)
             } else if let task {
-                let item = try await send("native", ["action":"attach","id":task,"path":url.path])
+                let item = try await send("native", ["action":"attach","id":task,"path":url.path,"schedule":schedule])
                 if var current = form, current.source.text("id") == task {
                     current.source["files"] = current.source.rows("files") + [item]
                     form = current
@@ -475,7 +475,19 @@ final class Mobile: ObservableObject {
         }
     }
 
-    func export(_ attachment: Record? = nil, artifact: EditForm? = nil) {
+    func detach(_ file:Record,from edit:EditForm) {
+        let parent=edit.source.selfID
+        perform { [self] in
+            guard form?.id == edit.id else {return}
+            _ = try await send("native",["action":"detach","id":file.selfID,"parent":parent,"schedule":edit.source.text("kind")=="schedule"])
+            if var current=form,current.id==edit.id {
+                current.source["files"]=current.source.rows("files").filter{$0.selfID != file.selfID}
+                form=current
+            }
+        }
+    }
+
+    func export(_ attachment: Record? = nil, artifact: EditForm? = nil,schedule:Bool = false) {
         perform { [self] in
             let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
@@ -484,6 +496,7 @@ final class Mobile: ObservableObject {
             let url = dir.appendingPathComponent(safe)
             var fields: Record = ["action":attachment == nil ? "export" : "copy_file", "path":url.path]
             fields["id"] = attachment?.text("id")
+            if schedule {fields["schedule"] = true}
             if let artifact { fields.merge(document("bundle",artifact)) { _, v in v } }
             _ = try await send("native", fields)
             transfer = Transfer(file:url)

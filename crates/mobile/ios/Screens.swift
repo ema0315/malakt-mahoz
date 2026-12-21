@@ -402,6 +402,7 @@ private struct Editor: View {
     @State private var deleting = false
     @State private var browsing = false
     @State private var picking = false
+    @State private var removingFile:Record?
     @State private var confirm = false
 
     init(m: Mobile, edit: EditForm) {
@@ -579,13 +580,21 @@ private struct Editor: View {
                 }
                 if !source.rows("plugins").isEmpty || !source.text("pluginError").isEmpty { PluginDetails(m:m,source:source) }
                 if artifact { documentActions(current) }
-                if source.text("kind") == "task" && !source.text("id").isEmpty {
+                if ["task","schedule"].contains(source.text("kind")) && !source.selfID.isEmpty {
                     Section("添付") {
                         Button("ファイルを添付（すぐに保存）") { picking = true }
                         ForEach(m.form?.source.rows("files") ?? [],id:\.selfID) { file in
-                            Button { m.export(file) } label: { Label(file.text("name"),systemImage:"square.and.arrow.up") }
+                            HStack {
+                                Button { m.export(file,schedule:source.text("kind")=="schedule") } label: { Label(file.text("name"),systemImage:"square.and.arrow.up") }
+                                Spacer()
+                                Button(role:.destructive) { removingFile = file } label: { Image(systemName:"trash") }
+                                    .accessibilityLabel("添付を削除")
+                            }.buttonStyle(.borderless)
                         }
                     }
+                    .confirmationDialog("添付を削除しますか？",isPresented:Binding(get:{removingFile != nil},set:{if !$0 {removingFile=nil}}),titleVisibility:.visible,presenting:removingFile) { selected in
+                        Button("削除",role:.destructive) { m.detach(selected,from:current) }
+                    } message: { selected in Text(selected.text("name")) }
                 }
                 if !source.selfID.isEmpty && ["task","workspace","person","artifact","bot","schedule","rule","routine","catch"].contains(source.text("kind")) {
                     Button("この項目を削除",role:.destructive) { deleting = true }
@@ -632,7 +641,7 @@ private struct Editor: View {
                 }.disabled(m.busy).padding(.horizontal,18).padding(.vertical,10).background(.regularMaterial)
             }
         }.interactiveDismissDisabled(m.busy || (!chat && values != current.values))
-        .fileImporter(isPresented:$picking,allowedContentTypes:[.item]) { m.receive($0,task:source.text("id"),artifact:artifact ? current : nil) }
+        .fileImporter(isPresented:$picking,allowedContentTypes:[.item]) { m.receive($0,task:source.text("id"),artifact:artifact ? current : nil,schedule:source.text("kind")=="schedule") }
         .sheet(isPresented:$browsing) {
             NavigationStack {
                 BrowserPane(m:m,initial:values["message"] ?? "") { excerpt in

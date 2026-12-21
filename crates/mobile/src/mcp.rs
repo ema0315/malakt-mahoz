@@ -68,6 +68,13 @@ pub fn manage(
     )
 }
 
+fn has_mobile_format(name: &str) -> bool {
+    matches!(
+        name,
+        "list_tasks" | "get_task" | "list_people" | "list_workspaces" | "list_ai_rules"
+    )
+}
+
 fn definitions() -> Vec<Value> {
     let mut list:Vec<Value>=[
         ("list_tasks","タスクを一覧する","", "workspace_id"),
@@ -81,6 +88,9 @@ fn definitions() -> Vec<Value> {
         json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required.split_whitespace().collect::<Vec<_>>()}})
     }).collect();
     for mut item in crate::data_tools::definitions() {
+        if item["name"].as_str().is_some_and(has_mobile_format) {
+            item["inputSchema"]["properties"]["mobile_format"] = json!({"type":"boolean","description":"端末用の形式で返す。省略時はPCと共通の形式。タスク検索などの絞り込みは共通形式。"});
+        }
         if item["name"] == "add_comment" {
             item["inputSchema"]["properties"]["id"] =
                 json!({"type":"string","description":"task_id の別名"});
@@ -99,6 +109,9 @@ fn definitions() -> Vec<Value> {
 pub(super) fn execute(s: &mut Store, name: &str, a: &Value) -> Result<Value> {
     let text = |k: &str| a[k].as_str().map(str::trim).filter(|v| !v.is_empty());
     let required = |k: &str| text(k).with_context(|| format!("{k} が必要です"));
+    if has_mobile_format(name) && a.get("mobile_format").and_then(Value::as_bool) != Some(true) {
+        return crate::data_tools::execute(s, name, a);
+    }
     let workspace = text("workspace_id");
     Ok(match name {
         "help" => json!(definitions()),
@@ -233,6 +246,45 @@ mod tests {
         let reply = execute(&mut s, "add_comment", &json!({"id":id,"body":"r3c4ma"})).unwrap();
         assert_eq!(reply["body"], "r3c4ma");
         assert!(s.comments(id).unwrap().iter().any(|c| c.review));
+    }
+
+    #[test]
+    fn default_data_views_match_desktop_while_explicit_mobile_views_keep_local_fields() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.ensure_self().unwrap();
+        let t = execute(&mut s, "create_task", &json!({"title":"l3y8g"})).unwrap();
+        let definitions = definitions();
+        for name in [
+            "list_tasks",
+            "get_task",
+            "list_people",
+            "list_workspaces",
+            "list_ai_rules",
+        ] {
+            let item = definitions.iter().find(|d| d["name"] == name).unwrap();
+            assert_eq!(
+                item["inputSchema"]["properties"]["mobile_format"]["type"],
+                "boolean"
+            );
+            let mut args = if name == "get_task" {
+                json!({"id":t["id"]})
+            } else {
+                json!({})
+            };
+            let desktop = crate::data_tools::execute(&mut s, name, &args).unwrap();
+            let standard = execute(&mut s, name, &args).unwrap();
+            assert_eq!(desktop, standard);
+            args["mobile_format"] = json!(true);
+            let local = execute(&mut s, name, &args).unwrap();
+            if name == "get_task" {
+                assert!(standard["comments"].is_array());
+                assert!(local["updated_at"].is_number());
+            } else {
+                assert!(local.is_array());
+            }
+        }
+        let list = execute(&mut s, "list_tasks", &Value::Null).unwrap();
+        assert_eq!(list["tasks"][0]["id"], t["id"]);
     }
 
     #[test]

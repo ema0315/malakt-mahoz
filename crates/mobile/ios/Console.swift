@@ -75,6 +75,7 @@ struct ConsoleScreen:View {
     private var busy:Bool {get {session.busy} nonmutating set {session.busy=newValue}}
     private var split:Bool {get {session.split} nonmutating set {session.split=newValue}}
     @State private var programs = false
+    @State private var ticket = false
     @State private var shortcut = ""
     @State private var confirmShortcut = false
     private var fixed:Font {
@@ -143,6 +144,7 @@ struct ConsoleScreen:View {
                 Menu("コマンド") {
                     Button("前のペイン") {index=(index+panes.count-1)%panes.count}.keyboardShortcut(m.key("前のペイン"))
                     Button("外部コマンドを管理") { programs = true }
+                    Button("完了チケット") { ticket = true }
                     Button("ショートカットの名前を入力") { panes[index].input = "shortcut " }
                     ForEach(["help","tasks","spaces","people","files","usage","tools","clear"],id:\.self) { line in
                         Button(line) { run(line) }
@@ -167,9 +169,81 @@ struct ConsoleScreen:View {
         } message: {
             Text(shortcut+"\n実行結果は URL で返されます。機密情報を扱う場合は実行しないでください。")
         }
+        .sheet(isPresented:$ticket) {
+            TicketReport(m:m,profile:m.profile).presentationDetents([.medium,.large])
+        }
         .sheet(isPresented:$programs) {
             Programs(m:m,input:Binding(get:{panes[index].input},set:{panes[index].input=$0}))
         }
+    }
+}
+
+private struct TicketReport:View {
+    @ObservedObject var m:Mobile
+    let profile:String
+    @Environment(\.dismiss) private var dismiss
+    @State private var secret = ""
+    @State private var title = ""
+    @State private var stamp = ""
+    @State private var report = ""
+    @State private var note = ""
+    @State private var sending = false
+    private func submit() {
+        guard !sending,!m.locked,m.profile==profile else {return}
+        let confirm = !stamp.isEmpty
+        var fields:Record = ["action":"ticket","secret":secret]
+        if confirm {
+            fields["expected"] = stamp
+            fields["body"] = report
+        }
+        sending = true
+        note = ""
+        Task {
+            defer {sending = false}
+            do {
+                let response = try await m.send("native",fields,target:profile)
+                guard !m.locked,m.profile==profile else {return}
+                if confirm {
+                    secret = ""
+                    report = ""
+                    m.message = "完了報告を確認しました"
+                    m.refresh()
+                    dismiss()
+                } else {
+                    title = response.text("title")+"\n"+response.text("scope")
+                    stamp = response.text("stamp")
+                }
+            } catch {
+                stamp = ""
+                note = error.localizedDescription
+            }
+        }
+    }
+    var body:some View {
+        NavigationStack {
+            Form {
+                if stamp.isEmpty {
+                    Text("発行元のプロファイルで、チケットを使って完了を報告します。")
+                    SecureField("チケット",text:$secret).autocorrectionDisabled().textInputAutocapitalization(.never)
+                    Button("対象を確認") {submit()}.disabled(secret.isEmpty)
+                } else {
+                    Section("完了を報告するタスク") {
+                        Text(title)
+                        TextField("完了報告",text:$report,axis:.vertical).lineLimit(2...5)
+                        Button("完了を報告") {submit()}.disabled(report.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                        Button("チケットを変更") {stamp = "";secret = "";report = ""}
+                    }
+                }
+                if !note.isEmpty {Text(note)}
+            }
+            .navigationTitle("完了チケット")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {Button("閉じる"){dismiss()}}
+            .disabled(sending)
+        }
+        .interactiveDismissDisabled(sending)
+        .onChange(of:m.locked) { if $0 {dismiss()} }
+        .onChange(of:m.profile) { if $0 != profile {dismiss()} }
     }
 }
 

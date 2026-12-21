@@ -66,6 +66,11 @@ pub enum Action {
         #[serde(default)]
         path: String,
     },
+    Ticket {
+        secret: String,
+        expected: Option<String>,
+        body: Option<String>,
+    },
     Console {
         line: String,
         #[serde(default)]
@@ -111,10 +116,19 @@ pub enum Action {
     Attach {
         id: String,
         path: String,
+        #[serde(default)]
+        schedule: bool,
     },
     CopyFile {
         id: String,
         path: String,
+        #[serde(default)]
+        schedule: bool,
+    },
+    Detach {
+        id: String,
+        parent: String,
+        schedule: bool,
     },
     Conversation {
         bot: String,
@@ -217,6 +231,45 @@ impl Action {
                 name,
                 path,
             } => crate::programs::manage(s, &command, &name, &path)?,
+            Self::Ticket {
+                secret,
+                expected,
+                body,
+            } => {
+                use sha2::{Digest, Sha256};
+                let secret = secret.trim();
+                let inspect = |s: &Store| -> Result<Value> {
+                    let (task, person) = s.pending_ticket_target(secret)?;
+                    let scope = if let Some(id) = person {
+                        let assignee = s
+                            .people()?
+                            .into_iter()
+                            .find(|p| p.id == id && task.roles_of(&p.id).is_some())
+                            .ok_or_else(|| Error::Invalid("担当者を確認してください".into()))?;
+                        format!("担当者　{}", assignee.name)
+                    } else {
+                        "タスク全体".to_owned()
+                    };
+                    let stamp = format!(
+                        "{:x}",
+                        Sha256::digest(serde_json::to_vec(&(secret, &task, &scope))?)
+                    );
+                    Ok(json!({"title": task.title, "scope":scope,"stamp":stamp}))
+                };
+                match (expected, body) {
+                    (None, None) => inspect(s)?,
+                    (Some(stamp), Some(body)) => lock::write_while_unlocked(s, |s| {
+                        if inspect(s)?["stamp"] != stamp {
+                            return Err(Error::Invalid(
+                                "対象のタスクが変更されました。もう一度確認してください".into(),
+                            ));
+                        }
+                        let report = s.redeem_ticket(secret, body.trim())?;
+                        Ok(json!({"id":report.id}))
+                    })?,
+                    _ => return Err(anyhow::anyhow!("タスクと報告内容を確認してください")),
+                }
+            }
             Self::Console { line, input } => console::run(s, &line, &input)?,
             Self::Plugin { command, values } => crate::plugins::manage(s, &command, values)?,
             Self::Job { command, values } => chat::job(s, &command, values)?,
@@ -494,15 +547,40 @@ impl Action {
                 malakt_core::archive::import_from_path(s, path)?;
                 json!({})
             }
-            Self::Attach { id, path } => {
+            Self::Attach { id, path, schedule } => {
                 let upload =
                     malakt_core::attachment::Upload::from_path(std::path::Path::new(&path))?;
-                let file = s.add_upload(&id, None, &upload)?;
-                option(&file.id, &file.name)
+                if schedule {
+                    let file = s.add_schedule_upload(&id, &upload)?;
+                    option(&file.id, &file.name)
+                } else {
+                    let file = s.add_upload(&id, None, &upload)?;
+                    option(&file.id, &file.name)
+                }
             }
-            Self::CopyFile { id, path } => {
+            Self::Detach {
+                id,
+                parent,
+                schedule,
+            } => {
+                lock::write_while_unlocked(s, |s| {
+                    if schedule && s.schedule_files(&parent)?.iter().any(|f| f.id == id) {
+                        s.delete_schedule_file(&id)
+                    } else if !schedule && s.attachments(&parent)?.iter().any(|f| f.id == id) {
+                        s.delete_attachment(&id)
+                    } else {
+                        Err(Error::Invalid("添付を確認してください".into()))
+                    }
+                })?;
+                json!({})
+            }
+            Self::CopyFile { id, path, schedule } => {
                 use std::io::Write;
-                let bytes = s.attachment_data(&id)?;
+                let bytes = if schedule {
+                    s.schedule_file_data(&id)?
+                } else {
+                    s.attachment_data(&id)?
+                };
                 std::fs::File::create_new(path)?.write_all(&bytes)?;
                 json!({})
             }
@@ -1137,7 +1215,13 @@ fn form(
         }
         Kind::Catch => incoming::fields(s, id, &mut f)?,
         Kind::Schedule | Kind::Routine | Kind::Rule => {
-            f.automation(s, id, workspace, spaces(None)?)?
+            f.automation(s, id, workspace, spaces(None)?)?;
+            if kind == Kind::Schedule && details {
+                if let Some(id) = id {
+                    f.files
+                        .extend(s.schedule_files(id)?.iter().map(|v| option(&v.id, &v.name)));
+                }
+            }
         }
         Kind::Stats => {
             let scope = match workspace {

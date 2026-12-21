@@ -98,6 +98,33 @@ fn snapshot(s: &Store, name: &str, args: &Value) -> Result<(String, Value)> {
             let r = s.catch_rule(id)?;
             (r.name.clone(), json!(r))
         }
+        "timer" => (
+            "タイマー".to_owned(),
+            json!([
+                s.timer_state()?,
+                s.face(malakt_core::face::Owner::Timer)?.as_str()
+            ]),
+        ),
+        "pomodoro" => {
+            let task = args["task_id"]
+                .as_str()
+                .filter(|id| !id.trim().is_empty())
+                .map(|id| s.task(id.trim()))
+                .transpose()?;
+            let label = task
+                .as_ref()
+                .map(|t| t.title.clone())
+                .unwrap_or_else(|| "ポモドーロ".to_owned());
+            (
+                label,
+                json!([
+                    s.pomodoro_timer()?,
+                    s.pomodoro_settings()?,
+                    s.face(malakt_core::face::Owner::Pomodoro)?.as_str(),
+                    task
+                ]),
+            )
+        }
         "issue_ticket" | "revoke_tickets" | "set_repeat" => {
             let t = s.task(
                 args["task_id"]
@@ -362,6 +389,97 @@ mod tests {
         assert!(review(&mut s, &id, &bot.id, &next["pending"], true).is_err());
         assert_eq!(s.all_tasks().unwrap().len(), 2);
         review(&mut s, &id, &bot.id, &next["pending"], false).unwrap();
+    }
+
+    fn extended(s: &mut Store, bot: &str, request: Value) -> Value {
+        let original = chat::open(s, bot, None, None, None).unwrap();
+        let mut values: Values = serde_json::from_value(original["values"].clone()).unwrap();
+        values.insert("model".into(), "u29xnc".into());
+        values.insert("message".into(), "wp5x3n".into());
+        values.insert("expanded_write".into(), "true".into());
+        chat::respond(s, original, values, |_, _| Ok(request.to_string())).unwrap()
+    }
+
+    #[test]
+    fn timing_changes_are_not_reads_and_require_review_against_the_same_state() {
+        let mut s = Store::open_in_memory().unwrap();
+        let bot = s.create_ai_bot("fk4pw", "").unwrap().id;
+        for name in ["timer", "pomodoro"] {
+            assert!(!crate::data_tools::allowed(name, false));
+            assert!(crate::data_tools::allowed(&format!("get_{name}"), false));
+            let request = json!({"tool":name,"args":{"action":"start"}});
+            let original = chat::open(&s, &bot, None, None, None).unwrap();
+            let mut v: Values = serde_json::from_value(original["values"].clone()).unwrap();
+            v.insert("model".into(), "vu5gz".into());
+            v.insert("message".into(), "x2cb5".into());
+            v.insert("expanded_read".into(), "true".into());
+            assert!(chat::respond(&mut s, original, v, |_, _| Ok(request.to_string())).is_err());
+            let pending = extended(&mut s, &bot, request);
+            let id = pending["id"].as_str().unwrap();
+            if name == "timer" {
+                assert!(s.timer_state().unwrap().since.is_none());
+            } else {
+                assert!(s.pomodoro_timer().unwrap().since.is_none());
+            }
+            review(&mut s, id, &bot, &pending["pending"], true).unwrap();
+        }
+        assert!(s.timer_state().unwrap().since.is_some());
+        assert!(s.pomodoro_timer().unwrap().since.is_some());
+        let stale = extended(
+            &mut s,
+            &bot,
+            json!({"tool":"timer","args":{"action":"pause"}}),
+        );
+        s.timer(malakt_core::timer::Op::Reset, malakt_core::now_ms())
+            .unwrap();
+        assert!(review(
+            &mut s,
+            stale["id"].as_str().unwrap(),
+            &bot,
+            &stale["pending"],
+            true
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn reviewed_repeat_instructions_and_tickets_commit_together_or_roll_back() {
+        let mut s = Store::open_in_memory().unwrap();
+        let bot = s.create_ai_bot("h49qb", "").unwrap().id;
+        let t = approved(
+            &mut s,
+            &bot,
+            "create_task",
+            json!({"title":"吾輩は猫である。"}),
+        );
+        let id = t["id"].as_str().unwrap();
+        let mut actions = json!([
+          {"tool":"set_repeat","args":{"task_id":id,"repeat":{"unit":"week","time":"09:00"},"ai_instruction":"名前はまだ無い。"}},
+          {"tool":"issue_ticket","args":{"task_id":id}},
+          {"tool":"timer","args":{"action":"set","seconds":0}}
+        ]);
+        let invalid = extended(&mut s, &bot, json!({"changes":actions}));
+        let token = invalid["id"].as_str().unwrap();
+        assert!(review(&mut s, token, &bot, &invalid["pending"], true).is_err());
+        assert_eq!(s.active_ticket_count(id).unwrap(), 0);
+        assert!(s.repeat(id).unwrap().is_none());
+        review(&mut s, token, &bot, &invalid["pending"], false).unwrap();
+        actions[2]["args"]["seconds"] = json!(59);
+        let valid = extended(&mut s, &bot, json!({"changes":actions}));
+        let result = review(
+            &mut s,
+            valid["id"].as_str().unwrap(),
+            &bot,
+            &valid["pending"],
+            true,
+        )
+        .unwrap();
+        let out: Value = serde_json::from_str(result["output"].as_str().unwrap()).unwrap();
+        let secret = out[1]["ticket"].as_str().unwrap();
+        assert_eq!(s.ticket_task(secret).unwrap().id, id);
+        assert!(!result["history"].to_string().contains(secret));
+        assert_eq!(s.timer_state().unwrap().length, 59);
+        assert_eq!(s.repeat(id).unwrap().unwrap().ai, "名前はまだ無い。");
     }
 
     fn approved(s: &mut Store, bot: &str, name: &str, args: Value) -> Value {

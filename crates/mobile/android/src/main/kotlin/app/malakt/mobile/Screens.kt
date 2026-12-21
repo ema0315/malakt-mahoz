@@ -353,12 +353,13 @@ private fun Editor(m: Mobile, form: JSONObject) {
     LaunchedEffect(form.strings("notes").size) {
         if(chat) list.scrollToItem(0)
     }
+    val schedule=form.text("kind")=="schedule"
     val picker=rememberLauncherForActivityResult(OpenDocument()) { uri ->
-        if(uri!=null) m.importFile(uri,form.text("id"),if(artifact)form else null)
+        if(uri!=null) m.importFile(uri,form.text("id"),if(artifact)form else null,schedule)
     }
     var attachment by rememberSaveable { mutableStateOf("") }
     val writer=rememberLauncherForActivityResult(CreateDocument("application/octet-stream")) { uri ->
-        if(uri!=null && attachment.isNotEmpty()) m.exportFile(uri,attachment)
+        if(uri!=null && attachment.isNotEmpty()) m.exportFile(uri,attachment,schedule=schedule)
     }
     val bundle=rememberLauncherForActivityResult(CreateDocument("application/zip")) { uri ->
         if(uri!=null) m.exportFile(uri,null,form)
@@ -370,6 +371,12 @@ private fun Editor(m: Mobile, form: JSONObject) {
         text={Text("本文とファイルを新しい版として保存します。現在の版も履歴に残ります。")},
         confirmButton={Button(onClick={confirm=false;m.restore(form,version)}) {Text("復元")}},
         dismissButton={TextButton(onClick={confirm=false}) {Text("キャンセル")}})
+    var removingFile by remember(form){mutableStateOf<JSONObject?>(null)}
+    removingFile?.let { file ->
+        AlertDialog(onDismissRequest={removingFile=null},title={Text("添付を削除しますか？")},text={Text(file.text("name"))},
+            confirmButton={TextButton(onClick={removingFile=null;m.detach(form,file)},enabled=!m.busy){Text("削除")}},
+            dismissButton={TextButton(onClick={removingFile=null}){Text("キャンセル")}})
+    }
     var deleting by remember {mutableStateOf(false)}
     if(deleting) AlertDialog(onDismissRequest={deleting=false},title={Text("この項目を削除しますか？")},
         text={Text(if(form.text("kind")=="workspace")"子ワークスペースやここだけに所属するタスク、担当者も削除されます。" else "関連するデータと未保存の編集も失われる場合があります。")},
@@ -444,10 +451,13 @@ private fun Editor(m: Mobile, form: JSONObject) {
             }
             if(form.text("pluginError").isNotEmpty())item {Text(form.text("pluginError"))}
             items(form.rows("plugins")){pkg->PluginDetails(m,form,pkg)}
-            if(form.text("kind")=="task" && form.text("id").isNotEmpty()) {
+            if((form.text("kind")=="task" || schedule) && form.text("id").isNotEmpty()) {
                 item { OutlinedButton(onClick={picker.launch(arrayOf("*/*"))}) {Text("ファイルを添付（すぐに保存）")} }
                 items(form.rows("files")) { file ->
-                    TextButton(onClick={attachment=file.text("id");writer.launch(file.text("name").substringAfterLast('/'))}) {Text(file.text("name"))}
+                    Row(verticalAlignment=Alignment.CenterVertically){
+                        TextButton(onClick={attachment=file.text("id");writer.launch(file.text("name").substringAfterLast('/'))},modifier=Modifier.weight(1f)){Text(file.text("name"))}
+                        TextButton(onClick={removingFile=file},enabled=!m.busy){Text("添付を削除",color=MaterialTheme.colorScheme.error)}
+                    }
                 }
             }
             if(form.text("id").isNotEmpty() && form.text("kind") in setOf("task","workspace","person","artifact","bot","schedule","rule","routine","catch"))item{

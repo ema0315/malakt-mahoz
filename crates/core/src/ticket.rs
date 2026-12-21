@@ -95,7 +95,7 @@ impl Store {
             }
         };
         let now = now_ms();
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         let active: usize = tx.query_row(
             "SELECT COUNT(*) FROM tickets WHERE task_id = ?1 AND redeemed_at IS NULL \
              AND expires_at > ?2",
@@ -177,6 +177,15 @@ impl Store {
     pub fn ticket_task(&self, secret: &str) -> Result<Task> {
         let row = self.ticket_row(secret)?;
         self.task(&row.task_id).map_err(|_| not_found())
+    }
+
+    pub fn pending_ticket_target(&self, secret: &str) -> Result<(Task, Option<Id>)> {
+        let row = self.ticket_row(secret)?;
+        if row.redeemed_at.is_some() {
+            return Err(Error::Invalid("この完了チケットは使用済みです".into()));
+        }
+        let task = self.task(&row.task_id).map_err(|_| not_found())?;
+        Ok((task, if row.whole_task { None } else { row.person_id }))
     }
 
     pub fn redeem_ticket(&mut self, secret: &str, body: &str) -> Result<Comment> {

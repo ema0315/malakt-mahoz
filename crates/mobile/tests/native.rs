@@ -1100,3 +1100,72 @@ fn periodic_jobs_create_due_tasks_once_across_restarts() {
         .iter()
         .any(|t| t["title"] == "qv5k2r"));
 }
+
+#[test]
+fn mobile_task_and_schedule_files_use_separate_parents_and_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut client = Client::open(dir.path().join("yg2d5")).unwrap();
+    let source = dir.path().join("g3k4v.txt");
+    std::fs::write(&source, "吾輩は猫である。").unwrap();
+    for kind in ["schedule", "task"] {
+        let schedule = kind == "schedule";
+        let parent = save(&mut client, kind, None, json!({"title":"名前はまだ無い。"}));
+        let file = send(
+            &mut client,
+            json!({"action":"attach","id":parent,"path":source,"schedule":schedule}),
+        );
+        let edit = json!({"action":"edit","id":parent,"kind":kind});
+        assert_eq!(send(&mut client, edit.clone())["files"][0], file);
+        let out = dir.path().join(file["id"].as_str().unwrap());
+        send(
+            &mut client,
+            json!({"action":"copy_file","id":file["id"],"schedule":schedule,"path":out}),
+        );
+        assert_eq!(std::fs::read(out).unwrap(), std::fs::read(&source).unwrap());
+        let mut detach = json!({"op":"native","action":"detach","parent":"p6txr","id":file["id"],"schedule":schedule});
+        assert!(client.call(&detach.to_string()).contains("error"));
+        detach["parent"] = json!(parent);
+        send(&mut client, detach);
+        assert!(send(&mut client, edit)["files"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+    }
+}
+
+#[test]
+fn mobile_completion_ticket_checks_task_and_writes_the_report_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a3n76d");
+    let mut client = Client::open(&path).unwrap();
+    let task = save(
+        &mut client,
+        "task",
+        None,
+        json!({"title":"吾輩は猫である。"}),
+    );
+    let mut db = Store::open(&path).unwrap();
+    let secret = db.issue_ticket(&task, None).unwrap().secret;
+    let lookup = json!({"action":"ticket","secret":secret});
+    let preview = send(&mut client, lookup.clone());
+    assert!(!preview.to_string().contains(&secret));
+    assert_eq!(preview["title"], "吾輩は猫である。");
+    save(
+        &mut client,
+        "task",
+        Some(&task),
+        json!({"title":"名前はまだ無い。"}),
+    );
+    let mut request = json!({"op":"native","action":"ticket","secret":secret,"expected":preview["stamp"],"body":"吾輩は猫である。"});
+    let err: Value = serde_json::from_str(&client.call(&request.to_string())).unwrap();
+    assert!(err["error"].is_string());
+    assert_eq!(db.active_ticket_count(&task).unwrap(), 1);
+    request["expected"] = send(&mut client, lookup)["stamp"].clone();
+    let confirmed = send(&mut client, request.clone());
+    assert!(confirmed["id"].is_string());
+    let used: Value = serde_json::from_str(&client.call(&request.to_string())).unwrap();
+    assert!(used["error"].is_string());
+    assert_eq!(db.active_ticket_count(&task).unwrap(), 0);
+    assert_eq!(db.comments(&task).unwrap().len(), 1);
+    assert_eq!(db.task(&task).unwrap().status, Status::Completed);
+}
