@@ -14,6 +14,7 @@ pub struct Spec {
     pub env: Vec<(String, String)>,
     pub cwd: Option<PathBuf>,
     pub stdin: Option<String>,
+    pub keep_stdin: bool,
     pub background: bool,
     pub tells_start: bool,
 }
@@ -327,6 +328,15 @@ fn encode_powershell(script: &str) -> String {
     out
 }
 
+pub trait Follow {
+    fn line(&mut self, line: &str) -> bool;
+    fn shown(&self) -> &str;
+    fn done(&self) -> bool;
+    fn take_writes(&mut self) -> Vec<String> {
+        Vec::new()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     Stdout(String),
@@ -339,6 +349,7 @@ pub struct Handle {
     run: Arc<std::sync::Mutex<Run>>,
     done: Arc<AtomicBool>,
     stopped: Arc<AtomicBool>,
+    input: Arc<std::sync::Mutex<Option<std::sync::mpsc::Sender<String>>>>,
 }
 
 #[derive(Debug, Default)]
@@ -598,6 +609,7 @@ impl Handle {
         let mut run = self.run.lock().unwrap_or_else(|e| e.into_inner());
         run.pid = None;
         run.wsl_job = None;
+        *self.input.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     fn is_running(&self, pid: u32) -> bool {
@@ -606,6 +618,35 @@ impl Handle {
 
     fn is_stopped(&self) -> bool {
         self.stopped.load(Ordering::SeqCst)
+    }
+
+    pub fn write_line(&self, line: &str) -> std::io::Result<()> {
+        let input = self.input.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(input) = input.as_ref() else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::BrokenPipe,
+                "標準入力を開いていません",
+            ));
+        };
+        input.send(format!("{line}\n")).map_err(|_| {
+            std::io::Error::new(std::io::ErrorKind::BrokenPipe, "標準入力が閉じています")
+        })
+    }
+
+    fn keep_input(&self, mut pipe: std::process::ChildStdin, first: Option<String>) {
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        *self.input.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
+        std::thread::spawn(move || {
+            for text in first.into_iter().chain(rx) {
+                if pipe
+                    .write_all(text.as_bytes())
+                    .and_then(|()| pipe.flush())
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        });
     }
 
     pub fn kill(&self) -> std::io::Result<()> {
@@ -882,7 +923,7 @@ fn start(spec: &Spec, handle: &Handle, sink: Sink) -> std::io::Result<()> {
     let spec = tagged.as_ref().unwrap_or(spec);
     let mut command = command(spec);
     command
-        .stdin(if spec.stdin.is_some() {
+        .stdin(if spec.stdin.is_some() || spec.keep_stdin {
             Stdio::piped()
         } else {
             Stdio::null()
@@ -908,10 +949,14 @@ fn start(spec: &Spec, handle: &Handle, sink: Sink) -> std::io::Result<()> {
     if spec.background {
         lower_io(&child);
     }
-    if let (Some(text), Some(mut pipe)) = (spec.stdin.clone(), child.stdin.take()) {
-        std::thread::spawn(move || {
-            let _ = pipe.write_all(text.as_bytes());
-        });
+    match (spec.keep_stdin, spec.stdin.clone(), child.stdin.take()) {
+        (true, first, Some(pipe)) => handle.keep_input(pipe, first.map(|text| format!("{text}\n"))),
+        (false, Some(text), Some(mut pipe)) => {
+            std::thread::spawn(move || {
+                let _ = pipe.write_all(text.as_bytes());
+            });
+        }
+        _ => {}
     }
     handle.runs(child.id(), wsl_job);
     let stdout = child.stdout.take();

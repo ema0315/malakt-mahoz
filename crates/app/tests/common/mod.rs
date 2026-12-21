@@ -327,3 +327,37 @@ pub fn say(cx: &mut TestAppContext, window: AnyWindowHandle, pane: &Entity<AiPan
 pub fn text_reply(text: &str) -> Value {
     json!({"stop_reason": "end_turn", "content": [{"type": "text", "text": text}]})
 }
+
+pub fn click_menu_item(window: &mut gpui_kit::Window, label: &str, cx: &mut gpui_kit::App) {
+    let item = |window: &mut gpui_kit::Window| {
+        let found: Vec<_> = window
+            .find_all_by_label(label)
+            .into_iter()
+            .filter(|e| format!("{:?}", e.path()).contains("popup-menu"))
+            .collect();
+        assert_eq!(found.len(), 1, "{label}");
+        found[0].bounds()
+    };
+    for _ in 0..50 {
+        window.render_frame(cx);
+        let menu = window.find("popup-menu").bounds();
+        let at = item(window);
+        let dy = if at.top() < menu.top() {
+            px(40.)
+        } else if at.bottom() > menu.bottom() {
+            px(-40.)
+        } else {
+            let center = at.center();
+            window.pointer_move(center, None, cx);
+            window.pointer_down(center, MouseButton::Left, cx);
+            window.pointer_up(center, MouseButton::Left, cx);
+            return;
+        };
+        window.scroll(
+            "popup-menu",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), dy)),
+            cx,
+        );
+    }
+    panic!("{label} did not scroll into the menu");
+}
