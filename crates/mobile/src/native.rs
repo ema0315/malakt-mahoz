@@ -1,6 +1,11 @@
+mod appearance;
 mod automation;
-mod chat;
+mod caldav;
+pub(crate) mod chat;
+mod console;
 mod documents;
+mod incoming;
+mod settings;
 use malakt_core::{
     alert,
     bots::BotPatch,
@@ -21,6 +26,67 @@ type Values = BTreeMap<String, String>;
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Action {
+    Alerts,
+    Models {
+        values: Values,
+    },
+    Acp {
+        values: Values,
+    },
+    Incoming {
+        command: String,
+        #[serde(default)]
+        values: Values,
+    },
+    Account {
+        command: String,
+        #[serde(default)]
+        secret: String,
+    },
+    Job {
+        command: String,
+        #[serde(default)]
+        values: Values,
+    },
+    Plugin {
+        command: String,
+        #[serde(default)]
+        values: Values,
+    },
+    Mcp {
+        command: String,
+        port: Option<u16>,
+        fixed: Option<bool>,
+        epoch: Option<u64>,
+    },
+    #[cfg(target_os = "android")]
+    Shell {
+        line: String,
+        #[serde(default)]
+        input: String,
+    },
+    Program {
+        command: String,
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        path: String,
+    },
+    Ticket {
+        secret: String,
+        expected: Option<String>,
+        body: Option<String>,
+    },
+    Console {
+        line: String,
+        #[serde(default)]
+        input: String,
+    },
+    Caldav {
+        command: String,
+        #[serde(default)]
+        values: Values,
+    },
     Home {
         query: Option<String>,
         workspace: Option<String>,
@@ -56,10 +122,19 @@ pub enum Action {
     Attach {
         id: String,
         path: String,
+        #[serde(default)]
+        schedule: bool,
     },
     CopyFile {
         id: String,
         path: String,
+        #[serde(default)]
+        schedule: bool,
+    },
+    Detach {
+        id: String,
+        parent: String,
+        schedule: bool,
     },
     Conversation {
         bot: String,
@@ -67,11 +142,23 @@ pub enum Action {
         routine: Option<String>,
         id: Option<String>,
     },
+    DeleteChat {
+        id: String,
+        bot: String,
+        updated: i64,
+    },
+    ReviewProposal {
+        id: String,
+        bot: String,
+        expected: Value,
+        approve: bool,
+    },
     Ask {
         original: Value,
         values: Values,
     },
     Preview {
+        cache: Option<String>,
         id: Option<String>,
         values: Values,
     },
@@ -91,6 +178,23 @@ pub enum Action {
         stamp: String,
     },
     ReadNotices,
+    Delete {
+        kind: Kind,
+        id: String,
+        original: Values,
+    },
+    Arrange {
+        id: String,
+        values: Values,
+        #[serde(default)]
+        comment: bool,
+    },
+    Access {
+        command: String,
+        id: Option<String>,
+        name: Option<String>,
+        read_only: Option<bool>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,6 +211,7 @@ pub enum Kind {
     Schedule,
     Routine,
     Rule,
+    Catch,
 }
 
 fn invalid(message: &str) -> Error {
@@ -123,6 +228,89 @@ impl Action {
             s.ensure_self()?;
         }
         Ok(match self {
+            Self::Caldav { command, values } => caldav::run(s, &command, values)?,
+            Self::Mcp {
+                command,
+                port,
+                fixed,
+                epoch,
+            } => crate::mcp::manage(s, &command, port, fixed, epoch)?,
+            #[cfg(target_os = "android")]
+            Self::Shell { line, input } => crate::shell::run(s, &line, &input)?,
+            Self::Models { values } => chat::services::models(&values)?,
+            Self::Acp { values } => chat::acp::check(s, &values)?,
+            Self::Program {
+                command,
+                name,
+                path,
+            } => crate::programs::manage(s, &command, &name, &path)?,
+            Self::Ticket {
+                secret,
+                expected,
+                body,
+            } => {
+                use sha2::{Digest, Sha256};
+                let secret = secret.trim();
+                let inspect = |s: &Store| -> Result<Value> {
+                    let (task, person) = s.pending_ticket_target(secret)?;
+                    let scope = if let Some(id) = person {
+                        let assignee = s
+                            .people()?
+                            .into_iter()
+                            .find(|p| p.id == id && task.roles_of(&p.id).is_some())
+                            .ok_or_else(|| Error::Invalid("担当者を確認してください".into()))?;
+                        format!("担当者　{}", assignee.name)
+                    } else {
+                        "タスク全体".to_owned()
+                    };
+                    let stamp = format!(
+                        "{:x}",
+                        Sha256::digest(serde_json::to_vec(&(secret, &task, &scope))?)
+                    );
+                    Ok(json!({"title": task.title, "scope":scope,"stamp":stamp}))
+                };
+                match (expected, body) {
+                    (None, None) => inspect(s)?,
+                    (Some(stamp), Some(body)) => lock::write_while_unlocked(s, |s| {
+                        if inspect(s)?["stamp"] != stamp {
+                            return Err(Error::Invalid(
+                                "対象のタスクが変更されました。もう一度確認してください".into(),
+                            ));
+                        }
+                        let report = s.redeem_ticket(secret, body.trim())?;
+                        Ok(json!({"id":report.id}))
+                    })?,
+                    _ => return Err(anyhow::anyhow!("タスクと報告内容を確認してください")),
+                }
+            }
+            Self::Console { line, input } => console::run(s, &line, &input)?,
+            Self::Plugin { command, values } => crate::plugins::manage(s, &command, values)?,
+            Self::Job { command, values } => chat::job(s, &command, values)?,
+            Self::Account { command, secret } => crate::account::handle(s, &command, secret)?,
+            Self::Incoming { command, values } => incoming::run(s, &command, &values)?,
+            Self::Alerts => {
+                let now = now_ms() / 1000;
+                let hidden = lock::locked_notices(s)? == lock::LockedNotices::Hidden;
+                let mut upcoming = Vec::new();
+                for task in s.tasks(Scope::All, &TaskFilter::default())? {
+                    if task.status.is_open() {
+                        for at in s.task_fire_times(&task.id, task.due.as_deref())? {
+                            if at > now {
+                                let title = if hidden {
+                                    "タスクの期限"
+                                } else {
+                                    &task.title
+                                };
+                                upcoming.push(
+                                    json!({"id":format!("{}-{at}",task.id),"title":title,"at":at}),
+                                );
+                            }
+                        }
+                    }
+                }
+                upcoming.sort_by_key(|item| item["at"].as_i64());
+                json!({"alerts":upcoming})
+            }
             Self::Home {
                 query,
                 workspace,
@@ -170,31 +358,48 @@ impl Action {
                     Some("new") => tasks.sort_by_key(|t| std::cmp::Reverse(t.updated_at)),
                     _ => {}
                 }
-                let rows: Vec<_> = tasks
+                let due_format = view::DueFormat::from_key(s.setting("due.format")?.as_deref());
+                let mut rows: Vec<_> = tasks
                     .iter()
                     .map(|t| {
                         let mut row = super::task(t);
                         row["priority"] = json!(t.priority);
                         row["percent"] = json!(t.percent);
+                        if let Some(due) = &t.due {
+                            row["deadline"] = json!(view::format_due(
+                                t.start.as_deref(),
+                                due,
+                                &today,
+                                due_format
+                            ));
+                        }
                         row["labels"] = json!(t.categories);
                         row["overdue"] =
                             json!(t.status.is_open() && t.due.as_ref().is_some_and(|v| v < &today));
                         row
                     })
                     .collect();
+                let plugin_error = crate::plugins::columns(s, &mut rows)
+                    .err()
+                    .map(|e| e.to_string());
                 let bots: Vec<_> = s
                     .ai_bots()?
                     .iter()
                     .map(|bot| {
                         let mut row = super::bot(bot);
                         row["color"] = json!(bot.color);
+                        row["motion"] = json!(bot.motion);
+                        row["badge"] = json!(chat::badge(bot.icon.as_deref()));
+                        if let Some(png) = chat::layers::badge(s, bot.icon.as_deref()) {
+                            row["badgeImage"] = json!(png);
+                        }
                         row
                     })
                     .collect();
                 let spaces: Vec<_> = s
                     .workspaces()?
                     .iter()
-                    .map(|w| option(&w.id, &w.name))
+                    .map(|w| json!({"id":w.id,"name":w.name,"icon":w.icon,"badge":chat::badge(w.icon.as_deref())}))
                     .collect();
                 let people: Vec<_> = s.people()?.iter().map(|p| option(&p.id, &p.name)).collect();
                 s.sweep_due_alerts(now_ms() / 1000)?;
@@ -252,20 +457,94 @@ impl Action {
                         )
                     })
                     .collect::<Vec<_>>();
-                json!({"artifact":documents::list(s)?,"chats":chat::list(s)?,"schedule":schedules,"routine":routines,"rule":rules,"tasks":rows,"bots":bots,"workspaces":spaces,"people":people,"notices":notices,
-                    "total":total,"completed":completed,"theme":s.setting("theme")?.unwrap_or_else(||"system".into()),
+                let main_bot = s.main_ai_bot()?;
+                let mut panes = vec![
+                    json!({"id":"home","name":"ホーム","page":"ホーム","hint":"期限が近いタスクとワークスペース","icon":"house"}),
+                    json!({"id":"tasks","name":"すべてのタスク","tab":"tasks","hint":"全ワークスペースのタスク","icon":"checklist"}),
+                    json!({"id":"unfiled","name":"未所属","tab":"tasks","workspace":"unfiled","hint":"ワークスペースに属さないタスク","icon":"tray"}),
+                ];
+                panes.extend(spaces.iter().map(|item|json!({"id":format!("workspace.{}",item["id"]),"workspace":item["id"],"name":item["name"],"tab":"tasks","icon":"folder","hint":"ワークスペース"})));
+                panes.extend(bots.iter().map(|item|json!({"id":format!("bot.{}",item["id"]),"name":item["name"],"bot":item["id"],"tab":"bots","hint":"bot と会話","icon":"bubble.left"})));
+                for (id, name, icon, hint) in [
+                    (
+                        "chats",
+                        "会話の一覧",
+                        "bubble.left.and.bubble.right",
+                        "bot との会話履歴",
+                    ),
+                    ("console", "ターミナル", "terminal", "端末内のシェル"),
+                    (
+                        "timer",
+                        "タイマー",
+                        "alarm",
+                        "カウントダウンとストップウォッチ",
+                    ),
+                    ("focus", "ポモドーロ", "timer", "作業時間と休憩"),
+                    ("artifacts", "アーティファクト", "doc", "保存した成果物"),
+                    ("notices", "通知", "bell", "最近の通知"),
+                ] {
+                    panes.push(json!({"id":id,"name":name,"page":name,"icon":icon,"hint":hint}));
+                }
+                json!({"panes":panes,"mainBotId":main_bot.id,"services":crate::ai_services(),"effort":s.setting("mobile.ai.effort")?.unwrap_or_default(),"pluginError":plugin_error,"artifact":documents::list(s)?,"chats":chat::list(s)?,"schedule":schedules,"routine":routines,"rule":rules,"tasks":rows,"bots":bots,"workspaces":spaces,"people":people,"notices":notices,
+                    "jobs":chat::jobs(s)?,"catch":incoming::rules(s)?,"caught":incoming::list(s)?,"autoLock":lock::auto_after(s)?,"arrange":s.setting("ai.arrange")?.as_deref()==Some("1"),"track":s.setting("ai.track")?.as_deref()==Some("1"),"mainBot":main_bot.name,"total":total,"completed":completed,"appearance":appearance::home(s)?,"theme":s.setting("theme")?.unwrap_or_else(||"system".into()),
                     "density":s.setting("density")?.unwrap_or_else(||"standard".into())})
             }
             Self::Edit {
                 kind,
                 id,
                 workspace,
-            } => serde_json::to_value(form(s, kind, id.as_deref(), workspace.as_deref(), true)?)?,
+            } => {
+                let f = form(s, kind, id.as_deref(), workspace.as_deref(), true)?;
+                let mut data = serde_json::to_value(&f)?;
+                if let Some(id) = id
+                    .as_deref()
+                    .filter(|id| !id.is_empty() && matches!(kind, Kind::Task | Kind::Workspace))
+                {
+                    let target = if kind == Kind::Task {
+                        "task"
+                    } else {
+                        "workspace"
+                    };
+                    match crate::plugins::details(s, target, id) {
+                        Ok(rows) => data["plugins"] = rows,
+                        Err(e) => data["pluginError"] = json!(e.to_string()),
+                    }
+                }
+                if kind == Kind::Settings {
+                    data["pages"] = settings::navigation(&f);
+                    data["services"] = crate::ai_services();
+                }
+                data
+            }
+            Self::Delete { kind, id, original } => lock::write_while_unlocked(s, |s| {
+                let current = form(s, kind, Some(&id), None, false)?;
+                if current.values != original {
+                    return Err(invalid("内容が変更されています。開き直してください"));
+                }
+                match kind {
+                    Kind::Task => s.delete_task(&id)?,
+                    Kind::Person => {
+                        if s.people()?.iter().any(|p| p.id == id && p.is_self) {
+                            return Err(invalid("自分は削除できません"));
+                        }
+                        s.delete_person(&id)?;
+                    }
+                    Kind::Workspace => s.delete_workspace(&id)?,
+                    Kind::Artifact => s.delete_artifact(&id)?,
+                    Kind::Bot => s.delete_ai_bot(&id)?,
+                    Kind::Routine => s.delete_routine(&id)?,
+                    Kind::Rule => s.delete_ai_rule(&id)?,
+                    Kind::Schedule => s.delete_schedule(&id)?,
+                    Kind::Catch => s.delete_catch_rule(&id)?,
+                    _ => return Err(invalid("削除できない項目です")),
+                }
+                Ok(json!({"removed":id}))
+            })?,
             Self::Save {
                 kind,
                 id,
                 original,
-                values,
+                mut values,
             } => lock::write_while_unlocked(s, |s| {
                 if kind == Kind::Stats {
                     return Err(invalid("統計は読み取り専用です"));
@@ -276,8 +555,15 @@ impl Action {
                 {
                     return Err(invalid("別の場所で変更されました。開き直してください"));
                 }
+                if kind == Kind::Settings {
+                    appearance::save_presets(s, &mut values, &current.values)?;
+                }
                 if current.values.keys().ne(values.keys()) {
                     return Err(invalid("項目が変わりました。開き直してください"));
+                }
+                if kind == Kind::Settings {
+                    appearance::save(s, &values, &current.values)?;
+                    settings::save(s, &values, &current.values)?;
                 }
                 let saved = save(s, kind, id.as_deref(), values)?;
                 Ok(json!({"id":saved}))
@@ -308,15 +594,40 @@ impl Action {
                 malakt_core::archive::import_from_path(s, path)?;
                 json!({})
             }
-            Self::Attach { id, path } => {
+            Self::Attach { id, path, schedule } => {
                 let upload =
                     malakt_core::attachment::Upload::from_path(std::path::Path::new(&path))?;
-                let file = s.add_upload(&id, None, &upload)?;
-                option(&file.id, &file.name)
+                if schedule {
+                    let file = s.add_schedule_upload(&id, &upload)?;
+                    option(&file.id, &file.name)
+                } else {
+                    let file = s.add_upload(&id, None, &upload)?;
+                    option(&file.id, &file.name)
+                }
             }
-            Self::CopyFile { id, path } => {
+            Self::Detach {
+                id,
+                parent,
+                schedule,
+            } => {
+                lock::write_while_unlocked(s, |s| {
+                    if schedule && s.schedule_files(&parent)?.iter().any(|f| f.id == id) {
+                        s.delete_schedule_file(&id)
+                    } else if !schedule && s.attachments(&parent)?.iter().any(|f| f.id == id) {
+                        s.delete_attachment(&id)
+                    } else {
+                        Err(Error::Invalid("添付を確認してください".into()))
+                    }
+                })?;
+                json!({})
+            }
+            Self::CopyFile { id, path, schedule } => {
                 use std::io::Write;
-                let bytes = s.attachment_data(&id)?;
+                let bytes = if schedule {
+                    s.schedule_file_data(&id)?
+                } else {
+                    s.attachment_data(&id)?
+                };
                 std::fs::File::create_new(path)?.write_all(&bytes)?;
                 json!({})
             }
@@ -326,16 +637,75 @@ impl Action {
                 workspace,
                 routine,
             } => return chat::open(s, &bot, id, workspace.as_deref(), routine.as_deref()),
+            Self::DeleteChat { id, bot, updated } => {
+                chat::delete(s, &id, &bot, updated)?;
+                json!({})
+            }
+            Self::ReviewProposal {
+                id,
+                bot,
+                expected,
+                approve,
+            } => return chat::proposal::review(s, &id, &bot, &expected, approve),
             Self::Ask { original, values } => {
                 return chat::ask(s, original, values, &ureq::Agent::new_with_defaults())
             }
-            Self::Preview { id, values } => return documents::preview(s, id.as_deref(), &values),
+            Self::Preview { id, values, cache } => {
+                return documents::preview(
+                    s,
+                    id.as_deref(),
+                    &values,
+                    cache.as_deref().map(std::path::Path::new),
+                )
+            }
             Self::Bundle { id, path, stamp } => return documents::bundle(s, &id, &path, &stamp),
             Self::AddAsset { id, path, stamp } => return documents::add(s, &id, &path, &stamp),
             Self::Restore { id, n, stamp } => lock::write_while_unlocked(s, |s| {
                 documents::check(s, &id, &stamp)?;
                 s.restore_artifact(&id, n)?;
                 Ok(json!({}))
+            })?,
+            Self::Arrange {
+                id,
+                values,
+                comment,
+            } => return chat::arrange(s, &id, values, comment),
+            Self::Access {
+                command,
+                id,
+                name,
+                read_only,
+            } => lock::write_while_unlocked(s, |s| {
+                let mut secret = None;
+                match command.as_str() {
+                    "list" => {}
+                    "issue" => {
+                        secret = Some(
+                            s.issue_access_key(
+                                name.as_deref().unwrap_or_default(),
+                                read_only.unwrap_or(true),
+                                false,
+                            )?
+                            .secret,
+                        )
+                    }
+                    "revoke" => s.revoke_access_key(id.as_deref().unwrap_or_default())?,
+                    "rotate" => {
+                        secret = Some(
+                            s.rotate_access_key(id.as_deref().unwrap_or_default())?
+                                .secret,
+                        )
+                    }
+                    "add_rule" => {
+                        s.add_keyless_rule(read_only.unwrap_or(true))?;
+                    }
+                    "remove_rule" => s.remove_keyless_rule(id.as_deref().unwrap_or_default())?,
+                    _ => return Err(invalid("操作を選んでください")),
+                }
+                let row = |key: malakt_core::access::AccessKey| json!({"id":key.id,"name":key.name,"masked":key.masked(),"read_only":key.read_only});
+                Ok(
+                    json!({"secret":secret,"keys":s.access_keys()?.into_iter().map(row).collect::<Vec<_>>(),"rules":s.keyless_rules()?.into_iter().map(row).collect::<Vec<_>>()}),
+                )
             })?,
             Self::ReadNotices => {
                 s.mark_all_notices_read()?;
@@ -425,6 +795,7 @@ fn form(
         Kind::Schedule => "定時タスク",
         Kind::Routine => "bot ルーティン",
         Kind::Rule => "AI ルール",
+        Kind::Catch => "外部通知のルール",
     };
     let suffix = if matches!(kind, Kind::Settings | Kind::Focus | Kind::Stats) {
         ""
@@ -471,7 +842,7 @@ fn form(
             };
             let d = match &t {
                 Some(task) => TaskDraft::from(task),
-                None => s.new_task_draft(ws.as_deref(), "", &view::today())?,
+                None => s.quick_draft(ws.as_deref())?,
             };
             f.text("title", "タイトル", &d.title);
             f.choice(
@@ -682,8 +1053,78 @@ fn form(
                 "指示",
                 item.as_ref().map(|v| v.instructions.as_str()).unwrap_or(""),
             );
+            chat::agents::field(s, &mut f, "bot", id)?;
             if let Some(bot) = item {
-                f.area("memory", "記憶（この端末のみ）", &bot.memory);
+                f.add(
+                    "icon",
+                    "アイコン",
+                    bot.icon.as_deref().unwrap_or_default(),
+                    "icon",
+                    vec![],
+                );
+                f.choice(
+                    "motion",
+                    "処理中の動き",
+                    bot.motion.as_str(),
+                    malakt_core::bots::Motion::ALL
+                        .into_iter()
+                        .map(|m| option(m.as_str(), m.label()))
+                        .collect(),
+                );
+                f.add(
+                    "background",
+                    "会話の背景",
+                    bot.background.as_deref().unwrap_or_default(),
+                    "style",
+                    vec![
+                        option("","標準"),
+                        option("fade:#ddecff,#e7faf8","青い空"),
+                        option("fade:#fbe4ee,#ffdeba","夕暮れ"),
+                        option("fade:#182134,#31234a","夜"),
+                        option("image:forest tint:#182134,alpha=0.4 sparkle:#fff5a9,shape=star,count=18","星の森"),
+                        option("image:dusk float:#ffdfb8,shape=rays,count=12","夕暮れの光"),
+                        option("fade:#182134,#31234a sparkle","星空"),
+                        option("fade:#20718a,#2c4477 float","泡"),
+                        option("fade:#8e4ec6,#3e63dd spin","回転"),
+                        option("fade:#475c87,#a4bce2 fall","雪"),
+                        option("tint:#303653,alpha=1","単色"),
+                    ],
+                );
+                f.add(
+                    "bubbles",
+                    "吹き出し",
+                    bot.bubbles.as_deref().unwrap_or_default(),
+                    "style",
+                    vec![
+                        option("", "標準"),
+                        option("bot:#e2ecff,#152143 me:#235bb0,#ffffff", "青い空"),
+                        option("bot:#fce5eb,#422433 me:#9a345b,#ffffff", "夕暮れ"),
+                        option("bot:#303653,#ffffff me:#6a4ab9,#ffffff", "夜"),
+                    ],
+                );
+                f.area(
+                    "memory",
+                    "記憶（「bot・記憶・会話の装飾」を選ぶと同期）",
+                    &bot.memory,
+                );
+                f.text(
+                    "botModel",
+                    "この bot のモデル（登録したサービス内）",
+                    &s.setting(&format!("mobile.model.{}", bot.id))?
+                        .unwrap_or_default(),
+                );
+                f.add(
+                    "checkIn",
+                    "毎日の声かけ",
+                    bot.check_in.as_deref().unwrap_or_default(),
+                    "time",
+                    vec![],
+                );
+                f.flag(
+                    "daily",
+                    "声かけ時に明日までの未完了タスクの件名・期限と指示を AI に送る",
+                    s.setting(&format!("mobile.daily.{}", bot.id))?.as_deref() == Some("1"),
+                );
                 let mut colors = vec![option("", "標準")];
                 colors.extend(
                     malakt_core::WORKSPACE_COLORS
@@ -723,9 +1164,11 @@ fn form(
         }
         Kind::Settings => {
             let p = s.task_prefs()?;
+            appearance::field(s, &mut f)?;
+            settings::fields(s, &mut f)?;
             f.choice(
                 "theme",
-                "外観",
+                "明るさ",
                 s.setting("theme")?.unwrap_or_else(|| "system".into()),
                 vec![
                     option("system", "システムに合わせる"),
@@ -851,8 +1294,18 @@ fn form(
                     .collect(),
             );
         }
+        Kind::Catch => incoming::fields(s, id, &mut f)?,
         Kind::Schedule | Kind::Routine | Kind::Rule => {
-            f.automation(s, id, workspace, spaces(None)?)?
+            f.automation(s, id, workspace, spaces(None)?)?;
+            if kind == Kind::Routine {
+                chat::agents::field(s, &mut f, "routine", id)?;
+            }
+            if kind == Kind::Schedule && details {
+                if let Some(id) = id {
+                    f.files
+                        .extend(s.schedule_files(id)?.iter().map(|v| option(&v.id, &v.name)));
+                }
+            }
         }
         Kind::Stats => {
             let scope = match workspace {
@@ -954,6 +1407,7 @@ fn save(s: &mut Store, kind: Kind, id: Option<&str>, v: Values) -> Result<String
             .transpose()
     };
     match kind {
+        Kind::Catch => return incoming::save(s, id, &v),
         Kind::Schedule | Kind::Routine | Kind::Rule => return automation::save(s, kind, id, &v),
         Kind::Stats => return Err(invalid("統計は読み取り専用です")),
         Kind::Artifact => return documents::save(s, id, &v),
@@ -1036,23 +1490,43 @@ fn save(s: &mut Store, kind: Kind, id: Option<&str>, v: Values) -> Result<String
                     s.add_comment(id, None, &v["comment"])?;
                 }
             } else {
-                return Ok(s.create_task_shown(workspace.as_deref(), &draft)?.id);
+                let task = s.create_task_shown(workspace.as_deref(), &draft)?;
+                s.remember_quick(workspace.as_deref(), &draft)?;
+                return Ok(task.id);
             }
         }
         Kind::Bot => {
             if let Some(id) = id {
+                let background = chat::layers::resolve(s, &v["background"])?;
+                let icon = chat::layers::save_badge(s, &v["icon"])?;
                 s.update_ai_bot(
                     id,
                     &BotPatch {
                         name: Some(v["name"].clone()),
                         instructions: Some(v["instructions"].clone()),
+                        icon: Some(icon),
+                        motion: Some(
+                            malakt_core::bots::Motion::parse(&v["motion"])
+                                .ok_or_else(|| invalid("動きを選んでください"))?,
+                        ),
+                        background: Some(background),
+                        bubbles: Some(optional(&v["bubbles"])),
                         memory: Some(v["memory"].clone()),
                         color: Some(optional(&v["color"])),
-                        ..Default::default()
+                        check_in: Some(optional(&v["checkIn"])),
                     },
                 )?;
+                s.set_setting(
+                    &format!("mobile.model.{id}"),
+                    optional(&v["botModel"]).as_deref(),
+                )?;
+                let daily = v["daily"] == "true" && !v["checkIn"].trim().is_empty();
+                s.set_setting(&format!("mobile.daily.{id}"), daily.then_some("1"))?;
+                chat::agents::save(s, "bot", id, &v)?;
             } else {
-                return Ok(s.create_ai_bot(&v["name"], &v["instructions"])?.id);
+                let id = s.create_ai_bot(&v["name"], &v["instructions"])?.id;
+                chat::agents::save(s, "bot", &id, &v)?;
+                return Ok(id);
             }
         }
         Kind::Workspace => {
@@ -1115,6 +1589,7 @@ fn save(s: &mut Store, kind: Kind, id: Option<&str>, v: Values) -> Result<String
             {
                 return Err(invalid("外観を選んでください"));
             }
+
             s.set_setting("theme", Some(&v["theme"]))?;
             s.set_setting(
                 "density",
@@ -1178,10 +1653,26 @@ fn clock(
     task: Option<String>,
     length: Option<i64>,
 ) -> Result<Value> {
+    use malakt_core::face::{self, Face, Owner};
     let at = now_ms();
+    if matches!(command, Some("face" | "focusFace")) {
+        let owner = if command == Some("face") {
+            Owner::Timer
+        } else {
+            Owner::Pomodoro
+        };
+        let face = task
+            .as_deref()
+            .and_then(Face::parse)
+            .ok_or_else(|| invalid("表示テーマを選んでください"))?;
+        lock::write_while_unlocked(s, |s| s.set_face(owner, face))?;
+    }
     let pomo = match command {
         Some("work") => s.pomodoro(pomodoro::Op::Start { task: None }, at)?,
-        Some("select") => s.pomodoro(pomodoro::Op::SetTask(task.filter(|v| !v.is_empty())), at)?,
+        Some("select") => s.pomodoro(
+            pomodoro::Op::SetTask(task.clone().filter(|v| !v.is_empty())),
+            at,
+        )?,
         Some("pause") => s.pomodoro(pomodoro::Op::Pause, at)?,
         Some("stop") => s.pomodoro(pomodoro::Op::Stop, at)?,
         Some("skip") => s.pomodoro(pomodoro::Op::Skip, at)?,
@@ -1191,6 +1682,15 @@ fn clock(
         Some("start") => s.timer(timer::Op::Start, at)?,
         Some("hold") => s.timer(timer::Op::Pause, at)?,
         Some("reset") => s.timer(timer::Op::Reset, at)?,
+        Some("add") => s.timer(timer::Op::Add(60), at)?,
+        Some("duration") => s.timer(
+            timer::Op::SetLength(
+                task.as_deref()
+                    .and_then(timer::parse_length)
+                    .ok_or_else(|| invalid("時間を入力してください"))?,
+            ),
+            at,
+        )?,
         Some("length") => s.timer(
             timer::Op::SetLength(length.ok_or_else(|| invalid("時間を選んでください"))?),
             at,
@@ -1199,8 +1699,40 @@ fn clock(
         Some("countdown") => s.timer(timer::Op::SetMode(timer::Mode::Countdown), at)?,
         _ => s.timer_now(at)?,
     };
+    let faces = |owner: Owner| {
+        owner
+            .faces()
+            .iter()
+            .map(|face| option(face.as_str(), face.label()))
+            .collect::<Vec<_>>()
+    };
+    let countdown = timer.mode == timer::Mode::Countdown;
+    let status = match timer.run() {
+        timer::Run::Paused => "一時停止中".into(),
+        timer::Run::Done => "終わりました".into(),
+        _ if countdown => timer::length_label(timer.length),
+        _ => timer.mode.label().to_owned(),
+    };
+    let seconds = (timer.shown_ms(at) + if countdown { 999 } else { 0 }) / 1000;
+    let focus_seconds = (pomo.remaining_ms(at) + 999) / 1000;
+    let glyphs = |seconds| {
+        let (h, m, s) = face::split(seconds);
+        let mut units = vec![];
+        if h > 0 {
+            units.push(format!("{}時", face::kanji(h)));
+        }
+        units.push(format!("{}分", face::kanji(m)));
+        units.push(format!("{}秒", face::kanji(s)));
+        units
+    };
+    let rounds = s.pomodoro_settings()?.rounds;
     Ok(
-        json!({"phase":pomo.phase.label(),"task":pomo.task_id,"focus":pomodoro::clock_label(pomo.remaining_ms(at)),
+        json!({"faces":faces(Owner::Timer),"focusFaces":faces(Owner::Pomodoro),
+        "face":s.face(Owner::Timer)?.as_str(),"focusFace":s.face(Owner::Pomodoro)?.as_str(),
+        "seconds":seconds,"progress":timer.progress(at),"focusProgress":pomo.progress(at),"focusSeconds":focus_seconds,
+        "kanji":glyphs(seconds),"focusKanji":glyphs(focus_seconds),"status":status,"run":timer.run().as_str(),
+        "length":timer.length,"rounds":rounds,"done":pomo.done,"focusRun":pomo.run().as_str(),
+        "phase":pomo.phase.label(),"task":pomo.task_id,"focus":pomodoro::clock_label(pomo.remaining_ms(at)),
         "active":pomo.running(),"timer":timer.label(at),"running":timer.running(),"mode":timer.mode.as_str()}),
     )
 }

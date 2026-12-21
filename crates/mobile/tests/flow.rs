@@ -81,6 +81,43 @@ fn offline_then_connect_and_review_each_side() {
 }
 
 #[test]
+fn work_requires_approval_and_transfers_linked_tasks_and_comments_over_the_pairing_channel() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("us4qcv");
+    let target = root.path().join("nz3h64");
+    let mut store = Store::open(&path).unwrap();
+    let t = store
+        .create_task(None, &TaskDraft::titled("吾輩は猫である。"))
+        .unwrap();
+    let comment = store.add_comment(&t.id, None, "名前はまだ無い。").unwrap();
+    let mut child = TaskDraft::titled("p6abs7");
+    child.parent_id = Some(t.id.clone());
+    let second = store.create_task(None, &child).unwrap();
+    drop(store);
+    let mut a = Client::open(&path).unwrap();
+    let mut b = Client::open(&target).unwrap();
+    let host = call(
+        &mut a,
+        json!({"op":"start","address":"127.0.0.1:0","listen":true,"selection":"work"}),
+    );
+    call(
+        &mut b,
+        json!({"op":"start","address":host["address"],"listen":false,"selection":"work"}),
+    );
+    let code = wait(&mut a, "code");
+    assert_eq!(code, wait(&mut b, "code"));
+    call(&mut a, json!({"op":"approve","code":code}));
+    call(&mut b, json!({"op":"approve","code":code}));
+    assert!(!wait(&mut b, "changes").as_array().unwrap().is_empty());
+    assert_eq!(call(&mut b, json!({"op":"list"}))["tasks"], json!([]));
+    call(&mut b, json!({"op":"apply","choices":[]}));
+    drop(b);
+    let store = Store::open(target).unwrap();
+    assert_eq!(store.task(&second.id).unwrap().parent_id, Some(t.id));
+    assert_eq!(store.comment(&comment.id).unwrap().body, "名前はまだ無い。");
+}
+
+#[test]
 fn bot_only_is_a_projection_and_does_not_replace_local_memories() {
     let mut a = Store::open_in_memory().unwrap();
     let mut b = Store::open_in_memory().unwrap();

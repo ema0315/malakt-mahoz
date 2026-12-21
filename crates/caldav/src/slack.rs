@@ -996,7 +996,11 @@ impl<C: Cli> Service for Slack<C> {
 }
 
 pub fn connect(_url: &str) -> Bridge<Slack<Box<dyn Cli + Send>>> {
-    Bridge::new(Slack::new(cli()), jiff::tz::TimeZone::system())
+    connect_with(cli())
+}
+
+pub fn connect_with<C: Cli>(client: C) -> Bridge<Slack<C>> {
+    Bridge::new(Slack::new(client), jiff::tz::TimeZone::system())
 }
 
 pub fn discover<C: Cli>(url: &str, cli: C) -> Result<Discovery, String> {

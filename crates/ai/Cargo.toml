@@ -6,25 +6,29 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+default = ["desktop"]
+desktop = ["dep:base64", "dep:encoding_rs", "dep:roxmltree", "dep:zip", "dep:getrandom", "dep:keyring", "dep:malakt-term", "dep:sha2", "dep:ureq", "dep:libc"]
+
 [dependencies]
-base64 = "0.22"
-encoding_rs = "0.8"
+base64 = { version = "0.22", optional = true }
+encoding_rs = { version = "0.8", optional = true }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff", "ico"] }
-roxmltree = "0.20"
-zip = { version = "2", default-features = false, features = ["deflate"] }
+roxmltree = { version = "0.20", optional = true }
+zip = { version = "2", default-features = false, features = ["deflate"], optional = true }
 dirs = "5"
-getrandom = "0.3"
-keyring = "4"
+getrandom = { version = "0.3", optional = true }
+keyring = { version = "4", optional = true }
 malakt-core.workspace = true
-malakt-term.workspace = true
+malakt-term = { workspace = true, optional = true }
 resvg = { version = "0.45", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
-sha2 = "0.10"
-ureq = { version = "3", features = ["json", "platform-verifier"] }
+sha2 = { version = "0.10", optional = true }
+ureq = { version = "3", features = ["json", "platform-verifier"], optional = true }
 
 [target.'cfg(unix)'.dependencies]
-libc = "0.2"
+libc = { version = "0.2", optional = true }
 
 [dev-dependencies]
 tempfile = "3"

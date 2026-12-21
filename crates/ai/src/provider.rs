@@ -1,5 +1,14 @@
-use crate::wire::Wire;
 use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Wire {
+    Messages,
+    Chat,
+    Responses,
+    Cursor,
+    Ollama,
+    Gemini,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Provider {
@@ -650,6 +659,7 @@ pub struct CatalogModel {
     pub tools: Option<bool>,
     pub vision: Option<bool>,
     pub context: Option<u32>,
+    #[cfg(feature = "desktop")]
     #[serde(default)]
     pub cursor: Option<crate::cursor::Entry>,
 }
@@ -703,6 +713,7 @@ pub fn parse_catalog(response: &serde_json::Value) -> Result<Vec<CatalogModel>, 
             tools: None,
             vision: None,
             context: None,
+            #[cfg(feature = "desktop")]
             cursor: None,
         });
     }
@@ -845,7 +856,7 @@ pub fn parse_models(response: &serde_json::Value) -> Result<Vec<(String, Option<
         .collect())
 }
 
-fn parse_gemini_models(
+pub fn parse_gemini_models(
     response: &serde_json::Value,
 ) -> Result<Vec<(String, Option<String>)>, String> {
     let models = response

@@ -256,7 +256,9 @@ pub(super) fn save(s: &mut Store, kind: Kind, id: Option<&str>, v: &Values) -> R
                 bot_id: Some(v["bot"].clone()),
                 prompt: Some(v["prompt"].clone()),
             };
-            Ok(s.update_routine(&key, &patch, &now)?.id)
+            let id = s.update_routine(&key, &patch, &now)?.id;
+            super::chat::agents::save(s, "routine", &id, v)?;
+            Ok(id)
         }
         Kind::Rule => {
             let key = match id {

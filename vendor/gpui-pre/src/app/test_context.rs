@@ -450,6 +450,14 @@ impl TestAppContext {
         self.test_platform.opened_url.borrow().clone()
     }
 
+    pub fn opened_paths(&self) -> Vec<PathBuf> {
+        self.test_platform.opened_paths.borrow().clone()
+    }
+
+    pub fn revealed_paths(&self) -> Vec<PathBuf> {
+        self.test_platform.revealed_paths.borrow().clone()
+    }
+
     /// Returns the application identity configured during this test.
     pub fn app_identity(&self) -> Option<(SharedString, SharedString)> {
         self.test_platform.app_identity()

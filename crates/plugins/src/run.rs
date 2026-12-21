@@ -224,7 +224,14 @@ fn call_wasm(
     });
     let wasms = Wasms::new([Wasm::data(wasm)]).with_memory_max(MEMORY_PAGES);
     let function = Function::new(HOST_CALL_TOOL, [PTR], [PTR], UserData::new(call), call_tool);
-    let mut plugin = PluginBuilder::new(wasms)
+    let builder = PluginBuilder::new(wasms);
+    #[cfg(target_os = "macos")]
+    let builder = {
+        let mut config = wasmtime::Config::new();
+        config.macos_use_mach_ports(false);
+        builder.with_wasmtime_config(config)
+    };
+    let mut plugin = builder
         .with_wasi(true)
         .with_cache_disabled()
         .with_functions([function])

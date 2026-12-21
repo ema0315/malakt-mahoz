@@ -3,7 +3,7 @@ use std::io::Read;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use gpui_kit::{App, RenderImage};
-pub use malakt_ai::picture::{shrink_file_to, shrink_to};
+pub use malakt_ai::picture::{center_drawing, shrink_file_to, shrink_to};
 
 static DATA: &str = include_str!("../assets/icons/lucide.tsv");
 
@@ -427,40 +427,6 @@ pub const CUSTOM_IMAGE_PX: u32 = 256;
 
 pub fn custom_image(name: &str, cx: &App) -> Option<Arc<RenderImage>> {
     load_picture(name, CUSTOM_IMAGE_PX, true, cx)
-}
-
-const SEEN_ALPHA: u8 = 16;
-
-pub fn center_drawing(pixels: image::RgbaImage) -> image::RgbaImage {
-    let (width, height) = pixels.dimensions();
-    let seen = pixels
-        .enumerate_pixels()
-        .filter(|(_, _, pixel)| pixel.0[3] >= SEEN_ALPHA)
-        .fold(None, |edges: Option<(u32, u32, u32, u32)>, (x, y, _)| {
-            Some(match edges {
-                None => (x, y, x, y),
-                Some((left, top, right, bottom)) => {
-                    (left.min(x), top.min(y), right.max(x), bottom.max(y))
-                }
-            })
-        });
-    let Some((left, top, right, bottom)) = seen else {
-        return pixels;
-    };
-    let shift = |before: u32, after: u32| (i64::from(after) - i64::from(before)) / 2;
-    let dx = shift(left, width - 1 - right);
-    let dy = shift(top, height - 1 - bottom);
-    if dx == 0 && dy == 0 {
-        return pixels;
-    }
-    let mut centered = image::RgbaImage::new(width, height);
-    for (x, y, pixel) in pixels.enumerate_pixels() {
-        let (to_x, to_y) = (i64::from(x) + dx, i64::from(y) + dy);
-        if (0..i64::from(width)).contains(&to_x) && (0..i64::from(height)).contains(&to_y) {
-            centered.put_pixel(to_x as u32, to_y as u32, *pixel);
-        }
-    }
-    centered
 }
 
 pub fn pixels_of(bytes: &[u8], px: u32) -> Option<image::RgbaImage> {

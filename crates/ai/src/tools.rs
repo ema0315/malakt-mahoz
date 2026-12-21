@@ -9,17 +9,21 @@ use malakt_core::{
 };
 use serde_json::{json, Value};
 
+use crate::api::ToolDef;
 use crate::api::{self, Group};
+#[cfg(feature = "desktop")]
 use crate::shell::Shell;
-use crate::wire::ToolDef;
 
 pub const GITHUB_FETCH: &str = "github_fetch";
 pub const REPO_FETCH: &str = "repo_fetch";
 pub const SLACK_FETCH: &str = "slack_fetch";
 pub const RUN_SHELL: &str = "run_shell";
 pub const TERMINAL: &str = "terminal";
+#[cfg(feature = "desktop")]
 pub const STAGE_FILES: &str = crate::stage::TOOL;
+#[cfg(feature = "desktop")]
 pub const IMPORT_STAGED: &str = crate::stage::IMPORT;
+#[cfg(feature = "desktop")]
 pub use crate::agent::{ASK_BOT, RUN_AGENT, RUN_AGENTS};
 pub const AGENT_RUN_ARG: &str = "agent_run";
 
@@ -47,6 +51,7 @@ pub fn expand_dir(text: &str) -> PathBuf {
     }
 }
 
+#[cfg(feature = "desktop")]
 const RACI: &str = "R=実行責任者、A=説明責任者、C=相談先、I=報告先。A は 1 つのタスクに 1 人まで";
 
 pub fn definitions() -> Vec<ToolDef> {
@@ -183,6 +188,7 @@ fn stats_json(stats: &malakt_core::timing::Stats) -> Value {
     })
 }
 
+#[cfg(feature = "desktop")]
 pub fn confirmation_text(store: &Store, name: &str, args: &Value, shell: &Shell) -> String {
     match name {
         "delete_task" => {
@@ -295,7 +301,9 @@ pub fn read_import(args: &Value) -> Result<malakt_core::intake::Batch, String> {
             };
             malakt_core::intake::read_file(&path, &options).map_err(|e| e.to_string())
         }
+        #[cfg(feature = "desktop")]
         "slack_reminders" => crate::slack::import_reminders(),
+        #[cfg(feature = "desktop")]
         "slack_list" => crate::slack::import_list(required(args, "list")?),
         other => Err(format!("source「{other}」は取り込めません")),
     }
@@ -367,6 +375,7 @@ fn strings(v: &Value, key: &str) -> Result<Vec<String>, String> {
         .ok_or_else(|| format!("{key} が正しくありません: {v}"))
 }
 
+#[cfg(feature = "desktop")]
 fn short(text: &str, max: usize) -> String {
     let line = text.lines().next().unwrap_or_default();
     let cut: String = line.chars().take(max).collect();
@@ -3730,6 +3739,7 @@ pub fn head_line(text: &str) -> String {
     format!("{head}{more}")
 }
 
+#[cfg(feature = "desktop")]
 pub fn summary(name: &str, args: &Value) -> String {
     let arg = |key: &str| optional(args, key).unwrap_or_default().to_owned();
     match name {
@@ -3904,6 +3914,7 @@ pub fn summary(name: &str, args: &Value) -> String {
     }
 }
 
+#[cfg(feature = "desktop")]
 pub fn shows_in_shell(summary: &str) -> bool {
     let shell = self::summary(RUN_SHELL, &Value::Null);
     let agents = self::summary(RUN_AGENTS, &Value::Null);
@@ -3935,6 +3946,7 @@ pub fn turn_note(now: &str, place: &str, extra: &str) -> String {
     note
 }
 
+#[cfg(feature = "desktop")]
 pub fn shell_note(shell: &Shell, in_tab: bool) -> String {
     let place = if in_tab {
         "（ユーザーが今開いているターミナルのタブと同じシェル）"
@@ -3979,6 +3991,7 @@ pub enum RuleForm {
     Whole,
 }
 
+#[cfg(feature = "desktop")]
 fn rules_text<'a>(rules: impl IntoIterator<Item = &'a AiRule>, form: RuleForm) -> String {
     let lines = rules.into_iter().map(|r| match form {
         RuleForm::Names => format!(
@@ -3996,6 +4009,7 @@ fn rules_text<'a>(rules: impl IntoIterator<Item = &'a AiRule>, form: RuleForm) -
     lines.collect::<Vec<_>>().join(gap)
 }
 
+#[cfg(feature = "desktop")]
 pub fn global_rules(store: &Store, auto: bool, form: RuleForm) -> malakt_core::Result<String> {
     let rules = store.ai_rules(None)?;
     Ok(rules_text(
@@ -4006,6 +4020,7 @@ pub fn global_rules(store: &Store, auto: bool, form: RuleForm) -> malakt_core::R
     ))
 }
 
+#[cfg(feature = "desktop")]
 pub fn workspace_rules(
     store: &Store,
     workspaces: &[&str],
@@ -4042,10 +4057,12 @@ pub const COMMENT_RULE: &str = "コメントは、あとでタスクを読む人
 
 pub const RULES_HEAD: &str = "ユーザーが決めたルールの名前です。作業の前に、関係するルールの中身を list_ai_rules に ids を渡して読み、いつも従ってください。";
 
+#[cfg(feature = "desktop")]
 pub fn system_prompt(rules: &str) -> String {
     system_prompt_as(None, rules)
 }
 
+#[cfg(feature = "desktop")]
 pub fn system_prompt_as(bot: Option<&AiBot>, rules: &str) -> String {
     let persona = bot.map(bot_prompt).unwrap_or_default();
     let rules = if rules.trim().is_empty() {

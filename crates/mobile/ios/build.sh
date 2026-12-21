@@ -18,12 +18,26 @@ fi
 mkdir -p "$out"
 rm -rf "$out/ui"
 cp crates/app/assets/icon/icon.png "$out/"
+cp crates/app/assets/scenes/*.jpg "$out/"
 cp crates/mobile/ios/Info.plist "$out"
+if [ "$out" = "target/$rust/NavigationTests.app" ]; then cp crates/mobile/tests/fixtures/pipe.b64 crates/mobile/tests/fixtures/acp.b64 "$out"; fi
+if [ "$sdk" = iphonesimulator ]; then
+    entitlements="$out.entitlements"
+    identifier=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$out/Info.plist")
+    plutil -create xml1 "$entitlements"
+    plutil -insert application-identifier -string "$identifier" "$entitlements"
+    plutil -insert keychain-access-groups -json "[\"$identifier\"]" "$entitlements"
+    set -- "$@" -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker "$entitlements"
+    if xcrun --find derq >/dev/null 2>&1; then
+        xcrun derq query -f xml -i "$entitlements" -o "$entitlements.der" --raw
+        set -- "$@" -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __ents_der -Xlinker "$entitlements.der"
+    fi
+fi
 xcrun --sdk "$sdk" swiftc -parse-as-library -swift-version 5 -target "$triple" \
     -sdk "$(xcrun --sdk "$sdk" --show-sdk-path)" \
     -import-objc-header crates/mobile/ios/Bridge.h crates/mobile/ios/*.swift "$@" \
-    "target/$rust/debug/libmalakt_mobile.a" -framework UIKit -framework SwiftUI -framework WebKit \
-    -framework Security -framework SystemConfiguration -framework CoreFoundation \
+    "target/$rust/debug/libmalakt_mobile.a" -framework BackgroundTasks -framework UIKit -framework PhotosUI -framework ImageIO -framework SafariServices -framework SwiftUI -framework WebKit \
+    -framework MediaPlayer -framework EventKit -framework LocalAuthentication -framework UserNotifications -framework Security -framework SystemConfiguration -framework CoreFoundation \
     -liconv -lz -lc++ -o "$out/Malakt"
 if [ "$sdk" = iphonesimulator ]; then
     codesign --force --sign - "$out"

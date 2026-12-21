@@ -991,7 +991,7 @@ impl Store {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         save(&tx, &part)?;
         save(&tx, &page)?;
         for file in &files {
@@ -1010,13 +1010,25 @@ impl Store {
         body: &str,
         files: &[(String, Vec<u8>)],
     ) -> Result<Artifact> {
+        self.create_artifact_with_id(new_id(), task, title, kind, body, files)
+    }
+
+    pub(crate) fn create_artifact_with_id(
+        &mut self,
+        id: Id,
+        task: Option<&str>,
+        title: &str,
+        kind: Kind,
+        body: &str,
+        files: &[(String, Vec<u8>)],
+    ) -> Result<Artifact> {
         if let Some(id) = task {
             self.task(id)?;
         }
         let now = now_ms();
         let body = clean_body(body)?;
         let artifact = Artifact {
-            id: new_id(),
+            id,
             task_id: task.map(str::to_owned),
             title: clean_title(title),
             kind,

@@ -1,5 +1,16 @@
+pub mod account;
+mod data_tools;
+#[path = "../../plugins/src/manifest.rs"]
+pub mod manifest;
+mod mcp;
 mod native;
-mod pair;
+pub mod pair;
+mod plugins;
+mod programs;
+#[cfg(any(target_os = "android", all(test, unix)))]
+mod shell;
+#[path = "../../core/src/mcp_transport.rs"]
+pub mod transport;
 
 use anyhow::{bail, ensure, Context, Result};
 use malakt_core::{
@@ -294,4 +305,12 @@ mod ios {
     unsafe extern "C" fn malakt_free(value: *mut c_char) {
         drop(CString::from_raw(value));
     }
+}
+
+pub fn ai_services() -> Value {
+    native::chat::services::catalog()
+}
+
+pub fn settings_catalog() -> Value {
+    serde_json::from_str(include_str!("native/settings.json")).expect("設定の一覧")
 }

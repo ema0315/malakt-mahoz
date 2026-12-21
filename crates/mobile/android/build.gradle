@@ -14,13 +14,15 @@ android {
         minSdk 26
         targetSdk 35
         ndk { abiFilters.add(providers.gradleProperty('abi').getOrElse('arm64-v8a')) }
-        versionCode 2
+        versionCode 11
         versionName '0.2'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
     sourceSets {
+        androidTest.assets.srcDirs = ["../tests/fixtures"]
         main {
             manifest.srcFile 'AndroidManifest.xml'
+            assets.srcDirs = ['../../app/assets/scenes']
             jniLibs.srcDirs = ['../../../target/mobile-android/jniLibs']
             res.srcDirs = ['../../../target/mobile-android/res']
         }

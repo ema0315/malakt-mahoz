@@ -22,7 +22,7 @@ fn main() -> Result<()> {
     let args: Vec<_> = env::args().collect();
     ensure!(
         args.len() == 5 && matches!(args[3].as_str(), "listen" | "connect"),
-        "malakt-pair <DB> tasks|bots|profile listen|connect <IPv4:port>"
+        "malakt-pair <DB> tasks|bots|profile|work|bot_details listen|connect <IPv4:port>"
     );
     ensure!(
         std::path::Path::new(&args[1]).is_file(),

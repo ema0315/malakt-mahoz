@@ -928,6 +928,19 @@ impl Store {
         Ok(file)
     }
 
+    pub fn schedule_file_data(&self, id: &str) -> Result<Vec<u8>> {
+        let hash: String = self
+            .conn
+            .query_row(
+                "SELECT hash FROM schedule_files WHERE id = ?1",
+                params![id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| Error::NotFound(format!("定時タスクの添付 {id}")))?;
+        self.blob(&hash)
+    }
+
     pub fn delete_schedule_file(&mut self, id: &str) -> Result<()> {
         let n = self
             .conn

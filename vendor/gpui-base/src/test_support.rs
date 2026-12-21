@@ -23,6 +23,7 @@ use std::{
 /// owner, while keeping the component frame's path, bounds and visibility.
 #[derive(Clone)]
 pub struct ElementSnapshot {
+    clickable: bool,
     role: Option<gpui::Role>,
     path: Vec<ElementId>,
     checked: Option<bool>,
@@ -73,6 +74,10 @@ impl fmt::Debug for ElementSnapshot {
 }
 
 impl ElementSnapshot {
+    pub fn clickable(&self) -> bool {
+        self.clickable
+    }
+
     pub fn role(&self) -> Option<gpui::Role> {
         self.role
     }
@@ -211,6 +216,7 @@ impl Registration {
         // Identity and pointer targeting belong to the frame; semantic facts
         // belong only to the explicitly named native editor.
         ElementSnapshot {
+            clickable: facts.clickable,
             path: facts.path.clone(),
             bounds: facts.bounds,
             visible: facts.visible,
@@ -486,6 +492,8 @@ impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element fo
         self.inner.write_a11y_info(&mut node);
         let toggled = node.toggled();
         let facts = ElementSnapshot {
+            clickable: self.inner.interactivity().has_click_listener()
+                || node.supports_action(gpui::accesskit::Action::Click),
             role,
             path: global_id.to_vec(),
             checked: toggled.map(|value| value == gpui::accesskit::Toggled::True),

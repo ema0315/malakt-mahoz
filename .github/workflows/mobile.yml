@@ -41,8 +41,10 @@ jobs:
             gradle -p crates/mobile/android -Pabi=x86_64 assembleDebugAndroidTest
             adb install -t target/malakt-x86_64-debug.apk
             adb install -t target/mobile-android/build/outputs/apk/androidTest/debug/Malakt-debug-androidTest.apk
+            adb shell pm grant app.malakt.mobile android.permission.READ_CALENDAR
+            adb shell pm grant app.malakt.mobile android.permission.WRITE_CALENDAR
             adb shell am instrument -w app.malakt.mobile.test/androidx.test.runner.AndroidJUnitRunner | tee android-test.log
-            for n in 1 2 3 4 5 6 7; do adb exec-out run-as app.malakt.mobile cat files/screen-$n.png > android-$n.png; done
+            for n in 1 2 3 4 5 6 7 8 9 10; do adb exec-out run-as app.malakt.mobile cat files/screen-$n.png > android-$n.png; done
             grep -Eq '^OK .[1-9][0-9]* tests?.' android-test.log
       - uses: actions/upload-artifact@v6
         if: always()
@@ -78,7 +80,7 @@ jobs:
           - { runner: macos-26, ios: 26, suffix: '-26' }
           - { runner: xcode-27, ios: 27, suffix: '' }
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 48
     steps:
       - uses: actions/checkout@v6
       - run: rustup target add aarch64-apple-ios-sim
@@ -88,51 +90,24 @@ jobs:
           cache-on-failure: true
       - run: sh crates/mobile/ios/build.sh simulator
       - run: sh crates/mobile/ios/build.sh simulator-test
-      - name: シミュレータを起動する
-        run: |
-          device=$(xcrun simctl list devices available -j | jq -er --argjson version "${{ matrix.ios }}" '
-            [.devices | to_entries[] | select(.key | contains(".iOS-"))
-              | select((.key | split(".iOS-")[1] | split("-")[0] | tonumber) == $version)
-              | .value[] | select(.name | startswith("iPhone"))][0].udid')
-          xcrun simctl boot "$device"
-          echo "SIMULATOR=$device" >> "$GITHUB_ENV"
       - run: ditto -c -k --keepParent target/aarch64-apple-ios-sim/Malakt.app Malakt.zip
       - uses: actions/upload-artifact@v6
         with:
           name: ios-arm64-simulator${{ matrix.suffix }}
           path: Malakt.zip
-      - name: シミュレータで起動する
-        run: |
-          device=$SIMULATOR
-          xcrun simctl bootstatus "$device" -b
-          xcrun simctl ui "$device" appearance light
-          xcrun simctl install "$device" target/aarch64-apple-ios-sim/Malakt.app
-          xcrun simctl launch "$device" app.malakt.mobile
-          sleep 8
-          xcrun simctl io "$device" screenshot launch.png
-          xcrun simctl ui "$device" appearance dark
-          sleep 2
-          xcrun simctl io "$device" screenshot dark.png
+      - name: 通常起動と画面操作をシミュレータで確認する
+        timeout-minutes: 32
+        run: bash crates/mobile/ios/simulator-test.sh ${{ matrix.ios }}
       - uses: actions/upload-artifact@v6
+        if: always()
         with:
           name: ios-launch${{ matrix.suffix }}
           path: |
             launch.png
             dark.png
-      - name: タブと追加ボタンをシミュレータで操作する
-        timeout-minutes: 8
-        run: |
-          xcrun simctl terminate "$SIMULATOR" app.malakt.mobile
-          xcrun simctl install "$SIMULATOR" target/aarch64-apple-ios-sim/NavigationTests.app
-          export SIMCTL_CHILD_MALAKT_NAVIGATION_RUN="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          xcrun simctl launch --console "$SIMULATOR" app.malakt.mobile
-          data=$(xcrun simctl get_app_container "$SIMULATOR" app.malakt.mobile data)
-          cp "$data"/tmp/screen-*.png . || true
-          grep -Fxq "Navigation test passed $SIMCTL_CHILD_MALAKT_NAVIGATION_RUN" "$data/tmp/navigation-result.txt"
-          test -s screen-08-preview.png
-          test -s screen-09.png
       - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: ios-screens${{ matrix.suffix }}
           path: screen-*.png
+          if-no-files-found: error

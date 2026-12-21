@@ -2,7 +2,12 @@ use std::sync::LazyLock;
 
 use serde_json::Value;
 
-use crate::wire::ToolDef;
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolDef {
+    pub name: std::borrow::Cow<'static, str>,
+    pub description: std::borrow::Cow<'static, str>,
+    pub schema: Value,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Group {

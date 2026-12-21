@@ -61,6 +61,15 @@ jobs:
           bin=target/debug/malakt-mahoz
           if [ "$RUNNER_OS" = "Windows" ]; then bin="$bin.exe"; fi
           scripts/package.sh 0.0.0 "$NAME" "$bin"
+      - uses: actions/upload-artifact@v6
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: desktop-${{ matrix.name }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+          retention-days: 7
+          if-no-files-found: error
       - name: 落ちたときもキャッシュを残す
         if: failure()
         shell: bash

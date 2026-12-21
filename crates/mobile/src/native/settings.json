@@ -1,0 +1,58 @@
+[
+  {"id":"Appearance","name":"見た目","sections":[
+    {"id":"Theme","name":"テーマ","rows":[{"id":"Themes","name":"テーマ"},{"id":"Mode","name":"明るさ"}]},
+    {"id":"Layout","name":"レイアウト","rows":[{"id":"Layouts","name":"レイアウト"}]},
+    {"id":"Backdrop","name":"背景","rows":[{"id":"Scene","name":"背景の画像"},{"id":"Clear","name":"透明度"},{"id":"Blur","name":"ぼかし"}]},
+    {"id":"Look","name":"色と書体","rows":[{"id":"Font","name":"フォント"},{"id":"MonoFont","name":"等幅フォント"},{"id":"Accent","name":"アクセント"},{"id":"Light","name":"背景（ライト）"},{"id":"Dark","name":"背景（ダーク）"}]},
+    {"id":"Display","name":"表示","rows":[{"id":"TextZoom","name":"文字の大きさ"},{"id":"Density","name":"密度"},{"id":"Feel","name":"ホバー"},{"id":"Cards","name":"カードで表示"},{"id":"Float","name":"パネルを浮かせる"}]},
+    {"id":"App","name":"アプリ","rows":[{"id":"AppNameShown","name":"アプリ名"},{"id":"AppName","name":"表示名"},{"id":"AppIcon","name":"アイコン"}]}
+  ]},
+  {"id":"General","name":"一般","sections":[
+    {"id":"Startup","name":"スタートアップ","rows":[{"id":"Autostart","name":"ログインしたときに起動"}]},
+    {"id":"Update","name":"アップデート","rows":[{"id":"AutoUpdate","name":"自動アップデート"}]},
+    {"id":"Window","name":"ウィンドウ","rows":[{"id":"NewWindow","name":"新しいウィンドウ"},{"id":"Pomodoro","name":"ポモドーロ"},{"id":"Timer","name":"タイマー"}]},
+    {"id":"Browser","name":"ブラウザ","rows":[{"id":"Download0","name":"ダウンロードの保存先"},{"id":"Download1","name":"保存先を毎回確認する"},{"id":"Download2","name":"日付のフォルダ"},{"id":"BrowserData","name":"ブラウザのデータ"}]},
+    {"id":"Data","name":"データ","rows":[{"id":"Export","name":"エクスポート"},{"id":"Import","name":"インポート"}]}
+  ]},
+  {"id":"Tasks","name":"タスク","sections":[
+    {"id":"NewTask","name":"新しいタスク","rows":[{"id":"TaskStatus","name":"状態"},{"id":"TaskPriority","name":"優先度"},{"id":"TaskAssignee","name":"担当"},{"id":"TaskDue","name":"期限"},{"id":"TaskWorkspace","name":"ワークスペース"},{"id":"TaskRemember","name":"追加行の記憶"}]},
+    {"id":"TaskDone","name":"完了","rows":[{"id":"TaskAllDone","name":"担当者全員の完了"}]},
+    {"id":"TaskList","name":"一覧","rows":[{"id":"DueFormat","name":"期限の表示"}]},
+    {"id":"Stats","name":"統計","rows":[{"id":"TimeBasis","name":"所要時間の基準"},{"id":"StatsPeriod","name":"期間"},{"id":"StatsWeek","name":"週の区切り"}]}
+  ]},
+  {"id":"Workspaces","name":"ワークスペース","sections":[
+    {"id":"NewWorkspace","name":"新しいワークスペース","rows":[{"id":"WorkspaceFirst","name":"追加位置"},{"id":"WorkspaceAiIcon","name":"アイコンの自動選択"}]},
+    {"id":"EachWorkspace","name":"ワークスペースごと","rows":[{"id":"WorkspaceSettings","name":"基準日と既定値"}]}
+  ]},
+  {"id":"Ai","name":"AI","sections":[
+    {"id":"AiBots","name":"bot","rows":[{"id":"AiBots","name":"bot"}]},
+    {"id":"AiModel","name":"モデル","rows":[{"id":"AiService","name":"サービス"},{"id":"AiCustom","name":"名前と接続先"},{"id":"AiServer","name":"サーバー"},{"id":"AiChatGpt","name":"ChatGPT アカウント"},{"id":"AiUsageShell","name":"使用量のシェル"},{"id":"AiKey","name":"API キー"},{"id":"AiModel","name":"モデル"},{"id":"AiEffort","name":"考える深さ"},{"id":"AiAgentShell","name":"シェル"},{"id":"AiCoordinator","name":"振り分けのモデル"}]},
+    {"id":"AiBehavior","name":"動作","rows":[{"id":"AiAutoRun","name":"オート実行"},{"id":"AiArrange","name":"新しいタスクを整える"},{"id":"AiTrack","name":"コメントから進捗を更新する"},{"id":"AiBrowserLinks","name":"リンクのブラウザ取得"},{"id":"AiSlackBrowser","name":"Slack をブラウザで読む"},{"id":"AiShell","name":"AI のタブのシェル"}]},
+    {"id":"AiRules","name":"ルール","rows":[{"id":"AiRules","name":"ルール"}]},
+    {"id":"AiRoutines","name":"ルーティン","rows":[{"id":"AiRoutines","name":"ルーティン"}]},
+    {"id":"AiSchedules","name":"定時タスク","rows":[{"id":"AiSchedules","name":"定時タスク"}]},
+    {"id":"AiGithub","name":"GitHub","rows":[{"id":"AiAccount","name":"アカウント"},{"id":"AiWatch","name":"定期チェック"},{"id":"AiWatchMinutes","name":"間隔"},{"id":"AiWatchInstruction","name":"AI への指示"}]},
+    {"id":"AiCatch","name":"外部通知","rows":[{"id":"AiCatchOs","name":"OS の通知"},{"id":"AiCatchBrowser","name":"アプリ内ブラウザ"},{"id":"AiCatchRules","name":"ルール"},{"id":"AiCatchRecent","name":"最近の通知"}]}
+  ]},
+  {"id":"Notices","name":"通知","sections":[
+    {"id":"Notices","name":"期限","rows":[{"id":"AlertTimed","name":"時刻つきの期限"},{"id":"AlertDate","name":"日付だけの期限"},{"id":"AlertHour","name":"日付だけの期限の時刻"},{"id":"Reminders","name":"期限の通知を予約"}]},
+    {"id":"DoneNotices","name":"ほかの人の完了","rows":[{"id":"DoneOn","name":"完了を知らせる"},{"id":"DoneWhen","name":"知らせるとき"},{"id":"DoneRoles","name":"完了にした人の役"},{"id":"DonePeople","name":"知らせる担当者"},{"id":"DoneWorkspaces","name":"知らせるワークスペース"}]}
+  ]},
+  {"id":"People","name":"担当者","sections":[
+    {"id":"People","name":"担当者","rows":[{"id":"People","name":"担当者"}]}
+  ]},
+  {"id":"Sync","name":"連携と同期","sections":[
+    {"id":"Sync","name":"連携と同期","rows":[{"id":"Devices","name":"端末間同期"},{"id":"Calendar","name":"カレンダー"},{"id":"Reminders","name":"リマインダー"},{"id":"CalDav","name":"連携"}]}
+  ]},
+  {"id":"Security","name":"セキュリティ","sections":[
+    {"id":"Lock","name":"ロック","rows":[{"id":"LockOn","name":"ロック"},{"id":"AutoLock","name":"自動でロック"},{"id":"LockNow","name":"今すぐロック"},{"id":"LockedNotices","name":"ロック中の通知"}]},
+    {"id":"AccessKeys","name":"アクセスキー","rows":[{"id":"McpKeys","name":"アクセスキー"}]},
+    {"id":"McpConnection","name":"MCP の接続","rows":[{"id":"McpKeyless","name":"キーなしの接続"},{"id":"McpHttp","name":"HTTP 接続"}]}
+  ]},
+  {"id":"Keys","name":"キー操作","sections":[
+    {"id":"Keys","name":"キー操作","rows":[{"id":"Keys","name":"キー操作の一覧"},{"id":"PaneKeys","name":"ペインのキー"}]}
+  ]},
+  {"id":"Plugins","name":"プラグイン","sections":[
+    {"id":"Plugins","name":"プラグイン","rows":[{"id":"Plugins","name":"プラグイン"},{"id":"PluginFolders","name":"フォルダー"}]}
+  ]}
+]

@@ -187,7 +187,7 @@ impl Http {
             .user_agent(concat!("malakt-mahoz/", env!("CARGO_PKG_VERSION")))
             .tls_config(
                 ureq::tls::TlsConfig::builder()
-                    .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                    .root_certs(crate::server_roots())
                     .build(),
             )
             .build()

@@ -172,7 +172,12 @@ pub(super) fn bundle(s: &Store, id: &str, path: &str, stamp: &str) -> anyhow::Re
     Ok(json!({}))
 }
 
-pub(super) fn preview(s: &Store, id: Option<&str>, v: &Values) -> anyhow::Result<Value> {
+pub(super) fn preview(
+    s: &Store,
+    id: Option<&str>,
+    v: &Values,
+    cache: Option<&Path>,
+) -> anyhow::Result<Value> {
     for key in ["format", "parts", "title", "body"] {
         anyhow::ensure!(v.contains_key(key), "入力を確認してください");
     }
@@ -206,6 +211,22 @@ pub(super) fn preview(s: &Store, id: Option<&str>, v: &Values) -> anyhow::Result
         s.artifact_download(&draft)?
     };
     let page = s.page_of(&a)?;
+    if let Some(dir) = cache {
+        std::fs::create_dir(dir)?;
+        let assets = files
+            .into_iter()
+            .enumerate()
+            .map(|(index, (name, data))| {
+                let slot = index.to_string();
+                File::create_new(dir.join(&slot))?.write_all(&data)?;
+                Ok(json!({"name":name,"mime":artifact::content_type(&name),"slot":slot}))
+            })
+            .collect::<std::io::Result<Vec<_>>>();
+        if assets.is_err() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+        return Ok(json!({"html":page,"assets":assets?}));
+    }
     let total = files.iter().map(|(_, bytes)| bytes.len()).sum::<usize>() + page.len();
     anyhow::ensure!(
         total <= 16 * 1024 * 1024,

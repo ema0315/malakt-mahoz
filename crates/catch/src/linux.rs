@@ -26,6 +26,7 @@ fn os(error: impl std::fmt::Display) -> Failure {
 
 pub fn listen(own: Vec<String>, sink: Sink) -> Result<Listener, Failure> {
     let conn = Connection::session().map_err(os)?;
+    let messages = MessageIterator::from(&conn);
     conn.call_method(
         Some("org.freedesktop.DBus"),
         "/org/freedesktop/DBus",
@@ -40,7 +41,7 @@ pub fn listen(own: Vec<String>, sink: Sink) -> Result<Listener, Failure> {
     std::thread::Builder::new()
         .name("malakt-catch".into())
         .spawn(move || {
-            for message in MessageIterator::from(&conn) {
+            for message in messages {
                 let Ok(message) = message else {
                     break;
                 };

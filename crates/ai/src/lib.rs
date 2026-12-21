@@ -1,32 +1,57 @@
+#[cfg(feature = "desktop")]
 pub mod acp;
+pub mod acp_options;
+#[cfg(feature = "desktop")]
 pub mod agent;
+#[cfg(feature = "desktop")]
 pub mod ansi;
 pub mod api;
+#[cfg(feature = "desktop")]
 pub mod chatgpt;
+#[cfg(feature = "desktop")]
 pub mod compact;
+#[cfg(feature = "desktop")]
 pub mod cursor;
 
+#[cfg(feature = "desktop")]
 pub mod files;
+#[cfg(feature = "desktop")]
 pub mod forge;
+#[cfg(feature = "desktop")]
 pub mod forge_watch;
+#[cfg(feature = "desktop")]
 pub mod fresh;
+#[cfg(feature = "desktop")]
 pub mod github;
+#[cfg(feature = "desktop")]
 pub mod http;
+#[cfg(feature = "desktop")]
 pub mod keys;
+#[cfg(feature = "desktop")]
 pub mod local;
+#[cfg(feature = "desktop")]
 pub mod page;
 pub mod picture;
 pub mod provider;
+#[cfg(feature = "desktop")]
 pub mod shell;
+#[cfg(feature = "desktop")]
 pub mod slack;
+#[cfg(feature = "desktop")]
 pub mod stage;
+#[cfg(feature = "desktop")]
 pub mod toolbox;
 pub mod tools;
+#[cfg(feature = "desktop")]
 pub mod usage;
+#[cfg(feature = "desktop")]
 pub mod watch;
+#[cfg(feature = "desktop")]
 pub mod wire;
 
+#[cfg(feature = "desktop")]
 pub use provider::{Effort, Provider};
+#[cfg(feature = "desktop")]
 pub use wire::{Reply, ToolCall, Turn, Wire};
 
 pub const MAX_TOOL_OUTPUT_CHARS: usize = 20_000;

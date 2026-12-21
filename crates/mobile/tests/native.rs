@@ -139,6 +139,27 @@ fn bot_memory_and_clocks_survive_reopening_the_profile() {
         assert_eq!(clock["active"], cmd == "work");
         assert_eq!(clock["running"], cmd == "start");
     }
+    let t = send(
+        &mut m,
+        json!({"action":"clock","command":"duration","task":"2:05"}),
+    );
+    assert_eq!(t["timer"], "02:05");
+    assert_eq!(t["faces"].as_array().unwrap().len(), 10);
+    assert_eq!(t["focusFaces"].as_array().unwrap().len(), 10);
+    assert_eq!(
+        send(&mut m, json!({"action":"clock","command":"add"}))["length"],
+        185
+    );
+    send(
+        &mut m,
+        json!({"action":"clock","command":"face","task":"hourglass"}),
+    );
+    let selected = send(
+        &mut m,
+        json!({"action":"clock","command":"focusFace","task":"tomato"}),
+    );
+    assert_eq!(selected["face"], "hourglass");
+    assert_eq!(selected["focusFace"], "tomato");
     send(&mut m, json!({"action":"read_notices"}));
     drop(m);
     let pc = Store::open(path).unwrap();
@@ -395,6 +416,47 @@ fn new_profiles_assign_the_same_self_after_reopening() {
 }
 
 #[test]
+fn preview_large_documents_from_a_private_directory_without_overwriting_files() {
+    let root = tempfile::tempdir().unwrap();
+    let mut m = Client::open(root.path().join("ws72q5")).unwrap();
+    let id = save(
+        &mut m,
+        "artifact",
+        None,
+        json!({"title":"9xam83","body":"j5evb3"}),
+    );
+    let values = |m: &mut Client| {
+        send(m, json!({"action":"edit","kind":"artifact","id":id}))["values"].clone()
+    };
+    for i in 0..5 {
+        let asset = root.path().join(format!("g5m47s{i}.txt"));
+        std::fs::write(&asset, vec![b'a' + i; 3_500_000]).unwrap();
+        let v = values(&mut m);
+        send(
+            &mut m,
+            json!({"action":"add_asset","id":id,"path":asset,"stamp":v["stamp"]}),
+        );
+    }
+    let v = values(&mut m);
+    let cache = root.path().join("c5j3ya");
+    let request = json!({"op":"native","action":"preview","id":id,"values":v,"cache":cache});
+    let page = send(&mut m, request.clone());
+    assert_eq!(page["assets"].as_array().unwrap().len(), 5);
+    assert!(page.to_string().len() < 10000);
+    for file in page["assets"].as_array().unwrap() {
+        let bytes = std::fs::read(cache.join(file["slot"].as_str().unwrap())).unwrap();
+        assert_eq!(bytes.len(), 3_500_000);
+        assert_eq!(
+            bytes[0],
+            b'a' + file["name"].as_str().unwrap().as_bytes()[6] - b'0'
+        );
+    }
+    let result: Value = serde_json::from_str(&m.call(&request.to_string())).unwrap();
+    assert!(result.get("error").is_some());
+    assert_eq!(std::fs::read_dir(cache).unwrap().count(), 5);
+}
+
+#[test]
 fn edit_preview_compose_restore_and_export_artifacts_offline() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("sc8zv5");
@@ -534,4 +596,997 @@ fn moving_to_unfiled_requires_explicitly_removing_all_secondary_workspaces() {
         send(&mut m, json!({"action":"home","workspace":"unfiled"}))["tasks"][0]["id"],
         id
     );
+}
+
+#[test]
+fn settings_pages_themes_and_bot_styles_follow_the_open_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("w96h4c");
+    let mut client = Client::open(&path).unwrap();
+    let request = json!({"action":"edit","kind":"settings"});
+    let first = send(&mut client, request.clone());
+    assert_eq!(first["pages"].as_array().unwrap().len(), 11);
+    assert_eq!(send(&mut client, request.clone()), first);
+    let fields = first["fields"].as_array().unwrap();
+    let field = |id: &str| fields.iter().find(|f| f["id"] == id).unwrap();
+    for (index, id) in ["Accent", "Light", "Dark"].into_iter().enumerate() {
+        assert_eq!(field(id)["input"], "color");
+        for scene in field("Scene")["choices"].as_array().unwrap().iter().skip(1) {
+            let name = scene["id"].as_str().unwrap();
+            let color = malakt_core::appearance::scene_colors(name).unwrap()[index];
+            assert!(field(id)["choices"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v["id"] == name && v["name"] == color));
+        }
+    }
+    for (id, kind) in [
+        ("Font", "font"),
+        ("MonoFont", "font"),
+        ("AiCoordinator", "model"),
+        ("AiWatchMinutes", "number"),
+    ] {
+        assert_eq!(field(id)["input"], kind);
+    }
+    let themes = first["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["id"] == "preset")
+        .unwrap()["choices"]
+        .as_array()
+        .unwrap();
+    for preset in themes {
+        let mut updates = preset["values"].clone();
+        updates.as_object_mut().unwrap().retain(|_, v| !v.is_null());
+        updates["preset"] = preset["id"].clone();
+        save(&mut client, "settings", None, updates);
+        let view = send(&mut client, json!({"action":"home"}));
+        assert_eq!(view["appearance"]["id"], preset["id"]);
+    }
+    let bot = save(
+        &mut client,
+        "bot",
+        None,
+        json!({"name":"d3gt4f","instructions":"q6h8fa"}),
+    );
+    save(
+        &mut client,
+        "bot",
+        Some(&bot),
+        json!({"background":"fade:#112233,#abcdef sparkle","bubbles":"bot:#123456,#ffffff me:#eef1fe,#334455","motion":"bounce","checkIn":"9:5","daily":"true","botModel":"j4gq1i"}),
+    );
+    save(
+        &mut client,
+        "settings",
+        None,
+        json!({"main":bot,"AiArrange":"true","AiTrack":"true","TextZoom":"125","TaskRemember":"false","WorkspaceAiIcon":"false","DoneOn":"true","AutoLock":"5","LockedNotices":"hidden"}),
+    );
+    let old = send(&mut client, request.clone());
+    drop(client);
+    let mut pc = Store::open(&path).unwrap();
+    assert_eq!(pc.main_ai_bot().unwrap().id, bot);
+    assert_eq!(pc.setting("text.zoom").unwrap().as_deref(), Some("125"));
+    assert!(!pc.task_prefs().unwrap().remember_quick);
+    assert!(pc.done_notices().unwrap().enabled);
+    let mut reopened = Client::open(&path).unwrap();
+    assert_eq!(send(&mut reopened, request.clone()), old);
+    let chat = send(&mut reopened, json!({"action":"conversation","bot":bot}));
+    assert_eq!(chat["look"]["colors"][0], "#112233");
+    assert_eq!(chat["look"]["effects"], json!(["sparkle"]));
+    let edited = send(
+        &mut reopened,
+        json!({"action":"edit","kind":"bot","id":bot}),
+    );
+    assert_eq!(edited["values"]["checkIn"], "09:05");
+    assert_eq!(edited["values"]["daily"], "true");
+    assert_eq!(edited["values"]["botModel"], "j4gq1i");
+    save(&mut reopened, "bot", Some(&bot), json!({"checkIn":""}));
+    let stopped = send(
+        &mut reopened,
+        json!({"action":"edit","kind":"bot","id":bot}),
+    );
+    assert_eq!(stopped["values"]["daily"], "false");
+    assert_eq!(chat["look"]["botLight"]["fill"], "#123456");
+    pc.set_setting("color.accent", Some("#356781")).unwrap();
+    let stale=reopened.call(&json!({"op":"native","action":"save","kind":"settings","original":old["values"],"values":old["values"]}).to_string());
+    assert!(stale.contains("別の場所で変更されました"));
+    assert_eq!(
+        pc.setting("color.accent").unwrap().as_deref(),
+        Some("#356781")
+    );
+    let mut second = Client::open(dir.path().join("p4k1vm")).unwrap();
+    let home = send(&mut second, json!({"action":"home"}));
+    assert_eq!(home["appearance"]["id"], "standard");
+    assert_eq!(home["arrange"], false);
+}
+
+#[test]
+fn device_notifications_follow_the_profile_and_respect_title_privacy() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut m = Client::open(dir.path().join("z3un9v")).unwrap();
+    save(
+        &mut m,
+        "settings",
+        None,
+        json!({"days":"0,1","hour":"11","LockedNotices":"hidden"}),
+    );
+    let due = malakt_core::view::add_days(&malakt_core::view::today(), 4);
+    let id = save(&mut m, "task", None, json!({"title":"ov2n7j","due":due}));
+    let plan = send(&mut m, json!({"action":"alerts"}));
+    assert_eq!(plan["alerts"].as_array().unwrap().len(), 2);
+    assert!(!plan.to_string().contains("ov2n7j"));
+    save(&mut m, "settings", None, json!({"LockedNotices":"title"}));
+    assert_eq!(
+        send(&mut m, json!({"action":"alerts"}))["alerts"][0]["title"],
+        "ov2n7j"
+    );
+    save(&mut m, "task", Some(&id), json!({"status":"completed"}));
+    assert_eq!(
+        send(&mut m, json!({"action":"alerts"}))["alerts"],
+        json!([])
+    );
+}
+
+#[test]
+fn named_colors_can_be_saved_and_reapplied_after_reopening() {
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("mngyr4");
+    let mut m = Client::open(&path).unwrap();
+    save(
+        &mut m,
+        "settings",
+        None,
+        json!({"presetName":"mb2wn8","Accent":"#127369","theme":"dark","AiEffort":"xhigh"}),
+    );
+    save(
+        &mut m,
+        "settings",
+        None,
+        json!({"Accent":"#997799","theme":"light"}),
+    );
+    drop(m);
+    let mut m = Client::open(&path).unwrap();
+    let settings = send(&mut m, json!({"action":"edit","kind":"settings"}));
+    assert_eq!(settings["values"]["AiEffort"], "xhigh");
+    let options = &settings["pages"][0]["sections"][0]["rows"][0]["choices"];
+    let preset = options.as_array().unwrap().last().unwrap();
+    assert_eq!(preset["name"], "mb2wn8");
+    let mut changes = preset["values"].clone();
+    changes["preset"] = preset["id"].clone();
+    save(&mut m, "settings", None, changes);
+    let result = send(&mut m, json!({"action":"home"}));
+    assert_eq!(result["theme"], "dark");
+    assert_eq!(result["appearance"]["accent"], "#127369");
+}
+
+#[test]
+fn caldav_accounts_link_workspaces_without_exporting_credentials() {
+    use malakt_caldav::http::Found;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("y4g5wq");
+    let mut m = Client::open(&path).unwrap();
+    let ws = save(&mut m, "workspace", None, json!({"name":"6g84t4"}));
+    let mut db = Store::open(&path).unwrap();
+    let a = db
+        .add_caldav_account(
+            "https://w4m65p.example",
+            "m4ufy3",
+            "v9c7te",
+            &[],
+            &[Found {
+                href: "/j7c4vc/".into(),
+                name: "g557p8".into(),
+                read_only: false,
+            }],
+        )
+        .unwrap();
+    let catalog = send(&mut m, json!({"action":"caldav","command":"list"}));
+    let cal = &catalog["accounts"][0]["calendars"][0]["id"];
+    let changed = send(
+        &mut m,
+        json!({"action":"caldav","command":"link","values":{"id":a.id,"calendar":cal,"workspace":ws}}),
+    );
+    assert_eq!(changed["accounts"][0]["calendars"][0]["workspace"], ws);
+    assert_eq!(
+        db.caldav_calendar_of(&ws).unwrap().unwrap().account_id,
+        a.id
+    );
+    for url in [
+        "http://w4m65p.example",
+        "https://v4a8nm.example",
+        "https://u9ks5t@w4m65p.example",
+    ] {
+        let reply=m.call(&json!({"op":"native","action":"caldav","command":"sync","values":{"id":a.id,"endpoint":url,"model":a.username,"token":"k7c3ow"}}).to_string());
+        assert!(reply.contains("error") && !reply.contains("k7c3ow"));
+    }
+    let out = send(
+        &mut m,
+        json!({"action":"caldav","command":"remove","values":{"id":a.id}}),
+    );
+    assert_eq!(out["accounts"], json!([]));
+    assert!(db.workspace(&ws).is_ok());
+}
+
+#[test]
+fn installed_wasm_reads_real_mobile_tasks_and_runs_all_four_exports() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut m = Client::open(dir.path().join("z6tr3s")).unwrap();
+    let ws = save(&mut m, "workspace", None, json!({"name":"g5v42w"}));
+    let id = save(
+        &mut m,
+        "task",
+        None,
+        json!({"title":"吾輩は猫である。","workspace":ws}),
+    );
+    let pkg = send(&mut m, json!({"action":"plugin","command":"list"}));
+    let p = &pkg["packages"][0];
+    let mut settings = p["settings"].clone();
+    settings["heading"] = json!("s5f56r");
+    send(
+        &mut m,
+        json!({"action":"plugin","command":"save","values":{"id":p["id"],"settings":settings.to_string()}}),
+    );
+    for c in p["commands"].as_array().unwrap() {
+        let target = if c["on"] == "workspace" { &ws } else { &id };
+        let r = send(
+            &mut m,
+            json!({"action":"plugin","command":"run","values":{"id":p["id"],"command":c["id"],"export":c["export"],"target":target}}),
+        );
+        if c["export"] == "command" || c["export"] == "tool" {
+            let out = r["output"].as_str().unwrap();
+            assert!(
+                out.contains("吾輩は猫である。") && out.contains("s5f56r"),
+                "{out}"
+            );
+        }
+    }
+}
+
+#[test]
+fn external_notifications_respect_filters_and_only_prepare_a_draft() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut m = Client::open(dir.path().join("w7a4ss")).unwrap();
+    let id = save(
+        &mut m,
+        "catch",
+        None,
+        json!({"name":"cm58rr","app":"c77xj9","text":"d4v4w5","skip":"s8qk4r","enabled":"true","prompt":"g6k2he"}),
+    );
+    let capture = json!({"action":"incoming","command":"capture","values":{"source":"browser","app":"c77xj9","title":"d4v4w5","body":"p34p7s"}});
+    assert_eq!(send(&mut m, capture.clone())["changed"], false);
+    save(&mut m, "settings", None, json!({"AiCatchBrowser":"true"}));
+    let mut excluded = capture.clone();
+    excluded["values"]["body"] = json!("s8qk4r");
+    assert_eq!(send(&mut m, excluded)["changed"], false);
+    assert_eq!(send(&mut m, capture.clone())["changed"], true);
+    let again = send(&mut m, capture);
+    assert_eq!(again["changed"], false);
+    let key = &again["items"][0]["id"];
+    let draft = send(
+        &mut m,
+        json!({"action":"incoming","command":"draft","values":{"id":key}}),
+    );
+    assert!(draft["message"].as_str().unwrap().contains("g6k2he"));
+    let done = send(
+        &mut m,
+        json!({"action":"incoming","command":"dismiss","values":{"id":key}}),
+    );
+    assert_eq!(done["items"], json!([]));
+    for n in 1..=101 {
+        let item = json!({"action":"incoming","command":"capture","values":{"source":"browser","app":"c77xj9","title":"d4v4w5","body":n.to_string()}});
+        let got = send(&mut m, item);
+        assert_eq!(got["items"].as_array().unwrap().len(), n);
+    }
+    send(
+        &mut m,
+        json!({"action":"incoming","command":"remove","values":{"id":id}}),
+    );
+}
+
+#[test]
+fn removal_checks_the_shown_version_before_deleting_a_person() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut m = Client::open(dir.path().join("vm2duz")).unwrap();
+    let id = save(&mut m, "person", None, json!({"name":"vp9d2x"}));
+    let edit = json!({"action":"edit","kind":"person","id":id});
+    let first = send(&mut m, edit.clone());
+    save(&mut m, "person", Some(&id), json!({"note":"d7uc7h"}));
+    let mut delete =
+        json!({"op":"native","action":"delete","kind":"person","id":id,"original":first["values"]});
+    assert!(m.call(&delete.to_string()).contains("error"));
+    delete["original"] = send(&mut m, edit)["values"].clone();
+    assert_eq!(send(&mut m, delete)["removed"], id);
+    assert!(send(&mut m, json!({"action":"home"}))["people"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|v| v["id"] != id));
+}
+
+#[test]
+fn settings_actions_have_a_destination_in_both_clients() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut m = Client::open(dir.path().join("mp85qm")).unwrap();
+    let edit = send(&mut m, json!({"action":"edit","kind":"settings"}));
+    let clients = [
+        include_str!("../ios/Settings.swift"),
+        include_str!("../android/src/main/kotlin/app/malakt/mobile/Settings.kt"),
+    ];
+    for category in edit["pages"].as_array().unwrap() {
+        for section in category["sections"].as_array().unwrap() {
+            for row in section["rows"].as_array().unwrap() {
+                let id = row["id"].as_str().unwrap();
+                if row["input"] == "action" {
+                    for client in clients {
+                        assert!(client.contains(&format!("\"{id}\"")), "{id}");
+                    }
+                } else {
+                    assert!(edit["values"].get(id).is_some(), "{id}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn removing_a_workspace_and_its_local_tasks_is_atomic() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut client = Client::open(dir.path().join("en3tk6")).unwrap();
+    let ws = save(&mut client, "workspace", None, json!({"name":"pf76qy"}));
+    save(
+        &mut client,
+        "task",
+        None,
+        json!({"title":"ky88r2","workspace":ws}),
+    );
+    let shown = send(
+        &mut client,
+        json!({"action":"edit","kind":"workspace","id":ws}),
+    );
+    send(
+        &mut client,
+        json!({"action":"delete","kind":"workspace","id":ws,"original":shown["values"]}),
+    );
+    let home = send(&mut client, json!({"action":"home"}));
+    assert_eq!(home["workspaces"], json!([]));
+    assert_eq!(home["tasks"], json!([]));
+}
+
+#[test]
+fn desktop_services_are_selectable_and_file_intake_reuses_existing_tasks() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("w5p6zy");
+    let mut m = Client::open(&db).unwrap();
+    let ws = save(&mut m, "workspace", None, json!({"name":"bxza5w"}));
+    let list = send(&mut m, json!({"action":"caldav","command":"list"}));
+    let services = list["services"].as_array().unwrap();
+    for kind in malakt_caldav::service::Kind::SERVICES {
+        assert!(services
+            .iter()
+            .any(|r| r["id"] == kind.tag() && r["name"] == kind.name()));
+    }
+    let path = dir.path().join("s1nv8q.data");
+    std::fs::write(
+        &path,
+        "Task ID,Task Name,Task Content,Status\nbkv81n,pq2zvc,k5qfgp,complete\n",
+    )
+    .unwrap();
+    let req = json!({"action":"caldav","command":"import","values":{"path":path,"workspace":ws,"provider":"clickup"}});
+    send(&mut m, req.clone());
+    send(&mut m, req);
+    let store = Store::open(&db).unwrap();
+    let tasks = store
+        .tasks(malakt_core::Scope::All, &Default::default())
+        .unwrap();
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].title, "pq2zvc");
+    assert_eq!(tasks[0].workspace_id.as_deref(), Some(ws.as_str()));
+    assert_eq!(tasks[0].status, Status::Completed);
+}
+
+#[test]
+fn wasi_programs_keep_arguments_pipes_and_profiles_separate() {
+    let dir = tempfile::tempdir().unwrap();
+    let profile = dir.path().join("wj5s2vf.sqlite3");
+    let path = dir.path().join("y53rh8.wasm");
+    let bytes=wat::parse_str(r#"(module
+        (import "wasi_snapshot_preview1" "args_get" (func $args (param i32 i32)(result i32)))
+        (import "wasi_snapshot_preview1" "fd_read" (func $read (param i32 i32 i32 i32)(result i32)))
+        (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32)(result i32)))
+        (memory (export "memory") 1)
+        (func (export "_start")
+            (drop (call $args (i32.const 64) (i32.const 256)))
+            (i32.store (i32.const 0) (i32.load (i32.const 68)))
+            (i32.store (i32.const 4) (i32.const 6))
+            (drop (call $write (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 24)))
+            (i32.store (i32.const 0) (i32.const 20000))
+            (i32.store (i32.const 4) (i32.const 8192))
+            (drop (call $read (i32.const 0) (i32.const 0) (i32.const 1) (i32.const 4)))
+            (drop (call $write (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 24)))))"#).unwrap();
+    assert_eq!(
+        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &bytes),
+        include_str!("fixtures/pipe.b64").trim()
+    );
+    std::fs::write(&path, bytes).unwrap();
+    let mut client = Client::open(&profile).unwrap();
+    let list = send(
+        &mut client,
+        json!({"action":"program","command":"install","name":"y53rh8","path":path}),
+    );
+    drop(client);
+    let mut client = Client::open(&profile).unwrap();
+    assert_eq!(
+        send(&mut client, json!({"action":"program","command":"list"})),
+        list
+    );
+    assert_eq!(
+        send(&mut client, json!({"action":"console","line":"programs"}))["output"],
+        "y53rh8"
+    );
+    let reply = send(
+        &mut client,
+        json!({"action":"console","line":"run y53rh8 'af 76d'"}),
+    );
+    assert_eq!(reply["output"], "af 76d");
+    save(
+        &mut client,
+        "task",
+        None,
+        json!({"title":"吾輩は猫である。"}),
+    );
+    let out = send(
+        &mut client,
+        json!({"action":"console","line":"tasks | run y53rh8 qx7hvb | grep 吾輩"}),
+    );
+    assert!(out["output"].as_str().unwrap().starts_with("qx7hvb"));
+    let mut other = Client::open(dir.path().join("zf8u2n.sqlite3")).unwrap();
+    assert_eq!(
+        send(&mut other, json!({"action":"program","command":"list"}))["items"],
+        json!([])
+    );
+    assert_eq!(
+        send(
+            &mut client,
+            json!({"action":"program","command":"remove","name":"y53rh8","path":list["items"][0]["hash"]})
+        )["items"],
+        json!([])
+    );
+}
+
+#[test]
+fn enabled_plugin_follows_the_profile_and_shows_its_own_columns_fields_commands_and_tools() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v3m6fb.sqlite3");
+    let mut store = Store::open(&path).unwrap();
+    let task = store.add_task_in(None, "q546rn").unwrap();
+    store
+        .create_task(
+            None,
+            &TaskDraft {
+                parent_id: Some(task.id.clone()),
+                ..TaskDraft::titled("nm7v4s")
+            },
+        )
+        .unwrap();
+    drop(store);
+    let mut client = Client::open(&path).unwrap();
+    let edit = json!({"action":"edit","kind":"task","id":task.id});
+    assert_eq!(send(&mut client, edit.clone())["plugins"], json!([]));
+    let v = json!({"id":"bundled"});
+    send(
+        &mut client,
+        json!({"action":"plugin","command":"enable","values":v}),
+    );
+    drop(client);
+    let mut client = Client::open(&path).unwrap();
+    let detail = send(&mut client, edit.clone());
+    assert_eq!(detail["plugins"][0]["actions"][0]["id"], "copy");
+    assert!(detail["plugins"][0]["fields"][0]["markdown"]
+        .as_str()
+        .unwrap()
+        .contains("0 / 1"));
+    let home = send(&mut client, json!({"action":"home"}));
+    assert!(home["tasks"].to_string().contains("0/1"));
+    let tools = send(&mut client, json!({"action":"console","line":"tools"}));
+    assert!(tools["output"]
+        .as_str()
+        .unwrap()
+        .contains("task-markdown__checklist"));
+    let line = format!("task-markdown__checklist {}", json!({"task_id":task.id}));
+    let result = send(&mut client, json!({"action":"console","line":line}));
+    assert!(result["output"].as_str().unwrap().contains("nm7v4s"));
+    let mut other = Client::open(dir.path().join("h7b2qe.sqlite3")).unwrap();
+    assert_eq!(
+        send(&mut other, json!({"action":"plugin","command":"list"}))["packages"][0]["enabled"],
+        false
+    );
+    send(
+        &mut client,
+        json!({"action":"plugin","command":"disable","values":v}),
+    );
+    assert_eq!(send(&mut client, edit)["plugins"], json!([]));
+}
+
+#[test]
+fn periodic_jobs_create_due_tasks_once_across_restarts() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a34sfe.sqlite3");
+    let mut s = Store::open(&path).unwrap();
+    let before = "2025-03-02 12:00";
+    let rule = s.create_schedule(None, "qv5k2r", None, before).unwrap();
+    s.update_schedule(
+        &rule.id,
+        &malakt_core::schedule::SchedulePatch {
+            enabled: Some(true),
+            ..Default::default()
+        },
+        before,
+    )
+    .unwrap();
+    drop(s);
+    let mut m = Client::open(&path).unwrap();
+    assert_eq!(
+        send(&mut m, json!({"action":"job","command":"settings"}))["auto"],
+        false
+    );
+    let tick = json!({"action":"job","command":"tick"});
+    assert_eq!(send(&mut m, tick.clone())["changed"], true);
+    drop(m);
+    let mut m = Client::open(&path).unwrap();
+    assert_eq!(send(&mut m, tick)["changed"], false);
+    let list = send(&mut m, json!({"action":"home"}));
+    assert!(list["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["title"] == "qv5k2r"));
+}
+
+#[test]
+fn mobile_task_and_schedule_files_use_separate_parents_and_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut client = Client::open(dir.path().join("yg2d5")).unwrap();
+    let source = dir.path().join("g3k4v.txt");
+    std::fs::write(&source, "吾輩は猫である。").unwrap();
+    for kind in ["schedule", "task"] {
+        let schedule = kind == "schedule";
+        let parent = save(&mut client, kind, None, json!({"title":"名前はまだ無い。"}));
+        let file = send(
+            &mut client,
+            json!({"action":"attach","id":parent,"path":source,"schedule":schedule}),
+        );
+        let edit = json!({"action":"edit","id":parent,"kind":kind});
+        assert_eq!(send(&mut client, edit.clone())["files"][0], file);
+        let out = dir.path().join(file["id"].as_str().unwrap());
+        send(
+            &mut client,
+            json!({"action":"copy_file","id":file["id"],"schedule":schedule,"path":out}),
+        );
+        assert_eq!(std::fs::read(out).unwrap(), std::fs::read(&source).unwrap());
+        let mut detach = json!({"op":"native","action":"detach","parent":"p6txr","id":file["id"],"schedule":schedule});
+        assert!(client.call(&detach.to_string()).contains("error"));
+        detach["parent"] = json!(parent);
+        send(&mut client, detach);
+        assert!(send(&mut client, edit)["files"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+    }
+}
+
+#[test]
+fn mobile_completion_ticket_checks_task_and_writes_the_report_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a3n76d");
+    let mut client = Client::open(&path).unwrap();
+    let task = save(
+        &mut client,
+        "task",
+        None,
+        json!({"title":"吾輩は猫である。"}),
+    );
+    let mut db = Store::open(&path).unwrap();
+    let secret = db.issue_ticket(&task, None).unwrap().secret;
+    let lookup = json!({"action":"ticket","secret":secret});
+    let preview = send(&mut client, lookup.clone());
+    assert!(!preview.to_string().contains(&secret));
+    assert_eq!(preview["title"], "吾輩は猫である。");
+    save(
+        &mut client,
+        "task",
+        Some(&task),
+        json!({"title":"名前はまだ無い。"}),
+    );
+    let mut request = json!({"op":"native","action":"ticket","secret":secret,"expected":preview["stamp"],"body":"吾輩は猫である。"});
+    let err: Value = serde_json::from_str(&client.call(&request.to_string())).unwrap();
+    assert!(err["error"].is_string());
+    assert_eq!(db.active_ticket_count(&task).unwrap(), 1);
+    request["expected"] = send(&mut client, lookup)["stamp"].clone();
+    let confirmed = send(&mut client, request.clone());
+    assert!(confirmed["id"].is_string());
+    let used: Value = serde_json::from_str(&client.call(&request.to_string())).unwrap();
+    assert!(used["error"].is_string());
+    assert_eq!(db.active_ticket_count(&task).unwrap(), 0);
+    assert_eq!(db.comments(&task).unwrap().len(), 1);
+    assert_eq!(db.task(&task).unwrap().status, Status::Completed);
+}
+
+#[test]
+fn saved_theme_edits_preserve_the_active_palette_and_require_the_original_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("g7kb3q");
+    let mut m = Client::open(&path).unwrap();
+    for name in ["kr5z8q", "t2mp7j"] {
+        save(
+            &mut m,
+            "settings",
+            None,
+            json!({"presetName":name,"Accent":"#3727AA"}),
+        );
+    }
+    let previous = send(&mut m, json!({"action":"edit","kind":"settings"}));
+    let reject = |m: &mut Client, change: Value| {
+        let mut v = previous["values"].clone();
+        for (k, x) in change.as_object().unwrap() {
+            v[k] = x.clone();
+        }
+        let req = json!({"op":"native","action":"save","kind":"settings","original":previous["values"],"values":v});
+        let answer: Value = serde_json::from_str(&m.call(&req.to_string())).unwrap();
+        assert!(answer["error"].is_string(), "{change}");
+    };
+    reject(&mut m, json!({"rename.saved-0":" t2mp7j "}));
+    reject(&mut m, json!({"rename.saved-0":""}));
+    reject(
+        &mut m,
+        json!({"rename.saved-1":previous["pages"][0]["sections"][0]["rows"][0]["choices"][0]["name"]}),
+    );
+    reject(
+        &mut m,
+        json!({"rename.saved-0":malakt_core::appearance::THEMES[0].name}),
+    );
+    reject(&mut m, json!({"remove.saved-0":"t2mp7j"}));
+    reject(&mut m, json!({"remove.saved-7":"kr5z8q"}));
+    reject(&mut m, json!({"remove.saved-0":"kr5z8q","Accent":"z8y7j3"}));
+    let before = send(&mut m, json!({"action":"home"}))["appearance"].clone();
+    save(
+        &mut m,
+        "settings",
+        None,
+        json!({"remove.saved-0":"kr5z8q","rename.saved-1":" m93vjk "}),
+    );
+    reject(&mut m, json!({"remove.saved-0":"kr5z8q"}));
+    drop(m);
+    let mut m = Client::open(&path).unwrap();
+    let updated = send(&mut m, json!({"action":"edit","kind":"settings"}));
+    let list: Vec<Value> =
+        serde_json::from_str(updated["values"]["savedThemes"].as_str().unwrap()).unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0]["name"], "m93vjk");
+    assert_eq!(list[0]["accent"], "#3727AA");
+    save(&mut m, "settings", None, json!({"remove.saved-0":"m93vjk"}));
+    assert_eq!(send(&mut m, json!({"action":"home"}))["appearance"], before);
+    assert!(Store::open(path)
+        .unwrap()
+        .setting("presets")
+        .unwrap()
+        .is_none());
+}
+
+fn acp_fixture(first: &str, second: &str) -> Vec<u8> {
+    let result = |id: u8, result: Value| json!({"jsonrpc":"2.0","id":id,"result":result});
+    let chunk = |text: &str| json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"x3b6rn","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":text}}}});
+    let frames = [
+        result(1, json!({"protocolVersion":1,"agentCapabilities":{}})),
+        result(
+            2,
+            json!({"sessionId":"x3b6rn","models":{"currentModelId":"xn3v7k","availableModels":[{"modelId":"xn3v7k","name":"xn3v7k"}]}}),
+        ),
+        chunk(first),
+        chunk(second),
+        json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"x3b6rn","update":{"sessionUpdate":"usage_update","used":73,"size":8192}}}),
+        result(4, json!({"stopReason":"end_turn"})),
+    ];
+    let mut data = String::new();
+    let mut calls = String::new();
+    for (i, msg) in frames.iter().enumerate() {
+        let bytes = format!("{msg}\n");
+        let start = 128 + i * 1024;
+        let escaped: String = bytes.bytes().map(|b| format!("\\{b:02x}")).collect();
+        data.push_str(&format!(r#"(data (i32.const {start}) "{escaped}")"#));
+        if i < 3 {
+            calls.push_str("(call $consume)(if (i32.eqz (i32.load (i32.const 16))) (then return))");
+        }
+        let cut = bytes.len() - 3;
+        calls.push_str(&format!("(call $send (i32.const {start})(i32.const {cut}))(call $send (i32.const {})(i32.const 3))",start+cut));
+    }
+    wat::parse_str(format!(r#"(module
+        (import "wasi_snapshot_preview1" "fd_read" (func $read (param i32 i32 i32 i32)(result i32)))
+        (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32)(result i32)))
+        (memory (export "memory") 1)
+        {data}
+        (func $consume
+            (i32.store (i32.const 0) (i32.const 8192))
+            (i32.store (i32.const 4) (i32.const 57344))
+            (drop (call $read (i32.const 0)(i32.const 0)(i32.const 1)(i32.const 16))))
+        (func $send (param i32 i32)
+            (i32.store (i32.const 0) (local.get 0))
+            (i32.store (i32.const 4) (local.get 1))
+            (drop (call $write (i32.const 1)(i32.const 0)(i32.const 1)(i32.const 16))))
+        (func (export "_start") {calls}))"#)).unwrap()
+}
+
+#[test]
+fn acp_stdio_checks_models_and_reopens_the_completed_bot_conversation() {
+    let dir = tempfile::tempdir().unwrap();
+    let profile = dir.path().join("nj864v.sqlite3");
+    let path = dir.path().join("dg2v5u.wasm");
+    let bytes = acp_fixture("吾輩は", "猫である。");
+    assert_eq!(
+        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &bytes),
+        include_str!("fixtures/acp.b64").trim()
+    );
+    std::fs::write(&path, bytes).unwrap();
+    let mut client = Client::open(&profile).unwrap();
+    let list = send(
+        &mut client,
+        json!({"action":"program","command":"install","name":"dg2v5u","path":path}),
+    );
+    let endpoint = format!(
+        "acp://local/dg2v5u/{}",
+        list["items"][0]["hash"].as_str().unwrap()
+    );
+    let mut v = json!({"endpoint":endpoint,"model":"default","token":""});
+    let info = send(&mut client, json!({"action":"acp","values":v}));
+    assert_eq!(
+        info,
+        json!({"models":["xn3v7k"],"current":"xn3v7k","efforts":[]})
+    );
+    let bot = save(
+        &mut client,
+        "bot",
+        None,
+        json!({"name":"c8j3yp","instructions":"n3gf7z"}),
+    );
+    let chat = send(&mut client, json!({"action":"conversation","bot":bot}));
+    v["message"] = json!("名前はまだ無い。");
+    v["include"] = json!("true");
+    let answer = send(
+        &mut client,
+        json!({"action":"ask","original":chat,"values":v}),
+    );
+    assert_eq!(answer["history"][1]["t"], "吾輩は猫である。");
+    assert_eq!(answer["acpUsage"], "コンテキスト 73 / 8192 トークン");
+    drop(client);
+    let mut client = Client::open(&profile).unwrap();
+    let reopened = send(
+        &mut client,
+        json!({"action":"conversation","bot":bot,"id":answer["id"]}),
+    );
+    assert_eq!(reopened["history"], answer["history"]);
+    assert!(reopened.get("acpUsage").is_none());
+    let again = send(
+        &mut client,
+        json!({"action":"ask","original":reopened,"values":v}),
+    );
+    assert_eq!(again["history"][3]["t"], "吾輩は猫である。");
+}
+
+#[test]
+fn acp_arrangement_uses_the_main_bot_and_requires_the_selected_module() {
+    let dir = tempfile::tempdir().unwrap();
+    let profile = dir.path().join("kj76rs.sqlite3");
+    let path = dir.path().join("zv3q4f.wasm");
+    std::fs::write(
+        &path,
+        acp_fixture(r#"{"priority":1,"#, r#""title":"吾輩は猫である。"}"#),
+    )
+    .unwrap();
+    let mut client = Client::open(&profile).unwrap();
+    let list = send(
+        &mut client,
+        json!({"action":"program","command":"install","name":"zv3q4f","path":path}),
+    );
+    let hash = list["items"][0]["hash"].as_str().unwrap();
+    let endpoint = format!("acp://local/zv3q4f/{hash}");
+    let v = json!({"endpoint":endpoint,"model":"default","token":""});
+    let bot = save(
+        &mut client,
+        "bot",
+        None,
+        json!({"name":"u4wh7m","instructions":"ry652d"}),
+    );
+    save(
+        &mut client,
+        "settings",
+        None,
+        json!({"main":bot,"AiArrange":"true"}),
+    );
+    let id = save(
+        &mut client,
+        "task",
+        None,
+        json!({"title":"名前はまだ無い。"}),
+    );
+    let request = json!({"action":"arrange","values":v,"id":id});
+    let applied = send(&mut client, request.clone());
+    assert_eq!(applied["bot"], "u4wh7m");
+    assert_eq!(applied["changed"], true);
+    let task = Store::open(&profile).unwrap().task(&id).unwrap();
+    assert_eq!(task.title, "吾輩は猫である。");
+    assert_eq!(task.priority, 1);
+    send(
+        &mut client,
+        json!({"action":"program","command":"remove","name":"zv3q4f","path":hash}),
+    );
+    std::fs::write(&path, acp_fixture("{}", " ")).unwrap();
+    send(
+        &mut client,
+        json!({"action":"program","command":"install","name":"zv3q4f","path":path}),
+    );
+    let mut retry = request;
+    retry["op"] = json!("native");
+    let reply = client.call(&retry.to_string());
+    assert!(
+        reply.contains("内容が変わりました。エージェントを選び直してください"),
+        "{reply}"
+    );
+}
+
+#[test]
+fn bot_photo_round_trips_and_clearing_it_keeps_the_other_bot_and_source() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("q3m7pf.sqlite3");
+    let png =
+        malakt_ai::picture::shrink_to(include_bytes!("../../app/assets/scenes/dusk-dark.jpg"), 96)
+            .unwrap();
+    let mut client = Client::open(&path).unwrap();
+    let first = save(
+        &mut client,
+        "bot",
+        None,
+        json!({"name":"zf7k59","instructions":"j4gs8p"}),
+    );
+    let other = save(
+        &mut client,
+        "bot",
+        None,
+        json!({"name":"ft63ut","instructions":"p68jn3"}),
+    );
+    save(
+        &mut client,
+        "bot",
+        Some(&first),
+        json!({"icon":format!("data:image/png;base64,{}",STANDARD.encode(&png)),"motion":"spin"}),
+    );
+    drop(client);
+    let mut client = Client::open(&path).unwrap();
+    let form = send(
+        &mut client,
+        json!({"action":"edit","kind":"bot","id":first}),
+    );
+    let id = form["values"]["icon"].as_str().unwrap();
+    assert!(malakt_core::icon::is_custom(id));
+    let home = send(&mut client, json!({"action":"home"}));
+    let rows = home["bots"].as_array().unwrap();
+    let selected = rows.iter().find(|b| b["id"] == first).unwrap();
+    assert_eq!(selected["motion"], "spin");
+    assert_eq!(
+        selected["badgeImage"],
+        STANDARD.encode(malakt_ai::picture::badge_png(&png).unwrap())
+    );
+    assert!(rows
+        .iter()
+        .find(|b| b["id"] == other)
+        .unwrap()
+        .get("badgeImage")
+        .is_none());
+    save(&mut client, "bot", Some(&first), json!({"icon":""}));
+    let home = send(&mut client, json!({"action":"home"}));
+    assert!(home["bots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|b| b.get("badgeImage").is_none()));
+    assert_eq!(
+        Store::open(&path).unwrap().custom_icon(id).unwrap(),
+        Some(png)
+    );
+}
+
+#[test]
+fn acp_bot_routine_and_conversation_choose_independent_pinned_agents() {
+    let dir = tempfile::tempdir().unwrap();
+    let profile = dir.path().join("z7gs4p");
+    let path = dir.path().join("ge4z7y.wasm");
+    let mut client = Client::open(&profile).unwrap();
+    let install = |client: &mut Client, name: &str, text: &str| {
+        std::fs::write(&path, acp_fixture(text, "。")).unwrap();
+        let list = send(
+            client,
+            json!({"action":"program","command":"install","name":name,"path":path}),
+        );
+        let item = list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == name)
+            .unwrap();
+        format!("acp://local/{name}/{}", item["hash"].as_str().unwrap())
+    };
+    let first = install(&mut client, "jf8tz3", "吾輩は猫である");
+    let other = install(&mut client, "w3g7cx", "名前はまだ無い");
+    let bot = save(
+        &mut client,
+        "bot",
+        None,
+        json!({"name":"v53tcp","acpAgent":other}),
+    );
+    let routine = save(
+        &mut client,
+        "routine",
+        None,
+        json!({"bot":bot,"name":"7bpg9z","prompt":"v3p8tf","acpAgent":first}),
+    );
+    let chat = send(&mut client, json!({"action":"conversation","bot":bot}));
+    let mut v =
+        json!({"endpoint":first,"token":"","model":"default","message":"h7uq4x","include":"true"});
+    let answer = send(
+        &mut client,
+        json!({"action":"ask","original":chat,"values":v}),
+    );
+    assert_eq!(answer["history"][1]["t"], "名前はまだ無い。");
+    let draft = send(
+        &mut client,
+        json!({"action":"conversation","bot":bot,"routine":routine}),
+    );
+    assert_eq!(draft["values"]["acpAgent"], first);
+    let run = send(
+        &mut client,
+        json!({"action":"ask","original":draft,"values":v}),
+    );
+    assert_eq!(run["history"][1]["t"], "吾輩は猫である。");
+    v["acpAgent"] = json!("profile");
+    let switched = send(
+        &mut client,
+        json!({"action":"ask","original":answer,"values":v}),
+    );
+    assert_eq!(switched["history"][3]["t"], "吾輩は猫である。");
+    drop(client);
+    let mut client = Client::open(&profile).unwrap();
+    let reopened = send(
+        &mut client,
+        json!({"action":"conversation","bot":bot,"id":switched["id"]}),
+    );
+    assert_eq!(reopened["values"]["acpAgent"], "profile");
+    v["acpAgent"] = json!(other);
+    let pinned = send(
+        &mut client,
+        json!({"action":"ask","original":reopened,"values":v}),
+    );
+    assert_eq!(pinned["history"][5]["t"], "名前はまだ無い。");
+    assert_eq!(pinned["values"]["acpAgent"], other);
+    let hash = other.rsplit('/').next().unwrap();
+    send(
+        &mut client,
+        json!({"action":"program","command":"remove","name":"w3g7cx","path":hash}),
+    );
+    let replacement = install(&mut client, "w3g7cx", "吾輩は猫である");
+    let request = json!({"op":"native","action":"ask","original":pinned,"values":v});
+    let failed: Value = serde_json::from_str(&client.call(&request.to_string())).unwrap();
+    assert!(failed["error"].is_string());
+    let stale = send(
+        &mut client,
+        json!({"action":"conversation","bot":bot,"id":pinned["id"]}),
+    );
+    assert_eq!(stale["history"], pinned["history"]);
+    assert_eq!(stale["values"]["acpAgent"], other);
+    v["acpAgent"] = json!(replacement);
+    let next = send(
+        &mut client,
+        json!({"action":"ask","original":stale,"values":v}),
+    );
+    assert_eq!(next["history"][7]["t"], "吾輩は猫である。");
 }

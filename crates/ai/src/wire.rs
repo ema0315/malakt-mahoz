@@ -1,18 +1,9 @@
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::files::{self, FilePart, Kind};
 use crate::provider::Effort;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Wire {
-    Messages,
-    Chat,
-    Responses,
-    Cursor,
-    Ollama,
-    Gemini,
-}
+pub use crate::provider::Wire;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Media {
@@ -55,12 +46,7 @@ pub enum Turn {
     },
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct ToolDef {
-    pub name: std::borrow::Cow<'static, str>,
-    pub description: std::borrow::Cow<'static, str>,
-    pub schema: Value,
-}
+pub use crate::api::ToolDef;
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Reply {
