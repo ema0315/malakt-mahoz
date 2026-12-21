@@ -191,12 +191,17 @@ pub fn slack_text(
     match text("error") {
         "" => {}
         "signed_out" => {
-            return Err(format!(
-                "アプリ内ブラウザで {} にログインしていません",
-                link.host
+            return Err(crate::fault(
+                "アプリ内ブラウザで Slack にログインしてください",
+                format!("アプリ内ブラウザで {} にログインしていません", link.host),
             ))
         }
-        "moved" => return Err(format!("Slack ではないページに移りました: {}", text("url"))),
+        "moved" => {
+            return Err(crate::fault(
+                "Slack ではないページに移りました",
+                text("url"),
+            ))
+        }
         "network" => return Err("Slack に接続できませんでした".into()),
         _ => return Err("Slack を読むスクリプトが失敗しました".into()),
     }
@@ -298,7 +303,7 @@ mod tests {
         let fail = |page: Value| slack_text(&link, &page, |_| String::new()).unwrap_err();
         assert_eq!(
             fail(json!({"done": true, "error": "signed_out"})),
-            "アプリ内ブラウザで t54mo7v4.slack.com にログインしていません"
+            "アプリ内ブラウザで Slack にログインしてください\nアプリ内ブラウザで t54mo7v4.slack.com にログインしていません"
         );
         assert_eq!(
             fail(json!({"done": true, "error": "network"})),
@@ -307,7 +312,7 @@ mod tests {
         let refused = json!({"ok": false, "error": "channel_not_found"}).to_string();
         assert_eq!(
             fail(json!({"done": true, "body": refused})),
-            "Slack が断りました: channel_not_found"
+            "Slack のチャンネルが見つかりません\nSlack が断りました: channel_not_found"
         );
         assert_eq!(
             fail(json!({"done": true, "body": "<html>"})),

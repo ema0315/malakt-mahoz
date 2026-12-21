@@ -2201,6 +2201,77 @@ every_place!(
     shows_a_failure_in_one_short_line_here
 );
 
+fn texts_here(
+    cx: &mut TestAppContext,
+    here: &Here,
+    id: impl Into<gpui_kit::ElementId>,
+) -> Vec<String> {
+    let cx = &mut here.cx(cx);
+    let id = id.into();
+    let pane = here.pane;
+    let mut found = Vec::new();
+    ui(cx, here.window, |window, _| {
+        found = gpui_kit::base::test_support::texts(window)
+            .into_iter()
+            .filter(|t| {
+                t.visible()
+                    && t.path().contains(&id)
+                    && pane.is_none_or(|pane| t.path().contains(&("pane", pane as usize).into()))
+            })
+            .map(|t| t.text().to_owned())
+            .collect();
+    });
+    found
+}
+
+fn shows_why_an_automatic_run_failed_here(cx: &mut TestAppContext, spot: Spot) {
+    const LINK: &str = "https://q7xk2mvp.slack.com/archives/C0123ABCD/p1700000000123456";
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.first.id.clone());
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store
+                .create_task(None, &TaskDraft::titled(LINK))
+                .unwrap();
+            cx.notify();
+        })
+    });
+    wait(cx, "吾輩は猫である", |s| {
+        !s.busy && s.runs.iter().any(|run| run.error.is_some())
+    });
+    for _ in 0..300 {
+        if found_here(cx, &here, ("ai-failed-reason", 0usize)) {
+            break;
+        }
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let row = texts_here(cx, &here, ("ai-failed-reason", 0usize));
+    assert_eq!(row.len(), 2, "{spot:?}: {row:?}");
+    assert!(row[0].starts_with("タスクの整理"), "{spot:?}: {row:?}");
+    assert_eq!(row[1], "Slack CLI が見つかりません", "{spot:?}");
+    assert!(
+        !found_here(cx, &here, ("ai-failed-detail", 0usize)),
+        "{spot:?}"
+    );
+    click_here(cx, &here, ("ai-failed", 0usize));
+    let detail = texts_here(cx, &here, ("ai-failed-detail", 0usize)).join("\n");
+    assert!(detail.contains(LINK), "{spot:?}: {detail}");
+    assert!(
+        detail.contains("Slack CLI が見つかりません"),
+        "{spot:?}: {detail}"
+    );
+    click_here(cx, &here, ("ai-failed", 0usize));
+    assert!(
+        !found_here(cx, &here, ("ai-failed-detail", 0usize)),
+        "{spot:?}"
+    );
+}
+every_place!(
+    every_place_shows_why_an_automatic_run_failed,
+    shows_why_an_automatic_run_failed_here
+);
+
 fn sends_the_words_said_here_to_another_bot_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.a.id.clone());

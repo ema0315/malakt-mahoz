@@ -137,6 +137,7 @@ const BOT_SETTING: &str = "ai.bot";
 const BOT_AI_SETTING: &str = "ai.bot.ai";
 const ROUTINE_AI_SETTING: &str = "ai.routine.ai";
 const RUNS_SETTING: &str = "ai.runs";
+const RUN_LOG_LINES: usize = 40;
 const MAX_TITLE_CHARS: usize = 40;
 
 pub const CHECK_IN_PROMPT: &str = "毎日の声かけの時間です。今日と明日が期限のタスク、期限を過ぎたタスク、\
@@ -936,6 +937,7 @@ pub struct Run {
     pub tasks: Vec<(String, SharedString)>,
     pub at: i64,
     pub error: Option<SharedString>,
+    pub detail: SharedString,
     pub seen: bool,
     pub items: Vec<Item>,
 }
@@ -1461,13 +1463,29 @@ const SLACK_CLI_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 
 const SLACK_CLI_RETRY: std::time::Duration = std::time::Duration::from_secs(600);
 
-const SLACK_AUTH_ERRORS: &[&str] = &[
-    "not_authed",
-    "invalid_auth",
-    "token_revoked",
-    "token_expired",
-    "account_inactive",
-];
+const SLACK_TIMED_OUT: &str = "Slack の読み取りが時間切れになりました";
+const SLACK_CLI_MISSING: &str = "Slack CLI が見つかりません";
+const SHELL_COMMAND_NOT_FOUND: i32 = 127;
+
+fn slack_cli_failure(link: &slack::Link, output: &Output) -> String {
+    let refused = link
+        .format_response(&output.stdout, |_| String::new())
+        .err()
+        .filter(|why| why.contains("Slack が断りました"));
+    let headline = match (&refused, output.code) {
+        (Some(why), _) => malakt_ai::brief(why),
+        (None, Some(SHELL_COMMAND_NOT_FOUND)) => SLACK_CLI_MISSING,
+        _ => "Slack CLI が失敗しました",
+    };
+    malakt_ai::fault(
+        headline,
+        format!(
+            "終了コード {}\n{}",
+            output.code.map_or("なし".to_owned(), |c| c.to_string()),
+            clip_tail(output.all.trim(), 1000)
+        ),
+    )
+}
 
 fn read_login(specs: &[Spec]) -> Option<String> {
     specs
@@ -2013,6 +2031,7 @@ pub struct Session {
     auto_kind: RunKind,
     auto_tasks: Vec<(String, SharedString)>,
     auto_error: Option<SharedString>,
+    auto_shell: usize,
     pub runs: Vec<Run>,
     runs_dirty: bool,
     remote: Option<String>,
@@ -2058,6 +2077,7 @@ struct Conv {
     auto_kind: RunKind,
     auto_tasks: Vec<(String, SharedString)>,
     auto_error: Option<SharedString>,
+    auto_shell: usize,
     arranging: Vec<String>,
     tracking: Vec<String>,
     queued: Vec<Queued>,
@@ -2110,6 +2130,7 @@ impl Conv {
             auto_kind: RunKind::Arrange,
             auto_tasks: Vec::new(),
             auto_error: None,
+            auto_shell: 0,
             arranging: Vec::new(),
             tracking: Vec::new(),
             queued: Vec::new(),
@@ -2715,6 +2736,7 @@ impl Session {
                         .collect(),
                     at: v["at"].as_i64().unwrap_or(0),
                     error: v["error"].as_str().map(|e| e.to_owned().into()),
+                    detail: v["detail"].as_str().unwrap_or_default().to_owned().into(),
                     seen: v["seen"].as_bool().unwrap_or(true),
                     items: v["items"]
                         .as_array()
@@ -2948,6 +2970,7 @@ impl Session {
             auto_kind: RunKind::Arrange,
             auto_tasks: Vec::new(),
             auto_error: None,
+            auto_shell: 0,
             runs,
             runs_dirty: false,
             remote: None,
@@ -3117,6 +3140,7 @@ impl Session {
                         }).collect::<Vec<_>>(),
                         "at": run.at,
                         "error": run.error,
+                        "detail": run.detail,
                         "seen": run.seen,
                         "items": run.items.iter().map(item_json).collect::<Vec<_>>(),
                     })
@@ -5622,6 +5646,18 @@ impl Session {
         self.auto_kind = kind;
         self.auto_tasks = tasks;
         self.auto_error = None;
+        self.auto_shell = self.shell_dropped + self.shell.len();
+    }
+
+    fn auto_log(&self) -> String {
+        let start = self.auto_shell.saturating_sub(self.shell_dropped);
+        let lines = self.shell.get(start..).unwrap_or_default();
+        let skip = lines.len().saturating_sub(RUN_LOG_LINES);
+        lines[skip..]
+            .iter()
+            .map(|line| line.text.as_ref())
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     fn end_auto(&mut self) {
@@ -5651,13 +5687,23 @@ impl Session {
         if items.is_empty() && error.is_none() && tasks.is_empty() {
             return;
         }
+        let detail = match &error {
+            Some(error) => [error.to_string(), self.auto_log()]
+                .into_iter()
+                .filter(|part| !part.trim().is_empty())
+                .collect::<Vec<_>>()
+                .join("\n\n")
+                .into(),
+            None => SharedString::default(),
+        };
         self.runs.push(Run {
             id: malakt_core::new_id(),
             kind: self.auto_kind,
             tasks,
             at: malakt_core::now_ms(),
             seen: error.is_none(),
-            error,
+            error: error.as_deref().map(brief_note),
+            detail,
             items,
         });
         self.runs_dirty = true;
@@ -6649,17 +6695,19 @@ impl Session {
             let result = Self::arrange_run(&this, tasks, cx).await;
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok(notes) => {
-                        if !notes.is_empty() {
-                            let all: Vec<&str> = notes.iter().map(|(_, n)| n.as_ref()).collect();
-                            this.auto_error = Some(all.join("\n").into());
+                    Ok(misses) => {
+                        if !misses.is_empty() {
+                            let all: Vec<&str> =
+                                misses.iter().map(|(_, _, why)| why.as_str()).collect();
+                            this.auto_error = Some(all.join("\n\n").into());
                         }
-                        this.arrange_notes.extend(notes)
+                        this.arrange_notes
+                            .extend(misses.into_iter().map(|(task, note, _)| (task, note)))
                     }
                     Err(error) => {
-                        let note =
-                            brief_note(&format!("AI がタスクを整えられませんでした: {error}"));
-                        this.auto_error = Some(note.clone());
+                        let full = format!("AI がタスクを整えられませんでした: {error}");
+                        let note = brief_note(&full);
+                        this.auto_error = Some(full.into());
                         this.items.push(Item::Error(note.clone()));
                         for id in ids {
                             this.arrange_notes.insert(id, note.clone());
@@ -6678,7 +6726,7 @@ impl Session {
         this: &Live,
         tasks: Vec<NewTask>,
         cx: &mut AsyncApp,
-    ) -> Result<Vec<(String, SharedString)>, String> {
+    ) -> Result<Vec<(String, SharedString, String)>, String> {
         let (config, place) = this
             .read_with(cx, |s, _| (s.config.clone(), s.place.clone()))
             .map_err(gone)?;
@@ -6733,7 +6781,18 @@ impl Session {
                             cx.notify();
                         })
                         .map_err(gone)?;
-                        notes.push((task.id.clone(), note));
+                        notes.push((
+                            task.id.clone(),
+                            note,
+                            malakt_ai::fault(
+                                malakt_ai::brief(&error),
+                                [url.as_str()]
+                                    .into_iter()
+                                    .chain(error.lines().skip(1))
+                                    .collect::<Vec<_>>()
+                                    .join("\n"),
+                            ),
+                        ));
                     }
                 }
             }
@@ -7256,10 +7315,9 @@ impl Session {
             let result = Self::track_run(&this, tasks, cx).await;
             let _ = this.update(cx, |this, cx| {
                 if let Err(error) = result {
-                    let note = brief_note(&format!(
-                        "AI がコメントからタスクを更新できませんでした: {error}"
-                    ));
-                    this.auto_error = Some(note.clone());
+                    let full = format!("AI がコメントからタスクを更新できませんでした: {error}");
+                    let note = brief_note(&full);
+                    this.auto_error = Some(full.into());
                     this.items.push(Item::Error(note.clone()));
                     for id in ids {
                         this.track_notes.insert(id, note.clone());
@@ -7534,11 +7592,12 @@ impl Session {
     }
 
     fn catch_failed(&mut self, job: &malakt_core::catch::CatchJob, error: String) {
-        let note = brief_note(&format!(
+        let full = format!(
             "外部通知のルール「{}」（{}）: {error}",
             job.rule, job.caught.app
-        ));
-        self.auto_error = Some(note.clone());
+        );
+        let note = brief_note(&full);
+        self.auto_error = Some(full.into());
         self.items.push(Item::Error(note));
     }
 
@@ -7656,8 +7715,9 @@ impl Session {
         error: String,
         cx: &mut Context<Self>,
     ) {
-        let note = brief_note(&format!("「{}」の定期実行: {error}", job.title));
-        self.auto_error = Some(note.clone());
+        let full = format!("「{}」の定期実行: {error}", job.title);
+        let note = brief_note(&full);
+        self.auto_error = Some(full.into());
         self.items.push(Item::Error(note));
         if let Err(e) = self.db.update(cx, |db, _| {
             db.store.fail_repeat_ai(&job.task_id, &job.prompt)
@@ -8042,8 +8102,9 @@ impl Session {
                         this.watch_status = Some(
                             format!("{} のチェックに失敗しました: {error}", now_label()).into(),
                         );
-                        let note = brief_note(&format!("定期チェック: {error}"));
-                        this.auto_error = Some(note.clone());
+                        let full = format!("定期チェック: {error}");
+                        let note = brief_note(&full);
+                        this.auto_error = Some(full.into());
                         this.items.push(Item::Error(note));
                     }
                 }
@@ -9676,6 +9737,7 @@ impl Session {
             auto_kind,
             auto_tasks,
             auto_error,
+            auto_shell,
             arranging,
             tracking,
             queued,
@@ -13193,14 +13255,7 @@ impl Session {
             })
             .map_err(gone)?;
         if only_browser {
-            let read = crate::browser::read_hidden(malakt_ai::page::slack(link), cx).await;
-            return read
-                .and_then(|page| {
-                    malakt_ai::page::slack_text(link, &page, |secs| {
-                        malakt_core::view::format_datetime(secs.saturating_mul(1000))
-                    })
-                })
-                .map_err(|e| format!("アプリ内ブラウザで読めませんでした: {e}"));
+            return Self::read_slack_in_browser(link, cx).await;
         }
         let failed = match down {
             Some((_, why)) => why,
@@ -13217,13 +13272,31 @@ impl Session {
         if !Self::reads_in_browser(this, "Slack CLI", cx)? {
             return Err(failed);
         }
-        let read = crate::browser::read_hidden(malakt_ai::page::slack(link), cx).await;
-        read.and_then(|page| {
-            malakt_ai::page::slack_text(link, &page, |secs| {
-                malakt_core::view::format_datetime(secs.saturating_mul(1000))
-            })
+        Self::read_slack_in_browser(link, cx).await.map_err(|e| {
+            malakt_ai::fault(
+                malakt_ai::brief(&e),
+                format!("{failed}\nアプリ内ブラウザでも読めませんでした: {e}"),
+            )
         })
-        .map_err(|e| format!("{failed}\nアプリ内ブラウザでも読めませんでした: {e}"))
+    }
+
+    async fn read_slack_in_browser(
+        link: &slack::Link,
+        cx: &mut AsyncApp,
+    ) -> Result<String, String> {
+        let page = crate::browser::read_hidden(malakt_ai::page::slack(link), cx)
+            .await
+            .map_err(|e| {
+                let headline = if crate::browser::reader_timed_out(&e) {
+                    SLACK_TIMED_OUT
+                } else {
+                    "アプリ内ブラウザで Slack を開けませんでした"
+                };
+                malakt_ai::fault(headline, e)
+            })?;
+        malakt_ai::page::slack_text(link, &page, |secs| {
+            malakt_core::view::format_datetime(secs.saturating_mul(1000))
+        })
     }
 
     async fn fetch_github(
@@ -13481,43 +13554,36 @@ impl Session {
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
                     Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {
                         return Err((
-                            format!(
-                                "Slack CLI が {} 秒たっても終わらなかったので止めました",
-                                config.slack_wait.as_secs()
+                            malakt_ai::fault(
+                                SLACK_TIMED_OUT,
+                                format!(
+                                    "Slack CLI が {} 秒たっても終わらなかったので止めました",
+                                    config.slack_wait.as_secs()
+                                ),
                             ),
                             true,
                         ))
                     }
                     Err(e) => {
                         return Err((
-                            malakt_ai::fault("Slack CLI を起動できませんでした。", e),
+                            malakt_ai::fault("Slack CLI を起動できませんでした", e),
                             true,
                         ))
                     }
                 };
             if output.code != Some(0) {
-                return Err((
-                    malakt_ai::fault(
-                        "Slack CLI が失敗しました。",
-                        format!(
-                            "終了コード {}\n{}",
-                            output.code.map_or("なし".to_owned(), |c| c.to_string()),
-                            clip_tail(output.all.trim(), 1000)
-                        ),
-                    ),
-                    true,
-                ));
+                return Err((slack_cli_failure(link, &output), true));
             }
             return link
                 .format_response(&output.stdout, |secs| {
                     malakt_core::view::format_datetime(secs.saturating_mul(1000))
                 })
                 .map_err(|why| {
-                    let unusable = SLACK_AUTH_ERRORS.iter().any(|e| why.ends_with(e));
+                    let unusable = slack::AUTH_ERRORS.iter().any(|e| why.ends_with(e));
                     (why, unusable)
                 });
         }
-        Err(("Slack CLI（slack-cli）が見つかりませんでした".into(), true))
+        Err((SLACK_CLI_MISSING.into(), true))
     }
 
     async fn fetch_github_cli(

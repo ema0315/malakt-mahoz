@@ -6586,7 +6586,7 @@ impl MainView {
                                     .child(run.kind.label())
                                     .child(malakt_core::view::format_relative(run.at, now)),
                             )
-                            .child(crate::ai_view::run_details(run, &theme))
+                            .child(crate::ai_view::run_details(run, &theme, cx))
                             .test_support(),
                     );
                 }

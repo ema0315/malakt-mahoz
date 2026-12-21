@@ -366,6 +366,7 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
                 "missing" => vec![missing],
                 "hang" => vec![Spec::shell("sleep 30")],
                 "not_authed" => vec![echo(r#"{"ok":false,"error":"not_authed"}"#.into(), 1)],
+                "gone" => vec![Spec::shell("echo q7xk2mvp; exit 127")],
                 "slow" => vec![Spec::shell("sleep 120")],
                 _ => vec![
                     missing,
@@ -3292,6 +3293,35 @@ fn a_task_whose_slack_link_cannot_be_read_is_left_alone(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
+fn a_failed_slack_read_says_why_and_keeps_what_ran(cx: &mut TestAppContext) {
+    const URL: &str = "https://v45vilpg.slack.com/archives/C0123ABCD/p1700000000123456";
+    for (state, reason, ran) in [
+        ("missing", "Slack CLI が見つかりません", URL),
+        (
+            "not_authed",
+            "Slack にサインインし直してください",
+            "終了コード 1",
+        ),
+        ("hang", "Slack の読み取りが時間切れになりました", "sleep 30"),
+        ("gone", "Slack CLI が見つかりません", "終了コード 127"),
+    ] {
+        let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
+        *world.slack.lock().unwrap() = state.into();
+        let task = new_task(cx, URL);
+        wait(cx, "人間という", |s| {
+            !s.busy && s.runs.iter().any(|run| run.error.is_some())
+        });
+        let run = read(cx, |s| s.runs_for(&task)[0].clone());
+        assert_eq!(run.error.as_deref(), Some(reason), "{state}");
+        assert!(run.detail.contains(URL), "{state}: {}", run.detail);
+        assert!(run.detail.contains(ran), "{state}: {}", run.detail);
+        cx.run_until_parked();
+        let saved: Value = serde_json::from_str(&setting(cx, "ai.runs").unwrap()).unwrap();
+        assert_eq!(saved[0]["detail"], json!(run.detail.to_string()), "{state}");
+    }
+}
+
+#[gpui_kit::test]
 fn a_slack_cli_that_does_not_finish_is_stopped(cx: &mut TestAppContext) {
     const URL: &str = "https://v45vilpg.slack.com/archives/C0123ABCD/p1700000000123456";
     let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
@@ -3960,6 +3990,9 @@ fn a_failed_run_stays_until_it_is_dismissed(cx: &mut TestAppContext) {
     assert!(read(cx, |s| s.items.is_empty()));
     assert!(visible(cx, window, ("ai-failed", 0usize)));
     click(cx, window, ("ai-failed", 0usize));
+    assert!(visible(cx, window, ("ai-failed-detail", 0usize)));
+    cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), None));
+    click(cx, window, ("ai-failed-task", 0usize));
     cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(task.as_str())));
     click(cx, window, ("ai-failed-dismiss", 0usize));
     assert!(!found(cx, window, "ai-tray"));
@@ -15183,6 +15216,88 @@ fn a_parallel_chat_whose_chat_was_deleted_opens_from_its_row(cx: &mut TestAppCon
     click(cx, window, ("ai-parallel", 0usize));
     assert!(read(cx, |s| s.parallel.is_empty()));
     assert_eq!(read(cx, |s| s.chat_id().to_owned()), chat);
+}
+
+fn texts_in(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    id: impl Into<gpui_kit::ElementId>,
+) -> Vec<String> {
+    let id = id.into();
+    let mut found = Vec::new();
+    ui(cx, window, |window, _| {
+        found = gpui_kit::base::test_support::texts(window)
+            .into_iter()
+            .filter(|t| t.visible() && t.path().contains(&id))
+            .map(|t| t.text().to_owned())
+            .collect();
+    });
+    found
+}
+
+fn height_of(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    id: impl Into<gpui_kit::ElementId>,
+) -> gpui_kit::Pixels {
+    let mut height = gpui_kit::px(0.);
+    ui(cx, window, |window, _| {
+        height = window.find(id).bounds().size.height
+    });
+    height
+}
+
+#[gpui_kit::test]
+fn a_failed_parallel_chat_says_why_on_its_row(cx: &mut TestAppContext) {
+    let (world, window, pane) = busy_chat(cx);
+    world.route("CONTINUE");
+    say(cx, window, &pane, "吾輩は猫である");
+    wait(cx, "名前はまだ無い", |s| s.queued.len() == 1);
+    let ix = user_at(cx, "吾輩は猫である").unwrap();
+    let origin = read(cx, |s| s.chat_id().to_owned());
+    world.fail("どこで生れたか\nq7xk2mvp");
+    let shared = session(cx);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(("ai-waiting-parallel", ix), cx);
+        shared.update(cx, |s, cx| s.delete_chat(&origin, cx));
+    })
+    .unwrap();
+    wait(cx, "とんと見当がつかぬ", |s| {
+        s.parallel.len() == 1 && s.parallel[0].done
+    });
+    let row = texts_in(cx, window, ("ai-parallel-reason", 0usize));
+    assert_eq!(row.len(), 2, "{row:?}");
+    assert!(row[0].starts_with("並列: "), "{row:?}");
+    assert_eq!(row[1], "どこで生れたか");
+}
+
+#[gpui_kit::test]
+fn a_long_reason_wraps_and_shows_only_its_first_line(cx: &mut TestAppContext) {
+    let (world, window, _view, _pane) = chat(cx, "k");
+    world.fail("名前はまだ無い");
+    new_task(cx, "吾輩は猫である");
+    wait(cx, "名前はまだ無い", |s| {
+        !s.busy && !s.runs.is_empty()
+    });
+    let set = |cx: &mut TestAppContext, error: String| {
+        let shared = session(cx);
+        cx.update(|cx| {
+            shared.update(cx, |s, cx| {
+                s.runs[0].error = Some(error.into());
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+    };
+    let row = ("ai-failed-reason", 0usize);
+    set(cx, "名前はまだ無い".into());
+    let short = height_of(cx, window, row);
+    set(cx, "名前はまだ無い\nq7xk2mvp".into());
+    assert_eq!(height_of(cx, window, row), short);
+    assert_eq!(texts_in(cx, window, row)[1], "名前はまだ無い");
+    set(cx, "吾輩は猫である。名前はまだ無い。".repeat(6));
+    assert!(height_of(cx, window, row) > short);
 }
 
 #[cfg(unix)]
