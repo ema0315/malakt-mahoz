@@ -13,6 +13,17 @@ pub const CURSOR_PAGE: &str = "https://cursor.com/dashboard?tab=usage";
 pub const GO_PAGE: &str = "https://opencode.ai";
 pub const GO_USAGE_URL: &str = "https://opencode.ai/inference/go/v1/usage";
 pub const CURSOR_API: &str = "https://api2.cursor.sh";
+pub const CLAUDE_PAGE: &str = "https://claude.ai/settings/usage";
+pub const CLAUDE_USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
+pub const CLAUDE_BETA: &str = "oauth-2025-04-20";
+pub const GROK_PAGE: &str = "https://grok.com";
+pub const GROK_USAGE_URL: &str = "https://cli-chat-proxy.grok.com/v1/billing?format=credits";
+pub const CLAUDE_KEYCHAIN: [&str; 4] = [
+    "find-generic-password",
+    "-s",
+    "Claude Code-credentials",
+    "-w",
+];
 
 pub type PostDyn<'a> =
     dyn Fn(&str, &[(&'static str, String)], &Value) -> Result<Value, String> + 'a;
@@ -536,6 +547,227 @@ pub fn opencode_go(key: &str, get: &GetDyn<'_>) -> Result<Meter, String> {
     go_meter(&value)
 }
 
+pub fn claude_token(credentials: &str, now_ms: i64) -> Result<(String, Option<String>), String> {
+    let value: Value = serde_json::from_str(credentials.trim())
+        .map_err(|_| "Claude Code のサインインの情報を読めませんでした".to_owned())?;
+    let oauth = &value["claudeAiOauth"];
+    let token = oauth["accessToken"]
+        .as_str()
+        .filter(|t| !t.is_empty())
+        .ok_or("Claude Code が Claude のアカウントでサインインしていません")?;
+    if oauth["expiresAt"].as_i64().is_some_and(|at| at <= now_ms) {
+        return Err(
+            "Claude Code のサインインの期限が切れています。Claude Code を一度開いてください".into(),
+        );
+    }
+    let plan = oauth["subscriptionType"].as_str().map(plan_name);
+    Ok((token.to_owned(), plan))
+}
+
+pub fn claude_meter(usage: &Value, plan: Option<String>) -> Result<Meter, String> {
+    let windows = [
+        ("five_hour", window_label(300)),
+        ("seven_day", window_label(10080)),
+        ("seven_day_opus", format!("{} Opus", window_label(10080))),
+        (
+            "seven_day_sonnet",
+            format!("{} Sonnet", window_label(10080)),
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(key, label)| {
+        let w = usage.get(key).filter(|w| w.is_object())?;
+        Some(Window {
+            label,
+            percent: number(&w["utilization"])?,
+            resets_at: w["resets_at"].as_str().and_then(parse_time),
+        })
+    })
+    .collect::<Vec<_>>();
+    if windows.is_empty() {
+        return Err("Claude の返事に使用量の枠がありません".into());
+    }
+    Ok(Meter {
+        service: "Claude".into(),
+        plan,
+        windows,
+        spend: None,
+        page: CLAUDE_PAGE.into(),
+    })
+}
+
+pub fn claude_code(credentials: &str, now_ms: i64, get: &GetDyn<'_>) -> Result<Meter, String> {
+    let (token, plan) = claude_token(credentials, now_ms)?;
+    let text = get(
+        CLAUDE_USAGE_URL,
+        &[
+            ("authorization", format!("Bearer {token}")),
+            ("anthropic-beta", CLAUDE_BETA.to_owned()),
+        ],
+    )
+    .map_err(|e| {
+        if key_rejected(&e) {
+            "Claude Code のサインインが無効です。Claude Code を一度開いてください".to_owned()
+        } else {
+            "Claude の使用量を読めません".to_owned()
+        }
+    })?;
+    let value: Value = serde_json::from_str(&text)
+        .map_err(|_| "Claude の使用量の返事を読めませんでした".to_owned())?;
+    claude_meter(&value, plan)
+}
+
+pub struct SignIn {
+    pub env: &'static str,
+    pub dir: &'static str,
+    pub file: &'static str,
+    pub name: &'static str,
+}
+
+pub const CLAUDE_SIGN_IN: SignIn = SignIn {
+    env: "CLAUDE_CONFIG_DIR",
+    dir: ".claude",
+    file: ".credentials.json",
+    name: "Claude Code",
+};
+
+pub const GROK_SIGN_IN: SignIn = SignIn {
+    env: "GROK_HOME",
+    dir: ".grok",
+    file: "auth.json",
+    name: "Grok Build",
+};
+
+impl SignIn {
+    pub fn command(&self) -> String {
+        format!(
+            "cat \"${{{}:-$HOME/{}}}/{}\"",
+            self.env, self.dir, self.file
+        )
+    }
+
+    pub fn read(&self, shell: &crate::shell::Shell) -> Result<String, String> {
+        let place = shell.label();
+        let missing = || {
+            format!(
+                "{} がサインインしていません。{} を開いてサインインしてください",
+                self.name, self.name
+            )
+        };
+        if shell.is_wsl() {
+            return match crate::shell::run(&shell.spec(&self.command())) {
+                Ok((Some(0), out, _)) => Ok(out),
+                Ok(_) => Err(format!("{place} の{}", missing())),
+                Err(e) => Err(crate::fault(&format!("{place} を起動できません"), e)),
+            };
+        }
+        if cfg!(target_os = "macos") && self.env == CLAUDE_SIGN_IN.env {
+            let spec = crate::shell::Spec::direct(
+                "security",
+                CLAUDE_KEYCHAIN.iter().map(|a| (*a).to_owned()).collect(),
+            );
+            if let Ok((Some(0), out, _)) = crate::shell::run(&spec) {
+                return Ok(out);
+            }
+        }
+        let dir = std::env::var_os(self.env)
+            .map(std::path::PathBuf::from)
+            .or_else(|| dirs::home_dir().map(|home| home.join(self.dir)))
+            .ok_or("ホームのフォルダーが見つかりません")?;
+        std::fs::read_to_string(dir.join(self.file)).map_err(|_| missing())
+    }
+}
+
+fn seconds_of(value: &Value) -> Option<i64> {
+    match value {
+        Value::String(text) => text.trim().parse::<i64>().ok().or_else(|| parse_time(text)),
+        value => value.as_i64(),
+    }
+    .map(|n| if n > 100_000_000_000 { n / 1000 } else { n })
+}
+
+pub fn grok_token(credentials: &str, now: i64) -> Result<String, String> {
+    let value: Value = serde_json::from_str(credentials.trim())
+        .map_err(|_| "Grok Build のサインインの情報を読めませんでした".to_owned())?;
+    let entries: Vec<(&str, Option<i64>)> = value
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(_, entry)| {
+            let key = entry["key"].as_str().filter(|k| !k.is_empty())?;
+            Some((key, seconds_of(&entry["expires_at"])))
+        })
+        .collect();
+    if entries.is_empty() {
+        return Err(
+            "Grok Build がサインインしていません。Grok Build を開いてサインインしてください".into(),
+        );
+    }
+    entries
+        .iter()
+        .find(|(_, at)| at.is_none_or(|at| at > now))
+        .map(|(key, _)| (*key).to_owned())
+        .ok_or_else(|| {
+            "Grok Build のサインインの期限が切れています。Grok Build を一度開いてください".into()
+        })
+}
+
+pub fn grok_meter(billing: &Value) -> Result<Meter, String> {
+    let config = billing
+        .get("config")
+        .filter(|c| c.is_object())
+        .unwrap_or(billing);
+    let product = config["productUsage"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|p| p["product"] == "GrokBuild")
+        .and_then(|p| number(&p["usagePercent"]));
+    let percent = product
+        .or_else(|| number(&config["creditUsagePercent"]))
+        .ok_or("Grok Build の返事に使用量の枠がありません")?;
+    let weekly = config["currentPeriod"]["type"] == "USAGE_PERIOD_TYPE_WEEKLY";
+    let resets_at = seconds_of(&config["currentPeriod"]["end"])
+        .or_else(|| seconds_of(&config["billingPeriodEnd"]));
+    Ok(Meter {
+        service: "Grok".into(),
+        plan: None,
+        windows: vec![Window {
+            label: if weekly {
+                window_label(10080)
+            } else {
+                "上限".into()
+            },
+            percent: percent.clamp(0., 100.),
+            resets_at,
+        }],
+        spend: None,
+        page: GROK_PAGE.into(),
+    })
+}
+
+pub fn grok_build(credentials: &str, now: i64, get: &GetDyn<'_>) -> Result<Meter, String> {
+    let token = grok_token(credentials, now)?;
+    let text = get(
+        GROK_USAGE_URL,
+        &[
+            ("authorization", format!("Bearer {token}")),
+            ("accept", "application/json".to_owned()),
+            ("x-grok-client-mode", "cli".to_owned()),
+        ],
+    )
+    .map_err(|e| {
+        if key_rejected(&e) {
+            "Grok Build のサインインが無効です。Grok Build を一度開いてください".to_owned()
+        } else {
+            "Grok の使用量を読めません".to_owned()
+        }
+    })?;
+    let value: Value = serde_json::from_str(&text)
+        .map_err(|_| "Grok の使用量の返事を読めませんでした".to_owned())?;
+    grok_meter(&value)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -905,6 +1137,111 @@ mod tests {
         assert_eq!(
             meter.windows[0].resets_at,
             parse_time("2026-12-09T15:10:00Z")
+        );
+    }
+
+    #[test]
+    fn claude_code_reads_its_plan_windows_with_its_sign_in() {
+        let credentials = json!({"claudeAiOauth": {
+            "accessToken": "q7xk2mvp", "refreshToken": "h3nd8wzr",
+            "expiresAt": 2_000, "subscriptionType": "max"
+        }})
+        .to_string();
+        let body = json!({
+            "five_hour": {"utilization": 12.0, "resets_at": "2026-12-14T09:00:00Z"},
+            "seven_day": {"utilization": 40, "resets_at": null},
+            "seven_day_opus": null,
+            "seven_day_sonnet": {"utilization": 5.5, "resets_at": "2026-12-14T09:00:00Z"}
+        });
+        let get = move |url: &str, headers: &[(&'static str, String)]| {
+            assert_eq!(url, CLAUDE_USAGE_URL);
+            assert_eq!(
+                headers,
+                [
+                    ("authorization", "Bearer q7xk2mvp".to_owned()),
+                    ("anthropic-beta", CLAUDE_BETA.to_owned())
+                ]
+            );
+            Ok(body.to_string())
+        };
+        let meter = claude_code(&credentials, 1_000, &get).unwrap();
+        assert_eq!(meter.service, "Claude");
+        assert_eq!(meter.plan.as_deref(), Some("Max"));
+        assert_eq!(meter.page, CLAUDE_PAGE);
+        assert_eq!(
+            meter.windows,
+            [
+                Window {
+                    label: "5 時間".into(),
+                    percent: 12.0,
+                    resets_at: Some(1_797_238_800)
+                },
+                Window {
+                    label: "週間".into(),
+                    percent: 40.0,
+                    resets_at: None
+                },
+                Window {
+                    label: "週間 Sonnet".into(),
+                    percent: 5.5,
+                    resets_at: Some(1_797_238_800)
+                },
+            ]
+        );
+        assert_eq!(
+            claude_code(&credentials, 3_000, &get).unwrap_err(),
+            "Claude Code のサインインの期限が切れています。Claude Code を一度開いてください"
+        );
+        let refused = |_: &str, _: &[(&'static str, String)]| Err("拒否（401）".to_owned());
+        assert_eq!(
+            claude_code(&credentials, 1_000, &refused).unwrap_err(),
+            "Claude Code のサインインが無効です。Claude Code を一度開いてください"
+        );
+    }
+
+    #[test]
+    fn grok_build_reads_its_weekly_window_with_its_sign_in() {
+        let credentials = json!({
+            "q7xk2mvp": {"key": "old", "expires_at": "1970-01-01T00:00:10Z"},
+            "h3nd8wzr": {"key": "q7xk2mvp-grok", "expires_at": 5_000_000}
+        })
+        .to_string();
+        let body = json!({"config": {
+            "creditUsagePercent": 80,
+            "productUsage": [{"product": "Grok", "usagePercent": 10},
+                             {"product": "GrokBuild", "usagePercent": 35.5}],
+            "currentPeriod": {"type": "USAGE_PERIOD_TYPE_WEEKLY", "end": "2026-12-14T09:00:00Z"}
+        }});
+        let get = move |url: &str, headers: &[(&'static str, String)]| {
+            assert_eq!(url, GROK_USAGE_URL);
+            assert_eq!(
+                headers[0],
+                ("authorization", "Bearer q7xk2mvp-grok".to_owned())
+            );
+            assert_eq!(headers[2], ("x-grok-client-mode", "cli".to_owned()));
+            Ok(body.to_string())
+        };
+        let meter = grok_build(&credentials, 100, &get).unwrap();
+        assert_eq!(meter.service, "Grok");
+        assert_eq!(
+            meter.windows,
+            [Window {
+                label: "週間".into(),
+                percent: 35.5,
+                resets_at: Some(1_797_238_800)
+            }]
+        );
+        assert_eq!(
+            grok_build(&credentials, 6_000_000, &get).unwrap_err(),
+            "Grok Build のサインインの期限が切れています。Grok Build を一度開いてください"
+        );
+        assert_eq!(
+            GROK_SIGN_IN.command(),
+            "cat \"${GROK_HOME:-$HOME/.grok}/auth.json\""
+        );
+        assert_eq!(
+            CLAUDE_SIGN_IN.command(),
+            "cat \"${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.credentials.json\""
         );
     }
 }

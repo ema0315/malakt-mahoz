@@ -147,7 +147,7 @@ impl Compat {
         },
     ];
 
-    pub const AGENTS: [Compat; 9] = [
+    pub const AGENTS: [Compat; 10] = [
         Compat::agent(
             "acp-claude",
             "Claude Code (ACP)",
@@ -161,6 +161,11 @@ impl Compat {
         Compat::agent("acp-gemini", "Gemini CLI (ACP)", "gemini --acp"),
         Compat::agent("acp-copilot", "GitHub Copilot (ACP)", "copilot --acp"),
         Compat::agent("acp-cursor", "Cursor (ACP)", "cursor-agent acp"),
+        Compat::agent(
+            "acp-grok",
+            "Grok Build (ACP)",
+            "npx -y @xai-official/grok agent stdio",
+        ),
         Compat::agent("acp-opencode", "OpenCode (ACP)", "opencode acp"),
         Compat::agent("acp-goose", "goose (ACP)", "goose acp"),
         Compat::agent("acp-qwen", "Qwen Code (ACP)", "qwen --acp"),
@@ -295,7 +300,7 @@ impl<'de> serde::Deserialize<'de> for Provider {
 }
 
 impl Provider {
-    pub const ALL: [Provider; 22] = [
+    pub const ALL: [Provider; 23] = [
         Provider::Claude,
         Provider::ChatGpt,
         Provider::OpenAi,
@@ -318,6 +323,7 @@ impl Provider {
         Provider::Compat(&Compat::AGENTS[6]),
         Provider::Compat(&Compat::AGENTS[7]),
         Provider::Compat(&Compat::AGENTS[8]),
+        Provider::Compat(&Compat::AGENTS[9]),
     ];
 
     pub fn compat(self) -> Option<&'static Compat> {
@@ -1163,6 +1169,7 @@ mod tests {
                 ("acp-gemini", "Gemini CLI (ACP)", "", ""),
                 ("acp-copilot", "GitHub Copilot (ACP)", "", ""),
                 ("acp-cursor", "Cursor (ACP)", "", ""),
+                ("acp-grok", "Grok Build (ACP)", "", ""),
                 ("acp-opencode", "OpenCode (ACP)", "", ""),
                 ("acp-goose", "goose (ACP)", "", ""),
                 ("acp-qwen", "Qwen Code (ACP)", "", ""),
