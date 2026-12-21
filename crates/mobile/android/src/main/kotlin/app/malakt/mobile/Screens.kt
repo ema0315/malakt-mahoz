@@ -70,7 +70,10 @@ fun Dashboard(m: Mobile) {
     val original=MaterialTheme.typography
     val typography=original.copy(bodyLarge=original.bodyLarge.copy(fontFamily=font),bodyMedium=original.bodyMedium.copy(fontFamily=font),
         bodySmall=original.bodySmall.copy(fontFamily=font),titleMedium=original.titleMedium.copy(fontFamily=font),titleLarge=original.titleLarge.copy(fontFamily=font),
-        labelLarge=original.labelLarge.copy(fontFamily=font),labelMedium=original.labelMedium.copy(fontFamily=font))
+        labelLarge=original.labelLarge.copy(fontFamily=font),labelMedium=original.labelMedium.copy(fontFamily=font),labelSmall=original.labelSmall.copy(fontFamily=font),
+        titleSmall=original.titleSmall.copy(fontFamily=font),headlineSmall=original.headlineSmall.copy(fontFamily=font),headlineMedium=original.headlineMedium.copy(fontFamily=font),
+        headlineLarge=original.headlineLarge.copy(fontFamily=font),displaySmall=original.displaySmall.copy(fontFamily=font),displayMedium=original.displayMedium.copy(fontFamily=font),
+        displayLarge=original.displayLarge.copy(fontFamily=font))
     MaterialTheme(colorScheme=palette,typography=typography) {
         val zoom=(look.text("text.zoom").toFloatOrNull() ?: 100f).coerceIn(50f,200f)/100f
         if(m.locked) {
@@ -178,6 +181,11 @@ fun Choice(label:String, value:String, items:Map<String,String>, change:(String)
 
 private val content = Modifier.widthIn(max=700.dp).fillMaxWidth()
 private val spaced = Arrangement.spacedBy(12.dp)
+fun Mobile.rowGap(normal:Int)=when(home.text("density")){"compact"->4.dp;"roomy"->18.dp;else->normal.dp}
+fun Mobile.monoFont():FontFamily {
+    val name=home.optJSONObject("appearance")?.text("font.mono").orEmpty()
+    return if(name.isEmpty())FontFamily.Monospace else FontFamily(android.graphics.Typeface.create(name,0))
+}
 
 @Composable
 private fun Library(m:Mobile) {
@@ -234,7 +242,7 @@ private fun LibraryList(m: Mobile,selected:String,open:(String)->Unit) {
     val tasks = m.tab=="tasks"
     val rows = m.home.rows(m.tab)
     val spaces = m.home.rows("workspaces").associate { it.text("id") to it.text("badge")+it.text("name") }
-    val gap = when (m.home.text("density")) { "compact"->4.dp; "roomy"->18.dp; else->10.dp }
+    val gap=m.rowGap(10)
     val list=rememberLazyListState()
     LaunchedEffect(m.workspace,m.query,m.order,m.filter) { list.scrollToItem(0) }
     LazyColumn(modifier=content,state=list,contentPadding=PaddingValues(16.dp,16.dp,16.dp,96.dp),
@@ -275,7 +283,7 @@ private fun LibraryList(m: Mobile,selected:String,open:(String)->Unit) {
                     }
                 }
             }
-        } else item { Text("名前と指示は同期できます。記憶はこの端末に残ります。",style=MaterialTheme.typography.bodyMedium) }
+        } else item { Text("「bot のみ」は名前と指示を同期します。「bot・記憶・会話の装飾」を選んだ場合は、記憶と使用画像も共有します。",style=MaterialTheme.typography.bodyMedium) }
         if (rows.isEmpty()) item { Text("該当する項目がありません",Modifier.padding(24.dp)) }
         items(rows,key={it.text("id")}) { row ->
             val done=row.text("status")=="completed"
@@ -382,7 +390,7 @@ private fun Editor(m: Mobile, form: JSONObject) {
         }
         if(chat && m.busy) LinearProgressIndicator(modifier=Modifier.fillMaxWidth())
         Column(Modifier.imePadding().fillMaxWidth().then(if(!fullEditor && !keyboardOpen)Modifier.fillMaxHeight(.45f) else Modifier)) {
-        LazyColumn(state=list,contentPadding=PaddingValues(20.dp),verticalArrangement=spaced,modifier=Modifier.weight(1f,fill=false)) {
+        LazyColumn(state=list,contentPadding=PaddingValues(20.dp),verticalArrangement=Arrangement.spacedBy(m.rowGap(12)),modifier=Modifier.weight(1f,fill=false)) {
             if(m.drafts.any { it.source===form }) item {
                 TextButton(onClick={discard=true},enabled=!m.busy) {Text("この下書きを破棄",color=MaterialTheme.colorScheme.error)}
             }
@@ -395,7 +403,7 @@ private fun Editor(m: Mobile, form: JSONObject) {
                 if(form.text("result").isNotEmpty())item {
                     var expanded by remember(form){mutableStateOf(false)}
                     TextButton(onClick={expanded=!expanded}) { Text("端末での実行結果") }
-                    if(expanded)SelectionContainer { Text(form.text("result"),fontFamily=FontFamily.Monospace) }
+                    if(expanded)SelectionContainer { Text(form.text("result"),fontFamily=m.monoFont()) }
                 }
                 item { ChatCommands(m) }
                 val jobs=m.home.optJSONObject("jobs")
@@ -473,7 +481,7 @@ private fun Tools(m: Mobile) {
     if(m.page=="ターミナル"){ ConsoleScreen(m);return }
     val reader=rememberLauncherForActivityResult(OpenDocument()) { it?.let { m.importFile(it,null) } }
     val writer=rememberLauncherForActivityResult(CreateDocument("application/zip")) { it?.let { m.exportFile(it,null) } }
-    LazyColumn(modifier=content,verticalArrangement=spaced,contentPadding=PaddingValues(16.dp)) {
+    LazyColumn(modifier=content,verticalArrangement=Arrangement.spacedBy(m.rowGap(12)),contentPadding=PaddingValues(16.dp)) {
         when(m.page) {
             "" -> {
                 item { Button(onClick={m.edit("settings")},modifier=Modifier.fillMaxWidth().testTag("settings")) { Text("設定") } }
@@ -588,7 +596,7 @@ private fun Clocks(m: Mobile) {
 
 @Composable
 private fun SyncPanel(m: Mobile) {
-    LazyColumn(modifier=content,verticalArrangement=spaced,contentPadding=PaddingValues(16.dp)) {
+    LazyColumn(modifier=content,verticalArrangement=Arrangement.spacedBy(m.rowGap(12)),contentPadding=PaddingValues(16.dp)) {
         if(m.phase.isEmpty() && m.addresses.isEmpty()) {
             item {
                 Text("同じネットワークで両端末の同期範囲をそろえ、片方で接続を待ちます。")

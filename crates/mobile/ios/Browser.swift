@@ -134,7 +134,10 @@ struct BrowserPane:View {
             useLogin = false
             if authenticated {
                 guard sameDownloadOrigin(reader.web.url,url) else {throw Failure(message:"同じサイトのファイルを選んでください")}
-                let cookies = await reader.web.configuration.websiteDataStore.httpCookieStore.allCookies()
+                let store = reader.web.configuration.websiteDataStore.httpCookieStore
+                let cookies:[HTTPCookie] = await withCheckedContinuation { result in
+                    store.getAllCookies { list in result.resume(returning:list) }
+                }
                 guard !m.locked,target == m.profile,sameDownloadOrigin(reader.web.url,url) else {return}
                 let host = url.host?.lowercased() ?? ""
                 for cookie in cookies {

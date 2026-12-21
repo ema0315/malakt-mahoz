@@ -72,7 +72,7 @@ enum BackgroundWork {
     @discardableResult static func schedule(only:String? = nil) -> String {
         let prefs = UserDefaults.standard
         let target = prefs.string(forKey:"current") ?? "data"
-        let ids=[identifier,refreshIdentifier].filter {only == nil || only == $0}
+        let ids:[String] = only.map { [$0] } ?? [identifier,refreshIdentifier]
         for id in ids {BGTaskScheduler.shared.cancel(taskRequestWithIdentifier:id)}
         guard prefs.bool(forKey:"background."+target) else { return "" }
         guard !prefs.bool(forKey:"lock."+target) else { return "画面ロック設定中は休止します" }

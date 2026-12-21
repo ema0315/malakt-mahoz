@@ -945,7 +945,11 @@ fn form(
                     "吹き出し",
                     bot.bubbles.as_deref().unwrap_or_default(),
                 );
-                f.area("memory", "記憶（この端末のみ）", &bot.memory);
+                f.area(
+                    "memory",
+                    "記憶（「bot・記憶・会話の装飾」を選ぶと同期）",
+                    &bot.memory,
+                );
                 f.text(
                     "botModel",
                     "この bot のモデル（登録したサービス内）",

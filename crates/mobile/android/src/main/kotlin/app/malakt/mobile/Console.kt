@@ -71,8 +71,7 @@ fun ConsoleScreen(m:Mobile){
     val pane=panes[index]
     val scope=m.viewModelScope
     val jobs=m.home.optJSONObject("jobs") ?: JSONObject()
-    val face=m.home.optJSONObject("appearance")?.text("font.mono").orEmpty()
-    val font=if(face.isEmpty())FontFamily.Monospace else FontFamily(android.graphics.Typeface.create(face,0))
+    val font=m.monoFont()
     var programs by remember(panes){mutableStateOf(false)}
     var proposal by remember(panes){mutableStateOf("")}
     fun run(command:String,approved:Boolean=false){
@@ -213,7 +212,7 @@ fun ChatCommands(m:Mobile){
         }
         if(busy)LinearProgressIndicator()
         if(output.isNotEmpty()){
-            SelectionContainer{Text(output,fontFamily=FontFamily.Monospace)}
+            SelectionContainer{Text(output,fontFamily=m.monoFont())}
             TextButton(onClick={m.editorValues["message"]=m.editorValues["message"].orEmpty()+"\n"+output}) { Text("メッセージに引用") }
         }
     }
@@ -223,7 +222,7 @@ fun ChatCommands(m:Mobile){
         val pipe=shell || line.startsWith("run ")
         AlertDialog(onDismissRequest={proposal=""},title={Text("端末で実行しますか？")},text={
             Column(Modifier.verticalScroll(rememberScrollState())){
-                Text(line,fontFamily=FontFamily.Monospace)
+                Text(line,fontFamily=m.monoFont())
                 if(pipe) Text("入力中のメッセージを標準入力に渡します。")
                 Text(if(shell)"アプリと同じ権限で全プロファイルのファイルにアクセスでき、通信や削除も可能です。" else "このプロファイルのデータが変更される場合があります。")
             }

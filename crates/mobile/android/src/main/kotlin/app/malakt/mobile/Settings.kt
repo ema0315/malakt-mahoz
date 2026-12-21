@@ -105,7 +105,7 @@ fun Settings(m:Mobile, source:JSONObject) {
                 }
             }
             key(category,selected,search) {
-                LazyColumn(Modifier.weight(1f).testTag("settings-list"),verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(vertical=16.dp)) {
+                LazyColumn(Modifier.weight(1f).testTag("settings-list"),verticalArrangement=Arrangement.spacedBy(m.rowGap(10)),contentPadding=PaddingValues(vertical=16.dp)) {
                     if(selected==null) items(displayed) { entry ->
                         val root=category==null && search.isBlank()
                         OutlinedButton(onClick={if(root) page=entry else section=entry},modifier=Modifier.fillMaxWidth().testTag("setting-"+entry.text("id"))) {

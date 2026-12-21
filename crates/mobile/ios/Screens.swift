@@ -55,6 +55,14 @@ struct MobileRoot: View {
         let index = (steps.firstIndex(of:systemTypeSize) ?? 3)+offset
         return steps[min(steps.count-1,max(0,index))]
     }
+    private var rowHeight:CGFloat {
+        switch m.home.text("density") {
+        case "roomy": return 56
+        case "compact": return 36
+        default: return 44
+        }
+    }
+
     private var font: Font {
         let size:CGFloat = 17
         let family = look.text("font.family")
@@ -155,6 +163,7 @@ struct MobileRoot: View {
             Button("キャンセル",role:.cancel) {}
         }
         .sheet(item:$m.form) { edit in Editor(m:m, edit:edit).dynamicTypeSize(textSize).environment(\.font,font).id(edit.id)
+                .environment(\.defaultMinListRowHeight,rowHeight)
                 .presentationDetents(m.lowerEditor ? [.medium,.large] : [.large])
                 .presentationDragIndicator(m.lowerEditor ? .visible : .automatic) }
     }
@@ -177,6 +186,7 @@ struct MobileRoot: View {
                     .background(Shortcuts(m:m))
                     .environment(\.font,font)
                     .dynamicTypeSize(textSize)
+                    .environment(\.defaultMinListRowHeight,rowHeight)
                     .tint(look.color("accent"))
                 if m.sidebar {
                     Color.black.opacity(0.24).ignoresSafeArea().onTapGesture { m.sidebar = false }
@@ -340,7 +350,7 @@ private struct Library: View {
     private var results: some View {
         List {
             if tasks { summary }
-            else { Text("名前と指示は同期できます。記憶はこの端末に残ります。").font(.subheadline) }
+            else { Text("「bot のみ」は名前と指示を同期します。「bot・記憶・会話の装飾」を選んだ場合は、記憶と使用画像も共有します。").font(.subheadline) }
             Section {
                 if m.home.rows(tab).isEmpty {
                     Text("該当する項目がありません").foregroundStyle(.secondary)
