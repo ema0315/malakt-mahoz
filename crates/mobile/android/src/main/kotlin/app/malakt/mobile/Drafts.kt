@@ -19,14 +19,23 @@ class ResumeDraft(val source:JSONObject,val values:Map<String,String>) {
                 val entry=entries.getJSONObject(i)
                 val values=entry.getJSONObject("values")
                 val source=entry.getJSONObject("source")
-                require(source.text("kind")!="chat" && source.optJSONObject("values")!=null)
+                require(source.optJSONObject("values")!=null)
+                if(source.text("kind")=="chat") require(source.text("bot").isNotEmpty() && values.keys().asSequence().all {it=="message"})
                 ResumeDraft(source,values.keys().asSequence().associateWith { values.getString(it) })
             }
         }
 
         fun write(folder:File,profile:String,entries:List<ResumeDraft>) {
             val data=JSONArray()
-            entries.forEach { data.put(JSONObject().put("source",it.source).put("values",JSONObject(it.values))) }
+            entries.forEach { draft->
+                val chat=draft.source.text("kind")=="chat"
+                val meta=if(chat) JSONObject().apply {
+                    for(k in listOf("kind","title","id","bot","workspace")) put(k,draft.source.text(k))
+                    put("values",JSONObject().put("message",""))
+                } else draft.source
+                val values=if(chat)mapOf("message" to draft.values["message"].orEmpty())else draft.values.filterKeys {it!="token"}
+                data.put(JSONObject().put("source",meta).put("values",JSONObject(values)))
+            }
             val file=location(folder,profile)
             val output=file.startWrite()
             try {

@@ -3,10 +3,19 @@ import WebKit
 
 private final class LocalFiles: NSObject, WKURLSchemeHandler, WKNavigationDelegate {
     private let files: [String:Record]
+    private let cache:String
+    private func content(_ file:Record) -> Data? {
+        if !cache.isEmpty,let slot = Int(file.text("slot")),slot >= 0 {
+            let url = URL(fileURLWithPath:cache).appendingPathComponent(String(slot))
+            return try? Data(contentsOf:url,options:.mappedIfSafe)
+        }
+        return Data(base64Encoded:file.text("data"))
+    }
     let status: Binding<String>
 
     init(_ document: Record, status: Binding<String>) {
         self.status = status
+        cache = document.text("cache")
         let head = """
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src malakt-document: data: blob:; media-src malakt-document: data: blob:; script-src malakt-document: 'unsafe-inline'; style-src malakt-document: 'unsafe-inline'; font-src malakt-document: data:; frame-src malakt-document:; base-uri 'none'; form-action 'none'; worker-src 'none'">
         <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -20,7 +29,7 @@ private final class LocalFiles: NSObject, WKURLSchemeHandler, WKNavigationDelega
     func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
         guard let url = urlSchemeTask.request.url, url.host == "local",
               let file = files[String(url.path.dropFirst())],
-              let data = Data(base64Encoded:file.text("data")) else {
+              let data = content(file) else {
             urlSchemeTask.didFailWithError(URLError(.fileDoesNotExist))
             return
         }

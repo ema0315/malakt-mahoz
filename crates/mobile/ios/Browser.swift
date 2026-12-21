@@ -73,7 +73,21 @@ private struct WebSurface:UIViewRepresentable {
     func updateUIView(_ view:WKWebView,context:Context) {}
 }
 
+func sameDownloadOrigin(_ page:URL?,_ url:URL?) -> Bool {
+    guard let page,let url,page.scheme=="https",url.scheme=="https",page.user==nil,url.user==nil,
+          page.password==nil,url.password==nil,let host=page.host,!host.isEmpty else { return false }
+    return host.lowercased()==url.host?.lowercased() && (page.port ?? 443)==(url.port ?? 443)
+}
+
+private final class DirectDownload:NSObject,URLSessionTaskDelegate {
+    func urlSession(_ session:URLSession, task:URLSessionTask, willPerformHTTPRedirection response:HTTPURLResponse,
+                    newRequest request:URLRequest, completionHandler:@escaping @Sendable (URLRequest?)->Void) {
+        completionHandler(nil)
+    }
+}
+
 struct BrowserPane:View {
+    @State private var useLogin = false
     @ObservedObject var m:Mobile
     var initial = ""
     var insert:((String)->Void)?
@@ -115,7 +129,22 @@ struct BrowserPane:View {
         busy=true
         defer { busy=false }
         do {
-            let session = URLSession(configuration:.ephemeral)
+            let config = URLSessionConfiguration.ephemeral
+            let authenticated = useLogin
+            useLogin = false
+            if authenticated {
+                guard sameDownloadOrigin(reader.web.url,url) else {throw Failure(message:"同じサイトのファイルを選んでください")}
+                let cookies = await reader.web.configuration.websiteDataStore.httpCookieStore.allCookies()
+                guard !m.locked,target == m.profile,sameDownloadOrigin(reader.web.url,url) else {return}
+                let host = url.host?.lowercased() ?? ""
+                for cookie in cookies {
+                    let domain = cookie.domain.lowercased()
+                    if host == domain || (domain.hasPrefix(".") && (host.hasSuffix(domain) || host == String(domain.dropFirst()))) {
+                        config.httpCookieStorage?.setCookie(cookie)
+                    }
+                }
+            }
+            let session = URLSession(configuration:config,delegate:authenticated ? DirectDownload() : nil,delegateQueue:nil)
             defer {session.finishTasksAndInvalidate()}
             let (file,response) = try await session.download(from:url)
             guard (response as? HTTPURLResponse)?.statusCode == 200, response.url?.scheme == "https",
@@ -156,6 +185,9 @@ struct BrowserPane:View {
                 Text("HTTPS の URL を入力して開きます。ファイルの URL を入力して保存することもできます。").font(.footnote).padding()
             }
             WebSurface(web:reader.web)
+            if insert == nil && !reader.loading && sameDownloadOrigin(reader.web.url,URL(string:reader.address)) {
+                Toggle("今回の保存にこのサイトのログインを使う",isOn:$useLogin).font(.footnote).padding(.horizontal)
+            }
             if !reader.status.isEmpty {Text(reader.status).font(.footnote)}
             HStack {
                 Button("戻る") {reader.web.goBack()}.disabled(!reader.web.canGoBack)
@@ -175,6 +207,8 @@ struct BrowserPane:View {
             }.padding(.horizontal).padding(.bottom,10)
         }.onAppear {
             if reader.address.isEmpty { reader.address = initial.split(whereSeparator:{$0.isWhitespace}).first(where:{$0.hasPrefix("https://")}).map(String.init) ?? "" }
-        }.onDisappear { reader.web.stopLoading() }
+        }.onChange(of:reader.address) { _ in useLogin = false }
+        .onChange(of:reader.loading) { _ in useLogin = false }
+        .onDisappear { reader.web.stopLoading() }
     }
 }

@@ -50,6 +50,7 @@ extension Mobile {
     func closeWindow(_ index:Int) {
         guard windows.count > 1, windows.indices.contains(index), !busy,!locked,form == nil,previewTarget == nil else { return }
         if index == active { openWindow(index == 0 ? 1 : index-1) }
+        terminals.removeValue(forKey:windows[index].id)
         windows.remove(at:index)
         if index < active { active -= 1 }
         saveWindows()

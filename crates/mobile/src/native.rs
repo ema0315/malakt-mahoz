@@ -133,6 +133,7 @@ pub enum Action {
         values: Values,
     },
     Preview {
+        cache: Option<String>,
         id: Option<String>,
         values: Values,
     },
@@ -520,7 +521,14 @@ impl Action {
             Self::Ask { original, values } => {
                 return chat::ask(s, original, values, &ureq::Agent::new_with_defaults())
             }
-            Self::Preview { id, values } => return documents::preview(s, id.as_deref(), &values),
+            Self::Preview { id, values, cache } => {
+                return documents::preview(
+                    s,
+                    id.as_deref(),
+                    &values,
+                    cache.as_deref().map(std::path::Path::new),
+                )
+            }
             Self::Bundle { id, path, stamp } => return documents::bundle(s, &id, &path, &stamp),
             Self::AddAsset { id, path, stamp } => return documents::add(s, &id, &path, &stamp),
             Self::Restore { id, n, stamp } => lock::write_while_unlocked(s, |s| {

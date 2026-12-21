@@ -2,6 +2,7 @@ use super::{history, key};
 use anyhow::{ensure, Context, Result};
 use malakt_core::{lock, Actor, Store};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 fn title(name: &str) -> Option<&'static str> {
     Some(match name {
@@ -20,12 +21,124 @@ fn title(name: &str) -> Option<&'static str> {
     })
 }
 
-pub(super) fn choices(s: &Store) -> Result<Vec<Value>> {
-    let mut options = crate::plugins::write_tools(s)?;
-    options.extend(
-        crate::data_tools::definitions().filter(|t| t["name"].as_str().and_then(title).is_some()),
-    );
+pub(super) fn choices(s: &Store, basic: bool, extended: bool) -> Result<Vec<Value>> {
+    let mut options = if basic {
+        crate::plugins::write_tools(s)?
+    } else {
+        vec![]
+    };
+    options.extend(crate::data_tools::definitions().filter(|t| {
+        t["name"].as_str().is_some_and(|n| {
+            (basic && title(n).is_some()) || (extended && crate::data_tools::allowed(n, true))
+        })
+    }));
     Ok(options)
+}
+
+fn destructive(name: &str) -> bool {
+    name.starts_with("delete_")
+        || matches!(
+            name,
+            "revoke_tickets" | "restore_default_ai_rules" | "forget_for_bot"
+        )
+}
+
+fn snapshot(s: &Store, name: &str, args: &Value) -> Result<(String, Value)> {
+    let id = args["id"].as_str().unwrap_or_default();
+    let digest = |value: Value| json!(format!("{:x}", Sha256::digest(value.to_string())));
+    let state = match name {
+        "update_workspace" | "delete_workspace" | "update_workspace_settings" => {
+            let w = s.workspace(id)?;
+            (w.name.clone(), json!(w))
+        }
+        "update_comment" | "delete_comment" => {
+            let c = s.comment(id)?;
+            (c.body.chars().take(100).collect(), json!(c))
+        }
+        "delete_task" => {
+            let t = s.task(id)?;
+            (
+                t.title.clone(),
+                json!([t, s.comments(id)?, s.attachments(id)?]),
+            )
+        }
+        "delete_artifact" | "restore_artifact_version" => {
+            let a = s.artifact(id)?;
+            (a.title.clone(), json!(a.updated_at))
+        }
+        "delete_attachment" => {
+            let a = s.attachment(id)?;
+            (a.name.clone(), json!(a))
+        }
+        "update_person" | "delete_person" => {
+            let p = s
+                .people()?
+                .into_iter()
+                .find(|p| p.id == id)
+                .context("担当者が見つかりません")?;
+            (p.name.clone(), json!(p))
+        }
+        "update_ai_bot" | "delete_ai_bot" | "remember_for_bot" | "forget_for_bot" => {
+            let b = s.ai_bot(args["bot_id"].as_str().unwrap_or(id))?;
+            (b.name.clone(), json!(b))
+        }
+        "update_ai_rule" | "delete_ai_rule" => {
+            let r = s.ai_rule(id)?;
+            (r.name.clone(), json!(r))
+        }
+        "update_schedule" | "delete_schedule" => {
+            let r = s.schedule(id)?;
+            (r.title.clone(), json!(r))
+        }
+        "update_routine" | "delete_routine" | "run_routine" => {
+            let r = s.routine(id)?;
+            (r.name.clone(), json!(r))
+        }
+        "update_catch_rule" | "delete_catch_rule" => {
+            let r = s.catch_rule(id)?;
+            (r.name.clone(), json!(r))
+        }
+        "issue_ticket" | "revoke_tickets" | "set_repeat" => {
+            let t = s.task(
+                args["task_id"]
+                    .as_str()
+                    .context("タスクを指定してください")?,
+            )?;
+            (t.title.clone(), json!([t, s.repeat(&t.id)?]))
+        }
+        _ => return Ok((String::new(), Value::Null)),
+    };
+    Ok((state.0, digest(state.1)))
+}
+
+pub(super) fn batch(s: &Store, actions: &Value) -> Result<Value> {
+    let rows = actions.as_array().context("変更案を確認してください")?;
+    ensure!(
+        (1..=12).contains(&rows.len()),
+        "変更案は1件から12件に分けてください"
+    );
+    let text = serde_json::to_string_pretty(actions)?;
+    ensure!(text.len() <= 32768, "変更案が大きすぎます");
+    let mut descriptions = vec![];
+    let mut stamps = vec![];
+    for (index, row) in rows.iter().enumerate() {
+        let name = row["tool"].as_str().context("操作を指定してください")?;
+        ensure!(
+            crate::data_tools::allowed(name, true) && !destructive(name),
+            "削除とプラグイン操作は単独で提案してください"
+        );
+        let checked = preview(s, name, &row["args"])?;
+        descriptions.push(format!(
+            "{}. {}　{}",
+            index + 1,
+            checked["label"].as_str().unwrap_or_default(),
+            checked["target"].as_str().unwrap_or_default()
+        ));
+        stamps.push(checked["stamp"].clone());
+    }
+    Ok(
+        json!({"name":"batch","label":format!("まとめて {} 件を実行",rows.len()),"target":descriptions.join("\n"),"stamp":stamps,"args":text}),
+    )
 }
 
 pub(super) fn preview(s: &Store, name: &str, args: &Value) -> Result<Value> {
@@ -59,12 +172,25 @@ pub(super) fn preview(s: &Store, name: &str, args: &Value) -> Result<Value> {
             stamp = json!(task.updated_at);
         }
         label.to_owned()
+    } else if crate::data_tools::allowed(name, true) {
+        (target, stamp) = snapshot(s, name, args)?;
+        malakt_ai::api::tool(malakt_ai::api::Group::Data, name)
+            .context("操作を確認してください")?
+            .description
+            .split('。')
+            .next()
+            .unwrap_or(name)
+            .to_owned()
     } else {
         let (plugin, hash) = crate::plugins::write_identity(s, name)?;
         stamp = json!(hash);
         format!("{plugin}（プラグインに書き込みを許可）")
     };
-    Ok(json!({"name":name,"label":label,"target":target,"stamp":stamp,"args":text}))
+    let mut proposed = json!({"name":name,"label":label,"target":target,"stamp":stamp,"args":text});
+    if destructive(name) {
+        proposed["destructive"] = json!(true);
+    }
+    Ok(proposed)
 }
 
 fn decide(s: &mut Store, id: &str, bot: &str, expected: &Value, approve: bool) -> Result<Value> {
@@ -89,25 +215,53 @@ fn decide(s: &mut Store, id: &str, bot: &str, expected: &Value, approve: bool) -
                 .as_str()
                 .context("引数を確認してください")?,
         )?;
-        let mut checked = preview(s, name, &args)?;
+        let mut checked = if name == "batch" {
+            batch(s, &args)?
+        } else {
+            preview(s, name, &args)?
+        };
         checked["at"] = last["at"].clone();
         ensure!(
             checked == *expected,
             "対象が変更されています。変更案を取り消してやり直してください"
         );
-        let actor = Actor::ai(&s.ai_bot(bot)?.name, None);
-        let output = if title(name).is_some() {
-            s.acting(actor, |s| crate::data_tools::execute(s, name, &args))?
+        let rows = if name == "batch" {
+            args.as_array().context("変更案を確認してください")?.clone()
         } else {
-            crate::plugins::invoke(s, name, &args, false)?
+            vec![json!({"tool":name,"args":args})]
         };
-        if name == "create_task" {
-            result["created"] = output["id"].clone();
+        let mut outputs = vec![];
+        let mut jobs = vec![];
+        let bot_name = s.ai_bot(bot)?.name;
+        for row in rows {
+            let op = row["tool"].as_str().context("操作を確認してください")?;
+            let params = &row["args"];
+            let output = if crate::data_tools::allowed(op, true) {
+                s.acting(Actor::ai(&bot_name, None), |s| {
+                    crate::data_tools::execute(s, op, params)
+                })?
+            } else {
+                crate::plugins::invoke(s, op, params, false)?
+            };
+            if op == "create_task" || op == "add_comment" {
+                let (key, task) = if op == "create_task" {
+                    ("created", output["id"].clone())
+                } else {
+                    ("comment", params["task_id"].clone())
+                };
+                if name != "batch" {
+                    result[key] = task.clone();
+                }
+                jobs.push(json!({"id":task,"comment":op=="add_comment"}));
+            }
+            outputs.push(output);
         }
-        if name == "add_comment" {
-            result["comment"] = args["task_id"].clone();
-        }
-        result["output"] = json!(output.to_string());
+        result["jobs"] = json!(jobs);
+        result["output"] = json!(if name == "batch" {
+            json!(outputs).to_string()
+        } else {
+            outputs[0].to_string()
+        });
     }
     last["t"] = json!(format!(
         "{}\n{}",
@@ -153,6 +307,63 @@ mod tests {
     use super::*;
     use crate::native::{chat, Values};
     use std::io::Write;
+    #[test]
+    fn additional_tools_and_atomic_batches_require_consent_and_recheck() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Store::open(dir.path().join("p9w6")).unwrap();
+        let bot = s.create_ai_bot("2wtcg", "").unwrap();
+        let mut chat = chat::open(&s, &bot.id, None, None, None).unwrap();
+        let id = chat["id"].as_str().unwrap().to_owned();
+        let mut v: Values = serde_json::from_value(chat["values"].clone()).unwrap();
+        v.insert("model".into(), "k27bz".into());
+        v.insert("message".into(), "y6kpr".into());
+        v.insert("tools".into(), "true".into());
+        assert!(chat::respond(&mut s, chat.clone(), v.clone(), |_, _| Ok(
+            json!({"tool":"list_artifacts","args":{}}).to_string()
+        ))
+        .is_err());
+        v.insert("expanded_read".into(), "true".into());
+        v.insert("expanded_write".into(), "true".into());
+        let actions = json!([{"tool":"create_task","args":{"title":"吾輩は猫である。"}},{"tool":"create_task","args":{"title":"名前はまだ無い。"}}]);
+        let mut step = 0;
+        chat = chat::respond(&mut s, chat, v, |_, body| {
+            step += 1;
+            assert!(body["messages"][0]["content"]
+                .as_str()
+                .unwrap()
+                .contains("list_artifacts"));
+            if step == 1 {
+                return Ok(json!({"tool":"list_artifacts","args":{}}).to_string());
+            }
+            Ok(json!({"changes":actions}).to_string())
+        })
+        .unwrap();
+        assert_eq!(chat["values"]["expanded_read"], "false");
+        assert_eq!(chat["values"]["expanded_write"], "false");
+        assert!(s.all_tasks().unwrap().is_empty());
+        let res = review(&mut s, &id, &bot.id, &chat["pending"], true).unwrap();
+        assert_eq!(res["jobs"].as_array().unwrap().len(), 2);
+        assert!(review(&mut s, &id, &bot.id, &chat["pending"], true).is_err());
+        let tasks = s.all_tasks().unwrap();
+        assert_eq!(tasks.len(), 2);
+        let del = json!({"id":tasks[0].id});
+        assert_eq!(
+            preview(&s, "delete_task", &del).unwrap()["destructive"],
+            true
+        );
+        assert!(batch(&s, &json!([{"tool":"delete_task","args":del}])).is_err());
+        let mut v: Values = serde_json::from_value(chat["values"].clone()).unwrap();
+        v.insert("model".into(), "k27bz".into());
+        v.insert("message".into(), "y6kpr".into());
+        v.insert("propose".into(), "true".into());
+        let reopened = chat::open(&s, &bot.id, Some(id.clone()), None, None).unwrap();
+        let request = json!({"changes":[actions[0],{"tool":"create_task","args":{}}]});
+        let next = chat::respond(&mut s, reopened, v, |_, _| Ok(request.to_string())).unwrap();
+        assert!(review(&mut s, &id, &bot.id, &next["pending"], true).is_err());
+        assert_eq!(s.all_tasks().unwrap().len(), 2);
+        review(&mut s, &id, &bot.id, &next["pending"], false).unwrap();
+    }
+
     fn approved(s: &mut Store, bot: &str, name: &str, args: Value) -> Value {
         let original = chat::open(s, bot, None, None, None).unwrap();
         let mut values: Values = serde_json::from_value(original["values"].clone()).unwrap();

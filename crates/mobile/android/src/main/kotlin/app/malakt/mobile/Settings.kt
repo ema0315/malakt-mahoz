@@ -81,14 +81,19 @@ fun Settings(m:Mobile, source:JSONObject) {
     pending?.let {target ->
         AlertDialog(onDismissRequest={pending=null},title={Text("未保存の変更があります")},
             confirmButton={Button(onClick={pending=null;save(target)}) {Text("保存して続ける")}},
-            dismissButton={TextButton(onClick={pending=null;go(target)}) {Text("変更を破棄")}})
+            dismissButton={TextButton(onClick={pending=null;m.removeDraft(source);go(target)}) {Text("変更を破棄")}})
     }
+    var fullEditor by remember(m.lowerEditor){mutableStateOf(!m.lowerEditor)}
+    val keyboardOpen=WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current)>0
     ModalBottomSheet(onDismissRequest={if(!m.busy) up()},sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true,
         confirmValueChange={it!=SheetValue.Hidden || (!m.busy && !changed && section==null && page==null && search.isBlank())})) {
         BackHandler { if(!m.busy) up() }
-        Column(Modifier.fillMaxWidth().fillMaxHeight(.96f).imePadding().padding(horizontal=20.dp)) {
+        Column(Modifier.fillMaxWidth().fillMaxHeight(if(fullEditor || keyboardOpen).96f else .5f).imePadding().padding(horizontal=20.dp)) {
             Text(section?.text("name") ?: page?.text("name") ?: "設定",style=MaterialTheme.typography.headlineSmall)
-            Text(m.profiles.text(m.profile),style=MaterialTheme.typography.labelMedium)
+            Row(verticalAlignment=Alignment.CenterVertically){
+                Text(m.profiles.text(m.profile),Modifier.weight(1f),style=MaterialTheme.typography.labelMedium)
+                if(m.lowerEditor)TextButton(onClick={fullEditor=!fullEditor}){Text(if(fullEditor)"下半分" else "全体")}
+            }
             val selected=section
             val category=page
             val displayed=when {
@@ -110,8 +115,15 @@ fun Settings(m:Mobile, source:JSONObject) {
                     } else {
                         when(selected.text("id")) {
                             "Lock" -> item {Text("起動、プロファイルの切り替え、バックグラウンド移行時にロックし、端末の画面ロックで解除します。")}
+                            "Layout" -> item {
+                                Row(verticalAlignment=Alignment.CenterVertically){
+                                    Text("入力画面を下半分から開く",Modifier.weight(1f))
+                                    Switch(m.lowerEditor,{m.changeHeight(it)})
+                                }
+                                Text("この端末ですぐに反映します。キーボードを開くと全体を表示します。")
+                            }
                             "Backdrop" -> item {PhotoSetting(m)}
-                            "AiCatch" -> item {Text("OS の通知は、アクセスを許可して「最近の通知」で取得したときに読み取ります。ルールに合うものだけを最大100件保持します。AI に送る前に下書きを確認できます。")}
+                            "AiCatch" -> item {Text("OS の通知は、アクセスを許可して「最近の通知」で取得したときに読み取ります。ルールに合うものだけを保存します。AI に送る前に下書きを確認できます。")}
                             "AiGithub" -> item {Text("定期チェックはアプリの使用中に実行します。AI への指示を入力すると、新着の件名とリポジトリ名、指示と適用ルールを設定した AI に送ります。")}
                             "NewWorkspace" -> item {Text("アイコンの自動選択では、新しいワークスペースの名前を設定した AI に送ります。")}
                             "AiBehavior" -> item {Text("オート実行では、実行時刻を過ぎたルーティンの指示をアプリの使用中に送信します。自動処理を有効にすると、新しいタスクやコメント、メイン bot の指示と該当する AI ルールを設定した接続先へ送ります。")}
@@ -175,7 +187,8 @@ fun Settings(m:Mobile, source:JSONObject) {
             Row(Modifier.fillMaxWidth().padding(vertical=10.dp),verticalAlignment=Alignment.CenterVertically) {
                 TextButton(onClick={up()},enabled=!m.busy) {Text(if(page==null && section==null)"閉じる" else "戻る")}
                 Spacer(Modifier.weight(1f))
-                if(changed) Text("未保存　")
+                if(changed && config==original)TextButton(onClick={m.keepDraft()},enabled=!m.busy) {Text("後で続ける")}
+                else if(changed)Text("未保存　")
                 Button(onClick={save()},enabled=!m.busy && ready) {Text("保存")}
             }
         }
@@ -275,6 +288,14 @@ private fun HttpSettings(m:Mobile) {
             Button(onClick={command="start"},enabled=command.isEmpty() && (port.toIntOrNull() ?: 0) in 1..65535){Text("起動")}
         }else{
             SelectionContainer { Text(state.text("url")) }
+            TextButton(onClick={
+                val server=JSONObject().put("type","http").put("url",state.text("url"))
+                    .put("headers",JSONObject().put("Authorization","Bearer <ACCESS_KEY>"))
+                val config=JSONObject().put("mcpServers",JSONObject().put("malakt",server))
+                context.getSystemService(android.content.ClipboardManager::class.java)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("MCP",config.toString(2)))
+                note="設定例をコピーしました。<ACCESS_KEY> を発行したキーで置き換えてください。"
+            }){Text("クライアント設定をコピー")}
             Button(onClick={command="stop"},enabled=command.isEmpty()){Text("停止")}
         }
         Text(note)

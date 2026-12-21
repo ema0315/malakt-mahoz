@@ -1,5 +1,7 @@
 package app.malakt.mobile
 
+import androidx.lifecycle.viewModelScope
+
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardActions
@@ -19,13 +21,15 @@ import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import java.io.File
 
 val defaultKeys=linkedMapOf("新しいウィンドウ" to "n","設定" to ",","戻る" to "[","進む" to "]","タスク" to "1","bot" to "2",
-    "同期" to "3","その他" to "4","ターミナル" to "t","ペインを追加" to "d","次のペイン" to "j","ペインを閉じる" to "w")
+    "同期" to "3","その他" to "4","ターミナル" to "t",
+    "前のウィンドウ" to "u","次のウィンドウ" to "i","ウィンドウを複製" to "y","ウィンドウを閉じる" to "k",
+    "前のペイン" to "h","分割を切り替え" to "g","ペインを追加" to "d","次のペイン" to "j","ペインを閉じる" to "w")
 
 @Composable
 fun BindingSettings(m:Mobile,panes:Boolean){
     Column {
         Text("外付けキーボードの Ctrl と組み合わせるキー")
-        defaultKeys.keys.filterIndexed {index,_->(index>=9)==panes}.forEach { name->
+        defaultKeys.keys.filterIndexed {index,_->(index>=13)==panes}.forEach { name->
             val keys="abcdefghijklmnopqrstuvwxyz0123456789,./[];-=".map {it.toString()}.filter { key->
                 defaultKeys.keys.none {it!=name && m.keyText(it)==key}
             }
@@ -35,7 +39,14 @@ fun BindingSettings(m:Mobile,panes:Boolean){
     }
 }
 
-private class Pane {
+class TerminalSession {
+    val panes=mutableStateListOf(Pane())
+    val index=mutableIntStateOf(0)
+    val busy=mutableStateOf(false)
+    val split=mutableStateOf(false)
+}
+
+class Pane {
     var input by mutableStateOf("")
     var output by mutableStateOf("help でコマンドを表示します。")
     var history by mutableStateOf(listOf<String>())
@@ -52,12 +63,13 @@ private fun Output(pane:Pane,modifier:Modifier,font:FontFamily){
 
 @Composable
 fun ConsoleScreen(m:Mobile){
-    val panes=remember(m.profile,m.active){mutableStateListOf(Pane())}
-    var index by remember(panes){mutableIntStateOf(0)}
-    var busy by remember {mutableStateOf(false)}
-    var split by remember {mutableStateOf(false)}
+    val session=m.windows[m.active].terminal
+    val panes=session.panes
+    var index by session.index
+    var busy by session.busy
+    var split by session.split
     val pane=panes[index]
-    val scope=rememberCoroutineScope()
+    val scope=m.viewModelScope
     val jobs=m.home.optJSONObject("jobs") ?: JSONObject()
     val face=m.home.optJSONObject("appearance")?.text("font.mono").orEmpty()
     val font=if(face.isEmpty())FontFamily.Monospace else FontFamily(android.graphics.Typeface.create(face,0))
@@ -70,14 +82,14 @@ fun ConsoleScreen(m:Mobile){
         if(shell && !approved){proposal=line;return}
         pane.input=""
         if(line=="clear"){pane.output="";return}
-        pane.history=(pane.history.filter {it!=line}+line).takeLast(24)
+        pane.history=pane.history.filter {it!=line}+line
         val profile=m.profile
         busy=true
         scope.launch {
             try{
                 val result=m.send(if(shell)native("shell").put("line",line.removePrefix("sh ")) else native("console").put("line",line),profile)
                 if(m.locked || m.profile!=profile)return@launch
-                pane.output=(pane.output+"\n$ "+line+"\n"+result.text("output")).takeLast(80000)
+                pane.output+="\n$ "+line+"\n"+result.text("output")
                 if(result.optBoolean("changed"))m.refresh()
                 if(result.text("created").isNotEmpty() && m.home.optBoolean("arrange"))m.organize(result.text("created"),false,profile)
             }catch(e:Exception){pane.output+="\n"+e.message.orEmpty()}finally{busy=false}
@@ -87,6 +99,8 @@ fun ConsoleScreen(m:Mobile){
         if(busy)return
         when(action){
             "ペインを追加" -> if(panes.size<6){panes.add(Pane());index=panes.lastIndex}
+            "前のペイン" -> index=(index+panes.size-1)%panes.size
+            "分割を切り替え" -> if(panes.size>1)split=!split
             "次のペイン" -> index=(index+1)%panes.size
             "ペインを閉じる" -> if(panes.size>1){panes.removeAt(index);index=0}
         }
@@ -105,6 +119,7 @@ fun ConsoleScreen(m:Mobile){
         Output(pane,Modifier.weight(1f).fillMaxWidth(),font)
         Row(Modifier.horizontalScroll(rememberScrollState())){
             TextButton(onClick={activate("ペインを追加")},enabled=panes.size<6){Text("＋")}
+            TextButton(onClick={activate("前のペイン")},enabled=panes.size>1){Text("前へ")}
             TextButton(onClick={activate("次のペイン")}){Text("ペイン "+(index+1)+" / "+panes.size)}
             TextButton(onClick={split=!split},enabled=panes.size>1){Text(if(split)"単一" else "分割")}
             TextButton(onClick={activate("ペインを閉じる")},enabled=panes.size>1){Text("閉じる")}

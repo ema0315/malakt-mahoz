@@ -4,9 +4,9 @@ import UniformTypeIdentifiers
 private let botColors: [String: Color] = ["red":.red,"orange":.orange,"yellow":.yellow,"green":.green,"teal":.teal,"blue":.blue,"purple":.purple,"pink":.pink]
 private let titles = ["tasks":"タスク", "bots":"bot", "sync":"端末間同期", "more":"その他"]
 private let statuses = ["needs_action":"未着手", "in_process":"進行中", "completed":"完了", "cancelled":"中止"]
-private let scopes = ["tasks":"ワークスペースとタスク", "bots":"bot のみ", "profile":"両方（このプロファイル）"]
-private let labels = ["name":"名前", "instructions":"指示", "title":"タイトル", "description":"説明",
-                      "workspace":"ワークスペース", "status":"状態", "due":"期限", "parent":"親"]
+private let scopes = ["tasks":"ワークスペースとタスク", "bots":"bot のみ", "profile":"両方（このプロファイル）","work":"仕事一式（添付を含む）","bot_details":"bot・記憶・会話の装飾"]
+private let labels = ["name":"名前", "instructions":"指示","memory":"記憶","design":"会話の装飾", "title":"タイトル", "description":"説明",
+                      "workspace":"ワークスペース", "status":"状態", "due":"期限", "parent":"親","start":"開始日","priority":"優先度","percent":"進捗","parent_task":"親タスク","links":"副所属","categories":"カテゴリ","urls":"リンク","estimate":"見積もり","time_basis":"時間の基準","repeat":"繰り返し","comment":"コメント","task_ref":"関連タスク","posted":"作成時刻","comment_type":"種類・返信先","pinned":"ピン留め","resolved":"解決済み","filename":"添付名","bytes":"添付内容","format":"形式","body":"本文","assets":"素材"]
 
 private struct ShareFile: UIViewControllerRepresentable {
     let transfer: Transfer
@@ -46,13 +46,22 @@ struct MobileRoot: View {
 
     private var look: Record { m.home.record("appearance") }
 
+    @Environment(\.dynamicTypeSize) private var systemTypeSize
+    private var textSize:DynamicTypeSize {
+        let ratio = Int(look.text("text.zoom")) ?? 100
+        guard ratio != 100 else {return systemTypeSize}
+        let steps:[DynamicTypeSize] = [.xSmall,.small,.medium,.large,.xLarge,.xxLarge,.xxxLarge,.accessibility1,.accessibility2,.accessibility3,.accessibility4,.accessibility5]
+        let offset = ratio < 80 ? -3 : ratio < 90 ? -2 : ratio < 100 ? -1 : ratio < 125 ? 1 : ratio < 150 ? 2 : ratio < 175 ? 3 : ratio < 200 ? 4 : 5
+        let index = (steps.firstIndex(of:systemTypeSize) ?? 3)+offset
+        return steps[min(steps.count-1,max(0,index))]
+    }
     private var font: Font {
-        let size = 17 * (CGFloat(Int(look.text("text.zoom")) ?? 100)/100)
+        let size:CGFloat = 17
         let family = look.text("font.family")
         if !family.isEmpty && (UIFont(name:family,size:size) != nil || !UIFont.fontNames(forFamilyName:family).isEmpty) {
             return .custom(family,size:size)
         }
-        return .system(size:size,design:look.flag("mono") ? .monospaced : .default)
+        return .system(.body,design:look.flag("mono") ? .monospaced : .default)
     }
 
     @ViewBuilder private func panel(_ route: Location, preview: Bool) -> some View {
@@ -145,7 +154,9 @@ struct MobileRoot: View {
                 .disabled(name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
             Button("キャンセル",role:.cancel) {}
         }
-        .sheet(item:$m.form) { edit in Editor(m:m, edit:edit).id(edit.id) }
+        .sheet(item:$m.form) { edit in Editor(m:m, edit:edit).dynamicTypeSize(textSize).environment(\.font,font).id(edit.id)
+                .presentationDetents(m.lowerEditor ? [.medium,.large] : [.large])
+                .presentationDragIndicator(m.lowerEditor ? .visible : .automatic) }
     }
 
     var body: some View {
@@ -165,10 +176,11 @@ struct MobileRoot: View {
                 content
                     .background(Shortcuts(m:m))
                     .environment(\.font,font)
+                    .dynamicTypeSize(textSize)
                     .tint(look.color("accent"))
                 if m.sidebar {
                     Color.black.opacity(0.24).ignoresSafeArea().onTapGesture { m.sidebar = false }
-                    SidePanel(m:m).transition(.move(edge:.leading))
+                    SidePanel(m:m).environment(\.font,font).dynamicTypeSize(textSize).transition(.move(edge:.leading))
                 }
             }
         }.modifier(Feedback(m:m,editing:false))
@@ -552,7 +564,7 @@ private struct Editor: View {
                         input(field)
                     }
                     if chat && field.text("input") == "toggle" && values[key] == "true" {
-                        Text(key == "propose" ? "タスクなどの変更や有効なプラグインの操作を提案します。操作の定義だけを送り、確認するまで実行しません。" : key == "tools" ? "タスク、担当者、ワークスペース、読み取り専用プラグインの結果を接続先に送信します。最大で追加3回の API 利用料がかかります。" : key == "style" ? "返信時にこの bot の会話の背景色・動きと吹き出しの色を更新します。" : source.text(key == "include" ? "instructions" : "rules")).font(.footnote)
+                        Text(key == "expanded_read" ? "予定、作業記録、通知、アーティファクト、bot・ルール・ワークスペースの設定などの読み取り結果が接続先に送られます。最大で追加3回の API 利用料がかかります。" : key == "expanded_write" ? "一括変更は最大12件。削除は単独で確認します。自動処理の設定を有効にすると通信や利用料が発生する場合があります。" : key == "propose" ? "タスクなどの変更や有効なプラグインの操作を提案します。操作の定義だけを送り、確認するまで実行しません。" : key == "tools" ? "タスク、担当者、ワークスペース、読み取り専用プラグインの結果を接続先に送信します。最大で追加3回の API 利用料がかかります。" : key == "style" ? "返信時にこの bot の会話の背景色・動きと吹き出しの色を更新します。" : source.text(key == "include" ? "instructions" : "rules")).font(.footnote)
                     }
                 }
                 if !source.rows("plugins").isEmpty || !source.text("pluginError").isEmpty { PluginDetails(m:m,source:source) }
@@ -581,7 +593,7 @@ private struct Editor: View {
             }.scrollDismissesKeyboard(.interactively)
             .disabled(m.busy)
             .onChange(of:current.values["stamp"]) { _ in if artifact { values = current.values } }
-            .onChange(of:notes.count) { _ in if chat { values["message"] = ""; values["policy"] = "false"; values["style"] = "false"; values["tools"] = "false"; values["propose"] = "false" } }
+            .onChange(of:notes.count) { _ in if chat { values["message"] = ""; values["policy"] = "false"; values["style"] = "false"; values["tools"] = "false"; values["propose"] = "false"; values["expanded_read"] = "false"; values["expanded_write"] = "false" } }
             .navigationTitle(source.text("title")).navigationBarTitleDisplayMode(.inline)
             .safeAreaInset(edge:.bottom) {
                 VStack(spacing:10) {
@@ -597,7 +609,7 @@ private struct Editor: View {
                         Button("閉じる") { m.form = nil }
                         Spacer()
                         if source.text("kind") != "stats" {
-                            if !chat && values != current.values {
+                            if chat ? (source.text("routine").isEmpty && !(values["message"] ?? "").isEmpty) : (values != current.values) {
                                 Button("後で続ける") { m.keepDraft(current,values) }
                             }
                             if chat,let request = source["pending"] as? Record {
@@ -756,11 +768,11 @@ private struct SyncPanel: View {
     @ViewBuilder private var connect: some View {
         Section {
             Text("1 / 3　接続").font(.headline)
-            Text("同じ LAN の PC で「設定 → 連携と同期 → 端末間同期」を開き、同じ範囲を選びます。この端末で接続を待ち、表示されたアドレスとポートを PC に入力してください。")
+            Text("同じ LAN のスマホ同士で同期できます。両方で同じ範囲を選び、一方で「接続を待つ」を押し、表示されたアドレスとポートを相手に入力します。PC は「設定 → 連携と同期 → 端末間同期」を開きます。")
             Picker("同期範囲",selection:$m.scope) {
-                ForEach(["tasks","bots","profile"],id:\.self) { Text(scopes[$0] ?? "").tag($0) }
+                ForEach(["tasks","bots","profile","work","bot_details"],id:\.self) { Text(scopes[$0] ?? "").tag($0) }
             }
-            Text("タスクはタイトル・説明・状態・期限・主所属を共有します。bot は名前と指示だけが対象です。指示に秘密情報がないか確認してください。").font(.footnote)
+            Text(m.scope == "bot_details" ? "全 bot の名前・指示に加え、記憶、アイコン、吹き出し、背景と使用画像を送ります。記憶に秘密情報がないか確認してください。会話履歴・自動実行・キーは含みません。" : m.scope == "work" ? "「仕事一式」はワークスペース、タスクの詳細と親子・副所属、繰り返し条件、コメント、添付、アーティファクトと素材を送ります。ファイルの内容も共有されます。bot・キー・削除は対象外です。" : "タスクはタイトル・説明・状態・期限・主所属を共有します。bot は名前と指示だけが対象です。指示に秘密情報がないか確認してください。").font(.footnote)
             Button("接続を待つ") { m.listen() }.disabled(m.busy)
         }
         Section {
@@ -829,9 +841,10 @@ private struct ProposalReview:View {
     let edit:EditForm
     let request:Record
     @State private var reviewing = false
+    @State private var confirmedRemoval = false
 
     var body:some View {
-        Button("変更案を確認") { reviewing = true }
+        Button("変更案を確認") { confirmedRemoval=false;reviewing = true }
             .buttonStyle(.borderedProminent)
             .sheet(isPresented:$reviewing) {
                 NavigationStack {
@@ -846,7 +859,11 @@ private struct ProposalReview:View {
                     }.navigationTitle("変更案の確認")
                     .safeAreaInset(edge:.bottom) {
                         VStack {
+                            if request.flag("destructive") {
+                                Toggle("削除・取り消しの対象と影響を確認しました",isOn:$confirmedRemoval)
+                            }
                             Button("今回だけ実行") { reviewing = false; m.review(edit,approve:true) }
+                                .disabled(request.flag("destructive") && !confirmedRemoval)
                                 .buttonStyle(.borderedProminent)
                             Button("変更案を取り消す") { reviewing = false; m.review(edit,approve:false) }
                         }.disabled(m.busy || m.locked).padding()

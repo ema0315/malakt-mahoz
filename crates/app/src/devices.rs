@@ -9,10 +9,12 @@ use malakt_core::peer::{Packet, Review, Selection};
 use malakt_mobile::pair::{self, Event, Pair};
 use std::time::Duration;
 
-const SCOPES: [(Selection, &str); 3] = [
+const SCOPES: [(Selection, &str); 5] = [
     (Selection::Tasks, "ワークスペースとタスク"),
     (Selection::Bots, "bot のみ"),
     (Selection::Profile, "両方（このプロファイル）"),
+    (Selection::BotDetails, "bot・記憶・会話の装飾"),
+    (Selection::Work, "仕事一式（添付を含む）"),
 ];
 
 fn review_value(field: &str, value: &str) -> String {
@@ -201,6 +203,12 @@ impl Render for Devices {
         if idle {
             panel = panel.child(div().text_xs().child("同じ LAN でスマホの「同期」を開き、両方で同じ範囲を選びます。スマホで「接続を待つ」を押し、表示されたアドレスを入力してください。"));
         }
+        if self.scope == Selection::BotDetails {
+            panel=panel.child(div().text_xs().child("全 bot の名前・指示に加え、記憶、アイコン、吹き出し、背景と使用画像を送ります。記憶に秘密情報がないか確認してください。会話履歴・自動実行・キーは含みません。"));
+        }
+        if self.scope == Selection::Work {
+            panel=panel.child(div().text_xs().child("「仕事一式」はワークスペース、タスクの詳細と親子・副所属、繰り返し条件、コメント、添付、アーティファクトと素材を送ります。ファイルの内容も共有されます。bot・キー・削除は対象外です。"));
+        }
         panel = panel.child(row().flex_wrap().gap_1().children(
             SCOPES.into_iter().enumerate().map(|(i, (scope, label))| {
                 feel::gloss(
@@ -281,10 +289,33 @@ impl Render for Devices {
                         "name" => "名前",
                         "description" => "説明",
                         "instructions" => "指示",
+                        "memory" => "記憶",
+                        "design" => "会話の装飾",
                         "due" => "期限",
                         "workspace" => "ワークスペース",
                         "parent" => "親",
                         "status" => "状態",
+                        "start" => "開始日",
+                        "priority" => "優先度",
+                        "percent" => "進捗",
+                        "parent_task" => "親タスク",
+                        "links" => "副所属",
+                        "categories" => "カテゴリ",
+                        "urls" => "リンク",
+                        "estimate" => "見積もり",
+                        "time_basis" => "時間の基準",
+                        "repeat" => "繰り返し",
+                        "comment" => "コメント",
+                        "task_ref" => "関連タスク",
+                        "posted" => "作成時刻",
+                        "comment_type" => "種類・返信先",
+                        "pinned" => "ピン留め",
+                        "resolved" => "解決済み",
+                        "filename" => "添付名",
+                        "bytes" => "添付内容",
+                        "format" => "形式",
+                        "body" => "本文",
+                        "assets" => "素材",
                         other => other,
                     };
                     panel = panel.child(

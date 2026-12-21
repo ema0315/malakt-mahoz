@@ -395,6 +395,47 @@ fn new_profiles_assign_the_same_self_after_reopening() {
 }
 
 #[test]
+fn preview_large_documents_from_a_private_directory_without_overwriting_files() {
+    let root = tempfile::tempdir().unwrap();
+    let mut m = Client::open(root.path().join("ws72q5")).unwrap();
+    let id = save(
+        &mut m,
+        "artifact",
+        None,
+        json!({"title":"9xam83","body":"j5evb3"}),
+    );
+    let values = |m: &mut Client| {
+        send(m, json!({"action":"edit","kind":"artifact","id":id}))["values"].clone()
+    };
+    for i in 0..5 {
+        let asset = root.path().join(format!("g5m47s{i}.txt"));
+        std::fs::write(&asset, vec![b'a' + i; 3_500_000]).unwrap();
+        let v = values(&mut m);
+        send(
+            &mut m,
+            json!({"action":"add_asset","id":id,"path":asset,"stamp":v["stamp"]}),
+        );
+    }
+    let v = values(&mut m);
+    let cache = root.path().join("c5j3ya");
+    let request = json!({"op":"native","action":"preview","id":id,"values":v,"cache":cache});
+    let page = send(&mut m, request.clone());
+    assert_eq!(page["assets"].as_array().unwrap().len(), 5);
+    assert!(page.to_string().len() < 10000);
+    for file in page["assets"].as_array().unwrap() {
+        let bytes = std::fs::read(cache.join(file["slot"].as_str().unwrap())).unwrap();
+        assert_eq!(bytes.len(), 3_500_000);
+        assert_eq!(
+            bytes[0],
+            b'a' + file["name"].as_str().unwrap().as_bytes()[6] - b'0'
+        );
+    }
+    let result: Value = serde_json::from_str(&m.call(&request.to_string())).unwrap();
+    assert!(result.get("error").is_some());
+    assert_eq!(std::fs::read_dir(cache).unwrap().count(), 5);
+}
+
+#[test]
 fn edit_preview_compose_restore_and_export_artifacts_offline() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("sc8zv5");
@@ -790,6 +831,11 @@ fn external_notifications_respect_filters_and_only_prepare_a_draft() {
         json!({"action":"incoming","command":"dismiss","values":{"id":key}}),
     );
     assert_eq!(done["items"], json!([]));
+    for n in 1..=101 {
+        let item = json!({"action":"incoming","command":"capture","values":{"source":"browser","app":"c77xj9","title":"d4v4w5","body":n.to_string()}});
+        let got = send(&mut m, item);
+        assert_eq!(got["items"].as_array().unwrap().len(), n);
+    }
     send(
         &mut m,
         json!({"action":"incoming","command":"remove","values":{"id":id}}),

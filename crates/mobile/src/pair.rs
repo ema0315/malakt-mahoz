@@ -10,7 +10,7 @@ use std::sync::{
 use std::thread;
 use std::time::{Duration, Instant};
 
-const LIMIT: usize = 8 * 1024 * 1024;
+const LIMIT: usize = 64 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(120);
 const IO: Duration = Duration::from_secs(12);
 
@@ -185,7 +185,7 @@ fn exchange(
         .recv_timeout(TIMEOUT)
         .context("承認の時間切れです")?;
     let data = serde_json::to_vec(&packet)?;
-    ensure!(data.len() <= LIMIT, "同期するデータが 8 MiB を超えます");
+    ensure!(data.len() <= LIMIT, "同期するデータが 64 MiB を超えます");
     let len = transport.write_message(b"approved", &mut buf)?;
     send(&mut stream, &buf[..len])?;
     stream.set_read_timeout(Some(deadline.saturating_duration_since(Instant::now())))?;
@@ -228,7 +228,7 @@ fn read_packet(
 ) -> Result<Vec<u8>> {
     let n = state.read_message(&receive(stream)?, buf)?;
     let size = u32::from_be_bytes(buf[..n].try_into()?) as usize;
-    ensure!(size <= LIMIT, "受信データが 8 MiB を超えます");
+    ensure!(size <= LIMIT, "受信データが 64 MiB を超えます");
     let mut bytes = Vec::with_capacity(size);
     while bytes.len() < size {
         let n = state.read_message(&receive(stream)?, buf)?;

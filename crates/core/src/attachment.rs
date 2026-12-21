@@ -286,6 +286,17 @@ impl Store {
         author_id: Option<&str>,
         upload: &Upload,
     ) -> Result<Attachment> {
+        self.add_upload_with_id(task_id, author_id, upload, new_id(), now_ms())
+    }
+
+    pub(crate) fn add_upload_with_id(
+        &mut self,
+        task_id: &str,
+        author_id: Option<&str>,
+        upload: &Upload,
+        id: Id,
+        created_at: i64,
+    ) -> Result<Attachment> {
         self.task(task_id)?;
         let count: usize = self.conn.query_row(
             "SELECT COUNT(*) FROM attachments WHERE task_id = ?1",
@@ -298,15 +309,15 @@ impl Store {
             )));
         }
         let attachment = Attachment {
-            id: new_id(),
+            id,
             task_id: task_id.to_owned(),
             author_id: author_id.map(str::to_owned),
             name: clean_name(&upload.name),
             size: upload.size,
             hash: upload.hash.clone(),
-            created_at: now_ms(),
+            created_at,
         };
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         put_upload(&tx, upload)?;
         insert(&tx, &attachment)?;
         tx.commit()?;

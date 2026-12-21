@@ -21,7 +21,7 @@ class NotificationReader:NotificationListenerService() {
         @Volatile private var current:NotificationReader?=null
         fun load():List<JSONObject>{
             val reader=current ?: error("OS の通知へのアクセスを許可してください")
-            return reader.activeNotifications.take(100).map {entry->
+            return reader.activeNotifications.map {entry->
                 val n=entry.notification.extras
                 JSONObject().put("source","os").put("app",entry.packageName)
                     .put("title",n.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty())
@@ -51,6 +51,34 @@ fun IncomingList(m:Mobile){
     var busy by remember {mutableStateOf(false)}
     Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
         if(m.home.optJSONObject("jobs")?.optBoolean("os")==true){
+            var expanded by remember(m.profile){mutableStateOf(false)}
+            var app by remember(m.profile){mutableStateOf("")}
+            var subject by remember(m.profile){mutableStateOf("")}
+            var body by remember(m.profile){mutableStateOf("")}
+            TextButton(onClick={expanded=!expanded}){Text("通知を貼り付ける")}
+            if(expanded){
+                OutlinedTextField(app,{app=it},label={Text("通知元のアプリ")})
+                OutlinedTextField(subject,{subject=it},label={Text("件名")})
+                OutlinedTextField(body,{body=it},label={Text("通知本文")})
+                Button(enabled=!busy && app.isNotBlank() && (subject.isNotEmpty() || body.isNotEmpty()),onClick={
+                    val target=m.profile
+                    val fields=JSONObject().put("source","os").put("app",app).put("title",subject).put("body",body)
+                    scope.launch{
+                        if(m.locked || m.profile!=target)return@launch
+                        busy=true
+                        try{
+                            val result=m.send(native("incoming").put("command","capture").put("values",fields),target)
+                            if(m.locked || m.profile!=target)return@launch
+                            if(result.optBoolean("changed")){
+                                subject=""
+                                body=""
+                                note="ルールに一致した通知を追加しました"
+                                m.refresh()
+                            }else note="ルールに一致しないか、取り込み済みです"
+                        }catch(e:Exception){note=e.message.orEmpty()}finally{busy=false}
+                    }
+                }){Text("ルールを照合して取り込む")}
+            }
             Text("取得を押すと、通知欄のアプリ識別子と件名・本文を照合します。ルールに一致した通知をこのプロファイルに保存します。")
             TextButton(onClick={try {context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))}catch(e:Exception){note=e.message.orEmpty()}}){Text("通知へのアクセスを設定")}
             Button(onClick={scope.launch{

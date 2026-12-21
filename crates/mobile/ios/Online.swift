@@ -2,7 +2,7 @@ import SwiftUI
 
 @MainActor
 extension Mobile {
-    @discardableResult func pulse(scheduled:Bool = false, manual:Bool = false) async -> Bool {
+    @discardableResult func pulse(scheduled:Bool = false, manual:Bool = false,localOnly:Bool = false) async -> Bool {
         var success = true
         let target = profile
         guard BackgroundWork.begin(target) else {return false}
@@ -11,6 +11,7 @@ extension Mobile {
         for (command,minutes) in [("tick",1),("daily",1),("routine",1),("watch",Int(jobs.text("interval")) ?? 15),("release",1440)] {
             if Task.isCancelled || locked || busy || form != nil || target != profile || !phase.isEmpty { return false }
             if scheduled && !BackgroundWork.allowed(target) { return false }
+            if localOnly && command != "tick" {continue}
             if command == "routine" && !jobs.flag("auto") { continue }
             if command == "watch" && !jobs.flag("watch") { continue }
             if command == "release" && !jobs.flag("refresh") { continue }

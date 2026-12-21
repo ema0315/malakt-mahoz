@@ -4,7 +4,9 @@ import UIKit
 @MainActor
 enum BackgroundWork {
     static let identifier = "app.malakt.mobile.maintenance"
+    static let refreshIdentifier = "app.malakt.mobile.refresh"
     private(set) static var registered = false
+    private(set) static var refreshRegistered = false
     private static var active:Task<Void,Never>?
     private static var running:BGTask?
     private static var working=false
@@ -36,13 +38,18 @@ enum BackgroundWork {
     }
 
     static func register() {
-        registered = BGTaskScheduler.shared.register(forTaskWithIdentifier:identifier,using:.main) { task in
+        registered = registerTask(identifier)
+        refreshRegistered = registerTask(refreshIdentifier)
+    }
+
+    private static func registerTask(_ id:String) -> Bool {
+        BGTaskScheduler.shared.register(forTaskWithIdentifier:id,using:.main) { task in
             Task { @MainActor in
-                schedule()
+                schedule(only:id)
                 guard active == nil else { task.setTaskCompleted(success:false); return }
                 running = task
                 let work = Task { @MainActor in
-                    let success = await perform()
+                    let success = await perform(localOnly:id==refreshIdentifier)
                     active = nil
                     complete(task,success:success && !Task.isCancelled)
                 }
@@ -62,24 +69,38 @@ enum BackgroundWork {
             && UIApplication.shared.isProtectedDataAvailable
     }
 
-    @discardableResult static func schedule() -> String {
+    @discardableResult static func schedule(only:String? = nil) -> String {
         let prefs = UserDefaults.standard
         let target = prefs.string(forKey:"current") ?? "data"
-        guard registered else { return "バックグラウンド処理を登録できませんでした" }
-        BGTaskScheduler.shared.cancel(taskRequestWithIdentifier:identifier)
+        let ids=[identifier,refreshIdentifier].filter {only == nil || only == $0}
+        for id in ids {BGTaskScheduler.shared.cancel(taskRequestWithIdentifier:id)}
         guard prefs.bool(forKey:"background."+target) else { return "" }
         guard !prefs.bool(forKey:"lock."+target) else { return "画面ロック設定中は休止します" }
-        let request = BGProcessingTaskRequest(identifier:identifier)
-        request.earliestBeginDate = Date(timeIntervalSinceNow:900)
-        request.requiresExternalPower = false
-        request.requiresNetworkConnectivity = false
-        do {
-            try BGTaskScheduler.shared.submit(request)
-            return "次回の処理を予約しました"
-        } catch { return "予約できません。端末のバックグラウンド更新設定を確認してください。" }
+        var accepted=[String]()
+        if registered && ids.contains(identifier) {
+            let request = BGProcessingTaskRequest(identifier:identifier)
+            request.earliestBeginDate = Date(timeIntervalSinceNow:900)
+            request.requiresExternalPower = false
+            request.requiresNetworkConnectivity = false
+            do {
+                try BGTaskScheduler.shared.submit(request)
+                accepted.append("通常処理")
+            } catch {}
+        }
+        if refreshRegistered && ids.contains(refreshIdentifier) {
+            let request=BGAppRefreshTaskRequest(identifier:refreshIdentifier)
+            request.earliestBeginDate = Date(timeIntervalSinceNow:900)
+            do {
+                try BGTaskScheduler.shared.submit(request)
+                accepted.append("短時間の端末内更新")
+            } catch {}
+        }
+        if accepted.isEmpty {return "予約できません。端末のバックグラウンド更新設定を確認してください。"}
+        let text=accepted.joined(separator:"・")+"を予約しました"
+        return accepted.count==ids.count ? text : text+"。一部の処理は予約できませんでした"
     }
 
-    static func perform(manual:Bool=false) async -> Bool {
+    static func perform(manual:Bool=false,localOnly:Bool=false) async -> Bool {
         let target = UserDefaults.standard.string(forKey:"current") ?? "data"
         guard !working,allowed(target),!processing.contains(target) else { return false }
         working=true
@@ -99,7 +120,7 @@ enum BackgroundWork {
             guard allowed(target) else {return false}
             record(target,step,true)
             model.home=["jobs":jobs]
-            let ok=await model.pulse(scheduled:true,manual:manual)
+            let ok=await model.pulse(scheduled:true,manual:manual,localOnly:localOnly)
             guard allowed(target) else {return false}
             if prefs.bool(forKey:"alerts."+target) {
                 step="alerts"

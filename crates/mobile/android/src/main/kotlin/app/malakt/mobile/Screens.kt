@@ -34,8 +34,8 @@ import org.json.JSONObject
 val titles = mapOf("tasks" to "タスク","bots" to "bot","sync" to "端末間同期","more" to "その他")
 private val icons = listOf(Icons.AutoMirrored.Filled.List,Icons.Default.AccountBox,Icons.Default.Refresh,Icons.Default.MoreVert)
 private val status = mapOf("needs_action" to "未着手","in_process" to "進行中","completed" to "完了","cancelled" to "中止")
-private val scopes = mapOf("tasks" to "ワークスペースとタスク","bots" to "bot のみ","profile" to "両方（このプロファイル）")
-private val fields = mapOf("name" to "名前","instructions" to "指示","title" to "タイトル","status" to "状態","description" to "説明","due" to "期限","workspace" to "ワークスペース","parent" to "親")
+private val scopes = mapOf("tasks" to "ワークスペースとタスク","bots" to "bot のみ","profile" to "両方（このプロファイル）","work" to "仕事一式（添付を含む）","bot_details" to "bot・記憶・会話の装飾")
+private val fields = mapOf("name" to "名前","instructions" to "指示","memory" to "記憶","design" to "会話の装飾","title" to "タイトル","status" to "状態","description" to "説明","due" to "期限","workspace" to "ワークスペース","parent" to "親","start" to "開始日","priority" to "優先度","percent" to "進捗","parent_task" to "親タスク","links" to "副所属","categories" to "カテゴリ","urls" to "リンク","estimate" to "見積もり","time_basis" to "時間の基準","repeat" to "繰り返し","comment" to "コメント","task_ref" to "関連タスク","posted" to "作成時刻","comment_type" to "種類・返信先","pinned" to "ピン留め","resolved" to "解決済み","filename" to "添付名","bytes" to "添付内容","format" to "形式","body" to "本文","assets" to "素材")
 private val botColors = mapOf("red" to Color(0xffdf3a43),"orange" to Color(0xffff9044),"yellow" to Color(0xffe0bc13),"green" to Color(0xff38ad57),
     "teal" to Color(0xff1ba698),"blue" to Color(0xff297ae8),"purple" to Color(0xff974bcd),"pink" to Color(0xffde427f))
 private val accent = Color(0xffff9849)
@@ -55,6 +55,12 @@ fun Dashboard(m: Mobile) {
     val look=m.home.optJSONObject("appearance") ?: JSONObject()
     val palette=colors.copy(primary=look.color("accent",colors.primary),background=look.color(if(dark)"dark" else "light",colors.background))
     val host=LocalContext.current as Main
+    val appName=if(look.text("app.name_hidden")=="1")"" else look.text("app.name").ifBlank{"Malakt Mahoz"}
+    val label=if(m.locked)"Malakt Mahoz" else (look.text("app.icon")+" "+appName).trim()
+    LaunchedEffect(label){
+        host.title=label
+        host.setTaskDescription(android.app.ActivityManager.TaskDescription(label))
+    }
     val family=look.text("font.family")
     val font=when{
         family.isNotBlank()->FontFamily(android.graphics.Typeface.create(family,0))
@@ -80,6 +86,8 @@ fun Dashboard(m: Mobile) {
             }
             return@MaterialTheme
         }
+        val system=androidx.compose.ui.platform.LocalDensity.current
+        CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides Density(system.density,system.fontScale*zoom)) {
         BackHandler(m.form==null && (m.sidebar || m.phase.isNotEmpty() || m.windows[m.active].back.isNotEmpty())) {
             when {
                 m.sidebar -> m.sidebar=false
@@ -134,8 +142,6 @@ fun Dashboard(m: Mobile) {
                 }) { _,delta -> distance+=delta }
             },contentAlignment=Alignment.TopCenter) {
                 Scene(look,dark,m.wallpaper)
-                val system=androidx.compose.ui.platform.LocalDensity.current
-                CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides Density(system.density,system.fontScale*zoom)) {
                 key(m.tab,m.page,m.profile,m.active) {
                     when (m.tab) {
                         "tasks","bots" -> Library(m)
@@ -145,11 +151,11 @@ fun Dashboard(m: Mobile) {
                 }
             }
         }
-        }
         if(m.sidebar) Sidebar(m)
         m.form?.let { if(it.text("kind")=="settings") Settings(m,it) else Editor(m,it) }
         if(m.error.isNotEmpty()) AlertDialog(onDismissRequest={m.error=""},title={Text("確認してください")},
             text={Text(m.error)},confirmButton={TextButton(onClick={m.error=""}) {Text("閉じる")}})
+    }
     }
 }
 
@@ -365,14 +371,17 @@ private fun Editor(m: Mobile, form: JSONObject) {
     if(discard) AlertDialog(onDismissRequest={discard=false},title={Text("下書きを破棄しますか？")},
         confirmButton={TextButton(onClick={discard=false;m.removeDraft(form)}) {Text("破棄する")}},
         dismissButton={TextButton(onClick={discard=false}) {Text("キャンセル")}})
-    m.preview?.let { DocumentPreview(it) {m.preview=null} }
+    m.preview?.let { DocumentPreview(it) {m.closePreview()} }
+    var fullEditor by remember(form,m.lowerEditor){mutableStateOf(!m.lowerEditor)}
+    val keyboardOpen=WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current)>0
     ModalBottomSheet(onDismissRequest={if(!m.busy)m.closeEditor()},sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
         Row(Modifier.fillMaxWidth().padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically) {
             Text(form.text("title"),Modifier.weight(1f),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
+            if(m.lowerEditor)TextButton(onClick={fullEditor=!fullEditor}){Text(if(fullEditor)"下半分" else "全体")}
             TextButton(onClick={m.closeEditor()},enabled=!m.busy){Text("閉じる")}
         }
         if(chat && m.busy) LinearProgressIndicator(modifier=Modifier.fillMaxWidth())
-        Column(Modifier.imePadding().fillMaxWidth()) {
+        Column(Modifier.imePadding().fillMaxWidth().then(if(!fullEditor && !keyboardOpen)Modifier.fillMaxHeight(.45f) else Modifier)) {
         LazyColumn(state=list,contentPadding=PaddingValues(20.dp),verticalArrangement=spaced,modifier=Modifier.weight(1f,fill=false)) {
             if(m.drafts.any { it.source===form }) item {
                 TextButton(onClick={discard=true},enabled=!m.busy) {Text("この下書きを破棄",color=MaterialTheme.colorScheme.error)}
@@ -446,9 +455,10 @@ private fun Editor(m: Mobile, form: JSONObject) {
             if(chat) OutlinedTextField(values["message"].orEmpty(),{values["message"]=it},label={Text("メッセージ")},maxLines=4,modifier=Modifier.weight(1f))
             else {
                 if(artifact) TextButton(onClick={m.showPreview(form,values.toMap())},enabled=!m.busy,modifier=Modifier.testTag("preview")) {Text("プレビュー")}
-                if(!saved) TextButton(onClick=m::keepDraft,enabled=!m.busy) {Text("後で続ける")}
+                if(!saved) TextButton(onClick={m.keepDraft()},enabled=!m.busy) {Text("後で続ける")}
                 Spacer(Modifier.weight(1f))
             }
+            if(chat && form.text("routine").isEmpty() && !values["message"].isNullOrEmpty())TextButton(onClick={m.keepDraft()},enabled=!m.busy){Text("後で続ける")}
             val request=form.optJSONObject("pending")
             if(chat && request!=null)ProposalReview(m,form,request)
             else Button(onClick={m.save(form,values.toMap())},enabled=!m.busy) {Text(if(chat)"送信" else "保存")}
@@ -583,7 +593,7 @@ private fun SyncPanel(m: Mobile) {
             item {
                 Text("同じネットワークで両端末の同期範囲をそろえ、片方で接続を待ちます。")
                 Choice("同期範囲",m.scope,scopes) {m.scope=it}
-                Text("タスクはタイトル・説明・状態・期限・主所属を共有します。bot は名前と指示だけが対象です。指示に秘密情報がないか確認してください。")
+                Text(if(m.scope=="bot_details") "全 bot の名前・指示に加え、記憶、アイコン、吹き出し、背景と使用画像を送ります。記憶に秘密情報がないか確認してください。会話履歴・自動実行・キーは含みません。" else if(m.scope=="work") "「仕事一式」はワークスペース、タスクの詳細と親子・副所属、繰り返し条件、コメント、添付、アーティファクトと素材を送ります。ファイルの内容も共有されます。bot・キー・削除は対象外です。" else "タスクはタイトル・説明・状態・期限・主所属を共有します。bot は名前と指示だけが対象です。指示に秘密情報がないか確認してください。")
             }
             item { Button(onClick=m::listen,enabled=!m.busy,modifier=Modifier.fillMaxWidth()) {Text("接続を待つ")} }
             item { HorizontalDivider() }
@@ -655,7 +665,7 @@ fun Field(m:Mobile,form:JSONObject,field:JSONObject) {
                             Text(label,Modifier.weight(1f))
                             Switch(value=="true",{values[id]=it.toString()})
                         }
-                        if(chat && value=="true") Text(if(id=="propose") "タスクなどの変更や有効なプラグインの操作を提案します。操作の定義だけを送り、確認するまで実行しません。" else if(id=="tools") "タスク、担当者、ワークスペース、読み取り専用プラグインの結果を接続先に送信します。最大で追加3回の API 利用料がかかります。" else if(id=="style") "返信時に会話の背景色・動きと吹き出しの色を更新します。" else form.text(if(id=="include")"instructions" else "rules"))
+                        if(chat && value=="true") Text(if(id=="expanded_read") "予定、作業記録、通知、アーティファクト、bot・ルール・ワークスペースの設定などの読み取り結果が接続先に送られます。最大で追加3回の API 利用料がかかります。" else if(id=="expanded_write") "一括変更は最大12件。削除は単独で確認します。自動処理の設定を有効にすると通信や利用料が発生する場合があります。" else if(id=="propose") "タスクなどの変更や有効なプラグインの操作を提案します。操作の定義だけを送り、確認するまで実行しません。" else if(id=="tools") "タスク、担当者、ワークスペース、読み取り専用プラグインの結果を接続先に送信します。最大で追加3回の API 利用料がかかります。" else if(id=="style") "返信時に会話の背景色・動きと吹き出しの色を更新します。" else form.text(if(id=="include")"instructions" else "rules"))
                     }
                     "secret" -> OutlinedTextField(value,{values[id]=it},label={Text(label)},singleLine=true,
                         modifier=Modifier.fillMaxWidth(),visualTransformation=PasswordVisualTransformation(),
@@ -680,7 +690,8 @@ fun Field(m:Mobile,form:JSONObject,field:JSONObject) {
 @Composable
 private fun ProposalReview(m:Mobile,form:JSONObject,request:JSONObject) {
     var open by remember(form){mutableStateOf(false)}
-    Button(onClick={open=true},enabled=!m.busy){ Text("変更案を確認") }
+    var confirmedRemoval by remember(request){mutableStateOf(false)}
+    Button(onClick={confirmedRemoval=false;open=true},enabled=!m.busy){ Text("変更案を確認") }
     if(open && !m.locked)AlertDialog(onDismissRequest={open=false},title={Text("変更案の確認")},text={
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
             Text(request.text("label"),fontWeight=FontWeight.Bold)
@@ -688,7 +699,11 @@ private fun ProposalReview(m:Mobile,form:JSONObject,request:JSONObject) {
             Text(request.text("name"),fontFamily=FontFamily.Monospace)
             SelectionContainer { Text(request.text("args"),fontFamily=FontFamily.Monospace) }
             Text("このプロファイルに反映します。実行結果は自動で送信しません。")
+            if(request.optBoolean("destructive"))Row(verticalAlignment=Alignment.CenterVertically){
+                Checkbox(confirmedRemoval,{confirmedRemoval=it})
+                Text("削除・取り消しの対象と影響を確認しました")
+            }
         }
-    },confirmButton={Button(onClick={open=false;m.review(form,true)},enabled=!m.busy){Text("今回だけ実行")}},
+    },confirmButton={Button(onClick={open=false;m.review(form,true)},enabled=!m.busy && (!request.optBoolean("destructive") || confirmedRemoval)){Text("今回だけ実行")}},
         dismissButton={TextButton(onClick={open=false;m.review(form,false)},enabled=!m.busy){Text("変更案を取り消す")}})
 }

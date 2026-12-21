@@ -31,10 +31,14 @@ pub(crate) fn run(s: &Store, line: &str, input: &str) -> Result<Value> {
     } else {
         ("/bin/sh", "/usr/bin:/bin")
     };
-    ensure!(input.len() <= 4096, "シェルへの入力は 4 KB までです");
-    let (stdin, mut sender) = io::pipe()?;
-    sender.write_all(input.as_bytes())?;
-    drop(sender);
+    ensure!(
+        input.len() <= 1024 * 1024,
+        "シェルへの入力は 1 MiB までです"
+    );
+    let (stdin, sender) = io::pipe()?;
+    fcntl_setfl(&sender, OFlags::NONBLOCK)?;
+    let mut sender = Some(sender);
+    let mut remaining = input.as_bytes();
     let mut child = Command::new(sh)
         .args(["-c", line])
         .env_clear()
@@ -54,6 +58,28 @@ pub(crate) fn run(s: &Store, line: &str, input: &str) -> Result<Value> {
         let mut bytes = [0; 8192];
         loop {
             ensure!(Instant::now() < deadline, "実行時間が15秒を超えました");
+            if let Some(pipe) = &mut sender {
+                if remaining.is_empty() {
+                    sender = None;
+                } else {
+                    match pipe.write(remaining) {
+                        Ok(0) => sender = None,
+                        Ok(n) => {
+                            remaining = &remaining[n..];
+                            if remaining.is_empty() {
+                                sender = None;
+                            }
+                        }
+                        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => sender = None,
+                        Err(e)
+                            if matches!(
+                                e.kind(),
+                                io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                            ) => {}
+                        Err(e) => return Err(e.into()),
+                    }
+                }
+            }
             match read.read(&mut bytes) {
                 Ok(0) => {
                     if let Some(status) = child.try_wait()? {
@@ -103,5 +129,15 @@ mod tests {
             "BTP5AN"
         );
         assert!(dir.path().join("h2mc47.shell/k94wzx").exists());
+        let large = "f8jm2y".repeat(30000);
+        assert_eq!(run(&store, "cat", &large).unwrap()["output"], large);
+        assert_eq!(
+            run(&store, "wc -c", &"p".repeat(1024 * 1024)).unwrap()["output"]
+                .as_str()
+                .unwrap()
+                .trim(),
+            "1048576"
+        );
+        assert!(run(&store, "cat", &"a".repeat(1024 * 1024 + 1)).is_err());
     }
 }

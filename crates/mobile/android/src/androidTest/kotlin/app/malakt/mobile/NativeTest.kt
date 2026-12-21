@@ -121,6 +121,21 @@ class NativeTest {
             val updated=events(resolver,calendar,days=365,alerts=true).single()
             assertEquals(day+" 13:25",updated.text("due"))
             assertEquals(3600000L,updated.getLong("duration"))
+            val series=resolver.insert(CalendarContract.Events.CONTENT_URI,ContentValues().apply{
+                put(CalendarContract.Events.CALENDAR_ID,calendar.toLong())
+                put(CalendarContract.Events.TITLE,"vu75bp")
+                put(CalendarContract.Events.DTSTART,updated.getLong("start"))
+                put(CalendarContract.Events.EVENT_TIMEZONE,java.time.ZoneId.systemDefault().id)
+                put(CalendarContract.Events.DURATION,"PT1H")
+                put(CalendarContract.Events.RRULE,"FREQ=DAILY;COUNT=2")
+            })!!
+            assertNotNull(series.lastPathSegment)
+            assertEquals(1,events(resolver,calendar).size)
+            val occurrences=events(resolver,calendar,recurring=true).filter {it.text("id").startsWith("occurrence.")}
+            assertEquals(2,occurrences.size)
+            val instance=occurrences.first()
+            assertEquals(instance.toString(),events(resolver,calendar,instance.text("id"),recurring=true).single().toString())
+            assertTrue(events(resolver,calendar,instance.text("id")).isEmpty())
             assertEquals(1,resolver.query(CalendarContract.Reminders.CONTENT_URI,arrayOf(CalendarContract.Reminders._ID),
                 "event_id=?",arrayOf(event),null)!!.use {it.count})
         } finally {
@@ -128,7 +143,26 @@ class NativeTest {
         }
     }
 
+    private fun privateDraftsAndDownloads() {
+        val folder=java.nio.file.Files.createTempDirectory(ui.activity.cacheDir.toPath(),"drafts").toFile()
+        try{
+            val record=JSONObject().put("kind","chat").put("bot","f56r4g").put("instructions","v8sd53")
+            val draft=ResumeDraft(record,mapOf("message" to "p94ds5","token" to "c6t5vg","expanded_read" to "true"))
+            ResumeDraft.write(folder,"ub45zr",listOf(draft))
+            val saved=ResumeDraft.read(folder,"ub45zr").single()
+            assertEquals(mapOf("message" to "p94ds5"),saved.values)
+            assertEquals("f56r4g",saved.source.text("bot"))
+            assertTrue(ResumeDraft.read(folder,"q59c4a").isEmpty())
+            val raw=folder.listFiles()!!.single().readText()
+            assertFalse(raw.contains("c6t5vg") || raw.contains("v8sd53") || raw.contains("expanded_read"))
+        }finally{folder.deleteRecursively()}
+        val site="https://a7k4bv.invalid/"
+        assertTrue(sameDownloadOrigin(site,"https://a7k4bv.invalid:443/a"))
+        assertFalse(sameDownloadOrigin(site,"https://a7k4bv.invalid:9443/a"))
+        assertFalse(sameDownloadOrigin(site,"https://q5m38g.invalid/a"))
+    }
     @Test fun editAndRestore() {
+        privateDraftsAndDownloads()
         calendarRoundTrip()
         ready()
         ui.onNodeWithText("＋ ワークスペース").performScrollTo().performClick()
@@ -197,7 +231,11 @@ class NativeTest {
             storage.edit().putBoolean("resume.$target",true).apply()
             mobile.windows[0]=mobile.windows[0].copy(name="吾輩",back=listOf(Location("more")))
             mobile.query="吾輩"
+            mobile.windows[0].terminal.panes[0].input="tasks"
             mobile.selectWindow(0,true)
+            assertTrue(mobile.windows[mobile.active].terminal.panes[0].input.isEmpty())
+            assertEquals("tasks",mobile.windows[0].terminal.panes[0].input)
+            assertFalse(mobile.windows[0].toRecord().toString().contains("\"input\""))
         }
         ready()
         ui.runOnIdle {

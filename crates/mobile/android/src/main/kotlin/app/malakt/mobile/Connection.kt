@@ -66,6 +66,7 @@ class Connections(private val prefs:SharedPreferences) {
 
 data class Location(val tab:String="tasks",val page:String="")
 data class WorkWindow(
+    val terminal:TerminalSession=TerminalSession(),
     val name:String="",
     val current:Location=Location(),
     val back:List<Location> = emptyList(),

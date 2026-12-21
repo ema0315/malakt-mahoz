@@ -52,7 +52,7 @@ pub(super) fn rules(s: &Store) -> Result<Vec<Value>> {
     Ok(s.catch_rules()?.iter().map(|r|json!({"id":r.id,"name":r.name,"detail":format!("{}　{}　{}",if r.enabled{"有効"}else{"停止中"},r.app,r.text)})).collect())
 }
 pub(super) fn list(s: &Store) -> Result<Vec<Value>> {
-    Ok(s.catch_jobs()?.into_iter().rev().take(100).map(|j|json!({"id":j.id,"name":j.caught.title,"app":j.caught.app,"body":j.caught.body,"prompt":j.prompt,"rule":j.rule})).collect())
+    Ok(s.catch_jobs()?.into_iter().rev().map(|j|json!({"id":j.id,"name":j.caught.title,"app":j.caught.app,"body":j.caught.body,"prompt":j.prompt,"rule":j.rule})).collect())
 }
 pub(super) fn run(s: &mut Store, command: &str, values: &Values) -> Result<Value> {
     let get = |k: &str| values.get(k).map_or("", String::as_str);
@@ -78,7 +78,7 @@ pub(super) fn run(s: &mut Store, command: &str, values: &Values) -> Result<Value
             if !item.text().is_empty() {
                 if let Some(rule) = s.catch_match(&item)? {
                     let jobs = s.catch_jobs()?;
-                    if jobs.len() < 100 && !jobs.iter().any(|j| j.caught == item) {
+                    if !jobs.iter().any(|j| j.caught == item) {
                         s.push_catch(&rule, &item)?;
                         changed = true;
                     }

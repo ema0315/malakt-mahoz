@@ -108,6 +108,12 @@ fun pair(op: String) = JSONObject().put("op",op)
 
 class Mobile @JvmOverloads constructor(app: Application, private val worker:Boolean=false) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("profiles", 0)
+    var lowerEditor by mutableStateOf(prefs.getBoolean("lowerEditor",false))
+        private set
+    fun changeHeight(useLower:Boolean){
+        lowerEditor=useLower
+        prefs.edit().putBoolean("lowerEditor",useLower).apply()
+    }
     var shortcuts by mutableStateOf(JSONObject(prefs.getString("shortcuts","{}")!!))
     var paneAction by mutableStateOf("")
     fun keyText(name:String)=shortcuts.text(name).ifEmpty {defaultKeys.getValue(name)}
@@ -118,6 +124,10 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker:Bool
     fun shortcut(key:String):Boolean{
         when(val name=defaultKeys.keys.firstOrNull {keyText(it)==key} ?:return false){
             "新しいウィンドウ" -> selectWindow()
+            "前のウィンドウ" -> selectWindow((active+windows.size-1)%windows.size)
+            "次のウィンドウ" -> selectWindow((active+1)%windows.size)
+            "ウィンドウを複製" -> selectWindow(active,true)
+            "ウィンドウを閉じる" -> closeWindow(active)
             "設定" -> edit("settings")
             "戻る" -> move(true)
             "進む" -> move(false)
@@ -175,6 +185,18 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker:Bool
         private set
     val editorValues = mutableStateMapOf<String,String>()
     var preview by mutableStateOf<JSONObject?>(null)
+        private set
+    private var previewFolder:File?=null
+    fun closePreview(){
+        preview=null
+        previewFolder?.deleteRecursively()
+        previewFolder=null
+    }
+
+    override fun onCleared(){
+        closePreview()
+        super.onCleared()
+    }
     var error by mutableStateOf("")
     var busy by mutableStateOf(false)
     var workspace by mutableStateOf("")
@@ -223,6 +245,10 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker:Bool
     }
 
     fun background() {
+        if(prefs.getBoolean("resume.$profile",false)){
+            val original=form?.optJSONObject("values")
+            if(original!=null && editorValues.any{(k,v)->original.text(k)!=v})keepDraft(close=false)
+        }
         saveWindows()
         Main.stopHttp()
         if(form?.text("kind")=="chat") editorValues["token"]=""
@@ -255,15 +281,19 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker:Bool
         }
     }
 
-    fun keepDraft() {
+    fun keepDraft(close:Boolean=true) {
         val current=form ?: return
-        if(locked || busy || current.text("kind") in listOf("chat","settings","stats")) return
-        val next=listOf(ResumeDraft(current,editorValues.filterKeys {it!="token"}))+drafts.filter { it.source!==current }
+        if(locked || busy || current.text("kind")=="stats") return
+        val values=if(current.text("kind")=="chat"){
+            if(current.text("routine").isNotEmpty() || editorValues["message"].isNullOrEmpty())return
+            mapOf("message" to editorValues["message"].orEmpty())
+        }else editorValues.filterKeys {it!="token"}
+        val next=listOf(ResumeDraft(current,values))+drafts.filter {it.source!==current}
         try {
             check(!draftUnavailable)
             ResumeDraft.write(draftFolder,profile,next)
             drafts=next
-            closeEditor()
+            if(close)closeEditor()
         } catch(_:Exception) { error="下書きを残せませんでした。入力内容はこの画面に残っています。" }
     }
 
@@ -282,8 +312,20 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker:Bool
     fun resumeDraft(draft:ResumeDraft) {
         if(locked || busy || form!=null || draft !in drafts) return
         sidebar=false
-        openEditor(draft.source)
-        editorValues.putAll(draft.values)
+        if(draft.source.text("kind")=="chat"){
+            val activeProfile=profile
+            perform {
+                val saved=draft.source
+                val next=send(native("conversation").put("bot",saved.text("bot")).put("id",saved.text("id")).put("workspace",saved.text("workspace")),activeProfile)
+                if(locked || profile!=activeProfile || form!=null)return@perform
+                drafts=drafts.map{if(it===draft)ResumeDraft(next,draft.values)else it}
+                openEditor(next)
+                editorValues["message"]=draft.values["message"].orEmpty()
+            }
+        }else{
+            openEditor(draft.source)
+            editorValues.putAll(draft.values)
+        }
     }
 
     suspend fun send(request: JSONObject, target: String = profile): JSONObject {
@@ -461,7 +503,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker:Bool
         windows[active]=snapshot()
         if(duplicate){
             val item=windows[index]
-            windows.add(item.copy(name=item.name.ifEmpty {item.current.page.ifEmpty {titles[item.current.tab].orEmpty()}}+" のコピー"))
+            windows.add(item.copy(terminal=TerminalSession(),name=item.name.ifEmpty {item.current.page.ifEmpty {titles[item.current.tab].orEmpty()}}+" のコピー"))
         }else if(index==windows.size) windows.add(WorkWindow())
         active=if(duplicate)windows.lastIndex else index
         sidebar=false
@@ -478,7 +520,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker:Bool
 
     fun closeEditor() {
         form=null
-        preview=null
+        closePreview()
         editorValues.clear()
     }
 
@@ -538,9 +580,11 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker:Bool
             form=updated.put("history",reply.getJSONArray("history")).put("result",reply.text("output"))
         }
         load()
-        val comment=reply.text("comment").isNotEmpty()
-        val id=reply.text(if(comment)"comment" else "created")
-        if(id.isNotEmpty() && home.optBoolean(if(comment)"track" else "arrange"))organize(id,comment,target)
+        for(job in reply.rows("jobs")){
+            if(locked || profile!=target)break
+            val comment=job.optBoolean("comment")
+            if(home.optBoolean(if(comment)"track" else "arrange"))organize(job.text("id"),comment,target).join()
+        }
     }
 
     fun save(source: JSONObject, fields: Map<String,String>, then:(()->Unit)?=null) = perform {
@@ -550,12 +594,15 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker:Bool
                 if(payload.text("endpoint")==it.endpoint && payload.text("token").isEmpty()) payload.put("token",it.token)
             }
             val reply=send(native("ask").put("original",source).put("values",payload))
+            removeDraft(source,true)
             if (form===source) {
                 editorValues["message"]=""
                 editorValues["policy"]="false"
                 editorValues["style"]="false"
                 editorValues["tools"]="false"
                 editorValues["propose"]="false"
+                editorValues["expanded_read"]="false"
+                editorValues["expanded_write"]="false"
                 form=reply
             }
             load()
@@ -644,7 +691,16 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker:Bool
     }
 
     fun showPreview(source: JSONObject, fields: Map<String,String>) = perform {
-        preview=send(native("preview").put("id",source.opt("id")).put("values",JSONObject(fields)))
+        val target=profile
+        val folder=File(cache,"artifact-"+java.util.UUID.randomUUID())
+        try{
+            val result=send(native("preview").put("id",source.opt("id")).put("values",JSONObject(fields)).put("cache",folder.path),target)
+            if(!locked && profile==target && form===source){
+                closePreview()
+                previewFolder=folder
+                preview=result.put("cache",folder.path)
+            }
+        }finally{if(previewFolder!=folder)folder.deleteRecursively()}
     }
 
     private fun document(action: String, source: JSONObject) = native(action)
@@ -761,7 +817,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker:Bool
         send(pair("apply").put("choices",org.json.JSONArray(picks)))
         if (generation==session) {
             cancel()
-            tab = if (scope=="bots") "bots" else "tasks"
+            tab = if (scope=="bots" || scope=="bot_details") "bots" else "tasks"
             load()
         }
     }

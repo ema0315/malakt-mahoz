@@ -24,6 +24,26 @@ struct IncomingList:View {
     @ObservedObject var m:Mobile
     @State private var note = ""
     @State private var busy = false
+    @State private var app = ""
+    @State private var subject = ""
+    @State private var bodyText = ""
+    private func submit() async {
+        let target = m.profile
+        guard !m.locked,!busy else {return}
+        busy = true
+        defer {busy = false}
+        do {
+            let fields = ["source":"os","app":app,"title":subject,"body":bodyText]
+            let result = try await m.send("native",["action":"incoming","command":"capture","values":fields],target:target)
+            guard !m.locked,m.profile == target else {return}
+            if result.flag("changed") {
+                subject = ""
+                bodyText = ""
+                note = "ルールに一致した通知を追加しました"
+                m.refresh()
+            } else {note = "ルールに一致しないか、取り込み済みです"}
+        } catch {note = error.localizedDescription}
+    }
     private func fetch() async {
         let target = m.profile
         busy = true
@@ -31,7 +51,7 @@ struct IncomingList:View {
         do {
             let alerts = await UNUserNotificationCenter.current().deliveredNotifications()
             var changes = 0
-            for alert in alerts.suffix(100) {
+            for alert in alerts {
                 guard !m.locked,m.profile == target else { return }
                 let body = alert.request.content
                 let fields = ["source":"os","app":"Malakt Mahoz","title":body.title,"body":body.body]
@@ -44,6 +64,13 @@ struct IncomingList:View {
     }
     var body:some View {
         if m.home.record("jobs").flag("os") {
+            DisclosureGroup("ほかのアプリの通知を貼り付ける") {
+                TextField("通知元のアプリ",text:$app)
+                TextField("件名",text:$subject)
+                TextField("通知本文",text:$bodyText,axis:.vertical)
+                Button("ルールを照合して取り込む") {Task {await submit()}}
+                    .disabled(busy || app.isEmpty || (subject.isEmpty && bodyText.isEmpty))
+            }
             Button("このアプリの通知を取得") { Task { await fetch() } }.disabled(busy)
         }
         if !note.isEmpty { Text(note) }

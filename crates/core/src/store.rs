@@ -242,7 +242,7 @@ impl Store {
                 return Err(Error::Cycle);
             }
         }
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         let mut siblings: Vec<Id> = {
             let mut stmt = tx.prepare_cached(
                 "SELECT id FROM workspaces WHERE parent_id IS ?1 AND id <> ?2 \
@@ -450,7 +450,7 @@ impl Store {
                 roots.push(root);
             }
         }
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         let is_self: Option<bool> = tx
             .query_row(
                 "SELECT is_self FROM people WHERE id = ?1",
@@ -1222,7 +1222,7 @@ impl Store {
     }
 
     pub fn set_task_order(&mut self, ids: &[Id]) -> Result<()> {
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         for (position, id) in ids.iter().enumerate() {
             tx.execute(
                 "UPDATE tasks SET position = ?2 WHERE id = ?1",
@@ -1329,15 +1329,17 @@ impl Store {
         author_id: Option<&str>,
         new: &NewComment,
     ) -> Result<Comment> {
-        self.write_comment(task_id, author_id, new, true)
+        self.write_comment(task_id, author_id, new, true, new_id(), now_ms())
     }
 
-    fn write_comment(
+    pub(crate) fn write_comment(
         &mut self,
         task_id: &str,
         author_id: Option<&str>,
         new: &NewComment,
         apply_status: bool,
+        id: Id,
+        now: i64,
     ) -> Result<Comment> {
         let body = normalize(&new.body).trim().to_owned();
         if body.is_empty() {
@@ -1378,9 +1380,8 @@ impl Store {
         if let Some(status) = new.status.filter(|_| apply_status) {
             self.set_task_status(task_id, status)?;
         }
-        let now = now_ms();
         let comment = Comment {
-            id: new_id(),
+            id,
             task_id: task_id.to_owned(),
             author_id: author_id.map(str::to_owned),
             mentions: crate::mention::find(&body, &self.people()?),
@@ -1451,6 +1452,8 @@ impl Store {
                     ..Default::default()
                 },
                 false,
+                new_id(),
+                now_ms(),
             )?;
         }
         self.task(task_id)

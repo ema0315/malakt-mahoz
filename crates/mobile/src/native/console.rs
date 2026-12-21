@@ -2,11 +2,49 @@ use super::{chat, documents, Scope, Store, TaskFilter, Value};
 use anyhow::{ensure, Context, Result};
 use serde_json::json;
 
-const HELP:&str="programs　登録した外部コマンド\nrun 名前 引数　WASI を実行（パイプ入力可）\ntasks　タスク一覧\nshow ID　タスクの詳細\nadd タイトル　タスクを追加\nspaces　ワークスペース\npeople　担当者\nfiles　アーティファクト\ncat ID　本文を表示\nusage　端末内の会話数と返信数\ntools　利用できるツール\nツール名 JSON　任意のツールの実行\nclear　画面を消去\n出力の絞り込み　| grep 検索語　| head 件数　| count";
+const HELP:&str="programs　登録した外部コマンド\nrun 名前 引数　WASI を実行（パイプ入力可）\ntasks　タスク一覧\nshow ID　タスクの詳細\nadd タイトル　タスクを追加\nspaces　ワークスペース\npeople　担当者\nfiles　アーティファクト\ncat ID　本文を表示\nusage　端末内の会話数と返信数\ntools　利用できるツール\nツール名 JSON　任意のツールの実行\nclear　画面を消去\necho 文字列　文字列を出力\nstdin　入力を出力\n出力の絞り込み　| grep [-i] 検索語　| head 件数　| tail 件数　| sort [-r]　| uniq　| count　| wc -l";
+
+fn pipeline(line: &str) -> Vec<&str> {
+    let mut start = 0;
+    let mut quoted = None;
+    let mut escaped = false;
+    let mut commands = Vec::new();
+    for (i, c) in line.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if c == '\\' && quoted != Some('\'') {
+            escaped = true;
+            continue;
+        }
+        if let Some(q) = quoted {
+            if c == q {
+                quoted = None;
+            }
+        } else if c == '"' || (c == '\'' && (i == 0 || line[..i].ends_with(' '))) {
+            quoted = Some(c);
+        } else if c == '|' && line[..i].ends_with(' ') && line[i + 1..].starts_with(' ') {
+            commands.push(line[start..i].trim());
+            start = i + 1;
+        }
+    }
+    commands.push(line[start..].trim());
+    commands
+}
+
+fn argument(input: &str) -> &str {
+    for q in ['"', '\''] {
+        if let Some(v) = input.strip_prefix(q).and_then(|v| v.strip_suffix(q)) {
+            return v;
+        }
+    }
+    input
+}
 
 pub(super) fn run(s: &mut Store, line: &str, input: &str) -> Result<Value> {
     ensure!(line.len() <= 16384, "コマンドが長すぎます");
-    let mut parts = line.trim().split(" | ");
+    let mut parts = pipeline(line.trim()).into_iter();
     let command = parts.next().unwrap_or_default();
     let (name, rest) = command.split_once(' ').unwrap_or((command, ""));
     let rest = rest.trim();
@@ -14,6 +52,8 @@ pub(super) fn run(s: &mut Store, line: &str, input: &str) -> Result<Value> {
     let mut changed = false;
     let mut text = match name {
         "help" | "" => HELP.to_owned(),
+        "echo" => argument(rest).to_owned(),
+        "stdin" => input.to_owned(),
         "programs" => crate::programs::manage(s, "list", "", "")?["items"]
             .as_array()
             .into_iter()
@@ -110,9 +150,35 @@ pub(super) fn run(s: &mut Store, line: &str, input: &str) -> Result<Value> {
         text = match op {
             "run" => crate::programs::run(s, arg, &text)?,
             "count" => text.lines().count().to_string(),
+            "wc" if arg == "-l" => text.lines().count().to_string(),
+            "sort" if arg.is_empty() || arg == "-r" => {
+                let mut lines = text.lines().collect::<Vec<_>>();
+                lines.sort_unstable();
+                if arg == "-r" {
+                    lines.reverse();
+                }
+                lines.join("\n")
+            }
+            "uniq" => {
+                let mut lines = text.lines().collect::<Vec<_>>();
+                lines.dedup();
+                lines.join("\n")
+            }
+            "tail" => {
+                let lines = text.lines().collect::<Vec<_>>();
+                let skip = lines.len().saturating_sub(arg.parse().unwrap_or(10));
+                lines[skip..].join("\n")
+            }
+            "grep" if arg.starts_with("-i ") => {
+                let term = argument(&arg[3..]).to_lowercase();
+                text.lines()
+                    .filter(|line| line.to_lowercase().contains(&term))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            }
             "grep" => text
                 .lines()
-                .filter(|l| l.contains(arg))
+                .filter(|l| l.contains(argument(arg)))
                 .collect::<Vec<_>>()
                 .join("\n"),
             "head" => text
@@ -120,7 +186,9 @@ pub(super) fn run(s: &mut Store, line: &str, input: &str) -> Result<Value> {
                 .take(arg.parse().unwrap_or(10))
                 .collect::<Vec<_>>()
                 .join("\n"),
-            _ => anyhow::bail!("絞り込みは grep、head、count、run が使えます"),
+            _ => anyhow::bail!(
+                "絞り込みは grep、head、tail、sort、uniq、count、wc -l、run が使えます"
+            ),
         };
     }
     if text.len() > 200_000 {
@@ -145,6 +213,19 @@ mod tests {
             run(&mut s, "tasks | grep 9x7ztq | count", "").unwrap()["output"],
             "1"
         );
+        assert_eq!(
+            run(&mut s, r#"echo "g8w | ph4" | grep -i "W | P""#, "").unwrap()["output"],
+            "g8w | ph4"
+        );
+        assert_eq!(
+            run(&mut s, "stdin | sort | uniq | tail 2", "う\nい\nあ\nう").unwrap()["output"],
+            "い\nう"
+        );
+        assert_eq!(
+            run(&mut s, "stdin | sort -r | head 2 | wc -l", "a\nb\nc").unwrap()["output"],
+            "2"
+        );
+        assert_eq!(pipeline(r#"create_task {"title":"g8w | ph4"}"#).len(), 1);
         assert!(run(&mut s, "add f6vv89 | k68vr2", "").is_err());
         assert!(run(&mut s, "e7ub42", "").is_err());
         assert_eq!(s.all_tasks().unwrap().len(), 1);

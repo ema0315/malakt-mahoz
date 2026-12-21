@@ -163,7 +163,7 @@ struct StartupSettings:View {
             if !value { BackgroundWork.cancel() }
             status = BackgroundWork.schedule()
         })).onAppear { background = m.prefs.bool(forKey:"background."+m.profile);history=BackgroundWork.history(m.profile) }
-        Text("選択中のプロファイルで定時タスク・繰り返し・期限通知を更新します。有効な bot の声かけ、ルーティン、外部サービスの確認では通信料や API 料金がかかります。実行時刻は iOS が決めます。画面ロックを設定すると休止します。").font(.caption)
+        Text("短時間の更新では定時タスク・繰り返し・期限通知を端末内で処理します。有効な bot の声かけ、ルーティン、外部サービスの確認では通信料や API 料金がかかります。実行時刻は iOS が決めます。画面ロックを設定すると休止します。").font(.caption)
         if background {
             if m.prefs.bool(forKey:"lock."+m.profile) {
                 Text("画面ロック設定中は休止しています。")

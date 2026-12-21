@@ -2,6 +2,8 @@ package app.malakt.mobile
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
+import androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree
+import android.provider.DocumentsContract
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
@@ -49,7 +51,7 @@ fun PluginsScreen(m:Mobile,folders:Boolean){
     var target by remember(command,pkg.text("id")) {mutableStateOf(rows.firstOrNull()?.text("id").orEmpty())}
     var args by remember(command,pkg.text("id")) {mutableStateOf("")}
     val permissions=pkg.strings("permissions").joinToString("\n")
-    fun run(action:String,uri:android.net.Uri?=null) {
+    fun run(action:String,uri:android.net.Uri?=null,folder:Boolean=false) {
         if(busy || m.locked)return
         busy=true
         val profile=m.profile
@@ -58,9 +60,19 @@ fun PluginsScreen(m:Mobile,folders:Boolean){
             try {
                 val v=JSONObject().put("id",pkg.text("id")).put("command",operation.text("id")).put("export",operation.text("export")).put("target",target).put("args",args)
                 if(uri!=null) {
-                    val path=File.createTempFile("plugin",".zip",context.cacheDir)
+                    val path=if(folder) java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(),"plugin").toFile()
+                        else File.createTempFile("plugin",".zip",context.cacheDir)
                     file=path
-                    copyModule(context,uri,path)
+                    if(folder){
+                        copyModule(context,treeFile(context,uri,"plugin.toml"),File(path,"plugin.toml"))
+                        val data=m.send(native("plugin").put("command","module_path").put("values",JSONObject().put("path",path.absolutePath)),profile)
+                        val module=data.getString("wasm").removePrefix("./")
+                        require(module.split('/').none{it in listOf("",".","..")} && !module.contains('\\') && module!="plugin.toml")
+                        val targetFile=File(path,module)
+                        require(targetFile.canonicalFile.toPath().startsWith(path.canonicalFile.toPath()))
+                        targetFile.parentFile?.mkdirs()
+                        copyModule(context,treeFile(context,uri,module),targetFile)
+                    }else copyModule(context,uri,path)
                     v.put("path",path.absolutePath)
                 }
                 if(action=="save"){
@@ -78,9 +90,10 @@ fun PluginsScreen(m:Mobile,folders:Boolean){
                 if(action=="remove")selection=""
                 if(action!="list")m.refresh()
                 status=mapOf("run" to "実行しました","save" to "保存しました","install" to "追加しました","remove" to "削除しました")[action].orEmpty()
-            }catch(e:Exception){status=e.message.orEmpty()}finally{file?.delete();busy=false}
+            }catch(e:Exception){status=e.message.orEmpty()}finally{file?.deleteRecursively();busy=false}
         }
     }
+    val folderPicker=rememberLauncherForActivityResult(OpenDocumentTree()) {uri-> if(uri!=null)run("install",uri,true)}
     val picker=rememberLauncherForActivityResult(OpenDocument()) {uri-> if(uri!=null)run("install",uri)}
     LaunchedEffect(m.profile) {run("list")}
     if(confirm.isNotBlank()) AlertDialog(onDismissRequest={confirm=""},title={Text(when(confirm){"run"->"この操作に権限を許可しますか？";"enable"->"この端末で連携を許可しますか？";else->"プラグインと設定を削除しますか？"})},
@@ -93,7 +106,8 @@ fun PluginsScreen(m:Mobile,folders:Boolean){
         Text(pkg.text("description"))
         Text(permissions,style=MaterialTheme.typography.bodySmall)
         if(folders) {
-            Text("plugin.toml と Wasm ファイルが入ったフォルダーを ZIP に圧縮して選択してください。プロファイルごとに端末内にコピーします。")
+            Text("フォルダーまたは ZIP を選ぶと、plugin.toml と指定された Wasm をこのプロファイルに取り込みます。有効にする前に権限を確認してください。")
+            Button(onClick={folderPicker.launch(null)},enabled=!busy){Text("フォルダーを選択")}
             Button(onClick={picker.launch(arrayOf("application/zip","application/x-zip-compressed"))},enabled=!busy){Text("ZIP を選択")}
             if(pkg.text("id")!="bundled")TextButton(onClick={confirm="remove"},enabled=!busy){Text("削除")}
         }else{
@@ -133,6 +147,23 @@ fun PluginsScreen(m:Mobile,folders:Boolean){
             }){Text("コピー")}
         }
     }
+}
+
+private suspend fun treeFile(context:android.content.Context,tree:android.net.Uri,name:String)=withContext(Dispatchers.IO){
+    var id=DocumentsContract.getTreeDocumentId(tree)
+    for(part in name.split('/')){
+        val uri=DocumentsContract.buildChildDocumentsUriUsingTree(tree,id)
+        val next=context.contentResolver.query(uri,arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID,DocumentsContract.Document.COLUMN_DISPLAY_NAME),null,null,null)?.use { cursor->
+            var found:String?=null
+            while(cursor.moveToNext())if(cursor.getString(1)==part){
+                check(found==null){"同名のファイルが複数あります"}
+                found=cursor.getString(0)
+            }
+            found
+        }
+        id=next ?: error("$name が見つかりません")
+    }
+    DocumentsContract.buildDocumentUriUsingTree(tree,id)
 }
 
 suspend fun copyModule(context:android.content.Context,uri:android.net.Uri,path:File) {

@@ -8,6 +8,7 @@ struct PluginsScreen: View {
     @State private var busy = false
     @State private var status = ""
     @State private var picking = false
+    @State private var folderPicker = false
     @State private var selection = ""
     @State private var command = ""
     @State private var target = ""
@@ -97,8 +98,9 @@ struct PluginsScreen: View {
             }
             if folders {
                 Section("フォルダーを取り込む") {
-                    Text("plugin.toml と Wasm ファイルが入ったフォルダーを ZIP に圧縮して選択してください。プロファイルごとに端末内にコピーします。")
-                    Button("ZIP を選択") { picking = true }
+                    Text("フォルダーまたは ZIP を選ぶと、plugin.toml と指定された Wasm をこのプロファイルに取り込みます。有効にする前に権限を確認してください。")
+                    Button("フォルダーを選択") { folderPicker = true;picking = true }
+                    Button("ZIP を選択") { folderPicker = false;picking = true }
                     if selection != "bundled" && !selection.isEmpty { Button("削除",role:.destructive) { removing = true } }
                 }
             } else {
@@ -127,7 +129,7 @@ struct PluginsScreen: View {
         .disabled(busy).overlay { if busy { ProgressView() } }
         .navigationTitle(folders ? "プラグインフォルダー" : "プラグイン")
         .onAppear { perform("list") }
-        .fileImporter(isPresented:$picking,allowedContentTypes:[.zip]) { result in
+        .fileImporter(isPresented:$picking,allowedContentTypes:folderPicker ? [.folder] : [.zip]) { result in
             switch result {
             case .success(let url): perform("install",url:url)
             case .failure(let error): status = error.localizedDescription

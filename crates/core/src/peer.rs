@@ -6,6 +6,9 @@ use sha2::{Digest, Sha256};
 use crate::bots::BotPatch;
 use crate::{lock, new_id, Actor, Error, Result, Scope, Status, Store, TaskDraft, TaskFilter};
 
+mod style;
+mod work;
+
 const TRACK: &str = "peer.versions.v1";
 const WORKSPACE: &str = "workspace";
 const TASK: &str = "task";
@@ -17,16 +20,21 @@ pub enum Selection {
     Tasks,
     Bots,
     Profile,
+    Work,
+    BotDetails,
 }
 
 impl Selection {
     fn fields(self, kind: &str) -> Result<&'static [&'static str]> {
         match kind {
-            WORKSPACE if self != Self::Bots => Ok(&["name", "parent"]),
-            TASK if self != Self::Bots => {
+            WORKSPACE if !matches!(self, Self::Bots | Self::BotDetails) => Ok(&["name", "parent"]),
+            TASK if self == Self::Work => Ok(work::TASK_FIELDS),
+            TASK if !matches!(self, Self::Bots | Self::BotDetails) => {
                 Ok(&["title", "description", "status", "due", "workspace"])
             }
-            BOT if self != Self::Tasks => Ok(&["name", "instructions"]),
+            BOT if self == Self::BotDetails => Ok(&["name", "instructions", "memory", "design"]),
+            BOT if matches!(self, Self::Bots | Self::Profile) => Ok(&["name", "instructions"]),
+            _ if self == Self::Work => work::schema(kind),
             _ => Err(invalid()),
         }
     }
@@ -111,7 +119,7 @@ impl Ledger {
 
     fn save(&mut self, store: &mut Store, packet: &Packet) -> Result<()> {
         for (key, row) in &packet.rows {
-            let stamps = row
+            let stamps: BTreeMap<_, _> = row
                 .iter()
                 .map(|(field, cell)| {
                     (
@@ -123,7 +131,7 @@ impl Ledger {
                     )
                 })
                 .collect();
-            self.rows.insert(key.clone(), stamps);
+            self.rows.entry(key.clone()).or_default().extend(stamps);
         }
         store.set_setting(TRACK, Some(&serde_json::to_string(self)?))
     }
@@ -132,10 +140,21 @@ impl Ledger {
 impl Packet {
     fn read(store: &Store, selection: Selection, ledger: &Ledger) -> Result<Self> {
         let mut rows = BTreeMap::new();
+        let mut payload = 0usize;
         let mut add = |kind: &str, id: String, values: Vec<String>| -> Result<()> {
+            payload = payload.saturating_add(values.iter().map(String::len).sum::<usize>());
+            if payload > 64 * 1024 * 1024 {
+                return Err(Error::Invalid(
+                    "同期データが 64 MiB を超えます。範囲を変えてください".into(),
+                ));
+            }
             let key = format!("{kind}.{id}");
             let mut fields = Fields::new();
-            for (name, value) in selection.fields(kind)?.iter().zip(values) {
+            let schema = selection.fields(kind)?;
+            if schema.len() != values.len() {
+                return Err(invalid());
+            }
+            for (name, value) in schema.iter().zip(values) {
                 let prev = ledger.rows.get(&key).and_then(|row| row.get(*name));
                 let mut clock = prev.map(|p| p.clock.clone()).unwrap_or_default();
                 if !prev.is_some_and(|p| p.hash == <[u8; 32]>::from(Sha256::digest(&value))) {
@@ -146,7 +165,7 @@ impl Packet {
             rows.insert(key, fields);
             Ok(())
         };
-        if selection != Selection::Bots {
+        if !matches!(selection, Selection::Bots | Selection::BotDetails) {
             for w in store.workspaces()? {
                 add(
                     WORKSPACE,
@@ -155,6 +174,10 @@ impl Packet {
                 )?;
             }
             for t in store.tasks(Scope::All, &TaskFilter::default())? {
+                if selection == Selection::Work {
+                    work::collect_task(store, t, &mut add)?;
+                    continue;
+                }
                 add(
                     TASK,
                     t.id,
@@ -168,7 +191,15 @@ impl Packet {
                 )?;
             }
         }
-        if selection != Selection::Tasks {
+        if selection == Selection::Work {
+            work::documents(store, &mut add)?;
+        }
+        if selection == Selection::BotDetails {
+            for b in store.ai_bots()? {
+                let style = style::encode(store, &b)?;
+                add(BOT, b.id, vec![b.name, b.instructions, b.memory, style])?;
+            }
+        } else if matches!(selection, Selection::Bots | Selection::Profile) {
             for b in store.ai_bots()? {
                 add(BOT, b.id, vec![b.name, b.instructions])?;
             }
@@ -240,6 +271,13 @@ impl Packet {
             }
         }
         for change in &mut changes {
+            if self.selection == Selection::BotDetails && change.field == "design" {
+                change.before = style::summary(&change.before)?;
+                change.after = style::summary(&change.after)?;
+            }
+            if self.selection == Selection::Work {
+                work::describe(change, &self, &merged)?;
+            }
             if matches!(change.field.as_str(), "parent" | "workspace") {
                 for (packet, id) in [(&self, &mut change.before), (&merged, &mut change.after)] {
                     if !id.is_empty() {
@@ -342,32 +380,42 @@ impl Review {
                     }
                 }
             }
+            let mut extras = Vec::new();
             for (kind, id, row, exists) in other {
+                if kind != BOT && kind != TASK {
+                    extras.push((kind, id, row, exists));
+                    continue;
+                }
                 if kind == BOT {
                     let name = row["name"].value.clone();
                     let instructions = row["instructions"].value.clone();
-                    if exists {
-                        s.update_ai_bot(
-                            id,
-                            &BotPatch {
-                                name: Some(name),
-                                instructions: Some(instructions),
-                                ..Default::default()
-                            },
-                        )?;
-                    } else {
+                    if !exists {
                         s.create_ai_bot_with_id(id.into(), &name, &instructions)?;
+                    }
+                    let patch = BotPatch {
+                        name: Some(name),
+                        instructions: Some(instructions),
+                        ..Default::default()
+                    };
+                    if self.original.selection == Selection::BotDetails {
+                        style::apply(s, id, row, patch)?;
+                    } else if exists {
+                        s.update_ai_bot(id, &patch)?;
                     }
                 } else {
                     let workspace = optional(&row["workspace"].value);
                     let old = exists.then(|| s.task(id)).transpose()?;
-                    let draft = TaskDraft {
+                    let mut draft = TaskDraft {
                         title: row["title"].value.clone(),
                         description: row["description"].value.clone(),
                         status: Status::parse(&row["status"].value).ok_or_else(invalid)?,
                         due: optional(&row["due"].value).map(str::to_owned),
                         ..old.as_ref().map(TaskDraft::from).unwrap_or_default()
                     };
+                    if self.original.selection == Selection::Work {
+                        work::fill(&mut draft, row)?;
+                        extras.push((kind, id, row, exists));
+                    }
                     if let Some(task) = old {
                         s.set_task_workspace(&task, workspace, false)?;
                         s.update_task(id, &draft)?;
@@ -376,6 +424,7 @@ impl Review {
                     }
                 }
             }
+            work::apply(s, extras)?;
             ledger.save(s, &self.merged)
         })
     }

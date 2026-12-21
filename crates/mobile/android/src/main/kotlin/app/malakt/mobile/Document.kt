@@ -23,6 +23,7 @@ private const val origin="https://artifact.invalid/"
 private const val policy="default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-src 'self'; base-uri 'none'; form-action 'none'; worker-src 'none'"
 
 private class LocalFiles(document: JSONObject): WebViewClient() {
+    private val cache = document.text("cache")
     private val assets = document.rows("assets").associateBy { it.text("name") }
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
@@ -33,9 +34,12 @@ private class LocalFiles(document: JSONObject): WebViewClient() {
         if (uri.scheme=="data" || uri.scheme=="blob" || uri.scheme=="about") return null
         val file=if(uri.toString().startsWith(origin)) assets[uri.path?.removePrefix("/")] else null
         if(file==null) return WebResourceResponse("text/plain","utf-8",403,"Blocked",emptyMap(),byteArrayOf().inputStream())
-        val bytes=Base64.decode(file.text("data"),Base64.DEFAULT)
+        val slot=file.text("slot").toUIntOrNull()
+        val stream=if(slot==null) Base64.decode(file.text("data"),Base64.DEFAULT).inputStream()
+            else runCatching {java.io.File(cache,slot.toString()).inputStream()}.getOrNull()
+                ?: return WebResourceResponse("text/plain","utf-8",404,"Missing",emptyMap(),byteArrayOf().inputStream())
         val headers=mapOf("Content-Security-Policy" to policy,"Cache-Control" to "no-store")
-        return WebResourceResponse(file.text("mime").substringBefore(';'),"utf-8",200,"OK",headers,bytes.inputStream())
+        return WebResourceResponse(file.text("mime").substringBefore(';'),"utf-8",200,"OK",headers,stream)
     }
 }
 

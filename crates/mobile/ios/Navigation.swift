@@ -229,6 +229,12 @@ struct Shortcuts: View {
     @ObservedObject var m:Mobile
     var body:some View {
         Group {
+            Group {
+                Button("前のウィンドウ") {m.openWindow((m.active+m.windows.count-1)%m.windows.count)}.keyboardShortcut(m.key("前のウィンドウ"))
+                Button("次のウィンドウ") {m.openWindow((m.active+1)%m.windows.count)}.keyboardShortcut(m.key("次のウィンドウ"))
+                Button("ウィンドウを複製") {m.openWindow(m.active,duplicate:true)}.keyboardShortcut(m.key("ウィンドウを複製"))
+                Button("ウィンドウを閉じる") {m.closeWindow(m.active)}.keyboardShortcut(m.key("ウィンドウを閉じる"))
+            }
             Button("新しいウィンドウ") { m.openWindow() }.keyboardShortcut(m.key("新しいウィンドウ"))
             Button("設定") { m.edit("settings") }.keyboardShortcut(m.key("設定"))
             Button("戻る") { m.previous() }.keyboardShortcut(m.key("戻る"))

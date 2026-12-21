@@ -30,6 +30,43 @@ fn parse(raw: &[u8]) -> Result<Manifest> {
     Manifest::parse(std::str::from_utf8(raw)?).map_err(anyhow::Error::msg)
 }
 
+fn selected_file(root: &Path, name: &str, limit: u64) -> Result<Vec<u8>> {
+    let mut file = root.to_path_buf();
+    for part in name.trim_start_matches("./").split('/') {
+        ensure!(
+            !matches!(part, "" | "." | "..") && !part.contains(['\\', ':']),
+            "フォルダー内のファイルを指定してください"
+        );
+        file.push(part);
+        ensure!(
+            !file.symlink_metadata()?.is_symlink(),
+            "リンクを経由したファイルは使えません"
+        );
+    }
+    ensure!(
+        file.is_file() && file.canonicalize()?.starts_with(root.canonicalize()?),
+        "選んだフォルダー内のファイルが必要です"
+    );
+    read(fs::File::open(file)?, limit)
+}
+
+fn from_folder(root: &Path) -> Result<Vec<u8>> {
+    use std::io::Write;
+    let raw = selected_file(root, FILE, 128 * 1024)?;
+    let manifest = parse(&raw)?;
+    let wasm = selected_file(root, &manifest.wasm, MAX)?;
+    let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let opt =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    out.start_file(FILE, opt)?;
+    out.write_all(&raw)?;
+    out.start_file(&manifest.wasm, opt)?;
+    out.write_all(&wasm)?;
+    let data = out.finish()?.into_inner();
+    ensure!(data.len() as u64 <= MAX, "フォルダーの容量が大きすぎます");
+    Ok(data)
+}
+
 fn package(data: &[u8]) -> Result<Package> {
     let mut zip = zip::ZipArchive::new(Cursor::new(data))?;
     ensure!(zip.len() <= 256, "ファイル数が多すぎます");
@@ -119,8 +156,17 @@ pub(super) fn manage(s: &mut Store, command: &str, v: Values) -> Result<Value> {
     let get = |key: &str| v.get(key).map_or("", String::as_str);
     match command {
         "list" => {}
+        "module_path" => {
+            let manifest = parse(&selected_file(Path::new(get("path")), FILE, 128 * 1024)?)?;
+            return Ok(json!({"wasm":manifest.wasm}));
+        }
         "install" => {
-            let data = read(fs::File::open(get("path"))?, MAX)?;
+            let root = Path::new(get("path"));
+            let data = if root.is_dir() {
+                from_folder(root)?
+            } else {
+                read(fs::File::open(root)?, MAX)?
+            };
             let pkg = package(&data)?;
             ensure!(
                 all.len() < 16
@@ -389,4 +435,37 @@ pub(super) fn write_identity(s: &Store, name: &str) -> Result<(String, String)> 
         .context("有効なプラグインがありません")?;
     let digest = Sha256::digest(json!([pkg.hash, describe(s, &pkg)?["settings"]]).to_string());
     Ok((pkg.manifest.name, format!("{digest:x}")))
+}
+
+#[cfg(test)]
+mod folder_tests {
+    use super::*;
+    #[test]
+    fn folder_import_takes_only_the_module_and_manifest_and_starts_disabled() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let body = include_str!("../../../examples/plugins/task-markdown/plugin.toml")
+            .replace("task-markdown", "j4uaqv");
+        fs::write(root.join(FILE), body).unwrap();
+        fs::write(
+            root.join("plugin.wasm"),
+            include_bytes!("../../../examples/plugins/task-markdown/plugin.wasm"),
+        )
+        .unwrap();
+        fs::write(root.join("v9cd"), b"xc787").unwrap();
+        let data = from_folder(root).unwrap();
+        assert_eq!(zip::ZipArchive::new(Cursor::new(&data)).unwrap().len(), 2);
+        let mut s = Store::open(root.join("t5vgx")).unwrap();
+        let pack = package(&data).unwrap();
+        let values = Values::from([("path".into(), root.display().to_string())]);
+        manage(&mut s, "install", values.clone()).unwrap();
+        assert!(!enabled(&s, &pack));
+        assert!(manage(&mut s, "install", values).is_err());
+        assert!(selected_file(root, "../v9cd", MAX).is_err());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("v9cd"), root.join("f8e6")).unwrap();
+            assert!(selected_file(root, "f8e6", MAX).is_err());
+        }
+    }
 }

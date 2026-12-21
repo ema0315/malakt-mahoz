@@ -4,7 +4,8 @@ import UniformTypeIdentifiers
 private let bindings = [
     ("新しいウィンドウ","n"),("設定",","),("戻る","["),("進む","]"),
     ("タスク","1"),("bot","2"),("同期","3"),("その他","4"),("ターミナル","t"),
-    ("ペインを追加","d"),("次のペイン","j"),("ペインを閉じる","w")
+    ("前のウィンドウ","u"),("次のウィンドウ","i"),("ウィンドウを複製","y"),("ウィンドウを閉じる","k"),
+    ("前のペイン","h"),("分割を切り替え","g"),("ペインを追加","d"),("次のペイン","j"),("ペインを閉じる","w")
 ]
 
 extension Mobile {
@@ -20,7 +21,7 @@ struct BindingSettings:View {
     var body:some View {
         Form {
             Section("外付けキーボードの ⌘ と組み合わせるキー") {
-                ForEach(bindings.indices.filter { ($0 >= 9) == panes },id:\.self) { i in
+                ForEach(bindings.indices.filter { ($0 >= 13) == panes },id:\.self) { i in
                     let name = bindings[i].0
                     Picker(name,selection:Binding(get:{m.keyText(name)},set:{m.shortcuts[name]=$0})) {
                         ForEach(Array("abcdefghijklmnopqrstuvwxyz0123456789,./[];-="),id:\.self) { char in
@@ -37,19 +38,42 @@ struct BindingSettings:View {
     }
 }
 
-private struct Pane:Identifiable {
+struct Pane:Identifiable {
     let id = UUID()
     var history = [String]()
     var input = ""
     var output = "help でコマンドを表示します。"
 }
 
+final class TerminalSession:ObservableObject {
+    @Published var panes = [Pane()]
+    @Published var index = 0
+    @Published var busy = false
+    @Published var split = false
+}
+
+@MainActor
+extension Mobile {
+    func terminal() -> TerminalSession {
+        let id = windows[active].id
+        if let session = terminals[id] {return session}
+        let session = TerminalSession()
+        terminals[id] = session
+        return session
+    }
+}
+
 struct ConsoleScreen:View {
     @ObservedObject var m:Mobile
-    @State private var panes = [Pane()]
-    @State private var index = 0
-    @State private var busy = false
-    @State private var split = false
+    @ObservedObject private var session:TerminalSession
+    init(m:Mobile) {
+        self.m = m
+        self.session = m.terminal()
+    }
+    private var panes:[Pane] {get {session.panes} nonmutating set {session.panes=newValue}}
+    private var index:Int {get {session.index} nonmutating set {session.index=newValue}}
+    private var busy:Bool {get {session.busy} nonmutating set {session.busy=newValue}}
+    private var split:Bool {get {session.split} nonmutating set {session.split=newValue}}
     @State private var programs = false
     @State private var shortcut = ""
     @State private var confirmShortcut = false
@@ -72,7 +96,7 @@ struct ConsoleScreen:View {
         let profile = m.profile
         busy = true
         let i = index
-        panes[i].history = Array((panes[i].history.filter{$0 != line}+[line]).suffix(24))
+        panes[i].history = panes[i].history.filter{$0 != line}+[line]
         Task {
             defer { busy = false }
             let result:String
@@ -90,7 +114,7 @@ struct ConsoleScreen:View {
                 }
             } catch { result = error.localizedDescription }
             guard !m.locked,m.profile == profile,panes.indices.contains(i) else {return}
-            panes[i].output = String((panes[i].output+"\n$ "+line+"\n"+result).suffix(80000))
+            panes[i].output += "\n$ "+line+"\n"+result
         }
     }
 
@@ -111,12 +135,13 @@ struct ConsoleScreen:View {
             HStack {
                 Button("＋") { panes.append(Pane());index=panes.count-1 }.keyboardShortcut(m.key("ペインを追加")).disabled(panes.count>=6)
                 Button("ペイン \(index+1) / \(panes.count)") { index=(index+1)%panes.count }.keyboardShortcut(m.key("次のペイン"))
-                Button(split ? "単一" : "分割") { split.toggle() }.disabled(panes.count<2)
+                Button(split ? "単一" : "分割") { split.toggle() }.keyboardShortcut(m.key("分割を切り替え")).disabled(panes.count<2)
                 Button("閉じる") { panes.remove(at:index);index=0 }.keyboardShortcut(m.key("ペインを閉じる")).disabled(panes.count<2)
             }.buttonStyle(.bordered)
             HStack {
                 let jobs = m.home.record("jobs")
                 Menu("コマンド") {
+                    Button("前のペイン") {index=(index+panes.count-1)%panes.count}.keyboardShortcut(m.key("前のペイン"))
                     Button("外部コマンドを管理") { programs = true }
                     Button("ショートカットの名前を入力") { panes[index].input = "shortcut " }
                     ForEach(["help","tasks","spaces","people","files","usage","tools","clear"],id:\.self) { line in

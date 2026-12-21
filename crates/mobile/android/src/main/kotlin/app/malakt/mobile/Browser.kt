@@ -69,6 +69,16 @@ private fun validUrl(raw:String):Boolean{
     return uri.scheme=="https" && !uri.host.isNullOrEmpty() && uri.userInfo==null
 }
 
+internal fun sameDownloadOrigin(page:String?,url:String):Boolean {
+    if(page==null || !validUrl(page) || !validUrl(url))return false
+    return runCatching {
+        val a=java.net.URI(page)
+        val b=java.net.URI(url)
+        a.host!=null && a.host.equals(b.host,true) && a.rawUserInfo==null && b.rawUserInfo==null &&
+            (if(a.port==-1)443 else a.port)==(if(b.port==-1)443 else b.port)
+    }.getOrDefault(false)
+}
+
 @Composable
 fun BrowserPane(m:Mobile,initial:String="",insert:((String)->Unit)?=null) {
     val context=LocalContext.current
@@ -81,6 +91,8 @@ fun BrowserPane(m:Mobile,initial:String="",insert:((String)->Unit)?=null) {
     var loading by remember {mutableStateOf(false)}
     var busy by remember {mutableStateOf(false)}
     var pending by remember {mutableStateOf("")}
+    var pendingLogin by remember {mutableStateOf(false)}
+    var useLogin by remember(address,host,loading) {mutableStateOf(false)}
     val web=remember(target){
         WebView(context).apply {
             settings.allowFileAccess=false
@@ -106,8 +118,10 @@ fun BrowserPane(m:Mobile,initial:String="",insert:((String)->Unit)?=null) {
         note=""
         web.loadUrl(url)
     }
-    fun download(url:String,file:Uri?,folder:Uri?) {
+    fun download(url:String,file:Uri?,folder:Uri?,login:Boolean) {
         if(busy || m.locked || target!=m.profile || !validUrl(url))return
+        if(login && !sameDownloadOrigin(web.url,url)){note="同じサイトのファイルを選んでください";return}
+        val cookie=if(login)CookieManager.getInstance().getCookie(url) else null
         busy=true
         scope.launch{
             try {
@@ -115,6 +129,7 @@ fun BrowserPane(m:Mobile,initial:String="",insert:((String)->Unit)?=null) {
                     val connection=URL(url).openConnection() as HttpsURLConnection
                     try{
                         connection.instanceFollowRedirects=false
+                        if(!cookie.isNullOrEmpty())connection.setRequestProperty("Cookie",cookie)
                         connection.connectTimeout=15000
                         connection.readTimeout=30000
                         require(connection.responseCode==200){"ダウンロードできません。直接取得できる URL を指定してください"}
@@ -129,14 +144,16 @@ fun BrowserPane(m:Mobile,initial:String="",insert:((String)->Unit)?=null) {
             }catch(e:Exception){note=e.message.orEmpty()}finally{busy=false}
         }
     }
-    val picker=rememberLauncherForActivityResult(CreateDocument("application/octet-stream")){uri->if(uri!=null)download(pending,uri,null)}
+    val picker=rememberLauncherForActivityResult(CreateDocument("application/octet-stream")){uri->if(uri!=null)download(pending,uri,null,pendingLogin)}
     fun save(){
         if(!validUrl(address)){note="保存するファイルの HTTPS URL を指定してください";return}
         val tree=context.getSharedPreferences("profiles",0).getString("downloads.$target",null)
+        pendingLogin=useLogin
+        useLogin=false
         if(jobs.optBoolean("ask",true) || tree==null){
             pending=address
             picker.launch(URLUtil.guessFileName(address,null,null))
-        }else download(address,null,Uri.parse(tree))
+        }else download(address,null,Uri.parse(tree),pendingLogin)
     }
     val permitted=jobs.optBoolean(if(host=="slack.com" || host.endsWith(".slack.com"))"slack" else "links")
     fun quote(){
@@ -161,6 +178,10 @@ fun BrowserPane(m:Mobile,initial:String="",insert:((String)->Unit)?=null) {
         if(loading || busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if(host.isEmpty() && !loading)Text("HTTPS の URL を入力して開きます。ファイルの URL を入力して保存することもできます。")
         AndroidView(factory={web},modifier=Modifier.weight(1f).fillMaxWidth())
+        if(insert==null && !loading && sameDownloadOrigin(web.url,address))Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
+            Checkbox(useLogin,{useLogin=it})
+            Text("今回の保存にこのサイトのログインを使う",style=MaterialTheme.typography.bodySmall)
+        }
         if(note.isNotEmpty())Text(note)
         Row{
             TextButton(onClick={web.goBack()},enabled=host.isNotEmpty() && web.canGoBack()){Text("戻る")}

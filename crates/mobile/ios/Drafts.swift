@@ -25,13 +25,22 @@ extension ResumeDraft {
         guard let entries = try JSONSerialization.jsonObject(with:data) as? [Record] else { throw invalid }
         return try entries.map { item in
             guard let source = item["source"] as? Record, let values = item["values"] as? [String:String],
-                source["values"] is [String:String], source.text("kind") != "chat" else { throw invalid }
+                source["values"] is [String:String] else { throw invalid }
+            if source.text("kind")=="chat" && (values.keys.contains(where:{$0 != "message"}) || source.text("bot").isEmpty) {throw invalid}
             return ResumeDraft(edit:EditForm(source:source),values:values)
         }
     }
 
     static func write(_ entries:[ResumeDraft],profile:String) throws {
-        let data = try JSONSerialization.data(withJSONObject:entries.map { ["source":$0.edit.source,"values":$0.values] as Record })
+        let records:[Record] = entries.map { draft in
+            let source=draft.edit.source
+            if source.text("kind")=="chat" {
+                let meta:Record=["kind":"chat","id":source.selfID,"bot":source.text("bot"),"workspace":source.text("workspace"),"title":source.text("title"),"values":["message":""]]
+                return ["source":meta,"values":["message":draft.values["message"] ?? ""]]
+            }
+            return ["source":source,"values":draft.values.filter{$0.key != "token"}]
+        }
+        let data = try JSONSerialization.data(withJSONObject:records)
         try data.write(to:location(profile),options:[.atomic,.completeFileProtection])
     }
 }
@@ -50,14 +59,27 @@ extension Mobile {
         }
     }
 
-    func keepDraft(_ edit:EditForm,_ values:[String:String]) {
-        guard !locked, !busy, form?.id == edit.id, !["chat","settings","stats"].contains(edit.source.text("kind")) else { return }
-        let next = [ResumeDraft(edit:edit,values:values)] + drafts.filter { $0.edit.id != edit.id }
+    func checkpoint() {
+        guard prefs.bool(forKey:"resume."+profile),let edit=form,!pendingValues.isEmpty else{return}
+        if edit.source.text("kind")=="chat" {
+            guard !(pendingValues["message"] ?? "").isEmpty else{return}
+        } else if pendingValues==edit.values {return}
+        keepDraft(edit,pendingValues,close:false)
+    }
+
+    func keepDraft(_ edit:EditForm,_ values:[String:String],close:Bool=true) {
+        guard !locked, !busy, form?.id == edit.id, edit.source.text("kind") != "stats" else { return }
+        var fields=values
+        if edit.source.text("kind")=="chat" {
+            guard edit.source.text("routine").isEmpty,let text=values["message"],!text.isEmpty else{return}
+            fields=["message":text]
+        }
+        let next = [ResumeDraft(edit:edit,values:fields)] + drafts.filter { $0.edit.id != edit.id }
         do {
             guard !draftUnavailable else { throw Failure(message:"下書きを開けません") }
             try ResumeDraft.write(next,profile:profile)
             drafts = next
-            form = nil
+            if close { form = nil }
         } catch { self.error = "下書きを残せませんでした。入力内容はこの画面に残っています。" }
     }
 
@@ -76,6 +98,10 @@ extension Mobile {
     func resumeDraft(_ draft:ResumeDraft) {
         guard !busy, !locked, form == nil, drafts.contains(where:{ $0.edit.id == draft.edit.id }) else { return }
         sidebar = false
+        if draft.edit.source.text("kind")=="chat" {
+            reopenChatDraft(draft)
+            return
+        }
         form = draft.edit
         pendingValues = draft.values
     }

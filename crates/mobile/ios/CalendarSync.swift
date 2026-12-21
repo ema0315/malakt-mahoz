@@ -14,6 +14,16 @@ struct CalendarSync: View {
     @State private var note = ""
     @State private var busy = false
     @State private var days = 90
+    @State private var recurring = false
+    static func occurrenceKey(_ id:String,start:Date)->String {
+        "occurrence."+String(Int64(start.timeIntervalSince1970))+"."+id
+    }
+    private func identifier(_ item:EKCalendarItem) -> String {
+        if let event=item as? EKEvent,event.hasRecurrenceRules || event.isDetachedOccurrence {
+            return Self.occurrenceKey(item.calendarItemIdentifier,start:event.startDate)
+        }
+        return item.calendarItemIdentifier
+    }
     @State private var loadedProfile = ""
     @State private var changesOnly = true
     private var kind: EKEntityType { reminders ? .reminder : .event }
@@ -66,13 +76,21 @@ struct CalendarSync: View {
         let event = item as? EKEvent
         let date = reminder?.dueDateComponents
         let due = Self.stamp(event?.startDate ?? date.flatMap { Calendar.current.date(from:$0) },day:event?.isAllDay ?? (date?.hour == nil))
-        return ["id":item.calendarItemIdentifier,"title":item.title ?? "","description":item.notes ?? "","due":due,
+        return ["id":identifier(item),"title":item.title ?? "","description":item.notes ?? "","due":due,
                 "status":reminder?.isCompleted == true ? "completed" : "needs_action",
                 "modified":item.lastModifiedDate?.timeIntervalSince1970 ?? 0,
                 "end":event?.endDate?.timeIntervalSince1970 ?? 0]
     }
 
     private func linked(_ key:String,using source:EKEventStore?=nil)->EKCalendarItem? {
+        if key.hasPrefix("occurrence.") {
+            guard receiving,recurring,!reminders,let source,
+                  let calendar=source.calendar(withIdentifier:selection),
+                  let part=key.split(separator:".",maxSplits:2).dropFirst().first,let seconds=TimeInterval(part) else {return nil}
+            let start=Date(timeIntervalSince1970:seconds)
+            let query=source.predicateForEvents(withStart:start.addingTimeInterval(-60),end:start.addingTimeInterval(60),calendars:[calendar])
+            return source.events(matching:query).first(where:{identifier($0)==key})
+        }
         guard let item=(source ?? store).calendarItem(withIdentifier:key),item.calendar?.calendarIdentifier==selection,
               (reminders ? item is EKReminder : item is EKEvent),!item.hasRecurrenceRules,!item.isDetachedOccurrence else {return nil}
         return item
@@ -100,9 +118,11 @@ struct CalendarSync: View {
                 let end = Calendar.current.date(byAdding:.day,value:days,to:begin) ?? begin
                 items = store.events(matching:store.predicateForEvents(withStart:begin,end:end,calendars:[calendar]))
             }
-            for item in items where !item.hasRecurrenceRules && !item.isDetachedOccurrence {
+            var seen=Set<String>()
+            for item in items where (recurring && !reminders) || (!item.hasRecurrenceRules && !item.isDetachedOccurrence) {
                 let row=record(item)
-                let key=item.calendarItemIdentifier
+                let key=identifier(item)
+                guard seen.insert(key).inserted else {continue}
                 let task=links[key].flatMap {byID[$0]}
                 let missing=links[key] != nil && task == nil
                 records.append(["id":key,"source":row,"before":task ?? [:],"missing":missing,"diff":Self.difference(row,task,reminders:reminders)])
@@ -112,6 +132,7 @@ struct CalendarSync: View {
             for task in tasks where reminders || Self.date(task.text("due")) != nil {
                 let id=task.text("id")
                 let key=reverse[id]
+                if key?.hasPrefix("occurrence.")==true {continue}
                 let old=key.flatMap {linked($0)}.map {record($0)}
                 records.append(["id":id,"source":task,"before":old ?? [:],"missing":key != nil && old == nil,"diff":Self.difference(task,old,reminders:reminders)])
             }
@@ -202,7 +223,7 @@ struct CalendarSync: View {
 
     var body: some View {
         Form {
-            Text(reminders ? "選んだリストの単発のリマインダーと、タスクのタイトル・説明・期限・完了を同期します。" : "端末に登録済みのカレンダーで、今日から指定期間の単発の予定を読み込みます。書き出しは期限のあるタスクが対象です。")
+            Text(reminders ? "選んだリストの単発のリマインダーと、タスクのタイトル・説明・期限・完了を同期します。" : "端末に登録済みのカレンダーで、今日から指定期間の予定を読み込みます。書き出しは期限のあるタスクが対象です。")
             Text("選んだ方向にタイトル・説明・日時を反映します。連携済みの項目は上書きされます。削除は同期しません。").font(.footnote)
             if calendars.isEmpty {
                 Button("アクセスを許可して一覧を開く") { run { try await request() } }
@@ -215,6 +236,9 @@ struct CalendarSync: View {
                     Text("端末に書き出す").tag(false)
                 }.onChange(of:receiving) { _ in records = []; chosen = [] }
                 if receiving && !reminders {
+                    Toggle("繰り返し予定も各回のタスクにする",isOn:$recurring)
+                        .onChange(of:recurring) { _ in records=[];chosen=[] }
+                    if recurring {Text("各回の開始日時で区別します。時刻を変更した回は新規となる場合があります。繰り返し予定には書き戻しません。").font(.caption)}
                     Picker("読み込み期間",selection:$days) {
                         ForEach([30,90,365],id:\.self) { n in Text("今日から "+String(n)+"日").tag(n) }
                     }.onChange(of:days) { _ in records=[];chosen=[] }

@@ -193,7 +193,7 @@ struct SettingsScreen: View {
             Section {
                 Text((m.profiles[m.profile] ?? "")+"  /  "+group.text("name")).font(.caption).foregroundStyle(.secondary)
                 if key == "AiBehavior" { Text("自動処理を有効にすると、新しいタスクやコメント、メイン bot の指示と該当する AI ルールを設定した接続先へ送ります。").font(.footnote) }
-                if key == "AiCatch" { Text("保存後に「最近の通知」で取得します。iOS では、このアプリに届いた通知が対象です。パターンに合うものだけを最大100件保持します。AI に送る前に下書きを確認できます。").font(.footnote) }
+                if key == "AiCatch" { Text("保存後に「最近の通知」で取得します。このアプリの通知を取得できます。他のアプリの通知は本文を貼り付けてください。パターンに合うものだけを保存します。AI に送る前に下書きを確認できます。").font(.footnote) }
                 if key == "AiGithub" { Text("定期チェックはアプリの使用中に実行します。AI への指示を入力すると、新着の件名とリポジトリ名、指示と適用ルールを設定した AI に送ります。").font(.footnote) }
                 if key == "AiBehavior" { Text("オート実行では、実行時刻を過ぎたルーティンの指示をアプリの使用中に送信します。").font(.footnote) }
                 if key == "NewWorkspace" { Text("アイコンの自動選択では、新しいワークスペースの名前を設定した AI に送ります。").font(.footnote) }
@@ -201,13 +201,17 @@ struct SettingsScreen: View {
                 if !note.isEmpty { Text(note) }
             }
             if key == "AiModel" { model }
+            if key == "Layout" {
+                Toggle("入力画面を下半分から開く",isOn:$m.lowerEditor)
+                Text("この端末ですぐに反映します。上端を引き上げると全体を表示できます。").font(.caption)
+            }
             if key == "Backdrop" { PhotoSetting(m:m) }
             Section {
                 ForEach(group.rows("rows"),id:\.selfID) { row in
                     if row.text("input") == "action" { action(row) } else { input(row) }
                 }
             }
-        }.navigationTitle(group.text("name")).navigationBarTitleDisplayMode(.inline)
+        }.scrollDismissesKeyboard(.interactively).navigationTitle(group.text("name")).navigationBarTitleDisplayMode(.inline)
         #if NAVIGATION_TEST
         .onAppear { m.displayedSetting = key }
         #endif
@@ -226,7 +230,9 @@ struct SettingsScreen: View {
                     if path.isEmpty { if changed { discard = true } else { m.form = nil } } else { m.settingsPath.removeLast() }
                 }
                 Spacer()
-                if changed { Text("未保存").font(.footnote).foregroundStyle(.secondary) }
+                if values != edit.values && connection == (original ?? AIConnection()) {
+                    Button("後で続ける") { m.keepDraft(edit,values) }
+                } else if changed { Text("未保存").font(.footnote).foregroundStyle(.secondary) }
                 Button("保存") { save() }.buttonStyle(.borderedProminent)
             }.padding(.horizontal,20).padding(.vertical,10).background(.regularMaterial)
         }.disabled(m.busy)
@@ -243,7 +249,7 @@ struct SettingsScreen: View {
         }
         .confirmationDialog("未保存の変更があります",isPresented:$discard) {
             Button("保存して閉じる") { save() }
-            Button("破棄して閉じる",role:.destructive) { m.form = nil }
+            Button("破棄して閉じる",role:.destructive) { m.removeDraft(edit);m.form = nil }
         }
         .confirmationDialog("接続を削除しますか？",isPresented:$remove) {
             Button("この端末から削除",role:.destructive) {
@@ -389,6 +395,13 @@ private struct HTTPSettings: View {
             } else {
                 Text(state.text("url")).textSelection(.enabled)
                 Button("コピー") { UIPasteboard.general.string = state.text("url") }
+                Button("クライアント設定をコピー") {
+                    let server:Record = ["type":"http","url":state.text("url"),"headers":["Authorization":"Bearer <ACCESS_KEY>"]]
+                    if let data = try? JSONSerialization.data(withJSONObject:["mcpServers":["malakt":server]],options:.prettyPrinted) {
+                        UIPasteboard.general.string = String(decoding:data,as:UTF8.self)
+                        note = "設定例をコピーしました。<ACCESS_KEY> を発行したキーで置き換えてください。"
+                    }
+                }
                 Button("停止",role:.destructive) { run("stop") }
             }
             if !note.isEmpty { Text(note) }

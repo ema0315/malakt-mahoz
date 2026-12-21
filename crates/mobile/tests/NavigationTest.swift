@@ -163,6 +163,23 @@ enum NavigationTest {
         guard m.form?.values["propose"] == "false",m.form?.values["tools"] == "false",
               m.form?.source.rows("fields").contains(where:{$0.selfID == "propose" && $0.text("input") == "toggle"}) == true else { fail() }
         await capture("03-chat")
+        do {
+            let profile = UUID().uuidString
+            guard let edit = m.form else {fail()}
+            let draft = ResumeDraft(edit:edit,values:["message":"4qr2y5","token":"j6y25c","expanded_read":"true"])
+            try ResumeDraft.write([draft],profile:profile)
+            let saved = try ResumeDraft.read(profile)
+            let file = try ResumeDraft.location(profile)
+            let raw = try String(contentsOf:file,encoding:.utf8)
+            guard saved.count==1,saved[0].values==["message":"4qr2y5"],saved[0].edit.source.text("bot")==bot.selfID,
+                !raw.contains("j6y25c"),!raw.contains("expanded_read"),!raw.contains("instructions") else {fail()}
+            try FileManager.default.removeItem(at:file)
+            let site = URL(string:"https://a7k4bv.invalid/")
+            guard sameDownloadOrigin(site,URL(string:"https://a7k4bv.invalid:443/a")),
+                  !sameDownloadOrigin(site,URL(string:"https://a7k4bv.invalid:9443/a")),
+                  !sameDownloadOrigin(site,URL(string:"https://q5m38g.invalid/a")) else {fail()}
+            print("Private conversation drafts and same origin checks passed")
+        } catch {fail()}
         m.form = nil
         await expect("bots")
         await tap("sync")
@@ -208,11 +225,15 @@ enum NavigationTest {
         await waitFor("forward") {m.previewTarget == nil && m.page == "インポートとエクスポート"}
         m.previous()
         await waitFor("return") {m.previewTarget == nil && m.page.isEmpty}
+        m.terminal().panes[0].input = "tasks"
         m.openWindow()
         await idle()
+        guard m.terminal().panes[0].input.isEmpty else {fail()}
         guard m.tab == "tasks", m.windows.count == 2 else {fail()}
         m.openWindow(0)
         await idle()
+        guard m.terminal().panes[0].input == "tasks" else {fail()}
+        m.terminal().panes[0].input = ""
         await expect("more")
         m.edit("settings")
         await idle()
@@ -308,6 +329,8 @@ enum NavigationTest {
         let planned:Record=["title":"吾輩","description":"","due":"2027-05-24","status":"completed"]
         var current=planned
         current["status"]="needs_action"
+        let occurrence = Date(timeIntervalSince1970:1823341234)
+        guard CalendarSync.occurrenceKey("p2syj7",start:occurrence) != CalendarSync.occurrenceKey("p2syj7",start:occurrence.addingTimeInterval(86400)) else {fail()}
         guard CalendarSync.difference(planned,current,reminders:false).isEmpty,
               CalendarSync.difference(planned,current,reminders:true)=="更新　完了",
               CalendarSync.difference(planned,nil,reminders:true)=="追加",
@@ -416,11 +439,16 @@ enum NavigationTest {
                   let response = URL(string:callback+"?result=p2x9n4"),
                   shortcut.result(response) == "p2x9n4" else {fail()}
             print("Shortcut request and callback passed")
-            guard BackgroundWork.registered else {fail()}
+            guard BackgroundWork.registered,BackgroundWork.refreshRegistered else {fail()}
             let targetKey = m.profile
             let tickKey = "last."+targetKey+".tick"
             m.prefs.removeObject(forKey:tickKey)
             m.prefs.set(true,forKey:"background."+targetKey)
+            let dailyKey = "last."+targetKey+".daily"
+            let beforeDaily = m.prefs.double(forKey:dailyKey)
+            let local = await BackgroundWork.perform(localOnly:true)
+            guard local,m.prefs.double(forKey:tickKey)>0,m.prefs.double(forKey:dailyKey)==beforeDaily else {fail()}
+            m.prefs.removeObject(forKey:tickKey)
             let ran = await BackgroundWork.perform()
             guard BackgroundWork.history(targetKey).contains(where:{$0.contains("定時・繰り返し")}),
                   BackgroundWork.begin(targetKey) else {fail()}

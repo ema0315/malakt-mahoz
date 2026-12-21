@@ -17,6 +17,10 @@ pub(super) fn chat_read(name: &str) -> bool {
     )
 }
 
+pub(super) fn allowed(name: &str, write: bool) -> bool {
+    api::tool(Group::Data, name).is_some_and(|t| available(t) && t.writes == write)
+}
+
 pub(super) fn definitions() -> impl Iterator<Item = Value> {
     api::tools()
         .iter()

@@ -36,10 +36,11 @@ final class Mobile: ObservableObject {
     let shortcutSession = ShortcutSession()
     @Published var wallpaper:UIImage?
     @Published var shortcuts:[String:String] = UserDefaults.standard.dictionary(forKey:"shortcuts") as? [String:String] ?? [:] { didSet { prefs.set(shortcuts,forKey:"shortcuts") } }
+    var terminals = [UUID:TerminalSession]()
     @Published var windows = [WorkWindow()]
     @Published var active = 0
     @Published var sidebar = false { didSet { updateBar() } }
-    @Published var locked = false { didSet { updateBar() } }
+    @Published var locked = false { didSet { updateBar();updateTitle() } }
     @Published var previewTarget: Location?
     @Published var progress: CGFloat = 0
     @Published var movingBack = true
@@ -56,7 +57,17 @@ final class Mobile: ObservableObject {
     @Published var message = ""
     @Published var profiles: [String: String]
     @Published var profile: String
-    @Published var home = Record()
+    @Published var home = Record() { didSet { updateTitle() } }
+    @Published var lowerEditor = UserDefaults.standard.bool(forKey:"lowerEditor") {
+        didSet { prefs.set(lowerEditor,forKey:"lowerEditor") }
+    }
+    private func updateTitle() {
+        let look = home.record("appearance")
+        let name = look.text("app.name")
+        let title = [look.text("app.icon"),look.text("app.name_hidden")=="1" ? "" : name.isEmpty ? "Malakt Mahoz" : name]
+            .filter{!$0.isEmpty}.joined(separator:" ")
+        window?.windowScene?.title = locked || title.isEmpty ? nil : title
+    }
     @Published var tab = "tasks" { didSet { updateBar() } }
     @Published var page = ""
     @Published var form: EditForm? { didSet {
@@ -82,7 +93,12 @@ final class Mobile: ObservableObject {
     @Published var choices: [Int: Bool] = [:]
     @Published var clock = Record()
     @Published var transfer: Transfer?
-    @Published var preview: EditForm?
+    private var previewDirectory:URL? {
+        didSet { if let oldValue,oldValue != previewDirectory {try? FileManager.default.removeItem(at:oldValue)} }
+    }
+    @Published var preview: EditForm? {
+        didSet {if preview == nil {previewDirectory = nil}}
+    }
     var navigation: GlassNavigation?
     weak var window: UIWindow?
     private var refreshPending = false
@@ -233,6 +249,20 @@ final class Mobile: ObservableObject {
         }
     }
 
+    func reopenChatDraft(_ draft:ResumeDraft) {
+        let target=profile
+        let source=draft.edit.source
+        perform { [self] in
+            var edit=draft.edit
+            edit.source=try await send("native",["action":"conversation","id":source.selfID,"bot":source.text("bot"),"workspace":source.text("workspace")],target:target)
+            guard profile==target,!locked,form==nil else{return}
+            var fields=edit.values
+            fields["message"]=draft.values["message"]
+            edit.source["values"]=fields
+            form=edit
+        }
+    }
+
     func conversation(_ bot: String, id: String? = nil, routine: String? = nil) {
         perform { [self] in
             var fields: Record = ["action":"conversation","bot":bot,"workspace":workspace]
@@ -257,10 +287,17 @@ final class Mobile: ObservableObject {
                 form = updated
             }
             try await load()
-            let comment = !reply.text("comment").isEmpty
-            let id = reply.text(comment ? "comment" : "created")
-            if !id.isEmpty,home.flag(comment ? "track" : "arrange") {
-                Task { await self.organize(id,comment:comment,target:target) }
+            let jobs=reply.rows("jobs")
+            if !jobs.isEmpty {
+                Task {
+                    for job in jobs {
+                        guard self.profile == target,!self.locked else {return}
+                        let comment=job.flag("comment")
+                        if self.home.flag(comment ? "track" : "arrange") {
+                            await self.organize(job.text("id"),comment:comment,target:target)
+                        }
+                    }
+                }
             }
         }
     }
@@ -273,6 +310,7 @@ final class Mobile: ObservableObject {
                 if values["token"]?.isEmpty == true, let config = try? AIConnection.read(profile), values["endpoint"] == config.endpoint { values["token"] = config.token }
                 var updated = edit
                 updated.source = try await send("native", ["action":"ask","original":edit.source,"values":values])
+                removeDraft(edit,afterSave:true)
                 if form?.id == edit.id { form = updated }
                 try await load()
                 return
@@ -355,6 +393,7 @@ final class Mobile: ObservableObject {
         interrupted = nil
         message = ""
         active = 0
+        terminals.removeAll()
         windows = [WorkWindow()]
         checkLock()
         loadDrafts()
@@ -380,7 +419,15 @@ final class Mobile: ObservableObject {
         perform { [self] in
             var fields: Record = ["action":"preview","values":values]
             fields["id"] = edit.source["id"]
-            preview = EditForm(source:try await send("native",fields))
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("artifact-"+UUID().uuidString)
+            let target = profile
+            fields["cache"] = folder.path
+            defer { if previewDirectory != folder {try? FileManager.default.removeItem(at:folder)} }
+            var result = try await send("native",fields,target:target)
+            guard !locked,profile==target,form?.id==edit.id else {return}
+            result["cache"] = folder.path
+            previewDirectory = folder
+            preview = EditForm(source:result)
         }
     }
 
@@ -509,7 +556,7 @@ final class Mobile: ObservableObject {
             _ = try await send("apply", ["choices":picks])
             if generation == session {
                 cancel()
-                tab = scope == "bots" ? "bots" : "tasks"
+                tab = ["bots","bot_details"].contains(scope) ? "bots" : "tasks"
                 try await load()
             }
         }
@@ -597,6 +644,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneDidEnterBackground(_ scene: UIScene) {
+        model.checkpoint()
         model.saveWindows()
         BackgroundWork.schedule()
         malakt_stop_http()
