@@ -355,7 +355,12 @@ impl AiRow {
     pub fn follows_place(self) -> bool {
         matches!(
             self,
-            AiRow::Service | AiRow::Custom | AiRow::Model | AiRow::Effort | AiRow::Key
+            AiRow::Service
+                | AiRow::Custom
+                | AiRow::Model
+                | AiRow::Effort
+                | AiRow::Key
+                | AiRow::ChatGpt
         )
     }
 
@@ -839,7 +844,7 @@ impl AiSettings {
 
     fn chatgpt_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let session = self.session.read(cx);
+        let session = self.pick.read(cx);
         let error = session.chatgpt_error.clone();
         let errors = |d: Div| {
             d.children(error.clone().map(|e| {
@@ -874,7 +879,7 @@ impl AiSettings {
                 )
                 .child(feel::gloss(
                     icon_button("ai-chatgpt-cancel", "x", "キャンセル").on_click(cx.listener(
-                        |this, _, _, cx| this.session.update(cx, |s, cx| s.cancel_chatgpt(cx)),
+                        |this, _, _, cx| this.pick.update(cx, |s, cx| s.cancel_chatgpt(cx)),
                     )),
                 )),
             (
@@ -906,7 +911,7 @@ impl AiSettings {
                     icon_button("ai-chatgpt-sign-out", "log-out", "サインアウト")
                         .disabled(matches!(chatgpt, ai::ChatGptSignIn::SigningOut))
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.session.update(cx, |s, cx| s.sign_out_chatgpt(cx));
+                            this.pick.update(cx, |s, cx| s.sign_out_chatgpt(cx));
                         })),
                 )),
             _ => row().child(
@@ -915,7 +920,7 @@ impl AiSettings {
                     .outline()
                     .small()
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.session.update(cx, |s, cx| s.sign_in_chatgpt(cx));
+                        this.pick.update(cx, |s, cx| s.sign_in_chatgpt(cx));
                     })),
             ),
         };
