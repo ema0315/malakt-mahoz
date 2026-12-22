@@ -31,6 +31,8 @@ import java.net.URI
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -64,7 +66,15 @@ open class NativeTest {
     @get:Rule val rules: RuleChain = RuleChain.outerRule(fresh).around(ui)
     private val m get() = ui.activity.client
 
-    protected open fun screenshot(): Bitmap = runner.uiAutomation.takeScreenshot()
+    protected open fun screenshot(): Bitmap {
+        val drawn = CountDownLatch(1)
+        ui.runOnUiThread {
+            ui.activity.window.decorView.viewTreeObserver.registerFrameCommitCallback { drawn.countDown() }
+            ui.activity.window.decorView.invalidate()
+        }
+        drawn.await(5, TimeUnit.SECONDS)
+        return runner.uiAutomation.takeScreenshot()
+    }
 
     private fun until(done: () -> Boolean) = ui.waitUntil(WAIT) {
         ui.waitForIdle()
@@ -80,6 +90,13 @@ open class NativeTest {
         ready()
         ui.runOnUiThread { m.block() }
         ready()
+    }
+
+    private fun fillsTheWindow() = ui.runOnUiThread {
+        val whole = ui.activity.window.decorView
+        val content = ui.activity.findViewById<View>(android.R.id.content)
+        val corner = IntArray(2).apply { content.getLocationInWindow(this) }
+        assertEquals(listOf(0, 0, whole.width, whole.height), corner.toList() + listOf(content.width, content.height))
     }
 
     private fun shown(tag: String) = ui.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
@@ -167,6 +184,7 @@ open class NativeTest {
         ui.activityRule.scenario.recreate()
         ready()
         assertEquals(id, m.window.task)
+        fillsTheWindow()
         val task = ask(screen("task", "id" to id))
         assertEquals("進行中", task.obj("status").text("label"))
         assertEquals("# $NAMELESS", task.text("description"))
