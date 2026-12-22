@@ -11172,6 +11172,18 @@ fn the_wheel_moves_only_the_open_list(
     let (after, behind) = seen(cx);
     assert!(behind < top, "{place} {row}");
     assert_eq!(after[0], first[0], "{place} {row}");
+    wheel(cx, middle(&after), -120.);
+    for choice in [
+        malakt_mahoz::theme::Choice::Light,
+        malakt_mahoz::theme::Choice::Dark,
+    ] {
+        ui(cx, window, |window, cx| {
+            malakt_mahoz::theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(cx, window, &format!("{place} {row} {choice:?}"));
+    }
+    cx.simulate_window_scale(window, 1.);
+    ui(cx, window, |_, _| {});
     wheel(cx, open.into(), f32::from(opened - behind));
 }
 

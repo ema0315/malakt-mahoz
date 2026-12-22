@@ -19293,6 +19293,7 @@ fn wheel_over_here(
 }
 
 fn the_wheel_moves_only_the_task_list_under_it_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    use malakt_mahoz::theme::{self, Choice};
     let parent = cx.clone();
     let here = task_place_sized(cx, spot, win(1280., 420.));
     let cx = &mut here.cx(cx);
@@ -19325,6 +19326,18 @@ fn the_wheel_moves_only_the_task_list_under_it_here(cx: &mut TestAppContext, spo
     assert_eq!(moved(cx), (px(0.), px(0.)), "{spot:?}");
     wheel_over_here(cx, &here, ("title", 0usize), -60.);
     assert_eq!(moved(cx), (px(-60.), px(0.)), "{spot:?}");
+    let corners = |cx: &mut TestAppContext, list: &str| {
+        for choice in [Choice::Light, Choice::Dark] {
+            ui(cx, here.window, |window, cx| {
+                theme::set(choice, window, cx).unwrap()
+            });
+            let at = format!("{spot:?} {list} {choice:?}");
+            round_corners_show_what_is_around(cx, here.window, &at);
+        }
+        cx.simulate_window_scale(here.window, 1.);
+        ui(cx, here.window, |_, _| {});
+    };
+    corners(cx, "task-list");
 
     let mut before = None;
     ui(cx, here.window, |window, cx| {
@@ -19353,6 +19366,7 @@ fn the_wheel_moves_only_the_task_list_under_it_here(cx: &mut TestAppContext, spo
     ui(cx, here.window, |window, _| {
         assert!(Some(mine(window)) < before, "{spot:?}")
     });
+    corners(cx, "due-list");
 }
 every_task_place!(
     every_task_place_keeps_the_wheel_in_the_list_under_it,
