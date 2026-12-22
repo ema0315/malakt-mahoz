@@ -1,0 +1,363 @@
+package app.malakt.mobile
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import org.json.JSONObject
+
+private val titles = mapOf("rule" to "AI のルール", "routine" to "ルーティン", "schedule" to "定時タスク", "catch" to "ルール")
+
+fun Mobile.automation(kind: String, workspace: String) {
+    val m = this
+    val name = space(workspace)?.text("name").orEmpty()
+    val title = titles.getValue(kind)
+    layers.dialog(if (name.isEmpty()) title else "「$name」の$title", u(560)) {
+        Box(Modifier.padding(bottom = s(1))) { Automation(m, kind, workspace, false) }
+    }
+}
+
+fun Mobile.drop(kind: String, id: String, name: String) = act("drop", "kind" to kind, "id" to id) { done ->
+    if (done.text("notice").isEmpty()) say("「$name」を削除しました。") { act(edit("undo")) }
+}
+
+@Composable
+fun Beside(lead: Dp, gap: Dp, least: Dp, modifier: Modifier = Modifier, label: @Composable () -> Unit, content: @Composable () -> Unit) =
+    Layout({ Box { label() }; Box { content() } }, modifier.fillMaxWidth()) { items, limits ->
+        val wide = limits.maxWidth
+        val left = lead.roundToPx()
+        val space = gap.roundToPx()
+        if (wide - left - space >= least.roundToPx()) {
+            val first = items[0].measure(Constraints(maxWidth = left))
+            val second = items[1].measure(Constraints(maxWidth = wide - left - space))
+            layout(wide, maxOf(first.height, second.height)) {
+                first.place(0, 0)
+                second.place(left + space, 0)
+            }
+        } else {
+            val first = items[0].measure(Constraints(maxWidth = wide))
+            val second = items[1].measure(Constraints(maxWidth = wide))
+            val below = first.height + s(1).roundToPx()
+            layout(wide, below + second.height) {
+                first.place(0, 0)
+                second.place(0, below)
+            }
+        }
+    }
+
+@Composable
+fun Lined(name: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) =
+    Beside(u(88), s(2), u(150), modifier, { Quiet(name, Modifier.padding(top = s(.5f)), Size.SM) }, content)
+
+@Composable
+fun Typed(
+    value: String,
+    modifier: Modifier = Modifier.fillMaxWidth(),
+    hint: String = "",
+    tip: String,
+    tag: String,
+    lines: Int = 1,
+    small: Boolean = true,
+    mono: Boolean = false,
+    kind: KeyboardType = KeyboardType.Text,
+    start: Boolean = false,
+    all: Boolean = false,
+    must: Boolean = false,
+    put: (String) -> Unit,
+) {
+    var text by remember { mutableStateOf(value) }
+    var loaded by remember { mutableStateOf(value) }
+    var seen by remember { mutableStateOf(value) }
+    val focus = remember { FocusRequester() }
+    val blur = LocalFocusManager.current
+    if (seen != value) {
+        if (text == loaded) text = value
+        loaded = value
+        seen = value
+    }
+    LaunchedEffect(start) { if (start) focus.requestFocus() }
+    val save = {
+        if (text != loaded) {
+            val next = if (lines > 1) text else text.trim()
+            if (must && next.isEmpty()) {
+                text = value
+                loaded = value
+            } else {
+                loaded = text
+                put(next)
+            }
+        }
+    }
+    Entry(
+        text, { text = it }, modifier, hint, tip, tag, small = small, mono = mono, focus = focus, all = all, kind = kind, lines = lines,
+        leave = save, done = if (lines > 1) null else ({ blur.clearFocus() }),
+    )
+}
+
+@Composable
+fun Fold(open: Boolean) = Icon(if (open) "chevron-down" else "chevron-right", size = rem(.875f), tint = C.mutedText)
+
+@Composable
+private fun Shared(gap: Dp, least: Dp, modifier: Modifier, head: @Composable RowScope.() -> Unit, trail: @Composable RowScope.() -> Unit) = Layout(
+    {
+        Row(horizontalArrangement = Arrangement.spacedBy(s(2)), verticalAlignment = Alignment.CenterVertically, content = head)
+        Row(horizontalArrangement = Arrangement.spacedBy(s(1)), verticalAlignment = Alignment.CenterVertically, content = trail)
+    },
+    modifier,
+) { items, limits ->
+    val wide = limits.maxWidth
+    val side = items[1].measure(Constraints(maxWidth = wide))
+    val space = if (side.width == 0) 0 else gap.roundToPx()
+    val beside = side.width == 0 || wide - space - side.width >= least.roundToPx()
+    val lead = items[0].measure(Constraints.fixedWidth(if (beside) wide - space - side.width else wide))
+    if (beside) {
+        val high = maxOf(lead.height, side.height, limits.minHeight)
+        layout(wide, high) {
+            lead.place(0, (high - lead.height) / 2)
+            side.place(wide - side.width, (high - side.height) / 2)
+        }
+    } else layout(wide, lead.height + side.height) {
+        lead.place(0, 0)
+        side.place(wide - side.width, lead.height)
+    }
+}
+
+@Composable
+fun Folding(
+    tag: String,
+    first: Boolean,
+    open: Boolean,
+    turn: () -> Unit,
+    head: @Composable RowScope.() -> Unit,
+    trail: @Composable RowScope.() -> Unit,
+    inside: @Composable () -> Unit,
+) {
+    val blur = LocalFocusManager.current
+    Column(
+        Modifier.fillMaxWidth().background(if (open) C.accent.copy(alpha = C.accent.alpha * .4f) else Color.Transparent)
+            .then(if (first) Modifier else Modifier.topLine()),
+    ) {
+        Shared(
+            s(2), if (open) u(150) else u(84),
+            Modifier.fillMaxWidth().press(tag, active = C.muted) {
+                blur.clearFocus()
+                turn()
+            }.heightIn(min = u(36)).padding(horizontal = s(3), vertical = s(.5f)),
+            {
+                Fold(open)
+                head()
+            },
+            trail,
+        )
+        if (open) Box(Modifier.fillMaxWidth().padding(start = s(3), top = s(1), end = s(3), bottom = s(3))) { inside() }
+    }
+}
+
+@Composable
+fun Automation(m: Mobile, kind: String, workspace: String, picker: Boolean) {
+    var scope by rememberSaveable { mutableStateOf(workspace) }
+    var open by rememberSaveable { mutableStateOf("") }
+    var fresh by remember { mutableStateOf("") }
+    val blur = LocalFocusManager.current
+    val place = scope.ifEmpty { null }
+    val shown = view(m, screen("auto", "kind" to kind, "workspace" to place)) ?: return
+    val chosen = shown.obj("scope")
+    val rows = shown.rows("rows")
+    val lost = shown.rows("lost")
+    Stack(Modifier.fillMaxWidth()) {
+        Line(Modifier.fillMaxWidth(), s(1)) {
+            if (picker && chosen.length() > 0) Select(chosen.text("name"), Modifier.width(CONTROL), "$kind-scope", "ワークスペース") { at ->
+                m.setMenu(at, chosen.rows("menu")) {
+                    blur.clearFocus()
+                    open = ""
+                    scope = it.text("scope")
+                }
+            }
+            Push()
+            Btn(icon = "plus", fill = Fill.Ghost, size = Big.S, tip = shown.text("add"), tag = "$kind-add") {
+                blur.clearFocus()
+                m.act("make", "kind" to kind, "workspace" to place) {
+                    open = it.text("id")
+                    fresh = open
+                }
+            }
+        }
+        if (rows.isNotEmpty() || lost.isNotEmpty()) Column(Modifier.fillMaxWidth().panel(Color.Transparent, C.border, Round.md)) {
+            rows.forEachIndexed { index, row ->
+                val id = row.text("id")
+                key(id) { AutoRow(m, kind, row, scope, index == 0, open == id, fresh == id) { open = if (open == id) "" else id } }
+            }
+            lost.forEachIndexed { index, row -> Lost(m, row, rows.isEmpty() && index == 0) }
+        }
+    }
+}
+
+@Composable
+private fun Lost(m: Mobile, row: JSONObject, first: Boolean) = Row(
+    Modifier.fillMaxWidth().then(if (first) Modifier else Modifier.topLine()).heightIn(min = u(36)).padding(horizontal = s(3)),
+    Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
+) {
+    Icon("trash", size = rem(.875f), tint = C.mutedText)
+    Quiet(row.text("name"), Modifier.weight(1f), Size.SM, lines = 1)
+    Btn(icon = "rotate-ccw", fill = Fill.Ghost, size = Big.XS, tip = "戻す", tag = "restore:${row.text("name")}") { m.act(row.obj("act")) }
+}
+
+@Composable
+private fun AutoRow(m: Mobile, kind: String, row: JSONObject, workspace: String, first: Boolean, open: Boolean, fresh: Boolean, turn: () -> Unit) {
+    val id = row.text("id")
+    val on = row.optBoolean("enabled")
+    val blur = LocalFocusManager.current
+    Folding("$kind:$id", first, open, turn, {
+        if (open) Typed(row.text("name"), Modifier.weight(1f), tip = row.text("tip"), tag = "$kind-name", start = fresh, all = true, must = true) {
+            m.act("put", "kind" to kind, "id" to id, "key" to "name", "value" to it)
+        }
+        else Column(Modifier.weight(1f)) {
+            Txt(row.text("name"), color = if (on) ink() else C.mutedText, lines = 1)
+            if (row.text("note").isNotEmpty()) Quiet(row.text("note"), lines = 1)
+        }
+    }, {
+        val state = row.obj("state")
+        Btn(
+            state.text("text"), fill = Fill.Ghost, size = Big.XS, tip = state.text("tip"), tag = "$kind-state:$id", tint = if (on) null else C.mutedText,
+            more = true, place = { m.setMenu(it, state.rows("menu")) {} },
+        ) {}
+        if (row.optBoolean("run")) {
+            if (m.talks.values.any { it.running && it.routine == id }) Shimmer("実行中")
+            else Btn(icon = "play", fill = Fill.Ghost, size = Big.XS, tip = "今すぐ実行", tag = "routine-run:$id") {
+                blur.clearFocus()
+                m.runRoutine(row.text("bot"), id, workspace)
+            }
+        }
+        if (open) Btn(icon = "trash", fill = Fill.Ghost, size = Big.XS, tip = "削除", tag = "$kind-delete:$id") { m.drop(kind, id, row.text("name")) }
+    }) {
+        Stack(Modifier.fillMaxWidth()) {
+            for (field in row.rows("fields")) key(field.text("id")) { AutoField(m, field, "$kind-${field.text("id")}", kind == "rule") }
+        }
+    }
+}
+
+@Composable
+fun AutoField(m: Mobile, row: JSONObject, tag: String, tall: Boolean = false) {
+    if (row.text("name").isEmpty()) AutoControl(m, row, tag, tall) else Lined(row.text("name")) { AutoControl(m, row, tag, tall) }
+}
+
+@Composable
+private fun AutoControl(m: Mobile, row: JSONObject, tag: String, tall: Boolean) {
+    val drop = { value: Any -> m.put(row.with("field" to "${row.text("id")}.remove"), value) }
+    when (row.text("look")) {
+        "menu" -> Stack(gap = s(1)) {
+            Wrap(gap = s(2), gapY = s(1)) {
+                MenuFace(row, tag) { m.setMenu(it, row.rows("menu")) {} }
+                if (row.text("note").isNotEmpty()) Quiet(row.text("note"), size = Size.SM)
+            }
+            for (role in row.rows("roles")) Line {
+                Txt(role.text("name"), Modifier.weight(1f, false), lines = 1)
+                Btn(
+                    role.text("text"), "users", fill = Fill.Ghost, size = Big.XS, tip = "${role.text("name")} の役", tag = "$tag-role:${role.text("name")}",
+                    more = true, place = { m.setMenu(it, role.rows("menu")) {} },
+                ) {}
+            }
+        }
+        "text" -> Typed(row.text("value"), hint = row.text("hint"), tip = row.text("name"), tag = tag) { m.put(row, it) }
+        "area" -> Typed(row.text("value"), hint = row.text("hint"), tip = row.text("name"), tag = tag, lines = if (tall) 5 else 3) { m.put(row, it) }
+        "urls" -> Wrap(gap = s(1.5f)) {
+            for (url in row.rows("rows")) Row(
+                Modifier.widthIn(max = u(260)).panel(C.background, C.border, Round.md).padding(start = s(2), end = s(.5f)),
+                Arrangement.spacedBy(s(1)), Alignment.CenterVertically,
+            ) {
+                Icon(url.text("icon"), size = rem(.875f))
+                Txt(url.text("text"), Modifier.weight(1f, false), lines = 1)
+                RemoveX("URL を外す", "$tag-remove:${url.text("id")}") { drop(url.text("id")) }
+            }
+            Adding(m, row, tag, Modifier.width(u(220)))
+        }
+        "tags" -> Wrap(gap = s(1.5f)) {
+            if (row.text("note").isNotEmpty()) Quiet(row.text("note"), size = Size.SM)
+            for (label in row.rows("rows")) Row(
+                Modifier.clip(CircleShape).background(C.secondary).padding(start = s(2.5f), end = s(.5f)),
+                Arrangement.spacedBy(s(.5f)), Alignment.CenterVertically,
+            ) {
+                Txt(label.text("text"), color = C.secondaryText, lines = 1)
+                RemoveX("ラベル「${label.text("text")}」を外す", "$tag-remove:${label.text("id")}") { drop(label.text("id")) }
+            }
+            row.optJSONObject("reset")?.let { Btn(it.text("name"), fill = Fill.Ghost, size = Big.XS, tag = "$tag-reset") { m.act(it.obj("act")) } }
+            Adding(m, row, tag, Modifier.width(u(168)))
+        }
+        "files" -> Kept(m, row, tag)
+        else -> Stack(Modifier.fillMaxWidth(), s(1)) {
+            row.rows("rows").forEachIndexed { index, task ->
+                Line(Modifier.fillMaxWidth()) {
+                    Icon("circle", size = rem(.875f), tint = C.mutedText)
+                    Txt(task.text("text"), Modifier.weight(1f), lines = 1)
+                    RemoveX("サブタスク「${task.text("text")}」を外す", "$tag-remove:$index") { drop(index) }
+                }
+            }
+            Adding(m, row, tag, Modifier.fillMaxWidth())
+        }
+    }
+}
+
+@Composable
+fun MenuFace(row: JSONObject, tag: String, place: (Rect) -> Unit) {
+    var bounds by remember { mutableStateOf(Rect.Zero) }
+    val shape = RoundedCornerShape(Round.md)
+    Row(
+        (if (Look.scene.isEmpty()) Modifier.rise(Rise.Low, Round.md) else Modifier).keep { bounds = it }
+            .press(tag, "${row.text("name")}: ${row.text("text")}", base = C.background, active = C.pressed, corner = Round.md) { place(bounds) }
+            .border(1.dp, C.border, shape).heightIn(min = rem(1.5f)).padding(horizontal = s(2)),
+        Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
+    ) {
+        val face = row.optJSONObject("face")
+        if (face != null) Face(face, rem(1)) else Icon(row.text("icon"), size = rem(.875f), tint = C.mutedText)
+        Txt(row.text("text"), Modifier.weight(1f, false), lines = 1, leading = 1.25f)
+        Icon("chevron-down", size = rem(.875f), tint = C.mutedText)
+    }
+}
+
+@Composable
+private fun Adding(m: Mobile, row: JSONObject, tag: String, modifier: Modifier) {
+    var text by remember { mutableStateOf("") }
+    val add = {
+        val next = text.trim()
+        if (next.isNotEmpty()) {
+            text = ""
+            m.put(row, next)
+        }
+    }
+    val kind = if (row.text("look") == "urls") KeyboardType.Uri else KeyboardType.Text
+    Entry(text, { text = it }, modifier, row.text("hint"), tag = tag, small = true, kind = kind, leave = add, done = add)
+}
+
+@Composable
+private fun Kept(m: Mobile, row: JSONObject, tag: String) {
+    val schedule = row.text("schedule")
+    val pick = rememberLauncherForActivityResult(OpenMultipleDocuments()) { if (it.isNotEmpty()) m.attach(it, schedule, true) }
+    Stack(Modifier.fillMaxWidth(), s(1)) {
+        for (file in row.rows("rows")) Line(Modifier.fillMaxWidth()) {
+            Txt(file.text("text"), Modifier.weight(1f), lines = 1)
+            Quiet(file.text("size"), lines = 1)
+            Btn("外す", fill = Fill.Ghost, size = Big.XS, tip = "「${file.text("text")}」を外す", tag = "$tag-remove:${file.text("id")}") {
+                m.detach(file.text("id"), schedule, true)
+            }
+        }
+        Btn("ファイルを添付", "paperclip", fill = Fill.Ghost, size = Big.XS, tag = "$tag-add") { pick.launch(arrayOf("*/*")) }
+    }
+}

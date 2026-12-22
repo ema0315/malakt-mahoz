@@ -6,23 +6,11 @@ use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use malakt_core::repeat::{self, Rule, Unit, WEEKDAYS, WORKDAYS};
+use malakt_core::repeat::{self, every_label, Rule, Unit, HOURS, WEEKDAYS, WORKDAYS};
 
 use crate::feel::{self, Lit};
 use crate::render::{app_icon, px, remove_x, row};
 use crate::state::{Detail, Editing, MainView};
-
-const HOURS: [u32; 11] = [0, 6, 7, 8, 9, 10, 12, 13, 15, 17, 18];
-
-fn every_label(unit: Unit, every: u32) -> String {
-    match (unit, every) {
-        (Unit::Day, 1) => "毎日".into(),
-        (Unit::Week, 1) => "毎週".into(),
-        (Unit::Month, 1) => "毎月".into(),
-        (Unit::Year, 1) => "毎年".into(),
-        (unit, n) => format!("{n} {}ごと", unit.label()),
-    }
-}
 
 pub(crate) type Pick = std::rc::Rc<dyn Fn(Option<Rule>, &mut App)>;
 
@@ -281,19 +269,5 @@ impl MainView {
                     .test_support(),
                 ),
         )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::every_label;
-    use malakt_core::repeat::Unit;
-
-    #[test]
-    fn interval_labels() {
-        assert_eq!(every_label(Unit::Week, 1), "毎週");
-        assert_eq!(every_label(Unit::Week, 2), "2 週間ごと");
-        assert_eq!(every_label(Unit::Month, 3), "3 か月ごと");
-        assert_eq!(every_label(Unit::Day, 10), "10 日ごと");
     }
 }

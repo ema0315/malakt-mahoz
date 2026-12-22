@@ -8,7 +8,9 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use malakt_core::estimate::{self, Reading};
 use malakt_core::repeat::{self, Rule};
-use malakt_core::schedule::{due_days_label, Schedule, SchedulePatch, Template};
+use malakt_core::schedule::{
+    due_days_label, Schedule, SchedulePatch, Template, DUE_DAYS, DUE_HOURS,
+};
 use malakt_core::timing::{self, Basis, EndBasis, StartBasis};
 use malakt_core::view::Priority;
 use malakt_core::{alert, Person, Role, Roles, Status, Store, Task, Workspace};
@@ -21,8 +23,6 @@ use crate::repeat_view::{repeat_menu, Pick};
 
 const PERCENTS: [u8; 5] = [0, 25, 50, 75, 100];
 const MAX_PARENTS: usize = 50;
-const DUE_DAYS: [i64; 6] = [0, 1, 2, 3, 7, 14];
-const DUE_HOURS: [u32; 7] = [9, 10, 12, 13, 15, 17, 18];
 const LABEL_WIDTH: Pixels = px(88.);
 
 fn take<T>(problems: &mut Vec<String>, what: &str, r: malakt_core::Result<T>) -> Option<T> {
@@ -577,7 +577,7 @@ impl AiSettings {
         let settings = cx.entity().downgrade();
         let scope_menu = button("schedules-scope")
             .outline()
-            .w(CONTROL_WIDTH)
+            .w_full()
             .h_8()
             .child(
                 row()
@@ -623,7 +623,9 @@ impl AiSettings {
         );
         let top = row()
             .gap_1()
-            .when(picker, |d| d.child(scope_menu))
+            .when(picker, |d| {
+                d.child(div().w(CONTROL_WIDTH).min_w_0().child(scope_menu))
+            })
             .child(div().flex_1())
             .child(add);
 
@@ -890,7 +892,7 @@ impl AiSettings {
 
         let mut urls = row().w_full().gap_1p5().flex_wrap().items_center();
         for (ix, url) in t.urls.iter().enumerate() {
-            let shown = crate::task_urls::shown(url);
+            let shown = malakt_ai::link::shown(url);
             let tip: SharedString = url.clone().into();
             let remove = url.clone();
             let (settings, id) = (settings.clone(), id.clone());

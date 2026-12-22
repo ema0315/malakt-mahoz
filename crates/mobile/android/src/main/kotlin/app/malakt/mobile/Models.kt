@@ -1,0 +1,160 @@
+package app.malakt.mobile
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+
+private const val FIRST = "claude"
+val agents = setOf("agent", "acp", "wss")
+
+class Served(val row: JSONObject, val own: Connection, val ready: Boolean, val model: String, val effort: String) {
+    val id get() = row.text("id")
+    val kind get() = row.text("kind")
+    val config get() = own.takeIf { ready }
+    val name get() = own.called ?: row.text("name")
+}
+
+class Listed {
+    var rows by mutableStateOf(emptyList<JSONObject>())
+    var efforts by mutableStateOf(emptyList<String>())
+    var busy by mutableStateOf(false)
+    var fault by mutableStateOf("")
+}
+
+fun Mobile.services() = base.rows("services")
+
+fun Mobile.connection(row: JSONObject): Connection {
+    val id = row.text("id")
+    return unsaved["$id.$profile"] ?: runCatching { connections.option(profile, id, services()) }.getOrNull() ?: Connection.make(row)
+}
+
+fun Mobile.called(row: JSONObject): String = (if (row.text("kind") == "custom") connection(row).called else null) ?: row.text("name")
+
+fun Mobile.depths(served: Served): List<Pair<String, String>> {
+    val config = served.config ?: return emptyList()
+    val told = listed(config)?.efforts.orEmpty()
+    return if (told.isNotEmpty()) efforts.filter { it.first == "default" || it.first in told } else if (served.row.optBoolean("effort")) efforts else emptyList()
+}
+
+fun Mobile.ready(row: JSONObject, config: Connection): Boolean = runCatching {
+    config.validate()
+    when (row.text("kind")) {
+        "plan" -> connections.read("plan.$profile") != null
+        "api" -> config.token.isNotEmpty()
+        else -> true
+    }
+}.getOrDefault(false)
+
+private fun Mobile.listKey(config: Connection) = "$profile.${config.selection(services())}.${config.endpoint}"
+
+fun Mobile.listed(config: Connection): Listed? = lists[listKey(config)]
+
+fun Mobile.models(config: Connection): List<JSONObject> {
+    val row = services().firstOrNull { it.text("id") == config.selection(services()) }
+    val found = listed(config)?.rows.orEmpty().ifEmpty { row?.rows("models").orEmpty() }
+    val kept = config.model.isEmpty() || config.model == "default" || found.any { it.text("id") == config.model }
+    return if (kept) found else found + json("id" to config.model, "name" to config.model, "group" to "今のモデル")
+}
+
+fun Mobile.modelName(config: Connection, model: String): String = when (model) {
+    "" -> "未選択"
+    "default" -> "標準のモデル"
+    else -> models(config).firstOrNull { it.text("id") == model }?.text("name") ?: model
+}
+
+fun Mobile.listModels(config: Connection, again: Boolean = false) {
+    val id = config.selection(services())
+    val row = services().firstOrNull { it.text("id") == id } ?: return
+    val open = when (row.text("kind")) {
+        "plan" -> runCatching { connections.read("plan.$profile") }.getOrNull() != null
+        "api" -> config.token.isNotEmpty()
+        "local", "custom" -> config.endpoint.startsWith("https://")
+        else -> ready(row, config)
+    }
+    val key = listKey(config)
+    val list = lists.getOrPut(key) { Listed() }
+    if (!open || list.busy || (!again && (list.rows.isNotEmpty() || list.fault.isNotEmpty()))) return
+    val target = profile
+    list.busy = true
+    list.fault = ""
+    scope.launch {
+        try {
+            val values = config.json().with("provider" to id)
+            if (row.text("kind") in agents) {
+                val reply = send(native("acp", "values" to values), target)
+                val first = json("id" to "default", "name" to "標準のモデル", "group" to "おすすめ")
+                list.efforts = reply.strings("efforts")
+                list.rows = listOf(first) + reply.strings("models").filter { it != "default" }.map { json("id" to it, "name" to it, "group" to "利用可能なモデル") }
+            } else list.rows = send(native("models", "values" to values), target).rows("models")
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) { list.fault = failure.message.orEmpty() }
+        finally { list.busy = false }
+        val first = list.rows.firstOrNull() ?: return@launch
+        if (config.model.isEmpty() && target == profile && connection(row).model.isEmpty()) keep(row, connection(row).copy(model = first.text("id")))
+    }
+}
+
+fun Mobile.keep(row: JSONObject, next: Connection) = attempt {
+    val id = row.text("id")
+    val key = "$id.$profile"
+    if (!ready(row, next)) {
+        unsaved[key] = next
+        listModels(next)
+    } else {
+        val current = runCatching { connections.read(profile) }.getOrNull()
+        if (current == null || wanted == id || current.selection(services()) == id) {
+            connections.choose(profile, services(), next)
+            wanted = ""
+        } else connections.write("option.$id.$profile", next)
+        unsaved.remove(key)
+        listModels(next)
+    }
+}
+
+fun Mobile.forget(row: JSONObject) = attempt {
+    val id = row.text("id")
+    connections.write("option.$id.$profile", null)
+    if (runCatching { connections.read(profile) }.getOrNull()?.selection(services()) == id) connections.write(profile, null)
+    unsaved.remove("$id.$profile")
+}
+
+class Seat(private val m: Mobile, private val talk: Talk? = null, private val kept: String = "") {
+    fun served(): Served {
+        val services = m.services()
+        val saved = runCatching { m.connections.read(m.profile) }.getOrNull()
+        val chosen = talk?.pick?.text("service").orEmpty()
+        val standard = m.wanted.ifEmpty { saved?.selection(services).orEmpty() }.ifEmpty { FIRST }
+        val row = services.firstOrNull { it.text("id") == chosen.ifEmpty { standard } } ?: services.firstOrNull() ?: JSONObject()
+        val own = m.connection(row)
+        val bot = if (chosen.isEmpty()) talk?.form?.text("botModel") ?: kept else ""
+        return Served(
+            row, own, m.ready(row, own),
+            talk?.pick?.text("model").orEmpty().ifEmpty { bot }.ifEmpty { own.model },
+            talk?.pick?.text("effort").orEmpty().ifEmpty { m.base.text("effort") }.ifEmpty { "default" },
+        )
+    }
+
+    fun service(id: String) {
+        val row = m.services().firstOrNull { it.text("id") == id } ?: return
+        if (talk != null) talk.choose("service" to id, "model" to null, "effort" to null)
+        else {
+            m.wanted = id
+            m.keep(row, m.connection(row))
+        }
+        m.listModels(m.connection(row))
+    }
+
+    fun model(id: String) {
+        val served = served()
+        if (talk != null) talk.choose("model" to id)
+        if (talk == null || served.own.model.isEmpty()) m.keep(served.row, served.own.copy(model = id))
+    }
+
+    fun effort(id: String) {
+        if (talk != null) talk.choose("effort" to id)
+        else m.act("put", "kind" to "settings", "id" to "", "key" to "AiEffort", "value" to id.takeUnless { it == "default" }.orEmpty())
+    }
+}

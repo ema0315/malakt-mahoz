@@ -14,6 +14,7 @@ use malakt_core::alert;
 use malakt_core::attachment::Upload;
 use malakt_core::bulk::{self, BulkOp, ListMode};
 use malakt_core::notice::Notice;
+use malakt_core::text::split_list;
 use malakt_core::ticket::IssuedTicket;
 use malakt_core::view::{self, ListQuery, ListRow};
 use malakt_core::when;
@@ -565,6 +566,7 @@ pub struct Inputs {
 pub struct PartFrame {
     pub wide: bool,
     pub table: bool,
+    pub narrow: bool,
     pub menu_only: bool,
     pub panel_width: Option<Pixels>,
 }
@@ -1199,7 +1201,7 @@ impl MainView {
                 window,
                 move |this, _, event: &ColorPickerEvent, window, cx| {
                     let ColorPickerEvent::Change(color) = event;
-                    this.set_color(slot, color.map(Into::into), window, cx);
+                    this.set_color(slot, color.map(crate::theme::color_of), window, cx);
                 },
             ));
             picker
@@ -2590,61 +2592,26 @@ impl MainView {
         let Some(detail) = &self.detail else {
             return Vec::new();
         };
-        let task = &detail.task;
-        match self.comment_mode {
-            CommentMode::Report => return vec![(Status::Completed, "完了報告を投稿")],
-            CommentMode::Reply(_) => return Vec::new(),
-            CommentMode::New if self.pending_anchor.is_some() => return Vec::new(),
-            CommentMode::New => {}
-        }
+        let writing = match self.comment_mode {
+            CommentMode::Report => view::Writing::Report,
+            CommentMode::Reply(_) => view::Writing::Reply,
+            CommentMode::New if self.pending_anchor.is_some() => view::Writing::Reply,
+            CommentMode::New => view::Writing::Comment,
+        };
         let empty = self.inputs.comment.read(cx).value().trim().is_empty();
-        let pick = |with: &'static str, without: &'static str| if empty { without } else { with };
-        if task.status.is_open() {
-            let share = self
-                .self_id
-                .as_deref()
-                .is_some_and(|me| task.completes_share_of(me));
-            let complete = if share {
-                pick("コメントして自分の分を完了", "自分の分を完了にする")
-            } else {
-                pick("コメントして完了", "完了にする")
-            };
-            vec![
-                (Status::Completed, complete),
-                (Status::Cancelled, pick("中止にしてコメント", "中止にする")),
-            ]
-        } else {
-            vec![(Status::NeedsAction, pick("再開してコメント", "再開する"))]
-        }
+        view::comment_actions(&detail.task, self.self_id.as_deref(), writing, empty)
     }
 
     pub fn complete_note_text(&self) -> Option<String> {
-        let task = &self.detail.as_ref()?.task;
-        if !task.status.is_open() {
-            return None;
-        }
-        let names = |ids: &[Id]| {
-            ids.iter()
-                .map(|id| format!("{} さん", self.person_name(id)))
-                .collect::<Vec<_>>()
-                .join("、")
-        };
-        Some(match task.complete_note(self.self_id.as_deref())? {
-            malakt_core::CompleteNote::All => "担当者全員の分を完了にします".to_owned(),
-            malakt_core::CompleteNote::Mine(rest) => {
-                format!("自分の分を完了にします（残り: {}）", names(&rest))
-            }
-            malakt_core::CompleteNote::MineDone(rest) => {
-                format!("自分の分はすでに完了しています（残り: {}）", names(&rest))
-            }
-        })
+        view::complete_note_text(
+            &self.detail.as_ref()?.task,
+            self.self_id.as_deref(),
+            &|id| self.person_name(id).to_owned(),
+        )
     }
 
     pub fn reopen_note_text(&self) -> Option<&'static str> {
-        let task = &self.detail.as_ref()?.task;
-        let me = self.self_id.as_deref()?;
-        task.reopens_share_of(me)
-            .then_some("自分の分だけを未完了に戻します（ほかの担当者の分は完了のままです）")
+        view::reopen_note_text(&self.detail.as_ref()?.task, self.self_id.as_deref())
     }
 
     pub fn start_report(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -4342,7 +4309,9 @@ impl MainView {
     pub(crate) fn sync_color_pickers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for (slot, picker) in crate::theme::Slot::ALL.into_iter().zip(&self.color_pickers) {
             let color = crate::theme::shown(slot, cx);
-            picker.update(cx, |picker, cx| picker.set_value(color, window, cx));
+            picker.update(cx, |picker, cx| {
+                picker.set_value(crate::theme::hsla_of(color), window, cx)
+            });
         }
         let (clear, blur) = (crate::theme::clear(cx), crate::theme::blur(cx));
         self.clear_slider
@@ -5623,22 +5592,10 @@ impl MainView {
                 date: when::resolve(&read(&self.inputs.def_date), &view::now(), None),
             },
             DueRule::Relative { .. } => {
-                let text = read(&self.inputs.def_days);
-                let ascii: String = text
-                    .chars()
-                    .map(|c| match c {
-                        '０'..='９' => char::from(b'0' + (c as u32 - '０' as u32) as u8),
-                        '－' | 'ー' | '−' => '-',
-                        '＋' => '+',
-                        c => c,
-                    })
-                    .collect();
-                match ascii.parse::<i32>() {
+                match malakt_core::defaults::days(&read(&self.inputs.def_days)) {
                     Ok(days) => DueRule::Relative { days },
-                    Err(_) if ascii.is_empty() => DueRule::Relative { days: 0 },
-                    Err(_) => {
-                        self.error =
-                            Some("基準日からの日数は、-7 のような整数で入力してください。".into());
+                    Err(error) => {
+                        self.error = Some(error.to_string().into());
                         cx.notify();
                         return;
                     }
@@ -6821,13 +6778,6 @@ fn parse_columns(saved: &str) -> Vec<TableColumn> {
     columns
 }
 
-fn split_list(text: &str) -> Vec<String> {
-    text.split(['、', ',', '，'])
-        .map(|item| item.trim().to_owned())
-        .filter(|item| !item.is_empty())
-        .collect()
-}
-
 fn toggle(list: &mut Vec<Id>, id: &str) {
     match list.iter().position(|x| x == id) {
         Some(ix) => {
@@ -6889,14 +6839,13 @@ pub fn build_tree(workspaces: &[Workspace], collapsed: &HashSet<Id>) -> Vec<Tree
 
 pub const DEFAULT_WORKSPACE_ICON: &str = "folder";
 
-macro_rules! bundled_icons {
-    (workspace: [$($name:literal),* $(,)?], other: [$($other:literal),* $(,)?] $(,)?) => {
-        pub const WORKSPACE_ICONS: [&str; 48] = [$($name),*];
+pub use malakt_core::glyph::WORKSPACE_ICONS;
 
+macro_rules! bundled_icons {
+    ($($name:literal),* $(,)?) => {
         pub fn icon_svg(name: &str) -> Option<&'static [u8]> {
             match name {
                 $($name => Some(include_bytes!(concat!("../assets/icons/", $name, ".svg"))),)*
-                $($other => Some(include_bytes!(concat!("../assets/icons/", $other, ".svg"))),)*
                 _ => None,
             }
         }
@@ -6904,128 +6853,124 @@ macro_rules! bundled_icons {
 }
 
 bundled_icons! {
-    workspace: [
-        "folder",
-        "briefcase",
-        "house",
-        "book",
-        "bookmark",
-        "calendar",
-        "clipboard",
-        "list-todo",
-        "circle-check",
-        "flag",
-        "star",
-        "heart",
-        "target",
-        "rocket",
-        "lightbulb",
-        "sparkles",
-        "zap",
-        "feather",
-        "pen",
-        "palette",
-        "camera",
-        "music",
-        "mic",
-        "gamepad-2",
-        "code",
-        "terminal",
-        "bug",
-        "wrench",
-        "hammer",
-        "package",
-        "box",
-        "archive",
-        "inbox",
-        "mail",
-        "bell",
-        "users",
-        "globe",
-        "plane",
-        "truck",
-        "coffee",
-        "gift",
-        "leaf",
-        "sun",
-        "moon",
-        "pipette",
-        "layers",
-        "graduation-cap",
-        "shopping-cart",
-    ],
-    other: [
-        "star-filled",
-        "panels-top-left",
-        "settings",
-        "trash",
-        "ellipsis",
-        "plus",
-        "download",
-        "upload",
-        "x",
-        "message-square-plus",
-        "message-square",
-        "history",
-        "picture-in-picture-2",
-        "panel-right",
-        "copy",
-        "eraser",
-        "square",
-        "arrow-up",
-        "refresh-cw",
-        "power",
-        "github",
-        "gitlab",
-        "bitbucket",
-        "check",
-        "play",
-        "menu",
-        "circle-question-mark",
-        "monitor",
-        "user",
-        "circle-dot",
-        "search",
-        "calendar-days",
-        "sliders-horizontal",
-        "arrow-right",
-        "arrow-left",
-        "maximize-2",
-        "minimize-2",
-        "plug",
-        "puzzle",
-        "rotate-ccw-clock",
-        "rotate-ccw",
-        "languages",
-        "image",
-        "circle-x",
-        "paperclip",
-        "chevron-down",
-        "chevron-right",
-        "check-check",
-        "signal-high",
-        "signal-medium",
-        "signal-low",
-        "circle",
-        "link",
-        "external-link",
-        "rotate-cw",
-        "app-window",
-        "zoom-in",
-        "zoom-out",
-        "split",
-        "merge",
-        "chevron-up",
-        "calendar-sync",
-        "shield",
-        "server",
-        "cloud-alert",
-        "cloud",
-        "timer",
-        "chart-column",
-        "minus",
-        "circle-alert",
-    ],
+    "folder",
+    "briefcase",
+    "house",
+    "book",
+    "bookmark",
+    "calendar",
+    "clipboard",
+    "list-todo",
+    "circle-check",
+    "flag",
+    "star",
+    "heart",
+    "target",
+    "rocket",
+    "lightbulb",
+    "sparkles",
+    "zap",
+    "feather",
+    "pen",
+    "palette",
+    "camera",
+    "music",
+    "mic",
+    "gamepad-2",
+    "code",
+    "terminal",
+    "bug",
+    "wrench",
+    "hammer",
+    "package",
+    "box",
+    "archive",
+    "inbox",
+    "mail",
+    "bell",
+    "users",
+    "globe",
+    "plane",
+    "truck",
+    "coffee",
+    "gift",
+    "leaf",
+    "sun",
+    "moon",
+    "pipette",
+    "layers",
+    "graduation-cap",
+    "shopping-cart",
+    "star-filled",
+    "panels-top-left",
+    "settings",
+    "trash",
+    "ellipsis",
+    "plus",
+    "download",
+    "upload",
+    "x",
+    "message-square-plus",
+    "message-square",
+    "history",
+    "picture-in-picture-2",
+    "panel-right",
+    "copy",
+    "eraser",
+    "square",
+    "arrow-up",
+    "refresh-cw",
+    "power",
+    "github",
+    "gitlab",
+    "bitbucket",
+    "check",
+    "play",
+    "menu",
+    "circle-question-mark",
+    "monitor",
+    "user",
+    "circle-dot",
+    "search",
+    "calendar-days",
+    "sliders-horizontal",
+    "arrow-right",
+    "arrow-left",
+    "maximize-2",
+    "minimize-2",
+    "plug",
+    "puzzle",
+    "rotate-ccw-clock",
+    "rotate-ccw",
+    "languages",
+    "image",
+    "circle-x",
+    "paperclip",
+    "chevron-down",
+    "chevron-right",
+    "check-check",
+    "signal-high",
+    "signal-medium",
+    "signal-low",
+    "circle",
+    "link",
+    "external-link",
+    "rotate-cw",
+    "app-window",
+    "zoom-in",
+    "zoom-out",
+    "split",
+    "merge",
+    "chevron-up",
+    "calendar-sync",
+    "shield",
+    "server",
+    "cloud-alert",
+    "cloud",
+    "timer",
+    "chart-column",
+    "minus",
+    "circle-alert",
 }
 
 pub fn icon_path(icon: &str) -> String {
@@ -7079,30 +7024,10 @@ fn toggle_value(values: &mut Vec<u32>, value: u32) {
     }
 }
 
-pub const REPORT_HINT: &str =
-    "成果物やエビデンス（スクショ・ファイル）を添えて書くと、タスクの上に固定されます";
+pub use malakt_core::view::REPORT_HINT;
 
 fn status_notice(before: &Todo, after: &Todo, status: Status, wrote: bool) -> Option<SharedString> {
-    if after.status != before.status && after.status == status {
-        return Some(format!("状態を「{}」にしました。", status.label()).into());
-    }
-    let (done, total) = after.done_count();
-    if after.done_count().0 > before.done_count().0 {
-        return Some(format!("自分の分を完了にしました（{done}/{total} 人）。").into());
-    }
-    if after.done_count().0 < before.done_count().0 {
-        return Some("自分の分を未完了に戻しました。".into());
-    }
-    if after.status != before.status {
-        return Some(format!("状態を「{}」にしました。", after.status.label()).into());
-    }
-    wrote.then(|| {
-        if status == Status::Completed {
-            "完了報告を投稿しました。".into()
-        } else {
-            "コメントしました。".into()
-        }
-    })
+    view::status_notice(before, after, status, wrote).map(Into::into)
 }
 
 pub fn read_files(paths: &[std::path::PathBuf]) -> Vec<(String, malakt_core::Result<Upload>)> {

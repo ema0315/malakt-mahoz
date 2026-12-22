@@ -1,5 +1,25 @@
 use crate::backdrop::{hex, split_outside_quotes, tokens};
 
+const PALETTE: [u32; 8] = [
+    0xe5484d, 0xf76b15, 0xd99a00, 0x30a46c, 0x12a594, 0x3e63dd, 0x8e4ec6, 0xd6409f,
+];
+const PALE: f32 = 0.2;
+
+fn pale(hue: u32) -> u32 {
+    let mix = |shift: u32| {
+        let channel = ((hue >> shift) & 0xff) as f32;
+        ((channel * PALE + 255. * (1. - PALE)).round() as u32) << shift
+    };
+    mix(16) | mix(8) | mix(0)
+}
+
+pub fn fills() -> Vec<Option<u32>> {
+    std::iter::once(None)
+        .chain(PALETTE.into_iter().map(|hue| Some(pale(hue))))
+        .chain(PALETTE.into_iter().map(Some))
+        .collect()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Speaker {
     Bot,
@@ -202,5 +222,19 @@ impl Bubbles {
     pub fn with(mut self, speaker: Speaker, look: BubbleLook) -> Self {
         self.looks[speaker.index()] = [look, BubbleLook::default(), BubbleLook::default()];
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bubble_can_be_plain_pale_or_one_of_the_colors() {
+        let fills = fills();
+        let (pale_ones, full_ones) = fills[1..].split_at(PALETTE.len());
+        assert_eq!(fills[0], None);
+        assert_eq!(pale_ones, PALETTE.map(|hue| Some(pale(hue))));
+        assert_eq!(full_ones, PALETTE.map(Some));
     }
 }

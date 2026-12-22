@@ -164,6 +164,15 @@ pub enum StatsPref {
 
 pub const NEW_STATUSES: [Status; 2] = [Status::NeedsAction, Status::InProcess];
 
+pub const WATCH_MINUTES: [u32; 5] = [60, 180, 360, 720, 1440];
+
+pub fn watch_label(minutes: u32) -> String {
+    match minutes {
+        0..60 => format!("{minutes} 分"),
+        _ => format!("{} 時間", minutes / 60),
+    }
+}
+
 fn flag(value: Option<String>, standard: bool) -> bool {
     match value.as_deref() {
         Some("1") => true,
@@ -613,5 +622,14 @@ mod tests {
             NewDue::ALL.map(NewDue::label),
             ["なし", "今日", "明日", "1 週間後"]
         );
+    }
+
+    #[test]
+    fn the_watch_interval_reads_as_hours() {
+        assert_eq!(
+            WATCH_MINUTES.map(watch_label),
+            ["1 時間", "3 時間", "6 時間", "12 時間", "24 時間"]
+        );
+        assert_eq!(watch_label(30), "30 分");
     }
 }

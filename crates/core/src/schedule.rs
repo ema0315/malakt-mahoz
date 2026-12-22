@@ -13,6 +13,8 @@ use crate::{Error, Result, Store};
 pub const MAX_TITLE_CHARS: usize = 200;
 pub const MAX_ASSIGNEES: usize = 20;
 pub const MAX_DUE_DAYS: i64 = 36_500;
+pub const DUE_DAYS: [i64; 6] = [0, 1, 2, 3, 7, 14];
+pub const DUE_HOURS: [u32; 7] = [9, 10, 12, 13, 15, 17, 18];
 pub const MAX_SUBTASKS: usize = 10_000;
 pub const MAX_FILES: usize = 50;
 pub const NEW_TITLE: &str = "新規定時タスク";

@@ -1,4 +1,5 @@
 pub mod account;
+mod act;
 mod data_tools;
 #[path = "../../plugins/src/manifest.rs"]
 pub mod manifest;
@@ -7,6 +8,7 @@ mod native;
 pub mod pair;
 mod plugins;
 mod programs;
+mod screen;
 #[cfg(any(target_os = "android", all(test, unix)))]
 mod shell;
 #[path = "../../core/src/mcp_transport.rs"]
@@ -27,6 +29,14 @@ use std::path::Path;
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Request {
+    Screen {
+        #[serde(flatten)]
+        view: screen::View,
+    },
+    Act {
+        #[serde(flatten)]
+        act: act::Act,
+    },
     Native {
         #[serde(flatten)]
         action: native::Action,
@@ -120,6 +130,8 @@ impl Client {
         let s = &mut self.store;
         ensure!(lock::allows_outside(s, now_ms() / 1000)?, "ロック中です");
         match request {
+            Request::Screen { view } => return view.read(s),
+            Request::Act { act } => return act.run(s),
             Request::Native { action } => return action.run(s),
             Request::List => {}
             Request::Workspace { name } => {
@@ -180,7 +192,13 @@ impl Client {
                     s.create_ai_bot(&name, &instructions)?;
                 }
             }
-            Request::Addresses => return Ok(json!({"addresses":pair::addresses()?})),
+            Request::Addresses => {
+                let selections: Vec<_> = malakt_core::peer::Selection::ALL
+                    .into_iter()
+                    .map(|part| json!({"id":part,"name":part.label()}))
+                    .collect();
+                return Ok(json!({"addresses":pair::addresses()?,"selections":selections}));
+            }
             Request::Start {
                 selection,
                 address,
@@ -255,10 +273,37 @@ impl Client {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lane {
+    Edits,
+    Views,
+    Own,
+}
+
+const SLOW: [&str; 14] = [
+    "answer", "account", "acp", "arrange", "ask", "bundle", "caldav", "console", "job", "mcp",
+    "models", "plugin", "program", "shell",
+];
+
+fn lane(input: &str) -> Lane {
+    let ask: Value = serde_json::from_str(input).unwrap_or_default();
+    match ask["op"].as_str() {
+        Some("screen") => Lane::Views,
+        Some("native") if ask["action"].as_str().is_some_and(|a| SLOW.contains(&a)) => Lane::Own,
+        _ => Lane::Edits,
+    }
+}
+
 pub fn request(path: &str, input: &str) -> String {
-    static CLIENT: std::sync::Mutex<Option<Client>> = std::sync::Mutex::new(None);
+    static EDITS: std::sync::Mutex<Option<Client>> = std::sync::Mutex::new(None);
+    static VIEWS: std::sync::Mutex<Option<Client>> = std::sync::Mutex::new(None);
     let run = || -> Result<String> {
-        let mut current = CLIENT
+        let kept = match lane(input) {
+            Lane::Edits => &EDITS,
+            Lane::Views => &VIEWS,
+            Lane::Own => return Ok(Client::open(path)?.call(input)),
+        };
+        let mut current = kept
             .lock()
             .map_err(|_| anyhow::anyhow!("アプリを開き直してください"))?;
         if current

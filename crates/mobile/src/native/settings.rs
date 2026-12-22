@@ -1,9 +1,10 @@
 use super::{invalid, option, Form, Result, Store, Value, Values};
 use malakt_core::{
     done_notice::{DoneNotices, When},
-    lock,
-    prefs::{TaskPref, WorkspacePref},
-    view, Role, Roles,
+    download, lock,
+    prefs::{NewAssignee, NewDue, StatsPref, TaskPref, WorkspacePref},
+    timing::{Basis, Period, WeekStart},
+    view, Role, Roles, Status,
 };
 use serde_json::json;
 
@@ -206,6 +207,9 @@ pub(super) fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
             {
                 return Err(invalid("確認間隔は 1〜1440 分で指定してください"));
             }
+            if id == "Download2" {
+                download::subfolder(v[id].trim(), download::today()).map_err(|e| invalid(&e))?;
+            }
             s.set_setting(key, super::optional(v[id].trim()).as_deref())?;
         }
     }
@@ -283,31 +287,121 @@ pub(super) fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn save_prefs(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
+    let changed = |id: &str| v[id] != old[id];
+    let list = |id: &str| v[id].split(',').filter(|x| !x.is_empty());
+    let minutes = |id: &str| {
+        list(id)
+            .map(|entry| {
+                entry
+                    .parse::<u32>()
+                    .map_err(|_| invalid("通知時刻を選んでください"))
+            })
+            .collect::<Result<Vec<_>>>()
+    };
+    let on = |id: &str| {
+        v[id]
+            .parse::<bool>()
+            .map_err(|_| invalid("選択を確認してください"))
+    };
+    if changed("theme") {
+        if !matches!(v["theme"].as_str(), "system" | "light" | "dark") {
+            return Err(invalid("外観を選んでください"));
+        }
+        s.set_setting("theme", Some(&v["theme"]))?;
+    }
+    if changed("density") {
+        if !matches!(v["density"].as_str(), "roomy" | "standard" | "compact") {
+            return Err(invalid("外観を選んでください"));
+        }
+        let density = v["density"].as_str();
+        s.set_setting("density", (density != "standard").then_some(density))?;
+    }
+    if changed("status") {
+        let status =
+            Status::parse(&v["status"]).ok_or_else(|| invalid("状態を確認してください"))?;
+        s.set_task_pref(&TaskPref::Status(status))?;
+    }
+    if changed("priority") {
+        let priority = v["priority"]
+            .parse()
+            .map_err(|_| invalid("数値を確認してください"))?;
+        s.set_task_pref(&TaskPref::Priority(priority))?;
+    }
+    if changed("person") {
+        let who =
+            NewAssignee::parse(&v["person"]).ok_or_else(|| invalid("担当者を選んでください"))?;
+        s.set_task_pref(&TaskPref::Assignee(who))?;
+    }
+    if changed("due") {
+        let due = NewDue::parse(&v["due"]).ok_or_else(|| invalid("期限を選んでください"))?;
+        s.set_task_pref(&TaskPref::Due(due))?;
+    }
+    if changed("workspace") {
+        s.set_task_pref(&TaskPref::Workspace(super::optional(&v["workspace"])))?;
+    }
+    if changed("all_done") {
+        s.set_task_pref(&TaskPref::AllDoneCompletes(on("all_done")?))?;
+    }
+    if changed("first") {
+        s.set_workspace_pref(WorkspacePref::NewFirst(on("first")?))?;
+    }
+    if changed("timed") {
+        s.set_due_alert_timed(&minutes("timed")?)?;
+    }
+    if changed("days") {
+        s.set_due_alert_date(&minutes("days")?)?;
+    }
+    if changed("hour") {
+        let hour = v["hour"]
+            .parse()
+            .map_err(|_| invalid("数値を確認してください"))?;
+        s.set_due_alert_hour(hour)?;
+    }
+    if changed("basis") {
+        let basis = Basis::parse(&v["basis"]).ok_or_else(|| invalid("計測方法を選んでください"))?;
+        s.set_time_basis_standard(basis)?;
+    }
+    if changed("week") {
+        let week =
+            WeekStart::parse(&v["week"]).ok_or_else(|| invalid("週の始まりを選んでください"))?;
+        s.set_stats_pref(StatsPref::Week(week))?;
+    }
+    if changed("period") {
+        let period =
+            Period::parse(&v["period"]).ok_or_else(|| invalid("集計期間を選んでください"))?;
+        s.set_stats_pref(StatsPref::Period(period))?;
+    }
+    Ok(())
+}
+
+pub(crate) fn key(id: &str) -> &str {
+    match id {
+        "Themes" => "preset",
+        "Density" => "density",
+        "TaskStatus" => "status",
+        "TaskPriority" => "priority",
+        "TaskAssignee" => "person",
+        "TaskDue" => "due",
+        "TaskWorkspace" => "workspace",
+        "TaskAllDone" => "all_done",
+        "TimeBasis" => "basis",
+        "StatsPeriod" => "period",
+        "StatsWeek" => "week",
+        "WorkspaceFirst" => "first",
+        "AlertTimed" => "timed",
+        "AlertDate" => "days",
+        "AlertHour" => "hour",
+        other => other,
+    }
+}
+
 pub(super) fn navigation(f: &Form) -> Value {
     let mut pages = crate::settings_catalog();
     for page in pages.as_array_mut().unwrap() {
         for section in page["sections"].as_array_mut().unwrap() {
             for row in section["rows"].as_array_mut().unwrap() {
-                let id = row["id"].as_str().unwrap();
-                let key = match id {
-                    "Themes" => "preset",
-                    "Mode" => "theme",
-                    "Density" => "density",
-                    "TaskStatus" => "status",
-                    "TaskPriority" => "priority",
-                    "TaskAssignee" => "person",
-                    "TaskDue" => "due",
-                    "TaskWorkspace" => "workspace",
-                    "TaskAllDone" => "all_done",
-                    "TimeBasis" => "basis",
-                    "StatsPeriod" => "period",
-                    "StatsWeek" => "week",
-                    "WorkspaceFirst" => "first",
-                    "AlertTimed" => "timed",
-                    "AlertDate" => "days",
-                    "AlertHour" => "hour",
-                    other => other,
-                };
+                let key = key(row["id"].as_str().unwrap());
                 if let Some(field) = f.fields.iter().find(|x| x["id"] == key) {
                     let name = row["name"].clone();
                     let mut next = field.clone();

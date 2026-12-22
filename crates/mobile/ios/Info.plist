@@ -20,6 +20,9 @@
   </dict></array>
   <key>UIBackgroundModes</key><array><string>processing</string><string>fetch</string></array>
   <key>BGTaskSchedulerPermittedIdentifiers</key><array><string>app.malakt.mobile.maintenance</string><string>app.malakt.mobile.refresh</string></array>
+  <key>UIAppFonts</key><array><string>LINESeedJP-Regular.ttf</string><string>LINESeedJP-Bold.ttf</string><string>JetBrainsMonoNerdFontMono-Regular.ttf</string></array>
+  <key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array></dict></dict>
+  <key>CFBundleIcons~ipad</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>AppIcon60x60</string><string>AppIcon76x76</string><string>AppIcon83.5x83.5</string></array></dict></dict>
   <key>UILaunchScreen</key><dict/>
   <key>UIApplicationSceneManifest</key>
   <dict>

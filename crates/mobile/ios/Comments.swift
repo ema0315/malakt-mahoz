@@ -1,0 +1,398 @@
+import SwiftUI
+
+struct Compose: Hashable {
+    var mode = "comment"
+    var thread = ""
+
+    init(_ mode: String = "comment", _ thread: String = "") {
+        self.mode = mode
+        self.thread = thread
+    }
+
+    func key(_ task: String) -> String { mode == "reply" ? "reply:\(thread)" : "\(mode):\(task)" }
+}
+
+private struct JumpKey: EnvironmentKey { static let defaultValue: (String) -> Void = { _ in } }
+
+extension EnvironmentValues {
+    var jump: (String) -> Void {
+        get { self[JumpKey.self] }
+        set { self[JumpKey.self] = newValue }
+    }
+}
+
+struct Comments: View {
+    @ObservedObject var m: Mobile
+    @ObservedObject var window: Window
+    let task: Record
+
+    var body: some View {
+        let id = task.selfID
+        let rows = task.rows("timeline")
+        Card {
+            HStack(spacing: s(1)) {
+                Section("コメント")
+                Quiet(task.text("commentsText"), lines: 1)
+            }
+            ForEach(Array(rows.indices), id: \.self) { at in line(id, rows[at]) }
+            ForEach(m.answering(id), id: \.selfID) { bot in
+                HStack(spacing: s(2)) {
+                    Face(bot, u(24), busy: true)
+                    Txt(bot.text("name"), lines: 1)
+                    if bot.flag("main") { MainStar() }
+                    Shimmer("答えを書いています")
+                }
+            }
+            ComposeBox(m: m, drafts: m.drafts, window: window, task: task)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("comments")
+    }
+
+    @ViewBuilder private func line(_ id: String, _ row: Record) -> some View {
+        switch row.text("kind") {
+        case "event": EventRow(m: m, id: id, row: row)
+        case "thread": ThreadBox(m: m, window: window, task: task, row: row).id("\(row.selfID).\(row.flag("resolved"))")
+        default: Bubble(m, window, task, row)
+        }
+    }
+}
+
+private struct EventRow: View {
+    @ObservedObject var m: Mobile
+    let id: String
+    let row: Record
+    @Environment(\.look) private var look
+
+    private var lead: String {
+        guard let who = row.maybe("who") else { return "" }
+        if who.flag("main") { return "が" }
+        return row.flag("san") ? "\(who.text("name")) さんが" : "\(who.text("name"))が"
+    }
+
+    var body: some View {
+        let _ = look
+        let who = row.maybe("who")
+        HStack(alignment: .top, spacing: s(2)) {
+            Icon(row.text("icon"), size: rem(0.75), tint: C.mutedText).frame(width: s(6), height: s(6))
+                .background(Circle().fill(C.muted))
+                .overlay(Circle().strokeBorder(C.border, lineWidth: 1).allowsHitTesting(false))
+            Wrap(gap: s(1.5), gapY: 0) {
+                if let who, who.flag("main") {
+                    Txt(who.text("name"), bold: true, lines: 1)
+                    MainStar()
+                }
+                Told(lead: lead, text: row.text("text"))
+                if let who, !who.isNull("badge") { Badge(who.text("badge")) }
+                Quiet(row.text("time"), lines: 1)
+                if row.flag("history") { Btn("変更履歴", fill: .ghost, size: .xs) { m.history(id) } }
+            }
+            .wide()
+        }
+    }
+}
+
+private struct Told: View {
+    let lead: String
+    let text: String
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        let font = Look.face(rem(Size.SM))
+        let gap = max(0, rem(Size.SM) * 1.618 - font.lineHeight)
+        let first = Text(verbatim: lead).font(Font(Look.face(rem(Size.SM), bold: true) as CTFont)).foregroundColor(C.foreground)
+        let rest = Text(verbatim: text).font(Font(font as CTFont)).foregroundColor(C.mutedText)
+        (first + rest)
+            .lineSpacing(gap)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.vertical, gap / 2)
+            .allowsHitTesting(false)
+    }
+}
+
+private struct ThreadBox: View {
+    @ObservedObject var m: Mobile
+    @ObservedObject var window: Window
+    let task: Record
+    let row: Record
+    @State private var open: Bool
+    @Environment(\.look) private var look
+
+    init(m: Mobile, window: Window, task: Record, row: Record) {
+        self.m = m
+        self.window = window
+        self.task = task
+        self.row = row
+        _open = State(initialValue: !row.flag("resolved"))
+    }
+
+    var body: some View {
+        let _ = look
+        VStack(alignment: .leading, spacing: s(1)) {
+            head
+            if open { inside }
+        }
+        .wide()
+        .padding(s(2))
+        .overlay(Frame(color: C.border, corner: Round.md))
+    }
+
+    private var head: some View {
+        let resolved = row.flag("resolved")
+        let id = row.selfID
+        return HStack(spacing: s(1)) {
+            Quiet((resolved ? "レビュー（解決済み）" : "レビュー") + (open ? "" : "　" + row.text("first")), lines: 1).wide()
+            if resolved { Btn(open ? "折りたたむ" : "開く", fill: .ghost, size: .xs, tag: "thread-fold:\(id)") { open.toggle() } }
+            Btn(resolved ? "再開する" : "解決済みにする", fill: .ghost, size: .xs, tag: "resolve:\(id)") {
+                m.act("resolve_comment", ["id": id, "on": !resolved])
+            }
+        }
+    }
+
+    @ViewBuilder private var inside: some View {
+        let replies = row.rows("replies")
+        if let anchor = row.maybe("anchor") {
+            VStack(alignment: .leading, spacing: 0) {
+                Quiet(anchor.text("text"), size: Size.SM)
+                if !anchor.flag("found") { Quiet("（説明のこの部分は書き換えられました）") }
+            }
+            .padding(.leading, s(2)).leftLine(2)
+        }
+        Bubble(m, window, task, row.obj("comment"))
+        if !replies.isEmpty {
+            VStack(alignment: .leading, spacing: s(1)) {
+                ForEach(replies, id: \.selfID) { Bubble(m, window, task, $0) }
+            }
+            .padding(.leading, s(4))
+        }
+        Btn("返信", fill: .ghost, size: .xs, tag: "reply:\(row.selfID)") { window.compose(task.selfID, Compose("reply", row.selfID)) }
+    }
+}
+
+struct Bubble: View {
+    @ObservedObject private var m: Mobile
+    @ObservedObject private var window: Window
+    private let task: Record
+    private let row: Record
+    private let wide: Bool
+    @State private var editing: Bool
+    @State private var anchor = Anchor()
+    @Environment(\.look) private var look
+    @Environment(\.jump) private var jump
+
+    init(_ m: Mobile, _ window: Window, _ task: Record, _ row: Record, _ wide: Bool = false) {
+        self.m = m
+        self.window = window
+        self.task = task
+        self.row = row
+        self.wide = wide
+        _editing = State(initialValue: !m.drafts["edit:\(row.selfID)"].isEmpty)
+    }
+
+    private var id: String { row.selfID }
+    private var mine: Bool { row.flag("mine") }
+    private var lit: Bool { window.comment == id && !wide }
+
+    var body: some View {
+        let _ = look
+        let grouped = row.flag("grouped")
+        HStack(alignment: .top, spacing: s(2)) {
+            if !mine { face }
+            VStack(alignment: mine ? .trailing : .leading, spacing: s(1)) {
+                if !grouped { head }
+                if editing { editor } else { said }
+            }
+            .wide(mine ? .trailing : .leading)
+            if mine { face }
+        }
+        .offset(y: grouped ? -4 : 0)
+        .id(wide ? "copy:\(id)" : "comment:\(id)")
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("comment:\(id)")
+        .task(id: lit) { if lit { jump("comment:\(id)") } }
+    }
+
+    private var face: some View {
+        ZStack { if !row.flag("grouped") { Speaker(row.obj("who").merged(["main": false]), u(24)) } }.frame(width: u(24), height: u(24))
+    }
+
+    private var head: some View {
+        let who = row.obj("who")
+        return HStack(spacing: s(2)) {
+            if !mine {
+                Txt(who.text("name"), lines: 1)
+                if who.flag("main") { MainStar() }
+            }
+            if !who.isNull("badge") { Badge(who.text("badge")) }
+            Quiet(row.text("time") + (row.flag("edited") ? "（編集済み）" : ""), lines: 1).layoutPriority(1)
+        }
+    }
+
+    @ViewBuilder private var editor: some View {
+        Composer(m, "edit:\(id)", task.rows("mentions"), task.selfID, start: row.text("body"))
+        HStack(spacing: s(2)) {
+            Btn("保存", fill: .primary, size: .xs, tag: "edit-save") {
+                let text = m.drafts["edit:\(id)"]
+                if text.isEmpty || text == row.text("body") { close() } else { m.act("edit_comment", ["id": id, "text": text]) { _ in close() } }
+            }
+            Btn("キャンセル", size: .xs, tag: "edit-cancel", run: close)
+        }
+    }
+
+    private func close() {
+        m.drafts["edit:\(id)"] = ""
+        editing = false
+    }
+
+    @ViewBuilder private var said: some View {
+        let round = u(14)
+        let sharp = u(4)
+        let shape = Corners(mine ? round : sharp, mine ? sharp : round, round, round)
+        let prose = row.rows("prose")
+        if !prose.isEmpty {
+            Prose(m, prose, wide: false)
+                .environment(\.tapped, Tapped(tap: { tools(anchor.rect) }, hold: { tools(anchor.rect) }))
+                .padding(.horizontal, s(3)).padding(.vertical, s(2))
+                .background(Pin(anchor: anchor))
+                .tap("bubble:\(id)", hold: tools, at: tools)
+                .background(mine ? C.accent : C.foreground.opacity(0.08))
+                .clipShape(shape)
+                .overlay(shape.stroke(lit ? C.primary : .clear, lineWidth: 1).allowsHitTesting(false))
+        }
+        ForEach(row.rows("cards"), id: \.selfID) { TaskCard(window: window, card: $0) }
+    }
+
+    private func tools(_ rect: CGRect) {
+        m.layers.popup(rect) { layer in
+            HStack(spacing: s(0.5)) {
+                tool(layer, "link", "リンク") { m.copy(row.text("url"), "リンクをコピーしました。") }
+                tool(layer, "copy", "コピー") { m.copy(row.text("body"), "コピーしました。") }
+                tool(layer, "pen", "編集") { editing = true }
+                if !row.flag("report") {
+                    let pinned = row.flag("pinned")
+                    tool(layer, pinned ? "pin-off" : "pin", pinned ? "ピン留めを外す" : "ピン留め") { m.act("pin_comment", ["id": id, "on": !pinned]) }
+                }
+                tool(layer, "trash", "削除") { m.act("delete_comment", ["id": id]) }
+            }
+            .padding(s(0.5))
+            .background(Touch { _ in })
+            .panel(C.popover, C.border, 8)
+            .rise(.mid, 8)
+        }
+    }
+
+    private func tool(_ layer: MenuLayer, _ icon: String, _ tip: String, _ run: @escaping () -> Void) -> some View {
+        Btn(icon: icon, fill: .ghost, tip: tip) {
+            m.layers.close(layer)
+            run()
+        }
+    }
+}
+
+struct TaskCard: View {
+    @ObservedObject var window: Window
+    let card: Record
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        let known = card.has("id")
+        HStack(spacing: s(2)) {
+            if known {
+                StatusBadge(card.obj("status"))
+                Txt(card.text("title"), bold: true, lines: 1)
+                Limit(max: u(90)) { Quiet(card.text("workspace"), lines: 1) }
+                Icon("arrow-right", size: rem(0.875), tint: C.mutedText)
+            } else {
+                Icon("link", size: rem(0.875), tint: C.mutedText)
+                Quiet(card.text("title"), size: Size.SM)
+            }
+        }
+        .padding(.horizontal, s(2)).padding(.vertical, s(1.5))
+        .press("card:\(card.selfID)", enabled: known, base: C.popover, corner: Round.md) { window.task = card.selfID }
+        .overlay(Frame(color: C.border, corner: Round.md))
+    }
+}
+
+private struct ComposeBox: View {
+    @ObservedObject var m: Mobile
+    @ObservedObject var drafts: Drafts
+    @ObservedObject var window: Window
+    let task: Record
+    @State private var focus = Focus()
+    @Environment(\.look) private var look
+    @Environment(\.jump) private var jump
+
+    private var mode: Compose { window.composing(task.selfID) }
+    private var text: String { drafts[mode.key(task.selfID)] }
+    private var blank: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    var body: some View {
+        let _ = look
+        let id = task.selfID
+        let mode = mode
+        VStack(alignment: .leading, spacing: s(2)) {
+            if mode.mode != "comment" { head(mode.mode == "report") }
+            Composer(m, mode.key(id), task.rows("mentions"), id, hint: "コメントを追加", focus: focus).id(mode.key(id))
+            if mode.mode == "comment" { ForEach(task.obj("compose").strings("notes"), id: \.self) { Quiet($0) } }
+            actions(mode)
+        }
+        .wide()
+        .modifier(Reporting(on: mode.mode == "report"))
+        .id("compose")
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("compose")
+        .task(id: "\(mode.mode).\(mode.thread).\(window.focused)") {
+            guard window.focused == id else { return }
+            window.focused = ""
+            jump("compose")
+            focus.request()
+        }
+    }
+
+    private func head(_ report: Bool) -> some View {
+        HStack(spacing: s(2)) {
+            Txt(report ? "完了報告を書く" : "スレッドに返信します", bold: report).wide()
+            Btn("キャンセル", fill: .ghost, size: .xs, tag: "compose-cancel") { window.compose(task.selfID, Compose(), focus: false) }
+        }
+    }
+
+    private func actions(_ mode: Compose) -> some View {
+        let report = mode.mode == "report"
+        let rows = task.obj("compose").obj(mode.mode).rows(blank ? "empty" : "text")
+        return Wrap {
+            if !report {
+                Btn(mode.mode == "reply" ? "返信する" : "コメントする", fill: .primary, size: .s, tag: "comment-send", enabled: !blank) { send(false, nil) }
+            }
+            if mode.mode == "comment" { Btn("レビューとしてコメント", size: .s, enabled: !blank) { send(true, nil) } }
+            ForEach(rows, id: \.name) { action in
+                StateBtn(action.text("name"), action.obj("look"), .s, enabled: !report || !blank) { send(false, action.obj("look").selfID) }
+            }
+        }
+    }
+
+    private func send(_ review: Bool, _ status: String?) {
+        let id = task.selfID
+        let mode = mode
+        let key = mode.key(id)
+        let reply = mode.thread.isEmpty ? nil : mode.thread
+        m.act("comment", ["id": id, "body": text, "review": review, "reply": reply, "status": status]) { done in
+            m.drafts[key] = ""
+            window.compose(id, Compose(), focus: false)
+            m.said(id, done)
+        }
+    }
+}
+
+private struct Reporting: ViewModifier {
+    let on: Bool
+
+    func body(content: Content) -> some View {
+        if on {
+            content.padding(s(2)).background(C.success.opacity(0.05))
+                .clipShape(RoundedRectangle(cornerRadius: Round.md, style: .circular))
+                .overlay(Frame(color: C.success.opacity(0.6), corner: Round.md, width: 2))
+        } else { content }
+    }
+}

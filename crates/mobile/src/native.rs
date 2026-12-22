@@ -10,8 +10,7 @@ use malakt_core::{
     alert,
     bots::BotPatch,
     estimate, history, lock, now_ms, pomodoro,
-    prefs::StatsPref,
-    prefs::{NewAssignee, NewDue, TaskPref, WorkspacePref},
+    prefs::{NewAssignee, NewDue, WATCH_MINUTES},
     timer,
     timing::{self, Basis, EndBasis, Period, StartBasis, WeekStart},
     view, when, DueRule, Error, Result, Role, Roles, Scope, Status, Store, TaskDefaults, TaskDraft,
@@ -21,7 +20,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
-type Values = BTreeMap<String, String>;
+pub(crate) type Values = BTreeMap<String, String>;
+pub(crate) use chat::agents::set as set_agent;
+pub(crate) use settings::key as settings_key;
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
@@ -155,6 +156,14 @@ pub enum Action {
     },
     Ask {
         original: Value,
+        values: Values,
+    },
+    Stop {
+        id: String,
+    },
+    Answer {
+        comment: String,
+        bot: String,
         values: Values,
     },
     Preview {
@@ -544,7 +553,7 @@ impl Action {
                 kind,
                 id,
                 original,
-                mut values,
+                values,
             } => lock::write_while_unlocked(s, |s| {
                 if kind == Kind::Stats {
                     return Err(invalid("統計は読み取り専用です"));
@@ -556,14 +565,11 @@ impl Action {
                     return Err(invalid("別の場所で変更されました。開き直してください"));
                 }
                 if kind == Kind::Settings {
-                    appearance::save_presets(s, &mut values, &current.values)?;
+                    save_settings(s, values, &current.values)?;
+                    return Ok(json!({"id":""}));
                 }
                 if current.values.keys().ne(values.keys()) {
                     return Err(invalid("項目が変わりました。開き直してください"));
-                }
-                if kind == Kind::Settings {
-                    appearance::save(s, &values, &current.values)?;
-                    settings::save(s, &values, &current.values)?;
                 }
                 let saved = save(s, kind, id.as_deref(), values)?;
                 Ok(json!({"id":saved}))
@@ -602,7 +608,10 @@ impl Action {
                     option(&file.id, &file.name)
                 } else {
                     let file = s.add_upload(&id, None, &upload)?;
-                    option(&file.id, &file.name)
+                    json!({
+                        "id":file.id,"name":file.name,
+                        "text":malakt_core::attachmentlink::snippet(&file.name, &file.id)
+                    })
                 }
             }
             Self::Detach {
@@ -649,6 +658,15 @@ impl Action {
             } => return chat::proposal::review(s, &id, &bot, &expected, approve),
             Self::Ask { original, values } => {
                 return chat::ask(s, original, values, &ureq::Agent::new_with_defaults())
+            }
+            Self::Answer {
+                comment,
+                bot,
+                values,
+            } => return chat::answer(s, &comment, &bot, values, &ureq::Agent::new_with_defaults()),
+            Self::Stop { id } => {
+                chat::stop(&id);
+                json!({})
             }
             Self::Preview { id, values, cache } => {
                 return documents::preview(
@@ -713,6 +731,85 @@ impl Action {
             }
         })
     }
+}
+
+pub(crate) fn settings_fields(s: &Store) -> Result<(Values, Vec<Value>)> {
+    let form = form(s, Kind::Settings, None, None, false)?;
+    Ok((form.values, form.fields))
+}
+
+pub(crate) fn agents(s: &Store, scope: &str, id: &str) -> Result<(String, Vec<Value>)> {
+    chat::agents::choices(s, scope, Some(id))
+}
+
+pub(crate) fn watch_minutes(s: &Store) -> Result<u32> {
+    let chosen = s
+        .setting("ai.watch.minutes")?
+        .and_then(|minutes| minutes.parse().ok());
+    Ok(chosen
+        .filter(|minutes| WATCH_MINUTES.contains(minutes))
+        .unwrap_or(1440))
+}
+
+pub(crate) fn bot_model(id: &str) -> String {
+    format!("mobile.model.{id}")
+}
+
+pub(crate) fn bot_daily(id: &str) -> String {
+    format!("mobile.daily.{id}")
+}
+
+pub(crate) fn conversation(
+    s: &Store,
+    bot: &str,
+    id: Option<String>,
+    workspace: Option<&str>,
+    routine: Option<&str>,
+) -> anyhow::Result<Value> {
+    chat::open(s, bot, id, workspace, routine)
+}
+
+pub(crate) fn change_settings(s: &mut Store, key: &str, value: String) -> Result<()> {
+    let form = form(s, Kind::Settings, None, None, false)?;
+    let mut values = form.values.clone();
+    let chosen = form
+        .fields
+        .iter()
+        .filter(|_| key == "preset")
+        .find(|field| field["id"] == "preset")
+        .and_then(|field| {
+            let mut choices = field["choices"].as_array()?.iter();
+            choices.find(|choice| choice["id"] == value)
+        });
+    for (key, value) in chosen
+        .and_then(|choice| choice["values"].as_object())
+        .into_iter()
+        .flatten()
+    {
+        values.insert(key.clone(), value.as_str().unwrap_or_default().to_owned());
+    }
+    values.insert(key.into(), value);
+    save_settings(s, values, &form.values)
+}
+
+fn save_settings(s: &mut Store, mut values: Values, before: &Values) -> Result<()> {
+    appearance::save_presets(s, &mut values, before)?;
+    if before.keys().ne(values.keys()) {
+        return Err(invalid("項目が変わりました。開き直してください"));
+    }
+    appearance::save(s, &values, before)?;
+    settings::save(s, &values, before)?;
+    settings::save_prefs(s, &values, before)
+}
+
+pub(crate) fn base(s: &Store) -> Result<Value> {
+    let main = s.main_ai_bot()?;
+    let on = |key: &str| -> Result<bool> { Ok(s.setting(key)?.as_deref() == Some("1")) };
+    Ok(json!({
+        "services":crate::ai_services(),"jobs":chat::jobs(s)?,"autoLock":lock::auto_after(s)?,
+        "effort":s.setting("mobile.ai.effort")?.unwrap_or_default(),
+        "arrange":on("ai.arrange")?,"track":on("ai.track")?,"mainBot":main.name,"mainBotId":main.id
+    }))
 }
 
 fn option(id: &str, name: &str) -> Value {
@@ -1583,56 +1680,7 @@ fn save(s: &mut Store, kind: Kind, id: Option<&str>, v: Values) -> Result<String
             s.update_person(&key, &v["name"], &v["note"])?;
             return Ok(key);
         }
-        Kind::Settings => {
-            if !matches!(v["theme"].as_str(), "system" | "light" | "dark")
-                || !matches!(v["density"].as_str(), "roomy" | "standard" | "compact")
-            {
-                return Err(invalid("外観を選んでください"));
-            }
-
-            s.set_setting("theme", Some(&v["theme"]))?;
-            s.set_setting(
-                "density",
-                (v["density"] != "standard").then_some(v["density"].as_str()),
-            )?;
-            let due = NewDue::parse(&v["due"]).ok_or_else(|| invalid("期限を選んでください"))?;
-            let who = NewAssignee::parse(&v["person"])
-                .ok_or_else(|| invalid("担当者を選んでください"))?;
-            for pref in [
-                TaskPref::Status(status()?),
-                TaskPref::Priority(number("priority")?),
-                TaskPref::Assignee(who),
-                TaskPref::Due(due),
-                TaskPref::Workspace(optional(&v["workspace"])),
-                TaskPref::AllDoneCompletes(flag("all_done")?),
-            ] {
-                s.set_task_pref(&pref)?;
-            }
-            s.set_workspace_pref(WorkspacePref::NewFirst(flag("first")?))?;
-            let alerts = |key: &str| {
-                ids(key)
-                    .into_iter()
-                    .map(|entry| {
-                        entry
-                            .parse::<u32>()
-                            .map_err(|_| invalid("通知時刻を選んでください"))
-                    })
-                    .collect::<Result<Vec<_>>>()
-            };
-            s.set_due_alert_timed(&alerts("timed")?)?;
-            s.set_due_alert_date(&alerts("days")?)?;
-            s.set_due_alert_hour(number("hour")?.into())?;
-            s.set_time_basis_standard(
-                basis()?.ok_or_else(|| invalid("計測方法を選んでください"))?,
-            )?;
-            s.set_stats_pref(StatsPref::Week(
-                WeekStart::parse(&v["week"])
-                    .ok_or_else(|| invalid("週の始まりを選んでください"))?,
-            ))?;
-            s.set_stats_pref(StatsPref::Period(
-                Period::parse(&v["period"]).ok_or_else(|| invalid("集計期間を選んでください"))?,
-            ))?;
-        }
+        Kind::Settings => return Err(invalid("設定を開き直してください")),
         Kind::Focus => {
             s.set_pomodoro_settings(&pomodoro::Settings {
                 work: number("work")?.into(),

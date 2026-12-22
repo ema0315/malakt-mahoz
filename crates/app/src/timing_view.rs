@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
@@ -21,35 +19,10 @@ const TIMING_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct StatsView {
     pub scope: Option<Id>,
-    pub total: Stats,
-    pub people: Vec<(String, Stats)>,
-    pub groups: Vec<(String, Stats)>,
-    pub charts: timing::Charts,
+    pub report: timing::Report,
 }
 
 type OnBasis = std::rc::Rc<dyn Fn(&mut MainView, Option<Basis>, &mut Context<MainView>)>;
-
-fn span_text(span: &Span) -> String {
-    let at = |ms: i64| {
-        view::format_datetime(ms)
-            .get(5..)
-            .unwrap_or_default()
-            .to_owned()
-    };
-    if span.running {
-        format!("{} →", at(span.start))
-    } else {
-        format!("{} → {}", at(span.start), at(span.end))
-    }
-}
-
-fn diff_text(task: &Task, span: &Span) -> Option<(String, bool)> {
-    let est = task.estimate?.total_ms();
-    let diff = span.ms() - est;
-    let over = diff > 0;
-    let text = elapsed_label(diff.abs());
-    Some((format!("{}{text}", if over { "+" } else { "−" }), over))
-}
 
 fn estimate_meter(task: &Task, span: &Span, cx: &App) -> Option<AnyElement> {
     let est = task.estimate?.total_ms();
@@ -104,34 +77,9 @@ fn estimate_meter(task: &Task, span: &Span, cx: &App) -> Option<AnyElement> {
     )
 }
 
-fn span_tip(span: &Span) -> String {
-    let mut tip = span_text(span);
-    tip.push('\n');
-    tip.push_str(&Basis::new(span.from, span.to).label());
-    tip
-}
-
 fn pr_line(task: &Task, cx: &App) -> AnyElement {
     let muted = cx.theme().muted_foreground;
-    let at = |ms: Option<i64>| {
-        ms.map_or("—".to_owned(), |ms| {
-            view::format_datetime(ms)
-                .get(5..)
-                .unwrap_or_default()
-                .to_owned()
-        })
-    };
-    let text = match (&task.pr, timing::pr_url(task)) {
-        (_, None) => "PR のリンクなし".to_owned(),
-        (Some(pr), Some(url)) if pr.url == url => format!(
-            "{}　作成 {}・レビュー {}・マージ {}",
-            crate::task_urls::shown(&url).label,
-            at(Some(pr.opened)),
-            at(pr.reviewed),
-            at(pr.merged)
-        ),
-        (_, Some(url)) => format!("{}　読み込み中", crate::task_urls::shown(&url).label),
-    };
+    let text = timing::pr_text(task, &|url| malakt_ai::link::shown(url).label);
     div()
         .id("elapsed-pr")
         .px_2()
@@ -149,7 +97,7 @@ impl MainView {
             return div().into_any_element();
         };
         let over = timing::over_estimate(task, Some(span));
-        let tip = span_tip(&span);
+        let tip = span.tip();
         div()
             .id(("elapsed", ix))
             .flex()
@@ -173,7 +121,12 @@ impl MainView {
         let theme = cx.theme().clone();
         let basis = self.task_basis(task);
         let span = self.task_span(task);
-        let mut value = row().min_w_0().gap_2().items_center().text_sm();
+        let mut value = row()
+            .min_w_0()
+            .flex_wrap()
+            .gap_x_2()
+            .items_center()
+            .text_sm();
         match &span {
             Some(span) => {
                 let over = timing::over_estimate(task, Some(*span));
@@ -188,7 +141,7 @@ impl MainView {
                             .child(elapsed_label(span.ms()))
                             .test_support(),
                     )
-                    .when_some(diff_text(task, span), |d, (text, over)| {
+                    .when_some(timing::diff_text(task, span), |d, (text, over)| {
                         d.child(
                             div()
                                 .id("elapsed-diff")
@@ -209,7 +162,7 @@ impl MainView {
                         div()
                             .text_xs()
                             .text_color(theme.muted_foreground)
-                            .child(span_text(span)),
+                            .child(span.text()),
                     );
             }
             None => {
@@ -240,41 +193,51 @@ impl MainView {
             .as_ref()
             .and_then(|span| estimate_meter(task, span, cx));
         col()
+            .flex_1()
             .min_w_0()
             .gap_1()
             .items_start()
             .child(
-                button("elapsed-basis")
-                    .ghost()
-                    .small()
-                    .h_auto()
-                    .min_h_6()
-                    .max_w_full()
-                    .py_0p5()
-                    .justify_start()
-                    .tooltip(format!("所要時間の基準: {}", basis.label()))
-                    .child(
-                        row()
-                            .min_w_0()
-                            .gap_2()
-                            .child(value)
-                            .child(app_icon("chevron-down").small().text_color(muted)),
-                    )
-                    .pop_menu(move |menu, _, _| {
-                        let menu =
-                            basis_items(menu, &view, own, standard, "標準に合わせる", on.clone());
-                        if !uses_pr {
-                            return menu;
-                        }
-                        let id = reread.clone();
-                        menu.separator().item(
-                            PopupMenuItem::new("PR の時刻を読み直す")
-                                .icon(app_icon("refresh-cw"))
-                                .on_click(move |_, _, cx| {
-                                    crate::pr_times::read_now(Some(id.clone()), cx)
-                                }),
+                div().min_w_0().max_w_full().child(
+                    button("elapsed-basis")
+                        .ghost()
+                        .small()
+                        .h_auto()
+                        .min_h_6()
+                        .max_w_full()
+                        .py_0p5()
+                        .justify_start()
+                        .tooltip(format!("所要時間の基準: {}", basis.label()))
+                        .child(
+                            row().min_w_0().gap_2().child(value).child(
+                                app_icon("chevron-down")
+                                    .small()
+                                    .flex_none()
+                                    .text_color(muted),
+                            ),
                         )
-                    }),
+                        .pop_menu(move |menu, _, _| {
+                            let menu = basis_items(
+                                menu,
+                                &view,
+                                own,
+                                standard,
+                                "標準に合わせる",
+                                on.clone(),
+                            );
+                            if !uses_pr {
+                                return menu;
+                            }
+                            let id = reread.clone();
+                            menu.separator().item(
+                                PopupMenuItem::new("PR の時刻を読み直す")
+                                    .icon(app_icon("refresh-cw"))
+                                    .on_click(move |_, _, cx| {
+                                        crate::pr_times::read_now(Some(id.clone()), cx)
+                                    }),
+                            )
+                        }),
+                ),
             )
             .children(pr_line)
             .children(meter)
@@ -361,14 +324,20 @@ impl MainView {
         button(id)
             .outline()
             .small()
+            .max_w_full()
             .tooltip("所要時間の基準")
             .child(
                 row()
                     .min_w_0()
                     .gap_2()
-                    .child(app_icon("timer").small().text_color(muted))
+                    .child(app_icon("timer").small().flex_none().text_color(muted))
                     .child(div().min_w_0().truncate().child(shown.label()))
-                    .child(app_icon("chevron-down").small().text_color(muted)),
+                    .child(
+                        app_icon("chevron-down")
+                            .small()
+                            .flex_none()
+                            .text_color(muted),
+                    ),
             )
             .pop_menu(move |menu, _, _| {
                 basis_items(menu, &view, current, standard, reset, on.clone())
@@ -427,74 +396,21 @@ impl MainView {
                 return;
             }
         };
-        let now = malakt_core::now_ms();
-        let since = self.stats_period.since(now);
-        let me = self.self_id.as_deref();
-        let items: Vec<timing::Item> = tasks
-            .iter()
-            .map(|task| timing::Item {
-                task,
-                basis: self.task_basis(task),
-            })
-            .collect();
-        let total = timing::stats(&items, me, now, since);
-        let people = timing::stats_by_person(&items, me, now, since)
-            .into_iter()
-            .map(|(id, stats)| {
-                let name = match id.as_deref() {
-                    Some(id) => self.person_name(id).to_string(),
-                    None => "担当なし".to_owned(),
-                };
-                (name, stats)
-            })
-            .collect();
-        let children: Vec<&malakt_core::Workspace> = self
-            .workspaces
-            .iter()
-            .filter(|w| w.parent_id.as_deref() == scope.as_deref())
-            .collect();
-        let mut sorted = children.clone();
-        sorted.sort_by_key(|w| (w.position, w.id.clone()));
-        let group_of = |task: &Task| -> Option<usize> {
-            let mut at = task.workspace_id.as_deref();
-            for _ in 0..=self.workspaces.len() {
-                let w = self.workspaces.iter().find(|w| Some(w.id.as_str()) == at)?;
-                if w.parent_id.as_deref() == scope.as_deref() {
-                    return sorted.iter().position(|c| c.id == w.id);
-                }
-                at = w.parent_id.as_deref();
-            }
-            None
-        };
-        let mut grouped: HashMap<Option<usize>, Vec<timing::Item>> = HashMap::new();
-        for item in &items {
-            grouped.entry(group_of(item.task)).or_default().push(*item);
-        }
-        let mut groups: Vec<(String, Stats)> = Vec::new();
-        for (i, w) in sorted.iter().enumerate() {
-            if let Some(items) = grouped.get(&Some(i)) {
-                groups.push((w.name.clone(), timing::stats(items, me, now, since)));
-            }
-        }
-        if !groups.is_empty() {
-            if let Some(items) = grouped.get(&None) {
-                let name = if scope.is_some() {
-                    "このワークスペース"
-                } else {
-                    "未所属"
-                };
-                groups.push((name.to_owned(), timing::stats(items, me, now, since)));
-            }
-        }
-        groups.retain(|(_, s)| s.done > 0 || s.open > 0);
-        let week = self.stats_prefs(cx).week;
-        let charts = timing::charts_with(&items, me, now, self.stats_period, week);
         self.stats_view = Some(StatsView {
+            report: timing::report(
+                &tasks,
+                &timing::Survey {
+                    scope: scope.as_deref(),
+                    workspaces: &self.workspaces,
+                    standard: self.time_standard,
+                    me: self.self_id.as_deref(),
+                    now: malakt_core::now_ms(),
+                    period: self.stats_period,
+                    week: self.stats_prefs(cx).week,
+                },
+                &|id| self.person_name(id).to_string(),
+            ),
             scope,
-            total,
-            people,
-            groups,
-            charts,
         });
     }
 
@@ -549,7 +465,7 @@ impl MainView {
                     .test_support(),
                 );
         }
-        let s = &stats.total;
+        let s = &stats.report.total;
         let ms = |v: Option<i64>| v.map(elapsed_label).unwrap_or_else(|| "—".into());
         let tile = |id: &'static str, label: &'static str, value: String, note: Option<String>| {
             col()
@@ -700,12 +616,18 @@ impl MainView {
                     .child(self.basis_button("stats-basis", scope.as_deref(), cx)),
             )
             .child(tiles)
-            .when(stats.total.done > 0, |d| d.child(charts(&stats.charts, cx)))
-            .when(!stats.people.is_empty(), |d| {
-                d.child(table("stats-people", "担当", &stats.people))
+            .when(stats.report.total.done > 0, |d| {
+                d.child(charts(&stats.report.charts, cx))
             })
-            .when(!stats.groups.is_empty(), |d| {
-                d.child(table("stats-groups", "ワークスペース", &stats.groups))
+            .when(!stats.report.people.is_empty(), |d| {
+                d.child(table("stats-people", "担当", &stats.report.people))
+            })
+            .when(!stats.report.groups.is_empty(), |d| {
+                d.child(table(
+                    "stats-groups",
+                    "ワークスペース",
+                    &stats.report.groups,
+                ))
             })
     }
 

@@ -1,0 +1,871 @@
+import SwiftUI
+import UIKit
+
+struct TaskSheet: View {
+    @ObservedObject var m: Mobile
+    @ObservedObject var window: Window
+    let id: String
+
+    var body: some View {
+        Reading(m, screen("task", ["id": id]), lost: { if window.task == id { window.task = "" } }) { task in
+            Sheeting(m: m, window: window, task: task).id(task.selfID)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+private struct Sheeting: View {
+    @ObservedObject var m: Mobile
+    @ObservedObject var window: Window
+    let task: Record
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        VStack(alignment: .leading, spacing: 0) {
+            bar
+            ScrollViewReader { reader in
+                Scroll(fill: true) { page.padding(s(4)) }
+                    .environment(\.jump, { target in
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                            withAnimation(quint(0.2)) { reader.scrollTo(target, anchor: target == "compose" ? .bottom : .center) }
+                        }
+                    })
+            }
+        }
+    }
+
+    private var bar: some View {
+        let id = task.selfID
+        return HStack(spacing: s(2)) {
+            Txt("タスクの詳細", bold: true, lines: 1).wide()
+            Btn(icon: "link", size: .s, tip: "リンクをコピー") { m.copy(task.text("url"), "リンクをコピーしました。") }
+            Btn(icon: "bookmark", size: .s, tip: "完了チケット") { m.tickets(id) }
+            Btn(icon: "ellipsis", size: .s, tip: "メニュー", tag: "detail-menu", place: { rect in
+                m.layers.menu(rect, [
+                    Choice("タブで出す", "panels-top-left") {
+                        m.addWindow(window.place)
+                        m.window.task = id
+                    },
+                    Choice("一覧に戻す", "list-todo") { window.task = "" },
+                ])
+            })
+            Btn(icon: "x", size: .s, tip: "閉じる", tag: "detail-close") { window.task = "" }
+        }
+        .padding(.horizontal, s(4))
+        .frame(height: s(12))
+        .bottomLine()
+        .background(glass(C.popover))
+    }
+
+    private var page: some View {
+        VStack(alignment: .leading, spacing: s(4)) {
+            VStack(alignment: .leading, spacing: s(1.5)) {
+                TitleRow(m: m, task: task)
+                Links(m: m, task: task)
+            }
+            Hand(m: m, task: task)
+            Made(m: m, task: task)
+            Card(gap: s(3)) { ForEach(task.rows("props"), id: \.name) { Prop(m: m, window: window, task: task, prop: $0) } }
+            Actions(m: m, task: task)
+            Pinned(m: m, window: window, task: task)
+            Reports(m: m, window: window, task: task)
+            Description(m: m, task: task)
+            more
+        }
+        .wide()
+    }
+
+    @ViewBuilder private var more: some View {
+        ForEach(task.rows("plugins"), id: \.selfID) { PluginCard(m: m, task: task, plugin: $0) }
+        Subtasks(m: m, drafts: m.drafts, window: window, task: task)
+        Attachments(m: m, task: task)
+        Comments(m: m, window: window, task: task)
+        Card {
+            Section("削除")
+            Btn("このタスクを削除", fill: .dangerFramed, size: .s) {
+                m.deleteTasks([task.selfID], shared: task.rows("props").contains { !$0.rows("linked").isEmpty })
+            }
+        }
+        Color.clear.frame(height: s(4))
+    }
+}
+
+struct Section: View {
+    let name: String
+    init(_ name: String) { self.name = name }
+    var body: some View { Txt(name, size: Size.BASE, bold: true, lines: 1) }
+}
+
+private struct TitleRow: View {
+    @ObservedObject var m: Mobile
+    let task: Record
+    @State private var text: String?
+    @State private var focus = Focus()
+    @State private var fresh = false
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        ZStack(alignment: .topLeading) {
+            if let text {
+                Entry(
+                    text, tip: "タイトル", tag: "title-input", focus: focus, all: fresh, most: 8, size: Size.XL, bold: true, leave: done, change: type
+                )
+                .onAppear { focus.request() }
+            } else { shown }
+        }
+        .onAppear(perform: begin)
+        .onChange(of: m.naming) { _ in begin() }
+    }
+
+    private var shown: some View {
+        HStack(spacing: s(2)) {
+            Txt(task.text("title"), size: Size.XL, bold: true, leading: 1.4)
+            if task.flag("readonly") { Icon("lock", size: u(14), tint: C.mutedText) }
+        }
+        .padding(.horizontal, s(2)).padding(.vertical, s(1))
+        .press("detail-title", active: C.accent.opacity(0.4), corner: Round.md) { text = task.text("title") }
+        .offset(x: -u(8))
+    }
+
+    private func begin() {
+        guard m.naming == task.selfID, text == nil else { return }
+        fresh = true
+        text = task.text("title")
+    }
+
+    private func type(_ next: String) {
+        guard next.contains("\n") else {
+            text = next
+            return
+        }
+        let was = text ?? ""
+        if next.filter({ $0 != "\n" }) == was { focus.leave() } else { text = next.replacingOccurrences(of: "\n", with: " ") }
+    }
+
+    private func done() {
+        guard let now = text?.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+        text = nil
+        fresh = false
+        if m.naming == task.selfID { m.naming = "" }
+        if !now.isEmpty && now != task.text("title") { m.act("title", ["id": task.selfID, "text": now]) }
+    }
+}
+
+private struct Links: View {
+    @ObservedObject var m: Mobile
+    let task: Record
+    @State private var adding: String?
+    @State private var focus = Focus()
+
+    var body: some View {
+        let id = task.selfID
+        Wrap(gap: s(1.5)) {
+            ForEach(task.rows("urls"), id: \.linkKey) { link in
+                let url = link.text("url")
+                LinkChip(
+                    icon: link.text("icon"), label: link.text("label"), tip: "URL を外す", hold: { m.copy(url, "コピーしました。") },
+                    open: { m.browse(url) }, remove: { m.act("remove_url", ["id": id, "text": url]) }
+                )
+            }
+            ForEach(task.rows("artifacts"), id: \.selfID) { artifact in
+                let key = artifact.selfID
+                let name = artifact.text("title")
+                LinkChip(
+                    icon: "panels-top-left", label: name, tip: "アーティファクトを削除", hold: nil, open: { m.go(["go": "artifact", "id": key]) },
+                    remove: {
+                        m.layers.confirm("アーティファクトを削除", "「\(name)」を削除します。元に戻せません。", "削除する") { m.act("delete_artifact", ["id": key]) }
+                    }
+                )
+            }
+            if let adding {
+                Entry(
+                    adding, hint: "https://", tip: "URL", tag: "url-input", small: true, focus: focus, kind: .URL, leave: save, done: save
+                ) { self.adding = $0 }
+                .frame(width: u(260))
+                .onAppear { focus.request() }
+            } else {
+                Btn(icon: "link", fill: .ghost, size: .xs, tip: "URL を追加") { adding = "" }
+            }
+        }
+    }
+
+    private func save() {
+        guard let text = adding?.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+        adding = nil
+        if !text.isEmpty { m.act("add_url", ["id": task.selfID, "text": text]) }
+    }
+}
+
+private extension Dictionary where Key == String, Value == Any {
+    var linkKey: String { text("url") }
+}
+
+private struct LinkChip: View {
+    let icon: String
+    let label: String
+    let tip: String
+    let hold: (() -> Void)?
+    let open: () -> Void
+    let remove: () -> Void
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        Limit(max: 400) {
+            HStack(spacing: s(1)) {
+                Icon(icon, size: rem(0.875))
+                Txt(label, lines: 1)
+                RemoveX(tip, tag: "unlink:\(label)", run: remove)
+            }
+            .padding(EdgeInsets(top: s(0.5), leading: s(2), bottom: s(0.5), trailing: s(0.5)))
+            .press("link:\(label)", active: C.accent, corner: Round.md, hold: hold.map { hold in { _ in hold() } }, run: open)
+            .overlay(Frame(color: C.border, corner: Round.md))
+        }
+    }
+}
+
+private struct Hand: View {
+    @ObservedObject var m: Mobile
+    let task: Record
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        let id = task.selfID
+        let state = m.arranging[id]
+        if state == "" {
+            HStack(spacing: s(2)) {
+                Spinner(rem(0.875))
+                Shimmer("AI が整えています")
+            }
+        }
+        if let state, !state.isEmpty {
+            HStack(spacing: s(2)) {
+                Icon("bot", size: rem(0.875), tint: C.mutedText)
+                Quiet(state, size: Size.SM)
+                Btn(icon: "refresh-cw", fill: .ghost, size: .s, tip: "もう一度整える") {
+                    m.arranging[id] = nil
+                    m.arrange(id, comment: false)
+                }
+                Btn(icon: "x", fill: .ghost, size: .s, tip: "閉じる", tag: "arrange-close") { m.arranging[id] = nil }
+            }
+        }
+        Btn(icon: "bot", fill: .ghost, size: .xs, tip: "このタスクについて AI と話す") { m.askAbout(task) }
+    }
+}
+
+private struct Made: View {
+    @ObservedObject var m: Mobile
+    let task: Record
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        let made = task.rows("made")
+        Wrap(gap: s(3), gapY: s(1)) {
+            StatusBadge(task.obj("status"))
+            Btn("変更履歴", "rotate-ccw-clock", size: .s) { m.history(task.selfID) }
+            Quiet(task.obj("workspace").text("name"), size: Size.SM, lines: 1)
+            if !task.isNull("synced") {
+                HStack(spacing: s(1)) {
+                    Icon("refresh-cw", size: rem(0.75), tint: C.mutedText)
+                    Quiet(task.text("synced"), size: Size.SM, lines: 1)
+                }
+            }
+            ForEach(Array(made.indices), id: \.self) { at in
+                HStack(spacing: s(1.5)) {
+                    if let who = made[at].maybe("who") {
+                        Speaker(who, u(24))
+                        Txt(who.text("name"), bold: true, lines: 1)
+                        if !who.isNull("badge") { Badge(who.text("badge")) }
+                    }
+                    Quiet(made[at].text("text"), size: Size.SM, lines: 1)
+                }
+            }
+        }
+    }
+}
+
+struct Badge: View {
+    let text: String
+    @Environment(\.look) private var look
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        let _ = look
+        Quiet(text, lines: 1).padding(.horizontal, s(1.5))
+            .background(Capsule(style: .circular).fill(C.secondary))
+            .overlay(Capsule(style: .circular).strokeBorder(C.border, lineWidth: 1))
+            .fixedSize()
+            .allowsHitTesting(false)
+    }
+}
+
+private struct Prop: View {
+    @ObservedObject var m: Mobile
+    @ObservedObject var window: Window
+    let task: Record
+    let prop: Record
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        HStack(alignment: .top, spacing: 0) {
+            Txt(prop.text("name"), color: C.mutedText, bold: true).frame(width: u(100), alignment: .leading).padding(.top, s(1))
+            value.wide()
+        }
+    }
+
+    private func menu(_ rect: CGRect) { m.menuOf(rect, prop.obj("menu").text("of"), ["id": task.selfID]) }
+
+    @ViewBuilder private var value: some View {
+        let id = task.selfID
+        let tag = "p-\(prop.selfID)"
+        switch prop.text("kind") {
+        case "status": Cell("p-status", menu) { StatusBadge(prop.obj("status")) }
+        case "priority": Cell("p-priority", menu) { PriorityLabel(prop.obj("priority")) }
+        case "people": Assignees(m: m, id: id, prop: prop)
+        case "date": Cell(tag, { m.pickDate($0, id, prop.selfID, prop.text("value")) }) { told }
+        case "menu":
+            VStack(alignment: .leading, spacing: s(1)) {
+                Select(prop.text("text"), tag: tag, tip: prop.text("name"), icon: prop.text("icon"), small: true, open: menu)
+                if !prop.isNull("note") { Quiet(prop.text("note")) }
+            }
+        case "words": Inline(prop.text("text"), "未設定", tag) { m.act("repeat_ai", ["id": id, "text": $0]) }
+        case "estimate": Cell("p-estimate", { m.pickEstimate($0, id, prop.text("text")) }) { told }
+        default: rest
+        }
+    }
+
+    @ViewBuilder private var rest: some View {
+        let id = task.selfID
+        switch prop.text("kind") {
+        case "percent": Parts(m: m, id: id, prop: prop)
+        case "elapsed": Spent(prop: prop, menu: menu)
+        case "labels": Labels(m: m, id: id, labels: prop.strings("labels"))
+        case "parent": Parent(m: m, window: window, id: id, parent: prop.maybe("parent"))
+        case "places": Places(m: m, id: id, prop: prop)
+        default: Txt(prop.text("text")).padding(.top, s(1))
+        }
+    }
+
+    @ViewBuilder private var told: some View {
+        if prop.isNull("text") { Quiet("未設定", size: Size.SM) } else { Txt(prop.text("text")) }
+    }
+}
+
+private struct Parts: View {
+    @ObservedObject var m: Mobile
+    let id: String
+    let prop: Record
+
+    var body: some View {
+        let value = prop.int("value")
+        let choices = (prop["choices"] as? [Any] ?? []).compactMap { ($0 as? NSNumber)?.intValue }
+        Wrap(gap: s(1.5)) {
+            Percent(value, u(64))
+            Txt("\(value)%", lines: 1)
+            ForEach(choices, id: \.self) { choice in
+                Chip("\(choice)%", choice == value, tag: "p-percent:\(choice)") { m.act("percent", ["id": id, "value": choice]) }
+            }
+        }
+    }
+}
+
+struct Inline: View {
+    private let text: String
+    private let empty: String
+    private let tag: String
+    private let save: (String) -> Void
+    @State private var now: String?
+    @State private var focus = Focus()
+    @Environment(\.look) private var look
+
+    init(_ text: String, _ empty: String, _ tag: String, save: @escaping (String) -> Void) {
+        self.text = text
+        self.empty = empty
+        self.tag = tag
+        self.save = save
+    }
+
+    var body: some View {
+        let _ = look
+        if let now {
+            Entry(now, tip: empty, tag: "\(tag)-input", focus: focus, most: 8, leave: done) { self.now = $0 }.onAppear { focus.request() }
+        } else {
+            ZStack(alignment: .leading) { if text.isEmpty { Quiet(empty, size: Size.SM) } else { Txt(text) } }
+                .padding(.horizontal, s(2))
+                .frame(minHeight: 32)
+                .press(tag, active: C.accent.opacity(0.4), corner: Round.md) { now = text }
+        }
+    }
+
+    private func done() {
+        guard let next = now else { return }
+        now = nil
+        if next != text { save(next) }
+    }
+}
+
+private struct Assignees: View {
+    @ObservedObject var m: Mobile
+    let id: String
+    let prop: Record
+    @State private var open = false
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        VStack(alignment: .leading, spacing: s(1)) {
+            shown
+            if open {
+                choices
+                Btn("担当者を登録", "user-plus", fill: .ghost, size: .s, place: { m.menuOf($0, "other_people", ["id": id]) })
+            }
+        }
+    }
+
+    private var shown: some View {
+        let people = prop.rows("people")
+        return VStack(alignment: .leading, spacing: s(1.5)) {
+            if people.isEmpty { Quiet("未割り当て", size: Size.SM).padding(.horizontal, s(2)) }
+            ForEach(people, id: \.selfID) { row($0) }
+        }
+        .padding(.vertical, s(1))
+        .frame(minHeight: 32)
+        .wide()
+        .press("p-people", base: open ? C.accent.opacity(0.4) : .clear, active: C.accent.opacity(0.4), corner: Round.md) { open.toggle() }
+    }
+
+    private func row(_ person: Record) -> some View {
+        let name = person.text("name")
+        let done = person.flag("done")
+        return HStack(spacing: s(2)) {
+            Dot(done, done ? "\(name) さんの分を未完了に戻す" : "\(name) さんの分を完了にする", "p-done:\(name)") {
+                m.act("share", ["id": id, "person": person.selfID])
+            }
+            Avatar(person)
+            Txt(name, lines: 1)
+            if person.has("roles") {
+                Txt(person.text("roles"), size: Size.XS, color: C.mutedText, bold: true, lines: 1)
+                    .padding(.horizontal, s(1.5)).padding(.vertical, s(0.5))
+                    .panel(C.muted, C.border, 4)
+            }
+        }
+    }
+
+    private var choices: some View {
+        let rows = prop.rows("choices")
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(rows.indices), id: \.self) { at in
+                VStack(alignment: .leading, spacing: 0) {
+                    if at > 0 { Rule() }
+                    choice(rows[at])
+                    if rows[at].has("roles") { roles(rows[at]) }
+                }
+            }
+        }
+        .wide()
+        .panel(C.background, C.border, Round.md)
+    }
+
+    private func choice(_ person: Record) -> some View {
+        let key = person.selfID
+        return HStack(spacing: s(2)) {
+            Tick(person.flag("on"), s(5))
+            Avatar(person)
+            Name(m, key, person.text("name")) { m.act("rename_person", ["id": key, "text": $0]) }.wide()
+        }
+        .padding(.horizontal, s(3)).padding(.vertical, s(2))
+        .press("p-as:\(person.text("name"))", active: C.accent) { m.act("person", ["id": id, "person": key]) }
+    }
+
+    private func roles(_ person: Record) -> some View {
+        Wrap(gap: s(1.5)) {
+            ForEach(person.rows("roles"), id: \.code) { role in
+                RoleChip(role: role, tag: "p-role:\(person.text("name")):\(role.code)") {
+                    m.act("role", ["id": id, "person": person.selfID, "role": role.code])
+                }
+            }
+        }
+        .padding(EdgeInsets(top: s(0.5), leading: s(10), bottom: s(2), trailing: s(3)))
+    }
+}
+
+private extension Dictionary where Key == String, Value == Any {
+    var code: String { text("code") }
+}
+
+private struct RoleChip: View {
+    let role: Record
+    let tag: String
+    let run: () -> Void
+    @Environment(\.look) private var look
+    @Environment(\.ink) private var ink
+
+    var body: some View {
+        let _ = look
+        let lit = role.flag("on")
+        let color = lit ? C.primaryText : ink ?? C.foreground
+        HStack(spacing: s(1)) {
+            Txt(role.text("code"), size: Size.XS, color: color, bold: true)
+            Txt(role.text("label"), size: Size.XS, color: color, lines: 1)
+        }
+        .padding(.horizontal, s(2)).padding(.vertical, s(1))
+        .press(tag, base: lit ? C.primary : C.background, active: lit ? C.primaryPressed : C.accent, corner: Round.md, on: lit, run: run)
+        .overlay(Frame(color: lit ? C.primary : C.border, corner: Round.md))
+    }
+}
+
+private struct Spent: View {
+    let prop: Record
+    let menu: (CGRect) -> Void
+    @Environment(\.look) private var look
+    @Environment(\.ink) private var ink
+
+    var body: some View {
+        let _ = look
+        VStack(alignment: .leading, spacing: s(1)) {
+            HStack(spacing: s(1.5)) {
+                Wrap(gap: s(1.5), gapY: s(0.5)) { words }
+                Icon("chevron-down", size: rem(0.875), tint: C.mutedText)
+            }
+            .padding(.horizontal, s(2))
+            .frame(minHeight: 32)
+            .press("p-elapsed", active: C.pressed, corner: Round.md, at: menu)
+            if let meter = prop.maybe("meter") { bar(meter) }
+            if !prop.isNull("pr") { Quiet(prop.text("pr")).padding(.horizontal, s(2)) }
+        }
+    }
+
+    @ViewBuilder private var words: some View {
+        if prop.flag("running") { Icon("timer", size: rem(0.875), tint: C.mutedText) }
+        Txt(prop.text("text"), color: prop.flag("over") ? C.danger : ink ?? C.foreground, lines: 1)
+        if let diff = prop.maybe("diff") {
+            let over = diff.flag("over")
+            Txt(diff.text("text"), size: Size.XS, color: over ? C.danger : C.mutedText, lines: 1).padding(.horizontal, s(1.5))
+                .background(over ? C.danger.opacity(0.12) : C.secondary)
+                .clipShape(RoundedRectangle(cornerRadius: Round.md, style: .circular))
+        }
+        if prop.has("span") { Quiet(prop.text("span"), lines: 1) }
+    }
+
+    private func bar(_ meter: Record) -> some View {
+        let spent = meter.num("spent")
+        let estimate = max(1, meter.num("estimate"))
+        let whole = max(spent, estimate)
+        return GeometryReader { room in
+            HStack(spacing: 0) {
+                Rectangle().fill(C.success).frame(width: room.size.width * CGFloat(min(spent, estimate) / whole))
+                Rectangle().fill(C.danger).frame(width: room.size.width * CGFloat(max(0, spent - estimate) / whole))
+                Spacer(minLength: 0)
+            }
+        }
+        .frame(maxWidth: u(260))
+        .frame(height: u(6))
+        .background(C.muted)
+        .clipShape(Capsule(style: .circular))
+        .padding(.horizontal, s(2))
+        .allowsHitTesting(false)
+    }
+}
+
+private struct Labels: View {
+    @ObservedObject var m: Mobile
+    let id: String
+    let labels: [String]
+    @State private var text = ""
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        VStack(alignment: .leading, spacing: s(1.5)) {
+            if !labels.isEmpty {
+                Wrap(gap: s(1)) {
+                    ForEach(labels, id: \.self) { label in
+                        HStack(spacing: 0) {
+                            Txt(label, lines: 1)
+                            RemoveX("「\(label)」を外す", tag: "unlabel:\(label)") { m.act("remove_label", ["id": id, "text": label]) }
+                        }
+                        .padding(.leading, s(2.5)).padding(.trailing, s(0.5))
+                        .background(Capsule(style: .circular).fill(C.secondary))
+                    }
+                }
+            }
+            Entry(text, hint: "ラベルを追加", tag: "label-input", small: true, done: add) { text = $0 }
+        }
+    }
+
+    private func add() {
+        let next = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !next.isEmpty else { return }
+        m.act("add_label", ["id": id, "text": next])
+        text = ""
+    }
+}
+
+private struct Parent: View {
+    @ObservedObject var m: Mobile
+    @ObservedObject var window: Window
+    let id: String
+    let parent: Record?
+
+    var body: some View {
+        if let parent {
+            Wrap(gap: s(1.5)) {
+                Txt(parent.text("title"))
+                Btn("開く", size: .xs, tag: "parent-open") { window.task = parent.selfID }
+                Btn("外す", fill: .ghost, size: .xs, tag: "parent-drop") { m.act("parent", ["id": id, "parent": nil]) }
+            }
+        } else { Quiet("なし", size: Size.SM).padding(.top, s(1)) }
+    }
+}
+
+private struct Places: View {
+    @ObservedObject var m: Mobile
+    let id: String
+    let prop: Record
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: s(1)) {
+            Wrap(gap: s(1.5)) {
+                Txt(prop.obj("home").text("name"))
+                Btn("移動", size: .xs, tag: "move") { m.moveTasks([id]) }
+            }
+            .padding(.top, s(1))
+            ForEach(prop.rows("linked"), id: \.selfID) { place in
+                Wrap(gap: s(1.5)) {
+                    Txt(place.text("name"))
+                    Btn("外す", fill: .ghost, size: .xs, tag: "unlink:\(place.text("name"))") { m.act("unlink", ["id": id, "workspace": place.selfID]) }
+                }
+            }
+            if prop.flag("linkable") { Btn("ほかのワークスペースと同期", fill: .ghost, size: .xs) { m.linkTask(id) } }
+        }
+    }
+}
+
+struct StateBtn: View {
+    private let name: String
+    private let state: Record
+    private let size: Big
+    private let enabled: Bool
+    private let run: () -> Void
+
+    init(_ name: String, _ state: Record, _ size: Big = .m, enabled: Bool = true, run: @escaping () -> Void) {
+        self.name = name
+        self.state = state
+        self.size = size
+        self.enabled = enabled
+        self.run = run
+    }
+
+    var body: some View {
+        Btn(name, state.text("icon"), fill: state.selfID == "completed" ? .success : .framed, size: size, enabled: enabled, run: run)
+    }
+}
+
+private struct Actions: View {
+    @ObservedObject var m: Mobile
+    let task: Record
+
+    var body: some View {
+        let id = task.selfID
+        VStack(alignment: .leading, spacing: s(2)) {
+            Wrap {
+                ForEach(task.rows("actions"), id: \.name) { action in
+                    StateBtn(action.text("name"), action.obj("look")) { m.act(action.obj("act")) { _ in m.arrange(id, comment: true) } }
+                }
+                Btn(icon: "message-square-plus", tip: "コメントを付けて状態を変更") { m.changeStatus(id) }
+            }
+            if !task.isNull("note") { Quiet(task.text("note")) }
+        }
+    }
+}
+
+private struct Pinned: View {
+    @ObservedObject var m: Mobile
+    @ObservedObject var window: Window
+    let task: Record
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        let pinned = task.rows("pinned")
+        if !pinned.isEmpty {
+            VStack(alignment: .leading, spacing: s(1)) {
+                Quiet("ピン留め")
+                ForEach(pinned, id: \.selfID) { Bubble(m, window, task, $0, true) }
+            }
+            .wide()
+            .padding(s(2))
+            .background(C.secondary)
+            .clipShape(RoundedRectangle(cornerRadius: Round.md, style: .circular))
+        }
+    }
+}
+
+private struct Reports: View {
+    @ObservedObject var m: Mobile
+    @ObservedObject var window: Window
+    let task: Record
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        let reports = task.rows("reports")
+        if !reports.isEmpty || task.flag("reportEmpty") {
+            VStack(alignment: .leading, spacing: s(1)) {
+                Quiet("完了報告")
+                ForEach(reports, id: \.selfID) { Bubble(m, window, task, $0, true) }
+                if reports.isEmpty {
+                    Txt("完了報告はまだありません")
+                    Btn("完了報告を書く", "pen", size: .s) { window.compose(task.selfID, Compose("report")) }
+                }
+            }
+            .wide()
+            .padding(s(2))
+            .overlay(Frame(color: C.border, corner: Round.md))
+        }
+    }
+}
+
+private struct Description: View {
+    @ObservedObject var m: Mobile
+    let task: Record
+    @State private var open: Bool
+    @State private var written: String?
+    @State private var focus = Focus()
+    @Environment(\.look) private var look
+
+    init(m: Mobile, task: Record) {
+        self.m = m
+        self.task = task
+        _open = State(initialValue: !m.drafts["description:\(task.selfID)"].isEmpty)
+    }
+
+    private var key: String { "description:\(task.selfID)" }
+
+    var body: some View {
+        let _ = look
+        Card {
+            Section("説明")
+            if open { editor } else if task.text("description").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Quiet("説明を追加…", size: Size.SM).padding(.vertical, s(1)).wide()
+                    .press("description", active: C.accent.opacity(0.4), corner: Round.md) { open = true }
+            } else {
+                Prose(m, task.rows("prose")).environment(\.selects, true)
+                Btn("編集", fill: .ghost, size: .xs, tag: "description") { open = true }
+            }
+        }
+    }
+
+    @ViewBuilder private var editor: some View {
+        Composer(m, key, task.rows("mentions"), task.selfID, hint: "説明を追加…", focus: focus, start: task.text("description"), lines: 6, written: { written = $0 })
+            .onAppear { focus.request() }
+        HStack(spacing: s(2)) {
+            Btn("保存", fill: .primary, size: .s, tag: "description-save", run: save)
+            Btn("キャンセル", size: .s, tag: "description-cancel", run: close)
+        }
+    }
+
+    private func save() {
+        let kept = m.drafts[key]
+        let text = written ?? (kept.isEmpty ? task.text("description") : kept)
+        m.act("description", ["id": task.selfID, "text": text]) { _ in close() }
+    }
+
+    private func close() {
+        m.drafts[key] = ""
+        written = nil
+        open = false
+    }
+}
+
+private struct PluginCard: View {
+    @ObservedObject var m: Mobile
+    let task: Record
+    let plugin: Record
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        Card {
+            HStack(spacing: s(2)) {
+                Icon("puzzle", size: rem(0.875), tint: C.mutedText)
+                Section(plugin.text("name"))
+            }
+            PluginFields(m: m, id: task.selfID, plugin: plugin)
+        }
+    }
+}
+
+private struct Subtasks: View {
+    @ObservedObject var m: Mobile
+    @ObservedObject var drafts: Drafts
+    @ObservedObject var window: Window
+    let task: Record
+    @Environment(\.look) private var look
+
+    private var key: String { "subtask:\(task.selfID)" }
+
+    var body: some View {
+        let _ = look
+        let list = task.obj("subtasks")
+        Card {
+            HStack(spacing: s(1)) {
+                Section("サブタスク")
+                Quiet(list.text("text"), lines: 1)
+            }
+            ForEach(list.rows("rows"), id: \.selfID) { line($0) }
+            Entry(drafts[key], hint: "サブタスクを追加…", tag: "subtask-input", small: true, done: add) { drafts[key] = $0 }
+        }
+    }
+
+    private func line(_ sub: Record) -> some View {
+        let closed = sub.flag("closed")
+        return HStack(spacing: s(2)) {
+            StatusBadge(sub.obj("status"))
+            Txt(sub.text("title"), color: closed ? C.mutedText : nil, strike: closed, lines: 1).wide()
+        }
+        .padding(.vertical, s(0.5))
+        .press("subtask:\(sub.selfID)", corner: Round.md) { window.task = sub.selfID }
+    }
+
+    private func add() {
+        let text = drafts[key].trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        drafts[key] = ""
+        m.act("subtask", ["id": task.selfID, "text": text])
+    }
+}
+
+private struct Attachments: View {
+    @ObservedObject var m: Mobile
+    let task: Record
+
+    var body: some View {
+        let id = task.selfID
+        Card {
+            HStack(spacing: s(2)) {
+                Section("添付")
+                Quiet(task.text("filesText"), lines: 1).wide()
+                Btn("ファイルを追加", size: .s) { Picker.files(m, many: true) { urls in m.attach(urls, id) } }
+            }
+            ForEach(task.rows("files"), id: \.selfID) { file in
+                let name = file.text("name")
+                let key = file.selfID
+                if file.flag("image") { Picture(m, ["file": key, "alt": name]) }
+                HStack(spacing: s(1)) {
+                    Txt(name, lines: 1).wide()
+                    Quiet(file.text("size"), lines: 1)
+                    Btn("開く", fill: .ghost, size: .xs, tag: "file-open:\(name)") { m.openFile(key, name) }
+                    Btn("保存", fill: .ghost, size: .xs, tag: "file-save:\(name)") { m.export(name, native("copy_file", ["id": key])) }
+                    Btn("削除", fill: .ghost, size: .xs, tag: "file-delete:\(name)") { m.detach(key, id) }
+                }
+            }
+        }
+    }
+}

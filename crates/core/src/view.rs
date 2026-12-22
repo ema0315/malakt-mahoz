@@ -748,6 +748,141 @@ impl DueFormat {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DueTone {
+    Normal,
+    Muted,
+    Near,
+    Late,
+}
+
+pub fn due_look(task: &Task, now: &str, format: DueFormat) -> (String, DueTone) {
+    let today = crate::date_of(now);
+    let Some(due) = &task.due else {
+        return match &task.start {
+            Some(start) => (
+                format_start_only(start, today, format),
+                if task.status.is_open() {
+                    DueTone::Normal
+                } else {
+                    DueTone::Muted
+                },
+            ),
+            None => ("—".into(), DueTone::Muted),
+        };
+    };
+    let relative = format == DueFormat::Relative;
+    let text = format_due(task.start.as_deref(), due, today, format);
+    if !task.status.is_open() {
+        return (text, DueTone::Muted);
+    }
+    match due_state(due, now) {
+        DueState::Overdue if relative && crate::date_of(due) < today => (text, DueTone::Late),
+        DueState::Overdue => (format!("{text}（期限切れ）"), DueTone::Late),
+        DueState::Today if relative => (text, DueTone::Near),
+        DueState::Today => (format!("{text}（今日）"), DueTone::Near),
+        DueState::Soon => (text, DueTone::Near),
+        DueState::Later => (text, DueTone::Normal),
+    }
+}
+
+pub fn status_notice(before: &Task, after: &Task, status: Status, wrote: bool) -> Option<String> {
+    if after.status != before.status && after.status == status {
+        return Some(format!("状態を「{}」にしました。", status.label()));
+    }
+    let (done, total) = after.done_count();
+    if after.done_count().0 > before.done_count().0 {
+        return Some(format!("自分の分を完了にしました（{done}/{total} 人）。"));
+    }
+    if after.done_count().0 < before.done_count().0 {
+        return Some("自分の分を未完了に戻しました。".into());
+    }
+    if after.status != before.status {
+        return Some(format!("状態を「{}」にしました。", after.status.label()));
+    }
+    wrote.then(|| {
+        if status == Status::Completed {
+            "完了報告を投稿しました。".into()
+        } else {
+            "コメントしました。".into()
+        }
+    })
+}
+
+pub const REPORT_HINT: &str =
+    "成果物やエビデンス（スクショ・ファイル）を添えて書くと、タスクの上に固定されます";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Writing {
+    Comment,
+    Reply,
+    Report,
+}
+
+pub fn comment_actions(
+    task: &Task,
+    me: Option<&str>,
+    writing: Writing,
+    empty: bool,
+) -> Vec<(Status, &'static str)> {
+    match writing {
+        Writing::Report => return vec![(Status::Completed, "完了報告を投稿")],
+        Writing::Reply => return Vec::new(),
+        Writing::Comment => {}
+    }
+    let pick = |with, without| if empty { without } else { with };
+    if !task.status.is_open() {
+        return vec![(Status::NeedsAction, pick("再開してコメント", "再開する"))];
+    }
+    let complete = if me.is_some_and(|me| task.completes_share_of(me)) {
+        pick("コメントして自分の分を完了", "自分の分を完了にする")
+    } else {
+        pick("コメントして完了", "完了にする")
+    };
+    vec![
+        (Status::Completed, complete),
+        (Status::Cancelled, pick("中止にしてコメント", "中止にする")),
+    ]
+}
+
+pub fn enabled_summary(all: usize, on: usize, verb: &str) -> String {
+    match (all, on) {
+        (0, _) => "なし".into(),
+        (all, on) if all == on => format!("{all} 件"),
+        (all, on) => format!("{all} 件（{verb}のは {on} 件）"),
+    }
+}
+
+pub fn complete_note_text(
+    task: &Task,
+    me: Option<&str>,
+    name: &dyn Fn(&str) -> String,
+) -> Option<String> {
+    if !task.status.is_open() {
+        return None;
+    }
+    let names = |ids: &[Id]| {
+        ids.iter()
+            .map(|id| format!("{} さん", name(id)))
+            .collect::<Vec<_>>()
+            .join("、")
+    };
+    Some(match task.complete_note(me)? {
+        CompleteNote::All => "担当者全員の分を完了にします".to_owned(),
+        CompleteNote::Mine(rest) => {
+            format!("自分の分を完了にします（残り: {}）", names(&rest))
+        }
+        CompleteNote::MineDone(rest) => {
+            format!("自分の分はすでに完了しています（残り: {}）", names(&rest))
+        }
+    })
+}
+
+pub fn reopen_note_text(task: &Task, me: Option<&str>) -> Option<&'static str> {
+    task.reopens_share_of(me?)
+        .then_some("自分の分だけを未完了に戻します（ほかの担当者の分は完了のままです）")
+}
+
 pub fn format_span(start: Option<&str>, due: &str, today: &str) -> String {
     let text = format_date(due, today);
     match span_of(start, due) {
@@ -2102,5 +2237,124 @@ mod tests {
             [Tab::Open, Tab::Closed, Tab::Others].map(|t| counts.of(t)),
             [3, 2, 1]
         );
+    }
+
+    #[test]
+    fn a_due_date_says_how_near_it_is() {
+        let mut store = crate::Store::open_in_memory().unwrap();
+        let mut task = store.create_task(None, &TaskDraft::titled("q8")).unwrap();
+        let look = |task: &Task, format| due_look(task, "2026-11-27 10:00", format);
+        assert_eq!(look(&task, DueFormat::Date), ("—".into(), DueTone::Muted));
+        for (due, text, tone) in [
+            ("2026-11-26", "11/26（期限切れ）", DueTone::Late),
+            ("2026-11-27", "11/27（今日）", DueTone::Near),
+            ("2026-11-29", "11/29", DueTone::Near),
+            ("2026-12-20", "12/20", DueTone::Normal),
+        ] {
+            task.due = Some(due.into());
+            assert_eq!(look(&task, DueFormat::Date), (text.into(), tone), "{due}");
+        }
+        task.due = Some("2026-11-27".into());
+        assert_eq!(
+            look(&task, DueFormat::Relative),
+            ("今日".into(), DueTone::Near)
+        );
+        task.status = Status::Completed;
+        assert_eq!(
+            look(&task, DueFormat::Date),
+            ("11/27".into(), DueTone::Muted)
+        );
+    }
+
+    #[test]
+    fn a_status_change_is_told_in_words() {
+        let mut store = crate::Store::open_in_memory().unwrap();
+        let me = store.create_person("h2", true).unwrap().id;
+        let other = store.create_person("m3", false).unwrap().id;
+        let draft = TaskDraft {
+            assignee_ids: vec![me.clone(), other],
+            ..TaskDraft::titled("q8")
+        };
+        let before = store.create_task(None, &draft).unwrap();
+        let mine = store
+            .set_status_as(&before.id, Status::Completed, Some(&me))
+            .unwrap();
+        assert_eq!(
+            status_notice(&before, &mine, Status::Completed, false).unwrap(),
+            "自分の分を完了にしました（1/2 人）。"
+        );
+        assert_eq!(
+            status_notice(&mine, &before, Status::NeedsAction, false).unwrap(),
+            "自分の分を未完了に戻しました。"
+        );
+        let started = store
+            .set_task_status(&before.id, Status::InProcess)
+            .unwrap();
+        assert_eq!(
+            status_notice(&before, &started, Status::InProcess, false).unwrap(),
+            "状態を「進行中」にしました。"
+        );
+        assert_eq!(
+            status_notice(&before, &before, Status::NeedsAction, true).unwrap(),
+            "コメントしました。"
+        );
+        assert_eq!(
+            status_notice(&before, &before, Status::NeedsAction, false),
+            None
+        );
+    }
+
+    #[test]
+    fn the_buttons_under_a_comment_follow_who_is_left() {
+        let mut store = crate::Store::open_in_memory().unwrap();
+        let me = store.create_person("h2", true).unwrap().id;
+        let other = store.create_person("m3", false).unwrap().id;
+        let draft = TaskDraft {
+            assignee_ids: vec![me.clone(), other],
+            ..TaskDraft::titled("q8")
+        };
+        let task = store.create_task(None, &draft).unwrap();
+        let labels = |task: &Task, writing, empty| -> Vec<&'static str> {
+            comment_actions(task, Some(&me), writing, empty)
+                .into_iter()
+                .map(|(_, label)| label)
+                .collect()
+        };
+        assert_eq!(
+            labels(&task, Writing::Comment, true),
+            ["自分の分を完了にする", "中止にする"]
+        );
+        assert_eq!(
+            labels(&task, Writing::Comment, false),
+            ["コメントして自分の分を完了", "中止にしてコメント"]
+        );
+        assert_eq!(labels(&task, Writing::Report, false), ["完了報告を投稿"]);
+        assert!(labels(&task, Writing::Reply, false).is_empty());
+        let note = |task: &Task| complete_note_text(task, Some(&me), &|_| "m3".into());
+        assert_eq!(
+            note(&task).unwrap(),
+            "自分の分を完了にします（残り: m3 さん）"
+        );
+        let mine = store
+            .set_status_as(&task.id, Status::Completed, Some(&me))
+            .unwrap();
+        assert_eq!(
+            note(&mine).unwrap(),
+            "自分の分はすでに完了しています（残り: m3 さん）"
+        );
+        let done = store.set_task_status(&task.id, Status::Completed).unwrap();
+        assert_eq!(labels(&done, Writing::Comment, true), ["再開する"]);
+        assert_eq!(note(&done), None);
+        assert_eq!(
+            reopen_note_text(&done, Some(&me)).unwrap(),
+            "自分の分だけを未完了に戻します（ほかの担当者の分は完了のままです）"
+        );
+    }
+
+    #[test]
+    fn a_count_names_how_many_are_on_only_when_some_are_off() {
+        assert_eq!(enabled_summary(0, 0, "使う"), "なし");
+        assert_eq!(enabled_summary(3, 3, "使う"), "3 件");
+        assert_eq!(enabled_summary(3, 1, "使う"), "3 件（使うのは 1 件）");
     }
 }

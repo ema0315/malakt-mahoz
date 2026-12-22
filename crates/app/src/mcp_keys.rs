@@ -17,11 +17,13 @@ use crate::feel::{self, Lit};
 use crate::fonts::MonoFont;
 use crate::mcp_http::{self, PortMode};
 use crate::press::button;
-use crate::render::{app_icon, col, px, row, Framed};
+use crate::render::{app_icon, col, px, row, Framed, NARROW};
 use crate::state::{CustomizeSection, LimitField, MainView};
 
 const ENTRY_ROW_HEIGHT: Pixels = px(52.);
 const LABEL_WIDTH: Pixels = px(96.);
+
+const KEYLESS_ADD: &str = "キーなしで使える時間を追加";
 
 impl MainView {
     pub fn access_keys(&self, cx: &App) -> Vec<AccessKey> {
@@ -642,17 +644,29 @@ impl MainView {
         for (ix, rule) in rules.iter().enumerate() {
             list = list.child(self.entry_row(("keyless", ix), rule, true, cx));
         }
+        let add = button("keyless-add");
+        let add = if self.viewport_width < NARROW {
+            add.h_auto().min_h_8().max_w_full().child(
+                row()
+                    .min_w_0()
+                    .py_1()
+                    .gap_2()
+                    .child(app_icon("plus").size_4().flex_none())
+                    .child(div().min_w_0().whitespace_normal().child(KEYLESS_ADD)),
+            )
+        } else {
+            add.icon(app_icon("plus")).label(KEYLESS_ADD)
+        };
         col()
             .gap_3()
             .child(list)
             .child(
-                row().child(feel::gloss(
-                    button("keyless-add")
-                        .icon(app_icon("plus"))
-                        .label("キーなしで使える時間を追加")
-                        .framed(cx)
-                        .on_click(cx.listener(|this, _, _, cx| this.add_keyless_rule(cx))),
-                )),
+                div().max_w_full().child(
+                    row()
+                        .child(feel::gloss(add.framed(cx).on_click(
+                            cx.listener(|this, _, _, cx| this.add_keyless_rule(cx)),
+                        ))),
+                ),
             )
             .into_any_element()
     }
@@ -1292,6 +1306,7 @@ impl MainView {
         let port_value = match config.mode {
             PortMode::Auto => div()
                 .id("mcp-http-port")
+                .min_w_0()
                 .text_sm()
                 .text_color(theme.muted_foreground)
                 .child(match running {

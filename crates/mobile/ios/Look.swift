@@ -1,0 +1,396 @@
+import CoreText
+import SwiftUI
+import UIKit
+
+func hex(_ text: String) -> Color {
+    let digits = text.hasPrefix("#") ? String(text.dropFirst()) : text
+    let value = Int(digits.prefix(6), radix: 16) ?? 0
+    let alpha = digits.count == 8 ? Int(digits.suffix(2), radix: 16) ?? 255 : 255
+    return Color(
+        .sRGB, red: Double((value >> 16) & 255) / 255, green: Double((value >> 8) & 255) / 255,
+        blue: Double(value & 255) / 255, opacity: Double(alpha) / 255
+    )
+}
+
+func hue(_ text: String, _ fallback: Color) -> Color { text.isEmpty ? fallback : hex(text) }
+
+struct Palette {
+    let background: Color
+    let foreground: Color
+    let border: Color
+    let input: Color
+    let field: Color
+    let ring: Color
+    let selection: Color
+    let primary: Color
+    let primaryText: Color
+    let primaryPressed: Color
+    let secondary: Color
+    let secondaryText: Color
+    let secondaryHover: Color
+    let pressed: Color
+    let muted: Color
+    let mutedText: Color
+    let accent: Color
+    let accentText: Color
+    let danger: Color
+    let dangerText: Color
+    let dangerPressed: Color
+    let success: Color
+    let successText: Color
+    let successPressed: Color
+    let warning: Color
+    let warningText: Color
+    let info: Color
+    let infoText: Color
+    let link: Color
+    let popover: Color
+    let popoverText: Color
+    let sidebar: Color
+    let sidebarBorder: Color
+    let sidebarAccent: Color
+    let listHover: Color
+    let listActive: Color
+    let rowBorder: Color
+    let toggle: Color
+    let thumb: Color
+    let overlay: Color
+    let high: Color = hex("#b04e1c")
+    let medium: Color = hex("#80660d")
+
+    init(_ tokens: Record, dark: Bool = false) {
+        func of(_ key: String) -> Color { hex(tokens.text(key)) }
+        background = of("background")
+        foreground = of("foreground")
+        border = of("border")
+        input = of("input.border")
+        field = dark ? of("input.border").opacity(0.3) : of("background")
+        ring = of("ring")
+        selection = of("selection.background")
+        primary = of("primary.background")
+        primaryText = of("primary.foreground")
+        primaryPressed = of("primary.active.background")
+        secondary = of("secondary.background")
+        secondaryText = of("secondary.foreground")
+        secondaryHover = of("secondary.hover.background")
+        pressed = of("button.active.background")
+        muted = of("muted.background")
+        mutedText = of("muted.foreground")
+        accent = of("accent.background")
+        accentText = of("accent.foreground")
+        danger = of("danger.background")
+        dangerText = of("danger.foreground")
+        dangerPressed = of("danger.active.background")
+        success = of("success.background")
+        successText = of("success.foreground")
+        successPressed = of("button.success.active.background")
+        warning = of("warning.background")
+        warningText = of("warning.foreground")
+        info = of("info.background")
+        infoText = of("info.foreground")
+        link = of("link.foreground")
+        popover = of("popover.background")
+        popoverText = of("popover.foreground")
+        sidebar = of("sidebar.background")
+        sidebarBorder = of("sidebar.border")
+        sidebarAccent = of("sidebar.accent.background")
+        listHover = of("list.hover.background")
+        listActive = of("list.active.background")
+        rowBorder = of("table.row.border")
+        toggle = of("switch.background")
+        thumb = of("scrollbar.thumb.background")
+        overlay = of("overlay")
+    }
+
+    var faint: Color { mutedText.opacity(0.5) }
+
+    func tone(_ name: String) -> Color {
+        switch name {
+        case "muted": return mutedText
+        case "primary": return primary
+        case "info": return info
+        case "success": return success
+        case "danger": return danger
+        case "high": return high
+        case "medium": return medium
+        default: return foreground
+        }
+    }
+}
+
+enum Look {
+    private(set) static var data = Record()
+    private static var light = Palette([:])
+    private static var night = Palette([:])
+    private static var fonts: [String: UIFont] = [:]
+    private(set) static var ready = false
+    private(set) static var stamp = 0
+    static var dark = false
+    static var system: CGFloat = 1
+    static var path = ""
+    static var still = false
+    static var wide: CGFloat = 390
+
+    static var colors: Palette { dark ? night : light }
+    static var rem: CGFloat { 17.6 * CGFloat(data.num("zoom", 100)) / 100 * system }
+    static var floating: Bool { data.flag("floating") }
+    static var cards: Bool { data.flag("cards") }
+    static var scene: String { data.text("scene") }
+    static var feel: String { data.text("feel") }
+    static var rows: CGFloat { CGFloat(data.num("rows", 1)) }
+    static var cardRows: CGFloat { CGFloat(data.num("cardRows", 1)) }
+    static var signature: String { "\(stamp).\(dark).\(system)" }
+
+    static func read(_ next: Record) {
+        guard line(next) != line(data) || !ready else { return }
+        light = Palette(next.obj("light"))
+        night = Palette(next.obj("dark"), dark: true)
+        data = next
+        fonts = [:]
+        ready = true
+        stamp += 1
+    }
+
+    static func face(_ size: CGFloat, bold: Bool = false, mono: Bool = false) -> UIFont {
+        let key = "\(size).\(bold).\(mono)"
+        if let kept = fonts[key] { return kept }
+        let made = mono ? Fonts.mono(data.text("mono"), size, bold) : Fonts.text(data.text("font"), size, bold)
+        fonts[key] = made
+        return made
+    }
+}
+
+enum Fonts {
+    static let stock = ("LINESeedJP-Regular", "LINESeedJP-Bold")
+    static let stockMono = "JetBrainsMonoNFM-Regular"
+
+    static func text(_ name: String, _ size: CGFloat, _ bold: Bool) -> UIFont {
+        if name == "system" { return .systemFont(ofSize: size, weight: bold ? .bold : .regular) }
+        if let own = find(name, size, bold) { return own }
+        return UIFont(name: bold ? stock.1 : stock.0, size: size) ?? .systemFont(ofSize: size, weight: bold ? .bold : .regular)
+    }
+
+    static func mono(_ name: String, _ size: CGFloat, _ bold: Bool) -> UIFont {
+        find(name, size, bold) ?? UIFont(name: stockMono, size: size) ?? .monospacedSystemFont(ofSize: size, weight: bold ? .bold : .regular)
+    }
+
+    static func find(_ name: String, _ size: CGFloat, _ bold: Bool) -> UIFont? {
+        guard !name.isEmpty else { return nil }
+        let plain: UIFont
+        if let exact = UIFont(name: name, size: size) { plain = exact }
+        else if let first = UIFont.fontNames(forFamilyName: name).first, let found = UIFont(name: first, size: size) {
+            let even = UIFont(descriptor: UIFontDescriptor(fontAttributes: [.family: name]), size: size)
+            plain = even.familyName == name ? even : found
+        } else { return nil }
+        guard bold, let heavy = plain.fontDescriptor.withSymbolicTraits(plain.fontDescriptor.symbolicTraits.union(.traitBold)) else { return plain }
+        return UIFont(descriptor: heavy, size: size)
+    }
+
+    static func names(mono: Bool) -> [String] {
+        UIFont.familyNames.filter { family in
+            guard let first = UIFont.fontNames(forFamilyName: family).first, let font = UIFont(name: first, size: 12) else { return false }
+            return !mono || font.fontDescriptor.symbolicTraits.contains(.traitMonoSpace)
+        }.sorted()
+    }
+}
+
+var C: Palette { Look.colors }
+func rem(_ value: CGFloat) -> CGFloat { value * Look.rem }
+func s(_ steps: CGFloat) -> CGFloat { rem(steps / 4) }
+func u(_ value: CGFloat) -> CGFloat { value * 1.25 }
+
+enum Size {
+    static let XS: CGFloat = 0.75
+    static let SM: CGFloat = 0.875
+    static let BASE: CGFloat = 1
+    static let LG: CGFloat = 1.125
+    static let XL: CGFloat = 1.25
+}
+
+enum Round {
+    static var md: CGFloat { Look.floating ? 12 : rem(0.375) }
+    static var lg: CGFloat { Look.floating ? 14 : rem(0.5) }
+}
+
+private struct InkKey: EnvironmentKey { static let defaultValue: Color? = nil }
+private struct LookKey: EnvironmentKey { static let defaultValue = "" }
+
+struct Halo: Equatable {
+    var color: Color
+    var width: CGFloat
+    var blur: CGFloat
+}
+
+private struct HaloKey: EnvironmentKey { static let defaultValue: Halo? = nil }
+
+extension EnvironmentValues {
+    var ink: Color? {
+        get { self[InkKey.self] }
+        set { self[InkKey.self] = newValue }
+    }
+    var look: String {
+        get { self[LookKey.self] }
+        set { self[LookKey.self] = newValue }
+    }
+    var halo: Halo? {
+        get { self[HaloKey.self] }
+        set { self[HaloKey.self] = newValue }
+    }
+}
+
+extension View {
+    func ink(_ color: Color?) -> some View { environment(\.ink, color) }
+}
+
+struct Drawing {
+    struct Outline {
+        let path: CGPath
+        let fill: Bool
+        let stroke: CGFloat
+    }
+
+    let box: CGFloat
+    let outlines: [Outline]
+    let image: UIImage?
+
+    init(_ row: Record) {
+        box = CGFloat(row.num("box", 24))
+        image = Data(base64Encoded: row.text("image")).flatMap { UIImage(data: $0) }
+        outlines = row.rows("outlines").map {
+            Outline(path: Drawing.path($0.text("path")), fill: $0.flag("fill"), stroke: CGFloat($0.num("stroke")))
+        }
+    }
+
+    private static func path(_ text: String) -> CGPath {
+        let made = CGMutablePath()
+        let parts = text.split(separator: " ")
+        var at = 0
+        func next() -> CGFloat {
+            at += 1
+            return at < parts.count ? CGFloat(Double(parts[at]) ?? 0) : 0
+        }
+        func point() -> CGPoint {
+            let x = next()
+            let y = next()
+            return CGPoint(x: x, y: y)
+        }
+        while at < parts.count {
+            switch parts[at] {
+            case "M": made.move(to: point())
+            case "L": made.addLine(to: point())
+            case "Q":
+                let bend = point()
+                let end = point()
+                made.addQuadCurve(to: end, control: bend)
+            case "C":
+                let first = point()
+                let second = point()
+                let end = point()
+                made.addCurve(to: end, control1: first, control2: second)
+            case "Z": made.closeSubpath()
+            default: break
+            }
+            at += 1
+        }
+        return made
+    }
+
+    func paint(_ context: CGContext, _ size: CGFloat, _ color: CGColor) {
+        context.saveGState()
+        context.scaleBy(x: size / box, y: size / box)
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+        for line in outlines {
+            if line.fill {
+                context.addPath(line.path)
+                context.setFillColor(color)
+                context.fillPath()
+            }
+            if line.stroke > 0 {
+                context.addPath(line.path)
+                context.setStrokeColor(color)
+                context.setLineWidth(line.stroke)
+                context.strokePath()
+            }
+        }
+        context.restoreGState()
+    }
+}
+
+enum Art {
+    private static var drawings: [String: Drawing] = [:]
+    private static var stencils: [String: UIImage] = [:]
+
+    static func load(_ names: [String]) {
+        let missing = names.filter { drawings[$0] == nil }
+        guard !missing.isEmpty else { return }
+        let found = (try? Rust.call(Look.path, screen("draw", ["names": missing]))) ?? [:]
+        for name in missing { if let row = found.maybe(name) { drawings[name] = Drawing(row) } }
+    }
+
+    @MainActor static func fetch(_ names: [String]) async {
+        let missing = names.filter { drawings[$0] == nil }
+        guard !missing.isEmpty, let found = try? await Rust.later(Look.path, screen("draw", ["names": missing])) else { return }
+        for name in missing { if let row = found.maybe(name) { drawings[name] = Drawing(row) } }
+    }
+
+    static func forget() {
+        drawings = drawings.filter { !$0.key.hasPrefix("custom") }
+        stencils = stencils.filter { !$0.key.hasPrefix("custom") }
+    }
+
+    static func drawing(_ name: String) -> Drawing? {
+        load([name])
+        return drawings[name]
+    }
+
+    static func picture(_ name: String, _ size: CGFloat) -> UIImage? {
+        guard !name.isEmpty, size > 0 else { return nil }
+        let key = "\(name).\(size)"
+        if let kept = stencils[key] { return kept }
+        guard let drawing = drawing(name) else { return nil }
+        if let image = drawing.image { return image }
+        let made = UIGraphicsImageRenderer(size: CGSize(width: size, height: size)).image {
+            drawing.paint($0.cgContext, size, UIColor.black.cgColor)
+        }.withRenderingMode(.alwaysTemplate)
+        stencils[key] = made
+        return made
+    }
+
+    static func own(_ name: String) -> Bool { drawing(name)?.image != nil }
+}
+
+struct Icon: View {
+    let name: String
+    let size: CGFloat
+    let color: Color?
+    let round: Bool
+    @Environment(\.ink) private var ink
+    @Environment(\.look) private var look
+
+    init(_ name: String, size: CGFloat = rem(1), tint: Color? = nil, round: Bool = false) {
+        self.name = name
+        self.size = size
+        color = tint
+        self.round = round
+    }
+
+    var body: some View {
+        let _ = look
+        ZStack {
+            if let picture = Art.picture(name, size) {
+                if Art.own(name) { own(picture) } else { Image(uiImage: picture).foregroundColor(color ?? ink ?? C.foreground) }
+            }
+        }
+        .frame(width: size, height: size)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func own(_ picture: UIImage) -> some View {
+        Image(uiImage: picture).resizable().interpolation(.high)
+            .aspectRatio(contentMode: round ? .fill : .fit)
+            .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: round ? size / 2 : 0, style: .circular))
+    }
+}

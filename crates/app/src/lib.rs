@@ -100,7 +100,6 @@ pub mod shortcuts;
 pub mod state;
 mod stats_chart;
 mod task_chip;
-mod task_urls;
 pub mod term;
 pub mod theme;
 pub mod timer;

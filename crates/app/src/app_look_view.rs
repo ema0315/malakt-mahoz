@@ -75,7 +75,7 @@ impl MainView {
                 row()
                     .gap_1()
                     .child(
-                        div().w(CONTROL_WIDTH).child(
+                        div().w(CONTROL_WIDTH).min_w_0().child(
                             Input::new(&self.inputs.app_name)
                                 .id("app-name")
                                 .aria_label("表示名"),
@@ -99,6 +99,7 @@ impl MainView {
                         row()
                             .id("app-icon-open")
                             .w(CONTROL_WIDTH)
+                            .min_w_0()
                             .h_8()
                             .px_2()
                             .gap_2()

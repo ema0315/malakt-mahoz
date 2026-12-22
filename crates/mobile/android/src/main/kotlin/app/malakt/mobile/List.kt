@@ -1,0 +1,472 @@
+package app.malakt.mobile
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
+import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size as Extent
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import org.json.JSONObject
+
+@Composable
+fun Flex(mins: List<Dp>, modifier: Modifier = Modifier, gap: Dp = s(3), even: Boolean = false, content: @Composable () -> Unit) = Layout(content, modifier) { items, limits ->
+    val space = gap.roundToPx()
+    val wide = limits.maxWidth
+    val least = mins.map { it.roundToPx().coerceAtMost(wide) }
+    val lines = mutableListOf<List<Int>>()
+    var line = mutableListOf<Int>()
+    var used = 0
+    for (at in items.indices) {
+        val more = least[at] + if (line.isEmpty()) 0 else space
+        if (line.isNotEmpty() && used + more > wide) {
+            lines += line
+            line = mutableListOf()
+            used = 0
+        }
+        used += least[at] + if (line.isEmpty()) 0 else space
+        line += at
+    }
+    if (line.isNotEmpty()) lines += line
+    val placed = lines.map { row ->
+        var room = wide - space * (row.size - 1)
+        val fixed = mutableSetOf<Int>()
+        while (true) {
+            val share = room / (row.size - fixed.size).coerceAtLeast(1)
+            val wider = row.filter { it !in fixed && least[it] > share }
+            if (wider.isEmpty()) break
+            for (at in wider) {
+                fixed += at
+                room -= least[at]
+            }
+        }
+        val share = room / (row.size - fixed.size).coerceAtLeast(1)
+        val widths = row.map { at -> if (at in fixed) least[at] else share }
+        val high = if (even) row.indices.maxOf { items[row[it]].maxIntrinsicHeight(widths[it]) } else 0
+        row.mapIndexed { index, at -> items[at].measure(Constraints(widths[index], widths[index], high)) }
+    }
+    val highs = placed.map { row -> row.maxOf { it.height } }
+    layout(wide, highs.sum() + space * (highs.size - 1).coerceAtLeast(0)) {
+        var top = 0
+        placed.forEachIndexed { index, row ->
+            var left = 0
+            for (item in row) {
+                item.place(left, top + highs[index] - item.height)
+                left += item.width + space
+            }
+            top += highs[index] + space
+        }
+    }
+}
+
+fun Modifier.slice(first: Boolean, last: Boolean): Modifier {
+    val fill = glass(C.popover)
+    val line = C.border
+    val corner = Round.lg
+    val plain = Look.scene.isEmpty()
+    val dark = Look.dark
+    val shape = RoundedCornerShape(if (first) corner else 0.dp, if (first) corner else 0.dp, if (last) corner else 0.dp, if (last) corner else 0.dp)
+    return drawBehind {
+        val far = corner.toPx() * 2
+        val out = 8.dp.toPx()
+        val top = if (first) 0f else -far
+        val bottom = if (last) size.height else size.height + far
+        val radius = CornerRadius(corner.toPx())
+        clipRect(-out, if (first) -out else 0f, size.width + out, if (last) size.height + out else size.height) {
+            if (plain) for (step in 1..3) {
+                val grow = step.dp.toPx() * .7f
+                drawRoundRect(
+                    Color.Black.copy(alpha = if (dark) .12f else .028f), Offset(-grow * .6f, top + 1.dp.toPx() - grow * .4f),
+                    Extent(size.width + grow * 1.2f, bottom - top + grow), CornerRadius(corner.toPx() + grow),
+                )
+            }
+            drawRoundRect(if (plain) fill.copy(alpha = 1f) else fill, Offset(0f, top), Extent(size.width, bottom - top), radius)
+            val thin = 1.dp.toPx()
+            drawRoundRect(line, Offset(thin / 2, top + thin / 2), Extent(size.width - thin, bottom - top - thin), radius, Stroke(thin))
+        }
+    }.clip(shape).padding(horizontal = 1.dp)
+}
+
+@Composable
+fun ListPage(m: Mobile, window: Window, scope: String) {
+    val query = window.query(scope)
+    val list = view(m, screen("list", "scope" to scope).merged(query)) ?: return
+    val state = rememberLazyListState()
+    val rows = list.rows("rows")
+    val cards = Look.cards
+    val add = { m.newTask(window, scope) }
+    LaunchedEffect(list) { window.picked.retainAll(list.strings("visible").toSet()) }
+    LaunchedEffect(state.canScrollForward, rows.size) {
+        if (!state.canScrollForward && list.optBoolean("more")) window.ask(scope, json("limit" to query.optInt("limit", 60) + 60))
+    }
+    Box(Modifier.fillMaxSize().testTag("list")) {
+        LazyColumn(
+            Modifier.fillMaxSize().fadingBar(state), state,
+            PaddingValues(start = s(6), end = s(6), top = s(6), bottom = 90.dp),
+        ) {
+            item("head") { Head(m, window, scope, list, add) }
+            item("top") {
+                Column(Modifier.padding(top = s(3)).slice(true, false)) {
+                    TabStrip(window, scope, list)
+                    Filters(m, window, scope, list)
+                }
+            }
+            if (window.picked.isNotEmpty()) item("bulk") { Box(Modifier.slice(false, false).padding(s(2))) { BulkBar(m, window, list) } }
+            if (rows.isEmpty()) item("empty") {
+                Column(Modifier.fillMaxWidth().slice(false, false).bottomLine().padding(vertical = s(8)), Arrangement.spacedBy(s(2)), Alignment.CenterHorizontally) {
+                    Quiet(list.text("empty"), size = Size.SM)
+                    if (list.optBoolean("filtered")) Btn("絞り込みを解除", size = Big.S) { window.lists[scope] = cleared(query) }
+                }
+            }
+            items(rows, { it.text("kind") + it.text("id") + it.optInt("depth") }) { row ->
+                Box(Modifier.slice(false, false).then(if (cards) Modifier.padding(horizontal = s(2), vertical = s(1)) else Modifier)) {
+                    if (row.text("kind") == "folder") FolderRow(m, window, scope, row, cards)
+                    else TaskRow(m, window, row, cards)
+                }
+            }
+            item("quick") { Box(Modifier.slice(false, true)) { QuickAdd(m, window, scope, list) } }
+        }
+        Box(Modifier.align(Alignment.BottomEnd).padding(end = s(6), bottom = u(16))) {
+            Box(Modifier.rise(Rise.High, 99.dp)) { Btn(icon = "plus", fill = Fill.Primary, size = Big.L, corner = 99.dp, tip = "新しいタスク", tag = "fab", run = add) }
+        }
+    }
+}
+
+private fun cleared(query: JSONObject) = JSONObject().also { next -> for (key in listOf("tab", "open", "sort", "quick")) if (query.has(key)) next.put(key, query.get(key)) }
+
+fun Mobile.newTask(window: Window, scope: String) = act("add_task", "scope" to scope, "title" to "", "quick" to JSONObject()) { done ->
+    window.ask(scope, json("tab" to done.text("tab")))
+    naming = done.text("id")
+    window.task = done.text("id")
+}
+
+@Composable
+private fun Head(m: Mobile, window: Window, scope: String, list: JSONObject, add: () -> Unit) {
+    val space = list.optJSONObject("space")
+    val import = rememberLauncherForActivityResult(OpenDocument()) { if (it != null) m.importTasks(it, scope) }
+    val export = rememberLauncherForActivityResult(CreateDocument("application/zip")) { if (it != null) m.export(it, edit("export")) }
+    val crumbs = list.rows("crumbs")
+    Wrap(Modifier.fillMaxWidth()) {
+        if (crumbs.isNotEmpty()) Crumbs(m, window, crumbs)
+        if (list.text("date").isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(s(1))) {
+            Quiet("基準日", size = Size.SM)
+            Txt(list.text("date"), lines = 1)
+        }
+        Spacer(Modifier.weight(1f))
+        Row(horizontalArrangement = Arrangement.spacedBy(s(2))) {
+            if (space != null) {
+                val id = space.text("id")
+                Btn(icon = "sliders-horizontal", tip = "タスク追加時の既定値") { m.spaceSettings(id) }
+                Btn(icon = "download", tip = "エクスポート") { export.launch("malakt-mahoz-${java.time.LocalDate.now()}.zip") }
+                Btn(icon = "upload", tip = "インポート") { import.launch(arrayOf("*/*")) }
+                Btn(icon = "trash", tip = "削除") { m.deleteWorkspace(id) }
+            }
+            Btn(icon = "chart-column", tip = "統計") { m.stats(scope) }
+        }
+        Btn("新しいタスク", "plus", fill = Fill.Primary, run = add)
+    }
+}
+
+@Composable
+private fun Crumbs(m: Mobile, window: Window, crumbs: List<JSONObject>) {
+    val hidden = if (crumbs.size > 4) crumbs.subList(1, crumbs.size - 2) else emptyList()
+    Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(s(.5f)), Alignment.CenterVertically) {
+        crumbs.forEachIndexed { index, crumb ->
+            if (crumb in hidden) {
+                if (crumb === hidden.first()) {
+                    Icon("chevron-right", size = rem(.875f), tint = C.mutedText)
+                    Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.S, tip = "上の階層", place = { at ->
+                        m.layers.menu(at, hidden.map { Choice(it.text("name")) { window.go(Place("list", it.text("id"))) } })
+                    }) {}
+                }
+                return@forEachIndexed
+            }
+            if (index > 0) Icon("chevron-right", size = rem(.875f), tint = C.mutedText)
+            val last = index == crumbs.lastIndex
+            Row(
+                (if (last) Modifier else Modifier.press("crumb:${crumb.text("id")}", corner = Round.md) { window.go(Place("list", crumb.text("id"))) })
+                    .padding(horizontal = s(1.5f), vertical = s(.5f)),
+                Arrangement.spacedBy(s(1.5f)), Alignment.CenterVertically,
+            ) {
+                Icon(crumb.text("icon"), size = u(14), tint = tint(crumb.text("tint"), C.foreground))
+                Txt(crumb.text("name"), Modifier.widthIn(max = 240.dp), Size.BASE, if (last) ink() else C.mutedText, lines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TabStrip(window: Window, scope: String, list: JSONObject) = Row(
+    Modifier.fillMaxWidth().background(C.muted.copy(alpha = .5f)).bottomLine().horizontalScroll(rememberScrollState()).padding(s(2)),
+    Arrangement.spacedBy(s(1)),
+) {
+    for (tab in list.rows("tabs")) {
+        val on = tab.optBoolean("on")
+        TabLook(tab.text("name"), tab.text("icon"), on, tab.optInt("count"), "list-tab:${tab.text("id")}") {
+            window.ask(scope, json("tab" to tab.text("id"), "status" to ""))
+        }
+    }
+}
+
+@Composable
+fun TabLook(name: String, icon: String, on: Boolean, count: Int? = null, tag: String = name, run: () -> Unit) {
+    val mark = C.primary
+    Row(
+        Modifier.press(tag, base = if (on) C.accent else Color.Transparent, active = C.pressed, corner = Round.md, run = run)
+            .drawBehind {
+                if (on) drawRoundRect(mark, Offset(u(6).toPx(), size.height - u(2.5f).toPx()), Extent(size.width - u(12).toPx(), u(2.5f).toPx()), CornerRadius(u(2).toPx()))
+            }.heightIn(min = 36.dp).padding(horizontal = s(3), vertical = s(1.5f)),
+        Arrangement.spacedBy(s(1.5f)), Alignment.CenterVertically,
+    ) {
+        if (icon.isNotEmpty()) Icon(icon, size = rem(.875f), tint = if (on) C.primary else C.mutedText)
+        Txt(name, color = if (on) C.accentText else C.mutedText, bold = on, lines = 1)
+        if (count != null) Txt("$count", color = C.mutedText, lines = 1)
+    }
+}
+
+@Composable
+private fun Filters(m: Mobile, window: Window, scope: String, list: JSONObject) {
+    val query = window.query(scope)
+    val filters = list.rows("filters")
+    Box(Modifier.fillMaxWidth().bottomLine().padding(s(3))) {
+        Flex(listOf(u(180)) + filters.map { if (it.text("id") == "sort") u(180) else u(110) }, Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(s(1))) {
+                FieldLabel("検索")
+                Row(horizontalArrangement = Arrangement.spacedBy(s(1)), verticalAlignment = Alignment.CenterVertically) {
+                    Entry(query.text("q"), { window.ask(scope, json("q" to it)) }, Modifier.weight(1f), "キーワード", "検索", "list-search", "search", action = ImeAction.Search)
+                    Clear("検索", query.text("q").isNotEmpty()) { window.ask(scope, json("q" to "")) }
+                }
+            }
+            for (filter in filters) Column(verticalArrangement = Arrangement.spacedBy(s(1))) {
+                FieldLabel(filter.text("name"))
+                Row(horizontalArrangement = Arrangement.spacedBy(s(1)), verticalAlignment = Alignment.CenterVertically) {
+                    Select(filter.text("value"), Modifier.weight(1f), "filter:${filter.text("id")}", filter.text("name")) { at ->
+                        m.setMenu(at, filter.rows("menu")) { window.ask(scope, it) }
+                    }
+                    if (filter.optBoolean("clearable")) Clear(filter.text("name"), filter.optBoolean("active")) { window.ask(scope, filter.obj("clear")) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Clear(name: String, on: Boolean, run: () -> Unit) = Box(
+    Modifier.size(s(6)).press("clear:$name", "$name を消す", on, corner = 99.dp, run = run), contentAlignment = Alignment.Center,
+) { Icon("x", size = s(3.5f), tint = C.mutedText.copy(alpha = if (on) 1f else .6f)) }
+
+@Composable
+fun Select(value: String, modifier: Modifier = Modifier, tag: String = value, tip: String = "", icon: String = "", small: Boolean = false, enabled: Boolean = true, open: (Rect) -> Unit) {
+    var bounds by remember { mutableStateOf(Rect.Zero) }
+    val high = if (small) rem(1.5f) else rem(2)
+    Row(
+        modifier.then(if (Look.scene.isEmpty()) Modifier.rise(Rise.Low, Round.md) else Modifier).keep { bounds = it }
+            .press(tag, tip, enabled, C.field, C.pressed, Round.md) { open(bounds) }.border(1.dp, C.border, RoundedCornerShape(Round.md))
+            .heightIn(min = high).padding(horizontal = if (small) s(2) else s(2.5f)),
+        Arrangement.SpaceBetween, Alignment.CenterVertically,
+    ) {
+        Line(Modifier.weight(1f, fill = false), s(1)) {
+            if (icon.isNotEmpty()) Icon(icon, size = rem(.875f))
+            Txt(value, Modifier.weight(1f, fill = false), lines = 1, leading = 1.25f)
+        }
+        Icon("chevron-down", Modifier.padding(start = s(1)), rem(.75f))
+    }
+}
+
+@Composable
+private fun BulkBar(m: Mobile, window: Window, list: JSONObject) {
+    val ids = window.picked.toList()
+    val bulk = list.obj("bulk")
+    val to = { change: JSONObject -> m.act("bulk", "ids" to ids, "to" to change) }
+    Wrap(Modifier.fillMaxWidth().clip(RoundedCornerShape(Round.md)).background(C.secondary).padding(s(2)).testTag("bulk")) {
+        Txt("${ids.size} 件を選択中", lines = 1)
+        for (status in bulk.rows("status")) Chip(status.text("name"), false) { to(json("status" to status.get("value"))) }
+        for (priority in bulk.rows("priority")) Chip(priority.text("name"), false) { to(json("priority" to priority.get("value"))) }
+        Btn("期限", size = Big.S) { m.bulkDue(ids) }
+        Btn("担当", size = Big.S) { m.bulkPeople(ids) }
+        Btn("ラベル", size = Big.S) { m.bulkLabels(ids) }
+        Btn("移動", size = Big.S) { m.moveTasks(ids) }
+        Btn("削除", fill = Fill.DangerFramed, size = Big.S) { m.deleteTasks(ids, list.rows("rows").any { it.text("id") in ids && it.optInt("linked") > 0 }) }
+        Btn("選択を解除", fill = Fill.Ghost, size = Big.S) { window.picked.clear() }
+    }
+}
+
+@Composable
+private fun FolderRow(m: Mobile, window: Window, scope: String, row: JSONObject, card: Boolean) {
+    val id = row.text("id")
+    val open = row.optBoolean("open")
+    var bounds by remember { mutableStateOf(Rect.Zero) }
+    val fold = {
+        val now = window.query(scope).strings("open")
+        window.ask(scope, json("open" to if (id in now) now - id else now + id))
+    }
+    val go = { window.go(Place("list", id)) }
+    Row(
+        Modifier.fillMaxWidth().then(if (card) Modifier.framedBox() else Modifier.bottomLine()).keep { bounds = it }
+            .press("folder:$id", active = C.accent.copy(alpha = .6f), corner = if (card) Round.lg else 0.dp, hold = {
+                m.layers.menu(bounds, listOf(Choice("開く", run = go), Choice(if (open) "折りたたむ" else "展開", run = fold)))
+            }, run = go).height(u(44) * Look.rows).padding(start = s(3) + u(24) * row.optInt("depth"), end = s(3)),
+        Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
+    ) {
+        Box(Modifier.padding(end = s(1)).size(s(6)).press("fold:$id", if (open) "折りたたむ" else "展開", corner = Round.md, run = fold), contentAlignment = Alignment.Center) {
+            Icon(if (open) "chevron-down" else "chevron-right", size = rem(.875f), tint = C.mutedText)
+        }
+        Icon(row.text("icon"), size = u(14), tint = tint(row.text("tint"), C.foreground))
+        Txt(row.text("name"), Modifier.weight(1f, fill = false), bold = true, lines = 1)
+        Quiet("${row.optInt("count")}", size = Size.SM, lines = 1)
+    }
+}
+
+@Composable
+private fun TaskRow(m: Mobile, window: Window, row: JSONObject, card: Boolean) {
+    val id = row.text("id")
+    val picked = id in window.picked
+    val closed = row.optBoolean("closed")
+    val shown = window.task == id
+    var bounds by remember { mutableStateOf(Rect.Zero) }
+    Column(
+        Modifier.fillMaxWidth().then(if (card) Modifier.framedBox() else Modifier.bottomLine()).keep { bounds = it }
+            .press(
+                "task:$id", base = if (picked || shown) C.accent.copy(alpha = .4f) else Color.Transparent, active = C.accent.copy(alpha = .6f),
+                corner = if (card) Round.lg else 0.dp, hold = { m.menuOf(bounds.copy(right = bounds.left + 1), "task", "id" to id) },
+            ) { window.task = id }
+            .heightIn(min = u(96) * Look.cardRows).padding(horizontal = s(3), vertical = s(2)),
+        Arrangement.spacedBy(s(1), Alignment.CenterVertically),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(s(3)), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.width(s(6))) { Check(picked, tip = "「${row.text("title")}」を選択", tag = "pick:$id") { if (picked) window.picked.remove(id) else window.picked.add(id) } }
+            Column(Modifier.weight(1f).padding(start = u(24) * row.optInt("depth") + if (row.optBoolean("sub")) u(16) else 0.dp), Arrangement.spacedBy(s(1))) {
+                Row(horizontalArrangement = Arrangement.spacedBy(s(2)), verticalAlignment = Alignment.CenterVertically) {
+                    if (m.arranging[id] == "") Spinner(rem(.875f))
+                    Txt(row.text("title"), Modifier.weight(1f, fill = false), color = if (closed) C.mutedText else ink(), bold = true, strike = closed, lines = 1)
+                    if (row.optBoolean("readonly")) Icon("lock", size = u(12), tint = C.mutedText)
+                    if (row.optBoolean("repeat")) Icon("repeat", size = rem(.75f), tint = C.mutedText)
+                }
+                Marks(window, row)
+            }
+        }
+        Row(Modifier.padding(start = s(7)).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(s(1)), Alignment.CenterVertically) {
+            Cell("status:$id", { m.menuOf(it, "status", "id" to id) }) { StatusBadge(row.obj("status")) }
+            Cell("priority:$id", { m.menuOf(it, "priority", "id" to id) }) { PriorityLabel(row.obj("priority")) }
+            Cell("due:$id", { m.pickDate(it, id, "due", row.text("dueValue")) }) { Txt(row.obj("due").text("text"), color = C.tone(row.obj("due").text("tone")), lines = 1) }
+            Cell("people:$id", { m.menuOf(it, "people", "id" to id) }) { People(row.rows("people")) }
+        }
+    }
+}
+
+@Composable
+fun Cell(tag: String, open: (Rect) -> Unit, content: @Composable () -> Unit) {
+    var bounds by remember { mutableStateOf(Rect.Zero) }
+    Box(
+        Modifier.keep { bounds = it }.press(tag, active = C.pressed, corner = Round.md) { open(bounds) }.heightIn(min = 32.dp).padding(horizontal = s(2)),
+        contentAlignment = Alignment.CenterStart,
+    ) { content() }
+}
+
+@Composable
+fun People(people: List<JSONObject>) {
+    if (people.isEmpty()) {
+        Quiet("未割り当て", size = Size.SM, lines = 1)
+        return
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(s(2.5f)), verticalAlignment = Alignment.CenterVertically) {
+        for (person in people) Row(horizontalArrangement = Arrangement.spacedBy(s(1.5f)), verticalAlignment = Alignment.CenterVertically) {
+            Avatar(person)
+            Txt(person.text("name"), lines = 1)
+        }
+    }
+}
+
+@Composable
+private fun Marks(window: Window, row: JSONObject) {
+    val home = row.optJSONObject("home")
+    val labels = row.strings("labels")
+    val percent = row.optInt("percent")
+    val linked = row.optInt("linked")
+    if (home == null && labels.isEmpty() && percent == 0 && linked == 0) return
+    Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(s(1)), Alignment.CenterVertically) {
+        if (home != null) Row(
+            Modifier.widthIn(max = rem(16)).press("home:${row.text("id")}", corner = Round.md) { window.go(Place("list", home.text("id"))) }.padding(horizontal = s(1.5f)),
+            Arrangement.spacedBy(s(1)), Alignment.CenterVertically,
+        ) {
+            Icon(home.text("icon"), size = u(12), tint = tint(home.text("tint"), C.foreground))
+            Quiet(home.text("name"), Modifier.weight(1f, fill = false), lines = 1)
+        }
+        for (label in labels) Label(label)
+        if (percent > 0) Row(horizontalArrangement = Arrangement.spacedBy(s(1)), verticalAlignment = Alignment.CenterVertically) {
+            Percent(percent, u(48))
+            Quiet("$percent%", lines = 1)
+        }
+        if (linked > 0) Row(horizontalArrangement = Arrangement.spacedBy(s(1)), verticalAlignment = Alignment.CenterVertically) {
+            Icon("link", size = rem(.75f), tint = C.mutedText)
+            Quiet("同期 $linked", lines = 1)
+        }
+        for (column in row.rows("columns")) Quiet("${column.text("name")} ${column.text("value")}", lines = 1)
+    }
+}
+
+@Composable
+private fun Label(text: String) = Box(
+    Modifier.clip(CircleShape).background(C.secondary).border(1.dp, C.foreground.copy(alpha = .2f), CircleShape).padding(horizontal = s(2)),
+) { Txt(text, size = Size.XS, lines = 1) }
+
+@Composable
+private fun QuickAdd(m: Mobile, window: Window, scope: String, list: JSONObject) {
+    val quick = list.obj("quick")
+    val key = "add:$scope"
+    val text = m.drafts[key]
+    val add = {
+        if (text.isNotBlank()) {
+            m.drafts[key] = ""
+            m.act("add_task", "scope" to scope, "title" to text.trim(), "quick" to quick.obj("value")) { done ->
+                window.ask(scope, json("tab" to done.text("tab"), "quick" to JSONObject()))
+                m.arrange(done.text("id"), false)
+            }
+        }
+    }
+    val set = { change: JSONObject ->
+        window.ask(scope, change)
+        m.act("quick", "scope" to scope, "quick" to change.obj("quick"))
+        Unit
+    }
+    Column(
+        Modifier.fillMaxWidth().background(C.muted.copy(alpha = .3f)).padding(horizontal = s(3), vertical = s(2)), Arrangement.spacedBy(s(2)),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(s(2)), verticalAlignment = Alignment.CenterVertically) {
+            Entry(text, { m.drafts[key] = it }, Modifier.weight(1f), "タスクを追加", tag = "quick-add", icon = "plus", done = add)
+            Btn("追加", fill = Fill.Primary, tag = "quick-submit", run = add)
+        }
+        Wrap(gap = s(1)) {
+            Cell("quick-status", { m.setMenu(it, quick.rows("statusMenu"), set) }) { StatusBadge(quick.obj("status")) }
+            Cell("quick-priority", { m.setMenu(it, quick.rows("priorityMenu"), set) }) { PriorityLabel(quick.obj("priority")) }
+            Cell("quick-people", { m.setMenu(it, quick.rows("peopleMenu"), set) }) { People(quick.rows("people")) }
+            Cell("quick-due", { at -> m.pickDate(at, quick.text("dueValue"), json("field" to "due", "workspace" to scope.takeIf { it !in setOf("all", "unfiled") })) { due -> set(json("quick" to quick.obj("value").with("due" to due))) } }) {
+                Txt(quick.obj("due").text("text"), color = C.tone(quick.obj("due").text("tone")), lines = 1)
+            }
+        }
+    }
+}

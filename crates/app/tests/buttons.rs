@@ -1178,7 +1178,7 @@ fn current_choice(cx: &mut TestAppContext, world: &World, id: &ElementId) -> boo
             | "access-entry-lock" | "access-entry-hours" | "mcp-http-port-mode" => {
                 element.selected() == Some(true)
             }
-            "date-today" | "peer-scope" => element.checked() == Some(true),
+            "date-today" => element.checked() == Some(true),
             "routine" | "schedule" => element.expanded() == Some(true),
             _ => false,
         }

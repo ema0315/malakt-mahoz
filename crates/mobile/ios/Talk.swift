@@ -1,0 +1,250 @@
+import SwiftUI
+
+let allowances: [(String, String)] = [
+    ("tools", "タスクの読み取り"), ("expanded_read", "予定・記録・設定の読み取り"), ("propose", "変更"),
+    ("expanded_write", "設定・削除の変更"), ("style", "会話の装飾"), ("include", "bot の指示"), ("policy", "AI のルール"),
+]
+private let usual: Set<String> = ["tools", "expanded_read", "propose", "expanded_write", "include", "policy"]
+
+let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medium", "medium"), ("high", "high"), ("xhigh", "xhigh"), ("max", "max")]
+
+@MainActor final class Talk: ObservableObject {
+    private unowned let m: Mobile
+    let bot: String
+    @Published private(set) var id = ""
+    @Published private(set) var form: Record?
+    @Published var page = ""
+    @Published private(set) var running = false { didSet { if running != oldValue { m.objectWillChange.send() } } }
+    @Published private(set) var since = Date()
+    @Published private(set) var sent = ""
+    @Published var fault = ""
+    @Published private(set) var output = ""
+    @Published var about: [Record] = []
+    @Published var opened: [Int] = []
+    @Published private(set) var pick: Record
+    private var workspace = ""
+    private(set) var routine = ""
+    private var always = false
+    private var fresh = false
+    private var job: Task<Void, Never>?
+    private let key: String
+
+    init(_ m: Mobile, _ bot: String) {
+        self.m = m
+        self.bot = bot
+        key = "talk.\(m.profile).\(bot)"
+        pick = (m.prefs.string(forKey: key).flatMap { try? parsed($0) }) ?? [:]
+    }
+
+    static func draftKey(_ bot: String, _ id: String) -> String { "chat:\(id.isEmpty ? bot : id)" }
+
+    var draft: String { Talk.draftKey(bot, form?.rows("history").isEmpty ?? true ? "" : id) }
+    var history: [Record] { form?.rows("rows") ?? [] }
+    var pending: Record? { form?.maybe("pending") }
+
+    func choose(_ entries: [String: Any?]) {
+        m.objectWillChange.send()
+        let next = pick.with(entries)
+        m.prefs.set(line(next), forKey: key)
+        pick = next
+        for talk in m.talks.values where talk.key == key { talk.pick = next }
+    }
+
+    func allowed(_ name: String) -> Bool {
+        let set = pick.obj("allow")
+        return set.has(name) ? set.flag(name) : usual.contains(name)
+    }
+
+    var seat: Seat { Seat(m: m, talk: self) }
+    func served() -> Served { seat.served() }
+
+    private func ask() -> Record {
+        screen("talk", [
+            "bot": bot, "id": id.isEmpty ? nil : id, "workspace": workspace.isEmpty ? nil : workspace, "routine": routine.isEmpty ? nil : routine,
+        ])
+    }
+
+    func open(_ chat: String, _ space: String = "") {
+        guard !running else { return }
+        id = chat
+        workspace = space
+        routine = ""
+        fresh = chat.isEmpty
+        always = false
+        fault = ""
+        output = ""
+        opened = []
+        form = nil
+        load()
+    }
+
+    func load() {
+        guard !running, routine.isEmpty else { return }
+        Task {
+            do { try await read() } catch { if !(error is CancellationError) { fault = error.localizedDescription } }
+        }
+    }
+
+    private func read() async throws {
+        if id.isEmpty && !fresh {
+            let last = try await m.read(screen("chats", ["q": ""])).rows("rows").first { $0.obj("bot").selfID == bot }
+            id = last?.selfID ?? ""
+        }
+        let next = try await m.read(ask())
+        id = next.selfID
+        form = next
+    }
+
+    func run(_ routine: String, _ workspace: String) {
+        guard !running else { return }
+        id = ""
+        self.workspace = workspace
+        self.routine = routine
+        fault = ""
+        form = nil
+        start { [self] in form?.obj("values").text("message") ?? "" }
+    }
+
+    func send(_ text: String) {
+        let links = about.map { "[\($0.text("title"))](\($0.text("url")))" }.joined(separator: " ")
+        let message = [links, text.trimmingCharacters(in: .whitespacesAndNewlines)].filter { !$0.isEmpty }.joined(separator: "\n")
+        guard !message.isEmpty, !running, pending == nil else { return }
+        m.drafts[draft] = ""
+        let kept = about
+        about = []
+        sent = message
+        start(lost: { [self] in
+            about += kept
+            if m.drafts[draft].isEmpty { m.drafts[draft] = text }
+        }) { message }
+    }
+
+    private func start(lost: @escaping () -> Void = {}, _ message: @escaping () -> String) {
+        let target = m.profile
+        running = true
+        since = Date()
+        fault = ""
+        output = ""
+        job = Task {
+            var done = false
+            defer {
+                if !Task.isCancelled {
+                    sent = ""
+                    running = false
+                }
+            }
+            do {
+                try await read()
+                sent = message()
+                guard let original = form else { return }
+                let served = served()
+                guard let config = served.config else { throw Failure("\(served.name) の接続を設定してください") }
+                var values = original.map("values").merging(fields(served, config)) { _, next in next }
+                for (name, _) in allowances { values[name] = String(allowed(name)) }
+                values["message"] = sent
+                let next = try await m.send(native("ask", ["original": original, "values": values]), target)
+                done = true
+                try Task.checkCancellation()
+                guard target == m.profile else { return }
+                routine = ""
+                try await read()
+                form = form?.with(["acpUsage": next.text("acpUsage")])
+                sent = ""
+                if let asked = pending, !asked.flag("confirm") || always || m.base.obj("jobs").flag("auto") { try await settle(true) }
+                try await m.load()
+            } catch {
+                if error is CancellationError || Task.isCancelled { return }
+                fault = error.localizedDescription
+                if !done { lost() }
+            }
+        }
+    }
+
+    func fields(_ served: Served, _ config: Connection) -> [String: String] {
+        var made = ["endpoint": config.endpoint, "model": served.model, "token": config.plan ? "" : config.token, "effort": served.effort]
+        made["provider"] = config.plan ? "chatgpt" : config.provider
+        made["cwd"] = config.cwd
+        if config.local { made["profileModel"] = config.model }
+        if !pick.text("service").isEmpty { made["acpAgent"] = "profile" }
+        if !pick.text("service").isEmpty || !pick.text("model").isEmpty { made["selectedModel"] = "true" }
+        return made
+    }
+
+    func stop() {
+        guard running else { return }
+        let asked = sent
+        let chat = id
+        job?.cancel()
+        Task { _ = try? await m.send(native("stop", ["id": chat])) }
+        running = false
+        sent = ""
+        if m.drafts[draft].isEmpty { m.drafts[draft] = asked }
+    }
+
+    func answer(_ approve: Bool, keep: Bool = false) {
+        guard !running else { return }
+        if keep { always = true }
+        running = true
+        since = Date()
+        job = Task {
+            defer { if !Task.isCancelled { running = false } }
+            do { try await settle(approve) } catch {
+                if error is CancellationError || Task.isCancelled { return }
+                fault = error.localizedDescription
+            }
+        }
+    }
+
+    private func settle(_ approve: Bool) async throws {
+        let done = try await m.send(native("review_proposal", ["id": id, "bot": bot, "expected": pending, "approve": approve]))
+        output = done.text("output")
+        try await read()
+        if output.contains("\"ticket\""), let last = history.last(where: { $0.text("kind") == "tools" }) { opened.append(last.int("at")) }
+        try await m.load()
+        for job in done.rows("jobs") { m.arrange(job.selfID, comment: job.flag("comment")) }
+    }
+}
+
+extension Mobile {
+    func talk(_ bot: String, _ window: Window? = nil) -> Talk {
+        let own = self.bot(bot)?.selfID ?? bot
+        let key = "\((window ?? self.window).key).\(own)"
+        if let kept = talks[key] { return kept }
+        let made = Talk(self, own)
+        talks[key] = made
+        return made
+    }
+
+    func openChat(_ bot: String, _ id: String = "", _ workspace: String = "") {
+        let own = bot.isEmpty ? base.text("mainBotId") : bot
+        let talk = talk(own)
+        talk.page = ""
+        if id.isEmpty || talk.id != id { talk.open(id, workspace) }
+        window.go(Place("bot", own))
+    }
+
+    func runRoutine(_ bot: String, _ routine: String, _ workspace: String) {
+        let talk = talk(bot)
+        talk.page = ""
+        talk.run(routine, workspace)
+        layers.clear()
+        window.go(Place("bot", bot))
+    }
+
+    func askAbout(_ task: Record) {
+        let own = base.text("mainBotId")
+        openChat(own)
+        talk(own).about = [["title": task.text("title"), "url": task.text("url")]]
+    }
+
+    func deleteChat(_ row: Record) {
+        layers.confirm("会話を消す", "「\(row.text("title"))」を消します。元に戻せません。", "消す") { [self] in
+            run { [self] in
+                let id = row.selfID
+                _ = try await send(native("delete_chat", ["id": id, "bot": row.obj("bot").selfID, "updated": row["updated"]]))
+                for talk in talks.values where talk.id == id { talk.open("") }
+                try await load()
+            }
+        }
+    }
+}

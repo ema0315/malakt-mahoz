@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::model::{Id, Status, Task};
+use crate::model::{Id, Status, Task, Workspace};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum StartBasis {
@@ -292,6 +292,53 @@ impl Span {
     pub fn ms(&self) -> i64 {
         self.end - self.start
     }
+
+    pub fn text(&self) -> String {
+        if self.running {
+            format!("{} →", short_time(self.start))
+        } else {
+            format!("{} → {}", short_time(self.start), short_time(self.end))
+        }
+    }
+
+    pub fn tip(&self) -> String {
+        format!(
+            "{}\n{}",
+            self.text(),
+            Basis::new(self.from, self.to).label()
+        )
+    }
+}
+
+pub fn short_time(ms: i64) -> String {
+    crate::view::format_datetime(ms)
+        .get(5..)
+        .unwrap_or_default()
+        .to_owned()
+}
+
+pub fn pr_text(task: &Task, name: &dyn Fn(&str) -> String) -> String {
+    let Some(url) = pr_url(task) else {
+        return "PR のリンクなし".into();
+    };
+    let name = name(&url);
+    let Some(pr) = task.pr.as_ref().filter(|pr| pr.url == url) else {
+        return format!("{name}　読み込み中");
+    };
+    let at = |ms: Option<i64>| ms.map_or_else(|| "—".to_owned(), short_time);
+    format!(
+        "{name}　作成 {}・レビュー {}・マージ {}",
+        at(Some(pr.opened)),
+        at(pr.reviewed),
+        at(pr.merged)
+    )
+}
+
+pub fn diff_text(task: &Task, span: &Span) -> Option<(String, bool)> {
+    let diff = span.ms() - task.estimate?.total_ms();
+    let over = diff > 0;
+    let text = crate::estimate::elapsed_label(diff.abs());
+    Some((format!("{}{text}", if over { "+" } else { "−" }), over))
 }
 
 fn start_date_ms(when: &str) -> Option<i64> {
@@ -830,6 +877,94 @@ impl Period {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Report {
+    pub total: Stats,
+    pub people: Vec<(String, Stats)>,
+    pub groups: Vec<(String, Stats)>,
+    pub charts: Charts,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Survey<'a> {
+    pub scope: Option<&'a str>,
+    pub workspaces: &'a [Workspace],
+    pub standard: Basis,
+    pub me: Option<&'a str>,
+    pub now: i64,
+    pub period: Period,
+    pub week: WeekStart,
+}
+
+pub fn report<T: std::borrow::Borrow<Task>>(
+    tasks: &[T],
+    survey: &Survey<'_>,
+    name: &dyn Fn(&str) -> String,
+) -> Report {
+    let Survey {
+        scope,
+        workspaces,
+        me,
+        now,
+        ..
+    } = *survey;
+    let since = survey.period.since(now);
+    let items: Vec<Item> = tasks
+        .iter()
+        .map(|task| Item {
+            task: task.borrow(),
+            basis: basis_of(task.borrow(), workspaces, survey.standard),
+        })
+        .collect();
+    let people = stats_by_person(&items, me, now, since)
+        .into_iter()
+        .map(|(id, stats)| (id.map_or_else(|| "担当なし".into(), |id| name(&id)), stats))
+        .collect();
+    let mut children: Vec<&Workspace> = workspaces
+        .iter()
+        .filter(|w| w.parent_id.as_deref() == scope)
+        .collect();
+    children.sort_by_key(|w| (w.position, w.id.clone()));
+    let group_of = |task: &Task| -> Option<usize> {
+        let mut at = task.workspace_id.as_deref();
+        for _ in 0..=workspaces.len() {
+            let w = workspaces.iter().find(|w| Some(w.id.as_str()) == at)?;
+            if w.parent_id.as_deref() == scope {
+                return children.iter().position(|c| c.id == w.id);
+            }
+            at = w.parent_id.as_deref();
+        }
+        None
+    };
+    let mut grouped: HashMap<Option<usize>, Vec<Item>> = HashMap::new();
+    for item in &items {
+        grouped.entry(group_of(item.task)).or_default().push(*item);
+    }
+    let mut groups: Vec<(String, Stats)> = Vec::new();
+    for (i, w) in children.iter().enumerate() {
+        if let Some(items) = grouped.get(&Some(i)) {
+            groups.push((w.name.clone(), stats(items, me, now, since)));
+        }
+    }
+    if !groups.is_empty() {
+        if let Some(items) = grouped.get(&None) {
+            let name = if scope.is_some() {
+                "このワークスペース"
+            } else {
+                "未所属"
+            };
+            groups.push((name.to_owned(), stats(items, me, now, since)));
+        }
+    }
+    groups.retain(|(_, s)| s.done > 0 || s.open > 0);
+    Report {
+        total: stats(&items, me, now, since),
+        people,
+        groups,
+        charts: charts_with(&items, me, now, survey.period, survey.week),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1360,6 +1495,92 @@ mod tests {
         assert_eq!(
             Period::ALL.map(Period::label),
             ["7 日", "30 日", "90 日", "1 年", "すべて"]
+        );
+    }
+
+    #[test]
+    fn an_elapsed_time_reads_as_its_start_its_end_and_the_gap_to_the_estimate() {
+        use chrono::TimeZone;
+        let at = |h: u32| {
+            chrono::Local
+                .with_ymd_and_hms(2026, 11, 30, h, 0, 0)
+                .unwrap()
+                .timestamp_millis()
+        };
+        let mut t = done(Some(at(9)), at(11));
+        t.estimate = Some(Estimate {
+            hours: 1,
+            ..Default::default()
+        });
+        let span = span(&t, IN_PROCESS, None, at(12)).unwrap();
+        assert_eq!(span.text(), "11/30 09:00 → 11/30 11:00");
+        assert_eq!(
+            span.tip(),
+            format!("11/30 09:00 → 11/30 11:00\n{}", IN_PROCESS.label())
+        );
+        assert_eq!(diff_text(&t, &span), Some(("+1時間".into(), true)));
+        let running = Span {
+            running: true,
+            ..span
+        };
+        assert_eq!(running.text(), "11/30 09:00 →");
+    }
+
+    #[test]
+    fn a_report_counts_the_people_and_the_workspaces_right_under_the_scope() {
+        let mut store = crate::Store::open_in_memory().unwrap();
+        let top = store.create_workspace(None, "k4vq").unwrap();
+        let first = store.create_workspace(Some(&top.id), "h2vk").unwrap();
+        let deep = store.create_workspace(Some(&first.id), "p7nw").unwrap();
+        let person = store.create_person("m3xd", false).unwrap();
+        for workspace in [&top.id, &deep.id] {
+            let draft = crate::TaskDraft {
+                assignee_ids: vec![person.id.clone()],
+                ..crate::TaskDraft::titled("q8")
+            };
+            store.create_task(Some(workspace), &draft).unwrap();
+        }
+        let workspaces = store.workspaces().unwrap();
+        let survey = Survey {
+            scope: Some(&top.id),
+            workspaces: &workspaces,
+            standard: IN_PROCESS,
+            me: None,
+            now: crate::now_ms(),
+            period: Period::Month,
+            week: WeekStart::Rolling,
+        };
+        let tasks = store.listed_tasks(top.id.as_str()).unwrap();
+        let report = report(&tasks, &survey, &|_| "m3xd".into());
+        assert_eq!(report.total.open, 2);
+        let names = |rows: &[(String, Stats)]| -> Vec<(String, usize)> {
+            rows.iter().map(|(n, s)| (n.clone(), s.open)).collect()
+        };
+        assert_eq!(names(&report.people), [("m3xd".into(), 2)]);
+        assert_eq!(
+            names(&report.groups),
+            [("h2vk".into(), 1), ("このワークスペース".into(), 1)]
+        );
+        assert_eq!(report.charts.trend.len(), 30);
+    }
+
+    #[test]
+    fn the_pull_request_line_shows_when_each_step_happened() {
+        let mut t = task(Status::InProcess);
+        let text = |t: &Task| pr_text(t, &|_| "q7xk2m".into());
+        assert_eq!(text(&t), "PR のリンクなし");
+        t.urls = vec!["https://github.com/o/r/pull/1".into()];
+        assert_eq!(text(&t), "q7xk2m　読み込み中");
+        t.pr = Some(PrTimes {
+            url: "https://github.com/o/r/pull/1".into(),
+            opened: 2 * H,
+            merged: Some(6 * H),
+            ..Default::default()
+        });
+        let (opened, merged) = (short_time(2 * H), short_time(6 * H));
+        assert_eq!(
+            text(&t),
+            format!("q7xk2m　作成 {opened}・レビュー —・マージ {merged}")
         );
     }
 }

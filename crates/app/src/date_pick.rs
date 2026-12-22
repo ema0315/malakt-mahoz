@@ -738,7 +738,7 @@ impl MainView {
         let panel = col()
             .id("date-pick")
             .occlude()
-            .w(px(PANEL_WIDTH))
+            .w(px(PANEL_WIDTH).min(self.viewport_width - px(16.)))
             .p_2()
             .rounded(feel::lg())
             .border_1()

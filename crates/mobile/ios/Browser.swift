@@ -1,217 +1,385 @@
 import SwiftUI
+import UIKit
 import WebKit
-import UniformTypeIdentifiers
 
-struct FolderSetting:View {
-    @ObservedObject var m:Mobile
-    @State private var picking = false
-    @State private var name = ""
-    @State private var message = ""
-    private var key:String { "downloads."+m.profile }
-    var body:some View {
-        VStack(alignment:.leading,spacing:8) {
-            Button("ダウンロードの保存先を選択") { picking = true }
-            Text(name.isEmpty ? "毎回選択" : name)
-            Text("日付のフォルダには YYYY-MM-DD などを入力します。空欄ではフォルダを作りません。").font(.caption)
-            if !message.isEmpty { Text(message) }
-        }
-        .onAppear { name = m.prefs.string(forKey:key+".name") ?? "" }
-        .fileImporter(isPresented:$picking,allowedContentTypes:[.folder]) { result in
-            do {
-                let url = try result.get()
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                m.prefs.set(try url.bookmarkData(options:.minimalBookmark,includingResourceValuesForKeys:nil,relativeTo:nil),forKey:key)
-                m.prefs.set(url.lastPathComponent,forKey:key+".name")
-                name = url.lastPathComponent
-                message = ""
-            } catch { message = error.localizedDescription }
-        }
-    }
+private let search = "https://www.google.com/search?q="
+private let words = "(window.getSelection().toString() || document.body.innerText).slice(0,4000)"
+
+func webURL(_ text: String) -> URL? {
+    guard let url = URL(string: text), url.scheme?.lowercased() == "https", url.host?.isEmpty == false, url.user == nil, url.password == nil else { return nil }
+    return url
 }
 
-@MainActor
-private final class Reader:NSObject,ObservableObject,WKNavigationDelegate {
-    let web = WKWebView()
-    @Published var address = ""
-    @Published var status = ""
-    @Published var loading = false
-    @Published var host = ""
-    override init() {
-        super.init()
-        web.navigationDelegate = self
-        web.allowsBackForwardNavigationGestures = true
-    }
-    func open() {
-        let raw = address.trimmingCharacters(in:.whitespacesAndNewlines)
-        guard let url = URL(string:raw.contains("://") ? raw : "https://"+raw), url.scheme=="https",
-              url.host?.isEmpty == false, url.user == nil,url.password == nil else {
-            status = "認証情報を含まない HTTPS URL を指定してください"
+private func typedURL(_ text: String) -> URL? {
+    let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if raw.isEmpty { return nil }
+    if raw.contains("://") { return webURL(raw) }
+    if !raw.contains(where: \.isWhitespace), raw.contains("."), let url = webURL("https://" + raw) { return url }
+    return raw.addingPercentEncoding(withAllowedCharacters: .alphanumerics).flatMap { webURL(search + $0) }
+}
+
+private func sameSite(_ page: URL?, _ url: URL?) -> Bool {
+    guard let page = page.flatMap({ webURL($0.absoluteString) }), let url = url.flatMap({ webURL($0.absoluteString) }) else { return false }
+    return page.host?.lowercased() == url.host?.lowercased() && (page.port ?? 443) == (url.port ?? 443)
+}
+
+private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) { completionHandler(nil) }
+}
+
+@MainActor final class Browsing: NSObject, ObservableObject, WKNavigationDelegate {
+    @Published private(set) var page: URL?
+    @Published private(set) var title = ""
+    @Published private(set) var loading = false
+    @Published private(set) var progress: CGFloat = 0
+    @Published private(set) var back = false
+    @Published private(set) var forward = false
+    @Published private(set) var missing = false
+    @Published private(set) var busy = false
+    @Published var fault = ""
+    @Published var offer: URL?
+    @Published var signed = false
+    @Published var finding = false
+    private var asked: URL?
+    private var seen: [NSKeyValueObservation] = []
+
+    lazy var web: WKWebView = {
+        let made = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        made.navigationDelegate = self
+        made.isOpaque = false
+        made.accessibilityIdentifier = "browser-view"
+        let change = { [weak self] in
+            Task { @MainActor in self?.read() }
             return
         }
-        status = ""
-        web.load(URLRequest(url:url))
+        seen = [
+            made.observe(\.estimatedProgress) { _, _ in change() }, made.observe(\.title) { _, _ in change() }, made.observe(\.url) { _, _ in change() },
+            made.observe(\.isLoading) { _, _ in change() }, made.observe(\.canGoBack) { _, _ in change() }, made.observe(\.canGoForward) { _, _ in change() },
+        ]
+        return made
+    }()
+
+    var host: String { page?.host?.lowercased() ?? "" }
+
+    private func read() {
+        page = web.url.flatMap { webURL($0.absoluteString) }
+        title = web.title ?? ""
+        loading = web.isLoading
+        progress = web.estimatedProgress
+        back = web.canGoBack
+        forward = web.canGoForward
     }
-    func webView(_ webView:WKWebView,decidePolicyFor action:WKNavigationAction,decisionHandler:@escaping(WKNavigationActionPolicy)->Void) {
-        guard let url=action.request.url,url.scheme=="https",url.user==nil,url.password==nil else { decisionHandler(.cancel); return }
-        if action.targetFrame == nil { webView.load(action.request); decisionHandler(.cancel); return }
+
+    func go(_ text: String) {
+        guard let url = typedURL(text) else {
+            fault = "HTTPS の URL を入力してください"
+            return
+        }
+        show(url)
+    }
+
+    private func show(_ url: URL) {
+        fault = ""
+        offer = nil
+        asked = url
+        web.load(URLRequest(url: url))
+    }
+
+    func again() {
+        fault = ""
+        if let url = page ?? asked { show(url) }
+    }
+
+    func hold(_ url: URL?) {
+        signed = false
+        offer = url
+    }
+
+    func find(_ text: String, backwards: Bool = false) {
+        guard !text.isEmpty else {
+            missing = false
+            return
+        }
+        let how = WKFindConfiguration()
+        how.backwards = backwards
+        how.wraps = true
+        web.find(text, configuration: how) { [weak self] result in self?.missing = !result.matchFound }
+    }
+
+    func quoted() async throws -> String {
+        guard let from = page else { return "" }
+        let text = try await web.evaluateJavaScript(words) as? String ?? ""
+        return page == from ? text : ""
+    }
+
+    func save(_ m: Mobile) {
+        guard let url = offer, !busy else { return }
+        let site = signed && sameSite(page, url)
+        busy = true
+        m.run { [self] in
+            defer { busy = false }
+            let target = m.profile
+            let config = URLSessionConfiguration.ephemeral
+            if site { for cookie in await cookies(url) { config.httpCookieStorage?.setCookie(cookie) } }
+            let session = URLSession(configuration: config, delegate: site ? NoRedirect() : nil, delegateQueue: nil)
+            defer { session.finishTasksAndInvalidate() }
+            let (file, response) = try await session.download(from: url)
+            guard (response as? HTTPURLResponse)?.statusCode == 200, response.url?.scheme == "https" else { throw Failure("ダウンロードできませんでした") }
+            guard m.profile == target, !m.locked else { return }
+            try keep(m, file, safeName(response.suggestedFilename ?? url.lastPathComponent))
+            offer = nil
+        }
+    }
+
+    private func cookies(_ url: URL) async -> [HTTPCookie] {
+        let host = url.host?.lowercased() ?? ""
+        let kept: [HTTPCookie] = await withCheckedContinuation { done in web.configuration.websiteDataStore.httpCookieStore.getAllCookies { done.resume(returning: $0) } }
+        return kept.filter { cookie in
+            let domain = cookie.domain.lowercased()
+            return host == domain || domain.hasPrefix(".") && (host.hasSuffix(domain) || host == String(domain.dropFirst()))
+        }
+    }
+
+    private func keep(_ m: Mobile, _ file: URL, _ name: String) throws {
+        let files = FileManager.default
+        let jobs = m.base.obj("jobs")
+        let key = "downloads.\(m.profile)"
+        guard !jobs.flag("ask"), let data = m.prefs.data(forKey: key) else {
+            let folder = try Folder.fresh()
+            let copy = folder.appendingPathComponent(name)
+            try files.moveItem(at: file, to: copy)
+            Share.open(m, copy) { kept in
+                Folder.remove(folder)
+                if kept { m.say("\(name) を保存しました") }
+            }
+            return
+        }
+        var stale = false
+        let root = try URL(resolvingBookmarkData: data, options: [], relativeTo: nil, bookmarkDataIsStale: &stale)
+        let open = root.startAccessingSecurityScopedResource()
+        defer { if open { root.stopAccessingSecurityScopedResource() } }
+        if stale { m.prefs.set(try root.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil), forKey: key) }
+        let sub = jobs.text("folder")
+        let folder = sub.isEmpty ? root : root.appendingPathComponent(sub, isDirectory: true)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        let whole = name as NSString
+        var place = folder.appendingPathComponent(name)
+        var count = 2
+        while files.fileExists(atPath: place.path) {
+            let next = "\(whole.deletingPathExtension) \(count)"
+            place = folder.appendingPathComponent(whole.pathExtension.isEmpty ? next : "\(next).\(whole.pathExtension)")
+            count += 1
+        }
+        try files.copyItem(at: file, to: place)
+        m.say("\(place.lastPathComponent) を保存しました")
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let url = action.request.url else { return decisionHandler(.cancel) }
+        if let frame = action.targetFrame, !frame.isMainFrame { return decisionHandler(url.scheme == "about" || webURL(url.absoluteString) != nil ? .allow : .cancel) }
+        guard webURL(url.absoluteString) != nil else { return decisionHandler(.cancel) }
+        if action.shouldPerformDownload {
+            hold(url)
+            return decisionHandler(.cancel)
+        }
+        if action.targetFrame == nil {
+            webView.load(action.request)
+            return decisionHandler(.cancel)
+        }
         decisionHandler(.allow)
     }
-    func webView(_ webView:WKWebView,didStartProvisionalNavigation navigation:WKNavigation!) { loading = true;host = "" }
-    func webView(_ webView:WKWebView,didFinish navigation:WKNavigation!) {
-        loading = false
-        address = webView.url?.absoluteString ?? ""
-        host = webView.url?.host?.lowercased() ?? ""
+
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        if response.canShowMIMEType { return decisionHandler(.allow) }
+        hold(response.response.url.flatMap { webURL($0.absoluteString) })
+        decisionHandler(.cancel)
     }
-    func webView(_ webView:WKWebView,didFail navigation:WKNavigation!,withError error:Error) { loading=false;status=error.localizedDescription }
-    func webView(_ webView:WKWebView,didFailProvisionalNavigation navigation:WKNavigation!,withError error:Error) { loading=false;status=error.localizedDescription }
-}
 
-private struct WebSurface:UIViewRepresentable {
-    let web:WKWebView
-    func makeUIView(context:Context)->WKWebView { web }
-    func updateUIView(_ view:WKWebView,context:Context) {}
-}
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed(error) }
 
-func sameDownloadOrigin(_ page:URL?,_ url:URL?) -> Bool {
-    guard let page,let url,page.scheme=="https",url.scheme=="https",page.user==nil,url.user==nil,
-          page.password==nil,url.password==nil,let host=page.host,!host.isEmpty else { return false }
-    return host.lowercased()==url.host?.lowercased() && (page.port ?? 443)==(url.port ?? 443)
-}
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { failed(error) }
 
-private final class DirectDownload:NSObject,URLSessionTaskDelegate {
-    func urlSession(_ session:URLSession, task:URLSessionTask, willPerformHTTPRedirection response:HTTPURLResponse,
-                    newRequest request:URLRequest, completionHandler:@escaping @Sendable (URLRequest?)->Void) {
-        completionHandler(nil)
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { webView.reload() }
+
+    private func failed(_ error: Error) {
+        let code = (error as NSError).code
+        if code != NSURLErrorCancelled && code != 102 { fault = error.localizedDescription }
     }
 }
 
-struct BrowserPane:View {
-    @State private var useLogin = false
-    @ObservedObject var m:Mobile
-    var initial = ""
-    var insert:((String)->Void)?
-    @StateObject private var reader = Reader()
-    @State private var busy = false
-    private var prefs:Record { m.home.record("jobs") }
-    private var canQuote:Bool {
-        let host = reader.host
-        if host.isEmpty { return false }
-        return prefs.flag(host == "slack.com" || host.hasSuffix(".slack.com") ? "slack" : "links")
-    }
+struct BrowserPage: View {
+    @ObservedObject var m: Mobile
+    @ObservedObject var window: Window
 
-    private func quote() async {
-        guard !busy,!m.locked,!reader.host.isEmpty, let url=reader.web.url, url.host?.lowercased()==reader.host else {return}
-        let target = m.profile
-        busy = true
-        defer {busy=false}
-        do {
-            let body = try await reader.web.evaluateJavaScript("(window.getSelection().toString() || document.body.innerText).slice(0,4000)") as? String ?? ""
-            guard target == m.profile, !m.locked, url==reader.web.url, !body.isEmpty else { return }
-            if let insert,canQuote {
-                insert("引用（"+reader.host+"）\n"+body)
-            } else if insert == nil && prefs.flag("browser") {
-                let values = ["source":"browser","app":reader.host,"title":reader.web.title ?? "","body":body]
-                let result = try await m.send("native",["action":"incoming","command":"capture","values":values],target:target)
-                reader.status = result.flag("changed") ? "最近の外部通知に追加しました" : "新しく一致するルールがありません"
-                if result.flag("changed") { m.refresh() }
+    var body: some View { Browser(m: m, window: window, browsing: window.browser) }
+}
+
+private struct Browser: View {
+    @ObservedObject var m: Mobile
+    let window: Window
+    @ObservedObject var browsing: Browsing
+    @State private var typing: String?
+    @State private var focus = Focus()
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        VStack(spacing: 0) {
+            bar
+            GeometryReader { place in
+                Rectangle().fill(C.primary).frame(width: place.size.width * browsing.progress)
+                    .opacity(browsing.loading ? 1 : 0)
+                    .animation(quint(0.2), value: browsing.progress)
             }
-        } catch { reader.status = error.localizedDescription }
-    }
-
-    private func save() async {
-        let target = m.profile
-        let raw = reader.address
-        guard !busy, !m.locked, let url = URL(string:raw),url.scheme=="https",url.user==nil,url.password==nil else {
-            reader.status = "保存するファイルの HTTPS URL を指定してください"
-            return
+            .frame(height: 2)
+            .accessibilityHidden(true)
+            if let url = browsing.offer { strip(url) }
+            if browsing.finding { FindBar(browsing: browsing) }
+            page
         }
-        busy=true
-        defer { busy=false }
-        do {
-            let config = URLSessionConfiguration.ephemeral
-            let authenticated = useLogin
-            useLogin = false
-            if authenticated {
-                guard sameDownloadOrigin(reader.web.url,url) else {throw Failure(message:"同じサイトのファイルを選んでください")}
-                let store = reader.web.configuration.websiteDataStore.httpCookieStore
-                let cookies:[HTTPCookie] = await withCheckedContinuation { result in
-                    store.getAllCookies { list in result.resume(returning:list) }
-                }
-                guard !m.locked,target == m.profile,sameDownloadOrigin(reader.web.url,url) else {return}
-                let host = url.host?.lowercased() ?? ""
-                for cookie in cookies {
-                    let domain = cookie.domain.lowercased()
-                    if host == domain || (domain.hasPrefix(".") && (host.hasSuffix(domain) || host == String(domain.dropFirst()))) {
-                        config.httpCookieStorage?.setCookie(cookie)
-                    }
-                }
-            }
-            let session = URLSession(configuration:config,delegate:authenticated ? DirectDownload() : nil,delegateQueue:nil)
-            defer {session.finishTasksAndInvalidate()}
-            let (file,response) = try await session.download(from:url)
-            guard (response as? HTTPURLResponse)?.statusCode == 200, response.url?.scheme == "https",
-                  !m.locked, target == m.profile else {throw Failure(message:"ダウンロードできません")}
-            let name = (response.suggestedFilename ?? url.lastPathComponent) as NSString
-            let safe = name.lastPathComponent
-            guard !safe.hasPrefix("."), !safe.isEmpty, !safe.contains("/") else { throw Failure(message:"ファイル名を確認してください") }
-            let data = m.prefs.data(forKey:"downloads."+target)
-            if prefs.flag("ask") || data == nil {
-                let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-                try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
-                let copy = folder.appendingPathComponent(safe)
-                try FileManager.default.moveItem(at:file,to:copy)
-                m.transfer = Transfer(file:copy)
-            } else if let data {
-                var stale = false
-                let base = try URL(resolvingBookmarkData:data,options:[],relativeTo:nil,bookmarkDataIsStale:&stale)
-                let scoped = base.startAccessingSecurityScopedResource()
-                defer {if scoped {base.stopAccessingSecurityScopedResource() }}
-                let format = DateFormatter()
-                format.locale = Locale(identifier:"en_US_POSIX")
-                format.dateFormat = "yyyy-MM-dd"
-                let parts = format.string(from:Date()).components(separatedBy:"-")
-                var sub = prefs.text("pattern").replacingOccurrences(of:"YYYY",with:parts[0]).replacingOccurrences(of:"MM",with:parts[1]).replacingOccurrences(of:"DD",with:parts[2])
-                sub = String(sub.filter { $0.isLetter || $0.isNumber || "-_".contains($0) }.prefix(60))
-                let dest = sub.isEmpty ? base : base.appendingPathComponent(sub)
-                try FileManager.default.createDirectory(at:dest,withIntermediateDirectories:true)
-                try FileManager.default.copyItem(at:file,to:dest.appendingPathComponent(safe))
-                reader.status = "保存しました　"+safe
-            }
-        } catch {reader.status=error.localizedDescription}
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("browser-page")
+        .onAppear { window.title = browsing.title }
+        .onChange(of: browsing.title) { window.title = $0 }
     }
 
-    var body:some View {
-        VStack(spacing:8) {
-            if reader.loading { ProgressView().progressViewStyle(.linear) }
-            if reader.host.isEmpty && !reader.loading {
-                Text("HTTPS の URL を入力して開きます。ファイルの URL を入力して保存することもできます。").font(.footnote).padding()
+    private var bar: some View {
+        HStack(spacing: s(0.5)) {
+            Btn(icon: "arrow-left", fill: .ghost, size: .s, tip: "戻る", tag: "browser-back", enabled: browsing.back) { browsing.web.goBack() }
+            Btn(icon: "arrow-right", fill: .ghost, size: .s, tip: "進む", tag: "browser-forward", enabled: browsing.forward) { browsing.web.goForward() }
+            if browsing.loading {
+                Btn(icon: "x", fill: .ghost, size: .s, tip: "読み込みを止める", tag: "browser-stop") { browsing.web.stopLoading() }
+            } else {
+                Btn(icon: "rotate-cw", fill: .ghost, size: .s, tip: "読み込み直す", tag: "browser-reload", enabled: browsing.page != nil || !browsing.fault.isEmpty) { browsing.again() }
             }
-            WebSurface(web:reader.web)
-            if insert == nil && !reader.loading && sameDownloadOrigin(reader.web.url,URL(string:reader.address)) {
-                Toggle("今回の保存にこのサイトのログインを使う",isOn:$useLogin).font(.footnote).padding(.horizontal)
-            }
-            if !reader.status.isEmpty {Text(reader.status).font(.footnote)}
-            HStack {
-                Button("戻る") {reader.web.goBack()}.disabled(!reader.web.canGoBack)
-                Button("進む") {reader.web.goForward()}.disabled(!reader.web.canGoForward)
-                Spacer()
-                if insert != nil {
-                    Button("選択範囲か本文を引用") { Task {await quote()} }.disabled(!canQuote || busy)
-                } else {
-                    if prefs.flag("browser") {Button("通知に取込") {Task {await quote()}}.disabled(busy || reader.host.isEmpty)}
-                    Button("保存") {Task {await save()}}.disabled(busy)
+            Entry(
+                typing ?? browsing.page?.absoluteString ?? "", hint: "URL を入力、または検索", tip: "URL", tag: "browser-url", small: true, focus: focus, all: true,
+                kind: .webSearch, action: .go, leave: { typing = nil },
+                done: {
+                    if let text = typing, !text.isEmpty { browsing.go(text) }
+                    focus.leave()
                 }
-            }.padding(.horizontal)
-            HStack {
-                TextField("HTTPS URL",text:$reader.address).keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
-                    .textFieldStyle(.roundedBorder).onSubmit {reader.open()}
-                Button("開く") {reader.open()}.buttonStyle(.borderedProminent)
-            }.padding(.horizontal).padding(.bottom,10)
-        }.onAppear {
-            if reader.address.isEmpty { reader.address = initial.split(whereSeparator:{$0.isWhitespace}).first(where:{$0.hasPrefix("https://")}).map(String.init) ?? "" }
-        }.onChange(of:reader.address) { _ in useLogin = false }
-        .onChange(of:reader.loading) { _ in useLogin = false }
-        .onDisappear { reader.web.stopLoading() }
+            ) { typing = $0 }
+            .padding(.horizontal, s(1))
+            Btn(icon: "external-link", fill: .ghost, size: .s, tip: "ブラウザで開く", tag: "browser-external", enabled: browsing.page != nil) {
+                if let url = browsing.page { m.browse(url.absoluteString) }
+            }
+            Btn(icon: "ellipsis", fill: .ghost, size: .s, tip: "操作", tag: "browser-menu", enabled: browsing.page != nil, place: { m.layers.menu($0, choices) })
+        }
+        .padding(.horizontal, s(2))
+        .frame(height: u(36))
+    }
+
+    private var choices: [Choice] {
+        let jobs = m.base.obj("jobs")
+        let host = browsing.host
+        var made = [
+            Choice("ページ内を検索", "search") { browsing.finding = true },
+            Choice("URL をコピー", "copy") { m.copy(browsing.page?.absoluteString ?? "", "コピーしました") },
+            Choice("保存", "file-down") { browsing.hold(browsing.page) },
+        ]
+        if jobs.flag(host == "slack.com" || host.hasSuffix(".slack.com") ? "slack" : "links") {
+            made.append(Choice("チャットに引用", "text-quote", menu: m.shell.rows("bots").map { bot in Choice(bot.text("name"), "", face: bot) { quote(bot.selfID) } }))
+        }
+        if jobs.flag("browser") { made.append(Choice("通知に取り込む", "bell-ring") { capture() }) }
+        return made
+    }
+
+    private func quote(_ bot: String) {
+        let host = browsing.host
+        m.run {
+            let text = try await browsing.quoted()
+            guard !text.isEmpty else { return }
+            let key = Talk.draftKey(bot, "")
+            m.drafts[key] = [m.drafts[key], "引用（\(host)）\n\(text)"].filter { !$0.isEmpty }.joined(separator: "\n") + "\n"
+            window.go(Place("bot", bot))
+        }
+    }
+
+    private func capture() {
+        let host = browsing.host
+        let title = browsing.title
+        m.run {
+            let text = try await browsing.quoted()
+            guard !text.isEmpty else { return }
+            let kept = try await m.capture("browser", host, title, text)
+            m.say(kept ? "通知に追加しました" : "一致するルールはありません")
+            if kept { try await m.load() }
+        }
+    }
+
+    private func strip(_ url: URL) -> some View {
+        HStack(spacing: s(2)) {
+            Icon("file-down", size: rem(0.875), tint: C.mutedText)
+            Txt(url.lastPathComponent.isEmpty || url.lastPathComponent == "/" ? url.host ?? "" : url.lastPathComponent, size: Size.XS, lines: 1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if sameSite(browsing.page, url) { Chip("ログインを使う", browsing.signed, tag: "download-signed") { browsing.signed.toggle() } }
+            Btn("保存", fill: .primary, size: .s, tag: "download-save", busy: browsing.busy) { browsing.save(m) }
+            RemoveX("閉じる", tag: "download-close") { browsing.offer = nil }
+        }
+        .padding(.horizontal, s(3)).padding(.vertical, s(1))
+        .bottomLine()
+    }
+
+    @ViewBuilder private var page: some View {
+        if !browsing.fault.isEmpty {
+            VStack(spacing: s(2)) {
+                Txt(browsing.fault, color: C.danger, align: .center)
+                Btn("もう一度開く", "rotate-cw", fill: .ghost, size: .s, tag: "browser-retry") { browsing.again() }
+            }
+            .padding(s(4))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if browsing.page == nil && !browsing.loading {
+            Icon("globe", size: u(32), tint: C.mutedText).frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle()).onTapGesture { focus.request() }
+        } else { Surface(web: browsing.web).frame(maxWidth: .infinity, maxHeight: .infinity).clipped() }
+    }
+}
+
+private struct FindBar: View {
+    @ObservedObject var browsing: Browsing
+    @State private var text = ""
+    @State private var focus = Focus()
+
+    var body: some View {
+        HStack(spacing: s(0.5)) {
+            Entry(text, hint: "ページ内を検索", tag: "browser-find", icon: "search", small: true, focus: focus, action: .search, done: { browsing.find(text) }) {
+                text = $0
+                browsing.find($0)
+            }
+            .padding(.trailing, s(1))
+            if browsing.missing { Txt("見つかりません", size: Size.XS, color: C.danger) }
+            Btn(icon: "chevron-up", fill: .ghost, size: .s, tip: "前を検索", tag: "browser-find-previous") { browsing.find(text, backwards: true) }
+            Btn(icon: "chevron-down", fill: .ghost, size: .s, tip: "次を検索", tag: "browser-find-next") { browsing.find(text) }
+            Btn(icon: "x", fill: .ghost, size: .s, tip: "閉じる", tag: "browser-find-close") {
+                browsing.find("")
+                browsing.finding = false
+            }
+        }
+        .padding(.horizontal, s(2))
+        .frame(height: u(36))
+        .bottomLine()
+        .onAppear { focus.request() }
+    }
+}
+
+private struct Surface: UIViewRepresentable {
+    let web: WKWebView
+
+    func makeUIView(context: Context) -> UIView {
+        let holder = UIView()
+        updateUIView(holder, context: context)
+        return holder
+    }
+
+    func updateUIView(_ holder: UIView, context: Context) {
+        guard web.superview !== holder else { return }
+        web.removeFromSuperview()
+        web.frame = holder.bounds
+        web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        holder.addSubview(web)
     }
 }

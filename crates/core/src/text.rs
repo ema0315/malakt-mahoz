@@ -28,6 +28,13 @@ pub fn decode_utf8(bytes: &[u8]) -> crate::Result<&str> {
     std::str::from_utf8(bytes).map_err(|_| crate::Error::Invalid("UTF-8 ではないデータです".into()))
 }
 
+pub fn split_list(text: &str) -> Vec<String> {
+    text.split(['、', ',', '，'])
+        .map(|item| item.trim().to_owned())
+        .filter(|item| !item.is_empty())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -61,5 +68,13 @@ mod tests {
     #[test]
     fn non_utf8_is_rejected() {
         assert!(decode_utf8(&[0x82, 0xA0]).is_err());
+    }
+
+    #[test]
+    fn a_typed_list_splits_at_every_kind_of_comma() {
+        assert_eq!(
+            split_list("q7xk2m、 t4hz9w,b8n，c5dr "),
+            ["q7xk2m", "t4hz9w", "b8n", "c5dr"]
+        );
     }
 }

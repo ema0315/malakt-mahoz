@@ -180,6 +180,8 @@ fn opener(id: &'static str, text: String, cx: &mut Context<MainView>) -> Statefu
     row()
         .id(id)
         .w(CONTROL_WIDTH)
+        .min_w_0()
+        .max_w_full()
         .h_8()
         .px_3()
         .gap_2()
@@ -206,6 +208,8 @@ fn pref_chips<T: Copy + PartialEq + 'static, const N: usize>(
     on_pick: fn(&mut MainView, T, &mut Context<MainView>),
 ) -> Div {
     row()
+        .flex_wrap()
+        .justify_end()
         .gap_1()
         .children(choices.into_iter().enumerate().map(|(ix, (label, value))| {
             chip((id, ix), label, now == value, cx)
@@ -328,7 +332,11 @@ impl MainView {
             }
             SettingKey::TimeBasis => row()
                 .gap_1()
-                .child(self.basis_button("settings-time-basis", None, cx))
+                .child(
+                    div()
+                        .min_w_0()
+                        .child(self.basis_button("settings-time-basis", None, cx)),
+                )
                 .child(reset("time-basis-reset", false).placeholder())
                 .into_any_element(),
             SettingKey::StatsPeriod => {

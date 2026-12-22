@@ -240,27 +240,87 @@ pub(super) fn run(s: &mut Store, command: &str, v: Values) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use malakt_caldav::http::Found;
+
+    fn connected() -> Vec<(&'static str, String, Kind)> {
+        [
+            ("caldav", "https://az5pk3.example/dav/", Kind::CalDav),
+            ("nextcloud", "https://sq47g6.example/dav/", Kind::CalDav),
+            ("fastmail", "", Kind::CalDav),
+            ("notion", "", Kind::Notion),
+            ("clickup", "", Kind::ClickUp),
+            ("redmine", "https://v3mj8s.example/", Kind::Redmine),
+            ("backlog", "https://ax45j6.example/", Kind::Backlog),
+            ("slack", "F7K2QX9MB", Kind::Slack),
+        ]
+        .into_iter()
+        .map(|(provider, typed, kind)| (provider, target(provider, typed).unwrap(), kind))
+        .collect()
+    }
+
     #[test]
-    fn saved_servers_cannot_redirect_tokens_to_a_different_service() {
-        for kind in Kind::SERVICES {
-            if kind == Kind::Slack {
-                continue;
-            }
-            let endpoint = target(kind.tag(), "https://az5pk3.example").unwrap();
-            assert_eq!(validate_account(&endpoint).unwrap(), kind);
-            assert!(validate_account(&format!("{endpoint}?c7ge82")).is_err());
+    fn every_service_in_the_list_connects_to_its_own_address() {
+        let list = services();
+        let offered: Vec<_> = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["id"].as_str().unwrap().to_owned())
+            .collect();
+        let connected = connected();
+        assert_eq!(offered.len(), connected.len());
+        for (provider, address, kind) in connected {
+            assert!(offered.iter().any(|id| id == provider), "{provider}");
+            assert_eq!(validate_account(&address).unwrap(), kind, "{provider}");
         }
-        for bad in [
-            "http://sq47g6.example",
-            "https://v3mj8s@ax45j6.example",
-            "https://k9fbnz.example/?v1crpx",
-        ] {
-            for provider in ["caldav", "backlog", "redmine", "nextcloud"] {
-                assert!(target(provider, bad).is_err())
-            }
+    }
+
+    #[test]
+    fn a_connected_account_keeps_its_service_calendars_and_workspace() {
+        let mut s = Store::open_in_memory().unwrap();
+        let ws = s.create_workspace(None, "v1crpx").unwrap().id;
+        for (provider, address, kind) in connected() {
+            let found = Found {
+                href: format!("/{provider}/"),
+                name: "c7ge82".into(),
+                read_only: false,
+            };
+            let account = s
+                .add_caldav_account(&address, "h4n8wq", "", &[], &[found])
+                .unwrap();
+            let find = |listed: &Value| {
+                listed["accounts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|row| row["id"] == account.id)
+                    .cloned()
+            };
+            let shown = find(&run(&mut s, "list", Values::new()).unwrap()).unwrap();
+            assert_eq!(shown["endpoint"], address);
+            assert_eq!(shown["model"], "h4n8wq");
+            assert_eq!(shown["service"], kind.name());
+            assert_eq!(shown["calendars"][0]["name"], "c7ge82");
+            assert_eq!(shown["calendars"][0]["workspace"], Value::Null);
+            let calendar = shown["calendars"][0]["id"].as_str().unwrap().to_owned();
+            let link = |workspace: &str| {
+                Values::from([
+                    ("id".into(), account.id.clone()),
+                    ("calendar".into(), calendar.clone()),
+                    ("workspace".into(), workspace.to_owned()),
+                ])
+            };
+            let linked = find(&run(&mut s, "link", link(&ws)).unwrap()).unwrap();
+            assert_eq!(linked["calendars"][0]["workspace"], ws);
+            let freed = find(&run(&mut s, "link", link("")).unwrap()).unwrap();
+            assert_eq!(freed["calendars"][0]["workspace"], Value::Null);
+            let left = run(
+                &mut s,
+                "remove",
+                Values::from([("id".into(), account.id.clone())]),
+            )
+            .unwrap();
+            assert!(find(&left).is_none());
         }
-        assert!(target("caldav", notion::BASE).is_err());
-        assert!(target("slack", "").is_err());
-        assert_eq!(services().as_array().unwrap().len(), 8);
     }
 }

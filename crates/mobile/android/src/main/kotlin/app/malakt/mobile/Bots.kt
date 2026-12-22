@@ -1,0 +1,300 @@
+package app.malakt.mobile
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import org.json.JSONObject
+
+@Composable
+fun BotsEditor(m: Mobile, about: String) {
+    var open by rememberSaveable { mutableStateOf(about) }
+    var fresh by remember { mutableStateOf("") }
+    val blur = LocalFocusManager.current
+    val rows = view(m, screen("bots"))?.rows("rows") ?: return
+    Stack(Modifier.fillMaxWidth()) {
+        Btn(icon = "plus", modifier = Modifier.align(Alignment.End), fill = Fill.Ghost, size = Big.S, tip = "bot を追加", tag = "bot-add") {
+            blur.clearFocus()
+            m.act("make", "kind" to "bot") {
+                open = it.text("id")
+                fresh = open
+            }
+        }
+        Column(Modifier.fillMaxWidth().panel(Color.Transparent, C.border, Round.md)) {
+            rows.forEachIndexed { index, bot ->
+                val id = bot.text("id")
+                key(id) { BotRow(m, bot, index == 0, rows.size < 2, open == id, fresh == id) { open = if (open == id) "" else id } }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BotRow(m: Mobile, bot: JSONObject, first: Boolean, single: Boolean, open: Boolean, fresh: Boolean, turn: () -> Unit) {
+    val id = bot.text("id")
+    Folding("bot-row:$id", first, open, turn, {
+        Face(bot.with("main" to false), u(24))
+        if (open) Typed(bot.text("name"), Modifier.weight(1f), tip = "bot の名前", tag = "bot-name-input", start = fresh, all = true, must = true) {
+            m.act("rename_bot", "id" to id, "text" to it)
+        }
+        else Txt(bot.text("name"), Modifier.weight(1f), lines = 1)
+    }, {
+        if (bot.optBoolean("main")) Box(Modifier.size(rem(1.25f)).semantics { contentDescription = "メイン" }, contentAlignment = Alignment.Center) { MainStar(rem(.875f)) }
+        else if (open) Btn(icon = "star", fill = Fill.Ghost, size = Big.XS, tip = "メインにする", tag = "bot-main:$id", tint = C.mutedText) { m.act("main_bot", "id" to id) }
+        if (open && !single) Btn(icon = "trash", fill = Fill.Ghost, size = Big.XS, tip = "削除", tag = "bot-delete:$id") {
+            turn()
+            m.drop("bot", id, bot.text("name"))
+        }
+    }) { BotBody(m, id) }
+}
+
+@Composable
+private fun Titled(name: String, content: @Composable ColumnScope.() -> Unit) = Stack(Modifier.fillMaxWidth(), s(1)) {
+    Quiet(name)
+    content()
+}
+
+@Composable
+private fun Option(on: Boolean, tip: String, tag: String, width: Dp = u(40), run: () -> Unit, content: @Composable BoxScope.() -> Unit) = Box(
+    Modifier.size(width, u(40)).press(tag, tip, active = C.secondaryHover, corner = Round.md, run = run)
+        .border(1.dp, if (on) C.foreground else Color.Transparent, RoundedCornerShape(Round.md)).semantics { selected = on },
+    contentAlignment = Alignment.Center, content = content,
+)
+
+@Composable
+private fun BotBody(m: Mobile, id: String) {
+    val bot = view(m, screen("bot", "id" to id)) ?: return
+    Stack(Modifier.fillMaxWidth(), s(3)) {
+        Titled("インストラクション") {
+            val row = bot.obj("instructions")
+            Typed(row.text("value"), tip = row.text("name"), tag = "bot-instructions", lines = 6, small = false) { m.put(row, it) }
+        }
+        Titled("アイコン") { Emblem(m, id, bot) }
+        Titled("背景") {
+            Backings(m, bot.rows("backdrops"))
+            Wrap(gap = s(1)) {
+                for (row in bot.rows("effects")) Option(row.optBoolean("on"), row.text("name"), "bot-effect:${row.text("icon")}", run = { m.act(row.obj("act")) }) {
+                    Icon(row.text("icon"), size = u(20))
+                }
+            }
+            Shades(m, bot.grid("shadows"))
+        }
+        Titled("吹き出し") { for (side in bot.rows("bubbles")) Balloons(m, side) }
+        Titled("AI") { Mind(m, m.talk(id), bot.text("model"), bot.optJSONObject("agent")) }
+        Titled("毎日の声かけ") {
+            val row = bot.obj("checkIn")
+            MenuFace(row, "bot-check-in") { m.setMenu(it, row.rows("menu")) {} }
+        }
+        val facts = bot.rows("memories")
+        if (facts.isNotEmpty()) Titled("覚えたこと") {
+            facts.forEachIndexed { index, fact ->
+                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(1)), Alignment.Top) {
+                    Txt(fact.text("text"), Modifier.weight(1f))
+                    RemoveX("忘れる", "bot-forget:$index") { m.act(fact.obj("act")) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Emblem(m: Mobile, id: String, bot: JSONObject) {
+    val face = bot.obj("face")
+    val icon = bot.text("icon")
+    val color = bot.text("color")
+    val keep = { next: String, tint: String -> m.act("bot_icon", "id" to id, "icon" to next.ifEmpty { null }, "color" to tint.ifEmpty { null }); Unit }
+    Beside(u(68), s(3), u(140), label = {
+        Box(
+            Modifier.size(u(68)).press("bot-icon", "アイコンを変える", base = C.background, active = C.secondaryHover, corner = Round.md) {
+                m.iconDialog("「${face.text("name")}」のアイコン", icon.ifEmpty { face.text("icon") }, color, keep)
+            }.border(1.dp, C.border, RoundedCornerShape(Round.md)),
+            contentAlignment = Alignment.Center,
+        ) { Face(face.with("main" to false), u(56)) }
+    }) {
+        Wrap(gap = s(1)) {
+            Option(color.isEmpty(), "標準", "bot-color:標準", run = { keep(icon, "") }) { Box(Modifier.size(u(24)).clip(CircleShape).background(C.foreground)) }
+            for ((name, code) in palette) Option(color == name, name, "bot-color:$name", run = { keep(icon, name) }) {
+                Box(Modifier.size(u(24)).clip(CircleShape).background(hex(code)))
+            }
+        }
+    }
+}
+
+@Composable
+private fun Backings(m: Mobile, rows: List<JSONObject>) = Wrap(gap = s(1)) {
+    rows.forEachIndexed { index, row ->
+        Option(row.optBoolean("on"), row.text("name"), "bot-backdrop:$index", u(64), { m.act(row.obj("act")) }) {
+            val shape = RoundedCornerShape(u(4))
+            Box(Modifier.size(u(58), u(34)).clip(shape).background(C.background).border(1.dp, C.border, shape), contentAlignment = Alignment.Center) {
+                row.optJSONObject("look")?.let { Scene(it, Modifier.fillMaxSize()) }
+                if (row.text("picture").isNotEmpty()) Icon(row.text("picture"), size = u(58))
+            }
+        }
+    }
+}
+
+private fun opposite(code: String): Color {
+    val value = code.drop(1).toIntOrNull(16) ?: 0
+    val parts = listOf(value shr 16 and 255, value shr 8 and 255, value and 255)
+    return if (parts.max() + parts.min() > 255) Color.Black else Color.White
+}
+
+@Composable
+private fun Shades(m: Mobile, groups: List<List<JSONObject>>) {
+    if (groups.isEmpty()) return
+    val chosen = { look: String -> groups.flatten().firstOrNull { it.text("look") == look && it.optBoolean("on") } ?: JSONObject() }
+    val ink = chosen("ink").text("value")
+    val shade = chosen("shade").text("value")
+    val around = if (ink.isEmpty()) C.background else opposite(ink)
+    val letter = if (ink.isEmpty()) C.foreground else hex(ink)
+    val cast = if (shade.isEmpty()) around else hex(shade)
+    val alpha = chosen("alpha").optDouble("value", 1.0).toFloat()
+    val width = chosen("width").optDouble("value", 1.5)
+    val blur = chosen("blur").optDouble("value", 1.5)
+    Stack(gap = s(1)) {
+        for (group in groups) Wrap(gap = s(1)) {
+            group.forEachIndexed { index, row ->
+                val look = row.text("look")
+                val own = row.text("value")
+                val value = row.optDouble("value", 0.0)
+                Option(row.optBoolean("on"), row.text("name"), "bot-$look:$index", run = { m.act(row.obj("act")) }) {
+                    when (look) {
+                        "ink" -> Glyph(if (own.isEmpty()) C.foreground else hex(own), halo(if (own.isEmpty()) C.background else opposite(own), width, blur), Color(0xff808080))
+                        "shade" -> Box(Modifier.size(u(24)).clip(CircleShape).background(if (own.isEmpty()) around else hex(own)).border(1.dp, C.border, CircleShape))
+                        "alpha" -> Glyph(letter, halo(cast.copy(alpha = value.toFloat()), width, blur), letter)
+                        "width" -> Glyph(letter, halo(cast.copy(alpha = alpha), value, blur), letter)
+                        else -> Glyph(letter, halo(cast.copy(alpha = alpha), width, value), letter)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Glyph(ink: Color, halo: Shadow, ground: Color) = Box(
+    Modifier.size(u(28)).clip(RoundedCornerShape(u(4))).background(ground), contentAlignment = Alignment.Center,
+) { CompositionLocalProvider(LocalHalo provides halo) { Txt("A", size = Size.BASE, color = ink) } }
+
+private fun contrast(one: Color, other: Color): Float {
+    val pair = listOf(one.luminance(), other.luminance()).sorted()
+    return (pair[1] + .05f) / (pair[0] + .05f)
+}
+
+private fun inkOn(fill: Color): Color {
+    val best = { one: Color, other: Color -> if (contrast(fill, one) >= contrast(fill, other)) one else other }
+    val themed = best(C.foreground, C.background)
+    return if (contrast(fill, themed) >= 4.5f) themed else best(Color.Black, Color.White)
+}
+
+@Composable
+private fun Balloons(m: Mobile, side: JSONObject) {
+    val me = side.optBoolean("me")
+    val name = side.text("name")
+    Row(horizontalArrangement = Arrangement.spacedBy(s(1))) {
+        Box(Modifier.padding(top = u(6)).size(u(28)).semantics { contentDescription = name }, contentAlignment = Alignment.Center) {
+            Icon(side.text("icon"), size = u(18), tint = C.mutedText)
+        }
+        Wrap(gap = s(1)) {
+            side.rows("rows").forEachIndexed { index, row ->
+                val act = row.optJSONObject("act")
+                if (act != null) Option(row.optBoolean("on"), name, "bot-bubble-${if (me) "me" else "bot"}:$index", run = { m.act(act) }) { Balloon(row, me) }
+                else Box(Modifier.size(u(40)).border(1.dp, C.foreground, RoundedCornerShape(Round.md)), contentAlignment = Alignment.Center) { Balloon(row, me) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Balloon(row: JSONObject, me: Boolean) {
+    val own = if (Look.dark && row.has("dark")) row.text("dark") else row.text("fill")
+    val fill = if (own.isEmpty()) (if (me) C.primary else C.secondary) else hex(own)
+    val ink = if (own.isEmpty()) (if (me) C.primaryText else C.foreground) else inkOn(fill)
+    Column(
+        Modifier.size(u(30), u(20)).panel(fill, C.border, u(9)).padding(horizontal = u(6)), Arrangement.spacedBy(u(3), Alignment.CenterVertically),
+    ) {
+        Box(Modifier.size(u(16), u(2)).clip(CircleShape).background(ink))
+        Box(Modifier.size(u(10), u(2)).clip(CircleShape).background(ink))
+    }
+}
+
+@Composable
+private fun Mind(m: Mobile, talk: Talk, kept: String, agent: JSONObject?) {
+    val seat = Seat(m, talk, kept)
+    val served = seat.served()
+    val list = m.listed(served.own)
+    val rows = m.depths(served)
+    val agentic = served.kind in agents
+    LaunchedEffect(served.id) { m.listModels(served.own) }
+    Stack(Modifier.fillMaxWidth(), s(1)) {
+        Wrap {
+            Btn(served.name, size = Big.S, tip = "サービス", tag = "bot-service", more = true, place = { at ->
+                m.layers.popup(at) { layer ->
+                    ServicePick(m, served.id) {
+                        m.layers.close(layer)
+                        seat.service(it)
+                    }
+                }
+            }) {}
+            Btn(m.modelName(served.own, served.model), size = Big.S, tip = "モデル", tag = "bot-model", more = true, place = { at ->
+                m.layers.popup(at) { layer ->
+                    ModelPick(m, served.own, served.model) {
+                        m.layers.close(layer)
+                        seat.model(it)
+                    }
+                }
+            }) {}
+            if (rows.isNotEmpty()) Btn(rows.firstOrNull { it.first == served.effort }?.second ?: "標準", size = Big.S, tip = "考える深さ", tag = "bot-effort", more = true, place = { at ->
+                m.layers.menu(at, rows.map { (id, label) -> Choice(label, checked = id == served.effort) { seat.effort(id) } })
+            }) {}
+            if (agentic) Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.S, tip = "モデル一覧を更新", tag = "bot-models", busy = list?.busy == true) { m.listModels(served.own, true) }
+        }
+        if (agentic && !list?.fault.isNullOrEmpty()) Txt(list!!.fault, size = Size.XS, color = C.danger)
+        if (agent != null) Box(Modifier.padding(top = s(1))) { AutoField(m, agent, "bot-agent") }
+    }
+}
+
+@Composable
+fun PeopleEditor(m: Mobile) {
+    val rows = view(m, screen("people"))?.rows("rows") ?: return
+    val blur = LocalFocusManager.current
+    Stack(Modifier.fillMaxWidth(), s(3)) {
+        Stack(Modifier.fillMaxWidth(), s(1)) { for (person in rows) key(person.text("id")) { PersonRow(m, person) } }
+        Btn("担当者を追加", "plus", tag = "person-add") {
+            blur.clearFocus()
+            m.act("make", "kind" to "person") { m.naming = it.text("id") }
+        }
+    }
+}
+
+@Composable
+private fun PersonRow(m: Mobile, person: JSONObject) {
+    val id = person.text("id")
+    val name = person.text("name")
+    Line(Modifier.fillMaxWidth()) {
+        Box(
+            Modifier.weight(1f).press("person:$id", active = C.muted, corner = Round.md) { m.naming = id }.heightIn(min = u(34)).padding(horizontal = s(2)),
+            contentAlignment = Alignment.CenterStart,
+        ) { Name(m, id, name, Modifier.fillMaxWidth()) { m.act("rename_person", "id" to id, "text" to it) } }
+        if (person.optBoolean("self")) Txt("自分", size = Size.XS, color = C.primary, lines = 1)
+        person.optJSONObject("scope")?.let { scope ->
+            Btn(icon = scope.text("icon"), fill = Fill.Ghost, size = Big.XS, tip = scope.text("text"), tag = "person-scope:$id", place = { m.setMenu(it, scope.rows("menu")) {} }) {}
+        }
+        Btn("削除", fill = Fill.Ghost, size = Big.XS, tag = "person-delete:$id") { m.drop("person", id, name) }
+    }
+}

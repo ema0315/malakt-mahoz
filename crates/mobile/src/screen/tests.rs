@@ -1,0 +1,656 @@
+use malakt_core::{Role, Status, Store, TaskDraft};
+use serde_json::{json, Value};
+
+use super::View;
+use crate::act::Act;
+
+fn store() -> Store {
+    let mut s = Store::open_in_memory().unwrap();
+    s.ensure_self().unwrap();
+    s
+}
+
+fn see(s: &mut Store, view: Value) -> Value {
+    serde_json::from_value::<View>(view)
+        .unwrap()
+        .read(s)
+        .unwrap()
+}
+
+fn act(s: &mut Store, act: Value) -> Value {
+    serde_json::from_value::<Act>(act).unwrap().run(s).unwrap()
+}
+
+fn texts(rows: &Value, key: &str) -> Vec<String> {
+    rows.as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row[key].as_str().unwrap_or_default().to_owned())
+        .collect()
+}
+
+#[test]
+fn the_shell_lists_workspaces_under_their_parents_with_the_bots() {
+    let mut s = store();
+    let top = s.create_workspace(None, "q7xk2m").unwrap();
+    let below = s.create_workspace(Some(&top.id), "t4hz9w").unwrap();
+    let bot = s.create_ai_bot("b8nq3v", "").unwrap();
+    let shell = see(&mut s, json!({"view":"shell"}));
+    assert_eq!(texts(&shell["workspaces"], "name"), ["q7xk2m", "t4hz9w"]);
+    assert_eq!(shell["workspaces"][0]["children"], true);
+    assert_eq!(shell["workspaces"][1]["depth"], 1);
+    assert_eq!(shell["workspaces"][1]["parent"], json!(top.id));
+    assert_eq!(shell["workspaces"][1]["id"], json!(below.id));
+    assert!(texts(&shell["bots"], "id").contains(&bot.id));
+    assert_eq!(shell["main"], json!(s.main_ai_bot().unwrap().id));
+}
+
+#[test]
+fn home_shows_the_near_due_dates_and_the_top_workspaces() {
+    let mut s = store();
+    let space = s.create_workspace(None, "q7xk2m").unwrap();
+    s.create_workspace(Some(&space.id), "t4hz9w").unwrap();
+    let today = malakt_core::view::now()[..10].to_owned();
+    let mut draft = TaskDraft::titled("吾輩は猫である。");
+    draft.due = Some(today);
+    let near = s.create_task(Some(&space.id), &draft).unwrap();
+    s.add_task_in(None, "名前はまだ無い。").unwrap();
+    let home = see(&mut s, json!({"view":"home"}));
+    assert_eq!(texts(&home["due"], "id"), [near.id]);
+    assert_eq!(home["due"][0]["due"]["tone"], "primary");
+    assert_eq!(home["due"][0]["status"]["icon"], "circle");
+    assert_eq!(texts(&home["spaces"], "name"), ["q7xk2m"]);
+}
+
+#[test]
+fn a_task_added_from_the_list_opens_in_its_tab() {
+    let mut s = store();
+    let space = s.create_workspace(None, "q7xk2m").unwrap();
+    let made = act(
+        &mut s,
+        json!({"act":"add_task","scope":space.id,"title":"吾輩は猫である。"}),
+    );
+    let list = see(
+        &mut s,
+        json!({"view":"list","scope":space.id,"tab":made["tab"]}),
+    );
+    assert_eq!(texts(&list["rows"], "title"), ["吾輩は猫である。"]);
+    assert_eq!(list["rows"][0]["id"], made["id"]);
+    let found = see(
+        &mut s,
+        json!({"view":"list","scope":space.id,"tab":made["tab"],"q":"猫"}),
+    );
+    assert_eq!(found["rows"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn every_field_of_a_task_is_saved_from_its_page() {
+    let mut s = store();
+    let space = s.create_workspace(None, "q7xk2m").unwrap();
+    let id = s
+        .add_task_in(Some(&space.id), "吾輩は猫である。")
+        .unwrap()
+        .id;
+    let person = s.create_person("t4hz9w", false).unwrap().id;
+    for change in [
+        json!({"act":"title","id":id,"text":"名前はまだ無い。"}),
+        json!({"act":"description","id":id,"text":"書生という人間"}),
+        json!({"act":"priority","id":id,"value":1}),
+        json!({"act":"percent","id":id,"value":40}),
+        json!({"act":"date","id":id,"field":"start","value":"2031-04-02"}),
+        json!({"act":"date","id":id,"field":"due","value":"2031-04-05 18:00"}),
+        json!({"act":"estimate","id":id,"text":"2 時間"}),
+        json!({"act":"add_label","id":id,"text":"b8nq3v"}),
+        json!({"act":"add_label","id":id,"text":"c5drx9"}),
+        json!({"act":"remove_label","id":id,"text":"c5drx9"}),
+        json!({"act":"add_url","id":id,"text":"https://q7xk2m.example/t4hz9w"}),
+        json!({"act":"person","id":id,"person":person}),
+    ] {
+        act(&mut s, change);
+    }
+    let task = s.task(&id).unwrap();
+    assert_eq!(task.title, "名前はまだ無い。");
+    assert_eq!(task.description, "書生という人間");
+    assert_eq!((task.priority, task.percent), (1, 40));
+    assert_eq!(task.start.as_deref(), Some("2031-04-02"));
+    assert_eq!(task.due.as_deref(), Some("2031-04-05 18:00"));
+    assert_eq!(task.estimate.unwrap().total_ms(), 2 * 60 * 60 * 1000);
+    assert_eq!(task.categories, ["b8nq3v"]);
+    assert_eq!(task.urls, ["https://q7xk2m.example/t4hz9w"]);
+    assert_eq!(task.assignee_ids, [person]);
+    let sheet = see(&mut s, json!({"view":"task","id":id}));
+    assert_eq!(sheet["title"], "名前はまだ無い。");
+    assert_eq!(sheet["description"], "書生という人間");
+}
+
+#[test]
+fn a_status_change_tells_what_happened_and_can_be_taken_back() {
+    let mut s = store();
+    let id = s.add_task_in(None, "吾輩は猫である。").unwrap().id;
+    let done = act(&mut s, json!({"act":"status","id":id,"status":"completed"}));
+    assert_eq!(done["notice"], "状態を「完了」にしました。");
+    assert_eq!(done["undo"], true);
+    assert_eq!(s.task(&id).unwrap().status, Status::Completed);
+    assert_eq!(act(&mut s, json!({"act":"undo"}))["undone"], true);
+    assert_eq!(s.task(&id).unwrap().status, Status::NeedsAction);
+}
+
+#[test]
+fn comments_are_written_pinned_and_resolved_on_the_task() {
+    let mut s = store();
+    let id = s.add_task_in(None, "吾輩は猫である。").unwrap().id;
+    let review = act(
+        &mut s,
+        json!({"act":"comment","id":id,"body":"書生という人間","review":true}),
+    )["id"]
+        .clone();
+    let reply = act(
+        &mut s,
+        json!({"act":"comment","id":id,"body":"獰悪な種族","reply":review}),
+    )["id"]
+        .clone();
+    act(&mut s, json!({"act":"pin_comment","id":review,"on":true}));
+    act(
+        &mut s,
+        json!({"act":"edit_comment","id":reply,"text":"名前はまだ無い。"}),
+    );
+    let comments = s.comments(&id).unwrap();
+    let of = |id: &Value| comments.iter().find(|c| json!(c.id) == *id).unwrap();
+    assert!(of(&review).review && of(&review).pinned);
+    assert_eq!(of(&reply).body, "名前はまだ無い。");
+    assert_eq!(of(&reply).reply_to.as_deref(), review.as_str());
+    let sheet = see(&mut s, json!({"view":"task","id":id}));
+    assert_eq!(sheet["commentsText"], "（未解決のレビュー 1 件）");
+    act(
+        &mut s,
+        json!({"act":"resolve_comment","id":review,"on":true}),
+    );
+    act(&mut s, json!({"act":"delete_comment","id":reply}));
+    assert_eq!(s.comments(&id).unwrap().len(), 1);
+    act(
+        &mut s,
+        json!({"act":"comment","id":id,"body":"ニャーニャー","status":"in_process"}),
+    );
+    assert_eq!(s.task(&id).unwrap().status, Status::InProcess);
+}
+
+#[test]
+fn a_task_moves_between_workspaces_and_shows_in_the_linked_one() {
+    let mut s = store();
+    let from = s.create_workspace(None, "q7xk2m").unwrap().id;
+    let to = s.create_workspace(None, "t4hz9w").unwrap().id;
+    let id = s.add_task_in(Some(&from), "吾輩は猫である。").unwrap().id;
+    let moved = act(&mut s, json!({"act":"move","ids":[id],"workspace":to}));
+    assert_eq!(moved["notice"], "1 件を「t4hz9w」に移しました。");
+    let linkable = see(&mut s, json!({"view":"linkable","id":id}));
+    assert_eq!(texts(&linkable["rows"], "name"), ["q7xk2m"]);
+    act(&mut s, json!({"act":"link","id":id,"workspace":from}));
+    let task = s.task(&id).unwrap();
+    assert_eq!(task.workspace_id.as_deref(), Some(to.as_str()));
+    assert_eq!(task.linked_workspace_ids, std::slice::from_ref(&from));
+    let list = see(&mut s, json!({"view":"list","scope":from,"tab":"all"}));
+    assert_eq!(texts(&list["rows"], "id"), std::slice::from_ref(&id));
+    act(&mut s, json!({"act":"unlink","id":id,"workspace":from}));
+    assert!(s.task(&id).unwrap().linked_workspace_ids.is_empty());
+}
+
+#[test]
+fn several_tasks_change_and_leave_together() {
+    let mut s = store();
+    let ids = ["吾輩は猫である。", "名前はまだ無い。"].map(|t| s.add_task_in(None, t).unwrap().id);
+    for to in [
+        json!({"status":"in_process"}),
+        json!({"priority":5}),
+        json!({"due":"2031-04-05"}),
+        json!({"labels":{"add":true,"text":"q7xk2m、t4hz9w"}}),
+    ] {
+        let changed = act(&mut s, json!({"act":"bulk","ids":ids,"to":to}));
+        assert_eq!(changed["notice"], "2 件のタスクを変更しました。");
+    }
+    for id in &ids {
+        let task = s.task(id).unwrap();
+        assert_eq!((task.status, task.priority), (Status::InProcess, 5));
+        assert_eq!(task.due.as_deref(), Some("2031-04-05"));
+        assert_eq!(task.categories, ["q7xk2m", "t4hz9w"]);
+    }
+    let gone = act(&mut s, json!({"act":"delete_tasks","ids":ids}));
+    assert_eq!(gone["notice"], "2 件のタスクを削除しました。");
+    assert_eq!(act(&mut s, json!({"act":"undo"}))["undone"], true);
+    assert_eq!(s.task(&ids[1]).unwrap().title, "名前はまだ無い。");
+}
+
+#[test]
+fn a_task_keeps_its_own_alerts_repeat_role_and_subtasks() {
+    let mut s = store();
+    let id = s.add_task_in(None, "吾輩は猫である。").unwrap().id;
+    let person = act(&mut s, json!({"act":"new_person","id":id}))["id"].clone();
+    act(
+        &mut s,
+        json!({"act":"rename_person","id":person,"text":"q7xk2m"}),
+    );
+    act(
+        &mut s,
+        json!({"act":"role","id":id,"person":person,"role":"A"}),
+    );
+    act(&mut s, json!({"act":"share","id":id,"person":person}));
+    act(
+        &mut s,
+        json!({"act":"alert","id":id,"timed":true,"value":30}),
+    );
+    act(
+        &mut s,
+        json!({"act":"repeat","id":id,"rule":{"unit":"week","every":1,"weekdays":[1],"time":"09:00","from":"2031-04-01"}}),
+    );
+    let below = act(
+        &mut s,
+        json!({"act":"subtask","id":id,"text":"名前はまだ無い。"}),
+    )["id"]
+        .clone();
+    let person = person.as_str().unwrap();
+    let task = s.task(&id).unwrap();
+    assert_eq!(task.assignee_ids, [person]);
+    assert!(task.is_done_by(person));
+    assert!(task.roles_of(person).unwrap().contains(Role::A));
+    assert!(s.people().unwrap().iter().any(|p| p.name == "q7xk2m"));
+    assert!(s.task_alerts(&id).unwrap().timed.unwrap().contains(&30));
+    assert_eq!(s.repeat(&id).unwrap().unwrap().rule.every, 1);
+    let child = s.task(below.as_str().unwrap()).unwrap();
+    assert_eq!(child.parent_id.as_deref(), Some(id.as_str()));
+}
+
+#[test]
+fn a_note_becomes_an_artifact_named_after_its_first_line() {
+    let mut s = store();
+    let id = s.add_task_in(None, "吾輩は猫である。").unwrap().id;
+    let made = act(
+        &mut s,
+        json!({"act":"new_artifact","task":id,"kind":"markdown","body":"# どこで生れたか\nとんと見当がつかぬ"}),
+    );
+    let list = see(&mut s, json!({"view":"artifacts"}));
+    assert_eq!(list["rows"][0]["id"], made["id"]);
+    assert_eq!(list["rows"][0]["title"], "どこで生れたか");
+    assert_eq!(list["rows"][0]["icon"], "file-text");
+    assert_eq!(
+        texts(&list["kinds"], "id"),
+        ["html", "markdown", "composed"]
+    );
+    let sheet = see(&mut s, json!({"view":"task","id":id}));
+    assert_eq!(texts(&sheet["artifacts"], "title"), ["どこで生れたか"]);
+    act(&mut s, json!({"act":"delete_artifact","id":made["id"]}));
+    let list = see(&mut s, json!({"view":"artifacts"}));
+    assert_eq!(list["rows"], json!([]));
+}
+
+#[test]
+fn workspaces_are_made_named_placed_and_given_defaults() {
+    let mut s = store();
+    let top = act(&mut s, json!({"act":"new_workspace","parent":null}))["id"].clone();
+    let below = act(&mut s, json!({"act":"new_workspace","parent":top}))["id"].clone();
+    act(
+        &mut s,
+        json!({"act":"rename_workspace","id":top,"text":"q7xk2m"}),
+    );
+    act(
+        &mut s,
+        json!({"act":"workspace_icon","id":top,"icon":"rocket","color":"blue"}),
+    );
+    act(
+        &mut s,
+        json!({"act":"place_workspace","id":below,"parent":null,"at":0}),
+    );
+    act(
+        &mut s,
+        json!({"act":"save_space","id":top,"date":"2031-04-10","people":[],"links":[],"due":"relative","days":"-3","fixed":"","time":"18:00","priority":1,"labels":"t4hz9w、b8nq3v","description":"書生という人間"}),
+    );
+    let id = top.as_str().unwrap();
+    let space = s.workspace(id).unwrap();
+    assert_eq!(space.name, "q7xk2m");
+    assert_eq!(
+        (space.icon.as_deref(), space.color.as_deref()),
+        (Some("rocket"), Some("blue"))
+    );
+    assert_eq!(
+        s.workspace(below.as_str().unwrap()).unwrap().parent_id,
+        None
+    );
+    let shown = see(&mut s, json!({"view":"space","id":id}));
+    assert_eq!(shown["due"]["kind"], "relative");
+    assert_eq!(shown["due"]["days"], "-3");
+    assert_eq!(shown["labels"], "t4hz9w、b8nq3v");
+    let made = act(
+        &mut s,
+        json!({"act":"add_task","scope":id,"title":"吾輩は猫である。"}),
+    );
+    let task = s.task(made["id"].as_str().unwrap()).unwrap();
+    assert_eq!(task.due.as_deref(), Some("2031-04-07 18:00"));
+    assert_eq!(task.categories, ["b8nq3v", "t4hz9w"]);
+    act(&mut s, json!({"act":"delete_workspace","id":below}));
+    assert!(s.workspace(below.as_str().unwrap()).is_err());
+}
+
+#[test]
+fn a_new_bot_can_be_named_colored_and_made_the_main_one() {
+    let mut s = store();
+    let first = s.main_ai_bot().unwrap().id;
+    let id = act(&mut s, json!({"act":"new_bot"}))["id"].clone();
+    act(&mut s, json!({"act":"rename_bot","id":id,"text":"q7xk2m"}));
+    act(
+        &mut s,
+        json!({"act":"bot_icon","id":id,"icon":"cat","color":"green"}),
+    );
+    act(
+        &mut s,
+        json!({"act":"put","kind":"bot","id":id,"key":"background","value":"fade:#112233,#abcdef"}),
+    );
+    act(&mut s, json!({"act":"main_bot","id":id}));
+    let bots = see(&mut s, json!({"view":"bots"}));
+    let row = bots["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == id)
+        .unwrap();
+    assert_eq!(
+        (&row["name"], &row["icon"]),
+        (&json!("q7xk2m"), &json!("cat"))
+    );
+    assert_eq!(row["main"], true);
+    let page = see(&mut s, json!({"view":"bot","id":id}));
+    let on = page["backdrops"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|look| look["on"] == true)
+        .unwrap();
+    assert_eq!(on["look"]["layers"][0]["colors"][0], "#112233");
+    act(&mut s, json!({"act":"main_bot","id":first}));
+    act(&mut s, json!({"act":"delete_bot","id":id}));
+    assert!(s.ai_bots().unwrap().iter().all(|bot| json!(bot.id) != id));
+}
+
+#[test]
+fn rules_routines_schedules_and_caught_notices_are_edited_in_their_lists() {
+    let mut s = store();
+    for (kind, key, value) in [
+        ("rule", "body", "吾輩は猫である。"),
+        ("routine", "prompt", "名前はまだ無い。"),
+        ("schedule", "description", "書生という人間"),
+        ("catch", "prompt", "獰悪な種族"),
+    ] {
+        let id = act(&mut s, json!({"act":"make","kind":kind,"workspace":null}))["id"].clone();
+        for (key, value) in [
+            ("name", json!("q7xk2m")),
+            (key, json!(value)),
+            ("enabled", json!(false)),
+        ] {
+            act(
+                &mut s,
+                json!({"act":"put","kind":kind,"id":id,"key":key,"value":value}),
+            );
+        }
+        let find = |s: &mut Store| {
+            see(s, json!({"view":"auto","kind":kind,"workspace":null}))["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["id"] == id)
+                .cloned()
+        };
+        let row = find(&mut s).unwrap();
+        assert_eq!(
+            (&row["name"], &row["enabled"]),
+            (&json!("q7xk2m"), &json!(false))
+        );
+        assert!(row["fields"].to_string().contains(value), "{kind}");
+        act(&mut s, json!({"act":"drop","kind":kind,"id":id}));
+        assert!(find(&mut s).is_none(), "{kind}");
+    }
+}
+
+#[test]
+fn a_ticket_for_a_task_can_be_issued_and_taken_back() {
+    let mut s = store();
+    let id = s.add_task_in(None, "吾輩は猫である。").unwrap().id;
+    let person = s.people().unwrap()[0].id.clone();
+    let made = act(
+        &mut s,
+        json!({"act":"issue_ticket","id":id,"person":person}),
+    );
+    assert!(!made["secret"].as_str().unwrap().is_empty());
+    let tickets = see(&mut s, json!({"view":"tickets","id":id}));
+    assert_eq!(tickets["active"], 1);
+    let back = act(&mut s, json!({"act":"revoke_tickets","id":id}));
+    assert_eq!(back["notice"], "1 枚の完了チケットを取り消しました。");
+    assert_eq!(see(&mut s, json!({"view":"tickets","id":id}))["active"], 0);
+}
+
+#[test]
+fn exported_tasks_come_back_in_another_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("q7xk2m.zip");
+    let mut s = Store::open(dir.path().join("t4hz9w")).unwrap();
+    s.ensure_self().unwrap();
+    s.add_task_in(None, "吾輩は猫である。").unwrap();
+    let out = act(&mut s, json!({"act":"export","path":path}));
+    assert_eq!(out["notice"], "1 件のタスクを書き出しました。");
+    let mut other = Store::open(dir.path().join("b8nq3v")).unwrap();
+    other.ensure_self().unwrap();
+    let back = act(&mut other, json!({"act":"import","scope":"","path":path}));
+    assert_eq!(back["notice"], "1 件のタスクを取り込みました。");
+    let list = see(&mut other, json!({"view":"list","scope":"","tab":"all"}));
+    assert_eq!(texts(&list["rows"], "title"), ["吾輩は猫である。"]);
+}
+
+#[test]
+fn a_run_of_tools_is_one_row_between_the_messages() {
+    let mut s = store();
+    let bot = s.main_ai_bot().unwrap().id;
+    let id = malakt_core::model::new_id();
+    let chat = json!({"id":id,"bot":bot,"turns":[],"mobile":true,"items":[
+        {"k":"user","t":"吾輩は猫である。","at":1},
+        {"k":"tool","t":"q7xk2m","s":"done","at":2},
+        {"k":"tool","t":"t4hz9w","s":"done","at":3},
+        {"k":"assistant","t":"名前はまだ無い。","at":4,"model":"b8nq3v"}
+    ]});
+    s.set_setting(&format!("ai.chat.{id}"), Some(&chat.to_string()))
+        .unwrap();
+    let talk = see(&mut s, json!({"view":"talk","bot":bot,"id":id}));
+    assert_eq!(texts(&talk["rows"], "kind"), ["time", "me", "tools", "bot"]);
+    assert_eq!(talk["rows"][2]["text"], "ツール 2 件");
+    assert_eq!(talk["rows"][2]["rows"], json!(["q7xk2m", "t4hz9w"]));
+    assert_eq!(talk["rows"][3]["model"], "b8nq3v");
+}
+
+#[test]
+fn a_bot_draws_its_bubbles_in_the_chosen_colors() {
+    let mut s = store();
+    let bot = s.main_ai_bot().unwrap().id;
+    let patch = malakt_core::bots::BotPatch {
+        bubbles: Some(Some("bot:#123456,#ffffff me:#eef1fe,#334455".into())),
+        ..Default::default()
+    };
+    s.update_ai_bot(&bot, &patch).unwrap();
+    let talk = see(&mut s, json!({"view":"talk","bot":bot}));
+    for side in ["light", "dark"] {
+        let bubbles = &talk["bubbles"][side];
+        assert_eq!(bubbles["bot"]["fill"], "#123456ff");
+        assert_eq!(bubbles["bot"]["text"], "#ffffff");
+        assert_eq!(bubbles["me"]["fill"], "#eef1feff");
+        assert_eq!(bubbles["me"]["text"], "#334455");
+    }
+}
+
+#[test]
+fn written_text_becomes_headings_lists_and_code() {
+    let mut s = store();
+    let prose = see(
+        &mut s,
+        json!({"view":"prose","text":"# どこで\n- **生れたか** `q7xk2m`"}),
+    );
+    let blocks = &prose["blocks"];
+    assert_eq!(texts(blocks, "k"), ["heading", "list"]);
+    let spans = &blocks[1]["items"][0]["blocks"][0]["spans"];
+    assert_eq!(spans[0], json!({"t":"生れたか","b":true}));
+    assert_eq!(spans[2], json!({"t":"q7xk2m","c":true}));
+}
+
+#[test]
+fn typed_times_and_dates_are_read_while_they_are_typed() {
+    let mut s = store();
+    let estimate = see(&mut s, json!({"view":"estimate","text":"1h"}));
+    assert_eq!(estimate["hint"]["text"], "1時間");
+    assert_eq!(estimate["readable"], true);
+    let days = see(
+        &mut s,
+        json!({"view":"days","value":"2031-04-05","field":"due"}),
+    );
+    assert_eq!(
+        (&days["before"], &days["after"]),
+        (&json!("2031-03"), &json!("2031-05"))
+    );
+    let on: Vec<_> = days["days"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|day| day["on"] == true)
+        .map(|day| day["value"].clone())
+        .collect();
+    assert_eq!(on, ["2031-04-05"]);
+    let year = &malakt_core::view::now()[..4];
+    let dated = see(&mut s, json!({"view":"dated","text":"yyyy"}));
+    assert_eq!(
+        (&dated["text"], &dated["fault"]),
+        (&json!(year), &Value::Null)
+    );
+}
+
+#[test]
+fn history_shows_what_was_changed_before_and_after() {
+    let mut s = store();
+    let id = s.add_task_in(None, "吾輩は猫である。").unwrap().id;
+    act(&mut s, json!({"act":"priority","id":id,"value":1}));
+    let history = see(&mut s, json!({"view":"history","id":id}));
+    let last = &history["rows"][0];
+    assert_eq!(last["name"], "更新");
+    assert_eq!(last["who"]["name"], "自分");
+    assert_eq!(last["fields"][0]["name"], "優先度");
+    assert_eq!(last["fields"][0]["blocks"][0]["parts"][0]["text"], "高");
+}
+
+#[test]
+fn settings_show_the_desktop_pages_and_keep_what_is_chosen() {
+    let mut s = store();
+    let all = see(&mut s, json!({"view":"settings"}));
+    let catalog = crate::settings_catalog();
+    assert_eq!(texts(&all["pages"], "name"), texts(&catalog, "name"));
+    let row = |s: &mut Store, id: &str| {
+        see(s, json!({"view":"settings"}))["pages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|page| page["sections"].as_array().unwrap())
+            .flat_map(|section| section["rows"].as_array().unwrap())
+            .find(|row| row["id"] == id)
+            .cloned()
+            .unwrap()
+    };
+    for (id, value) in [
+        ("TextZoom", "125"),
+        ("DueFormat", "relative"),
+        ("Download2", "yyyy/mm"),
+        ("AiEffort", "high"),
+    ] {
+        let key = row(&mut s, id)["field"].clone();
+        act(
+            &mut s,
+            json!({"act":"put","kind":"settings","key":key,"value":value}),
+        );
+        assert_eq!(row(&mut s, id)["value"], value, "{id}");
+    }
+    assert_eq!(row(&mut s, "TextZoom")["changed"], true);
+    let now = malakt_core::view::now();
+    let base = see(&mut s, json!({"view":"base"}));
+    assert_eq!(
+        base["jobs"]["folder"],
+        json!(format!("{}/{}", &now[..4], &now[5..7]))
+    );
+    let found = see(&mut s, json!({"view":"settings","q":"テーマ"}));
+    assert_eq!(found["pages"][0]["sections"][0]["rows"][0]["id"], "Themes");
+    act(&mut s, json!({"act":"theme","value":"dark"}));
+    assert_eq!(s.setting("theme").unwrap().as_deref(), Some("dark"));
+}
+
+#[test]
+fn the_app_icon_and_the_people_left_out_of_done_notices_are_kept() {
+    let mut s = store();
+    let person = s.create_person("q7xk2m", false).unwrap().id;
+    let space = s.create_workspace(None, "t4hz9w").unwrap().id;
+    act(
+        &mut s,
+        json!({"act":"app_icon","icon":"cat","color":"teal"}),
+    );
+    act(&mut s, json!({"act":"except_person","id":person}));
+    act(&mut s, json!({"act":"except_workspace","id":space}));
+    let look = see(&mut s, json!({"view":"look"}));
+    assert_eq!(look["appIcon"], "cat");
+    let notices = s.done_notices().unwrap();
+    assert_eq!(notices.muted_people, std::slice::from_ref(&person));
+    assert_eq!(notices.muted_workspaces, [space]);
+    act(&mut s, json!({"act":"except_person","id":person}));
+    assert!(s.done_notices().unwrap().muted_people.is_empty());
+}
+
+#[test]
+fn an_answered_proposal_shows_what_was_done_or_refused() {
+    let mut s = store();
+    let bot = s.main_ai_bot().unwrap().id;
+    let id = malakt_core::model::new_id();
+    let chat = json!({"id":id,"bot":bot,"turns":[],"mobile":true,"items":[
+        {"k":"user","t":"吾輩は猫である。","at":1},
+        {"k":"assistant","t":"名前はまだ無い。\n変更案を実行しました","said":"名前はまだ無い。","did":["q7xk2m"],"at":2},
+        {"k":"user","t":"t4hz9w","said":"続ける","at":3},
+        {"k":"assistant","t":"書生という人間\n変更案を取り消しました","said":"書生という人間","did":[],"at":4}
+    ]});
+    s.set_setting(&format!("ai.chat.{id}"), Some(&chat.to_string()))
+        .unwrap();
+    let talk = see(&mut s, json!({"view":"talk","bot":bot,"id":id}));
+    let rows = &talk["rows"];
+    assert_eq!(
+        texts(rows, "kind"),
+        ["time", "me", "bot", "tools", "note", "bot", "note"]
+    );
+    assert_eq!(rows[2]["text"], "名前はまだ無い。");
+    assert_eq!(rows[3]["rows"], json!(["q7xk2m"]));
+    assert_eq!(rows[4]["text"], "続ける");
+    assert_eq!(rows[6]["text"], "拒否しました");
+}
+
+#[test]
+fn a_photo_of_the_phone_can_be_the_background() {
+    let mut s = store();
+    let photo = "file:/t4hz9w/q7xk2m.png";
+    act(
+        &mut s,
+        json!({"act":"put","kind":"settings","key":"Scene","value":photo}),
+    );
+    assert_eq!(s.setting("scene").unwrap().as_deref(), Some(photo));
+    let found = see(&mut s, json!({"view":"settings","q":"背景の画像"}));
+    let row = &found["pages"][0]["sections"][0]["rows"][0];
+    assert_eq!(
+        (&row["id"], &row["text"]),
+        (&json!("Scene"), &json!("q7xk2m.png"))
+    );
+}
+
+#[test]
+fn a_new_artifact_starts_with_the_page_of_its_kind() {
+    let mut s = store();
+    for kind in malakt_core::artifact::Kind::ALL {
+        let made = act(
+            &mut s,
+            json!({"act":"new_artifact","task":null,"kind":kind.as_str()}),
+        );
+        let artifact = s.artifact(made["id"].as_str().unwrap()).unwrap();
+        assert_eq!((artifact.kind, artifact.body), (kind, kind.starter()));
+    }
+}

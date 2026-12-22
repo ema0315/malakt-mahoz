@@ -47,9 +47,13 @@ fn snapshot(s: &Store, name: &str, args: &Value) -> Result<(String, Value)> {
     let id = args["id"].as_str().unwrap_or_default();
     let digest = |value: Value| json!(format!("{:x}", Sha256::digest(value.to_string())));
     let state = match name {
-        "update_workspace" | "delete_workspace" | "update_workspace_settings" => {
+        "update_workspace" | "delete_workspace" => {
             let w = s.workspace(id)?;
             (w.name.clone(), json!(w))
+        }
+        "update_workspace_settings" => {
+            let w = s.workspace(id)?;
+            (w.name.clone(), json!([w, s.task_defaults(id)?]))
         }
         "update_comment" | "delete_comment" => {
             let c = s.comment(id)?;
@@ -217,6 +221,9 @@ pub(super) fn preview(s: &Store, name: &str, args: &Value) -> Result<Value> {
     if destructive(name) {
         proposed["destructive"] = json!(true);
     }
+    if destructive(name) || malakt_ai::tools::needs_confirmation(name) {
+        proposed["confirm"] = json!(true);
+    }
     Ok(proposed)
 }
 
@@ -259,14 +266,15 @@ fn decide(s: &mut Store, id: &str, bot: &str, expected: &Value, approve: bool) -
         };
         let mut outputs = vec![];
         let mut jobs = vec![];
-        let bot_name = s.ai_bot(bot)?.name;
+        let actor = s.ai_bot(bot)?;
         for row in rows {
             let op = row["tool"].as_str().context("操作を確認してください")?;
             let params = &row["args"];
             let output = if crate::data_tools::allowed(op, true) {
-                s.acting(Actor::ai(&bot_name, None), |s| {
-                    crate::data_tools::execute(s, op, params)
-                })?
+                s.acting(
+                    Actor::ai(&actor.name, None).by_bot(&actor.id, &actor.name),
+                    |s| crate::data_tools::execute(s, op, params),
+                )?
             } else {
                 crate::plugins::invoke(s, op, params, false)?
             };
@@ -290,6 +298,21 @@ fn decide(s: &mut Store, id: &str, bot: &str, expected: &Value, approve: bool) -
             outputs[0].to_string()
         });
     }
+    last["said"] = last["t"].clone();
+    last["did"] = json!(if approve {
+        expected["target"]
+            .as_str()
+            .filter(|_| expected["name"] == "batch")
+            .map(|rows| rows.lines().map(str::to_owned).collect())
+            .unwrap_or_else(|| {
+                let part = |key: &str| expected[key].as_str().unwrap_or_default();
+                vec![format!("{}　{}", part("label"), part("target"))
+                    .trim()
+                    .to_owned()]
+            })
+    } else {
+        vec![]
+    });
     last["t"] = json!(format!(
         "{}\n{}",
         last["t"].as_str().unwrap_or_default(),
@@ -301,7 +324,7 @@ fn decide(s: &mut Store, id: &str, bot: &str, expected: &Value, approve: bool) -
     ));
     chat["pending"] = Value::Null;
     chat["items"] = json!(items);
-    chat["turns"] = chat["items"].clone();
+    chat["turns"] = json!(super::spoken(&items));
     s.set_setting(&key(id), Some(&chat.to_string()))?;
     let mut index = super::index(s)?;
     if let Some(entry) = index["chats"]
@@ -440,6 +463,40 @@ mod tests {
             true
         )
         .is_err());
+    }
+
+    #[test]
+    fn workspace_settings_edited_in_another_window_are_kept_until_the_proposal_is_renewed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("k5t8wq");
+        let mut s = Store::open(&path).unwrap();
+        let bot = s.create_ai_bot("j3v7hd", "").unwrap().id;
+        let ws = s.create_workspace(None, "n6x2pb").unwrap().id;
+        let change = json!({"tool":"update_workspace_settings","args":{"id":ws,"priority":"high"}});
+        let pending = extended(&mut s, &bot, change.clone());
+        let chat = pending["id"].as_str().unwrap();
+        let mut other = Store::open(&path).unwrap();
+        let mut edited = other.task_defaults(&ws).unwrap();
+        edited.description = "名前はまだ無い。".into();
+        let edited = other.set_task_defaults(&edited).unwrap();
+        assert!(review(&mut s, chat, &bot, &pending["pending"], true).is_err());
+        assert_eq!(s.task_defaults(&ws).unwrap(), edited);
+        review(&mut s, chat, &bot, &pending["pending"], false).unwrap();
+        let renewed = extended(&mut s, &bot, change);
+        review(
+            &mut s,
+            renewed["id"].as_str().unwrap(),
+            &bot,
+            &renewed["pending"],
+            true,
+        )
+        .unwrap();
+        let saved = s.task_defaults(&ws).unwrap();
+        assert_eq!(saved.description, "名前はまだ無い。");
+        assert_eq!(
+            saved.priority,
+            Some(malakt_core::view::Priority::High.value())
+        );
     }
 
     #[test]

@@ -22,7 +22,7 @@ android {
         androidTest.assets.srcDirs = ["../tests/fixtures"]
         main {
             manifest.srcFile 'AndroidManifest.xml'
-            assets.srcDirs = ['../../app/assets/scenes']
+            assets.srcDirs = ['../../app/assets/scenes', '../../app/assets/fonts']
             jniLibs.srcDirs = ['../../../target/mobile-android/jniLibs']
             res.srcDirs = ['../../../target/mobile-android/res']
         }
@@ -50,9 +50,9 @@ android {
 dependencies {
     implementation platform('androidx.compose:compose-bom:2025.04.01')
     implementation 'androidx.activity:activity-compose:1.10.1'
-    implementation 'androidx.compose.material3:material3'
-    implementation 'androidx.compose.material:material-icons-core'
+    implementation 'androidx.compose.foundation:foundation'
     implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7'
+    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.8.7'
     androidTestImplementation platform('androidx.compose:compose-bom:2025.04.01')
     androidTestImplementation 'androidx.compose.ui:ui-test-junit4'
     androidTestImplementation 'androidx.test.ext:junit:1.2.1'

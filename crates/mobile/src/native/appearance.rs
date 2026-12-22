@@ -1,4 +1,5 @@
 use super::{invalid, Form, Result, Store, Value, Values};
+use crate::screen::look::scene_named;
 use malakt_core::appearance::{scene_colors, Theme, THEMES};
 use serde_json::json;
 
@@ -67,7 +68,7 @@ fn palette(data: &Values) -> Value {
             .min(max)
     };
     json!({
-        "scene":defaults.map(|_|name),
+        "scene":Some(name).filter(|name| scene_named(name)),
         "accent":color("color.accent",0),
         "light":color("color.background.light",1),
         "dark":color("color.background.dark",2),
@@ -344,7 +345,7 @@ pub(super) fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
         }
         let text = v[id].trim();
         let valid = match id {
-            "Scene" => text.is_empty() || scene_colors(text).is_some(),
+            "Scene" => text.is_empty() || scene_named(text),
             "Clear" => text.parse::<u8>().is_ok_and(|n| n <= 70),
             "Blur" => text.parse::<u8>().is_ok_and(|n| n <= 100),
             "TextZoom" => text.parse::<u16>().is_ok_and(|n| (50..=200).contains(&n)),

@@ -1,0 +1,176 @@
+import SwiftUI
+
+struct Reading<Content: View>: View {
+    @ObservedObject private var m: Mobile
+    private let ask: Record
+    private let lost: () -> Void
+    private let content: (Record) -> Content
+    @State private var shown: Record?
+
+    init(_ m: Mobile, _ ask: Record, lost: @escaping () -> Void = {}, @ViewBuilder content: @escaping (Record) -> Content) {
+        self.m = m
+        self.ask = ask
+        self.lost = lost
+        self.content = content
+    }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            if let shown { content(shown) } else { Color.clear.frame(width: 1, height: 1) }
+        }
+        .task(id: "\(m.stamp)|\(m.profile)|\(line(ask))") {
+            do {
+                let next = try await m.read(ask)
+                if !Task.isCancelled { shown = next }
+            } catch {
+                guard !Task.isCancelled, !(error is CancellationError) else { return }
+                m.fail(error.localizedDescription)
+                lost()
+            }
+        }
+    }
+}
+
+extension Mobile {
+    func menuOf(_ at: CGRect, _ of: String, _ entries: [String: Any?] = [:]) {
+        run { [self] in
+            let rows = try await read(screen("menu", entries).with(["of": of])).rows("items")
+            layers.menu(at, choices(rows))
+        }
+    }
+
+    func choices(_ rows: [Record], _ set: @escaping (Record) -> Void = { _ in }) -> [Choice] {
+        rows.map { row in
+            Choice(
+                row.text("name"), row.text("icon"), row.has("checked") ? row.flag("checked") : nil, kind: row.text("kind"),
+                danger: row.text("name") == "削除", menu: row.has("menu") ? choices(row.rows("menu"), set) : nil
+            ) { [self] in
+                if let next = row.maybe("act") { act(next) { [self] done in made(next.text("act"), done) } }
+                if let next = row.maybe("go") { go(next) }
+                if let next = row.maybe("set") { set(next) }
+            }
+        }
+    }
+
+    private func made(_ act: String, _ done: Record) {
+        if ["new_workspace", "new_bot", "new_person"].contains(act) { naming = done.selfID }
+    }
+
+    func go(_ to: Record) {
+        let id = to.selfID
+        switch to.text("go") {
+        case "task":
+            window.menu = false
+            window.comment = to.text("comment")
+            window.task = id
+        case "status": changeStatus(id)
+        case "copy": copy(to.text("text"), to.text("notice"))
+        case "delete_tasks": deleteTasks(to.strings("ids"))
+        case "delete_workspace": deleteWorkspace(id)
+        case "move_workspace": moveWorkspace(id)
+        case "workspace_icon": spaceIcon(id)
+        case "rename_workspace", "rename_bot":
+            window.menu = true
+            naming = id
+        case "workspace_settings": spaceSettings(id)
+        case "rules": automation("rule", to.text("workspace"))
+        case "routines": automation("routine", to.text("workspace"))
+        case "schedules": automation("schedule", to.text("workspace"))
+        case "chat": openChat(to.text("bot"), id, to.text("workspace"))
+        case "bot": if to.flag("here") { window.swap(Place("bot", id)) } else { window.go(Place("bot", id)) }
+        case "bot_settings":
+            window.go(Place("bot", id))
+            talk(id).page = "settings"
+        case "list": window.go(Place("list", to.text("scope")))
+        case "artifact": window.go(Place("artifact", id))
+        case "url": browse(to.text("url"))
+        case "pomodoro": window.go(Place("pomodoro"))
+        case "timer": window.go(Place("timer"))
+        default: break
+        }
+    }
+
+    func deleteTasks(_ ids: [String], shared: Bool = false) {
+        guard !ids.isEmpty else { return }
+        let place = window.place
+        let here = place.kind == "list" && !["all", "unfiled"].contains(place.id) ? place.id : ""
+        let gone = { [self] in
+            window.picked.removeAll { ids.contains($0) }
+            for window in windows where ids.contains(window.task) { window.task = "" }
+        }
+        let linked = shared && !here.isEmpty
+        layers.dialog("タスクを削除") { [self] layer in
+            Quiet("\(ids.count) 件のタスクを削除します。元に戻せません。", size: Size.SM)
+            if linked {
+                Quiet("ほかのワークスペースと同期しているタスクがあります。削除すると、すべてのワークスペースから消えます。", size: Size.SM)
+            }
+            Foot {
+                Btn("キャンセル") { self.layers.close(layer) }
+                if linked {
+                    Btn("このワークスペースから外す") {
+                        self.layers.close(layer)
+                        for id in ids { self.act("unlink", ["id": id, "workspace": here]) }
+                        gone()
+                    }
+                }
+                Btn("削除する", fill: .danger, tag: "confirm") {
+                    self.layers.close(layer)
+                    self.act("delete_tasks", ["ids": ids]) { _ in gone() }
+                }
+            }
+        }
+    }
+
+    func deleteWorkspace(_ id: String) {
+        guard let name = space(id)?.text("name") else { return }
+        layers.confirm("ワークスペースを削除", "「\(name)」と、そのサブワークスペースとタスクをすべて削除します。元に戻せません。", "削除する") { [self] in
+            act("delete_workspace", ["id": id]) { [self] _ in
+                for window in windows where window.place == Place("list", id) { window.go(Place()) }
+            }
+        }
+    }
+
+    func moveWorkspace(_ id: String) {
+        layers.dialog("ワークスペースを移動") { [self] layer in
+            Reading(self, screen("places", ["except": [id]])) { [self] shown in
+                let parent = space(id)?.text("parent") ?? ""
+                VStack(alignment: .leading, spacing: s(0.5)) {
+                    ForEach(shown.rows("rows"), id: \.selfID) { [self] place in
+                        let into = place.selfID
+                        PlaceRow(place.isNull("id") ? place.with(["name": "いちばん上", "icon": "layers"]) : place, into == parent) { [self] in
+                            layers.close(layer)
+                            act("place_workspace", ["id": id, "parent": into.isEmpty ? nil : into, "at": 0])
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct PlaceRow: View {
+    private let place: Record
+    private let on: Bool
+    private let check: Bool
+    private let run: () -> Void
+    @Environment(\.look) private var look
+
+    init(_ place: Record, _ on: Bool = false, check: Bool = false, run: @escaping () -> Void) {
+        self.place = place
+        self.on = on
+        self.check = check
+        self.run = run
+    }
+
+    var body: some View {
+        let _ = look
+        HStack(spacing: s(2)) {
+            if check { Tick(on) }
+            Icon(place.text("icon"), size: u(14), tint: hue(place.text("tint"), C.foreground))
+            Txt(place.text("name"), lines: 1).wide()
+        }
+        .padding(.leading, s(2) + u(12) * CGFloat(place.int("depth"))).padding(.trailing, s(2))
+        .frame(minHeight: u(34))
+        .press("place:\(place.selfID)", base: on && !check ? C.accent : .clear, active: C.accent, corner: Round.md, on: on, run: run)
+    }
+}

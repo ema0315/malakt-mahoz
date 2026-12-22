@@ -1,0 +1,706 @@
+import SwiftUI
+import UIKit
+
+private let PHOTO: CGFloat = 2048
+
+struct ScenePicture: View {
+    let scene: String
+    let dark: Bool
+    @State private var picture: UIImage?
+
+    init(_ scene: String, _ dark: Bool) {
+        self.scene = scene
+        self.dark = dark
+    }
+
+    var body: some View {
+        ZStack { if let picture { Filled(picture: picture) } }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .task(id: "\(scene).\(dark)") { picture = await Scenery.picture(scene, dark, 480) }
+    }
+}
+
+private struct Tile<Content: View>: View {
+    private let on: Bool
+    private let tag: String
+    private let wide: CGFloat
+    private let run: () -> Void
+    private let content: Content
+    @Environment(\.look) private var look
+
+    init(_ on: Bool, _ tag: String, _ wide: CGFloat, run: @escaping () -> Void, @ViewBuilder content: () -> Content) {
+        self.on = on
+        self.tag = tag
+        self.wide = wide
+        self.run = run
+        self.content = content()
+    }
+
+    var body: some View {
+        let _ = look
+        VStack(alignment: .leading, spacing: s(1)) { content }
+            .padding(s(1))
+            .frame(width: wide, alignment: .leading)
+            .press(tag, active: C.primary.opacity(0.4), corner: Round.lg, on: on, run: run)
+            .overlay(Frame(color: on ? C.primary : .clear, corner: Round.lg, width: 2))
+    }
+}
+
+private struct Bar: View {
+    let wide: CGFloat
+    let high: CGFloat
+    let color: Color
+
+    var body: some View {
+        GeometryReader { room in Capsule(style: .circular).fill(color).frame(width: room.size.width * wide) }.frame(height: u(high)).allowsHitTesting(false)
+    }
+}
+
+private extension View {
+    func pictured(_ high: CGFloat, _ fill: Color) -> some View {
+        frame(maxWidth: .infinity).frame(height: u(high)).panel(fill, C.border, Round.md).allowsHitTesting(false)
+    }
+}
+
+struct Themes: View {
+    @ObservedObject var m: Mobile
+    let row: Record
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        Wrap(gap: s(1)) {
+            ForEach(row.rows("choices"), id: \.selfID) { theme($0) }
+            Tile(false, "theme-save", u(124), run: save) {
+                ZStack { Icon("plus", size: rem(1), tint: C.mutedText) }
+                    .frame(maxWidth: .infinity).frame(height: u(56)).dashed(C.border, Round.md)
+                Txt("今のテーマを保存", lines: 1).padding(.horizontal, s(1)).frame(minHeight: s(6))
+            }
+        }
+    }
+
+    private func put(_ key: String, _ value: String, then: @escaping (Record) -> Void = { _ in }) {
+        m.act("put", ["kind": "settings", "id": "", "key": key, "value": value], then: then)
+    }
+
+    private func theme(_ choice: Record) -> some View {
+        let id = choice.selfID
+        let name = choice.text("name")
+        return Tile(choice.flag("on"), "theme:\(id)", u(124), run: { put("preset", id) }) {
+            ThemePicture(choice: choice)
+            label(choice)
+        }
+        .overlay(alignment: .topTrailing) {
+            if choice.flag("own") {
+                Btn(icon: "trash", size: .xs, tip: "削除", tag: "theme-remove:\(id)") {
+                    m.layers.confirm("テーマを削除", "「\(name)」を削除します。元に戻せません。", "削除する") { put("remove.\(id)", name) }
+                }
+                .padding(6)
+            }
+        }
+    }
+
+    @ViewBuilder private func label(_ choice: Record) -> some View {
+        let id = choice.selfID
+        let name = Name(m, id, choice.text("name")) { put("rename.\(id)", $0) }.wide().padding(.horizontal, s(1)).frame(minHeight: s(6))
+        if choice.flag("own") { name.tap("theme-name:\(id)") { m.naming = id } } else { name }
+    }
+
+    private func save() {
+        let names = Set(row.rows("choices").map { $0.text("name") })
+        var name = "新しいテーマ"
+        var count = 2
+        while names.contains(name) {
+            name = "新しいテーマ \(count)"
+            count += 1
+        }
+        put("presetName", name) { _ in
+            m.run {
+                let shown = try await m.read(screen("settings", ["q": ""]))
+                let own = settingRow(shown, "Themes")?.rows("choices").first { $0.text("name") == name }
+                m.naming = own?.selfID ?? ""
+            }
+        }
+    }
+}
+
+func settingRow(_ shown: Record, _ id: String) -> Record? {
+    shown.rows("pages").flatMap { $0.rows("sections") }.flatMap { $0.rows("rows") }.first { $0.selfID == id }
+}
+
+private struct ThemePicture: View {
+    let choice: Record
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        let mode = choice.text("mode")
+        let dark = mode == "dark" || (mode != "light" && Look.dark)
+        let colors = choice.obj(dark ? "dark" : "light")
+        let page = hex(colors.text("page"))
+        let ink = dark ? Color.white : Color.black
+        let scene = choice.text("scene")
+        let floating = choice.flag("floating")
+        let panel = scene.isEmpty ? ink.opacity(0.06) : page.opacity(1 - Double(choice.int("clear", 40)) / 100)
+        ZStack {
+            if !scene.isEmpty { ScenePicture(scene, dark) }
+            HStack(spacing: floating ? u(3) : u(1)) {
+                RoundedRectangle(cornerRadius: floating ? u(4) : 0, style: .circular).fill(panel).frame(width: u(22))
+                VStack(alignment: .leading, spacing: u(4)) {
+                    Capsule(style: .circular).fill(hex(colors.text("accent"))).frame(width: u(26), height: u(5))
+                    Bar(wide: 1, high: 3, color: ink.opacity(0.45))
+                    Bar(wide: 0.6, high: 3, color: ink.opacity(0.3))
+                    Spacer(minLength: 0)
+                }
+                .padding(u(5))
+                .background(RoundedRectangle(cornerRadius: floating ? u(4) : 0, style: .circular).fill(panel))
+            }
+            .padding(floating ? u(6) : 1)
+        }
+        .pictured(56, page)
+    }
+}
+
+struct Layouts: View {
+    @ObservedObject var m: Mobile
+    let row: Record
+
+    var body: some View {
+        Wrap(gap: s(1)) {
+            ForEach(row.rows("choices"), id: \.selfID) { choice in
+                let id = choice.selfID
+                Tile(id == row.text("value"), "layout:\(id)", u(124), run: { m.put(row, id) }) {
+                    LayoutPicture(id: id)
+                    Txt(choice.text("name"), lines: 1).padding(.horizontal, s(1)).frame(minHeight: s(6))
+                }
+            }
+        }
+    }
+}
+
+private struct LayoutPicture: View {
+    let id: String
+    @Environment(\.look) private var look
+
+    private var float: Bool { id == "float" }
+    private var over: Bool { id == "overlay" || id == "cards" || float }
+    private var dim: Color { C.mutedText.opacity(0.5) }
+
+    var body: some View {
+        let _ = look
+        ZStack(alignment: .trailing) {
+            HStack(spacing: float ? u(4) : 0) {
+                if id == "cards" { cards } else { part(float) { ForEach([0.8, 0.6, 0.7, 0.5], id: \.self) { Bar(wide: $0, high: 3, color: dim) } } }
+                if !over { side(true).frame(width: u(30)) }
+                if id == "three" { side(false).frame(width: u(30)) }
+            }
+            .padding(float ? u(5) : 0)
+            if over { side(true).frame(width: u(44)).rise(.high, 0) }
+        }
+        .pictured(56, C.muted)
+    }
+
+    private var cards: some View {
+        VStack(spacing: u(3)) {
+            ForEach(0..<3, id: \.self) { _ in
+                Bar(wide: 0.7, high: 3, color: dim).padding(u(4)).frame(maxWidth: .infinity, maxHeight: .infinity).panel(C.background, C.border, u(4))
+            }
+        }
+        .padding(u(3))
+    }
+
+    private func side(_ accent: Bool) -> some View {
+        part(float) {
+            Bar(wide: 0.7, high: 4, color: accent ? C.primary : dim)
+            Bar(wide: 1, high: 3, color: dim)
+            Bar(wide: 0.8, high: 3, color: dim)
+        }
+    }
+
+    private func part<V: View>(_ round: Bool, @ViewBuilder _ content: () -> V) -> some View {
+        VStack(alignment: .leading, spacing: u(3)) {
+            content()
+            Spacer(minLength: 0)
+        }
+        .padding(u(4))
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .panel(C.background, C.border, round ? u(4) : 0)
+    }
+}
+
+extension Mobile {
+    func pickScene(_ row: Record) { layers.dialog("背景の画像") { [self] _ in Scenes(m: self, row: row) } }
+
+    func keepPhoto(_ data: Data, _ name: String) async throws -> String {
+        let path = "scenes/\(UUID().uuidString)/\(safeName(name)).jpg"
+        let file = Folder.support.appendingPathComponent(path)
+        try await Task.detached {
+            guard let image = Shrink.image(data, PHOTO) else { throw Failure("画像を読めませんでした") }
+            guard let made = image.jpegData(compressionQuality: 0.9) else { throw Failure("画像を保存できませんでした") }
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try made.write(to: file, options: .atomic)
+        }.value
+        return Scenery.own + path
+    }
+
+    func movePhoto() {
+        let target = profile
+        let old = Folder.support.appendingPathComponent("wallpaper-\(target).jpg")
+        guard !worker, FileManager.default.fileExists(atPath: old.path) else { return }
+        run { [self] in
+            let path = "scenes/\(UUID().uuidString)/wallpaper.jpg"
+            let next = Folder.support.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: next.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: old, to: next)
+            _ = try await send(edit("put", ["kind": "settings", "id": "", "key": "Scene", "value": Scenery.own + path]), target)
+            try FileManager.default.removeItem(at: old)
+            if target == profile { try await load() }
+        }
+    }
+
+    func pickFont(_ row: Record) {
+        layers.dialog(row.text("name"), tall: true, bare: true) { [self] layer in
+            FontChoices(row: row) { [self] name in
+                layers.close(layer)
+                put(row, name)
+            }
+        }
+    }
+
+    func pickPlace(_ row: Record) {
+        layers.dialog(row.text("name")) { [self] layer in
+            Reading(self, screen("places")) { [self] places in
+                VStack(spacing: 0) {
+                    ForEach(places.rows("rows"), id: \.selfID) { place in
+                        SpaceChoice(place: place, on: place.selfID == row.text("value")) { [self] in
+                            layers.close(layer)
+                            put(row, place.selfID)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    func pickSpace() {
+        layers.dialog("ワークスペース") { [self] layer in
+            let spaces = shell.rows("workspaces")
+            if spaces.isEmpty { Quiet("ワークスペースはありません。", size: Size.SM) }
+            VStack(spacing: 0) {
+                ForEach(spaces, id: \.selfID) { space in
+                    SpaceChoice(place: space, on: false, trail: "chevron-right") { [self] in
+                        layers.close(layer)
+                        spaceSettings(space.selfID)
+                    }
+                }
+            }
+        }
+    }
+
+    func pickExcept(_ id: String) {
+        let people = id == "DonePeople"
+        layers.dialog(people ? "知らせる担当者" : "知らせるワークスペース") { [self] _ in
+            Reading(self, screen("settings", ["q": ""])) { [self] shown in
+                let choices = settingRow(shown, id)?.rows("choices") ?? []
+                VStack(alignment: .leading, spacing: 0) {
+                    if choices.isEmpty { Quiet(people ? "ほかの担当者はいません。" : "ワークスペースはありません。", size: Size.SM) }
+                    ForEach(choices, id: \.selfID) { choice in
+                        Excepted(choice: choice) { [self] in act(people ? "except_person" : "except_workspace", ["id": choice.selfID]) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct Scenes: View {
+    @ObservedObject var m: Mobile
+    let row: Record
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        let now = Look.scene
+        let own = now.hasPrefix(Scenery.own)
+        Wrap {
+            ForEach(row.rows("choices"), id: \.selfID) { choice in
+                let id = choice.selfID
+                tile(id == now, "scene:\(id)", choice.text("name"), id.isEmpty ? "x" : "", id) { put(id) }
+            }
+            tile(own, "scene:file", own ? now.split(separator: "/").last.map(String.init) ?? "" : "画像を選ぶ", own ? "" : "upload", now, run: choose)
+        }
+    }
+
+    private func tile(_ on: Bool, _ tag: String, _ label: String, _ icon: String, _ scene: String, run: @escaping () -> Void) -> some View {
+        Tile(on, tag, u(152), run: run) {
+            ZStack { if icon.isEmpty { ScenePicture(scene, Look.dark) } else { Icon(icon, tint: C.mutedText) } }.pictured(80, C.muted)
+            Txt(label, lines: 1)
+        }
+    }
+
+    private func put(_ scene: String) { m.act("put", ["kind": "settings", "id": "", "key": "Scene", "value": scene]) }
+
+    private func choose() {
+        Picker.photo(m) { data, name in m.run { put(try await m.keepPhoto(data, name)) } }
+    }
+}
+
+private struct FontChoices: View {
+    let row: Record
+    let pick: (String) -> Void
+    @State private var find = ""
+    @State private var names: [String]
+    @Environment(\.look) private var look
+
+    init(row: Record, pick: @escaping (String) -> Void) {
+        self.row = row
+        self.pick = pick
+        _names = State(initialValue: Fonts.names(mono: row.selfID == "MonoFont"))
+    }
+
+    var body: some View {
+        let _ = look
+        let key = find.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stock = row.text("stock")
+        let shown = names.filter { key.isEmpty || $0.localizedCaseInsensitiveContains(key) }
+        VStack(alignment: .leading, spacing: s(3)) {
+            Entry(find, hint: "フォントを検索", icon: "search", clear: true) { find = $0 }.padding(.horizontal, s(4))
+            Scroll(fill: true) {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if key.isEmpty || stock.localizedCaseInsensitiveContains(key) { line("", stock) }
+                    ForEach(shown, id: \.self) { line($0, $0) }
+                    if shown.isEmpty && !key.isEmpty { Quiet("見つかりません。", size: Size.SM) }
+                }
+                .padding(.horizontal, s(4))
+            }
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    private func line(_ name: String, _ label: String) -> some View {
+        let mono = row.selfID == "MonoFont"
+        let font = mono ? Fonts.mono(name, rem(1), false) : Fonts.text(name, rem(1), false)
+        return HStack(spacing: s(2)) {
+            Text(verbatim: label).font(Font(font as CTFont)).foregroundColor(C.foreground).lineLimit(1).wide()
+            if name == row.text("value") { Icon("check", size: rem(0.875), tint: C.primary) }
+        }
+        .padding(.horizontal, s(2))
+        .frame(minHeight: 40)
+        .press("font:\(name)", active: C.accent, corner: Round.md) { pick(name) }
+    }
+}
+
+private struct SpaceChoice: View {
+    let place: Record
+    let on: Bool
+    var trail = "check"
+    let run: () -> Void
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        HStack(spacing: s(2)) {
+            Icon(place.text("icon"), size: u(16), tint: hue(place.text("tint"), C.foreground))
+            Txt(place.text("name"), lines: 1).wide()
+            if on || trail != "check" { Icon(trail, size: rem(0.875), tint: on ? C.primary : C.mutedText) }
+        }
+        .padding(.leading, u(12) + u(16) * CGFloat(place.int("depth"))).padding(.trailing, s(3))
+        .frame(minHeight: u(36))
+        .press("place:\(place.selfID)", active: C.accent, corner: Round.md, run: run)
+    }
+}
+
+private struct Excepted: View {
+    let choice: Record
+    let run: () -> Void
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        HStack(spacing: s(2)) {
+            Tick(choice.flag("on"))
+            if choice.has("icon") { Icon(choice.text("icon"), size: u(16), tint: hue(choice.text("tint"), C.foreground)) }
+            Txt(choice.text("name"), lines: 1).wide()
+        }
+        .padding(.leading, s(2) + u(16) * CGFloat(choice.int("depth"))).padding(.trailing, s(2))
+        .frame(minHeight: u(36))
+        .press("except:\(choice.selfID)", active: C.accent, corner: Round.md, on: choice.flag("on"), run: run)
+    }
+}
+
+struct Slider: View {
+    private let value: Int
+    private let range: ClosedRange<Int>
+    private let tip: String
+    private let track: [Color]
+    private let live: Bool
+    private let change: (Int) -> Void
+    @State private var held: Int?
+    @Environment(\.look) private var look
+
+    init(_ value: Int, _ range: ClosedRange<Int>, tip: String = "", track: [Color] = [], live: Bool = false, change: @escaping (Int) -> Void) {
+        self.value = value
+        self.range = range
+        self.tip = tip
+        self.track = track
+        self.live = live
+        self.change = change
+    }
+
+    private var span: Int { max(1, range.upperBound - range.lowerBound) }
+
+    var body: some View {
+        let _ = look
+        let now = held ?? value
+        GeometryReader { room in
+            let far = max(0, room.size.width - 16) * CGFloat(now - range.lowerBound) / CGFloat(span)
+            ZStack(alignment: .leading) {
+                if track.isEmpty {
+                    Capsule(style: .circular).fill(C.primary.opacity(0.2)).frame(height: 6)
+                    Capsule(style: .circular).fill(C.primary).frame(width: 8 + far, height: 6)
+                } else {
+                    LinearGradient(colors: track, startPoint: .leading, endPoint: .trailing).frame(height: 6).clipShape(Capsule(style: .circular))
+                }
+                Circle().fill(C.background).overlay(Circle().strokeBorder(C.primary.opacity(0.5), lineWidth: 1)).frame(width: 16, height: 16).offset(x: far)
+            }
+            .frame(width: room.size.width, height: room.size.height, alignment: .leading)
+        }
+        .frame(height: 28)
+        .allowsHitTesting(false)
+        .background(Rail(tag: "slider:\(tip)", slide: slide))
+        .onChange(of: value) { _ in held = nil }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: tip))
+        .accessibilityValue(Text(verbatim: String(now)))
+        .accessibilityIdentifier("slider:\(tip)")
+        .accessibilityAdjustableAction { way in
+            let step = max(1, span / 20)
+            change(min(range.upperBound, max(range.lowerBound, now + (way == .increment ? step : -step))))
+        }
+    }
+
+    private func slide(_ part: CGFloat, _ done: Bool) {
+        let next = range.lowerBound + Int((part * CGFloat(span)).rounded())
+        held = next
+        if live || done { change(next) }
+        guard done else { return }
+        Task {
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            held = nil
+        }
+    }
+}
+
+struct Rail: UIViewRepresentable {
+    let tag: String
+    let slide: (CGFloat, Bool) -> Void
+
+    func makeUIView(context: Context) -> RailView { RailView() }
+
+    func updateUIView(_ view: RailView, context: Context) {
+        view.accessibilityIdentifier = tag
+        view.slide = slide
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: RailView, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? 1, height: proposal.height ?? 1)
+    }
+}
+
+final class RailView: UIControl {
+    var slide: (CGFloat, Bool) -> Void = { _, _ in }
+    private var last: CGFloat = 0
+
+    private func move(_ touch: UITouch, _ done: Bool) {
+        last = min(1, max(0, (touch.location(in: self).x - 8) / max(1, bounds.width - 16)))
+        slide(last, done)
+    }
+
+    override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        move(touch, false)
+        return true
+    }
+
+    override func continueTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        move(touch, false)
+        return true
+    }
+
+    override func endTracking(_ touch: UITouch?, with event: UIEvent?) { if let touch { move(touch, true) } else { slide(last, true) } }
+
+    override func cancelTracking(with event: UIEvent?) { slide(last, true) }
+}
+
+private struct Paint: Equatable {
+    var hue: Double
+    var saturation: Double
+    var light: Double
+
+    init(_ hue: Double, _ saturation: Double, _ light: Double) {
+        self.hue = min(360, max(0, hue))
+        self.saturation = min(1, max(0, saturation))
+        self.light = min(1, max(0, light))
+    }
+
+    init(_ code: String) {
+        let value = Int(code.hasPrefix("#") ? String(code.dropFirst()) : code, radix: 16) ?? 0
+        let red = Double((value >> 16) & 255) / 255
+        let green = Double((value >> 8) & 255) / 255
+        let blue = Double(value & 255) / 255
+        let most = max(red, green, blue)
+        let least = min(red, green, blue)
+        let light = (most + least) / 2
+        let span = most - least
+        guard span > 0 else {
+            self.init(0, 0, light)
+            return
+        }
+        let turn: Double
+        if most == red { turn = ((green - blue) / span + 6).truncatingRemainder(dividingBy: 6) }
+        else if most == green { turn = (blue - red) / span + 2 }
+        else { turn = (red - green) / span + 4 }
+        self.init(turn * 60, span / (1 - abs(2 * light - 1)), light)
+    }
+
+    var code: String {
+        let chroma = (1 - abs(2 * light - 1)) * saturation
+        let sector = hue / 60
+        let second = chroma * (1 - abs(sector.truncatingRemainder(dividingBy: 2) - 1))
+        let base = light - chroma / 2
+        let parts: (Double, Double, Double)
+        switch Int(sector) {
+        case 0: parts = (chroma, second, 0)
+        case 1: parts = (second, chroma, 0)
+        case 2: parts = (0, chroma, second)
+        case 3: parts = (0, second, chroma)
+        case 4: parts = (second, 0, chroma)
+        default: parts = (chroma, 0, second)
+        }
+        func byte(_ part: Double) -> Int { Int(((part + base) * 255).rounded()) }
+        return String(format: "#%02x%02x%02x", byte(parts.0), byte(parts.1), byte(parts.2))
+    }
+
+    var color: Color { hex(code) }
+}
+
+func hexText(_ color: Color) -> String {
+    var red: CGFloat = 0
+    var green: CGFloat = 0
+    var blue: CGFloat = 0
+    var alpha: CGFloat = 0
+    UIColor(color).getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+    func byte(_ part: CGFloat) -> Int { Int((min(1, max(0, part)) * 255).rounded()) }
+    return String(format: "#%02x%02x%02x", byte(red), byte(green), byte(blue))
+}
+
+struct ColorWell: View {
+    private let value: String
+    private let featured: [String]
+    private let tip: String
+    private let tag: String
+    private let change: (String) -> Void
+    @Environment(\.layers) private var layers
+    @Environment(\.look) private var look
+
+    init(_ value: String, _ featured: [String], _ tip: String, _ tag: String, change: @escaping (String) -> Void) {
+        self.value = value
+        self.featured = featured
+        self.tip = tip
+        self.tag = tag
+        self.change = change
+    }
+
+    var body: some View {
+        let _ = look
+        let corner = min(4, Round.md)
+        RoundedRectangle(cornerRadius: corner, style: .circular).fill(hue(value, C.foreground))
+            .overlay(Frame(color: C.foreground.opacity(0.15), corner: corner))
+            .padding(4)
+            .frame(width: rem(1.75), height: rem(1.75))
+            .allowsHitTesting(false)
+            .press(tag, label: tip, base: C.background, active: C.pressed, corner: Round.md, at: { rect in
+                layers?.popup(rect) { _ in ColorPicker(value.isEmpty ? hexText(C.foreground) : value, featured, change: change) }
+            })
+            .overlay(Frame(color: C.input, corner: Round.md))
+    }
+}
+
+private struct ColorPicker: View {
+    let featured: [String]
+    let change: (String) -> Void
+    @State private var code: String
+    @State private var paint: Paint
+    @Environment(\.look) private var look
+
+    init(_ first: String, _ featured: [String], change: @escaping (String) -> Void) {
+        self.featured = featured
+        self.change = change
+        _code = State(initialValue: String(first.prefix(7)))
+        _paint = State(initialValue: Paint(String(first.prefix(7))))
+    }
+
+    var body: some View {
+        let _ = look
+        Popover(width: u(236), pad: s(2)) {
+            VStack(alignment: .leading, spacing: s(3)) {
+                if !featured.isEmpty {
+                    HStack(spacing: s(1)) {
+                        ForEach(featured, id: \.self) { cell(String($0.prefix(7))) }
+                        ForEach(0..<max(0, 8 - featured.count), id: \.self) { _ in Color.clear.frame(maxWidth: .infinity).frame(height: 1) }
+                    }
+                }
+                VStack(spacing: s(1)) { ForEach([0.9, 0.75, 0.6, 0.48, 0.36, 0.22], id: \.self) { shades($0) } }
+                sliders
+                HStack(spacing: s(2)) {
+                    Color.clear.frame(width: s(6), height: s(6)).panel(paint.color, C.border, Round.md)
+                    Entry(code, hint: "#rrggbb", tip: "色のコード", tag: "color-code", small: true, mono: true, done: typed) { code = $0 }
+                    Btn(icon: "check", fill: .primary, size: .s, tip: "決定", tag: "color-done", run: typed)
+                }
+            }
+        }
+    }
+
+    private func shades(_ light: Double) -> some View {
+        HStack(spacing: s(1)) {
+            cell(Paint(0, 0, light).code)
+            ForEach([0.0, 28, 48, 140, 190, 220, 270], id: \.self) { cell(Paint($0, 0.75, light).code) }
+        }
+    }
+
+    private func cell(_ shade: String) -> some View {
+        let on = shade == paint.code
+        return Color.clear.aspectRatio(1, contentMode: .fit).frame(maxWidth: .infinity)
+            .press("shade:\(shade)", label: shade, base: hex(shade), active: hex(shade).opacity(0.7), corner: 4, on: on) { set(shade) }
+            .overlay(Frame(color: on ? C.foreground : C.foreground.opacity(0.1), corner: 4, width: on ? 2 : 1))
+    }
+
+    @ViewBuilder private var sliders: some View {
+        Slider(Int(paint.hue.rounded()), 0...360, tip: "色相", track: (0...6).map { Paint(Double($0) * 60, 1, 0.5).color }, live: true) {
+            slide(Paint(Double($0), paint.saturation, paint.light))
+        }
+        Slider(
+            Int((paint.saturation * 100).rounded()), 0...100, tip: "彩度",
+            track: [Paint(paint.hue, 0, paint.light).color, Paint(paint.hue, 1, paint.light).color], live: true
+        ) { slide(Paint(paint.hue, Double($0) / 100, paint.light)) }
+        Slider(
+            Int((paint.light * 100).rounded()), 0...100, tip: "明るさ", track: [.black, Paint(paint.hue, paint.saturation, 0.5).color, .white], live: true
+        ) { slide(Paint(paint.hue, paint.saturation, Double($0) / 100)) }
+    }
+
+    private func slide(_ next: Paint) {
+        paint = next
+        code = next.code
+    }
+
+    private func set(_ shade: String) {
+        paint = Paint(shade)
+        code = shade
+        change(shade)
+    }
+
+    private func typed() {
+        let text = code.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard text.range(of: "^#?[0-9a-f]{6}$", options: .regularExpression) != nil else { return }
+        set(text.hasPrefix("#") ? text : "#\(text)")
+    }
+}

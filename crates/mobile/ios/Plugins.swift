@@ -1,203 +1,345 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct PluginsScreen: View {
+private func encoded(_ value: Record) throws -> String { String(decoding: try JSONSerialization.data(withJSONObject: value), as: UTF8.self) }
+
+struct Plugins: View {
     @ObservedObject var m: Mobile
-    let folders:Bool
-    @State private var catalog:Record = [:]
+    @State private var catalog: Record?
     @State private var busy = false
-    @State private var status = ""
-    @State private var picking = false
-    @State private var folderPicker = false
-    @State private var selection = ""
-    @State private var command = ""
-    @State private var target = ""
-    @State private var args = ""
-    @State private var settings:Record = [:]
-    @State private var confirm = false
-    @State private var removing = false
-    @State private var enable = false
+    @State private var fault = ""
 
-    private var package:Record { catalog.rows("packages").first(where:{ $0.selfID == selection }) ?? [:] }
-    private var commands:[Record] { package.rows("commands") }
-    private func key(_ c:Record) -> String { c.text("export")+"."+c.selfID }
-    private var operation:Record { commands.first(where:{key($0)==command}) ?? [:] }
-    private var options:[Record] { catalog.rows(operation.text("on")) }
-
-    private func select(_ id:String) {
-        selection = id
-        settings = package.record("settings")
-        command = commands.first.map(key) ?? ""
-        target = options.first?.selfID ?? ""
-        args = ""
+    var body: some View {
+        VStack(alignment: .leading, spacing: s(3)) {
+            if let catalog {
+                VStack(alignment: .leading, spacing: s(1)) {
+                    ForEach(catalog.rows("packages"), id: \.selfID) { row in line(row) }
+                    if catalog.rows("packages").isEmpty { Quiet("プラグインはありません。", size: Size.SM).padding(.horizontal, s(2)) }
+                }
+            }
+            if !fault.isEmpty { Fault(fault) { fault = "" } }
+            Wrap {
+                Btn("読み直す", "refresh-cw", tag: "plugins-reload", busy: busy) { work("list") { m.say("プラグインを読み直しました") } }
+                Btn("追加", "plus", tag: "plugin-add", enabled: !busy, more: true, place: { rect in
+                    m.layers.menu(rect, [Choice("フォルダー", "folder-open") { pick(folder: true) }, Choice("ZIP", "file-archive") { pick(folder: false) }])
+                })
+            }
+        }
+        .task(id: m.profile) { work("list") }
     }
 
-    private func perform(_ action:String,url:URL? = nil) {
-        guard !busy, !m.locked else { return }
-        let targetProfile = m.profile
-        busy = true
-        Task {
-            let scoped = url?.startAccessingSecurityScopedResource() == true
-            defer {
-                if scoped { url?.stopAccessingSecurityScopedResource() }
-                busy = false
+    private func line(_ row: Record) -> some View {
+        let name = row.text("name")
+        return Tucked {
+            Icon("puzzle", size: rem(1), tint: C.mutedText)
+            Txt(name, lines: 2).frame(maxWidth: .infinity, alignment: .leading)
+        } tail: {
+            Quiet(row.text("version"), size: Size.SM, lines: 1).fixedSize()
+            HStack(spacing: 0) {
+                if !row.rows("fields").isEmpty {
+                    Btn(icon: "sliders-horizontal", fill: .ghost, size: .s, tip: "\(name) の設定", tag: "plugin-settings:\(row.selfID)") { settings(row) }
+                }
+                if !row.rows("commands").isEmpty || row.selfID != "bundled" {
+                    Btn(icon: "ellipsis", fill: .ghost, size: .s, tip: "\(name) の操作", tag: "plugin-menu:\(row.selfID)", place: { m.layers.menu($0, choices(row)) })
+                }
             }
-            do {
-                var v = ["id":selection,"target":target,"command":operation.selfID,"export":operation.text("export"),"args":args]
-                if action == "save" { v["original"] = String(decoding:try JSONSerialization.data(withJSONObject:package.record("settings")),as:UTF8.self); v["settings"] = String(decoding:try JSONSerialization.data(withJSONObject:settings),as:UTF8.self) }
-                if let url { v["path"] = url.path }
-                let next = try await m.send("native",["action":"plugin","command":action,"values":v],target:targetProfile)
-                guard !m.locked,targetProfile == m.profile else {return}
-                catalog = next
-                status = ["save":"保存しました","install":"追加しました","remove":"削除しました","run":"実行しました"][action] ?? ""
-                if action == "install" { select(catalog.rows("packages").last?.selfID ?? "") }
-                if action == "list" || action == "remove" { select(catalog.rows("packages").first?.selfID ?? "") }
-                if action != "list" { m.refresh() }
-            } catch { status = error.localizedDescription }
+            OnOff(row.flag("enabled"), tip: name, tag: "plugin-switch:\(row.selfID)", enabled: !busy) { on in
+                if on { approve(row) } else { work("disable", ["id": row.selfID]) }
+            }
+        }
+        .padding(.horizontal, s(2))
+    }
+
+    private func choices(_ row: Record) -> [Choice] {
+        var made = row.rows("commands").map { command in
+            Choice(command.text("name"), PluginLine.icon(command)) {
+                guard let catalog else { return }
+                m.layers.dialog(command.text("name")) { layer in PluginRun(m: m, layer: layer, catalog: catalog, plugin: row, command: command) }
+            }
+        }
+        if row.selfID != "bundled" {
+            if !made.isEmpty { made.append(Choice.line) }
+            made.append(Choice("削除", "trash", danger: true) {
+                m.layers.confirm("プラグインを削除", "「\(row.text("name"))」と設定を削除します。元に戻せません。", "削除する") { work("remove", ["id": row.selfID]) }
+            })
+        }
+        return made
+    }
+
+    private func approve(_ row: Record) {
+        m.layers.dialog("\(row.text("name")) \(row.text("version"))") { layer in
+            if !row.text("description").isEmpty { Txt(row.text("description")) }
+            PluginLines(plugin: row)
+            Quiet(row.text("folder"))
+            Foot {
+                Btn("キャンセル", fill: .ghost, tag: "plugin-approve-cancel") { m.layers.close(layer) }
+                Btn("有効にする", "puzzle", fill: .primary, tag: "plugin-approve") {
+                    m.layers.close(layer)
+                    work("enable", ["id": row.selfID])
+                }
+            }
         }
     }
 
-    @ViewBuilder private func setting(_ field:Record) -> some View {
-        let id = field.selfID
-        let name = field.text("name")
-        let value = Binding<String>(get:{settings.text(id)},set:{settings[id]=$0})
-        if field.flag("toggle") {
-            Toggle(name,isOn:Binding(get:{settings.flag(id)},set:{settings[id]=$0}))
-        } else if !field.strings("options").isEmpty {
-            Picker(name,selection:value) {
-                ForEach(field.strings("options"),id:\.self) { Text($0).tag($0) }
+    private func settings(_ row: Record) {
+        m.layers.dialog(row.text("name")) { layer in
+            PluginSettings(m: m, layer: layer, plugin: row) { values in
+                let reply = try await m.send(native("plugin", ["command": "save", "values": ["id": row.selfID, "settings": try encoded(values), "original": try encoded(row.obj("settings"))] as Record]))
+                catalog = reply
+                try await m.load()
             }
-        } else { TextField(name,text:value) }
-    }
-
-    private var actions:some View {
-        Section("手動で実行") {
-            Picker("操作",selection:$command) {
-                ForEach(commands.indices,id:\.self) { i in Text(commands[i].text("name")).tag(key(commands[i])) }
-            }.onChange(of:command) { _ in target = options.first?.selfID ?? ""; args = "" }
-            Picker(operation.text("on") == "workspace" ? "ワークスペース" : "タスク",selection:$target) {
-                ForEach(options,id:\.selfID) { row in Text(row.text("name")).tag(row.selfID) }
-            }
-            if operation.text("export") == "tool" {
-                Text(operation.text("input")).font(.caption)
-                TextField("引数の JSON（空欄で選択タスク）",text:$args).textInputAutocapitalization(.never).autocorrectionDisabled()
-            }
-            Button("権限を確認して実行") { confirm = true }.disabled((target.isEmpty && (operation.text("export") != "tool" || args.isEmpty)) || command.isEmpty)
         }
     }
 
-    var body:some View {
-        Form {
-            Section("端末内のプラグイン") {
-                Picker("プラグイン",selection:Binding(get:{selection},set:{select($0)})) {
-                    ForEach(catalog.rows("packages"),id:\.selfID) { row in Text(row.text("name")).tag(row.selfID) }
-                }
-                Text(package.text("folder")+"　"+package.text("version"))
-                Text(package.text("description"))
-                Text(package.strings("permissions").joined(separator:"\n")).font(.caption)
-            }
-            if folders {
-                Section("フォルダーを取り込む") {
-                    Text("フォルダーまたは ZIP を選ぶと、plugin.toml と指定された Wasm をこのプロファイルに取り込みます。有効にする前に権限を確認してください。")
-                    Button("フォルダーを選択") { folderPicker = true;picking = true }
-                    Button("ZIP を選択") { folderPicker = false;picking = true }
-                    if selection != "bundled" && !selection.isEmpty { Button("削除",role:.destructive) { removing = true } }
-                }
+    private func pick(folder: Bool) {
+        Picker.files(m, folder ? [.folder] : [.zip], folder: folder) { urls in
+            guard let url = urls.first else { return }
+            if folder {
+                let open = url.startAccessingSecurityScopedResource()
+                work("install", ["path": url.path], end: { if open { url.stopAccessingSecurityScopedResource() } })
             } else {
-                Section("タスクと連携") {
-                    Toggle("一覧の列・詳細・ツールを有効にする",isOn:Binding(get:{package.flag("enabled")},set:{value in
-                        if value {enable = true} else {perform("disable")}
-                    })).disabled(selection.isEmpty)
-                    Text("表示用の列とフィールドは読み取り専用です。タスクとワークスペースの詳細からコマンドを実行できます。").font(.footnote)
-                }
-                if !package.rows("fields").isEmpty {
-                    Section("プラグインの設定") {
-                        ForEach(package.rows("fields"),id:\.selfID) { setting($0) }
-                        Button("設定を保存") { perform("save") }
-                    }
-                }
-                actions
-            }
-            if !status.isEmpty { Text(status) }
-            if !catalog.text("output").isEmpty {
-                Section("実行結果") {
-                    Text(catalog.text("output")).textSelection(.enabled)
-                    Button("コピー") { UIPasteboard.general.string = catalog.text("output"); status = "コピーしました" }
-                }
+                run { try await m.staged(url) { file in try await change("install", ["path": file.path]) } }
             }
         }
-        .disabled(busy).overlay { if busy { ProgressView() } }
-        .navigationTitle(folders ? "プラグインフォルダー" : "プラグイン")
-        .onAppear { perform("list") }
-        .fileImporter(isPresented:$picking,allowedContentTypes:folderPicker ? [.folder] : [.zip]) { result in
-            switch result {
-            case .success(let url): perform("install",url:url)
-            case .failure(let error): status = error.localizedDescription
-            }
+    }
+
+    private func change(_ command: String, _ values: Record) async throws {
+        let target = m.profile
+        let reply = try await m.send(native("plugin", ["command": command, "values": values]), target)
+        guard m.profile == target, !m.locked else { return }
+        catalog = reply
+        if command != "list" { try await m.load() }
+    }
+
+    private func work(_ command: String, _ values: Record = [:], end: @escaping () -> Void = {}, then: @escaping () -> Void = {}) {
+        run {
+            defer { end() }
+            try await change(command, values)
+            then()
         }
-        .confirmationDialog("この端末で連携を許可しますか？",isPresented:$enable,titleVisibility:.visible) {
-            Button("有効にする"){perform("enable")}
-        } message: { Text(package.text("name")+"\n"+package.strings("permissions").joined(separator:"\n")) }
-        .confirmationDialog("この操作に権限を許可しますか？",isPresented:$confirm,titleVisibility:.visible) {
-            Button("今回だけ許可") { perform("run") }
-        } message: { Text(package.text("name")+"\n"+package.strings("permissions").joined(separator:"\n")) }
-        .confirmationDialog("このプラグインと設定を削除しますか？",isPresented:$removing,titleVisibility:.visible) {
-            Button("削除",role:.destructive) { perform("remove") }
+    }
+
+    private func run(_ block: @escaping @MainActor () async throws -> Void) {
+        guard !busy, !m.locked else { return }
+        busy = true
+        fault = ""
+        Task {
+            defer { busy = false }
+            do { try await block() } catch is CancellationError {} catch { fault = error.localizedDescription }
         }
     }
 }
 
-struct PluginDetails:View {
-    @ObservedObject var m:Mobile
-    let source:Record
-    @State private var action:Record = [:]
-    @State private var package:Record = [:]
-    @State private var confirm = false
-    @State private var busy = false
-    @State private var output = ""
-    @State private var note = ""
+private struct PluginLine: View {
+    let icon: String
+    let text: String
 
-    private func run() {
-        guard !busy,!m.locked else {return}
-        let target = m.profile
-        let values = ["id":package.selfID,"command":action.selfID,"target":source.selfID,"export":"command"]
+    static func icon(_ command: Record) -> String {
+        ["command": "mouse-pointer-click", "field": "file-text", "column": "columns-3", "tool": "wrench"][command.text("export")] ?? "puzzle"
+    }
+
+    static func told(_ command: Record) -> String {
+        switch command.text("export") {
+        case "field": return "タスクの詳細に欄「\(command.text("name"))」"
+        case "column": return "タスクの一覧に列「\(command.text("name"))」"
+        case "tool": return "AI と MCP にツール「\(command.selfID)」"
+        default: return "\(command.text("on") == "workspace" ? "ワークスペース" : "タスク")のメニューに「\(command.text("name"))」"
+        }
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: s(2)) {
+            Icon(icon, size: rem(1), tint: C.mutedText)
+            Txt(text).frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+private struct PluginLines: View {
+    let plugin: Record
+    var commands = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: s(2)) {
+            ForEach(plugin.strings("permissions"), id: \.self) { text in PluginLine(icon: text.contains("書き換える") ? "pencil" : "eye", text: text) }
+            if commands {
+                ForEach(plugin.rows("commands").map { $0.with(["key": $0.text("export") + "." + $0.selfID]) }, id: \.pluginKey) { command in
+                    PluginLine(icon: PluginLine.icon(command), text: PluginLine.told(command))
+                }
+            }
+        }
+    }
+}
+
+private extension Dictionary where Key == String, Value == Any {
+    var pluginKey: String { text("key") }
+}
+
+private struct PluginSettings: View {
+    @ObservedObject var m: Mobile
+    let layer: DialogLayer
+    let plugin: Record
+    let save: (Record) async throws -> Void
+    @State private var values: Record
+    @State private var busy = false
+    @State private var fault = ""
+
+    init(m: Mobile, layer: DialogLayer, plugin: Record, save: @escaping (Record) async throws -> Void) {
+        self.m = m
+        self.layer = layer
+        self.plugin = plugin
+        self.save = save
+        _values = State(initialValue: plugin.obj("settings"))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: s(3)) {
+            ForEach(plugin.rows("fields"), id: \.selfID) { field in
+                let id = field.selfID
+                let name = field.text("name")
+                VStack(alignment: .leading, spacing: s(1)) {
+                    FieldLabel(name)
+                    if field.flag("toggle") {
+                        OnOff(values.flag(id), tip: name, tag: "plugin-field:\(id)") { values[id] = $0 }
+                    } else if !field.strings("options").isEmpty {
+                        Select(values.text(id), tag: "plugin-field:\(id)", tip: name, open: { rect in
+                            m.layers.menu(rect, field.strings("options").map { option in Choice(option, "", option == values.text(id)) { values[id] = option } })
+                        })
+                    } else {
+                        Entry(values.text(id), tip: name, tag: "plugin-field:\(id)") { values[id] = $0 }
+                    }
+                }
+            }
+            if !fault.isEmpty { Fault(fault) { fault = "" } }
+            Foot {
+                Btn("キャンセル", fill: .ghost, tag: "plugin-cancel") { m.layers.close(layer) }
+                Btn("保存", fill: .primary, tag: "plugin-save", busy: busy, run: keep)
+            }
+        }
+    }
+
+    private func keep() {
+        guard !busy else { return }
         busy = true
         Task {
             defer { busy = false }
             do {
-                let result = try await m.send("native",["action":"plugin","command":"run","values":values],target:target)
-                guard !m.locked,target == m.profile else {return}
-                note = result.text("notice").isEmpty ? "実行しました" : result.text("notice")
-                output = result.text("copy")
-                m.refresh()
-            } catch { note = error.localizedDescription }
+                try await save(values)
+                m.layers.close(layer)
+            } catch { fault = error.localizedDescription }
+        }
+    }
+}
+
+private struct PluginRun: View {
+    @ObservedObject var m: Mobile
+    let layer: DialogLayer
+    let catalog: Record
+    let plugin: Record
+    let command: Record
+    @State private var target = ""
+    @State private var args = ""
+    @State private var output = ""
+    @State private var fault = ""
+    @State private var busy = false
+
+    private var rows: [Record] { catalog.rows(command.text("on")) }
+    private var tool: Bool { command.text("export") == "tool" }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: s(3)) {
+            PluginLines(plugin: plugin, commands: false)
+            Select(
+                rows.first { $0.selfID == target }?.text("name") ?? "未選択", tag: "plugin-target", tip: command.text("on") == "workspace" ? "ワークスペース" : "タスク",
+                icon: command.text("on") == "workspace" ? "folder" : "list-todo", wide: true
+            ) { rect in
+                m.layers.menu(rect, rows.map { row in Choice(row.text("name"), "", row.selfID == target) { target = row.selfID } })
+            }
+            if tool { Entry(args, hint: command.text("input"), tip: "引数", tag: "plugin-args", mono: true, lines: 3) { args = $0 } }
+            if !output.isEmpty { Output(output) }
+            if !fault.isEmpty { Fault(fault) { fault = "" } }
+            Foot {
+                if !output.isEmpty { Btn("コピー", "copy", fill: .ghost, tag: "plugin-copy") { m.copy(output, "コピーしました") } }
+                Btn("今回だけ実行", "play", fill: .primary, tag: "plugin-run", enabled: !target.isEmpty || tool && !args.isEmpty, busy: busy, run: run)
+            }
         }
     }
 
-    var body:some View {
-        if !source.text("pluginError").isEmpty { Text(source.text("pluginError")).foregroundStyle(.secondary) }
-        ForEach(source.rows("plugins"),id:\.selfID) { pkg in
-            Section(pkg.text("name")) {
-                ForEach(pkg.rows("fields"),id:\.selfID) { field in
-                    VStack(alignment:.leading) {
-                        Text(field.text("name")).font(.caption)
-                        Text(LocalizedStringKey(field.text("markdown"))).textSelection(.enabled)
-                    }
+    private func run() {
+        guard !busy, !m.locked else { return }
+        busy = true
+        fault = ""
+        output = ""
+        Task {
+            defer { busy = false }
+            do {
+                let values: Record = ["id": plugin.selfID, "command": command.selfID, "export": command.text("export"), "target": target, "args": args]
+                let reply = try await m.send(native("plugin", ["command": "run", "values": values]))
+                output = reply.text("output")
+                if output.isEmpty { m.say("実行しました") }
+                try await m.load()
+            } catch { fault = error.localizedDescription }
+        }
+    }
+}
+
+struct PluginFields: View {
+    @ObservedObject var m: Mobile
+    let id: String
+    let plugin: Record
+    @State private var busy = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: s(2)) {
+            ForEach(plugin.rows("fields"), id: \.selfID) { field in
+                VStack(alignment: .leading, spacing: s(1)) {
+                    FieldLabel(field.text("name"))
+                    Reading(m, screen("prose", ["text": field.text("markdown")])) { shown in Prose(m, shown.rows("blocks")) }
                 }
-                ForEach(pkg.rows("actions"),id:\.selfID) { cmd in
-                    Button(cmd.text("name")) { action = cmd; package = pkg; confirm = true }
-                        .disabled(busy || m.busy)
-                }
-                if pkg.selfID == package.selfID {
-                    if !note.isEmpty { Text(note) }
-                    if !output.isEmpty {
-                        Text(output).textSelection(.enabled)
-                        Button("コピー") { UIPasteboard.general.string = output; note = "コピーしました" }
+            }
+            if !plugin.rows("actions").isEmpty {
+                Wrap {
+                    ForEach(plugin.rows("actions"), id: \.selfID) { action in
+                        Btn(action.text("name"), "puzzle", size: .s, tag: "plugin-action:\(action.selfID)", enabled: busy.isEmpty, busy: busy == action.selfID) { run(action) }
                     }
                 }
             }
-        }.confirmationDialog("保存済みの内容で実行しますか？",isPresented:$confirm,titleVisibility:.visible) {
-            Button(action.text("name")) { run() }
-        } message: { Text(package.strings("permissions").joined(separator:"\n")) }
+        }
+    }
+
+    private func run(_ action: Record) {
+        guard busy.isEmpty else { return }
+        busy = action.selfID
+        m.run {
+            defer { busy = "" }
+            let values: Record = ["id": plugin.selfID, "command": action.selfID, "export": "command", "target": id]
+            let reply = try await m.send(native("plugin", ["command": "run", "values": values]))
+            let notice = reply.text("notice")
+            if reply.text("copy").isEmpty { m.say(notice.isEmpty ? "実行しました" : notice) } else { m.copy(reply.text("copy"), notice.isEmpty ? "コピーしました" : notice) }
+            try await m.load()
+        }
+    }
+}
+
+struct Tucked<Head: View, Tail: View>: View {
+    @ViewBuilder let head: () -> Head
+    @ViewBuilder let tail: () -> Tail
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: s(2)) {
+                head()
+                tail()
+            }
+            .frame(minHeight: u(36))
+            VStack(alignment: .leading, spacing: s(0.5)) {
+                HStack(spacing: s(2)) { head() }
+                HStack(spacing: s(2)) {
+                    Spacer(minLength: 0)
+                    tail()
+                }
+            }
+            .padding(.vertical, s(1))
+        }
     }
 }

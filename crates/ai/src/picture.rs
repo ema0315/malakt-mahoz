@@ -111,6 +111,75 @@ fn shrink_svg(bytes: &[u8], px: u32) -> Result<Vec<u8>, String> {
     pixmap.encode_png().map_err(|error| error.to_string())
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shape {
+    pub path: String,
+    pub fill: bool,
+    pub stroke: Option<f32>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Outline {
+    pub width: f32,
+    pub height: f32,
+    pub shapes: Vec<Shape>,
+}
+
+pub fn outline(svg: &[u8]) -> Result<Outline, String> {
+    use resvg::usvg;
+    let tree =
+        usvg::Tree::from_data(svg, &usvg::Options::default()).map_err(|error| error.to_string())?;
+    let mut shapes = Vec::new();
+    trace(tree.root(), &mut shapes);
+    Ok(Outline {
+        width: tree.size().width(),
+        height: tree.size().height(),
+        shapes,
+    })
+}
+
+fn trace(group: &resvg::usvg::Group, shapes: &mut Vec<Shape>) {
+    use resvg::usvg::Node;
+    for node in group.children() {
+        match node {
+            Node::Group(inner) => trace(inner, shapes),
+            Node::Path(path) => {
+                let to_page = path.abs_transform();
+                let Some(data) = path.data().clone().transform(to_page) else {
+                    continue;
+                };
+                shapes.push(Shape {
+                    path: path_text(&data),
+                    fill: path.fill().is_some(),
+                    stroke: path
+                        .stroke()
+                        .map(|stroke| stroke.width().get() * to_page.get_scale().0),
+                });
+            }
+            Node::Image(_) | Node::Text(_) => {}
+        }
+    }
+}
+
+fn path_text(path: &resvg::tiny_skia::Path) -> String {
+    use resvg::tiny_skia::{PathSegment, Point};
+    let at = |point: Point| {
+        let short = |v: f32| (v * 1000.).round() / 1000.;
+        format!("{} {}", short(point.x), short(point.y))
+    };
+    let steps: Vec<String> = path
+        .segments()
+        .map(|segment| match segment {
+            PathSegment::MoveTo(to) => format!("M {}", at(to)),
+            PathSegment::LineTo(to) => format!("L {}", at(to)),
+            PathSegment::QuadTo(by, to) => format!("Q {} {}", at(by), at(to)),
+            PathSegment::CubicTo(a, b, to) => format!("C {} {} {}", at(a), at(b), at(to)),
+            PathSegment::Close => "Z".to_owned(),
+        })
+        .collect();
+    steps.join(" ")
+}
+
 const SEEN_ALPHA: u8 = 16;
 
 pub fn center_drawing(pixels: image::RgbaImage) -> image::RgbaImage {
@@ -188,6 +257,24 @@ mod tests {
         let badge = image::load_from_memory(&png).unwrap().into_rgba8();
         assert_eq!(badge.get_pixel(10, 24).0[3], 0);
         assert_eq!(badge.get_pixel(48, 24).0[3], 255);
+    }
+
+    #[test]
+    fn an_icon_becomes_outlines_that_a_native_canvas_can_draw() {
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><g transform="translate(1 2)"><path d="M3 4h5v6z"/></g><circle cx="12" cy="12" r="3" fill="currentColor" stroke="none"/></svg>"#;
+        let outline = outline(svg).unwrap();
+        assert_eq!((outline.width, outline.height), (24., 24.));
+        assert_eq!(
+            outline.shapes[0],
+            Shape {
+                path: "M 4 6 L 9 6 L 9 12 Z".into(),
+                fill: false,
+                stroke: Some(2.),
+            }
+        );
+        let dot = &outline.shapes[1];
+        assert!(dot.fill && dot.stroke.is_none());
+        assert!(dot.path.starts_with("M 15 12"), "{}", dot.path);
     }
 
     fn size_of(png: &[u8]) -> (u32, u32) {

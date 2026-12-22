@@ -2,12 +2,10 @@ use gpui_kit::component::ActiveTheme;
 use gpui_kit::*;
 use malakt_core::bots::{AiBot, BubbleLook, Speaker};
 
-use crate::theme::Color;
+use crate::theme::color_of;
 
-pub const PALETTE: [u32; 8] = [
-    0xe5484d, 0xf76b15, 0xd99a00, 0x30a46c, 0x12a594, 0x3e63dd, 0x8e4ec6, 0xd6409f,
-];
-const PALE: f32 = 0.2;
+pub use malakt_core::bots::bubble_fills as choices;
+
 const READABLE: f32 = 4.5;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -16,21 +14,6 @@ pub struct BubbleColors {
     pub text: Hsla,
     pub border: Option<Hsla>,
     pub halo: Option<Hsla>,
-}
-
-pub fn pale(hue: u32) -> u32 {
-    let mix = |shift: u32| {
-        let channel = ((hue >> shift) & 0xff) as f32;
-        ((channel * PALE + 255. * (1. - PALE)).round() as u32) << shift
-    };
-    mix(16) | mix(8) | mix(0)
-}
-
-pub fn choices() -> Vec<Option<u32>> {
-    std::iter::once(None)
-        .chain(PALETTE.into_iter().map(|hue| Some(pale(hue))))
-        .chain(PALETTE.into_iter().map(Some))
-        .collect()
 }
 
 fn under(color: Hsla, ground: Hsla) -> Hsla {
@@ -47,8 +30,8 @@ fn under(color: Hsla, ground: Hsla) -> Hsla {
 
 pub fn ink(fill: Hsla, cx: &App) -> Hsla {
     let theme = cx.theme();
-    let solid = Color::from(under(fill, theme.background));
-    let contrast = |text: Hsla| solid.contrast(Color::from(text));
+    let solid = color_of(under(fill, theme.background));
+    let contrast = |text: Hsla| solid.contrast(color_of(text));
     let best = |a: Hsla, b: Hsla| if contrast(a) >= contrast(b) { a } else { b };
     let themed = best(theme.foreground, theme.background.alpha(1.));
     if contrast(themed) >= READABLE {

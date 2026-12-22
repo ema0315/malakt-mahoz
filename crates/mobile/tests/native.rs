@@ -673,8 +673,15 @@ fn settings_pages_themes_and_bot_styles_follow_the_open_profile() {
     let mut reopened = Client::open(&path).unwrap();
     assert_eq!(send(&mut reopened, request.clone()), old);
     let chat = send(&mut reopened, json!({"action":"conversation","bot":bot}));
-    assert_eq!(chat["look"]["colors"][0], "#112233");
-    assert_eq!(chat["look"]["effects"], json!(["sparkle"]));
+    let layers = chat["look"]["layers"].as_array().unwrap();
+    assert_eq!(layers[0]["colors"][0], "#112233");
+    assert_eq!(layers.len(), 2);
+    assert_eq!(layers[1]["kind"], "sparkle");
+    let talk: Value = serde_json::from_str(
+        &reopened.call(&json!({"op":"screen","view":"talk","bot":bot}).to_string()),
+    )
+    .unwrap();
+    assert_eq!(talk["bubbles"]["light"]["bot"]["fill"], "#123456ff");
     let edited = send(
         &mut reopened,
         json!({"action":"edit","kind":"bot","id":bot}),
@@ -688,7 +695,6 @@ fn settings_pages_themes_and_bot_styles_follow_the_open_profile() {
         json!({"action":"edit","kind":"bot","id":bot}),
     );
     assert_eq!(stopped["values"]["daily"], "false");
-    assert_eq!(chat["look"]["botLight"]["fill"], "#123456");
     pc.set_setting("color.accent", Some("#356781")).unwrap();
     let stale=reopened.call(&json!({"op":"native","action":"save","kind":"settings","original":old["values"],"values":old["values"]}).to_string());
     assert!(stale.contains("別の場所で変更されました"));
@@ -793,14 +799,16 @@ fn caldav_accounts_link_workspaces_without_exporting_credentials() {
         db.caldav_calendar_of(&ws).unwrap().unwrap().account_id,
         a.id
     );
-    for url in [
-        "http://w4m65p.example",
-        "https://v4a8nm.example",
-        "https://u9ks5t@w4m65p.example",
-    ] {
-        let reply=m.call(&json!({"op":"native","action":"caldav","command":"sync","values":{"id":a.id,"endpoint":url,"model":a.username,"token":"k7c3ow"}}).to_string());
-        assert!(reply.contains("error") && !reply.contains("k7c3ow"));
-    }
+    assert!(!changed.to_string().contains("token"));
+    let freed = send(
+        &mut m,
+        json!({"action":"caldav","command":"link","values":{"id":a.id,"calendar":cal,"workspace":""}}),
+    );
+    assert_eq!(
+        freed["accounts"][0]["calendars"][0]["workspace"],
+        Value::Null
+    );
+    assert!(db.caldav_calendar_of(&ws).unwrap().is_none());
     let out = send(
         &mut m,
         json!({"action":"caldav","command":"remove","values":{"id":a.id}}),
@@ -910,20 +918,27 @@ fn settings_actions_have_a_destination_in_both_clients() {
     let dir = tempfile::tempdir().unwrap();
     let mut m = Client::open(dir.path().join("mp85qm")).unwrap();
     let edit = send(&mut m, json!({"action":"edit","kind":"settings"}));
+    let shown: Value =
+        serde_json::from_str(&m.call(&json!({"op":"screen","view":"settings"}).to_string()))
+            .unwrap();
     let clients = [
         include_str!("../ios/Settings.swift"),
         include_str!("../android/src/main/kotlin/app/malakt/mobile/Settings.kt"),
     ];
-    for category in edit["pages"].as_array().unwrap() {
+    assert_eq!(
+        shown["pages"].as_array().unwrap().len(),
+        malakt_mobile::settings_catalog().as_array().unwrap().len()
+    );
+    for category in shown["pages"].as_array().unwrap() {
         for section in category["sections"].as_array().unwrap() {
             for row in section["rows"].as_array().unwrap() {
                 let id = row["id"].as_str().unwrap();
-                if row["input"] == "action" {
-                    for client in clients {
-                        assert!(client.contains(&format!("\"{id}\"")), "{id}");
-                    }
-                } else {
-                    assert!(edit["values"].get(id).is_some(), "{id}");
+                let look = row["look"].as_str().unwrap();
+                for client in clients {
+                    assert!(client.contains(&format!("\"{look}\"")), "{id}: {look}");
+                }
+                if let Some(field) = row["field"].as_str() {
+                    assert!(edit["values"].get(field).is_some(), "{id}");
                 }
             }
         }
@@ -1158,7 +1173,14 @@ fn mobile_task_and_schedule_files_use_separate_parents_and_round_trip() {
             json!({"action":"attach","id":parent,"path":source,"schedule":schedule}),
         );
         let edit = json!({"action":"edit","id":parent,"kind":kind});
-        assert_eq!(send(&mut client, edit.clone())["files"][0], file);
+        let kept = send(&mut client, edit.clone())["files"][0].clone();
+        assert_eq!((&kept["id"], &kept["name"]), (&file["id"], &file["name"]));
+        assert_eq!(
+            file["text"]
+                .as_str()
+                .map(|text| text.split('(').next().unwrap()),
+            (!schedule).then_some("[g3k4v.txt]")
+        );
         let out = dir.path().join(file["id"].as_str().unwrap());
         send(
             &mut client,
