@@ -18,8 +18,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-private data class Dress(val secret: Boolean, val dark: Boolean)
-
 class Main : ComponentActivity() {
     companion object {
         init { System.loadLibrary("malakt_mobile") }
@@ -30,7 +28,6 @@ class Main : ComponentActivity() {
 
     val client by viewModels<Mobile>()
     private var pulse: Job? = null
-    private var worn: Dress? = null
     private val verify = registerForActivityResult(StartActivityForResult()) { client.verified(it.resultCode == RESULT_OK) }
 
     fun authenticate(enable: Boolean?) = prove("") { client.authentication = client.profile to enable }
@@ -64,24 +61,19 @@ class Main : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        wear(dress())
+        enableEdgeToEdge()
         setContent {
-            val next = dress()
-            SideEffect { wear(next) }
+            val protect = client.lockEnabled || client.locked || client.sensitive
+            val dark = Look.dark
+            SideEffect {
+                val flag = WindowManager.LayoutParams.FLAG_SECURE
+                if (protect) window.addFlags(flag) else window.clearFlags(flag)
+                val clear = android.graphics.Color.TRANSPARENT
+                val bar = if (dark) SystemBarStyle.dark(clear) else SystemBarStyle.light(clear, clear)
+                enableEdgeToEdge(bar, bar)
+            }
             App(client)
         }
-    }
-
-    private fun dress() = Dress(client.lockEnabled || client.locked || client.sensitive, Look.dark)
-
-    private fun wear(next: Dress) {
-        if (next == worn) return
-        worn = next
-        val flag = WindowManager.LayoutParams.FLAG_SECURE
-        if (next.secret) window.addFlags(flag) else window.clearFlags(flag)
-        val clear = android.graphics.Color.TRANSPARENT
-        val bar = if (next.dark) SystemBarStyle.dark(clear) else SystemBarStyle.light(clear, clear)
-        enableEdgeToEdge(bar, bar)
     }
 
     override fun onResume() {

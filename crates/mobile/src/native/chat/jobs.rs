@@ -34,7 +34,10 @@ pub(in crate::native) fn badge(icon: Option<&str>) -> &'static str {
 fn dated(s: &Store) -> malakt_core::Result<Option<String>> {
     Ok(s.setting("mobile.download.pattern")?
         .and_then(|pattern| download::subfolder(&pattern, download::today()).ok())
-        .map(|path| path.to_string_lossy().into_owned()))
+        .map(|path| {
+            let parts: Vec<_> = path.iter().map(|part| part.to_string_lossy()).collect();
+            parts.join("/")
+        }))
 }
 
 fn enabled(s: &Store, key: &str) -> Result<bool> {

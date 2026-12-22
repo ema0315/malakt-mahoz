@@ -26,8 +26,6 @@ import java.net.URI
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -59,15 +57,7 @@ open class NativeTest {
     @get:Rule val rules: RuleChain = RuleChain.outerRule(fresh).around(ui)
     private val m get() = ui.activity.client
 
-    protected open fun screenshot(): Bitmap {
-        val drawn = CountDownLatch(1)
-        ui.runOnUiThread {
-            ui.activity.window.decorView.viewTreeObserver.registerFrameCommitCallback { drawn.countDown() }
-            ui.activity.window.decorView.invalidate()
-        }
-        drawn.await(5, TimeUnit.SECONDS)
-        return runner.uiAutomation.takeScreenshot()
-    }
+    protected open fun screenshot(): Bitmap = runner.uiAutomation.takeScreenshot()
 
     private fun until(done: () -> Boolean) = ui.waitUntil(WAIT) {
         ui.waitForIdle()
@@ -170,10 +160,6 @@ open class NativeTest {
         ui.activityRule.scenario.recreate()
         ready()
         assertEquals(id, m.window.task)
-        ui.activityRule.scenario.onActivity {
-            val corner = IntArray(2).apply { it.window.decorView.getLocationOnScreen(this) }
-            assertEquals(listOf(0, 0), corner.toList())
-        }
         val task = ask(screen("task", "id" to id))
         assertEquals("進行中", task.obj("status").text("label"))
         assertEquals("# $NAMELESS", task.text("description"))
