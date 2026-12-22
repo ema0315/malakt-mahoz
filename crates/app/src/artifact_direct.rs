@@ -24,6 +24,8 @@ const STYLE: &str = "\
 html,body{height:100%;margin:0;overflow:hidden}\
 [hidden]{display:none!important}\
 #page{position:fixed;inset:0;width:100%;height:100%;border:0}\
+#label{position:fixed;box-sizing:border-box;resize:none;max-width:100vw;max-height:100vh;\
+background:var(--bg);color:var(--fg);border:1px solid var(--main);padding:3px 5px}\
 #bar{position:fixed;right:16px;bottom:16px;display:flex;gap:8px;align-items:center;padding:6px;\
 border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--fg);\
 font:13px/1.4 system-ui,-apple-system,'Segoe UI','Hiragino Sans','Yu Gothic UI',sans-serif;\
@@ -48,6 +50,7 @@ const SCRIPT: &str = r#"(() => {
   const again = document.getElementById("again");
   const cancel = document.getElementById("cancel");
   const save = document.getElementById("save");
+  const label = document.getElementById("label");
   const SCROLL = "malakt-direct-scroll";
   const BLOCKS = new Set(["P", "DIV", "H1", "H2", "H3", "H4", "H5", "H6", "UL", "OL", "BLOCKQUOTE",
     "PRE", "HR", "TABLE", "SECTION", "DETAILS"]);
@@ -62,6 +65,7 @@ const SCRIPT: &str = r#"(() => {
   let base = [];
   let rest = [];
   let gone = false;
+  let areas = [];
   const regions = () => Array.from(doc.querySelectorAll("[data-malakt-edit]"));
   const bare = (node) => {
     const copy = node.cloneNode(true);
@@ -96,47 +100,47 @@ const SCRIPT: &str = r#"(() => {
     flush();
     return out;
   };
-  const whole = () => {
+  const whole = (doc, full, bodyEditing) => {
     const copy = doc.documentElement.cloneNode(true);
     copy.querySelectorAll("[data-malakt-own]").forEach((el) => el.remove());
     const body = copy.querySelector("body");
-    if (body) body.removeAttribute("contenteditable");
-    if (about.whole) return (doc.doctype ? "<!doctype html>\n" : "") + copy.outerHTML;
+    if (body && bodyEditing === null) body.removeAttribute("contenteditable");
+    else if (body) body.setAttribute("contenteditable", bodyEditing);
+    if (full) return (doc.doctype ? "<!doctype html>\n" : "") + copy.outerHTML;
     const head = copy.querySelector("head");
     const mark = head && head.querySelector("meta[charset]");
     if (mark) mark.remove();
     return (head ? head.innerHTML : "") + (body ? body.innerHTML : "");
   };
-  const written = () => {
-    if (about.kind === "html") return [{ id: about.id, at: about.at, html: whole() }];
-    return regions().map((region) => {
-      const part = { id: region.dataset.malaktEdit, at: Number(region.dataset.at) };
-      if (region.dataset.kind === "markdown") part.blocks = blocks(region);
-      else part.html = region.innerHTML;
-      return part;
-    });
-  };
+  const written = () => areas.map(({ el, id, at, kind, full, bodyEditing }) => {
+    const part = { id, at };
+    if (kind === "markdown") part.blocks = blocks(el);
+    else if (el === el.ownerDocument.body) part.html = whole(el.ownerDocument, full, bodyEditing);
+    else part.html = el.innerHTML;
+    return part;
+  });
   const changed = () => !!doc && JSON.stringify(written()) !== before;
   const rewritten = () => written().filter((part, i) => JSON.stringify(part) !== given[i]);
-  const areas = () => {
+  const editableAreas = () => {
     const seen = new Map();
-    return (about.kind === "html" ? [doc.body] : regions()).map((el) => {
-      const id = el.dataset.malaktEdit || about.id;
+    const single = about.kind === "html";
+    return (single ? [doc.body] : regions()).flatMap((region) => {
+      const el = region.matches("iframe") ? region.contentDocument?.body : region;
+      if (!el) return [];
+      const id = single ? about.id : region.dataset.malaktEdit;
       const nth = seen.get(id) || 0;
       seen.set(id, nth + 1);
-      return { el, id, nth };
+      const at = single ? about.at : Number(region.dataset.at);
+      const kind = single ? about.kind : region.dataset.kind;
+      const full = single ? about.whole : region.dataset.whole === "true";
+      return [{ el, id, nth, at, kind, full, bodyEditing: el.getAttribute("contenteditable") }];
     });
-  };
-  const stamp = (el) => (el.dataset.malaktEdit ? Number(el.dataset.at) : about.at);
-  const restamp = (el, at) => {
-    if (el.dataset.malaktEdit) el.dataset.at = String(at);
-    else about.at = at;
   };
   const draft = (fresh) => {
     doc.querySelectorAll("input[type=checkbox]")
       .forEach((box) => box.toggleAttribute("checked", box.checked));
-    const now = areas().filter((area, i) => area.el.innerHTML !== base[i])
-      .map(({ el, id, nth }) => ({ id, nth, at: stamp(el), html: el.innerHTML }));
+    const now = areas.filter((area, i) => area.el.innerHTML !== base[i])
+      .map(({ el, id, nth, at }) => ({ id, nth, at, html: el.innerHTML }));
     const all = now.concat(rest);
     return all.length ? { areas: all, fresh: !!fresh } : null;
   };
@@ -157,15 +161,14 @@ const SCRIPT: &str = r#"(() => {
     });
   };
   const restore = async () => {
-    const now = areas();
-    const shown = now.map(({ el, id, nth }) => ({ id, nth, at: stamp(el) }));
+    const shown = areas.map(({ id, nth, at }) => ({ id, nth, at }));
     let back = null;
     try { back = await window.malakt.call("direct_draft_read", { areas: shown }); } catch (_) { return; }
     if (!back || !doc) return;
     back.areas.forEach((was, i) => {
       if (!was) return;
-      now[i].el.innerHTML = was.html;
-      restamp(now[i].el, was.at);
+      areas[i].el.innerHTML = was.html;
+      areas[i].at = was.at;
     });
     rest = back.rest;
     unlock();
@@ -183,6 +186,61 @@ const SCRIPT: &str = r#"(() => {
     timer = setTimeout(() => { save.disabled = busy || !changed(); }, 120);
     if (!later) later = setTimeout(flush, 400);
   };
+  const editLabel = (event) => {
+    if (event.button !== 0 || busy) return;
+    const el = event.target;
+    if (!areas.some((area) => area.kind === "html" && area.el.contains(el))) return;
+    if (el.closest("script,style,template,noscript")) return;
+    if (event.type === "pointerdown" && !el.closest('svg text,button,a,summary,select,textarea,input,[contenteditable="false"]')) return;
+    let box = el.getBoundingClientRect();
+    let value, write;
+    if (el.matches("input,textarea")) {
+      if (el.matches("input") && !["text","search","tel","email","url","submit","button","reset"].includes(el.type)) return;
+      const key = !el.defaultValue && el.placeholder ? "placeholder" : "defaultValue";
+      value = el[key];
+      write = (text) => { el[key] = text; };
+    } else {
+      const parent = el.matches("select") ? el.selectedOptions[0] : el;
+      if (!parent) return;
+      const nodes = Array.from(parent.childNodes).filter((node) => node.nodeType === 3 && node.data.trim());
+      const range = el.ownerDocument.createRange();
+      const hit = nodes.find((node) => {
+        range.selectNodeContents(node);
+        return Array.from(range.getClientRects()).some((r) =>
+          event.clientX >= r.left && event.clientX <= r.right && event.clientY >= r.top && event.clientY <= r.bottom);
+      });
+      const node = hit || (nodes.length === 1 && nodes[0]);
+      if (!node) return;
+      if (hit) box = range.getBoundingClientRect();
+      value = node.data;
+      write = (text) => { node.data = text; };
+    }
+    event.preventDefault();
+    label.hidden = false;
+    label.value = value;
+    const view = el.ownerDocument.defaultView;
+    const offset = view.frameElement.getBoundingClientRect();
+    const style = view.getComputedStyle(el);
+    label.style.font = style.font;
+    label.style.width = Math.max(140, box.width + 18) + "px";
+    label.style.height = Math.max(32, box.height + 10) + "px";
+    label.style.left = Math.max(0, Math.min(offset.left + box.left - 6, innerWidth - label.offsetWidth)) + "px";
+    label.style.top = Math.max(0, Math.min(offset.top + box.top - 4, innerHeight - label.offsetHeight)) + "px";
+    label.oninput = () => { write(label.value); mark(); };
+    label.onkeydown = (e) => {
+      if (e.isComposing || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (e.key === "Escape") { write(value); mark(); }
+      else if (e.key !== "Enter") return;
+      e.preventDefault();
+      label.blur();
+    };
+    label.focus();
+    label.select();
+  };
+  label.addEventListener("blur", () => {
+    label.hidden = true;
+    label.oninput = label.onkeydown = null;
+  });
   const leave = () => {
     gone = true;
     try {
@@ -213,15 +271,29 @@ const SCRIPT: &str = r#"(() => {
       send();
     }
   };
+  const listen = (doc) => {
+    const style = doc.createElement("style");
+    style.setAttribute("data-malakt-own", "");
+    style.textContent = "[data-malakt-edit]{outline:none;cursor:text}" +
+      "body[contenteditable=true] *,[data-malakt-edit][data-kind=html] *{" +
+      "user-select:text!important;-webkit-user-select:text!important;pointer-events:auto!important;cursor:text}";
+    (doc.head || doc.documentElement).appendChild(style);
+    doc.addEventListener("input", mark);
+    doc.addEventListener("change", mark);
+    doc.addEventListener("keydown", keys);
+    doc.addEventListener("pointerdown", editLabel, true);
+    doc.addEventListener("dblclick", editLabel, true);
+    doc.addEventListener("click", (e) => {
+      if (e.target.closest && e.target.closest("a[href],button,summary,input[type=submit],input[type=reset]")) e.preventDefault();
+    }, true);
+    doc.defaultView.addEventListener("blur", flush);
+  };
   const ready = () => {
     doc = frame.contentDocument;
     if (!doc || !doc.body) { doc = null; return; }
-    const style = doc.createElement("style");
-    style.setAttribute("data-malakt-own", "");
-    style.textContent = "[data-malakt-edit]{outline:none;cursor:text}";
-    (doc.head || doc.documentElement).appendChild(style);
-    const shown = areas();
-    shown.forEach((area) => { area.el.contentEditable = "true"; });
+    areas = editableAreas();
+    new Set([doc, ...areas.map(({ el }) => el.ownerDocument)]).forEach(listen);
+    areas.forEach(({ el }) => { el.contentEditable = "true"; });
     first = new Map();
     unlock();
     regions().filter((region) => region.dataset.kind === "markdown").forEach((region) => {
@@ -230,17 +302,10 @@ const SCRIPT: &str = r#"(() => {
         if (key) first.set(region.dataset.malaktEdit + " " + key, el.outerHTML);
       });
     });
-    base = shown.map((area) => area.el.innerHTML);
+    base = areas.map((area) => area.el.innerHTML);
     given = written().map((part) => JSON.stringify(part));
     before = JSON.stringify(written());
-    doc.addEventListener("input", mark);
-    doc.addEventListener("change", mark);
-    doc.addEventListener("keydown", keys);
-    doc.addEventListener("click", (e) => {
-      if (e.target.closest && e.target.closest("a[href]")) e.preventDefault();
-    }, true);
-    frame.contentWindow.addEventListener("blur", flush);
-    if (!shown.length) {
+    if (!areas.length) {
       tell("ここには、表示の上で書き換えられる文がありません");
       cancel.textContent = "閉じる";
       save.hidden = true;
@@ -249,7 +314,11 @@ const SCRIPT: &str = r#"(() => {
     try { y = Number(sessionStorage.getItem(SCROLL)) || 0; } catch (_) {}
     if (y) frame.contentWindow.scrollTo(0, y);
     bar.classList.add("on");
-    restore();
+    restore().then(() => {
+      if (areas.length && document.activeElement === document.body && doc.activeElement === doc.body) {
+        areas[0].el.focus({ preventScroll: true });
+      }
+    });
   };
   frame.addEventListener("load", ready);
   document.addEventListener("keydown", keys);
@@ -305,6 +374,7 @@ pub fn page(editing: &core::Editing) -> String {
          <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
          <title>{}</title><style>{STYLE}</style></head><body>\
          <iframe id=\"page\" sandbox=\"allow-same-origin allow-scripts\" src=\"{DIRECT_PATH}\"></iframe>\
+         <textarea id=\"label\" aria-label=\"文言を編集\" hidden></textarea>\
          <div id=\"bar\"><span id=\"note\" hidden></span>\
          <button id=\"again\" hidden>読み直す</button>\
          <button id=\"cancel\">キャンセル</button>\
@@ -386,6 +456,23 @@ pub fn save(
 mod tests {
     use super::{page, SAVE_KEY, SAVE_KEYS};
     use malakt_core::artifact::{Editing, Kind};
+
+    #[test]
+    fn html_labels_are_edited_outside_the_document_and_saved_as_text() {
+        let shown = page(&Editing {
+            id: "q7xk2mvp".into(),
+            title: "w3n8c5rd".into(),
+            kind: Kind::Html,
+            at: 7,
+            whole: true,
+        });
+        assert!(shown.contains(r#"<textarea id="label""#));
+        assert!(shown.contains(r#"doc.addEventListener("pointerdown", editLabel, true)"#));
+        assert!(shown.contains("svg text"));
+        assert!(shown.contains("node.data = text"));
+        assert!(shown.contains(r#"if (e.key === "Escape") { write(value);"#));
+        assert!(shown.contains("area.el.innerHTML"));
+    }
 
     #[test]
     fn the_edit_page_saves_with_enter_or_s_held_with_ctrl_or_cmd_in_the_page_and_around_it() {

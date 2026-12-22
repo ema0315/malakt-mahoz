@@ -1412,6 +1412,11 @@ fn browser_keys_work_inside_the_page(cx: &mut TestAppContext) {
     open_shell(cx, window);
     let tab = open_page(cx, window, "https://ij8nrifm.example/a");
     let fake = world.fake(tab);
+    press_in_page(cx, &world, window, tab, key("ctrl-e", "cmd-e"));
+    assert!(!fake
+        .calls
+        .borrow()
+        .contains(&format!("eval {}", malakt_mahoz::artifact_direct::TOGGLE)));
     press_in_page(cx, &world, window, tab, key("ctrl-r", "cmd-r"));
     press_in_page(cx, &world, window, tab, key("f5", "cmd-shift-r"));
     press_in_page(cx, &world, window, tab, key("alt-left", "cmd-["));
@@ -4077,11 +4082,14 @@ fn a_page_is_rewritten_where_it_is_shown_here(cx: &mut TestAppContext, spot: She
     let at = |cx: &mut TestAppContext| store(cx, |s| s.artifact(&text).unwrap().updated_at);
 
     assert_eq!(toggled(&fake), 0, "{spot:?}");
-    click(&mut on, window, "browser-artifact-edit");
+    press_in_page(&mut on, world, window, tab, key("ctrl-e", "cmd-e"));
     pump(cx, &mut on);
     assert_eq!(toggled(&fake), 1, "{spot:?}");
     moved(cx, &mut on, &edit);
     assert_eq!(shown(&mut on), edit, "{spot:?}");
+    press_in_page(&mut on, world, window, tab, key("ctrl-e", "cmd-e"));
+    pump(cx, &mut on);
+    assert_eq!(toggled(&fake), 1, "{spot:?}");
     assert_eq!(
         setting(cx, "browser.tabs"),
         Some(json!([url]).to_string()),
