@@ -15,6 +15,7 @@ pub(crate) struct Front {
     pub hold: AtomicBool,
     pub ran: Mutex<Vec<Value>>,
     pub stops: Mutex<Vec<Value>>,
+    pub views: Arc<Mutex<Vec<Value>>>,
 }
 
 impl Desk for Front {
@@ -43,6 +44,10 @@ impl Desk for Front {
             }
             Some("stop") => {
                 self.stops.lock().unwrap().push(ask["call"].clone());
+                Value::Null
+            }
+            Some("view") => {
+                self.views.lock().unwrap().push(ask.clone());
                 Value::Null
             }
             _ => Value::Null,

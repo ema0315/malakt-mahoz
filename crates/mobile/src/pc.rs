@@ -277,7 +277,7 @@ pub(crate) fn settle(busy: bool) {
     }
 }
 
-fn close(id: &str) {
+pub(crate) fn close(id: &str) {
     if let Some(live) = held(&LIVE).remove(id) {
         live.stop();
     }

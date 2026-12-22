@@ -323,6 +323,9 @@ open class NativeTest {
         val printed = m.window.terminal.console.output
         assertTrue(printed, "k8q4bw" in printed.substringAfter('\n') && "吾輩" in printed.substringAfter('\n'))
         capture("terminal")
+        type("terminal-input", "gh --version")
+        tap("terminal-run")
+        until { !m.window.terminal.pane.busy && "gh version" in m.window.terminal.console.output }
         ask(native("program", "command" to "remove", "name" to "t9df2x", "path" to program.text("hash")))
         val made = ask(native("console", "line" to "add 吾輩")).text("created")
         val issued = JSONObject(ask(native("console", "line" to "issue_ticket ${json("task_id" to made)}")).text("output")).getString("ticket")
@@ -723,6 +726,10 @@ open class NativeTest {
         open("Remote", "pcs")
         tap("pc-add")
         await("scanner")
+        on { copy("", "") }
+        tap("pc-paste")
+        await("fault")
+        assertFalse(shown("pc-retry"))
         paste()
         capture("pc-digits")
         tap("pc-stop")
@@ -801,6 +808,11 @@ open class NativeTest {
             until { pane.sheet.back == back + 5 }
             assertTrue(seen.sameAs(pictureOfPc()))
         }
+        val (parked, kept) = pane.sheet.back to pictureOfPc()
+        stage("cut")
+        stage("print")
+        until { pane.sheet.back == parked + 5 && !shown("pc-waiting") }
+        assertTrue(kept.sameAs(pictureOfPc()))
         val back = pane.sheet.back
         ui.onNodeWithTag("pc-screen").performTouchInput { swipeDown() }
         until { pane.sheet.back > back }
@@ -816,6 +828,18 @@ open class NativeTest {
         until { pane.sheet.text().isEmpty() }
         stage("unlock")
         until { !shown("pc-waiting") && "$" in pane.sheet.text() }
+        on {
+            addWindow(Place("terminal"))
+            window.terminal.show(this, pane.pc, checkNotNull(pane.terminal), "")
+        }
+        val twin = m.window.terminal.pane as Far
+        assertNotSame(pane, twin)
+        until { "$" in twin.sheet.text() }
+        on { select(0) }
+        until { !shown("pc-waiting") && "$" in pane.sheet.text() }
+        assertEquals(twin.terminal, pane.terminal)
+        ui.runOnUiThread { pane.type("$NAMELESS\n") }
+        until { "> $NAMELESS" in pane.sheet.text().lines() }
         tap("terminal-menu")
         tap("menu:ターミナルを終了")
         tap("confirm")
@@ -855,6 +879,21 @@ open class NativeTest {
         on { openChat(bot) }
         await("pc-ask")
         assertSame(talk, m.talk(bot))
+        val routine = change("make", "kind" to "routine", "workspace" to null).text("id")
+        for ((key, value) in listOf("bot" to bot, "prompt" to CAT, "enabled" to false)) change("put", "kind" to "routine", "id" to routine, "key" to key, "value" to value)
+        on {
+            addWindow()
+            closeWindow(0)
+            runRoutine(bot, routine, "")
+        }
+        val turn = m.talk(bot)
+        assertNotSame(talk, turn)
+        await("pc-ask")
+        tap("停止")
+        until { !turn.running }
+        on { openChat(bot, talk.id) }
+        await("pc-ask")
+        assertSame(talk, m.talk(bot))
         on { addProfile() }
         assertTrue(m.talks.isEmpty())
         on { selectProfile(mine) }
@@ -870,7 +909,31 @@ open class NativeTest {
         tap("pc")
         tap("menu:使わない")
         until { talk.pc.isEmpty() }
+        on { talk.choosePc(talk.pcs.single().text("id")) }
+        until { talk.pc.isNotEmpty() }
+        on {
+            connections.choose(mine, services(), null)
+            talk.send(CAT)
+            lock()
+        }
+        until { !talk.running }
+        on {
+            authentication = mine to null
+            verified(true)
+        }
+        assertEquals(CAT, m.drafts[talk.draft])
+        on {
+            keep(service, local)
+            openChat(bot, talk.id)
+            m.talk(bot).send(CAT)
+        }
+        await("pc-ask")
         ask(native("program", "command" to "remove", "name" to "d8k3rw", "path" to program.text("hash")))
+        val (path, watch) = m.path to link("watch", "chat" to m.talk(bot).id, "after" to 0).toString()
+        fun going() = JSONObject(Main.call(path, watch)).optBoolean("running")
+        assertTrue(going())
+        ui.runOnUiThread { ui.activity.viewModelStore.clear() }
+        until { !going() }
     }
 
     @Test fun workInTheBackgroundStartsAndStops() {

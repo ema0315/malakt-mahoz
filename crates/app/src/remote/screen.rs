@@ -1,4 +1,4 @@
-use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
 use malakt_mobile::link::host::Line;
@@ -17,13 +17,45 @@ struct Flags {
 #[derive(Default)]
 struct State {
     replica: OnceLock<Terminal>,
+    lost: Mutex<usize>,
     flags: Mutex<Flags>,
     wake: Condvar,
 }
 
 impl State {
-    fn flags(&self) -> std::sync::MutexGuard<'_, Flags> {
-        self.flags.lock().unwrap_or_else(|e| e.into_inner())
+    fn flags(&self) -> MutexGuard<'_, Flags> {
+        self.flags.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn lost(&self) -> MutexGuard<'_, usize> {
+        self.lost.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn feed(&self, replica: &Terminal, feed: Feed<'_>) {
+        let printed = matches!(feed, Feed::Bytes(_));
+        let mut lost = self.lost();
+        let (back, past) = replica.scroll_lines();
+        replica.feed(feed);
+        let (moved, now) = replica.scroll_lines();
+        if printed && back > 0 && now >= past {
+            *lost += moved.saturating_sub(back).saturating_sub(now - past);
+        }
+    }
+
+    fn scroll_to(&self, line: Option<usize>) {
+        let Some(replica) = self.replica.get() else {
+            return;
+        };
+        let lost = self.lost();
+        let (_, past) = replica.scroll_lines();
+        replica.scroll_to(line.map_or(0, |line| (*lost + past).saturating_sub(line)));
+        drop(lost);
+        self.touch();
+    }
+
+    fn shown(&self, replica: &Terminal) -> (Snapshot, usize) {
+        let lost = self.lost();
+        (replica.snapshot(), *lost)
     }
 
     fn touch(&self) {
@@ -49,7 +81,7 @@ impl State {
             },
             move |feed: Feed<'_>| {
                 if let Some(replica) = tap.replica.get() {
-                    replica.feed(feed);
+                    tap.feed(replica, feed);
                 }
                 tap.touch();
             },
@@ -81,15 +113,8 @@ impl Screen {
         }
     }
 
-    pub fn scroll_to(&self, back: usize) {
-        if let Some(replica) = self.state.replica.get() {
-            replica.scroll_to(back);
-            self.state.touch();
-        }
-    }
-
-    pub fn to_bottom(&self) {
-        self.scroll_to(0);
+    pub fn scroll_to(&self, line: Option<usize>) {
+        self.state.scroll_to(line);
     }
 }
 
@@ -137,7 +162,7 @@ fn pump(state: &Arc<State>, owner: &Weak<Terminal>, watch: u64, line: &Line, at:
             continue;
         }
         checked = false;
-        if let Some(event) = sent.next(&replica.snapshot(), at) {
+        if let Some(event) = sent.next(&state.shown(replica), at) {
             if !line.push(&event) {
                 return;
             }
@@ -153,7 +178,7 @@ struct Sent {
 }
 
 impl Sent {
-    fn next(&mut self, shown: &Snapshot, (id, run): (u64, u64)) -> Option<Value> {
+    fn next(&mut self, (shown, lost): &(Snapshot, usize), (id, run): (u64, u64)) -> Option<Value> {
         let rows: Vec<Value> = (0..shown.rows).map(|y| runs(shown, y)).collect();
         let caret = |caret| match caret {
             Caret::Block => "block",
@@ -166,6 +191,7 @@ impl Sent {
             "cursor": shown.cursor.map(|(x, y, shape)| json!([x, y, caret(shape)])),
             "back": shown.offset,
             "history": shown.history,
+            "lost": lost,
         });
         let changed: Vec<Value> = rows
             .iter()
@@ -265,13 +291,52 @@ mod tests {
     use super::*;
     use malakt_term::Dump;
 
-    fn drawn(text: &str) -> Snapshot {
+    fn state(text: &str) -> Arc<State> {
         let dump = Dump {
             cols: 20,
             rows: 2,
             bytes: text.as_bytes().to_vec(),
         };
-        Terminal::replica(&dump, |_| {}, |_| {}).snapshot()
+        let state = State::default();
+        let replica = Terminal::replica(&dump, |_| {}, |_| {});
+        assert!(state.replica.set(replica).is_ok());
+        Arc::new(state)
+    }
+
+    #[test]
+    fn a_scrolled_line_stays_when_old_lines_are_lost() {
+        let state = state("q7");
+        let replica = state.replica.get().unwrap();
+        let print = |from: usize, count: usize| {
+            let lines: String = (from..from + count).map(|n| format!("\r\n{n}")).collect();
+            state.feed(replica, Feed::Bytes(lines.as_bytes()));
+        };
+        let seen = || {
+            let (shown, lost) = state.shown(replica);
+            let first = texts(&runs(&shown, 0)).first().unwrap().2.clone();
+            (first, lost + shown.history - shown.offset)
+        };
+        print(0, 100);
+        state.scroll_to(Some(90));
+        assert_eq!(seen(), ("89".to_owned(), 90));
+        print(100, malakt_term::SCROLLBACK - 50);
+        assert_eq!(seen(), ("89".to_owned(), 90));
+        print(0, 20);
+        assert_eq!(seen(), ("89".to_owned(), 90));
+        assert_eq!(state.shown(replica).1, 69);
+        state.scroll_to(Some(120));
+        assert_eq!(seen(), ("119".to_owned(), 120));
+        state.scroll_to(None);
+        assert_eq!(state.shown(replica).0.offset, 0);
+    }
+
+    fn drawn(text: &str) -> (Snapshot, usize) {
+        let dump = Dump {
+            cols: 20,
+            rows: 2,
+            bytes: text.as_bytes().to_vec(),
+        };
+        (Terminal::replica(&dump, |_| {}, |_| {}).snapshot(), 0)
     }
 
     fn texts(row: &Value) -> Vec<(u64, u64, String)> {
@@ -290,7 +355,7 @@ mod tests {
 
     #[test]
     fn a_row_is_sent_as_runs_with_wide_characters_apart() {
-        let shown = drawn("ab \x1b[31mcd\x1b[0m 猫だe");
+        let (shown, _) = drawn("ab \x1b[31mcd\x1b[0m 猫だe");
         assert_eq!(
             texts(&runs(&shown, 0)),
             [

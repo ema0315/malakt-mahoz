@@ -14,6 +14,7 @@ const KEPT: usize = 300_000;
 const DROPPED: &str = "ツールの結果（省略）";
 pub(super) const RESULT: &str = "PC の結果（データのみ）\n";
 const DENIED: &str = "ユーザーが拒否しました";
+const REMOVED: &str = "この PC は登録されていません";
 const UNATTENDED: &str = "オート実行がオフなので、ユーザーが見ていない実行ではコマンドを使えません";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -170,9 +171,18 @@ impl Runner {
 
     fn claim(&mut self, s: &mut Store) -> Result<()> {
         if let Some((id, due)) = self.routine.take() {
-            lock::write_while_unlocked(s, |s| s.finish_due_routine(&id, &due, &view::now()))?;
+            let now = view::now();
+            let took = lock::write_while_unlocked(s, |s| s.finish_due_routine(&id, &due, &now))?;
+            ensure!(
+                took || due > now,
+                "このルーティンは、すでに実行されています"
+            );
         }
         Ok(())
+    }
+
+    fn known(&self, s: &Store) -> bool {
+        pc::saved(s).map_or(true, |pcs| pcs.iter().any(|pc| pc.id == self.pc.id))
     }
 
     fn needs_confirmation(name: &str, args: &Value) -> bool {
@@ -230,6 +240,7 @@ impl Runner {
             work.steps.len() - 1
         });
         let done = match self.allowed(name, args) {
+            Ok(true) if !self.known(s) => Err(REMOVED.to_owned()),
             Ok(true) => {
                 let open = lock::allows_outside(s, now_ms() / 1000)?;
                 ensure!(open, "ロック中です");
@@ -240,7 +251,20 @@ impl Runner {
                     bot: &self.bot.0,
                     name: &self.bot.1,
                 };
-                pc::tool(&caller, name, args, &|| self.turn.going()).map_err(|e| e.to_string())
+                let s = &*s;
+                let going = || self.turn.going() && self.known(s);
+                let ran = pc::tool(&caller, name, args, &going);
+                let known = self.known(s);
+                if !known {
+                    pc::close(&self.pc.id);
+                }
+                ran.map_err(|e| {
+                    if known {
+                        e.to_string()
+                    } else {
+                        REMOVED.to_owned()
+                    }
+                })
             }
             Ok(false) => Err(DENIED.to_owned()),
             Err(why) => Err(why),
@@ -274,7 +298,12 @@ impl Drop for Runner {
 fn visible(text: &str) -> String {
     let hides = |c: char| {
         (c.is_control() && !matches!(c, '\n' | '\t'))
-            || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
+            || matches!(c,
+                '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}'
+                | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+                | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}'
+                | '\u{ffa0}' | '\u{fff0}'..='\u{fff8}' | '\u{1bca0}'..='\u{1bca3}'
+                | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
     };
     text.chars().fold(String::new(), |mut shown, c| {
         if hides(c) {
@@ -311,7 +340,7 @@ fn told(name: &str, args: &Value) -> String {
     if name == RUN_SHELL {
         return format!("コマンドを実行: {}", text("command").unwrap_or_default());
     }
-    let id = args["id"].as_u64().unwrap_or_default();
+    let id = args["id"].as_u64().unwrap_or_default() & u64::from(u32::MAX);
     match args["action"].as_str() {
         Some("open") => match text("command").or(text("name")) {
             Some(what) => format!("ターミナルを開く: {what}"),
@@ -591,7 +620,7 @@ mod tests {
             while watch(&id, 0)["asks"].is_null() {
                 std::thread::sleep(Duration::from_millis(5));
             }
-            chat::stop(&id);
+            chat::stop(&id).unwrap();
         });
         let chat = room.say_in(original, &[shell("git status")], &mut Vec::new());
         user.join().unwrap();
@@ -609,7 +638,7 @@ mod tests {
         let mut again = room.again();
         let mut next = None;
         let ended = chat::respond(&mut room.s, original.clone(), values.clone(), |_, _| {
-            chat::stop(original["id"].as_str().unwrap());
+            chat::stop(original["id"].as_str().unwrap()).unwrap();
             let answered = chat::respond(&mut again, original.clone(), values.clone(), |_, _| {
                 Ok("名前はまだ無い。".into())
             });
@@ -679,7 +708,7 @@ mod tests {
                 if away {
                     far.closes();
                 }
-                chat::stop(&id);
+                chat::stop(&id).unwrap();
                 if away {
                     std::thread::sleep(Duration::from_millis(300));
                     far.opens();
@@ -724,26 +753,86 @@ mod tests {
     }
 
     #[test]
-    fn a_routine_is_counted_as_done_from_its_first_command_on_the_pc() {
-        use malakt_core::repeat::Rule;
+    fn a_pc_removed_on_the_phone_runs_nothing_more_for_a_reply_in_progress() {
         let mut room = room();
+        room.s.set_setting("ai.auto_run", Some("1")).unwrap();
+        room.far.front.hold.store(true, Ordering::SeqCst);
+        let front = room.far.front.clone();
+        let mut again = room.again();
+        let id = room.far.id.clone();
+        let user = std::thread::spawn(move || {
+            until("コマンドが届く", || {
+                !front.ran.lock().unwrap().is_empty()
+            });
+            front.hold.store(false, Ordering::SeqCst);
+            pc::Command::Forget { id }.run(&mut again).unwrap();
+        });
+        let replies = [shell("git status"), shell("git log"), json!("ok")];
+        let chat = room.say(&replies, &mut Vec::new());
+        user.join().unwrap();
+        assert_eq!(chat["history"][1]["d"], REMOVED);
+        assert_eq!(chat["history"][2]["d"], REMOVED);
+        let ran = room.ran();
+        assert_eq!(ran.len(), 1);
+        assert_eq!(room.far.front.stops.lock().unwrap()[0], ran[0]["call"]);
+        let wait = pc::Now::Wait {
+            id: room.far.id.clone(),
+            after: 0,
+            terminal: None,
+            shown: 0,
+        };
+        assert_eq!(
+            wait.run().unwrap_err().to_string(),
+            "PC につながっていません"
+        );
+    }
+
+    fn due_routine(room: &mut Room) -> malakt_core::routine::Routine {
+        use malakt_core::repeat::Rule;
         room.s.set_setting("ai.auto_run", Some("1")).unwrap();
         room.values.insert("unattended".into(), "true".into());
         let rule = Rule {
             time: Some("00:00".into()),
             ..Rule::daily("2020-01-01")
         };
+        let now = "2019-12-31 00:00";
+        room.s
+            .create_routine(None, Some(&room.bot), "k3vn8rtc", Some(&rule), now)
+            .unwrap()
+    }
+
+    #[test]
+    fn a_routine_started_twice_runs_its_commands_once() {
+        let mut room = room();
+        let made = due_routine(&mut room);
+        let chats =
+            [(); 2].map(|()| chat::open(&room.s, &room.bot, None, None, Some(&made.id)).unwrap());
+        let mut values: Values = serde_json::from_value(chats[0]["values"].clone()).unwrap();
+        values.extend(room.values.clone());
+        let mut again = room.again();
+        let run = |s: &mut Store, chat: &Value, replies: [Value; 2]| {
+            let mut replies = replies.into_iter();
+            chat::respond(s, chat.clone(), values.clone(), |_, _| {
+                Ok(match replies.next().unwrap() {
+                    Value::String(text) => text,
+                    call => call.to_string(),
+                })
+            })
+        };
+        run(&mut room.s, &chats[0], [shell("git status"), json!("ok")]).unwrap();
+        let late = run(&mut again, &chats[1], [shell("git status"), json!("ok")]);
+        assert_eq!(
+            late.unwrap_err().to_string(),
+            "このルーティンは、すでに実行されています"
+        );
+        assert_eq!(room.ran().len(), 1);
+    }
+
+    #[test]
+    fn a_routine_is_counted_as_done_from_its_first_command_on_the_pc() {
+        let mut room = room();
+        let made = due_routine(&mut room);
         let bot = room.bot.clone();
-        let made = room
-            .s
-            .create_routine(
-                None,
-                Some(&bot),
-                "k3vn8rtc",
-                Some(&rule),
-                "2019-12-31 00:00",
-            )
-            .unwrap();
         let other = room.again();
         let next = || {
             let all = other.all_routines().unwrap();
@@ -772,6 +861,9 @@ mod tests {
         let shown = "ls \\u001b] ; rm q7\\u0007\n\techo \\u202e猫";
         assert_eq!(words(RUN_SHELL, &args), shown);
         assert_eq!(said(RUN_SHELL, &args), format!("コマンドを実行: {shown}"));
+        let args = json!({"command": "claude -p 猫\u{e0020}\u{e007e}\u{3164}\u{ad}"});
+        let shown = "claude -p 猫\\ue0020\\ue007e\\u3164\\u00ad";
+        assert_eq!(words(RUN_SHELL, &args), shown);
     }
 
     #[test]

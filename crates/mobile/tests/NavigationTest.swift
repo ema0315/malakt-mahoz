@@ -443,6 +443,8 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("console") { !shell.pane.busy && shell.console.parts.last?.text == "1" }
         await enter("terminal-input", "tasks", done: true)
         await wait("task list") { !shell.pane.busy && shell.console.output.contains(third) }
+        await enter("terminal-input", "gh --version", done: true)
+        await wait("gh") { !shell.pane.busy && shell.console.output.contains("gh version") }
         await tap("pane-add")
         await enter("terminal-input", "k92cvb")
         await tap("pane:0")
@@ -545,6 +547,11 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.settings("Remote")
         await tap("pc-add")
         await capture("pc-add")
+        UIPasteboard.general.string = ""
+        await tap("pc-paste")
+        await pause(0.5)
+        check(button("pc-stop") == nil && button("pc-retry") == nil, "empty code")
+        await capture("pc-empty")
         UIPasteboard.general.string = try await stage("code").text("code")
         await tap("pc-paste")
         await seek("pc-stop")
@@ -599,6 +606,11 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             await wait("new lines below") { pane.sheet.back == back + 5 }
             check(seen == picture(), "lines that stay in place")
         }
+        let (parked, kept) = (pane.sheet.back, picture())
+        _ = try await stage("cut")
+        _ = try await stage("print")
+        await wait("same lines after the PC returns", 30) { pane.sheet.back == parked + 5 }
+        check(kept == picture(), "lines that stay in place after the PC returns")
         await tap("key:ctrl")
         pane.type("c")
         await wait("key with Ctrl") { pane.sheet.back == 0 && rows().contains("$ ^C") && !pane.ctrl }
@@ -611,6 +623,17 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await capture("pc-locked")
         _ = try await stage("unlock")
         await wait("unlocked PC") { pane.link.ready && rows() == ["$"] }
+        guard let id = pane.terminal else { throw Failure("terminal of the PC") }
+        m.addWindow(Place("terminal"))
+        m.window.terminal.show(m, pane.pc, id, "")
+        guard let twin = m.window.terminal.pane as? Far else { throw Failure("terminal in another tab") }
+        await wait("terminal in another tab") { twin.sheet.text() == "$" }
+        m.select(0)
+        await seek("key:ctrl")
+        await wait("terminal in the first tab") { pane.terminal == id && rows() == ["$"] }
+        pane.type(second + "\n")
+        await wait("answer in the first tab") { rows().contains("> " + second) }
+        m.closeWindow(1)
         await tap("terminal-menu")
         await tap("menu:ターミナルを終了")
         await tap("confirm")
@@ -637,6 +660,20 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.openChat(own)
         check(m.talk(own) === talk, "answer in a tab that was closed")
         await seek("pc-allow")
+        let routine = try await act("make", ["kind": "routine", "workspace": nil]).selfID
+        for (key, value) in [("bot", own), ("prompt", first), ("enabled", false)] as [(String, Any)] { try await put("routine", routine, key, value) }
+        try await m.load()
+        m.addWindow()
+        m.closeWindow(0)
+        m.runRoutine(own, routine, "")
+        let turn = m.talk(own)
+        check(turn !== talk, "routine beside a waiting answer")
+        await seek("pc-allow", 120)
+        await tap("停止")
+        await wait("stopped routine", 60) { !turn.running }
+        m.openChat(own, talk.id)
+        check(m.talk(own) === talk, "waiting answer opened from another chat")
+        await seek("pc-allow")
         try await m.change("w6jt3p", "r5mt28")
         check(m.talks.isEmpty, "answers of another profile")
         try await m.change(key, m.profiles[key] ?? "")
@@ -652,6 +689,13 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("pc")
         await tap("menu:使わない")
         await wait("bot without a PC") { talk.pc.isEmpty }
+        try m.connections.choose(key, m.services(), nil)
+        talk.send(first)
+        m.lock()
+        await wait("failed answer") { !talk.running }
+        m.verified()
+        await wait("message kept over the lock") { !m.locked && m.drafts[talk.draft] == first }
+        m.drafts[talk.draft] = ""
         _ = try await m.send(native("program", ["command": "remove", "name": "d8k3rw", "path": hash]))
         try m.connections.choose(key, m.services(), before)
         m.settings("Remote")
@@ -777,7 +821,8 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("key:" + key)
         await tap("key-revoke")
         await tap("menu:このキーを失効させる（元に戻せません）")
-        await wait("revoked key") { await kept("keys").isEmpty && shows("key-add") }
+        await wait("revoked key") { await kept("keys").isEmpty && !shows("key:" + key) }
+        await seek("key-add")
         await rest()
         let rules = await kept("rules").map(\.selfID)
         m.settings("McpConnection")

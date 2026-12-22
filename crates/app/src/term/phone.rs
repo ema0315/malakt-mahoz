@@ -35,7 +35,7 @@ impl Terms {
             }
         }
         let place = self.place.replace(size);
-        let opened = self.open_behind(shell, dir, Gate::Open, cx);
+        let opened = self.open_behind(shell, dir, Gate::Open { tag: 0 }, cx);
         self.place = place;
         opened
     }

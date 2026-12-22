@@ -15,24 +15,21 @@ fun OnlineSetting(m: Mobile, row: JSONObject) {
 
 @Composable
 private fun GithubSetting(m: Mobile) {
-    val key = "github.${m.profile}"
-    var kept by remember { mutableStateOf(runCatching { m.connections.read(key) }.getOrNull()) }
+    val github = m.github
     var token by remember { mutableStateOf("") }
     var rows by remember { mutableStateOf(emptyList<JSONObject>()) }
     var busy by remember { mutableStateOf(false) }
     val blur = LocalFocusManager.current
-    val check = { secret: String, fresh: Boolean ->
+    val check = { given: Map<String, String>, fresh: Boolean ->
         if (!busy) {
             busy = true
             val target = m.profile
             m.run {
                 try {
-                    val done = m.send(native("job", "command" to "github", "values" to json("github" to secret)), target)
+                    val done = m.send(native("job", "command" to "github", "values" to given), target)
                     if (m.locked || m.profile != target) return@run
                     if (fresh) {
-                        val next = Connection("https://api.github.com", done.text("account"), secret)
-                        m.connections.write("github.$target", next)
-                        kept = next
+                        github.keep(json("account" to done.text("account"), "secret" to given.getValue("github")), target)
                         token = ""
                         blur.clearFocus()
                     }
@@ -42,24 +39,33 @@ private fun GithubSetting(m: Mobile) {
             }
         }
     }
-    val account = kept
+    val account = github.saved
     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(s(2))) {
         if (account != null) Line(gap = s(1)) {
             Icon("github", Modifier.padding(end = s(1)), s(4), C.mutedText)
             Txt("@${account.model}", Modifier.weight(1f, false).widthIn(max = CONTROL).testTag("github-account"), lines = 1)
-            Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.S, tip = "今すぐ確認", tag = "github-check", busy = busy) { check(account.token, false) }
+            Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.S, tip = "今すぐ確認", tag = "github-check", busy = busy) { check(github.values(), false) }
             Btn(icon = "trash", fill = Fill.Ghost, size = Big.S, tip = "接続を削除", tag = "github-remove") {
                 m.layers.confirm("GitHub の接続を削除", "保存したアクセストークンを消します。元に戻せません。", "削除") {
                     m.attempt {
-                        m.connections.write(key, null)
-                        kept = null
+                        github.forget()
                         rows = emptyList()
                     }
                 }
             }
         }
-        else Line(Modifier.widthIn(max = CONTROL), s(1)) {
-            val save = { if (token.isNotBlank()) check(token.trim(), true) }
+        else if (github.waiting) Line(gap = s(1)) {
+            if (github.code.isEmpty()) Btn("サインイン中", size = Big.S, tag = "github-waiting", busy = true) {}
+            else {
+                Txt(github.code, Modifier.padding(end = s(1)).testTag("github-code"), mono = true, lines = 1)
+                Btn(icon = "copy", fill = Fill.Ghost, size = Big.S, tip = "コードをコピー", tag = "github-copy") { github.copy() }
+                Btn(icon = "external-link", fill = Fill.Ghost, size = Big.S, tip = "ページを開く", tag = "github-open") { github.open() }
+            }
+            Btn(icon = "x", fill = Fill.Ghost, size = Big.S, tip = "キャンセル", tag = "github-cancel") { github.cancel() }
+        }
+        else Plain("GitHub で続ける", tag = "github-in") { github.signIn() }
+        if (account == null && !github.waiting) Line(Modifier.widthIn(max = CONTROL), s(1)) {
+            val save = { if (token.isNotBlank()) check(mapOf("github" to token.trim()), true) }
             Entry(token, { token = it }, Modifier.weight(1f), "アクセストークン", tag = "github-token", small = true, secret = true, done = save)
             Btn(icon = "check", fill = Fill.Primary, size = Big.S, tip = "確認して保存", tag = "github-save", enabled = token.isNotBlank(), busy = busy, run = save)
         }

@@ -6,7 +6,7 @@ use malakt_core::bots::AiBot;
 use malakt_mobile::link::host::Line;
 use serde_json::{json, Value};
 
-use super::Remote;
+use super::{Remote, CLOSED};
 use crate::ai::Output;
 use crate::term::bot::{self, Gate};
 
@@ -134,7 +134,7 @@ impl Remote {
             line.answer(&ask, Err(LOST.into()));
             return;
         }
-        let args = ask["args"].clone();
+        let mut args = ask["args"].clone();
         match ask["name"].as_str() {
             Some(malakt_ai::tools::RUN_SHELL) => {
                 self.jobs.all.insert(key.clone(), Job::default());
@@ -142,6 +142,15 @@ impl Remote {
                 self.run_shell(key, &args, cx);
             }
             Some(bot::TOOL) => {
+                let tag = self.launch;
+                if let Some(asked) = args["id"].as_u64().filter(|_| bot::uses_tab(&args)) {
+                    let id = asked ^ tag;
+                    if id > u64::from(u32::MAX) {
+                        line.answer(&ask, Err(CLOSED.into()));
+                        return;
+                    }
+                    args["id"] = json!(id);
+                }
                 if bot::foreign(&args, cx).is_some() {
                     line.answer(&ask, Err(NOT_YOURS.into()));
                     return;
@@ -151,7 +160,7 @@ impl Remote {
                 self.wait(&key, line, ask);
                 let at = key.clone();
                 let typing = cx.spawn(async move |this, cx| {
-                    let done = bot::run(&args, &speaker, &[], Gate::Open, cx).await;
+                    let done = bot::run(&args, &speaker, &[], Gate::Open { tag }, cx).await;
                     let _ = this.update(cx, |this, _| this.finish(&at, done.map(Value::from)));
                 });
                 if let Some(job) = self.jobs.all.get_mut(&key) {

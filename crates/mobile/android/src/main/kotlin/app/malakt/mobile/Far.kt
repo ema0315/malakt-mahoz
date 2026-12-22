@@ -51,6 +51,7 @@ private const val ITALIC = 2
 private const val UNDERLINE = 4
 private const val STRIKE = 8
 private const val OPAQUE = 0xff shl 24
+private const val BOTTOM = -1
 private val BAR = hex("1b1e25")
 private val KEY = hex("2c303a")
 private val KEY_DOWN = hex("414654")
@@ -68,6 +69,8 @@ class Sheet {
         private set
     var history = 0
         private set
+    var lost = 0
+        private set
     var cursor: Cursor? = null
         private set
     private var lines = emptyList<List<Piece>>()
@@ -76,6 +79,8 @@ class Sheet {
         private set
 
     val empty get() = lines.isEmpty()
+    val first get() = lost + history - back
+    val place get() = if (back == 0) BOTTOM else first
 
     fun wipe() {
         lines = emptyList()
@@ -83,20 +88,20 @@ class Sheet {
         cursor = null
         back = 0
         history = 0
+        lost = 0
         stamp++
     }
 
-    fun forget() = passed.clear()
-
     fun take(news: JSONObject) {
-        val first = history - back
-        lines.forEachIndexed { y, line -> if (first + y < history) passed[first + y] = line }
-        val past = news.optInt("history")
-        if (past < history || news.optInt("back") == 0) passed.clear()
-        cols = news.optInt("cols")
+        val end = lost + history
+        lines.forEachIndexed { y, line -> if (first + y < end) passed[first + y] = line }
+        val wide = news.optInt("cols")
+        if (news.optInt("lost") + news.optInt("history") < end || wide != cols || news.optInt("back") == 0) passed.clear()
+        cols = wide
         rows = news.optInt("rows")
         back = news.optInt("back")
-        history = past
+        history = news.optInt("history")
+        lost = news.optInt("lost")
         cursor = news.optJSONArray("cursor")?.let { Cursor(it.optInt(0), it.optInt(1), it.optString(2)) }
         val next = List(rows) { lines.getOrElse(it) { emptyList() } }.toMutableList()
         val changed = news.optJSONArray("lines") ?: JSONArray()
@@ -114,7 +119,7 @@ class Sheet {
         Piece(piece.getInt(0), piece.getInt(1), piece.getString(2), piece.getInt(3) or OPAQUE, piece.getInt(4) or OPAQUE, piece.getInt(5))
     }
 
-    fun line(at: Int): List<Piece>? = lines.getOrNull(at - (history - back)) ?: passed[at]
+    fun line(at: Int): List<Piece>? = lines.getOrNull(at - first) ?: passed[at]
 
     fun text() = lines.joinToString("\n") { line ->
         buildString {
@@ -172,7 +177,7 @@ class Far(private val m: Mobile, val pc: String, terminal: Long? = null, name: S
         } else if (known) drop()
     }
 
-    fun drop() {
+    private fun drop() {
         terminal = null
         gone = true
         sheet.wipe()
@@ -219,7 +224,7 @@ class Far(private val m: Mobile, val pc: String, terminal: Long? = null, name: S
         push("paste", "text" to text)
     }
 
-    fun scroll(back: Int) = push("scroll", "back" to back)
+    fun scroll(line: Int) = push("scroll", "line" to line.takeIf { it >= 0 })
 
     fun fit() {
         val (cols, rows) = grid ?: return
@@ -263,10 +268,8 @@ private class GridView(context: Context, private val pane: Far, private val menu
     private var following = true
     private var panned = false
     private var sunk = false
-    private var asked = 0
-    private val sent = HashSet<Int>()
-    private var shown = 0
-    private var past = 0
+    private var asked = BOTTOM
+    private var gone = 0
     private var drift = 0f
     private var across = false
     private var composing = ""
@@ -342,23 +345,15 @@ private class GridView(context: Context, private val pane: Far, private val menu
     }
 
     fun renew() {
-        val back = sheet.back
-        val from = if (abs(back - asked) <= abs(back - shown)) asked else shown
-        val grown = sheet.history - past
-        val lost = if (back in sent) 0 else back - from - grown
-        if (from > 0 && grown >= 0 && lost > 0) lift(lost)
-        if (grown != 0 || from > 0 && lost > 0 || back == 0 && shown > 0) asked = back
-        if (back == asked) sent.clear()
-        past = sheet.history
-        shown = back
+        val moved = (sheet.lost - gone) * high
+        gone = sheet.lost
+        asked = sheet.place
+        if (!following && moved > 0) {
+            top -= moved
+            drift -= moved
+        }
         if (following) settle() else move(left, top)
         invalidate()
-    }
-
-    private fun lift(rows: Int) {
-        top -= rows * high
-        drift -= rows * high
-        sheet.forget()
     }
 
     private fun settle() {
@@ -377,7 +372,7 @@ private class GridView(context: Context, private val pane: Far, private val menu
         following = true
         panned = false
         sunk = false
-        asked = 0
+        asked = BOTTOM
         settle()
         invalidate()
     }
@@ -400,10 +395,10 @@ private class GridView(context: Context, private val pane: Far, private val menu
 
     private fun request() {
         val back = ceil((sheet.history * high - top) / high - .01f).toInt().coerceIn(0, sheet.history)
-        if (back == asked) return
-        asked = back
-        sent += back
-        pane.scroll(back)
+        val line = if (back == 0) BOTTOM else sheet.lost + sheet.history - back
+        if (line == asked) return
+        asked = line
+        pane.scroll(line)
     }
 
     override fun computeScroll() {
@@ -431,7 +426,7 @@ private class GridView(context: Context, private val pane: Far, private val menu
         val first = floor(top / high).toInt()
         for (at in first..first + ceil(tall / high).toInt()) {
             val y = pad / 2 + at * high - top
-            sheet.line(at)?.forEach { piece(canvas, it, y) }
+            sheet.line(sheet.lost + at)?.forEach { piece(canvas, it, y) }
         }
         val at = sheet.cursor ?: return
         val x = pad + at.x * cell - left
@@ -462,7 +457,7 @@ private class GridView(context: Context, private val pane: Far, private val menu
     }
 
     private fun cursor(canvas: Canvas, at: Cursor, x: Float, y: Float) {
-        val under = sheet.line(sheet.history - sheet.back + at.y)?.firstOrNull { at.x >= it.x && at.x < it.x + it.width }
+        val under = sheet.line(sheet.first + at.y)?.firstOrNull { at.x >= it.x && at.x < it.x + it.width }
         val broad = if (under != null && under.width == 2 && under.text.length < 3) 2 * cell else cell
         paint.color = ink
         if (!isFocused) {

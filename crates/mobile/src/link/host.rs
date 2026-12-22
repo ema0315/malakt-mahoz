@@ -5,7 +5,7 @@ use polling::{Event, Events, Poller};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
@@ -15,6 +15,7 @@ pub const OFFER: Duration = Duration::from_secs(300);
 pub const PORTS: std::ops::RangeInclusive<u16> = 47_810..=47_909;
 const SCAN: Duration = Duration::from_secs(10);
 const SHAKING: usize = 16;
+const SHAKING_EACH: usize = 4;
 
 pub struct Joining {
     pub once: Key,
@@ -89,7 +90,7 @@ struct Shared {
     bound: Mutex<Vec<IpAddr>>,
     trouble: Mutex<Option<String>>,
     next: AtomicU64,
-    shaking: AtomicUsize,
+    shaking: Mutex<HashMap<IpAddr, usize>>,
     look: AtomicBool,
     stopped: AtomicBool,
 }
@@ -196,7 +197,7 @@ impl Host {
             bound: Mutex::default(),
             trouble: Mutex::default(),
             next: AtomicU64::new(1),
-            shaking: AtomicUsize::new(0),
+            shaking: Mutex::default(),
             look: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
         });
@@ -307,8 +308,8 @@ fn listen(shared: &Arc<Shared>, poller: &Arc<Poller>, mut doors: Doors) {
             else {
                 continue;
             };
-            while let Ok((stream, _)) = listener.accept() {
-                welcome(shared, stream);
+            while let Ok((stream, from)) = listener.accept() {
+                welcome(shared, stream, from.ip());
             }
             let _ = poller.modify(listener, Event::readable(*key));
         }
@@ -322,13 +323,42 @@ fn listen(shared: &Arc<Shared>, poller: &Arc<Poller>, mut doors: Doors) {
     }
 }
 
-fn welcome(shared: &Arc<Shared>, stream: TcpStream) {
-    if shared.stopped.load(Ordering::SeqCst)
-        || shared.shaking.fetch_add(1, Ordering::SeqCst) >= SHAKING
-    {
-        shared.shaking.fetch_sub(1, Ordering::SeqCst);
+struct Shaking {
+    shared: Arc<Shared>,
+    from: IpAddr,
+}
+
+impl Shaking {
+    fn begin(shared: &Arc<Shared>, from: IpAddr) -> Option<Self> {
+        let mut all = locked(&shared.shaking);
+        let full = all.values().sum::<usize>() >= SHAKING;
+        let mine = all.get(&from).copied().unwrap_or_default();
+        if full || mine >= SHAKING_EACH {
+            return None;
+        }
+        all.insert(from, mine + 1);
+        let shared = shared.clone();
+        Some(Self { shared, from })
+    }
+}
+
+impl Drop for Shaking {
+    fn drop(&mut self) {
+        let mut all = locked(&self.shared.shaking);
+        if let Some(mine) = all.get_mut(&self.from) {
+            *mine -= 1;
+        }
+        all.retain(|_, mine| *mine > 0);
+    }
+}
+
+fn welcome(shared: &Arc<Shared>, stream: TcpStream, from: IpAddr) {
+    if shared.stopped.load(Ordering::SeqCst) {
         return;
     }
+    let Some(shaking) = Shaking::begin(shared, from) else {
+        return;
+    };
     let shared = shared.clone();
     thread::spawn(move || {
         let shaken = channel::ready(&stream).and_then(|()| channel::kind(&stream));
@@ -339,7 +369,7 @@ fn welcome(shared: &Arc<Shared>, stream: TcpStream) {
             })
             .map(|shaken| (None, shaken)),
         });
-        shared.shaking.fetch_sub(1, Ordering::SeqCst);
+        drop(shaking);
         let _ = match shaken {
             Ok((Some(once), shaken)) => take_in(&shared, once, shaken),
             Ok((None, shaken)) => serve(&shared, shaken),

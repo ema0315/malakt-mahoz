@@ -98,7 +98,7 @@ struct BotPage: View {
     let place: Place
 
     var body: some View {
-        if let bot = m.bot(place.id) { BotRoom(m: m, window: window, talk: m.talk(bot.selfID, window), place: place, bot: bot) }
+        if let bot = m.bot(place.id) { BotRoom(m: m, window: window, talk: m.talk(bot.selfID, window, chat: place.chat), place: place, bot: bot) }
     }
 }
 
@@ -130,7 +130,7 @@ private struct BotRoom: View {
         .background(glass(C.background).ignoresSafeArea(edges: .bottom))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("bot-page")
-        .task(id: "\(talk.bot).\(m.stamp)") {
+        .task(id: "\(ObjectIdentifier(talk)).\(m.stamp)") {
             if !place.chat.isEmpty && talk.id.isEmpty && talk.form == nil { talk.open(place.chat) } else { talk.load() }
         }
     }

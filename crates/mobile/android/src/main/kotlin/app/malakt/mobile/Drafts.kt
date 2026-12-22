@@ -44,6 +44,14 @@ class Drafts(private val folder: File) {
         }
     }
 
+    fun restore(profile: String, key: String, text: String) {
+        val drafts = Drafts(folder)
+        drafts.load(profile)
+        if (drafts[key].isNotEmpty()) return
+        drafts[key] = text
+        drafts.save()
+    }
+
     fun save() {
         if (profile.isEmpty()) return
         val next = JSONObject(kept.toSortedMap() as Map<*, *>).toString()

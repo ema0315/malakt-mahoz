@@ -31,6 +31,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -43,6 +45,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import java.util.UUID
@@ -154,7 +157,11 @@ class Console(val task: String = "", override val title: String = "") : Pane() {
     var given by mutableStateOf("")
     override var busy by mutableStateOf(false)
         private set
+    var running by mutableStateOf("")
+        private set
+    var columns = 0
     private var step = 0
+    private var mark = 0
 
     override fun more() = Console()
 
@@ -169,7 +176,13 @@ class Console(val task: String = "", override val title: String = "") : Pane() {
         lines += printed(text).map { Printout(kind, it) }
     }
 
+    private fun show(text: String) {
+        lines.removeRange(mark, lines.size)
+        if (text.isNotEmpty()) put(Kind.Plain, text)
+    }
+
     fun wipe() {
+        mark = 0
         lines.clear()
         runs.clear()
     }
@@ -200,19 +213,35 @@ class Console(val task: String = "", override val title: String = "") : Pane() {
         if (line == "clear") return wipe()
         val target = m.profile
         val request = if (shell) native("shell", "line" to line.removePrefix("sh "), "input" to given, "task" to task.ifEmpty { null }) else native("console", "line" to line, "input" to given)
+        val github = line.startsWith("gh ") || " | gh " in line
         put(Kind.Prompt, line)
+        mark = lines.size
         given = ""
         busy = true
+        if (github) running = UUID.randomUUID().toString()
         m.scope.launch {
+            var seen = ""
+            val follower = if (github) launch {
+                m.github.follow(running) { text ->
+                    if (text != seen) show(text)
+                    seen = text
+                }
+            } else null
             try {
-                val reply = m.send(request, target)
+                val reply = m.send(if (github) request.with("values" to m.github.values() + mapOf("id" to running, "columns" to columns.toString())) else request, target)
+                follower?.cancel()
                 if (m.locked || m.profile != target) return@launch
-                if (reply.text("output").isNotEmpty()) put(Kind.Plain, reply.text("output"))
+                show(reply.text("output"))
+                for (link in reply.strings("links")) m.browse(link)
                 if (reply.optBoolean("changed")) m.load()
                 if (reply.text("created").isNotEmpty()) m.arrange(reply.text("created"), false)
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) { if (m.profile == target) put(Kind.Fault, failure.message ?: "実行できませんでした") }
-            finally { busy = false }
+            finally {
+                follower?.cancel()
+                busy = false
+                running = ""
+            }
         }
     }
 
@@ -220,8 +249,12 @@ class Console(val task: String = "", override val title: String = "") : Pane() {
     fun Paper(modifier: Modifier) {
         val state = rememberLazyListState()
         val row = u(20)
+        val ink = style(SHELL).copy(fontFamily = Look.mono)
+        val measurer = rememberTextMeasurer()
+        val glyph = remember(ink, measurer) { measurer.measure("0000000000", ink).size.width / 10f }
+        val edge = with(LocalDensity.current) { u(24).toPx() }
         LaunchedEffect(lines.size) { if (lines.isNotEmpty()) state.scrollToItem(lines.lastIndex) }
-        Box(modifier.pointerInput(this) { detectTapGestures { focus.requestFocus() } }.testTag("terminal-output").semantics { contentDescription = "出力" }) {
+        Box(modifier.onSizeChanged { columns = ((it.width - edge) / glyph).toInt() }.pointerInput(this) { detectTapGestures { focus.requestFocus() } }.testTag("terminal-output").semantics { contentDescription = "出力" }) {
             SelectionContainer {
                 LazyColumn(Modifier.fillMaxSize().fadingBar(state), state, PaddingValues(start = u(12), end = u(12), top = s(2))) {
                     itemsIndexed(lines) { _, line ->
@@ -399,6 +432,7 @@ private fun choices(m: Mobile, window: Window, pane: Console): List<Choice> {
         if (jobs.text("shell").isNotEmpty()) add(Choice("AI のコマンド", "sparkles") { pane.fill(jobs.text("shell")) })
         if (jobs.text("usage").isNotEmpty()) add(Choice("使用量のコマンド", "gauge") { pane.fill(jobs.text("usage")) })
         add(Choice("シェル", "square-terminal") { pane.fill("sh ") })
+        add(Choice("GitHub", "github") { pane.fill("gh ") })
         add(Choice("外部コマンド", "package") { m.programs("外部コマンド") { pane.fill("run ${it.text("id")} ") } })
         if (drafts.isNotEmpty()) add(Choice("下書きを入力に渡す", "file-input", menu = drafts.map { bot ->
             Choice(bot.text("name"), face = bot) { pane.given = m.drafts[chatKey(bot.text("id"))] }
@@ -463,7 +497,8 @@ private fun ConsoleView(m: Mobile, pane: Console, modifier: Modifier) {
                 if (pane.past.isNotEmpty()) Btn(icon = "history", fill = Fill.Ghost, size = Big.S, tip = "前に入力したコマンド", tag = "terminal-history", tint = DIM, place = { at ->
                     m.layers.menu(at, pane.past.reversed().map { line -> Choice(line) { pane.fill(line) } })
                 }) {}
-                Btn(
+                if (pane.running.isNotEmpty()) Btn(icon = "square", fill = Fill.Ghost, size = Big.S, tip = "止める", tag = "terminal-stop", tint = INK) { m.github.stop(pane.running) }
+                else Btn(
                     icon = "corner-down-left", fill = Fill.Ghost, size = Big.S, tip = "実行", tag = "terminal-run",
                     enabled = !pane.busy && pane.input.text.isNotBlank(), tint = INK,
                 ) { pane.run(m, pane.input.text) }

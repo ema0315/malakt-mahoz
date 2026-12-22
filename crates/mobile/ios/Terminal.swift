@@ -226,6 +226,9 @@ struct ShortcutCommand {
     @Published private(set) var parts: [Part] = []
     @Published private(set) var waiting = false
     private(set) var wiped = 0
+    private(set) var asking = ""
+    private var mark = 0
+    var columns: () -> Int = { 0 }
 
     init(_ task: String = "", _ title: String = "") {
         self.task = task
@@ -239,7 +242,18 @@ struct ShortcutCommand {
     var output: String { parts.map { ($0.kind == .prompt ? "$ " : "") + plainText($0.text) }.joined(separator: "\n") }
     var latest: String { parts.suffix(from: parts.lastIndex { $0.kind == .prompt } ?? 0).map { ($0.kind == .prompt ? "$ " : "") + plainText($0.text) }.joined(separator: "\n") }
 
+    private func show(_ text: String) {
+        wiped += 1
+        parts.removeSubrange(min(mark, parts.count)...)
+        if !text.isEmpty { parts.append(Part(kind: .plain, text: text)) }
+    }
+
+    func stop(_ m: Mobile) {
+        if asking.isEmpty { m.shortcutSession.stop() } else { m.github.stop(asking) }
+    }
+
     func wipe() {
+        mark = 0
         wiped += 1
         parts = []
     }
@@ -261,24 +275,39 @@ struct ShortcutCommand {
         if input.trimmingCharacters(in: .whitespacesAndNewlines) == line { input = "" }
         if past.last != line { past.append(line) }
         if line == "clear" { return wipe() }
-        let request = native("console", ["line": line, "input": given])
+        var request = native("console", ["line": line, "input": given])
+        let github = line.hasPrefix("gh ") || line.contains(" | gh ")
         parts.append(Part(kind: .prompt, text: line))
+        mark = parts.count
         given = ""
         busy = true
-        waiting = shortcut != nil
+        waiting = shortcut != nil || github
+        asking = github ? UUID().uuidString : ""
         Task {
+            var seen = ""
+            let follower = github ? m.github.follow(asking) { [weak self] text in
+                if text != seen { self?.show(text) }
+                seen = text
+            } : nil
             defer {
+                follower?.cancel()
+                if github { m.github.leave() }
                 busy = false
                 waiting = false
+                asking = ""
             }
             do {
+                if github { request = request.with(["values": try m.github.values().merging(["id": asking, "columns": String(columns())]) { _, next in next }]) }
                 var text = ""
                 if let shortcut { text = try await m.shortcutSession.run(shortcut) } else {
                     let reply = try await m.send(request, target)
+                    follower?.cancel()
                     text = reply.text("output")
+                    if github { show("") }
                     if m.profile == target, !m.locked {
                         if reply.flag("changed") { try await m.load() }
                         if !reply.text("created").isEmpty { m.arrange(reply.text("created"), comment: false) }
+                        for link in reply.strings("links") { m.browse(link) }
                     }
                 }
                 if m.profile == target, !text.isEmpty { parts.append(Part(kind: .plain, text: text)) }
@@ -427,6 +456,7 @@ private struct Consoles: View {
         if !jobs.text("shell").isEmpty { made.append(Choice("AI のコマンド", "sparkles") { pane.fill(jobs.text("shell")) }) }
         if !jobs.text("usage").isEmpty { made.append(Choice("使用量のコマンド", "gauge") { pane.fill(jobs.text("usage")) }) }
         made.append(Choice("ショートカット", "zap") { pane.fill("shortcut ") })
+        made.append(Choice("GitHub", "github") { pane.fill("gh ") })
         made.append(Choice("外部コマンド", "package") { m.programs("外部コマンド") { pane.fill("run \($0.selfID) ") } })
         if !drafts.isEmpty {
             made.append(Choice("下書きを入力に渡す", "file-input", menu: drafts.map { bot in
@@ -598,7 +628,7 @@ private struct ConsoleView: View {
                         })
                     }
                     if pane.waiting {
-                        Btn(icon: "square", fill: .ghost, size: .s, tip: "止める", tag: "terminal-stop", tint: inkColor) { m.shortcutSession.stop() }
+                        Btn(icon: "square", fill: .ghost, size: .s, tip: "止める", tag: "terminal-stop", tint: inkColor) { pane.stop(m) }
                     } else {
                         Btn(icon: "corner-down-left", fill: .ghost, size: .s, tip: "実行", tag: "terminal-run", enabled: !pane.busy && !pane.input.isEmpty, tint: inkColor) {
                             pane.run(m, pane.input)
@@ -649,6 +679,11 @@ private struct Paper: UIViewRepresentable {
         tap.cancelsTouchesInView = false
         tap.delegate = context.coordinator
         view.addGestureRecognizer(tap)
+        pane.columns = { [weak view] in
+            guard let view else { return 0 }
+            let glyph = ("0" as NSString).size(withAttributes: [.font: Look.face(rem(shellSize), mono: true)]).width
+            return Int((view.bounds.width - u(24)) / glyph)
+        }
         return view
     }
 

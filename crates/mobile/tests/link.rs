@@ -249,6 +249,27 @@ fn a_long_text_arrives_whole() {
 }
 
 #[test]
+fn silent_connections_from_one_place_leave_room_for_a_phone_elsewhere() {
+    let pc = pc();
+    let phone = Keys::generate().unwrap();
+    pc.know(&phone, "d1");
+    let at = (loopback()[0], pc.host.port());
+    let silent = [0; 20].map(|_| std::net::TcpStream::connect(at).unwrap());
+    let closed = |stream: &std::net::TcpStream| {
+        stream.set_nonblocking(true).unwrap();
+        matches!(stream.peek(&mut [0]), Ok(0))
+            || stream
+                .peek(&mut [0])
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::ConnectionReset)
+    };
+    until("5 本目からが切れる", || {
+        silent.iter().filter(|s| closed(s)).count() == 16
+    });
+    drop(silent);
+    until("空いたあとでつながる", || pc.open(&phone).is_ok());
+}
+
+#[test]
 fn stopping_the_pc_closes_the_door() {
     let pc = pc();
     let phone = Keys::generate().unwrap();

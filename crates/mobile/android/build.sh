@@ -5,8 +5,8 @@ cd "$(dirname "$0")/../../.."
 host=$(uname -s | tr '[:upper:]' '[:lower:]')
 bin=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/$host-x86_64/bin
 case "${1:-device}" in
-    device) rust=aarch64-linux-android; abi=arm64-v8a; features= ;;
-    emulator) rust=x86_64-linux-android; abi=x86_64; features=stage ;;
+    device) rust=aarch64-linux-android; abi=arm64-v8a; go=arm64; features= ;;
+    emulator) rust=x86_64-linux-android; abi=x86_64; go=amd64; features=stage ;;
     *) exit 2 ;;
 esac
 target=$(echo "$rust" | tr - _)
@@ -15,7 +15,10 @@ export "CC_$target=$bin/${rust}26-clang" "AR_$target=$bin/llvm-ar"
 export "CARGO_TARGET_${linker}_LINKER=$bin/${rust}26-clang"
 cargo rustc --locked -p malakt-mobile --lib --target "$rust" --features "$features" -- -C link-arg=-Wl,-z,max-page-size=16384
 out=target/mobile-android
-mkdir -p "$out/jniLibs/$abi" "$out/res/drawable"
+mkdir -p "$out/jniLibs/$abi" "$out/res/drawable" target/gh
+(cd crates/mobile/gh && CGO_ENABLED=1 GOOS=android GOARCH=$go CC=$bin/${rust}26-clang \
+    go build -trimpath -ldflags '-s -w -extldflags=-Wl,-z,max-page-size=16384,-soname,libgh.so' -buildmode=c-shared -o "../../../target/gh/$abi.so" .)
+cp "target/gh/$abi.so" "$out/jniLibs/$abi/libgh.so"
 cp crates/app/assets/icon/icon.png "$out/res/drawable/"
 "$bin/llvm-strip" -o "$out/jniLibs/$abi/libmalakt_mobile.so" "target/$rust/debug/libmalakt_mobile.so"
 gradle -p crates/mobile/android -Pabi="$abi" assembleDebug

@@ -1,6 +1,7 @@
 pub mod account;
 mod act;
 mod data_tools;
+mod gh;
 pub mod link;
 #[path = "../../plugins/src/manifest.rs"]
 pub mod manifest;
@@ -183,9 +184,24 @@ enum Lane {
     Own,
 }
 
-const SLOW: [&str; 15] = [
-    "answer", "account", "acp", "arrange", "ask", "bundle", "caldav", "console", "job", "mcp",
-    "models", "pc", "plugin", "program", "shell",
+const SLOW: [&str; 17] = [
+    "answer",
+    "account",
+    "acp",
+    "arrange",
+    "ask",
+    "bundle",
+    "caldav",
+    "console",
+    "gh",
+    "job",
+    "mcp",
+    "models",
+    "pc",
+    "plugin",
+    "program",
+    "review_proposal",
+    "shell",
 ];
 
 fn lane(input: &str) -> Lane {

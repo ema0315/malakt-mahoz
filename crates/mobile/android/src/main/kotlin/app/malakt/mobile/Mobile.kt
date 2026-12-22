@@ -17,6 +17,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.io.File
 import java.util.UUID
+import kotlin.concurrent.thread
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -104,6 +105,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
     private val linked = mutableMapOf<String, Accounts>()
     val accounts get() = linked.getOrPut(profile) { Accounts(this) }
     val plan = Plan(this)
+    val github = Github(this)
     val lists = mutableStateMapOf<String, Listed>()
     val unsaved = mutableStateMapOf<String, Connection>()
     private var asked by mutableStateOf(prefs.getString("service.$profile", "")!!)
@@ -164,9 +166,9 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
 
     suspend fun send(request: JSONObject, target: String = profile): JSONObject {
         val values = request.optJSONObject("values")
-        val planned = request.text("action") in setOf("ask", "arrange", "job", "models") && values?.text("provider") == "chatgpt" &&
+        val planned = request.text("action") in setOf("answer", "ask", "arrange", "job", "models") && values?.text("provider") == "chatgpt" &&
             values.text("endpoint") == planEndpoint && values.text("token").isEmpty()
-        if (!planned) return call(request, target)
+        if (!planned) return call(request, target).also { reply -> reply.optJSONObject("github")?.let { github.keep(it, target) } }
         val token = renewal.withLock {
             check(!locked && profile == target)
             val saved = connections.read("plan.$target") ?: error("ChatGPT にサインインしていません")
@@ -351,8 +353,19 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
     }
 
     override fun onCleared() {
-        if (!worker) keep()
+        if (!worker) {
+            keep()
+            halt()
+        }
         super.onCleared()
+    }
+
+    private fun halt() {
+        for ((profile, left) in away + (profile to talks.toMap())) for (talk in left.values) {
+            if (!talk.running || talk.pc.isEmpty()) continue
+            val request = native("stop", "id" to talk.id).toString()
+            thread { Main.call(path(profile), request) }
+        }
     }
 
     fun resetTimer() {
@@ -417,7 +430,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
             values.put("id", id)
             if (command == "icon" && !values.has("endpoint")) return false
             if (command == "routine") values.put("pcSecret", pcSecret())
-            if (command == "watch") values.put("github", connections.read("github.$target")?.token ?: error("GitHub に接続していません"))
+            if (command == "watch") github.values(target).ifEmpty { error("GitHub に接続していません") }.forEach { (name, value) -> values.put(name, value) }
             val result = send(native("job", "command" to command, "values" to values), target)
             if (locked || profile != target) return false
             if (result.text("message").isNotBlank() && (command != "release" || result.optBoolean("changed"))) say(result.text("message"))
@@ -543,6 +556,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
         remote.rest(true)
         remote.forget()
         plan.stop()
+        github.cancel()
         Main.stopHttp()
         away[profile] = talks.filterValues { it.running }
         profile = key
@@ -553,7 +567,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
         awake = !locked
         hasAlerts = prefs.getBoolean("alerts.$key", false)
         talks.clear()
-        talks.putAll(away.remove(key).orEmpty().filterValues { it.running })
+        talks.putAll(away.remove(key).orEmpty().filterValues { it.held })
         arranging.clear()
         answers.clear()
         unsaved.clear()

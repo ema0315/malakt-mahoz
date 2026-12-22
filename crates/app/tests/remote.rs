@@ -319,7 +319,7 @@ fn only_what_changed_is_read_again_and_the_history_scrolls(cx: &mut TestAppConte
     });
     assert_eq!(lines.len(), 1);
     phone
-        .does(cx, json!({"do": "scroll", "terminal": id, "back": 30}))
+        .does(cx, json!({"do": "scroll", "terminal": id, "line": 11}))
         .unwrap();
     phone.shows(cx, id, "110");
     phone
@@ -857,6 +857,34 @@ fn a_stopped_terminal_command_is_not_entered(cx: &mut TestAppContext) {
     let read = json!({"action": "read", "id": made["id"], "wait": 1});
     let read = bot.uses(cx, "terminal", read).unwrap();
     assert!(!read.as_str().unwrap().contains("b-3"));
+    let args = json!({"action": "send", "id": made["id"], "text": "echo h-$((2+2))", "wait": 1});
+    let sent = bot.uses(cx, "terminal", args).unwrap();
+    let sent = sent.as_str().unwrap();
+    assert!(sent.contains("h-4"), "{sent}");
+    assert!(!sent.contains("b-3"), "{sent}");
+}
+
+#[gpui_kit::test]
+fn a_command_that_ended_before_the_lock_is_told_to_a_phone_that_connects_again(
+    cx: &mut TestAppContext,
+) {
+    let _one = alone();
+    start(cx);
+    turn_on(cx);
+    let mut bot = Bot::joined(cx);
+    let args = json!({"command": "echo n8; exit 3"});
+    let done = bot.calls(cx, "c8", "run_shell", args.clone()).unwrap();
+    lock(cx);
+    bot.connects_again(cx, "a1");
+    let mut ask = tool("c8", "run_shell", args.clone());
+    ask["again"] = json!(true);
+    let told = during(cx, || bot.guest.ask(ask, WAIT)).unwrap();
+    assert_eq!(told, done);
+    assert_eq!(told["output"], "n8\n");
+    assert_eq!(
+        bot.calls(cx, "c9", "run_shell", args),
+        Err("PC がロック中です".to_owned())
+    );
 }
 
 #[gpui_kit::test]
@@ -872,8 +900,25 @@ fn a_bot_on_the_phone_opens_its_own_terminal_but_not_the_users(cx: &mut TestAppC
     assert!(made["screen"].as_str().unwrap().contains("a-3"));
     assert_eq!(made["name"], "v8kq3m（m2c7yd）");
     assert_eq!(terms(cx, |t| t.active_tab().map(|tab| tab.id)), mine);
-    let refused = bot.uses(cx, "terminal", json!({"action": "read", "id": mine}));
+    let list = bot.uses(cx, "terminal", json!({"action": "list"})).unwrap();
+    let list: Value = serde_json::from_str(list.as_str().unwrap()).unwrap();
+    let ids: Vec<u64> = list["terminals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["id"].as_u64().unwrap())
+        .collect();
+    assert_eq!(ids[0] & 0xffff_ffff, mine.unwrap());
+    assert_eq!(made["id"], ids[1]);
+    let refused = bot.uses(cx, "terminal", json!({"action": "read", "id": ids[0]}));
     assert!(refused.unwrap_err().contains("ユーザーが開いた"));
+    for id in [mine.unwrap(), ids[1] ^ (1 << 40)] {
+        let refused = bot.uses(cx, "terminal", json!({"action": "close", "id": id}));
+        assert_eq!(refused, Err("このターミナルは閉じられました".to_owned()));
+    }
+    let closed = bot.uses(cx, "terminal", json!({"action": "close", "id": ids[1]}));
+    let closed: Value = serde_json::from_str(closed.unwrap().as_str().unwrap()).unwrap();
+    assert_eq!(closed, json!({"closed": ids[1]}));
     let refused = bot.uses(cx, "create_task", json!({"title": "w4"}));
     assert_eq!(refused, Err("このツールは PC にありません".to_owned()));
 }

@@ -11,6 +11,7 @@ iOS は SwiftUI と UIKit、Android は Jetpack Compose のネイティブの画
 | `crates/mobile/src/act` | 画面からの操作 |
 | `crates/mobile/src/native` | 会話、連携、外部通知、時計、下書きの処理 |
 | `crates/mobile/src/native/settings.json` | 設定の一覧 |
+| `crates/mobile/gh` | gh コマンド |
 | `crates/mobile/ios` | Swift の画面と端末の機能 |
 | `crates/mobile/android` | Kotlin の画面と端末の機能 |
 
@@ -124,7 +125,15 @@ bot がタスクを読むと、照会した結果も接続先に渡ります。b
 
 「毎日の声かけ」に時刻を指定すると、明日までに期限を迎える未完了のタスクと期限を過ぎたタスクを合わせて最大 50 件、件名と期限を指示とともに送ります。実行は bot ごとに 1 日 1 回です。返答がなかったときは、同じ日の次の確認でもう一度送ります。返答は会話と通知に残ります。
 
-「定期チェック」は通知の読み取り権限を持つアクセストークンを登録して使います。未読の通知を最大 50 件確認します。指示を設定している場合だけ、通知の件名とリポジトリ名をメイン bot に送り、結果を会話に保存します。
+「定期チェック」は「設定 → AI → GitHub」のアカウントで確認します。未読の通知を最大 50 件確認します。指示を設定している場合だけ、通知の件名とリポジトリ名をメイン bot に送り、結果を会話に保存します。
+
+### GitHub
+
+「設定 → AI → GitHub」の「GitHub で続ける」を押し、表示されたコードを GitHub のページに入力してサインインします。アクセストークンの登録でもサインインできます。アカウントはプロファイルごとに iOS のキーチェーン、Android の端末鍵を使って保存し、端末間同期と ZIP には含めません。
+
+アプリに gh コマンドを組み込んでいます。サインインすると bot が gh を使えます。一覧や差分を読む操作はすぐに実行し、作成、更新、マージ、削除は内容を表示して承認を待ちます。会話ごとに「許可」の「GitHub」でオフにできます。
+
+`gh repo clone` と `gh pr checkout` のように git を使う操作はできません。
 
 ### ACP エージェント
 
@@ -231,6 +240,7 @@ Slack のリストとの連携にはリストの URL か ID と、リストと�
 | `run 名前 引数` | 外部コマンドの実行 |
 | `shortcut 名前` | iOS のショートカットの実行 |
 | `sh コマンド` | Android のシェルでの実行 |
+| `gh 引数` | GitHub の操作 |
 
 パイプで `grep -i`、`head`、`tail`、`sort -r`、`uniq`、`wc -l` を組み合わせられます。`tasks | run 名前` でタスク一覧を標準入力に渡します。空白を含む引数は引用符で囲みます。二重引用符で囲った文字列の中の区切りはそのまま渡します。
 
@@ -316,7 +326,7 @@ target/debug/malakt-pair <DBのパス> bots listen <このPCのIPv4アドレス>
 
 ## ビルドと確認
 
-リポジトリのルートで実行します。Android は JDK 17 または 21、Gradle 8.11.1、SDK 35、Build Tools 35.0.0、NDK r27 以降を使います。ANDROID_HOME と ANDROID_NDK_HOME を設定します。出力は ARM64 用のデバッグ署名済み target/malakt-debug.apk です。
+リポジトリのルートで実行します。gh の組み込みに Go 1.27.3 以降を使います。Android は JDK 17 または 21、Gradle 8.11.1、SDK 35、Build Tools 35.0.0、NDK r27 以降を使います。ANDROID_HOME と ANDROID_NDK_HOME を設定します。出力は ARM64 用のデバッグ署名済み target/malakt-debug.apk です。
 
 ```sh
 rustup target add aarch64-linux-android

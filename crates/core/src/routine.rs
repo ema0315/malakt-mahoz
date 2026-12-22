@@ -315,12 +315,14 @@ impl Store {
         }
     }
 
-    pub fn finish_due_routine(&mut self, id: &str, shown_at: &str, now: &str) -> Result<()> {
+    pub fn finish_due_routine(&mut self, id: &str, shown_at: &str, now: &str) -> Result<bool> {
         let current = self.all_routines()?.into_iter().find(|r| r.id == id);
-        if let Some(r) = current.filter(|r| r.enabled && r.next_at == shown_at && shown_at <= now) {
-            self.advance_routine(r, now)?;
-        }
-        Ok(())
+        let due = current.filter(|r| r.enabled && r.next_at == shown_at && shown_at <= now);
+        let Some(r) = due else {
+            return Ok(false);
+        };
+        self.advance_routine(r, now)?;
+        Ok(true)
     }
 
     fn advance_routine(&mut self, mut r: Routine, now: &str) -> Result<Option<Routine>> {
@@ -607,8 +609,12 @@ mod tests {
             .unwrap();
         s.update_routine(&r.id, &prompt("書く"), "2026-11-30 12:00")
             .unwrap();
-        s.finish_due_routine(&r.id, "2026-11-30 15:00", "2026-11-30 15:01")
-            .unwrap();
+        let finish = |s: &mut Store| {
+            s.finish_due_routine(&r.id, "2026-11-30 15:00", "2026-11-30 15:01")
+                .unwrap()
+        };
+        assert!(finish(&mut s));
+        assert!(!finish(&mut s));
         assert_eq!(s.routine(&r.id).unwrap().next_at, "2026-12-07 15:00");
     }
 }

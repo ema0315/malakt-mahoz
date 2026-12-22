@@ -642,6 +642,7 @@ impl Remote {
                 self.took(&line, &ask);
                 line.answer(&ask, Ok(Value::Null));
             }
+            "tool" if ask["again"] == true => self.tool(&line, ask, cx),
             _ if !self.may(&line) => line.answer(&ask, Err(LOCKED.into())),
             "tool" => self.tool(&line, ask, cx),
             _ => {
@@ -746,7 +747,7 @@ impl Remote {
             }
             "scroll" => {
                 if let Some(screen) = self.screens.get(&at) {
-                    screen.scroll_to(ask["back"].as_u64().unwrap_or_default() as usize);
+                    screen.scroll_to(ask["line"].as_u64().map(|line| line as usize));
                 }
             }
             "restart" => {
@@ -765,7 +766,7 @@ impl Remote {
 
     fn bottom(&self, at: (u64, u64)) {
         if let Some(screen) = self.screens.get(&at) {
-            screen.to_bottom();
+            screen.scroll_to(None);
         }
     }
 

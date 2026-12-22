@@ -34,6 +34,7 @@ private let earlierKeys: [String: String] = [
     let drafts = Drafts()
     private(set) lazy var sync = Sync(self)
     private(set) lazy var plan = Plan(self)
+    private(set) lazy var github = Github(self)
     private(set) lazy var remote = Remote(self)
     let shortcutSession = ShortcutSession()
     weak var stage: UIWindow? { didSet { dress() } }
@@ -126,7 +127,11 @@ private let earlierKeys: [String: String] = [
         let values = request.obj("values")
         let planned = ["answer", "ask", "arrange", "job", "models"].contains(request.text("action")) && values.text("provider") == "chatgpt"
             && values.text("endpoint") == planEndpoint && values.text("token").isEmpty
-        guard planned else { return try await call(request, target) }
+        guard planned else {
+            let reply = try await call(request, target)
+            if let account = reply["github"] as? Record { try github.keep(account, target) }
+            return reply
+        }
         let token: String = try await Mobile.renewal.pass {
             guard !locked, profile == target, let saved = try connections.read("plan.\(target)") else { throw Failure("ChatGPT にサインインしていません") }
             let next = try await call(native("account", ["command": "token", "secret": saved.token]), target)
@@ -386,8 +391,9 @@ private let earlierKeys: [String: String] = [
             if command == "icon" && !values.has("endpoint") { return false }
             if command == "routine" { values["pcSecret"] = pcSecret() }
             if command == "watch" {
-                guard let account = try connections.read("github.\(target)") else { throw Failure("GitHub に接続していません") }
-                values["github"] = account.token
+                let account = try github.values(target)
+                guard !account.isEmpty else { throw Failure("GitHub に接続していません") }
+                values.merge(account) { _, next in next }
             }
             let result = try await send(native("job", ["command": command, "values": values]), target)
             guard !locked, profile == target else { return false }
@@ -451,7 +457,7 @@ private let earlierKeys: [String: String] = [
         let next = index < active || active == windows.count - 1 ? max(0, active - 1) : active
         active = min(next, windows.count - 2)
         windows.remove(at: index)
-        talks = talks.filter { !$0.key.hasPrefix(key) || $0.value.running }
+        talks = talks.filter { !$0.key.hasPrefix(key) || $0.value.held }
         saveWindows()
     }
 
@@ -528,6 +534,7 @@ private let earlierKeys: [String: String] = [
         remote.rest(true)
         remote.forget()
         plan.stop()
+        github.cancel()
         Rust.stopHttp()
         away[profile] = talks.filter { $0.value.running }
         profile = key
@@ -538,7 +545,7 @@ private let earlierKeys: [String: String] = [
         locked = lockEnabled
         awake = !locked
         hasAlerts = prefs.bool(forKey: "alerts.\(key)")
-        talks = (away.removeValue(forKey: key) ?? [:]).filter { $0.value.running }
+        talks = (away.removeValue(forKey: key) ?? [:]).filter { $0.value.held }
         arranging = [:]
         answers = []
         unsaved = [:]

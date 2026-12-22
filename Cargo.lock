@@ -6142,6 +6142,7 @@ dependencies = [
  "httparse",
  "if-addrs",
  "jni 0.21.1",
+ "libc",
  "malakt-ai",
  "malakt-caldav",
  "malakt-core",

@@ -12,9 +12,9 @@ import org.json.JSONObject
 
 val allowances = listOf(
     "tools" to "タスクの読み取り", "expanded_read" to "予定・記録・設定の読み取り", "propose" to "変更",
-    "expanded_write" to "設定・削除の変更", "style" to "会話の装飾", "include" to "bot の指示", "policy" to "AI のルール",
+    "expanded_write" to "設定・削除の変更", "gh" to "GitHub", "style" to "会話の装飾", "include" to "bot の指示", "policy" to "AI のルール",
 )
-private val usual = setOf("tools", "expanded_read", "propose", "expanded_write", "include", "policy")
+private val usual = setOf("tools", "expanded_read", "propose", "expanded_write", "gh", "include", "policy")
 
 val efforts = listOf("default" to "標準", "low" to "low", "medium" to "medium", "high" to "high", "xhigh" to "xhigh", "max" to "max")
 
@@ -54,6 +54,7 @@ class Talk(private val m: Mobile, val bot: String) {
     var pick by mutableStateOf(JSONObject(m.prefs.getString(key, "{}")!!))
         private set
 
+    val held get() = running || fault.isNotEmpty()
     val draft get() = if (form?.rows("history").isNullOrEmpty()) "chat:$bot" else "chat:$id"
     val history get() = form?.rows("rows").orEmpty()
     val pending get() = form?.optJSONObject("pending")
@@ -110,6 +111,7 @@ class Talk(private val m: Mobile, val bot: String) {
         id = ""
         this.workspace = workspace
         this.routine = routine
+        always = false
         fault = ""
         usage = ""
         form = null
@@ -124,9 +126,14 @@ class Talk(private val m: Mobile, val bot: String) {
         val kept = about.toList()
         about.clear()
         sent = message
+        val target = m.profile
         start({
-            about.addAll(kept)
-            if (m.drafts[draft].isEmpty()) m.drafts[draft] = text
+            if (target != m.profile || m.locked) {
+                try { m.drafts.restore(target, draft, message) } catch (_: Exception) { m.fail("書きかけの文を残せませんでした") }
+            } else {
+                about.addAll(kept)
+                if (m.drafts[draft].isEmpty()) m.drafts[draft] = text
+            }
         }) { message }
     }
 
@@ -165,7 +172,7 @@ class Talk(private val m: Mobile, val bot: String) {
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) {
                 fault = failure.message.orEmpty()
-                if (!done && target == m.profile) lost()
+                if (!done) lost()
             } finally {
                 watcher?.cancel()
                 m.remote.ease()
@@ -211,6 +218,7 @@ class Talk(private val m: Mobile, val bot: String) {
         if (pick.text("service").isNotEmpty()) put("acpAgent", "profile")
         if (pick.text("service").isNotEmpty() || pick.text("model").isNotEmpty()) put("selectedModel", "true")
         put("effort", served.effort)
+        putAll(m.github.values())
     }
 
     fun stop() {
@@ -244,7 +252,7 @@ class Talk(private val m: Mobile, val bot: String) {
     }
 
     private suspend fun settle(approve: Boolean) {
-        val done = m.send(native("review_proposal", "id" to id, "bot" to bot, "expected" to pending, "approve" to approve))
+        val done = m.send(native("review_proposal", "id" to id, "bot" to bot, "expected" to pending, "approve" to approve, "values" to m.github.values() + ("id" to id)))
         output = done.text("output")
         read()
         if ("\"ticket\"" in output) history.lastOrNull { it.text("kind") == "tools" }?.let { opened.add(it.optInt("at")) }
@@ -253,32 +261,38 @@ class Talk(private val m: Mobile, val bot: String) {
     }
 }
 
-fun Mobile.talk(bot: String, window: Window = this.window): Talk {
+fun Mobile.talk(bot: String, window: Window = this.window, chat: String = ""): Talk {
     val own = bot(bot)?.text("id") ?: bot
     val key = "${window.key}.$own"
-    return talks[key] ?: (left(own) ?: Talk(this, own)).also { talks[key] = it }
+    val kept = talks[key]
+    if (kept?.running == true) return kept
+    val wanted = chat.ifEmpty { kept?.id.orEmpty() }
+    val found = if (kept != null && wanted.isEmpty()) null else left(own, wanted)
+    if (kept != null && found == null) return kept
+    return (found ?: Talk(this, own)).also { talks[key] = it }
 }
 
-private fun Mobile.left(bot: String): Talk? {
+private fun Mobile.left(bot: String, chat: String): Talk? {
     val open = windows.map { "${it.key}.$bot" }
-    val at = talks.entries.firstOrNull { (at, talk) -> talk.bot == bot && talk.running && at !in open }?.key
+    val at = talks.entries.filter { (at, talk) -> talk.bot == bot && talk.held && at !in open && (chat.isEmpty() || talk.id == chat) }.maxByOrNull { it.value.running }?.key
     return at?.let(talks::remove)
 }
 
 fun Mobile.openChat(bot: String, id: String = "", workspace: String = "") {
     val own = bot.ifEmpty { base.text("mainBotId") }
-    val talk = talk(own)
+    val talk = talk(own, chat = id)
     talk.page = ""
     if (id.isEmpty() || talk.id != id) talk.open(id, workspace)
     window.go(Place("bot", own))
 }
 
 fun Mobile.runRoutine(bot: String, routine: String, workspace: String) {
-    val talk = talk(bot)
+    val own = bot(bot)?.text("id") ?: bot
+    val talk = talks.getOrPut("${window.key}.$own") { Talk(this, own) }
     talk.page = ""
     talk.run(routine, workspace)
     layers.clear()
-    window.go(Place("bot", bot))
+    window.go(Place("bot", own))
 }
 
 fun Mobile.askAbout(task: JSONObject) {

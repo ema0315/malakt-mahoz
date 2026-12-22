@@ -105,7 +105,7 @@ func linked(_ what: String, _ entries: [String: Any?] = [:]) -> Record { json(en
         switch ask.text("do") {
         case "type": last["text"] = last.text("text") + ask.text("text")
         case "press": last["keys"] = last.strings("keys") + ask.strings("keys")
-        case "scroll": last["back"] = ask.int("back")
+        case "scroll": last["line"] = ask["line"]
         case "fit":
             last["cols"] = ask.int("cols")
             last["rows"] = ask.int("rows")
@@ -169,8 +169,7 @@ func linked(_ what: String, _ entries: [String: Any?] = [:]) -> Record { json(en
     }
 
     func show(_ pane: Far, _ terminal: Int, _ size: Far.Extent) {
-        let old = shown.updateValue(pane, forKey: "\(pane.pc)/\(terminal)")
-        if let old, old !== pane { old.drop() }
+        shown["\(pane.pc)/\(terminal)"] = pane
         push(pane.pc, "view", ["terminal": terminal, "cols": size.cols, "rows": size.rows])
     }
 
@@ -374,10 +373,10 @@ private struct AddPc: View {
 
     @ViewBuilder private var scanning: some View {
         CodeScanner { join.scan($0) }
-        if !join.tried.isEmpty {
+        if !join.tried.isEmpty || !join.fault.isEmpty {
             HStack(spacing: s(2)) {
                 Txt(join.fault, color: C.danger).wide().accessibilityIdentifier("fault")
-                Btn("再試行", "refresh-cw", size: .s, tag: "pc-retry") { join.start(join.tried) }
+                if !join.tried.isEmpty { Btn("再試行", "refresh-cw", size: .s, tag: "pc-retry") { join.start(join.tried) } }
             }
         }
         Plain("コードを貼り付け", "clipboard-paste", tag: "pc-paste", wide: true, tall: true) { _ in

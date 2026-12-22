@@ -269,6 +269,7 @@ impl Live {
                 "cursor": event["cursor"],
                 "back": event["back"],
                 "history": event["history"],
+                "lost": event["lost"],
             });
         });
     }
@@ -346,7 +347,7 @@ impl Live {
                     }
                 });
             }
-            (Some("leave" | "end"), Some(id)) => {
+            (Some("leave"), Some(id)) => {
                 self.change(|seen| {
                     seen.grids.remove(&id);
                 });
@@ -387,6 +388,23 @@ mod tests {
             live.wait(0, None, 0)["locked"] == true
         });
         assert_eq!(live.wait(0, None, 0)["terminals"], json!([{"id": 7}]));
+    }
+
+    #[test]
+    fn a_terminal_that_could_not_be_ended_is_shown_again_after_the_pc_returns() {
+        let _one = alone();
+        let mut far = Far::start("p7a2b4");
+        let live = opens(&far, &Keys::generate().unwrap());
+        until("つながる", || live.state() == "open");
+        live.ask(json!({"do": "view", "terminal": 7})).unwrap();
+        let views = far.front.views.clone();
+        assert_eq!(views.lock().unwrap().len(), 1);
+        far.closes();
+        until("切れる", || live.state() != "open");
+        assert!(live.ask(json!({"do": "end", "terminal": 7})).is_err());
+        far.opens();
+        until("もう一度見る", || views.lock().unwrap().len() == 2);
+        assert_eq!(views.lock().unwrap()[1]["terminal"], 7);
     }
 
     #[test]

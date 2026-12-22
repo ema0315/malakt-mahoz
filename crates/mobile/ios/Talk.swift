@@ -2,9 +2,9 @@ import SwiftUI
 
 let allowances: [(String, String)] = [
     ("tools", "タスクの読み取り"), ("expanded_read", "予定・記録・設定の読み取り"), ("propose", "変更"),
-    ("expanded_write", "設定・削除の変更"), ("style", "会話の装飾"), ("include", "bot の指示"), ("policy", "AI のルール"),
+    ("expanded_write", "設定・削除の変更"), ("gh", "GitHub"), ("style", "会話の装飾"), ("include", "bot の指示"), ("policy", "AI のルール"),
 ]
-private let usual: Set<String> = ["tools", "expanded_read", "propose", "expanded_write", "include", "policy"]
+private let usual: Set<String> = ["tools", "expanded_read", "propose", "expanded_write", "gh", "include", "policy"]
 
 let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medium", "medium"), ("high", "high"), ("xhigh", "xhigh"), ("max", "max")]
 
@@ -41,6 +41,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
 
     static func draftKey(_ bot: String, _ id: String) -> String { "chat:\(id.isEmpty ? bot : id)" }
 
+    var held: Bool { running || !fault.isEmpty }
     var draft: String { Talk.draftKey(bot, form?.rows("history").isEmpty ?? true ? "" : id) }
     var history: [Record] { form?.rows("rows") ?? [] }
     var pending: Record? { form?.maybe("pending") }
@@ -106,6 +107,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
         id = ""
         self.workspace = workspace
         self.routine = routine
+        always = false
         fault = ""
         usage = ""
         form = nil
@@ -120,7 +122,12 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
         let kept = about
         about = []
         sent = message
+        let target = m.profile
         start(lost: { [self] in
+            guard target == m.profile, !m.locked else {
+                do { try Drafts.restore(target, draft, message) } catch { m.fail("書きかけの文を残せませんでした") }
+                return
+            }
             about += kept
             if m.drafts[draft].isEmpty { m.drafts[draft] = text }
         }) { message }
@@ -174,7 +181,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
             } catch {
                 if error is CancellationError || Task.isCancelled { return }
                 fault = error.localizedDescription
-                if !done, target == m.profile { lost() }
+                if !done { lost() }
             }
         }
     }
@@ -209,7 +216,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
         if config.local { made["profileModel"] = config.model }
         if !pick.text("service").isEmpty { made["acpAgent"] = "profile" }
         if !pick.text("service").isEmpty || !pick.text("model").isEmpty { made["selectedModel"] = "true" }
-        return made
+        return made.merging((try? m.github.values()) ?? [:]) { _, next in next }
     }
 
     func stop() {
@@ -242,7 +249,8 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
     }
 
     private func settle(_ approve: Bool) async throws {
-        let done = try await m.send(native("review_proposal", ["id": id, "bot": bot, "expected": pending, "approve": approve]))
+        let github = try m.github.values()
+        let done = try await m.send(native("review_proposal", ["id": id, "bot": bot, "expected": pending, "approve": approve, "values": github.merging(["id": id]) { _, next in next }]))
         output = done.text("output")
         try await read()
         if output.contains("\"ticket\""), let last = history.last(where: { $0.text("kind") == "tools" }) { opened.append(last.int("at")) }
@@ -252,35 +260,43 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
 }
 
 extension Mobile {
-    func talk(_ bot: String, _ window: Window? = nil) -> Talk {
+    func talk(_ bot: String, _ window: Window? = nil, chat: String = "") -> Talk {
         let own = self.bot(bot)?.selfID ?? bot
         let key = "\((window ?? self.window).key).\(own)"
-        if let kept = talks[key] { return kept }
-        let made = left(own) ?? Talk(self, own)
+        let kept = talks[key]
+        if let kept, kept.running { return kept }
+        let wanted = chat.isEmpty ? kept?.id ?? "" : chat
+        let found = kept != nil && wanted.isEmpty ? nil : left(own, wanted)
+        if let kept, found == nil { return kept }
+        let made = found ?? Talk(self, own)
         talks[key] = made
         return made
     }
 
-    private func left(_ bot: String) -> Talk? {
+    private func left(_ bot: String, _ chat: String) -> Talk? {
         let open = windows.map { "\($0.key).\(bot)" }
-        let at = talks.first { $0.value.bot == bot && $0.value.running && !open.contains($0.key) }?.key
+        let found = talks.filter { $0.value.bot == bot && $0.value.held && !open.contains($0.key) && (chat.isEmpty || $0.value.id == chat) }
+        let at = found.first { $0.value.running }?.key ?? found.first?.key
         return at.flatMap { talks.removeValue(forKey: $0) }
     }
 
     func openChat(_ bot: String, _ id: String = "", _ workspace: String = "") {
         let own = bot.isEmpty ? base.text("mainBotId") : bot
-        let talk = talk(own)
+        let talk = talk(own, chat: id)
         talk.page = ""
         if id.isEmpty || talk.id != id { talk.open(id, workspace) }
         window.go(Place("bot", own))
     }
 
     func runRoutine(_ bot: String, _ routine: String, _ workspace: String) {
-        let talk = talk(bot)
+        let own = self.bot(bot)?.selfID ?? bot
+        let key = "\(window.key).\(own)"
+        let talk = talks[key] ?? Talk(self, own)
+        talks[key] = talk
         talk.page = ""
         talk.run(routine, workspace)
         layers.clear()
-        window.go(Place("bot", bot))
+        window.go(Place("bot", own))
     }
 
     func askAbout(_ task: Record) {

@@ -104,7 +104,7 @@ class Outbox(private val m: Mobile, private val pc: String) {
         when (ask.text("do")) {
             "type" -> last.put("text", last.text("text") + ask.text("text"))
             "press" -> last.put("keys", wrap(last.strings("keys") + ask.strings("keys")))
-            "scroll" -> last.put("back", ask.getInt("back"))
+            "scroll" -> last.put("line", ask.get("line"))
             "fit" -> last.put("cols", ask.getInt("cols")).put("rows", ask.getInt("rows"))
             else -> return false
         }
@@ -160,7 +160,7 @@ class Remote(private val m: Mobile) {
     fun push(pc: String, what: String, vararg entries: Pair<String, Any?>) = boxes.getOrPut(pc) { Outbox(m, pc) }.push(json("do" to what, *entries))
 
     fun show(pane: Far, terminal: Long, cols: Int, rows: Int) {
-        shown.put(pane.pc to terminal, pane)?.takeIf { it !== pane }?.drop()
+        shown[pane.pc to terminal] = pane
         push(pane.pc, "view", "terminal" to terminal, "cols" to cols, "rows" to rows)
     }
 
@@ -324,9 +324,9 @@ private fun AddPc(m: Mobile, join: Joining, close: () -> Unit) {
         Btn("中止", tag = "pc-stop") { join.stop() }
     } else {
         Scanner(Modifier.fillMaxWidth().aspectRatio(1f)) { join.scan(it) }
-        if (join.tried.isNotEmpty()) Line(Modifier.fillMaxWidth()) {
+        if (join.tried.isNotEmpty() || join.fault.isNotEmpty()) Line(Modifier.fillMaxWidth()) {
             Txt(join.fault, Modifier.weight(1f).testTag("fault"), color = C.danger)
-            Btn("再試行", "refresh-cw", size = Big.S, tag = "pc-retry") { join.start(join.tried) }
+            if (join.tried.isNotEmpty()) Btn("再試行", "refresh-cw", size = Big.S, tag = "pc-retry") { join.start(join.tried) }
         }
         Plain("コードを貼り付け", "clipboard-paste", tag = "pc-paste", wide = true, tall = true) { join.start(m.clipboard().trim()) }
     }

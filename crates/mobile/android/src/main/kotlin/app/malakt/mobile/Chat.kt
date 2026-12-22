@@ -95,7 +95,7 @@ fun Elapsed(since: Long, modifier: Modifier = Modifier) {
 @Composable
 fun BotPage(m: Mobile, window: Window, place: Place) {
     val bot = m.bot(place.id) ?: return
-    val talk = m.talk(bot.text("id"), window)
+    val talk = m.talk(bot.text("id"), window, place.chat)
     var listing by remember { mutableStateOf(false) }
     LaunchedEffect(talk, m.stamp) { if (place.chat.isNotEmpty() && talk.id.isEmpty() && talk.form == null) talk.open(place.chat) else talk.load() }
     Column(Modifier.fillMaxSize().background(glass(C.background)).testTag("bot-page")) {

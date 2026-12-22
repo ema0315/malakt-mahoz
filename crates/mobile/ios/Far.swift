@@ -7,6 +7,7 @@ private let keyColor = hex("2c303a")
 private let keyDown = hex("414654")
 private let paperTone = 0x0f1115
 private let inkTone = 0xd4d7dd
+private let bottomLine = -1
 
 struct Piece {
     let x: Int
@@ -39,12 +40,15 @@ struct Pointer {
     private(set) var rows = 0
     private(set) var back = 0
     private(set) var history = 0
+    private(set) var lost = 0
     private(set) var cursor: Pointer?
     private var lines: [[Piece]] = []
     private var passed: [Int: [Piece]] = [:]
     var drawn: () -> Void = {}
 
     var empty: Bool { lines.isEmpty }
+    var first: Int { lost + history - back }
+    var place: Int { back == 0 ? bottomLine : first }
 
     func wipe() {
         lines = []
@@ -52,20 +56,20 @@ struct Pointer {
         cursor = nil
         back = 0
         history = 0
+        lost = 0
         drawn()
     }
 
-    func forget() { passed = [:] }
-
     func take(_ news: Record) {
-        let first = history - back
-        for (y, line) in lines.enumerated() where first + y < history { passed[first + y] = line }
-        let past = news.int("history")
-        if past < history || news.int("back") == 0 { passed = [:] }
-        cols = news.int("cols")
+        let end = lost + history
+        for (y, line) in lines.enumerated() where first + y < end { passed[first + y] = line }
+        let wide = news.int("cols")
+        if news.int("lost") + news.int("history") < end || wide != cols || news.int("back") == 0 { passed = [:] }
+        cols = wide
         rows = news.int("rows")
         back = news.int("back")
-        history = past
+        history = news.int("history")
+        lost = news.int("lost")
         cursor = (news["cursor"] as? [Any]).flatMap { at in
             guard at.count > 2, let x = at[0] as? NSNumber, let y = at[1] as? NSNumber else { return nil }
             return Pointer(x: x.intValue, y: y.intValue, shape: at[2] as? String ?? "")
@@ -80,7 +84,7 @@ struct Pointer {
     }
 
     func line(_ at: Int) -> [Piece]? {
-        let y = at - (history - back)
+        let y = at - first
         return lines.indices.contains(y) ? lines[y] : passed[at]
     }
 
@@ -176,7 +180,7 @@ struct Pointer {
         } else if known { drop() }
     }
 
-    func drop() {
+    private func drop() {
         terminal = nil
         gone = true
         sheet.wipe()
@@ -223,7 +227,7 @@ struct Pointer {
         push("paste", ["text": text])
     }
 
-    func scroll(_ back: Int) { push("scroll", ["back": back]) }
+    func scroll(_ line: Int) { push("scroll", ["line": line < 0 ? nil : line]) }
 
     func fit() { if let grid { push("fit", ["cols": grid.cols, "rows": grid.rows]) } }
 
@@ -371,10 +375,8 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
     private var following = true
     private var panned = false
     private var sunk = false
-    private var asked = 0
-    private var sent: Set<Int> = []
-    private var shown = 0
-    private var past = 0
+    private var asked = bottomLine
+    private var gone = 0
     private var last = CGPoint.zero
     private var inks: [Int: CGColor] = [:]
     var menu: (CGRect) -> Void = { _ in }
@@ -475,16 +477,11 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
     }
 
     private func renew() {
-        let back = sheet.back
-        let from = abs(back - asked) <= abs(back - shown) ? asked : shown
-        let grown = sheet.history - past
-        let lost = sent.contains(back) ? 0 : back - from - grown
+        let moved = CGFloat(sheet.lost - gone) * high
+        gone = sheet.lost
+        asked = sheet.place
         page.contentSize = CGSize(width: bounds.width + widest, height: bounds.height + farthest)
-        if from > 0, grown >= 0, lost > 0 { lift(lost) }
-        if grown != 0 || from > 0 && lost > 0 || back == 0 && shown > 0 { asked = back }
-        if back == asked { sent = [] }
-        past = sheet.history
-        shown = back
+        if !following, moved > 0 { page.contentOffset.y = max(0, page.contentOffset.y - moved) }
         if following { settle() } else {
             put(page.contentOffset.x, page.contentOffset.y)
             following = page.contentOffset.y >= farthest - 0.5
@@ -492,11 +489,6 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
         }
         place()
         setNeedsDisplay()
-    }
-
-    private func lift(_ rows: Int) {
-        sheet.forget()
-        put(page.contentOffset.x, page.contentOffset.y - CGFloat(rows) * high)
     }
 
     private func put(_ x: CGFloat, _ y: CGFloat) {
@@ -518,7 +510,7 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
         following = true
         panned = false
         sunk = false
-        asked = 0
+        asked = bottomLine
         settle()
         place()
         setNeedsDisplay()
@@ -558,10 +550,10 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
     private func request() {
         let top = min(max(page.contentOffset.y, 0), farthest)
         let back = min(max(Int(ceil((CGFloat(sheet.history) * high - top) / high - 0.01)), 0), sheet.history)
-        guard back != asked else { return }
-        asked = back
-        sent.insert(back)
-        pane.scroll(back)
+        let line = back == 0 ? bottomLine : sheet.lost + sheet.history - back
+        guard line != asked else { return }
+        asked = line
+        pane.scroll(line)
     }
 
     private func spot(_ at: Pointer) -> CGPoint {
@@ -594,7 +586,7 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
         let first = Int(floor(page.contentOffset.y / high))
         for at in first...(first + Int(ceil(tall / high))) {
             let y = pad / 2 + CGFloat(at) * high - page.contentOffset.y
-            for piece in sheet.line(at) ?? [] { draw(piece, y, pen) }
+            for piece in sheet.line(sheet.lost + at) ?? [] { draw(piece, y, pen) }
         }
         if let at = sheet.cursor, !typing.composing { draw(at, spot(at), pen) }
     }
@@ -624,7 +616,7 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
     }
 
     private func draw(_ at: Pointer, _ spot: CGPoint, _ pen: CGContext) {
-        let under = sheet.line(sheet.history - sheet.back + at.y)?.first { at.x >= $0.x && at.x < $0.x + $0.width }
+        let under = sheet.line(sheet.first + at.y)?.first { at.x >= $0.x && at.x < $0.x + $0.width }
         let broad = under.map { $0.width == 2 && $0.text.utf16.count < 3 } ?? false
         let area = CGRect(origin: spot, size: CGSize(width: broad ? 2 * cell : cell, height: high))
         pen.setFillColor(shade(inkTone))

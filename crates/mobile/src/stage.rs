@@ -15,6 +15,7 @@ const PRINTED: usize = 5;
 struct Tab {
     name: String,
     lines: Vec<String>,
+    lost: usize,
     typed: String,
     exited: bool,
 }
@@ -22,7 +23,9 @@ struct Tab {
 impl Tab {
     fn put(&mut self, lines: impl IntoIterator<Item = String>) {
         self.lines.extend(lines);
-        self.lines.drain(..self.lines.len().saturating_sub(KEPT));
+        let over = self.lines.len().saturating_sub(KEPT);
+        self.lines.drain(..over);
+        self.lost += over;
     }
 }
 
@@ -30,7 +33,7 @@ struct View {
     line: Line,
     cols: usize,
     rows: usize,
-    back: usize,
+    top: Option<usize>,
 }
 
 #[derive(Default)]
@@ -85,6 +88,7 @@ pub fn run(what: &str) -> Result<Value> {
             host.tell(&json!({"event": "locked", "locked": room.locked}));
         }
         "print" => room.print(),
+        "cut" => room.known.iter().for_each(|key| host.cut(&key_text(key))),
         _ => bail!("この操作はありません"),
     }
     Ok(json!({}))
@@ -131,7 +135,10 @@ impl Room {
             lines.push(format!("$ {}", tab.typed));
         }
         let history = lines.len().saturating_sub(view.rows);
-        let back = view.back.min(history);
+        let back = view
+            .top
+            .map_or(0, |top| (tab.lost + history).saturating_sub(top));
+        let back = back.min(history);
         let shown = lines.iter().skip(history - back).take(view.rows);
         let rows: Vec<Value> = (0..view.rows)
             .zip(
@@ -146,16 +153,13 @@ impl Room {
             (back == 0 && !tab.exited).then(|| json!([last, lines.len() - history - 1, "block"]));
         view.line.say(&json!({
             "event": "screen", "terminal": id, "run": 0, "cols": view.cols, "rows": view.rows,
-            "cursor": cursor, "back": back, "history": history, "lines": rows,
+            "cursor": cursor, "back": back, "history": history, "lost": tab.lost, "lines": rows,
         }));
     }
 
     fn print(&mut self) {
         let lines = || (1..=PRINTED).map(|n| n.to_string());
         self.tabs.values_mut().for_each(|tab| tab.put(lines()));
-        for view in self.views.values_mut().filter(|view| view.back > 0) {
-            view.back += PRINTED;
-        }
         for id in self.views.keys().copied().collect::<Vec<_>>() {
             self.draw(id);
         }
@@ -214,6 +218,7 @@ impl Room {
             let tab = Tab {
                 name: format!("w4n9zt{}", self.next),
                 lines: Vec::new(),
+                lost: 0,
                 typed: String::new(),
                 exited: false,
             };
@@ -225,7 +230,7 @@ impl Room {
         let text = ask["text"].as_str().unwrap_or_default();
         if matches!(what, "type" | "paste" | "press") {
             if let Some(view) = self.views.get_mut(&id) {
-                view.back = 0;
+                view.top = None;
             }
         }
         match what {
@@ -234,7 +239,7 @@ impl Room {
                     line: line.clone(),
                     cols: count("cols"),
                     rows: count("rows"),
-                    back: 0,
+                    top: None,
                 };
                 self.views.insert(id, view);
             }
@@ -243,7 +248,7 @@ impl Room {
                 if let Some(view) = self.views.get_mut(&id) {
                     match what {
                         "fit" => (view.cols, view.rows) = (count("cols"), count("rows")),
-                        _ => view.back = count("back"),
+                        _ => view.top = ask["line"].as_u64().map(|line| line as usize),
                     }
                 }
             }
