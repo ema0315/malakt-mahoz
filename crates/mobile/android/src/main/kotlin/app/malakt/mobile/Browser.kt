@@ -147,7 +147,16 @@ class Browsing(app: Context) {
         forward = web.canGoForward()
     }
 
-    fun hold(activity: Context) { context.baseContext = activity }
+    fun hold(activity: Context) {
+        context.baseContext = activity.toned(Look.dark)
+        readToneAgain()
+    }
+
+    private fun readToneAgain() {
+        val font = web.settings.cursiveFontFamily
+        web.settings.cursiveFontFamily = "serif"
+        web.settings.cursiveFontFamily = font
+    }
 
     fun release() {
         (web.parent as? ViewGroup)?.removeView(web)
@@ -248,7 +257,7 @@ fun BrowserPage(m: Mobile, window: Window) {
             m.say("$name を保存しました")
         }
     }
-    Column(Modifier.fillMaxSize().testTag("browser-page")) {
+    Column(Modifier.fillMaxSize().foot().testTag("browser-page")) {
         Line(Modifier.fillMaxWidth().height(s(9)).padding(horizontal = s(2)), s(.5f)) {
             Btn(icon = "arrow-left", fill = Fill.Ghost, size = Big.S, tip = "戻る", tag = "browser-back", enabled = browsing.back) { browsing.web.goBack() }
             Btn(icon = "arrow-right", fill = Fill.Ghost, size = Big.S, tip = "進む", tag = "browser-forward", enabled = browsing.forward) { browsing.web.goForward() }
@@ -290,6 +299,7 @@ fun BrowserPage(m: Mobile, window: Window) {
                         browsing.hold(activity)
                         FrameLayout(activity).apply { addView(browsing.web, FrameLayout.LayoutParams(-1, -1)) }
                     },
+                    update = { browsing.hold(it.context) },
                     onRelease = { browsing.release() },
                 )
             }

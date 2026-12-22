@@ -321,7 +321,7 @@ fun TerminalPage(m: Mobile, window: Window) {
     val terminal = window.terminal
     val scroll = rememberScrollState()
     LoadPcs(m)
-    Column(Modifier.fillMaxSize().testTag("terminal-page")) {
+    Column(Modifier.fillMaxSize().imePadding().testTag("terminal-page")) {
         Line(Modifier.fillMaxWidth().height(u(30)).bottomLine().padding(horizontal = s(2)), s(1)) {
             Row(Modifier.weight(1f).fillMaxHeight().horizontalScroll(scroll), Arrangement.spacedBy(s(1)), Alignment.Bottom) {
                 terminal.panes.forEachIndexed { index, pane -> key(pane.id) { PaneTab(terminal, pane, index) } }
@@ -338,6 +338,7 @@ fun TerminalPage(m: Mobile, window: Window) {
         for (index in shown) {
             val pane = terminal.panes.getOrNull(index) ?: continue
             key(pane.id) {
+                val lowest = index == shown.last()
                 val modifier = Modifier.fillMaxWidth().weight(1f)
                     .pointerInput(index) { awaitPointerEventScope { while (true) if (awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial).changes.any { it.pressed }) terminal.index = index } }
                     .drawWithContent {
@@ -346,8 +347,8 @@ fun TerminalPage(m: Mobile, window: Window) {
                         if (terminal.split && index == terminal.index) drawRect(C.primary, Offset.Zero, Extent(2.dp.toPx(), size.height))
                     }
                 when (pane) {
-                    is Console -> ConsoleView(m, pane, modifier)
-                    is Far -> FarView(m, pane, { at -> m.layers.menu(at, choices(m, window, pane), Corner.Free) }, modifier)
+                    is Console -> ConsoleView(m, pane, lowest, modifier)
+                    is Far -> FarView(m, pane, { at -> m.layers.menu(at, choices(m, window, pane), Corner.Free) }, lowest, modifier)
                 }
             }
         }
@@ -471,8 +472,8 @@ private fun PaneTab(terminal: Terminal, pane: Pane, index: Int) {
 }
 
 @Composable
-private fun ConsoleView(m: Mobile, pane: Console, modifier: Modifier) {
-    Column(modifier.background(PAPER)) {
+private fun ConsoleView(m: Mobile, pane: Console, lowest: Boolean, modifier: Modifier) {
+    Column(modifier.background(PAPER).then(if (lowest) Modifier.foot() else Modifier)) {
         pane.Paper(Modifier.fillMaxWidth().weight(1f))
         if (pane.given.isNotEmpty()) Line(Modifier.fillMaxWidth().padding(horizontal = u(12)), s(1)) {
             Icon("file-input", size = rem(.875f), tint = DIM)

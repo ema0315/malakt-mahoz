@@ -24,7 +24,7 @@ android {
             manifest.srcFile 'AndroidManifest.xml'
             assets.srcDirs = ['../../app/assets/scenes', '../../app/assets/fonts']
             jniLibs.srcDirs = ['../../../target/mobile-android/jniLibs']
-            res.srcDirs = ['../../../target/mobile-android/res']
+            res.srcDirs = ['res', '../../../target/mobile-android/res']
         }
     }
     signingConfigs {

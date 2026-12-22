@@ -1,0 +1,6 @@
+<resources>
+    <style name="Malakt" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/paper</item>
+    </style>
+    <color name="paper">#09090b</color>
+</resources>

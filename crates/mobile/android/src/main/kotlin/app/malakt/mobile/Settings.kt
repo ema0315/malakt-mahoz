@@ -194,7 +194,10 @@ fun SettingsPanel(m: Mobile, page: String, seat: Seat, modifier: Modifier = Modi
     val caught = view(m, screen("caught"))?.rows("rows").orEmpty().isNotEmpty()
     val pages = m.pagesOf(shown, seat, caught).filter { it.text("id") == page }
     val slots = slots(m, seat, pages, "", {}, false)
-    LazyColumn(modifier.fillMaxWidth().fadingBar(scroll).testTag("settings"), scroll, PaddingValues(s(3))) { put(slots) }
+    LazyColumn(modifier.fillMaxWidth().clearOfKeys().fadingBar(scroll).testTag("settings"), scroll, PaddingValues(s(3))) {
+        put(slots)
+        foot()
+    }
 }
 
 @Composable

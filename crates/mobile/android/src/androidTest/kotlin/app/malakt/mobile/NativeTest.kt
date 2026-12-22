@@ -34,6 +34,7 @@ import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -98,6 +99,9 @@ open class NativeTest {
         val corner = IntArray(2).apply { content.getLocationInWindow(this) }
         assertEquals(listOf(0, 0, whole.width, whole.height), corner.toList() + listOf(content.width, content.height))
     }
+
+    private fun reachesTheEdge(tag: String) =
+        assertEquals(ui.activity.window.decorView.height, ui.onNodeWithTag(tag).fetchSemanticsNode().boundsInWindow.bottom.toInt())
 
     private fun shown(tag: String) = ui.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
 
@@ -552,6 +556,17 @@ open class NativeTest {
         assertEquals("# $CAT", saved.text("body"))
         expectPage(CAT)
         capture("artifact")
+        for (value in listOf("light", "dark")) {
+            change("theme", "value" to value)
+            expectPage(CAT)
+            expectTone(value == "dark")
+        }
+        capture("artifact-dark")
+    }
+
+    protected open fun expectTone(dark: Boolean) = until {
+        val page = ui.onNodeWithTag("artifact-view").fetchSemanticsNode().boundsInWindow
+        screenshot().getColor(page.center.x.toInt(), page.bottom.toInt() - 40).luminance() < .5f == dark
     }
 
     protected open fun expectPage(text: String) {
@@ -576,6 +591,21 @@ open class NativeTest {
         is WebView -> view
         is ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { pageIn(view.getChildAt(it)) }
         else -> null
+    }
+
+    @Test fun anOpenPageFollowsTheTheme() {
+        lateinit var browsing: Browsing
+        ui.runOnUiThread { browsing = Browsing(app) }
+        for (value in listOf("light", "dark", "light")) {
+            change("theme", "value" to value)
+            ui.runOnUiThread { browsing.hold(ui.activity) }
+            val dark = AtomicReference("")
+            until {
+                ui.runOnUiThread { browsing.web.evaluateJavascript("matchMedia('(prefers-color-scheme: dark)').matches", dark::set) }
+                dark.get() == (value == "dark").toString()
+            }
+        }
+        ui.runOnUiThread { browsing.web.destroy() }
     }
 
     @Test fun aLockedProfileShowsNothingUntilItIsUnlocked() {
@@ -673,6 +703,16 @@ open class NativeTest {
         socket.outputStream.write((head.joinToString("\r\n") + "\r\n\r\n" + body).toByteArray())
         socket.outputStream.flush()
         socket.inputStream.bufferedReader().readText()
+    }
+
+    @Test fun backgroundsReachTheBottomOfTheScreen() {
+        for ((place, tag) in listOf(
+            Place("bot", m.base.text("mainBotId")) to "bot-page", Place("terminal") to "terminal-page", Place("timer") to "timer-page",
+            Place("pomodoro") to "pomodoro-page",
+        )) {
+            on { window.go(place) }
+            reachesTheEdge(tag)
+        }
     }
 
     @Test fun everyPlaceAndDialogOpens() {

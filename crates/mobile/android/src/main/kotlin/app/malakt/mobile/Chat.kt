@@ -203,7 +203,7 @@ private fun Chats(m: Mobile, window: Window, close: () -> Unit) {
     val here = window.place
     val own = m.bot(here.id)?.text("id")
     val talk = own?.let { m.talk(it, window) }
-    Column(Modifier.fillMaxSize().testTag("chats")) {
+    Column(Modifier.fillMaxSize().clearOfKeys().testTag("chats")) {
         Line(Modifier.padding(horizontal = s(2)).padding(top = s(2)), s(1)) {
             Finder(find, { find = it }, "会話を検索", Modifier.weight(1f).clip(RoundedCornerShape(Round.md)).background(C.secondary))
             Btn(icon = "plus", fill = Fill.Ghost, size = Big.S, tip = "bot を追加") {
@@ -255,6 +255,7 @@ private fun Chats(m: Mobile, window: Window, close: () -> Unit) {
                     Btn(icon = "trash", fill = Fill.Ghost, size = Big.XS, tip = "会話を消す", tag = "chat-delete:$id", enabled = !busy) { m.deleteChat(row) }
                 }
             }
+            foot()
         }
     }
 }
@@ -263,7 +264,7 @@ private fun Chats(m: Mobile, window: Window, close: () -> Unit) {
 private fun Runs(m: Mobile, talk: Talk, modifier: Modifier) {
     val rows = view(m, screen("chats", "q" to ""))?.rows("rows")?.filter { it.text("took").isNotEmpty() } ?: return
     val scroll = rememberLazyListState()
-    LazyColumn(modifier.fillMaxWidth().fadingBar(scroll), scroll, PaddingValues(s(2)), verticalArrangement = Arrangement.spacedBy(s(1))) {
+    LazyColumn(modifier.fillMaxWidth().clearOfKeys().fadingBar(scroll), scroll, PaddingValues(s(2)), verticalArrangement = Arrangement.spacedBy(s(1))) {
         if (rows.isEmpty()) item { Txt("実行はまだありません", Modifier.fillMaxWidth().padding(top = s(10)), color = C.mutedText, align = androidx.compose.ui.text.style.TextAlign.Center) }
         items(rows, key = { it.text("id") }) { row ->
             Row(
@@ -279,6 +280,7 @@ private fun Runs(m: Mobile, talk: Talk, modifier: Modifier) {
                 Quiet(row.text("time"), lines = 1)
             }
         }
+        foot()
     }
 }
 
@@ -298,7 +300,7 @@ private fun Conversation(m: Mobile, window: Window, talk: Talk, bot: JSONObject,
         val ink = look?.text("ink").orEmpty()
         val halo = shade?.let { halo(tint(it.text("color"), C.background).copy(alpha = it.optDouble("alpha").toFloat()), it.optDouble("width"), it.optDouble("blur")) }
         CompositionLocalProvider(LocalInk provides if (ink.isEmpty()) C.foreground else hex(ink), LocalHalo provides halo) {
-            Column(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().foot()) {
                 if (talk.fault.isNotEmpty()) Failed(talk.fault) { talk.fault = "" }
                 History(m, window, talk, bot, Modifier.weight(1f))
                 if (bot.optBoolean("main")) Checked(m)

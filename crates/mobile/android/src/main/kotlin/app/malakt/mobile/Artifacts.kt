@@ -201,7 +201,7 @@ fun ArtifactPage(m: Mobile, window: Window, id: String) {
         page.set("version", version)
         m.run { page.draw() }
     }
-    Column(Modifier.fillMaxSize().testTag("artifact-page")) {
+    Column(Modifier.fillMaxSize().foot().testTag("artifact-page")) {
         Line(Modifier.fillMaxWidth().heightIn(min = u(30)).bottomLine().padding(horizontal = s(1)), s(.5f)) {
             val task = page.values["task"].orEmpty()
             Box(Modifier.weight(1f)) {
@@ -333,11 +333,11 @@ private class LocalFiles(document: JSONObject) : WebViewClient() {
 }
 
 @Composable
-private fun Paper(document: JSONObject, scripts: Boolean, modifier: Modifier) = key(document, scripts) {
+private fun Paper(document: JSONObject, scripts: Boolean, modifier: Modifier) = key(document, scripts, Look.dark) {
     AndroidView(
         modifier = modifier.clipToBounds().testTag("artifact-view"),
         factory = { context ->
-            WebView(context).apply {
+            WebView(context.toned(Look.dark)).apply {
                 outlineProvider = ViewOutlineProvider.BOUNDS
                 clipToOutline = true
                 settings.allowFileAccess = false

@@ -259,6 +259,7 @@ struct ArtifactPage: View {
                 .id("\(page.turn).\(page.scripts)")
                 .overlay { if !page.fault.isEmpty { Txt(page.fault, color: C.danger, align: .center).padding(s(4)) } }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .ignoresSafeArea(.container, edges: .bottom)
         } else {
             Spacer(minLength: 0)
         }

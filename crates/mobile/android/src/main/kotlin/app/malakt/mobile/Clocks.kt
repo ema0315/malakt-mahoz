@@ -722,7 +722,7 @@ fun TimerPage(m: Mobile) {
         }
         Box(Modifier.fillMaxWidth().weight(1f)) {
             ClockBack(state.text("face"), state.optDouble("progress", 0.0).toFloat(), color)
-            Column(Modifier.fillMaxSize().padding(s(3)), Arrangement.spacedBy(s(3)), Alignment.CenterHorizontally) {
+            Column(Modifier.fillMaxSize().foot().padding(s(3)), Arrangement.spacedBy(s(3)), Alignment.CenterHorizontally) {
                 if (!state.has("face")) Spacer(Modifier.weight(1f)) else ClockFace(
                     state.text("face"),
                     Moment(
@@ -784,7 +784,7 @@ fun PomodoroPage(m: Mobile) {
                 }
                 Box(Modifier.fillMaxWidth().weight(1f)) {
                     ClockBack(state.text("focusFace"), state.optDouble("focusProgress", 0.0).toFloat(), color)
-                    Column(Modifier.fillMaxSize().padding(s(3)), Arrangement.spacedBy(s(3)), Alignment.CenterHorizontally) {
+                    Column(Modifier.fillMaxSize().foot().padding(s(3)), Arrangement.spacedBy(s(3)), Alignment.CenterHorizontally) {
                         if (!state.has("focusFace")) Spacer(Modifier.weight(1f)) else ClockFace(
                             state.text("focusFace"),
                             Moment(
@@ -824,7 +824,7 @@ private fun Music() {
 }
 
 @Composable
-private fun FocusTasks(m: Mobile, now: String, pick: (String) -> Unit) = Stack(Modifier.fillMaxSize().padding(s(2))) {
+private fun FocusTasks(m: Mobile, now: String, pick: (String) -> Unit) = Stack(Modifier.fillMaxSize().foot().padding(s(2))) {
     var query by remember { mutableStateOf("") }
     val scroll = rememberScrollState()
     @Composable
@@ -870,7 +870,7 @@ private fun FocusSettings(m: Mobile) {
         }
     }
     val scroll = rememberScrollState()
-    Stack(Modifier.fillMaxSize().fadingBar(scroll).verticalScroll(scroll).padding(s(3))) {
+    Stack(Modifier.fillMaxSize().clearOfKeys().fadingBar(scroll).verticalScroll(scroll).foot().padding(s(3))) {
         Row("作業") { Stepper("work", "work", "分", 180) }
         Row("休憩") { Stepper("short", "short_break", "分", 180) }
         Row("長い休憩") { Stepper("long", "long_break", "分", 180) }

@@ -27,6 +27,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -44,7 +45,7 @@ fun App(m: Mobile) {
         else -> system
     }
     if (!Look.ready) {
-        Box(Modifier.fillMaxSize().background(if (system) Color(0xff09090b) else Color(0xfff4f3f4)))
+        Box(Modifier.fillMaxSize().background(colorResource(R.color.paper)))
         return
     }
     Host(m.layers) {
@@ -57,7 +58,7 @@ fun App(m: Mobile) {
                 Tabs(m)
                 Box(
                     Modifier.weight(1f).fillMaxWidth().clipToBounds()
-                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)),
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
                 ) { key(m.window.key) { Page(m, m.window) } }
             }
         }
@@ -296,7 +297,7 @@ private fun MenuPage(m: Mobile, window: Window) {
     val shell = m.shell
     val layers = LocalLayers.current
     Column(
-        Modifier.fillMaxSize().background(glass(C.sidebar)).verticalScroll(rememberScrollState()).padding(s(3)).testTag("menu-page"),
+        Modifier.fillMaxSize().background(glass(C.sidebar)).clearOfKeys().verticalScroll(rememberScrollState()).foot().padding(s(3)).testTag("menu-page"),
         Arrangement.spacedBy(s(1)),
     ) {
         val go = { next: Place -> { window.go(next) } }

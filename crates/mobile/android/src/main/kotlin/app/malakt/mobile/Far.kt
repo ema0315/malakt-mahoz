@@ -557,7 +557,8 @@ private class GridView(context: Context, private val pane: Far, private val menu
 }
 
 @Composable
-fun FarView(m: Mobile, pane: Far, menu: (Rect) -> Unit, modifier: Modifier) {
+fun FarView(m: Mobile, pane: Far, menu: (Rect) -> Unit, lowest: Boolean, modifier: Modifier) {
+    val foot = if (lowest) Modifier.foot() else Modifier
     val link = pane.link
     val face = LocalFontFamilyResolver.current.resolve(Look.mono).value as Typeface
     val density = LocalDensity.current
@@ -588,10 +589,10 @@ fun FarView(m: Mobile, pane: Far, menu: (Rect) -> Unit, modifier: Modifier) {
             }
             Waiting(m, pane)
         }
-        if (pane.exited) Line(Modifier.fillMaxWidth().background(BAR).padding(horizontal = s(3), vertical = s(1.5f)).testTag("pc-exited")) {
+        if (pane.exited) Line(Modifier.fillMaxWidth().background(BAR).then(foot).padding(horizontal = s(3), vertical = s(1.5f)).testTag("pc-exited")) {
             Txt("終了しました", Modifier.weight(1f), color = DIM, lines = 1)
             Btn("再起動", "rotate-cw", size = Big.S, tag = "pc-restart") { pane.restart() }
-        } else Keys(m, pane)
+        } else Keys(m, pane, foot)
     }
 }
 
@@ -636,7 +637,7 @@ private fun BoxScope.Waiting(m: Mobile, pane: Far) {
 }
 
 @Composable
-private fun Keys(m: Mobile, pane: Far) = Row(Modifier.fillMaxWidth().background(BAR).padding(s(1.5f)).testTag("pc-keys"), Arrangement.spacedBy(s(1))) {
+private fun Keys(m: Mobile, pane: Far, foot: Modifier) = Row(Modifier.fillMaxWidth().background(BAR).then(foot).padding(s(1.5f)).testTag("pc-keys"), Arrangement.spacedBy(s(1))) {
     @Composable fun Cap(tag: String, tip: String, icon: String = "", on: Boolean = false, run: () -> Unit) = Box(
         Modifier.weight(1f).height(u(30)).press("key:$tag", if (icon.isEmpty()) "" else tip, base = if (on) C.primary else KEY, active = KEY_DOWN, corner = Round.md, run = run),
         Alignment.Center,
