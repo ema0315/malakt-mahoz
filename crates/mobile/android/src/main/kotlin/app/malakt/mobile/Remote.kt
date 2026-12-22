@@ -13,9 +13,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 const val LINK_CODE = "malakt-link:"
@@ -118,7 +120,7 @@ class Remote(private val m: Mobile) {
 
     fun name(id: String) = pcs.firstOrNull { it.text("id") == id }?.text("name").orEmpty()
 
-    suspend fun load() {
+    suspend fun load() = withContext(Dispatchers.Main.immediate) {
         val target = m.profile
         val rows = m.send(pc("list"), target).rows("pcs")
         if (target == m.profile && !m.locked) pcs = rows
@@ -134,9 +136,9 @@ class Remote(private val m: Mobile) {
         load()
     }
 
-    suspend fun <T> using(block: suspend () -> T): T {
+    suspend fun <T> using(block: suspend () -> T): T = withContext(Dispatchers.Main.immediate) {
         users++
-        try { return block() }
+        try { block() }
         finally {
             users--
             if (users == 0) m.scope.launch {

@@ -339,6 +339,7 @@ private class GridView(context: Context, private val pane: Far, private val menu
     }
 
     private fun settle() {
+        if (width == 0 || height == 0) return
         val at = sheet.cursor
         val over = maxOf(0f, sheet.rows * high - tall)
         val seen = if (at == null) over else ((at.y + 1) * high - tall).coerceIn(0f, over)
