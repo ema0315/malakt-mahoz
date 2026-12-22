@@ -316,6 +316,9 @@ open class NativeTest {
         val printed = m.window.terminal.pane.output
         assertTrue(printed, "k8q4bw" in printed.substringAfter('\n') && "吾輩" in printed.substringAfter('\n'))
         capture("terminal")
+        type("terminal-input", "gh --version")
+        tap("terminal-run")
+        until { !m.window.terminal.pane.busy && "gh version" in m.window.terminal.pane.output }
         ask(native("program", "command" to "remove", "name" to "t9df2x", "path" to program.text("hash")))
         val made = ask(native("console", "line" to "add 吾輩")).text("created")
         val issued = JSONObject(ask(native("console", "line" to "issue_ticket ${json("task_id" to made)}")).text("output")).getString("ticket")

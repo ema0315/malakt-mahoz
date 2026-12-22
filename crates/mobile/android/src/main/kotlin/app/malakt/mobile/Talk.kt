@@ -12,9 +12,9 @@ import org.json.JSONObject
 
 val allowances = listOf(
     "tools" to "タスクの読み取り", "expanded_read" to "予定・記録・設定の読み取り", "propose" to "変更",
-    "expanded_write" to "設定・削除の変更", "style" to "会話の装飾", "include" to "bot の指示", "policy" to "AI のルール",
+    "expanded_write" to "設定・削除の変更", "gh" to "GitHub", "style" to "会話の装飾", "include" to "bot の指示", "policy" to "AI のルール",
 )
-private val usual = setOf("tools", "expanded_read", "propose", "expanded_write", "include", "policy")
+private val usual = setOf("tools", "expanded_read", "propose", "expanded_write", "gh", "include", "policy")
 
 val efforts = listOf("default" to "標準", "low" to "low", "medium" to "medium", "high" to "high", "xhigh" to "xhigh", "max" to "max")
 
@@ -174,6 +174,7 @@ class Talk(private val m: Mobile, val bot: String) {
         if (pick.text("service").isNotEmpty()) put("acpAgent", "profile")
         if (pick.text("service").isNotEmpty() || pick.text("model").isNotEmpty()) put("selectedModel", "true")
         put("effort", served.effort)
+        putAll(m.github.values())
     }
 
     fun stop() {
@@ -203,7 +204,7 @@ class Talk(private val m: Mobile, val bot: String) {
     }
 
     private suspend fun settle(approve: Boolean) {
-        val done = m.send(native("review_proposal", "id" to id, "bot" to bot, "expected" to pending, "approve" to approve))
+        val done = m.send(native("review_proposal", "id" to id, "bot" to bot, "expected" to pending, "approve" to approve, "values" to m.github.values() + ("id" to id)))
         output = done.text("output")
         read()
         if ("\"ticket\"" in output) history.lastOrNull { it.text("kind") == "tools" }?.let { opened.add(it.optInt("at")) }

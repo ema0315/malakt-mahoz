@@ -1,4 +1,5 @@
-use super::{history, key};
+use super::{history, key, Values};
+use crate::gh;
 use anyhow::{ensure, Context, Result};
 use malakt_core::{lock, Actor, Store};
 use serde_json::{json, Value};
@@ -156,7 +157,7 @@ pub(super) fn batch(s: &Store, actions: &Value) -> Result<Value> {
         let name = row["tool"].as_str().context("操作を指定してください")?;
         ensure!(
             crate::data_tools::allowed(name, true) && !destructive(name),
-            "削除とプラグイン操作は単独で提案してください"
+            "削除とプラグインと gh の操作は単独で提案してください"
         );
         let checked = preview(s, name, &row["args"])?;
         descriptions.push(format!(
@@ -179,6 +180,11 @@ pub(super) fn preview(s: &Store, name: &str, args: &Value) -> Result<Value> {
         text.len() <= 32_768,
         "変更案が大きすぎます。内容を分けてください"
     );
+    if name == "gh" {
+        return Ok(
+            json!({"name":name,"label":"GitHub を操作","target":gh::line(args)?,"stamp":null,"args":text,"confirm":true}),
+        );
+    }
     let mut stamp = Value::Null;
     let mut target = String::new();
     let label = if let Some(label) = title(name) {
@@ -227,12 +233,24 @@ pub(super) fn preview(s: &Store, name: &str, args: &Value) -> Result<Value> {
     Ok(proposed)
 }
 
-fn decide(s: &mut Store, id: &str, bot: &str, expected: &Value, approve: bool) -> Result<Value> {
-    let mut chat: Value = serde_json::from_str(&s.setting(&key(id))?.context("会話がありません")?)?;
+fn waiting(s: &Store, id: &str, expected: &Value) -> Result<Value> {
+    let chat: Value = serde_json::from_str(&s.setting(&key(id))?.context("会話がありません")?)?;
     ensure!(
         chat["pending"].is_object() && chat["pending"] == *expected,
         "変更案が変わりました。会話を開き直してください"
     );
+    Ok(chat)
+}
+
+fn decide(
+    s: &mut Store,
+    id: &str,
+    bot: &str,
+    expected: &Value,
+    approve: bool,
+    ran: Option<&gh::Told>,
+) -> Result<Value> {
+    let mut chat = waiting(s, id, expected)?;
     let mut items = history(s, id, bot)?;
     let last = items.last_mut().context("回答がありません")?;
     ensure!(
@@ -270,7 +288,9 @@ fn decide(s: &mut Store, id: &str, bot: &str, expected: &Value, approve: bool) -
         for row in rows {
             let op = row["tool"].as_str().context("操作を確認してください")?;
             let params = &row["args"];
-            let output = if crate::data_tools::allowed(op, true) {
+            let output = if let Some(ran) = ran {
+                gh::told(ran)
+            } else if crate::data_tools::allowed(op, true) {
                 s.acting(
                     Actor::ai(&actor.name, None).by_bot(&actor.id, &actor.name),
                     |s| crate::data_tools::execute(s, op, params),
@@ -341,17 +361,44 @@ fn decide(s: &mut Store, id: &str, bot: &str, expected: &Value, approve: bool) -
     Ok(result)
 }
 
-pub(in crate::native) fn review(
+pub(super) fn review(
     s: &mut Store,
     id: &str,
     bot: &str,
     expected: &Value,
     approve: bool,
 ) -> Result<Value> {
-    Ok(lock::write_while_unlocked(s, |s| {
-        decide(s, id, bot, expected, approve)
+    settle(s, id, bot, expected, approve, &Values::new())
+}
+
+pub(in crate::native) fn settle(
+    s: &mut Store,
+    id: &str,
+    bot: &str,
+    expected: &Value,
+    approve: bool,
+    values: &Values,
+) -> Result<Value> {
+    let ran = if approve && expected["name"] == "gh" {
+        waiting(s, id, expected)?;
+        let args: Value = serde_json::from_str(
+            expected["args"]
+                .as_str()
+                .context("引数を確認してください")?,
+        )?;
+        let input = args["input"].as_str().unwrap_or_default();
+        Some(gh::run(s, &gh::words(&args)?, input, values)?)
+    } else {
+        None
+    };
+    let mut result = lock::write_while_unlocked(s, |s| {
+        decide(s, id, bot, expected, approve, ran.as_ref())
             .map_err(|e| malakt_core::Error::Invalid(e.to_string()))
-    })?)
+    })?;
+    if let Some(account) = ran.and_then(|ran| ran.account) {
+        result["github"] = account;
+    }
+    Ok(result)
 }
 
 #[cfg(test)]

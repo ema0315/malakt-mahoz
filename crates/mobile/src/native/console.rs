@@ -1,8 +1,9 @@
-use super::{chat, documents, Scope, Store, TaskFilter, Value};
+use super::{chat, documents, Scope, Store, TaskFilter, Value, Values};
+use crate::gh;
 use anyhow::{ensure, Context, Result};
 use serde_json::json;
 
-const HELP:&str="programs　登録した外部コマンド\nrun 名前 引数　WASI を実行（パイプ入力可）\ntasks　タスク一覧\nshow ID　タスクの詳細\nadd タイトル　タスクを追加\nspaces　ワークスペース\npeople　担当者\nfiles　アーティファクト\ncat ID　本文を表示\nusage　端末内の会話数と返信数\ntools　利用できるツール\nツール名 JSON　任意のツールの実行\nclear　画面を消去\necho 文字列　文字列を出力\nstdin　入力を出力\n出力の絞り込み　| grep [-i] 検索語　| head 件数　| tail 件数　| sort [-r]　| uniq　| count　| wc -l";
+const HELP:&str="gh 引数　GitHub を操作\nprograms　登録した外部コマンド\nrun 名前 引数　WASI を実行（パイプ入力可）\ntasks　タスク一覧\nshow ID　タスクの詳細\nadd タイトル　タスクを追加\nspaces　ワークスペース\npeople　担当者\nfiles　アーティファクト\ncat ID　本文を表示\nusage　端末内の会話数と返信数\ntools　利用できるツール\nツール名 JSON　任意のツールの実行\nclear　画面を消去\necho 文字列　文字列を出力\nstdin　入力を出力\n出力の絞り込み　| grep [-i] 検索語　| head 件数　| tail 件数　| sort [-r]　| uniq　| count　| wc -l";
 
 fn pipeline(line: &str) -> Vec<&str> {
     let mut start = 0;
@@ -42,7 +43,7 @@ fn argument(input: &str) -> &str {
     input
 }
 
-pub(super) fn run(s: &mut Store, line: &str, input: &str) -> Result<Value> {
+pub(super) fn run(s: &mut Store, line: &str, input: &str, values: &Values) -> Result<Value> {
     ensure!(line.len() <= 16384, "コマンドが長すぎます");
     let mut parts = pipeline(line.trim()).into_iter();
     let command = parts.next().unwrap_or_default();
@@ -50,10 +51,24 @@ pub(super) fn run(s: &mut Store, line: &str, input: &str) -> Result<Value> {
     let rest = rest.trim();
     let mut created = String::new();
     let mut changed = false;
+    let mut links = vec![];
+    let mut account = None;
+    let mut github = |s: &Store, rest: &str, input: &str, last: bool| -> Result<String> {
+        let args = shlex::split(rest).context("引用符を閉じてください")?;
+        let mut values = values.clone();
+        if !last {
+            values.remove("columns");
+        }
+        let told = gh::run(s, &args, input, &values)?;
+        links.extend(told.links);
+        account = told.account.or_else(|| account.take());
+        Ok(told.output)
+    };
     let mut text = match name {
         "help" | "" => HELP.to_owned(),
         "echo" => argument(rest).to_owned(),
         "stdin" => input.to_owned(),
+        "gh" => github(s, rest, input, parts.len() == 0)?,
         "programs" => crate::programs::manage(s, "list", "", "")?["items"]
             .as_array()
             .into_iter()
@@ -145,9 +160,10 @@ pub(super) fn run(s: &mut Store, line: &str, input: &str) -> Result<Value> {
             serde_json::to_string_pretty(&out)?
         }
     };
-    for part in parts {
+    while let Some(part) = parts.next() {
         let (op, arg) = part.split_once(' ').unwrap_or((part, ""));
         text = match op {
+            "gh" => github(s, arg, &text, parts.len() == 0)?,
             "run" => crate::programs::run(s, arg, &text)?,
             "count" => text.lines().count().to_string(),
             "wc" if arg == "-l" => text.lines().count().to_string(),
@@ -187,11 +203,11 @@ pub(super) fn run(s: &mut Store, line: &str, input: &str) -> Result<Value> {
                 .collect::<Vec<_>>()
                 .join("\n"),
             _ => anyhow::bail!(
-                "絞り込みは grep、head、tail、sort、uniq、count、wc -l、run が使えます"
+                "絞り込みは grep、head、tail、sort、uniq、count、wc -l、run、gh が使えます"
             ),
         };
     }
-    Ok(json!({"output":text,"changed":changed,"created":created}))
+    Ok(json!({"output":text,"changed":changed,"created":created,"links":links,"github":account}))
 }
 
 #[cfg(test)]
@@ -199,6 +215,8 @@ mod tests {
     use super::*;
     #[test]
     fn console_shares_the_profile_and_rejects_unknown_programs() {
+        let run =
+            |s: &mut Store, line: &str, input: &str| super::run(s, line, input, &Values::new());
         let mut s = Store::open_in_memory().unwrap();
         let reply = run(&mut s, "add 9x7ztq", "").unwrap();
         assert_eq!(
@@ -225,5 +243,32 @@ mod tests {
         assert!(run(&mut s, "add f6vv89 | k68vr2", "").is_err());
         assert!(run(&mut s, "e7ub42", "").is_err());
         assert_eq!(s.all_tasks().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn gh_runs_with_the_columns_of_the_screen_and_plain_before_a_filter() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Store::open(dir.path().join("t8k3vq")).unwrap();
+        gh::act(|ask| {
+            let said = format!("{} {}\n{}", ask["columns"], ask["args"][2], ask["input"]);
+            let changed = ask["args"][0] == "auth";
+            let secrets = json!({"github.com":{"q7xk2mvp":"z4w9tn6c"}});
+            json!({"code":0,"output":said,"links":["https://github.com/h3nd8wzr"],"user":"q7xk2mvp","secrets":secrets,"changed":changed})
+        });
+        let values = Values::from([("columns".into(), "44".into())]);
+        let list = "gh issue list '吾輩は 猫である。'";
+        let wide = run(&mut s, list, "", &values).unwrap();
+        assert_eq!(wide["output"], "44 \"吾輩は 猫である。\"\n\"\"");
+        assert_eq!(wide["links"], json!(["https://github.com/h3nd8wzr"]));
+        assert_eq!(wide["github"], Value::Null);
+        let piped = run(&mut s, &format!("{list} | head 1"), "", &values).unwrap();
+        assert_eq!(piped["output"], "0 \"吾輩は 猫である。\"");
+        let given = run(&mut s, "echo 名前 | gh issue create -", "", &values).unwrap();
+        assert_eq!(given["output"], "44 \"-\"\n\"名前\"");
+        let signed = run(&mut s, "gh auth login", "", &values).unwrap();
+        assert_eq!(
+            signed["github"],
+            json!({"account":"q7xk2mvp","secret":"z4w9tn6c"})
+        );
     }
 }

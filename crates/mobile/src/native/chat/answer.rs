@@ -11,11 +11,12 @@ const DONE: &str =
     "変更を実行しました。続きがあれば進め、終わっていれば、ユーザーへの答えだけを書いてください。";
 const REFUSED: &str =
     "この操作は使えません。ほかの方法で進めるか、ユーザーへの答えだけを書いてください。";
-const TOOLS: [&str; 6] = [
+const TOOLS: [&str; 7] = [
     "tools",
     "expanded_read",
     "propose",
     "expanded_write",
+    "gh",
     "include",
     "policy",
 ];

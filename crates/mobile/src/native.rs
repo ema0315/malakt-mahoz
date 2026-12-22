@@ -81,6 +81,13 @@ pub enum Action {
         line: String,
         #[serde(default)]
         input: String,
+        #[serde(default)]
+        values: Values,
+    },
+    Gh {
+        command: String,
+        #[serde(default)]
+        values: Values,
     },
     Caldav {
         command: String,
@@ -136,6 +143,8 @@ pub enum Action {
         bot: String,
         expected: Value,
         approve: bool,
+        #[serde(default)]
+        values: Values,
     },
     Ask {
         original: Value,
@@ -260,7 +269,12 @@ impl Action {
                     _ => return Err(anyhow::anyhow!("タスクと報告内容を確認してください")),
                 }
             }
-            Self::Console { line, input } => console::run(s, &line, &input)?,
+            Self::Console {
+                line,
+                input,
+                values,
+            } => console::run(s, &line, &input, &values)?,
+            Self::Gh { command, values } => crate::gh::handle(s, &command, &values)?,
             Self::Plugin { command, values } => crate::plugins::manage(s, &command, values)?,
             Self::Job { command, values } => chat::job(s, &command, values)?,
             Self::Account { command, secret } => crate::account::handle(s, &command, secret)?,
@@ -385,7 +399,8 @@ impl Action {
                 bot,
                 expected,
                 approve,
-            } => return chat::proposal::review(s, &id, &bot, &expected, approve),
+                values,
+            } => return chat::proposal::settle(s, &id, &bot, &expected, approve, &values),
             Self::Ask { original, values } => {
                 return chat::ask(s, original, values, &ureq::Agent::new_with_defaults())
             }
@@ -395,7 +410,7 @@ impl Action {
                 values,
             } => return chat::answer(s, &comment, &bot, values, &ureq::Agent::new_with_defaults()),
             Self::Stop { id } => {
-                chat::stop(&id);
+                chat::stop(&id)?;
                 json!({})
             }
             Self::Preview { id, values, cache } => {

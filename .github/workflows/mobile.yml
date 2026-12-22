@@ -20,11 +20,17 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: crates/mobile/gh/go.mod
+          cache-dependency-path: crates/mobile/gh/go.sum
       - run: rustup target add aarch64-linux-android x86_64-linux-android
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: mobile-android
           cache-on-failure: true
+      - run: go vet ./... && go test ./...
+        working-directory: crates/mobile/gh
       - run: sh crates/mobile/android/build.sh
       - uses: actions/upload-artifact@v6
         with:
@@ -62,6 +68,10 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: crates/mobile/gh/go.mod
+          cache-dependency-path: crates/mobile/gh/go.sum
       - run: rustup target add aarch64-apple-ios
       - uses: Swatinem/rust-cache@v2
         with:
@@ -84,6 +94,10 @@ jobs:
     timeout-minutes: 48
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: crates/mobile/gh/go.mod
+          cache-dependency-path: crates/mobile/gh/go.sum
       - run: rustup target add aarch64-apple-ios-sim
       - uses: Swatinem/rust-cache@v2
         with:
