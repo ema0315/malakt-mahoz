@@ -172,6 +172,26 @@ impl Repo {
 }
 
 #[test]
+fn only_the_locally_configured_coauthor_is_allowed_after_the_subject() {
+    let repo = Repo::new();
+    let coauthor = "r4ny8zqa <w2hd6tke@q7xk2mvp.example>";
+    let message = format!("q7xk2mvp\n\nCo-authored-by: {coauthor}");
+    let first = repo.commit(&message);
+    assert!(repo.check().unwrap().contains(&first));
+
+    repo.git("work", &["config", "--local", "malakt.coAuthor", coauthor]);
+    assert_eq!(repo.check(), None);
+    let other = repo.commit("w2hd6tke\n\nCo-authored-by: k9fp3sjc <rv6ek3tn@q7xk2mvp.example>");
+    let body = repo.commit(&format!(
+        "r4ny8zqa\n\nw2hd6tke\n\nCo-authored-by: {coauthor}"
+    ));
+    let err = repo.check().unwrap();
+    assert!(!err.contains(&first), "{err}");
+    assert!(err.contains(&other), "{err}");
+    assert!(err.contains(&body), "{err}");
+}
+
+#[test]
 fn a_push_of_one_line_commits_passes() {
     let repo = Repo::new();
     repo.commit("q7xk2mvp");
