@@ -3673,6 +3673,16 @@ impl BrowserPane {
         .on_action(cx.listener(|this, _: &PrintPage, window, cx| {
             this.print.update(cx, |print, cx| print.show(window, cx))
         }))
+        .on_action(cx.listener(|this, _: &EditArtifact, window, cx| {
+            let Some(page) = this.terms.read(cx).active_page().filter(|page| {
+                this.focus.is_focused(window) && crate::artifact::page_menu_edit(&page.url)
+            }) else {
+                cx.propagate();
+                return;
+            };
+            let id = page.id;
+            this.terms.update(cx, |terms, cx| terms.edit_page(id, cx));
+        }))
         .on_action(
             cx.listener(|this, _: &crate::shell_keys::ShowDownloads, window, cx| {
                 this.downloads

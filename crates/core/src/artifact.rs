@@ -606,8 +606,9 @@ fn editing_in(conn: &Connection, id: &str) -> Result<Editing> {
     })
 }
 
-pub fn direct_from(path: &std::path::Path, id: &str) -> Result<String> {
-    direct_in(&read_only(path)?, id)
+pub fn direct_from(path: &std::path::Path, id: &str, part: Option<&str>) -> Result<String> {
+    let conn = read_only(path)?;
+    direct_in(&conn, &shown_part(&conn, id, part)?)
 }
 
 fn direct_in(conn: &Connection, id: &str) -> Result<String> {
@@ -1445,9 +1446,14 @@ fn inner(shelf: Shelf, id: &str, above: &[Id]) -> Result<std::result::Result<Art
 }
 
 pub const PART_PATH: &str = "/.part/";
+pub const DIRECT_PART_PATH: &str = "/.direct-part/";
 
 pub fn part_path(id: &str) -> String {
     format!("{PART_PATH}{}/", id.to_ascii_lowercase())
+}
+
+pub fn direct_part_path(id: &str) -> String {
+    format!("{DIRECT_PART_PATH}{}/", id.to_ascii_lowercase())
 }
 
 pub const PACKED_PARTS: &str = "part/";
@@ -1469,6 +1475,13 @@ const VIEW_STYLE: &str = "border:0;width:100%;height:100%;display:block";
 
 fn view(shelf: Shelf, part: &Artifact, above: &mut Vec<Id>, views: Views) -> Result<String> {
     let source = match views {
+        Views::Direct if part.kind == Kind::Html => format!(
+            "sandbox=\"allow-same-origin\" src=\"{}\" {EDITED}=\"{}\" data-kind=\"html\" data-at=\"{}\" data-whole=\"{}\"",
+            direct_part_path(&part.id),
+            part.id,
+            part.updated_at,
+            is_document(&part.body)
+        ),
         Views::Served | Views::Direct => format!("src=\"{}\"", part_path(&part.id)),
         Views::Packed(pack, under) => {
             let beside = (pack.beside)(&part.id)?;
@@ -1578,7 +1591,14 @@ fn composed(
     let mut parts = Vec::with_capacity(made.parts.len());
     for part in &made.parts {
         let html = match inner(shelf, &part.id, above)? {
-            Ok(found) if paged.contains(&part.slot) => view(shelf, &found, above, views)?,
+            Ok(found)
+                if paged.contains(&part.slot)
+                    || (matches!(views, Views::Direct)
+                        && found.kind == Kind::Html
+                        && is_document(&found.body)) =>
+            {
+                view(shelf, &found, above, views)?
+            }
             Ok(found) => match editable(views, &found) {
                 Some(html) => html,
                 None => fragment(shelf, &found, above, views)?,
@@ -2369,6 +2389,60 @@ mod tests {
             store.artifact(&text.id).unwrap().body,
             "とんと見当がつかぬ\n"
         );
+    }
+
+    #[test]
+    fn direct_editing_keeps_html_documents_and_framed_diagrams_with_their_own_parts() {
+        let mut store = Store::open_in_memory().unwrap();
+        let layout =
+            "<malakt-slot></malakt-slot><malakt-slot name=\"side\" as=\"page\"></malakt-slot>";
+        let frame = store
+            .create_artifact(None, "q7xk2mvp", Kind::Html, layout)
+            .unwrap();
+        let html = "<!doctype html><html><body><button>吾輩は猫である。</button></body></html>";
+        let main = store
+            .create_artifact(None, "w3n8c5rd", Kind::Html, html)
+            .unwrap();
+        let svg =
+            r#"<svg><path d="M0 0L9 9"/><text x="3"><tspan>名前はまだ無い。</tspan></text></svg>"#;
+        let side = store
+            .create_artifact(None, "t6rc1vbn", Kind::Html, svg)
+            .unwrap();
+        let made = store
+            .create_artifact(
+                None,
+                "p5tj2xnc",
+                Kind::Composed,
+                &wired(Some(&frame.id), &[("main", &main.id), ("side", &side.id)]),
+            )
+            .unwrap();
+        let shown = store.artifact_direct_page(&made.id).unwrap();
+        for (part, full) in [(&main, true), (&side, false)] {
+            assert!(shown.contains(&format!(
+                r#"<iframe sandbox="allow-same-origin" src="{}" data-malakt-edit="{}" data-kind="html" data-at="{}" data-whole="{full}""#,
+                direct_part_path(&part.id), part.id, part.updated_at,
+            )), "{shown}");
+        }
+        let changed = svg.replace("名前はまだ無い。", "どこで生れたか");
+        let saved = store
+            .save_direct(
+                &made.id,
+                &[DirectEdit {
+                    id: side.id.clone(),
+                    at: side.updated_at,
+                    wrote: Wrote::Html(changed.clone()),
+                }],
+            )
+            .unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(store.artifact(&side.id).unwrap().body, changed);
+        assert_eq!(store.artifact(&main.id).unwrap(), main);
+        assert_eq!(store.artifact(&frame.id).unwrap(), frame);
+        assert_eq!(store.artifact(&made.id).unwrap(), made);
+        assert!(store
+            .artifact_page(&made.id)
+            .unwrap()
+            .contains(&part_path(&side.id)));
     }
 
     #[test]

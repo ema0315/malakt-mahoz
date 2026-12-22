@@ -16,6 +16,7 @@ actions!(
         FindPrevious,
         CloseFind,
         PrintPage,
+        EditArtifact,
         NextTab,
         PreviousTab,
         CloseTab,
@@ -94,6 +95,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new(secondary!("g"), FindNext, browser),
         KeyBinding::new(secondary!("shift-g"), FindPrevious, browser),
         KeyBinding::new(secondary!("p"), PrintPage, browser),
+        KeyBinding::new(secondary!("e"), EditArtifact, browser),
         KeyBinding::new("ctrl-pagedown", NextTab, browser),
         KeyBinding::new("ctrl-pageup", PreviousTab, browser),
         KeyBinding::new("escape", CloseFind, Some(FIND)),
@@ -197,6 +199,7 @@ pub fn page_keys() -> PageKeys {
             "cmd-g",
             "cmd-shift-g",
             "cmd-p",
+            "cmd-e",
             "cmd-/",
             "cmd-shift-/",
         ])
@@ -215,6 +218,7 @@ pub fn page_keys() -> PageKeys {
             "ctrl-g",
             "ctrl-shift-g",
             "ctrl-p",
+            "ctrl-e",
             "ctrl-/",
             "ctrl-shift-/",
         ])
@@ -284,6 +288,7 @@ pub fn browser_help() -> Vec<(&'static str, &'static str)> {
             "拡大 / 縮小 / 100%",
         ),
         (pick("Ctrl+P", "⌘P"), "印刷・PDF に保存"),
+        (pick("Ctrl+E", "⌘E"), "アーティファクトを編集"),
         (crate::artifact_direct::SAVE_KEY, "ページの上の編集を保存"),
         (pick("Ctrl+J", "⌥⌘L"), "ダウンロード"),
         (pick("F11", "⌃⌘F"), "全画面"),
@@ -390,6 +395,7 @@ mod tests {
                 (os("ctrl-g", "cmd-g"), "malakt::FindNext"),
                 (os("ctrl-shift-g", "cmd-shift-g"), "malakt::FindPrevious"),
                 (PRINT_KEY, "malakt::PrintPage"),
+                (os("ctrl-e", "cmd-e"), "malakt::EditArtifact"),
                 ("ctrl-pagedown", "malakt::NextTab"),
                 ("ctrl-pageup", "malakt::PreviousTab"),
                 (os("alt-left", "cmd-["), "malakt::BrowserBack"),
@@ -509,6 +515,7 @@ mod tests {
             assert!(help.iter().all(|(key, _)| !key.is_empty()));
         }
         assert!(browser_help().contains(&(os("Ctrl+F", "⌘F"), "ページ内を検索")));
+        assert!(browser_help().contains(&(os("Ctrl+E", "⌘E"), "アーティファクトを編集")));
         assert!(terminal_help().contains(&(os("Ctrl+Shift+C", "⌘C"), "コピー")));
     }
 }
