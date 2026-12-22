@@ -252,21 +252,25 @@ pub fn run_details(run: &Run, theme: &gpui_kit::component::Theme, cx: &App) -> D
                 .items_start()
                 .child(
                     div()
-                        .id(SharedString::from(format!("run-detail-{}", run.id)))
                         .flex_1()
                         .min_w_0()
-                        .max_h(px(RUN_DETAIL_HEIGHT))
-                        .p_2()
                         .rounded(feel::md())
+                        .overflow_hidden()
                         .bg(theme.muted)
-                        .text_color(theme.muted_foreground)
-                        .mono_font(cx)
                         .child(
                             div()
-                                .child(run.detail.clone())
-                                .test_text(run.detail.clone()),
-                        )
-                        .overflow_y_scrollbar(),
+                                .id(SharedString::from(format!("run-detail-{}", run.id)))
+                                .max_h(px(RUN_DETAIL_HEIGHT))
+                                .p_2()
+                                .text_color(theme.muted_foreground)
+                                .mono_font(cx)
+                                .child(
+                                    div()
+                                        .child(run.detail.clone())
+                                        .test_text(run.detail.clone()),
+                                )
+                                .overflow_y_scrollbar(),
+                        ),
                 )
                 .child(feel::gloss(
                     button(SharedString::from(format!("run-copy-{}", run.id)))
@@ -2945,6 +2949,7 @@ impl AiPane {
             tray = tray.child(
                 col()
                     .rounded(feel::md())
+                    .overflow_hidden()
                     .bg(theme.danger.opacity(0.12))
                     .child(
                         line()
@@ -3297,7 +3302,8 @@ impl AiPane {
 
     fn render_runs(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let session = self.session.read(cx);
+        let host = self.tray_host(cx);
+        let session = host.read(cx);
         let now = malakt_core::now_ms();
         let mut list = col().gap_1().p_2();
         if session.runs.is_empty() {
@@ -3391,7 +3397,8 @@ impl AiPane {
                                     .xsmall()
                                     .tooltip("もう一度実行")
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.session.update(cx, |s, cx| s.retry_run(&retry, cx));
+                                        this.tray_host(cx)
+                                            .update(cx, |s, cx| s.retry_run(&retry, cx));
                                     })),
                             ))
                         })

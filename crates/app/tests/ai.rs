@@ -3330,6 +3330,81 @@ fn a_failed_slack_read_says_why_and_keeps_what_ran(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_failed_run_keeps_only_what_it_ran_itself(cx: &mut TestAppContext) {
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
+    *world.github.lock().unwrap() = if cfg!(windows) {
+        "; Start-Sleep -Milliseconds 500; exit 1".into()
+    } else {
+        "; sleep 0.5; exit 1".into()
+    };
+    let links = [
+        "https://github.com/o/r/issues/3",
+        "https://github.com/o/r/issues/4",
+    ];
+    let first = new_task(cx, links[0]);
+    wait(cx, "吾輩は猫である", |s| {
+        s.autos_running().len() == 1
+    });
+    let second = new_task(cx, links[1]);
+    wait(cx, "名前はまだ無い", |s| {
+        s.autos_running().len() == 2
+    });
+    wait(cx, "どこで生れたか", |s| {
+        s.autos_running().is_empty() && s.runs.len() == 2
+    });
+    for (task, own, other) in [
+        (&first, "issues/3", "issues/4"),
+        (&second, "issues/4", "issues/3"),
+    ] {
+        let detail = read(cx, |s| s.runs_for(task)[0].detail.clone());
+        assert!(detail.contains(own), "{detail}");
+        assert!(detail.contains("終了コード 1"), "{detail}");
+        assert!(!detail.contains(other), "{detail}");
+    }
+}
+
+#[gpui_kit::test]
+fn why_a_run_failed_is_kept_across_a_restart(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+    c: &mut TestAppContext,
+) {
+    const URL: &str = "https://v45vilpg.slack.com/archives/C8K3VQ7XWD/p1738261904573826";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    let world = start_with(a, Store::open(&path).unwrap());
+    world.keys.set(Provider::Claude, "k").unwrap();
+    *world.slack.lock().unwrap() = "not_authed".into();
+    let task = new_task(a, URL);
+    wait(a, "吾輩は猫である", |s| {
+        !s.busy && s.runs.iter().any(|run| run.error.is_some())
+    });
+    a.run_until_parked();
+    let run = read(a, |s| s.runs_for(&task)[0].clone());
+    assert_eq!(
+        run.error.as_deref(),
+        Some("Slack にサインインし直してください")
+    );
+    assert!(run.detail.contains(URL), "{}", run.detail);
+    let saved = setting(a, "ai.runs");
+    assert!(saved.is_some());
+
+    for again in [b, c] {
+        let _world = start_with(again, Store::open(&path).unwrap());
+        again.run_until_parked();
+        assert_eq!(
+            read(again, |s| s.runs_for(&task)[0].clone()).detail,
+            run.detail
+        );
+        assert_eq!(
+            read(again, |s| s.runs_for(&task)[0].clone()).error,
+            run.error
+        );
+        assert_eq!(setting(again, "ai.runs"), saved);
+    }
+}
+
+#[gpui_kit::test]
 fn a_slack_cli_that_does_not_finish_is_stopped(cx: &mut TestAppContext) {
     const URL: &str = "https://v45vilpg.slack.com/archives/C0123ABCD/p1700000000123456";
     let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
@@ -15576,6 +15651,35 @@ fn a_failed_parallel_chat_says_why_on_its_row(cx: &mut TestAppContext) {
     assert_eq!(row.len(), 2, "{row:?}");
     assert!(row[0].starts_with("並列: "), "{row:?}");
     assert_eq!(row[1], "どこで生れたか");
+}
+
+#[gpui_kit::test]
+fn a_long_failure_detail_scrolls_inside_its_round_frame(cx: &mut TestAppContext) {
+    let (world, window, _view, _pane) = chat(cx, "k");
+    world.fail("名前はまだ無い");
+    new_task(cx, "吾輩は猫である");
+    wait(cx, "名前はまだ無い", |s| {
+        !s.busy && !s.runs.is_empty()
+    });
+    let (shared, detail) = (session(cx), ("ai-failed-detail", 0usize));
+    let set = |cx: &mut TestAppContext, lines: usize| {
+        cx.update(|cx| {
+            shared.update(cx, |s, cx| {
+                s.runs[0].detail = vec!["q7xk2mvp"; lines].join("\n").into();
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+    };
+    click(cx, window, ("ai-failed", 0usize));
+    set(cx, 60);
+    let tall = height_of(cx, window, detail);
+    set(cx, 120);
+    assert_eq!(height_of(cx, window, detail), tall);
+    ui(cx, window, |window, cx| {
+        window.scroll(detail, ScrollDelta::Pixels(point(px(0.), px(-150.))), cx);
+    });
+    round_corners_show_what_is_around(cx, window, "ai-failed-detail");
 }
 
 #[gpui_kit::test]

@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -2053,7 +2053,7 @@ pub struct Session {
     auto_kind: RunKind,
     auto_tasks: Vec<(String, SharedString)>,
     auto_error: Option<SharedString>,
-    auto_shell: usize,
+    auto_log: VecDeque<SharedString>,
     pub runs: Vec<Run>,
     runs_dirty: bool,
     remote: Option<String>,
@@ -2099,7 +2099,7 @@ struct Conv {
     auto_kind: RunKind,
     auto_tasks: Vec<(String, SharedString)>,
     auto_error: Option<SharedString>,
-    auto_shell: usize,
+    auto_log: VecDeque<SharedString>,
     arranging: Vec<String>,
     tracking: Vec<String>,
     queued: Vec<Queued>,
@@ -2152,7 +2152,7 @@ impl Conv {
             auto_kind: RunKind::Arrange,
             auto_tasks: Vec::new(),
             auto_error: None,
-            auto_shell: 0,
+            auto_log: VecDeque::new(),
             arranging: Vec::new(),
             tracking: Vec::new(),
             queued: Vec::new(),
@@ -3003,7 +3003,7 @@ impl Session {
             auto_kind: RunKind::Arrange,
             auto_tasks: Vec::new(),
             auto_error: None,
-            auto_shell: 0,
+            auto_log: VecDeque::new(),
             runs,
             runs_dirty: false,
             remote: None,
@@ -5679,18 +5679,7 @@ impl Session {
         self.auto_kind = kind;
         self.auto_tasks = tasks;
         self.auto_error = None;
-        self.auto_shell = self.shell_dropped + self.shell.len();
-    }
-
-    fn auto_log(&self) -> String {
-        let start = self.auto_shell.saturating_sub(self.shell_dropped);
-        let lines = self.shell.get(start..).unwrap_or_default();
-        let skip = lines.len().saturating_sub(RUN_LOG_LINES);
-        lines[skip..]
-            .iter()
-            .map(|line| line.text.as_ref())
-            .collect::<Vec<_>>()
-            .join("\n")
+        self.auto_log.clear();
     }
 
     fn end_auto(&mut self) {
@@ -5703,6 +5692,11 @@ impl Session {
         self.turns = std::mem::take(&mut self.held_turns);
         let tasks = std::mem::take(&mut self.auto_tasks);
         let error = self.auto_error.take();
+        let log = std::mem::take(&mut self.auto_log)
+            .iter()
+            .map(|line| line.as_ref())
+            .collect::<Vec<_>>()
+            .join("\n");
         let items: Vec<Item> = made
             .into_iter()
             .filter(|item| !matches!(item, Item::Notice(_)))
@@ -5721,7 +5715,7 @@ impl Session {
             return;
         }
         let detail = match &error {
-            Some(error) => [error.to_string(), self.auto_log()]
+            Some(error) => [error.to_string(), log]
                 .into_iter()
                 .filter(|part| !part.trim().is_empty())
                 .collect::<Vec<_>>()
@@ -9950,7 +9944,7 @@ impl Session {
             auto_kind,
             auto_tasks,
             auto_error,
-            auto_shell,
+            auto_log,
             arranging,
             tracking,
             queued,
@@ -10945,12 +10939,15 @@ impl Session {
             self.ansi = ansi::State::default();
         }
         let (text, spans) = ansi::parse(text, &mut self.ansi);
+        let text: SharedString = text.into();
+        if self.auto_mark.is_some() {
+            if self.auto_log.len() == RUN_LOG_LINES {
+                self.auto_log.pop_front();
+            }
+            self.auto_log.push_back(text.clone());
+        }
         self.shell_rev += 1;
-        self.shell.push(ShellLine {
-            kind,
-            text: text.into(),
-            spans,
-        });
+        self.shell.push(ShellLine { kind, text, spans });
         if self.shell.len() > MAX_SHELL_LINES + MAX_SHELL_LINES / 4 {
             let extra = self.shell.len() - MAX_SHELL_LINES;
             self.shell.drain(..extra);
