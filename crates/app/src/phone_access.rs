@@ -24,6 +24,7 @@ const TAILSCALE: &str = "https://tailscale.com/download";
 pub struct PhoneSettings {
     pub open: Option<Id>,
     pub naming: Option<Id>,
+    named: String,
     pub removing: Option<Id>,
     unlocking: Option<Id>,
 }
@@ -114,6 +115,7 @@ impl MainView {
         let Some(phone) = self.phone(&id, cx) else {
             return;
         };
+        self.phones.named = phone.name.clone();
         self.inputs.phone_name.update(cx, |s, cx| {
             s.set_value(phone.name, window, cx);
             s.focus(window, cx);
@@ -128,7 +130,7 @@ impl MainView {
             return;
         };
         let name = self.inputs.phone_name.read(cx).value().trim().to_owned();
-        if !name.is_empty() && self.phone(&id, cx).is_some_and(|phone| phone.name != name) {
+        if !name.is_empty() && name != self.phones.named {
             remote::shared(cx).update(cx, |remote, cx| remote.rename(&id, &name, cx));
         }
         self.leave_input(&self.inputs.phone_name.clone(), window, cx);
@@ -198,7 +200,8 @@ impl MainView {
                 cx,
             ));
         let asked = door.joining.is_some() || door.code.is_some();
-        let none = phones.is_empty() && door.on && door.error.is_none() && !asked;
+        let failed = door.error.is_some() || door.blocked.is_some();
+        let none = phones.is_empty() && door.on && !failed && !asked;
         let list = (!phones.is_empty()).then(|| {
             col()
                 .gap_2()
@@ -236,7 +239,7 @@ impl MainView {
 
     fn door_state(&self, door: &Door, cx: &mut Context<Self>) -> Option<AnyElement> {
         let theme = cx.theme().clone();
-        if let Some(error) = &door.error {
+        if let Some(error) = door.error.as_ref().or(door.blocked.as_ref()) {
             let error = malakt_ai::brief(error).to_owned();
             return Some(
                 row()
@@ -452,6 +455,7 @@ impl MainView {
 
     fn phone_question(&self, name: &str, digits: &str, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
+        let shown = digits.to_owned();
         self.phone_box(cx)
             .child(
                 row()
@@ -511,8 +515,9 @@ impl MainView {
                         button("phone-allow")
                             .label("許可")
                             .primary()
-                            .on_click(cx.listener(|_, _, _, cx| {
-                                remote::shared(cx).update(cx, |remote, cx| remote.allow(cx));
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                remote::shared(cx)
+                                    .update(cx, |remote, cx| remote.allow(&shown, cx));
                             })),
                     )),
             )

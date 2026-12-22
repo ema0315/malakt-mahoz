@@ -165,7 +165,7 @@ class Talk(private val m: Mobile, val bot: String) {
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) {
                 fault = failure.message.orEmpty()
-                if (!done) lost()
+                if (!done && target == m.profile) lost()
             } finally {
                 watcher?.cancel()
                 m.remote.ease()
@@ -191,9 +191,9 @@ class Talk(private val m: Mobile, val bot: String) {
     }
 
     fun decide(answer: String) {
-        if (asks == null) return
+        val ask = asks?.getLong("id") ?: return
         asks = null
-        m.run { m.send(link("decide", "chat" to id, "answer" to answer)) }
+        m.run { m.send(link("decide", "chat" to id, "ask" to ask, "answer" to answer)) }
     }
 
     fun choosePc(pc: String) = m.run {
@@ -255,7 +255,14 @@ class Talk(private val m: Mobile, val bot: String) {
 
 fun Mobile.talk(bot: String, window: Window = this.window): Talk {
     val own = bot(bot)?.text("id") ?: bot
-    return talks.getOrPut("${window.key}.$own") { Talk(this, own) }
+    val key = "${window.key}.$own"
+    return talks[key] ?: (left(own) ?: Talk(this, own)).also { talks[key] = it }
+}
+
+private fun Mobile.left(bot: String): Talk? {
+    val open = windows.map { "${it.key}.$bot" }
+    val at = talks.entries.firstOrNull { (at, talk) -> talk.bot == bot && talk.running && at !in open }?.key
+    return at?.let(talks::remove)
 }
 
 fun Mobile.openChat(bot: String, id: String = "", workspace: String = "") {

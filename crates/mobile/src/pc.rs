@@ -1,3 +1,5 @@
+#[cfg(test)]
+pub(crate) mod desk;
 mod live;
 
 use crate::link::{self, join, key_of, key_text, Code, Join, Keys};
@@ -7,7 +9,7 @@ use live::Live;
 use malakt_core::{lock, now_ms, Store};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Shutdown, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -17,6 +19,8 @@ const SAVED: &str = "mobile.pcs";
 const OPENING: Duration = Duration::from_secs(12);
 const STEP: Duration = Duration::from_millis(150);
 const RETURN: Duration = Duration::from_secs(600);
+const STOPPED: &str = "止めました";
+const UNSTOPPED: &str = "PC につながらないので、次につながったときに止めます";
 const ALLOWED: [&str; 10] = [
     "open", "view", "leave", "fit", "type", "paste", "press", "scroll", "restart", "end",
 ];
@@ -77,6 +81,7 @@ pub(crate) enum Now {
     },
     Decide {
         chat: String,
+        ask: u64,
         answer: work::Answer,
     },
     Rest {
@@ -98,6 +103,7 @@ struct Asked {
 static LIVE: Mutex<BTreeMap<String, Arc<Live>>> = Mutex::new(BTreeMap::new());
 static JOINING: Mutex<Option<Asked>> = Mutex::new(None);
 static RESTING: AtomicBool = AtomicBool::new(false);
+static STOPS: Mutex<BTreeMap<String, BTreeSet<String>>> = Mutex::new(BTreeMap::new());
 
 fn held<T>(it: &Mutex<T>) -> MutexGuard<'_, T> {
     it.lock().unwrap_or_else(|e| e.into_inner())
@@ -297,8 +303,8 @@ impl Now {
                 Ok(if said.is_object() { said } else { json!({}) })
             }
             Self::Watch { chat, after } => Ok(work::watch(&chat, after)),
-            Self::Decide { chat, answer } => {
-                work::decide(&chat, answer)?;
+            Self::Decide { chat, ask, answer } => {
+                work::decide(&chat, ask, answer)?;
                 Ok(json!({}))
             }
             #[cfg(feature = "stage")]
@@ -323,20 +329,49 @@ pub(crate) struct Caller<'a> {
     pub name: &'a str,
 }
 
-fn ready(pc: &str, going: &dyn Fn() -> bool, until: Instant) -> Result<Arc<Live>> {
+fn ready(caller: &Caller, going: &dyn Fn() -> bool, until: Instant) -> Result<Arc<Live>> {
     loop {
-        ensure!(going(), "止めました");
-        let live = held(&LIVE).get(pc).cloned();
-        if let Some(live) = live {
-            match live.state() {
+        ensure!(going(), STOPPED);
+        let live = held(&LIVE).get(&caller.pc.id).cloned();
+        match live {
+            Some(live) => match live.state() {
                 "open" => return Ok(live),
                 "refused" => bail!(live.error()),
                 _ => {}
-            }
+            },
+            None => connect(caller.pc.clone(), caller.secret)?,
         }
         ensure!(Instant::now() < until, "PC につながっていません");
         std::thread::sleep(STEP);
     }
+}
+
+fn refused(pc: &str) -> bool {
+    held(&LIVE)
+        .get(pc)
+        .is_some_and(|live| live.state() == "refused")
+}
+
+fn stops(pc: &str) -> Vec<String> {
+    let all = held(&STOPS);
+    all.get(pc).into_iter().flatten().cloned().collect()
+}
+
+fn call_off(caller: &Caller, call: &str) -> anyhow::Error {
+    let pc = &caller.pc.id;
+    held(&STOPS)
+        .entry(pc.clone())
+        .or_default()
+        .insert(call.to_owned());
+    let until = Instant::now() + OPENING;
+    while let Ok(live) = ready(caller, &|| true, until) {
+        live.tell_stops();
+        if !stops(pc).iter().any(|left| left == call) {
+            return anyhow::anyhow!(STOPPED);
+        }
+        std::thread::sleep(STEP);
+    }
+    anyhow::anyhow!(UNSTOPPED)
 }
 
 pub(crate) fn tool(
@@ -346,7 +381,7 @@ pub(crate) fn tool(
     going: &dyn Fn() -> bool,
 ) -> Result<Value> {
     let call = malakt_core::new_id();
-    let ask = json!({
+    let mut ask = json!({
         "do": "tool",
         "call": call,
         "name": name,
@@ -354,13 +389,20 @@ pub(crate) fn tool(
         "bot": {"id": caller.bot, "name": caller.name},
     });
     connect(caller.pc.clone(), caller.secret)?;
-    let mut until = Instant::now() + OPENING;
+    let mut sent = false;
     loop {
-        let live = ready(&caller.pc.id, going, until)?;
-        until = Instant::now() + RETURN;
+        let wait = if sent { RETURN } else { OPENING };
+        let live = match ready(caller, going, Instant::now() + wait) {
+            Ok(live) => live,
+            Err(_) if sent && !refused(&caller.pc.id) => return Err(call_off(caller, &call)),
+            Err(why) => return Err(why),
+        };
         let Ok(answer) = live.send(ask.clone()) else {
+            std::thread::sleep(STEP);
             continue;
         };
+        ask["again"] = json!(true);
+        sent = true;
         loop {
             match answer.recv_timeout(STEP) {
                 Ok(answer) => {
@@ -371,8 +413,7 @@ pub(crate) fn tool(
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             }
             if !going() {
-                let _ = live.send(json!({"do": "stop", "call": call}));
-                bail!("止めました");
+                return Err(call_off(caller, &call));
             }
         }
     }

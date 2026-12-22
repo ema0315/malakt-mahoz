@@ -13,15 +13,37 @@ use crate::term::bot::{self, Gate};
 const NOT_YOURS: &str =
     "ユーザーが開いたターミナルは使えません。open で自分のターミナルを開いてください";
 
+const STOPPED: &str = "止めました";
+const ENDED: &str = "PC で止められました";
+const LOST: &str = "PC との接続が切れて、結果を確認できません";
+
 #[derive(Default)]
-pub(super) struct Jobs(HashMap<(String, String), Job>);
+pub(super) struct Jobs {
+    all: HashMap<(String, String), Job>,
+    apps: HashMap<String, String>,
+}
 
 #[derive(Default)]
 struct Job {
     done: Option<Result<Value, String>>,
     waiting: Vec<(Line, Value)>,
     running: Option<shell::Handle>,
+    typing: Option<Task<()>>,
     stopped: bool,
+}
+
+impl Job {
+    fn kill(&self) {
+        if let Some(handle) = &self.running {
+            let _ = handle.kill();
+        }
+    }
+
+    fn answer(&mut self, done: &Result<Value, String>) {
+        for (line, ask) in self.waiting.drain(..) {
+            line.answer(&ask, done.clone());
+        }
+    }
 }
 
 fn key(line: &Line, ask: &Value) -> Option<(String, String)> {
@@ -31,34 +53,47 @@ fn key(line: &Line, ask: &Value) -> Option<(String, String)> {
 
 impl Jobs {
     fn stop(&mut self, key: &(String, String)) {
-        let Some(job) = self.0.get_mut(key) else {
+        let Some(job) = self.all.get_mut(key) else {
             return;
         };
         job.stopped = true;
-        if let Some(handle) = &job.running {
-            let _ = handle.kill();
+        job.kill();
+        if job.typing.take().is_some() || job.done.is_some() {
+            job.answer(&Err(STOPPED.into()));
+            self.all.remove(key);
+        }
+    }
+
+    fn drop_where(&mut self, gone: impl Fn(&str, &Job) -> bool, why: &str) {
+        self.all.retain(|(device, _), job| {
+            let gone = gone(device, job);
+            if gone {
+                job.kill();
+                job.answer(&Err(why.into()));
+            }
+            !gone
+        });
+    }
+
+    pub fn refuse(&mut self, refused: impl Fn(&str) -> bool, why: &str) {
+        self.drop_where(|device, job| job.done.is_none() && refused(device), why);
+    }
+
+    pub fn met(&mut self, device: &str, app: Option<&str>) {
+        let app = app.unwrap_or_default().to_owned();
+        let before = self.apps.insert(device.to_owned(), app.clone());
+        if before.is_some_and(|before| before != app) {
+            self.drop_where(|of, _| of == device, STOPPED);
         }
     }
 
     pub fn forget_device(&mut self, device: &str) {
-        let gone: Vec<_> = self
-            .0
-            .keys()
-            .filter(|key| key.0 == device)
-            .cloned()
-            .collect();
-        for key in gone {
-            self.stop(&key);
-            self.0.remove(&key);
-        }
+        self.apps.remove(device);
+        self.drop_where(|of, _| of == device, ENDED);
     }
 
     pub fn stop_all(&mut self) {
-        for job in std::mem::take(&mut self.0).into_values() {
-            if let Some(handle) = job.running {
-                let _ = handle.kill();
-            }
-        }
+        self.drop_where(|_, _| true, ENDED);
     }
 }
 
@@ -88,17 +123,21 @@ impl Remote {
             line.answer(&ask, Err("call が必要です".into()));
             return;
         };
-        if let Some(job) = self.jobs.0.get_mut(&key) {
+        if let Some(job) = self.jobs.all.get_mut(&key) {
             match &job.done {
                 Some(done) => line.answer(&ask, done.clone()),
                 None => job.waiting.push((line.clone(), ask)),
             }
             return;
         }
+        if ask["again"] == true {
+            line.answer(&ask, Err(LOST.into()));
+            return;
+        }
         let args = ask["args"].clone();
         match ask["name"].as_str() {
             Some(malakt_ai::tools::RUN_SHELL) => {
-                self.jobs.0.insert(key.clone(), Job::default());
+                self.jobs.all.insert(key.clone(), Job::default());
                 self.wait(&key, line, ask);
                 self.run_shell(key, &args, cx);
             }
@@ -108,35 +147,37 @@ impl Remote {
                     return;
                 }
                 let speaker = speaker(&ask);
-                self.jobs.0.insert(key.clone(), Job::default());
+                self.jobs.all.insert(key.clone(), Job::default());
                 self.wait(&key, line, ask);
-                cx.spawn(async move |this, cx| {
+                let at = key.clone();
+                let typing = cx.spawn(async move |this, cx| {
                     let done = bot::run(&args, &speaker, &[], Gate::Open, cx).await;
-                    let _ = this.update(cx, |this, _| this.finish(&key, done.map(Value::from)));
-                })
-                .detach();
+                    let _ = this.update(cx, |this, _| this.finish(&at, done.map(Value::from)));
+                });
+                if let Some(job) = self.jobs.all.get_mut(&key) {
+                    job.typing = Some(typing);
+                }
             }
             _ => line.answer(&ask, Err("このツールは PC にありません".into())),
         }
     }
 
     fn wait(&mut self, key: &(String, String), line: &Line, ask: Value) {
-        if let Some(job) = self.jobs.0.get_mut(key) {
+        if let Some(job) = self.jobs.all.get_mut(key) {
             job.waiting.push((line.clone(), ask));
         }
     }
 
     fn finish(&mut self, key: &(String, String), done: Result<Value, String>) {
-        let Some(job) = self.jobs.0.get_mut(key) else {
+        let Some(job) = self.jobs.all.get_mut(key) else {
             return;
         };
         job.running = None;
-        for (line, ask) in job.waiting.drain(..) {
-            line.answer(&ask, done.clone());
-        }
+        job.typing = None;
+        job.answer(&done);
         job.done = Some(done);
         if job.stopped {
-            self.jobs.0.remove(key);
+            self.jobs.all.remove(key);
         }
     }
 
@@ -148,8 +189,13 @@ impl Remote {
 
     pub(super) fn took(&mut self, line: &Line, ask: &Value) {
         if let Some(key) = key(line, ask) {
-            if self.jobs.0.get(&key).is_some_and(|job| job.done.is_some()) {
-                self.jobs.0.remove(&key);
+            if self
+                .jobs
+                .all
+                .get(&key)
+                .is_some_and(|job| job.done.is_some())
+            {
+                self.jobs.all.remove(&key);
             }
         }
     }
@@ -185,7 +231,7 @@ impl Remote {
                 return;
             }
         };
-        if let Some(job) = self.jobs.0.get_mut(&key) {
+        if let Some(job) = self.jobs.all.get_mut(&key) {
             job.running = Some(handle);
         }
         cx.spawn(async move |this, cx| {

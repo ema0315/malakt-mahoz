@@ -2,6 +2,7 @@ package app.malakt.mobile
 
 import android.os.Build
 import android.provider.Settings
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -69,7 +70,7 @@ class Link(private val m: Mobile, val pc: String) {
             if (state == "open") {
                 shells = news.rows("shells")
                 shell = news.text("shell")
-                terminals = news.rows("terminals")
+                if (!locked) terminals = news.rows("terminals")
             }
             news.optJSONObject("screen")?.let(draw)
         }
@@ -233,11 +234,15 @@ private fun PcRow(m: Mobile, row: JSONObject) {
     }
 }
 
-fun Mobile.addPc() = layers.dialog("PC を追加") { layer -> AddPc(this@addPc, layer) }
+fun Mobile.addPc() {
+    val join = Joining(this)
+    layers.dialog("PC を追加") { layer -> AddPc(this@addPc, join) { layers.close(layer) } }
+}
 
 private fun Mobile.deviceName() = Settings.Global.getString(getApplication<android.app.Application>().contentResolver, "device_name")?.takeIf { it.isNotBlank() } ?: Build.MODEL
 
-private class Joining(private val m: Mobile, private val close: () -> Unit) {
+private class Joining(private val m: Mobile) {
+    var close: () -> Unit = {}
     var name by mutableStateOf("")
         private set
     var digits by mutableStateOf("")
@@ -298,9 +303,10 @@ private class Joining(private val m: Mobile, private val close: () -> Unit) {
 }
 
 @Composable
-private fun AddPc(m: Mobile, layer: Layer) {
-    val join = remember { Joining(m) { m.layers.close(layer) } }
-    DisposableEffect(join) { onDispose { join.stop() } }
+private fun AddPc(m: Mobile, join: Joining, close: () -> Unit) {
+    val activity = LocalActivity.current
+    join.close = close
+    DisposableEffect(join) { onDispose { if (activity?.isChangingConfigurations != true) join.stop() } }
     if (join.busy) Column(
         Modifier.fillMaxWidth().padding(vertical = s(8)).testTag("pc-joining"), Arrangement.spacedBy(s(3)), Alignment.CenterHorizontally,
     ) {
@@ -318,7 +324,7 @@ private fun AddPc(m: Mobile, layer: Layer) {
         Btn("中止", tag = "pc-stop") { join.stop() }
     } else {
         Scanner(Modifier.fillMaxWidth().aspectRatio(1f)) { join.scan(it) }
-        if (join.fault.isNotEmpty()) Line(Modifier.fillMaxWidth()) {
+        if (join.tried.isNotEmpty()) Line(Modifier.fillMaxWidth()) {
             Txt(join.fault, Modifier.weight(1f).testTag("fault"), color = C.danger)
             Btn("再試行", "refresh-cw", size = Big.S, tag = "pc-retry") { join.start(join.tried) }
         }

@@ -3,8 +3,11 @@ use anyhow::{ensure, Context, Result};
 use malakt_core::{lock, new_id, now_ms, Store};
 use serde_json::{json, Value};
 use std::{
-    collections::BTreeSet,
-    sync::{Mutex, MutexGuard, PoisonError},
+    collections::BTreeMap,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Mutex, MutexGuard, PoisonError,
+    },
     time::Duration,
 };
 
@@ -596,19 +599,41 @@ fn with_tools(
     }
 }
 
-static STOPPED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+static TURNS: Mutex<BTreeMap<String, u64>> = Mutex::new(BTreeMap::new());
 
-fn stopped() -> MutexGuard<'static, BTreeSet<String>> {
-    STOPPED.lock().unwrap_or_else(PoisonError::into_inner)
+fn turns() -> MutexGuard<'static, BTreeMap<String, u64>> {
+    TURNS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 pub(super) fn stop(id: &str) {
-    stopped().insert(id.to_owned());
+    turns().remove(id);
 }
 
-fn going(id: &str) -> Result<()> {
-    ensure!(!stopped().remove(id), "止めました");
-    Ok(())
+#[derive(Clone)]
+struct Turn {
+    chat: String,
+    number: u64,
+}
+
+impl Turn {
+    fn begin(chat: &str) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let number = NEXT.fetch_add(1, Ordering::SeqCst);
+        turns().insert(chat.to_owned(), number);
+        Self {
+            chat: chat.to_owned(),
+            number,
+        }
+    }
+
+    fn going(&self) -> bool {
+        turns().get(&self.chat) == Some(&self.number)
+    }
+
+    fn check(&self) -> Result<()> {
+        ensure!(self.going(), "止めました");
+        Ok(())
+    }
 }
 
 pub(super) fn answer(
@@ -625,25 +650,10 @@ pub(super) fn answer(
     })
 }
 
-fn stoppable(
-    s: &mut Store,
-    original: Value,
-    v: Values,
-    mut send: impl FnMut(&Values, &Value) -> Result<String>,
-) -> Result<Value> {
-    let id = original["id"].as_str().unwrap_or_default().to_owned();
-    stopped().remove(&id);
-    respond(s, original, v, |values, payload| {
-        let reply = send(values, payload);
-        going(&id)?;
-        reply
-    })
-}
-
 pub(super) fn ask(s: &mut Store, original: Value, v: Values, agent: &ureq::Agent) -> Result<Value> {
     let local = acp::local(s, &v)?;
     let mut usage = None;
-    let mut chat = stoppable(s, original, v, |values, payload| {
+    let mut chat = respond(s, original, v, |values, payload| {
         complete(local.as_deref(), agent, values, payload, &mut usage)
     })?;
     if let Some(text) = usage {
@@ -660,6 +670,13 @@ fn respond(
 ) -> Result<Value> {
     let id = original["id"].as_str().context("会話を開けません")?;
     let bot = original["bot"].as_str().context("bot を選択してください")?;
+    ensure!(!work::steps_run(id), "前の返答が続いています");
+    let turn = Turn::begin(id);
+    let mut send = |values: &Values, payload: &Value| {
+        let reply = send(values, payload);
+        turn.check()?;
+        reply
+    };
     ensure!(
         ["model", "endpoint", "message", "include", "token"]
             .iter()
@@ -733,7 +750,10 @@ fn respond(
     let using_tools = ["tools", "expanded_read", "propose", "expanded_write"]
         .iter()
         .any(|key| v.get(*key).is_some_and(|x| x == "true"));
-    let mut pc = work::Runner::new(s, id, &actor, &v)?;
+    let mut pc = work::Runner::new(s, &turn, &actor, &v)?;
+    if let (Some(pc), Some(id), Some(due)) = (&mut pc, routine, original["due"].as_str()) {
+        pc.routine = Some((id.to_owned(), due.to_owned()));
+    }
     let (reply, mut change) = if using_tools || pc.is_some() {
         let answered = with_tools(s, &mut payload, &v, &mut pc, |p| send(&v, p));
         match answered {
@@ -1444,13 +1464,13 @@ mod tests {
         let mut values: Values = serde_json::from_value(chat["values"].clone()).unwrap();
         values.insert("model".into(), "r26bg9".into());
         values.insert("message".into(), "吾輩は猫である。".into());
-        let halted = stoppable(&mut s, chat.clone(), values.clone(), |_, _| {
+        let halted = respond(&mut s, chat.clone(), values.clone(), |_, _| {
             stop(&id);
             Ok("h8mk45".into())
         });
         assert_eq!(halted.unwrap_err().to_string(), "止めました");
         assert!(list(&s).unwrap().is_empty());
-        let chat = stoppable(&mut s, chat, values, |_, _| Ok("名前はまだ無い。".into())).unwrap();
+        let chat = respond(&mut s, chat, values, |_, _| Ok("名前はまだ無い。".into())).unwrap();
         assert_eq!(words(&chat), ["吾輩は猫である。", "名前はまだ無い。"]);
     }
 

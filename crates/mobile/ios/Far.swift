@@ -55,6 +55,8 @@ struct Pointer {
         drawn()
     }
 
+    func forget() { passed = [:] }
+
     func take(_ news: Record) {
         let first = history - back
         for (y, line) in lines.enumerated() where first + y < history { passed[first + y] = line }
@@ -159,6 +161,10 @@ struct Pointer {
     }
 
     private func check() {
+        if link.locked, !sheet.empty {
+            sheet.wipe()
+            blank = true
+        }
         guard let rows = link.terminals else { return }
         guard let id = terminal else {
             if !gone && fault.isEmpty { open() }
@@ -363,8 +369,13 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
     private var rise: CGFloat = 0
     private var pad: CGFloat = 0
     private var following = true
+    private var panned = false
+    private var sunk = false
     private var asked = 0
+    private var sent: Set<Int> = []
+    private var shown = 0
     private var past = 0
+    private var last = CGPoint.zero
     private var inks: [Int: CGColor] = [:]
     var menu: (CGRect) -> Void = { _ in }
 
@@ -464,17 +475,28 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
     }
 
     private func renew() {
-        if sheet.history != past {
-            past = sheet.history
-            asked = sheet.back
-        }
+        let back = sheet.back
+        let from = abs(back - asked) <= abs(back - shown) ? asked : shown
+        let grown = sheet.history - past
+        let lost = sent.contains(back) ? 0 : back - from - grown
         page.contentSize = CGSize(width: bounds.width + widest, height: bounds.height + farthest)
+        if from > 0, grown >= 0, lost > 0 { lift(lost) }
+        if grown != 0 || from > 0 && lost > 0 || back == 0 && shown > 0 { asked = back }
+        if back == asked { sent = [] }
+        past = sheet.history
+        shown = back
         if following { settle() } else {
             put(page.contentOffset.x, page.contentOffset.y)
+            following = page.contentOffset.y >= farthest - 0.5
             request()
         }
         place()
         setNeedsDisplay()
+    }
+
+    private func lift(_ rows: Int) {
+        sheet.forget()
+        put(page.contentOffset.x, page.contentOffset.y - CGFloat(rows) * high)
     }
 
     private func put(_ x: CGFloat, _ y: CGFloat) {
@@ -484,16 +506,18 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
 
     private func settle() {
         let over = max(0, CGFloat(sheet.rows) * high - tall)
-        let seen = sheet.cursor.map { min(max(CGFloat($0.y + 1) * high - tall, 0), over) } ?? over
+        let seen = sunk ? over : sheet.cursor.map { min(max(CGFloat($0.y + 1) * high - tall, 0), over) } ?? over
         let x = CGFloat(sheet.cursor?.x ?? 0) * cell
         let left = min(max(page.contentOffset.x, min(widest, max(0, x + 2 * cell - wide))), min(widest, x))
-        put(left, CGFloat(sheet.history) * high + seen)
+        put(panned ? page.contentOffset.x : left, CGFloat(sheet.history) * high + seen)
         request()
     }
 
     private func follow() {
         if page.isDecelerating { page.setContentOffset(page.contentOffset, animated: false) }
         following = true
+        panned = false
+        sunk = false
         asked = 0
         settle()
         place()
@@ -501,20 +525,33 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
     }
 
     func scrollViewDidScroll(_ view: UIScrollView) {
-        if page.isDragging || page.isDecelerating { wander() }
+        if page.isDragging || page.isDecelerating { wander(last) }
+        last = page.contentOffset
         place()
         setNeedsDisplay()
     }
 
-    private func wander() {
-        following = page.contentOffset.y >= farthest - 0.5 && CGFloat(sheet.rows) * high <= tall
+    func scrollViewDidEndDragging(_ view: UIScrollView, willDecelerate: Bool) { if !willDecelerate { rest() } }
+
+    func scrollViewDidEndDecelerating(_ view: UIScrollView) { rest() }
+
+    private func rest() { DispatchQueue.main.async { [weak self] in self?.renew() } }
+
+    private func wander(_ before: CGPoint) {
+        let now = page.contentOffset
+        if now.x != before.x { panned = true }
+        if now.y != before.y {
+            following = now.y >= farthest - 0.5
+            sunk = following
+        }
         request()
     }
 
     override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
         guard direction == .up || direction == .down else { return false }
-        put(page.contentOffset.x, page.contentOffset.y + (direction == .up ? tall : -tall))
-        wander()
+        let before = page.contentOffset
+        put(before.x, before.y + (direction == .up ? tall : -tall))
+        wander(before)
         return true
     }
 
@@ -523,6 +560,7 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
         let back = min(max(Int(ceil((CGFloat(sheet.history) * high - top) / high - 0.01)), 0), sheet.history)
         guard back != asked else { return }
         asked = back
+        sent.insert(back)
         pane.scroll(back)
     }
 

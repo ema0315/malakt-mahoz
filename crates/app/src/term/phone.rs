@@ -11,8 +11,11 @@ use super::{Tab, Terms};
 const CELL: (u16, u16) = (8, 16);
 
 fn shown_on_pc(cx: &App) -> bool {
+    let shown = |session: &Entity<crate::ai::Session>| {
+        session.read(cx).shell_place != crate::ai::ShellPlace::Closed
+    };
     cx.try_global::<crate::ai::SharedSession>()
-        .is_some_and(|session| session.0.read(cx).shell_place != crate::ai::ShellPlace::Closed)
+        .is_some_and(|session| shown(&session.0) || shown(&crate::ai::shell_owner(cx)))
 }
 
 impl Terms {
@@ -40,7 +43,7 @@ impl Terms {
     pub(crate) fn phone_terminal(&self, id: u64) -> Result<(u64, Arc<Terminal>), String> {
         self.tab(id)
             .map(|tab| (tab.run, tab.terminal.clone()))
-            .ok_or_else(|| "このターミナルは閉じられました".to_owned())
+            .ok_or_else(|| crate::remote::CLOSED.to_owned())
     }
 
     pub(crate) fn fit_phone(&self, id: u64, size: (usize, usize), cx: &App) {

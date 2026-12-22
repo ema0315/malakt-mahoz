@@ -94,6 +94,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
         private set
     val drafts = Drafts(app.noBackupFilesDir)
     val talks = mutableStateMapOf<String, Talk>()
+    private val away = HashMap<String, Map<String, Talk>>()
     val arranging = mutableStateMapOf<String, String>()
     val answers = mutableStateListOf<Answer>()
     val sync = Sync(this)
@@ -340,7 +341,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
         layers.clear()
         locked = true
         awake = false
-        remote.rest(true)
+        remote.rest(false)
         sync.cancel()
     }
 
@@ -543,13 +544,16 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
         remote.forget()
         plan.stop()
         Main.stopHttp()
+        away[profile] = talks.filterValues { it.running }
         profile = key
         Look.path = path
         Art.forget()
         lockEnabled = prefs.getBoolean("lock.$key", false)
         locked = lockEnabled
+        awake = !locked
         hasAlerts = prefs.getBoolean("alerts.$key", false)
         talks.clear()
+        talks.putAll(away.remove(key).orEmpty().filterValues { it.running })
         arranging.clear()
         answers.clear()
         unsaved.clear()

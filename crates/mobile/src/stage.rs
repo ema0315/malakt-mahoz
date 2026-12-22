@@ -1,4 +1,4 @@
-use crate::link::host::{free_port, Config, Desk, Host, Joining, Line};
+use crate::link::host::{free_port, port_for, Config, Desk, Host, Joining, Line};
 use crate::link::{key_text, Key, Keys};
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
@@ -9,12 +9,21 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 const PAPER: u32 = 0x0f1115;
 const INK: u32 = 0xd4d7dd;
 const PROMPT: u32 = 0x7ee787;
+const KEPT: usize = 100;
+const PRINTED: usize = 5;
 
 struct Tab {
     name: String,
     lines: Vec<String>,
     typed: String,
     exited: bool,
+}
+
+impl Tab {
+    fn put(&mut self, lines: impl IntoIterator<Item = String>) {
+        self.lines.extend(lines);
+        self.lines.drain(..self.lines.len().saturating_sub(KEPT));
+    }
 }
 
 struct View {
@@ -55,7 +64,7 @@ pub fn run(what: &str) -> Result<Value> {
         let config = Config {
             keys: Keys::generate()?,
             name: "t4hz9wqm".into(),
-            port: free_port(loopback).context("ポートがありません")?,
+            port: free_port(port_for(""), loopback).context("ポートがありません")?,
         };
         *open = Some((Host::start(config, loopback, desk.clone())?, desk));
     }
@@ -75,6 +84,7 @@ pub fn run(what: &str) -> Result<Value> {
             room.locked = what == "lock";
             host.tell(&json!({"event": "locked", "locked": room.locked}));
         }
+        "print" => room.print(),
         _ => bail!("この操作はありません"),
     }
     Ok(json!({}))
@@ -140,19 +150,30 @@ impl Room {
         }));
     }
 
+    fn print(&mut self) {
+        let lines = || (1..=PRINTED).map(|n| n.to_string());
+        self.tabs.values_mut().for_each(|tab| tab.put(lines()));
+        for view in self.views.values_mut().filter(|view| view.back > 0) {
+            view.back += PRINTED;
+        }
+        for id in self.views.keys().copied().collect::<Vec<_>>() {
+            self.draw(id);
+        }
+    }
+
     fn enter(&mut self, id: u64) {
         let Some(tab) = self.tabs.get_mut(&id) else {
             return;
         };
         let line = std::mem::take(&mut tab.typed);
-        tab.lines.push(format!("$ {line}"));
+        tab.put([format!("$ {line}")]);
         match line.split_once(' ') {
-            Some(("seq", most)) => tab
-                .lines
-                .extend((1..=most.parse().unwrap_or(1)).map(|n: u32| n.to_string())),
+            Some(("seq", most)) => {
+                tab.put((1..=most.parse().unwrap_or(1)).map(|n: u32| n.to_string()))
+            }
             _ if line == "exit" => tab.exited = true,
             _ if line.is_empty() => {}
-            _ => tab.lines.push(format!("> {line}")),
+            _ => tab.put([format!("> {line}")]),
         }
         self.announce();
     }

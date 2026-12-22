@@ -174,7 +174,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
             } catch {
                 if error is CancellationError || Task.isCancelled { return }
                 fault = error.localizedDescription
-                if !done { lost() }
+                if !done, target == m.profile { lost() }
             }
         }
     }
@@ -190,9 +190,9 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
     }
 
     func decide(_ answer: String) {
-        guard asks != nil else { return }
+        guard let ask = asks?.int("id") else { return }
         asks = nil
-        m.run { [self] in _ = try await m.send(linked("decide", ["chat": id, "answer": answer])) }
+        m.run { [self] in _ = try await m.send(linked("decide", ["chat": id, "ask": ask, "answer": answer])) }
     }
 
     func choosePc(_ pc: String) {
@@ -256,9 +256,15 @@ extension Mobile {
         let own = self.bot(bot)?.selfID ?? bot
         let key = "\((window ?? self.window).key).\(own)"
         if let kept = talks[key] { return kept }
-        let made = Talk(self, own)
+        let made = left(own) ?? Talk(self, own)
         talks[key] = made
         return made
+    }
+
+    private func left(_ bot: String) -> Talk? {
+        let open = windows.map { "\($0.key).\(bot)" }
+        let at = talks.first { $0.value.bot == bot && $0.value.running && !open.contains($0.key) }?.key
+        return at.flatMap { talks.removeValue(forKey: $0) }
     }
 
     func openChat(_ bot: String, _ id: String = "", _ workspace: String = "") {

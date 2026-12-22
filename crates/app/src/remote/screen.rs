@@ -60,6 +60,7 @@ impl State {
 
 pub(super) struct Screen {
     pub run: u64,
+    pub size: Option<(usize, usize)>,
     state: Arc<State>,
     owner: Weak<Terminal>,
     watch: u64,
@@ -73,6 +74,7 @@ impl Screen {
         std::thread::spawn(move || pump(&shown, &weak, watch, &line, (id, run)));
         Self {
             run,
+            size: None,
             state,
             owner: Arc::downgrade(owner),
             watch,

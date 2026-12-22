@@ -80,10 +80,7 @@ pub fn tailnet(ip: IpAddr) -> bool {
 }
 
 fn tailnet_of(found: &[(String, IpAddr)]) -> Vec<IpAddr> {
-    let named = |name: &str| {
-        let name = name.to_ascii_lowercase();
-        name.contains("tailscale") || name.starts_with("utun")
-    };
+    let named = |name: &str| name.to_ascii_lowercase().contains("tailscale");
     let marked = |name: &str| {
         found
             .iter()
@@ -124,7 +121,9 @@ mod tests {
             at("wwan0", "100.80.3.9"),
             at("tailscale0", "100.101.7.4"),
             at("Tailscale", "100.64.0.2"),
+            at("utun4", "100.70.1.2"),
             at("utun5", "100.127.255.254"),
+            at("utun5", "fd7a:115c:a1e0::7c2:9"),
             at("ts", "100.90.1.1"),
             at("ts", "fd7a:115c:a1e0::9f2:1"),
             at("ts", "fe80::1"),
@@ -137,6 +136,7 @@ mod tests {
                 "100.90.1.1",
                 "100.101.7.4",
                 "100.127.255.254",
+                "fd7a:115c:a1e0::7c2:9",
                 "fd7a:115c:a1e0::9f2:1",
             ]
         );

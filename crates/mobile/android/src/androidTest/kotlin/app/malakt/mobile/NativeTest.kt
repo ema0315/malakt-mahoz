@@ -17,6 +17,7 @@ import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.view.inspector.WindowInspector
 import android.webkit.WebView
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.SemanticsActions
@@ -692,16 +693,23 @@ open class NativeTest {
 
     private fun stage(what: String) = ask(link("stage", "do" to what))
 
+    private fun paste() {
+        val code = stage("code").text("code")
+        on { copy(code, "") }
+        tap("pc-paste")
+        await("pc-digits")
+    }
+
     private fun addPc() {
         runner.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.CAMERA)
         open("Remote", "pcs")
         tap("pc-add")
         await("scanner")
-        val code = stage("code").text("code")
-        on { copy(code, "") }
-        tap("pc-paste")
-        await("pc-digits")
+        paste()
         capture("pc-digits")
+        tap("pc-stop")
+        await("pc-retry")
+        paste()
         stage("allow")
         await("pc-state")
         until { ui.onAllNodesWithTag("pc-state", true).fetchSemanticsNodes().any { "接続中" in it.config[SemanticsProperties.Text].joinToString() } }
@@ -714,6 +722,12 @@ open class NativeTest {
         fun find(view: View): View? = if (view.onCheckIsTextEditor() && view.javaClass.name.endsWith("GridView")) view
         else (view as? ViewGroup)?.let { group -> (0 until group.childCount).firstNotNullOfOrNull { find(group.getChildAt(it)) } }
         return WindowInspector.getGlobalWindowViews().firstNotNullOf(::find)
+    }
+
+    private fun pictureOfPc(): Bitmap {
+        ui.waitForIdle()
+        val at = ui.onNodeWithTag("pc-screen").fetchSemanticsNode().boundsInRoot
+        return Bitmap.createBitmap(screenshot(), at.left.toInt(), at.top.toInt(), at.width.toInt(), at.height.toInt())
     }
 
     @Test fun aPcIsAddedAndItsTerminalIsUsed() {
@@ -750,8 +764,28 @@ open class NativeTest {
         assertNotEquals(PAPER.toArgb(), screenshot().getPixel(tabs.left.toInt(), tabs.top.toInt()))
         ui.runOnUiThread { pane.type("seq 90\n") }
         until { "90" in pane.sheet.text().lines() }
+        ui.onNodeWithTag("pc-screen").performTouchInput {
+            down(Offset(centerX, height * .2f))
+            repeat(10) { moveBy(Offset(0f, height * .05f)) }
+            cancel()
+        }
+        var last = 0
+        until {
+            Thread.sleep(300)
+            val still = pane.sheet.back == last
+            last = pane.sheet.back
+            still && last > 0
+        }
+        assertFalse("90" in pane.sheet.text().lines())
+        repeat(3) {
+            val (back, seen) = pane.sheet.back to pictureOfPc()
+            stage("print")
+            until { pane.sheet.back == back + 5 }
+            assertTrue(seen.sameAs(pictureOfPc()))
+        }
+        val back = pane.sheet.back
         ui.onNodeWithTag("pc-screen").performTouchInput { swipeDown() }
-        until { pane.sheet.back > 0 && "90" !in pane.sheet.text().lines() }
+        until { pane.sheet.back > back }
         tap("key:ctrl")
         ui.runOnUiThread { pane.type("c") }
         until { pane.sheet.back == 0 && "$ ^C" in pane.sheet.text().lines() }
@@ -761,8 +795,9 @@ open class NativeTest {
         until { !pane.exited }
         stage("lock")
         await("pc-waiting")
+        until { pane.sheet.text().isEmpty() }
         stage("unlock")
-        until { !shown("pc-waiting") }
+        until { !shown("pc-waiting") && "$" in pane.sheet.text() }
         tap("terminal-menu")
         tap("menu:ターミナルを終了")
         tap("confirm")
@@ -794,6 +829,20 @@ open class NativeTest {
         tap("送信")
         await("pc-ask")
         capture("pc-ask")
+        on {
+            addWindow()
+            closeWindow(0)
+        }
+        assertFalse(shown("pc-ask"))
+        on { openChat(bot) }
+        await("pc-ask")
+        assertSame(talk, m.talk(bot))
+        on { addProfile() }
+        assertTrue(m.talks.isEmpty())
+        on { selectProfile(mine) }
+        on { openChat(bot) }
+        await("pc-ask")
+        assertSame(talk, m.talk(bot))
         tap("pc-allow")
         until { talk.steps.any { it.text("s") == "done" } && talk.asks != null }
         capture("pc-steps")

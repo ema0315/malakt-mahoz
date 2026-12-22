@@ -1,4 +1,4 @@
-use malakt_mobile::link::host::{free_port, Config, Desk, Host, Joining, Line};
+use malakt_mobile::link::host::{free_port, port_for, Config, Desk, Host, Joining, Line};
 use malakt_mobile::link::{join, Code, Guest, Join, Key, Keys, Said};
 use serde_json::{json, Value};
 use std::net::IpAddr;
@@ -82,7 +82,7 @@ fn pc() -> Pc {
         Config {
             keys: keys.clone(),
             name: "q7xk2mvp".into(),
-            port: free_port(loopback).unwrap(),
+            port: free_port(port_for(""), loopback).unwrap(),
         },
         loopback,
         Arc::new(Front {

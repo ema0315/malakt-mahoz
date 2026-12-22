@@ -63,7 +63,7 @@ func linked(_ what: String, _ entries: [String: Any?] = [:]) -> Record { json(en
             let rows = news.rows("terminals")
             if line(shells) != line(news.rows("shells")) { shells = news.rows("shells") }
             if shell != news.text("shell") { shell = news.text("shell") }
-            if terminals == nil || line(terminals ?? []) != line(rows) { terminals = rows }
+            if !locked, terminals == nil || line(terminals ?? []) != line(rows) { terminals = rows }
         }
         heard()
     }
@@ -283,7 +283,7 @@ extension Mobile {
     @Published private(set) var digits = ""
     @Published private(set) var fault = ""
     @Published private(set) var busy = false
-    private(set) var tried = ""
+    @Published private(set) var tried = ""
     private var turn = 0
 
     init(_ m: Mobile, close: @escaping () -> Void) {
@@ -374,7 +374,7 @@ private struct AddPc: View {
 
     @ViewBuilder private var scanning: some View {
         CodeScanner { join.scan($0) }
-        if !join.fault.isEmpty {
+        if !join.tried.isEmpty {
             HStack(spacing: s(2)) {
                 Txt(join.fault, color: C.danger).wide().accessibilityIdentifier("fault")
                 Btn("再試行", "refresh-cw", size: .s, tag: "pc-retry") { join.start(join.tried) }

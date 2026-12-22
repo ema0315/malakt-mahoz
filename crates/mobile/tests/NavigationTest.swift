@@ -544,12 +544,18 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     private func pcs() async throws {
         m.settings("Remote")
         await tap("pc-add")
-        UIPasteboard.general.string = try await stage("code").text("code")
         await capture("pc-add")
+        UIPasteboard.general.string = try await stage("code").text("code")
         await tap("pc-paste")
         await seek("pc-stop")
         await pause(1.5)
         await capture("pc-digits")
+        await tap("pc-stop")
+        await seek("pc-retry")
+        UIPasteboard.general.string = try await stage("code").text("code")
+        await tap("pc-paste")
+        await seek("pc-stop")
+        await pause(1.5)
         await wait("approval on the PC") { (try? await stage("allow")) != nil }
         await wait("added PC") { m.remote.pcs.map { $0.text("name") } == ["t4hz9wqm"] && button("pc-stop") == nil }
         check(try !m.connections.linkKey().isEmpty, "saved key")
@@ -586,6 +592,13 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("long answer") { rows().contains("90") }
         check(grid.accessibilityScroll(.down), "scrolled screen")
         await wait("past lines") { pane.sheet.back > 0 && !rows().contains("90") }
+        func picture() -> Data { UIGraphicsImageRenderer(bounds: grid.bounds).pngData { _ in grid.draw(grid.bounds) } }
+        for _ in 0..<3 {
+            let (back, seen) = (pane.sheet.back, picture())
+            _ = try await stage("print")
+            await wait("new lines below") { pane.sheet.back == back + 5 }
+            check(seen == picture(), "lines that stay in place")
+        }
         await tap("key:ctrl")
         pane.type("c")
         await wait("key with Ctrl") { pane.sheet.back == 0 && rows().contains("$ ^C") && !pane.ctrl }
@@ -594,9 +607,10 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("restarted terminal") { !pane.exited && rows() == ["$"] }
         _ = try await stage("lock")
         await wait("locked PC") { pane.link.locked }
+        await wait("lines of the locked PC") { pane.sheet.text().isEmpty }
         await capture("pc-locked")
         _ = try await stage("unlock")
-        await wait("unlocked PC") { pane.link.ready }
+        await wait("unlocked PC") { pane.link.ready && rows() == ["$"] }
         await tap("terminal-menu")
         await tap("menu:ターミナルを終了")
         await tap("confirm")
@@ -618,6 +632,17 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("送信")
         await seek("pc-allow", 120)
         await capture("pc-ask")
+        m.addWindow()
+        m.closeWindow(0)
+        m.openChat(own)
+        check(m.talk(own) === talk, "answer in a tab that was closed")
+        await seek("pc-allow")
+        try await m.change("w6jt3p", "r5mt28")
+        check(m.talks.isEmpty, "answers of another profile")
+        try await m.change(key, m.profiles[key] ?? "")
+        m.openChat(own)
+        check(m.talk(own) === talk, "answer in a profile that was left")
+        await seek("pc-allow")
         await tap("pc-allow")
         await wait("next command", 120) { talk.steps.contains { $0.text("s") == "done" } && talk.asks != nil }
         await capture("pc-steps")

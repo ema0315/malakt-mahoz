@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlinx.coroutines.CancellationException
@@ -84,6 +85,8 @@ class Sheet {
         history = 0
         stamp++
     }
+
+    fun forget() = passed.clear()
 
     fun take(news: JSONObject) {
         val first = history - back
@@ -258,8 +261,14 @@ private class GridView(context: Context, private val pane: Far, private val menu
     private var top = 0f
     private var left = 0f
     private var following = true
+    private var panned = false
+    private var sunk = false
     private var asked = 0
+    private val sent = HashSet<Int>()
+    private var shown = 0
     private var past = 0
+    private var drift = 0f
+    private var across = false
     private var composing = ""
     private val scroller = OverScroller(context)
     private val ink = INK.toArgb()
@@ -291,12 +300,14 @@ private class GridView(context: Context, private val pane: Far, private val menu
 
         override fun onScroll(first: MotionEvent?, now: MotionEvent, x: Float, y: Float): Boolean {
             parent.requestDisallowInterceptTouchEvent(true)
-            move(left + x, top + y)
+            if (abs(x) > abs(y)) wander(left + x, top) else wander(left, top + y)
             return true
         }
 
         override fun onFling(first: MotionEvent?, now: MotionEvent, x: Float, y: Float): Boolean {
-            scroller.fling(left.toInt(), top.toInt(), -x.toInt(), -y.toInt(), 0, widest.toInt(), 0, ceil(farthest).toInt())
+            across = abs(x) > abs(y)
+            drift = 0f
+            scroller.fling(left.toInt(), top.toInt(), if (across) -x.toInt() else 0, if (across) 0 else -y.toInt(), 0, widest.toInt(), 0, ceil(farthest).toInt())
             postInvalidateOnAnimation()
             return true
         }
@@ -331,28 +342,41 @@ private class GridView(context: Context, private val pane: Far, private val menu
     }
 
     fun renew() {
-        if (sheet.history != past) {
-            past = sheet.history
-            asked = sheet.back
-        }
+        val back = sheet.back
+        val from = if (abs(back - asked) <= abs(back - shown)) asked else shown
+        val grown = sheet.history - past
+        val lost = if (back in sent) 0 else back - from - grown
+        if (from > 0 && grown >= 0 && lost > 0) lift(lost)
+        if (grown != 0 || from > 0 && lost > 0 || back == 0 && shown > 0) asked = back
+        if (back == asked) sent.clear()
+        past = sheet.history
+        shown = back
         if (following) settle() else move(left, top)
         invalidate()
+    }
+
+    private fun lift(rows: Int) {
+        top -= rows * high
+        drift -= rows * high
+        sheet.forget()
     }
 
     private fun settle() {
         if (width == 0 || height == 0) return
         val at = sheet.cursor
         val over = maxOf(0f, sheet.rows * high - tall)
-        val seen = if (at == null) over else ((at.y + 1) * high - tall).coerceIn(0f, over)
+        val seen = if (at == null || sunk) over else ((at.y + 1) * high - tall).coerceIn(0f, over)
         top = sheet.history * high + seen
         val x = (at?.x ?: 0) * cell
-        left = left.coerceIn(minOf(widest, maxOf(0f, x + 2 * cell - wide)), minOf(widest, x))
+        left = if (panned) left.coerceIn(0f, widest) else left.coerceIn(minOf(widest, maxOf(0f, x + 2 * cell - wide)), minOf(widest, x))
         request()
     }
 
     private fun follow() {
         scroller.forceFinished(true)
         following = true
+        panned = false
+        sunk = false
         asked = 0
         settle()
         invalidate()
@@ -361,21 +385,30 @@ private class GridView(context: Context, private val pane: Far, private val menu
     private fun move(x: Float, y: Float) {
         left = x.coerceIn(0f, widest)
         top = y.coerceIn(0f, farthest)
-        following = top >= farthest - .5f && sheet.rows * high <= tall
+        following = top >= farthest - .5f
         request()
         invalidate()
+    }
+
+    private fun wander(x: Float, y: Float) {
+        val before = top
+        val followed = following
+        if (x != left) panned = true
+        move(x, y)
+        if (top == before) following = followed else sunk = following
     }
 
     private fun request() {
         val back = ceil((sheet.history * high - top) / high - .01f).toInt().coerceIn(0, sheet.history)
         if (back == asked) return
         asked = back
+        sent += back
         pane.scroll(back)
     }
 
     override fun computeScroll() {
         if (!scroller.computeScrollOffset()) return
-        move(scroller.currX.toFloat(), scroller.currY.toFloat())
+        if (across) wander(scroller.currX.toFloat(), top) else wander(left, scroller.currY + drift)
         postInvalidateOnAnimation()
     }
 
@@ -537,6 +570,7 @@ fun FarView(m: Mobile, pane: Far, menu: (Rect) -> Unit, modifier: Modifier) {
     val side = with(density) { u(12).toPx() }
     LaunchedEffect(pane, pane.terminal) { pane.follow() }
     LaunchedEffect(pane, link.terminals) { pane.check() }
+    LaunchedEffect(pane, link.locked) { if (link.locked) pane.sheet.wipe() }
     LaunchedEffect(pane, link.ready, pane.terminal) { if (link.ready && pane.terminal == null && !pane.gone && pane.fault.isEmpty()) pane.open() }
     LaunchedEffect(pane, pane.grid) {
         delay(120)

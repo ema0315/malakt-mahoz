@@ -270,10 +270,24 @@ impl Sender {
 
 impl Receiver {
     pub fn receive(&mut self) -> Result<Vec<u8>> {
+        self.read(None)
+    }
+
+    pub fn receive_soon(&mut self) -> Result<Vec<u8>> {
+        self.read(Some(Instant::now() + SHAKE))
+    }
+
+    fn read(&mut self, until: Option<Instant>) -> Result<Vec<u8>> {
         let mut all = Vec::new();
         let mut plain = vec![0; FRAME];
         loop {
-            let got = frame(&mut self.stream, FRAME)?;
+            let got = match until {
+                Some(at) => {
+                    let stream = &self.stream;
+                    frame(&mut Until { stream, at }, FRAME)?
+                }
+                None => frame(&mut self.stream, FRAME)?,
+            };
             let len = self.state.read_message(self.nonce, &got, &mut plain)?;
             self.nonce += 1;
             let (last, part) = plain[..len].split_first().context("接続の形が違います")?;

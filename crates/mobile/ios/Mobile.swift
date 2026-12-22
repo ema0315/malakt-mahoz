@@ -51,6 +51,7 @@ private let earlierKeys: [String: String] = [
     @Published private(set) var shell = Record()
     @Published private(set) var base = Record()
     var talks: [String: Talk] = [:]
+    private var away: [String: [String: Talk]] = [:]
     @Published var arranging: [String: String] = [:]
     @Published var answers: [Answer] = []
     @Published var lists: [String: Listed] = [:]
@@ -296,7 +297,7 @@ private let earlierKeys: [String: String] = [
         stage?.rootViewController?.presentedViewController?.dismiss(animated: false)
         locked = true
         awake = false
-        remote.rest(true)
+        remote.rest(false)
         sync.cancel()
         dismissKeyboard()
     }
@@ -528,14 +529,16 @@ private let earlierKeys: [String: String] = [
         remote.forget()
         plan.stop()
         Rust.stopHttp()
+        away[profile] = talks.filter { $0.value.running }
         profile = key
         Look.path = path
         Art.forget()
         Pictures.forget()
         lockEnabled = prefs.bool(forKey: "lock.\(key)")
         locked = lockEnabled
+        awake = !locked
         hasAlerts = prefs.bool(forKey: "alerts.\(key)")
-        talks = [:]
+        talks = (away.removeValue(forKey: key) ?? [:]).filter { $0.value.running }
         arranging = [:]
         answers = []
         unsaved = [:]

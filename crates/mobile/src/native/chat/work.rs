@@ -1,7 +1,7 @@
 use crate::pc;
 use anyhow::{ensure, Context, Result};
 use malakt_ai::tools::{RUN_SHELL, TERMINAL};
-use malakt_core::{bots::AiBot, lock, now_ms, Store};
+use malakt_core::{bots::AiBot, lock, now_ms, view, Store};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,11 +27,12 @@ pub(crate) enum Answer {
 #[derive(Default)]
 struct Work {
     revision: u64,
+    turn: u64,
     running: bool,
     steps: Vec<Value>,
     asks: Value,
     answer: Option<Answer>,
-    always: BTreeSet<String>,
+    always: BTreeSet<(String, String)>,
 }
 
 static WORKS: Mutex<BTreeMap<String, Work>> = Mutex::new(BTreeMap::new());
@@ -79,30 +80,45 @@ pub(crate) fn watch(chat: &str, after: u64) -> Value {
     }
 }
 
-pub(crate) fn decide(chat: &str, answer: Answer) -> Result<()> {
+pub(crate) fn decide(chat: &str, ask: u64, answer: Answer) -> Result<()> {
     change(chat, |work| {
-        ensure!(!work.asks.is_null(), "確認は終わっています");
+        ensure!(work.asks["id"] == ask, "確認は終わっています");
+        work.asks = Value::Null;
         work.answer = Some(answer);
         Ok(())
     })
 }
 
 pub(crate) fn busy() -> bool {
-    works().values().any(|work| work.running)
+    works()
+        .values()
+        .any(|work| work.running && work.asks.is_null())
+}
+
+pub(super) fn steps_run(chat: &str) -> bool {
+    works()
+        .get(chat)
+        .is_some_and(|work| work.running && !work.steps.is_empty())
 }
 
 pub(super) struct Runner {
-    chat: String,
+    turn: super::Turn,
     pc: pc::Pc,
     secret: String,
     bot: (String, String),
     auto: bool,
     attended: bool,
+    pub routine: Option<(String, String)>,
     pub items: Vec<Value>,
 }
 
 impl Runner {
-    pub fn new(s: &Store, chat: &str, bot: &AiBot, values: &super::Values) -> Result<Option<Self>> {
+    pub fn new(
+        s: &Store,
+        turn: &super::Turn,
+        bot: &AiBot,
+        values: &super::Values,
+    ) -> Result<Option<Self>> {
         let text = |key: &str| values.get(key).map(String::as_str).unwrap_or_default();
         let (id, secret) = (text("pc"), text("pcSecret"));
         if id.is_empty() || secret.is_empty() {
@@ -111,19 +127,21 @@ impl Runner {
         let Some(pc) = pc::saved(s)?.into_iter().find(|pc| pc.id == id) else {
             return Ok(None);
         };
-        change(chat, |work| {
+        change(&turn.chat, |work| {
+            work.turn = turn.number;
             work.running = true;
             work.steps.clear();
             work.asks = Value::Null;
             work.answer = None;
         });
         Ok(Some(Self {
-            chat: chat.to_owned(),
+            turn: turn.clone(),
             pc,
             secret: secret.to_owned(),
             bot: (bot.id.clone(), bot.name.clone()),
             auto: s.setting("ai.auto_run")?.as_deref() == Some("1"),
             attended: text("unattended") != "true",
+            routine: None,
             items: Vec::new(),
         }))
     }
@@ -140,8 +158,21 @@ impl Runner {
         )
     }
 
-    fn going(&self) -> bool {
-        !super::stopped().contains(&self.chat)
+    fn change<T: Default>(&self, made: impl FnOnce(&mut Work) -> T) -> T {
+        change(&self.turn.chat, |work| {
+            if work.turn == self.turn.number {
+                made(work)
+            } else {
+                T::default()
+            }
+        })
+    }
+
+    fn claim(&mut self, s: &mut Store) -> Result<()> {
+        if let Some((id, due)) = self.routine.take() {
+            lock::write_while_unlocked(s, |s| s.finish_due_routine(&id, &due, &view::now()))?;
+        }
+        Ok(())
     }
 
     fn needs_confirmation(name: &str, args: &Value) -> bool {
@@ -155,43 +186,46 @@ impl Runner {
         if !self.attended {
             return Err(UNATTENDED.into());
         }
-        let asked = change(&self.chat, |work| {
-            let asks = !work.always.contains(name);
-            if asks {
+        let always = (self.pc.id.clone(), name.to_owned());
+        let open = self.change(|work| {
+            let open = work.always.contains(&always);
+            if !open {
+                let id = work.revision;
                 work.answer = None;
-                work.asks = json!({"tool": name, "text": words(name, args), "pc": self.pc.name});
+                work.asks =
+                    json!({"id": id, "tool": name, "text": words(name, args), "pc": self.pc.name});
             }
-            asks
+            open
         });
-        if !asked {
+        if open {
             return Ok(true);
         }
         let mut works = works();
         let answer = loop {
-            let work = works.entry(self.chat.clone()).or_default();
+            if !self.turn.going() {
+                break Answer::Deny;
+            }
+            let work = works.entry(self.turn.chat.clone()).or_default();
             if let Some(answer) = work.answer.take() {
                 break answer;
-            }
-            if !self.going() {
-                break Answer::Deny;
             }
             works = paused(works, STEP);
         };
         drop(works);
-        change(&self.chat, |work| {
+        self.change(|work| {
             work.asks = Value::Null;
             if answer == Answer::Always {
-                work.always.insert(name.to_owned());
+                work.always.insert(always);
             }
         });
         Ok(answer != Answer::Deny)
     }
 
-    pub fn run(&mut self, s: &Store, name: &str, args: &Value) -> Result<Value> {
+    pub fn run(&mut self, s: &mut Store, name: &str, args: &Value) -> Result<Value> {
         let text = said(name, args);
         let row =
             |state: &str, why: Option<&str>| json!({"k": "tool", "t": text, "s": state, "d": why});
-        let at = change(&self.chat, |work| {
+        let at = self.change(|work| {
             work.steps.push(row("running", None));
             work.steps.len() - 1
         });
@@ -199,13 +233,14 @@ impl Runner {
             Ok(true) => {
                 let open = lock::allows_outside(s, now_ms() / 1000)?;
                 ensure!(open, "ロック中です");
+                self.claim(s)?;
                 let caller = pc::Caller {
                     pc: &self.pc,
                     secret: &self.secret,
                     bot: &self.bot.0,
                     name: &self.bot.1,
                 };
-                pc::tool(&caller, name, args, &|| self.going()).map_err(|e| e.to_string())
+                pc::tool(&caller, name, args, &|| self.turn.going()).map_err(|e| e.to_string())
             }
             Ok(false) => Err(DENIED.to_owned()),
             Err(why) => Err(why),
@@ -215,20 +250,20 @@ impl Runner {
             Err(why) if why == DENIED => row("denied", None),
             Err(why) => row("failed", Some(why)),
         };
-        change(&self.chat, |work| {
+        self.change(|work| {
             if let Some(step) = work.steps.get_mut(at) {
                 *step = item.clone();
             }
         });
         self.items.push(item);
-        ensure!(self.going(), "止めました");
+        self.turn.check()?;
         Ok(done.unwrap_or_else(|why| json!({ "error": why })))
     }
 }
 
 impl Drop for Runner {
     fn drop(&mut self) {
-        change(&self.chat, |work| {
+        self.change(|work| {
             work.running = false;
             work.asks = Value::Null;
         });
@@ -236,20 +271,42 @@ impl Drop for Runner {
     }
 }
 
+fn visible(text: &str) -> String {
+    let hides = |c: char| {
+        (c.is_control() && !matches!(c, '\n' | '\t'))
+            || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
+    };
+    text.chars().fold(String::new(), |mut shown, c| {
+        if hides(c) {
+            shown.push_str(&format!("\\u{:04x}", u32::from(c)));
+        } else {
+            shown.push(c);
+        }
+        shown
+    })
+}
+
 fn words(name: &str, args: &Value) -> String {
-    let text = |key: &str| args[key].as_str().unwrap_or_default().trim();
-    if name == RUN_SHELL {
-        let dir = Some(text("dir")).filter(|dir| !dir.is_empty());
-        let command = text("command");
-        return match dir {
-            Some(dir) => format!("{command}\n（{dir}）"),
-            None => command.to_owned(),
-        };
-    }
-    said(name, args)
+    visible(&match name {
+        RUN_SHELL => command_words(args),
+        _ => told(name, args),
+    })
 }
 
 fn said(name: &str, args: &Value) -> String {
+    visible(&told(name, args))
+}
+
+fn command_words(args: &Value) -> String {
+    let text = |key: &str| args[key].as_str().unwrap_or_default().trim();
+    let command = text("command");
+    match text("dir") {
+        "" => command.to_owned(),
+        dir => format!("{command}\n（{dir}）"),
+    }
+}
+
+fn told(name: &str, args: &Value) -> String {
     let text = |key: &str| Some(args[key].as_str()?.trim()).filter(|text| !text.is_empty());
     if name == RUN_SHELL {
         return format!("コマンドを実行: {}", text("command").unwrap_or_default());
@@ -317,12 +374,11 @@ pub(super) fn make_room(messages: &mut [Value]) {
 pub(super) fn choice(s: &Store, bot: &str) -> Result<(Vec<Value>, String)> {
     let pcs = pc::saved(s)?;
     let kept = s.setting(&slot(bot))?;
-    let first = || pcs.first().map(|pc| pc.id.clone()).unwrap_or_default();
     let chosen = match kept {
-        Some(id) if id == OFF => String::new(),
-        Some(id) if pcs.iter().any(|pc| pc.id == id) => id,
-        _ => first(),
+        Some(id) => pcs.iter().find(|pc| pc.id == id),
+        None => pcs.first(),
     };
+    let chosen = chosen.map(|pc| pc.id.clone()).unwrap_or_default();
     let rows = pcs.iter().map(|pc| json!({"id": pc.id, "name": pc.name}));
     Ok((rows.collect(), chosen))
 }
@@ -349,74 +405,27 @@ pub(crate) fn choose(s: &mut Store, bot: &str, id: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::link::host::{free_port, Config, Desk, Host, Joining, Line};
-    use crate::link::{key_text, Key, Keys};
+    use crate::link::Keys;
     use crate::native::{chat, Values};
-    use std::net::IpAddr;
-    use std::sync::Arc;
-
-    #[derive(Default)]
-    struct Front {
-        ran: Mutex<Vec<Value>>,
-    }
-
-    impl Desk for Front {
-        fn device(&self, _: &Key) -> Option<String> {
-            Some("h3n07f".into())
-        }
-
-        fn joining(&self, _: Joining) {}
-
-        fn opened(&self, _: &Line) {}
-
-        fn asked(&self, line: &Line, ask: Value) {
-            if ask["do"] == "tool" {
-                self.ran.lock().unwrap().push(ask.clone());
-            }
-            line.answer(
-                &ask,
-                Ok(match ask["name"].as_str() {
-                    Some(RUN_SHELL) => json!({"code": 0, "output": "名前はまだ無い。"}),
-                    Some(_) => json!("{\"id\":4}"),
-                    None => json!({"terminals": [], "shells": [], "locked": false}),
-                }),
-            );
-        }
-
-        fn closed(&self, _: &Line) {}
-
-        fn changed(&self) {}
-    }
+    use crate::pc::desk::{alone, until, Far};
+    use std::sync::atomic::Ordering;
 
     struct Room {
         s: Store,
         bot: String,
         values: Values,
-        front: Arc<Front>,
-        _host: Host,
-        _dir: tempfile::TempDir,
+        far: Far,
+        dir: tempfile::TempDir,
+        _one: MutexGuard<'static, ()>,
     }
 
     fn room() -> Room {
-        static PICKING: Mutex<()> = Mutex::new(());
-        let _one = PICKING.lock().unwrap_or_else(PoisonError::into_inner);
-        let here = || vec![IpAddr::from([127, 0, 0, 1])];
-        let keys = Keys::generate().unwrap();
-        let front = Arc::new(Front::default());
-        let port = free_port(here).unwrap();
-        let config = Config {
-            keys: keys.clone(),
-            name: "p7a2b4".into(),
-            port,
-        };
-        let host = Host::start(config, here, front.clone()).unwrap();
+        let one = alone();
+        let far = Far::start("p7a2b4");
         let dir = tempfile::tempdir().unwrap();
         let mut s = Store::open(dir.path().join("x6r82k")).unwrap();
         let bot = s.create_ai_bot("t6wy8k", "").unwrap().id;
-        let id = key_text(&keys.public);
-        let saved = json!([{"id": id, "name": "p7a2b4", "port": port,
-            "addresses": here(), "added": 1}]);
-        s.set_setting("mobile.pcs", Some(&saved.to_string()))
+        s.set_setting("mobile.pcs", Some(&json!([far.row()]).to_string()))
             .unwrap();
         let mut values = Values::new();
         values.insert("pcSecret".into(), Keys::generate().unwrap().text());
@@ -426,9 +435,9 @@ mod tests {
             s,
             bot,
             values,
-            front,
-            _host: host,
-            _dir: dir,
+            far,
+            dir,
+            _one: one,
         }
     }
 
@@ -453,7 +462,11 @@ mod tests {
         }
 
         fn ran(&self) -> Vec<Value> {
-            self.front.ran.lock().unwrap().clone()
+            self.far.ran()
+        }
+
+        fn again(&self) -> Store {
+            Store::open(self.dir.path().join("x6r82k")).unwrap()
         }
     }
 
@@ -466,7 +479,8 @@ mod tests {
                 after = seen["revision"].as_u64().unwrap();
                 if !seen["asks"].is_null() {
                     asked.push(seen["asks"].clone());
-                    decide(chat, *answer).unwrap();
+                    let ask = seen["asks"]["id"].as_u64().unwrap();
+                    decide(chat, ask, *answer).unwrap();
                     after += 1;
                     break;
                 }
@@ -583,6 +597,198 @@ mod tests {
         user.join().unwrap();
         assert!(room.ran().is_empty());
         assert_eq!(chat["history"][2]["t"], "止めました");
+    }
+
+    #[test]
+    fn a_new_message_ends_the_reply_before_it() {
+        let mut room = room();
+        room.s.set_setting("ai.auto_run", Some("1")).unwrap();
+        let original = chat::open(&room.s, &room.bot, None, None, None).unwrap();
+        let mut values: Values = serde_json::from_value(original["values"].clone()).unwrap();
+        values.extend(room.values.clone());
+        let mut again = room.again();
+        let mut next = None;
+        let ended = chat::respond(&mut room.s, original.clone(), values.clone(), |_, _| {
+            chat::stop(original["id"].as_str().unwrap());
+            let answered = chat::respond(&mut again, original.clone(), values.clone(), |_, _| {
+                Ok("名前はまだ無い。".into())
+            });
+            next = Some(answered.unwrap());
+            Ok(shell("git status").to_string())
+        });
+        assert_eq!(ended.unwrap_err().to_string(), "止めました");
+        assert!(room.ran().is_empty());
+        assert_eq!(next.unwrap()["history"][1]["t"], "名前はまだ無い。");
+    }
+
+    #[test]
+    fn an_answer_is_taken_only_by_the_question_it_was_given_to() {
+        let mut room = room();
+        let original = chat::open(&room.s, &room.bot, None, None, None).unwrap();
+        let id = original["id"].as_str().unwrap().to_owned();
+        let user = std::thread::spawn(move || {
+            let first = answers(&id, &[Answer::Deny])[0]["id"].as_u64().unwrap();
+            until("次の確認", || !watch(&id, 0)["asks"].is_null());
+            assert!(decide(&id, first, Answer::Allow).is_err());
+            answers(&id, &[Answer::Allow]);
+        });
+        let replies = [shell("git status"), shell("git log"), json!("ok")];
+        room.say_in(original, &replies, &mut Vec::new());
+        user.join().unwrap();
+        let ran = room.ran();
+        assert_eq!(ran.len(), 1);
+        assert_eq!(ran[0]["args"]["command"], "git log");
+    }
+
+    #[test]
+    fn a_command_always_allowed_on_one_pc_is_asked_on_another() {
+        let mut room = room();
+        let other = Far::start("n5c8vr");
+        let both = json!([room.far.row(), other.row()]).to_string();
+        room.s.set_setting("mobile.pcs", Some(&both)).unwrap();
+        let mut original = chat::open(&room.s, &room.bot, None, None, None).unwrap();
+        let id = original["id"].as_str().unwrap().to_owned();
+        for far in [&room.far.id.clone(), &other.id] {
+            choose(&mut room.s, &room.bot, far).unwrap();
+            original = chat::open(&room.s, &room.bot, Some(id.clone()), None, None).unwrap();
+            assert_eq!(original["values"]["pc"], far.as_str());
+            let user = std::thread::spawn({
+                let id = id.clone();
+                move || answers(&id, &[Answer::Always])
+            });
+            let replies = [shell("git status"), shell("git log"), json!("ok")];
+            room.say_in(original, &replies, &mut Vec::new());
+            assert_eq!(user.join().unwrap()[0]["text"], "git status");
+        }
+        assert_eq!((room.ran().len(), other.ran().len()), (2, 2));
+    }
+
+    #[test]
+    fn a_stop_reaches_the_pc_even_if_it_was_away() {
+        for away in [false, true] {
+            let mut room = room();
+            room.s.set_setting("ai.auto_run", Some("1")).unwrap();
+            room.far.front.hold.store(true, Ordering::SeqCst);
+            let front = room.far.front.clone();
+            pc::Now::Rest { now: false }.run().unwrap();
+            let original = chat::open(&room.s, &room.bot, None, None, None).unwrap();
+            let id = original["id"].as_str().unwrap().to_owned();
+            let mut far = std::mem::replace(&mut room.far, Far::start("n5c8vr"));
+            let user = std::thread::spawn(move || {
+                until("コマンドが届く", || !far.ran().is_empty());
+                if away {
+                    far.closes();
+                }
+                chat::stop(&id);
+                if away {
+                    std::thread::sleep(Duration::from_millis(300));
+                    far.opens();
+                }
+                far
+            });
+            let chat = room.say_in(original, &[shell("git status")], &mut Vec::new());
+            let _far = user.join().unwrap();
+            assert_eq!(chat["history"][1]["d"], "止めました");
+            assert_eq!(chat["history"][2]["t"], "止めました");
+            let ran = front.ran.lock().unwrap().clone();
+            assert_eq!(ran.len(), 1);
+            assert_eq!(front.stops.lock().unwrap()[0], ran[0]["call"]);
+        }
+    }
+
+    #[test]
+    fn a_command_cut_off_from_the_phone_is_asked_for_again_and_not_as_a_new_one() {
+        for resting in [false, true] {
+            let mut room = room();
+            room.s.set_setting("ai.auto_run", Some("1")).unwrap();
+            room.far.front.hold.store(true, Ordering::SeqCst);
+            let far = std::mem::replace(&mut room.far, Far::start("n5c8vr"));
+            let user = std::thread::spawn(move || {
+                until("コマンドが届く", || !far.ran().is_empty());
+                far.front.hold.store(false, Ordering::SeqCst);
+                if resting {
+                    pc::Now::Rest { now: true }.run().unwrap();
+                } else {
+                    far.cuts();
+                }
+                far
+            });
+            let chat = room.say(&[shell("git status"), json!("ok")], &mut Vec::new());
+            let ran = user.join().unwrap().ran();
+            assert_eq!(chat["history"][1]["s"], "done");
+            assert_eq!(ran.len(), 2);
+            assert_eq!(ran[0]["again"], Value::Null);
+            assert_eq!(ran[1]["again"], true);
+            assert_eq!(ran[0]["call"], ran[1]["call"]);
+        }
+    }
+
+    #[test]
+    fn a_routine_is_counted_as_done_from_its_first_command_on_the_pc() {
+        use malakt_core::repeat::Rule;
+        let mut room = room();
+        room.s.set_setting("ai.auto_run", Some("1")).unwrap();
+        room.values.insert("unattended".into(), "true".into());
+        let rule = Rule {
+            time: Some("00:00".into()),
+            ..Rule::daily("2020-01-01")
+        };
+        let bot = room.bot.clone();
+        let made = room
+            .s
+            .create_routine(
+                None,
+                Some(&bot),
+                "k3vn8rtc",
+                Some(&rule),
+                "2019-12-31 00:00",
+            )
+            .unwrap();
+        let other = room.again();
+        let next = || {
+            let all = other.all_routines().unwrap();
+            all.into_iter().find(|r| r.id == made.id).unwrap().next_at
+        };
+        let original = chat::open(&room.s, &bot, None, None, Some(&made.id)).unwrap();
+        let mut values: Values = serde_json::from_value(original["values"].clone()).unwrap();
+        values.extend(room.values.clone());
+        let mut seen = Vec::new();
+        chat::respond(&mut room.s, original, values, |_, _| {
+            seen.push(next());
+            Ok(match seen.len() {
+                1 => shell("git status").to_string(),
+                _ => "ok".to_owned(),
+            })
+        })
+        .unwrap();
+        assert_eq!(seen[0], made.next_at);
+        assert!(seen[1] > made.next_at);
+        assert_eq!(next(), seen[1]);
+    }
+
+    #[test]
+    fn what_a_command_hides_is_shown() {
+        let args = json!({"command": "ls \u{1b}] ; rm q7\u{7}\n\techo \u{202e}猫"});
+        let shown = "ls \\u001b] ; rm q7\\u0007\n\techo \\u202e猫";
+        assert_eq!(words(RUN_SHELL, &args), shown);
+        assert_eq!(said(RUN_SHELL, &args), format!("コマンドを実行: {shown}"));
+    }
+
+    #[test]
+    fn a_bot_whose_pc_was_removed_has_none_until_one_is_chosen() {
+        let mut room = room();
+        let mut other = room.far.row();
+        other["id"] = json!("n5c8vr");
+        let both = json!([other, room.far.row()]).to_string();
+        room.s.set_setting("mobile.pcs", Some(&both)).unwrap();
+        let pc = |s: &Store| choice(s, &room.bot).unwrap().1;
+        assert_eq!(pc(&room.s), "n5c8vr");
+        choose(&mut room.s, &room.bot, &room.far.id).unwrap();
+        assert_eq!(pc(&room.s), room.far.id);
+        room.s
+            .set_setting("mobile.pcs", Some(&json!([other]).to_string()))
+            .unwrap();
+        assert_eq!(pc(&room.s), "");
     }
 
     #[test]

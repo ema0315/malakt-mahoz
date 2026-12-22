@@ -1,16 +1,22 @@
-use super::{held, host_key, Pc};
+use super::{held, host_key, stops, Pc, STOPS};
 use crate::link::{Guest, Keys, Said, UNKNOWN};
 use anyhow::{ensure, Context, Result};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::mpsc;
-use std::sync::{Arc, Condvar, Mutex, Weak};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 const ANSWER: Duration = Duration::from_secs(20);
 const POLL: Duration = Duration::from_secs(25);
 const FIRST: Duration = Duration::from_millis(500);
 const LAST: Duration = Duration::from_secs(8);
+const SETTLED: Duration = Duration::from_secs(5);
+
+fn app() -> &'static str {
+    static APP: OnceLock<String> = OnceLock::new();
+    APP.get_or_init(malakt_core::new_id)
+}
 
 #[derive(Default)]
 struct Grid {
@@ -25,6 +31,7 @@ struct Seen {
     revision: u64,
     state: &'static str,
     error: String,
+    refused: Option<Instant>,
     hello: Value,
     terminals: Value,
     locked: bool,
@@ -41,6 +48,13 @@ pub(super) struct Live {
     news: Condvar,
 }
 
+impl Grid {
+    fn blank(&mut self) {
+        self.rows.clear();
+        self.at = 0;
+    }
+}
+
 impl Live {
     pub fn start(pc: Pc, keys: Keys) -> Arc<Self> {
         let live = Arc::new(Self {
@@ -51,6 +65,7 @@ impl Live {
                 revision: 1,
                 state: "opening",
                 error: String::new(),
+                refused: None,
                 hello: Value::Null,
                 terminals: json!([]),
                 locked: false,
@@ -67,7 +82,8 @@ impl Live {
 
     pub fn uses(&self, pc: &Pc, keys: &Keys) -> bool {
         let same = self.pc.port == pc.port && self.pc.addresses == pc.addresses;
-        same && self.keys == *keys && self.state() != "refused"
+        let refused = held(&self.seen).refused;
+        same && self.keys == *keys && refused.is_none_or(|at| at.elapsed() < SETTLED)
     }
 
     pub fn state(&self) -> &'static str {
@@ -121,6 +137,7 @@ impl Live {
                         seen.error = error;
                         if refused && seen.wanted {
                             seen.state = "refused";
+                            seen.refused = Some(Instant::now());
                         }
                     });
                     if refused {
@@ -170,7 +187,7 @@ impl Live {
                 }
             },
         )?;
-        let hello = guest.ask(json!({"do": "hello"}), ANSWER)?;
+        let hello = guest.ask(json!({"do": "hello", "app": app()}), ANSWER)?;
         let guest = Arc::new(guest);
         *held(&self.guest) = Some(guest.clone());
         let mut views = Vec::new();
@@ -181,7 +198,12 @@ impl Live {
             seen.state = "open";
             seen.error.clear();
             seen.locked = hello["locked"] == true;
-            seen.terminals = hello["terminals"].clone();
+            if seen.locked {
+                seen.grids.values_mut().for_each(Grid::blank);
+            }
+            if hello["terminals"].is_array() {
+                seen.terminals = hello["terminals"].clone();
+            }
             seen.hello = hello;
             views = seen.grids.values().map(|grid| grid.view.clone()).collect();
         });
@@ -191,6 +213,7 @@ impl Live {
         for view in views {
             let _ = guest.send(view);
         }
+        self.tell_stops();
         Ok(())
     }
 
@@ -207,6 +230,9 @@ impl Live {
                         views = seen.grids.values().map(|grid| grid.view.clone()).collect();
                     }
                     seen.locked = locked;
+                    if locked {
+                        seen.grids.values_mut().for_each(Grid::blank);
+                    }
                 });
                 for view in views {
                     let _ = self.send(view);
@@ -285,6 +311,19 @@ impl Live {
         })
     }
 
+    pub fn tell_stops(&self) {
+        for call in stops(&self.pc.id) {
+            let told = self
+                .send(json!({"do": "stop", "call": call}))
+                .is_ok_and(|told| matches!(told.recv_timeout(SETTLED), Ok(Ok(_))));
+            if told {
+                if let Some(left) = held(&STOPS).get_mut(&self.pc.id) {
+                    left.remove(&call);
+                }
+            }
+        }
+    }
+
     pub fn send(&self, ask: Value) -> Result<mpsc::Receiver<Result<Value, String>>> {
         let guest = held(&self.guest).clone();
         guest.context("PC につながっていません")?.send(ask)
@@ -318,5 +357,50 @@ impl Live {
         let guest = guest.context("PC につながっていません")?;
         ensure!(guest.live(), "PC につながっていません");
         guest.ask(ask, ANSWER)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::desk::{alone, until, Far};
+    use super::super::{connect, live};
+    use super::*;
+    use std::sync::atomic::Ordering;
+
+    fn opens(far: &Far, keys: &Keys) -> Arc<Live> {
+        let pc: Pc = serde_json::from_value(far.row()).unwrap();
+        connect(pc, &keys.text()).unwrap();
+        live(&far.id).unwrap()
+    }
+
+    #[test]
+    fn a_locked_pc_does_not_take_the_terminals_off_the_list() {
+        let _one = alone();
+        let far = Far::start("p7a2b4");
+        let live = opens(&far, &Keys::generate().unwrap());
+        until("つながる", || live.state() == "open");
+        let seen = live.wait(0, None, 0);
+        assert_eq!(seen["terminals"], json!([{"id": 7}]));
+        far.front.locked.store(true, Ordering::SeqCst);
+        far.cuts();
+        until("つなぎ直す", || {
+            live.wait(0, None, 0)["locked"] == true
+        });
+        assert_eq!(live.wait(0, None, 0)["terminals"], json!([{"id": 7}]));
+    }
+
+    #[test]
+    fn a_pc_that_refused_is_not_asked_again_at_once() {
+        let _one = alone();
+        let far = Far::start("p7a2b4");
+        far.front.removed.store(true, Ordering::SeqCst);
+        let keys = Keys::generate().unwrap();
+        let first = opens(&far, &keys);
+        until("断られる", || first.state() == "refused");
+        assert!(Arc::ptr_eq(&first, &opens(&far, &keys)));
+        assert!(!Arc::ptr_eq(
+            &first,
+            &opens(&far, &Keys::generate().unwrap())
+        ));
     }
 }
