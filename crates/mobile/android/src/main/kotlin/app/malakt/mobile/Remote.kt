@@ -61,7 +61,7 @@ class Link(private val m: Mobile, val pc: String) {
             val news = m.hear(link("wait", "id" to pc, "after" to seen, "terminal" to terminal, "shown" to seen))
             seen = news.getLong("revision")
             state = news.text("state")
-            error = news.text("error")
+            error = news.text("why")
             locked = news.optBoolean("locked")
             if (state == "closed") return
             if (state == "open") {

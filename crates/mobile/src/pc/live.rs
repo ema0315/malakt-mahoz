@@ -276,7 +276,7 @@ impl Live {
         json!({
             "revision": seen.revision,
             "state": seen.state,
-            "error": seen.error,
+            "why": seen.error,
             "locked": seen.locked,
             "shells": seen.hello["shells"],
             "shell": seen.hello["shell"],

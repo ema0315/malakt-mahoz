@@ -55,7 +55,7 @@ func linked(_ what: String, _ entries: [String: Any?] = [:]) -> Record { json(en
     }
 
     private func take(_ news: Record) {
-        let next = (news.text("state"), news.text("error"), news.flag("locked"))
+        let next = (news.text("state"), news.text("why"), news.flag("locked"))
         if state != next.0 { state = next.0 }
         if error != next.1 { error = next.1 }
         if locked != next.2 { locked = next.2 }

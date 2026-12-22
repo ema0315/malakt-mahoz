@@ -135,9 +135,9 @@ impl Handset {
     fn ask(&self, input: Value) -> Result<Value, String> {
         let said = malakt_mobile::request(&self.path, &input.to_string());
         let said: Value = serde_json::from_str(&said).unwrap();
-        match said["error"].as_str().filter(|e| !e.is_empty()) {
-            Some(error) if said.get("state").is_none() => Err(error.to_owned()),
-            _ => Ok(said),
+        match said.get("error") {
+            Some(error) => Err(error.as_str().unwrap().to_owned()),
+            None => Ok(said),
         }
     }
 
@@ -381,7 +381,7 @@ fn a_removed_phone_is_cut_and_cannot_come_back(cx: &mut TestAppContext) {
         seen["state"] == "refused"
     });
     assert_eq!(
-        seen["error"],
+        seen["why"],
         "この PC に登録されていません。登録し直してください"
     );
     phone.native("forget", json!({"id": phone.pc})).unwrap();
