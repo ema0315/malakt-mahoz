@@ -60,7 +60,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     func flaw(_ text: String) {
         flaws.append(text)
-        say("Navigation test flaw: \(text)")
+        say("Navigation test flaw: \(text)" + (UIApplication.shared.applicationState == .active ? "" : ", not in front"))
         save(shot(), "flaw-\(flaws.count)")
     }
 
@@ -457,6 +457,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     private func browser() async throws {
         m.window.go(Place("browser"))
         let web = m.window.browser
+        await wait("place of the first page") { web.web.window === window }
         web.web.loadHTMLString(
             "<title>m5zx82</title><body style='font:17px sans-serif;padding:24px'><h1>\(first)</h1><p>\(second)</p></body>", baseURL: URL(string: "https://a7k4bv.invalid/")
         )
@@ -826,6 +827,8 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("key-revoke")
         await tap("menu:このキーを失効させる（元に戻せません）")
         await wait("revoked key") { await kept("keys").isEmpty && !shows("key:" + key) }
+        await rest()
+        m.settings("AccessKeys")
         await seek("key-add")
         await rest()
         let rules = await kept("rules").map(\.selfID)
