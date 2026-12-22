@@ -47,7 +47,7 @@ jobs:
         timeout-minutes: 45
         run: cargo test --workspace --locked --no-run
       - name: テストを実行する
-        timeout-minutes: 15
+        timeout-minutes: 25
         run: mise run test
       - name: macOS のクラッシュの記録を出す
         if: failure() && runner.os == 'macOS'

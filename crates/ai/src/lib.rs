@@ -25,6 +25,8 @@ pub mod fresh;
 pub mod github;
 #[cfg(feature = "desktop")]
 pub mod http;
+#[cfg(all(feature = "desktop", any(windows, test)))]
+mod job;
 #[cfg(feature = "desktop")]
 pub mod keys;
 pub mod link;
