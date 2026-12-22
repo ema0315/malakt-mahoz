@@ -4,9 +4,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
@@ -14,13 +12,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import org.json.JSONObject
 
 fun TextFieldValue.insert(text: String): TextFieldValue {
@@ -52,17 +60,20 @@ fun Mentions(field: TextFieldValue, people: List<JSONObject>, pick: (TextFieldVa
     val asked = field.asked() ?: return
     val found = people.filter { it.text("name").contains(asked, true) }
     if (found.isEmpty()) return
-    Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(s(1))) {
+    Wrap(gap = s(1)) {
         for (person in found) Row(
-            Modifier.press("mention:${person.text("name")}", base = C.popover, active = C.accent, corner = Round.md) { pick(field.mention(person.text("name"))) }
-                .border(1.dp, C.border, RoundedCornerShape(Round.md)).heightIn(min = 34.dp).padding(horizontal = s(2)),
-            Arrangement.spacedBy(s(1.5f)), Alignment.CenterVertically,
+            Modifier.press("mention:${person.text("name")}", active = C.pressed, corner = Round.md) { pick(field.mention(person.text("name"))) }
+                .edge(1.dp, C.border, RoundedCornerShape(Round.md)).padding(start = s(1), end = s(2)).padding(vertical = s(.5f)),
+            Arrangement.spacedBy(s(1)), Alignment.CenterVertically,
         ) {
-            Speaker(person, u(18))
-            Txt(person.text("name"), lines = 1)
+            Speaker(person.with("main" to false), u(18))
+            Txt("@" + person.text("name"), lines = 1)
+            if (person.optBoolean("main")) MainStar()
         }
     }
 }
+
+private val strong @Composable get() = lerp(C.border, C.foreground, .35f)
 
 @Composable
 fun Composer(
@@ -77,6 +88,9 @@ fun Composer(
     first: @Composable () -> Unit = {},
 ) {
     var preview by remember(key) { mutableStateOf(false) }
+    var lit by remember(key) { mutableStateOf(false) }
+    var seen by remember(key) { mutableIntStateOf(0) }
+    val edge = if (lit) C.ring else strong
     var field by remember(key) { mutableStateOf(TextFieldValue(m.drafts[key].ifEmpty { start }).let { it.copy(selection = TextRange(it.text.length)) }) }
     val kept = m.drafts[key]
     if (kept != field.text && !(kept.isEmpty() && field.text == start)) field = TextFieldValue(kept, TextRange(kept.length))
@@ -95,16 +109,23 @@ fun Composer(
     }
     Stack(Modifier.fillMaxWidth()) {
         Column {
-            Row(verticalAlignment = Alignment.Bottom) {
-                Sheeted("書く", !preview) { preview = false }
-                Sheeted("プレビュー", preview) { preview = true }
+            Row(Modifier.zIndex(1f), Arrangement.spacedBy(s(1)), Alignment.Bottom) {
+                Sheeted("書く", !preview, edge) { preview = false }
+                Sheeted("プレビュー", preview, strong) { preview = true }
             }
             if (preview) {
                 val shown = view(m, screen("prose", "text" to field.text))
-                Box(Modifier.fillMaxWidth().heightIn(min = rem(6)).border(1.dp, C.input, RoundedCornerShape(Round.md)).padding(s(3))) {
-                    if (field.text.isBlank()) Quiet("本文がありません", size = Size.SM) else Prose(m, shown?.rows("blocks").orEmpty())
+                val high = with(LocalDensity.current) { if (seen > 0) seen.toDp() else u(88) }
+                val shape = RoundedCornerShape(Round.md)
+                Box(Modifier.fillMaxWidth().heightIn(min = high).clip(shape).background(C.background).edge(1.dp, strong, shape).padding(horizontal = s(3), vertical = s(2))) {
+                    if (field.text.isBlank()) Quiet("プレビューするものがありません", size = Size.SM) else Prose(m, shown?.rows("blocks").orEmpty())
                 }
-            } else Field(field, put, Modifier.fillMaxWidth(), hint, tag = "composer", focus = focus, lines = lines)
+            } else {
+                val shape = RoundedCornerShape(topStart = 0.dp, topEnd = Round.md, bottomEnd = Round.md, bottomStart = Round.md)
+                Box(Modifier.fillMaxWidth().onSizeChanged { seen = it.height }.onFocusChanged { lit = it.hasFocus }.clip(shape).background(C.field).edge(1.dp, edge, shape).padding(horizontal = 10.dp, vertical = 8.dp)) {
+                    Field(field, put, Modifier.fillMaxWidth(), hint, tag = "composer", focus = focus, lines = lines, most = Int.MAX_VALUE, bare = true)
+                }
+            }
         }
         if (!preview) Mentions(field, mentions, put)
         Wrap(gap = s(2)) {
@@ -114,18 +135,40 @@ fun Composer(
     }
 }
 
+fun Modifier.sheetEdge(line: Color, corner: Dp) = drawWithContent {
+    drawContent()
+    val wide = 1.dp.toPx()
+    val round = corner.toPx()
+    val path = Path().apply {
+        moveTo(wide / 2, size.height)
+        lineTo(wide / 2, round)
+        arcTo(androidx.compose.ui.geometry.Rect(wide / 2, wide / 2, 2 * round - wide / 2, 2 * round - wide / 2), 180f, 90f, false)
+        lineTo(size.width - round, wide / 2)
+        arcTo(androidx.compose.ui.geometry.Rect(size.width - 2 * round + wide / 2, wide / 2, size.width - wide / 2, 2 * round - wide / 2), 270f, 90f, false)
+        lineTo(size.width - wide / 2, size.height)
+    }
+    drawPath(path, line, style = Stroke(wide))
+}
+
+fun Modifier.sheetMark(color: Color) = drawBehind {
+    val side = 1.dp.toPx() + u(6).toPx()
+    val high = u(2.5f).toPx()
+    drawRoundRect(color, Offset(side, size.height - high), androidx.compose.ui.geometry.Size(size.width - 2 * side, high), CornerRadius(high / 2))
+}
+
 @Composable
-private fun Sheeted(name: String, on: Boolean, run: () -> Unit) {
-    val mark = C.primary
+private fun Sheeted(name: String, on: Boolean, line: Color, run: () -> Unit) {
     val shape = RoundedCornerShape(topStart = Round.md, topEnd = Round.md)
     Box(
-        Modifier.press(name, base = if (on) C.accent else Color.Transparent, active = C.pressed, corner = Round.md, run = run)
-            .then(if (on) Modifier.border(1.dp, C.border, shape) else Modifier)
-            .drawBehind {
-                if (on) drawRoundRect(mark, Offset(u(6).toPx(), size.height - u(2.5f).toPx()), androidx.compose.ui.geometry.Size(size.width - u(12).toPx(), u(2.5f).toPx()), CornerRadius(u(2).toPx()))
-            }.heightIn(min = 34.dp).padding(horizontal = s(3), vertical = s(1)),
+        Modifier.then(if (on) Modifier.layout { item, limits ->
+            val placed = item.measure(limits)
+            layout(placed.width, placed.height - 1.dp.roundToPx()) { placed.place(0, 0) }
+        } else Modifier)
+            .then(if (on) Modifier.sheetEdge(line, Round.md) else Modifier)
+            .clip(shape).press(name, base = if (on) C.accent else Color.Transparent, active = C.pressed, run = run)
+            .then(if (on) Modifier.sheetMark(C.primary) else Modifier).padding(top = 1.dp).padding(horizontal = s(3) + 1.dp, vertical = s(1)),
         contentAlignment = Alignment.Center,
-    ) { Txt(name, color = if (on) C.accentText else ink(), bold = true, lines = 1) }
+    ) { Txt(name, color = if (on) C.foreground else C.mutedText, bold = true, lines = 1) }
 }
 
 @Composable

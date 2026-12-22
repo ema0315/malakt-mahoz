@@ -14,7 +14,7 @@ data class Place(val kind: String = "home", val id: String = "", val chat: Strin
 
 fun JSONObject.place() = Place(text("kind").ifEmpty { "home" }, text("id"), text("chat"))
 
-private val pages = mapOf("タイマー" to "timer", "ポモドーロ" to "pomodoro", "ターミナル" to "terminal", "ブラウザ" to "browser", "アーティファクト" to "artifacts")
+private val pages = mapOf("タイマー" to "timer", "ポモドーロ" to "pomodoro", "ターミナル" to "terminal", "ブラウザ" to "browser")
 
 class Window(place: Place = Place()) {
     val key: String = UUID.randomUUID().toString()

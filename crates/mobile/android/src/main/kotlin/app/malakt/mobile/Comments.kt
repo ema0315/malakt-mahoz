@@ -19,7 +19,6 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 
@@ -40,11 +39,15 @@ fun Comments(m: Mobile, window: Window, task: JSONObject) {
             "thread" -> key(row.text("id")) { ThreadBox(m, window, task, row) }
             else -> key(row.text("id")) { Bubble(m, window, task, row) }
         }
-        for (bot in m.answering(id)) Row(horizontalArrangement = Arrangement.spacedBy(s(2)), verticalAlignment = Alignment.CenterVertically) {
-            Face(bot, u(24), busy = true)
-            Txt(bot.text("name"), lines = 1)
-            if (bot.optBoolean("main")) MainStar()
-            Shimmer("答えを書いています")
+        for (bot in m.answering(id)) Row(horizontalArrangement = Arrangement.spacedBy(s(2))) {
+            Face(bot.with("main" to false), u(24), busy = true)
+            Stack(gap = s(1)) {
+                Line(gap = s(1)) {
+                    Txt(bot.text("name"), lines = 1)
+                    if (bot.optBoolean("main")) MainStar()
+                }
+                Box(Modifier.clip(RoundedCornerShape(u(4), u(14), u(14), u(14))).background(C.foreground.copy(alpha = .08f)).padding(horizontal = s(3), vertical = s(2))) { Shimmer("答えを書いています") }
+            }
         }
         ComposeBox(m, window, task)
     }
@@ -85,7 +88,7 @@ private fun ThreadBox(m: Mobile, window: Window, task: JSONObject, row: JSONObje
     val resolved = row.optBoolean("resolved")
     val id = row.text("id")
     var open by remember(id, resolved) { mutableStateOf(!resolved) }
-    Stack(Modifier.fillMaxWidth().border(1.dp, C.border, RoundedCornerShape(Round.md)).padding(s(2)), s(1)) {
+    Stack(Modifier.fillMaxWidth().edge(1.dp, C.border, RoundedCornerShape(Round.md)).padding(s(2)), s(1)) {
         Row(horizontalArrangement = Arrangement.spacedBy(s(1)), verticalAlignment = Alignment.CenterVertically) {
             Quiet((if (resolved) "レビュー（解決済み）" else "レビュー") + if (open) "" else "　" + row.text("first"), Modifier.weight(1f), lines = 1)
             if (resolved) Btn(if (open) "折りたたむ" else "開く", fill = Fill.Ghost, size = Big.XS, tag = "thread-fold:$id") { open = !open }
@@ -157,8 +160,7 @@ fun Bubble(m: Mobile, window: Window, task: JSONObject, row: JSONObject, wide: B
                     m.drafts[edit] = ""
                     editing = false
                 }
-                Composer(m, edit, task.rows("mentions"), task.text("id"), start = row.text("body"))
-                Row(horizontalArrangement = Arrangement.spacedBy(s(2))) {
+                Composer(m, edit, task.rows("mentions"), task.text("id"), start = row.text("body"), lines = 3) {
                     Btn("保存", fill = Fill.Primary, size = Big.XS, tag = "edit-save") {
                         val text = m.drafts[edit]
                         if (text.isEmpty() || text == row.text("body")) close() else m.act("edit_comment", "id" to id, "text" to text) { close() }
@@ -171,7 +173,7 @@ fun Bubble(m: Mobile, window: Window, task: JSONObject, row: JSONObject, wide: B
                 val shape = RoundedCornerShape(if (mine) round else sharp, if (mine) sharp else round, round, round)
                 if (row.getJSONArray("prose").length() > 0) Box(
                     Modifier.keep { bounds = it }.clip(shape).background(if (mine) C.accent else C.foreground.copy(alpha = .08f))
-                        .border(1.dp, if (lit) C.primary else Color.Transparent, shape)
+                        .edge(1.dp, if (lit) C.primary else Color.Transparent, shape)
                         .tap(tag = "bubble:$id", hold = tools, run = tools).padding(horizontal = s(3), vertical = s(2)),
                 ) { Prose(m, row.rows("prose"), wide = false) }
                 for (card in row.rows("cards")) TaskCard(window, card)
@@ -184,7 +186,7 @@ fun Bubble(m: Mobile, window: Window, task: JSONObject, row: JSONObject, wide: B
 @Composable
 fun TaskCard(window: Window, card: JSONObject) = Row(
     Modifier.press("card:${card.text("id")}", enabled = card.has("id"), base = C.popover, corner = Round.md) { window.task = card.text("id") }
-        .border(1.dp, C.border, RoundedCornerShape(Round.md)).padding(horizontal = s(2), vertical = s(1.5f)),
+        .edge(1.dp, C.border, RoundedCornerShape(Round.md)).padding(horizontal = s(2), vertical = s(1.5f)),
     Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
 ) {
     if (!card.has("id")) {
@@ -228,14 +230,13 @@ private fun ComposeBox(m: Mobile, window: Window, task: JSONObject) {
     val report = mode.mode == "report"
     val quoting = mode.quote.isNotEmpty()
     val plain = mode.mode == "comment" && !quoting
-    val frame = if (report) Modifier.clip(RoundedCornerShape(Round.md)).background(C.success.copy(alpha = .05f)).border(2.dp, C.success.copy(alpha = .6f), RoundedCornerShape(Round.md)).padding(s(2)) else Modifier
-    Stack(Modifier.fillMaxWidth().then(frame).bringIntoViewRequester(bring).testTag("compose")) {
-        if (!plain) Row(horizontalArrangement = Arrangement.spacedBy(s(2)), verticalAlignment = Alignment.CenterVertically) {
-            if (quoting) Quiet("「${mode.quote}」にレビューコメントを付けます", Modifier.weight(1f), lines = 1)
-            else Txt(if (report) "完了報告を書く" else "スレッドに返信します", Modifier.weight(1f), bold = report)
+    val frame = if (report) Modifier.clip(RoundedCornerShape(Round.md)).background(C.success.copy(alpha = .05f)).edge(2.dp, C.success.copy(alpha = .6f), RoundedCornerShape(Round.md)).padding(s(2)) else Modifier
+    Stack(Modifier.fillMaxWidth().bringIntoViewRequester(bring).testTag("compose")) {
+        if (!plain) Line {
+            Quiet(if (quoting) "「${mode.quote}」にレビューコメントを付けます" else if (report) "完了報告を書く" else "スレッドに返信します", Modifier.weight(1f), lines = 1)
             Btn("キャンセル", fill = Fill.Ghost, size = Big.XS, tag = "compose-cancel") { window.compose(id, Compose(), false) }
         }
-        Composer(m, key, task.rows("mentions"), id, "コメントを追加", focus)
+        Box(Modifier.fillMaxWidth().then(frame)) { Composer(m, key, task.rows("mentions"), id, "コメントを追加", focus, lines = 5) }
         if (plain) for (note in compose.strings("notes")) Quiet(note)
         Wrap {
             if (!report) Btn(if (mode.mode == "reply") "返信する" else "コメントする", fill = Fill.Primary, size = Big.S, tag = "comment-send", enabled = !blank) { send(false, null) }

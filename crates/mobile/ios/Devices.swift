@@ -10,18 +10,22 @@ private let fields = [
     "bytes": "添付内容", "format": "形式", "body": "本文", "assets": "素材",
 ]
 
-struct Devices: View {
+struct Devices<Label: View>: View {
     @ObservedObject var m: Mobile
     @ObservedObject var sync: Sync
+    @ViewBuilder let label: () -> Label
+    @State private var focus = Focus()
 
     private var idle: Bool { sync.phase.isEmpty && sync.addresses.isEmpty }
     private var ready: Bool { sync.conflicts.allSatisfy { sync.choices[$0] != nil } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: s(2)) {
-            Select(parts.first { $0.0 == sync.part }?.1 ?? "", tag: "peer-scope", tip: "同期する範囲", small: true, enabled: idle, open: { rect in
-                m.layers.menu(rect, parts.map { part in Choice(part.1, "", part.0 == sync.part) { sync.part = part.0 } })
-            })
+            Split(below: s(1)) { label() } control: {
+                Plain(parts.first { $0.0 == sync.part }?.1 ?? "", tag: "peer-scope", tip: "同期する範囲", enabled: idle, more: true, soft: true) { rect in
+                    m.layers.menu(rect, parts.map { part in Choice(part.1, "", part.0 == sync.part) { sync.part = part.0 } })
+                }
+            }
             if idle { connect } else if !sync.addresses.isEmpty { places } else if sync.phase == "照合コードの確認" { compare } else if sync.phase == "受信内容の確認" { check } else { waiting }
         }
         .accessibilityElement(children: .contain)
@@ -33,20 +37,20 @@ struct Devices: View {
 
     private func start() {
         let host = sync.endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !host.isEmpty { sync.start(host, false) }
+        if host.isEmpty { focus.request() } else { sync.start(host, false) }
     }
 
     private var connect: some View {
         HStack(spacing: s(2)) {
-            Entry(sync.endpoint, tip: "アドレス", tag: "peer-address", small: true, kind: .numbersAndPunctuation, action: .go, done: start) { sync.endpoint = $0 }
-            Btn("接続", size: .s, tag: "peer-connect", enabled: !sync.endpoint.isEmpty, run: start)
-            Btn("待機", size: .s, tag: "peer-listen") { sync.listen() }
+            Entry(sync.endpoint, hint: "アドレス", tag: "peer-address", small: true, focus: focus, kind: .numbersAndPunctuation, action: .go, done: start) { sync.endpoint = $0 }
+            Btn("接続", size: .s, tag: "peer-connect", run: start)
+            Plain("待機", tag: "peer-listen") { _ in sync.listen() }
         }
     }
 
     private var places: some View {
         Wrap {
-            ForEach(sync.addresses, id: \.self) { host in Btn(host, size: .s, tag: "peer-host:\(host)") { sync.start("\(host):0", true) } }
+            ForEach(sync.addresses, id: \.self) { host in Plain(host, tag: "peer-host:\(host)") { _ in sync.start("\(host):0", true) } }
             stop
         }
     }
@@ -90,7 +94,7 @@ struct Devices: View {
     private func line(_ index: Int) -> some View {
         let change = sync.changes[index]
         let field = change.text("field")
-        return Wrap {
+        return Wrap(gap: s(2), gapY: s(1)) {
             VStack(alignment: .leading, spacing: s(0.5)) {
                 Txt("\(change.text("name")) · \(fields[field] ?? field)")
                 Quiet("\(shown(field, change.text("before"))) → \(shown(field, change.text("after")))")

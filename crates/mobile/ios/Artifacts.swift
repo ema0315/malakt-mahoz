@@ -2,52 +2,73 @@ import SwiftUI
 import UIKit
 import WebKit
 
-struct ArtifactsPage: View {
+extension Mobile {
+    func artifacts() {
+        layers.dialog("アーティファクト", width: u(560)) { [self] layer in Shelf(m: self, layer: layer) }
+    }
+
+    func editArtifact(_ id: String, fresh: Bool = false, listed: Bool = false) {
+        let back = { [self] in if listed { artifacts() } }
+        layers.dialog("アーティファクトを編集", width: u(820), leave: { back(); return true }) { [self] layer in
+            Editor(self, id, fresh: fresh) { [self] place in
+                layers.close(layer)
+                if let place { window.go(place) } else { back() }
+            }
+        }
+    }
+}
+
+private struct Shelf: View {
     @ObservedObject var m: Mobile
-    @ObservedObject var window: Window
+    let layer: DialogLayer
     @Environment(\.look) private var look
 
     var body: some View {
         let _ = look
         Reading(m, screen("artifacts")) { list in
-            VStack(alignment: .leading, spacing: s(2)) {
-                HStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    Btn("アーティファクトを作る", "plus", fill: .ghost, size: .s, tag: "add-artifact", place: { create($0, list.rows("kinds")) })
-                }
-                Scroll(fill: true) {
-                    VStack(alignment: .leading, spacing: s(1)) {
-                        if list.rows("rows").isEmpty { Quiet(list.text("empty"), size: Size.SM) }
-                        ForEach(list.rows("rows"), id: \.selfID) { ArtifactRow(m: m, window: window, row: $0) }
+            VStack(alignment: .leading, spacing: s(3)) {
+                Foot { Btn(icon: "plus", fill: .ghost, size: .s, tip: "アーティファクトを作る", tag: "add-artifact", place: { create($0, list.rows("kinds")) }) }
+                if list.rows("rows").isEmpty { Quiet(list.text("empty"), size: Size.SM) }
+                Limit(high: u(460)) {
+                    Scroll {
+                        VStack(alignment: .leading, spacing: s(1)) {
+                            ForEach(list.rows("rows"), id: \.selfID) { row in
+                                ArtifactRow(m: m, row: row, edit: { edit(row.selfID) }) {
+                                    m.layers.close(layer)
+                                    m.window.go(Place("artifact", row.selfID))
+                                }
+                            }
+                        }
+                        .wide()
                     }
-                    .wide()
                 }
             }
-            .padding(s(3))
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("artifacts-page")
+        .accessibilityIdentifier("artifacts")
+    }
+
+    private func edit(_ id: String, _ fresh: Bool = false) {
+        m.layers.close(layer)
+        m.editArtifact(id, fresh: fresh, listed: true)
     }
 
     private func create(_ at: CGRect, _ kinds: [Record]) {
         m.layers.menu(at, kinds.map { kind in
-            Choice(kind.text("name"), kind.text("icon")) {
-                m.act("new_artifact", ["task": nil, "kind": kind.selfID]) { done in
-                    m.naming = done.selfID
-                    window.go(Place("artifact", done.selfID))
-                }
-            }
+            Choice(kind.text("name"), kind.text("icon")) { m.act("new_artifact", ["task": nil, "kind": kind.selfID]) { edit($0.selfID, true) } }
         })
     }
 }
 
 private struct ArtifactRow: View {
     @ObservedObject var m: Mobile
-    @ObservedObject var window: Window
     let row: Record
+    let edit: () -> Void
+    let open: () -> Void
+    @Environment(\.look) private var look
 
     var body: some View {
+        let _ = look
         let id = row.selfID
         HStack(spacing: s(2)) {
             Icon(row.text("icon"), size: rem(0.875), tint: C.mutedText)
@@ -56,25 +77,20 @@ private struct ArtifactRow: View {
                 Quiet(row.text("meta"), lines: 1)
             }
             .wide()
-            HStack(spacing: 0) {
-                Btn(icon: "pencil", fill: .ghost, size: .s, tip: "編集", tag: "edit:\(id)") { change(id) }
-                Btn(icon: "file-down", fill: .ghost, size: .s, tip: "ダウンロード", tag: "download:\(id)") { m.downloadArtifact(id) }
-                Btn(icon: "trash", fill: .ghost, size: .s, tip: "削除", tag: "delete:\(id)") { m.deleteArtifact(id, row.text("title")) }
+            HStack(spacing: s(0.5)) {
+                Btn(icon: "pencil", fill: .ghost, size: .xs, tip: "編集", tag: "edit:\(id)", run: edit)
+                Btn(icon: "file-down", fill: .ghost, size: .xs, tip: "ダウンロード", tag: "download:\(id)") { m.downloadArtifact(id) }
+                Btn(icon: "trash", fill: .ghost, size: .xs, tip: "削除", tag: "delete:\(id)") { m.deleteArtifact(id, row.text("title")) }
             }
         }
         .padding(s(2))
-        .press("artifact:\(id)", label: row.text("title"), active: C.accent, corner: Round.md, hold: { menu($0, id) }) { window.go(Place("artifact", id)) }
-    }
-
-    private func change(_ id: String) {
-        m.naming = id
-        window.go(Place("artifact", id))
+        .press("artifact:\(id)", label: row.text("title"), active: C.secondaryHover, corner: Round.md, hold: { menu($0, id) }, run: open)
     }
 
     private func menu(_ at: CGRect, _ id: String) {
         m.layers.menu(at, [
-            Choice("開く", "external-link") { window.go(Place("artifact", id)) },
-            Choice("編集", "pencil") { change(id) },
+            Choice("開く", "external-link", run: open),
+            Choice("編集", "pencil", run: edit),
             Choice("ダウンロード", "file-down") { m.downloadArtifact(id) },
             .line,
             Choice("削除", "trash", danger: true) { m.deleteArtifact(id, row.text("title")) },
@@ -101,7 +117,6 @@ extension Mobile {
     @Published var form: Record?
     @Published var values: [String: String] = [:]
     @Published var shown: Record?
-    @Published var editing = false
     @Published var scripts = false
     @Published var fault = ""
     @Published var turn = 0
@@ -119,27 +134,32 @@ extension Mobile {
     func name(_ key: String) -> String { choices(key).first { $0.selfID == values[key] ?? "" }?.text("name") ?? "" }
     var parts: [String] { (values["parts"] ?? "").split(separator: ",").map(String.init) }
 
-    func set(_ name: String, _ value: String) {
-        values[name] = value
-        if editing { m.drafts[key] = line(values) }
+    func set(_ name: String, _ value: String) { values[name] = value }
+
+    func write(_ name: String, _ value: String) {
+        set(name, value)
+        m.drafts[key] = line(values)
     }
 
-    func done() {
-        m.drafts[key] = ""
-        editing = false
-        fault = ""
-    }
+    func forget() { m.drafts[key] = "" }
 
-    func open() async throws {
+    func read() async throws {
         let next = try await m.send(native("edit", ["kind": "artifact", "id": id]))
-        let kept = m.drafts[key]
         form = next
         values = next.map("values")
-        if !kept.isEmpty {
-            for (name, value) in try parsed(kept) { values[name] = plain(value) }
-            editing = true
-        }
-        try await draw()
+    }
+
+    func resume() async throws {
+        try await read()
+        let kept = m.drafts[key]
+        if !kept.isEmpty { for (name, value) in try parsed(kept) { values[name] = plain(value) } }
+    }
+
+    func save() async throws {
+        guard let form else { return }
+        set("version", "")
+        try await m.save(form, values)
+        forget()
     }
 
     func draw() async throws {
@@ -169,8 +189,6 @@ struct ArtifactPage: View {
     @ObservedObject var window: Window
     let id: String
     @StateObject private var page: Document
-    @State private var focus = Focus()
-    @State private var busy = false
     @Environment(\.look) private var look
 
     init(m: Mobile, window: Window, id: String) {
@@ -183,13 +201,9 @@ struct ArtifactPage: View {
     var body: some View {
         let _ = look
         VStack(spacing: 0) {
-            if page.editing {
-                editor
-            } else {
-                tools
-                if !(page.values["version"] ?? "").isEmpty { old }
-                paper
-            }
+            tools
+            if !(page.values["version"] ?? "").isEmpty { old }
+            paper
         }
         .task(id: "\(m.stamp)|\(m.profile)|\(id)") { await load() }
         .onDisappear { page.leave() }
@@ -198,21 +212,18 @@ struct ArtifactPage: View {
     }
 
     private func load() async {
-        guard !page.editing else { return }
         do {
-            try await page.open()
+            try await page.read()
+            try await page.draw()
             window.title = page.values["title"] ?? ""
-            if m.naming == id {
-                m.naming = ""
-                page.editing = true
-                focus.request()
-            }
         } catch {
             guard !Task.isCancelled, !(error is CancellationError) else { return }
             m.fail(error.localizedDescription)
-            if page.form == nil { window.go(Place("artifacts")) }
+            if page.form == nil { leave() }
         }
     }
+
+    private func leave() { if !window.move(true) { window.go(Place()) } }
 
     private var tools: some View {
         HStack(spacing: s(0.5)) {
@@ -220,14 +231,12 @@ struct ArtifactPage: View {
                 Btn(page.name("task"), "list-todo", fill: .ghost, size: .s, tag: "artifact-task") { m.go(["go": "task", "id": page.values["task"] ?? ""]) }
             }
             Spacer(minLength: 0)
-            Btn(icon: "pencil", fill: .ghost, size: .s, tip: "編集", tag: "edit-artifact") { page.editing = true }
+            Btn(icon: "pencil", fill: .ghost, size: .s, tip: "編集", tag: "edit-artifact") { m.editArtifact(id) }
             Btn(icon: "history", fill: .ghost, size: .s, tip: "版の履歴", place: versions)
             Btn(icon: "paperclip", fill: .ghost, size: .s, tip: "ファイルを追加", run: add)
             Btn(icon: "play", fill: .ghost, size: .s, tip: "スクリプトを実行", on: page.scripts) { page.scripts.toggle() }
             Btn(icon: "file-down", fill: .ghost, size: .s, tip: "ダウンロード") { m.downloadArtifact(id) }
-            Btn(icon: "trash", fill: .ghost, size: .s, tip: "削除") {
-                m.deleteArtifact(id, page.values["title"] ?? "") { window.go(Place("artifacts")) }
-            }
+            Btn(icon: "trash", fill: .ghost, size: .s, tip: "削除") { m.deleteArtifact(id, page.values["title"] ?? "", then: leave) }
         }
         .padding(.horizontal, s(1))
         .frame(minHeight: u(30))
@@ -253,66 +262,6 @@ struct ArtifactPage: View {
         } else {
             Spacer(minLength: 0)
         }
-    }
-
-    private var editor: some View {
-        VStack(spacing: 0) {
-            Scroll(fill: true) {
-                VStack(alignment: .leading, spacing: s(2)) {
-                    Entry(page.values["title"] ?? "", tip: "タイトル", tag: "artifact-title", focus: focus, all: true) { page.set("title", $0) }
-                    Wrap(gap: s(1)) {
-                        ForEach(page.choices("format"), id: \.selfID) { kind in
-                            Chip(kind.text("name"), page.values["format"] == kind.selfID, tag: "format:\(kind.selfID)") { page.set("format", kind.selfID) }
-                        }
-                    }
-                    Select(
-                        page.name("task").isEmpty || page.values["task"] == "" ? "タスクなし" : page.name("task"), tag: "artifact-task", tip: "関連タスク",
-                        icon: "list-todo", small: true, open: { pick($0, "task") }
-                    )
-                    if page.values["format"] == "composed" { parts }
-                    Entry(page.values["body"] ?? "", tip: "本文", tag: "artifact-body", mono: true, lines: 14, size: Size.XS) { page.set("body", $0) }
-                    ForEach(page.form?.rows("files") ?? [], id: \.selfID) { file in
-                        HStack(spacing: s(2)) {
-                            Icon("file", size: rem(0.875), tint: C.mutedText)
-                            Quiet(file.text("name"), lines: 1)
-                        }
-                    }
-                    if !page.fault.isEmpty { Txt(page.fault, size: Size.SM, color: C.danger) }
-                }
-                .wide()
-                .padding(s(3))
-            }
-            HStack(spacing: s(2)) {
-                Spacer(minLength: 0)
-                Btn("キャンセル", fill: .ghost, tag: "cancel-artifact") { cancel() }
-                Btn("保存", fill: .primary, tag: "save-artifact", busy: busy) { save() }
-            }
-            .padding(s(3))
-            .topLine()
-        }
-    }
-
-    private var parts: some View {
-        Wrap(gap: s(1)) {
-            ForEach(page.parts, id: \.self) { part in
-                HStack(spacing: s(1)) {
-                    Txt(page.choices("parts").first { $0.selfID == part }?.text("name") ?? part, size: Size.XS, lines: 1)
-                    RemoveX("部品を外す", tag: "part:\(part)") { page.set("parts", page.parts.filter { $0 != part }.joined(separator: ",")) }
-                }
-                .padding(.leading, s(2)).panel(C.background, C.border, Round.md)
-            }
-            Btn("部品", "plus", fill: .ghost, size: .s, tag: "add-part", place: { at in
-                m.layers.menu(at, page.choices("parts").filter { !page.parts.contains($0.selfID) }.map { part in
-                    Choice(part.text("name")) { page.set("parts", (page.parts + [part.selfID]).joined(separator: ",")) }
-                })
-            })
-        }
-    }
-
-    private func pick(_ at: CGRect, _ key: String) {
-        m.layers.menu(at, page.choices(key).map { row in
-            Choice(row.text("name"), "", row.selfID == page.values[key]) { page.set(key, row.selfID) }
-        })
     }
 
     private func versions(_ at: CGRect) {
@@ -344,25 +293,104 @@ struct ArtifactPage: View {
             }
         }
     }
+}
 
-    private func save() {
-        guard let form = page.form else { return }
+private struct Editor: View {
+    @ObservedObject private var m: Mobile
+    private let id: String
+    private let fresh: Bool
+    private let close: (Place?) -> Void
+    @StateObject private var page: Document
+    @State private var focus = Focus()
+    @State private var busy = false
+    @Environment(\.look) private var look
+
+    init(_ m: Mobile, _ id: String, fresh: Bool, close: @escaping (Place?) -> Void) {
+        self.m = m
+        self.id = id
+        self.fresh = fresh
+        self.close = close
+        _page = StateObject(wrappedValue: Document(m, id))
+    }
+
+    var body: some View {
+        let _ = look
+        VStack(alignment: .leading, spacing: s(3)) {
+            VStack(alignment: .leading, spacing: s(2)) {
+                Entry(page.values["title"] ?? "", tip: "題名", tag: "artifact-title", focus: focus, all: true) { page.write("title", $0) }
+                Wrap(gap: s(1)) {
+                    ForEach(page.choices("format"), id: \.selfID) { kind in
+                        Chip(kind.text("name"), page.values["format"] == kind.selfID, tag: "format:\(kind.selfID)") { page.write("format", kind.selfID) }
+                    }
+                }
+            }
+            Entry(page.values["body"] ?? "", tip: "本文", tag: "artifact-body", mono: true, lines: 2, high: u(440), size: Size.XS) { page.write("body", $0) }
+                .frame(height: u(440))
+            if page.values["format"] == "composed" { parts }
+            Wrap(gap: s(2)) {
+                Select(
+                    page.name("task").isEmpty || page.values["task"] == "" ? "タスクなし" : page.name("task"), tag: "artifact-task", tip: "関連タスク",
+                    icon: "list-todo", small: true, open: { pick($0, "task") }
+                )
+                ForEach(page.form?.rows("files") ?? [], id: \.selfID) { file in
+                    HStack(spacing: s(1)) {
+                        Icon("file", size: rem(0.875), tint: C.mutedText)
+                        Quiet(file.text("name"), lines: 1)
+                    }
+                }
+            }
+            if !page.fault.isEmpty { Txt(page.fault, color: C.danger).accessibilityIdentifier("fault") }
+            HStack(spacing: s(2)) {
+                Btn(icon: "external-link", fill: .ghost, tip: "保存して開く", tag: "open-artifact", enabled: !busy) { save(Place("artifact", id)) }
+                Btn(icon: "file-down", fill: .ghost, tip: "ダウンロード", tag: "download-artifact") { m.downloadArtifact(id) }
+                Spacer(minLength: 0)
+                Btn("キャンセル", fill: .ghost, tag: "cancel-artifact") {
+                    page.forget()
+                    close(nil)
+                }
+                Btn("保存", fill: .primary, tag: "save-artifact", busy: busy) { save(nil) }
+            }
+        }
+        .task {
+            do {
+                try await page.resume()
+                if fresh { focus.request() }
+            } catch { if !Task.isCancelled { page.fault = error.localizedDescription } }
+        }
+    }
+
+    private var parts: some View {
+        Wrap(gap: s(1)) {
+            ForEach(page.parts, id: \.self) { part in
+                HStack(spacing: s(1)) {
+                    Txt(page.choices("parts").first { $0.selfID == part }?.text("name") ?? part, size: Size.XS, lines: 1)
+                    RemoveX("部品を外す", tag: "part:\(part)") { page.write("parts", page.parts.filter { $0 != part }.joined(separator: ",")) }
+                }
+                .padding(.leading, s(2)).panel(C.background, C.border, Round.md)
+            }
+            Btn("部品", "plus", fill: .ghost, size: .s, tag: "add-part", place: { at in
+                m.layers.menu(at, page.choices("parts").filter { !page.parts.contains($0.selfID) }.map { part in
+                    Choice(part.text("name")) { page.write("parts", (page.parts + [part.selfID]).joined(separator: ",")) }
+                })
+            })
+        }
+    }
+
+    private func pick(_ at: CGRect, _ key: String) {
+        m.layers.menu(at, page.choices(key).map { row in
+            Choice(row.text("name"), "", row.selfID == page.values[key]) { page.write(key, row.selfID) }
+        })
+    }
+
+    private func save(_ place: Place?) {
         busy = true
         Task { @MainActor in
             defer { busy = false }
             do {
-                page.set("version", "")
-                try await m.save(form, page.values)
-                page.done()
-                await load()
+                try await page.save()
+                close(place)
             } catch { page.fault = error.localizedDescription }
         }
-    }
-
-    private func cancel() {
-        page.editing = false
-        page.fault = ""
-        Task { @MainActor in await load() }
     }
 }
 

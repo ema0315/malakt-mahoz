@@ -576,6 +576,9 @@ fn settings_show_the_desktop_pages_and_keep_what_is_chosen() {
     );
     let found = see(&mut s, json!({"view":"settings","q":"テーマ"}));
     assert_eq!(found["pages"][0]["sections"][0]["rows"][0]["id"], "Themes");
+    let found = see(&mut s, json!({"view":"settings","q":"フォールバック"}));
+    let fonts = &found["pages"][0]["sections"][0]["rows"];
+    assert_eq!(texts(fonts, "id"), ["Font", "MonoFont"]);
     act(&mut s, json!({"act":"theme","value":"dark"}));
     assert_eq!(s.setting("theme").unwrap().as_deref(), Some("dark"));
 }

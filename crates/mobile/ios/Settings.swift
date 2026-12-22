@@ -9,7 +9,13 @@ private let broad: Set<String> = [
     "bots", "service", "custom", "server", "model", "agent", "rule", "routine", "schedule", "catch", "caught",
     "keyless", "http", "devices", "calendar", "reminders", "caldav", "area", "pattern",
 ]
-private let gathered: Set<String> = ["AlertTimed", "AlertDate", "AlertHour"]
+private let gathered: Set<String> = ["AlertTimed", "AlertDate"]
+private let folded: Set<String> = ["DoneWhen", "AutoLock", "LockedNotices"]
+private let roomed: Set<String> = [
+    "Scene", "Clear", "Blur", "Font", "MonoFont", "Accent", "Light", "Dark", "TextZoom", "Density", "Feel", "Cards", "Float", "AppNameShown", "AppName", "AppIcon",
+    "TaskStatus", "TaskPriority", "TaskAssignee", "TaskDue", "TaskWorkspace", "TaskRemember", "TaskAllDone", "DueFormat", "TimeBasis", "StatsPeriod", "StatsWeek",
+    "WorkspaceFirst", "WorkspaceAiIcon", "WorkspaceSettings", "AlertHour", "DoneRoles", "DonePeople", "DoneWorkspaces",
+]
 private let android: Set<String> = ["resident", "boot_alerts"]
 private let owned = ["AiCatchOs": "ほかのアプリの通知を貼り付けて取り込む"]
 
@@ -20,12 +26,13 @@ extension Mobile {
         }
     }
 
-    fileprivate func fits(_ row: Record, _ served: Served) -> Bool {
+    fileprivate func fits(_ row: Record, _ served: Served, _ caught: Bool) -> Bool {
         let kind = served.kind
         let look = row.text("look")
         if android.contains(look) { return false }
         switch look {
         case "lock_now": return lockEnabled
+        case "caught": return caught
         case "custom": return kind == "custom"
         case "server": return kind == "local"
         case "plan": return kind == "plan"
@@ -42,14 +49,29 @@ extension Mobile {
         }
     }
 
-    fileprivate func pagesOf(_ shown: Record, _ seat: Seat) -> [Record] {
+    fileprivate func pagesOf(_ shown: Record, _ seat: Seat, _ caught: Bool) -> [Record] {
         let served = seat.served()
         return shown.rows("pages").compactMap { page in
             let sections = page.rows("sections").compactMap { section -> Record? in
-                let rows = section.rows("rows").filter { fits($0, served) }
+                let rows = section.rows("rows").filter { fits($0, served, caught) }
                 return rows.isEmpty ? nil : section.with(["rows": rows])
             }
             return sections.isEmpty ? nil : page.with(["sections": sections])
+        }
+    }
+
+    fileprivate func backOf(_ row: Record) -> (() -> Void)? {
+        let choices = row.rows("choices")
+        switch row.selfID {
+        case "Scene": return row.text("value").isEmpty ? nil : { [self] in put(row, "") }
+        case "DoneRoles":
+            let all = choices.map(\.selfID)
+            return row.text("value").split(separator: ",").count == all.count ? nil : { [self] in put(row, all.joined(separator: ",")) }
+        case "DonePeople", "DoneWorkspaces":
+            let off = choices.filter { !$0.flag("on") }
+            let command = row.selfID == "DonePeople" ? "except_person" : "except_workspace"
+            return off.isEmpty ? nil : { [self] in for one in off { act(command, ["id": one.selfID]) } }
+        default: return row.flag("changed") ? { [self] in put(row, row.text("standard")) } : nil
         }
     }
 
@@ -100,7 +122,9 @@ private struct SettingsFrame: View {
     var body: some View {
         Reading(m, screen("settings", ["q": ""])) { all in
             Reading(m, screen("settings", ["q": find.trimmingCharacters(in: .whitespacesAndNewlines)])) { shown in
-                SettingsBody(m: m, all: all, shown: shown, about: about, close: close, find: $find, aimed: section)
+                Reading(m, screen("caught")) { caught in
+                    SettingsBody(m: m, all: all, shown: shown, caught: !caught.rows("rows").isEmpty, about: about, close: close, find: $find, aimed: section)
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -117,6 +141,7 @@ private struct SettingsBody: View {
     @ObservedObject var m: Mobile
     let all: Record
     let shown: Record
+    let caught: Bool
     let about: String
     let close: () -> Void
     @Binding var find: String
@@ -128,7 +153,7 @@ private struct SettingsBody: View {
     var body: some View {
         let _ = look
         let seat = Seat(m: m)
-        let pages = m.pagesOf(shown, seat)
+        let pages = m.pagesOf(shown, seat, caught)
         let slots = slots(pages)
         GeometryReader { room in
             let wide = room.size.width >= PAGES
@@ -137,7 +162,7 @@ private struct SettingsBody: View {
                     rail(pages, wide) { jump(reader, "page:\($0)") }.frame(width: (wide ? u(180) : u(36)) + s(6))
                     VStack(alignment: .leading, spacing: 0) {
                         Entry(find, hint: "設定を検索", icon: "search", clear: true) { find = $0 }
-                            .padding(EdgeInsets(top: 0, leading: s(5), bottom: s(2), trailing: s(4)))
+                            .padding(EdgeInsets(top: 0, leading: s(5), bottom: s(4), trailing: s(4)))
                         list(reader, seat, slots, room.size.height)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -165,7 +190,7 @@ private struct SettingsBody: View {
     private func list(_ reader: ScrollViewProxy, _ seat: Seat, _ slots: [Slot], _ high: CGFloat) -> some View {
         Scroll(fill: true) {
             LazyVStack(alignment: .leading, spacing: 0) {
-                if slots.isEmpty { Quiet("見つかりません。", size: Size.SM) }
+                if slots.isEmpty { Quiet("見つかりません。", size: Size.SM).padding(.horizontal, s(1)) }
                 ForEach(slots) { slot in
                     SlotView(m: m, seat: seat, slot: slot, about: about, close: close)
                         .background(GeometryReader { spot in follow(reader, slot, spot.frame(in: .named("settings")), slots, high) })
@@ -257,13 +282,13 @@ private struct SlotView: View {
         switch slot.kind {
         case .page:
             Txt(name, size: Size.XL).accessibilityAddTraits(.isHeader)
-                .padding(EdgeInsets(top: slot.first ? 0 : s(2), leading: s(1), bottom: s(3), trailing: s(1)))
+                .padding(EdgeInsets(top: 0, leading: s(1), bottom: s(4), trailing: s(1)))
         case .section:
             HStack(spacing: s(2)) {
                 Icon(slot.row.text("icon"), size: rem(0.875), tint: C.mutedText)
                 Quiet(name, size: Size.BASE, lines: 1)
             }
-            .padding(.horizontal, s(1)).padding(.bottom, s(2))
+            .padding(.horizontal, s(1)).padding(.bottom, s(3))
         case .card:
             let rows = slot.row.rows("rows")
             VStack(alignment: .leading, spacing: 0) {
@@ -273,7 +298,7 @@ private struct SlotView: View {
             }
             .padding(.horizontal, s(4))
             .panel(glass(C.popover), C.border.opacity(0.6), Round.lg)
-            .padding(.bottom, s(6))
+            .padding(.bottom, s(8))
         }
     }
 }
@@ -285,15 +310,17 @@ struct SettingsPanel: View {
 
     var body: some View {
         Reading(m, screen("settings", ["q": ""])) { shown in
-            Scroll(fill: true) {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(slots(m.pagesOf(shown, seat).filter { $0.selfID == page }, titled: false)) { slot in
-                        SlotView(m: m, seat: seat, slot: slot, about: "", close: {})
+            Reading(m, screen("caught")) { caught in
+                Scroll(fill: true) {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(slots(m.pagesOf(shown, seat, !caught.rows("rows").isEmpty).filter { $0.selfID == page }, titled: false)) { slot in
+                            SlotView(m: m, seat: seat, slot: slot, about: "", close: {})
+                        }
                     }
+                    .padding(s(3))
                 }
-                .padding(s(3))
+                .accessibilityIdentifier("settings")
             }
-            .accessibilityIdentifier("settings")
         }
     }
 }
@@ -313,20 +340,29 @@ private struct SettingRow: View {
         let id = row.selfID
         ZStack(alignment: .topLeading) {
             if unnamed.contains(kind) { control.wide() }
-            else if broad.contains(kind) || gathered.contains(id) {
-                VStack(alignment: .leading, spacing: s(3)) {
-                    HStack(spacing: s(2)) {
+            else if kind == "http" { HttpSetting(m: m) { label } }
+            else if kind == "devices" { Devices(m: m, sync: m.sync) { label } }
+            else if gathered.contains(id) {
+                VStack(alignment: .leading, spacing: s(2)) {
+                    HStack(spacing: 0) {
                         label.wide()
-                        if gathered.contains(id) && row.flag("changed") { Reset { m.put(row, row.text("standard")) } }
+                        if row.flag("changed") { Reset { m.put(row, row.text("standard")) } }
                     }
+                    .frame(minHeight: s(6))
                     control.wide()
                 }
-            } else { Split { label } control: { control } }
+            } else if broad.contains(kind) || id == "AlertHour" {
+                VStack(alignment: .leading, spacing: s(3)) {
+                    label.wide()
+                    control.wide()
+                }
+            } else { Split(wraps: kind == "chips" && !folded.contains(id) || kind == "effort", start: kind == "effort") { label } control: { control } }
         }
-        .padding(.vertical, s(4))
-        .padding(.leading, row.flag("nested") ? s(6) : 0)
+        .padding(.vertical, unnamed.contains(kind) || kind == "http" ? s(3) : s(4))
         .wide()
+        .padding(.top, first ? 0 : 1)
         .overlay(alignment: .top) { if !first { Rule(color: C.border.opacity(0.6)) } }
+        .padding(.leading, row.flag("nested") ? s(6) : 0)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("setting:\(id)")
     }
@@ -343,16 +379,22 @@ private struct SettingRow: View {
 }
 
 struct Split<Label: View, Side: View>: View {
+    private let wraps: Bool
+    private let start: Bool
+    private let below: CGFloat
     private let label: Label
     private let control: Side
 
-    init(@ViewBuilder label: () -> Label, @ViewBuilder control: () -> Side) {
+    init(wraps: Bool = false, start: Bool = false, below: CGFloat = s(2), @ViewBuilder label: () -> Label, @ViewBuilder control: () -> Side) {
+        self.wraps = wraps
+        self.start = start
+        self.below = below
         self.label = label()
         self.control = control()
     }
 
     var body: some View {
-        Parted {
+        Parted(wraps: wraps, start: start, below: below) {
             ZStack(alignment: .leading) { label }
             ZStack(alignment: .trailing) { control }
         }
@@ -360,11 +402,16 @@ struct Split<Label: View, Side: View>: View {
 }
 
 private struct Parted: Layout {
+    let wraps: Bool
+    let start: Bool
+    let below: CGFloat
+
     private struct Plan {
         let left: CGSize
         let right: CGSize
         let beside: Bool
-        var high: CGFloat { beside ? max(left.height, right.height) : left.height + s(2) + right.height }
+        let below: CGFloat
+        var high: CGFloat { beside ? max(left.height, right.height) : left.height + below + right.height }
     }
 
     private func plan(_ wide: CGFloat, _ items: Subviews) -> Plan {
@@ -372,9 +419,10 @@ private struct Parted: Layout {
         let right = items[1].sizeThatFits(ProposedViewSize(width: wide, height: nil))
         let natural = items[0].sizeThatFits(.unspecified).width
         let roomy = wide >= PAGES / 2 && wide - gap - right.width >= u(160)
-        let beside = natural + gap + right.width <= wide || roomy
+        let whole = wraps ? items[1].sizeThatFits(.unspecified).width : right.width
+        let beside = natural + gap + whole <= wide || roomy
         let left = items[0].sizeThatFits(ProposedViewSize(width: beside ? wide - gap - right.width : wide, height: nil))
-        return Plan(left: left, right: right, beside: beside)
+        return Plan(left: left, right: right, beside: beside, below: below)
     }
 
     private func width(_ proposal: ProposedViewSize, _ items: Subviews) -> CGFloat {
@@ -392,9 +440,9 @@ private struct Parted: Layout {
         guard subviews.count == 2 else { return }
         let plan = plan(bounds.width, subviews)
         let left = plan.beside ? (bounds.height - plan.left.height) / 2 : 0
-        let right = plan.beside ? (bounds.height - plan.right.height) / 2 : plan.left.height + s(2)
+        let right = plan.beside ? (bounds.height - plan.right.height) / 2 : plan.left.height + below
         subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.minY + left), anchor: .topLeading, proposal: ProposedViewSize(plan.left))
-        subviews[1].place(at: CGPoint(x: bounds.maxX - plan.right.width, y: bounds.minY + right), anchor: .topLeading, proposal: ProposedViewSize(plan.right))
+        subviews[1].place(at: CGPoint(x: start && !plan.beside ? bounds.minX : bounds.maxX - plan.right.width, y: bounds.minY + right), anchor: .topLeading, proposal: ProposedViewSize(plan.right))
     }
 }
 
@@ -402,6 +450,127 @@ struct Reset: View {
     let run: () -> Void
     init(run: @escaping () -> Void) { self.run = run }
     var body: some View { Btn(icon: "rotate-ccw", fill: .ghost, size: .s, tip: "標準に戻す", run: run) }
+}
+
+struct Plain: View {
+    private let label: String
+    private let icon: String
+    private let tag: String
+    private let tip: String
+    private let enabled: Bool
+    private let wide: Bool
+    private let more: Bool
+    private let soft: Bool
+    private let tall: Bool
+    private let open: (CGRect) -> Void
+    @Environment(\.look) private var look
+
+    init(
+        _ label: String, _ icon: String = "", tag: String? = nil, tip: String = "", enabled: Bool = true, wide: Bool = false, more: Bool = false,
+        soft: Bool = false, tall: Bool = false, open: @escaping (CGRect) -> Void
+    ) {
+        self.label = label
+        self.icon = icon
+        self.tag = tag ?? label
+        self.tip = tip
+        self.enabled = enabled
+        self.wide = wide
+        self.more = more
+        self.soft = soft
+        self.tall = tall
+        self.open = open
+    }
+
+    var body: some View {
+        let _ = look
+        let quiet = soft ? C.mutedText : C.foreground
+        HStack(spacing: s(soft || tall ? 2 : 1)) {
+            if !icon.isEmpty { Icon(icon, size: rem(tall ? 1 : 0.875), tint: quiet) }
+            Txt(label, lines: 1, leading: 1.25)
+            if wide, more { Spacer(minLength: 0) }
+            if more { Icon("chevron-down", size: rem(soft ? 0.875 : 0.75), tint: quiet) }
+        }
+        .padding(.horizontal, s(tall ? 2.5 : 2) + 1)
+        .frame(maxWidth: wide ? .infinity : nil, minHeight: s(tall ? 8 : 6))
+        .press(tag, label: tip.isEmpty ? "" : "\(tip) \(label)", enabled: enabled, base: C.background, active: C.pressed, corner: Round.md, at: open)
+        .overlay(Frame(color: C.input, corner: Round.md))
+        .opacity(enabled ? 1 : 0.5)
+    }
+}
+
+struct Central: View {
+    private let label: String
+    private let tag: String
+    private let tip: String
+    private let wide: Bool
+    private let open: (CGRect) -> Void
+    @Environment(\.look) private var look
+
+    init(_ label: String, tag: String, tip: String, wide: Bool = false, open: @escaping (CGRect) -> Void) {
+        self.label = label
+        self.tag = tag
+        self.tip = tip
+        self.wide = wide
+        self.open = open
+    }
+
+    var body: some View {
+        let _ = look
+        HStack(spacing: s(2)) {
+            Txt(label, lines: 1, leading: 1.25)
+            Icon("chevron-down", size: rem(0.875), tint: C.mutedText)
+        }
+        .padding(.horizontal, s(2.5) + 1)
+        .frame(maxWidth: wide ? CONTROL : nil, minHeight: s(8))
+        .press(tag, label: "\(tip) \(label)", base: C.background, active: C.pressed, corner: Round.md, at: open)
+        .overlay(Frame(color: C.input, corner: Round.md))
+    }
+}
+
+struct AppFace: View {
+    let icon: String
+    let color: String
+    var side = u(22)
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        ZStack {
+            if icon.isEmpty { if let picture = UIImage(named: "icon") { Image(uiImage: picture).resizable().interpolation(.high) } } else if icon.hasPrefix("custom") { Icon(icon, size: side) } else {
+                RoundedRectangle(cornerRadius: side * 0.22, style: .circular).fill(hue(color, NAVY))
+                Icon(icon, size: side * 0.6, tint: .white)
+            }
+        }
+        .frame(width: side, height: side)
+    }
+}
+
+private struct Kept<Content: View>: View {
+    @ObservedObject private var m: Mobile
+    private let row: Record
+    private let content: Content
+
+    init(_ m: Mobile, _ row: Record, @ViewBuilder content: () -> Content) {
+        self.m = m
+        self.row = row
+        self.content = content()
+    }
+
+    var body: some View {
+        HStack(spacing: s(1)) {
+            content
+            Back(m: m, row: row)
+        }
+    }
+}
+
+private struct Back: View {
+    @ObservedObject var m: Mobile
+    let row: Record
+
+    var body: some View {
+        if let back = m.backOf(row) { Reset(run: back) } else if roomed.contains(row.selfID) { Color.clear.frame(width: s(6), height: s(6)) }
+    }
 }
 
 private struct Control: View {
@@ -414,13 +583,11 @@ private struct Control: View {
     private var id: String { row.selfID }
     private var value: String { row.text("value") }
 
-    @ViewBuilder private var reset: some View { if row.flag("changed") { Reset { m.put(row, row.text("standard")) } } }
-
     var body: some View {
         switch row.text("look") {
-        case "chips": Picks(m: m, row: row, end: !gathered.contains(id))
+        case "chips": if folded.contains(id) { choice } else { Picks(m: m, row: row, end: !gathered.contains(id) && id != "AlertHour", kept: !gathered.contains(id)) }
         case "switch", "catch_os":
-            if id == "AiCatchOs" { CatchOs(m: m, row: row) } else { OnOff(value == "true", tip: row.text("name"), tag: "switch:\(id)") { m.put(row, $0) } }
+            if id == "AiCatchOs" { CatchOs(m: m, row: row) } else { Kept(m, row) { OnOff(value == "true", tip: row.text("name"), tag: "switch:\(id)") { m.put(row, $0) } } }
         case "slider": slider
         case "zoom": Zoom(m: m, row: row)
         case "color": color
@@ -429,24 +596,33 @@ private struct Control: View {
         case "themes": Themes(m: m, row: row)
         case "layouts": Layouts(m: m, row: row)
         case "menu":
-            Limit(max: CONTROL) {
-                Select(row.text("text"), tag: "menu:\(id)", tip: row.text("name"), icon: row.text("icon"), small: true) { m.setMenu($0, row.rows("menu")) { _ in } }
+            Kept(m, row) {
+                Limit(max: CONTROL) {
+                    Select(row.text("text"), tag: "menu:\(id)", tip: row.text("name"), icon: row.text("icon"), small: true) { m.setMenu($0, row.rows("menu")) { _ in } }
+                }
             }
         default: Openers(m: m, row: row, close: close, rest: Devicely(m: m, seat: seat, row: row, about: about))
         }
     }
 
+    private var choice: some View {
+        let choices = row.rows("choices")
+        return Kept(m, row) {
+            Central(choices.first { $0.selfID == value }?.text("name") ?? "", tag: "menu:\(id)", tip: row.text("name"), wide: true) { rect in
+                m.layers.menu(rect, choices.map { one in Choice(one.text("name"), "", one.selfID == value) { m.put(row, one.selfID) } })
+            }
+        }
+    }
+
     private var slider: some View {
-        HStack(spacing: s(1)) {
+        Kept(m, row) {
             Slider(Int(value) ?? 0, id == "Clear" ? 0...70 : 0...100, tip: row.text("name")) { m.put(row, String($0)) }.frame(maxWidth: CONTROL)
-            reset
         }
     }
 
     private var color: some View {
-        HStack(spacing: s(1)) {
+        Kept(m, row) {
             ColorWell(row.text("shown"), row.rows("choices").map { $0.text("name") }, row.text("name"), "color:\(id)") { m.put(row, $0) }
-            reset
         }
     }
 }
@@ -459,41 +635,25 @@ private struct Openers<Rest: View>: View {
 
     private var id: String { row.selfID }
 
-    @ViewBuilder private var reset: some View { if row.flag("changed") { Reset { m.put(row, row.text("standard")) } } }
-
-    private func opener(_ icon: String, _ tag: String, _ run: @escaping () -> Void) -> some View {
-        Opener(row.text("text"), icon, tag: tag, run: run).frame(maxWidth: CONTROL)
+    private func opener(_ tag: String, _ run: @escaping () -> Void) -> some View {
+        Kept(m, row) { Opener(row.text("text"), "", tag: tag, run: run).frame(maxWidth: CONTROL) }
     }
 
     var body: some View {
         switch row.text("look") {
         case "app_icon":
-            HStack(spacing: s(1)) {
-                opener(row.text("value").isEmpty ? "star" : row.text("value"), "app-icon", icon)
-                reset
+            Kept(m, row) {
+                Opener(row.text("text"), "", tag: "app-icon", run: { m.pickAppIcon(row) }) { AppFace(icon: row.text("value"), color: row.text("tint")) }.frame(maxWidth: CONTROL)
             }
-        case "font":
-            HStack(spacing: s(1)) {
-                opener("type", "font:\(id)") { m.pickFont(row) }
-                reset
-            }
-        case "scene": opener("image", "scene") { m.pickScene(row) }
-        case "place":
-            HStack(spacing: s(1)) {
-                opener("folder", "place") { m.pickPlace(row) }
-                reset
-            }
-        case "workspace": opener("folder", "workspace") { m.pickSpace() }
-        case "except": opener(id == "DonePeople" ? "users" : "folders", "except:\(id)") { m.pickExcept(id) }
-        case "open": Btn("開く", id == "NewWindow" ? "app-window" : id == "Pomodoro" ? "timer" : "alarm-clock", size: .s, tag: "open:\(id)", run: open)
-        case "shortcuts": Btn("開く", "keyboard", size: .s, tag: "open:\(id)") { m.keys() }
+        case "font": opener("font:\(id)") { m.pickFont(row) }
+        case "scene": opener("scene") { m.pickScene(row) }
+        case "place": opener("place") { m.pickPlace(row) }
+        case "workspace": opener("workspace") { m.pickSpace(row.text("name")) }
+        case "except": opener("except:\(id)") { m.pickExcept(id) }
+        case "open": Plain("開く", id == "NewWindow" ? "app-window" : id == "Pomodoro" ? "timer" : "alarm-clock", tag: "open:\(id)") { _ in open() }
+        case "shortcuts": Plain("開く", "keyboard", tag: "open:\(id)") { _ in m.keys() }
         default: rest
         }
-    }
-
-    private func icon() {
-        let name = palette.first { $0.1 == row.text("tint") }?.0 ?? ""
-        m.iconDialog("アプリのアイコン", row.text("value"), name) { icon, color in m.act("app_icon", ["icon": icon, "color": color.isEmpty ? nil : color]) }
     }
 
     private func open() {
@@ -521,10 +681,10 @@ private struct Devicely: View {
         case "folder": FolderSetting(m: m)
         case "pattern": PatternSetting(m: m, row: row)
         case "erase": EraseSetting(m: m)
-        case "export": Btn("エクスポート", size: .s, tag: "export") { m.export("malakt-mahoz-\(today()).zip", native("export")) }
-        case "import": Btn("インポート", size: .s, tag: "import") { Picker.files(m) { urls in if let url = urls.first { m.importProfile(url) } } }
+        case "export": Plain("エクスポート", tag: "export") { _ in m.export("malakt-mahoz-\(today()).zip", native("export")) }
+        case "import": Plain("インポート", tag: "import") { _ in Picker.files(m) { urls in if let url = urls.first { m.importProfile(url) } } }
         case "lock": LockSetting(m: m)
-        case "lock_now": Btn("ロック", "lock", size: .s, tag: "lock-now") { m.lock() }
+        case "lock_now": Plain("ロック", "lock", tag: "lock-now") { _ in m.lock() }
         default: Editors(m: m, seat: seat, row: row, about: about)
         }
     }
@@ -556,8 +716,6 @@ private struct Editors: View {
             switch row.text("look") {
             case "keys": AccessKeys(m: m)
             case "keyless": Keyless(m: m)
-            case "http": HttpSetting(m: m)
-            case "devices": Devices(m: m, sync: m.sync)
             case "calendar": CalendarSetting(m: m, kind: .event)
             case "reminders": CalendarSetting(m: m, kind: .reminder)
             case "caldav": CalDav(m: m)
@@ -572,6 +730,7 @@ private struct Picks: View {
     @ObservedObject var m: Mobile
     let row: Record
     let end: Bool
+    let kept: Bool
 
     var body: some View {
         let id = row.selfID
@@ -585,7 +744,7 @@ private struct Picks: View {
                     m.put(row, many ? turned(chosen, own) : own)
                 }
             }
-            if end && row.flag("changed") { Reset { m.put(row, row.text("standard")) } }
+            if kept { Back(m: m, row: row) }
         }
     }
 
@@ -601,8 +760,7 @@ private struct Zoom: View {
     var body: some View {
         let choices = row.rows("choices")
         let at = choices.firstIndex { $0.selfID == row.text("value") } ?? -1
-        HStack(spacing: s(1)) {
-            if row.flag("changed") { Reset { m.put(row, row.text("standard")) } }
+        Kept(m, row) {
             Btn(icon: "minus", size: .s, tip: "縮小", enabled: at > 0) { m.put(row, choices[at - 1].selfID) }
             Txt(at < 0 ? "\(row.text("value"))%" : choices[at].text("name"), mono: true, lines: 1, align: .center).frame(minWidth: u(52))
             Btn(icon: "plus", size: .s, tip: "拡大", enabled: at >= 0 && at < choices.count - 1) { m.put(row, choices[at + 1].selfID) }
@@ -616,8 +774,10 @@ private struct TextSetting: View {
 
     var body: some View {
         let id = row.selfID
-        Typed(row.text("value"), hint: id == "AppName" ? "Malakt Mahoz" : "sh -lc", tip: row.text("name"), tag: "text:\(id)", small: false) { m.put(row, $0) }
-            .frame(maxWidth: CONTROL)
+        Kept(m, row) {
+            Typed(row.text("value"), hint: id == "AppName" ? "Malakt Mahoz" : "sh -lc", tip: row.text("name"), tag: "text:\(id)", small: false) { m.put(row, $0) }
+                .frame(maxWidth: CONTROL)
+        }
     }
 }
 
@@ -626,7 +786,10 @@ private struct AreaSetting: View {
     let row: Record
 
     var body: some View {
-        Typed(row.text("value"), hint: row.text("hint"), tip: row.text("name"), tag: "area:\(row.selfID)", lines: 3, small: false) { m.put(row, $0) }
+        HStack(alignment: .bottom, spacing: s(1)) {
+            Typed(row.text("value"), hint: row.text("hint"), tip: row.text("name"), tag: "area:\(row.selfID)", lines: 2, small: false, high: u(72)) { m.put(row, $0) }
+            Btn(icon: "check", fill: .ghost, size: .s, tip: "保存", tag: "area-save:\(row.selfID)") { dismissKeyboard() }
+        }
     }
 }
 
@@ -723,7 +886,7 @@ private struct FolderSetting: View {
     var body: some View {
         let name = m.prefs.string(forKey: "downloads.\(m.profile).name") ?? ""
         HStack(spacing: s(1)) {
-            Limit(max: 320) { Btn(name.isEmpty ? "毎回選ぶ" : name, "folder", size: .s, tip: "保存先", tag: "download-folder", run: pick) }
+            Limit(max: 320) { Plain(name.isEmpty ? "毎回選ぶ" : name, "folder", tag: "download-folder", tip: "保存先") { _ in pick() } }
             if !name.isEmpty { Reset { keep(nil, "") } }
         }
     }
@@ -796,7 +959,7 @@ private struct EraseSetting: View {
     @ObservedObject var m: Mobile
 
     var body: some View {
-        Btn("消す", fill: .dangerFramed, size: .s, tag: "browser-erase") {
+        Plain("消す", tag: "browser-erase") { _ in
             m.layers.confirm("ブラウザのデータを消す", "アプリ内ブラウザのログインの情報とキャッシュを消します。元に戻せません。", "消す") {
                 let store = WKWebsiteDataStore.default()
                 store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) { m.say("ブラウザのデータを消しました") }

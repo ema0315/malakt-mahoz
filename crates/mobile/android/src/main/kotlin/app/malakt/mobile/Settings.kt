@@ -13,6 +13,8 @@ import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -20,15 +22,22 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 import kotlinx.coroutines.flow.takeWhile
@@ -40,11 +49,17 @@ val CONTROL get() = u(220)
 private val PAGES_WIDE get() = u(760)
 private const val SETTLE = 3_000L
 private val unnamed = setOf("themes", "layouts", "people", "keys", "plugins")
+private val roomed = setOf(
+    "Scene", "Clear", "Blur", "Font", "MonoFont", "Accent", "Light", "Dark", "TextZoom", "Density", "Feel", "Cards", "Float", "AppNameShown", "AppName", "AppIcon",
+    "TaskStatus", "TaskPriority", "TaskAssignee", "TaskDue", "TaskWorkspace", "TaskRemember", "TaskAllDone", "DueFormat", "TimeBasis", "StatsPeriod", "StatsWeek",
+    "WorkspaceFirst", "WorkspaceAiIcon", "WorkspaceSettings", "AlertHour", "DoneRoles", "DonePeople", "DoneWorkspaces",
+)
 private val broad = setOf(
     "bots", "service", "custom", "server", "model", "agent", "rule", "routine", "schedule", "catch", "caught",
     "keyless", "http", "devices", "calendar", "caldav", "area", "pattern",
 )
-private val gathered = setOf("AlertTimed", "AlertDate", "AlertHour")
+private val gathered = setOf("AlertTimed", "AlertDate")
+private val folded = setOf("DoneWhen", "AutoLock", "LockedNotices")
 private val apple = setOf("reminders")
 
 fun Mobile.settings(section: String = "", about: String = "") = layers.dialog("設定", u(860), tall = true, bare = true) { layer ->
@@ -60,7 +75,8 @@ private fun ColumnScope.SettingsFrame(m: Mobile, section: String, about: String,
     val shown = view(m, screen("settings", "q" to find.trim())) ?: return
     val seat = remember { Seat(m) }
     val scroll = rememberLazyListState()
-    val pages = m.pagesOf(shown, seat)
+    val caught = view(m, screen("caught"))?.rows("rows").orEmpty().isNotEmpty()
+    val pages = m.pagesOf(shown, seat, caught)
     val slots = slots(m, seat, pages, about, close)
     val page by remember(slots) { derivedStateOf { slots.getOrNull(if (scroll.canScrollForward) scroll.firstVisibleItemIndex else slots.lastIndex)?.page ?: 0 } }
     var aimed by remember { mutableStateOf(section) }
@@ -90,15 +106,15 @@ private fun ColumnScope.SettingsFrame(m: Mobile, section: String, about: String,
                     if (wide) NavLink(row.text("name"), row.text("icon"), on, modifier = Modifier.alpha(if (hit) 1f else .4f), tag = "page-nav:$id") { jump(id) }
                     else Box(
                         Modifier.alpha(if (hit) 1f else .4f).size(u(36))
-                            .press("page-nav:$id", row.text("name"), hit, if (on) C.accent else androidx.compose.ui.graphics.Color.Transparent, C.accent, Round.md) { jump(id) },
+                            .press("page-nav:$id", row.text("name"), hit, if (on) C.accent else Color.Transparent, C.accent, Round.md) { jump(id) },
                         contentAlignment = Alignment.Center,
                     ) { Icon(row.text("icon"), size = u(14), tint = if (on) C.accentText else C.foreground) }
                 }
             }
             Column(Modifier.weight(1f).fillMaxHeight().leftLine()) {
-                Entry(find, { find = it }, Modifier.fillMaxWidth().padding(start = s(5), end = s(4), bottom = s(2)), "設定を検索", icon = "search", clear = true)
+                Entry(find, { find = it }, Modifier.fillMaxWidth().padding(start = s(5), end = s(4), bottom = s(4)), "設定を検索", icon = "search", clear = true)
                 LazyColumn(Modifier.weight(1f).imePadding().fadingBar(scroll).testTag("settings"), scroll, PaddingValues(start = s(5), end = s(4), bottom = s(4))) {
-                    if (slots.isEmpty()) item { Quiet("見つかりません。", size = Size.SM) }
+                    if (slots.isEmpty()) item { Quiet("見つかりません。", Modifier.padding(horizontal = s(1)), Size.SM) }
                     put(slots)
                 }
             }
@@ -110,10 +126,11 @@ private fun LazyListScope.put(slots: List<Slot>) {
     for (slot in slots) item(slot.key) { slot.show() }
 }
 
-private fun Mobile.fits(row: JSONObject, served: Served): Boolean {
+private fun Mobile.fits(row: JSONObject, served: Served, caught: Boolean): Boolean {
     val kind = served.kind
     return when (row.text("look")) {
         "lock_now" -> lockEnabled
+        "caught" -> caught
         "custom" -> kind == "custom"
         "server" -> kind == "local"
         "plan" -> kind == "plan"
@@ -132,12 +149,12 @@ private fun Mobile.fits(row: JSONObject, served: Served): Boolean {
     }
 }
 
-private fun Mobile.pagesOf(shown: JSONObject, seat: Seat): List<JSONObject> {
+private fun Mobile.pagesOf(shown: JSONObject, seat: Seat, caught: Boolean): List<JSONObject> {
     val served = seat.served()
     stamp
     return shown.rows("pages").mapNotNull { page ->
         val sections = page.rows("sections").mapNotNull { section ->
-            section.rows("rows").filter { fits(it, served) }.takeIf { it.isNotEmpty() }?.let { section.with("rows" to it) }
+            section.rows("rows").filter { fits(it, served, caught) }.takeIf { it.isNotEmpty() }?.let { section.with("rows" to it) }
         }
         if (sections.isEmpty()) null else page.with("sections" to sections)
     }
@@ -147,19 +164,19 @@ private fun slots(m: Mobile, seat: Seat, pages: List<JSONObject>, about: String,
     pages.forEachIndexed { index, page ->
         val sections = page.rows("sections")
         if (titled) add(Slot("page:${page.text("id")}", index) {
-            Txt(page.text("name"), Modifier.padding(start = s(1), end = s(1), top = if (index == 0) 0.dp else s(2), bottom = s(3)), Size.XL)
+            Txt(page.text("name"), Modifier.padding(start = s(1), end = s(1), bottom = s(4)), Size.XL)
         })
         for (section in sections) {
             val name = section.text("name")
             val id = section.text("id")
             if (sections.size > 1 || name != page.text("name")) add(Slot("section:$id", index) {
-                Row(Modifier.padding(horizontal = s(1)).padding(bottom = s(2)), Arrangement.spacedBy(s(2)), Alignment.CenterVertically) {
+                Row(Modifier.padding(horizontal = s(1)).padding(bottom = s(3)), Arrangement.spacedBy(s(2)), Alignment.CenterVertically) {
                     Icon(section.text("icon"), size = rem(.875f), tint = C.mutedText)
                     Quiet(name, size = Size.BASE, lines = 1)
                 }
             })
             add(Slot("card:$id", index) {
-                Column(Modifier.fillMaxWidth().padding(bottom = s(6)).panel(glass(C.popover), C.border.copy(alpha = C.border.alpha * .6f), Round.lg).padding(horizontal = s(4))) {
+                Column(Modifier.fillMaxWidth().padding(bottom = s(8)).panel(glass(C.popover), C.border.copy(alpha = C.border.alpha * .6f), Round.lg).padding(horizontal = s(4))) {
                     section.rows("rows").forEachIndexed { at, row -> key(row.text("id")) { SettingRow(m, seat, row, at == 0, about, close) } }
                 }
             })
@@ -171,7 +188,8 @@ private fun slots(m: Mobile, seat: Seat, pages: List<JSONObject>, about: String,
 fun SettingsPanel(m: Mobile, page: String, seat: Seat, modifier: Modifier = Modifier) {
     val shown = view(m, screen("settings", "q" to "")) ?: return
     val scroll = rememberLazyListState()
-    val pages = m.pagesOf(shown, seat).filter { it.text("id") == page }
+    val caught = view(m, screen("caught"))?.rows("rows").orEmpty().isNotEmpty()
+    val pages = m.pagesOf(shown, seat, caught).filter { it.text("id") == page }
     val slots = slots(m, seat, pages, "", {}, false)
     LazyColumn(modifier.fillMaxWidth().fadingBar(scroll).testTag("settings"), scroll, PaddingValues(s(3))) { put(slots) }
 }
@@ -189,29 +207,36 @@ private fun SettingRow(m: Mobile, seat: Seat, row: JSONObject, first: Boolean, a
         }
     }
     val control: @Composable () -> Unit = { Control(m, seat, row, about, close) }
-    Box(Modifier.fillMaxWidth().then(line).then(inset).padding(vertical = s(4)).testTag("setting:$id")) {
+    Box(Modifier.fillMaxWidth().then(inset).then(line).padding(vertical = if (look in unnamed || look == "http") s(3) else s(4)).testTag("setting:$id")) {
         when {
             look in unnamed -> control()
-            look in broad || id in gathered -> Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(3))) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+            look == "http" -> HttpSetting(m, label)
+            look == "devices" -> Devices(m, label)
+            id in gathered -> Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(2))) {
+                Row(Modifier.heightIn(min = s(6)), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) { label() }
-                    if (id in gathered && row.optBoolean("changed")) Reset { m.put(row, row.text("standard")) }
+                    if (row.optBoolean("changed")) Reset { m.put(row, row.text("standard")) }
                 }
                 control()
             }
-            else -> Split(Modifier.fillMaxWidth(), label, control)
+            look in broad || id == "AlertHour" -> Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(3))) {
+                label()
+                control()
+            }
+            else -> Split(Modifier.fillMaxWidth(), label, control, look == "chips" && id !in folded || look == "effort", look == "effort")
         }
     }
 }
 
 @Composable
-fun Split(modifier: Modifier = Modifier, label: @Composable () -> Unit, control: @Composable () -> Unit) =
+fun Split(modifier: Modifier = Modifier, label: @Composable () -> Unit, control: @Composable () -> Unit, wraps: Boolean = false, start: Boolean = false, below: Dp = s(2)) =
     Layout({ Box { label() }; Box { control() } }, modifier) { items, limits ->
         val wide = limits.maxWidth
         val gap = s(4).roundToPx()
         val right = items[1].measure(Constraints(maxWidth = wide))
         val roomy = wide >= PAGES_WIDE.roundToPx() / 2
-        val beside = items[0].maxIntrinsicWidth(Constraints.Infinity) + gap + right.width <= wide || (roomy && wide - gap - right.width >= u(160).roundToPx())
+        val whole = if (wraps) items[1].maxIntrinsicWidth(Constraints.Infinity) else right.width
+        val beside = items[0].maxIntrinsicWidth(Constraints.Infinity) + gap + whole <= wide || (roomy && wide - gap - right.width >= u(160).roundToPx())
         val left = items[0].measure(Constraints(maxWidth = if (beside) wide - gap - right.width else wide))
         if (beside) {
             val high = maxOf(left.height, right.height)
@@ -220,13 +245,26 @@ fun Split(modifier: Modifier = Modifier, label: @Composable () -> Unit, control:
                 right.place(wide - right.width, (high - right.height) / 2)
             }
         } else {
-            val top = left.height + s(2).roundToPx()
+            val top = left.height + below.roundToPx()
             layout(wide, top + right.height) {
                 left.place(0, 0)
-                right.place(wide - right.width, top)
+                right.place(if (start) 0 else wide - right.width, top)
             }
         }
     }
+
+private fun Mobile.backOf(row: JSONObject): (() -> Unit)? {
+    val choices = row.rows("choices")
+    return when (row.text("id")) {
+        "Scene" -> if (row.text("value").isEmpty()) null else ({ put(row, "") })
+        "DoneRoles" -> if (row.text("value").split(',').filter { it.isNotEmpty() }.size == choices.size) null else ({ put(row, choices.joinToString(",") { it.text("id") }) })
+        "DonePeople", "DoneWorkspaces" -> {
+            val act = if (row.text("id") == "DonePeople") "except_person" else "except_workspace"
+            choices.filter { !it.optBoolean("on") }.takeIf { it.isNotEmpty() }?.let { off -> { for (one in off) act(act, "id" to one.text("id")) } }
+        }
+        else -> if (row.optBoolean("changed")) ({ put(row, row.text("standard")) }) else null
+    }
+}
 
 fun Mobile.put(row: JSONObject, value: Any?, then: (JSONObject) -> Unit = {}) {
     val put = row.obj("put")
@@ -237,47 +275,89 @@ fun Mobile.put(row: JSONObject, value: Any?, then: (JSONObject) -> Unit = {}) {
 fun Reset(run: () -> Unit) = Btn(icon = "rotate-ccw", fill = Fill.Ghost, size = Big.S, tip = "標準に戻す", run = run)
 
 @Composable
+fun Plain(
+    label: String, icon: String = "", modifier: Modifier = Modifier, tag: String = label, tip: String = "", enabled: Boolean = true, wide: Boolean = false,
+    more: Boolean = false, soft: Boolean = false, tall: Boolean = false, open: (Rect) -> Unit,
+) {
+    var bounds by remember { mutableStateOf(Rect.Zero) }
+    Row(
+        modifier.alpha(if (enabled) 1f else .5f).keep { bounds = it }.then(if (wide) Modifier.fillMaxWidth() else Modifier)
+            .heightIn(min = s(if (tall) 8 else 6)).press(tag, tip, enabled, C.background, C.pressed, Round.md) { open(bounds) }
+            .edge(1.dp, C.input, RoundedCornerShape(Round.md)).padding(horizontal = if (tall) s(2.5f) else s(2)),
+        Arrangement.spacedBy(if (soft || tall) s(2) else s(1), if (wide && !more) Alignment.CenterHorizontally else Alignment.Start), Alignment.CenterVertically,
+    ) {
+        if (icon.isNotEmpty()) Icon(icon, size = rem(if (tall) 1f else .875f), tint = if (soft) C.mutedText else C.foreground)
+        Txt(label, Modifier.weight(1f, fill = wide && more), lines = 1, leading = 1.25f)
+        if (more) Icon("chevron-down", size = rem(if (soft) .875f else .75f), tint = if (soft) C.mutedText else C.foreground)
+    }
+}
+
+@Composable
+fun Central(label: String, modifier: Modifier = Modifier, tag: String = label, tip: String = "", open: (Rect) -> Unit) {
+    var bounds by remember { mutableStateOf(Rect.Zero) }
+    Row(
+        modifier.keep { bounds = it }.heightIn(min = s(8)).press(tag, tip, true, C.background, C.pressed, Round.md) { open(bounds) }
+            .edge(1.dp, C.input, RoundedCornerShape(Round.md)).padding(horizontal = s(2.5f)),
+        Arrangement.spacedBy(s(2), Alignment.CenterHorizontally), Alignment.CenterVertically,
+    ) {
+        Txt(label, Modifier.weight(1f, false), lines = 1, leading = 1.25f)
+        Icon("chevron-down", size = rem(.875f), tint = C.mutedText)
+    }
+}
+
+@Composable
+internal fun AppFace(icon: String, color: String, size: Dp = u(22)) {
+    if (icon.isEmpty()) Image(painterResource(R.drawable.icon), null, Modifier.size(size))
+    else if (icon.startsWith("custom")) Icon(icon, size = size, round = false)
+    else Box(Modifier.size(size).clip(RoundedCornerShape(size * .22f)).background(tint(color, Navy)), contentAlignment = Alignment.Center) {
+        Icon(icon, size = size * .6f, tint = Color.White)
+    }
+}
+
+@Composable
+private fun Kept(reset: @Composable () -> Unit, control: @Composable RowScope.() -> Unit) = Line(gap = s(1)) {
+    control()
+    reset()
+}
+
+@Composable
 private fun Control(m: Mobile, seat: Seat, row: JSONObject, about: String, close: () -> Unit) {
     val id = row.text("id")
     val value = row.text("value")
-    val reset: @Composable () -> Unit = { if (row.optBoolean("changed")) Reset { m.put(row, row.text("standard")) } }
+    val reset: @Composable () -> Unit = {
+        val back = m.backOf(row)
+        if (back != null) Reset { back() } else if (id in roomed) Spacer(Modifier.size(s(6)))
+    }
     when (row.text("look")) {
-        "chips" -> Picks(m, row, id !in gathered, if (id in gathered) null else reset)
-        "switch", "catch_os" -> if (id == "AiCatchOs") CatchOs(m, row) else OnOff(value == "true", row.text("name"), "switch:$id") { m.put(row, it) }
-        "slider" -> Line(gap = s(1)) {
+        "chips" -> if (id in folded) Kept(reset) {
+            val choices = row.rows("choices")
+            Central(choices.firstOrNull { it.text("id") == value }?.text("name").orEmpty(), Modifier.weight(1f, false).widthIn(max = CONTROL).fillMaxWidth(), "menu:$id", row.text("name")) { at ->
+                m.layers.menu(at, choices.map { choice -> Choice(choice.text("name"), checked = choice.text("id") == value) { m.put(row, choice.text("id")) } })
+            }
+        } else Picks(m, row, id !in gathered && id != "AlertHour", if (id in gathered) null else reset)
+        "switch", "catch_os" -> if (id == "AiCatchOs") CatchOs(m, row) else Kept(reset) { OnOff(value == "true", row.text("name"), "switch:$id") { m.put(row, it) } }
+        "slider" -> Kept(reset) {
             val range = if (id == "Clear") 0..70 else 0..100
             Slider(value.toIntOrNull() ?: 0, range, Modifier.weight(1f, false).widthIn(max = CONTROL).fillMaxWidth(), row.text("name")) { m.put(row, it.toString()) }
-            reset()
         }
         "zoom" -> Zoom(m, row, reset)
-        "color" -> Line(gap = s(1)) {
-            ColorWell(row.text("shown"), row.rows("choices").map { it.text("name") }, row.text("name"), "color:$id") { m.put(row, it) }
-            reset()
-        }
-        "text" -> TextSetting(m, row)
+        "color" -> Kept(reset) { ColorWell(row.text("shown"), row.rows("choices").map { it.text("name") }, row.text("name"), "color:$id") { m.put(row, it) } }
+        "text" -> Kept(reset) { TextSetting(m, row, Modifier.weight(1f, false)) }
         "area" -> AreaSetting(m, row)
-        "app_icon" -> Line(gap = s(1)) {
-            Opener(row.text("text"), value.ifEmpty { "star" }, "app-icon", Modifier.widthIn(max = CONTROL)) {
-                val names = palette.associate { (name, tint) -> tint to name }
-                m.iconDialog("アプリのアイコン", value, names[row.text("tint")].orEmpty()) { icon, color -> m.act("app_icon", "icon" to icon, "color" to color.ifEmpty { null }) }
-            }
-            reset()
+        "app_icon" -> Kept(reset) {
+            Opener(row.text("text"), "", "app-icon", Modifier.weight(1f, false).widthIn(max = CONTROL), { AppFace(value, row.text("tint")) }) { m.pickAppIcon(row) }
         }
-        "font" -> Line(gap = s(1)) {
-            Opener(row.text("text"), "type", "font:$id", Modifier.widthIn(max = CONTROL)) { m.pickFont(row) }
-            reset()
-        }
-        "scene" -> Opener(row.text("text"), "image", "scene", Modifier.widthIn(max = CONTROL)) { m.pickScene(row) }
+        "font" -> Kept(reset) { Opener(row.text("text"), "", "font:$id", Modifier.weight(1f, false).widthIn(max = CONTROL)) { m.pickFont(row) } }
+        "scene" -> Kept(reset) { Opener(row.text("text"), "", "scene", Modifier.weight(1f, false).widthIn(max = CONTROL)) { m.pickScene(row) } }
         "themes" -> Themes(m, row)
         "layouts" -> Layouts(m, row)
-        "menu" -> Select(row.text("text"), Modifier.widthIn(max = CONTROL), "menu:$id", row.text("name"), row.text("icon"), true) { m.setMenu(it, row.rows("menu")) {} }
-        "place" -> Line(gap = s(1)) {
-            Opener(row.text("text"), "folder", "place", Modifier.widthIn(max = CONTROL)) { m.pickPlace(row) }
-            reset()
+        "menu" -> Kept(reset) {
+            Select(row.text("text"), Modifier.weight(1f, false).widthIn(max = CONTROL), "menu:$id", row.text("name"), row.text("icon"), true) { m.setMenu(it, row.rows("menu")) {} }
         }
-        "workspace" -> Opener(row.text("text"), "folder", "workspace", Modifier.widthIn(max = CONTROL)) { m.pickSpace() }
-        "except" -> Opener(row.text("text"), if (id == "DonePeople") "users" else "folders", "except:$id", Modifier.widthIn(max = CONTROL)) { m.pickExcept(id) }
-        "open" -> Btn("開く", when (id) { "NewWindow" -> "app-window"; "Pomodoro" -> "timer"; else -> "alarm-clock" }, size = Big.S, tag = "open:$id") {
+        "place" -> Kept(reset) { Opener(row.text("text"), "", "place", Modifier.weight(1f, false).widthIn(max = CONTROL)) { m.pickPlace(row) } }
+        "workspace" -> Kept(reset) { Opener(row.text("text"), "", "workspace", Modifier.weight(1f, false).widthIn(max = CONTROL)) { m.pickSpace(row.text("name")) } }
+        "except" -> Kept(reset) { Opener(row.text("text"), "", "except:$id", Modifier.weight(1f, false).widthIn(max = CONTROL)) { m.pickExcept(id) } }
+        "open" -> Plain("開く", when (id) { "NewWindow" -> "app-window"; "Pomodoro" -> "timer"; else -> "alarm-clock" }, tag = "open:$id") {
             close()
             when (id) {
                 "NewWindow" -> m.addWindow()
@@ -285,7 +365,7 @@ private fun Control(m: Mobile, seat: Seat, row: JSONObject, about: String, close
                 else -> m.window.go(Place("timer"))
             }
         }
-        "shortcuts" -> Btn("開く", "keyboard", size = Big.S, tag = "open:$id") { m.keys() }
+        "shortcuts" -> Plain("開く", "keyboard", tag = "open:$id") { m.keys() }
         "restore" -> Held("resume.${m.profile}", row) { m.resume(it) }
         "background" -> BackgroundSetting(m, row)
         "resident" -> Resident(m, row)
@@ -298,7 +378,7 @@ private fun Control(m: Mobile, seat: Seat, row: JSONObject, about: String, close
         "export" -> ExportSetting(m)
         "import" -> ImportSetting(m)
         "lock" -> LockSetting(m)
-        "lock_now" -> Btn("ロック", "lock", size = Big.S, tag = "lock-now") { m.lock() }
+        "lock_now" -> Plain("ロック", "lock", tag = "lock-now") { m.lock() }
         "service", "custom", "server", "plan", "key", "agent", "model", "effort", "coordinator" -> AiSetting(m, seat, row)
         "github", "watch" -> OnlineSetting(m, row)
         "caught" -> Caught(m)
@@ -307,8 +387,6 @@ private fun Control(m: Mobile, seat: Seat, row: JSONObject, about: String, close
         "rule", "routine", "schedule", "catch" -> Automation(m, row.text("look"), "", true)
         "keys" -> AccessKeys(m)
         "keyless" -> Keyless(m)
-        "http" -> HttpSetting(m)
-        "devices" -> Devices(m)
         "calendar" -> CalendarSetting(m)
         "caldav" -> CalDav(m)
         "plugins" -> Plugins(m)
@@ -337,8 +415,7 @@ private fun Zoom(m: Mobile, row: JSONObject, reset: @Composable () -> Unit) {
     val choices = row.rows("choices")
     val at = choices.indexOfFirst { it.text("id") == row.text("value") }
     val step = { next: Int -> m.put(row, choices[next].text("id")) }
-    Line(gap = s(1)) {
-        reset()
+    Kept(reset) {
         Btn(icon = "minus", size = Big.S, tip = "縮小", enabled = at > 0) { step(at - 1) }
         Txt(choices.getOrNull(at)?.text("name") ?: "${row.text("value")}%", Modifier.widthIn(min = u(52)), mono = true, lines = 1, align = androidx.compose.ui.text.style.TextAlign.Center)
         Btn(icon = "plus", size = Big.S, tip = "拡大", enabled = at in 0 until choices.lastIndex) { step(at + 1) }
@@ -346,7 +423,7 @@ private fun Zoom(m: Mobile, row: JSONObject, reset: @Composable () -> Unit) {
 }
 
 @Composable
-private fun TextSetting(m: Mobile, row: JSONObject) {
+private fun TextSetting(m: Mobile, row: JSONObject, modifier: Modifier) {
     val value = row.text("value")
     var text by remember(value) { mutableStateOf(value) }
     val hint = when (row.text("id")) {
@@ -354,7 +431,7 @@ private fun TextSetting(m: Mobile, row: JSONObject) {
         else -> "sh -lc"
     }
     val save = { if (text != value) m.put(row, text.trim()) }
-    Entry(text, { text = it }, Modifier.widthIn(max = CONTROL).fillMaxWidth(), hint, row.text("name"), "text:${row.text("id")}", leave = save, done = save)
+    Entry(text, { text = it }, modifier.widthIn(max = CONTROL).fillMaxWidth(), hint, row.text("name"), "text:${row.text("id")}", leave = save, done = save)
 }
 
 @Composable
@@ -362,7 +439,14 @@ private fun AreaSetting(m: Mobile, row: JSONObject) {
     val value = row.text("value")
     var text by remember(value) { mutableStateOf(value) }
     val save = { if (text != value) m.put(row, text) }
-    Entry(text, { text = it }, Modifier.fillMaxWidth(), row.text("hint"), row.text("name"), "area:${row.text("id")}", lines = 3, leave = save)
+    val blur = LocalFocusManager.current
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(1)), Alignment.Bottom) {
+        Entry(text, { text = it }, Modifier.weight(1f).height(u(72)), row.text("hint"), row.text("name"), "area:${row.text("id")}", lines = 2, leave = save)
+        Btn(icon = "check", fill = Fill.Ghost, size = Big.S, tip = "保存", tag = "area-save:${row.text("id")}") {
+            save()
+            blur.clearFocus()
+        }
+    }
 }
 
 @Composable
@@ -467,7 +551,7 @@ private fun FolderSetting(m: Mobile) {
         }
     }
     Line(gap = s(1)) {
-        Btn(kept.ifEmpty { null }?.let { Uri.parse(it).lastPathSegment?.substringAfterLast(':') } ?: "毎回選ぶ", "folder", Modifier.widthIn(max = 320.dp), size = Big.S, tip = "保存先", tag = "download-folder") { pick.launch(null) }
+        Plain(kept.ifEmpty { null }?.let { Uri.parse(it).lastPathSegment?.substringAfterLast(':') } ?: "毎回選ぶ", "folder", Modifier.weight(1f, false), "download-folder", "保存先") { pick.launch(null) }
         if (kept.isNotEmpty()) Reset {
             m.prefs.edit().remove(key).apply()
             kept = ""
@@ -500,7 +584,7 @@ private fun Dated(m: Mobile, text: String) {
 @Composable
 private fun EraseSetting(m: Mobile) {
     val context = LocalContext.current
-    Btn("消す", fill = Fill.DangerFramed, size = Big.S, tag = "browser-erase") {
+    Plain("消す", tag = "browser-erase") {
         m.layers.confirm("ブラウザのデータを消す", "アプリ内ブラウザのログインの情報とキャッシュを消します。元に戻せません。", "消す") {
             WebStorage.getInstance().deleteAllData()
             WebView(context).apply {
@@ -518,13 +602,13 @@ private fun EraseSetting(m: Mobile) {
 @Composable
 private fun ExportSetting(m: Mobile) {
     val pick = rememberLauncherForActivityResult(CreateDocument("application/zip")) { if (it != null) m.export(it, native("export")) }
-    Btn("エクスポート", size = Big.S, tag = "export") { pick.launch("malakt-mahoz-${LocalDate.now()}.zip") }
+    Plain("エクスポート", tag = "export") { pick.launch("malakt-mahoz-${LocalDate.now()}.zip") }
 }
 
 @Composable
 private fun ImportSetting(m: Mobile) {
     val pick = rememberLauncherForActivityResult(OpenDocument()) { if (it != null) m.import(it) }
-    Btn("インポート", size = Big.S, tag = "import") { pick.launch(arrayOf("*/*")) }
+    Plain("インポート", tag = "import") { pick.launch(arrayOf("*/*")) }
 }
 
 @Composable

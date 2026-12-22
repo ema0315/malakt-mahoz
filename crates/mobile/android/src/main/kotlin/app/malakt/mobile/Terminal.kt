@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -19,6 +20,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -268,13 +270,15 @@ fun TerminalPage(m: Mobile, window: Window) {
     val terminal = window.terminal
     val scroll = rememberScrollState()
     Column(Modifier.fillMaxSize().testTag("terminal-page")) {
-        Line(Modifier.fillMaxWidth().heightIn(min = u(30)).bottomLine().padding(horizontal = s(1)), s(.5f)) {
-            Line(Modifier.weight(1f).horizontalScroll(scroll), s(.5f)) {
+        Line(Modifier.fillMaxWidth().height(u(30)).bottomLine().padding(horizontal = s(2)), s(1)) {
+            Row(Modifier.weight(1f).fillMaxHeight().horizontalScroll(scroll), Arrangement.spacedBy(s(1)), Alignment.Bottom) {
                 terminal.panes.forEachIndexed { index, pane -> key(pane.id) { PaneTab(terminal, pane, index) } }
+                Box(Modifier.height(u(26)), Alignment.Center) {
+                    Btn(icon = "plus", fill = Fill.Ghost, size = Big.XS, tip = "ペインを追加", tag = "pane-add") { terminal.act("ターミナルを追加") }
+                }
             }
-            Btn(icon = "plus", fill = Fill.Ghost, size = Big.S, tip = "ペインを追加", tag = "pane-add") { terminal.act("ターミナルを追加") }
-            if (terminal.panes.size > 1) Btn(icon = "rows-2", fill = Fill.Ghost, size = Big.S, tip = "分割", tag = "pane-split", on = terminal.split) { terminal.split = !terminal.split }
-            Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.S, tip = "操作", tag = "terminal-menu", place = { at -> m.layers.menu(at, choices(m, window, terminal.pane)) }) {}
+            if (terminal.panes.size > 1) Btn(icon = "rows-2", fill = Fill.Ghost, size = Big.XS, tip = "分割", tag = "pane-split", on = terminal.split) { terminal.split = !terminal.split }
+            Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.XS, tip = "操作", tag = "terminal-menu", place = { at -> m.layers.menu(at, choices(m, window, terminal.pane)) }) {}
         }
         val shown = if (terminal.split) terminal.panes.indices.toList() else listOf(terminal.index)
         for (index in shown) {
@@ -330,13 +334,18 @@ private fun PaneTab(terminal: Terminal, pane: Console, index: Int) {
     val tint = if (on) C.foreground else C.mutedText
     val many = terminal.panes.size > 1
     val name = pane.title.ifEmpty { "ペイン ${index + 1}" }
+    val corner = u(7)
+    val lit = many && on
     Line(
-        Modifier.heightIn(min = u(24)).press("pane:$index", name, base = if (on) C.muted else Color.Transparent, corner = Round.md) { terminal.index = index }
-            .padding(start = s(2), end = if (many) s(.5f) else s(2)),
-        s(1.5f),
+        Modifier.height(if (many) u(26) else u(30) - 1.dp).then(if (lit) Modifier.sheetEdge(C.border, corner) else Modifier)
+            .clip(RoundedCornerShape(topStart = corner, topEnd = corner))
+            .press("pane:$index", name, base = if (lit) C.accent else Color.Transparent, active = C.pressed) { terminal.index = index }
+            .then(if (lit) Modifier.sheetMark(C.primary) else Modifier)
+            .padding(start = if (many) s(2) else s(1), end = s(1)),
+        s(1),
     ) {
-        if (pane.busy) Spinner(rem(.875f)) else Icon("square-terminal", size = rem(.875f), tint = tint)
-        Txt(name, Modifier.widthIn(max = 160.dp), size = Size.XS, color = tint, lines = 1)
+        if (pane.busy) Spinner(s(3.5f)) else Icon("terminal", size = s(3.5f), tint = tint)
+        Txt(name, Modifier.widthIn(max = u(160)).padding(horizontal = s(1)), size = Size.XS, color = tint, lines = 1)
         if (many) RemoveX("$name を閉じる", "pane-close:$index") { terminal.close(index) }
     }
 }
@@ -438,7 +447,7 @@ private fun Programs(m: Mobile, layer: Layer, pick: ((JSONObject) -> Unit)?) {
             Entry(name, { name = it }, Modifier.weight(1f), "名前", tag = "program-name", mono = true, kind = KeyboardType.Ascii)
             Btn("Wasm を追加", "package-plus", tag = "program-add", enabled = name.isNotEmpty(), busy = busy) { add.launch(arrayOf("*/*")) }
         }
-        if (fault.isNotEmpty()) Fault(fault) { fault = "" }
+        if (fault.isNotEmpty()) Txt(fault, Modifier.testTag("fault"), color = C.danger)
     }
 }
 
@@ -493,7 +502,7 @@ private fun Ticket(m: Mobile, layer: Layer) {
             }
             Entry(report, { report = it }, Modifier.fillMaxWidth(), "完了報告", tag = "ticket-report", enabled = !busy, lines = 4)
         }
-        if (fault.isNotEmpty()) Fault(fault) { fault = "" }
+        if (fault.isNotEmpty()) Txt(fault, Modifier.testTag("fault"), color = C.danger)
         Foot {
             if (stamp.isEmpty()) Btn("対象を確認", fill = Fill.Primary, tag = "ticket-check", enabled = secret.isNotEmpty(), busy = busy) { submit() }
             else {

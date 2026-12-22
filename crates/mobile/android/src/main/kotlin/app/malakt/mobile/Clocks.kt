@@ -49,7 +49,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.coerceAtLeast
-import androidx.compose.ui.unit.coerceAtMost
 import androidx.compose.ui.unit.coerceIn
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
@@ -682,8 +681,8 @@ private fun ticker(m: Mobile, focus: Boolean): Ticker {
 
 @Composable
 private fun ClockBar(title: String = "", back: (() -> Unit)? = null, tools: @Composable RowScope.() -> Unit = {}) =
-    Line(Modifier.fillMaxWidth().heightIn(min = u(30)).padding(horizontal = s(1)), s(.5f)) {
-        if (back != null) Btn(icon = "arrow-left", fill = Fill.Ghost, size = Big.S, tip = "戻る", run = back)
+    Line(Modifier.fillMaxWidth().height(u(30)).bottomLine().padding(horizontal = s(1)), s(.5f)) {
+        if (back != null) Btn(icon = "arrow-left", fill = Fill.Ghost, size = Big.XS, tip = "戻る", run = back)
         Txt(title, Modifier.weight(1f).padding(horizontal = s(1)), Size.SM, lines = 1)
         tools()
     }
@@ -694,7 +693,7 @@ private fun Toggler(running: Boolean, run: () -> Unit) =
 
 @Composable
 private fun Faces(clock: Ticker, key: String) =
-    Btn(icon = "palette", fill = Fill.Ghost, size = Big.S, tip = "表示テーマ", place = { clock.faces(it, key) }) {}
+    Btn(icon = "palette", fill = Fill.Ghost, size = Big.XS, tip = "表示テーマ", place = { clock.faces(it, key) }) {}
 
 @Composable
 fun TimerPage(m: Mobile) {
@@ -717,8 +716,8 @@ fun TimerPage(m: Mobile) {
     }
     Column(Modifier.fillMaxSize().testTag("timer-page")) {
         ClockBar {
-            Btn(icon = "hourglass", fill = Fill.Ghost, size = Big.S, tip = "カウントダウン", tag = "countdown", on = countdown) { send("countdown") }
-            Btn(icon = "timer", fill = Fill.Ghost, size = Big.S, tip = "ストップウォッチ", tag = "stopwatch", on = !countdown) { send("stopwatch") }
+            Btn(icon = "hourglass", fill = Fill.Ghost, size = Big.XS, tip = "カウントダウン", tag = "countdown", on = countdown) { send("countdown") }
+            Btn(icon = "timer", fill = Fill.Ghost, size = Big.XS, tip = "ストップウォッチ", tag = "stopwatch", on = !countdown) { send("stopwatch") }
             Faces(clock, "face")
         }
         Box(Modifier.fillMaxWidth().weight(1f)) {
@@ -781,7 +780,7 @@ fun PomodoroPage(m: Mobile) {
             else -> {
                 ClockBar {
                     Faces(clock, "focusFace")
-                    Btn(icon = "settings", fill = Fill.Ghost, size = Big.S, tip = "設定", tag = "pomodoro-settings") { page = "settings" }
+                    Btn(icon = "settings", fill = Fill.Ghost, size = Big.XS, tip = "設定", tag = "pomodoro-settings") { page = "settings" }
                 }
                 Box(Modifier.fillMaxWidth().weight(1f)) {
                     ClockBack(state.text("focusFace"), state.optDouble("focusProgress", 0.0).toFloat(), color)
@@ -816,11 +815,11 @@ private fun Music() {
     val audio = LocalContext.current.getSystemService(AudioManager::class.java)
     fun press(code: Int) = listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP).forEach { audio.dispatchMediaKeyEvent(KeyEvent(it, code)) }
     Line(gap = s(1)) {
-        Btn(icon = "skip-back", fill = Fill.Ghost, size = Big.S, tip = "前の曲", tint = C.mutedText) { press(KeyEvent.KEYCODE_MEDIA_PREVIOUS) }
-        Btn(icon = "music", fill = Fill.Ghost, size = Big.S, tip = "再生中の音楽を再生 / 一時停止", tag = "music-toggle", tint = C.mutedText) {
+        Btn(icon = "skip-back", fill = Fill.Ghost, size = Big.XS, tip = "前の曲", tint = C.mutedText) { press(KeyEvent.KEYCODE_MEDIA_PREVIOUS) }
+        Btn(icon = "music", fill = Fill.Ghost, size = Big.XS, tip = "再生中の音楽を再生 / 一時停止", tag = "music-toggle", tint = C.mutedText) {
             press(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
         }
-        Btn(icon = "skip-forward", fill = Fill.Ghost, size = Big.S, tip = "次の曲", tint = C.mutedText) { press(KeyEvent.KEYCODE_MEDIA_NEXT) }
+        Btn(icon = "skip-forward", fill = Fill.Ghost, size = Big.XS, tip = "次の曲", tint = C.mutedText) { press(KeyEvent.KEYCODE_MEDIA_NEXT) }
     }
 }
 
@@ -865,9 +864,9 @@ private fun FocusSettings(m: Mobile) {
         val less = max(1, value - if (unit == "回" || value <= 5) 1 else 5)
         val more = min(most, value + if (unit == "回" || value < 5) 1 else 5)
         Line(gap = s(1)) {
-            Btn(icon = "minus", fill = Fill.Ghost, size = Big.S, tip = "減らす", tag = "$name-down", enabled = value > 1) { put(key, name, less) }
+            Btn(icon = "minus", fill = Fill.Ghost, size = Big.XS, tip = "減らす", tag = "$name-down", enabled = value > 1) { put(key, name, less) }
             Txt("$value $unit", Modifier.width(u(52)), lines = 1, align = TextAlign.Center)
-            Btn(icon = "plus", fill = Fill.Ghost, size = Big.S, tip = "増やす", tag = "$name-up", enabled = value < most) { put(key, name, more) }
+            Btn(icon = "plus", fill = Fill.Ghost, size = Big.XS, tip = "増やす", tag = "$name-up", enabled = value < most) { put(key, name, more) }
         }
     }
     val scroll = rememberScrollState()

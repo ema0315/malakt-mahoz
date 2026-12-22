@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -57,8 +58,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.offset
 import org.json.JSONObject
 
+val LocalLeading = compositionLocalOf { 1.618f }
 val Quint = CubicBezierEasing(.22f, 1f, .36f, 1f)
 val HEADER get() = u(46)
 val ROW get() = u(60) * Look.rows
@@ -96,7 +99,7 @@ fun Txt(
     strike: Boolean = false,
     lines: Int = Int.MAX_VALUE,
     align: TextAlign = TextAlign.Unspecified,
-    leading: Float = 1.618f,
+    leading: Float = LocalLeading.current,
 ) = BasicText(
     text, modifier, style(size, color, bold, mono, strike, align, leading),
     overflow = TextOverflow.Ellipsis, maxLines = lines, softWrap = lines != 1,
@@ -137,10 +140,23 @@ fun Modifier.rise(level: Rise, corner: Dp): Modifier = drawBehind {
 
 private fun CornerRadiusOf(radius: Float) = androidx.compose.ui.geometry.CornerRadius(radius, radius)
 
+fun Modifier.edge(width: Dp, color: Color, shape: Shape): Modifier = border(width, color, shape).padding(width)
+
+fun Modifier.spill(more: Dp): Modifier = layout { item, limits ->
+    val wide = item.measure(if (limits.hasBoundedWidth) limits.copy(maxWidth = limits.maxWidth + more.roundToPx()) else limits)
+    layout(minOf(wide.width, limits.maxWidth), wide.height) { wide.place(0, 0) }
+}
+
+fun Modifier.bleed(side: Dp): Modifier = layout { item, limits ->
+    val more = side.roundToPx()
+    val placed = item.measure(limits.offset(horizontal = 2 * more))
+    layout((placed.width - 2 * more).coerceAtLeast(0), placed.height) { placed.place(-more, 0) }
+}
+
 fun Modifier.panel(fill: Color, line: Color?, corner: Dp): Modifier {
     val shape = RoundedCornerShape(corner)
     val filled = clip(shape).background(fill)
-    return if (line == null) filled else filled.border(1.dp, line, shape)
+    return if (line == null) filled else filled.edge(1.dp, line, shape)
 }
 
 fun Modifier.framedBox(fill: Color = C.popover, corner: Dp = Round.lg): Modifier =
@@ -148,15 +164,15 @@ fun Modifier.framedBox(fill: Color = C.popover, corner: Dp = Round.lg): Modifier
 
 fun Modifier.bottomLine(color: Color = C.border): Modifier = drawBehind {
     drawRect(color, Offset(0f, size.height - 1.dp.toPx()), androidx.compose.ui.geometry.Size(size.width, 1.dp.toPx()))
-}
+}.padding(bottom = 1.dp)
 
 fun Modifier.topLine(color: Color = C.border): Modifier = drawBehind {
     drawRect(color, Offset.Zero, androidx.compose.ui.geometry.Size(size.width, 1.dp.toPx()))
-}
+}.padding(top = 1.dp)
 
 fun Modifier.leftLine(width: Dp = 1.dp, color: Color = C.border): Modifier = drawBehind {
     drawRect(color, Offset.Zero, androidx.compose.ui.geometry.Size(width.toPx(), size.height))
-}
+}.padding(start = width)
 
 fun Modifier.dashed(color: Color, corner: Dp): Modifier = drawBehind {
     val line = 1.dp.toPx()
@@ -165,7 +181,7 @@ fun Modifier.dashed(color: Color, corner: Dp): Modifier = drawBehind {
         androidx.compose.ui.geometry.Size(size.width - line, size.height - line), CornerRadiusOf(corner.toPx()),
         androidx.compose.ui.graphics.drawscope.Stroke(line, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))),
     )
-}
+}.padding(1.dp)
 
 @OptIn(ExperimentalFoundationApi::class)
 fun Modifier.tap(
@@ -269,6 +285,7 @@ fun Btn(
     val raised = !off && (fill == Fill.Framed || fill == Fill.DangerFramed)
     val color = if (down) coat.activeText else tint?.takeIf { !off } ?: coat.text
     val back = if (on && fill == Fill.Ghost) C.secondary else coat.fill
+    val edge = if (fill == Fill.Framed || fill == Fill.DangerFramed) 1.dp else 0.dp
     Box(
         modifier.alpha(if (busy) .8f else 1f)
             .onGloballyPositioned { bounds = it.boundsInRoot() }
@@ -279,7 +296,7 @@ fun Btn(
             .background(pressed(down, back, coat.active))
             .then(coat.line?.let { Modifier.border(1.dp, it, RoundedCornerShape(corner)) } ?: Modifier)
             .tap(source, enabled && !busy, tag, if (label.isEmpty()) tip else "", { layers.tip(tip, bounds) }) { place?.invoke(bounds); run() }
-            .then(if (label.isEmpty() && !more) Modifier else Modifier.padding(horizontal = rem(size.side), vertical = if (size == Big.XS) 1.dp else 2.dp)),
+            .then(if (label.isEmpty() && !more) Modifier else Modifier.padding(horizontal = rem(size.side) + edge, vertical = if (size == Big.XS) 1.dp else 2.dp)),
         contentAlignment = if (start) Alignment.CenterStart else Alignment.Center,
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(rem(size.gap)), verticalAlignment = Alignment.CenterVertically) {
@@ -310,9 +327,9 @@ fun Chip(label: String, on: Boolean, modifier: Modifier = Modifier, icon: String
     Row(
         modifier.keep { bounds = it }
             .press(tag, "", true, base, if (on) C.primaryPressed else C.pressed, Round.md, if (tip.isEmpty()) null else ({ layers.tip(tip, bounds) }), run)
-            .border(1.dp, if (on) C.primary else C.border, RoundedCornerShape(Round.md))
+            .edge(1.dp, if (on) C.primary else C.border, RoundedCornerShape(Round.md))
             .semantics { selected = on }
-            .heightIn(min = 32.dp).padding(horizontal = s(2), vertical = s(.5f)),
+            .padding(horizontal = s(2), vertical = s(.5f)),
         Arrangement.spacedBy(s(1)), Alignment.CenterVertically,
     ) {
         if (icon.isNotEmpty()) Icon(icon, size = rem(.875f), tint = text)
@@ -323,11 +340,11 @@ fun Chip(label: String, on: Boolean, modifier: Modifier = Modifier, icon: String
 @Composable
 fun Pill(label: String, on: Boolean, enabled: Boolean = true, run: () -> Unit) {
     Box(
-        Modifier.alpha(if (enabled) 1f else .45f)
-            .press("", "", enabled, if (on) C.accent else Color.Transparent, C.pressed, 99.dp, null, run)
-            .border(1.dp, if (on) C.primary else C.border, CircleShape)
+        Modifier.alpha(if (enabled) 1f else .5f).heightIn(min = s(7))
+            .press("", "", enabled, if (on) C.accent else C.background, C.pressed, 99.dp, null, run)
+            .edge(1.dp, if (on) C.primary else C.border, CircleShape)
             .semantics { selected = on }
-            .heightIn(min = s(7)).padding(horizontal = s(2), vertical = s(1)),
+            .padding(horizontal = s(2), vertical = s(1)),
         contentAlignment = Alignment.Center,
     ) { Txt(label, size = Size.XS, color = if (on) C.accentText else ink(), bold = on, lines = 1) }
 }
@@ -339,7 +356,7 @@ fun Avatar(face: JSONObject, size: Dp = rem(1.5f), modifier: Modifier = Modifier
         modifier.size(size).clip(CircleShape).background(if (icon.isEmpty()) C.secondary else C.muted),
         contentAlignment = Alignment.Center,
     ) {
-        if (icon.isEmpty()) Txt(face.text("initial"), size = size.value / Look.rem * .5f, color = C.foreground, bold = true, lines = 1, leading = 1.25f)
+        if (icon.isEmpty()) Txt(face.text("initial"), size = size.value / Look.rem * .5f, bold = true, lines = 1, leading = 1.25f)
         else Icon(icon, size = size * .6f, tint = C.mutedText)
     }
 }
@@ -389,7 +406,7 @@ fun Speaker(face: JSONObject, size: Dp, modifier: Modifier = Modifier, busy: Boo
 fun StatusBadge(status: JSONObject, modifier: Modifier = Modifier) {
     val color = C.tone(status.text("tone"))
     Row(
-        modifier.border(1.dp, C.border, CircleShape).clip(CircleShape).background(C.background)
+        modifier.clip(CircleShape).background(C.background).edge(1.dp, C.border, CircleShape)
             .padding(horizontal = s(2), vertical = s(.5f)),
         Arrangement.spacedBy(s(1)), Alignment.CenterVertically,
     ) {
@@ -433,7 +450,7 @@ fun Percent(value: Int, width: Dp, modifier: Modifier = Modifier) {
 fun Check(on: Boolean, modifier: Modifier = Modifier, tip: String = "", tag: String = tip, small: Boolean = false, change: () -> Unit) {
     val box = rem(if (small) .875f else 1f)
     Box(
-        modifier.size(maxOf(box, 28.dp))
+        modifier.size(box).requiredSize(maxOf(box, 36.dp))
             .semantics { toggleableState = if (on) androidx.compose.ui.state.ToggleableState.On else androidx.compose.ui.state.ToggleableState.Off }
             .tap(tag = tag, label = tip, run = change),
         contentAlignment = Alignment.Center,
@@ -539,13 +556,13 @@ fun Field(
     val high = if (small) rem(1.5f) else rem(2)
     val side = if (bare) 0.dp else rem(if (small) .5f else .625f)
     val frame = if (bare) Modifier else Modifier.heightIn(min = high).clip(shape).background(C.field)
-        .border(if (lit) 2.dp else 1.dp, if (lit) C.ring else C.input, shape)
+        .border(1.dp, if (lit) C.ring else C.input, shape)
     Row(modifier.alpha(if (enabled) 1f else .5f).then(frame).padding(start = side), verticalAlignment = if (single) Alignment.CenterVertically else Alignment.Top) {
         if (icon.isNotEmpty()) {
             Icon(icon, size = rem(.875f), tint = C.foreground)
             Spacer(Modifier.width(s(1.5f)))
         }
-        val text = style(size, C.foreground, bold, mono).let { if (middle) it.copy(textAlign = TextAlign.Center) else it }
+        val text = style(size, C.foreground, bold, mono, leading = if (single) 1.618f else 1.25f / size).let { if (middle) it.copy(textAlign = TextAlign.Center) else it }
         BasicTextField(
             field,
             change,
@@ -582,7 +599,7 @@ fun Field(
 @Composable
 fun RemoveX(tip: String, tag: String = tip, run: () -> Unit) = Box(
     Modifier.size(s(6)).press(tag, tip, corner = 99.dp, run = run), contentAlignment = Alignment.Center,
-) { Icon("x", size = s(3.5f), tint = C.mutedText) }
+) { Icon("x", size = rem(.75f), tint = C.mutedText) }
 
 @Composable
 fun FieldLabel(text: String, modifier: Modifier = Modifier) = Txt(text, modifier, Size.XS, C.mutedText, bold = true)

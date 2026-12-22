@@ -18,14 +18,15 @@ struct Txt: View {
     let strike: Bool
     let lines: Int?
     let align: TextAlignment
-    let leading: CGFloat
+    let leading: CGFloat?
+    @Environment(\.leading) private var around
     @Environment(\.ink) private var ink
     @Environment(\.look) private var look
     @Environment(\.halo) private var halo
 
     init(
         _ text: String, size: CGFloat = Size.SM, color: Color? = nil, bold: Bool = false, mono: Bool = false, strike: Bool = false,
-        lines: Int? = nil, align: TextAlignment = .leading, leading: CGFloat = 1.618
+        lines: Int? = nil, align: TextAlignment = .leading, leading: CGFloat? = nil
     ) {
         self.text = text
         self.size = size
@@ -41,12 +42,12 @@ struct Txt: View {
     var body: some View {
         let _ = look
         let font = Look.face(rem(size), bold: bold, mono: mono)
-        let gap = max(0, rem(size) * leading - font.lineHeight)
+        let gap = max(lines == 1 ? -font.lineHeight / 2 : 0, rem(size) * (leading ?? around) - font.lineHeight)
         Text(verbatim: text)
             .font(Font(font as CTFont))
             .strikethrough(strike)
             .foregroundColor(color ?? ink ?? C.foreground)
-            .lineSpacing(gap)
+            .lineSpacing(max(0, gap))
             .lineLimit(lines)
             .truncationMode(.tail)
             .multilineTextAlignment(align)
@@ -153,8 +154,13 @@ extension View {
         if on { background(Shade(level: level, corner: corner)) } else { self }
     }
 
-    func panel(_ fill: Color, _ line: Color?, _ corner: CGFloat) -> some View {
-        background(fill)
+    func bleed(_ side: CGFloat) -> some View { padding(.horizontal, -side) }
+
+    func spill(_ more: CGFloat) -> some View { padding(.trailing, -more) }
+
+    func panel(_ fill: Color, _ line: Color?, _ corner: CGFloat, inset: Bool = true) -> some View {
+        padding(inset && line != nil ? 1 : 0)
+            .background(fill)
             .clipShape(RoundedRectangle(cornerRadius: corner, style: .circular))
             .overlay(Frame(color: line ?? .clear, corner: corner))
     }
@@ -164,19 +170,19 @@ extension View {
     }
 
     func bottomLine(_ color: Color? = nil, _ on: Bool = true) -> some View {
-        overlay(alignment: .bottom) { if on { Rule(color: color) } }
+        padding(.bottom, on ? 1 : 0).overlay(alignment: .bottom) { if on { Rule(color: color) } }
     }
 
     func topLine(_ color: Color? = nil) -> some View {
-        overlay(alignment: .top) { Rule(color: color) }
+        padding(.top, 1).overlay(alignment: .top) { Rule(color: color) }
     }
 
     func leftLine(_ width: CGFloat = 1, _ color: Color? = nil) -> some View {
-        overlay(alignment: .leading) { Rectangle().fill(color ?? C.border).frame(width: width).allowsHitTesting(false) }
+        padding(.leading, width).overlay(alignment: .leading) { Rectangle().fill(color ?? C.border).frame(width: width).allowsHitTesting(false) }
     }
 
-    func dashed(_ color: Color, _ corner: CGFloat) -> some View {
-        overlay(
+    func dashed(_ color: Color, _ corner: CGFloat, inset: Bool = true) -> some View {
+        padding(inset ? 1 : 0).overlay(
             RoundedRectangle(cornerRadius: corner, style: .circular)
                 .strokeBorder(color, style: StrokeStyle(lineWidth: 1, dash: [4, 3])).allowsHitTesting(false)
         )
@@ -567,9 +573,10 @@ struct Btn: View {
         let coat = off ? Coat(resting: fill) : Coat(fill)
         let round = corner ?? Round.md
         let high = rem(size.height)
-        let raised = !off && (fill == .framed || fill == .dangerFramed) && Look.scene.isEmpty
+        let framed = fill == .framed || fill == .dangerFramed
+        let raised = !off && framed && Look.scene.isEmpty
         inside(down ? coat.activeText : off ? coat.text : tint ?? coat.text)
-            .padding(.horizontal, square ? 0 : rem(size.side))
+            .padding(.horizontal, square ? 0 : rem(size.side) + (framed ? 1 : 0))
             .padding(.vertical, square ? 0 : (size == .xs ? 1 : 2))
             .frame(minWidth: square ? high : nil, maxWidth: wide ? .infinity : nil, minHeight: high, alignment: start ? .leading : .center)
             .background(Touch(tag: tag, enabled: enabled && !busy, anchor: anchor, hold: hint, change: { down = $0 }, run: run))
@@ -641,8 +648,7 @@ struct Chip: View {
             if !icon.isEmpty { Icon(icon, size: rem(0.875), tint: color) }
             if !label.isEmpty { Txt(label, color: color, lines: 1) }
         }
-        .padding(.horizontal, s(2)).padding(.vertical, s(0.5))
-        .frame(minHeight: 32)
+        .padding(.horizontal, s(2) + 1).padding(.vertical, s(0.5) + 1)
         .press(
             tag, label: label.isEmpty ? tip : label, base: on ? C.primary : .clear, active: on ? C.primaryPressed : C.pressed, corner: Round.md, on: on,
             hold: hint.isEmpty ? nil : { layers?.tip(hint, $0) }, run: run
@@ -669,11 +675,11 @@ struct Pill: View {
     var body: some View {
         let _ = look
         Txt(label, size: Size.XS, color: on ? C.accentText : ink ?? C.foreground, bold: on, lines: 1)
-            .padding(.horizontal, s(2)).padding(.vertical, s(1))
+            .padding(.horizontal, s(2) + 1).padding(.vertical, s(1) + 1)
             .frame(minHeight: s(7))
-            .press(label, label: label, enabled: enabled, base: on ? C.accent : .clear, active: C.pressed, corner: 99, on: on, run: run)
+            .press(label, label: label, enabled: enabled, base: on ? C.accent : C.background, active: C.pressed, corner: 99, on: on, run: run)
             .overlay(Capsule(style: .circular).strokeBorder(on ? C.primary : C.border, lineWidth: 1).allowsHitTesting(false))
-            .opacity(enabled ? 1 : 0.45)
+            .opacity(enabled ? 1 : 0.5)
     }
 }
 
@@ -692,7 +698,7 @@ struct Avatar: View {
         let icon = face.text("icon")
         ZStack {
             Circle().fill(icon.isEmpty ? C.secondary : C.muted)
-            if icon.isEmpty { Txt(face.text("initial"), size: size / Look.rem * 0.5, color: C.foreground, bold: true, lines: 1, leading: 1.25) }
+            if icon.isEmpty { Txt(face.text("initial"), size: size / Look.rem * 0.5, bold: true, lines: 1, leading: 1.25) }
             else { Icon(icon, size: size * 0.6, tint: C.mutedText) }
         }
         .frame(width: size, height: size)
@@ -779,9 +785,13 @@ struct Speaker: View {
 
 struct StatusBadge: View {
     let status: Record
+    let width: CGFloat?
     @Environment(\.look) private var look
 
-    init(_ status: Record) { self.status = status }
+    init(_ status: Record, width: CGFloat? = nil) {
+        self.status = status
+        self.width = width
+    }
 
     var body: some View {
         let _ = look
@@ -790,7 +800,8 @@ struct StatusBadge: View {
             Icon(status.text("icon"), size: rem(0.75), tint: color)
             Txt(status.text("label"), size: Size.XS, bold: true, lines: 1)
         }
-        .padding(.horizontal, s(2)).padding(.vertical, s(0.5))
+        .padding(.horizontal, s(2) + 1).padding(.vertical, s(0.5) + 1)
+        .frame(width: width, alignment: .leading)
         .background(Capsule(style: .circular).fill(C.background))
         .overlay(Capsule(style: .circular).strokeBorder(C.border, lineWidth: 1))
         .fixedSize()
@@ -882,7 +893,8 @@ struct Check: View {
 
     var body: some View {
         let box = rem(small ? 0.875 : 1)
-        Tick(on, box).frame(width: max(box, 28), height: max(box, 28)).press(tag, label: tip, active: .clear, on: on, run: change)
+        let area = max(box, 36)
+        Tick(on, box).frame(width: area, height: area).press(tag, label: tip, active: .clear, on: on, run: change).padding((box - area) / 2)
     }
 }
 
@@ -959,7 +971,7 @@ struct OnOff: View {
     var body: some View {
         let _ = look
         HStack(spacing: s(2)) {
-            Txt(on ? "オン" : "オフ", color: on ? C.foreground : C.mutedText, lines: 1)
+            Txt(on ? "オン" : "オフ", color: on ? nil : C.mutedText, lines: 1)
             Toggle(on, enabled: enabled, tip: tip, tag: tag, change: change)
         }
     }
@@ -979,7 +991,7 @@ struct RemoveX: View {
 
     var body: some View {
         let _ = look
-        Icon("x", size: s(3.5), tint: C.mutedText).frame(width: s(6), height: s(6)).press(tag, label: tip, corner: 99, run: run)
+        Icon("x", size: rem(0.75), tint: C.mutedText).frame(width: s(6), height: s(6)).press(tag, label: tip, corner: 99, run: run)
     }
 }
 

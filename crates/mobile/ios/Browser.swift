@@ -271,7 +271,7 @@ private struct Browser: View {
             Btn(icon: "ellipsis", fill: .ghost, size: .s, tip: "操作", tag: "browser-menu", enabled: browsing.page != nil, place: { m.layers.menu($0, choices) })
         }
         .padding(.horizontal, s(2))
-        .frame(height: u(36))
+        .frame(height: s(9))
     }
 
     private var choices: [Choice] {
@@ -334,7 +334,7 @@ private struct Browser: View {
             .padding(s(4))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if browsing.page == nil && !browsing.loading {
-            Icon("globe", size: u(32), tint: C.mutedText).frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle()).onTapGesture { focus.request() }
+            Icon("globe", size: s(8), tint: C.mutedText).frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle()).onTapGesture { focus.request() }
         } else { Surface(web: browsing.web).frame(maxWidth: .infinity, maxHeight: .infinity).clipped() }
     }
 }
@@ -350,7 +350,7 @@ private struct FindBar: View {
                 text = $0
                 browsing.find($0)
             }
-            .padding(.trailing, s(1))
+            .padding(.horizontal, s(1))
             if browsing.missing { Txt("見つかりません", size: Size.XS, color: C.danger) }
             Btn(icon: "chevron-up", fill: .ghost, size: .s, tip: "前を検索", tag: "browser-find-previous") { browsing.find(text, backwards: true) }
             Btn(icon: "chevron-down", fill: .ghost, size: .s, tip: "次を検索", tag: "browser-find-next") { browsing.find(text) }
@@ -360,8 +360,8 @@ private struct FindBar: View {
             }
         }
         .padding(.horizontal, s(2))
-        .frame(height: u(36))
-        .bottomLine()
+        .frame(height: s(9) - 1)
+        .topLine()
         .onAppear { focus.request() }
     }
 }

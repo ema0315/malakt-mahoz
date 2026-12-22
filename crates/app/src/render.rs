@@ -785,6 +785,14 @@ pub(crate) fn col() -> Div {
     div().flex().flex_col()
 }
 
+fn settings_sides<T: Styled>(list: T, compact: bool) -> T {
+    if compact {
+        list.pl_5().pr_4()
+    } else {
+        list.pl_6().pr_5()
+    }
+}
+
 pub(crate) fn setting_card(cx: &App) -> Div {
     let theme = cx.theme();
     col()
@@ -8342,8 +8350,7 @@ impl MainView {
             return div()
                 .id("appearance-scroll")
                 .size_full()
-                .pl_6()
-                .pr_5()
+                .map(|d| settings_sides(d, laid.compact))
                 .child(
                     div()
                         .px_1()
@@ -8367,8 +8374,7 @@ impl MainView {
                             cx.processor(|this, ix: usize, _, cx| this.settings_section(ix, cx)),
                         )
                         .size_full()
-                        .pl_6()
-                        .pr_5()
+                        .map(|d| settings_sides(d, laid.compact))
                         .pb_4(),
                     )
                     .test_support(),
@@ -8429,7 +8435,7 @@ impl MainView {
         let theme = cx.theme().clone();
         let laid = self.settings_laid_now(cx);
         let nav_width = if laid.compact {
-            px(RAIL_BUTTON + 16.)
+            px(RAIL_BUTTON + 8.)
         } else {
             px(216.)
         };
@@ -8456,11 +8462,20 @@ impl MainView {
             .min_h_0()
             .gap_2()
             .when(laid.compact, |d| {
-                d.child(div().pl_6().pr_5().pb_2().child(self.settings_search()))
+                d.mr_neg_4().child(
+                    settings_sides(div(), true)
+                        .pb_2()
+                        .child(self.settings_search()),
+                )
             })
             .child(scroller)
             .when_some(self.error.clone(), |d, error| {
-                d.child(div().pl_6().text_sm().text_color(theme.danger).child(error))
+                d.child(
+                    settings_sides(div(), laid.compact)
+                        .text_sm()
+                        .text_color(theme.danger)
+                        .child(error),
+                )
             });
         let preview = laid.with_preview.then(|| {
             div()

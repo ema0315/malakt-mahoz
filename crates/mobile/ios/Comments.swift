@@ -40,11 +40,18 @@ struct Comments: View {
             }
             ForEach(Array(rows.indices), id: \.self) { at in line(id, rows[at]) }
             ForEach(m.answering(id), id: \.selfID) { bot in
-                HStack(spacing: s(2)) {
-                    Face(bot, u(24), busy: true)
-                    Txt(bot.text("name"), lines: 1)
-                    if bot.flag("main") { MainStar() }
-                    Shimmer("答えを書いています")
+                HStack(alignment: .top, spacing: s(2)) {
+                    Face(bot.merged(["main": false]), u(24), busy: true)
+                    VStack(alignment: .leading, spacing: s(1)) {
+                        HStack(spacing: s(1)) {
+                            Txt(bot.text("name"), lines: 1)
+                            if bot.flag("main") { MainStar() }
+                        }
+                        Shimmer("答えを書いています")
+                            .padding(.horizontal, s(3)).padding(.vertical, s(2))
+                            .background(C.foreground.opacity(0.08))
+                            .clipShape(Corners(u(4), u(14), u(14), u(14)))
+                    }
                 }
             }
             ComposeBox(m: m, drafts: m.drafts, window: window, task: task)
@@ -138,7 +145,7 @@ private struct ThreadBox: View {
             if open { inside }
         }
         .wide()
-        .padding(s(2))
+        .padding(s(2) + 1)
         .overlay(Frame(color: C.border, corner: Round.md))
     }
 
@@ -233,9 +240,8 @@ struct Bubble: View {
         }
     }
 
-    @ViewBuilder private var editor: some View {
-        Composer(m, "edit:\(id)", task.rows("mentions"), task.selfID, start: row.text("body"))
-        HStack(spacing: s(2)) {
+    private var editor: some View {
+        Composer(m, "edit:\(id)", task.rows("mentions"), task.selfID, start: row.text("body"), lines: 3) {
             Btn("保存", fill: .primary, size: .xs, tag: "edit-save") {
                 let text = m.drafts["edit:\(id)"]
                 if text.isEmpty || text == row.text("body") { close() } else { m.act("edit_comment", ["id": id, "text": text]) { _ in close() } }
@@ -257,12 +263,12 @@ struct Bubble: View {
         if !prose.isEmpty {
             Prose(m, prose, wide: false)
                 .environment(\.tapped, Tapped(tap: { tools(anchor.rect) }, hold: { tools(anchor.rect) }))
-                .padding(.horizontal, s(3)).padding(.vertical, s(2))
+                .padding(.horizontal, s(3)).padding(.vertical, s(2)).padding(1)
                 .background(Pin(anchor: anchor))
                 .tap("bubble:\(id)", hold: tools, at: tools)
                 .background(mine ? C.accent : C.foreground.opacity(0.08))
                 .clipShape(shape)
-                .overlay(shape.stroke(lit ? C.primary : .clear, lineWidth: 1).allowsHitTesting(false))
+                .overlay(shape.stroke(lit ? C.primary : .clear, lineWidth: 1).padding(0.5).allowsHitTesting(false))
         }
         ForEach(row.rows("cards"), id: \.selfID) { TaskCard(window: window, card: $0) }
     }
@@ -313,7 +319,7 @@ struct TaskCard: View {
                 Quiet(card.text("title"), size: Size.SM)
             }
         }
-        .padding(.horizontal, s(2)).padding(.vertical, s(1.5))
+        .padding(.horizontal, s(2)).padding(.vertical, s(1.5)).padding(1)
         .press("card:\(card.selfID)", enabled: known, base: C.popover, corner: Round.md) { window.task = card.selfID }
         .overlay(Frame(color: C.border, corner: Round.md))
     }
@@ -338,12 +344,12 @@ private struct ComposeBox: View {
         let mode = mode
         VStack(alignment: .leading, spacing: s(2)) {
             if !mode.plain { head(mode) }
-            Composer(m, mode.key(id), task.rows("mentions"), id, hint: "コメントを追加", focus: focus).id(mode.key(id))
+            Composer(m, mode.key(id), task.rows("mentions"), id, hint: "コメントを追加", focus: focus, lines: 5).id(mode.key(id))
+                .modifier(Reporting(on: mode.mode == "report"))
             if mode.plain { ForEach(task.obj("compose").strings("notes"), id: \.self) { Quiet($0) } }
             actions(mode)
         }
         .wide()
-        .modifier(Reporting(on: mode.mode == "report"))
         .id("compose")
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("compose")
@@ -358,8 +364,7 @@ private struct ComposeBox: View {
     private func head(_ mode: Compose) -> some View {
         let report = mode.mode == "report"
         return HStack(spacing: s(2)) {
-            if mode.quote.isEmpty { Txt(report ? "完了報告を書く" : "スレッドに返信します", bold: report).wide() }
-            else { Quiet("「\(mode.quote)」にレビューコメントを付けます", lines: 1).wide() }
+            Quiet(mode.quote.isEmpty ? (report ? "完了報告を書く" : "スレッドに返信します") : "「\(mode.quote)」にレビューコメントを付けます", lines: 1).wide()
             Btn("キャンセル", fill: .ghost, size: .xs, tag: "compose-cancel") { window.compose(task.selfID, Compose(), focus: false) }
         }
     }

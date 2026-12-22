@@ -24,6 +24,8 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
@@ -90,14 +92,14 @@ fun Plugins(m: Mobile) {
         catalog?.let { shown ->
             Stack(Modifier.fillMaxWidth(), s(1)) {
                 for (row in shown.rows("packages")) key(row.text("id")) {
-                    PluginRow(m, shown, row, busy, { command -> run { change(command, "id" to row.text("id")) } }) { values ->
-                        change("save", "id" to row.text("id"), "settings" to values.toString(), "original" to row.obj("settings").toString())
+                    PluginRow(m, shown, row, busy, { command -> run { change(command, "id" to row.text("id")) } }) { values, old ->
+                        change("save", "id" to row.text("id"), "settings" to values.toString(), "original" to old.toString())
                     }
                 }
                 if (shown.rows("packages").isEmpty()) Quiet("プラグインはありません。", Modifier.padding(horizontal = s(2)), Size.SM)
             }
         }
-        if (fault.isNotEmpty()) Fault(fault) { fault = "" }
+        if (fault.isNotEmpty()) Txt(fault, Modifier.testTag("fault"), color = C.danger)
         Wrap {
             Btn("読み直す", "refresh-cw", tag = "plugins-reload", busy = busy) {
                 run {
@@ -116,19 +118,19 @@ fun Plugins(m: Mobile) {
 }
 
 @Composable
-private fun PluginRow(m: Mobile, catalog: JSONObject, row: JSONObject, busy: Boolean, change: (String) -> Unit, save: suspend (JSONObject) -> Unit) {
+private fun PluginRow(m: Mobile, catalog: JSONObject, row: JSONObject, busy: Boolean, change: (String) -> Unit, save: suspend (JSONObject, JSONObject) -> Unit) {
     val id = row.text("id")
     val name = row.text("name")
     Tucked(Modifier.padding(horizontal = s(2)), head = {
         Icon("puzzle", size = rem(1), tint = C.mutedText)
-        Txt(name, Modifier.weight(1f), lines = 2)
-    }) {
+        Txt(name, Modifier.weight(1f, false), lines = 1)
         Quiet(row.text("version"), size = Size.SM, lines = 1)
-        Row {
-            if (row.rows("fields").isNotEmpty()) Btn(icon = "sliders-horizontal", fill = Fill.Ghost, size = Big.S, tip = "$name の設定", tag = "plugin-settings:$id") {
-                m.layers.dialog(name) { layer -> PluginSettings(m, layer, row, save) }
+    }) {
+        Line(gap = s(2)) {
+            if (row.rows("fields").isNotEmpty()) Btn(icon = "sliders-horizontal", fill = Fill.Ghost, size = Big.XS, tip = "$name の設定", tag = "plugin-settings:$id") {
+                m.layers.dialog("$name の設定") { PluginSettings(m, row, save) }
             }
-            if (row.rows("commands").isNotEmpty() || id != "bundled") Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.S, tip = "$name の操作", tag = "plugin-menu:$id", place = { at ->
+            if (row.rows("commands").isNotEmpty() || id != "bundled") Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.XS, tip = "$name の操作", tag = "plugin-menu:$id", place = { at ->
                 m.layers.menu(at, buildList {
                     for (command in row.rows("commands")) add(Choice(command.text("name"), lineIcon(command)) {
                         m.layers.dialog(command.text("name")) { layer -> PluginRun(m, layer, catalog, row, command) }
@@ -147,7 +149,7 @@ private fun PluginRow(m: Mobile, catalog: JSONObject, row: JSONObject, busy: Boo
                 Stack(Modifier.fillMaxWidth(), s(4)) {
                     if (row.text("description").isNotEmpty()) Txt(row.text("description"))
                     PluginLines(row)
-                    Quiet(row.text("folder"))
+                    Txt(row.text("folder"), size = Size.XS, color = C.mutedText, mono = true)
                     Foot {
                         Btn("キャンセル", fill = Fill.Ghost, tag = "plugin-approve-cancel") { m.layers.close(layer) }
                         Btn("有効にする", "puzzle", fill = Fill.Primary, tag = "plugin-approve") {
@@ -163,19 +165,7 @@ private fun PluginRow(m: Mobile, catalog: JSONObject, row: JSONObject, busy: Boo
 
 @Composable
 internal fun Tucked(modifier: Modifier = Modifier, head: @Composable RowScope.() -> Unit, tail: @Composable RowScope.() -> Unit) =
-    BoxWithConstraints(modifier.fillMaxWidth()) {
-        if (maxWidth >= u(340)) Line(Modifier.fillMaxWidth().heightIn(min = u(36))) {
-            head()
-            tail()
-        }
-        else Column(Modifier.fillMaxWidth().padding(vertical = s(1)), Arrangement.spacedBy(s(.5f))) {
-            Line(Modifier.fillMaxWidth(), content = head)
-            Line(Modifier.fillMaxWidth()) {
-                Push()
-                tail()
-            }
-        }
-    }
+    Shared(s(2), u(96), modifier.fillMaxWidth().heightIn(min = u(36)), head, tail, s(2))
 
 private fun lineIcon(command: JSONObject) = when (command.text("export")) {
     "command" -> "mouse-pointer-click"
@@ -196,47 +186,50 @@ private fun told(command: JSONObject) = when (command.text("export")) {
 private fun PluginLines(plugin: JSONObject, commands: Boolean = true) = Stack(Modifier.fillMaxWidth(), s(2)) {
     val lines = plugin.strings("permissions").map { (if ("書き換える" in it) "pencil" else "eye") to it } +
         if (commands) plugin.rows("commands").map { lineIcon(it) to told(it) } else emptyList()
-    for ((icon, text) in lines) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(2)), Alignment.Top) {
+    for ((icon, text) in lines) Line(Modifier.fillMaxWidth()) {
         Icon(icon, size = rem(1), tint = C.mutedText)
         Txt(text, Modifier.weight(1f))
     }
 }
 
 @Composable
-private fun PluginSettings(m: Mobile, layer: Layer, plugin: JSONObject, save: suspend (JSONObject) -> Unit) {
-    val scope = rememberCoroutineScope()
-    var values by remember { mutableStateOf(plugin.obj("settings")) }
-    var busy by remember { mutableStateOf(false) }
+private fun PluginSettings(m: Mobile, plugin: JSONObject, save: suspend (JSONObject, JSONObject) -> Unit) {
+    val turn = remember { Mutex() }
+    var kept by remember { mutableStateOf(plugin.obj("settings")) }
+    var values by remember { mutableStateOf(kept) }
     var fault by remember { mutableStateOf("") }
-    Stack(Modifier.fillMaxWidth(), s(3)) {
-        for (field in plugin.rows("fields")) key(field.text("id")) {
-            val id = field.text("id")
-            val name = field.text("name")
-            Stack(Modifier.fillMaxWidth(), s(1)) {
-                FieldLabel(name)
-                if (field.optBoolean("toggle")) OnOff(values.optBoolean(id), name, "plugin-field:$id") { values = values.with(id to it) }
-                else if (field.strings("options").isNotEmpty()) Select(values.text(id), tag = "plugin-field:$id", tip = name) { at ->
-                    m.layers.menu(at, field.strings("options").map { option -> Choice(option, checked = option == values.text(id)) { values = values.with(id to option) } })
-                }
-                else Entry(values.text(id), { values = values.with(id to it) }, Modifier.fillMaxWidth(), tip = name, tag = "plugin-field:$id")
-            }
-        }
-        if (fault.isNotEmpty()) Fault(fault) { fault = "" }
-        Foot {
-            Btn("キャンセル", fill = Fill.Ghost, tag = "plugin-cancel") { m.layers.close(layer) }
-            Btn("保存", fill = Fill.Primary, tag = "plugin-save", busy = busy) {
-                busy = true
-                scope.launch {
-                    try {
-                        save(values)
-                        m.layers.close(layer)
-                    } catch (cancelled: CancellationException) { throw cancelled }
-                    catch (failure: Exception) { fault = failure.message ?: "保存できませんでした" }
-                    finally { busy = false }
+    fun put(id: String, value: Any) {
+        val next = values.with(id to value)
+        values = next
+        m.scope.launch {
+            turn.withLock {
+                try {
+                    save(next, kept)
+                    kept = next
+                    fault = ""
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (failure: Exception) {
+                    values = kept
+                    fault = failure.message ?: "保存できませんでした"
                 }
             }
         }
     }
+    Stack(Modifier.fillMaxWidth()) {
+        for (field in plugin.rows("fields")) key(field.text("id")) {
+            val id = field.text("id")
+            val name = field.text("name")
+            Line(Modifier.fillMaxWidth().heightIn(min = 32.dp), s(3)) {
+                Txt(name, Modifier.weight(1f))
+                if (field.optBoolean("toggle")) OnOff(values.optBoolean(id), name, "plugin-field:$id") { put(id, it) }
+                else if (field.strings("options").isNotEmpty()) Plain(values.text(id), "chevron-down", tag = "plugin-field:$id", tip = name) { at ->
+                    m.layers.menu(at, field.strings("options").map { option -> Choice(option, checked = option == values.text(id)) { put(id, option) } })
+                }
+                else Typed(values.text(id), Modifier.width(240.dp), tip = name, tag = "plugin-field:$id") { put(id, it) }
+            }
+        }
+    }
+    if (fault.isNotEmpty()) Txt(fault, color = C.danger)
 }
 
 @Composable
@@ -263,7 +256,7 @@ private fun PluginRun(m: Mobile, layer: Layer, catalog: JSONObject, plugin: JSON
                 SelectionContainer { Txt(output, size = Size.XS, mono = true) }
             }
         }
-        if (fault.isNotEmpty()) Fault(fault) { fault = "" }
+        if (fault.isNotEmpty()) Txt(fault, Modifier.testTag("fault"), color = C.danger)
         Foot {
             if (output.isNotEmpty()) Btn("コピー", "copy", fill = Fill.Ghost, tag = "plugin-copy") { m.copy(output, "コピーしました") }
             Btn("今回だけ実行", "play", fill = Fill.Primary, tag = "plugin-run", enabled = target.isNotEmpty() || tool && args.isNotBlank(), busy = busy) {

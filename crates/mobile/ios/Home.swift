@@ -52,7 +52,7 @@ private struct DueRow: View {
     var body: some View {
         let due = task.obj("due")
         HStack(spacing: s(3)) {
-            VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: s(0.5)) {
                 HStack(spacing: s(1.5)) {
                     Txt(task.text("title"), size: Size.BASE, lines: 1)
                     if task.flag("readonly") { Icon("lock", size: u(12), tint: C.mutedText) }
@@ -60,10 +60,10 @@ private struct DueRow: View {
                 Txt(due.text("text"), color: C.tone(due.text("tone")), lines: 1)
             }
             .wide()
-            StatusBadge(task.obj("status"))
+            StatusBadge(task.obj("status"), width: u(76))
         }
         .padding(.horizontal, s(3)).padding(.vertical, s(1))
-        .frame(minHeight: ROW)
+        .frame(minHeight: line ? ROW - 1 : ROW)
         .bottomLine(nil, line)
         .press("due:\(task.selfID)", active: C.listHover) { window.task = task.selfID }
     }
@@ -89,7 +89,7 @@ private struct SpaceCard: View {
             .wide()
             Icon("chevron-right", size: rem(0.875), tint: C.mutedText)
         }
-        .padding(.leading, s(2)).padding(.vertical, s(2)).padding(.trailing, s(3))
+        .padding(.leading, s(2) + 1).padding(.vertical, s(2) + 1).padding(.trailing, s(3) + 1)
         .frame(width: u(248))
         .press("card:\(space.selfID)", base: glass(C.popover), corner: Round.lg, run: run)
         .overlay(Frame(color: C.border, corner: Round.lg))

@@ -99,7 +99,7 @@ fn row(ctx: &Ctx<'_>, spec: &Value, values: &Values, fields: &[Value]) -> Result
     };
     let mut line = json!({
         "id":id,"name":pick("phone", "name"),"note":pick("phoneNote", "note"),
-        "look":spec["look"],"nested":spec["nested"] == true
+        "look":spec["look"],"nested":spec["nested"] == true,"words":spec["words"]
     });
     let key = native::settings_key(id);
     let Some(field) = fields.iter().find(|f| f["id"] == key) else {

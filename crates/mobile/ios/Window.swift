@@ -75,6 +75,10 @@ struct Place: Hashable {
         picked = []
     }
 
+    func fold(_ id: String) {
+        if folded.contains(id) { folded.removeAll { $0 == id } } else { folded.append(id) }
+    }
+
     func query(_ scope: String) -> Record { lists[scope] ?? [:] }
 
     func ask(_ scope: String, _ set: Record) { lists[scope] = query(scope).merged(set) }
@@ -112,7 +116,7 @@ struct Place: Hashable {
             return Place("list", space.isEmpty ? "all" : space)
         case "bots": return Place("bot", record.text("bot"), record.text("chat"))
         case "more":
-            let pages = ["タイマー": "timer", "ポモドーロ": "pomodoro", "ターミナル": "terminal", "ブラウザ": "browser", "アーティファクト": "artifacts"]
+            let pages = ["タイマー": "timer", "ポモドーロ": "pomodoro", "ターミナル": "terminal", "ブラウザ": "browser"]
             return Place(pages[location.text("page")] ?? "home")
         default: return Place()
         }

@@ -87,13 +87,13 @@ extension Mobile {
     }
 
     func notices() {
-        layers.dialog("通知") { [self] layer in
+        layers.dialog("通知", bare: true) { [self] layer in
             Reading(self, screen("notices")) { [self] shown in Notices(m: self, layer: layer, shown: shown) }
         }
     }
 
     func history(_ id: String) {
-        layers.dialog("変更履歴", width: 600) { [self] _ in Reading(self, screen("history", ["id": id])) { History(shown: $0) } }
+        layers.dialog("変更履歴", width: u(600), bare: true) { [self] _ in Reading(self, screen("history", ["id": id])) { History(shown: $0) } }
     }
 
     func changeStatus(_ id: String) {
@@ -109,7 +109,7 @@ extension Mobile {
         case "unfiled": title = "未所属のタスクの統計"
         default: title = "「\(space(scope)?.text("name") ?? "")」の統計"
         }
-        layers.dialog(title, width: 760) { [self] _ in Stats(m: self, scope: scope) }
+        layers.dialog(title, width: u(760)) { [self] _ in Stats(m: self, scope: scope) }
     }
 }
 
@@ -127,7 +127,7 @@ private struct DatePopover: View {
     }
 
     var body: some View {
-        Popover(most: u(340) + s(4), pad: s(2)) {
+        Popover(most: u(340), pad: s(2)) {
             DatePicker(m, now, about) { next in
                 now = next
                 change(next)
@@ -165,20 +165,25 @@ struct DatePicker: View {
     var body: some View {
         let _ = look
         Reading(m, ask) { days in
-            VStack(alignment: .leading, spacing: s(2)) {
-                typed(days)
-                Wrap(gap: s(1)) {
-                    ForEach(days.rows("quick"), id: \.name) { day in
-                        Pill(day.text("name"), day.flag("on")) {
-                            month = nil
-                            change(day.text("value"))
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: s(3)) {
+                    typed(days)
+                    Wrap(gap: s(1.5)) {
+                        ForEach(days.rows("quick"), id: \.name) { day in
+                            Pill(day.text("name"), day.flag("on")) {
+                                month = nil
+                                change(day.text("value"))
+                            }
                         }
                     }
+                    VStack(alignment: .leading, spacing: 0) {
+                        head(days)
+                        grid(days).padding(.top, s(1))
+                        notes(days)
+                    }
+                    times(days)
                 }
-                head(days)
-                grid(days)
-                notes(days)
-                foot(days)
+                if clear { ClearRow { change("") }.padding(.top, s(2)) }
             }
             .wide()
         }
@@ -198,48 +203,53 @@ struct DatePicker: View {
         HStack(alignment: .top, spacing: s(2)) {
             VStack(alignment: .leading, spacing: s(1)) {
                 FieldLabel("日付")
-                Entry(date ?? day, tip: "日付", tag: "date", kind: .numbersAndPunctuation, done: { apply(days) }) { date = $0 }
+                Entry(date ?? day, tip: "日付", tag: "date", small: true, kind: .numbersAndPunctuation, done: { apply(days) }) { date = $0 }
                 Hint(hint: days.obj("dateHint"))
             }
             VStack(alignment: .leading, spacing: s(1)) {
                 FieldLabel("時刻（任意）")
-                Entry(time ?? clock, tip: "時刻", tag: "time", kind: .numbersAndPunctuation, done: { apply(days) }) { time = $0 }
+                Entry(time ?? clock, tip: "時刻", tag: "time", small: true, enabled: !value.isEmpty, kind: .numbersAndPunctuation, done: { apply(days) }) { time = $0 }
                 Hint(hint: days.obj("timeHint"))
             }
-            .frame(width: u(110))
+            .frame(width: u(128))
         }
     }
 
     private func head(_ days: Record) -> some View {
         HStack(spacing: s(1)) {
-            HStack(spacing: s(1)) {
+            HStack(spacing: s(0.5)) {
                 Txt(days.text("title"), bold: true, lines: 1)
-                Icon("chevron-down", size: rem(0.75), tint: C.mutedText)
+                Icon("chevron-down", size: rem(0.875), tint: C.mutedText)
             }
-            .padding(.horizontal, s(2))
-            .frame(minHeight: 32)
+            .padding(.leading, s(2)).padding(.trailing, s(1.5))
+            .frame(minHeight: s(8))
             .press("month", corner: Round.md, at: { rect in
                 m.layers.menu(rect, days.rows("months").map { row in Choice(row.text("name"), "", row.flag("on")) { month = row.text("value") } })
             })
             Spacer(minLength: 0)
-            Btn("今日", size: .s) { month = days.text("now") }
-            Btn(icon: "chevron-left", size: .s, tip: "前の月") { month = days.text("before") }
-            Btn(icon: "chevron-right", size: .s, tip: "次の月") { month = days.text("after") }
+            Plain("今日") { _ in month = days.text("now") }
+            Turn(icon: "chevron-left", tip: "前の月") { month = days.text("before") }
+            Turn(icon: "chevron-right", tip: "次の月") { month = days.text("after") }
         }
     }
 
     private func grid(_ days: Record) -> some View {
         let names = days.strings("weekdays")
         let cells = days.rows("days")
-        return VStack(spacing: 2) {
+        return VStack(spacing: 0) {
             HStack(spacing: 0) {
                 ForEach(Array(names.indices), id: \.self) { at in
-                    Txt(names[at], size: Size.XS, color: at == 0 ? C.danger : at == 6 ? C.info : C.mutedText, bold: true, align: .center).wide(.center)
+                    Txt(names[at], size: Size.XS, color: at == 0 ? sunday : at == 6 ? saturday : C.mutedText, bold: true, align: .center).wide(.center).padding(.vertical, s(1))
                 }
             }
             ForEach(Array(stride(from: 0, to: cells.count, by: 7)), id: \.self) { from in
                 HStack(spacing: 0) {
-                    ForEach(cells[from..<min(from + 7, cells.count)], id: \.dayKey) { day in DayCell(day: day) { change(day.text("value")) } }
+                    ForEach(from..<min(from + 7, cells.count), id: \.self) { at in
+                        let day = cells[at]
+                        let first = !day.flag("band") || at == from || !cells[at - 1].flag("band")
+                        let last = !day.flag("band") || at == from + 6 || !cells[at + 1].flag("band")
+                        DayCell(day: day, first: first, last: last) { change(day.text("value")) }
+                    }
                 }
             }
         }
@@ -248,44 +258,65 @@ struct DatePicker: View {
     @ViewBuilder private func notes(_ days: Record) -> some View {
         let holidays = days.rows("holidays")
         let legend = days.rows("legend")
-        if holidays.isEmpty { Quiet(days.text("noHoliday")) } else {
-            Wrap(gap: s(3), gapY: s(0.5)) {
-                ForEach(Array(holidays.indices), id: \.self) { at in
-                    HStack(spacing: s(1)) {
-                        Txt(holidays[at].text("day"), size: Size.XS, color: C.danger, bold: true)
-                        Quiet(holidays[at].text("name"))
+        ZStack(alignment: .topLeading) {
+            if holidays.isEmpty { Quiet(days.text("noHoliday")) } else {
+                Wrap(gap: s(3), gapY: s(0.5)) {
+                    ForEach(Array(holidays.indices), id: \.self) { at in
+                        HStack(spacing: s(1)) {
+                            Txt(holidays[at].text("day"), size: Size.XS, color: sunday, bold: true)
+                            Txt(holidays[at].text("name"), size: Size.XS)
+                        }
                     }
                 }
             }
         }
+        .padding(.top, s(1.5))
         if !legend.isEmpty {
-            Wrap(gap: s(3)) {
+            Wrap(gap: s(3), gapY: 0) {
                 ForEach(legend, id: \.name) { mark in
                     HStack(spacing: s(1)) {
-                        if mark.text("kind") == "base" { Rectangle().fill(C.primary).frame(width: s(3), height: s(0.5)) }
-                        else { RoundedRectangle(cornerRadius: 3, style: .circular).fill(C.accent).frame(width: s(3), height: s(3)) }
+                        if mark.text("kind") == "base" { Capsule(style: .circular).fill(C.primary).frame(width: s(3), height: s(0.5)) }
+                        else { RoundedRectangle(cornerRadius: s(0.5), style: .circular).fill(C.accent).frame(width: s(3), height: u(10)) }
                         Quiet(mark.text("name"))
                     }
                 }
             }
+            .padding(.top, s(1))
         }
     }
 
-    @ViewBuilder private func foot(_ days: Record) -> some View {
-        HStack(spacing: s(2)) {
-            FieldLabel("時刻")
-            Wrap(gap: s(1)) {
-                ForEach(days.rows("times"), id: \.name) { at in Pill(at.text("name"), at.flag("on"), enabled: !at.isNull("value")) { change(at.text("value")) } }
-            }
+    private func times(_ days: Record) -> some View {
+        Wrap(gap: s(1.5)) {
+            FieldLabel("時刻").padding(.trailing, s(0.5))
+            ForEach(days.rows("times"), id: \.name) { at in Pill(at.text("name"), at.flag("on"), enabled: !at.isNull("value")) { change(at.text("value")) } }
         }
-        .wide().padding(.top, s(2)).topLine()
-        if clear { Btn("クリア", size: .s, enabled: !value.isEmpty) { change("") }.wide().padding(.top, s(2)).topLine() }
+        .wide().padding(.top, s(2.5)).topLine()
     }
 }
 
-private extension Dictionary where Key == String, Value == Any {
-    var dayKey: String { text("value") }
+private struct ClearRow: View {
+    let run: () -> Void
+
+    var body: some View { Plain("クリア") { _ in run() }.wide().padding(.top, s(2)).topLine() }
 }
+
+private struct Turn: View {
+    let icon: String
+    let tip: String
+    let run: () -> Void
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        Icon(icon, size: rem(0.875), tint: C.foreground)
+            .frame(width: s(6), height: s(6))
+            .press(tip, label: tip, base: C.background, active: C.pressed, corner: Round.md, run: run)
+            .overlay(Frame(color: C.input, corner: Round.md))
+    }
+}
+
+private var sunday: Color { hex(Look.dark ? "#f58f9c" : "#be3348") }
+private var saturday: Color { hex(Look.dark ? "#8cc6f0" : "#2b67a3") }
 
 private struct Hint: View {
     let hint: Record
@@ -293,12 +324,14 @@ private struct Hint: View {
 
     var body: some View {
         let _ = look
-        Txt(hint.text("text"), size: Size.XS, color: C.tone(hint.text("tone")), lines: 1).frame(minHeight: s(4))
+        Txt(hint.text("text"), size: Size.XS, color: C.tone(hint.text("tone")), bold: hint.text("tone") == "danger").frame(minHeight: s(4))
     }
 }
 
 private struct DayCell: View {
     let day: Record
+    let first: Bool
+    let last: Bool
     let run: () -> Void
     @Environment(\.look) private var look
 
@@ -306,21 +339,30 @@ private struct DayCell: View {
         let _ = look
         let on = day.flag("on")
         let other = day.flag("other")
-        let band = day.flag("band") && !on && !other ? C.accent.opacity(0.5) : Color.clear
-        let color = on ? C.primaryText : C.tone(day.text("tone"))
-        Txt(day.text("day"), color: color, bold: on || other, lines: 1)
-            .opacity(day.flag("out") && !on ? 0.45 : 1)
+        let left = first ? Round.md : 0, right = last ? Round.md : 0
+        let tone = day.text("tone")
+        let ink = tone == "danger" ? sunday : tone == "info" ? saturday : C.foreground
+        Txt(day.text("day"), color: on ? C.primaryText : ink, bold: on || other, lines: 1)
             .frame(maxWidth: .infinity)
             .frame(height: s(8))
             .overlay(alignment: .topTrailing) {
-                if !day.text("holiday").isEmpty { Circle().fill(on ? C.primaryText : C.danger).frame(width: 4, height: 4).padding(4).allowsHitTesting(false) }
+                if !day.text("holiday").isEmpty {
+                    Circle().fill(on ? C.primaryText : sunday).frame(width: s(1.5), height: s(1.5))
+                        .padding(.top, s(1)).padding(.trailing, u(6)).allowsHitTesting(false)
+                }
             }
             .overlay(alignment: .bottom) {
-                if day.flag("base") { Rectangle().fill(on ? C.primaryText : C.primary).frame(width: s(3), height: s(0.5)).padding(.bottom, 3).allowsHitTesting(false) }
+                if day.flag("base") {
+                    Capsule(style: .circular).fill(on ? C.primaryText : C.primary).frame(height: s(0.5))
+                        .padding(.horizontal, s(2)).padding(.bottom, s(1)).allowsHitTesting(false)
+                }
             }
-            .press("day:\(String(day.text("value").prefix(10)))", base: on ? C.primary : other ? C.accent : .clear, active: C.pressed, corner: Round.md, on: on, run: run)
-            .overlay { if day.flag("today") { Frame(color: C.foreground.opacity(0.6), corner: Round.md, width: 2) } }
-            .background(band)
+            .press("day:\(String(day.text("value").prefix(10)))", base: on ? C.primary : .clear, active: C.pressed, corner: Round.md, on: on, run: run)
+            .overlay { if day.flag("today") { Frame(color: on ? C.primaryText.opacity(0.8) : C.foreground.opacity(0.6), corner: Round.md, width: 2) } }
+            .opacity(day.flag("out") && !on ? 0.45 : 1)
+            .padding(1)
+            .background(other ? C.accent : day.flag("band") ? C.accent.opacity(0.5) : .clear)
+            .clipShape(Corners(left, right, right, left))
     }
 }
 
@@ -342,35 +384,42 @@ private struct EstimatePopover: View {
 
     var body: some View {
         let _ = look
-        Popover(width: u(260), pad: s(2)) {
+        Popover(most: u(320), pad: s(2)) {
             Reading(m, screen("estimate", ["text": text])) { shown in
-                VStack(alignment: .leading, spacing: s(2)) {
+                VStack(alignment: .leading, spacing: s(3)) {
                     VStack(alignment: .leading, spacing: s(1)) {
-                        Entry(text, tip: "予想工数", tag: "estimate", leave: { if shown.flag("readable") { save(text) } }, done: { done(shown) }) { text = $0 }
+                        Entry(
+                            text, tip: "予想工数", tag: "estimate", small: true, leave: { if shown.flag("readable") { save(text) } }, done: { done(shown) }
+                        ) { text = $0 }
                         Hint(hint: shown.obj("hint"))
                     }
-                    Wrap(gap: s(1)) {
+                    Wrap(gap: s(1.5)) {
                         ForEach(shown.rows("common"), id: \.name) { time in Pill(time.text("name"), time.flag("on")) { save(time.text("name")) } }
                     }
-                    ForEach(shown.rows("units"), id: \.name) { unit($0) }
-                    Btn("クリア", size: .s, enabled: !text.isEmpty) {
+                    HStack(alignment: .top, spacing: s(2)) { ForEach(shown.rows("units"), id: \.name) { unit($0) } }
+                        .padding(.top, s(2.5)).topLine()
+                    ClearRow {
                         save("")
                         m.layers.close(layer)
                     }
-                    .wide().padding(.top, s(2)).topLine()
                 }
+                .wide()
             }
         }
     }
 
     private func unit(_ unit: Record) -> some View {
         let name = unit.text("name")
-        return HStack(spacing: s(1)) {
-            Txt(name).wide()
-            Btn(icon: "minus", fill: .ghost, size: .xs, tip: "\(name)を減らす", enabled: unit.int("count") > 0) { save(unit.text("less")) }
-            Txt(String(unit.int("count")), mono: true, align: .center).frame(width: s(6))
-            Btn(icon: "plus", fill: .ghost, size: .xs, tip: "\(name)を増やす") { save(unit.text("more")) }
+        let count = unit.int("count")
+        return VStack(spacing: s(0.5)) {
+            FieldLabel(name)
+            HStack(spacing: s(0.5)) {
+                Btn(icon: "minus", fill: .ghost, size: .xs, tip: "\(name)を減らす", enabled: count > 0) { save(unit.text("less")) }
+                Txt(String(count), color: count == 0 ? C.mutedText : nil, align: .center).frame(minWidth: u(22))
+                Btn(icon: "plus", fill: .ghost, size: .xs, tip: "\(name)を増やす") { save(unit.text("more")) }
+            }
         }
+        .frame(maxWidth: .infinity)
     }
 
     private func done(_ shown: Record) {
@@ -485,9 +534,9 @@ private struct Glyphs: View {
             VStack(alignment: .leading, spacing: 0) {
                 if let ready {
                     if ready.isEmpty { Quiet("見つかりません。", size: Size.SM) }
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 52, maximum: 52), spacing: s(1), alignment: .leading)], alignment: .leading, spacing: s(1)) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: u(52), maximum: u(52)), spacing: s(1), alignment: .leading)], alignment: .leading, spacing: s(1)) {
                         ForEach(ready, id: \.self) { cell($0) }
-                        if ready.count >= limit { Color.clear.frame(width: 52, height: 52).id("more:\(limit)").onAppear(perform: more) }
+                        if ready.count >= limit { Color.clear.frame(width: u(52), height: u(52)).id("more:\(limit)").onAppear(perform: more) }
                     }
                 }
             }
@@ -501,7 +550,7 @@ private struct Glyphs: View {
     }
 
     private func cell(_ name: String) -> some View {
-        Icon(name, size: 36, tint: tint).frame(width: 52, height: 52)
+        Icon(name, size: u(36), tint: tint).frame(width: u(52), height: u(52))
             .press("icon:\(name)", label: name, corner: Round.md, on: icon == name) { pick(name) }
             .overlay(Frame(color: icon == name ? C.foreground : .clear, corner: Round.md))
     }
@@ -515,7 +564,7 @@ struct Swatch: View {
     private let run: () -> Void
     @Environment(\.look) private var look
 
-    init(_ color: Color, _ on: Bool, _ tip: String, _ size: CGFloat = 24, run: @escaping () -> Void) {
+    init(_ color: Color, _ on: Bool, _ tip: String, _ size: CGFloat = u(24), run: @escaping () -> Void) {
         self.color = color
         self.on = on
         self.tip = tip
@@ -525,7 +574,7 @@ struct Swatch: View {
 
     var body: some View {
         let _ = look
-        Circle().fill(color).frame(width: size, height: size).frame(width: 40, height: 40).allowsHitTesting(false)
+        Circle().fill(color).frame(width: size, height: size).frame(width: u(40), height: u(40)).allowsHitTesting(false)
             .press("color:\(tip)", label: tip, active: C.secondaryHover, corner: Round.md, on: on, run: run)
             .overlay(Frame(color: on ? C.foreground : .clear, corner: Round.md))
     }
@@ -644,31 +693,40 @@ private struct BulkLabels: View {
     }
 }
 
-struct Opener: View {
+struct Opener<Front: View>: View {
     private let value: String
     private let icon: String
     private let tag: String
     private let run: () -> Void
+    private let front: Front
     @Environment(\.look) private var look
 
-    init(_ value: String, _ icon: String = "", tag: String? = nil, run: @escaping () -> Void) {
+    init(_ value: String, _ icon: String = "", tag: String? = nil, run: @escaping () -> Void, @ViewBuilder front: () -> Front) {
         self.value = value
         self.icon = icon
         self.tag = tag ?? value
         self.run = run
+        self.front = front()
     }
 
     var body: some View {
         let _ = look
         HStack(spacing: s(2)) {
+            front
             if !icon.isEmpty { Icon(icon, size: rem(0.875), tint: C.mutedText) }
             Txt(value, lines: 1).wide()
             Icon("chevron-right", size: rem(0.875), tint: C.mutedText)
         }
-        .padding(.horizontal, s(3))
-        .frame(minHeight: 36)
-        .press(tag, active: C.muted, corner: Round.md, run: run)
+        .padding(.horizontal, s(Front.self == EmptyView.self ? 3 : 2) + 1)
+        .frame(minHeight: s(8))
+        .press(tag, active: icon.isEmpty ? C.pressed : C.muted, corner: Round.md, run: run)
         .overlay(Frame(color: C.input, corner: Round.md))
+    }
+}
+
+extension Opener where Front == EmptyView {
+    init(_ value: String, _ icon: String = "", tag: String? = nil, run: @escaping () -> Void) {
+        self.init(value, icon, tag: tag, run: run) { EmptyView() }
     }
 }
 
@@ -687,14 +745,10 @@ struct DateField: View {
 
     var body: some View {
         let _ = look
-        HStack(spacing: s(2)) {
-            Icon("calendar", size: rem(0.875), tint: C.mutedText)
-            Txt(value.isEmpty ? "未設定" : value.replacingOccurrences(of: "-", with: "/"), color: value.isEmpty ? C.mutedText : ink ?? C.foreground, lines: 1)
-        }
-        .padding(.horizontal, s(3))
-        .frame(minHeight: 36)
-        .press(tag, corner: Round.md, at: open)
-        .overlay(Frame(color: C.input, corner: Round.md))
+        Txt(value.isEmpty ? "未設定" : value.replacingOccurrences(of: "-", with: "/"), color: value.isEmpty ? C.mutedText : ink ?? C.foreground, lines: 1)
+            .padding(.horizontal, s(2))
+            .frame(minHeight: s(6))
+            .press(tag, active: C.pressed, corner: Round.md, at: open)
     }
 }
 
@@ -776,7 +830,7 @@ private struct SpaceForm: View {
                 }
             }
             Part("ラベル") { Entry(labels, hint: "「、」で区切って入力", tip: "ラベル") { labels = $0 } }
-            Part("説明の雛形") { Entry(text, tip: "説明の雛形", lines: 4) { text = $0 } }
+            Part("説明の雛形") { Entry(text, hint: "説明の雛形", lines: 3, high: u(96)) { text = $0 } }
             automation
         }
         .wide()
@@ -803,6 +857,7 @@ private struct SpaceForm: View {
                     }
                 }
             }
+            if kind != "relative", kind != "fixed" { Color.clear.frame(width: 0, height: 0) }
         }
     }
 
@@ -826,7 +881,7 @@ private struct SpaceForm: View {
 
     private var foot: some View {
         Foot {
-            Btn("キャンセル") { m.layers.close(layer) }
+            Plain("キャンセル", tall: true) { _ in m.layers.close(layer) }
             Btn("保存", fill: .primary) {
                 m.act("save_space", [
                     "id": id, "date": date, "people": people, "links": links, "due": kind, "days": days, "fixed": fixed, "time": time,
@@ -895,9 +950,11 @@ private struct Notices: View {
         let _ = look
         let rows = shown.rows("rows")
         VStack(alignment: .leading, spacing: s(3)) {
-            if rows.isEmpty { Quiet(shown.text("empty"), size: Size.SM) }
-            LazyVStack(alignment: .leading, spacing: s(1)) { ForEach(rows, id: \.selfID) { line($0) } }
-            if shown.int("unread") > 0 { Foot { Btn("すべて既読にする", size: .s) { m.act("read_notices") } } }
+            if rows.isEmpty { Quiet(shown.text("empty"), size: Size.SM).padding(.horizontal, s(4)) }
+            Limit(min: 460, high: u(420)) {
+                Scroll { LazyVStack(alignment: .leading, spacing: s(1)) { ForEach(rows, id: \.selfID) { line($0) } }.wide().padding(.horizontal, s(4)) }
+            }
+            if shown.int("unread") > 0 { Foot { Btn("すべて既読にする", size: .s) { m.act("read_notices") } }.padding(.horizontal, s(4)) }
         }
     }
 
@@ -931,11 +988,18 @@ private struct History: View {
     var body: some View {
         let _ = look
         let rows = shown.rows("rows")
-        VStack(alignment: .leading, spacing: s(3)) {
-            if rows.isEmpty { Quiet(shown.text("empty"), size: Size.SM) }
-            LazyVStack(alignment: .leading, spacing: s(3)) { ForEach(Array(rows.indices), id: \.self) { change(rows[$0]) } }
-            if !shown.text("older").isEmpty {
-                Quiet(shown.text("older")).wide().padding(.horizontal, s(3)).padding(.vertical, s(2)).overlay(Frame(color: C.border, corner: Round.md))
+        Limit(min: u(600), high: u(520)) {
+            Scroll {
+                VStack(alignment: .leading, spacing: s(3)) {
+                    if rows.isEmpty { Quiet(shown.text("empty"), size: Size.SM) }
+                    LazyVStack(alignment: .leading, spacing: s(3)) { ForEach(Array(rows.indices), id: \.self) { change(rows[$0]) } }
+                    if !shown.text("older").isEmpty {
+                        Quiet(shown.text("older")).wide().padding(.horizontal, s(3) + 1).padding(.vertical, s(2) + 1)
+                            .overlay(Frame(color: C.border, corner: Round.md))
+                    }
+                }
+                .wide()
+                .padding(.horizontal, s(4))
             }
         }
     }
@@ -949,7 +1013,7 @@ private struct History: View {
             }
             if let who = row.maybe("who") {
                 HStack(spacing: s(1.5)) {
-                    Speaker(who, u(24))
+                    Speaker(who, who.has("motion") ? u(24) : s(6))
                     Txt(who.text("name"), size: Size.XS, bold: true, lines: 1)
                 }
             }
@@ -1062,16 +1126,30 @@ private struct Stats: View {
     var body: some View {
         let _ = look
         Reading(m, screen("stats", ["scope": scope]).merged(period)) { stats in
-            VStack(alignment: .leading, spacing: s(3)) {
-                Wrap(gap: s(1)) {
-                    ForEach(stats.rows("periods"), id: \.name) { row in Chip(row.text("name"), row.flag("on")) { period = row.obj("set") } }
+            let charts = stats.rows("charts")
+            VStack(alignment: .leading, spacing: s(4)) {
+                Wrap(gap: s(2)) {
+                    Wrap(gap: s(1)) {
+                        ForEach(stats.rows("periods"), id: \.name) { row in Chip(row.text("name"), row.flag("on")) { period = row.obj("set") } }
+                    }
+                    Select(stats.text("basis"), tag: "stats-basis", icon: "timer", small: true) { m.layers.menu($0, m.choices(stats.rows("basisMenu"))) }
                 }
-                Select(stats.text("basis"), tag: "stats-basis", icon: "timer", small: true) { m.layers.menu($0, m.choices(stats.rows("basisMenu"))) }
-                tiles(stats)
-                legend(stats)
-                ForEach(stats.rows("charts"), id: \.name) { Bars(chart: $0) }
-                tables(stats)
+                VStack(alignment: .leading, spacing: s(4)) {
+                    VStack(alignment: .leading, spacing: s(2)) { tiles(stats) }
+                    if let first = charts.first {
+                        VStack(alignment: .leading, spacing: s(3)) {
+                            legend(stats)
+                            Bars(chart: first)
+                            if charts.count > 1 {
+                                Flex(charts.dropFirst().map { _ in u(220) }, gap: s(6), even: true) { ForEach(charts.dropFirst(), id: \.name) { Bars(chart: $0) } }
+                            }
+                        }
+                    }
+                    tables(stats)
+                }
+                .padding(.trailing, s(3))
             }
+            .padding(.bottom, s(1))
         }
     }
 
@@ -1086,7 +1164,7 @@ private struct Stats: View {
                         if !tile.text("note").isEmpty { Quiet(tile.text("note")) }
                     }
                     .wide()
-                    .padding(s(3))
+                    .padding(s(3) + 1)
                     .frame(maxHeight: .infinity, alignment: .top)
                     .overlay(Frame(color: C.border, corner: Round.md))
                 }
@@ -1095,11 +1173,11 @@ private struct Stats: View {
     }
 
     private func legend(_ stats: Record) -> some View {
-        Wrap(gap: s(3), gapY: s(1)) {
+        Wrap(gap: s(4)) {
             ForEach(stats.rows("legend"), id: \.name) { mark in
-                HStack(spacing: s(1)) {
-                    RoundedRectangle(cornerRadius: 3, style: .circular)
-                        .fill(mark.text("tone") == "muted" ? C.mutedText.opacity(0.35) : C.tone(mark.text("tone")))
+                HStack(spacing: s(1.5)) {
+                    RoundedRectangle(cornerRadius: u(2), style: .circular)
+                        .fill(barTone(mark.text("tone")))
                         .frame(width: u(10), height: u(10))
                     Quiet(mark.text("name"))
                 }
@@ -1113,41 +1191,44 @@ private struct Stats: View {
     }
 }
 
+private func barTone(_ tone: String) -> Color { tone == "muted" ? C.mutedText.opacity(0.35) : C.tone(tone) }
+
 private struct Bars: View {
     let chart: Record
     @Environment(\.look) private var look
+
+    private var high: CGFloat { u(88) - 1 }
 
     var body: some View {
         let _ = look
         let bars = chart.rows("bars")
         let step = max(1, (bars.count + 7) / 8)
-        VStack(alignment: .leading, spacing: s(1)) {
-            HStack(spacing: 0) {
+        VStack(alignment: .leading, spacing: s(1.5)) {
+            HStack(alignment: .firstTextBaseline, spacing: s(2)) {
                 Txt(chart.text("name")).wide()
-                Quiet(chart.text("mostLabel"))
+                Quiet(chart.text("mostLabel"), lines: 1).layoutPriority(1)
             }
             HStack(alignment: .bottom, spacing: u(2)) { ForEach(Array(bars.indices), id: \.self) { bar(bars[$0]) } }
-                .frame(height: u(88), alignment: .bottom).wide().bottomLine()
-            HStack(spacing: 0) {
+                .frame(height: high, alignment: .bottom).wide().bottomLine()
+            HStack(spacing: u(2)) {
                 ForEach(Array(bars.indices), id: \.self) { at in
-                    ZStack { if (bars.count - 1 - at) % step == 0 { Txt(bars[at].text("name"), size: 0.625, color: C.mutedText, lines: 1).fixedSize() } }
-                        .frame(minWidth: 0, maxWidth: .infinity)
+                    Color.clear.frame(minWidth: 0, maxWidth: .infinity).frame(height: rem(Size.XS) * 1.618)
+                        .overlay { if (bars.count - 1 - at) % step == 0 { Quiet(bars[at].text("name"), lines: 1).fixedSize() } }
                 }
             }
         }
     }
 
     private func bar(_ row: Record) -> some View {
-        VStack(spacing: 0) {
-            Rectangle().fill(C.mutedText.opacity(0.35)).frame(height: high(row.int("plain")))
-            Rectangle().fill(C.danger).frame(height: high(row.int("over")))
-            Rectangle().fill(C.success).frame(height: high(row.int("within")))
+        let parts = [("plain", "muted"), ("over", "danger"), ("within", "success")].filter { row.int($0.0) > 0 }
+        return VStack(spacing: u(2)) {
+            ForEach(parts, id: \.0) { part in
+                barTone(part.1).frame(height: high * CGFloat(row.int(part.0)) / CGFloat(max(1, chart.int("most"))))
+            }
         }
         .frame(minWidth: 0, maxWidth: .infinity)
-        .clipShape(Corners(3, 3, 0, 0))
+        .clipShape(Corners(u(4), u(4), 0, 0))
     }
-
-    private func high(_ count: Int) -> CGFloat { u(88) * CGFloat(count) / CGFloat(max(1, chart.int("most"))) }
 }
 
 private struct StatTable: View {

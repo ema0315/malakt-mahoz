@@ -359,7 +359,7 @@ private struct Filters: View {
                 VStack(alignment: .leading, spacing: s(1)) {
                     FieldLabel(filter.text("name"))
                     HStack(spacing: s(1)) {
-                        Select(filter.text("value"), tag: "filter:\(filter.selfID)", tip: filter.text("name"), wide: true) { rect in
+                        Select(filter.text("value"), tag: "filter:\(filter.selfID)", tip: filter.text("name"), wide: true, raised: true) { rect in
                             m.setMenu(rect, filter.rows("menu")) { window.ask(scope, $0) }
                         }
                         if filter.flag("clearable") {
@@ -394,12 +394,14 @@ struct Select: View {
     private let small: Bool
     private let enabled: Bool
     private let wide: Bool
+    private let raised: Bool
     private let open: (CGRect) -> Void
     @Environment(\.look) private var look
+    @Environment(\.ink) private var ink
 
     init(
         _ value: String, tag: String? = nil, tip: String = "", icon: String = "", small: Bool = false, enabled: Bool = true, wide: Bool = false,
-        open: @escaping (CGRect) -> Void
+        raised: Bool = false, open: @escaping (CGRect) -> Void
     ) {
         self.value = value
         self.tag = tag ?? value
@@ -408,21 +410,25 @@ struct Select: View {
         self.small = small
         self.enabled = enabled
         self.wide = wide
+        self.raised = raised
         self.open = open
     }
 
     var body: some View {
         let _ = look
-        HStack(spacing: s(1)) {
-            if !icon.isEmpty { Icon(icon, size: rem(0.875)) }
-            if wide { Txt(value, lines: 1, leading: 1.25).wide() } else { Txt(value, lines: 1, leading: 1.25) }
-            Icon("chevron-down", size: rem(0.75))
+        HStack(spacing: 0) {
+            HStack(spacing: s(2)) {
+                if !icon.isEmpty { Icon(icon, size: rem(0.875), tint: C.mutedText) }
+                Txt(value, lines: 1, leading: 1.25)
+            }
+            if wide { Spacer(minLength: 0) }
+            Icon("chevron-down", size: rem(raised ? 0.75 : 0.875), tint: raised ? ink ?? C.foreground : C.mutedText).padding(.leading, s(raised ? 1 : 2))
         }
-        .padding(.horizontal, small ? s(2) : s(2.5))
+        .padding(.horizontal, (small ? s(2) : s(2.5)) + 1)
         .frame(minHeight: small ? rem(1.5) : rem(2))
         .press(tag, label: tip.isEmpty ? "" : "\(tip) \(value)", enabled: enabled, base: C.field, active: C.pressed, corner: Round.md, at: open)
-        .overlay(Frame(color: C.border, corner: Round.md))
-        .rise(.low, Round.md, Look.scene.isEmpty)
+        .overlay(Frame(color: raised ? C.border : C.input, corner: Round.md))
+        .rise(.low, Round.md, raised && Look.scene.isEmpty)
         .opacity(enabled ? 1 : 0.5)
     }
 }
@@ -483,7 +489,7 @@ private struct FolderRow: View {
             Spacer(minLength: 0)
         }
         .padding(.leading, s(3) + u(24) * CGFloat(row.int("depth"))).padding(.trailing, s(3))
-        .frame(height: u(44) * Look.rows)
+        .frame(height: u(44) * Look.rows - (card ? 2 : 1))
         .bottomLine(nil, !card)
         .press("folder:\(id)", active: C.accent.opacity(0.6), corner: card ? Round.lg : 0, hold: { rect in
             m.layers.menu(rect, [Choice("開く", run: go), Choice(open ? "折りたたむ" : "展開", run: fold)])
@@ -521,8 +527,8 @@ private struct TaskRow: View {
             cells
         }
         .wide()
-        .padding(.horizontal, s(3)).padding(.vertical, s(2))
-        .frame(minHeight: u(96) * Look.cardRows)
+        .padding(.horizontal, s(3))
+        .frame(minHeight: u(96) * Look.cardRows - (card ? 2 : 1))
         .bottomLine(nil, !card)
         .press("task:\(id)", base: lit ? C.accent.opacity(0.4) : .clear, active: C.accent.opacity(0.6), corner: card ? Round.lg : 0, hold: { rect in
             m.menuOf(CGRect(x: rect.minX, y: rect.minY, width: 1, height: rect.height), "task", ["id": id])
@@ -537,7 +543,7 @@ private struct TaskRow: View {
             Check(picked, tip: "「\(row.text("title"))」を選択", tag: "pick:\(id)") {
                 if picked { window.picked.removeAll { $0 == id } } else { window.picked.append(id) }
             }
-            .frame(width: s(6))
+            .frame(width: s(6), alignment: .leading)
             VStack(alignment: .leading, spacing: s(1)) {
                 title
                 Marks(window: window, row: row)
@@ -568,7 +574,7 @@ private struct TaskRow: View {
                 Cell("people:\(id)", { m.menuOf($0, "people", ["id": id]) }) { People(people: row.rows("people")) }
             }
         }
-        .padding(.leading, s(7))
+        .padding(.leading, s(8))
     }
 }
 
@@ -586,7 +592,9 @@ struct Cell<Content: View>: View {
 
     var body: some View {
         let _ = look
-        content.padding(.horizontal, s(2)).frame(minHeight: 32).press(tag, active: C.pressed, corner: Round.md, at: open)
+        content.ink(C.secondaryText).environment(\.leading, 1.25)
+            .padding(.horizontal, s(2)).padding(.vertical, s(0.5)).frame(minHeight: rem(1.5))
+            .press(tag, active: C.pressed, corner: Round.md, at: open)
     }
 }
 
@@ -657,7 +665,7 @@ private struct Tag: View {
 
     var body: some View {
         let _ = look
-        Txt(text, size: Size.XS, lines: 1).padding(.horizontal, s(2))
+        Txt(text, size: Size.XS, lines: 1).padding(.horizontal, s(2) + 1).padding(.vertical, 1)
             .background(Capsule(style: .circular).fill(C.secondary))
             .overlay(Capsule(style: .circular).strokeBorder(C.foreground.opacity(0.2), lineWidth: 1))
     }
@@ -679,7 +687,7 @@ private struct QuickAdd: View {
         let due = quick.obj("due")
         VStack(alignment: .leading, spacing: s(2)) {
             HStack(spacing: s(2)) {
-                Entry(drafts[key], hint: "タスクを追加", tag: "quick-add", icon: "plus", done: add) { drafts[key] = $0 }
+                Entry(drafts[key], hint: "タスクを追加…", tag: "quick-add", icon: "plus", done: add) { drafts[key] = $0 }
                 Btn("追加", fill: .primary, tag: "quick-submit", run: add)
             }
             Wrap(gap: s(1)) {

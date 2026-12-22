@@ -158,6 +158,7 @@ private fun Modifier.snug(laid: Laid) = layout { text, room ->
 fun Spans(m: Mobile, spans: List<JSONObject>, look: TextStyle, modifier: Modifier = Modifier, wide: Boolean = true) {
     val sized = remember { Laid() }
     val chips = LinkedHashMap<String, InlineTextContent>()
+    chips["side"] = InlineTextContent(with(LocalDensity.current) { Placeholder(4.dp.toSp(), 1.dp.toSp(), PlaceholderVerticalAlign.Center) }) { }
     val marks = ArrayList<IntRange>()
     var laid by remember { mutableStateOf<TextLayoutResult?>(null) }
     val measurer = rememberTextMeasurer()
@@ -180,7 +181,10 @@ fun Spans(m: Mobile, spans: List<JSONObject>, look: TextStyle, modifier: Modifie
                 return@forEachIndexed
             }
             val url = span.text("u")
-            if (span.optBoolean("c")) marks += length until length + span.text("t").length
+            if (span.optBoolean("c")) {
+                appendInlineContent("side", "\u200B")
+                marks += length until length + span.text("t").length
+            }
             if (url.isNotEmpty()) pushLink(LinkAnnotation.Clickable(url, TextLinkStyles(link)) { m.browse(url) })
             withStyle(
                 (if (span.optBoolean("c")) code else SpanStyle()).merge(SpanStyle(
@@ -190,6 +194,7 @@ fun Spans(m: Mobile, spans: List<JSONObject>, look: TextStyle, modifier: Modifie
                 )),
             ) { append(span.text("t")) }
             if (url.isNotEmpty()) pop()
+            if (span.optBoolean("c")) appendInlineContent("side", "\u200B")
         }
     }
     val shape = if (wide) modifier else modifier.snug(sized)
@@ -232,7 +237,7 @@ private fun ChipLook(m: Mobile, chip: JSONObject, high: Dp, look: TextStyle) {
         if (face.optBoolean("main")) MainStar()
     } else Row(
         Modifier.height(high).press("chip:${chip.text("text")}", base = C.background, corner = Round.md) { chip.optJSONObject("go")?.let(m::go) }
-            .border(1.dp, C.border, RoundedCornerShape(Round.md)).padding(horizontal = s(1.5f)),
+            .edge(1.dp, C.border, RoundedCornerShape(Round.md)).padding(horizontal = s(1.5f)),
         Arrangement.spacedBy(s(1)), Alignment.CenterVertically,
     ) {
         Icon(chip.text("icon"), size = s(3.5f), tint = tint(chip.text("tint"), ink()))
@@ -275,7 +280,7 @@ private fun Grid(m: Mobile, block: JSONObject, size: Float, modifier: Modifier) 
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val widths = fit(natural, maxWidth.value - 2f, 4f * Look.rem)
         val shape = RoundedCornerShape(Round.md)
-        Column(Modifier.horizontalScroll(rememberScrollState()).clip(shape).background(C.background).border(1.dp, C.border, shape).padding(1.dp)) {
+        Column(Modifier.horizontalScroll(rememberScrollState()).clip(shape).background(C.background).edge(1.dp, C.border, shape)) {
             rows.forEachIndexed { at, row ->
                 Row(Modifier.height(IntrinsicSize.Min).background(if (at == 0) C.muted else Color.Transparent).then(if (at < rows.lastIndex) Modifier.bottomLine() else Modifier)) {
                     widths.forEachIndexed { column, wide ->

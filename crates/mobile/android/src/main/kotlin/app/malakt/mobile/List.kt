@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
@@ -264,7 +265,7 @@ private fun Filters(m: Mobile, window: Window, scope: String, list: JSONObject) 
             for (filter in filters) Column(verticalArrangement = Arrangement.spacedBy(s(1))) {
                 FieldLabel(filter.text("name"))
                 Row(horizontalArrangement = Arrangement.spacedBy(s(1)), verticalAlignment = Alignment.CenterVertically) {
-                    Select(filter.text("value"), Modifier.weight(1f), "filter:${filter.text("id")}", filter.text("name")) { at ->
+                    Select(filter.text("value"), Modifier.weight(1f), "filter:${filter.text("id")}", filter.text("name"), raised = true) { at ->
                         m.setMenu(at, filter.rows("menu")) { window.ask(scope, it) }
                     }
                     if (filter.optBoolean("clearable")) Clear(filter.text("name"), filter.optBoolean("active")) { window.ask(scope, filter.obj("clear")) }
@@ -280,20 +281,23 @@ private fun Clear(name: String, on: Boolean, run: () -> Unit) = Box(
 ) { Icon("x", size = s(3.5f), tint = C.mutedText.copy(alpha = if (on) 1f else .6f)) }
 
 @Composable
-fun Select(value: String, modifier: Modifier = Modifier, tag: String = value, tip: String = "", icon: String = "", small: Boolean = false, enabled: Boolean = true, open: (Rect) -> Unit) {
+fun Select(
+    value: String, modifier: Modifier = Modifier, tag: String = value, tip: String = "", icon: String = "", small: Boolean = false, raised: Boolean = false,
+    enabled: Boolean = true, open: (Rect) -> Unit,
+) {
     var bounds by remember { mutableStateOf(Rect.Zero) }
-    val high = if (small) rem(1.5f) else rem(2)
     Row(
-        modifier.then(if (Look.scene.isEmpty()) Modifier.rise(Rise.Low, Round.md) else Modifier).keep { bounds = it }
-            .press(tag, tip, enabled, C.field, C.pressed, Round.md) { open(bounds) }.border(1.dp, C.border, RoundedCornerShape(Round.md))
-            .heightIn(min = high).padding(horizontal = if (small) s(2) else s(2.5f)),
+        modifier.alpha(if (enabled) 1f else .5f).then(if (raised && Look.scene.isEmpty()) Modifier.rise(Rise.Low, Round.md) else Modifier).keep { bounds = it }
+            .heightIn(min = if (small) rem(1.5f) else rem(2)).press(tag, tip, enabled, C.field, C.pressed, Round.md) { open(bounds) }
+            .edge(1.dp, if (raised) C.border else C.input, RoundedCornerShape(Round.md)).padding(horizontal = if (small) s(2) else s(2.5f)),
         Arrangement.SpaceBetween, Alignment.CenterVertically,
     ) {
-        Line(Modifier.weight(1f, fill = false), s(1)) {
-            if (icon.isNotEmpty()) Icon(icon, size = rem(.875f))
+        Line(Modifier.weight(1f, fill = false)) {
+            if (icon.isNotEmpty()) Icon(icon, size = rem(.875f), tint = C.mutedText)
             Txt(value, Modifier.weight(1f, fill = false), lines = 1, leading = 1.25f)
         }
-        Icon("chevron-down", Modifier.padding(start = s(1)), rem(.75f))
+        if (raised) Icon("chevron-down", Modifier.padding(start = s(1)), rem(.75f), ink())
+        else Icon("chevron-down", Modifier.padding(start = s(2)), rem(.875f), C.mutedText)
     }
 }
 
@@ -326,10 +330,10 @@ private fun FolderRow(m: Mobile, window: Window, scope: String, row: JSONObject,
     }
     val go = { window.go(Place("list", id)) }
     Row(
-        Modifier.fillMaxWidth().then(if (card) Modifier.framedBox() else Modifier.bottomLine()).keep { bounds = it }
+        Modifier.fillMaxWidth().height(u(44) * Look.rows).then(if (card) Modifier.framedBox() else Modifier.bottomLine()).keep { bounds = it }
             .press("folder:$id", active = C.accent.copy(alpha = .6f), corner = if (card) Round.lg else 0.dp, hold = {
                 m.layers.menu(bounds, listOf(Choice("開く", run = go), Choice(if (open) "折りたたむ" else "展開", run = fold)))
-            }, run = go).height(u(44) * Look.rows).padding(start = s(3) + u(24) * row.optInt("depth"), end = s(3)),
+            }, run = go).padding(start = s(3) + u(24) * row.optInt("depth"), end = s(3)),
         Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
     ) {
         Box(Modifier.padding(end = s(1)).size(s(6)).press("fold:$id", if (open) "折りたたむ" else "展開", corner = Round.md, run = fold), contentAlignment = Alignment.Center) {
@@ -349,12 +353,12 @@ private fun TaskRow(m: Mobile, window: Window, row: JSONObject, card: Boolean) {
     val shown = window.task == id
     var bounds by remember { mutableStateOf(Rect.Zero) }
     Column(
-        Modifier.fillMaxWidth().then(if (card) Modifier.framedBox() else Modifier.bottomLine()).keep { bounds = it }
+        Modifier.fillMaxWidth().heightIn(min = u(96) * Look.cardRows).then(if (card) Modifier.framedBox() else Modifier.bottomLine()).keep { bounds = it }
             .press(
                 "task:$id", base = if (picked || shown) C.accent.copy(alpha = .4f) else Color.Transparent, active = C.accent.copy(alpha = .6f),
                 corner = if (card) Round.lg else 0.dp, hold = { m.menuOf(bounds.copy(right = bounds.left + 1), "task", "id" to id) },
             ) { window.task = id }
-            .heightIn(min = u(96) * Look.cardRows).padding(horizontal = s(3), vertical = s(2)),
+            .padding(horizontal = s(3)),
         Arrangement.spacedBy(s(1), Alignment.CenterVertically),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(s(3)), verticalAlignment = Alignment.CenterVertically) {
@@ -369,7 +373,7 @@ private fun TaskRow(m: Mobile, window: Window, row: JSONObject, card: Boolean) {
                 Marks(window, row)
             }
         }
-        Row(Modifier.padding(start = s(7)).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(s(1)), Alignment.CenterVertically) {
+        Row(Modifier.padding(start = s(8)).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(s(1)), Alignment.CenterVertically) {
             Cell("status:$id", { m.menuOf(it, "status", "id" to id) }) { StatusBadge(row.obj("status")) }
             Cell("priority:$id", { m.menuOf(it, "priority", "id" to id) }) { PriorityLabel(row.obj("priority")) }
             Cell("due:$id", { m.pickDate(it, id, "due", row.text("dueValue")) }) { Txt(row.obj("due").text("text"), color = C.tone(row.obj("due").text("tone")), lines = 1) }
@@ -382,9 +386,9 @@ private fun TaskRow(m: Mobile, window: Window, row: JSONObject, card: Boolean) {
 fun Cell(tag: String, open: (Rect) -> Unit, content: @Composable () -> Unit) {
     var bounds by remember { mutableStateOf(Rect.Zero) }
     Box(
-        Modifier.keep { bounds = it }.press(tag, active = C.pressed, corner = Round.md) { open(bounds) }.heightIn(min = 32.dp).padding(horizontal = s(2)),
+        Modifier.keep { bounds = it }.press(tag, active = C.pressed, corner = Round.md) { open(bounds) }.heightIn(min = rem(1.5f)).padding(horizontal = s(2), vertical = s(.5f)),
         contentAlignment = Alignment.CenterStart,
-    ) { content() }
+    ) { CompositionLocalProvider(LocalLeading provides 1.25f, LocalInk provides C.secondaryText) { content() } }
 }
 
 @Composable
@@ -431,7 +435,7 @@ private fun Marks(window: Window, row: JSONObject) {
 
 @Composable
 private fun Label(text: String) = Box(
-    Modifier.clip(CircleShape).background(C.secondary).border(1.dp, C.foreground.copy(alpha = .2f), CircleShape).padding(horizontal = s(2)),
+    Modifier.clip(CircleShape).background(C.secondary).edge(1.dp, C.foreground.copy(alpha = .2f), CircleShape).padding(horizontal = s(2)),
 ) { Txt(text, size = Size.XS, lines = 1) }
 
 @Composable
@@ -457,7 +461,7 @@ private fun QuickAdd(m: Mobile, window: Window, scope: String, list: JSONObject)
         Modifier.fillMaxWidth().background(C.muted.copy(alpha = .3f)).padding(horizontal = s(3), vertical = s(2)), Arrangement.spacedBy(s(2)),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(s(2)), verticalAlignment = Alignment.CenterVertically) {
-            Entry(text, { m.drafts[key] = it }, Modifier.weight(1f), "タスクを追加", tag = "quick-add", icon = "plus", done = add)
+            Entry(text, { m.drafts[key] = it }, Modifier.weight(1f), "タスクを追加…", tag = "quick-add", icon = "plus", done = add)
             Btn("追加", fill = Fill.Primary, tag = "quick-submit", run = add)
         }
         Wrap(gap = s(1)) {

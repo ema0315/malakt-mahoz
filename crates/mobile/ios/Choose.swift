@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 
 private let PHOTO: CGFloat = 2048
+let NAVY = hex("#17223b")
 
 struct ScenePicture: View {
     let scene: String
@@ -39,7 +40,7 @@ private struct Tile<Content: View>: View {
     var body: some View {
         let _ = look
         VStack(alignment: .leading, spacing: s(1)) { content }
-            .padding(s(1))
+            .padding(s(1) + 2)
             .frame(width: wide, alignment: .leading)
             .press(tag, active: C.primary.opacity(0.4), corner: Round.lg, on: on, run: run)
             .overlay(Frame(color: on ? C.primary : .clear, corner: Round.lg, width: 2))
@@ -58,7 +59,7 @@ private struct Bar: View {
 
 private extension View {
     func pictured(_ high: CGFloat, _ fill: Color) -> some View {
-        frame(maxWidth: .infinity).frame(height: u(high)).panel(fill, C.border, Round.md).allowsHitTesting(false)
+        frame(maxWidth: .infinity).frame(height: u(high)).panel(fill, C.border, Round.md, inset: false).allowsHitTesting(false)
     }
 }
 
@@ -73,7 +74,7 @@ struct Themes: View {
             ForEach(row.rows("choices"), id: \.selfID) { theme($0) }
             Tile(false, "theme-save", u(124), run: save) {
                 ZStack { Icon("plus", size: rem(1), tint: C.mutedText) }
-                    .frame(maxWidth: .infinity).frame(height: u(56)).dashed(C.border, Round.md)
+                    .frame(maxWidth: .infinity).frame(height: u(56)).dashed(C.border, Round.md, inset: false)
                 Txt("今のテーマを保存", lines: 1).padding(.horizontal, s(1)).frame(minHeight: s(6))
             }
         }
@@ -258,8 +259,10 @@ extension Mobile {
         }
     }
 
+    func pickAppIcon(_ row: Record) { layers.dialog(row.text("name"), width: 520) { [self] _ in AppIcons(self, row) } }
+
     func pickFont(_ row: Record) {
-        layers.dialog(row.text("name"), tall: true, bare: true) { [self] layer in
+        layers.dialog(row.text("name"), width: 440) { [self] layer in
             FontChoices(row: row) { [self] name in
                 layers.close(layer)
                 put(row, name)
@@ -270,7 +273,7 @@ extension Mobile {
     func pickPlace(_ row: Record) {
         layers.dialog(row.text("name")) { [self] layer in
             Reading(self, screen("places")) { [self] places in
-                VStack(spacing: 0) {
+                VStack(spacing: s(0.5)) {
                     ForEach(places.rows("rows"), id: \.selfID) { place in
                         SpaceChoice(place: place, on: place.selfID == row.text("value")) { [self] in
                             layers.close(layer)
@@ -282,11 +285,11 @@ extension Mobile {
         }
     }
 
-    func pickSpace() {
-        layers.dialog("ワークスペース") { [self] layer in
+    func pickSpace(_ name: String) {
+        layers.dialog(name) { [self] layer in
             let spaces = shell.rows("workspaces")
             if spaces.isEmpty { Quiet("ワークスペースはありません。", size: Size.SM) }
-            VStack(spacing: 0) {
+            VStack(spacing: s(0.5)) {
                 ForEach(spaces, id: \.selfID) { space in
                     SpaceChoice(place: space, on: false, trail: "chevron-right") { [self] in
                         layers.close(layer)
@@ -302,7 +305,7 @@ extension Mobile {
         layers.dialog(people ? "知らせる担当者" : "知らせるワークスペース") { [self] _ in
             Reading(self, screen("settings", ["q": ""])) { [self] shown in
                 let choices = settingRow(shown, id)?.rows("choices") ?? []
-                VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: s(0.5)) {
                     if choices.isEmpty { Quiet(people ? "ほかの担当者はいません。" : "ワークスペースはありません。", size: Size.SM) }
                     ForEach(choices, id: \.selfID) { choice in
                         Excepted(choice: choice) { [self] in act(people ? "except_person" : "except_workspace", ["id": choice.selfID]) }
@@ -364,17 +367,16 @@ private struct FontChoices: View {
         let stock = row.text("stock")
         let shown = names.filter { key.isEmpty || $0.localizedCaseInsensitiveContains(key) }
         VStack(alignment: .leading, spacing: s(3)) {
-            Entry(find, hint: "フォントを検索", icon: "search", clear: true) { find = $0 }.padding(.horizontal, s(4))
+            Entry(find, hint: "フォントを検索", icon: "search", clear: true) { find = $0 }
             Scroll(fill: true) {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if key.isEmpty || stock.localizedCaseInsensitiveContains(key) { line("", stock) }
                     ForEach(shown, id: \.self) { line($0, $0) }
                     if shown.isEmpty && !key.isEmpty { Quiet("見つかりません。", size: Size.SM) }
                 }
-                .padding(.horizontal, s(4))
             }
+            .frame(height: u(300))
         }
-        .frame(maxHeight: .infinity, alignment: .top)
     }
 
     private func line(_ name: String, _ label: String) -> some View {
@@ -384,9 +386,97 @@ private struct FontChoices: View {
             Text(verbatim: label).font(Font(font as CTFont)).foregroundColor(C.foreground).lineLimit(1).wide()
             if name == row.text("value") { Icon("check", size: rem(0.875), tint: C.primary) }
         }
-        .padding(.horizontal, s(2))
-        .frame(minHeight: 40)
+        .padding(.horizontal, s(3))
+        .frame(minHeight: u(40))
         .press("font:\(name)", active: C.accent, corner: Round.md) { pick(name) }
+    }
+}
+
+private struct AppIcons: View {
+    private let m: Mobile
+    @State private var icon: String
+    @State private var color: String
+    @State private var find = ""
+    @State private var ready: [String] = []
+    @Environment(\.look) private var look
+
+    init(_ m: Mobile, _ row: Record) {
+        self.m = m
+        _icon = State(initialValue: row.text("value"))
+        _color = State(initialValue: palette.first { $0.1 == row.text("tint") }?.0 ?? "")
+    }
+
+    private var drawn: Bool { !icon.isEmpty && !icon.hasPrefix("custom") }
+
+    var body: some View {
+        let _ = look
+        Reading(m, screen("glyphs", ["q": find, "limit": 320])) { found in
+            let names = found.strings("own") + Array(found.strings("icons").filter { !$0.hasPrefix("emoji-") }.prefix(160))
+            VStack(alignment: .leading, spacing: s(3)) {
+                Wrap(gap: s(1)) {
+                    dot(NAVY, "", "標準")
+                    ForEach(found.rows("colors"), id: \.name) { row in dot(hex(row.text("tint")), row.text("name"), row.text("name")) }
+                }
+                HStack(spacing: s(2)) {
+                    Entry(find, hint: "アイコンを検索", tag: "icon-search", icon: "search", clear: true) { find = $0 }
+                    Btn(icon: "image-plus", fill: .ghost, tip: "画像を追加", run: photo)
+                }
+                tiles(names)
+            }
+        }
+    }
+
+    private func dot(_ fill: Color, _ name: String, _ tip: String) -> some View {
+        let on = drawn && color == name
+        return Circle().fill(fill).frame(width: u(24), height: u(24)).frame(width: u(40), height: u(40)).allowsHitTesting(false)
+            .press("color:\(tip)", label: tip, active: C.secondaryHover, corner: Round.md, on: on) { put(drawn ? icon : "folder", name) }
+            .overlay(Frame(color: on ? C.foreground : .clear, corner: Round.md))
+    }
+
+    private func tiles(_ names: [String]) -> some View {
+        let tint = drawn ? palette.first { $0.0 == color }?.1 ?? "" : ""
+        return Scroll(fill: true) {
+            VStack(alignment: .leading, spacing: 0) {
+                if names.isEmpty { Quiet("見つかりません。", size: Size.SM) }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: u(52), maximum: u(52)), spacing: s(1), alignment: .leading)], alignment: .leading, spacing: s(1)) {
+                    if find.isEmpty { cell("", "標準", "") { put("", "") } }
+                    ForEach(ready, id: \.self) { name in cell(name, name, tint) { put(name, name.hasPrefix("custom") || !drawn ? "" : color) } }
+                }
+            }
+            .wide()
+        }
+        .frame(height: u(320))
+        .task(id: names) {
+            await Art.fetch(names)
+            if !Task.isCancelled { ready = names }
+        }
+    }
+
+    private func cell(_ name: String, _ tip: String, _ tint: String, run: @escaping () -> Void) -> some View {
+        AppFace(icon: name, color: tint, side: u(34)).frame(width: u(52), height: u(52))
+            .press("app-icon:\(name)", label: tip, active: C.secondaryHover, corner: Round.md, on: icon == name, run: run)
+            .overlay(Frame(color: icon == name ? C.foreground : .clear, corner: Round.md))
+    }
+
+    private func put(_ next: String, _ name: String) {
+        icon = next
+        color = name
+        m.act("app_icon", ["icon": next.isEmpty ? nil : next, "color": name.isEmpty ? nil : name])
+    }
+
+    private func photo() {
+        Picker.photo(m) { data, _ in
+            m.run {
+                guard let image = Shrink.image(data, 512)?.pngData() else { throw Failure("画像を読み込めませんでした") }
+                let folder = try Folder.fresh()
+                defer { Folder.remove(folder) }
+                let file = folder.appendingPathComponent("icon.png")
+                try image.write(to: file)
+                let name = try await m.send(edit("add_icon", ["path": file.path])).text("name")
+                await Art.fetch([name])
+                put(name, "")
+            }
+        }
     }
 }
 
@@ -401,7 +491,7 @@ private struct SpaceChoice: View {
         let _ = look
         HStack(spacing: s(2)) {
             Icon(place.text("icon"), size: u(16), tint: hue(place.text("tint"), C.foreground))
-            Txt(place.text("name"), lines: 1).wide()
+            Txt(place.text("name"), size: Size.BASE, lines: 1).wide()
             if on || trail != "check" { Icon(trail, size: rem(0.875), tint: on ? C.primary : C.mutedText) }
         }
         .padding(.leading, u(12) + u(16) * CGFloat(place.int("depth"))).padding(.trailing, s(3))
@@ -418,11 +508,10 @@ private struct Excepted: View {
     var body: some View {
         let _ = look
         HStack(spacing: s(2)) {
-            Tick(choice.flag("on"))
-            if choice.has("icon") { Icon(choice.text("icon"), size: u(16), tint: hue(choice.text("tint"), C.foreground)) }
-            Txt(choice.text("name"), lines: 1).wide()
+            Txt(choice.text("name"), size: Size.BASE, lines: 1).wide()
+            if choice.flag("on") { Icon("check", size: rem(0.875), tint: C.primary) }
         }
-        .padding(.leading, s(2) + u(16) * CGFloat(choice.int("depth"))).padding(.trailing, s(2))
+        .padding(.leading, u(12) + u(16) * CGFloat(choice.int("depth"))).padding(.trailing, s(3))
         .frame(minHeight: u(36))
         .press("except:\(choice.selfID)", active: C.accent, corner: Round.md, on: choice.flag("on"), run: run)
     }
@@ -652,7 +741,7 @@ private struct ColorPicker: View {
                 VStack(spacing: s(1)) { ForEach([0.9, 0.75, 0.6, 0.48, 0.36, 0.22], id: \.self) { shades($0) } }
                 sliders
                 HStack(spacing: s(2)) {
-                    Color.clear.frame(width: s(6), height: s(6)).panel(paint.color, C.border, Round.md)
+                    Color.clear.frame(width: s(6), height: s(6)).panel(paint.color, C.border, Round.md, inset: false)
                     Entry(code, hint: "#rrggbb", tip: "色のコード", tag: "color-code", small: true, mono: true, done: typed) { code = $0 }
                     Btn(icon: "check", fill: .primary, size: .s, tip: "決定", tag: "color-done", run: typed)
                 }

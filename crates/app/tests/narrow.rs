@@ -8,6 +8,7 @@ use gpui_kit::{
     px, size, AnyWindowHandle, ElementId, Entity, Pixels, Size, TestAppContext, Window,
 };
 use malakt_ai::keys::MemoryKeys;
+use malakt_core::artifact::Kind;
 use malakt_core::{Store, TaskDraft};
 use malakt_mahoz::state::CustomizeSection;
 use malakt_mahoz::{ai::KeyState, AiConfig, MainView};
@@ -178,6 +179,68 @@ fn a_phone_wide_date_popover_fits_the_window(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_phone_wide_estimate_popover_fits_the_window(cx: &mut TestAppContext) {
+    let (window, view, task) = start(cx);
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| v.open_panel(&task, window, cx));
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.detail_scroll
+                .set_offset(gpui_kit::point(px(0.), px(-300.)));
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    click(cx, window, "estimate-value");
+    cx.run_until_parked();
+    ui(cx, window, |window, _| {
+        let panel = window.find("estimate-pick").bounds();
+        assert_eq!(panel.size.width, px(370.));
+        assert_eq!(panel.left(), px(10.));
+        assert_eq!(
+            outside(window, "estimate-pick", 10., 380.),
+            Vec::<String>::new()
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn a_phone_wide_artifact_editor_keeps_the_name_and_the_buttons(cx: &mut TestAppContext) {
+    let (window, view, _) = start(cx);
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| v.new_artifact(Kind::Html, window, cx).unwrap());
+    });
+    cx.run_until_parked();
+    let row = |window: &Window| {
+        let title = window.find("artifact-title").bounds();
+        let body = window.find("artifact-body").bounds();
+        let save = window.find("artifact-save").bounds();
+        (title, body, save)
+    };
+    ui(cx, window, |window, _| {
+        let (title, body, save) = row(window);
+        let kind = window.find(("artifact-kind", 0usize)).bounds();
+        assert_eq!((title.left(), title.right()), (body.left(), body.right()));
+        assert!(title.bottom() <= kind.top(), "{title:?} {kind:?}");
+        assert_eq!(save.right(), body.right());
+    });
+    let (window, view) = open(cx, wide());
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| v.new_artifact(Kind::Html, window, cx).unwrap());
+    });
+    cx.run_until_parked();
+    ui(cx, window, |window, _| {
+        let (title, body, save) = row(window);
+        let kind = window.find(("artifact-kind", 0usize)).bounds();
+        assert!(title.right() < kind.left());
+        assert!((title.center().y - kind.center().y).abs() < px(1.));
+        assert_eq!(save.right(), body.right());
+    });
+}
+
+#[gpui_kit::test]
 fn phone_wide_settings_stay_inside_their_cards(cx: &mut TestAppContext) {
     let (window, view, _) = start(cx);
     ui(cx, window, |window, cx| {
@@ -191,7 +254,7 @@ fn phone_wide_settings_stay_inside_their_cards(cx: &mut TestAppContext) {
         cx.run_until_parked();
         ui(cx, window, |window, _| {
             wrong.extend(
-                outside(window, "appearance-scroll", 123., 339.)
+                outside(window, "appearance-scroll", 108., 361.)
                     .into_iter()
                     .map(|line| format!("{} {line}", section.label())),
             );
@@ -226,8 +289,8 @@ fn phone_wide_keys_and_ports_stay_inside_their_cards(cx: &mut TestAppContext) {
         }
         ui(cx, window, |window, _| {
             let bounds = window.find(id).bounds();
-            assert!(bounds.left() >= px(123.), "{id} {bounds:?}");
-            assert!(bounds.right() <= px(339.), "{id} {bounds:?}");
+            assert!(bounds.left() >= px(108.), "{id} {bounds:?}");
+            assert!(bounds.right() <= px(361.), "{id} {bounds:?}");
         });
     }
 }

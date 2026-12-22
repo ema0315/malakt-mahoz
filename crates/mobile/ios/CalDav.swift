@@ -18,6 +18,13 @@ private struct Service: Identifiable {
     var server: Bool { project || id == "nextcloud" || id == "caldav" }
     var secret: String { login ? "パスワード" : project ? "API キー" : "トークン" }
     var host: String { ["nextcloud": "cloud.example.com", "redmine": "redmine.example.com", "backlog": "example.backlog.jp"][id] ?? "caldav.example.com" }
+    var userHint: String { id == "fastmail" ? "メールアドレス" : "必須" }
+    var secretHint: String {
+        [
+            "fastmail": "アプリパスワード", "notion": "インテグレーションのシークレット（ntn_…）", "clickup": "個人用 API トークン（pk_…）",
+            "redmine": "個人設定の API アクセスキー", "backlog": "個人設定の「API」で発行したキー",
+        ][id] ?? "必須"
+    }
 }
 
 private func whole(_ text: String) -> String {
@@ -123,11 +130,11 @@ struct CalDav: View {
                     if let fault = accounts.faults[account.selfID] { Txt(fault, size: Size.XS, color: C.danger).padding(.leading, s(6)) }
                     ForEach(account.rows("calendars"), id: \.selfID) { row in line(catalog, account, row) }
                 }
-                Btn("連携を追加", "plus", size: .s, tag: "caldav-add") {
+                Plain("連携を追加", "plus", tag: "caldav-add") { _ in
                     m.layers.dialog("連携を追加") { layer in AddAccount(m: m, layer: layer, accounts: accounts) }
                 }
             }
-            if !accounts.fault.isEmpty { Fault(accounts.fault) { accounts.fault = "" } }
+            if !accounts.fault.isEmpty { Txt(accounts.fault, size: Size.XS, color: C.danger).accessibilityIdentifier("fault") }
         }
         .task(id: m.profile) {
             accounts.clear()
@@ -144,12 +151,12 @@ struct CalDav: View {
         let running = accounts.busy == id
         return Tucked {
             Icon(Service.all.first { $0.name == account.text("service") }?.icon ?? "server", size: rem(1), tint: C.mutedText)
-            Txt(name, lines: 2).frame(maxWidth: .infinity, alignment: .leading)
+            Txt(name, lines: 1).frame(maxWidth: .infinity, alignment: .leading)
         } tail: {
-            if running { Quiet("同期中…").fixedSize() } else if accounts.faults[id] != nil { Icon("cloud-alert", size: rem(1), tint: C.danger) } else if at != nil { Quiet("\(syncedAt(at)) に同期", lines: 1) }
-            HStack(spacing: 0) {
-                Btn(icon: "refresh-cw", fill: .ghost, size: .s, tip: "今すぐ同期", tag: "caldav-sync:\(id)", enabled: accounts.busy.isEmpty) { accounts.sync(account) }
-                Btn(icon: "ellipsis", fill: .ghost, size: .s, tip: "\(name) の操作", tag: "caldav-menu:\(id)", place: { m.layers.menu($0, choices(account)) })
+            if running { Quiet("同期中…", size: Size.SM).fixedSize() } else if accounts.faults[id] != nil { Icon("cloud-alert", size: rem(1), tint: C.danger) } else if at != nil { Quiet("\(syncedAt(at)) に同期", size: Size.SM, lines: 1) }
+            HStack(spacing: s(2)) {
+                Btn(icon: "refresh-cw", fill: .ghost, size: .xs, tip: "今すぐ同期", tag: "caldav-sync:\(id)", enabled: accounts.busy.isEmpty) { accounts.sync(account) }
+                Btn(icon: "ellipsis", fill: .ghost, size: .xs, tip: "\(name) の操作", tag: "caldav-menu:\(id)", place: { m.layers.menu($0, choices(account)) })
             }
         }
     }
@@ -177,11 +184,11 @@ struct CalDav: View {
             })
         }
         return Tucked {
-            Txt(row.text("name"), lines: 2).frame(maxWidth: .infinity, alignment: .leading)
+            Txt(row.text("name"), lines: 1).frame(maxWidth: .infinity, alignment: .leading)
             if row.flag("read") { Icon("lock", size: rem(1), tint: C.mutedText).accessibilityLabel("読み取りのみ") }
         } tail: {
             Limit(max: u(160)) {
-                Select(spaces.first { $0.selfID == current }?.text("name") ?? "接続しない", tag: "caldav-link:\(id)", tip: "\(row.text("name")) のワークスペース", small: true, enabled: accounts.busy.isEmpty, open: menu)
+                Plain(spaces.first { $0.selfID == current }?.text("name") ?? "接続しない", tag: "caldav-link:\(id)", tip: "\(row.text("name")) のワークスペース", enabled: accounts.busy.isEmpty, more: true, open: menu)
             }
         }
         .padding(.leading, s(6))
@@ -194,7 +201,7 @@ private struct Labelled<Content: View>: View {
 
     var body: some View {
         HStack(spacing: s(3)) {
-            Quiet(name, size: Size.SM).frame(width: u(88), alignment: .leading)
+            Quiet(name, size: Size.SM).frame(width: u(96), alignment: .leading)
             content().frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -211,7 +218,7 @@ private struct Reenter: View {
     var body: some View {
         VStack(alignment: .leading, spacing: s(3)) {
             Entry(token, hint: "パスワード・トークン", tag: "caldav-token", secret: true, enabled: !busy, action: .go, done: save) { token = $0 }
-            if !fault.isEmpty { Fault(fault) { fault = "" } }
+            if !fault.isEmpty { Txt(fault, size: Size.XS, color: C.danger).accessibilityIdentifier("fault") }
             Foot {
                 Btn("キャンセル", fill: .ghost, tag: "caldav-cancel", enabled: !busy) { accounts.m.layers.close(layer) }
                 Btn("保存", fill: .primary, tag: "caldav-save", enabled: !token.isEmpty, busy: busy, run: save)
@@ -233,11 +240,36 @@ private struct Reenter: View {
 }
 
 private struct AddAccount: View {
+    let m: Mobile
+    let layer: DialogLayer
+    let accounts: Accounts
+
+    var body: some View {
+        VStack(spacing: s(1)) {
+            ForEach(Service.all) { row in
+                HStack(spacing: s(3)) {
+                    Icon(row.icon, size: rem(1), tint: C.mutedText)
+                    Txt(row.name, color: C.secondaryText).frame(maxWidth: .infinity, alignment: .leading)
+                    Icon("chevron-right", size: rem(1), tint: C.mutedText)
+                }
+                .padding(.horizontal, s(3))
+                .frame(minHeight: u(40))
+                .press("caldav-pick:\(row.id)", label: row.name, corner: Round.md) {
+                    m.layers.close(layer)
+                    m.layers.dialog(row.name) { next in AccountForm(m: m, layer: next, accounts: accounts, service: row) }
+                }
+                if row.id == "caldav" { Rectangle().fill(C.border).frame(height: 1).padding(.vertical, s(1)).accessibilityHidden(true) }
+            }
+        }
+    }
+}
+
+private struct AccountForm: View {
     @ObservedObject var m: Mobile
     let layer: DialogLayer
     @ObservedObject var accounts: Accounts
-    @State private var service: Service?
-    @State private var syncs = false
+    let service: Service
+    @State private var syncs: Bool
     @State private var host = ""
     @State private var user = ""
     @State private var secret = ""
@@ -248,98 +280,93 @@ private struct AddAccount: View {
     @State private var fault = ""
     @State private var busy = false
 
+    init(m: Mobile, layer: DialogLayer, accounts: Accounts, service: Service) {
+        self.m = m
+        self.layer = layer
+        self.accounts = accounts
+        self.service = service
+        _syncs = State(initialValue: service.login)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: s(3)) {
-            if let service { form(service) } else {
-                VStack(spacing: s(1)) {
-                    ForEach(Service.all) { row in
-                        HStack(spacing: s(3)) {
-                            Icon(row.icon, size: rem(1), tint: C.mutedText)
-                            Txt(row.name).frame(maxWidth: .infinity, alignment: .leading)
-                            Icon("chevron-right", size: rem(1), tint: C.mutedText)
-                        }
-                        .padding(.horizontal, s(3))
-                        .frame(minHeight: u(40))
-                        .press("caldav-pick:\(row.id)", label: row.name, corner: Round.md) {
-                            syncs = row.login
-                            service = row
-                        }
-                        if row.id == "caldav" { Rectangle().fill(C.border).frame(height: 1).accessibilityHidden(true) }
-                    }
+            VStack(alignment: .leading, spacing: s(2)) {
+                if !service.login {
+                    Labelled(name: "方法") { pick(way(syncs), "intake-mode", "方法", [false, true].map { on in Choice(way(on), "", on == syncs) { syncs = on } }) }
                 }
+                if syncs { account } else { source }
             }
-            if !fault.isEmpty { Fault(fault) { fault = "" } }
+            Foot {
+                Btn("キャンセル", fill: .ghost, tag: "caldav-cancel", enabled: !busy) { m.layers.close(layer) }
+                Btn(syncs ? "次へ" : "取り込む", fill: .primary, tag: syncs ? "caldav-connect" : "intake-import", busy: busy, run: submit)
+            }
+            if !fault.isEmpty { Txt(fault, color: C.danger) }
         }
     }
 
-    @ViewBuilder private func form(_ service: Service) -> some View {
-        VStack(alignment: .leading, spacing: s(2)) {
-            if !service.login {
-                Labelled(name: "方法") {
-                    pick(way(service, syncs), "intake-mode", "方法", [false, true].map { on in Choice(way(service, on), "", on == syncs) { syncs = on } })
-                }
-            }
-            if syncs { account(service) } else { source(service) }
-        }
-        Foot {
-            Btn("キャンセル", fill: .ghost, tag: "caldav-cancel", enabled: !busy) { m.layers.close(layer) }
-            Btn(syncs ? "次へ" : "取り込む", fill: .primary, tag: syncs ? "caldav-connect" : "intake-import", enabled: ready(service), busy: busy) { submit(service) }
-        }
-    }
-
-    private func way(_ service: Service, _ on: Bool) -> String { on ? "同期する" : service.slack ? "取り込む" : "ファイルから取り込む" }
+    private func way(_ on: Bool) -> String { on ? "同期する" : service.slack ? "取り込む" : "ファイルから取り込む" }
 
     private func pick(_ value: String, _ tag: String, _ tip: String, _ choices: [Choice]) -> some View {
-        Select(value, tag: tag, tip: tip, small: true, enabled: !busy, wide: true, open: { m.layers.menu($0, choices) })
+        Plain(value, "chevron-down", tag: tag, tip: tip, enabled: !busy, wide: true) { m.layers.menu($0, choices) }
     }
 
-    @ViewBuilder private func account(_ service: Service) -> some View {
-        if service.slack { Labelled(name: "リスト") { Entry(host, hint: "https://example.slack.com/lists/…", tip: "リスト", tag: "caldav-list", small: true, kind: .URL) { host = $0 } } }
+    @ViewBuilder private var account: some View {
+        if service.slack { list("caldav-list") }
         if service.server { server(service.host) }
-        if service.login { Labelled(name: "ユーザー名") { Entry(user, tip: "ユーザー名", tag: "caldav-user", small: true, kind: .asciiCapable) { user = $0 } } }
-        password(service)
-        Labelled(name: "説明") { Entry(name, hint: "省略可", tip: "説明", tag: "caldav-name", small: true) { name = $0 } }
+        if service.login { Labelled(name: "ユーザー名") { Entry(user, hint: service.userHint, tip: "ユーザー名", tag: "caldav-user", kind: .asciiCapable) { user = $0 } } }
+        password
+        Labelled(name: "説明") { Entry(name, hint: "省略可", tip: "説明", tag: "caldav-name") { name = $0 } }
+    }
+
+    private func list(_ tag: String) -> some View {
+        Labelled(name: "リスト") { Entry(host, hint: "https://example.slack.com/lists/…", tip: "リスト", tag: tag, kind: .URL) { host = $0 } }
     }
 
     private func server(_ hint: String) -> some View {
-        Labelled(name: "サーバー") { Entry(host, hint: hint, tip: "サーバー", tag: "caldav-url", small: true, kind: .URL) { host = $0 } }
+        Labelled(name: "サーバー") { Entry(host, hint: hint, tip: "サーバー", tag: "caldav-url", kind: .URL) { host = $0 } }
     }
 
-    private func password(_ service: Service) -> some View {
-        Labelled(name: service.secret) { Entry(secret, tip: service.secret, tag: "caldav-password", small: true, secret: true) { secret = $0 } }
+    private var password: some View {
+        Labelled(name: service.secret) { Entry(secret, hint: service.secretHint, tip: service.secret, tag: "caldav-password", secret: true) { secret = $0 } }
     }
 
-    @ViewBuilder private func source(_ service: Service) -> some View {
+    @ViewBuilder private var source: some View {
         if service.slack {
             Labelled(name: "種類") {
                 pick(listed ? "リスト" : "リマインダー", "intake-slack-kind", "種類", [Choice("リマインダー", "", !listed) { listed = false }, Choice("リスト", "", listed) { listed = true }])
             }
-            if listed { Labelled(name: "リスト") { Entry(host, hint: "https://example.slack.com/lists/…", tip: "リスト", tag: "intake-list", small: true, kind: .URL) { host = $0 } } }
-            password(service)
+            if listed { list("intake-list") }
+            password
         } else {
             Labelled(name: "ファイル") {
-                Btn(file?.lastPathComponent ?? "ファイルを選ぶ", "folder", size: .s, tag: "intake-file", wide: true) { Picker.files(m) { if let url = $0.first { file = url } } }
+                Plain(file?.lastPathComponent ?? "ファイルを選ぶ", "folder", tag: "intake-file", enabled: !busy, wide: true) { _ in Picker.files(m) { if let url = $0.first { file = url } } }
             }
             if service.project { server("\(service.host)（省略可）") }
         }
-        Labelled(name: "取り込み先") {
+        Labelled(name: "取り込む先") {
             let spaces = accounts.catalog?.rows("workspaces") ?? []
             pick(
-                spaces.first { $0.selfID == place }?.text("name") ?? "新しいワークスペース", "intake-place", "取り込み先",
+                spaces.first { $0.selfID == place }?.text("name") ?? "新しいワークスペース", "intake-place", "取り込む先",
                 [Choice("新しいワークスペース", "", place.isEmpty) { place = "" }] + spaces.map { row in Choice(row.text("name"), "", row.selfID == place) { place = row.selfID } }
             )
         }
     }
 
-    private func ready(_ service: Service) -> Bool {
-        if syncs { return !secret.isEmpty && (!service.login || !user.isEmpty) && (!(service.server || service.slack) || !host.isEmpty) }
-        return service.slack ? !secret.isEmpty && (!listed || !host.isEmpty) : file != nil
+    private func missing() -> String {
+        let blank = { (text: String) in text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        if !syncs, !service.slack { return file == nil ? "ファイルを選んでください" : "" }
+        if service.slack, syncs || listed, blank(host) { return "Slack リストの URL を入れてください" }
+        let gaps = [
+            service.server && blank(host) ? "サーバー" : "", service.login && blank(user) ? "ユーザー名" : "", blank(secret) ? service.secret : "",
+        ].filter { !$0.isEmpty }
+        return gaps.isEmpty ? "" : gaps.joined(separator: "・") + "を入れてください"
     }
 
-    private func submit(_ service: Service) {
-        guard !busy, !m.locked, ready(service) else { return }
+    private func submit() {
+        guard !busy, !m.locked else { return }
+        fault = missing()
+        guard fault.isEmpty else { return }
         busy = true
-        fault = ""
         Task {
             defer { busy = false }
             do {

@@ -15,9 +15,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,7 +81,7 @@ fun ScenePicture(scene: String, dark: Boolean, modifier: Modifier = Modifier) {
 @Composable
 private fun Tile(on: Boolean, tag: String, wide: Dp, run: () -> Unit, content: @Composable ColumnScope.() -> Unit) = Column(
     Modifier.width(wide).press(tag, active = C.primary.copy(alpha = .4f), corner = Round.lg, run = run)
-        .border(2.dp, if (on) C.primary else Color.Transparent, RoundedCornerShape(Round.lg)).padding(s(1)),
+        .edge(2.dp, if (on) C.primary else Color.Transparent, RoundedCornerShape(Round.lg)).padding(s(1)),
     Arrangement.spacedBy(s(1)), content = content,
 )
 
@@ -171,7 +173,7 @@ private fun LayoutPicture(id: String) {
     val float = id == "float"
     val part = { round: Boolean ->
         val shape = RoundedCornerShape(if (round) u(4) else 0.dp)
-        Modifier.clip(shape).background(C.background).border(1.dp, C.border, shape).padding(u(4))
+        Modifier.clip(shape).background(C.background).edge(1.dp, C.border, shape).padding(u(4))
     }
     val dim = C.mutedText.copy(alpha = .5f)
     val side: @Composable (Modifier, Boolean) -> Unit = { modifier, accent ->
@@ -238,7 +240,62 @@ fun keepPhoto(from: File, to: File) {
     to.outputStream().use { check(fitted.compress(Bitmap.CompressFormat.JPEG, 90, it)) { "画像を保存できませんでした" } }
 }
 
-fun Mobile.pickFont(row: JSONObject) = layers.dialog(row.text("name"), 460.dp, tall = true, bare = true) { layer ->
+internal val Navy = Color(0xff17223b)
+
+fun Mobile.pickAppIcon(row: JSONObject) = layers.dialog(row.text("name"), 520.dp) { AppIcons(this@pickAppIcon, row) }
+
+@Composable
+private fun AppIcons(m: Mobile, row: JSONObject) {
+    var icon by remember { mutableStateOf(row.text("value")) }
+    var color by remember { mutableStateOf(palette.firstOrNull { it.second == row.text("tint") }?.first.orEmpty()) }
+    var find by remember { mutableStateOf("") }
+    val drawn = icon.isNotEmpty() && !icon.startsWith("custom")
+    val put = { next: String, name: String ->
+        icon = next
+        color = name
+        m.act("app_icon", "icon" to next.ifEmpty { null }, "color" to name.ifEmpty { null })
+    }
+    val image = rememberLauncherForActivityResult(OpenDocument()) { uri ->
+        if (uri != null) m.run { m.staged(uri) { file -> put(m.send(edit("add_icon", "path" to file.absolutePath)).text("name"), "") } }
+    }
+    val found = view(m, screen("glyphs", "q" to find, "category" to null, "limit" to 320)) ?: return
+    val names = found.strings("own") + found.strings("icons").filter { !it.startsWith("emoji-") }.take(160)
+    val tint = if (drawn) palette.firstOrNull { it.first == color }?.second.orEmpty() else ""
+    LaunchedEffect(names) { withContext(Dispatchers.IO) { Art.load(names) } }
+    Wrap(gap = s(1)) {
+        val glyph = if (drawn) icon else "folder"
+        Dot(Navy, drawn && color.isEmpty(), "標準") { put(glyph, "") }
+        for (choice in found.rows("colors")) Dot(hex(choice.text("tint")), drawn && color == choice.text("name"), choice.text("name")) { put(glyph, choice.text("name")) }
+    }
+    Line(Modifier.fillMaxWidth()) {
+        Entry(find, { find = it }, Modifier.weight(1f), "アイコンを検索", tag = "icon-search", icon = "search", clear = true)
+        Btn(icon = "image-plus", fill = Fill.Ghost, tip = "画像を追加") { image.launch(arrayOf("image/*")) }
+    }
+    val scroll = rememberScrollState()
+    Column(Modifier.fillMaxWidth().height(u(320)).fadingBar(scroll).verticalScroll(scroll)) {
+        if (names.isEmpty()) Quiet("見つかりません。", size = Size.SM)
+        Wrap(gap = s(1)) {
+            if (find.isBlank()) AppCell("", "標準", icon.isEmpty(), "") { put("", "") }
+            for (name in names) key(name) { AppCell(name, name, icon == name, tint) { put(name, if (name.startsWith("custom") || !drawn) "" else color) } }
+        }
+    }
+}
+
+@Composable
+private fun AppCell(name: String, tip: String, on: Boolean, tint: String, run: () -> Unit) = Box(
+    Modifier.size(u(52)).press("app-icon:$name", tip, active = C.secondaryHover, corner = Round.md, run = run)
+        .border(1.dp, if (on) C.foreground else Color.Transparent, RoundedCornerShape(Round.md)),
+    contentAlignment = Alignment.Center,
+) { AppFace(name, tint, u(34)) }
+
+@Composable
+private fun Dot(color: Color, on: Boolean, tip: String, run: () -> Unit) = Box(
+    Modifier.size(u(40)).press("color:$tip", tip, active = C.secondaryHover, corner = Round.md, run = run)
+        .border(1.dp, if (on) C.foreground else Color.Transparent, RoundedCornerShape(Round.md)),
+    contentAlignment = Alignment.Center,
+) { Box(Modifier.size(u(24)).clip(CircleShape).background(color)) }
+
+fun Mobile.pickFont(row: JSONObject) = layers.dialog(row.text("name"), 440.dp) { layer ->
     var find by remember { mutableStateOf("") }
     val value = row.text("value")
     val mono = row.text("id") == "MonoFont"
@@ -248,13 +305,13 @@ fun Mobile.pickFont(row: JSONObject) = layers.dialog(row.text("name"), 460.dp, t
         layers.close(layer)
         put(row, name)
     }
-    Entry(find, { find = it }, Modifier.fillMaxWidth().padding(horizontal = s(4)), "フォントを検索", icon = "search", clear = true)
+    Entry(find, { find = it }, Modifier.fillMaxWidth(), "フォントを検索", icon = "search", clear = true)
     val scroll = rememberLazyListState()
-    LazyColumn(Modifier.weight(1f).fadingBar(scroll), scroll, PaddingValues(horizontal = s(4))) {
+    LazyColumn(Modifier.fillMaxWidth().height(u(300)).fadingBar(scroll), scroll) {
         items(rows, key = { it }) { name ->
             if (name.isEmpty() && !row.text("stock").contains(find.trim(), true)) return@items
             Row(
-                Modifier.fillMaxWidth().press("font:$name", active = C.accent, corner = Round.md) { put(name) }.heightIn(min = 40.dp).padding(horizontal = s(2)),
+                Modifier.fillMaxWidth().press("font:$name", active = C.accent, corner = Round.md) { put(name) }.heightIn(min = u(40)).padding(horizontal = s(3)),
                 Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
             ) {
                 val family = if (name.isEmpty()) (if (mono) Look.stockMono else Look.stock) else Fonts.family(name)
@@ -268,7 +325,7 @@ fun Mobile.pickFont(row: JSONObject) = layers.dialog(row.text("name"), 460.dp, t
 
 fun Mobile.pickPlace(row: JSONObject) = layers.dialog(row.text("name")) { layer ->
     val places = view(this@pickPlace, screen("places"))?.rows("rows") ?: return@dialog
-    Column {
+    Stack(gap = s(.5f)) {
         for (place in places) {
             val id = place.text("id")
             SpaceChoice(place, id == row.text("value")) {
@@ -279,10 +336,10 @@ fun Mobile.pickPlace(row: JSONObject) = layers.dialog(row.text("name")) { layer 
     }
 }
 
-fun Mobile.pickSpace() = layers.dialog("ワークスペース") { layer ->
+fun Mobile.pickSpace(name: String) = layers.dialog(name) { layer ->
     val spaces = shell.rows("workspaces")
     if (spaces.isEmpty()) Quiet("ワークスペースはありません。", size = Size.SM)
-    Column {
+    Stack(gap = s(.5f)) {
         for (space in spaces) SpaceChoice(space, false, "chevron-right") {
             layers.close(layer)
             spaceSettings(space.text("id"))
@@ -297,7 +354,7 @@ private fun SpaceChoice(place: JSONObject, on: Boolean, trail: String = "check",
     Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
 ) {
     Icon(place.text("icon"), size = u(16), tint = tint(place.text("tint"), C.foreground))
-    Txt(place.text("name"), Modifier.weight(1f), lines = 1)
+    Txt(place.text("name"), Modifier.weight(1f), Size.BASE, lines = 1)
     if (on || trail != "check") Icon(trail, size = rem(.875f), tint = if (on) C.primary else C.mutedText)
 }
 
@@ -306,17 +363,16 @@ fun Mobile.pickExcept(id: String) = layers.dialog(if (id == "DonePeople") "知�
     val row = shown.rows("pages").flatMap { it.rows("sections") }.flatMap { it.rows("rows") }.firstOrNull { it.text("id") == id } ?: return@dialog
     val choices = row.rows("choices")
     if (choices.isEmpty()) Quiet(if (id == "DonePeople") "ほかの担当者はいません。" else "ワークスペースはありません。", size = Size.SM)
-    Column {
+    Stack(gap = s(.5f)) {
         for (choice in choices) {
             val own = choice.text("id")
             Row(
                 Modifier.fillMaxWidth().press("except:$own", active = C.accent, corner = Round.md) { act(if (id == "DonePeople") "except_person" else "except_workspace", "id" to own) }
-                    .heightIn(min = u(36)).padding(start = s(2) + u(16) * choice.optInt("depth"), end = s(2)),
+                    .heightIn(min = u(36)).padding(start = u(12) + u(16) * choice.optInt("depth"), end = s(3)),
                 Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
             ) {
-                Tick(choice.optBoolean("on"))
-                if (choice.has("icon")) Icon(choice.text("icon"), size = u(16), tint = tint(choice.text("tint"), C.foreground))
-                Txt(choice.text("name"), Modifier.weight(1f), lines = 1)
+                Txt(choice.text("name"), Modifier.weight(1f), Size.BASE, lines = 1)
+                if (choice.optBoolean("on")) Icon("check", size = rem(.875f), tint = C.primary)
             }
         }
     }

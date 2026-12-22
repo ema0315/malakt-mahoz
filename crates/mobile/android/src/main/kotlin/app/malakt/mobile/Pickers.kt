@@ -27,7 +27,7 @@ fun Mobile.setMenu(at: Rect, rows: List<JSONObject>, set: (JSONObject) -> Unit) 
 
 fun Mobile.pickDate(at: Rect, id: String, field: String, value: String) = layers.popup(at, true) { layer ->
     var now by remember { mutableStateOf(value) }
-    Popover(Modifier.widthIn(max = u(340) + s(4)), s(2)) {
+    Popover(Modifier.widthIn(max = u(340)).fillMaxWidth(), s(2)) {
         DatePicker(this@pickDate, now, json("task" to id, "field" to field)) { next ->
             now = next
             act("date", "id" to id, "field" to field, "value" to next)
@@ -38,7 +38,7 @@ fun Mobile.pickDate(at: Rect, id: String, field: String, value: String) = layers
 
 fun Mobile.pickDate(at: Rect, value: String, about: JSONObject, change: (String) -> Unit) = layers.popup(at, true) { layer ->
     var now by remember { mutableStateOf(value) }
-    Popover(Modifier.widthIn(max = u(340) + s(4)), s(2)) {
+    Popover(Modifier.widthIn(max = u(340)).fillMaxWidth(), s(2)) {
         DatePicker(this@pickDate, now, about) { next ->
             now = next
             change(next)
@@ -61,87 +61,124 @@ fun DatePicker(m: Mobile, value: String, about: JSONObject, clear: Boolean = tru
         val timed = if (time.isNullOrBlank()) "" else days.text("typedTime")
         if (typed.isNotEmpty()) change(typed) else if (timed.isNotEmpty()) change(timed)
     }
-    Stack(Modifier.fillMaxWidth()) {
+    Stack(Modifier.fillMaxWidth(), s(3)) {
         Row(horizontalArrangement = Arrangement.spacedBy(s(2))) {
             Stack(Modifier.weight(1f), s(1)) {
                 FieldLabel("日付")
-                Entry(date ?: shown, { date = it }, Modifier.fillMaxWidth(), tip = "日付", tag = "date", done = apply)
+                Entry(date ?: shown, { date = it }, Modifier.fillMaxWidth(), tip = "日付", tag = "date", small = true, done = apply)
                 Hint(days.obj("dateHint"))
             }
-            Stack(Modifier.width(u(110)), s(1)) {
+            Stack(Modifier.width(u(128)), s(1)) {
                 FieldLabel("時刻（任意）")
-                Entry(time ?: clock, { time = it }, Modifier.fillMaxWidth(), tip = "時刻", tag = "time", done = apply)
+                Entry(time ?: clock, { time = it }, Modifier.fillMaxWidth(), tip = "時刻", tag = "time", small = true, enabled = value.isNotEmpty(), done = apply)
                 Hint(days.obj("timeHint"))
             }
         }
-        Wrap(gap = s(1)) { for (day in days.rows("quick")) Pill(day.text("name"), day.optBoolean("on")) { month = null; change(day.text("value")) } }
-        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(1)), Alignment.CenterVertically) {
-            var bounds by remember { mutableStateOf(Rect.Zero) }
-            Row(
-                Modifier.keep { bounds = it }.press("month", corner = Round.md) {
-                    m.layers.menu(bounds, days.rows("months").map { Choice(it.text("name"), checked = it.optBoolean("on")) { month = it.text("value") } })
-                }.heightIn(min = 32.dp).padding(horizontal = s(2)),
-                Arrangement.spacedBy(s(1)), Alignment.CenterVertically,
-            ) {
-                Txt(days.text("title"), bold = true, lines = 1)
-                Icon("chevron-down", size = rem(.75f), tint = C.mutedText)
+        Wrap(gap = s(1.5f)) { for (day in days.rows("quick")) Pill(day.text("name"), day.optBoolean("on")) { month = null; change(day.text("value")) } }
+        Column {
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(1)), Alignment.CenterVertically) {
+                var bounds by remember { mutableStateOf(Rect.Zero) }
+                Row(
+                    Modifier.keep { bounds = it }.press("month", corner = Round.md) {
+                        m.layers.menu(bounds, days.rows("months").map { Choice(it.text("name"), checked = it.optBoolean("on")) { month = it.text("value") } })
+                    }.heightIn(min = s(8)).padding(start = s(2), end = s(1.5f)),
+                    Arrangement.spacedBy(s(.5f)), Alignment.CenterVertically,
+                ) {
+                    Txt(days.text("title"), bold = true, lines = 1)
+                    Icon("chevron-down", size = rem(.875f), tint = C.mutedText)
+                }
+                Push()
+                Plain("今日") { month = days.text("now") }
+                Turn("chevron-left", "前の月") { month = days.text("before") }
+                Turn("chevron-right", "次の月") { month = days.text("after") }
             }
-            Push()
-            Btn("今日", size = Big.S) { month = days.text("now") }
-            Btn(icon = "chevron-left", size = Big.S, tip = "前の月") { month = days.text("before") }
-            Btn(icon = "chevron-right", size = Big.S, tip = "次の月") { month = days.text("after") }
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth().padding(top = s(1))) {
                 days.strings("weekdays").forEachIndexed { index, name ->
-                    Txt(name, Modifier.weight(1f), Size.XS, if (index == 0) C.danger else if (index == 6) C.info else C.mutedText, true, align = TextAlign.Center)
+                    Txt(
+                        name, Modifier.weight(1f).padding(vertical = s(1)), Size.XS,
+                        if (index == 0) sunday else if (index == 6) saturday else C.mutedText, true, align = TextAlign.Center,
+                    )
                 }
             }
-            for (week in days.rows("days").chunked(7)) Row(Modifier.fillMaxWidth()) { for (day in week) DayCell(day, Modifier.weight(1f)) { change(day.text("value")) } }
-        }
-        val holidays = days.rows("holidays")
-        if (holidays.isEmpty()) Quiet(days.text("noHoliday"))
-        else Wrap(gap = s(3), gapY = s(.5f)) {
-            for (day in holidays) Row(horizontalArrangement = Arrangement.spacedBy(s(1))) {
-                Txt(day.text("day"), size = Size.XS, color = C.danger, bold = true)
-                Quiet(day.text("name"))
+            for (week in days.rows("days").chunked(7)) Row(Modifier.fillMaxWidth()) {
+                week.forEachIndexed { at, day ->
+                    val inside = day.optBoolean("band")
+                    val first = !inside || at == 0 || !week[at - 1].optBoolean("band")
+                    val last = !inside || at == 6 || !week[at + 1].optBoolean("band")
+                    DayCell(day, first, last, Modifier.weight(1f)) { change(day.text("value")) }
+                }
+            }
+            val holidays = days.rows("holidays")
+            Box(Modifier.padding(top = s(1.5f))) {
+                if (holidays.isEmpty()) Quiet(days.text("noHoliday"))
+                else Wrap(gap = s(3), gapY = s(.5f)) {
+                    for (day in holidays) Line(gap = s(1)) {
+                        Txt(day.text("day"), size = Size.XS, color = sunday, bold = true)
+                        Txt(day.text("name"), size = Size.XS)
+                    }
+                }
+            }
+            val legend = days.rows("legend")
+            if (legend.isNotEmpty()) Wrap(Modifier.padding(top = s(1)), s(3), 0.dp) {
+                for (mark in legend) Line(gap = s(1)) {
+                    if (mark.text("kind") == "base") Box(Modifier.size(s(3), s(.5f)).clip(CircleShape).background(C.primary))
+                    else Box(Modifier.size(s(3), u(10)).clip(RoundedCornerShape(s(.5f))).background(C.accent))
+                    Quiet(mark.text("name"))
+                }
             }
         }
-        val legend = days.rows("legend")
-        if (legend.isNotEmpty()) Wrap(gap = s(3)) {
-            for (mark in legend) Row(horizontalArrangement = Arrangement.spacedBy(s(1)), verticalAlignment = Alignment.CenterVertically) {
-                if (mark.text("kind") == "base") Box(Modifier.size(s(3), s(.5f)).background(C.primary))
-                else Box(Modifier.size(s(3)).clip(RoundedCornerShape(3.dp)).background(C.accent))
-                Quiet(mark.text("name"))
-            }
+        Wrap(Modifier.fillMaxWidth().topLine().padding(top = s(2.5f)), s(1.5f)) {
+            FieldLabel("時刻", Modifier.padding(end = s(.5f)))
+            for (at in days.rows("times")) Pill(at.text("name"), at.optBoolean("on"), !at.isNull("value")) { change(at.text("value")) }
         }
-        Row(Modifier.fillMaxWidth().topLine().padding(top = s(2)), Arrangement.spacedBy(s(2)), Alignment.CenterVertically) {
-            FieldLabel("時刻")
-            Wrap(gap = s(1)) { for (at in days.rows("times")) Pill(at.text("name"), at.optBoolean("on"), !at.isNull("value")) { change(at.text("value")) } }
-        }
-        if (clear) Row(Modifier.fillMaxWidth().topLine().padding(top = s(2))) { Btn("クリア", size = Big.S, enabled = value.isNotEmpty()) { change("") } }
     }
+    if (clear) ClearRow(Modifier.padding(top = s(2))) { change("") }
 }
 
 @Composable
-private fun Hint(hint: JSONObject) = Txt(hint.text("text"), Modifier.heightIn(min = s(4)), Size.XS, C.tone(hint.text("tone")), lines = 1)
+private fun ClearRow(modifier: Modifier = Modifier, run: () -> Unit) =
+    Row(modifier.fillMaxWidth().topLine().padding(top = s(2))) { Plain("クリア") { run() } }
 
 @Composable
-private fun DayCell(day: JSONObject, modifier: Modifier, run: () -> Unit) {
+private fun Turn(icon: String, tip: String, run: () -> Unit) = Box(
+    Modifier.size(s(6)).press(tip, tip, base = C.background, active = C.pressed, corner = Round.md, run = run).edge(1.dp, C.input, RoundedCornerShape(Round.md)),
+    contentAlignment = Alignment.Center,
+) { Icon(icon, size = rem(.875f)) }
+
+private val sunday get() = Color(if (Look.dark) 0xfff58f9c else 0xffbe3348)
+
+private val saturday get() = Color(if (Look.dark) 0xff8cc6f0 else 0xff2b67a3)
+
+@Composable
+private fun Hint(hint: JSONObject) =
+    Txt(hint.text("text"), Modifier.heightIn(min = s(4)), Size.XS, C.tone(hint.text("tone")), bold = hint.text("tone") == "danger")
+
+@Composable
+private fun DayCell(day: JSONObject, first: Boolean, last: Boolean, modifier: Modifier, run: () -> Unit) {
     val on = day.optBoolean("on")
     val other = day.optBoolean("other")
-    val shape = RoundedCornerShape(Round.md)
-    val band = if (day.optBoolean("band")) C.accent.copy(alpha = if (other) 1f else .5f) else Color.Transparent
-    Box(
-        modifier.height(s(8)).background(if (on || other) Color.Transparent else band)
-            .press("day:${day.text("value").take(10)}", base = if (on) C.primary else if (other) C.accent else Color.Transparent, active = C.pressed, corner = Round.md, run = run)
-            .then(if (day.optBoolean("today")) Modifier.border(2.dp, C.foreground.copy(alpha = .6f), shape) else Modifier),
-        contentAlignment = Alignment.Center,
-    ) {
-        val color = if (on) C.primaryText else C.tone(day.text("tone"))
-        Txt(day.text("day"), Modifier.alpha(if (day.optBoolean("out") && !on) .45f else 1f), color = color, bold = on || other, lines = 1)
-        if (day.text("holiday").isNotEmpty()) Box(Modifier.align(Alignment.TopEnd).padding(4.dp).size(4.dp).clip(CircleShape).background(if (on) C.primaryText else C.danger))
-        if (day.optBoolean("base")) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 3.dp).size(s(3), s(.5f)).background(if (on) C.primaryText else C.primary))
+    val band = if (other) C.accent else if (day.optBoolean("band")) C.accent.copy(alpha = C.accent.alpha * .5f) else Color.Transparent
+    val left = if (first) Round.md else 0.dp
+    val right = if (last) Round.md else 0.dp
+    val mark = if (on) C.primaryText else sunday
+    val ink = when (day.text("tone")) { "danger" -> sunday; "info" -> saturday; else -> C.foreground }
+    Box(modifier.clip(RoundedCornerShape(left, right, right, left)).background(band).padding(1.dp)) {
+        Box(
+            Modifier.fillMaxWidth().height(s(8)).alpha(if (day.optBoolean("out") && !on) .45f else 1f)
+                .press("day:${day.text("value").take(10)}", base = if (on) C.primary else Color.Transparent, active = C.pressed, corner = Round.md, run = run)
+                .then(
+                    if (day.optBoolean("today")) Modifier.border(2.dp, if (on) C.primaryText.copy(alpha = .8f) else C.foreground.copy(alpha = .6f), RoundedCornerShape(Round.md))
+                    else Modifier,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Txt(day.text("day"), color = if (on) C.primaryText else ink, bold = on || other, lines = 1)
+            if (day.text("holiday").isNotEmpty()) Box(Modifier.align(Alignment.TopEnd).padding(top = s(1), end = u(6)).size(s(1.5f)).clip(CircleShape).background(mark))
+            if (day.optBoolean("base")) Box(
+                Modifier.align(Alignment.BottomCenter).padding(start = s(2), end = s(2), bottom = s(1)).fillMaxWidth().height(s(.5f))
+                    .clip(CircleShape).background(if (on) C.primaryText else C.primary),
+            )
+        }
     }
 }
 
@@ -153,10 +190,13 @@ fun Mobile.pickEstimate(at: Rect, id: String, value: String) = layers.popup(at) 
         act("estimate", "id" to id, "text" to next)
         Unit
     }
-    Popover(Modifier.width(u(260)), s(2)) {
-        Stack {
+    Popover(Modifier.widthIn(max = u(320)).fillMaxWidth(), s(2)) {
+        Stack(gap = s(3)) {
             Stack(gap = s(1)) {
-                Entry(text, { text = it }, Modifier.fillMaxWidth(), tip = "予想工数", tag = "estimate", leave = { if (look?.optBoolean("readable") == true && text != value) save(text) }) {
+                Entry(
+                    text, { text = it }, Modifier.fillMaxWidth(), tip = "予想工数", tag = "estimate", small = true,
+                    leave = { if (look?.optBoolean("readable") == true && text != value) save(text) },
+                ) {
                     if (look?.optBoolean("readable") == true) {
                         save(text)
                         layers.close(layer)
@@ -164,18 +204,22 @@ fun Mobile.pickEstimate(at: Rect, id: String, value: String) = layers.popup(at) 
                 }
                 Hint(look?.obj("hint") ?: JSONObject())
             }
-            Wrap(gap = s(1)) { for (time in look?.rows("common").orEmpty()) Pill(time.text("name"), time.optBoolean("on")) { save(time.text("name")) } }
-            for (unit in look?.rows("units").orEmpty()) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(1)), Alignment.CenterVertically) {
-                Txt(unit.text("name"), Modifier.weight(1f))
-                Btn(icon = "minus", fill = Fill.Ghost, size = Big.XS, tip = "${unit.text("name")}を減らす", enabled = unit.optInt("count") > 0) { save(unit.text("less")) }
-                Txt("${unit.optInt("count")}", Modifier.width(s(6)), mono = true, align = TextAlign.Center)
-                Btn(icon = "plus", fill = Fill.Ghost, size = Big.XS, tip = "${unit.text("name")}を増やす") { save(unit.text("more")) }
-            }
-            Row(Modifier.fillMaxWidth().topLine().padding(top = s(2))) {
-                Btn("クリア", size = Big.S, enabled = text.isNotEmpty()) {
-                    save("")
-                    layers.close(layer)
+            Wrap(gap = s(1.5f)) { for (time in look?.rows("common").orEmpty()) Pill(time.text("name"), time.optBoolean("on")) { save(time.text("name")) } }
+            Row(Modifier.fillMaxWidth().topLine().padding(top = s(2.5f)), Arrangement.spacedBy(s(2))) {
+                for (unit in look?.rows("units").orEmpty()) Column(Modifier.weight(1f), Arrangement.spacedBy(s(.5f)), Alignment.CenterHorizontally) {
+                    val name = unit.text("name")
+                    val count = unit.optInt("count")
+                    FieldLabel(name)
+                    Line(gap = s(.5f)) {
+                        Btn(icon = "minus", fill = Fill.Ghost, size = Big.XS, tip = "${name}を減らす", enabled = count > 0) { save(unit.text("less")) }
+                        Txt("$count", Modifier.widthIn(min = u(22)), color = if (count == 0) C.mutedText else ink(), align = TextAlign.Center)
+                        Btn(icon = "plus", fill = Fill.Ghost, size = Big.XS, tip = "${name}を増やす") { save(unit.text("more")) }
+                    }
                 }
+            }
+            ClearRow {
+                save("")
+                layers.close(layer)
             }
         }
     }
@@ -239,10 +283,10 @@ fun ColumnScope.IconPicker(m: Mobile, first: String, tinted: String, change: (St
             val tint = hexOf(color)
             for (name in names) key(name) {
                 Box(
-                    Modifier.size(52.dp).press("icon:$name", name, corner = Round.md) { pick(name, color) }
+                    Modifier.size(u(52)).press("icon:$name", name, corner = Round.md) { pick(name, color) }
                         .border(1.dp, if (icon == name) C.foreground else Color.Transparent, RoundedCornerShape(Round.md)),
                     contentAlignment = Alignment.Center,
-                ) { Icon(name, size = 36.dp, tint = tint) }
+                ) { Icon(name, size = u(36), tint = tint) }
             }
         }
     }
@@ -251,8 +295,8 @@ fun ColumnScope.IconPicker(m: Mobile, first: String, tinted: String, change: (St
 fun hexOf(color: String): Color = palette.firstOrNull { it.first == color }?.let { hex(it.second) } ?: C.foreground
 
 @Composable
-fun Swatch(color: Color, on: Boolean, tip: String, size: Dp = 24.dp, run: () -> Unit) = Box(
-    Modifier.size(40.dp).press("color:$tip", tip, active = C.secondaryHover, corner = Round.md, run = run)
+fun Swatch(color: Color, on: Boolean, tip: String, size: Dp = u(24), run: () -> Unit) = Box(
+    Modifier.size(u(40)).press("color:$tip", tip, active = C.secondaryHover, corner = Round.md, run = run)
         .border(1.dp, if (on) C.foreground else Color.Transparent, RoundedCornerShape(Round.md)),
     contentAlignment = Alignment.Center,
 ) { Box(Modifier.size(size).clip(CircleShape).background(color)) }
@@ -347,11 +391,13 @@ fun Mobile.bulkLabels(ids: List<String>) = layers.dialog("ラベルをまとめ�
 }
 
 @Composable
-fun Opener(value: String, icon: String = "", tag: String = value, modifier: Modifier = Modifier, run: () -> Unit) = Row(
-    modifier.fillMaxWidth().press(tag, active = C.muted, corner = Round.md, run = run).border(1.dp, C.input, RoundedCornerShape(Round.md))
-        .heightIn(min = 36.dp).padding(horizontal = s(3)),
+fun Opener(value: String, icon: String = "", tag: String = value, modifier: Modifier = Modifier, face: (@Composable () -> Unit)? = null, run: () -> Unit) = Row(
+    modifier.fillMaxWidth().heightIn(min = s(8)).press(tag, active = if (icon.isEmpty()) C.pressed else C.muted, corner = Round.md, run = run)
+        .edge(1.dp, C.input, RoundedCornerShape(Round.md))
+        .padding(horizontal = if (face == null) s(3) else s(2)),
     Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
 ) {
+    face?.invoke()
     if (icon.isNotEmpty()) Icon(icon, size = rem(.875f), tint = C.mutedText)
     Txt(value, Modifier.weight(1f), lines = 1)
     Icon("chevron-right", size = rem(.875f), tint = C.mutedText)
@@ -361,11 +407,9 @@ fun Opener(value: String, icon: String = "", tag: String = value, modifier: Modi
 fun DateField(value: String, tag: String, open: (Rect) -> Unit) {
     var bounds by remember { mutableStateOf(Rect.Zero) }
     Row(
-        Modifier.keep { bounds = it }.press(tag, corner = Round.md) { open(bounds) }.border(1.dp, C.input, RoundedCornerShape(Round.md))
-            .heightIn(min = 36.dp).padding(horizontal = s(3)),
-        Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
+        Modifier.keep { bounds = it }.heightIn(min = s(6)).press(tag, active = C.pressed, corner = Round.md) { open(bounds) }.padding(horizontal = s(2)),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon("calendar", size = rem(.875f), tint = C.mutedText)
         Txt(value.ifEmpty { "未設定" }.replace('-', '/'), color = if (value.isEmpty()) C.mutedText else ink(), lines = 1)
     }
 }
@@ -398,6 +442,7 @@ fun Mobile.spaceSettings(id: String) {
             }
             Part("期限") {
                 Wrap(gap = s(1)) { for (choice in start.rows("dues")) Chip(choice.text("name"), kind == choice.text("value")) { kind = choice.text("value") } }
+                if (kind != "relative" && kind != "fixed") Spacer(Modifier)
                 if (kind == "relative") {
                     Quiet("基準日からの日数と時刻", size = Size.SM)
                     Entry(days, { days = it }, Modifier.fillMaxWidth(), "0", "日数", kind = androidx.compose.ui.text.input.KeyboardType.Text)
@@ -412,7 +457,7 @@ fun Mobile.spaceSettings(id: String) {
             }
             Part("優先度") { Wrap(gap = s(1)) { for (choice in start.rows("priorities")) Chip(choice.text("name"), priority == choice.text("value")) { priority = choice.text("value") } } }
             Part("ラベル") { Entry(labels, { labels = it }, Modifier.fillMaxWidth(), "「、」で区切って入力", "ラベル") }
-            Part("説明の雛形") { Entry(body, { body = it }, Modifier.fillMaxWidth(), tip = "説明の雛形", lines = 4) }
+            Part("説明の雛形") { Entry(body, { body = it }, Modifier.fillMaxWidth().heightIn(min = u(96)), "説明の雛形", lines = 3) }
             Part("AI のルール") { Opener(shown.text("rules"), "scroll-text", "space-rules") { m.automation("rule", id) } }
             Row(horizontalArrangement = Arrangement.spacedBy(s(2))) {
                 Part("ルーティン", Modifier.weight(1f)) { Opener(shown.text("routines"), "calendar-clock", "space-routines") { m.automation("routine", id) } }
@@ -424,7 +469,7 @@ fun Mobile.spaceSettings(id: String) {
             }
         }
         Box(Modifier.padding(horizontal = s(4))) { Foot {
-            Btn("キャンセル") { layers.close(layer) }
+            Plain("キャンセル", tall = true) { layers.close(layer) }
             Btn("保存", fill = Fill.Primary) {
                 act(
                     "save_space", "id" to id, "date" to date, "people" to people.toList(), "links" to links.toList(), "due" to kind, "days" to days,
@@ -472,12 +517,16 @@ fun Mobile.tickets(id: String) = layers.dialog("完了チケット") {
     }
 }
 
-fun Mobile.notices() = layers.dialog("通知") { layer ->
+fun Mobile.notices() = layers.dialog("通知", bare = true) { layer ->
     val m = this@notices
     val notices = view(m, screen("notices")) ?: return@dialog
     val rows = notices.rows("rows")
-    if (rows.isEmpty()) Quiet(notices.text("empty"), size = Size.SM)
-    Stack(gap = s(1)) {
+    val scroll = rememberScrollState()
+    if (rows.isEmpty()) Quiet(notices.text("empty"), Modifier.padding(horizontal = s(4)), Size.SM)
+    Column(
+        Modifier.weight(1f, false).heightIn(max = u(420)).fadingBar(scroll).verticalScroll(scroll).padding(horizontal = s(4)),
+        Arrangement.spacedBy(s(1)),
+    ) {
         for (notice in rows) {
             val id = notice.text("id")
             Row(
@@ -499,32 +548,40 @@ fun Mobile.notices() = layers.dialog("通知") { layer ->
             }
         }
     }
-    if (notices.optInt("unread") > 0) Foot { Btn("すべて既読にする", size = Big.S) { m.act("read_notices") } }
+    if (notices.optInt("unread") > 0) Box(Modifier.padding(horizontal = s(4))) { Foot { Btn("すべて既読にする", size = Big.S) { m.act("read_notices") } } }
 }
 
-fun Mobile.history(id: String) = layers.dialog("変更履歴", 600.dp) {
+fun Mobile.history(id: String) = layers.dialog("変更履歴", u(600), bare = true) {
     val history = view(this@history, screen("history", "id" to id)) ?: return@dialog
     val rows = history.rows("rows")
-    if (rows.isEmpty()) Quiet(history.text("empty"), size = Size.SM)
-    for (row in rows) Stack(
-        Modifier.fillMaxWidth().panel(C.secondary.copy(alpha = .4f), C.border, Round.lg).padding(s(3)), s(1.5f),
+    val scroll = rememberScrollState()
+    Column(
+        Modifier.weight(1f, false).heightIn(max = u(520)).fadingBar(scroll).verticalScroll(scroll).padding(horizontal = s(4)),
+        Arrangement.spacedBy(s(3)),
     ) {
+        if (rows.isEmpty()) Quiet(history.text("empty"), size = Size.SM)
+        for (row in rows) HistoryRow(row, history.text("same"))
+        if (history.text("older").isNotEmpty()) Quiet(history.text("older"), Modifier.fillMaxWidth().edge(1.dp, C.border, RoundedCornerShape(Round.md)).padding(horizontal = s(3), vertical = s(2)))
+    }
+}
+
+@Composable
+private fun HistoryRow(row: JSONObject, same: String) =
+    Stack(Modifier.fillMaxWidth().panel(C.secondary.copy(alpha = .4f), C.border, Round.lg).padding(s(3)), s(1.5f)) {
         Line(Modifier.fillMaxWidth(), s(3)) {
             Txt(row.text("name"), Modifier.weight(1f), bold = true, lines = 1)
             Quiet(row.text("time"), size = Size.SM, lines = 1)
         }
         row.optJSONObject("who")?.let { who ->
             Line(gap = s(1.5f)) {
-                Speaker(who, u(24))
+                Speaker(who, if (who.has("motion")) u(24) else s(6))
                 Txt(who.text("name"), size = Size.XS, bold = true, lines = 1)
             }
         }
         val fields = row.rows("fields")
-        if (fields.isEmpty()) Quiet(history.text("same"))
+        if (fields.isEmpty()) Quiet(same)
         else Stack(Modifier.fillMaxWidth()) { for (field in fields) ChangeCard(field) }
     }
-    if (history.text("older").isNotEmpty()) Quiet(history.text("older"), Modifier.fillMaxWidth().border(1.dp, C.border, RoundedCornerShape(Round.md)).padding(horizontal = s(3), vertical = s(2)))
-}
 
 @Composable
 private fun ChangeCard(field: JSONObject) {
@@ -581,52 +638,66 @@ fun Mobile.stats(scope: String) = layers.dialog(when (scope) {
     "all" -> "すべてのタスクの統計"
     "unfiled" -> "未所属のタスクの統計"
     else -> "「${space(scope)?.text("name")}」の統計"
-}, 760.dp) {
+}, u(760)) {
     val m = this@stats
     var period by remember { mutableStateOf(JSONObject()) }
     val stats = view(m, screen("stats", "scope" to scope).merged(period)) ?: return@dialog
-    Wrap(gap = s(1)) { for (choice in stats.rows("periods")) Chip(choice.text("name"), choice.optBoolean("on")) { period = choice.obj("set") } }
-    Select(stats.text("basis"), tag = "stats-basis", icon = "timer", small = true) { m.layers.menu(it, m.choices(stats.rows("basisMenu"))) }
-    for (group in stats.grid("tiles")) Flex(group.map { u(120) }, Modifier.fillMaxWidth(), s(2), true) {
-        for (tile in group) Column(Modifier.border(1.dp, C.border, RoundedCornerShape(Round.md)).padding(s(3)), Arrangement.spacedBy(s(.5f))) {
-            Quiet(tile.text("name"))
-            Txt(tile.text("value"), size = Size.XL)
-            if (tile.text("note").isNotEmpty()) Quiet(tile.text("note"))
+    Stack(Modifier.fillMaxWidth().padding(bottom = s(1)), s(4)) {
+        Wrap(gap = s(2)) {
+            Wrap(gap = s(1)) { for (choice in stats.rows("periods")) Chip(choice.text("name"), choice.optBoolean("on")) { period = choice.obj("set") } }
+            Select(stats.text("basis"), tag = "stats-basis", icon = "timer", small = true) { m.layers.menu(it, m.choices(stats.rows("basisMenu"))) }
+        }
+        Stack(Modifier.fillMaxWidth().padding(end = s(3)), s(4)) {
+            Stack(Modifier.fillMaxWidth()) {
+                for (group in stats.grid("tiles")) Flex(group.map { u(120) }, Modifier.fillMaxWidth(), s(2), true) {
+                    for (tile in group) Column(Modifier.edge(1.dp, C.border, RoundedCornerShape(Round.md)).padding(s(3)), Arrangement.spacedBy(s(.5f))) {
+                        Quiet(tile.text("name"))
+                        Txt(tile.text("value"), size = Size.XL)
+                        if (tile.text("note").isNotEmpty()) Quiet(tile.text("note"))
+                    }
+                }
+            }
+            val charts = stats.rows("charts")
+            if (charts.isNotEmpty()) Stack(Modifier.fillMaxWidth(), s(3)) {
+                Wrap(gap = s(4)) {
+                    for (mark in stats.rows("legend")) Line(gap = s(1.5f)) {
+                        Box(Modifier.size(u(10)).clip(RoundedCornerShape(u(2))).background(barTone(mark.text("tone"))))
+                        Quiet(mark.text("name"))
+                    }
+                }
+                Bars(charts.first())
+                Flex(charts.drop(1).map { u(220) }, Modifier.fillMaxWidth(), s(6), true) { for (chart in charts.drop(1)) Bars(chart) }
+            }
+            for (table in stats.optJSONArray("tables")?.let { list -> List(list.length()) { list.getJSONArray(it) } }.orEmpty()) StatTable(table)
         }
     }
-    Wrap(gap = s(3), gapY = s(1)) {
-        for (mark in stats.rows("legend")) Line(gap = s(1)) {
-            val tone = if (mark.text("tone") == "muted") C.mutedText.copy(alpha = .35f) else C.tone(mark.text("tone"))
-            Box(Modifier.size(u(10)).clip(RoundedCornerShape(3.dp)).background(tone))
-            Quiet(mark.text("name"))
-        }
-    }
-    for (chart in stats.rows("charts")) Bars(chart)
-    for (table in stats.optJSONArray("tables")?.let { list -> List(list.length()) { list.getJSONArray(it) } }.orEmpty()) StatTable(table)
 }
 
 @Composable
-private fun Bars(chart: JSONObject) = Stack(Modifier.fillMaxWidth(), s(1)) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Txt(chart.text("name"), Modifier.weight(1f))
-        Quiet(chart.text("mostLabel"))
+private fun barTone(tone: String) = if (tone == "muted") C.mutedText.copy(alpha = C.mutedText.alpha * .35f) else C.tone(tone)
+
+@Composable
+private fun Bars(chart: JSONObject) = Stack(Modifier.fillMaxWidth(), s(1.5f)) {
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(2))) {
+        Txt(chart.text("name"), Modifier.weight(1f).alignByBaseline())
+        Quiet(chart.text("mostLabel"), Modifier.alignByBaseline())
     }
     val bars = chart.rows("bars")
     val most = chart.optInt("most").coerceAtLeast(1)
-    val high = u(88)
-    Row(Modifier.fillMaxWidth().height(high).bottomLine(), Arrangement.spacedBy(u(2)), Alignment.Bottom) {
-        for (bar in bars) Column(Modifier.weight(1f).clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))) {
-            for ((count, tone) in listOf(bar.optInt("plain") to C.mutedText.copy(alpha = .35f), bar.optInt("over") to C.danger, bar.optInt("within") to C.success)) {
-                if (count > 0) Box(Modifier.fillMaxWidth().height(high * count / most).background(tone))
+    val high = u(88) - 1.dp
+    Row(Modifier.fillMaxWidth().bottomLine().height(high), Arrangement.spacedBy(u(2)), Alignment.Bottom) {
+        for (bar in bars) Column(Modifier.weight(1f).clip(RoundedCornerShape(topStart = u(4), topEnd = u(4))), Arrangement.spacedBy(u(2))) {
+            for ((count, tone) in listOf(bar.optInt("plain") to "muted", bar.optInt("over") to "danger", bar.optInt("within") to "success")) {
+                if (count > 0) Box(Modifier.fillMaxWidth().height(high * count / most).background(barTone(tone)))
             }
         }
     }
     val step = ((bars.size + 7) / 8).coerceAtLeast(1)
-    Row(Modifier.fillMaxWidth()) {
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(u(2))) {
         bars.forEachIndexed { at, bar ->
             val show = (bars.lastIndex - at) % step == 0
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                if (show) Txt(bar.text("name"), Modifier.wrapContentWidth(unbounded = true), .625f, C.mutedText, lines = 1)
+                Quiet(if (show) bar.text("name") else "", Modifier.wrapContentWidth(unbounded = true), lines = 1)
             }
         }
     }

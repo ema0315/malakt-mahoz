@@ -352,22 +352,22 @@ private struct Consoles: View {
     }
 
     private var bar: some View {
-        HStack(spacing: s(0.5)) {
+        HStack(spacing: s(1)) {
             Side {
-                HStack(spacing: s(0.5)) {
+                HStack(alignment: .bottom, spacing: s(1)) {
                     ForEach(Array(terminal.panes.enumerated()), id: \.element.id) { index, pane in PaneTab(terminal: terminal, pane: pane, index: index) }
+                    Btn(icon: "plus", fill: .ghost, size: .xs, tip: "ペインを追加", tag: "pane-add") { terminal.act("ターミナルを追加") }.frame(height: u(26))
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Btn(icon: "plus", fill: .ghost, size: .s, tip: "ペインを追加", tag: "pane-add") { terminal.act("ターミナルを追加") }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
             if terminal.panes.count > 1 {
-                Btn(icon: "rows-2", fill: .ghost, size: .s, tip: "分割", tag: "pane-split", on: terminal.split) { terminal.split.toggle() }
+                Btn(icon: "rows-2", fill: .ghost, size: .xs, tip: "分割", tag: "pane-split", on: terminal.split) { terminal.split.toggle() }
             }
-            Btn(icon: "ellipsis", fill: .ghost, size: .s, tip: "操作", tag: "terminal-menu", place: { m.layers.menu($0, choices(terminal.pane)) })
+            Btn(icon: "ellipsis", fill: .ghost, size: .xs, tip: "操作", tag: "terminal-menu", place: { m.layers.menu($0, choices(terminal.pane)) })
         }
-        .padding(.horizontal, s(1))
-        .frame(minHeight: u(30))
+        .padding(.horizontal, s(2))
+        .frame(height: u(30) - 1)
         .bottomLine()
     }
 
@@ -411,16 +411,21 @@ private struct PaneTab: View {
 
     var body: some View {
         let on = index == terminal.index
+        let many = terminal.panes.count > 1
+        let lit = many && on
+        let corner = u(7)
         let name = pane.title.isEmpty ? "ペイン \(index + 1)" : pane.title
-        HStack(spacing: s(1.5)) {
-            if pane.busy { Spinner(rem(0.875)) } else { Icon("square-terminal", size: rem(0.875), tint: on ? C.foreground : C.mutedText) }
-            Limit(max: 160) { Txt(name, size: Size.XS, color: on ? C.foreground : C.mutedText, lines: 1) }
-            if terminal.panes.count > 1 { RemoveX("\(name) を閉じる", tag: "pane-close:\(index)") { terminal.close(index) } }
+        HStack(spacing: s(1)) {
+            if pane.busy { Spinner(s(3.5)) } else { Icon("terminal", size: s(3.5), tint: on ? C.foreground : C.mutedText) }
+            Limit(max: u(160)) { Txt(name, size: Size.XS, color: on ? C.foreground : C.mutedText, lines: 1) }.padding(.horizontal, s(1))
+            if many { RemoveX("\(name) を閉じる", tag: "pane-close:\(index)") { terminal.close(index) } }
         }
-        .padding(.leading, s(2))
-        .padding(.trailing, terminal.panes.count > 1 ? s(0.5) : s(2))
-        .frame(minHeight: u(24))
-        .press("pane:\(index)", label: name, corner: Round.md, on: on) { terminal.index = index }
+        .padding(.leading, many ? s(2) : s(1)).padding(.trailing, s(1))
+        .frame(height: many ? u(26) : u(30) - 1)
+        .background(alignment: .bottom) { if lit { SheetMark() } }
+        .press("pane:\(index)", label: name, base: lit ? C.accent : .clear, active: C.pressed, on: on) { terminal.index = index }
+        .clipShape(Corners(corner, corner, 0, 0))
+        .overlay { if lit { SheetEdge(corner: corner).stroke(C.border, lineWidth: 1).allowsHitTesting(false) } }
     }
 }
 
@@ -567,7 +572,7 @@ private struct Programs: View {
                     }
                 }
             }
-            if !fault.isEmpty { Fault(fault) { fault = "" } }
+            if !fault.isEmpty { Txt(fault, color: C.danger).accessibilityIdentifier("fault") }
         }
         .task { await work { rows = try await m.programRows() } }
     }
@@ -637,7 +642,7 @@ private struct Ticket: View {
                 }
                 Entry(report, hint: "完了報告", tag: "ticket-report", enabled: !busy, lines: 4) { report = $0 }
             }
-            if !fault.isEmpty { Fault(fault) { fault = "" } }
+            if !fault.isEmpty { Txt(fault, color: C.danger).accessibilityIdentifier("fault") }
             Foot {
                 if stamp.isEmpty {
                     Btn("対象を確認", fill: .primary, tag: "ticket-check", enabled: !secret.isEmpty, busy: busy) { submit() }

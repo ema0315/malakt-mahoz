@@ -54,12 +54,14 @@ private struct BotRow: View {
 
     var body: some View {
         let _ = look
-        Folding("bot-row:\(id)", first: first, open: open, turn: turn) {
-            Face(bot.with(["main": false]), u(24))
+        Folding("bot-row:\(id)", first: first, open: open, top: 0, turn: turn) {
+            Face(bot.with(["main": false]), u(24), round: false)
             name
         } trail: {
             star
-            if open && !single { Btn(icon: "trash", fill: .ghost, size: .xs, tip: "削除", tag: "bot-delete:\(id)", run: remove) }
+            if !single {
+                if open { Btn(icon: "trash", fill: .ghost, size: .xs, tip: "削除", tag: "bot-delete:\(id)", run: remove) } else { Color.clear.frame(width: rem(1.25), height: rem(1.25)) }
+            }
         } inside: {
             BotBody(m: m, id: id).id(id)
         }
@@ -67,9 +69,10 @@ private struct BotRow: View {
 
     @ViewBuilder private var name: some View {
         if open {
-            Typed(bot.text("name"), tip: "bot の名前", tag: "bot-name-input", focus: focus, all: true, must: true) { next in
+            Typed(bot.text("name"), tip: "bot の名前", tag: "bot-name-input", small: false, focus: focus, all: true, must: true) { next in
                 m.act("rename_bot", ["id": id, "text": next])
             }
+            .padding(.leading, s(1))
         } else { Txt(bot.text("name"), lines: 1).wide() }
     }
 
@@ -78,7 +81,7 @@ private struct BotRow: View {
             MainStar(size: rem(0.875)).frame(width: rem(1.25), height: rem(1.25)).accessibilityElement().accessibilityLabel("メイン")
         } else if open {
             Btn(icon: "star", fill: .ghost, size: .xs, tip: "メインにする", tag: "bot-main:\(id)", tint: C.mutedText) { m.act("main_bot", ["id": id]) }
-        }
+        } else { Color.clear.frame(width: rem(1.25), height: rem(1.25)) }
     }
 
     private func remove() {
@@ -151,14 +154,17 @@ private struct BotBody: View {
                     ForEach(Array(sides.indices), id: \.self) { Balloons(m: m, side: sides[$0]) }
                 }
                 Titled("AI") { Mind(m: m, talk: m.talk(id), kept: bot.text("model"), agent: bot.maybe("agent")) }
-                Titled("毎日の声かけ") { MenuFace(bot.obj("checkIn"), "bot-check-in") { m.setMenu($0, bot.obj("checkIn").rows("menu")) { _ in } } }
+                Titled("毎日の声かけ") {
+                    let row = bot.obj("checkIn")
+                    Central(row.text("text"), tag: "bot-check-in", tip: "\(row.text("name")):") { m.setMenu($0, row.rows("menu")) { _ in } }
+                }
                 if !bot.rows("memories").isEmpty { Titled("覚えたこと") { Facts(m: m, rows: bot.rows("memories")) } }
             }
         }
     }
 
     private func orders(_ row: Record) -> some View {
-        Typed(row.text("value"), tip: row.text("name"), tag: "bot-instructions", lines: 6, small: false) { m.put(row, $0) }
+        Typed(row.text("value"), hint: "例: 敬語で短く答える。タスクの期限には厳しく", tip: row.text("name"), tag: "bot-instructions", lines: 2, small: false, high: u(140)) { m.put(row, $0) }
     }
 }
 
@@ -177,7 +183,7 @@ private struct Emblem: View {
         let face = bot.obj("face")
         let (icon, color) = (bot.text("icon"), bot.text("color"))
         Beside(lead: u(68), gap: s(3), least: u(140)) {
-            Face(face.with(["main": false]), u(56)).frame(width: u(68), height: u(68))
+            Face(face.with(["main": false]), u(56), round: false).frame(width: u(68), height: u(68))
                 .press("bot-icon", label: "アイコンを変える", base: C.background, active: C.secondaryHover, corner: Round.md) {
                     m.iconDialog("「\(face.text("name"))」のアイコン", icon.isEmpty ? face.text("icon") : icon, color, change: keep)
                 }
@@ -351,7 +357,7 @@ private struct Balloons: View {
         }
         .frame(width: u(18), alignment: .leading)
         .frame(width: u(30), height: u(20))
-        .panel(fill, C.border, u(9))
+        .panel(fill, C.border, u(9), inset: false)
     }
 }
 
@@ -365,16 +371,16 @@ private struct Mind: View {
         let seat = Seat(m: m, talk: talk, kept: kept)
         let served = seat.served()
         let list = m.listed(served.own)
-        let rows = m.depths(served)
+        let rows = m.steps(served)
         let agentic = agents.contains(served.kind)
         VStack(alignment: .leading, spacing: s(1)) {
             Wrap(gap: s(2)) {
-                Btn(served.name, size: .s, tip: "サービス", tag: "bot-service", more: true, place: { service($0, seat, served) })
-                Btn(m.modelName(served.own, served.model), size: .s, tip: "モデル", tag: "bot-model", more: true, place: { model($0, seat, served) })
+                Plain(served.name, tag: "bot-service", tip: "サービス", more: true) { service($0, seat, served) }
+                Plain(m.modelName(served.own, served.model), tag: "bot-model", tip: "モデル", more: true) { model($0, seat, served) }
                 if !rows.isEmpty {
-                    Btn(rows.first { $0.0 == served.effort }?.1 ?? "標準", size: .s, tip: "考える深さ", tag: "bot-effort", more: true, place: { rect in
+                    Plain(rows.first { $0.0 == served.effort }?.1 ?? "標準", tag: "bot-effort", tip: "考える深さ", more: true) { rect in
                         m.layers.menu(rect, rows.map { row in Choice(row.1, "", row.0 == served.effort) { seat.effort(row.0) } })
-                    })
+                    }
                 }
                 if agentic {
                     Btn(icon: "refresh-cw", fill: .ghost, size: .s, tip: "モデル一覧を更新", tag: "bot-models", busy: list?.busy ?? false) {
@@ -453,8 +459,8 @@ private struct PersonRow: View {
         let id = person.selfID
         let name = person.text("name")
         HStack(spacing: s(2)) {
-            Name(m, id, name) { m.act("rename_person", ["id": id, "text": $0]) }.wide()
-                .padding(.horizontal, s(2))
+            Name(m, id, name, size: Size.BASE) { m.act("rename_person", ["id": id, "text": $0]) }.wide()
+                .padding(.horizontal, s(2) + 1)
                 .frame(minHeight: u(34))
                 .press("person:\(id)", active: C.muted, corner: Round.md) { m.naming = id }
             if person.flag("self") { Txt("自分", size: Size.XS, color: C.primary).fixedSize() }

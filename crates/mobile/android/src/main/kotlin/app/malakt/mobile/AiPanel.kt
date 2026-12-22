@@ -1,13 +1,17 @@
 package app.malakt.mobile
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 
 @Composable
@@ -15,7 +19,7 @@ fun AiSetting(m: Mobile, seat: Seat, row: JSONObject) {
     val served = seat.served()
     val name = row.text("name")
     when (row.text("look")) {
-        "service" -> Select(served.name, Modifier.fillMaxWidth(), "service", name, small = true) { at ->
+        "service" -> Plain(served.name, tag = "service", tip = name, wide = true, more = true) { at ->
             m.layers.popup(at) { layer ->
                 ServicePick(m, served.id) {
                     m.layers.close(layer)
@@ -23,7 +27,7 @@ fun AiSetting(m: Mobile, seat: Seat, row: JSONObject) {
                 }
             }
         }
-        "model" -> Select(m.modelName(served.own, served.model), Modifier.fillMaxWidth(), "model", name, small = true) { at ->
+        "model" -> Plain(m.modelName(served.own, served.model), tag = "model", tip = name, wide = true, more = true) { at ->
             m.layers.popup(at) { layer ->
                 ModelPick(m, served.own, served.model) {
                     m.layers.close(layer)
@@ -45,17 +49,30 @@ fun AiSetting(m: Mobile, seat: Seat, row: JSONObject) {
     }
 }
 
+fun Mobile.steps(served: Served): List<Pair<String, String>> {
+    val told = listed(served.own)?.efforts.orEmpty()
+    return if (told.isNotEmpty()) efforts.filter { it.first == "default" || it.first in told } else if (served.row.optBoolean("effort")) efforts else emptyList()
+}
+
 @Composable
 private fun Depths(m: Mobile, seat: Seat, served: Served) {
-    val told = m.listed(served.own)?.efforts.orEmpty()
-    val rows = if (told.isEmpty()) efforts else efforts.filter { it.first == "default" || it.first in told }
-    Wrap(gap = s(1), end = true) { for ((id, label) in rows) Chip(label, id == served.effort, tag = "effort:$id") { seat.effort(id) } }
+    Wrap(gap = s(1)) { for ((id, label) in m.steps(served)) Ticked(label, id == served.effort, "effort:$id") { seat.effort(id) } }
+}
+
+@Composable
+fun Ticked(label: String, on: Boolean, tag: String, run: () -> Unit) = Row(
+    Modifier.heightIn(min = s(7)).press(tag, base = if (on) C.primary else C.background, active = if (on) C.primaryPressed else C.pressed, corner = Round.md, run = run)
+        .edge(1.dp, if (on) C.primary else C.input, RoundedCornerShape(Round.md)).semantics { selected = on }.padding(horizontal = s(2.5f)),
+    Arrangement.spacedBy(s(1)), Alignment.CenterVertically,
+) {
+    if (on) Icon("check", size = s(3), tint = C.primaryText)
+    Txt(label, size = Size.XS, color = if (on) C.primaryText else ink(), lines = 1)
 }
 
 @Composable
 private fun Coordinator(m: Mobile, row: JSONObject, served: Served) {
     val now = row.text("value")
-    Select(if (now.isEmpty()) "今のモデル" else m.modelName(served.own, now), Modifier.widthIn(max = CONTROL), "coordinator", row.text("name"), small = true) { at ->
+    Plain(if (now.isEmpty()) "今のモデル" else m.modelName(served.own, now), modifier = Modifier.widthIn(max = CONTROL), tag = "coordinator", tip = row.text("name"), more = true) { at ->
         val all = m.models(served.own)
         val shown = all.filter { it.optBoolean("listed") || it.text("id") == now }.ifEmpty { all }
         m.layers.menu(at, listOf(Choice("今のモデル", checked = now.isEmpty()) { m.put(row, "") }) + shown.map { model ->
@@ -86,12 +103,10 @@ private fun CustomSetting(m: Mobile, served: Served) {
             removing = false
         }
     }
-    else Stack(Modifier.fillMaxWidth(), s(1)) {
-        Entry(name, { name = it }, Modifier.fillMaxWidth(), "名前", tag = "custom-name", small = true, leave = save, done = save)
-        Line(Modifier.fillMaxWidth(), s(1)) {
-            Entry(url, { url = it }, Modifier.weight(1f), "https://", "接続先", "custom-url", small = true, kind = KeyboardType.Uri, leave = save, done = save)
-            Btn(icon = "trash", fill = Fill.Ghost, size = Big.S, tip = "サービスを削除", tag = "custom-remove") { removing = true }
-        }
+    else Line(Modifier.fillMaxWidth(), s(1)) {
+        Entry(name, { name = it }, Modifier.width(u(140)), "名前", tag = "custom-name", small = true, leave = save, done = save)
+        Entry(url, { url = it }, Modifier.weight(1f), "https://", "接続先", "custom-url", small = true, kind = KeyboardType.Uri, leave = save, done = save)
+        Btn(icon = "trash", fill = Fill.Ghost, size = Big.S, tip = "サービスを削除", tag = "custom-remove") { removing = true }
     }
 }
 
@@ -99,7 +114,10 @@ private fun CustomSetting(m: Mobile, served: Served) {
 private fun ServerSetting(m: Mobile, served: Served, tip: String) {
     var url by remember { mutableStateOf(served.own.endpoint) }
     val save = { if (url.trim() != served.own.endpoint) m.keep(served.row, served.own.copy(endpoint = url.trim(), token = "")) }
-    Entry(url, { url = it }, Modifier.fillMaxWidth(), "https://", tip, "server-url", small = true, kind = KeyboardType.Uri, leave = save, done = save)
+    Line(Modifier.fillMaxWidth(), s(1)) {
+        Entry(url, { url = it }, Modifier.weight(1f), "https://", tip, "server-url", small = true, kind = KeyboardType.Uri, leave = save, done = save)
+        Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.S, tip = "モデル一覧を更新", tag = "server-models", busy = m.listed(served.own)?.busy == true) { m.listModels(served.own, true) }
+    }
 }
 
 @Composable
@@ -114,7 +132,7 @@ private fun PlanSetting(plan: Plan) {
             Txt(account, Modifier.weight(1f, false).testTag("plan-account"), lines = 1)
             Btn(icon = "chart-column", fill = Fill.Ghost, size = Big.S, tip = "使用量", tag = "plan-usage") { plan.usage() }
             Btn(icon = "log-out", fill = Fill.Ghost, size = Big.S, tip = "サインアウト", tag = "plan-out") { plan.signOut() }
-        } else Btn("ChatGPT で続ける", size = Big.S, tag = "plan-in") { plan.signIn() }
+        } else Plain("ChatGPT で続ける", tag = "plan-in") { plan.signIn() }
     }
 }
 
@@ -152,7 +170,7 @@ private fun KeySetting(m: Mobile, served: Served, tip: String) {
     LaunchedEffect(editing) { if (editing) focus.requestFocus() }
     Line(Modifier.widthIn(max = CONTROL), s(1)) {
         Entry(text, { text = it }, Modifier.weight(1f), if (served.kind == "api") "" else "任意", tip, "key", small = true, secret = true, focus = focus, done = save)
-        Btn(icon = "check", fill = Fill.Primary, size = Big.S, tip = "API キーを保存", tag = "key-save", enabled = text.isNotBlank(), run = save)
+        Btn(icon = "check", fill = Fill.Primary, size = Big.S, tip = "API キーを保存", tag = "key-save") { if (text.isBlank()) focus.requestFocus() else save() }
         if (editing) Btn(icon = "x", fill = Fill.Ghost, size = Big.S, tip = "キャンセル", tag = "key-cancel") {
             text = ""
             editing = false
@@ -172,8 +190,8 @@ private fun AgentSetting(m: Mobile, served: Served) {
     }
     Stack(Modifier.fillMaxWidth()) {
         if (served.kind == "agent") Wrap(gap = s(1)) {
-            Chip("端末内", !remote, tag = "agent-local") { turn(false) }
-            Chip("WebSocket", remote, tag = "agent-remote") { turn(true) }
+            Ticked("端末内", !remote, "agent-local") { turn(false) }
+            Ticked("WebSocket", remote, "agent-remote") { turn(true) }
         }
         if (remote) AgentServer(m, served) else AgentProgram(m, served)
     }
@@ -183,7 +201,7 @@ private fun AgentSetting(m: Mobile, served: Served) {
 private fun AgentProgram(m: Mobile, served: Served) {
     val name = served.own.endpoint.removePrefix(localAgent).substringBefore('/')
     val pick = { row: JSONObject -> m.keep(served.row, Connection("$localAgent${row.text("id")}/${row.text("hash")}", "default", provider = served.id)) }
-    Select(name.ifEmpty { "未選択" }, Modifier.fillMaxWidth(), "agent-program", "プログラム", "square-terminal", true) { at ->
+    Plain(name.ifEmpty { "未選択" }, "square-terminal", tag = "agent-program", tip = "プログラム", wide = true, more = true) { at ->
         m.run {
             val rows = m.programRows()
             if (rows.isEmpty()) m.programs(pick)

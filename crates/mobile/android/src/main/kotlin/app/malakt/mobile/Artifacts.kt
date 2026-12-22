@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
@@ -46,59 +45,67 @@ private fun downloads(m: Mobile): (String) -> Unit {
 private fun Mobile.deleteArtifact(id: String, title: String, then: () -> Unit = {}) =
     layers.confirm("アーティファクトを削除", "「$title」を削除します。元に戻せません。", "削除する") { act("delete_artifact", "id" to id) { then() } }
 
-@Composable
-fun ArtifactsPage(m: Mobile, window: Window) {
-    val list = view(m, screen("artifacts")) ?: return Box(Modifier.fillMaxSize())
-    val scroll = rememberScrollState()
-    val download = downloads(m)
-    Stack(Modifier.fillMaxSize().testTag("artifacts-page").padding(s(3))) {
-        Line(Modifier.fillMaxWidth()) {
-            Push()
-            Btn("アーティファクトを作る", "plus", fill = Fill.Ghost, size = Big.S, tag = "add-artifact", place = { at ->
-                m.layers.menu(at, list.rows("kinds").map { kind ->
-                    Choice(kind.text("name"), kind.text("icon")) {
-                        m.act("new_artifact", "task" to null, "kind" to kind.text("id")) {
-                            m.naming = it.text("id")
-                            window.go(Place("artifact", it.text("id")))
-                        }
-                    }
-                })
-            }) {}
-        }
-        Stack(Modifier.fillMaxWidth().weight(1f).fadingBar(scroll).verticalScroll(scroll), s(1)) {
-            if (list.rows("rows").isEmpty()) Quiet(list.text("empty"), size = Size.SM)
-            for (row in list.rows("rows")) key(row.text("id")) { ArtifactRow(m, window, row, download) }
+fun Mobile.artifacts() = layers.dialog("アーティファクト", u(560)) { layer -> Shelf(this@artifacts, layer) }
+
+fun Mobile.editArtifact(id: String, fresh: Boolean = false, listed: Boolean = false) {
+    val back = { if (listed) artifacts() }
+    layers.dialog("アーティファクトを編集", u(820), leave = { back(); true }) { layer ->
+        Editor(this@editArtifact, id, fresh) {
+            layers.close(layer)
+            it?.let { place -> window.go(place) } ?: back()
         }
     }
 }
 
 @Composable
-private fun ArtifactRow(m: Mobile, window: Window, row: JSONObject, download: (String) -> Unit) {
+private fun Shelf(m: Mobile, layer: DialogLayer) {
+    val list = view(m, screen("artifacts")) ?: return
+    val scroll = rememberScrollState()
+    val download = downloads(m)
+    fun edit(id: String, fresh: Boolean = false) {
+        m.layers.close(layer)
+        m.editArtifact(id, fresh, true)
+    }
+    Foot {
+        Btn(icon = "plus", fill = Fill.Ghost, size = Big.S, tip = "アーティファクトを作る", tag = "add-artifact", place = { at ->
+            m.layers.menu(at, list.rows("kinds").map { kind ->
+                Choice(kind.text("name"), kind.text("icon")) { m.act("new_artifact", "task" to null, "kind" to kind.text("id")) { edit(it.text("id"), true) } }
+            })
+        }) {}
+    }
+    if (list.rows("rows").isEmpty()) Quiet(list.text("empty"), size = Size.SM)
+    Stack(Modifier.fillMaxWidth().heightIn(max = u(460)).fadingBar(scroll).verticalScroll(scroll).testTag("artifacts"), s(1)) {
+        for (row in list.rows("rows")) key(row.text("id")) {
+            ArtifactRow(m, row, download, { edit(row.text("id")) }) {
+                m.layers.close(layer)
+                m.window.go(Place("artifact", row.text("id")))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArtifactRow(m: Mobile, row: JSONObject, download: (String) -> Unit, edit: () -> Unit, open: () -> Unit) {
     val id = row.text("id")
     val title = row.text("title")
     var bounds by remember { mutableStateOf(Rect.Zero) }
-    fun open() = window.go(Place("artifact", id))
-    fun change() {
-        m.naming = id
-        open()
-    }
     Line(
-        Modifier.fillMaxWidth().keep { bounds = it }.press("artifact:$id", title, corner = Round.md, hold = {
+        Modifier.fillMaxWidth().keep { bounds = it }.press("artifact:$id", title, active = C.secondaryHover, corner = Round.md, hold = {
             m.layers.menu(bounds, listOf(
-                Choice("開く", "external-link") { open() }, Choice("編集", "pencil") { change() }, Choice("ダウンロード", "file-down") { download(id) },
+                Choice("開く", "external-link", run = open), Choice("編集", "pencil", run = edit), Choice("ダウンロード", "file-down") { download(id) },
                 Choice(kind = "line") {}, Choice("削除", "trash", danger = true) { m.deleteArtifact(id, title) },
             ))
-        }) { open() }.padding(s(2)),
+        }, run = open).padding(s(2)),
     ) {
         Icon(row.text("icon"), size = rem(.875f), tint = C.mutedText)
         Stack(Modifier.weight(1f), s(.5f)) {
             Txt(title, lines = 1)
             Quiet(row.text("meta"), lines = 1)
         }
-        Row {
-            Btn(icon = "pencil", fill = Fill.Ghost, size = Big.S, tip = "編集", tag = "edit:$id") { change() }
-            Btn(icon = "file-down", fill = Fill.Ghost, size = Big.S, tip = "ダウンロード", tag = "download:$id") { download(id) }
-            Btn(icon = "trash", fill = Fill.Ghost, size = Big.S, tip = "削除", tag = "delete:$id") { m.deleteArtifact(id, title) }
+        Line(gap = s(.5f)) {
+            Btn(icon = "pencil", fill = Fill.Ghost, size = Big.XS, tip = "編集", tag = "edit:$id", run = edit)
+            Btn(icon = "file-down", fill = Fill.Ghost, size = Big.XS, tip = "ダウンロード", tag = "download:$id") { download(id) }
+            Btn(icon = "trash", fill = Fill.Ghost, size = Big.XS, tip = "削除", tag = "delete:$id") { m.deleteArtifact(id, title) }
         }
     }
 }
@@ -108,7 +115,6 @@ private class Document(private val m: Mobile, private val id: String) {
     var form by mutableStateOf<JSONObject?>(null)
     var values by mutableStateOf(emptyMap<String, String>())
     var shown by mutableStateOf<JSONObject?>(null)
-    var editing by mutableStateOf(false)
     var scripts by mutableStateOf(false)
     var fault by mutableStateOf("")
     private var folder: File? = null
@@ -117,22 +123,32 @@ private class Document(private val m: Mobile, private val id: String) {
     fun name(key: String) = choices(key).firstOrNull { it.text("id") == values[key].orEmpty() }?.text("name").orEmpty()
     fun set(name: String, value: String) {
         values = values + (name to value)
-        if (editing) m.drafts[key] = JSONObject(values).toString()
     }
-    fun done() {
+    fun write(name: String, value: String) {
+        set(name, value)
+        m.drafts[key] = JSONObject(values).toString()
+    }
+    fun forget() {
         m.drafts[key] = ""
-        editing = false
-        fault = ""
     }
     val parts get() = values["parts"].orEmpty().split(",").filter { it.isNotEmpty() }
 
-    suspend fun open() {
+    suspend fun read() {
         val next = m.send(native("edit", "kind" to "artifact", "id" to id))
         form = next
+        values = next.map("values")
+    }
+
+    suspend fun resume() {
+        read()
         val kept = m.drafts[key]
-        values = next.map("values") + if (kept.isEmpty()) emptyMap() else JSONObject(kept).let { saved -> saved.keys().asSequence().associateWith(saved::getString) }
-        editing = kept.isNotEmpty()
-        draw()
+        if (kept.isNotEmpty()) values = values + JSONObject(kept).let { saved -> saved.keys().asSequence().associateWith(saved::getString) }
+    }
+
+    suspend fun save() {
+        set("version", "")
+        m.save(form ?: return, values)
+        forget()
     }
 
     suspend fun draw() {
@@ -158,24 +174,19 @@ private class Document(private val m: Mobile, private val id: String) {
 @Composable
 fun ArtifactPage(m: Mobile, window: Window, id: String) {
     val page = remember(id, m.profile) { Document(m, id) }
-    val focus = remember { FocusRequester() }
-    val scope = rememberCoroutineScope()
     val download = downloads(m)
-    var fresh by remember(id) { mutableStateOf(false) }
+    fun leave() {
+        if (!window.move(true)) window.go(Place())
+    }
     suspend fun load() {
-        if (page.editing) return
         try {
-            page.open()
+            page.read()
+            page.draw()
             window.title = page.values["title"].orEmpty()
-            if (m.naming == id) {
-                m.naming = ""
-                fresh = true
-                page.editing = true
-            }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) {
             m.fail(failure.message ?: "読み込めませんでした")
-            if (page.form == null) window.go(Place("artifacts"))
+            if (page.form == null) leave()
         }
     }
     val pick = rememberLauncherForActivityResult(OpenMultipleDocuments()) { uris ->
@@ -194,26 +205,12 @@ fun ArtifactPage(m: Mobile, window: Window, id: String) {
         m.run { page.draw() }
     }
     Column(Modifier.fillMaxSize().testTag("artifact-page")) {
-        if (page.editing) {
-            Editor(m, page, focus, {
-                val form = page.form ?: return@Editor
-                page.set("version", "")
-                m.save(form, page.values)
-                page.done()
-                scope.launch { load() }
-            }) {
-                page.done()
-                scope.launch { load() }
-            }
-            LaunchedEffect(Unit) { if (fresh) focus.requestFocus(); fresh = false }
-            return@Column
-        }
         Line(Modifier.fillMaxWidth().heightIn(min = u(30)).bottomLine().padding(horizontal = s(1)), s(.5f)) {
             val task = page.values["task"].orEmpty()
             Box(Modifier.weight(1f)) {
                 if (task.isNotEmpty()) Btn(page.name("task"), "list-todo", fill = Fill.Ghost, size = Big.S, tag = "artifact-task") { m.go(json("go" to "task", "id" to task)) }
             }
-            Btn(icon = "pencil", fill = Fill.Ghost, size = Big.S, tip = "編集", tag = "edit-artifact") { page.editing = true }
+            Btn(icon = "pencil", fill = Fill.Ghost, size = Big.S, tip = "編集", tag = "edit-artifact") { m.editArtifact(id) }
             Btn(icon = "history", fill = Fill.Ghost, size = Big.S, tip = "版の履歴", place = { at ->
                 m.layers.menu(at, page.choices("version").map { row ->
                     Choice(row.text("name").takeIf { row.text("id").isNotEmpty() } ?: "今の版", checked = row.text("id") == page.values["version"]) { choose(row.text("id")) }
@@ -222,9 +219,7 @@ fun ArtifactPage(m: Mobile, window: Window, id: String) {
             Btn(icon = "paperclip", fill = Fill.Ghost, size = Big.S, tip = "ファイルを追加") { pick.launch(arrayOf("*/*")) }
             Btn(icon = "play", fill = Fill.Ghost, size = Big.S, tip = "スクリプトを実行", on = page.scripts) { page.scripts = !page.scripts }
             Btn(icon = "file-down", fill = Fill.Ghost, size = Big.S, tip = "ダウンロード") { download(id) }
-            Btn(icon = "trash", fill = Fill.Ghost, size = Big.S, tip = "削除") {
-                m.deleteArtifact(id, page.values["title"].orEmpty()) { window.go(Place("artifacts")) }
-            }
+            Btn(icon = "trash", fill = Fill.Ghost, size = Big.S, tip = "削除") { m.deleteArtifact(id, page.values["title"].orEmpty()) { leave() } }
         }
         if (page.values["version"].orEmpty().isNotEmpty()) Line(Modifier.fillMaxWidth().bottomLine().padding(s(2), s(1)), s(1)) {
             Quiet(page.name("version"), Modifier.weight(1f), lines = 1)
@@ -241,54 +236,76 @@ fun ArtifactPage(m: Mobile, window: Window, id: String) {
 }
 
 @Composable
-private fun ColumnScope.Editor(m: Mobile, page: Document, focus: FocusRequester, save: suspend () -> Unit, cancel: () -> Unit) {
-    val scroll = rememberScrollState()
+private fun Editor(m: Mobile, id: String, fresh: Boolean, close: (Place?) -> Unit) {
+    val page = remember(id) { Document(m, id) }
+    val focus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
+    val download = downloads(m)
     var busy by remember { mutableStateOf(false) }
-    Stack(Modifier.fillMaxWidth().weight(1f).fadingBar(scroll).verticalScroll(scroll).padding(s(3))) {
-        Entry(page.values["title"].orEmpty(), { page.set("title", it) }, Modifier.fillMaxWidth(), tip = "タイトル", tag = "artifact-title", focus = focus, all = true)
+    LaunchedEffect(page) {
+        try {
+            page.resume()
+            if (fresh) focus.requestFocus()
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) { page.fault = failure.message ?: "読み込めませんでした" }
+    }
+    fun save(place: Place?) {
+        busy = true
+        scope.launch {
+            try {
+                page.save()
+                close(place)
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) { page.fault = failure.message ?: "保存できませんでした" }
+            finally { busy = false }
+        }
+    }
+    Stack(Modifier.fillMaxWidth()) {
+        Entry(page.values["title"].orEmpty(), { page.write("title", it) }, Modifier.fillMaxWidth(), tip = "題名", tag = "artifact-title", focus = focus, all = true)
         Wrap(gap = s(1)) {
             for (kind in page.choices("format")) Chip(kind.text("name"), page.values["format"] == kind.text("id"), tag = "format:${kind.text("id")}") {
-                page.set("format", kind.text("id"))
+                page.write("format", kind.text("id"))
             }
         }
+    }
+    Entry(
+        page.values["body"].orEmpty(), { page.write("body", it) }, Modifier.fillMaxWidth().height(u(440)), tip = "本文", tag = "artifact-body", mono = true,
+        lines = 2, size = Size.XS,
+    )
+    if (page.values["format"] == "composed") Wrap(gap = s(1)) {
+        for (part in page.parts) Line(Modifier.panel(C.background, C.border, Round.md).padding(start = s(2)), s(1)) {
+            Txt(page.choices("parts").firstOrNull { it.text("id") == part }?.text("name") ?: part, size = Size.XS, lines = 1)
+            RemoveX("部品を外す", "part:$part") { page.write("parts", (page.parts - part).joinToString(",")) }
+        }
+        Btn("部品", "plus", fill = Fill.Ghost, size = Big.S, tag = "add-part", place = { at ->
+            m.layers.menu(at, page.choices("parts").filter { it.text("id") !in page.parts }.map { row ->
+                Choice(row.text("name")) { page.write("parts", (page.parts + row.text("id")).joinToString(",")) }
+            })
+        }) {}
+    }
+    Wrap(Modifier.fillMaxWidth()) {
         Select(
             if (page.values["task"].isNullOrEmpty()) "タスクなし" else page.name("task"), tag = "artifact-task", tip = "関連タスク", icon = "list-todo", small = true,
         ) { at ->
             m.layers.menu(at, page.choices("task").map { row ->
-                Choice(row.text("name"), checked = row.text("id") == page.values["task"]) { page.set("task", row.text("id")) }
+                Choice(row.text("name"), checked = row.text("id") == page.values["task"]) { page.write("task", row.text("id")) }
             })
         }
-        if (page.values["format"] == "composed") Wrap(gap = s(1)) {
-            for (part in page.parts) Line(Modifier.panel(C.background, C.border, Round.md).padding(start = s(2)), s(1)) {
-                Txt(page.choices("parts").firstOrNull { it.text("id") == part }?.text("name") ?: part, size = Size.XS, lines = 1)
-                RemoveX("部品を外す", "part:$part") { page.set("parts", (page.parts - part).joinToString(",")) }
-            }
-            Btn("部品", "plus", fill = Fill.Ghost, size = Big.S, tag = "add-part", place = { at ->
-                m.layers.menu(at, page.choices("parts").filter { it.text("id") !in page.parts }.map { row ->
-                    Choice(row.text("name")) { page.set("parts", (page.parts + row.text("id")).joinToString(",")) }
-                })
-            }) {}
-        }
-        Entry(page.values["body"].orEmpty(), { page.set("body", it) }, Modifier.fillMaxWidth(), tip = "本文", tag = "artifact-body", mono = true, lines = 14, size = Size.XS)
-        for (file in page.form?.rows("files").orEmpty()) Line {
+        for (file in page.form?.rows("files").orEmpty()) Line(gap = s(1)) {
             Icon("file", size = rem(.875f), tint = C.mutedText)
             Quiet(file.text("name"), lines = 1)
         }
-        if (page.fault.isNotEmpty()) Fault(page.fault) { page.fault = "" }
     }
-    Line(Modifier.fillMaxWidth().topLine().padding(s(3))) {
+    if (page.fault.isNotEmpty()) Txt(page.fault, Modifier.testTag("fault"), color = C.danger)
+    Line(Modifier.fillMaxWidth()) {
+        Btn(icon = "external-link", fill = Fill.Ghost, tip = "保存して開く", tag = "open-artifact", enabled = !busy) { save(Place("artifact", id)) }
+        Btn(icon = "file-down", fill = Fill.Ghost, tip = "ダウンロード", tag = "download-artifact") { download(id) }
         Push()
-        Btn("キャンセル", fill = Fill.Ghost, tag = "cancel-artifact", run = cancel)
-        Btn("保存", fill = Fill.Primary, tag = "save-artifact", busy = busy) {
-            busy = true
-            scope.launch {
-                try { save() }
-                catch (cancelled: CancellationException) { throw cancelled }
-                catch (failure: Exception) { page.fault = failure.message ?: "保存できませんでした" }
-                finally { busy = false }
-            }
+        Btn("キャンセル", fill = Fill.Ghost, tag = "cancel-artifact") {
+            page.forget()
+            close(null)
         }
+        Btn("保存", fill = Fill.Primary, tag = "save-artifact", busy = busy) { save(null) }
     }
 }
 

@@ -27,6 +27,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -76,9 +77,9 @@ fun Mobile.back() {
 fun LockScreen(m: Mobile) {
     val activity = LocalContext.current as Main
     Column(
-        Modifier.fillMaxSize().safeDrawingPadding(), Arrangement.spacedBy(s(4), Alignment.CenterVertically), Alignment.CenterHorizontally,
+        Modifier.fillMaxSize().safeDrawingPadding(), Arrangement.spacedBy(s(3), Alignment.CenterVertically), Alignment.CenterHorizontally,
     ) {
-        Txt("ロックされています", size = Size.XL, bold = true)
+        Txt("ロックされています", size = Size.XL)
         Btn("パスキーで解除", "fingerprint-pattern", fill = Fill.Primary, tag = "unlock") { activity.authenticate(null) }
         val names = m.profiles.keys().asSequence().toList()
         if (names.size > 1) Btn(m.profiles.text(m.profile), "user", fill = Fill.Ghost, more = true, tag = "profile", modifier = Modifier.widthIn(max = 260.dp), place = {
@@ -102,7 +103,6 @@ fun Mobile.spot(window: Window): Spot {
             else -> space(place.id)?.let { Spot(it.text("name"), it.text("icon"), tint(it.text("tint"), C.foreground)) } ?: Spot("ワークスペース", "folder")
         }
         "bot" -> bot(place.id)?.let { Spot(it.text("name"), face = it) } ?: Spot("bot", "bot")
-        "artifacts" -> Spot("アーティファクト", "panels-top-left")
         "artifact" -> Spot(window.title.ifEmpty { "アーティファクト" }, "panels-top-left")
         "terminal" -> Spot("ターミナル", "square-terminal")
         "browser" -> Spot(window.title.ifEmpty { "ブラウザ" }, "globe")
@@ -124,11 +124,11 @@ private fun HeaderBar(m: Mobile) {
     val spot = m.spot(window)
     var bounds by remember { mutableStateOf(Rect.Zero) }
     Row(
-        Modifier.fillMaxWidth().background(glass(C.background)).bottomLine().keep { bounds = it }
+        Modifier.fillMaxWidth().background(glass(C.background)).keep { bounds = it }
             .pointerInput(Unit) { detectTapGestures(onLongPress = { m.headerMenu(bounds.copy(right = bounds.left)) }) }
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
-            .height(HEADER).padding(horizontal = s(2)),
-        Arrangement.spacedBy(s(1)), Alignment.CenterVertically,
+            .height(HEADER).bottomLine().padding(horizontal = s(2)),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(Modifier.weight(1f), Arrangement.spacedBy(s(2)), Alignment.CenterVertically) {
             Btn(icon = "menu", fill = Fill.Ghost, size = Big.S, tip = "メニュー", on = window.menu) { window.menu = !window.menu }
@@ -138,18 +138,20 @@ private fun HeaderBar(m: Mobile) {
         }
         val theme = Look.data.text("theme")
         val icons = listOf(Triple("light", "ライト", "sun"), Triple("dark", "ダーク", "moon"), Triple("system", "システムに合わせる", "monitor"))
-        Btn(icon = icons.first { it.first == theme }.third, fill = Fill.Ghost, size = Big.S, tip = "配色", place = { at ->
-            m.layers.menu(at, icons.map { (id, name, icon) -> Choice(name, icon, theme == id) { m.act("theme", "value" to id) } })
-        }) {}
-        Btn(icon = "columns-2", fill = Fill.Ghost, size = Big.S, tip = "タブを追加", place = { m.pickPane(it) }) {}
         val busy = m.talks.values.any { it.running } || m.arranging.values.any { it.isEmpty() }
-        Btn(icon = "bot", fill = Fill.Ghost, size = Big.S, tip = "bots", busy = busy) { m.toggleBot() }
-        Box {
-            Btn(icon = "bell", fill = Fill.Ghost, size = Big.S, tip = "通知") { m.notices() }
-            Count(m.shell.optInt("unread"), Modifier.align(Alignment.TopEnd).offset(5.dp, (-5).dp), small = true)
+        Line(gap = s(1)) {
+            Btn(icon = icons.first { it.first == theme }.third, fill = Fill.Ghost, size = Big.S, tip = "配色", place = { at ->
+                m.layers.menu(at, icons.map { (id, name, icon) -> Choice(name, icon, theme == id) { m.act("theme", "value" to id) } })
+            }) {}
+            Btn(icon = "columns-2", fill = Fill.Ghost, size = Big.S, tip = "タブを追加", place = { m.pickPane(it) }) {}
+            Btn(icon = "bot", fill = Fill.Ghost, size = Big.S, tip = "bots", busy = busy) { m.toggleBot() }
+            Box {
+                Btn(icon = "bell", fill = Fill.Ghost, size = Big.S, tip = "通知") { m.notices() }
+                Count(m.shell.optInt("unread"), Modifier.align(Alignment.TopEnd).offset(5.dp, (-5).dp), small = true)
+            }
+            Btn(icon = "user", fill = Fill.Ghost, size = Big.S, tip = "プロファイル", place = { m.profileMenu(it) }) {}
+            Btn(icon = "settings", fill = Fill.Ghost, size = Big.S, tip = "設定") { m.settings() }
         }
-        Btn(icon = "user", fill = Fill.Ghost, size = Big.S, tip = "プロファイル", place = { m.profileMenu(it) }) {}
-        Btn(icon = "settings", fill = Fill.Ghost, size = Big.S, tip = "設定") { m.settings() }
     }
 }
 
@@ -178,7 +180,6 @@ private fun Mobile.panes(): List<Choice> {
     )
     for (space in shell.rows("workspaces")) items += Choice(space.text("name"), space.text("icon"), tint = tint(space.text("tint"), C.foreground), run = open(Place("list", space.text("id"))))
     for (bot in shell.rows("bots")) items += Choice(bot.text("name"), face = bot, run = open(Place("bot", bot.text("id"))))
-    items += Choice("アーティファクト", "panels-top-left", run = open(Place("artifacts")))
     items += Choice("ターミナル", "square-terminal", run = open(Place("terminal")))
     items += Choice("ブラウザ", "globe", run = open(Place("browser")))
     items += Choice("タイマー", "alarm-clock", run = open(Place("timer")))
@@ -249,7 +250,6 @@ private fun Page(m: Mobile, window: Window) {
             "home" -> HomePage(m, window)
             "list" -> ListPage(m, window, shown.id)
             "bot" -> BotPage(m, window, shown)
-            "artifacts" -> ArtifactsPage(m, window)
             "artifact" -> ArtifactPage(m, window, shown.id)
             "terminal" -> TerminalPage(m, window)
             "browser" -> BrowserPage(m, window)
@@ -302,7 +302,7 @@ private fun MenuPage(m: Mobile, window: Window) {
         val go = { next: Place -> { window.go(next) } }
         NavLink("ホーム", "house", place.kind == "home", run = go(Place()))
         NavLink("通知", "bell", count = shell.optInt("unread")) { m.notices() }
-        NavLink("アーティファクト", "panels-top-left", place.kind == "artifacts", run = go(Place("artifacts")))
+        NavLink("アーティファクト", "panels-top-left") { m.artifacts() }
         NavLink("すべてのタスク", "list-todo", place == Place("list", "all"), run = go(Place("list", "all")))
         NavLink("未所属", "inbox", place == Place("list", "unfiled"), run = go(Place("list", "unfiled")))
         Group("ワークスペース", "layers", "ワークスペースを追加") { m.act("new_workspace") { m.naming = it.text("id") } }
@@ -320,21 +320,19 @@ private fun MenuPage(m: Mobile, window: Window) {
                 key(id) { SpaceRow(m, window, space, place == Place("list", id), folded) }
             }
         }
-        Group("bots", "bot", "bot を追加") { m.act("new_bot") { m.naming = it.text("id") } }
-        Column(Modifier.padding(start = s(5)).leftLine().padding(start = s(2)), Arrangement.spacedBy(s(.5f))) {
+        val folded = "bots" in window.folded
+        Group("bots", if (folded) "chevron-right" else "bot", "bot を追加", { if (folded) window.folded.remove("bots") else window.folded.add("bots") }) {
+            m.act("new_bot") { m.naming = it.text("id") }
+        }
+        if (!folded) Column(Modifier.padding(start = s(5)).leftLine().padding(start = s(2)), Arrangement.spacedBy(s(.5f))) {
             for (bot in shell.rows("bots")) key(bot.text("id")) {
                 val id = bot.text("id")
-                val on = place.kind == "bot" && m.bot(place.id)?.text("id") == id
-                var bounds by remember { mutableStateOf(Rect.Zero) }
-                val menu = { m.menuOf(bounds, "bot", "id" to id) }
-                Row(
-                    Modifier.fillMaxWidth().keep { bounds = it }.press("bot:$id", base = if (on) C.accent else Color.Transparent, active = C.sidebarAccent, corner = Round.md, hold = menu) { window.go(Place("bot", id)) }
-                        .heightIn(min = u(36)).padding(start = s(6), end = s(1)),
-                    Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
+                TreeRow(
+                    m, id, "bot:$id", "bot-menu:$id", place.kind == "bot" && m.bot(place.id)?.text("id") == id, { m.menuOf(it, "bot", "id" to id) },
+                    { window.go(Place("bot", id)) }, Modifier.padding(start = s(4)), u(5.2f),
                 ) {
                     Face(bot, u(24), busy = m.talks.values.any { it.bot == id && it.running }, round = false)
-                    Name(m, id, bot.text("name"), Modifier.weight(1f)) { m.act("rename_bot", "id" to id, "text" to it) }
-                    Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.XS, tip = "メニュー", tag = "bot-menu:$id") { menu() }
+                    Name(m, id, bot.text("name"), Modifier.weight(1f), boxed = true) { m.act("rename_bot", "id" to id, "text" to it) }
                 }
             }
         }
@@ -342,39 +340,62 @@ private fun MenuPage(m: Mobile, window: Window) {
 }
 
 @Composable
-private fun Group(name: String, icon: String, add: String = "", run: () -> Unit = {}) = Row(
-    Modifier.fillMaxWidth().padding(start = s(3), end = s(1), top = s(3)).heightIn(min = rem(1.5f)),
-    Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
+private fun Group(name: String, icon: String, add: String, fold: (() -> Unit)? = null, run: () -> Unit) = Row(
+    Modifier.fillMaxWidth().padding(start = s(3), end = s(3), top = s(3)), Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
 ) {
-    Icon(icon, size = rem(.75f), tint = C.mutedText)
-    Quiet(name, Modifier.weight(1f), lines = 1)
-    if (add.isNotEmpty()) Btn(icon = "plus", fill = Fill.Ghost, size = Big.S, tip = add, run = run)
+    Row(
+        Modifier.weight(1f).then(if (fold == null) Modifier else Modifier.press("group:$name", run = fold)).heightIn(min = u(20)),
+        Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
+    ) {
+        Icon(icon, size = rem(.75f), tint = C.mutedText)
+        Quiet(name, Modifier.weight(1f), lines = 1)
+    }
+    Btn(icon = "plus", fill = Fill.Ghost, size = Big.S, tip = add, run = run)
+}
+
+@Composable
+private fun TreeRow(
+    m: Mobile, id: String, tag: String, more: String, on: Boolean, menu: (Rect) -> Unit, go: () -> Unit, modifier: Modifier = Modifier, tight: Dp = u(3.2f),
+    content: @Composable RowScope.() -> Unit,
+) {
+    var bounds by remember { mutableStateOf(Rect.Zero) }
+    val naming = m.naming == id
+    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+        Row(
+            Modifier.fillMaxWidth().keep { bounds = it }
+                .press(tag, base = if (on || naming) C.accent else Color.Transparent, active = C.sidebarAccent, corner = Round.md, hold = { menu(bounds) }, run = go)
+                .padding(start = s(3), end = if (naming) s(3) else u(32)).padding(vertical = if (naming) tight else s(2)),
+            Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
+        ) { Ink(if (on || naming) C.accentText else C.foreground) { content() } }
+        if (!naming) Btn(icon = "ellipsis", modifier = Modifier.padding(end = u(4)), fill = Fill.Ghost, size = Big.S, tip = "メニュー", tag = more, place = menu) {}
+    }
 }
 
 @Composable
 private fun SpaceRow(m: Mobile, window: Window, space: JSONObject, on: Boolean, folded: Boolean) {
     val id = space.text("id")
-    var bounds by remember { mutableStateOf(Rect.Zero) }
-    val menu = { m.menuOf(bounds, "workspace", "id" to id) }
-    Row(
-        Modifier.fillMaxWidth().keep { bounds = it }.press("space:$id", base = if (on) C.accent else Color.Transparent, active = C.sidebarAccent, corner = Round.md, hold = menu) { window.go(Place("list", id)) }
-            .heightIn(min = u(33)).padding(start = u(12) * space.optInt("depth"), end = s(1)),
-        Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
-    ) {
-        Box(Modifier.width(22.dp)) {
-            if (space.optBoolean("children")) Btn(icon = if (folded) "chevron-right" else "chevron-down", fill = Fill.Ghost, size = Big.XS, tip = if (folded) "開く" else "折りたたむ", tag = "fold:$id") {
-                if (folded) window.folded.remove(id) else window.folded.add(id)
-            }
+    Row(Modifier.fillMaxWidth().padding(start = u(12) * space.optInt("depth")).height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.width(u(14)).fillMaxHeight().wrapContentWidth(Alignment.End, true)) {
+            if (space.optBoolean("children")) Box(
+                Modifier.width(u(22)).fillMaxHeight().press("fold:$id", if (folded) "開く" else "折りたたむ", active = C.muted, corner = Round.md) {
+                    if (folded) window.folded.remove(id) else window.folded.add(id)
+                },
+                contentAlignment = Alignment.Center,
+            ) { Icon(if (folded) "chevron-right" else "chevron-down", size = rem(.75f), tint = C.mutedText) }
         }
-        Icon(space.text("icon"), size = u(14), tint = tint(space.text("tint"), C.foreground))
-        Name(m, id, space.text("name"), Modifier.weight(1f)) { m.act("rename_workspace", "id" to id, "text" to it) }
-        if (space.optBoolean("synced")) Icon("calendar-sync", size = rem(.75f), tint = C.mutedText)
-        Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.XS, tip = "メニュー", tag = "space-menu:$id") { menu() }
+        TreeRow(m, id, "space:$id", "space-menu:$id", on, { m.menuOf(it, "workspace", "id" to id) }, { window.go(Place("list", id)) }) {
+            Icon(space.text("icon"), size = u(14), tint = tint(space.text("tint"), ink()))
+            Name(m, id, space.text("name"), Modifier.weight(1f), boxed = true) { m.act("rename_workspace", "id" to id, "text" to it) }
+            if (m.naming != id && !space.isNull("synced")) Icon("refresh-cw", size = s(3.5f), tint = C.mutedText)
+        }
     }
 }
 
 @Composable
-fun Name(m: Mobile, id: String, name: String, modifier: Modifier = Modifier, size: Float = Size.SM, bold: Boolean = false, blank: Boolean = false, save: (String) -> Unit) {
+fun Name(
+    m: Mobile, id: String, name: String, modifier: Modifier = Modifier, size: Float = Size.SM, bold: Boolean = false, blank: Boolean = false, boxed: Boolean = false,
+    save: (String) -> Unit,
+) {
     if (m.naming != id) {
         Txt(name, modifier, size, bold = bold, lines = 1)
         return
@@ -388,5 +409,8 @@ fun Name(m: Mobile, id: String, name: String, modifier: Modifier = Modifier, siz
             if ((blank || text.isNotBlank()) && text != name) save(text.trim())
         }
     }
-    Entry(text, { text = it }, modifier, tip = "名前", tag = "name", focus = focus, all = true, bare = true, size = size, bold = bold, leave = done, done = done)
+    Entry(
+        text, { text = it }, if (boxed) modifier.bleed(u(8)) else modifier, tip = "名前", tag = "name", focus = focus, all = true, bare = !boxed, size = size, bold = bold,
+        leave = done, done = done,
+    )
 }

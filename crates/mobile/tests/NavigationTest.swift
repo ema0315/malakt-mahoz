@@ -55,6 +55,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     func flaw(_ text: String) {
         flaws.append(text)
         say("Navigation test flaw: \(text)")
+        save(shot(), "flaw-\(flaws.count)")
     }
 
     func finish() -> Never {
@@ -165,6 +166,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     private func enter(_ tag: String, _ text: String, done: Bool = false) async {
         guard await wait("type into \(tag)", 10, { field(tag) != nil }) else { return }
         field(tag)?.becomeFirstResponder()
+        await pause(0.3)
         if let view = field(tag) as? UITextField {
             view.text = text
             view.sendActions(for: .editingChanged)
@@ -183,15 +185,22 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await pause(0.9)
         let page = views(window).compactMap { $0 as? WKWebView }.last { !$0.bounds.isEmpty && reachable($0) }
         let picture = try? await page?.takeSnapshot(configuration: nil)
+        save(shot { if let page, let picture { picture.draw(in: page.convert(page.bounds, to: self.window)) } }, name)
+        say("Captured \(name)")
+    }
+
+    private func shot(_ more: () -> Void = {}) -> UIImage {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 2
-        let image = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
+        return UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
             window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
-            if let page, let picture { picture.draw(in: page.convert(page.bounds, to: window)) }
+            more()
         }
+    }
+
+    private func save(_ image: UIImage, _ name: String) {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("screen-\(name).png")
-        do { try image.pngData()?.write(to: file) } catch { flaw("picture \(name)") }
-        say("Captured \(name)")
+        do { try image.pngData()?.write(to: file) } catch { say("No picture \(name)") }
     }
 
     private func scroll(_ part: CGFloat) async {
@@ -332,6 +341,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await seek("task:" + task)
         if let page = longest { slide(page) { top, _ in top } }
         await enter("list-search", "生れた")
+        await wait("typed search") { m.window.query(space).text("q") == "生れた" && typed("list-search") == "生れた" }
         await seek("task:" + part)
         await wait("search") { button("task:" + task) == nil }
         await enter("list-search", "")
@@ -396,25 +406,25 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     }
 
     private func artifacts() async throws {
-        m.window.go(Place("artifacts"))
+        await tap("メニュー")
+        await tap("アーティファクト")
         await tap("add-artifact")
         await tap("menu:Markdown")
         await enter("artifact-title", first)
-        let made = m.window.place
-        m.window.go(Place("artifacts"))
+        await tap("閉じる")
         await wait("closed editor") { field("artifact-title") == nil }
-        m.window.go(made)
+        guard let made = try await m.read(screen("artifacts")).rows("rows").first?.selfID else { throw Failure("artifact") }
+        await seek("artifact:" + made)
+        await capture("artifacts")
+        await tap("edit:" + made)
         await wait("half-written artifact") { typed("artifact-title") == first }
         await enter("artifact-body", "# \(first)\n\n\(second)")
-        await tap("save-artifact")
+        await tap("open-artifact")
         func page() -> WKWebView? { views(window).compactMap { $0 as? WKWebView }.last { $0.accessibilityIdentifier == "artifact-view" } }
         await wait("preview", 150) { page().map { !$0.isLoading && $0.title == first } ?? false }
         await capture("artifact")
         let found = try? await page()?.find(second, configuration: WKFindConfiguration())
         check(found?.matchFound == true, "text of the preview")
-        m.window.go(Place("artifacts"))
-        await wait("artifact row") { views(window).contains { ($0.accessibilityIdentifier ?? "").hasPrefix("artifact:") } }
-        await capture("artifacts")
     }
 
     private func terminal() async throws {

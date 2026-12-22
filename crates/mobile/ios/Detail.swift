@@ -53,7 +53,7 @@ private struct Sheeting: View {
             Btn(icon: "x", size: .s, tip: "閉じる", tag: "detail-close") { window.task = "" }
         }
         .padding(.horizontal, s(4))
-        .frame(height: s(12))
+        .frame(height: s(12) - 1)
         .bottomLine()
         .background(glass(C.popover))
     }
@@ -87,7 +87,7 @@ private struct Sheeting: View {
                 m.deleteTasks([task.selfID], shared: task.rows("props").contains { !$0.rows("linked").isEmpty })
             }
         }
-        Color.clear.frame(height: s(4))
+        Color.clear.frame(height: s(8))
     }
 }
 
@@ -121,10 +121,10 @@ private struct TitleRow: View {
 
     private var shown: some View {
         HStack(spacing: s(2)) {
-            Txt(task.text("title"), size: Size.XL, bold: true, leading: 1.4)
+            Txt(task.text("title"), size: Size.XL, bold: true)
             if task.flag("readonly") { Icon("lock", size: u(14), tint: C.mutedText) }
         }
-        .padding(.horizontal, s(2)).padding(.vertical, s(1))
+        .padding(.horizontal, s(2) + 1).padding(.vertical, s(1) + 1)
         .press("detail-title", active: C.accent.opacity(0.4), corner: Round.md) { text = task.text("title") }
         .offset(x: -u(8))
     }
@@ -219,7 +219,7 @@ private struct LinkChip: View {
                 Txt(label, lines: 1)
                 RemoveX(tip, tag: "unlink:\(label)", run: remove)
             }
-            .padding(EdgeInsets(top: s(0.5), leading: s(2), bottom: s(0.5), trailing: s(0.5)))
+            .padding(EdgeInsets(top: s(0.5) + 1, leading: s(2) + 1, bottom: s(0.5) + 1, trailing: s(0.5) + 1))
             .press("link:\(label)", active: C.accent, corner: Round.md, hold: hold.map { hold in { _ in hold() } }, run: open)
             .overlay(Frame(color: C.border, corner: Round.md))
         }
@@ -253,7 +253,7 @@ private struct Hand: View {
                 Btn(icon: "x", fill: .ghost, size: .s, tip: "閉じる", tag: "arrange-close") { m.arranging[id] = nil }
             }
         }
-        HStack(spacing: 0) {
+        HStack(spacing: s(1)) {
             Btn(icon: "bot", fill: .ghost, size: .xs, tip: "このタスクについて AI と話す") { m.askAbout(task) }
             Btn(icon: "terminal", fill: .ghost, size: .xs, tip: "このタスクでターミナルを開く", tag: "task-terminal") {
                 window.terminal.open(id, task.text("title"))
@@ -271,7 +271,7 @@ private struct Made: View {
     var body: some View {
         let _ = look
         let made = task.rows("made")
-        Wrap(gap: s(3), gapY: s(1)) {
+        Wrap(gap: s(3)) {
             StatusBadge(task.obj("status"))
             Btn("変更履歴", "rotate-ccw-clock", size: .s) { m.history(task.selfID) }
             Quiet(task.obj("workspace").text("name"), size: Size.SM, lines: 1)
@@ -281,16 +281,18 @@ private struct Made: View {
                     Quiet(task.text("synced"), size: Size.SM, lines: 1)
                 }
             }
-            ForEach(Array(made.indices), id: \.self) { at in
-                HStack(spacing: s(1.5)) {
-                    if let who = made[at].maybe("who") {
-                        Speaker(who, u(24))
-                        Txt(who.text("name"), bold: true, lines: 1)
-                        if !who.isNull("badge") { Badge(who.text("badge")) }
-                    }
-                    Quiet(made[at].text("text"), size: Size.SM, lines: 1)
-                }
+            Wrap(gap: s(3), gapY: s(1)) { ForEach(Array(made.indices), id: \.self) { line(made[$0]) } }
+        }
+    }
+
+    private func line(_ made: Record) -> some View {
+        HStack(spacing: s(1.5)) {
+            if let who = made.maybe("who") {
+                Speaker(who, who.isNull("initial") ? u(24) : s(6)).ink(C.mutedText)
+                Txt(who.text("name"), bold: true, lines: 1)
+                if !who.isNull("badge") { Badge(who.text("badge")) }
             }
+            Quiet(made.text("text"), size: Size.SM, lines: 1)
         }
     }
 }
@@ -303,7 +305,7 @@ struct Badge: View {
 
     var body: some View {
         let _ = look
-        Quiet(text, lines: 1).padding(.horizontal, s(1.5))
+        Quiet(text, lines: 1).padding(.horizontal, s(1.5) + 1).padding(.vertical, 1)
             .background(Capsule(style: .circular).fill(C.secondary))
             .overlay(Capsule(style: .circular).strokeBorder(C.border, lineWidth: 1))
             .fixedSize()
@@ -320,8 +322,8 @@ private struct Prop: View {
 
     var body: some View {
         let _ = look
-        HStack(alignment: .top, spacing: 0) {
-            Txt(prop.text("name"), color: C.mutedText, bold: true).frame(width: u(100), alignment: .leading).padding(.top, s(1))
+        HStack(alignment: .top, spacing: s(2)) {
+            Txt(prop.text("name"), color: C.mutedText, bold: true).frame(width: u(96), alignment: .leading).padding(.top, s(1))
             value.wide()
         }
     }
@@ -338,7 +340,7 @@ private struct Prop: View {
         case "date": Cell(tag, { m.pickDate($0, id, prop.selfID, prop.text("value")) }) { told }
         case "menu":
             VStack(alignment: .leading, spacing: s(1)) {
-                Select(prop.text("text"), tag: tag, tip: prop.text("name"), icon: prop.text("icon"), small: true, open: menu)
+                Select(prop.text("text"), tag: tag, tip: prop.text("name"), icon: prop.text("icon"), small: true, open: menu).spill(s(3))
                 if !prop.isNull("note") { Quiet(prop.text("note")) }
             }
         case "words": Inline(prop.text("text"), "未設定", tag) { m.act("repeat_ai", ["id": id, "text": $0]) }
@@ -373,8 +375,11 @@ private struct Parts: View {
         let value = prop.int("value")
         let choices = (prop["choices"] as? [Any] ?? []).compactMap { ($0 as? NSNumber)?.intValue }
         Wrap(gap: s(1.5)) {
-            Percent(value, u(64))
-            Txt("\(value)%", lines: 1)
+            HStack(spacing: s(2)) {
+                Percent(value, u(64))
+                Txt("\(value)%", lines: 1)
+            }
+            .padding(.trailing, s(1))
             ForEach(choices, id: \.self) { choice in
                 Chip("\(choice)%", choice == value, tag: "p-percent:\(choice)") { m.act("percent", ["id": id, "value": choice]) }
             }
@@ -438,13 +443,13 @@ private struct Assignees: View {
     private var shown: some View {
         let people = prop.rows("people")
         return VStack(alignment: .leading, spacing: s(1.5)) {
-            if people.isEmpty { Quiet("未割り当て", size: Size.SM).padding(.horizontal, s(2)) }
+            if people.isEmpty { Quiet("未割り当て", size: Size.SM) }
             ForEach(people, id: \.selfID) { row($0) }
         }
-        .padding(.vertical, s(1))
-        .frame(minHeight: 32)
         .wide()
+        .padding(.horizontal, s(2)).padding(.vertical, s(1))
         .press("p-people", base: open ? C.accent.opacity(0.4) : .clear, active: C.accent.opacity(0.4), corner: Round.md) { open.toggle() }
+        .bleed(u(8))
     }
 
     private func row(_ person: Record) -> some View {
@@ -521,7 +526,7 @@ private struct RoleChip: View {
             Txt(role.text("code"), size: Size.XS, color: color, bold: true)
             Txt(role.text("label"), size: Size.XS, color: color, lines: 1)
         }
-        .padding(.horizontal, s(2)).padding(.vertical, s(1))
+        .padding(.horizontal, s(2) + 1).padding(.vertical, s(1) + 1)
         .press(tag, base: lit ? C.primary : C.background, active: lit ? C.primaryPressed : C.accent, corner: Round.md, on: lit, run: run)
         .overlay(Frame(color: lit ? C.primary : C.border, corner: Round.md))
     }
@@ -531,17 +536,16 @@ private struct Spent: View {
     let prop: Record
     let menu: (CGRect) -> Void
     @Environment(\.look) private var look
-    @Environment(\.ink) private var ink
 
     var body: some View {
         let _ = look
         VStack(alignment: .leading, spacing: s(1)) {
-            HStack(spacing: s(1.5)) {
-                Wrap(gap: s(1.5), gapY: s(0.5)) { words }
+            HStack(spacing: s(2)) {
+                Wrap(gap: s(2), gapY: 0) { words }.ink(C.secondaryText).environment(\.leading, 1.25)
                 Icon("chevron-down", size: rem(0.875), tint: C.mutedText)
             }
-            .padding(.horizontal, s(2))
-            .frame(minHeight: 32)
+            .padding(.horizontal, s(2)).padding(.vertical, s(0.5))
+            .frame(minHeight: rem(1.5))
             .press("p-elapsed", active: C.pressed, corner: Round.md, at: menu)
             if let meter = prop.maybe("meter") { bar(meter) }
             if !prop.isNull("pr") { Quiet(prop.text("pr")).padding(.horizontal, s(2)) }
@@ -550,7 +554,7 @@ private struct Spent: View {
 
     @ViewBuilder private var words: some View {
         if prop.flag("running") { Icon("timer", size: rem(0.875), tint: C.mutedText) }
-        Txt(prop.text("text"), color: prop.flag("over") ? C.danger : ink ?? C.foreground, lines: 1)
+        Txt(prop.text("text"), color: prop.flag("over") ? C.danger : nil, lines: 1)
         if let diff = prop.maybe("diff") {
             let over = diff.flag("over")
             Txt(diff.text("text"), size: Size.XS, color: over ? C.danger : C.mutedText, lines: 1).padding(.horizontal, s(1.5))
@@ -589,20 +593,16 @@ private struct Labels: View {
 
     var body: some View {
         let _ = look
-        VStack(alignment: .leading, spacing: s(1.5)) {
-            if !labels.isEmpty {
-                Wrap(gap: s(1)) {
-                    ForEach(labels, id: \.self) { label in
-                        HStack(spacing: 0) {
-                            Txt(label, lines: 1)
-                            RemoveX("「\(label)」を外す", tag: "unlabel:\(label)") { m.act("remove_label", ["id": id, "text": label]) }
-                        }
-                        .padding(.leading, s(2.5)).padding(.trailing, s(0.5))
-                        .background(Capsule(style: .circular).fill(C.secondary))
-                    }
+        Wrap(gap: s(1.5)) {
+            ForEach(labels, id: \.self) { label in
+                HStack(spacing: s(0.5)) {
+                    Txt(label, color: C.secondaryText, lines: 1)
+                    RemoveX("「\(label)」を外す", tag: "unlabel:\(label)") { m.act("remove_label", ["id": id, "text": label]) }
                 }
+                .padding(EdgeInsets(top: s(0.5), leading: s(2.5), bottom: s(0.5), trailing: s(0.5)))
+                .background(Capsule(style: .circular).fill(C.secondary))
             }
-            Entry(text, hint: "ラベルを追加", tag: "label-input", small: true, done: add) { text = $0 }
+            Entry(text, hint: "ラベルを追加", tag: "label-input", small: true, done: add) { text = $0 }.frame(width: u(168))
         }
     }
 
@@ -622,12 +622,12 @@ private struct Parent: View {
 
     var body: some View {
         if let parent {
-            Wrap(gap: s(1.5)) {
-                Txt(parent.text("title"))
+            HStack(spacing: s(2)) {
+                Txt(parent.text("title"), lines: 1)
                 Btn("開く", size: .xs, tag: "parent-open") { window.task = parent.selfID }
                 Btn("外す", fill: .ghost, size: .xs, tag: "parent-drop") { m.act("parent", ["id": id, "parent": nil]) }
             }
-        } else { Quiet("なし", size: Size.SM).padding(.top, s(1)) }
+        } else { Quiet("なし", size: Size.SM) }
     }
 }
 
@@ -638,14 +638,13 @@ private struct Places: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: s(1)) {
-            Wrap(gap: s(1.5)) {
-                Txt(prop.obj("home").text("name"))
+            HStack(spacing: s(2)) {
+                Txt(prop.obj("home").text("name"), lines: 1)
                 Btn("移動", size: .xs, tag: "move") { m.moveTasks([id]) }
             }
-            .padding(.top, s(1))
             ForEach(prop.rows("linked"), id: \.selfID) { place in
-                Wrap(gap: s(1.5)) {
-                    Txt(place.text("name"))
+                HStack(spacing: s(2)) {
+                    Txt(place.text("name"), lines: 1)
                     Btn("外す", fill: .ghost, size: .xs, tag: "unlink:\(place.text("name"))") { m.act("unlink", ["id": id, "workspace": place.selfID]) }
                 }
             }
@@ -733,7 +732,7 @@ private struct Reports: View {
                 }
             }
             .wide()
-            .padding(s(2))
+            .padding(s(2) + 1)
             .overlay(Frame(color: C.border, corner: Round.md))
         }
     }
@@ -769,7 +768,7 @@ private struct Description: View {
                 Prose(m, task.rows("prose")).environment(\.selects, true).environment(\.picked, picked)
                 HStack(spacing: s(1)) {
                     Btn("編集", fill: .ghost, size: .xs, tag: "description") { open = true }
-                    Btn("選択範囲にコメント", fill: .ghost, size: .xs, tag: "description-quote", run: quote)
+                    if !task.flag("readonly") { Btn("選択範囲にコメント", fill: .ghost, size: .xs, tag: "description-quote", run: quote) }
                 }
             }
         }
@@ -781,7 +780,7 @@ private struct Description: View {
     }
 
     @ViewBuilder private var editor: some View {
-        Composer(m, key, task.rows("mentions"), task.selfID, hint: "説明を追加…", focus: focus, start: task.text("description"), lines: 6, written: { written = $0 })
+        Composer(m, key, task.rows("mentions"), task.selfID, hint: "説明を追加…", focus: focus, start: task.text("description"), lines: 8, written: { written = $0 })
             .onAppear { focus.request() }
         HStack(spacing: s(2)) {
             Btn("保存", fill: .primary, size: .s, tag: "description-save", run: save)

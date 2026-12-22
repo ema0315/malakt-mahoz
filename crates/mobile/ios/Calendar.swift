@@ -278,7 +278,7 @@ struct CalendarSetting: View {
                 choices
                 if let rows = plan.rows { list(rows) }
             }
-            if !plan.fault.isEmpty { Fault(plan.fault) { plan.fault = "" } }
+            if !plan.fault.isEmpty { Txt(plan.fault, size: Size.XS, color: C.danger).accessibilityIdentifier("fault") }
         }
         .task { if plan.allowed && plan.calendars.isEmpty { plan.start() } }
         .onChange(of: m.profile) { _ in plan.clear() }

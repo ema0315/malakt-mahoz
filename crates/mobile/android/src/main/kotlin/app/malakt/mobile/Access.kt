@@ -1,7 +1,6 @@
 package app.malakt.mobile
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,7 +32,7 @@ private fun Mobile.access(command: String, vararg entries: Pair<String, Any?>, t
     load()
 }
 
-private fun Modifier.boxed() = border(1.dp, C.border, RoundedCornerShape(Round.md))
+private fun Modifier.boxed() = edge(1.dp, C.border, RoundedCornerShape(Round.md))
 
 @Composable
 fun AccessKeys(m: Mobile) {
@@ -47,11 +46,11 @@ fun AccessKeys(m: Mobile) {
             val id = shown.text("id")
             val name = shown.text("name")
             KeyDetail("アクセスキー", "key-back", { open = "" }, { issued?.takeIf { it.first == id }?.let { Issued(m, it.second) { issued = null } } }, {
-                KeyLine("名前", true) { Txt(name) }
-                KeyLine("キー") { Txt(shown.text("masked"), mono = true, lines = 1) }
-                KeyLine("権限") { Txt(ability(shown.optBoolean("read_only"))) }
+                KeyLine("名前", true) { Txt(name, Modifier.padding(top = s(1))) }
+                KeyLine("キー") { Txt(shown.text("masked"), Modifier.padding(top = s(1)), mono = true, lines = 1) }
+                KeyLine("権限") { Txt(ability(shown.optBoolean("read_only")), Modifier.padding(top = s(1))) }
             }) {
-                Btn("ローテート", "refresh-cw", size = Big.S, tag = "key-rotate") {
+                Plain("ローテート", "refresh-cw", tag = "key-rotate") {
                     m.layers.confirm("「$name」のローテート", "新しいキーを発行します。今のキーは使えなくなります。", "発行") {
                         m.access("rotate", "id" to id) { issued = id to it.text("secret") }
                     }
@@ -140,7 +139,7 @@ fun Keyless(m: Mobile) {
 
 @Composable
 private fun KeyRow(icon: String, title: String, facts: List<String>, tag: String, run: () -> Unit) = Row(
-    Modifier.fillMaxWidth().press(tag, active = C.muted, corner = Round.md, run = run).boxed().heightIn(min = u(52)).padding(horizontal = s(3), vertical = s(2)),
+    Modifier.fillMaxWidth().heightIn(min = u(52)).press(tag, active = C.muted, corner = Round.md, run = run).boxed().padding(horizontal = s(3), vertical = s(2)),
     Arrangement.spacedBy(s(3)), Alignment.CenterVertically,
 ) {
     Icon(icon, size = s(4), tint = C.mutedText)
@@ -162,7 +161,7 @@ private fun KeyDetail(name: String, tag: String, back: () -> Unit, top: @Composa
 
 @Composable
 private fun KeyLine(name: String, first: Boolean = false, content: @Composable () -> Unit) =
-    Lined(name, (if (first) Modifier else Modifier.topLine(C.border.copy(alpha = C.border.alpha * .6f))).padding(vertical = s(2.5f))) { Box(Modifier.padding(top = s(.5f))) { content() } }
+    Beside(u(96), s(3), u(100), (if (first) Modifier else Modifier.topLine(C.border.copy(alpha = C.border.alpha * .6f))).padding(vertical = s(2.5f)), { Quiet(name, Modifier.padding(top = s(1)), Size.SM) }, content)
 
 @Composable
 private fun Issued(m: Mobile, secret: String, hide: () -> Unit) {
@@ -175,14 +174,14 @@ private fun Issued(m: Mobile, secret: String, hide: () -> Unit) {
         }
         SelectionContainer { Txt(secret, Modifier.testTag("key-secret"), mono = true) }
         Wrap(gap = s(1.5f)) {
-            Btn("キーをコピー", "copy", size = Big.S, tag = "key-copy") { m.copy(secret, "アクセスキーをコピーしました。") }
-            if (url.isNotEmpty()) Btn("MCP の設定（JSON）", "braces", size = Big.S, tag = "key-config") { m.copy(clientText(url, secret), "MCP の設定をコピーしました。") }
+            Plain("キーをコピー", "copy", tag = "key-copy") { m.copy(secret, "アクセスキーをコピーしました。") }
+            if (url.isNotEmpty()) Plain("MCP の設定（JSON）", "braces", tag = "key-config") { m.copy(clientText(url, secret), "MCP の設定をコピーしました。") }
         }
     }
 }
 
 @Composable
-fun HttpSetting(m: Mobile) {
+fun HttpSetting(m: Mobile, label: @Composable () -> Unit) {
     var state by remember(m.profile) { mutableStateOf<JSONObject?>(null) }
     var fixed by remember(m.profile) { mutableStateOf(false) }
     var port by remember(m.profile) { mutableStateOf("") }
@@ -209,11 +208,14 @@ fun HttpSetting(m: Mobile) {
     }
     LaunchedEffect(m.profile, owner) { owner.repeatOnLifecycle(Lifecycle.State.RESUMED) { call("status") } }
     Stack(Modifier.fillMaxWidth()) {
-        Line(Modifier.fillMaxWidth()) {
+        Line(Modifier.fillMaxWidth(), s(4)) {
+            Box(Modifier.weight(1f)) { label() }
+            if (running) Plain("停止する", "square", tag = "http-stop", enabled = !busy) { call("stop") }
+            else Plain("起動する", "play", tag = "http-start", enabled = !busy && state != null && (port.toIntOrNull() ?: 0) in 1..65535) { call("start") }
+        }
+        Line {
             Box(Modifier.size(s(2)).clip(CircleShape).background(if (running) C.success else C.mutedText))
-            Txt(if (running) "受付中" else "停止中", Modifier.weight(1f).testTag("http-state"), color = if (running) ink() else C.mutedText, lines = 1)
-            if (running) Btn("停止する", "square", size = Big.S, tag = "http-stop", busy = busy) { call("stop") }
-            else Btn("起動する", "play", size = Big.S, tag = "http-start", enabled = state != null && (port.toIntOrNull() ?: 0) in 1..65535, busy = busy) { call("start") }
+            Txt(if (running) "受付中" else "停止中", Modifier.testTag("http-state"), color = if (running) ink() else C.mutedText, lines = 1)
         }
         if (running) Stack(Modifier.fillMaxWidth(), s(1)) {
             SelectionContainer { Txt(url, Modifier.testTag("http-url"), mono = true) }
@@ -222,15 +224,14 @@ fun HttpSetting(m: Mobile) {
                 Btn("MCP の設定（JSON）", "braces", fill = Fill.Ghost, size = Big.S, tag = "http-config") { m.copy(clientText(url, "<ACCESS_KEY>"), "MCP の設定をコピーしました。") }
             }
         }
-        Lined("ポート") {
-            Stack {
-                Wrap(gap = s(1.5f)) {
-                    Pill("自動", !fixed, !running) { fixed = false }
-                    Pill("固定", fixed, !running) { fixed = true }
-                }
-                if (fixed && !running) Entry(port, { next -> port = next.filter(Char::isDigit).take(5) }, Modifier.widthIn(max = u(120)), tip = "ポート", tag = "http-port", small = true, mono = true, kind = KeyboardType.Number)
-                else Quiet(if (fixed) port else "$port（空きポートを自動で選択）", size = Size.SM)
+        Wrap(Modifier.fillMaxWidth(), s(3)) {
+            Quiet("ポート", Modifier.width(u(96)), Size.SM)
+            Line(gap = s(1.5f)) {
+                Pill("自動", !fixed, !running) { fixed = false }
+                Pill("固定", fixed, !running) { fixed = true }
             }
+            if (fixed && !running) Entry(port, { next -> port = next.filter(Char::isDigit).take(5) }, Modifier.widthIn(max = u(120)), tip = "ポート", tag = "http-port", small = true, mono = true, kind = KeyboardType.Number)
+            else Quiet(if (fixed) port else "$port（空きポートを自動で選択）", size = Size.SM)
         }
         if (fault.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(s(1.5f))) {
             Icon("circle-alert", Modifier.padding(top = s(.5f)), s(4), C.danger)

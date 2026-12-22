@@ -214,6 +214,7 @@ enum Round {
 
 private struct InkKey: EnvironmentKey { static let defaultValue: Color? = nil }
 private struct LookKey: EnvironmentKey { static let defaultValue = "" }
+private struct LeadingKey: EnvironmentKey { static let defaultValue: CGFloat = 1.618 }
 
 struct Halo: Equatable {
     var color: Color
@@ -224,6 +225,10 @@ struct Halo: Equatable {
 private struct HaloKey: EnvironmentKey { static let defaultValue: Halo? = nil }
 
 extension EnvironmentValues {
+    var leading: CGFloat {
+        get { self[LeadingKey.self] }
+        set { self[LeadingKey.self] = newValue }
+    }
     var ink: Color? {
         get { self[InkKey.self] }
         set { self[InkKey.self] = newValue }

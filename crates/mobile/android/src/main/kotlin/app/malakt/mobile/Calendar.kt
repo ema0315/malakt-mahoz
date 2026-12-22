@@ -305,7 +305,7 @@ fun CalendarSetting(m: Mobile) {
             }
             plan.rows?.let { rows -> Changes(plan, rows) }
         }
-        if (plan.fault.isNotEmpty()) Fault(plan.fault) { plan.fault = "" }
+        if (plan.fault.isNotEmpty()) Txt(plan.fault, Modifier.testTag("fault"), Size.XS, C.danger)
     }
 }
 

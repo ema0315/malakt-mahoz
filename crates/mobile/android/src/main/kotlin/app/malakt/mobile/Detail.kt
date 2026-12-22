@@ -33,7 +33,7 @@ fun TaskSheet(m: Mobile, window: Window, id: String) {
     val readonly = task.optBoolean("readonly")
     Column(Modifier.fillMaxSize().testTag("sheet")) {
         Row(
-            Modifier.fillMaxWidth().background(glass(C.popover)).bottomLine().height(s(12)).padding(horizontal = s(4)),
+            Modifier.fillMaxWidth().background(glass(C.popover)).height(s(12)).bottomLine().padding(horizontal = s(4)),
             Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
         ) {
             Txt("タスクの詳細", Modifier.weight(1f), bold = true, lines = 1)
@@ -97,10 +97,10 @@ private fun TitleRow(m: Mobile, task: JSONObject) {
     val now = text
     if (now == null) {
         Row(
-            Modifier.offset(x = -u(8)).press("detail-title", "", active = C.accent.copy(alpha = .4f), corner = Round.md) { text = title }.padding(horizontal = s(2), vertical = s(1)),
+            Modifier.offset(x = -u(8)).press("detail-title", "", active = C.accent.copy(alpha = .4f), corner = Round.md) { text = title }.padding(1.dp).padding(horizontal = s(2), vertical = s(1)),
             Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
         ) {
-            Txt(title, Modifier.weight(1f, fill = false), Size.XL, bold = true, leading = 1.4f)
+            Txt(title, Modifier.weight(1f, fill = false), Size.XL, bold = true)
             if (task.optBoolean("readonly")) Icon("lock", size = u(14), tint = C.mutedText)
         }
         return
@@ -151,7 +151,7 @@ private fun Links(m: Mobile, task: JSONObject) {
 
 @Composable
 private fun LinkChip(icon: String, label: String, tip: String, hold: (() -> Unit)?, open: () -> Unit, remove: () -> Unit) = Row(
-    Modifier.widthIn(max = 400.dp).press("link:$label", active = C.accent, corner = Round.md, hold = hold, run = open).border(1.dp, C.border, RoundedCornerShape(Round.md))
+    Modifier.widthIn(max = 400.dp).press("link:$label", active = C.accent, corner = Round.md, hold = hold, run = open).edge(1.dp, C.border, RoundedCornerShape(Round.md))
         .padding(start = s(2), end = s(.5f), top = s(.5f), bottom = s(.5f)),
     Arrangement.spacedBy(s(1)), Alignment.CenterVertically,
 ) {
@@ -177,7 +177,7 @@ private fun Hand(m: Mobile, window: Window, task: JSONObject) {
         }
         Btn(icon = "x", fill = Fill.Ghost, size = Big.S, tip = "閉じる", tag = "arrange-close") { m.arranging.remove(id) }
     }
-    Row {
+    Line(gap = s(1)) {
         Btn(icon = "bot", fill = Fill.Ghost, size = Big.XS, tip = "このタスクについて AI と話す") { m.askAbout(task) }
         Btn(icon = "terminal", fill = Fill.Ghost, size = Big.XS, tip = "このタスクでターミナルを開く", tag = "task-terminal") {
             window.terminal.open(id, task.text("title"))
@@ -197,10 +197,10 @@ private fun Made(m: Mobile, task: JSONObject) {
             Icon("refresh-cw", size = rem(.75f), tint = C.mutedText)
             Quiet(task.text("synced"), size = Size.SM, lines = 1)
         }
-        Wrap(gap = s(3), gapY = s(.25f)) {
+        Wrap(gap = s(3), gapY = s(1)) {
             for (made in task.rows("made")) Line(gap = s(1.5f)) {
                 made.optJSONObject("who")?.let { who ->
-                    Speaker(who, u(24))
+                    Ink(C.mutedText) { Speaker(who, if (who.isNull("initial")) u(24) else s(6)) }
                     Txt(who.text("name"), bold = true, lines = 1)
                     if (!who.isNull("badge")) Badge(who.text("badge"))
                 }
@@ -211,14 +211,14 @@ private fun Made(m: Mobile, task: JSONObject) {
 }
 
 @Composable
-fun Badge(text: String) = Box(Modifier.clip(CircleShape).background(C.secondary).border(1.dp, C.border, CircleShape).padding(horizontal = s(1.5f))) { Quiet(text, lines = 1) }
+fun Badge(text: String) = Box(Modifier.clip(CircleShape).background(C.secondary).edge(1.dp, C.border, CircleShape).padding(horizontal = s(1.5f))) { Quiet(text, lines = 1) }
 
 @Composable
 private fun Prop(m: Mobile, window: Window, task: JSONObject, prop: JSONObject) {
     val id = task.text("id")
     val kind = prop.text("kind")
-    Row(Modifier.fillMaxWidth()) {
-        Txt(prop.text("name"), Modifier.width(u(100)).padding(top = s(1)), color = C.mutedText, bold = true)
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(2))) {
+        Txt(prop.text("name"), Modifier.width(u(96)).padding(top = s(1)), color = C.mutedText, bold = true)
         val menu = { at: Rect -> m.menuOf(at, prop.obj("menu").text("of"), "id" to id); Unit }
         Box(Modifier.weight(1f)) {
             when (kind) {
@@ -229,14 +229,16 @@ private fun Prop(m: Mobile, window: Window, task: JSONObject, prop: JSONObject) 
                     if (prop.isNull("text")) Quiet("未設定", size = Size.SM) else Txt(prop.text("text"))
                 }
                 "menu" -> Stack(gap = s(1)) {
-                    Select(prop.text("text"), tag = "p-${prop.text("id")}", tip = prop.text("name"), icon = prop.text("icon"), small = true, open = menu)
+                    Select(prop.text("text"), Modifier.spill(s(3)), "p-${prop.text("id")}", prop.text("name"), prop.text("icon"), true, open = menu)
                     if (!prop.isNull("note")) Quiet(prop.text("note"))
                 }
                 "words" -> Inline(prop.text("text"), "未設定", "p-${prop.text("id")}") { m.act("repeat_ai", "id" to id, "text" to it) }
                 "percent" -> Wrap(gap = s(1.5f)) {
                     val value = prop.optInt("value")
-                    Percent(value, u(64))
-                    Txt("$value%", lines = 1)
+                    Line(Modifier.padding(end = s(1))) {
+                        Percent(value, u(64))
+                        Txt("$value%", lines = 1)
+                    }
                     val choices = prop.getJSONArray("choices")
                     for (at in 0 until choices.length()) Chip("${choices.getInt(at)}%", choices.getInt(at) == value, tag = "p-percent:${choices.getInt(at)}") { m.act("percent", "id" to id, "value" to choices.getInt(at)) }
                 }
@@ -279,11 +281,11 @@ private fun Assignees(m: Mobile, id: String, prop: JSONObject) {
     val people = prop.rows("people")
     Stack(gap = s(1)) {
         Column(
-            Modifier.fillMaxWidth().press("p-people", base = if (open) C.accent.copy(alpha = .4f) else Color.Transparent, active = C.accent.copy(alpha = .4f), corner = Round.md) { open = !open }
-                .heightIn(min = 32.dp).padding(vertical = s(1)),
-            Arrangement.spacedBy(s(1.5f), Alignment.CenterVertically),
+            Modifier.fillMaxWidth().bleed(u(8)).press("p-people", base = if (open) C.accent.copy(alpha = .4f) else Color.Transparent, active = C.accent.copy(alpha = .4f), corner = Round.md) { open = !open }
+                .padding(horizontal = s(2), vertical = s(1)),
+            Arrangement.spacedBy(s(1.5f)),
         ) {
-            if (people.isEmpty()) Quiet("未割り当て", Modifier.padding(horizontal = s(2)), Size.SM)
+            if (people.isEmpty()) Quiet("未割り当て", size = Size.SM)
             for (person in people) Row(horizontalArrangement = Arrangement.spacedBy(s(2)), verticalAlignment = Alignment.CenterVertically) {
                 val name = person.text("name")
                 val done = person.optBoolean("done")
@@ -291,7 +293,7 @@ private fun Assignees(m: Mobile, id: String, prop: JSONObject) {
                 Avatar(person)
                 Txt(name, Modifier.weight(1f, fill = false), lines = 1)
                 if (person.has("roles")) Box(
-                    Modifier.clip(RoundedCornerShape(4.dp)).background(C.muted).border(1.dp, C.border, RoundedCornerShape(4.dp)).padding(horizontal = s(1.5f), vertical = s(.5f)),
+                    Modifier.clip(RoundedCornerShape(4.dp)).background(C.muted).edge(1.dp, C.border, RoundedCornerShape(4.dp)).padding(horizontal = s(1.5f), vertical = s(.5f)),
                 ) { Txt(person.text("roles"), size = Size.XS, color = C.mutedText, bold = true, lines = 1) }
             }
         }
@@ -316,7 +318,7 @@ private fun Assignees(m: Mobile, id: String, prop: JSONObject) {
                                 Row(
                                     Modifier.press("p-role:${person.text("name")}:${role.text("code")}", base = if (lit) C.primary else C.background, active = if (lit) C.primaryPressed else C.accent, corner = Round.md) {
                                         m.act("role", "id" to id, "person" to key, "role" to role.text("code"))
-                                    }.border(1.dp, if (lit) C.primary else C.border, RoundedCornerShape(Round.md)).padding(horizontal = s(2), vertical = s(1)),
+                                    }.edge(1.dp, if (lit) C.primary else C.border, RoundedCornerShape(Round.md)).padding(horizontal = s(2), vertical = s(1)),
                                     Arrangement.spacedBy(s(1)), Alignment.CenterVertically,
                                 ) {
                                     Txt(role.text("code"), size = Size.XS, color = color, bold = true)
@@ -337,10 +339,10 @@ private fun Elapsed(prop: JSONObject, menu: (Rect) -> Unit) {
     var bounds by remember { mutableStateOf(Rect.Zero) }
     Stack(gap = s(1)) {
         Row(
-            Modifier.keep { bounds = it }.press("p-elapsed", active = C.pressed, corner = Round.md) { menu(bounds) }.heightIn(min = 32.dp).padding(horizontal = s(2)),
-            Arrangement.spacedBy(s(1.5f)), Alignment.CenterVertically,
+            Modifier.keep { bounds = it }.press("p-elapsed", active = C.pressed, corner = Round.md) { menu(bounds) }.heightIn(min = rem(1.5f)).padding(horizontal = s(2), vertical = s(.5f)),
+            Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
         ) {
-            Wrap(Modifier.weight(1f, fill = false), s(1.5f), s(.5f)) {
+            CompositionLocalProvider(LocalLeading provides 1.25f, LocalInk provides C.secondaryText) { Wrap(Modifier.weight(1f, fill = false), s(2), 0.dp) {
                 if (prop.optBoolean("running")) Icon("timer", size = rem(.875f), tint = C.mutedText)
                 Txt(prop.text("text"), color = if (prop.optBoolean("over")) C.danger else ink(), lines = 1)
                 prop.optJSONObject("diff")?.let { diff ->
@@ -350,7 +352,7 @@ private fun Elapsed(prop: JSONObject, menu: (Rect) -> Unit) {
                     }
                 }
                 if (prop.has("span")) Quiet(prop.text("span"), lines = 1)
-            }
+            } }
             Icon("chevron-down", size = rem(.875f), tint = C.mutedText)
         }
         prop.optJSONObject("meter")?.let { meter ->
@@ -372,16 +374,12 @@ private fun Elapsed(prop: JSONObject, menu: (Rect) -> Unit) {
 @Composable
 private fun Labels(m: Mobile, id: String, labels: List<String>) {
     var text by remember(id) { mutableStateOf("") }
-    Stack(gap = s(1.5f)) {
-        if (labels.isNotEmpty()) Wrap(gap = s(1)) {
-            for (label in labels) Row(
-                Modifier.clip(CircleShape).background(C.secondary).padding(start = s(2.5f), end = s(.5f)), verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Txt(label, Modifier.weight(1f, fill = false), lines = 1)
-                RemoveX("「$label」を外す", "unlabel:$label") { m.act("remove_label", "id" to id, "text" to label) }
-            }
+    Wrap(gap = s(1.5f)) {
+        for (label in labels) Line(Modifier.clip(CircleShape).background(C.secondary).padding(start = s(2.5f), end = s(.5f), top = s(.5f), bottom = s(.5f)), s(.5f)) {
+            Txt(label, Modifier.weight(1f, fill = false), color = C.secondaryText, lines = 1)
+            RemoveX("「$label」を外す", "unlabel:$label") { m.act("remove_label", "id" to id, "text" to label) }
         }
-        Entry(text, { text = it }, Modifier.fillMaxWidth(), "ラベルを追加", tag = "label-input", small = true) {
+        Entry(text, { text = it }, Modifier.width(u(168)), "ラベルを追加", tag = "label-input", small = true) {
             if (text.isNotBlank()) {
                 m.act("add_label", "id" to id, "text" to text.trim())
                 text = ""
@@ -393,11 +391,11 @@ private fun Labels(m: Mobile, id: String, labels: List<String>) {
 @Composable
 private fun Parent(m: Mobile, window: Window, id: String, parent: JSONObject?) {
     if (parent == null) {
-        Quiet("なし", Modifier.padding(top = s(1)), Size.SM)
+        Quiet("なし", size = Size.SM)
         return
     }
-    Wrap(gap = s(1.5f)) {
-        Txt(parent.text("title"))
+    Line {
+        Txt(parent.text("title"), Modifier.weight(1f, fill = false), lines = 1)
         Btn("開く", size = Big.XS, tag = "parent-open") { window.task = parent.text("id") }
         Btn("外す", fill = Fill.Ghost, size = Big.XS, tag = "parent-drop") { m.act("parent", "id" to id, "parent" to null) }
     }
@@ -405,12 +403,12 @@ private fun Parent(m: Mobile, window: Window, id: String, parent: JSONObject?) {
 
 @Composable
 private fun Places(m: Mobile, id: String, prop: JSONObject) = Stack(gap = s(1)) {
-    Wrap(Modifier.padding(top = s(1)), s(1.5f)) {
-        Txt(prop.obj("home").text("name"))
+    Line {
+        Txt(prop.obj("home").text("name"), Modifier.weight(1f, fill = false), lines = 1)
         Btn("移動", size = Big.XS, tag = "move") { m.moveTasks(listOf(id)) }
     }
-    for (place in prop.rows("linked")) Wrap(gap = s(1.5f)) {
-        Txt(place.text("name"))
+    for (place in prop.rows("linked")) Line {
+        Txt(place.text("name"), Modifier.weight(1f, fill = false), lines = 1)
         Btn("外す", fill = Fill.Ghost, size = Big.XS, tag = "unlink:${place.text("name")}") { m.act("unlink", "id" to id, "workspace" to place.text("id")) }
     }
     if (prop.optBoolean("linkable")) Btn("ほかのワークスペースと同期", fill = Fill.Ghost, size = Big.XS) { m.linkTask(id) }
@@ -434,7 +432,7 @@ private fun Actions(m: Mobile, task: JSONObject) = Stack {
 private fun Reports(m: Mobile, window: Window, task: JSONObject) {
     val reports = task.rows("reports")
     if (reports.isEmpty() && !task.optBoolean("reportEmpty")) return
-    Stack(Modifier.fillMaxWidth().border(1.dp, C.border, RoundedCornerShape(Round.md)).padding(s(2)), s(1)) {
+    Stack(Modifier.fillMaxWidth().edge(1.dp, C.border, RoundedCornerShape(Round.md)).padding(s(2)), s(1)) {
         Quiet("完了報告")
         for (report in reports) Bubble(m, window, task, report, true)
         if (reports.isEmpty()) {
@@ -457,7 +455,7 @@ private fun Description(m: Mobile, window: Window, task: JSONObject, readonly: B
                 m.drafts[key] = ""
                 open = false
             }
-            Composer(m, key, task.rows("mentions"), id, "説明を追加…", focus, task.text("description"), 6)
+            Composer(m, key, task.rows("mentions"), id, "説明を追加…", focus, task.text("description"), 8)
             LaunchedEffect(Unit) { focus.requestFocus() }
             Row(horizontalArrangement = Arrangement.spacedBy(s(2))) {
                 Btn("保存", fill = Fill.Primary, size = Big.S, tag = "description-save") {

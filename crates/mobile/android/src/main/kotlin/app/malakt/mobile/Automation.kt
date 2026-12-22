@@ -16,12 +16,15 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
 import org.json.JSONObject
 
 private val titles = mapOf("rule" to "AI のルール", "routine" to "ルーティン", "schedule" to "定時タスク", "catch" to "ルール")
@@ -65,7 +68,7 @@ fun Beside(lead: Dp, gap: Dp, least: Dp, modifier: Modifier = Modifier, label: @
 
 @Composable
 fun Lined(name: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) =
-    Beside(u(88), s(2), u(150), modifier, { Quiet(name, Modifier.padding(top = s(.5f)), Size.SM) }, content)
+    Beside(u(88), s(2), u(100), modifier, { Quiet(name, Modifier.padding(top = s(1)), Size.SM) }, content)
 
 @Composable
 fun Typed(
@@ -106,28 +109,38 @@ fun Typed(
             }
         }
     }
-    Entry(
-        text, { text = it }, modifier, hint, tip, tag, small = small, mono = mono, focus = focus, all = all, kind = kind, lines = lines,
-        leave = save, done = if (lines > 1) null else ({ blur.clearFocus() }),
+    if (lines > 1) {
+        var field by remember { mutableStateOf(TextFieldValue(text)) }
+        if (field.text != text) field = TextFieldValue(text)
+        Field(field, { field = it; text = it.text }, modifier, hint, tip, tag, small = small, mono = mono, focus = focus, kind = kind, lines = lines, leave = save)
+    } else Entry(
+        text, { text = it }, modifier, hint, tip, tag, small = small, mono = mono, focus = focus, all = all, kind = kind,
+        leave = save, done = { blur.clearFocus() },
     )
+}
+
+private fun Modifier.pull(start: Dp): Modifier = layout { item, limits ->
+    val more = start.roundToPx()
+    val placed = item.measure(limits.offset(horizontal = more))
+    layout((placed.width - more).coerceAtLeast(0), placed.height) { placed.place(-more, 0) }
 }
 
 @Composable
 fun Fold(open: Boolean) = Icon(if (open) "chevron-down" else "chevron-right", size = rem(.875f), tint = C.mutedText)
 
 @Composable
-private fun Shared(gap: Dp, least: Dp, modifier: Modifier, head: @Composable RowScope.() -> Unit, trail: @Composable RowScope.() -> Unit) = Layout(
+internal fun Shared(gap: Dp, least: Dp, modifier: Modifier, head: @Composable RowScope.() -> Unit, trail: @Composable RowScope.() -> Unit, space: Dp = s(1)) = Layout(
     {
         Row(horizontalArrangement = Arrangement.spacedBy(s(2)), verticalAlignment = Alignment.CenterVertically, content = head)
-        Row(horizontalArrangement = Arrangement.spacedBy(s(1)), verticalAlignment = Alignment.CenterVertically, content = trail)
+        Row(horizontalArrangement = Arrangement.spacedBy(space), verticalAlignment = Alignment.CenterVertically, content = trail)
     },
     modifier,
 ) { items, limits ->
     val wide = limits.maxWidth
     val side = items[1].measure(Constraints(maxWidth = wide))
-    val space = if (side.width == 0) 0 else gap.roundToPx()
-    val beside = side.width == 0 || wide - space - side.width >= least.roundToPx()
-    val lead = items[0].measure(Constraints.fixedWidth(if (beside) wide - space - side.width else wide))
+    val part = if (side.width == 0) 0 else gap.roundToPx()
+    val beside = side.width == 0 || wide - part - side.width >= least.roundToPx()
+    val lead = items[0].measure(Constraints.fixedWidth(if (beside) wide - part - side.width else wide))
     if (beside) {
         val high = maxOf(lead.height, side.height, limits.minHeight)
         layout(wide, high) {
@@ -148,6 +161,7 @@ fun Folding(
     turn: () -> Unit,
     head: @Composable RowScope.() -> Unit,
     trail: @Composable RowScope.() -> Unit,
+    top: Dp = s(1),
     inside: @Composable () -> Unit,
 ) {
     val blur = LocalFocusManager.current
@@ -156,7 +170,7 @@ fun Folding(
             .then(if (first) Modifier else Modifier.topLine()),
     ) {
         Shared(
-            s(2), if (open) u(150) else u(84),
+            s(1), u(60),
             Modifier.fillMaxWidth().press(tag, active = C.muted) {
                 blur.clearFocus()
                 turn()
@@ -167,7 +181,7 @@ fun Folding(
             },
             trail,
         )
-        if (open) Box(Modifier.fillMaxWidth().padding(start = s(3), top = s(1), end = s(3), bottom = s(3))) { inside() }
+        if (open) Box(Modifier.fillMaxWidth().padding(start = s(3), top = top, end = s(3), bottom = s(3))) { inside() }
     }
 }
 
@@ -184,14 +198,15 @@ fun Automation(m: Mobile, kind: String, workspace: String, picker: Boolean) {
     val lost = shown.rows("lost")
     Stack(Modifier.fillMaxWidth()) {
         Line(Modifier.fillMaxWidth(), s(1)) {
-            if (picker && chosen.length() > 0) Select(chosen.text("name"), Modifier.width(CONTROL), "$kind-scope", "ワークスペース") { at ->
-                m.setMenu(at, chosen.rows("menu")) {
-                    blur.clearFocus()
-                    open = ""
-                    scope = it.text("scope")
+            Box(Modifier.weight(1f)) {
+                if (picker && chosen.length() > 0) Central(chosen.text("name"), Modifier.widthIn(max = CONTROL).fillMaxWidth(), "$kind-scope", "ワークスペース") { at ->
+                    m.setMenu(at, chosen.rows("menu")) {
+                        blur.clearFocus()
+                        open = ""
+                        scope = it.text("scope")
+                    }
                 }
             }
-            Push()
             Btn(icon = "plus", fill = Fill.Ghost, size = Big.S, tip = shown.text("add"), tag = "$kind-add") {
                 blur.clearFocus()
                 m.act("make", "kind" to kind, "workspace" to place) {
@@ -226,10 +241,10 @@ private fun AutoRow(m: Mobile, kind: String, row: JSONObject, workspace: String,
     val on = row.optBoolean("enabled")
     val blur = LocalFocusManager.current
     Folding("$kind:$id", first, open, turn, {
-        if (open) Typed(row.text("name"), Modifier.weight(1f), tip = row.text("tip"), tag = "$kind-name", start = fresh, all = true, must = true) {
+        if (open) Typed(row.text("name"), Modifier.weight(1f).pull(u(8)).padding(end = s(1)), tip = row.text("tip"), tag = "$kind-name", small = false, start = fresh, all = true, must = true) {
             m.act("put", "kind" to kind, "id" to id, "key" to "name", "value" to it)
         }
-        else Column(Modifier.weight(1f)) {
+        else Wrap(Modifier.weight(1f), gapY = 0.dp) {
             Txt(row.text("name"), color = if (on) ink() else C.mutedText, lines = 1)
             if (row.text("note").isNotEmpty()) Quiet(row.text("note"), lines = 1)
         }
@@ -247,7 +262,8 @@ private fun AutoRow(m: Mobile, kind: String, row: JSONObject, workspace: String,
             }
         }
         if (open) Btn(icon = "trash", fill = Fill.Ghost, size = Big.XS, tip = "削除", tag = "$kind-delete:$id") { m.drop(kind, id, row.text("name")) }
-    }) {
+        else Spacer(Modifier.size(rem(1.25f)))
+    }, if (kind == "rule") 0.dp else s(1)) {
         Stack(Modifier.fillMaxWidth()) {
             for (field in row.rows("fields")) key(field.text("id")) { AutoField(m, field, "$kind-${field.text("id")}", kind == "rule") }
         }
@@ -277,10 +293,11 @@ private fun AutoControl(m: Mobile, row: JSONObject, tag: String, tall: Boolean) 
             }
         }
         "text" -> Typed(row.text("value"), hint = row.text("hint"), tip = row.text("name"), tag = tag) { m.put(row, it) }
-        "area" -> Typed(row.text("value"), hint = row.text("hint"), tip = row.text("name"), tag = tag, lines = if (tall) 5 else 3) { m.put(row, it) }
+        "area" -> if (tall) Typed(row.text("value"), Modifier.fillMaxWidth().height(u(120)), row.text("hint"), row.text("name"), tag, 2, false) { m.put(row, it) }
+        else Typed(row.text("value"), hint = row.text("hint"), tip = row.text("name"), tag = tag, lines = 3) { m.put(row, it) }
         "urls" -> Wrap(gap = s(1.5f)) {
             for (url in row.rows("rows")) Row(
-                Modifier.widthIn(max = u(260)).panel(C.background, C.border, Round.md).padding(start = s(2), end = s(.5f)),
+                Modifier.widthIn(max = u(260)).panel(C.background, C.border, Round.md).padding(start = s(2), end = s(.5f)).padding(vertical = s(.5f)),
                 Arrangement.spacedBy(s(1)), Alignment.CenterVertically,
             ) {
                 Icon(url.text("icon"), size = rem(.875f))
@@ -292,7 +309,7 @@ private fun AutoControl(m: Mobile, row: JSONObject, tag: String, tall: Boolean) 
         "tags" -> Wrap(gap = s(1.5f)) {
             if (row.text("note").isNotEmpty()) Quiet(row.text("note"), size = Size.SM)
             for (label in row.rows("rows")) Row(
-                Modifier.clip(CircleShape).background(C.secondary).padding(start = s(2.5f), end = s(.5f)),
+                Modifier.clip(CircleShape).background(C.secondary).padding(start = s(2.5f), end = s(.5f)).padding(vertical = s(.5f)),
                 Arrangement.spacedBy(s(.5f)), Alignment.CenterVertically,
             ) {
                 Txt(label.text("text"), color = C.secondaryText, lines = 1)
@@ -320,9 +337,9 @@ fun MenuFace(row: JSONObject, tag: String, place: (Rect) -> Unit) {
     var bounds by remember { mutableStateOf(Rect.Zero) }
     val shape = RoundedCornerShape(Round.md)
     Row(
-        (if (Look.scene.isEmpty()) Modifier.rise(Rise.Low, Round.md) else Modifier).keep { bounds = it }
+        Modifier.keep { bounds = it }.heightIn(min = rem(1.5f))
             .press(tag, "${row.text("name")}: ${row.text("text")}", base = C.background, active = C.pressed, corner = Round.md) { place(bounds) }
-            .border(1.dp, C.border, shape).heightIn(min = rem(1.5f)).padding(horizontal = s(2)),
+            .edge(1.dp, C.input, shape).padding(horizontal = s(2)),
         Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
     ) {
         val face = row.optJSONObject("face")

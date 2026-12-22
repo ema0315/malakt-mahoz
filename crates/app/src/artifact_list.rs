@@ -14,7 +14,7 @@ use malakt_core::{view, Id};
 use crate::feel::{self, Lit};
 use crate::fonts::MonoFont;
 use crate::press::button;
-use crate::render::app_icon;
+use crate::render::{app_icon, NARROW};
 use crate::scroll::Menus;
 use crate::state::{MainView, Modal};
 
@@ -490,14 +490,16 @@ impl MainView {
             );
         }
         let id = edit.opened.id.clone();
+        let narrow = self.viewport_width < NARROW;
         col()
             .gap_3()
             .child(
                 row()
+                    .flex_wrap()
                     .gap_2()
                     .items_center()
                     .child(
-                        div().flex_1().min_w_0().child(
+                        div().flex_1().min_w(px(200.)).child(
                             Input::new(&self.inputs.artifact_title)
                                 .id("artifact-title")
                                 .aria_label("題名"),
@@ -523,11 +525,13 @@ impl MainView {
             })
             .child(
                 row()
+                    .flex_wrap()
                     .gap_2()
                     .child(feel::gloss(
                         button("artifact-open")
                             .icon(app_icon("external-link"))
-                            .label("保存して開く")
+                            .when(narrow, |b| b.tooltip("保存して開く"))
+                            .when(!narrow, |b| b.label("保存して開く"))
                             .ghost()
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 if this.save_artifact(cx) {

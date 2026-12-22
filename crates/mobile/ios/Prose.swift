@@ -20,6 +20,7 @@ private let bullets = ["•", "◦", "▪", "‣", "⁃"]
 private let headGap: CGFloat = 0.35
 private let paragraph: CGFloat = 0.75
 private let MONO: CGFloat = 13 / 17.6
+private let codeSide: CGFloat = 4
 
 struct Tapped {
     var tap: (() -> Void)?
@@ -226,7 +227,7 @@ struct Code: View {
             .padding(EdgeInsets(top: 36, leading: s(4), bottom: 14, trailing: s(4)))
             .panel(C.muted, C.border, Round.md)
             .overlay(alignment: .topTrailing) {
-                Btn(icon: "copy", fill: .ghost, size: .s, tip: "コピー") { m.copy(text, "コピーしました。") }.padding(6)
+                Btn(icon: "copy", fill: .ghost, size: .s, tip: "コピー") { m.copy(text, "コピーしました。") }.padding(7)
             }
     }
 }
@@ -301,6 +302,7 @@ struct Script {
         style.alignment = align
         let base = font
         let ink = UIColor(color)
+        var codes: [NSRange] = []
         for (at, span) in spans.enumerated() {
             if let chip = span.maybe("chip") {
                 let picture = Script.chip(chip, base, high, ink)
@@ -321,6 +323,7 @@ struct Script {
             if span.flag("c") {
                 marks[.font] = Look.face(rem(size) * 0.93, bold: heavy, mono: true)
                 marks[.marker] = UIColor(C.accent)
+                codes.append(NSRange(location: made.length, length: (span.text("t") as NSString).length))
             }
             if span.flag("i") { marks[.obliqueness] = 0.2 }
             if span.flag("s") { marks[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
@@ -331,7 +334,26 @@ struct Script {
             }
             made.append(NSAttributedString(string: span.text("t"), attributes: marks))
         }
+        for code in codes where code.length > 0 { spread(made, code) }
         return made
+    }
+
+    private func spread(_ made: NSMutableAttributedString, _ code: NSRange) {
+        let text = made.string as NSString
+        widen(made, text.rangeOfComposedCharacterSequence(at: NSMaxRange(code) - 1))
+        if code.location > 0 && text.character(at: code.location - 1) != 10 {
+            widen(made, text.rangeOfComposedCharacterSequence(at: code.location - 1))
+            return
+        }
+        let style = NSMutableParagraphStyle()
+        style.alignment = align
+        style.firstLineHeadIndent = codeSide
+        made.addAttribute(.paragraphStyle, value: style, range: text.paragraphRange(for: NSRange(location: code.location, length: 0)))
+    }
+
+    private func widen(_ made: NSMutableAttributedString, _ range: NSRange) {
+        let now = made.attribute(.kern, at: range.location, effectiveRange: nil) as? CGFloat ?? 0
+        made.addAttribute(.kern, value: now + codeSide, range: range)
     }
 
     static func chip(_ chip: Record, _ font: UIFont, _ high: CGFloat, _ ink: UIColor) -> UIImage {
@@ -441,7 +463,9 @@ private final class Marker: NSLayoutManager {
                 guard piece.length > 0 else { return }
                 let box = self.boundingRect(forGlyphRange: piece, in: container)
                 let base = line.minY + self.location(forGlyphAt: piece.location).y
-                let mark = CGRect(x: origin.x + box.minX - side, y: origin.y + base - side, width: box.width + 2 * side, height: high)
+                let last = self.characterIndexForGlyph(at: NSMaxRange(piece) - 1)
+                let tail = text.attribute(.kern, at: last, effectiveRange: nil) as? CGFloat ?? 0
+                let mark = CGRect(x: origin.x + box.minX - side, y: origin.y + base - side, width: box.width - tail + 2 * side, height: high)
                 UIBezierPath(roundedRect: mark, cornerRadius: high / 2).fill()
             }
         }
@@ -706,7 +730,7 @@ private struct Grid: View {
                             line(rows[at], at, widths, small).bottomLine(nil, at < rows.count - 1)
                         }
                     }
-                    .padding(1).panel(C.background, C.border, Round.md)
+                    .panel(C.background, C.border, Round.md)
                 }
             }
         }
@@ -717,7 +741,7 @@ private struct Grid: View {
             ForEach(Array(widths.indices), id: \.self) { column in
                 Spans(m, column < row.count ? row[column] : [], size: small, bold: at == 0, color: at == 0 ? C.mutedText : nil, align: align(column))
                     .wide(edge(column))
-                    .padding(.horizontal, 15).padding(.vertical, 7)
+                    .padding(.horizontal, 15).padding(.vertical, 7).padding(.leading, column > 0 ? 1 : 0)
                     .frame(width: widths[column])
                     .frame(maxHeight: .infinity, alignment: .top)
                     .overlay(alignment: .leading) { if column > 0 { Rectangle().fill(C.border).frame(width: 1).allowsHitTesting(false) } }

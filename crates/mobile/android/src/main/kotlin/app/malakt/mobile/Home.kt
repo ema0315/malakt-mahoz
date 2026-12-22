@@ -39,7 +39,7 @@ fun HomePage(m: Mobile, window: Window) {
             val shape = RoundedCornerShape(Round.lg)
             val list = rememberScrollState()
             Column(
-                Modifier.fillMaxWidth().clip(shape).background(glass(C.popover)).border(1.dp, C.border, shape)
+                Modifier.fillMaxWidth().clip(shape).background(glass(C.popover)).edge(1.dp, C.border, shape)
                     .then(if (due.size > 8) Modifier.height(ROW * 8).fadingBar(list).verticalScroll(list) else Modifier),
             ) { due.forEachIndexed { index, task -> DueRow(m, window, task, index < due.lastIndex) } }
         }
@@ -53,17 +53,17 @@ private fun DueRow(m: Mobile, window: Window, task: JSONObject, line: Boolean) {
     val due = task.obj("due")
     Row(
         Modifier.fillMaxWidth().press("due:${task.text("id")}", active = C.listHover) { window.task = task.text("id") }
-            .then(if (line) Modifier.bottomLine() else Modifier).heightIn(min = ROW).padding(horizontal = s(3), vertical = s(1)),
+            .heightIn(min = ROW).then(if (line) Modifier.bottomLine() else Modifier).padding(horizontal = s(3), vertical = s(1)),
         Arrangement.spacedBy(s(3)), Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f), Arrangement.spacedBy(s(.5f))) {
             Row(horizontalArrangement = Arrangement.spacedBy(s(1.5f)), verticalAlignment = Alignment.CenterVertically) {
                 Txt(task.text("title"), Modifier.weight(1f, fill = false), Size.BASE, lines = 1)
                 if (task.optBoolean("readonly")) Icon("lock", size = u(12), tint = C.mutedText)
             }
             Txt(due.text("text"), color = C.tone(due.text("tone")), lines = 1)
         }
-        StatusBadge(task.obj("status"))
+        StatusBadge(task.obj("status"), Modifier.width(u(76)))
     }
 }
 
@@ -71,7 +71,7 @@ private fun DueRow(m: Mobile, window: Window, task: JSONObject, line: Boolean) {
 private fun SpaceCard(space: JSONObject, run: () -> Unit) = Row(
     Modifier.width(u(248)).then(if (Look.scene.isEmpty()) Modifier.rise(Rise.Low, Round.lg) else Modifier)
         .press("card:${space.text("id")}", base = glass(C.popover), corner = Round.lg, run = run)
-        .border(1.dp, C.border, RoundedCornerShape(Round.lg)).padding(start = s(2), top = s(2), bottom = s(2), end = s(3)),
+        .edge(1.dp, C.border, RoundedCornerShape(Round.lg)).padding(start = s(2), top = s(2), bottom = s(2), end = s(3)),
     Arrangement.spacedBy(s(2.5f)), Alignment.CenterVertically,
 ) {
     Box(Modifier.size(u(44)).clip(RoundedCornerShape(Round.md)).background(C.muted), contentAlignment = Alignment.Center) {

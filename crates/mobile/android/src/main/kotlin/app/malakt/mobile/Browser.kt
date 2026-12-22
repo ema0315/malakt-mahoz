@@ -249,7 +249,7 @@ fun BrowserPage(m: Mobile, window: Window) {
         }
     }
     Column(Modifier.fillMaxSize().testTag("browser-page")) {
-        Line(Modifier.fillMaxWidth().height(u(36)).padding(horizontal = s(2)), s(.5f)) {
+        Line(Modifier.fillMaxWidth().height(s(9)).padding(horizontal = s(2)), s(.5f)) {
             Btn(icon = "arrow-left", fill = Fill.Ghost, size = Big.S, tip = "戻る", tag = "browser-back", enabled = browsing.back) { browsing.web.goBack() }
             Btn(icon = "arrow-right", fill = Fill.Ghost, size = Big.S, tip = "進む", tag = "browser-forward", enabled = browsing.forward) { browsing.web.goForward() }
             if (browsing.loading) Btn(icon = "x", fill = Fill.Ghost, size = Big.S, tip = "読み込みを止める", tag = "browser-stop") { browsing.web.stopLoading() }
@@ -281,7 +281,7 @@ fun BrowserPage(m: Mobile, window: Window) {
                 Txt(browsing.fault, color = C.danger, align = TextAlign.Center)
                 Btn("もう一度開く", "rotate-cw", fill = Fill.Ghost, size = Big.S, tag = "browser-retry") { browsing.again() }
             }
-            else if (browsing.page == null && !browsing.loading) Box(Modifier.fillMaxSize().tap { focus.requestFocus() }, Alignment.Center) { Icon("globe", size = u(32), tint = C.mutedText) }
+            else if (browsing.page == null && !browsing.loading) Box(Modifier.fillMaxSize().tap { focus.requestFocus() }, Alignment.Center) { Icon("globe", size = s(8), tint = C.mutedText) }
             else key(browsing) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize().clipToBounds().testTag("browser-view"),
@@ -333,13 +333,13 @@ private fun FindBar(browsing: Browsing) {
     val focus = remember { FocusRequester() }
     var text by remember { mutableStateOf("") }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    Line(Modifier.fillMaxWidth().height(u(36)).bottomLine().padding(horizontal = s(2)), s(.5f)) {
+    Line(Modifier.fillMaxWidth().height(s(9)).topLine().padding(horizontal = s(2)), s(.5f)) {
         Entry(
             text, {
                 text = it
                 browsing.find(it)
             },
-            Modifier.weight(1f).padding(end = s(1)), "ページ内を検索", tag = "browser-find", icon = "search", small = true, focus = focus, action = ImeAction.Search,
+            Modifier.weight(1f).padding(horizontal = s(1)), "ページ内を検索", tag = "browser-find", icon = "search", small = true, focus = focus, action = ImeAction.Search,
         ) { browsing.web.findNext(true) }
         if (browsing.missing) Txt("見つかりません", size = Size.XS, color = C.danger)
         Btn(icon = "chevron-up", fill = Fill.Ghost, size = Big.S, tip = "前を検索", tag = "browser-find-previous") { browsing.web.findNext(false) }

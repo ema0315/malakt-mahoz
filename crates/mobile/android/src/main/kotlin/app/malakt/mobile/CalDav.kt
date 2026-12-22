@@ -29,6 +29,11 @@ private class Service(val id: String, val name: String, val icon: String) {
     val server get() = project || id == "nextcloud" || id == "caldav"
     val secret get() = if (login) "パスワード" else if (project) "API キー" else "トークン"
     val host get() = mapOf("nextcloud" to "cloud.example.com", "redmine" to "redmine.example.com", "backlog" to "example.backlog.jp")[id] ?: "caldav.example.com"
+    val userHint get() = if (id == "fastmail") "メールアドレス" else "必須"
+    val secretHint get() = mapOf(
+        "fastmail" to "アプリパスワード", "notion" to "インテグレーションのシークレット（ntn_…）", "clickup" to "個人用 API トークン（pk_…）",
+        "redmine" to "個人設定の API アクセスキー", "backlog" to "個人設定の「API」で発行したキー",
+    )[id] ?: "必須"
 }
 
 private val services = listOf(
@@ -110,9 +115,9 @@ fun CalDav(m: Mobile) {
                 accounts.faults[account.text("id")]?.let { Txt(it, Modifier.padding(start = s(6)), Size.XS, C.danger) }
                 for (row in account.rows("calendars")) key(row.text("id")) { CalendarRow(m, accounts, catalog, account, row) }
             }
-            Btn("連携を追加", "plus", size = Big.S, tag = "caldav-add") { m.layers.dialog("連携を追加") { layer -> AddAccount(m, layer, accounts) } }
+            Plain("連携を追加", "plus", tag = "caldav-add") { m.layers.dialog("連携を追加") { layer -> AddAccount(m, layer, accounts) } }
         }
-        if (accounts.fault.isNotEmpty()) Fault(accounts.fault) { accounts.fault = "" }
+        if (accounts.fault.isNotEmpty()) Txt(accounts.fault, Modifier.testTag("fault"), Size.XS, C.danger)
     }
 }
 
@@ -123,14 +128,14 @@ private fun AccountRow(m: Mobile, accounts: Accounts, account: JSONObject) {
     val at = account.rows("calendars").filter { !it.isNull("synced") }.maxOfOrNull { it.optLong("synced") }
     Tucked(head = {
         Icon(services.firstOrNull { it.name == account.text("service") }?.icon ?: "server", size = rem(1), tint = C.mutedText)
-        Txt(name, Modifier.weight(1f), lines = 2)
+        Txt(name, Modifier.weight(1f), lines = 1)
     }) {
-        if (accounts.busy == id) Quiet("同期中…", lines = 1)
+        if (accounts.busy == id) Quiet("同期中…", size = Size.SM, lines = 1)
         else if (id in accounts.faults) Icon("cloud-alert", size = rem(1), tint = C.danger)
-        else if (at != null) Quiet("${Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).format(clock)} に同期", lines = 1)
-        Row {
-            Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.S, tip = "今すぐ同期", tag = "caldav-sync:$id", enabled = accounts.busy.isEmpty()) { accounts.sync(account) }
-            Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.S, tip = "$name の操作", tag = "caldav-menu:$id", place = { at ->
+        else if (at != null) Quiet("${Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).format(clock)} に同期", size = Size.SM, lines = 1)
+        Line(gap = s(2)) {
+            Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.XS, tip = "今すぐ同期", tag = "caldav-sync:$id", enabled = accounts.busy.isEmpty()) { accounts.sync(account) }
+            Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.XS, tip = "$name の操作", tag = "caldav-menu:$id", place = { at ->
                 m.layers.menu(at, listOf(
                     Choice("一覧を読み直す", "list-restart") { accounts.refresh(account) },
                     Choice("認証情報を変更", "key-round") { m.layers.dialog(name) { layer -> Reenter(m, layer, accounts, account) } },
@@ -152,12 +157,12 @@ private fun CalendarRow(m: Mobile, accounts: Accounts, catalog: JSONObject, acco
     val spaces = catalog.rows("workspaces")
     val taken = catalog.rows("accounts").flatMap { it.rows("calendars") }.map { it.text("workspace") }.toSet() - setOf("", current)
     Tucked(Modifier.padding(start = s(6)), head = {
-        Txt(name, Modifier.weight(1f), lines = 2)
+        Txt(name, Modifier.weight(1f), lines = 1)
         if (row.optBoolean("read")) Icon("lock", Modifier.semantics { contentDescription = "読み取りのみ" }, rem(1), C.mutedText)
     }) {
-        Select(
-            spaces.firstOrNull { it.text("id") == current }?.text("name") ?: "接続しない", Modifier.widthIn(max = u(160)), "caldav-link:$id", "$name のワークスペース",
-            small = true, enabled = accounts.busy.isEmpty(),
+        Plain(
+            spaces.firstOrNull { it.text("id") == current }?.text("name") ?: "接続しない", modifier = Modifier.widthIn(max = u(160)), tag = "caldav-link:$id", tip = "$name のワークスペース",
+            enabled = accounts.busy.isEmpty(), more = true,
         ) { at ->
             m.layers.menu(at, listOf(Choice("接続しない", checked = current.isEmpty()) { accounts.link(account, id, "") }, Choice(kind = "line")) + spaces.filter { it.text("id") !in taken }.map { space ->
                 Choice(space.text("name"), checked = space.text("id") == current) { accounts.link(account, id, space.text("id")) }
@@ -168,7 +173,7 @@ private fun CalendarRow(m: Mobile, accounts: Accounts, catalog: JSONObject, acco
 
 @Composable
 private fun Labelled(name: String, content: @Composable () -> Unit) = Line(Modifier.fillMaxWidth(), s(3)) {
-    Quiet(name, Modifier.width(u(88)), Size.SM)
+    Quiet(name, Modifier.width(u(96)), Size.SM)
     Box(Modifier.weight(1f)) { content() }
 }
 
@@ -192,7 +197,7 @@ private fun Reenter(m: Mobile, layer: Layer, accounts: Accounts, account: JSONOb
     }
     Stack(Modifier.fillMaxWidth(), s(3)) {
         Entry(token, { token = it }, Modifier.fillMaxWidth(), "パスワード・トークン", tag = "caldav-token", secret = true, enabled = !busy, action = ImeAction.Go, done = ::save)
-        if (fault.isNotEmpty()) Fault(fault) { fault = "" }
+        if (fault.isNotEmpty()) Txt(fault, Modifier.testTag("fault"), Size.XS, C.danger)
         Foot {
             Btn("キャンセル", fill = Fill.Ghost, tag = "caldav-cancel", enabled = !busy) { m.layers.close(layer) }
             Btn("保存", fill = Fill.Primary, tag = "caldav-save", enabled = token.isNotEmpty(), busy = busy) { save() }
@@ -201,19 +206,18 @@ private fun Reenter(m: Mobile, layer: Layer, accounts: Accounts, account: JSONOb
 }
 
 @Composable
-private fun AddAccount(m: Mobile, layer: Layer, accounts: Accounts) {
-    var service by remember { mutableStateOf<Service?>(null) }
-    Stack(Modifier.fillMaxWidth(), s(1)) {
-        val chosen = service
-        if (chosen != null) AccountForm(m, layer, accounts, chosen)
-        else for (row in services) {
-            Line(Modifier.fillMaxWidth().heightIn(min = u(40)).press("caldav-pick:${row.id}", row.name, corner = Round.md) { service = row }.padding(horizontal = s(3)), s(3)) {
-                Icon(row.icon, size = rem(1), tint = C.mutedText)
-                Txt(row.name, Modifier.weight(1f))
-                Icon("chevron-right", size = rem(1), tint = C.mutedText)
-            }
-            if (row.id == "caldav") Box(Modifier.fillMaxWidth().height(1.dp).background(C.border))
+private fun AddAccount(m: Mobile, layer: Layer, accounts: Accounts) = Stack(Modifier.fillMaxWidth(), s(1)) {
+    for (row in services) {
+        val choose = {
+            m.layers.close(layer)
+            m.layers.dialog(row.name) { next -> AccountForm(m, next, accounts, row) }
         }
+        Line(Modifier.fillMaxWidth().heightIn(min = u(40)).press("caldav-pick:${row.id}", row.name, corner = Round.md, run = choose).padding(horizontal = s(3)), s(3)) {
+            Icon(row.icon, size = rem(1), tint = C.mutedText)
+            Txt(row.name, Modifier.weight(1f), color = C.secondaryText)
+            Icon("chevron-right", size = rem(1), tint = C.mutedText)
+        }
+        if (row.id == "caldav") Box(Modifier.fillMaxWidth().padding(vertical = s(1)).height(1.dp).background(C.border))
     }
 }
 
@@ -232,13 +236,20 @@ private fun AccountForm(m: Mobile, layer: Layer, accounts: Accounts, service: Se
     var fault by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val pick = rememberLauncherForActivityResult(OpenDocument()) { if (it != null) file = it }
-    val ready = if (syncs) secret.isNotEmpty() && (!service.login || user.isNotEmpty()) && (!(service.server || service.slack) || host.isNotBlank())
-    else if (service.slack) secret.isNotEmpty() && (!listed || host.isNotBlank()) else file != null
     fun way(on: Boolean) = if (on) "同期する" else if (service.slack) "取り込む" else "ファイルから取り込む"
+    fun missing(): String {
+        if (!syncs && !service.slack) return if (file == null) "ファイルを選んでください" else ""
+        if (service.slack && (syncs || listed) && host.isBlank()) return "Slack リストの URL を入れてください"
+        val gaps = listOfNotNull(
+            "サーバー".takeIf { service.server && host.isBlank() }, "ユーザー名".takeIf { service.login && user.isBlank() }, service.secret.takeIf { secret.isBlank() },
+        )
+        return if (gaps.isEmpty()) "" else gaps.joinToString("・") + "を入れてください"
+    }
     fun submit() {
-        if (busy || m.locked || !ready) return
+        if (busy || m.locked) return
+        fault = missing()
+        if (fault.isNotEmpty()) return
         busy = true
-        fault = ""
         scope.launch {
             try {
                 val target = if (service.slack) host.trim() else whole(host)
@@ -255,19 +266,19 @@ private fun AccountForm(m: Mobile, layer: Layer, accounts: Accounts, service: Se
         }
     }
     @Composable fun Pick(value: String, tag: String, tip: String, items: List<Choice>) =
-        Select(value, Modifier.fillMaxWidth(), tag, tip, small = true, enabled = !busy) { at -> m.layers.menu(at, items) }
-    @Composable fun Server(hint: String) = Labelled("サーバー") { Entry(host, { host = it }, Modifier.fillMaxWidth(), hint, "サーバー", "caldav-url", small = true, kind = KeyboardType.Uri) }
-    @Composable fun Listed(tag: String) = Labelled("リスト") { Entry(host, { host = it }, Modifier.fillMaxWidth(), "https://example.slack.com/lists/…", "リスト", tag, small = true, kind = KeyboardType.Uri) }
-    @Composable fun Secret() = Labelled(service.secret) { Entry(secret, { secret = it }, Modifier.fillMaxWidth(), tip = service.secret, tag = "caldav-password", small = true, secret = true) }
+        Plain(value, "chevron-down", tag = tag, tip = tip, enabled = !busy, wide = true) { at -> m.layers.menu(at, items) }
+    @Composable fun Server(hint: String) = Labelled("サーバー") { Entry(host, { host = it }, Modifier.fillMaxWidth(), hint, "サーバー", "caldav-url", kind = KeyboardType.Uri) }
+    @Composable fun Listed(tag: String) = Labelled("リスト") { Entry(host, { host = it }, Modifier.fillMaxWidth(), "https://example.slack.com/lists/…", "リスト", tag, kind = KeyboardType.Uri) }
+    @Composable fun Secret() = Labelled(service.secret) { Entry(secret, { secret = it }, Modifier.fillMaxWidth(), service.secretHint, service.secret, "caldav-password", secret = true) }
     Stack(Modifier.fillMaxWidth(), s(3)) {
         Stack(Modifier.fillMaxWidth()) {
             if (!service.login) Labelled("方法") { Pick(way(syncs), "intake-mode", "方法", listOf(false, true).map { on -> Choice(way(on), checked = on == syncs) { syncs = on } }) }
             if (syncs) {
                 if (service.slack) Listed("caldav-list")
                 if (service.server) Server(service.host)
-                if (service.login) Labelled("ユーザー名") { Entry(user, { user = it }, Modifier.fillMaxWidth(), tip = "ユーザー名", tag = "caldav-user", small = true) }
+                if (service.login) Labelled("ユーザー名") { Entry(user, { user = it }, Modifier.fillMaxWidth(), service.userHint, "ユーザー名", "caldav-user") }
                 Secret()
-                Labelled("説明") { Entry(name, { name = it }, Modifier.fillMaxWidth(), "省略可", "説明", "caldav-name", small = true) }
+                Labelled("説明") { Entry(name, { name = it }, Modifier.fillMaxWidth(), "省略可", "説明", "caldav-name") }
             } else {
                 if (service.slack) {
                     Labelled("種類") {
@@ -283,20 +294,20 @@ private fun AccountForm(m: Mobile, layer: Layer, accounts: Accounts, service: Se
                             context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: uri.lastPathSegment
                         }
                     }
-                    Labelled("ファイル") { Btn(chosen ?: "ファイルを選ぶ", "folder", Modifier.fillMaxWidth(), size = Big.S, tag = "intake-file") { pick.launch(arrayOf("*/*")) } }
+                    Labelled("ファイル") { Plain(chosen ?: "ファイルを選ぶ", "folder", tag = "intake-file", enabled = !busy, wide = true) { pick.launch(arrayOf("*/*")) } }
                     if (service.project) Server("${service.host}（省略可）")
                 }
-                Labelled("取り込み先") {
+                Labelled("取り込む先") {
                     val spaces = accounts.catalog?.rows("workspaces").orEmpty()
-                    Pick(spaces.firstOrNull { it.text("id") == place }?.text("name") ?: "新しいワークスペース", "intake-place", "取り込み先",
+                    Pick(spaces.firstOrNull { it.text("id") == place }?.text("name") ?: "新しいワークスペース", "intake-place", "取り込む先",
                         listOf(Choice("新しいワークスペース", checked = place.isEmpty()) { place = "" }) + spaces.map { row -> Choice(row.text("name"), checked = row.text("id") == place) { place = row.text("id") } })
                 }
             }
         }
-        if (fault.isNotEmpty()) Fault(fault) { fault = "" }
         Foot {
             Btn("キャンセル", fill = Fill.Ghost, tag = "caldav-cancel", enabled = !busy) { m.layers.close(layer) }
-            Btn(if (syncs) "次へ" else "取り込む", fill = Fill.Primary, tag = if (syncs) "caldav-connect" else "intake-import", enabled = ready, busy = busy) { submit() }
+            Btn(if (syncs) "次へ" else "取り込む", fill = Fill.Primary, tag = if (syncs) "caldav-connect" else "intake-import", busy = busy) { submit() }
         }
+        if (fault.isNotEmpty()) Txt(fault, color = C.danger)
     }
 }

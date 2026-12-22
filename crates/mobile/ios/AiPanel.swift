@@ -10,7 +10,7 @@ struct AiSetting: View {
         let served = seat.served()
         switch row.text("look") {
         case "service":
-            Select(served.name, tag: "service", tip: row.text("name"), small: true, wide: true) { rect in
+            Plain(served.name, tag: "service", tip: row.text("name"), wide: true, more: true) { rect in
                 m.layers.popup(rect) { layer in
                     ServicePick(m: m, on: served.id) { id in
                         m.layers.close(layer)
@@ -19,7 +19,7 @@ struct AiSetting: View {
                 }
             }
         case "model":
-            Select(m.modelName(served.own, served.model), tag: "model", tip: row.text("name"), small: true, wide: true) { rect in
+            Plain(m.modelName(served.own, served.model), tag: "model", tip: row.text("name"), wide: true, more: true) { rect in
                 m.layers.popup(rect) { layer in
                     ModelPick(m: m, config: served.own, on: served.model) { id in
                         m.layers.close(layer)
@@ -38,19 +38,53 @@ struct AiSetting: View {
     }
 }
 
+extension Mobile {
+    func steps(_ served: Served) -> [(String, String)] {
+        let told = listed(served.own)?.efforts ?? []
+        if !told.isEmpty { return efforts.filter { $0.0 == "default" || told.contains($0.0) } }
+        return served.row.flag("effort") ? efforts : []
+    }
+}
+
 private struct Depths: View {
     @ObservedObject var m: Mobile
     let seat: Seat
     let served: Served
 
     var body: some View {
-        let told = m.listed(served.own)?.efforts ?? []
-        let rows = told.isEmpty ? efforts : efforts.filter { $0.0 == "default" || told.contains($0.0) }
-        Wrap(gap: s(1), end: true) {
+        let rows = m.steps(served)
+        Wrap(gap: s(1)) {
             ForEach(Array(rows.indices), id: \.self) { index in
-                Chip(rows[index].1, rows[index].0 == served.effort, tag: "effort:\(rows[index].0)") { seat.effort(rows[index].0) }
+                Ticked(rows[index].1, rows[index].0 == served.effort, "effort:\(rows[index].0)") { seat.effort(rows[index].0) }
             }
         }
+    }
+}
+
+struct Ticked: View {
+    private let label: String
+    private let on: Bool
+    private let tag: String
+    private let run: () -> Void
+    @Environment(\.look) private var look
+
+    init(_ label: String, _ on: Bool, _ tag: String, run: @escaping () -> Void) {
+        self.label = label
+        self.on = on
+        self.tag = tag
+        self.run = run
+    }
+
+    var body: some View {
+        let _ = look
+        HStack(spacing: s(1)) {
+            if on { Icon("check", size: s(3), tint: C.primaryText) }
+            Txt(label, size: Size.XS, color: on ? C.primaryText : C.foreground, lines: 1)
+        }
+        .padding(.horizontal, s(2.5) + 1)
+        .frame(minHeight: s(7))
+        .press(tag, base: on ? C.primary : C.background, active: on ? C.primaryPressed : C.pressed, corner: Round.md, on: on, run: run)
+        .overlay(Frame(color: on ? C.primary : C.input, corner: Round.md))
     }
 }
 
@@ -62,7 +96,7 @@ private struct Coordinator: View {
     var body: some View {
         let now = row.text("value")
         Limit(max: CONTROL) {
-            Select(now.isEmpty ? "今のモデル" : m.modelName(served.own, now), tag: "coordinator", tip: row.text("name"), small: true) { rect in
+            Plain(now.isEmpty ? "今のモデル" : m.modelName(served.own, now), tag: "coordinator", tip: row.text("name"), more: true) { rect in
                 m.layers.menu(rect, choices(now))
             }
         }
@@ -95,12 +129,10 @@ private struct CustomSetting: View {
     var body: some View {
         let _ = look
         if removing { asked } else {
-            VStack(alignment: .leading, spacing: s(1)) {
-                Entry(name, hint: "名前", tag: "custom-name", small: true, leave: save, done: save) { name = $0 }
-                HStack(spacing: s(1)) {
-                    Entry(url, hint: "https://", tip: "接続先", tag: "custom-url", small: true, kind: .URL, leave: save, done: save) { url = $0 }
-                    Btn(icon: "trash", fill: .ghost, size: .s, tip: "サービスを削除", tag: "custom-remove") { removing = true }
-                }
+            HStack(spacing: s(1)) {
+                Entry(name, hint: "名前", tag: "custom-name", small: true, leave: save, done: save) { name = $0 }.frame(width: u(140))
+                Entry(url, hint: "https://", tip: "接続先", tag: "custom-url", small: true, kind: .URL, leave: save, done: save) { url = $0 }
+                Btn(icon: "trash", fill: .ghost, size: .s, tip: "サービスを削除", tag: "custom-remove") { removing = true }
             }
         }
     }
@@ -145,7 +177,10 @@ private struct ServerSetting: View {
     }
 
     var body: some View {
-        Entry(url, hint: "https://", tip: tip, tag: "server-url", small: true, kind: .URL, leave: save, done: save) { url = $0 }
+        HStack(spacing: s(1)) {
+            Entry(url, hint: "https://", tip: tip, tag: "server-url", small: true, kind: .URL, leave: save, done: save) { url = $0 }
+            Btn(icon: "refresh-cw", fill: .ghost, size: .s, tip: "モデル一覧を更新", tag: "server-models", busy: m.listed(served.own)?.busy == true) { m.listModels(served.own, again: true) }
+        }
     }
 
     private func save() {
@@ -178,7 +213,7 @@ private struct PlanSetting: View {
                 Btn(icon: "log-out", fill: .ghost, size: .s, tip: "サインアウト", tag: "plan-out") { plan.signOut() }
             }
         } else {
-            Btn("ChatGPT で続ける", size: .s, tag: "plan-in") { plan.signIn() }
+            Plain("ChatGPT で続ける", tag: "plan-in") { _ in plan.signIn() }
         }
     }
 }
@@ -211,7 +246,7 @@ private struct KeySetting: View {
         } else {
             HStack(spacing: s(1)) {
                 Entry(text, hint: served.kind == "api" ? "" : "任意", tip: tip, tag: "key", small: true, secret: true, focus: focus, done: save) { text = $0 }
-                Btn(icon: "check", fill: .primary, size: .s, tip: "API キーを保存", tag: "key-save", enabled: !typed.isEmpty, run: save)
+                Btn(icon: "check", fill: .primary, size: .s, tip: "API キーを保存", tag: "key-save") { if typed.isEmpty { focus.request() } else { save() } }
                 if editing {
                     Btn(icon: "x", fill: .ghost, size: .s, tip: "キャンセル", tag: "key-cancel") {
                         text = ""
@@ -258,8 +293,8 @@ private struct AgentSetting: View {
         VStack(alignment: .leading, spacing: s(2)) {
             if served.kind == "agent" {
                 Wrap(gap: s(1)) {
-                    Chip("端末内", !remote, tag: "agent-local") { turn(false) }
-                    Chip("WebSocket", remote, tag: "agent-remote") { turn(true) }
+                    Ticked("端末内", !remote, "agent-local") { turn(false) }
+                    Ticked("WebSocket", remote, "agent-remote") { turn(true) }
                 }
             }
             if remote { AgentServer(m: m, served: served) } else { program }
@@ -268,7 +303,7 @@ private struct AgentSetting: View {
 
     private var program: some View {
         let name = served.own.endpoint.dropFirst(localAgent.count).split(separator: "/").first.map(String.init) ?? ""
-        return Select(name.isEmpty ? "未選択" : name, tag: "agent-program", tip: "プログラム", icon: "square-terminal", small: true, wide: true) { rect in
+        return Plain(name.isEmpty ? "未選択" : name, "square-terminal", tag: "agent-program", tip: "プログラム", wide: true, more: true) { rect in
             m.run {
                 let rows = try await m.programRows()
                 if rows.isEmpty { m.programs(pick) } else { m.layers.menu(rect, choices(rows, name)) }

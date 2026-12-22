@@ -17,7 +17,7 @@ struct Plugins: View {
                     if catalog.rows("packages").isEmpty { Quiet("プラグインはありません。", size: Size.SM).padding(.horizontal, s(2)) }
                 }
             }
-            if !fault.isEmpty { Fault(fault) { fault = "" } }
+            if !fault.isEmpty { Txt(fault, color: C.danger).accessibilityIdentifier("fault") }
             Wrap {
                 Btn("読み直す", "refresh-cw", tag: "plugins-reload", busy: busy) { work("list", then: { m.say("プラグインを読み直しました") }) }
                 Btn("追加", "plus", tag: "plugin-add", enabled: !busy, more: true, place: { rect in
@@ -32,15 +32,18 @@ struct Plugins: View {
         let name = row.text("name")
         return Tucked {
             Icon("puzzle", size: rem(1), tint: C.mutedText)
-            Txt(name, lines: 2).frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: s(2)) {
+                Txt(name, lines: 1)
+                Quiet(row.text("version"), size: Size.SM, lines: 1).fixedSize()
+            }
+            .wide()
         } tail: {
-            Quiet(row.text("version"), size: Size.SM, lines: 1).fixedSize()
-            HStack(spacing: 0) {
+            HStack(spacing: s(2)) {
                 if !row.rows("fields").isEmpty {
-                    Btn(icon: "sliders-horizontal", fill: .ghost, size: .s, tip: "\(name) の設定", tag: "plugin-settings:\(row.selfID)") { settings(row) }
+                    Btn(icon: "sliders-horizontal", fill: .ghost, size: .xs, tip: "\(name) の設定", tag: "plugin-settings:\(row.selfID)") { settings(row) }
                 }
                 if !row.rows("commands").isEmpty || row.selfID != "bundled" {
-                    Btn(icon: "ellipsis", fill: .ghost, size: .s, tip: "\(name) の操作", tag: "plugin-menu:\(row.selfID)", place: { m.layers.menu($0, choices(row)) })
+                    Btn(icon: "ellipsis", fill: .ghost, size: .xs, tip: "\(name) の操作", tag: "plugin-menu:\(row.selfID)", place: { m.layers.menu($0, choices(row)) })
                 }
             }
             OnOff(row.flag("enabled"), tip: name, tag: "plugin-switch:\(row.selfID)", enabled: !busy) { on in
@@ -68,23 +71,25 @@ struct Plugins: View {
 
     private func approve(_ row: Record) {
         m.layers.dialog("\(row.text("name")) \(row.text("version"))") { layer in
-            if !row.text("description").isEmpty { Txt(row.text("description")) }
-            PluginLines(plugin: row)
-            Quiet(row.text("folder"))
-            Foot {
-                Btn("キャンセル", fill: .ghost, tag: "plugin-approve-cancel") { m.layers.close(layer) }
-                Btn("有効にする", "puzzle", fill: .primary, tag: "plugin-approve") {
-                    m.layers.close(layer)
-                    work("enable", ["id": row.selfID])
+            VStack(alignment: .leading, spacing: s(4)) {
+                if !row.text("description").isEmpty { Txt(row.text("description")) }
+                PluginLines(plugin: row)
+                Txt(row.text("folder"), size: Size.XS, color: C.mutedText, mono: true)
+                Foot {
+                    Btn("キャンセル", fill: .ghost, tag: "plugin-approve-cancel") { m.layers.close(layer) }
+                    Btn("有効にする", "puzzle", fill: .primary, tag: "plugin-approve") {
+                        m.layers.close(layer)
+                        work("enable", ["id": row.selfID])
+                    }
                 }
             }
         }
     }
 
     private func settings(_ row: Record) {
-        m.layers.dialog(row.text("name")) { layer in
-            PluginSettings(m: m, layer: layer, plugin: row) { values in
-                let reply = try await m.send(native("plugin", ["command": "save", "values": ["id": row.selfID, "settings": try encoded(values), "original": try encoded(row.obj("settings"))] as Record]))
+        m.layers.dialog("\(row.text("name")) の設定") { _ in
+            PluginSettings(m: m, plugin: row) { values, old in
+                let reply = try await m.send(native("plugin", ["command": "save", "values": ["id": row.selfID, "settings": try encoded(values), "original": try encoded(old)] as Record]))
                 catalog = reply
                 try await m.load()
             }
@@ -148,7 +153,7 @@ private struct PluginLine: View {
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: s(2)) {
+        HStack(spacing: s(2)) {
             Icon(icon, size: rem(1), tint: C.mutedText)
             Txt(text).frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -177,56 +182,64 @@ private extension Dictionary where Key == String, Value == Any {
 
 private struct PluginSettings: View {
     @ObservedObject var m: Mobile
-    let layer: DialogLayer
     let plugin: Record
-    let save: (Record) async throws -> Void
+    let save: (Record, Record) async throws -> Void
     @State private var values: Record
-    @State private var busy = false
+    @State private var kept: Record
+    @State private var last: Task<Void, Never>?
     @State private var fault = ""
 
-    init(m: Mobile, layer: DialogLayer, plugin: Record, save: @escaping (Record) async throws -> Void) {
+    init(m: Mobile, plugin: Record, save: @escaping (Record, Record) async throws -> Void) {
         self.m = m
-        self.layer = layer
         self.plugin = plugin
         self.save = save
         _values = State(initialValue: plugin.obj("settings"))
+        _kept = State(initialValue: plugin.obj("settings"))
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: s(3)) {
-            ForEach(plugin.rows("fields"), id: \.selfID) { field in
-                let id = field.selfID
-                let name = field.text("name")
-                VStack(alignment: .leading, spacing: s(1)) {
-                    FieldLabel(name)
-                    if field.flag("toggle") {
-                        OnOff(values.flag(id), tip: name, tag: "plugin-field:\(id)") { values[id] = $0 }
-                    } else if !field.strings("options").isEmpty {
-                        Select(values.text(id), tag: "plugin-field:\(id)", tip: name, open: { rect in
-                            m.layers.menu(rect, field.strings("options").map { option in Choice(option, "", option == values.text(id)) { values[id] = option } })
-                        })
-                    } else {
-                        Entry(values.text(id), tip: name, tag: "plugin-field:\(id)") { values[id] = $0 }
+            VStack(spacing: s(2)) {
+                ForEach(plugin.rows("fields"), id: \.selfID) { field in
+                    HStack(spacing: s(3)) {
+                        Txt(field.text("name")).wide()
+                        control(field)
                     }
+                    .frame(minHeight: 32)
                 }
             }
-            if !fault.isEmpty { Fault(fault) { fault = "" } }
-            Foot {
-                Btn("キャンセル", fill: .ghost, tag: "plugin-cancel") { m.layers.close(layer) }
-                Btn("保存", fill: .primary, tag: "plugin-save", busy: busy, run: keep)
-            }
+            if !fault.isEmpty { Txt(fault, color: C.danger) }
         }
     }
 
-    private func keep() {
-        guard !busy else { return }
-        busy = true
-        Task {
-            defer { busy = false }
+    @ViewBuilder private func control(_ field: Record) -> some View {
+        let id = field.selfID
+        let name = field.text("name")
+        if field.flag("toggle") {
+            OnOff(values.flag(id), tip: name, tag: "plugin-field:\(id)") { put(id, $0) }
+        } else if !field.strings("options").isEmpty {
+            Plain(values.text(id), "chevron-down", tag: "plugin-field:\(id)", tip: name) { rect in
+                m.layers.menu(rect, field.strings("options").map { option in Choice(option, "", option == values.text(id)) { put(id, option) } })
+            }
+        } else {
+            Typed(values.text(id), tip: name, tag: "plugin-field:\(id)") { put(id, $0) }.frame(width: 240)
+        }
+    }
+
+    private func put(_ id: String, _ value: Any) {
+        let next = values.with([id: value])
+        let before = last
+        values = next
+        last = Task {
+            await before?.value
             do {
-                try await save(values)
-                m.layers.close(layer)
-            } catch { fault = error.localizedDescription }
+                try await save(next, kept)
+                kept = next
+                fault = ""
+            } catch {
+                values = kept
+                fault = error.localizedDescription
+            }
         }
     }
 }
@@ -257,7 +270,7 @@ private struct PluginRun: View {
             }
             if tool { Entry(args, hint: command.text("input"), tip: "引数", tag: "plugin-args", mono: true, lines: 3) { args = $0 } }
             if !output.isEmpty { Output(output) }
-            if !fault.isEmpty { Fault(fault) { fault = "" } }
+            if !fault.isEmpty { Txt(fault, color: C.danger).accessibilityIdentifier("fault") }
             Foot {
                 if !output.isEmpty { Btn("コピー", "copy", fill: .ghost, tag: "plugin-copy") { m.copy(output, "コピーしました") } }
                 Btn("今回だけ実行", "play", fill: .primary, tag: "plugin-run", enabled: !target.isEmpty || tool && !args.isEmpty, busy: busy, run: run)
@@ -326,20 +339,10 @@ struct Tucked<Head: View, Tail: View>: View {
     @ViewBuilder let tail: () -> Tail
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: s(2)) {
-                head()
-                tail()
-            }
-            .frame(minHeight: u(36))
-            VStack(alignment: .leading, spacing: s(0.5)) {
-                HStack(spacing: s(2)) { head() }
-                HStack(spacing: s(2)) {
-                    Spacer(minLength: 0)
-                    tail()
-                }
-            }
-            .padding(.vertical, s(1))
+        Shared(gap: s(2), least: u(96)) {
+            HStack(spacing: s(2)) { head() }
+            HStack(spacing: s(2)) { tail() }
         }
+        .frame(minHeight: u(36))
     }
 }

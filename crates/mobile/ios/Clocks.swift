@@ -804,12 +804,13 @@ private struct ClockBar<Tools: View>: View {
 
     var body: some View {
         HStack(spacing: s(0.5)) {
-            if let back { Btn(icon: "arrow-left", fill: .ghost, size: .s, tip: "戻る", run: back) }
+            if let back { Btn(icon: "arrow-left", fill: .ghost, size: .xs, tip: "戻る", run: back) }
             Txt(title, size: Size.SM, lines: 1).padding(.horizontal, s(1)).wide()
             tools
         }
         .padding(.horizontal, s(1))
-        .frame(minHeight: u(30))
+        .frame(height: u(30) - 1)
+        .bottomLine()
     }
 }
 
@@ -849,9 +850,9 @@ struct TimerPage: View {
         let _ = look
         VStack(spacing: 0) {
             ClockBar {
-                Btn(icon: "hourglass", fill: .ghost, size: .s, tip: "カウントダウン", tag: "countdown", on: countdown) { send("countdown") }
-                Btn(icon: "timer", fill: .ghost, size: .s, tip: "ストップウォッチ", tag: "stopwatch", on: !countdown) { send("stopwatch") }
-                Btn(icon: "palette", fill: .ghost, size: .s, tip: "表示テーマ", place: { m.pickFace($0, clock, "face") })
+                Btn(icon: "hourglass", fill: .ghost, size: .xs, tip: "カウントダウン", tag: "countdown", on: countdown) { send("countdown") }
+                Btn(icon: "timer", fill: .ghost, size: .xs, tip: "ストップウォッチ", tag: "stopwatch", on: !countdown) { send("stopwatch") }
+                Btn(icon: "palette", fill: .ghost, size: .xs, tip: "表示テーマ", place: { m.pickFace($0, clock, "face") })
             }
             VStack(spacing: s(3)) {
                 if state.has("face") { shown } else { Spacer(minLength: 0) }
@@ -955,8 +956,8 @@ struct PomodoroPage: View {
                 FocusSettings(m: m)
             } else {
                 ClockBar {
-                    Btn(icon: "palette", fill: .ghost, size: .s, tip: "表示テーマ", place: { m.pickFace($0, clock, "focusFace") })
-                    Btn(icon: "settings", fill: .ghost, size: .s, tip: "設定", tag: "pomodoro-settings") { page = "settings" }
+                    Btn(icon: "palette", fill: .ghost, size: .xs, tip: "表示テーマ", place: { m.pickFace($0, clock, "focusFace") })
+                    Btn(icon: "settings", fill: .ghost, size: .xs, tip: "設定", tag: "pomodoro-settings") { page = "settings" }
                 }
                 main
             }
@@ -1084,9 +1085,9 @@ private struct FocusSettings: View {
         let less = max(1, value - (unit == "回" || value <= 5 ? 1 : 5))
         let more = min(most, value + (unit == "回" || value < 5 ? 1 : 5))
         return HStack(spacing: s(1)) {
-            Btn(icon: "minus", fill: .ghost, size: .s, tip: "減らす", tag: "\(name)-down", enabled: value > 1) { put(key, name, less) }
+            Btn(icon: "minus", fill: .ghost, size: .xs, tip: "減らす", tag: "\(name)-down", enabled: value > 1) { put(key, name, less) }
             Txt("\(value) \(unit)", lines: 1, align: .center).frame(width: u(52))
-            Btn(icon: "plus", fill: .ghost, size: .s, tip: "増やす", tag: "\(name)-up", enabled: value < most) { put(key, name, more) }
+            Btn(icon: "plus", fill: .ghost, size: .xs, tip: "増やす", tag: "\(name)-up", enabled: value < most) { put(key, name, more) }
         }
     }
 
@@ -1156,12 +1157,12 @@ private struct MusicRow: View {
 
     private var buttons: some View {
         HStack(spacing: s(1)) {
-            Btn(icon: "skip-back", fill: .ghost, size: .s, tip: "前の曲", tint: C.mutedText) { music.previous() }
+            Btn(icon: "skip-back", fill: .ghost, size: .xs, tip: "前の曲", tint: C.mutedText) { music.previous() }
             Btn(
-                icon: music.title.isEmpty ? "music" : music.playing ? "pause" : "play", fill: .ghost, size: .s,
+                icon: music.title.isEmpty ? "music" : music.playing ? "pause" : "play", fill: .ghost, size: .xs,
                 tip: music.playing ? "再生中の音楽を一時停止" : "再生中の音楽を再生", tag: "music-toggle", tint: C.mutedText
             ) { music.toggle() }
-            Btn(icon: "skip-forward", fill: .ghost, size: .s, tip: "次の曲", tint: C.mutedText) { music.next() }
+            Btn(icon: "skip-forward", fill: .ghost, size: .xs, tip: "次の曲", tint: C.mutedText) { music.next() }
         }
     }
 }

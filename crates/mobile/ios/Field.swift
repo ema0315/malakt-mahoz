@@ -48,13 +48,14 @@ struct FieldLook {
     var action: UIReturnKeyType = .done
     var lines = 1
     var most = 1
+    var least: CGFloat = 0
     var size: CGFloat = Size.SM
     var bold = false
     var align: NSTextAlignment = .natural
     var color: Color? = nil
 
     var font: UIFont { Look.face(rem(size), bold: bold, mono: mono) }
-    var high: CGFloat { rem(size) * 1.618 }
+    var high: CGFloat { most == 1 ? rem(size) * 1.618 : rem(1.25) }
     var gap: CGFloat { max(0, high - font.lineHeight) }
     var ink: UIColor { UIColor(color ?? C.foreground) }
     var plain: Bool { secret || mono || kind != .default }
@@ -76,7 +77,7 @@ struct Entry: View {
     init(
         _ value: String, hint: String = "", tip: String? = nil, tag: String? = nil, icon: String = "", small: Bool = false, clear: Bool = false,
         secret: Bool = false, mono: Bool = false, enabled: Bool = true, focus: Focus? = nil, all: Bool = false, kind: UIKeyboardType = .default,
-        action: UIReturnKeyType = .done, lines: Int = 1, most: Int? = nil, bare: Bool = false, size: CGFloat = Size.SM, bold: Bool = false,
+        action: UIReturnKeyType = .done, lines: Int = 1, most: Int? = nil, high: CGFloat = 0, bare: Bool = false, size: CGFloat = Size.SM, bold: Bool = false,
         align: NSTextAlignment = .natural, color: Color? = nil,
         leave: (() -> Void)? = nil, done: (() -> Void)? = nil, change: @escaping (String) -> Void
     ) {
@@ -85,7 +86,7 @@ struct Entry: View {
         let name = tip ?? hint
         look = FieldLook(
             hint: hint, tip: name, tag: tag ?? name, secret: secret, mono: mono, enabled: enabled, all: all, kind: kind, action: action,
-            lines: lines, most: most ?? (lines > 1 ? Int.max : 1), size: size, bold: bold, align: align, color: color
+            lines: lines, most: most ?? (lines > 1 ? Int.max : 1), least: high, size: size, bold: bold, align: align, color: color
         )
         self.icon = icon
         self.small = small
@@ -166,19 +167,21 @@ private struct FieldFrame: View {
         let single = look.most == 1
         let side: CGFloat = bare ? 0 : rem(small ? 0.5 : 0.625)
         HStack(alignment: single ? .center : .top, spacing: 0) {
-            if !icon.isEmpty { Icon(icon, size: rem(0.875), tint: C.mutedText).padding(.trailing, s(2)) }
+            if !icon.isEmpty { Icon(icon, size: rem(0.875), tint: C.foreground).padding(.trailing, s(1.5)) }
             text(single).padding(.vertical, single || bare ? 0 : s(1.5))
             if clear && !draft.text.isEmpty { RemoveX("\(look.tip) を消す") { change(Draft("")) } }
         }
         .padding(.horizontal, side)
-        .frame(minHeight: bare ? nil : (small ? rem(1.5) : rem(2)))
+        .frame(minHeight: bare ? nil : max(look.least, small ? rem(1.5) : rem(2)), alignment: single ? .center : .top)
         .modifier(Box(bare: bare, lit: lit) { (focus ?? own).request() })
         .opacity(look.enabled ? 1 : 0.5)
     }
 
     private func text(_ single: Bool) -> some View {
         ZStack(alignment: .topLeading) {
-            if draft.text.isEmpty && !look.hint.isEmpty && !single { Txt(look.hint, size: look.size, color: C.mutedText, bold: look.bold, mono: look.mono, lines: 1) }
+            if draft.text.isEmpty && !look.hint.isEmpty && !single {
+                Txt(look.hint, size: look.size, color: C.mutedText, bold: look.bold, mono: look.mono, lines: 1, leading: look.high / rem(look.size))
+            }
             if single {
                 LineInput(draft: draft, look: look, focus: focus ?? own, lit: $lit, leave: leave, done: done, change: change)
             } else {
@@ -197,9 +200,9 @@ private struct FieldFrame: View {
             if bare { content } else {
                 content
                     .background(Touch { _ in run() })
-                    .background(C.background)
+                    .background(C.field)
                     .clipShape(RoundedRectangle(cornerRadius: Round.md, style: .circular))
-                    .overlay(Frame(color: lit ? C.ring : C.input, corner: Round.md, width: lit ? 2 : 1))
+                    .overlay(Frame(color: lit ? C.ring : C.input, corner: Round.md))
             }
         }
     }

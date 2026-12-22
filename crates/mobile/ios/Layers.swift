@@ -39,17 +39,6 @@ final class DialogLayer: Layer {
     }
 }
 
-final class DrawerLayer: Layer {
-    let width: CGFloat
-    let content: (DrawerLayer) -> AnyView
-    override var scrim: Bool { true }
-
-    init(_ width: CGFloat, _ content: @escaping (DrawerLayer) -> AnyView) {
-        self.width = width
-        self.content = content
-    }
-}
-
 struct Notice: Identifiable {
     let id = UUID()
     let text: String
@@ -126,13 +115,6 @@ struct Choice {
         let layer = DialogLayer(title, width, tall, bare, leave) { layer in
             AnyView(VStack(alignment: .leading, spacing: s(3)) { content(layer) })
         }
-        open(layer)
-        return layer
-    }
-
-    @discardableResult
-    func drawer<V: View>(_ width: CGFloat, @ViewBuilder content: @escaping (DrawerLayer) -> V) -> DrawerLayer {
-        let layer = DrawerLayer(width) { AnyView(content($0)) }
         open(layer)
         return layer
     }
@@ -275,28 +257,7 @@ private struct Show: View {
                 .offset(y: menu.shown || Look.still ? 0 : -4)
         } else if let dialog = layer as? DialogLayer {
             Sheetlike(layer: dialog, layers: layers)
-        } else if let drawer = layer as? DrawerLayer {
-            Drawer(layer: drawer)
         }
-    }
-}
-
-private struct Drawer: View {
-    @ObservedObject var layer: DrawerLayer
-    @Environment(\.look) private var look
-
-    var body: some View {
-        let _ = look
-        HStack(spacing: 0) {
-            layer.content(layer)
-                .frame(width: layer.width)
-                .frame(maxHeight: .infinity, alignment: .top)
-                .background(Touch { _ in })
-                .background(C.background.ignoresSafeArea())
-                .accessibilityAddTraits(.isModal)
-            Spacer(minLength: 0)
-        }
-        .offset(x: layer.shown ? 0 : -(layer.width + 60))
     }
 }
 
@@ -327,8 +288,8 @@ private struct Sheetlike: View {
                 }
             }
             .padding(.vertical, s(4))
-            .frame(width: wide)
-            .frame(height: layer.tall ? most : nil, alignment: .top)
+            .frame(width: wide - 2)
+            .frame(height: layer.tall ? most - 2 : nil, alignment: .top)
             .background(Touch { _ in dismissKeyboard() })
             .panel(C.background, C.border, corner)
             .rise(.high, corner)
@@ -368,7 +329,7 @@ struct Hang<Content: View>: View {
 
 struct Anchored: Layout {
     let at: CGRect
-    private let edge: CGFloat = 8
+    private let edge = u(8)
     private let gap: CGFloat = 4
 
     private let over: Bool
@@ -403,22 +364,26 @@ struct Popover<Content: View>: View {
     private let most: CGFloat?
     private let pad: CGFloat
     private let corner: CGFloat
+    private let gap: CGFloat
     private let content: Content
     @Environment(\.look) private var look
 
-    init(width: CGFloat? = nil, most: CGFloat? = nil, pad: CGFloat = s(1), corner: CGFloat = Round.lg, @ViewBuilder content: () -> Content) {
+    init(
+        width: CGFloat? = nil, most: CGFloat? = nil, pad: CGFloat = s(1), corner: CGFloat = Round.lg, gap: CGFloat = 0, @ViewBuilder content: () -> Content
+    ) {
         self.width = width
         self.most = most
         self.pad = pad
         self.corner = corner
+        self.gap = gap
         self.content = content()
     }
 
     var body: some View {
         let _ = look
-        Scroll { VStack(alignment: .leading, spacing: 0) { content }.padding(pad) }
-            .frame(width: width)
-            .frame(maxWidth: most)
+        Scroll { VStack(alignment: .leading, spacing: gap) { content }.padding(pad) }
+            .frame(width: width.map { $0 - 2 })
+            .frame(maxWidth: most.map { $0 - 2 })
             .background(Touch { _ in })
             .panel(C.popover, C.border, corner)
             .rise(.mid, corner)
@@ -431,42 +396,45 @@ struct Choices: View {
     let items: [Choice]
     @Environment(\.layers) private var layers
 
-    private var checks: Bool { items.contains { $0.checked != nil } }
-    private var icons: Bool { items.contains { !$0.icon.isEmpty || $0.face != nil } }
+    private var led: Bool { items.contains { $0.checked == true || !$0.icon.isEmpty } }
 
     private var width: CGFloat {
-        let lead = s(1) * 2 + s(2) * 2 + 2 + (checks ? rem(0.875) + s(2) : 0) + (icons ? rem(1.125) + s(2) : 0)
+        let lead = led ? rem(0.75) + s(1) : 0
         let widest = items.map { item -> CGFloat in
             if item.kind == "line" { return 0 }
-            if item.kind == "heading" { return measure(item.label, Size.XS) - lead + s(1) * 2 + s(2) * 2 + 2 }
-            return measure(item.label, Size.SM) + (item.kind == "main" ? s(3) + s(2) : 0) + (item.menu != nil ? rem(0.75) + s(2) : 0)
+            if item.kind == "heading" { return measure(item.label, Size.XS) }
+            let inside = measure(item.label, Size.SM) + (item.face != nil ? u(20) + s(2) : 0) + (item.kind == "main" ? s(3) + s(2) : 0)
+            return lead + inside + (item.menu != nil ? rem(0.75) + s(1) : 0)
         }.max() ?? 0
-        return min(max(lead + widest, rem(8)), rem(20))
+        return min(max(widest + s(1) * 2 + s(2) * 2 + 2, rem(8)), rem(20))
     }
 
     var body: some View {
-        Popover(width: width, corner: Round.md) {
+        Popover(width: width, corner: Round.md, gap: s(0.5)) {
             ForEach(Array(items.indices), id: \.self) { index in row(items[index]) }
         }
     }
 
     @ViewBuilder private func row(_ item: Choice) -> some View {
-        if item.kind == "line" { Rule().padding(.vertical, 3) }
+        if item.kind == "line" { Rectangle().fill(C.border).frame(height: 2).padding(.vertical, s(0.5)).bleed(s(1)).allowsHitTesting(false) }
         else if item.kind == "heading" { Quiet(item.label).padding(.horizontal, s(2)).padding(.vertical, s(1)) }
         else { option(item) }
     }
 
     private func option(_ item: Choice) -> some View {
         let color = item.danger ? C.danger : C.popoverText
-        return HStack(spacing: s(2)) {
-            if checks { lead(item, color).frame(width: rem(0.875)) }
-            if icons && !led(item) { mark(item, color).frame(width: rem(1.125)) }
-            Txt(item.label, color: color, lines: 1).wide()
-            if item.kind == "main" { MainStar() }
+        return HStack(spacing: s(1)) {
+            if led { lead(item, color).frame(width: rem(0.75)) }
+            HStack(spacing: s(2)) {
+                if let face = item.face { Speaker(face, u(20)) }
+                Txt(item.label, color: color, lines: 1)
+                if item.kind == "main" { MainStar() }
+            }
+            .wide()
             if item.menu != nil { Icon("chevron-right", size: rem(0.75), tint: C.mutedText) }
         }
         .padding(.horizontal, s(2))
-        .frame(minHeight: max(rem(1.625), 38))
+        .frame(minHeight: rem(1.625))
         .press("menu:\(item.label)", label: item.label, active: C.accent, corner: min(8, Round.md), on: item.checked, at: { rect in
             if let menu = item.menu { layers?.menu(rect, menu) } else {
                 layers?.closeMenus()
@@ -475,19 +443,11 @@ struct Choices: View {
         })
     }
 
-    private func led(_ item: Choice) -> Bool { checks && item.checked == nil }
-
     private func lead(_ item: Choice, _ color: Color) -> some View {
         ZStack {
-            if item.checked == true { Icon("check", size: rem(0.875), tint: color) }
-            else if led(item) && !item.icon.isEmpty { Icon(item.icon, size: rem(0.875), tint: item.tint ?? color) }
+            if !item.icon.isEmpty { Icon(item.icon, size: rem(0.75), tint: item.tint ?? color) }
+            else if item.checked == true { Icon("check", size: rem(0.75), tint: color) }
         }
-    }
-
-    @ViewBuilder private func mark(_ item: Choice, _ color: Color) -> some View {
-        if let face = item.face { Speaker(face, rem(1.125)) }
-        else if !item.icon.isEmpty { Icon(item.icon, size: rem(1), tint: item.tint ?? color) }
-        else { Color.clear.frame(height: 1) }
     }
 }
 

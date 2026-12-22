@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import org.json.JSONObject
@@ -19,25 +20,28 @@ private val fields = mapOf(
 )
 
 @Composable
-fun Devices(m: Mobile) {
+fun Devices(m: Mobile, label: @Composable () -> Unit) {
     val sync = m.sync
     val idle = sync.phase.isEmpty() && sync.addresses.isEmpty()
     val profile = remember { m.profile }
     LaunchedEffect(m.profile) { if (m.profile != profile) sync.cancel() }
-    fun start() { sync.endpoint.trim().takeIf { it.isNotEmpty() }?.let { sync.start(it, false) } }
+    val focus = remember { FocusRequester() }
+    fun start() { sync.endpoint.trim().takeIf { it.isNotEmpty() }?.let { sync.start(it, false) } ?: focus.requestFocus() }
     @Composable fun Stop() = Btn("中止", fill = Fill.Ghost, size = Big.S, tag = "peer-stop") { sync.cancel() }
     Stack(Modifier.fillMaxWidth().testTag("devices")) {
-        Select(parts.first { it.first == sync.part }.second, tag = "peer-scope", tip = "同期する範囲", small = true, enabled = idle) { at ->
-            m.layers.menu(at, parts.map { (id, name) -> Choice(name, checked = id == sync.part) { sync.part = id } })
-        }
+        Split(Modifier.fillMaxWidth(), label, {
+            Plain(parts.first { it.first == sync.part }.second, tag = "peer-scope", tip = "同期する範囲", enabled = idle, more = true, soft = true) { at ->
+                m.layers.menu(at, parts.map { (id, name) -> Choice(name, checked = id == sync.part) { sync.part = id } })
+            }
+        }, below = s(1))
         when {
             idle -> Line(Modifier.fillMaxWidth()) {
-                Entry(sync.endpoint, { sync.endpoint = it }, Modifier.weight(1f), tip = "アドレス", tag = "peer-address", small = true, action = ImeAction.Go, done = ::start)
-                Btn("接続", size = Big.S, tag = "peer-connect", enabled = sync.endpoint.isNotBlank()) { start() }
-                Btn("待機", size = Big.S, tag = "peer-listen") { sync.listen() }
+                Entry(sync.endpoint, { sync.endpoint = it }, Modifier.weight(1f), "アドレス", tag = "peer-address", small = true, focus = focus, action = ImeAction.Go, done = ::start)
+                Btn("接続", size = Big.S, tag = "peer-connect") { start() }
+                Plain("待機", tag = "peer-listen") { sync.listen() }
             }
             sync.addresses.isNotEmpty() -> Wrap {
-                for (host in sync.addresses) Btn(host, size = Big.S, tag = "peer-host:$host") { sync.start("$host:0", true) }
+                for (host in sync.addresses) Plain(host, tag = "peer-host:$host") { sync.start("$host:0", true) }
                 Stop()
             }
             sync.phase == "照合コードの確認" -> Wrap {
@@ -71,7 +75,7 @@ fun Devices(m: Mobile) {
 private fun shown(field: String, value: String) = if (value.isEmpty()) "（なし）" else if (field == "status") states[value] ?: value else value
 
 @Composable
-private fun ChangeRow(sync: Sync, index: Int, change: JSONObject) = Wrap {
+private fun ChangeRow(sync: Sync, index: Int, change: JSONObject) = Wrap(gapY = s(1)) {
     val field = change.text("field")
     Stack(gap = s(.5f)) {
         Txt("${change.text("name")} · ${fields[field] ?: field}")

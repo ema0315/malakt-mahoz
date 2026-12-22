@@ -48,19 +48,21 @@ fun BotsEditor(m: Mobile, about: String) {
 private fun BotRow(m: Mobile, bot: JSONObject, first: Boolean, single: Boolean, open: Boolean, fresh: Boolean, turn: () -> Unit) {
     val id = bot.text("id")
     Folding("bot-row:$id", first, open, turn, {
-        Face(bot.with("main" to false), u(24))
-        if (open) Typed(bot.text("name"), Modifier.weight(1f), tip = "bot の名前", tag = "bot-name-input", start = fresh, all = true, must = true) {
+        Face(bot.with("main" to false), u(24), round = false)
+        if (open) Typed(bot.text("name"), Modifier.weight(1f).padding(start = s(1)), tip = "bot の名前", tag = "bot-name-input", small = false, start = fresh, all = true, must = true) {
             m.act("rename_bot", "id" to id, "text" to it)
         }
         else Txt(bot.text("name"), Modifier.weight(1f), lines = 1)
     }, {
         if (bot.optBoolean("main")) Box(Modifier.size(rem(1.25f)).semantics { contentDescription = "メイン" }, contentAlignment = Alignment.Center) { MainStar(rem(.875f)) }
         else if (open) Btn(icon = "star", fill = Fill.Ghost, size = Big.XS, tip = "メインにする", tag = "bot-main:$id", tint = C.mutedText) { m.act("main_bot", "id" to id) }
+        else Spacer(Modifier.size(rem(1.25f)))
+        if (!open && !single) Spacer(Modifier.size(rem(1.25f)))
         if (open && !single) Btn(icon = "trash", fill = Fill.Ghost, size = Big.XS, tip = "削除", tag = "bot-delete:$id") {
             turn()
             m.drop("bot", id, bot.text("name"))
         }
-    }) { BotBody(m, id) }
+    }, 0.dp) { BotBody(m, id) }
 }
 
 @Composable
@@ -82,7 +84,7 @@ private fun BotBody(m: Mobile, id: String) {
     Stack(Modifier.fillMaxWidth(), s(3)) {
         Titled("インストラクション") {
             val row = bot.obj("instructions")
-            Typed(row.text("value"), tip = row.text("name"), tag = "bot-instructions", lines = 6, small = false) { m.put(row, it) }
+            Typed(row.text("value"), Modifier.fillMaxWidth().height(u(140)), "例: 敬語で短く答える。タスクの期限には厳しく", row.text("name"), tag = "bot-instructions", lines = 2, small = false) { m.put(row, it) }
         }
         Titled("アイコン") { Emblem(m, id, bot) }
         Titled("背景") {
@@ -98,7 +100,7 @@ private fun BotBody(m: Mobile, id: String) {
         Titled("AI") { Mind(m, m.talk(id), bot.text("model"), bot.optJSONObject("agent")) }
         Titled("毎日の声かけ") {
             val row = bot.obj("checkIn")
-            MenuFace(row, "bot-check-in") { m.setMenu(it, row.rows("menu")) {} }
+            Central(row.text("text"), tag = "bot-check-in", tip = "${row.text("name")}: ${row.text("text")}") { m.setMenu(it, row.rows("menu")) {} }
         }
         val facts = bot.rows("memories")
         if (facts.isNotEmpty()) Titled("覚えたこと") {
@@ -124,7 +126,7 @@ private fun Emblem(m: Mobile, id: String, bot: JSONObject) {
                 m.iconDialog("「${face.text("name")}」のアイコン", icon.ifEmpty { face.text("icon") }, color, keep)
             }.border(1.dp, C.border, RoundedCornerShape(Round.md)),
             contentAlignment = Alignment.Center,
-        ) { Face(face.with("main" to false), u(56)) }
+        ) { Face(face.with("main" to false), u(56), round = false) }
     }) {
         Wrap(gap = s(1)) {
             Option(color.isEmpty(), "標準", "bot-color:標準", run = { keep(icon, "") }) { Box(Modifier.size(u(24)).clip(CircleShape).background(C.foreground)) }
@@ -238,30 +240,30 @@ private fun Mind(m: Mobile, talk: Talk, kept: String, agent: JSONObject?) {
     val seat = Seat(m, talk, kept)
     val served = seat.served()
     val list = m.listed(served.own)
-    val rows = m.depths(served)
+    val rows = m.steps(served)
     val agentic = served.kind in agents
     LaunchedEffect(served.id) { m.listModels(served.own) }
     Stack(Modifier.fillMaxWidth(), s(1)) {
         Wrap {
-            Btn(served.name, size = Big.S, tip = "サービス", tag = "bot-service", more = true, place = { at ->
+            Plain(served.name, tag = "bot-service", tip = "サービス: ${served.name}", more = true) { at ->
                 m.layers.popup(at) { layer ->
                     ServicePick(m, served.id) {
                         m.layers.close(layer)
                         seat.service(it)
                     }
                 }
-            }) {}
-            Btn(m.modelName(served.own, served.model), size = Big.S, tip = "モデル", tag = "bot-model", more = true, place = { at ->
+            }
+            Plain(m.modelName(served.own, served.model), tag = "bot-model", tip = "モデル: ${m.modelName(served.own, served.model)}", more = true) { at ->
                 m.layers.popup(at) { layer ->
                     ModelPick(m, served.own, served.model) {
                         m.layers.close(layer)
                         seat.model(it)
                     }
                 }
-            }) {}
-            if (rows.isNotEmpty()) Btn(rows.firstOrNull { it.first == served.effort }?.second ?: "標準", size = Big.S, tip = "考える深さ", tag = "bot-effort", more = true, place = { at ->
+            }
+            if (rows.isNotEmpty()) Plain(rows.firstOrNull { it.first == served.effort }?.second ?: "標準", tag = "bot-effort", tip = "考える深さ", more = true) { at ->
                 m.layers.menu(at, rows.map { (id, label) -> Choice(label, checked = id == served.effort) { seat.effort(id) } })
-            }) {}
+            }
             if (agentic) Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.S, tip = "モデル一覧を更新", tag = "bot-models", busy = list?.busy == true) { m.listModels(served.own, true) }
         }
         if (agentic && !list?.fault.isNullOrEmpty()) Txt(list!!.fault, size = Size.XS, color = C.danger)
@@ -288,9 +290,9 @@ private fun PersonRow(m: Mobile, person: JSONObject) {
     val name = person.text("name")
     Line(Modifier.fillMaxWidth()) {
         Box(
-            Modifier.weight(1f).press("person:$id", active = C.muted, corner = Round.md) { m.naming = id }.heightIn(min = u(34)).padding(horizontal = s(2)),
+            Modifier.weight(1f).press("person:$id", active = C.muted, corner = Round.md) { m.naming = id }.heightIn(min = u(34)).padding(horizontal = s(2) + 1.dp),
             contentAlignment = Alignment.CenterStart,
-        ) { Name(m, id, name, Modifier.fillMaxWidth()) { m.act("rename_person", "id" to id, "text" to it) } }
+        ) { Name(m, id, name, Modifier.fillMaxWidth(), Size.BASE) { m.act("rename_person", "id" to id, "text" to it) } }
         if (person.optBoolean("self")) Txt("自分", size = Size.XS, color = C.primary, lines = 1)
         person.optJSONObject("scope")?.let { scope ->
             Btn(icon = scope.text("icon"), fill = Fill.Ghost, size = Big.XS, tip = scope.text("text"), tag = "person-scope:$id", place = { m.setMenu(it, scope.rows("menu")) {} }) {}

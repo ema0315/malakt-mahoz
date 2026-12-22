@@ -60,10 +60,6 @@ class DialogLayer(
     override val scrim get() = 1f
 }
 
-class DrawerLayer(val width: Dp, val content: @Composable (DrawerLayer) -> Unit) : Layer() {
-    override val scrim get() = 1f
-}
-
 class Notice(val text: String, val danger: Boolean, val undo: (() -> Unit)?)
 class Tip(val text: String, val at: Rect)
 
@@ -110,8 +106,6 @@ class Layers(private val scope: CoroutineScope) {
         leave: () -> Boolean = { true },
         content: @Composable ColumnScope.(DialogLayer) -> Unit,
     ) = open(DialogLayer(title, width, tall, bare, leave, content), 200)
-
-    fun drawer(width: Dp, content: @Composable (DrawerLayer) -> Unit) = open(DrawerLayer(width, content), 200)
 
     fun close(layer: Layer) {
         if (layer.leaving) return
@@ -210,10 +204,6 @@ private fun Show(layer: Layer, layers: Layers, covered: Boolean) {
                 Box(Modifier.pointerInput(Unit) { detectTapGestures { } }) { layer.content(layer) }
             }
             is DialogLayer -> Frame(layer, at) { layers.close(layer) }
-            is DrawerLayer -> Box(
-                Modifier.fillMaxHeight().width(layer.width).graphicsLayer { translationX = (at - 1f) * size.width }
-                    .background(C.background).pointerInput(Unit) { detectTapGestures { } },
-            ) { layer.content(layer) }
         }
     }
 }
@@ -248,7 +238,7 @@ private fun BoxScope.Frame(layer: DialogLayer, at: Float, close: () -> Unit) {
 
 @Composable
 fun Anchored(at: Rect, modifier: Modifier = Modifier, over: Boolean = false, content: @Composable () -> Unit) = Layout(content, modifier.fillMaxSize()) { items, limits ->
-    val edge = 8.dp.roundToPx()
+    val edge = u(8).roundToPx()
     val gap = 4.dp.roundToPx()
     val wide = limits.maxWidth
     val high = limits.maxHeight
@@ -270,25 +260,24 @@ fun Anchored(at: Rect, modifier: Modifier = Modifier, over: Boolean = false, con
 }
 
 @Composable
-fun Popover(modifier: Modifier = Modifier, pad: Dp = s(1), corner: Dp = Round.lg, content: @Composable ColumnScope.() -> Unit) {
+fun Popover(modifier: Modifier = Modifier, pad: Dp = s(1), corner: Dp = Round.lg, gap: Dp = 0.dp, content: @Composable ColumnScope.() -> Unit) {
     val scroll = rememberScrollState()
     Column(
         modifier.rise(Rise.Mid, corner).panel(C.popover, C.border, corner).fadingBar(scroll).verticalScroll(scroll).padding(pad),
-        content = content,
+        Arrangement.spacedBy(gap), content = content,
     )
 }
 
 @Composable
 fun Choices(items: List<Choice>, layer: MenuLayer) {
     val layers = LocalLayers.current
-    val checks = items.any { it.checked != null }
-    val icons = items.any { it.icon.isNotEmpty() || it.face != null }
-    Popover(Modifier.width(IntrinsicSize.Max).widthIn(rem(8), rem(20)), corner = Round.md) {
+    val led = items.any { it.checked == true || it.icon.isNotEmpty() }
+    Popover(Modifier.width(IntrinsicSize.Max).widthIn(rem(8), rem(20)), corner = Round.md, gap = s(.5f)) {
         for ((index, item) in items.withIndex()) key(index) {
             when (item.kind) {
-                "line" -> Box(Modifier.fillMaxWidth().padding(vertical = 3.dp).height(1.dp).background(C.border))
+                "line" -> Box(Modifier.fillMaxWidth().bleed(s(1)).padding(vertical = s(.5f)).height(2.dp).background(C.border))
                 "heading" -> Quiet(item.label, Modifier.padding(horizontal = s(2), vertical = s(1)))
-                else -> Option(item, checks, icons) { bounds ->
+                else -> Option(item, led) { bounds ->
                     if (item.menu != null) layers.menu(bounds, item.menu)
                     else {
                         layers.closeMenus()
@@ -301,25 +290,23 @@ fun Choices(items: List<Choice>, layer: MenuLayer) {
 }
 
 @Composable
-private fun Option(item: Choice, checks: Boolean, icons: Boolean, run: (Rect) -> Unit) {
+private fun Option(item: Choice, led: Boolean, run: (Rect) -> Unit) {
     var bounds by remember { mutableStateOf(Rect.Zero) }
     val color = if (item.danger) C.danger else C.popoverText
     Row(
         Modifier.fillMaxWidth().keep { bounds = it }.press("menu:${item.label}", active = C.accent, corner = minOf(8.dp, Round.md)) { run(bounds) }
-            .heightIn(min = maxOf(rem(1.625f), 38.dp)).padding(horizontal = s(2)),
-        Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
+            .heightIn(min = rem(1.625f)).padding(horizontal = s(2)),
+        Arrangement.spacedBy(s(1)), Alignment.CenterVertically,
     ) {
-        val led = checks && item.checked == null
-        if (checks) Box(Modifier.width(rem(.875f))) {
-            if (item.checked == true) Icon("check", size = rem(.875f), tint = color)
-            else if (led && item.icon.isNotEmpty()) Icon(item.icon, size = rem(.875f), tint = item.tint ?: color)
+        if (led) Box(Modifier.width(rem(.75f)), contentAlignment = Alignment.Center) {
+            if (item.icon.isNotEmpty()) Icon(item.icon, size = rem(.75f), tint = item.tint ?: color)
+            else if (item.checked == true) Icon("check", size = rem(.75f), tint = color)
         }
-        if (icons && !led) Box(Modifier.width(rem(1.125f)), contentAlignment = Alignment.Center) {
-            if (item.face != null) Speaker(item.face, rem(1.125f))
-            else if (item.icon.isNotEmpty()) Icon(item.icon, size = rem(1), tint = item.tint ?: color)
+        Line(Modifier.weight(1f)) {
+            if (item.face != null) Speaker(item.face, u(20))
+            Txt(item.label, Modifier.weight(1f, fill = false), color = color, lines = 1)
+            if (item.kind == "main") MainStar()
         }
-        Txt(item.label, Modifier.weight(1f), color = color, lines = 1)
-        if (item.kind == "main") MainStar()
         if (item.menu != null) Icon("chevron-right", size = rem(.75f), tint = C.mutedText)
     }
 }

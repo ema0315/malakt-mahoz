@@ -57,11 +57,11 @@ struct AccessKeys: View {
         return KeyDetail("アクセスキー", tag: "key-back", back: { open = "" }) {
             if let issued, issued.id == id { Issued(m: m, secret: issued.secret) { self.issued = nil } }
         } lines: {
-            KeyLine("名前", first: true) { Txt(name) }
-            KeyLine("キー") { Txt(key.text("masked"), mono: true, lines: 1) }
-            KeyLine("権限") { Txt(ability(key.flag("read_only"))) }
+            KeyLine("名前", first: true) { Txt(name).padding(.top, s(1)) }
+            KeyLine("キー") { Txt(key.text("masked"), mono: true, lines: 1).padding(.top, s(1)) }
+            KeyLine("権限") { Txt(ability(key.flag("read_only"))).padding(.top, s(1)) }
         } foot: {
-            Btn("ローテート", "refresh-cw", size: .s, tag: "key-rotate") {
+            Plain("ローテート", "refresh-cw", tag: "key-rotate") { _ in
                 m.layers.confirm("「\(name)」のローテート", "新しいキーを発行します。今のキーは使えなくなります。", "発行") {
                     m.access("rotate", ["id": id]) { issued = (id, $0.text("secret")) }
                 }
@@ -108,7 +108,7 @@ private struct NewKey: View {
                 Btn("発行", fill: .primary, size: .s, tag: "key-issue", enabled: !given.isEmpty, run: issue)
             }
         }
-        .padding(s(3))
+        .padding(s(3) + 1)
         .overlay(Frame(color: C.border, corner: Round.md))
         .onAppear { focus.request() }
     }
@@ -191,7 +191,7 @@ private struct KeyRow: View {
             .wide()
             Icon("chevron-right", size: s(4), tint: C.mutedText)
         }
-        .padding(.horizontal, s(3)).padding(.vertical, s(2))
+        .padding(.horizontal, s(3) + 1).padding(.vertical, s(2) + 1)
         .frame(minHeight: u(52))
         .press(tag, label: ([title] + facts).joined(separator: " "), active: C.muted, corner: Round.md, run: run)
         .overlay(Frame(color: C.border, corner: Round.md))
@@ -222,7 +222,7 @@ private struct KeyDetail<Top: View, Lines: View, Bottom: View>: View {
             Btn(name, "chevron-left", fill: .ghost, size: .s, tip: "一覧に戻る", tag: tag, run: back)
             top
             VStack(alignment: .leading, spacing: 0) { lines }
-                .padding(.horizontal, s(3))
+                .padding(.horizontal, s(3)).padding(1)
                 .overlay(Frame(color: C.border, corner: Round.md))
             Wrap(gap: s(1.5)) { foot }
         }
@@ -243,9 +243,13 @@ private struct KeyLine<Content: View>: View {
 
     var body: some View {
         let _ = look
-        Lined(name) { content.padding(.top, s(0.5)) }
-            .padding(.vertical, s(2.5))
-            .overlay(alignment: .top) { if !first { Rule(color: C.border.opacity(0.6)) } }
+        Beside(lead: u(96), gap: s(3), least: u(100)) {
+            Quiet(name, size: Size.SM).padding(.top, s(1))
+            ZStack(alignment: .topLeading) { content }
+        }
+        .padding(.vertical, s(2.5))
+        .padding(.top, first ? 0 : 1)
+        .overlay(alignment: .top) { if !first { Rule(color: C.border.opacity(0.6)) } }
     }
 }
 
@@ -265,9 +269,9 @@ private struct Issued: View {
             }
             Txt(secret, mono: true).textSelection(.enabled).accessibilityIdentifier("key-secret")
             Wrap(gap: s(1.5)) {
-                Btn("キーをコピー", "copy", size: .s, tag: "key-copy") { m.copy(secret, "アクセスキーをコピーしました。") }
+                Plain("キーをコピー", "copy", tag: "key-copy") { _ in m.copy(secret, "アクセスキーをコピーしました。") }
                 if !url.isEmpty {
-                    Btn("MCP の設定（JSON）", "braces", size: .s, tag: "key-config") { m.copy(clientText(url, secret), "MCP の設定をコピーしました。") }
+                    Plain("MCP の設定（JSON）", "braces", tag: "key-config") { _ in m.copy(clientText(url, secret), "MCP の設定をコピーしました。") }
                 }
             }
         }
@@ -277,8 +281,9 @@ private struct Issued: View {
     }
 }
 
-struct HttpSetting: View {
+struct HttpSetting<Label: View>: View {
     @ObservedObject var m: Mobile
+    @ViewBuilder let label: () -> Label
     @State private var state: Record?
     @State private var fixed = false
     @State private var port = ""
@@ -309,11 +314,14 @@ struct HttpSetting: View {
     var body: some View {
         let _ = look
         VStack(alignment: .leading, spacing: s(2)) {
+            HStack(spacing: s(4)) {
+                label().wide()
+                if running { Plain("停止する", "square", tag: "http-stop", enabled: !busy) { _ in call("stop") } }
+                else { Plain("起動する", "play", tag: "http-start", enabled: ready && !busy) { _ in call("start") } }
+            }
             HStack(spacing: s(2)) {
                 Circle().fill(running ? C.success : C.mutedText).frame(width: s(2), height: s(2))
-                Txt(running ? "受付中" : "停止中", color: running ? nil : C.mutedText, lines: 1).wide().accessibilityIdentifier("http-state")
-                if running { Btn("停止する", "square", size: .s, tag: "http-stop", busy: busy) { call("stop") } }
-                else { Btn("起動する", "play", size: .s, tag: "http-start", enabled: ready, busy: busy) { call("start") } }
+                Txt(running ? "受付中" : "停止中", color: running ? nil : C.mutedText, lines: 1).accessibilityIdentifier("http-state")
             }
             if running { address }
             place
@@ -336,17 +344,16 @@ struct HttpSetting: View {
     }
 
     private var place: some View {
-        Lined("ポート") {
-            VStack(alignment: .leading, spacing: s(2)) {
-                Wrap(gap: s(1.5)) {
-                    Pill("自動", !fixed, enabled: !running) { fixed = false }
-                    Pill("固定", fixed, enabled: !running) { fixed = true }
-                }
-                if fixed && !running {
-                    Entry(port, tip: "ポート", tag: "http-port", small: true, mono: true, kind: .numberPad) { port = String($0.filter(\.isNumber).prefix(5)) }
-                        .frame(maxWidth: u(120))
-                } else { Quiet(fixed ? port : "\(port)（空きポートを自動で選択）", size: Size.SM) }
+        Wrap(gap: s(3)) {
+            Quiet("ポート", size: Size.SM).frame(width: u(96), alignment: .leading)
+            HStack(spacing: s(1.5)) {
+                Pill("自動", !fixed, enabled: !running) { fixed = false }
+                Pill("固定", fixed, enabled: !running) { fixed = true }
             }
+            if fixed && !running {
+                Entry(port, tip: "ポート", tag: "http-port", small: true, mono: true, kind: .numberPad) { port = String($0.filter(\.isNumber).prefix(5)) }
+                    .frame(width: u(120))
+            } else { Quiet(fixed ? port : "\(port)（空きポートを自動で選択）", size: Size.SM) }
         }
     }
 

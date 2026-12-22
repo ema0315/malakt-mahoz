@@ -70,8 +70,8 @@ struct Lined<Content: View>: View {
 
     var body: some View {
         let _ = look
-        Beside(lead: u(88), gap: s(2), least: u(150)) {
-            Quiet(name, size: Size.SM).padding(.top, s(0.5))
+        Beside(lead: u(88), gap: s(2), least: u(100)) {
+            Quiet(name, size: Size.SM).padding(.top, s(1))
             ZStack(alignment: .topLeading) { content }
         }
     }
@@ -89,13 +89,14 @@ struct Typed: View {
     private let focus: Focus?
     private let all: Bool
     private let must: Bool
+    private let high: CGFloat?
     private let put: (String) -> Void
     @State private var text: String
     @State private var loaded: String
 
     init(
         _ value: String, hint: String = "", tip: String, tag: String, lines: Int = 1, small: Bool = true, mono: Bool = false,
-        kind: UIKeyboardType = .default, focus: Focus? = nil, all: Bool = false, must: Bool = false, put: @escaping (String) -> Void
+        kind: UIKeyboardType = .default, focus: Focus? = nil, all: Bool = false, must: Bool = false, high: CGFloat? = nil, put: @escaping (String) -> Void
     ) {
         self.value = value
         self.hint = hint
@@ -108,6 +109,7 @@ struct Typed: View {
         self.focus = focus
         self.all = all
         self.must = must
+        self.high = high
         self.put = put
         _text = State(initialValue: value)
         _loaded = State(initialValue: value)
@@ -122,8 +124,8 @@ struct Typed: View {
 
     private var entry: some View {
         Entry(
-            text, hint: hint, tip: tip, tag: tag, small: small, mono: mono, focus: focus, all: all, kind: kind, lines: lines, leave: save,
-            done: lines > 1 ? nil : { dismissKeyboard() }
+            text, hint: hint, tip: tip, tag: tag, small: small, mono: mono, focus: focus, all: all, kind: kind, lines: lines,
+            most: high.map { Int(($0 - s(3)) / rem(1.25)) }, high: high ?? 0, leave: save, done: lines > 1 ? nil : { dismissKeyboard() }
         ) { text = $0 }
     }
 
@@ -190,6 +192,7 @@ struct Folding<Head: View, Trail: View, Inside: View>: View {
     private let tag: String
     private let first: Bool
     private let open: Bool
+    private let top: CGFloat
     private let turn: () -> Void
     private let head: Head
     private let trail: Trail
@@ -197,12 +200,13 @@ struct Folding<Head: View, Trail: View, Inside: View>: View {
     @Environment(\.look) private var look
 
     init(
-        _ tag: String, first: Bool, open: Bool, turn: @escaping () -> Void, @ViewBuilder head: () -> Head, @ViewBuilder trail: () -> Trail,
+        _ tag: String, first: Bool, open: Bool, top: CGFloat = s(1), turn: @escaping () -> Void, @ViewBuilder head: () -> Head, @ViewBuilder trail: () -> Trail,
         @ViewBuilder inside: () -> Inside
     ) {
         self.tag = tag
         self.first = first
         self.open = open
+        self.top = top
         self.turn = turn
         self.head = head()
         self.trail = trail()
@@ -212,7 +216,7 @@ struct Folding<Head: View, Trail: View, Inside: View>: View {
     var body: some View {
         let _ = look
         VStack(alignment: .leading, spacing: 0) {
-            Shared(gap: s(2), least: open ? u(150) : u(84)) {
+            Shared(gap: s(1), least: u(60)) {
                 HStack(spacing: s(2)) {
                     Fold(open)
                     head
@@ -225,8 +229,9 @@ struct Folding<Head: View, Trail: View, Inside: View>: View {
                 dismissKeyboard()
                 turn()
             }
-            if open { inside.wide().padding(EdgeInsets(top: s(1), leading: s(3), bottom: s(3), trailing: s(3))) }
+            if open { inside.wide().padding(EdgeInsets(top: top, leading: s(3), bottom: s(3), trailing: s(3))) }
         }
+        .padding(.top, first ? 0 : 1)
         .background(open ? C.accent.opacity(0.4) : Color.clear)
         .overlay(alignment: .top) { if !first { Rule() } }
     }
@@ -264,13 +269,11 @@ struct Automation: View {
         let chosen = shown.obj("scope")
         return HStack(spacing: s(1)) {
             if picker && !chosen.isEmpty {
-                Limit(max: CONTROL) {
-                    Select(chosen.text("name"), tag: "\(kind)-scope", tip: "ワークスペース", wide: true) { rect in
-                        m.setMenu(rect, chosen.rows("menu")) { next in
-                            dismissKeyboard()
-                            open = ""
-                            scope = next.text("scope")
-                        }
+                Central(chosen.text("name"), tag: "\(kind)-scope", tip: "ワークスペース", wide: true) { rect in
+                    m.setMenu(rect, chosen.rows("menu")) { next in
+                        dismissKeyboard()
+                        open = ""
+                        scope = next.text("scope")
                     }
                 }
             }
@@ -318,6 +321,7 @@ private struct Lost: View {
         }
         .padding(.horizontal, s(3))
         .frame(minHeight: u(36))
+        .padding(.top, first ? 0 : 1)
         .overlay(alignment: .top) { if !first { Rule() } }
     }
 }
@@ -338,12 +342,13 @@ private struct AutoRow: View {
 
     var body: some View {
         let _ = look
-        Folding("\(kind):\(id)", first: first, open: open, turn: turn) {
+        Folding("\(kind):\(id)", first: first, open: open, top: kind == "rule" ? 0 : s(1), turn: turn) {
             head
         } trail: {
             state
             if row.flag("run") { run }
             if open { Btn(icon: "trash", fill: .ghost, size: .xs, tip: "削除", tag: "\(kind)-delete:\(id)") { m.drop(kind, id, row.text("name")) } }
+            else { Color.clear.frame(width: rem(1.25), height: rem(1.25)) }
         } inside: {
             VStack(alignment: .leading, spacing: s(2)) {
                 ForEach(row.rows("fields"), id: \.selfID) { field in AutoField(m: m, row: field, tag: "\(kind)-\(field.selfID)", tall: kind == "rule") }
@@ -353,12 +358,12 @@ private struct AutoRow: View {
 
     @ViewBuilder private var head: some View {
         if open {
-            Typed(row.text("name"), tip: row.text("tip"), tag: "\(kind)-name", focus: focus, all: true, must: true) { next in
+            Typed(row.text("name"), tip: row.text("tip"), tag: "\(kind)-name", small: false, focus: focus, all: true, must: true) { next in
                 m.act("put", ["kind": kind, "id": id, "key": "name", "value": next])
             }
-            .padding(.leading, u(-8))
+            .padding(.leading, u(-8)).padding(.trailing, s(1))
         } else {
-            VStack(alignment: .leading, spacing: 0) {
+            Wrap(gap: s(2), gapY: 0) {
                 Txt(row.text("name"), color: on ? nil : C.mutedText, lines: 1)
                 if !row.text("note").isEmpty { Quiet(row.text("note"), lines: 1) }
             }
@@ -404,7 +409,7 @@ struct AutoField: View {
         case "menu": menu
         case "text": Typed(row.text("value"), hint: row.text("hint"), tip: row.text("name"), tag: tag) { m.put(row, $0) }
         case "area":
-            Typed(row.text("value"), hint: row.text("hint"), tip: row.text("name"), tag: tag, lines: tall ? 5 : 3) { m.put(row, $0) }
+            Typed(row.text("value"), hint: row.text("hint"), tip: row.text("name"), tag: tag, lines: tall ? 2 : 3, small: !tall, high: tall ? u(120) : nil) { m.put(row, $0) }
         case "urls": Added(m: m, row: row, tag: tag, most: u(220)) { urls }
         case "tags": Added(m: m, row: row, tag: tag, most: u(168)) { tags }
         case "files": Kept(m: m, row: row, tag: tag)
@@ -441,7 +446,7 @@ struct AutoField: View {
                     Txt(url.text("text"), lines: 1)
                     RemoveX("URL を外す", tag: "\(tag)-remove:\(url.selfID)") { drop(url.selfID) }
                 }
-                .padding(.leading, s(2)).padding(.trailing, s(0.5))
+                .padding(.leading, s(2)).padding(.trailing, s(0.5)).padding(.vertical, s(0.5))
                 .panel(C.background, C.border, Round.md)
             }
         }
@@ -454,7 +459,7 @@ struct AutoField: View {
                 Txt(label.text("text"), color: C.secondaryText, lines: 1)
                 RemoveX("ラベル「\(label.text("text"))」を外す", tag: "\(tag)-remove:\(label.selfID)") { drop(label.selfID) }
             }
-            .padding(.leading, s(2.5)).padding(.trailing, s(0.5))
+            .padding(.leading, s(2.5)).padding(.trailing, s(0.5)).padding(.vertical, s(0.5))
             .background(Capsule(style: .circular).fill(C.secondary))
         }
         if let reset = row.maybe("reset") {
@@ -494,11 +499,10 @@ struct MenuFace: View {
             Txt(row.text("text"), lines: 1, leading: 1.25)
             Icon("chevron-down", size: rem(0.875), tint: C.mutedText)
         }
-        .padding(.horizontal, s(2))
+        .padding(.horizontal, s(2) + 1)
         .frame(minHeight: rem(1.5))
         .press(tag, label: "\(row.text("name")): \(row.text("text"))", base: C.background, active: C.pressed, corner: Round.md, at: place)
-        .overlay(Frame(color: C.border, corner: Round.md))
-        .rise(.low, Round.md, Look.scene.isEmpty)
+        .overlay(Frame(color: C.input, corner: Round.md))
     }
 }
 

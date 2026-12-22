@@ -132,6 +132,7 @@ struct Caught: View {
         }
         .padding(.leading, s(3)).padding(.trailing, s(1)).padding(.vertical, s(1.5))
         .press("caught:\(id)", label: "\(row.text("app")) \(row.text("title"))", active: C.muted) { m.answerNotice(id) }
+        .padding(.top, first ? 0 : 1)
         .overlay(alignment: .top) { if !first { Rule() } }
     }
 }

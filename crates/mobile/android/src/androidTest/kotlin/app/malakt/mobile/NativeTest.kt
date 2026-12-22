@@ -189,7 +189,7 @@ open class NativeTest {
             window.go(Place("list", "all"))
             window.ask("all", json("q" to "吾輩"))
             window.terminal.pane.fill("tasks")
-            addWindow(Place("artifacts"))
+            addWindow(Place("timer"))
         }
         ui.onNodeWithTag("tab:0").performTouchInput { longClick() }
         tap("menu:名前を変更")
@@ -204,7 +204,7 @@ open class NativeTest {
         capture("tabs")
         ui.runOnUiThread {
             val again = Mobile(app)
-            assertEquals(listOf("artifacts", "list"), again.windows.map { it.place.kind })
+            assertEquals(listOf("timer", "list"), again.windows.map { it.place.kind })
             assertEquals(0, again.active)
             val list = again.windows[1]
             assertEquals("k7vq2m", list.name)
@@ -215,6 +215,17 @@ open class NativeTest {
         tap("tab-close:0")
         assertEquals(Place("list", "all"), m.window.place)
         ui.onAllNodesWithText(CAT).onFirst().assertExists()
+    }
+
+    @Test fun theSearchFieldNarrowsTheList() {
+        write(CAT)
+        write(NAMELESS)
+        on { window.go(Place("list", "all")) }
+        type("list-search", "吾輩")
+        until { ui.onAllNodesWithText(NAMELESS, useUnmergedTree = true).fetchSemanticsNodes().isEmpty() }
+        ui.onAllNodesWithText(CAT, useUnmergedTree = true).onFirst().assertExists()
+        assertEquals("吾輩", m.window.query("all").text("q"))
+        capture("search")
     }
 
     @Test fun aPartOfTheDescriptionGetsAComment() {
@@ -375,20 +386,26 @@ open class NativeTest {
     }
 
     @Test fun anArtifactKeepsItsTextAndIsShownAsAPage() {
-        on { window.go(Place("artifacts")) }
+        tap("メニュー")
+        tap("アーティファクト")
         tap("add-artifact")
         tap("menu:Markdown")
         type("artifact-title", NAMELESS)
         type("artifact-body", "# $CAT")
         ui.activityRule.scenario.recreate()
         ready()
+        tap("dialog-close")
+        val id = ask(screen("artifacts")).rows("rows").single().text("id")
+        capture("artifacts")
+        tap("edit:$id")
         await("artifact-body")
         ui.onNodeWithTag("artifact-title").assertTextContains(NAMELESS)
         ui.onNodeWithTag("artifact-body").assertTextContains("# $CAT")
         capture("artifact-edit")
-        tap("save-artifact")
+        tap("open-artifact")
         await("artifact-view")
-        val saved = ask(native("edit", "kind" to "artifact", "id" to m.window.place.id)).obj("values")
+        assertEquals(Place("artifact", id), m.window.place)
+        val saved = ask(native("edit", "kind" to "artifact", "id" to id)).obj("values")
         assertEquals(NAMELESS, saved.text("title"))
         assertEquals("# $CAT", saved.text("body"))
         expectPage(CAT)
