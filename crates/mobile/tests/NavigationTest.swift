@@ -424,6 +424,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         func page() -> WKWebView? { views(window).compactMap { $0 as? WKWebView }.last { $0.accessibilityIdentifier == "artifact-view" } }
         await wait("preview", 150) { page().map { !$0.isLoading && $0.title == first } ?? false }
         await capture("artifact")
+        check(page().map { $0.convert($0.bounds, to: nil).maxY } == window.bounds.maxY, "page down to the edge")
         let found = try? await page()?.find(second, configuration: WKFindConfiguration())
         check(found?.matchFound == true, "text of the preview")
     }

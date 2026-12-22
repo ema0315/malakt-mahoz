@@ -1,6 +1,8 @@
 package app.malakt.mobile
 
+import android.content.Context
 import android.graphics.Paint
+import android.view.ContextThemeWrapper
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -16,6 +18,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -140,6 +143,15 @@ fun Modifier.rise(level: Rise, corner: Dp): Modifier = drawBehind {
 }
 
 private fun CornerRadiusOf(radius: Float) = androidx.compose.ui.geometry.CornerRadius(radius, radius)
+
+fun Modifier.foot(): Modifier = composed { windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)) }
+
+fun Modifier.clearOfKeys(): Modifier = composed { windowInsetsPadding(WindowInsets.ime.union(WindowInsets.tappableElement).only(WindowInsetsSides.Bottom)) }
+
+fun LazyListScope.foot() = item("foot") { Spacer(Modifier.foot()) }
+
+fun Context.toned(dark: Boolean): Context =
+    ContextThemeWrapper(this, if (dark) android.R.style.Theme_Material_NoActionBar else android.R.style.Theme_Material_Light_NoActionBar)
 
 fun Modifier.edge(width: Dp, color: Color, shape: Shape): Modifier = border(width, color, shape).padding(width)
 

@@ -145,19 +145,22 @@ private struct Listing<Content: View>: View {
     var body: some View {
         let _ = look
         GeometryReader { room in
+            let foot = room.safeAreaInsets.bottom
+            let high = room.size.height + foot
             ZStack(alignment: .topLeading) {
                 if open {
                     Color.black.opacity(0.3).tap("chats-shade", label: "閉じる", run: close).transition(.opacity)
                     content()
                         .padding(.trailing, 1)
-                        .frame(width: min(u(260), room.size.width * 0.86), height: room.size.height, alignment: .top)
+                        .padding(.bottom, foot)
+                        .frame(width: min(u(260), room.size.width * 0.86), height: high, alignment: .top)
                         .background(C.background)
                         .overlay(alignment: .trailing) { C.border.frame(width: 1).allowsHitTesting(false) }
                         .rise(.high, 0)
                         .transition(.move(edge: .leading))
                 }
             }
-            .frame(width: room.size.width, height: room.size.height, alignment: .topLeading)
+            .frame(width: room.size.width, height: high, alignment: .topLeading)
             .clipped()
             .animation(quint(0.2), value: open)
         }
