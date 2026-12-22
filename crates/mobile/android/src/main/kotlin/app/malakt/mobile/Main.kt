@@ -3,6 +3,7 @@ package app.malakt.mobile
 import android.app.KeyguardManager
 import android.os.Bundle
 import android.view.KeyEvent
+import android.view.View
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -74,6 +75,11 @@ class Main : ComponentActivity() {
             }
             App(client)
         }
+        reachEdges()
+    }
+
+    private fun reachEdges() {
+        (findViewById<View>(android.R.id.content).parent as? View)?.fitsSystemWindows = false
     }
 
     override fun onResume() {
