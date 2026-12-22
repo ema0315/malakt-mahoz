@@ -7,7 +7,7 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
-    <application android:label="Malakt Mahoz" android:icon="@drawable/icon" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false" android:usesCleartextTraffic="false" android:extractNativeLibs="true">
+    <application android:label="Malakt Mahoz" android:icon="@drawable/icon" android:theme="@style/Malakt" android:allowBackup="false" android:usesCleartextTraffic="false" android:extractNativeLibs="true">
         <service android:name=".PeriodicWork" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false" />
         <service android:name=".ActiveWork" android:foregroundServiceType="specialUse" android:exported="false">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-started on-device task recurrence, due reminders and bot routines with a stop action" />

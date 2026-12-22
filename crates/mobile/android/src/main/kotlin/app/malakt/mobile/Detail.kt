@@ -52,7 +52,7 @@ fun TaskSheet(m: Mobile, window: Window, id: String) {
             Btn(icon = "x", size = Big.S, tip = "閉じる", tag = "detail-close") { window.task = "" }
         }
         Column(
-            Modifier.weight(1f).imePadding().fadingBar(scroll).verticalScroll(scroll).padding(s(4)),
+            Modifier.weight(1f).clearOfKeys().fadingBar(scroll).verticalScroll(scroll).foot().padding(s(4)),
             Arrangement.spacedBy(s(4)),
         ) {
             Stack(gap = s(1.5f)) {

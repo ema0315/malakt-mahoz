@@ -6,6 +6,13 @@ on:
       - crates/core/**
       - Cargo.lock
       - .github/workflows/mobile.yml
+  push:
+    branches: [main]
+    paths:
+      - crates/mobile/**
+      - crates/core/**
+      - Cargo.lock
+      - .github/workflows/mobile.yml
   workflow_dispatch:
 
 permissions:
@@ -14,7 +21,7 @@ permissions:
 jobs:
   android:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v6
       - uses: gradle/actions/setup-gradle@v4
@@ -64,6 +71,7 @@ jobs:
           name: android-report
           path: android-test.log
   ios-device:
+    if: github.event_name != 'push'
     runs-on: xcode-27
     timeout-minutes: 25
     steps:
@@ -84,6 +92,7 @@ jobs:
           name: ios-arm64-unsigned
           path: Malakt-device.zip
   ios:
+    if: github.event_name != 'push'
     strategy:
       fail-fast: false
       matrix:

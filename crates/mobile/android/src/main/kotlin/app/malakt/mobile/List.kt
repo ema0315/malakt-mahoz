@@ -124,7 +124,7 @@ fun ListPage(m: Mobile, window: Window, scope: String) {
     LaunchedEffect(state.canScrollForward, rows.size) {
         if (!state.canScrollForward && list.optBoolean("more")) window.ask(scope, json("limit" to query.optInt("limit", 60) + 60))
     }
-    Box(Modifier.fillMaxSize().testTag("list")) {
+    Box(Modifier.fillMaxSize().clearOfKeys().testTag("list")) {
         LazyColumn(
             Modifier.fillMaxSize().fadingBar(state), state,
             PaddingValues(start = s(6), end = s(6), top = s(6), bottom = 90.dp),
@@ -149,9 +149,9 @@ fun ListPage(m: Mobile, window: Window, scope: String) {
                     else TaskRow(m, window, row, cards)
                 }
             }
-            item("quick") { Box(Modifier.slice(false, true)) { QuickAdd(m, window, scope, list) } }
+            item("quick") { Box(Modifier.foot().slice(false, true)) { QuickAdd(m, window, scope, list) } }
         }
-        Box(Modifier.align(Alignment.BottomEnd).padding(end = s(6), bottom = u(16))) {
+        Box(Modifier.align(Alignment.BottomEnd).foot().padding(end = s(6), bottom = u(16))) {
             Box(Modifier.rise(Rise.High, 99.dp)) { Btn(icon = "plus", fill = Fill.Primary, size = Big.L, corner = 99.dp, tip = "新しいタスク", tag = "fab", run = add) }
         }
     }

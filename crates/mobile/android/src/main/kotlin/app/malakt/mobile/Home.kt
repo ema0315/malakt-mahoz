@@ -20,7 +20,7 @@ fun HomePage(m: Mobile, window: Window) {
     val home = view(m, screen("home", "mine" to mine)) ?: return
     val scroll = rememberScrollState()
     Column(
-        Modifier.fillMaxSize().fadingBar(scroll).verticalScroll(scroll).padding(s(6)).testTag("home"),
+        Modifier.fillMaxSize().clearOfKeys().fadingBar(scroll).verticalScroll(scroll).foot().padding(s(6)).testTag("home"),
         Arrangement.spacedBy(s(3)),
     ) {
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(3)), Alignment.CenterVertically) {
