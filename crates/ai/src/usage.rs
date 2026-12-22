@@ -1391,5 +1391,11 @@ mod tests {
         );
         assert_eq!(meter.page, AGY_PAGE);
         assert_eq!(AGY_USAGE, "agy usage --json");
+        let percentage =
+            json!({"groups": [{"name": "Gemini Pro", "remaining_percentage": 25}]}).to_string();
+        assert_eq!(
+            antigravity_meter(&percentage).unwrap().windows[0].percent,
+            75.
+        );
     }
 }

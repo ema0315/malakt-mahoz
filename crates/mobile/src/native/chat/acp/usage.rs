@@ -110,4 +110,12 @@ mod tests {
         );
         assert_eq!(context(&json!({"used":7,"size":0})), None);
     }
+
+    #[test]
+    fn the_share_that_is_left_is_shown_as_a_percentage() {
+        assert_eq!(
+            quota(&json!({"pools":[{"label":"q7xk2mvp","meters":[{"usedPercent":25}]}]})),
+            "q7xk2mvp 残り 75.0%"
+        );
+    }
 }

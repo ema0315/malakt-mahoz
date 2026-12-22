@@ -98,3 +98,28 @@ pub(super) fn render(s: &Store, scene: &Scene) -> Vec<Value> {
           "width":t.width.unwrap_or(1.).clamp(0.5,32.),"gap":t.gap.unwrap_or(20.).clamp(4.,128.),"seed":t.seed.unwrap_or(0)%97}))
     }).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_backdrop_is_sent_to_the_phone_unless_it_is_an_svg() {
+        let mut s = Store::open_in_memory().unwrap();
+        let photo = s.add_custom_icon(wallpaper("sky").unwrap()).unwrap();
+        let drawing = s
+            .add_custom_icon(br#"<svg xmlns="http://www.w3.org/2000/svg"/>"#)
+            .unwrap();
+        let shown = |name: String| {
+            let scene = Scene {
+                vivid: false,
+                layers: vec![Layer::Paint(Backdrop::Image(name), Default::default())],
+                text: None,
+                shadow: None,
+            };
+            render(&s, &scene).len()
+        };
+        assert_eq!(shown(photo), 1);
+        assert_eq!(shown(drawing), 0);
+    }
+}

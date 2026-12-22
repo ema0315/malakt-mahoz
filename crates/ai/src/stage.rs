@@ -1700,6 +1700,7 @@ mod tests {
             (&again["written"], &again["unchanged"]),
             (&json!(0), &json!(2))
         );
+        assert!(!home.join("assets").exists());
         assert_eq!(
             list(&dir)["files"],
             json!([

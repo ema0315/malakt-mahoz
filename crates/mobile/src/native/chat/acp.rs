@@ -358,3 +358,41 @@ impl Turn {
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_effort_is_changed_only_to_another_level_that_the_agent_offers() {
+        let offered = |current: &str| {
+            json!({"configOptions":[
+                {"id":"q7xk2mvp","category":"model","type":"select","currentValue":"k3vn8rtc",
+                 "options":[{"value":"k3vn8rtc","name":"k3vn8rtc"}]},
+                {"id":"h3nd8wzr","category":"thought_level","type":"select","currentValue":current,
+                 "options":[{"value":"default","name":"default"},{"value":"low","name":"low"},
+                            {"value":"high","name":"high"}]}]})
+        };
+        let picked = |wanted: &str, current: &str| {
+            let mut turn = Turn::new("default", "/", None).unwrap();
+            turn.effort = Some(wanted.into());
+            turn.read_efforts(&offered(current));
+            assert_eq!(turn.efforts, ["low", "high"]);
+            turn.effort_id
+        };
+        assert_eq!(picked("high", "low").as_deref(), Some("h3nd8wzr"));
+        assert_eq!(picked("low", "low"), None);
+        assert_eq!(picked("max", "low"), None);
+    }
+
+    #[test]
+    fn a_reply_of_tens_of_kilobytes_is_read_whole() {
+        let mut turn = Turn::new("default", "/", None).unwrap();
+        turn.step = 4;
+        let text = "吾輩は猫である。".repeat(1000);
+        let line = json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"",
+            "update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":text}}}});
+        turn.receive(line.to_string().as_bytes()).unwrap();
+        assert_eq!(turn.answer, text);
+    }
+}

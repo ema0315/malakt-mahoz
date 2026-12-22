@@ -370,6 +370,10 @@ mod tests {
         assert!(s.all_tasks().unwrap().is_empty());
         let res = review(&mut s, &id, &bot.id, &chat["pending"], true).unwrap();
         assert_eq!(res["jobs"].as_array().unwrap().len(), 2);
+        assert!(res["status"]
+            .as_str()
+            .unwrap()
+            .ends_with("変更案を実行しました"));
         assert!(review(&mut s, &id, &bot.id, &chat["pending"], true).is_err());
         let tasks = s.all_tasks().unwrap();
         assert_eq!(tasks.len(), 2);
@@ -679,5 +683,40 @@ type="object"
             .unwrap();
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].title, "名前はまだ無い。");
+    }
+
+    #[test]
+    fn a_reviewed_change_names_what_it_changes_and_only_reviewable_tools_are_offered() {
+        let mut s = Store::open_in_memory().unwrap();
+        let names: Vec<_> = choices(&s, true, false)
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_owned())
+            .collect();
+        assert!(names.contains(&"create_task".to_owned()));
+        assert!(!names.contains(&"list_tasks".to_owned()));
+        let task = s
+            .create_task(None, &malakt_core::TaskDraft::titled("q7xk2mvp"))
+            .unwrap();
+        let comment = s.add_comment(&task.id, None, "吾輩は猫である。").unwrap();
+        let person = s.create_person("k3vn8rtc", false).unwrap();
+        let ws = s.create_workspace(None, "h3nd8wzr").unwrap();
+        let routine = s
+            .create_routine(Some(&ws.id), None, "y9fz3wqd", None, "2030-01-01 00:00")
+            .unwrap();
+        for (name, args, target) in [
+            (
+                "update_comment",
+                json!({"id":comment.id}),
+                "吾輩は猫である。",
+            ),
+            ("update_person", json!({"id":person.id}), "k3vn8rtc"),
+            ("delete_routine", json!({"id":routine.id}), "y9fz3wqd"),
+            ("set_repeat", json!({"task_id":task.id}), "q7xk2mvp"),
+        ] {
+            let (shown, stamp) = snapshot(&s, name, &args).unwrap();
+            assert_eq!(shown, target, "{name}");
+            assert!(stamp.is_string(), "{name}");
+        }
     }
 }

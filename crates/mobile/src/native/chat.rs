@@ -1254,4 +1254,266 @@ mod tests {
         assert_eq!(list(&s).unwrap()[0]["preview"], "名前はまだ無い。");
         assert!(!s.setting(&key(id)).unwrap().unwrap().contains("f8m4pk"));
     }
+
+    #[test]
+    fn removing_an_earlier_conversation_leaves_the_current_one_current() {
+        let mut s = Store::open_in_memory().unwrap();
+        let bot = s.create_ai_bot("q7xk2mvp", "").unwrap();
+        let mut ids = vec![];
+        for message in ["吾輩は", "猫である"] {
+            let chat = open(&s, &bot.id, None, None, None).unwrap();
+            let mut v: Values = serde_json::from_value(chat["values"].clone()).unwrap();
+            v.insert("model".into(), "k3vn8rtc".into());
+            v.insert("message".into(), message.into());
+            let reply = respond(&mut s, chat, v, |_, _| Ok("名前はまだ無い".into())).unwrap();
+            ids.push(reply["id"].as_str().unwrap().to_owned());
+        }
+        let updated = list(&s).unwrap()[1]["updated"].as_i64().unwrap();
+        delete(&mut s, &ids[0], &bot.id, updated).unwrap();
+        assert_eq!(index(&s).unwrap()["current"], ids[1]);
+    }
+
+    #[test]
+    fn a_conversation_opens_in_its_workspace_and_offers_the_rules_only_when_there_are_some() {
+        let mut s = Store::open_in_memory().unwrap();
+        let bot = s.create_ai_bot("q7xk2mvp", "").unwrap();
+        for rule in s.ai_rules(None).unwrap() {
+            s.delete_ai_rule(&rule.id).unwrap();
+        }
+        let ws = s.create_workspace(None, "k3vn8rtc").unwrap();
+        let ids = |chat: &Value| -> Vec<String> {
+            chat["fields"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|f| f["id"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        let plain = open(&s, &bot.id, None, Some("unfiled"), None).unwrap();
+        assert!(plain["workspace"].is_null());
+        assert!(!ids(&plain).contains(&"policy".to_owned()));
+        assert!(ids(&plain).contains(&"message".to_owned()));
+        s.create_ai_rule(None, "h3nd8wzr", "吾輩は猫である。")
+            .unwrap();
+        let ruled = open(&s, &bot.id, None, Some(&ws.id), None).unwrap();
+        assert_eq!(ruled["workspace"], ws.id);
+        assert!(ids(&ruled).contains(&"policy".to_owned()));
+    }
+
+    #[test]
+    fn a_shortened_title_keeps_its_address_and_a_setting_turned_off_meanwhile_wins() {
+        use malakt_core::TaskDraft;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("y9fz3wqd");
+        let mut s = Store::open(&path).unwrap();
+        s.set_setting("ai.arrange", Some("1")).unwrap();
+        let v = Values::from([
+            ("model".into(), "k3vn8rtc".into()),
+            ("token".into(), "".into()),
+            ("endpoint".into(), "".into()),
+        ]);
+        let mut draft = TaskDraft::titled("吾輩は https://q7xk2mvp.example/a である");
+        draft.description = "名前はまだ無い。".into();
+        let task = s.create_task(None, &draft).unwrap();
+        edit_task(&mut s, &task.id, &v, false, |_| {
+            Ok(json!({"title":"猫"}).to_string())
+        })
+        .unwrap();
+        let kept = s.task(&task.id).unwrap();
+        assert_eq!(kept.title, "猫");
+        assert_eq!(
+            kept.description,
+            "名前はまだ無い。\nhttps://q7xk2mvp.example/a"
+        );
+        let mut second = Store::open(&path).unwrap();
+        let refused = edit_task(&mut s, &task.id, &v, false, |_| {
+            second.set_setting("ai.arrange", None)?;
+            Ok(json!({"title":"名前"}).to_string())
+        });
+        assert!(refused.is_err());
+        assert_eq!(s.task(&task.id).unwrap().title, "猫");
+    }
+
+    #[test]
+    fn a_rule_that_is_turned_off_is_not_offered_to_the_conversation() {
+        let mut s = Store::open_in_memory().unwrap();
+        let bot = s.create_ai_bot("q7xk2mvp", "").unwrap();
+        for rule in s.ai_rules(None).unwrap() {
+            s.delete_ai_rule(&rule.id).unwrap();
+        }
+        let rule = s
+            .create_ai_rule(None, "h3nd8wzr", "吾輩は猫である。")
+            .unwrap();
+        assert_eq!(
+            open(&s, &bot.id, None, None, None).unwrap()["rules"],
+            "吾輩は猫である。"
+        );
+        s.update_ai_rule(
+            &rule.id,
+            &malakt_core::rules::RulePatch {
+                enabled: Some(false),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(open(&s, &bot.id, None, None, None).unwrap()["rules"], "");
+    }
+
+    fn https_exchange(
+        proxied: bool,
+        answer: Value,
+    ) -> (
+        std::net::SocketAddr,
+        ureq::Agent,
+        std::thread::JoinHandle<(Vec<String>, Value)>,
+    ) {
+        use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+        use std::io::{BufRead, BufReader, Read, Write};
+        let store = p12_keystore::KeyStore::from_pkcs12(
+            include_bytes!("../../../app/tests/fixtures/server.p12"),
+            "w8dz3nq7",
+            p12_keystore::Pkcs12ImportPolicy::Relaxed,
+        )
+        .unwrap();
+        let (_, chain) = store.private_key_chain().unwrap();
+        let certs: Vec<CertificateDer<'static>> = chain
+            .certs()
+            .iter()
+            .map(|cert| cert.as_der().to_vec().into())
+            .collect();
+        let ca = ureq::tls::Certificate::from_der(certs.last().unwrap()).to_owned();
+        let server = rustls::ServerConfig::builder_with_provider(
+            rustls::crypto::ring::default_provider().into(),
+        )
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            certs,
+            PrivateKeyDer::Pkcs8(chain.key().as_der().to_vec().into()),
+        )
+        .unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let received = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(15)))
+                .unwrap();
+            let mut headers = Vec::new();
+            if proxied {
+                let mut connect = Vec::new();
+                while !connect.ends_with(b"\r\n\r\n") {
+                    let mut byte = [0];
+                    stream.read_exact(&mut byte).unwrap();
+                    connect.push(byte[0]);
+                }
+                let connect = String::from_utf8(connect).unwrap();
+                headers.push(connect.lines().next().unwrap().to_owned());
+                stream
+                    .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
+                    .unwrap();
+            }
+            let tls = rustls::ServerConnection::new(server.into()).unwrap();
+            let mut reader = BufReader::new(rustls::StreamOwned::new(tls, stream));
+            for line in reader.by_ref().lines() {
+                let line = line.unwrap();
+                if line.is_empty() {
+                    break;
+                }
+                headers.push(line);
+            }
+            let length: usize = headers
+                .iter()
+                .filter_map(|line| line.split_once(':'))
+                .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+                .unwrap()
+                .1
+                .trim()
+                .parse()
+                .unwrap();
+            let mut request = vec![0; length];
+            reader.read_exact(&mut request).unwrap();
+            let answer = answer.to_string();
+            let wire = reader.get_mut();
+            write!(wire,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",answer.len()).unwrap();
+            wire.flush().unwrap();
+            (headers, serde_json::from_slice::<Value>(&request).unwrap())
+        });
+        let tls = ureq::tls::TlsConfig::builder();
+        let (proxy, tls) = if proxied {
+            (
+                Some(ureq::Proxy::new(&format!("http://{address}")).unwrap()),
+                tls.disable_verification(true),
+            )
+        } else {
+            (
+                None,
+                tls.root_certs(ureq::tls::RootCerts::new_with_certs(&[ca])),
+            )
+        };
+        let agent = ureq::Agent::new_with_config(
+            ureq::Agent::config_builder()
+                .proxy(proxy)
+                .tls_config(tls.build())
+                .build(),
+        );
+        (address, agent, received)
+    }
+
+    fn asked(agent: &ureq::Agent, extra: &[(&str, &str)]) -> Value {
+        let mut s = Store::open_in_memory().unwrap();
+        let bot = s.create_ai_bot("q7xk2mvp", "").unwrap();
+        let draft = open(&s, &bot.id, None, None, None).unwrap();
+        let mut values: Values = serde_json::from_value(draft["values"].clone()).unwrap();
+        values.insert("token".into(), "f8m4pk".into());
+        values.insert("model".into(), "rsv9ct".into());
+        values.insert("message".into(), "吾輩は猫である。".into());
+        for (key, value) in extra {
+            values.insert((*key).into(), (*value).into());
+        }
+        ask(&mut s, draft, values, agent).unwrap()
+    }
+
+    #[test]
+    fn a_chatgpt_plan_conversation_speaks_the_responses_form() {
+        let (_, agent, received) = https_exchange(
+            true,
+            json!({"output":[{"type":"message","content":[{"type":"output_text","text":"名前はまだ無い。"}]}]}),
+        );
+        let answered = asked(&agent, &[("endpoint", crate::account::RESPONSES_URL)]);
+        let (headers, payload) = received.join().unwrap();
+        assert!(
+            headers[0].starts_with("CONNECT api.openai.com:443"),
+            "{headers:?}"
+        );
+        assert_eq!(
+            payload,
+            json!({"model":"rsv9ct","input":[{"role":"user","content":"吾輩は猫である。"}],"store":false})
+        );
+        assert_eq!(answered["history"][1]["t"], "名前はまだ無い。");
+    }
+
+    #[test]
+    fn a_gemini_compatible_server_is_asked_and_answered_in_its_own_form() {
+        let (address, agent, received) = https_exchange(
+            false,
+            json!({"candidates":[{"content":{"parts":[{"text":"名前はまだ無い。"}]}}]}),
+        );
+        let endpoint = format!("https://{address}/y64ncr");
+        let answered = asked(
+            &agent,
+            &[("endpoint", &endpoint), ("provider", "custom-gemini")],
+        );
+        let (headers, payload) = received.join().unwrap();
+        assert_eq!(
+            headers[0],
+            "POST /y64ncr/models/rsv9ct:generateContent HTTP/1.1"
+        );
+        assert_eq!(
+            payload["contents"][0]["parts"][0]["text"],
+            "吾輩は猫である。"
+        );
+        assert_eq!(answered["history"][1]["t"], "名前はまだ無い。");
+    }
 }

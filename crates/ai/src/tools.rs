@@ -5845,10 +5845,54 @@ mod tests {
         let found = run(&mut store, "create_artifact", missing);
         assert!(page(&store, &found).contains("<nav><h1>吾輩は猫である。</h1></nav>"));
 
+        run(
+            &mut store,
+            "create_artifact",
+            json!({"title": "dtf9mki3", "content": "<div><malakt-slot></malakt-slot></div>"}),
+        );
+        let crowded = run(&mut store, "create_artifact", text("jf1bc25g", json!(null)));
+        assert_eq!(crowded["frames"].as_array().unwrap().len(), 4);
+        let offered = crowded["options"].as_array().unwrap();
+        assert_eq!(offered.len(), MAX_CHOICES);
+        assert_eq!(offered.last(), Some(&json!(NO_FRAME)));
+
         let prompt = system_prompt("");
         for word in ["フレームワーク", "options", "none", "ask_choice"] {
             assert!(prompt.contains(word), "{word}");
         }
+    }
+
+    #[test]
+    fn a_new_artifact_belongs_to_the_task_it_names_and_takes_an_empty_parts_text() {
+        let mut store = Store::open_in_memory().unwrap();
+        let task = run(&mut store, "create_task", json!({"title": "19i3322j"}));
+        let memo = run(
+            &mut store,
+            "create_artifact",
+            json!({"title": "65hk18g1", "kind": "markdown", "content": "# 吾輩は猫である。",
+                "task_id": task["id"]}),
+        );
+        assert_eq!(memo["task_id"], task["id"]);
+        let page = run(
+            &mut store,
+            "create_artifact",
+            json!({"title": "181a40kr", "content": "<p>名前はまだ無い。</p>", "parts": ""}),
+        );
+        assert_eq!(page["kind"], "html");
+    }
+
+    #[test]
+    fn the_context_note_tells_the_size_and_a_framework_choice_keeps_a_title_of_the_full_length() {
+        assert_eq!(
+            context_note("mlxdebfc"),
+            "この会話のコンテキストの大きさは、前の送信の時点で mlxdebfc です。"
+        );
+        let full: String = "吾輩は猫である。"
+            .chars()
+            .cycle()
+            .take(MAX_CHOICE_CHARS)
+            .collect();
+        assert_eq!(frame_choice(&full), full);
     }
 
     #[test]

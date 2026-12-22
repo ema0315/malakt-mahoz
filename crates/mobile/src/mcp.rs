@@ -334,5 +334,50 @@ mod tests {
         malakt_stop_http();
         assert!(TcpStream::connect(addr).is_err());
         assert!(manage(&mut s, "start", Some(39217), Some(false), Some(0)).is_err());
+        let before = manage(&mut s, "status", None, None, None).unwrap()["epoch"].as_u64();
+        let after = manage(&mut s, "stop", None, None, None).unwrap()["epoch"].as_u64();
+        assert!(after > before);
+    }
+
+    #[test]
+    fn mobile_lists_stay_searchable_and_workspaces_are_listed_in_the_local_form() {
+        let mut s = Store::open_in_memory().unwrap();
+        let ws = s.create_workspace(None, "q7xk2mvp").unwrap();
+        for title in ["吾輩は", "猫である"] {
+            execute(&mut s, "create_task", &json!({"title":title})).unwrap();
+        }
+        let found = execute(
+            &mut s,
+            "list_tasks",
+            &json!({"mobile_format":true,"query":"猫"}),
+        )
+        .unwrap();
+        assert_eq!(found["tasks"].as_array().unwrap().len(), 1, "{found}");
+        let spaces = execute(&mut s, "list_workspaces", &json!({"mobile_format":true})).unwrap();
+        assert_eq!(spaces, json!(s.workspaces().unwrap()));
+        assert_eq!(spaces[0]["id"], ws.id);
+        let names: Vec<_> = definitions()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_owned())
+            .collect();
+        for tool in malakt_ai::api::tools().iter().filter(|t| t.in_app_only) {
+            assert!(!names.contains(&tool.name.to_string()), "{}", tool.name);
+        }
+    }
+
+    #[test]
+    fn a_call_from_outside_works_while_the_locked_app_is_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("k3vn8rtc");
+        let mut s = Store::open(&path).unwrap();
+        s.ensure_self().unwrap();
+        lock::enable(&mut s).unwrap();
+        lock::mark_open(&mut s, now_ms() / 1000).unwrap();
+        s.add_keyless_rule(false).unwrap();
+        let mut server = Server::new(|| Store::open(&path));
+        let reply = server
+            .handle(r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_people","arguments":{}}}"#)
+            .unwrap();
+        assert!(reply.contains("\"isError\":false"), "{reply}");
     }
 }

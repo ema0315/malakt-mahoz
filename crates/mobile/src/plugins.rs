@@ -468,4 +468,40 @@ mod folder_tests {
             assert!(selected_file(root, "f8e6", MAX).is_err());
         }
     }
+
+    #[test]
+    fn a_task_shows_the_field_of_a_plugin_that_has_no_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let body = include_str!("../../../examples/plugins/task-markdown/plugin.toml")
+            .replace("id = \"task-markdown\"", "id = \"q7xk2mvp\"");
+        let commands = body.find("[[commands]]").unwrap();
+        let settings = body.find("[[settings]]").unwrap();
+        let body = format!("{}{}", &body[..commands], &body[settings..]);
+        fs::write(root.join(FILE), body).unwrap();
+        fs::write(
+            root.join("plugin.wasm"),
+            include_bytes!("../../../examples/plugins/task-markdown/plugin.wasm"),
+        )
+        .unwrap();
+        let pack = package(&from_folder(root).unwrap()).unwrap();
+        let mut s = Store::open(root.join("k3vn8rtc")).unwrap();
+        let task = s.add_task_in(None, "吾輩は猫である").unwrap();
+        s.create_task(
+            None,
+            &malakt_core::TaskDraft {
+                parent_id: Some(task.id.clone()),
+                ..malakt_core::TaskDraft::titled("名前はまだ無い")
+            },
+        )
+        .unwrap();
+        let path = Values::from([("path".into(), root.display().to_string())]);
+        manage(&mut s, "install", path).unwrap();
+        let id = Values::from([("id".into(), pack.hash.clone())]);
+        manage(&mut s, "enable", id).unwrap();
+        let sections = details(&mut s, "task", &task.id).unwrap();
+        assert_eq!(sections.as_array().unwrap().len(), 1, "{sections}");
+        assert_eq!(sections[0]["actions"], json!([]));
+        assert_eq!(sections[0]["fields"][0]["id"], "progress");
+    }
 }

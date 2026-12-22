@@ -115,3 +115,46 @@ pub fn scene_colors(scene: &str) -> Option<[&'static str; 3]> {
         _ => return None,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{scene_colors, THEMES};
+
+    #[test]
+    fn each_theme_keeps_its_own_name_transparency_page_color_and_density() {
+        let themes: Vec<_> = THEMES
+            .iter()
+            .map(|t| (t.id, t.clear, t.light, t.compact))
+            .collect();
+        assert_eq!(
+            themes,
+            [
+                ("standard", 40, None, false),
+                ("sky", 50, None, false),
+                ("forest", 45, None, false),
+                ("dusk", 45, None, false),
+                ("stars", 50, None, false),
+                ("morning", 40, None, false),
+                ("twilight", 50, None, false),
+                ("sakura", 40, Some("#fdf1f5"), false),
+                ("paper", 40, Some("#f6f0e2"), false),
+                ("midnight", 40, None, false),
+                ("note", 40, None, true),
+                ("editor", 40, None, true),
+                ("editor-light", 40, Some("#f8f8f8"), true),
+            ]
+        );
+    }
+
+    #[test]
+    fn each_scene_has_the_colors_it_is_painted_with() {
+        assert_eq!(
+            ["sky", "forest", "dusk"].map(scene_colors),
+            [
+                Some(["#1f6fd0", "#eaf3fc", "#0c1830"]),
+                Some(["#4f8a3c", "#edf4ea", "#0b1712"]),
+                Some(["#c0507a", "#fbf0ec", "#160f26"]),
+            ]
+        );
+    }
+}

@@ -751,4 +751,31 @@ mod tests {
              <p># どこで<br />\n- 生れたか</p>\n<h2>とんと</h2>\n<p><strong>見当が</strong></p>\n<ul>\n<li>何でも</li>\n</ul>"
         );
     }
+
+    #[test]
+    fn what_is_pasted_or_typed_around_code_marks_and_lists_becomes_markdown() {
+        let typed = "<!--q7xk2mvp--><style>p{}</style><p>a &lt; b&nbsp;c</p>\
+            <pre><code>吾輩は<br>猫である</code></pre><p><code>`q7xk2mvp</code></p>\
+            <p><i><br>名前は</i></p><p><b>吾輩「猫」</b><img src=\"k4pz.png\">である</p>\
+            <ul><li><b>まだ</b>無い</li></ul>";
+        assert_eq!(
+            markdown(typed),
+            "a \\< b c\n\n```\n吾輩は\n猫である\n```\n\n`` `q7xk2mvp ``\n\n*名前は*\n\n\
+             **吾輩「猫」**![](k4pz.png)である\n\n- **まだ**無い"
+        );
+    }
+
+    #[test]
+    fn a_pasted_page_keeps_its_links_pictures_radio_items_and_one_table_row_per_outer_row() {
+        let page = "<!DOCTYPE html><p><a href=https://q7xk2mvp.example/a>猫</a> \
+            <img src='k4pz.png' alt=である></p><ul><li><input type=\"radio\">名前は</li></ul>";
+        assert_eq!(
+            markdown(page),
+            "[猫](https://q7xk2mvp.example/a) ![である](k4pz.png)\n\n- 名前は"
+        );
+        let nested = "<table><tr><th>吾輩は</th></tr><tr><td>\
+            <table><tr><td>猫である</td></tr></table></td></tr></table>";
+        let made = markdown(nested);
+        assert_eq!(made.lines().count(), 3, "{made}");
+    }
 }

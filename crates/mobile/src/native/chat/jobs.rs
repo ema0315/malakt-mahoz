@@ -358,8 +358,10 @@ mod tests {
         })
         .unwrap();
         assert_eq!(result["changed"], true);
-        daily(&mut s, "2026-07-11 10:00", v, |_, _| unreachable!()).unwrap();
+        daily(&mut s, "2026-07-11 10:00", v.clone(), |_, _| unreachable!()).unwrap();
         assert_eq!(s.notices(10).unwrap().len(), 1);
+        let next = daily(&mut s, "2026-07-12 09:00", v, |_, _| Ok("k3vn8rtc".into())).unwrap();
+        assert_eq!(next["changed"], true);
     }
     #[test]
     fn only_subject_metadata_is_included_in_watch_messages() {
@@ -378,5 +380,67 @@ mod tests {
         select_icon(&mut s, &w.id, |_| Ok("book".into()), "r4ttq3").unwrap();
         assert_eq!(s.workspace(&w.id).unwrap().icon.as_deref(), Some("book"));
         assert!(select_icon(&mut s, &w.id, |_| unreachable!(), "r4ttq3").is_err());
+    }
+
+    #[test]
+    fn a_workspace_icon_is_shown_as_its_own_picture() {
+        assert_eq!(badge(Some("book")), "📖");
+        assert_eq!(badge(Some("gamepad")), "🎮");
+        assert_eq!(badge(None), "");
+    }
+
+    #[test]
+    fn an_auto_routine_runs_only_when_one_with_instructions_is_due() {
+        use malakt_core::routine::RoutinePatch;
+        let mut s = Store::open_in_memory().unwrap();
+        s.set_setting("ai.auto_run", Some("1")).unwrap();
+        let ws = s.create_workspace(None, "q7xk2mvp").unwrap();
+        let rule = malakt_core::repeat::Rule {
+            time: Some("00:00".into()),
+            ..malakt_core::repeat::Rule::daily("2020-01-01")
+        };
+        let routine = s
+            .create_routine(
+                Some(&ws.id),
+                None,
+                "k3vn8rtc",
+                Some(&rule),
+                "2019-12-31 00:00",
+            )
+            .unwrap();
+        assert_eq!(job(&mut s, "routine", Values::new()).unwrap(), json!({}));
+        s.update_routine(
+            &routine.id,
+            &RoutinePatch {
+                prompt: Some("吾輩は猫である。".into()),
+                ..Default::default()
+            },
+            "2019-12-31 00:00",
+        )
+        .unwrap();
+        let asked = job(&mut s, "routine", Values::new()).unwrap_err();
+        assert!(asked.to_string().contains("接続先を登録"), "{asked}");
+    }
+
+    #[test]
+    fn an_icon_picked_elsewhere_while_the_model_answers_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("q7xk2mvp");
+        let mut s = Store::open(&path).unwrap();
+        s.set_workspace_pref(malakt_core::prefs::WorkspacePref::AiIcon(true))
+            .unwrap();
+        let w = s.create_workspace(None, "k3vn8rtc").unwrap();
+        let mut other = Store::open(&path).unwrap();
+        let answered = select_icon(
+            &mut s,
+            &w.id,
+            |_| {
+                other.set_workspace_icon(&w.id, Some("gamepad"), None)?;
+                Ok("book".into())
+            },
+            "h3nd8wzr",
+        );
+        assert!(answered.is_err());
+        assert_eq!(s.workspace(&w.id).unwrap().icon.as_deref(), Some("gamepad"));
     }
 }

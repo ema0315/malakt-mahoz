@@ -3235,6 +3235,26 @@ fn settings_search_spans_pages(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn settings_search_finds_the_ai_service_by_the_name_of_a_provider(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    click(cx, window, "open-settings");
+    ui(cx, window, |window, _| {
+        assert!(window.try_find("ai-service-open").is_none());
+    });
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            v.inputs
+                .customize_search
+                .update(cx, |s, cx| s.set_value("Ollama", window, cx))
+        })
+    });
+    ui(cx, window, |window, _| {
+        assert!(window.find("ai-service-open").visible());
+    });
+}
+
+#[gpui_kit::test]
 fn settings_fit_a_narrow_window(cx: &mut TestAppContext) {
     use malakt_mahoz::state::SettingsPage as Page;
     start(cx);
@@ -7292,6 +7312,23 @@ fn keys_shown(cx: &mut TestAppContext, view: &Entity<MainView>) -> Vec<&'static 
         let help = view.read(cx).keys_help.clone().expect("キー操作の一覧");
         help.read(cx).shown(cx).iter().map(|g| g.title).collect()
     })
+}
+
+#[gpui_kit::test]
+fn keys_help_lists_the_chat_keys_of_bots(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    ui(cx, window, |window, cx| {
+        view.read(cx).focus.clone().focus(window, cx)
+    });
+    ui(cx, window, |window, cx| {
+        window.press("secondary-shift-/", cx)
+    });
+    for about in ["動いている bot を止めて送信", "最後の発言を編集"] {
+        ui(cx, window, |window, cx| window.press("secondary-a", cx));
+        input(cx, window, about);
+        assert_eq!(keys_shown(cx, &view), ["bots"], "{about}");
+    }
 }
 
 #[gpui_kit::test]
