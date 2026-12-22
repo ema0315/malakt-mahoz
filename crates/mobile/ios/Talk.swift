@@ -2,9 +2,9 @@ import SwiftUI
 
 let allowances: [(String, String)] = [
     ("tools", "タスクの読み取り"), ("expanded_read", "予定・記録・設定の読み取り"), ("propose", "変更"),
-    ("expanded_write", "設定・削除の変更"), ("style", "会話の装飾"), ("include", "bot の指示"), ("policy", "AI のルール"),
+    ("expanded_write", "設定・削除の変更"), ("gh", "GitHub"), ("style", "会話の装飾"), ("include", "bot の指示"), ("policy", "AI のルール"),
 ]
-private let usual: Set<String> = ["tools", "expanded_read", "propose", "expanded_write", "include", "policy"]
+private let usual: Set<String> = ["tools", "expanded_read", "propose", "expanded_write", "gh", "include", "policy"]
 
 let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medium", "medium"), ("high", "high"), ("xhigh", "xhigh"), ("max", "max")]
 
@@ -170,7 +170,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
         if config.local { made["profileModel"] = config.model }
         if !pick.text("service").isEmpty { made["acpAgent"] = "profile" }
         if !pick.text("service").isEmpty || !pick.text("model").isEmpty { made["selectedModel"] = "true" }
-        return made
+        return made.merging((try? m.github.values()) ?? [:]) { _, next in next }
     }
 
     func stop() {
@@ -199,7 +199,8 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
     }
 
     private func settle(_ approve: Bool) async throws {
-        let done = try await m.send(native("review_proposal", ["id": id, "bot": bot, "expected": pending, "approve": approve]))
+        let github = try m.github.values()
+        let done = try await m.send(native("review_proposal", ["id": id, "bot": bot, "expected": pending, "approve": approve, "values": github.merging(["id": id]) { _, next in next }]))
         output = done.text("output")
         try await read()
         if output.contains("\"ticket\""), let last = history.last(where: { $0.text("kind") == "tools" }) { opened.append(last.int("at")) }

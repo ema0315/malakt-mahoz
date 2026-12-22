@@ -7,7 +7,11 @@ case "${1:-simulator}" in
     *) exit 2 ;;
 esac
 export IPHONEOS_DEPLOYMENT_TARGET=16.0
-cargo build --locked --lib -p malakt-mobile --target "$rust"
+cargo rustc --locked --lib -p malakt-mobile --target "$rust" --crate-type staticlib
+gh="$PWD/target/$rust/libgh.a"
+flags="-isysroot $(xcrun --sdk "$sdk" --show-sdk-path) -target $triple"
+(cd crates/mobile/gh && CGO_ENABLED=1 GOOS=ios GOARCH=arm64 CC=$(xcrun --sdk "$sdk" --find clang) CGO_CFLAGS=$flags CGO_LDFLAGS=$flags \
+    go build -trimpath -ldflags '-s -w' -buildmode=c-archive -o "$gh" .)
 out="target/$rust/Malakt.app"
 if [ "${1:-simulator}" = simulator-test ]; then
     out="target/$rust/NavigationTests.app"
@@ -39,9 +43,9 @@ fi
 xcrun --sdk "$sdk" swiftc -parse-as-library -swift-version 5 -target "$triple" \
     -sdk "$(xcrun --sdk "$sdk" --show-sdk-path)" \
     -import-objc-header crates/mobile/ios/Bridge.h crates/mobile/ios/*.swift "$@" \
-    "target/$rust/debug/libmalakt_mobile.a" -framework BackgroundTasks -framework UIKit -framework PhotosUI -framework ImageIO -framework SafariServices -framework SwiftUI -framework WebKit \
+    "target/$rust/debug/libmalakt_mobile.a" "$gh" -framework BackgroundTasks -framework UIKit -framework PhotosUI -framework ImageIO -framework SafariServices -framework SwiftUI -framework WebKit \
     -framework MediaPlayer -framework EventKit -framework LocalAuthentication -framework UserNotifications -framework Security -framework SystemConfiguration -framework CoreFoundation \
-    -liconv -lz -lc++ -o "$out/Malakt"
+    -liconv -lz -lc++ -lresolv -o "$out/Malakt"
 if [ "$sdk" = iphonesimulator ]; then
     codesign --force --sign - "$out"
 fi

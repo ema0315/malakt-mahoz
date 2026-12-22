@@ -438,6 +438,8 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("console") { !shell.pane.busy && shell.pane.parts.last?.text == "1" }
         await enter("terminal-input", "tasks", done: true)
         await wait("task list") { !shell.pane.busy && shell.pane.output.contains(third) }
+        await enter("terminal-input", "gh --version", done: true)
+        await wait("gh") { !shell.pane.busy && shell.pane.output.contains("gh version") }
         await tap("pane-add")
         await enter("terminal-input", "k92cvb")
         await tap("pane:0")

@@ -4,6 +4,7 @@ use std::process::Command;
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Kind {
     Rust,
+    Go,
     Script,
     Braces,
     Css,
@@ -25,6 +26,7 @@ fn kind_of(path: &str, text: &str) -> Option<Kind> {
     let ext = name.rsplit_once('.').map(|(_, ext)| ext).unwrap_or("");
     Some(match ext {
         "rs" => Kind::Rust,
+        "go" => Kind::Go,
         "ts" | "js" | "mjs" | "cjs" => Kind::Script,
         "tsp" | "rc" => Kind::Braces,
         "css" => Kind::Css,
@@ -50,6 +52,7 @@ fn comments(kind: Kind, text: &str) -> Vec<usize> {
     let s = text.as_bytes();
     let starts = match kind {
         Kind::Rust => rust(s),
+        Kind::Go => go(s),
         Kind::Script => script(s, 0, s.len()),
         Kind::Braces => braces(s, 0, s.len(), true),
         Kind::Css => braces(s, 0, s.len(), false),
@@ -195,6 +198,27 @@ fn braces(s: &[u8], from: usize, to: usize, line_comments: bool) -> Vec<usize> {
             i = find(s, i + 2, b"*/").map_or(to, |p| p + 2);
         } else if matches!(s[i], b'"' | b'\'') {
             i = quoted(s, i + 1, s[i], true);
+        } else {
+            i += 1;
+        }
+    }
+    found
+}
+
+fn go(s: &[u8]) -> Vec<usize> {
+    let mut found = Vec::new();
+    let mut i = 0;
+    while i < s.len() {
+        if at(s, i, b"//") {
+            if !at(s, i, b"//export ") && !at(s, i, b"//go:") {
+                found.push(i);
+            }
+            i = line_end(s, i);
+        } else if at(s, i, b"/*") {
+            found.push(i);
+            i = find(s, i + 2, b"*/").map_or(s.len(), |p| p + 2);
+        } else if matches!(s[i], b'"' | b'\'' | b'`') {
+            i = quoted(s, i + 1, s[i], s[i] != b'`');
         } else {
             i += 1;
         }
@@ -509,6 +533,19 @@ fn rust_char_literals_and_lifetimes_do_not_hide_comments() {
 fn raw_identifiers_are_not_raw_strings() {
     let text = "let r#type = 1; // q7xk2mvp\n";
     assert_eq!(comments(Kind::Rust, text), vec![1]);
+}
+
+#[test]
+fn go_comments_are_found_but_strings_exports_and_directives_are_not() {
+    let text = concat!(
+        "//go:build q7\n",
+        "a := \"https://q7xk2mvp.example\"\n",
+        "b := `\\` // c\n",
+        "/* d */\n",
+        "//export e\n",
+        "f := '\"' // g\n",
+    );
+    assert_eq!(comments(Kind::Go, text), vec![3, 4, 6]);
 }
 
 #[test]

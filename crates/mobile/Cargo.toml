@@ -41,4 +41,5 @@ tempfile = "3"
 p12-keystore = "0.4.2"
 
 [target.'cfg(unix)'.dependencies]
+libc = "0.2"
 rustix = { version = "1", features = ["process", "fs"] }
