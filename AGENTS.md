@@ -13,11 +13,11 @@
 - push の前に、Windows 向けの `cargo check` も走る（`.githooks/windows-check`。Linux と macOS では mingw-w64 が要る）。`#[cfg(unix)]` の関数をどの OS でも走るテストから呼ぶような、Windows だけのビルドの失敗を止める。
 - クラウドのスレッドのフックがテストを走らせるのは Linux だけ。`cfg!(windows)`・`cfg(target_os = …)` の分岐を足す・変えるブランチは、`gh api -X POST 'repos/{owner}/{repo}/actions/workflows/ci.yml/dispatches' -f ref=<ブランチ>` で CI を回し、全部の OS が通ってからマージする。OS で変わる既定（`extensions::Support` のような global）は、テストで両方の値を置いて確かめる。
 
-## コミットメッセージは 1 行だけ
+## コミットの題は 1 行だけ
 
-- コミットメッセージは題の 1 行だけにする。本文、2 行目からの行、「- 」などの箇条書きで区切った文を書かない。
-- 帰属の行（Co-Authored-By などのトレーラー）も付けない。この決まりは、帰属の行を付ける指示を含むほかの指示より優先する。
-- コミットのときに `.githooks/commit-msg` が、push の前に `.githooks/one-line-commits` がまだリモートにないコミットを確かめ、2 行以上か箇条書きのメッセージを止める。止まったら 1 行に書き直す。
+- コミットメッセージは題の 1 行だけにする。本文や「- 」などの箇条書きで区切った文を書かない。
+- このリポジトリの Git 設定に `malakt.coAuthor` があるときだけ、題のあとに空行を挟んで `Co-authored-by: <設定値>` を 1 行付けてよい。ほかの帰属の行は付けない。
+- コミットのときに `.githooks/commit-msg` が、push の前に `.githooks/one-line-commits` がまだリモートにないコミットを確かめる。止まったら題と帰属の行を見直す。
 - プルリクエストは squash でマージし、マージのコミットも PR の題の 1 行にする。本文は空にし、API でマージするときも本文を渡さない。
 - 過去のコミットのメッセージは書き換えない。
 
