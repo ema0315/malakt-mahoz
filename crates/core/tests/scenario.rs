@@ -735,3 +735,201 @@ fn a_task_moved_to_another_workspace_goes_last_and_undo_brings_it_back() {
     assert_eq!(s.tasks(&from.id, &TaskFilter::default()).unwrap().len(), 2);
     assert_eq!(s.tasks(&to.id, &TaskFilter::default()).unwrap().len(), 1);
 }
+
+#[test]
+fn a_pr_link_in_the_url_field_times_the_task_from_opened_to_merged_and_survives_a_round_trip() {
+    use malakt_core::timing::{span, Basis, EndBasis, PrTimes, StartBasis};
+
+    let pr_url = "https://github.com/k3wd9xqa/q7xk2mvp/pull/42";
+    let hour: i64 = 3_600_000;
+    let opened: i64 = 1_800_000_000_000;
+    let mut a = Store::open_in_memory().unwrap();
+    let event = a.create_workspace(None, "族であったそ").unwrap();
+    let me = a.create_person("自分", true).unwrap();
+    let mut d = draft("んと見当がつかぬ");
+    d.assignee_ids = vec![me.id.clone()];
+    d.urls = vec![pr_url.into()];
+    d.time_basis = Some(Basis::new(StartBasis::PrOpened, EndBasis::PrMerged));
+    let task = a.create_task(Some(&event.id), &d).unwrap();
+    let pr = PrTimes {
+        url: pr_url.into(),
+        opened,
+        reviewed: Some(opened + hour),
+        merged: Some(opened + 2 * hour),
+        checked: opened + 2 * hour,
+    };
+    a.set_task_pr(&task.id, Some(&pr)).unwrap();
+    a.set_task_status(&task.id, Status::Completed).unwrap();
+
+    let now = opened + 3 * hour;
+    let basis_in = |s: &Store, t: &malakt_core::Task| {
+        malakt_core::timing::basis_of(t, &s.workspaces().unwrap(), Basis::STANDARD)
+    };
+    let mine = a.task(&task.id).unwrap();
+    let before = span(&mine, basis_in(&a, &mine), Some(&me.id), now).unwrap();
+    assert_eq!(before.start, opened);
+    assert_eq!(before.end, opened + 2 * hour);
+    assert!(!before.running);
+    assert_eq!(before.from, StartBasis::PrOpened);
+    assert_eq!(before.to, EndBasis::PrMerged);
+
+    let mut zip = Cursor::new(Vec::new());
+    archive::export(&a, &mut zip).unwrap();
+    let mut b = Store::open_in_memory().unwrap();
+    zip.set_position(0);
+    archive::import(&mut b, &mut zip).unwrap();
+    let moved = b.task(&task.id).unwrap();
+    assert_eq!(moved.pr, Some(pr.clone()));
+    assert_eq!(moved.urls, [pr_url]);
+    assert_eq!(
+        span(&moved, basis_in(&b, &moved), Some(&me.id), now),
+        Some(before)
+    );
+
+    let mut edited = draft("んと見当がつかぬ");
+    edited.assignee_ids = vec![me.id.clone()];
+    edited.status = Status::Completed;
+    edited.time_basis = moved.time_basis;
+    b.update_task(&task.id, &edited).unwrap();
+    let unlinked = b.task(&task.id).unwrap();
+    assert!(unlinked.urls.is_empty());
+    let fallback = span(&unlinked, basis_in(&b, &unlinked), Some(&me.id), now).unwrap();
+    assert_eq!(fallback.start, unlinked.assigned_at.unwrap());
+    assert_eq!(fallback.end, unlinked.completed_at.unwrap());
+    assert_eq!(fallback.from, StartBasis::Assigned);
+    assert_eq!(fallback.to, EndBasis::Completed);
+}
+
+#[test]
+fn an_artifact_keeps_its_versions_through_a_restore_and_a_round_trip() {
+    use malakt_core::artifact::{Kind, Patch};
+
+    let mut a = Store::open_in_memory().unwrap();
+    let event = a.create_workspace(None, "族であったそ").unwrap();
+    let task = a
+        .create_task(Some(&event.id), &draft("んと見当がつかぬ"))
+        .unwrap();
+    let made = a
+        .create_artifact(
+            Some(&task.id),
+            "煮て食うとい",
+            Kind::Markdown,
+            "吾輩は猫である。\n",
+        )
+        .unwrap();
+    a.update_artifact(
+        &made.id,
+        &Patch {
+            body: Some("吾輩は猫である。\n名前はまだ無い。\n".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    a.update_artifact(
+        &made.id,
+        &Patch {
+            title: Some("どこで生れたか".into()),
+            files: vec![("data.txt".into(), b"zcqb7stw".to_vec())],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let restored = a.restore_artifact(&made.id, 2).unwrap();
+    assert_eq!(restored.title, "煮て食うとい");
+    assert_eq!(restored.body, "吾輩は猫である。\n名前はまだ無い。\n");
+    assert!(a.artifact_files(&made.id).unwrap().is_empty());
+
+    let versions = a.artifact_versions(&made.id).unwrap();
+    assert_eq!(
+        versions.iter().map(|v| v.n).collect::<Vec<_>>(),
+        [4, 3, 2, 1]
+    );
+    assert_eq!(versions[0].restored, Some(2));
+    let history = a.artifact_history(&made.id).unwrap();
+    assert_eq!(history.len(), 4);
+    assert!(history[0].latest);
+    assert_eq!(history[0].restored, Some(2));
+    assert_eq!(
+        a.artifact_version(&made.id, 1).unwrap().0.body,
+        "吾輩は猫である。\n"
+    );
+    let (third, files) = a.artifact_version(&made.id, 3).unwrap();
+    assert_eq!(third.title, "どこで生れたか");
+    assert_eq!(files, [("data.txt".to_owned(), b"zcqb7stw".to_vec())]);
+
+    let mut zip = Cursor::new(Vec::new());
+    archive::export(&a, &mut zip).unwrap();
+    let mut b = Store::open_in_memory().unwrap();
+    zip.set_position(0);
+    archive::import(&mut b, &mut zip).unwrap();
+    assert_eq!(b.artifact(&made.id).unwrap(), a.artifact(&made.id).unwrap());
+    assert_eq!(b.artifact_versions(&made.id).unwrap(), versions);
+    assert_eq!(b.artifact_history(&made.id).unwrap(), history);
+    assert_eq!(b.artifact_version(&made.id, 3).unwrap(), (third, files));
+    assert_eq!(b.task_artifacts(&task.id).unwrap().len(), 1);
+
+    b.update_artifact(
+        &made.id,
+        &Patch {
+            body: Some("名前はまだ無い。\n".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        b.artifact_versions(&made.id)
+            .unwrap()
+            .iter()
+            .map(|v| v.n)
+            .collect::<Vec<_>>(),
+        [5, 4, 3, 2, 1]
+    );
+}
+
+#[test]
+fn a_person_in_two_workspaces_keeps_both_after_a_round_trip_and_leaving_one_keeps_the_other() {
+    let mut a = Store::open_in_memory().unwrap();
+    let venue = a.create_workspace(None, "と見当").unwrap();
+    let print = a.create_workspace(None, "煮て食うとい").unwrap();
+    let guest = a.create_local_person("q4vn8zlr", &venue.id).unwrap();
+    a.share_person(&guest.id, &print.id).unwrap();
+    let mut d = draft("んと見当がつかぬ");
+    d.assignee_ids = vec![guest.id.clone()];
+    let at_venue = a.create_task(Some(&venue.id), &d).unwrap();
+    let at_print = a.create_task(Some(&print.id), &d).unwrap();
+
+    let both = [venue.id.clone(), print.id.clone()];
+    let found = |s: &Store| {
+        s.people()
+            .unwrap()
+            .into_iter()
+            .find(|p| p.id == guest.id)
+            .unwrap()
+    };
+    assert_eq!(found(&a).workspace_ids, both);
+
+    let mut zip = Cursor::new(Vec::new());
+    archive::export(&a, &mut zip).unwrap();
+    let mut b = Store::open_in_memory().unwrap();
+    zip.set_position(0);
+    archive::import(&mut b, &mut zip).unwrap();
+    assert_eq!(b.people().unwrap(), a.people().unwrap());
+    assert_eq!(found(&b).workspace_ids, both);
+    assert_eq!(
+        b.task(&at_venue.id).unwrap().assignee_ids,
+        [guest.id.clone()]
+    );
+    assert_eq!(
+        b.task(&at_print.id).unwrap().assignee_ids,
+        [guest.id.clone()]
+    );
+
+    b.set_person_workspaces(&guest.id, std::slice::from_ref(&venue.id))
+        .unwrap();
+    assert_eq!(found(&b).workspace_ids, [venue.id.clone()]);
+    assert_eq!(
+        b.task(&at_venue.id).unwrap().assignee_ids,
+        [guest.id.clone()]
+    );
+}
