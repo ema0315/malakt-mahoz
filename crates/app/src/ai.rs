@@ -11614,7 +11614,7 @@ impl Session {
                     }
                     shell::Event::Exit(code) => {
                         output.code = match code {
-                            None if cut.load(std::sync::atomic::Ordering::SeqCst) => Some(0),
+                            _ if cut.load(std::sync::atomic::Ordering::SeqCst) => Some(0),
                             code => code,
                         };
                         finished = true;
