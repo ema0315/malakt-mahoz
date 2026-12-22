@@ -482,8 +482,8 @@ fn failed(error: &malakt_core::Error) -> Reply {
     }
 }
 
-fn part_asked(path: &str) -> Option<(&str, &str)> {
-    let rest = path.strip_prefix(core::PART_PATH)?;
+fn part_asked<'a>(path: &'a str, prefix: &str) -> Option<(&'a str, &'a str)> {
+    let rest = path.strip_prefix(prefix)?;
     let (part, rest) = rest.split_once('/').unwrap_or((rest, ""));
     let named = !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric());
     named.then_some((part, rest))
@@ -494,14 +494,15 @@ pub enum Shown<'a> {
     Page,
     Part(&'a str),
     Edit,
-    Direct,
+    Direct(Option<&'a str>),
     Version(&'a str, i64, Option<&'a str>),
 }
 
 impl<'a> Shown<'a> {
     pub fn part(self) -> Option<&'a str> {
         match self {
-            Shown::Part(part) | Shown::Version(_, _, Some(part)) => Some(part),
+            Shown::Part(part) => Some(part),
+            Shown::Direct(part) | Shown::Version(_, _, part) => part,
             _ => None,
         }
     }
@@ -520,15 +521,17 @@ pub fn reply(
     };
     let version = version_in(&place);
     let (shown, path) = if let Some((version, n)) = &version {
-        match part_asked(path) {
+        match part_asked(path, core::PART_PATH) {
             Some((part, rest)) => (Shown::Version(version, *n, Some(part)), rest),
             None => (Shown::Version(version, *n, None), path),
         }
     } else if path == EDIT_PATH {
         (Shown::Edit, "")
     } else if let Some(rest) = path.strip_prefix(DIRECT_PATH) {
-        (Shown::Direct, rest)
-    } else if let Some((part, rest)) = part_asked(path) {
+        (Shown::Direct(None), rest)
+    } else if let Some((part, rest)) = part_asked(path, core::DIRECT_PART_PATH) {
+        (Shown::Direct(Some(part)), rest)
+    } else if let Some((part, rest)) = part_asked(path, core::PART_PATH) {
         (Shown::Part(part), rest)
     } else {
         (Shown::Page, path)
@@ -553,7 +556,7 @@ pub fn reply(
             status: 200,
             content_type: HTML,
             body: html.into_bytes(),
-            inert: shown == Shown::Direct,
+            inert: matches!(shown, Shown::Direct(_)),
         },
         Err(malakt_core::Error::NotFound(_)) => not_found(),
         Err(error) => failed(&error),
@@ -565,7 +568,7 @@ pub fn shown_from(path: &std::path::Path, id: &str, shown: Shown) -> malakt_core
         Shown::Page => core::page_over(path, id, None),
         Shown::Part(part) => core::page_over(path, id, Some(part)),
         Shown::Edit => Ok(crate::artifact_direct::page(&core::editing_from(path, id)?)),
-        Shown::Direct => core::direct_from(path, id),
+        Shown::Direct(part) => core::direct_from(path, id, part),
         Shown::Version(version, n, part) => {
             core::history::version_page_from(path, id, version, n, part)
         }
@@ -1104,6 +1107,73 @@ mod tests {
     }
 
     #[test]
+    fn direct_frames_load_identically_named_files_from_their_own_parts() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("q7xk2mvp.db");
+        let mut store = Store::open(&db).unwrap();
+        let frame = store
+            .create_artifact(
+                None,
+                "r4ny8zqa",
+                Kind::Html,
+                r#"<malakt-slot as="page"></malakt-slot>"#,
+            )
+            .unwrap();
+        let file = "w3n8c5rd/t6rc1vbn.css";
+        let html = format!(r#"<link rel="stylesheet" href="{file}"><p>吾輩は猫である。</p>"#);
+        let parts =
+            [("y9fz3wqd", "p{color:red}"), ("p5tj2xnc", "p{color:blue}")].map(|(name, css)| {
+                let part = store
+                    .create_artifact_with_files(
+                        None,
+                        name,
+                        Kind::Html,
+                        &html,
+                        &[(file.into(), css.as_bytes().to_vec())],
+                    )
+                    .unwrap();
+                (
+                    core::Part {
+                        slot: "main".into(),
+                        id: part.id,
+                    },
+                    css,
+                )
+            });
+        let wired = core::Composition {
+            frame: Some(frame.id.clone()),
+            parts: parts.iter().map(|(part, _)| part.clone()).collect(),
+        };
+        let made = store
+            .create_artifact(None, "k3vn8rtc", Kind::Composed, &wired.body())
+            .unwrap();
+        let host = host(&page_url(&made.id)).unwrap();
+        let get = |path: &str| {
+            reply(
+                &host,
+                path,
+                |id, shown| shown_from(&db, id, shown),
+                |id, shown, file| file_from(&db, id, shown, file),
+            )
+        };
+        let outer = String::from_utf8(get("/.direct/").body).unwrap();
+        for (part, css) in parts {
+            let base = core::direct_part_path(&part.id);
+            assert!(outer.contains(&format!(r#"sandbox="allow-same-origin" src="{base}""#)));
+            let page = get(&base);
+            assert!(page.inert);
+            assert_eq!(
+                String::from_utf8(page.body).unwrap(),
+                format!(r#"<!doctype html><meta charset="utf-8">{html}"#)
+            );
+            assert_eq!(get(&format!("{base}{file}")).body, css.as_bytes());
+        }
+        let outside = core::direct_part_path(&frame.id);
+        assert_eq!(get(&outside).status, 404);
+        assert_eq!(get(&format!("{outside}{file}")).status, 404);
+    }
+
+    #[test]
     fn a_page_opens_for_rewriting_where_it_is_shown_and_saves_what_was_typed() {
         let mut store = Store::open_in_memory().unwrap();
         let written = "# 吾輩は猫である\n\n名前はまだ無い。\n";
@@ -1131,7 +1201,7 @@ mod tests {
                 path,
                 |id, shown| match shown {
                     Shown::Edit => Ok(crate::artifact_direct::page(&store.artifact_editing(id)?)),
-                    Shown::Direct => store.artifact_direct_page(id),
+                    Shown::Direct(None) => store.artifact_direct_page(id),
                     _ => store.artifact_page(id),
                 },
                 |id, _, file| store.artifact_served_file(id, file),

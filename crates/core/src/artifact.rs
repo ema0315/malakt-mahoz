@@ -606,8 +606,9 @@ fn editing_in(conn: &Connection, id: &str) -> Result<Editing> {
     })
 }
 
-pub fn direct_from(path: &std::path::Path, id: &str) -> Result<String> {
-    direct_in(&read_only(path)?, id)
+pub fn direct_from(path: &std::path::Path, id: &str, part: Option<&str>) -> Result<String> {
+    let conn = read_only(path)?;
+    direct_in(&conn, &shown_part(&conn, id, part)?)
 }
 
 fn direct_in(conn: &Connection, id: &str) -> Result<String> {
@@ -1445,9 +1446,14 @@ fn inner(shelf: Shelf, id: &str, above: &[Id]) -> Result<std::result::Result<Art
 }
 
 pub const PART_PATH: &str = "/.part/";
+pub const DIRECT_PART_PATH: &str = "/.direct-part/";
 
 pub fn part_path(id: &str) -> String {
     format!("{PART_PATH}{}/", id.to_ascii_lowercase())
+}
+
+pub fn direct_part_path(id: &str) -> String {
+    format!("{DIRECT_PART_PATH}{}/", id.to_ascii_lowercase())
 }
 
 pub const PACKED_PARTS: &str = "part/";
@@ -1470,8 +1476,8 @@ const VIEW_STYLE: &str = "border:0;width:100%;height:100%;display:block";
 fn view(shelf: Shelf, part: &Artifact, above: &mut Vec<Id>, views: Views) -> Result<String> {
     let source = match views {
         Views::Direct if part.kind == Kind::Html => format!(
-            "sandbox=\"allow-same-origin\" srcdoc=\"{}\" {EDITED}=\"{}\" data-kind=\"html\" data-at=\"{}\" data-whole=\"{}\"",
-            escape(&direct_html(part)),
+            "sandbox=\"allow-same-origin\" src=\"{}\" {EDITED}=\"{}\" data-kind=\"html\" data-at=\"{}\" data-whole=\"{}\"",
+            direct_part_path(&part.id),
             part.id,
             part.updated_at,
             is_document(&part.body)
@@ -2413,8 +2419,8 @@ mod tests {
         let shown = store.artifact_direct_page(&made.id).unwrap();
         for (part, full) in [(&main, true), (&side, false)] {
             assert!(shown.contains(&format!(
-                r#"<iframe sandbox="allow-same-origin" srcdoc="{}" data-malakt-edit="{}" data-kind="html" data-at="{}" data-whole="{full}""#,
-                escape(&direct_html(part)), part.id, part.updated_at,
+                r#"<iframe sandbox="allow-same-origin" src="{}" data-malakt-edit="{}" data-kind="html" data-at="{}" data-whole="{full}""#,
+                direct_part_path(&part.id), part.id, part.updated_at,
             )), "{shown}");
         }
         let changed = svg.replace("名前はまだ無い。", "どこで生れたか");
