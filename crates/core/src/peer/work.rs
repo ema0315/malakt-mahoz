@@ -484,4 +484,108 @@ mod tests {
         assert!(q.review(p).unwrap().apply(&mut b, &[]).is_err());
         assert_eq!(b.comment(&c.id).unwrap().body, "7bqgs");
     }
+
+    #[test]
+    fn a_review_shows_what_changed_by_name_and_skips_what_is_already_newer_here() {
+        let mut a = Store::open_in_memory().unwrap();
+        let mut b = Store::open_in_memory().unwrap();
+        let w = a.create_workspace(None, "h3nd8wzr").unwrap();
+        let v = a.create_workspace(None, "p2wd7ksn").unwrap();
+        let t = a
+            .create_task(Some(&v.id), &TaskDraft::titled("k3vn8rtc"))
+            .unwrap();
+        copy(&mut a, &mut b).unwrap();
+        let stale = a.peer_packet(Selection::Work).unwrap();
+        a.link_task(&t.id, &w.id).unwrap();
+        a.add_comment(&t.id, None, "吾輩は猫である。").unwrap();
+        let review = b
+            .peer_packet(Selection::Work)
+            .unwrap()
+            .review(a.peer_packet(Selection::Work).unwrap())
+            .unwrap();
+        let after = |field: &str| {
+            review
+                .changes()
+                .iter()
+                .find(|c| c.field == field)
+                .map(|c| c.after.as_str())
+        };
+        assert_eq!(after("links"), Some("h3nd8wzr"));
+        assert_eq!(after("task_ref"), Some("k3vn8rtc"));
+        assert_eq!(after("title"), None);
+        review.apply(&mut b, &[]).unwrap();
+        let back = b
+            .peer_packet(Selection::Work)
+            .unwrap()
+            .review(stale)
+            .unwrap();
+        assert!(back.changes().is_empty(), "{:?}", back.changes());
+        back.apply(&mut b, &[]).unwrap();
+    }
+
+    #[test]
+    fn files_of_a_few_megabytes_are_synced() {
+        let mut a = Store::open_in_memory().unwrap();
+        let mut b = Store::open_in_memory().unwrap();
+        let data = vec![7; 2 * 1024 * 1024];
+        let t = a.create_task(None, &TaskDraft::titled("y9fz3wqd")).unwrap();
+        let file = a
+            .add_attachment(&t.id, None, "p2wd7ksn.bin", &data)
+            .unwrap();
+        let doc = a
+            .create_artifact_with_files(
+                None,
+                "z3r8wq",
+                Kind::Markdown,
+                "# 吾輩は猫である",
+                &[("k4pz.bin".into(), data.clone())],
+            )
+            .unwrap();
+        copy(&mut a, &mut b).unwrap();
+        assert_eq!(b.attachment_data(&file.id).unwrap(), data);
+        assert_eq!(b.artifact_file(&doc.id, "k4pz.bin").unwrap(), data);
+    }
+
+    #[test]
+    fn a_composed_page_is_synced_together_with_the_parts_it_shows() {
+        let mut a = Store::open_in_memory().unwrap();
+        let mut b = Store::open_in_memory().unwrap();
+        let part = a
+            .create_artifact(None, "h3nd8wzr", Kind::Markdown, "吾輩は猫である。")
+            .unwrap();
+        let body = Composition {
+            frame: None,
+            parts: vec![crate::artifact::Part {
+                slot: crate::artifact::MAIN_SLOT.into(),
+                id: part.id,
+            }],
+        }
+        .body();
+        let page = a
+            .create_artifact(None, "q7xk2mvp", Kind::Composed, &body)
+            .unwrap();
+        copy(&mut a, &mut b).unwrap();
+        assert_eq!(b.artifact(&page.id).unwrap().body, page.body);
+    }
+
+    #[test]
+    fn a_document_that_changed_its_format_keeps_the_new_one_after_a_sync() {
+        let mut a = Store::open_in_memory().unwrap();
+        let mut b = Store::open_in_memory().unwrap();
+        let doc = a
+            .create_artifact(None, "q7xk2mvp", Kind::Markdown, "吾輩は猫である。")
+            .unwrap();
+        copy(&mut a, &mut b).unwrap();
+        a.update_artifact(
+            &doc.id,
+            &Patch {
+                kind: Some(Kind::Html),
+                body: Some("<p>名前はまだ無い。</p>".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        copy(&mut a, &mut b).unwrap();
+        assert_eq!(b.artifact(&doc.id).unwrap().kind, Kind::Html);
+    }
 }

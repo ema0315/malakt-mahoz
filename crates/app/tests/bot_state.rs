@@ -7978,6 +7978,19 @@ fn a_text_shadow_changes_with_its_chips_only_behind_its_bot(cx: &mut TestAppCont
         Some("tint shadow:#ffffff,alpha=0.7,width=0.5,blur=4"),
         "{spot:?}"
     );
+    for (chip, picked) in [
+        (("ai-bot-shadow-color", 0usize), false),
+        (("ai-bot-shadow-color", 1usize), true),
+        (("ai-bot-shadow-blur", 1usize), false),
+        (("ai-bot-shadow-blur", 2usize), true),
+    ] {
+        let (_, quads) = painted_bubble(cx, &right, chip);
+        assert_eq!(
+            quads.iter().any(|q| q.border_color.a > 0.5),
+            picked,
+            "{spot:?} {chip:?} {quads:?}"
+        );
+    }
     let chosen = TextHalo {
         color: Hsla::from(rgb(0xffffff)).alpha(0.7),
         solid: 0.5,
@@ -11258,4 +11271,45 @@ fn the_wheel_stays_in_the_open_list_of_the_settings(cx: &mut TestAppContext) {
         the_wheel_moves_only_the_open_list(cx, window, None, "appearance-scroll", list, "設定");
         click(cx, window, list.0);
     }
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_bot_in_a_pane_of_the_task_screen_shows_a_page_without_opening_the_ai_panel(
+    cx: &mut TestAppContext,
+) {
+    let world = start(cx);
+    let (window, view) = open(cx);
+    let here = bot_in_new_pane(cx, window, &view, &world.a.id.clone());
+    let on = here.cx(cx);
+    let url = "https://q7xk2mvp.example/h3nd8wzr";
+    let asked = |cx: &mut TestAppContext, args: Value, said: &str| {
+        world.reply(tool_reply("b1", "browser", args));
+        world.say_back("吾輩は猫である。");
+        say_here(cx, &here, said);
+        until_here(cx, &here, "とんと見当がつかぬ", |s| {
+            s.pending.is_none() && !s.busy && !s.items.is_empty()
+        });
+        settle(cx, &on);
+    };
+
+    asked(cx, json!({"action": "open", "url": url}), "名前はまだ無い");
+    let page = cx
+        .update(|cx| {
+            malakt_mahoz::term::shared(cx)
+                .read(cx)
+                .pages
+                .iter()
+                .find(|page| page.url == url)
+                .map(|page| page.id)
+        })
+        .expect("ページのタブ");
+    assert!(!cx.update(|cx| view.read(cx).ai_open));
+    asked(cx, json!({"action": "show", "tab": page}), "どこで生れたか");
+
+    assert!(!cx.update(|cx| view.read(cx).ai_open));
+    assert_eq!(
+        cx.update(|cx| malakt_mahoz::term::shared(cx).read(cx).active),
+        Some(page)
+    );
 }

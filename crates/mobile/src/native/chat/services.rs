@@ -403,4 +403,28 @@ mod tests {
         let reply = json!({"candidates":[{"content":{"parts":[{"text":"q6mn8c","thought":true},{"text":"p9r7fs"}]}}]});
         assert_eq!(gemini_answer(&reply).unwrap(), "p9r7fs");
     }
+
+    #[test]
+    fn each_service_is_listed_with_its_address_and_kind_and_a_local_server_gets_its_api_path() {
+        let rows = catalog();
+        let row = |id: &str| {
+            rows.as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["id"] == id)
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(row(Provider::Claude.as_str())["url"], CLAUDE);
+        assert_eq!(row(Provider::Local.as_str())["kind"], "local");
+        let agent = Provider::ALL.into_iter().find(|p| p.runs_cli()).unwrap();
+        assert_eq!(row(agent.as_str())["url"], LOCAL);
+        let host = "https://q7xk2mvp.example";
+        assert_eq!(base("local", host).unwrap(), format!("{host}/v1"));
+        assert_eq!(base("custom", host).unwrap(), host);
+        assert_eq!(
+            base("local", &format!("{host}/k3vn8rtc")).unwrap(),
+            format!("{host}/k3vn8rtc")
+        );
+    }
 }

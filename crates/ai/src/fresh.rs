@@ -297,7 +297,8 @@ mod tests {
         let mut talk = Talk::new();
         let made = talk.call(
             "create_artifact",
-            json!({"title": "q7xk2mvp", "kind": "markdown", "content": "# 吾輩は猫である。"}),
+            json!({"title": "q7xk2mvp", "kind": "markdown", "content": "# 吾輩は猫である。",
+                "folder": null, "parts": null}),
         );
         let id = made["id"].as_str().unwrap().to_owned();
         assert_eq!(talk.says("名前はまだ無い。"), None);

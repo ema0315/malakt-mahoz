@@ -368,4 +368,19 @@ mod tests {
         ];
         assert_eq!(draft.back(&shown).areas, [None, Some(twice)]);
     }
+
+    #[test]
+    fn every_definition_after_a_kept_block_stays_with_it() {
+        let source = "吾輩は[猫][q7]である[xk]。\n\n[q7]: https://q7xk2mvp.example/\n\n\
+            [xk]: https://z3r8wq.example/\n\n名前はまだ無い。\n";
+        let pieces = [
+            kept(source, "吾輩は[猫][q7]である[xk]。"),
+            Piece::Html("<p>どこで生れたか</p>".into()),
+        ];
+        assert_eq!(
+            rewritten(source, &pieces).unwrap(),
+            "吾輩は[猫][q7]である[xk]。\n\n[q7]: https://q7xk2mvp.example/\n\n\
+             [xk]: https://z3r8wq.example/\n\nどこで生れたか\n"
+        );
+    }
 }

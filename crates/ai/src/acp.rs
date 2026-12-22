@@ -832,6 +832,9 @@ mod tests {
             prompt[0]["params"]["prompt"],
             json!([{"type": "text", "text": "吾輩は猫である"}])
         );
+        assert!(!turn.line(&update(
+            json!({"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "どこで生れたか"}})
+        )));
         assert!(!turn.line(&chunk("名前は")));
         assert!(!turn.line(&chunk(
             "まだ無い。\n```malakt-tool\n{\"name\": \"list_tasks\"}"

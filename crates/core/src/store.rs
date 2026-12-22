@@ -2447,6 +2447,17 @@ mod tests {
     }
 
     #[test]
+    fn a_task_moves_to_the_workspace_chosen_as_its_main_one() {
+        let mut s = store();
+        let a = s.create_workspace(None, "q7xk2mvp").unwrap();
+        let task = s.create_task(None, &draft("吾輩は猫である")).unwrap();
+        s.set_primary_workspace(&task.id, Some(&a.id)).unwrap();
+        assert_eq!(s.task(&task.id).unwrap().workspace_id, Some(a.id));
+        s.set_primary_workspace(&task.id, None).unwrap();
+        assert_eq!(s.task(&task.id).unwrap().workspace_id, None);
+    }
+
+    #[test]
     fn workspaces_nest_and_keep_order() {
         let mut s = store();
         let a = s.create_workspace(None, "A").unwrap();

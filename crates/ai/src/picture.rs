@@ -190,6 +190,43 @@ mod tests {
         assert_eq!(badge.get_pixel(48, 24).0[3], 255);
     }
 
+    #[test]
+    fn a_drawing_is_moved_to_the_middle_of_its_canvas_from_any_side() {
+        let dot = image::Rgba([0, 0, 0, 255]);
+        let drawn = |left: u32, top: u32| {
+            image::RgbaImage::from_fn(10, 10, |x, y| {
+                if (left..left + 2).contains(&x) && (top..top + 2).contains(&y) {
+                    dot
+                } else {
+                    image::Rgba([0, 0, 0, 0])
+                }
+            })
+        };
+        for (left, top) in [(4, 0), (8, 6), (0, 4)] {
+            assert_eq!(
+                center_drawing(drawn(left, top)),
+                drawn(4, 4),
+                "{left} {top}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_badge_of_a_large_png_fits_the_badge_size() {
+        let badge = |width: u32, height: u32| {
+            let mut bytes = Vec::new();
+            image::DynamicImage::ImageRgba8(image::RgbaImage::new(width, height))
+                .write_to(
+                    &mut std::io::Cursor::new(&mut bytes),
+                    image::ImageFormat::Png,
+                )
+                .unwrap();
+            size_of(&badge_png(&bytes).unwrap())
+        };
+        assert_eq!(badge(800, 400), (96, 48));
+        assert_eq!(badge(200, 50), (96, 24));
+    }
+
     fn size_of(png: &[u8]) -> (u32, u32) {
         let picture = image::load_from_memory_with_format(png, image::ImageFormat::Png).unwrap();
         (picture.width(), picture.height())

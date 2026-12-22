@@ -1352,6 +1352,7 @@ mod tests {
         assert!(!stream.line(&delta("吾輩は")));
         assert!(!stream.line(&delta("猫である。")));
         assert_eq!(stream.shown(), "吾輩は猫である。");
+        assert_eq!(crate::shell::Follow::shown(&stream), "吾輩は猫である。");
         let flushed = json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "吾輩は猫である。"}]},
                              "session_id": "q7xk2mvp", "timestamp_ms": 2, "model_call_id": "y9fz3wqd"}).to_string();
         assert!(!stream.line(&flushed));

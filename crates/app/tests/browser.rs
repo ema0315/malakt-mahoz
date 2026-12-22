@@ -7795,3 +7795,38 @@ fn a_slack_link_read_in_the_browser_says_to_sign_in(cx: &mut TestAppContext) {
         "{result}"
     );
 }
+
+fn an_artifact_read_again_after_an_edit_keeps_the_reload_button_here(
+    cx: &mut TestAppContext,
+    spot: ShellSpot,
+) {
+    let world = start_for(cx, spot);
+    let made = make_artifact(cx, None, "q7xk2mvp", "<p>吾輩は猫である。</p>");
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let world = here.world.as_ref().unwrap_or(&world);
+    click(&mut on, window, "browser-new");
+    let tab = terms(&mut on, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    input_and_press(&mut on, window, &malakt_core::artifact::url(&made), "enter");
+    pump(cx, &mut on);
+    let url = world.fake(tab).url.borrow().clone();
+    let send = |cx: &mut TestAppContext, on: &mut TestAppContext, event: Event| {
+        world.send(tab, event);
+        pump(cx, on);
+    };
+    send(cx, &mut on, Event::Title("w3n8c5rd".into()));
+    let load = |done| Event::Load {
+        done,
+        url: url.clone(),
+    };
+    send(cx, &mut on, load(true));
+
+    send(cx, &mut on, load(false));
+
+    assert!(!found(&mut on, window, "browser-stop"), "{spot:?}");
+    assert!(found(&mut on, window, "browser-reload"), "{spot:?}");
+}
+every_shell_place!(
+    every_shell_place_keeps_the_reload_button_while_an_artifact_is_read_again,
+    an_artifact_read_again_after_an_edit_keeps_the_reload_button_here
+);
