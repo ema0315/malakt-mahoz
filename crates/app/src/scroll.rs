@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::{Arc, Weak};
 
+use gpui_kit::base::ScrollBounce;
 use gpui_kit::component::menu::{ContextMenu, ContextMenuExt, DropdownMenu, PopupMenu};
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarHandle};
 use gpui_kit::*;
@@ -9,6 +10,18 @@ use gpui_kit::*;
 pub fn bar<H: ScrollbarHandle + Clone>(name: &'static str, handle: &H) -> Div {
     overlay(name)
         .child(Scrollbar::vertical(handle).id(SharedString::from(format!("scrollbar-{name}"))))
+}
+
+pub fn area<H: ScrollbarHandle + Clone>(
+    name: &'static str,
+    handle: &H,
+    list: impl IntoElement,
+) -> ScrollBounce {
+    ScrollBounce::new(
+        SharedString::from(format!("scroll-area-{name}")),
+        handle,
+        list,
+    )
 }
 
 pub struct Bar {
@@ -279,6 +292,27 @@ mod tests {
     }
 
     #[test]
+    fn every_list_takes_the_wheel_from_the_page_behind_it() {
+        let mut missing = Vec::new();
+        for (name, source) in SOURCES {
+            let lines = code(source);
+            for (at, (number, line)) in lines.iter().enumerate() {
+                if !line.contains("uniform_list(") && !line.contains("virtual_list(") {
+                    continue;
+                }
+                let handle = lines[at..].iter().find_map(|(_, l)| handle_of(l));
+                if !handle.is_some_and(|handle| has_area(source, &handle)) {
+                    missing.push(format!("{name}:{number}"));
+                }
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "吾輩は猫である（scroll::area を使う）: {missing:?}"
+        );
+    }
+
+    #[test]
     fn every_menu_scrolls() {
         let mut missing = Vec::new();
         for (name, source) in SOURCES {
@@ -305,6 +339,13 @@ mod tests {
         let rest = line.split(".track_scroll(").nth(1)?;
         let handle = rest.split(')').next()?.trim().trim_start_matches('&');
         Some(handle.to_owned())
+    }
+
+    fn has_area(source: &str, handle: &str) -> bool {
+        source.match_indices("scroll::area(").any(|(at, _)| {
+            let call = &source[at..source.floor_char_boundary(at + 160)];
+            call.contains(&format!("&{handle},"))
+        })
     }
 
     fn has_bar(source: &str, handle: &str) -> bool {

@@ -3022,7 +3022,9 @@ impl MainView {
                     .bg(glass(theme.popover, cx))
                     .overflow_hidden()
                     .relative()
-                    .child(
+                    .child(crate::scroll::area(
+                        "due-list",
+                        &self.due_scroll,
                         uniform_list(
                             "due-list",
                             count,
@@ -3034,7 +3036,7 @@ impl MainView {
                         )
                         .track_scroll(&self.due_scroll)
                         .size_full(),
-                    )
+                    ))
                     .vertical_scrollbar(&self.due_scroll)
             })
             .child(div().mt_6().child(heading("ワークスペース")))
@@ -3681,7 +3683,9 @@ impl MainView {
                 .relative()
                 .h(height)
                 .min_h(height.min(task_height(table, self.row_density)))
-                .child(
+                .child(crate::scroll::area(
+                    "task-list",
+                    &self.list_scroll,
                     gpui_kit::base::v_virtual_list(
                         cx.entity(),
                         "task-list",
@@ -3705,7 +3709,7 @@ impl MainView {
                     )
                     .track_scroll(&self.list_scroll)
                     .flex_1(),
-                )
+                ))
                 .vertical_scrollbar(&self.list_scroll)
         };
 
@@ -10583,7 +10587,7 @@ impl MainView {
                 div()
                     .relative()
                     .h(px(300.))
-                    .child(list)
+                    .child(crate::scroll::area("font-list", &self.font_scroll, list))
                     .vertical_scrollbar(&self.font_scroll)
                     .when(none_found, |d| {
                         d.child(

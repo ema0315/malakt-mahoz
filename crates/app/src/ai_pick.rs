@@ -647,7 +647,7 @@ impl Render for AiPicker {
             .child(
                 div()
                     .relative()
-                    .child(list)
+                    .child(crate::scroll::area("ai-pick", &self.scroll, list))
                     .child(crate::scroll::bar("ai-pick", &self.scroll)),
             )
             .when_some(foot, |d, foot| {

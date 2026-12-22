@@ -10972,3 +10972,136 @@ every_place!(
     every_place_keeps_the_bot_picker_in_the_middle_of_the_bar,
     keeps_the_bot_picker_in_the_middle_of_the_bar_here
 );
+
+fn list_sixty_models(cx: &mut TestAppContext, chat: Option<&Entity<AiPane>>) {
+    let mut sessions = vec![session(cx)];
+    if let Some(chat) = chat {
+        sessions.push(cx.update(|cx| chat.read(cx).session().clone()));
+    }
+    for session in sessions {
+        cx.update(|cx| {
+            session.update(cx, |s, cx| {
+                s.listed = (0..60).map(|i| format!("w8pt{i:03}").into()).collect();
+                cx.notify();
+            })
+        });
+    }
+}
+
+fn the_wheel_moves_only_the_open_list(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    pane: Option<u32>,
+    page: &'static str,
+    (open, row): (&'static str, &'static str),
+    place: &str,
+) {
+    let wheel = |cx: &mut TestAppContext, over: gpui_kit::ElementId, by: f32| {
+        ui(cx, window, |window, cx| {
+            let delta = gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(by)));
+            match pane {
+                Some(pane) => {
+                    window
+                        .within(("pane", pane as usize))
+                        .scroll(over.clone(), delta, cx)
+                }
+                None => window.scroll(over.clone(), delta, cx),
+            }
+        })
+    };
+    let seen = |cx: &mut TestAppContext| {
+        let mut rows = Vec::new();
+        let mut top = px(0.);
+        ui(cx, window, |window, _| {
+            let mut shown = |id: gpui_kit::ElementId| match pane {
+                Some(pane) => window.within(("pane", pane as usize)).try_find(id),
+                None => window.try_find(id),
+            };
+            rows = (0..120usize)
+                .filter(|ix| shown((row, *ix).into()).is_some_and(|found| found.visible()))
+                .collect();
+            top = shown(open.into()).unwrap().bounds().top();
+        });
+        (rows, top)
+    };
+    let middle = |rows: &[usize]| gpui_kit::ElementId::from((row, rows[rows.len() / 2]));
+
+    let opened = seen(cx).1;
+    let mut area = px(0.);
+    ui(cx, window, |window, _| {
+        area = match pane {
+            Some(pane) => window.within(("pane", pane as usize)).find(page).bounds(),
+            None => window.find(page).bounds(),
+        }
+        .top()
+    });
+    wheel(cx, open.into(), f32::from(area + px(120.) - opened));
+    let (first, top) = seen(cx);
+    assert!(first.len() > 2, "{place} {row}: {first:?}");
+    wheel(cx, middle(&first), -120.);
+    let (moved, still) = seen(cx);
+    assert!(moved[0] > first[0], "{place} {row}: {moved:?}");
+    assert_eq!(still, top, "{place} {row}");
+
+    wheel(cx, middle(&moved), -100_000.);
+    let (last, still) = seen(cx);
+    assert!(last[0] > moved[0], "{place} {row}: {last:?}");
+    assert_eq!(still, top, "{place} {row}");
+    wheel(cx, middle(&last), -120.);
+    assert_eq!(seen(cx), (last.clone(), top), "{place} {row}");
+
+    wheel(cx, middle(&last), 100_000.);
+    assert_eq!(seen(cx).1, top, "{place} {row}");
+    wheel(cx, open.into(), -40.);
+    let (after, behind) = seen(cx);
+    assert!(behind < top, "{place} {row}");
+    assert_eq!(after[0], first[0], "{place} {row}");
+    wheel(cx, open.into(), f32::from(opened - behind));
+}
+
+const OPEN_LISTS: [(&str, &str); 2] = [
+    ("ai-model-open", "ai-model"),
+    ("ai-service-open", "ai-service-row"),
+];
+
+fn the_wheel_stays_in_the_open_list_of_the_bot_settings_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.first.id.clone());
+    let on = &mut here.cx(cx);
+    list_sixty_models(on, Some(&here.chat));
+    click_here(cx, &here, "ai-menu");
+    pick_menu_item_here(cx, &here, "設定");
+    for list in OPEN_LISTS {
+        click_here(cx, &here, list.0);
+        on.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        the_wheel_moves_only_the_open_list(
+            on,
+            here.window,
+            here.pane,
+            "ai-chat",
+            list,
+            &format!("{spot:?}"),
+        );
+        click_here(cx, &here, list.0);
+    }
+}
+every_place!(
+    every_place_keeps_the_wheel_in_the_open_list_of_the_bot_settings,
+    the_wheel_stays_in_the_open_list_of_the_bot_settings_here
+);
+
+#[gpui_kit::test]
+fn the_wheel_stays_in_the_open_list_of_the_settings(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx);
+    list_sixty_models(cx, None);
+    open_section(cx, window, &view, CustomizeSection::AiModel);
+    for list in OPEN_LISTS {
+        click(cx, window, list.0);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        the_wheel_moves_only_the_open_list(cx, window, None, "appearance-scroll", list, "設定");
+        click(cx, window, list.0);
+    }
+}
