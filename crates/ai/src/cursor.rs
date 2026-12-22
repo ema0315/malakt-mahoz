@@ -217,6 +217,7 @@ pub fn catalog_model(entry: Entry) -> crate::provider::CatalogModel {
         vision: None,
         context: None,
         cursor: Some(entry),
+        agent: None,
     }
 }
 
@@ -623,7 +624,7 @@ pub fn value_label(control: &Control, value: &str) -> String {
         return String::new();
     }
     if control.switch {
-        if value == "true" {
+        if value == "true" || value == "on" {
             return control.label.clone();
         }
         if control.id == FAST {

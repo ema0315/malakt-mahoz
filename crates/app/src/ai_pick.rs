@@ -1,5 +1,7 @@
 use gpui_kit::base::TestSupportExt;
+use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -8,6 +10,7 @@ use malakt_ai::Provider;
 
 use crate::ai::Session;
 use crate::feel::{self, Lit};
+use crate::press::button;
 use crate::render::app_icon;
 
 const fn px(value: f32) -> Pixels {
@@ -57,6 +60,9 @@ pub fn model_groups(session: &Session, query: &str) -> Vec<(SharedString, Vec<Sh
         .into_iter()
         .filter(|m| matches(m))
         .collect();
+    if session.provider.is_agent() {
+        return agent_groups(session, matches);
+    }
     let mut rest: Vec<SharedString> = Vec::new();
     let mut seen: std::collections::HashSet<&SharedString> = presets.iter().collect();
     let current = SharedString::from(session.model().to_owned());
@@ -87,6 +93,65 @@ pub fn model_groups(session: &Session, query: &str) -> Vec<(SharedString, Vec<Sh
         }
     }
     groups
+}
+
+fn agent_groups(
+    session: &Session,
+    matches: impl Fn(&str) -> bool,
+) -> Vec<(SharedString, Vec<SharedString>)> {
+    let current = SharedString::from(session.model().to_owned());
+    let missing = (!current.is_empty() && !session.listed.contains(&current)).then_some(current);
+    let mut groups: Vec<(SharedString, Vec<SharedString>)> = Vec::new();
+    for id in session.listed.iter().cloned().chain(missing) {
+        if !matches(&id) {
+            continue;
+        }
+        let group: SharedString = match id.split_once('/') {
+            Some((maker, _)) => maker.to_owned().into(),
+            None => session.provider.short_label().into(),
+        };
+        match groups.iter_mut().find(|(name, _)| *name == group) {
+            Some((_, models)) => models.push(id),
+            None => groups.push((group, vec![id])),
+        }
+    }
+    groups
+}
+
+pub fn refresh(id: &'static str, busy: bool, again: impl Fn(&mut App) + 'static) -> AnyElement {
+    if busy {
+        return div()
+            .id(SharedString::from(format!("{id}-busy")))
+            .size_6()
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(Spinner::new().small())
+            .test_support()
+            .into_any_element();
+    }
+    feel::gloss(
+        button(id)
+            .icon(app_icon("refresh-cw"))
+            .ghost()
+            .small()
+            .tooltip("モデル一覧を更新")
+            .on_click(move |_, _, cx| again(cx)),
+    )
+    .into_any_element()
+}
+
+pub fn fault_line(id: &'static str, fault: SharedString, cx: &App) -> AnyElement {
+    div()
+        .id(id)
+        .px_3()
+        .py_2()
+        .text_xs()
+        .text_color(cx.theme().danger)
+        .child(SharedString::from(malakt_ai::brief(&fault).to_owned()))
+        .test_support()
+        .into_any_element()
 }
 
 pub fn entries(kind: Kind, query: &str, session: &Session) -> Vec<Entry> {
@@ -506,6 +571,10 @@ impl Render for AiPicker {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let rows = std::rc::Rc::new(self.rows(cx));
+        let session = self.session.read(cx);
+        let asks_agent = self.open == Some(Kind::Model) && session.provider.is_agent();
+        let busy = session.models_busy();
+        let fault = session.models_fault().filter(|_| asks_agent && !busy);
         let foot = (rows.last() == Some(&Entry::Add)).then(|| {
             let ix = rows.len() - 1;
             self.row(ix, &rows[ix], cx)
@@ -566,8 +635,15 @@ impl Render for AiPicker {
                                     .text_color(theme.muted_foreground),
                             )
                             .flex_1(),
-                    ),
+                    )
+                    .when(asks_agent, |d| {
+                        let session = self.session.clone();
+                        d.child(refresh("ai-pick-refresh", busy, move |cx| {
+                            session.update(cx, |s, cx| s.fetch_models(cx))
+                        }))
+                    }),
             )
+            .children(fault.map(|fault| fault_line("ai-pick-fault", fault, cx)))
             .child(
                 div()
                     .relative()

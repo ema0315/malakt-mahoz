@@ -8,7 +8,7 @@ use gpui_kit::component::{ActiveTheme, Disableable, Selectable, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use malakt_ai::keys::Source;
-use malakt_ai::{Effort, Provider};
+use malakt_ai::Provider;
 use std::rc::Rc;
 
 use crate::ai::{self, GithubAccount, KeyState, Session, Watch, WATCH_MINUTES};
@@ -376,7 +376,7 @@ impl AiRow {
         match self {
             AiRow::Custom => pick.provider.is_custom(),
             AiRow::Server => pick.provider == Provider::Local,
-            AiRow::Effort => pick.provider.supports_effort() || !pick.cursor_controls().is_empty(),
+            AiRow::Effort => !pick.effort_choices().is_empty() || !pick.model_controls().is_empty(),
             AiRow::Coordinator => !session.provider.runs_cli(),
             AiRow::ChatGpt => pick.provider == Provider::ChatGpt,
             AiRow::UsageShell => pick.on_chatgpt_plan(),
@@ -1217,10 +1217,28 @@ impl AiSettings {
                     ))
                     .into_any_element()
             }
-            AiRow::Effort if session.provider == Provider::Cursor => {
-                let values = session.cursor_values(session.model());
+            AiRow::Effort => {
                 let mut rows = col().gap_2();
-                for (ix, control) in session.cursor_controls().into_iter().enumerate() {
+                let efforts = session.effort_choices();
+                if !efforts.is_empty() {
+                    let shown = session.effort_label();
+                    let mut chips = row().gap_1().flex_wrap();
+                    for (ix, (e, allowed)) in efforts.into_iter().enumerate() {
+                        chips = chips.child(
+                            chip(("ai-effort", ix), e.label(), e.label() == shown, cx)
+                                .when(!allowed, |d| d.opacity(0.4).cursor_default())
+                                .when(allowed, |d| {
+                                    d.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                        this.pick.update(cx, |s, cx| s.set_effort(e, cx));
+                                    }))
+                                })
+                                .test_support(),
+                        );
+                    }
+                    rows = rows.child(chips);
+                }
+                let values = session.model_values(session.model());
+                for (ix, control) in session.model_controls().into_iter().enumerate() {
                     let current =
                         malakt_ai::cursor::param_value(&values, &control.id).unwrap_or_default();
                     let mut chips = row().gap_1().flex_wrap();
@@ -1231,14 +1249,14 @@ impl AiSettings {
                         let (id, value) = (control.id.clone(), choice.value.clone());
                         chips = chips.child(
                             chip(
-                                ("ai-cursor-param", ix * 16 + cix),
+                                ("ai-model-param", ix * 16 + cix),
                                 label,
                                 choice.value == current,
                                 cx,
                             )
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 this.pick
-                                    .update(cx, |s, cx| s.set_cursor_param(&id, &value, cx));
+                                    .update(cx, |s, cx| s.set_model_param(&id, &value, cx));
                             }))
                             .test_support(),
                         );
@@ -1246,28 +1264,6 @@ impl AiSettings {
                     rows = rows.child(chips);
                 }
                 rows.into_any_element()
-            }
-            AiRow::Effort => {
-                let mut efforts = row().gap_1().flex_wrap();
-                for e in Effort::ALL {
-                    let allowed = session.effort_allowed(e);
-                    efforts = efforts.child(
-                        chip(
-                            ("ai-effort", e as usize),
-                            e.label(),
-                            e == session.effort,
-                            cx,
-                        )
-                        .when(!allowed, |d| d.opacity(0.4).cursor_default())
-                        .when(allowed, |d| {
-                            d.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.pick.update(cx, |s, cx| s.set_effort(e, cx));
-                            }))
-                        })
-                        .test_support(),
-                    );
-                }
-                efforts.into_any_element()
             }
             AiRow::Coordinator => {
                 let settings = cx.entity().downgrade();
@@ -1707,6 +1703,7 @@ impl AiSettings {
         }
         let measured = items.iter().position(|(at, _)| at.is_some());
         let count = items.len();
+        let (busy, fault) = (session.models_busy(), session.models_fault());
         let list = uniform_list(
             "ai-model-rows",
             count,
@@ -1726,7 +1723,7 @@ impl AiSettings {
             .relative()
             .child(list)
             .child(crate::scroll::bar("ai-model-list", &self.model_scroll));
-        if none {
+        if none && !busy {
             models = models.child(
                 div()
                     .px_2()
@@ -1761,15 +1758,16 @@ impl AiSettings {
                             || provider.is_agent()
                             || session.on_chatgpt_plan(),
                         |d| {
-                            d.child(feel::gloss(
-                                icon_button("ai-fetch-models", "refresh-cw", "モデル一覧を更新")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.pick.update(cx, |s, cx| s.fetch_models(cx));
-                                    })),
+                            let pick = self.pick.clone();
+                            d.child(crate::ai_pick::refresh(
+                                "ai-fetch-models",
+                                busy,
+                                move |cx| pick.update(cx, |s, cx| s.fetch_models(cx)),
                             ))
                         },
                     ),
             )
+            .children(fault.map(|fault| crate::ai_pick::fault_line("ai-models-fault", fault, cx)))
             .child(models)
             .with_animation("ai-model-list-in", appear(), |el, delta| el.opacity(delta))
             .into_any_element()

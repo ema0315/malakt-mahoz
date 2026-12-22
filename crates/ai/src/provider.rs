@@ -530,7 +530,7 @@ impl Access {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Effort {
     Default,
     Low,
@@ -538,6 +538,30 @@ pub enum Effort {
     High,
     XHigh,
     Max,
+    Named(&'static str),
+}
+
+impl Serialize for Effort {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for Effort {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(Self::read(&String::deserialize(deserializer)?))
+    }
+}
+
+fn effort_name(name: &str) -> &'static str {
+    static NAMES: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+    let mut names = NAMES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(known) = names.iter().find(|known| **known == name) {
+        return known;
+    }
+    let name: &'static str = Box::leak(name.to_owned().into_boxed_str());
+    names.push(name);
+    name
 }
 
 impl Effort {
@@ -558,11 +582,21 @@ impl Effort {
             Effort::High => "high",
             Effort::XHigh => "xhigh",
             Effort::Max => "max",
+            Effort::Named(name) => name,
         }
     }
 
     pub fn parse(s: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|e| e.as_str() == s)
+    }
+
+    pub fn read(s: &str) -> Self {
+        let s = s.trim();
+        match Self::parse(s) {
+            Some(effort) => effort,
+            None if s.is_empty() => Effort::Default,
+            None => Effort::Named(effort_name(s)),
+        }
     }
 
     pub fn label(self) -> &'static str {
@@ -671,6 +705,9 @@ pub struct CatalogModel {
     #[cfg(feature = "desktop")]
     #[serde(default)]
     pub cursor: Option<crate::cursor::Entry>,
+    #[cfg(feature = "desktop")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<crate::acp_options::AgentModel>,
 }
 
 pub fn parse_catalog(response: &serde_json::Value) -> Result<Vec<CatalogModel>, String> {
@@ -724,6 +761,8 @@ pub fn parse_catalog(response: &serde_json::Value) -> Result<Vec<CatalogModel>, 
             context: None,
             #[cfg(feature = "desktop")]
             cursor: None,
+            #[cfg(feature = "desktop")]
+            agent: None,
         });
     }
     Ok(models)
@@ -1034,6 +1073,7 @@ mod tests {
         assert_eq!(Provider::parse("bard"), None);
         for e in Effort::ALL {
             assert_eq!(Effort::parse(e.as_str()), Some(e));
+            assert_eq!(Effort::read(e.as_str()), e);
         }
         assert_eq!(Effort::Default.wire(), None);
         assert_eq!(Effort::XHigh.wire(), Some("xhigh"));

@@ -15,7 +15,6 @@ use gpui_kit::component::{ActiveTheme, Disableable, Placement, Selectable, Sizab
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use malakt_ai::ansi::{self, Color};
-use malakt_ai::Effort;
 
 use crate::ai::{
     self, AgentBatch, AttachedFile, Decision, Item, JobState, KeyState, LineKind, RefKind, Run,
@@ -5284,21 +5283,31 @@ impl AiPane {
             };
             div()
                 .min_w_0()
+                .max_w_full()
                 .overflow_hidden()
                 .child(picker(
                     "ai-pick-model-menu",
                     Kind::Model,
-                    pill("ai-pick-model", shown, tip),
+                    pill("ai-pick-model", shown, tip).when(session.models_busy(), |b| {
+                        b.dropdown_caret(false).child(
+                            div()
+                                .id("ai-pick-models-busy")
+                                .flex_none()
+                                .child(gpui_kit::component::spinner::Spinner::new().small())
+                                .test_support(),
+                        )
+                    }),
                 ))
                 .into_any_element()
         });
-        if provider.supports_effort() {
-            let allowed = Effort::ALL.map(|e| session.effort_allowed(e));
+        let efforts = session.effort_choices();
+        if !efforts.is_empty() {
             let pane = pane.clone();
+            let shown = session.effort_label();
             pills.push(
-                pill("ai-pick-effort", effort.label().into(), "考える深さ".into())
+                pill("ai-pick-effort", shown.into(), "考える深さ".into())
                     .pop_menu_at(Anchor::BottomLeft, move |mut menu, _, _| {
-                        for (e, allowed) in Effort::ALL.into_iter().zip(allowed) {
+                        for (e, allowed) in efforts.iter().copied() {
                             let pane = pane.clone();
                             menu = menu.item(
                                 (if allowed {
@@ -5317,6 +5326,50 @@ impl AiPane {
                                         this.session.update(cx, |s, cx| s.set_effort(e, cx));
                                     });
                                 }),
+                            );
+                        }
+                        menu
+                    })
+                    .into_any_element(),
+            );
+        }
+        let values = session.model_values(&model);
+        for (ix, control) in session.model_controls().into_iter().enumerate() {
+            let current = malakt_ai::cursor::param_value(&values, &control.id)
+                .unwrap_or_default()
+                .to_owned();
+            let shown = Some(malakt_ai::cursor::value_label(&control, &current))
+                .filter(|l| !l.is_empty())
+                .unwrap_or_else(|| control.label.clone());
+            let pane = pane.clone();
+            pills.push(
+                button(("ai-pick-model-param", ix))
+                    .ghost()
+                    .small()
+                    .h(px(28.))
+                    .px_2p5()
+                    .label(SharedString::from(shown))
+                    .dropdown_caret(true)
+                    .tooltip(SharedString::from(control.label.clone()))
+                    .tooltip_placement(Placement::Right)
+                    .pop_menu_at(Anchor::BottomLeft, move |mut menu, _, _| {
+                        for choice in &control.choices {
+                            let label =
+                                Some(malakt_ai::cursor::value_label(&control, &choice.value))
+                                    .filter(|l| !l.is_empty())
+                                    .unwrap_or_else(|| choice.label.clone());
+                            let (pane, id, value) =
+                                (pane.clone(), control.id.clone(), choice.value.clone());
+                            menu = menu.item(
+                                PopupMenuItem::new(label)
+                                    .checked(choice.value == current)
+                                    .on_click(move |_, _, cx| {
+                                        let _ = pane.update(cx, |this, cx| {
+                                            this.session.update(cx, |s, cx| {
+                                                s.set_model_param(&id, &value, cx)
+                                            });
+                                        });
+                                    }),
                             );
                         }
                         menu
@@ -5343,50 +5396,6 @@ impl AiPane {
                                     });
                                 },
                             ));
-                        }
-                        menu
-                    })
-                    .into_any_element(),
-            );
-        }
-        let values = session.cursor_values(&model);
-        for (ix, control) in session.cursor_controls().into_iter().enumerate() {
-            let current = malakt_ai::cursor::param_value(&values, &control.id)
-                .unwrap_or_default()
-                .to_owned();
-            let shown = Some(malakt_ai::cursor::value_label(&control, &current))
-                .filter(|l| !l.is_empty())
-                .unwrap_or_else(|| control.label.clone());
-            let pane = pane.clone();
-            pills.push(
-                button(("ai-pick-cursor-param", ix))
-                    .ghost()
-                    .small()
-                    .h(px(28.))
-                    .px_2p5()
-                    .label(SharedString::from(shown))
-                    .dropdown_caret(true)
-                    .tooltip(SharedString::from(control.label.clone()))
-                    .tooltip_placement(Placement::Right)
-                    .pop_menu_at(Anchor::BottomLeft, move |mut menu, _, _| {
-                        for choice in &control.choices {
-                            let label =
-                                Some(malakt_ai::cursor::value_label(&control, &choice.value))
-                                    .filter(|l| !l.is_empty())
-                                    .unwrap_or_else(|| choice.label.clone());
-                            let (pane, id, value) =
-                                (pane.clone(), control.id.clone(), choice.value.clone());
-                            menu = menu.item(
-                                PopupMenuItem::new(label)
-                                    .checked(choice.value == current)
-                                    .on_click(move |_, _, cx| {
-                                        let _ = pane.update(cx, |this, cx| {
-                                            this.session.update(cx, |s, cx| {
-                                                s.set_cursor_param(&id, &value, cx)
-                                            });
-                                        });
-                                    }),
-                            );
                         }
                         menu
                     })
@@ -6479,7 +6488,7 @@ impl AiPane {
                                     }),
                             ),
                     )
-                    .child(row().pt_2p5().gap_1().min_w_0().children(pills)),
+                    .child(row().pt_2p5().gap_1().min_w_0().flex_wrap().children(pills)),
             );
         let threaded = self.session.read(cx).thread.clone();
         let root = threaded.as_ref().and_then(|of| {

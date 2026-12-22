@@ -361,3 +361,103 @@ pub fn click_menu_item(window: &mut gpui_kit::Window, label: &str, cx: &mut gpui
     }
     panic!("{label} did not scroll into the menu");
 }
+
+pub fn effort_chip(effort: malakt_ai::Effort) -> (&'static str, usize) {
+    let at = malakt_ai::Effort::ALL.iter().position(|e| *e == effort);
+    ("ai-effort", at.expect("いつもの深さ"))
+}
+
+#[cfg(unix)]
+pub fn fake_acp_agent(dir: &std::path::Path) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let model = json!({"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "%s",
+        "options": [{"value": "default", "name": "Default"}, {"value": "y9fz3wqd", "name": "Y9fz"}]});
+    let effort = json!({"id": "effort", "name": "Effort", "category": "thought_level", "type": "select", "currentValue": "%s",
+        "options": [{"value": "default", "name": "Default"}, {"value": "high", "name": "High"}, {"value": "ultra", "name": "Ultra"}]});
+    let fast = json!({"id": "fast", "name": "Fast", "category": "speed", "type": "select", "currentValue": "%s",
+        "options": [{"value": "off", "name": "Off"}, {"value": "on", "name": "On"}]});
+    let chunk = |text: &str| {
+        json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "h3nd8wzr",
+               "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}}})
+    };
+    let script = format!(
+        "#!/bin/sh\n\
+         log=\"$(dirname \"$0\")/said.jsonl\"\n\
+         model=default; effort=default; fast=off\n\
+         options() {{\n\
+           printf '{model}' \"$model\"\n\
+           if [ \"$model\" = y9fz3wqd ]; then printf ',{effort},{fast}' \"$effort\" \"$fast\"; fi\n\
+         }}\n\
+         tell() {{ printf '{{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{{\"sessionId\":\"h3nd8wzr\",\"configOptions\":[%s]}}}}\\n' \"$id\" \"$(options)\"; }}\n\
+         part() {{ printf '%s' \"$line\" | sed -n 's/.*\"'\"$1\"'\":\"\\([^\"]*\\)\".*/\\1/p'; }}\n\
+         while IFS= read -r line; do\n\
+           printf '%s\\n' \"$line\" >> \"$log\"\n\
+           head=${{line%%'\"params\"'*}}\n\
+           id=$(printf '%s' \"$head\" | sed -n 's/.*\"id\":\\([0-9]*\\).*/\\1/p')\n\
+           case \"$head\" in\n\
+             *'\"initialize\"'*) echo '{{\"jsonrpc\":\"2.0\",\"id\":'$id',\"result\":{{\"protocolVersion\":1}}}}' ;;\n\
+             *'\"session/new\"'*) tell ;;\n\
+             *'\"session/set_config_option\"'*)\n\
+               case \"$(part configId)\" in\n\
+                 model) model=$(part value); effort=default; fast=off ;;\n\
+                 effort) effort=$(part value) ;;\n\
+                 fast) fast=$(part value) ;;\n\
+               esac\n\
+               tell ;;\n\
+             *'\"session/prompt\"'*) echo '{a}'; sleep 1; echo '{b}'; echo '{{\"jsonrpc\":\"2.0\",\"id\":'$id',\"result\":{{\"stopReason\":\"end_turn\"}}}}' ;;\n\
+           esac\n\
+         done\n",
+        a = chunk("名前は"),
+        b = chunk("まだ無い。"),
+    );
+    let program = dir.join("q7xk2mvp-acp");
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    program.display().to_string()
+}
+
+#[cfg(unix)]
+pub fn set_in_the_last_acp_session(dir: &std::path::Path) -> Vec<(String, String)> {
+    let said: Vec<Value> = std::fs::read_to_string(dir.join("said.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let last = said.iter().rposition(|m| m["method"] == "session/new");
+    said[last.unwrap()..]
+        .iter()
+        .filter(|m| m["method"] == "session/set_config_option")
+        .map(|m| {
+            let part = |name: &str| m["params"][name].as_str().unwrap().to_owned();
+            (part("configId"), part("value"))
+        })
+        .collect()
+}
+
+#[cfg(unix)]
+pub fn add_acp_agent(cx: &mut TestAppContext, dir: &std::path::Path) -> malakt_ai::Provider {
+    add_agent_command(cx, &fake_acp_agent(dir))
+}
+
+pub fn add_agent_command(cx: &mut TestAppContext, command: &str) -> malakt_ai::Provider {
+    let owner = session(cx);
+    cx.update(|cx| {
+        owner.update(cx, |s, cx| {
+            let added = s.add_custom(cx).expect("サービスを足せる");
+            s.edit_custom(
+                added,
+                "k3vn8rtc",
+                command,
+                malakt_ai::provider::Shape::Acp,
+                cx,
+            );
+        })
+    });
+    cx.run_until_parked();
+    read(cx, |s| {
+        s.providers()
+            .into_iter()
+            .find(|p| p.label() == "k3vn8rtc")
+            .unwrap()
+    })
+}
