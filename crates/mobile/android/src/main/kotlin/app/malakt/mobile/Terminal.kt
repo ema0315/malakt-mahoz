@@ -1,0 +1,518 @@
+package app.malakt.mobile
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size as Extent
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.dp
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+
+private val PAPER = hex("0f1115")
+private val INK = hex("d4d7dd")
+private val DIM = hex("7d8590")
+private val PROMPT = hex("7ee787")
+private val FAULT = hex("ff7b72")
+private const val SHELL = 13f / 16
+private val ansi = listOf(
+    "484f58", "ff7b72", "7ee787", "e3b341", "79c0ff", "d2a8ff", "76e3ea", "d4d7dd",
+    "7d8590", "ffa198", "aff5b4", "f2cc60", "a5d6ff", "e2c5ff", "b3f0ff", "ffffff",
+).map(::hex)
+private val escapes = Regex("\u001B(?:\\[([0-9;:?]*)[ -/]*([@-~])|\\][^\u0007\u001B]*(?:\u0007|\u001B\\\\)|[@-Z\\\\^_])")
+
+private fun shade(index: Int): Color {
+    if (index < 16) return ansi[index.coerceAtLeast(0)]
+    if (index > 231) return (8 + (index - 232) * 10).let { Color(it, it, it) }
+    val at = index - 16
+    fun part(step: Int) = if (step == 0) 0 else 55 + step * 40
+    return Color(part(at / 36), part(at / 6 % 6), part(at % 6))
+}
+
+private fun SpanStyle.apply(codes: List<Int>): SpanStyle {
+    var style = this
+    var at = 0
+    while (at < codes.size) {
+        when (val code = codes[at]) {
+            0 -> style = SpanStyle()
+            1 -> style = style.copy(fontWeight = FontWeight.Bold)
+            22 -> style = style.copy(fontWeight = null)
+            4 -> style = style.copy(textDecoration = TextDecoration.Underline)
+            24 -> style = style.copy(textDecoration = null)
+            in 30..37 -> style = style.copy(color = shade(code - 30))
+            in 90..97 -> style = style.copy(color = shade(code - 82))
+            39 -> style = style.copy(color = Color.Unspecified)
+            in 40..47 -> style = style.copy(background = shade(code - 40))
+            in 100..107 -> style = style.copy(background = shade(code - 92))
+            49 -> style = style.copy(background = Color.Unspecified)
+            38, 48 -> {
+                var picked = Color.Unspecified
+                if (codes.getOrNull(at + 1) == 5 && at + 2 < codes.size) {
+                    picked = shade(codes[at + 2].coerceAtMost(255))
+                    at += 2
+                } else if (codes.getOrNull(at + 1) == 2 && at + 4 < codes.size) {
+                    picked = Color(codes[at + 2].coerceAtMost(255), codes[at + 3].coerceAtMost(255), codes[at + 4].coerceAtMost(255))
+                    at += 4
+                }
+                style = if (code == 38) style.copy(color = picked) else style.copy(background = picked)
+            }
+        }
+        at++
+    }
+    return style
+}
+
+private fun chatKey(bot: String) = "chat:$bot"
+
+fun printed(text: String): List<AnnotatedString> {
+    val whole = text.replace("\r\n", "\n").replace('\r', '\n')
+    var pen = SpanStyle()
+    var from = 0
+    val made = buildAnnotatedString {
+        fun put(until: Int) {
+            pushStyle(pen)
+            append(whole.substring(from, until))
+            pop()
+        }
+        for (match in escapes.findAll(whole)) {
+            put(match.range.first)
+            from = match.range.last + 1
+            if (match.groupValues[2] == "m") pen = pen.apply(match.groupValues[1].split(';', ':').map { it.toIntOrNull() ?: 0 })
+        }
+        put(whole.length)
+    }
+    val lines = mutableListOf<AnnotatedString>()
+    var start = 0
+    while (true) {
+        val end = made.text.indexOf('\n', start)
+        lines += made.subSequence(start, if (end < 0) made.length else end)
+        if (end < 0) return lines
+        start = end + 1
+    }
+}
+
+private enum class Kind { Prompt, Plain, Fault }
+
+private class Printout(val kind: Kind, val text: AnnotatedString)
+
+class Console(val task: String = "", val title: String = "") {
+    val id: String = UUID.randomUUID().toString()
+    val focus = FocusRequester()
+    private val lines = mutableStateListOf<Printout>()
+    private val runs = mutableListOf<Int>()
+    val past = mutableStateListOf<String>()
+    var input by mutableStateOf(TextFieldValue())
+    var given by mutableStateOf("")
+    var busy by mutableStateOf(false)
+        private set
+    private var step = 0
+
+    val empty get() = lines.isEmpty()
+    val output get() = quoted(0)
+    val latest get() = quoted(runs.lastOrNull() ?: 0)
+
+    private fun quoted(from: Int) = lines.drop(from).joinToString("\n") { (if (it.kind == Kind.Prompt) "$ " else "") + it.text.text }
+
+    private fun put(kind: Kind, text: String) {
+        if (kind == Kind.Prompt) runs += lines.size
+        lines += printed(text).map { Printout(kind, it) }
+    }
+
+    fun wipe() {
+        lines.clear()
+        runs.clear()
+    }
+
+    fun fill(text: String) {
+        input = TextFieldValue(text, TextRange(text.length))
+        runCatching { focus.requestFocus() }
+    }
+
+    fun recall(up: Boolean) {
+        if (past.isEmpty()) return
+        step = (step + if (up) 1 else -1).coerceIn(0, past.size)
+        val text = if (step == 0) "" else past[past.size - step]
+        input = TextFieldValue(text, TextRange(text.length))
+    }
+
+    fun run(m: Mobile, command: String, approved: Boolean = false) {
+        val line = command.trim()
+        if (busy || m.locked || line.isEmpty()) return
+        val shell = line.startsWith("sh ")
+        if (shell && !approved) {
+            m.layers.confirm("シェルで実行", line.removePrefix("sh "), "今回だけ実行", false) { run(m, line, true) }
+            return
+        }
+        if (input.text.trim() == line) input = TextFieldValue()
+        if (past.lastOrNull() != line) past += line
+        step = 0
+        if (line == "clear") return wipe()
+        val target = m.profile
+        val request = if (shell) native("shell", "line" to line.removePrefix("sh "), "input" to given, "task" to task.ifEmpty { null }) else native("console", "line" to line, "input" to given)
+        put(Kind.Prompt, line)
+        given = ""
+        busy = true
+        m.scope.launch {
+            try {
+                val reply = m.send(request, target)
+                if (m.locked || m.profile != target) return@launch
+                if (reply.text("output").isNotEmpty()) put(Kind.Plain, reply.text("output"))
+                if (reply.optBoolean("changed")) m.load()
+                if (reply.text("created").isNotEmpty()) m.arrange(reply.text("created"), false)
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) { if (m.profile == target) put(Kind.Fault, failure.message ?: "実行できませんでした") }
+            finally { busy = false }
+        }
+    }
+
+    @Composable
+    fun Paper(modifier: Modifier) {
+        val state = rememberLazyListState()
+        val row = u(20)
+        LaunchedEffect(lines.size) { if (lines.isNotEmpty()) state.scrollToItem(lines.lastIndex) }
+        Box(modifier.pointerInput(this) { detectTapGestures { focus.requestFocus() } }.testTag("terminal-output").semantics { contentDescription = "出力" }) {
+            SelectionContainer {
+                LazyColumn(Modifier.fillMaxSize().fadingBar(state), state, PaddingValues(start = u(12), end = u(12), top = s(2))) {
+                    itemsIndexed(lines) { _, line ->
+                        val text = if (line.kind != Kind.Prompt) line.text else buildAnnotatedString {
+                            pushStyle(SpanStyle(PROMPT))
+                            append("$ ")
+                            pop()
+                            append(line.text)
+                        }
+                        BasicText(
+                            text, Modifier.fillMaxWidth().heightIn(min = row),
+                            style(SHELL, if (line.kind == Kind.Fault) FAULT else INK).copy(fontFamily = Look.mono),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+class Terminal {
+    val panes = mutableStateListOf(Console())
+    var index by mutableIntStateOf(0)
+    var split by mutableStateOf(false)
+    val pane get() = panes[index]
+
+    fun open(task: String, title: String) {
+        val fresh = panes.size == 1 && pane.task.isEmpty() && pane.empty && !pane.busy && pane.input.text.isEmpty()
+        if (fresh) panes[0] = Console(task, title) else panes += Console(task, title)
+        index = panes.lastIndex
+    }
+
+    fun close(at: Int) {
+        if (panes.size < 2 || at !in panes.indices) return
+        val next = if (index > at || index == panes.lastIndex) index - 1 else index
+        index = next.coerceAtLeast(0)
+        panes.removeAt(at)
+        if (panes.size == 1) split = false
+    }
+
+    fun act(name: String) {
+        when (name) {
+            "ターミナルを追加" -> {
+                panes += Console()
+                index = panes.lastIndex
+            }
+            "前のターミナル" -> index = (index + panes.size - 1) % panes.size
+            "次のターミナル" -> index = (index + 1) % panes.size
+            "ターミナルを分割" -> if (panes.size > 1) split = !split
+            "ターミナルを閉じる" -> close(index)
+        }
+    }
+}
+
+@Composable
+fun TerminalPage(m: Mobile, window: Window) {
+    val terminal = window.terminal
+    val scroll = rememberScrollState()
+    Column(Modifier.fillMaxSize().testTag("terminal-page")) {
+        Line(Modifier.fillMaxWidth().height(u(30)).bottomLine().padding(horizontal = s(2)), s(1)) {
+            Row(Modifier.weight(1f).fillMaxHeight().horizontalScroll(scroll), Arrangement.spacedBy(s(1)), Alignment.Bottom) {
+                terminal.panes.forEachIndexed { index, pane -> key(pane.id) { PaneTab(terminal, pane, index) } }
+                Box(Modifier.height(u(26)), Alignment.Center) {
+                    Btn(icon = "plus", fill = Fill.Ghost, size = Big.XS, tip = "ペインを追加", tag = "pane-add") { terminal.act("ターミナルを追加") }
+                }
+            }
+            if (terminal.panes.size > 1) Btn(icon = "rows-2", fill = Fill.Ghost, size = Big.XS, tip = "分割", tag = "pane-split", on = terminal.split) { terminal.split = !terminal.split }
+            Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.XS, tip = "操作", tag = "terminal-menu", place = { at -> m.layers.menu(at, choices(m, window, terminal.pane), Corner.TopRight) }) {}
+        }
+        val shown = if (terminal.split) terminal.panes.indices.toList() else listOf(terminal.index)
+        for (index in shown) {
+            val pane = terminal.panes.getOrNull(index) ?: continue
+            key(pane.id) {
+                ConsoleView(
+                    m, pane,
+                    Modifier.fillMaxWidth().weight(1f)
+                        .pointerInput(index) { awaitPointerEventScope { while (true) if (awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial).changes.any { it.pressed }) terminal.index = index } }
+                        .drawWithContent {
+                            drawContent()
+                            if (index != shown.first()) drawRect(DIM.copy(alpha = .4f), size = Extent(size.width, 1.dp.toPx()))
+                            if (terminal.split && index == terminal.index) drawRect(C.primary, Offset.Zero, Extent(2.dp.toPx(), size.height))
+                        },
+                )
+            }
+        }
+    }
+}
+
+private fun choices(m: Mobile, window: Window, pane: Console): List<Choice> {
+    val jobs = m.base.obj("jobs")
+    val bots = m.shell.rows("bots")
+    val drafts = bots.filter { m.drafts[chatKey(it.text("id"))].isNotEmpty() }
+    return buildList {
+        add(Choice("コマンド", "terminal", menu = listOf("help", "tasks", "spaces", "people", "files", "usage", "tools").map { line -> Choice(line) { pane.run(m, line) } }))
+        if (jobs.text("shell").isNotEmpty()) add(Choice("AI のコマンド", "sparkles") { pane.fill(jobs.text("shell")) })
+        if (jobs.text("usage").isNotEmpty()) add(Choice("使用量のコマンド", "gauge") { pane.fill(jobs.text("usage")) })
+        add(Choice("シェル", "square-terminal") { pane.fill("sh ") })
+        add(Choice("外部コマンド", "package") { m.programs("外部コマンド") { pane.fill("run ${it.text("id")} ") } })
+        if (drafts.isNotEmpty()) add(Choice("下書きを入力に渡す", "file-input", menu = drafts.map { bot ->
+            Choice(bot.text("name"), face = bot) { pane.given = m.drafts[chatKey(bot.text("id"))] }
+        }))
+        add(Choice(kind = "line"))
+        add(Choice("完了チケット", "ticket-check") { m.ticket() })
+        if (pane.empty) return@buildList
+        add(Choice(kind = "line"))
+        add(Choice("チャットに引用", "text-quote", menu = bots.map { bot ->
+            Choice(bot.text("name"), face = bot) {
+                val key = chatKey(bot.text("id"))
+                m.drafts[key] = listOf(m.drafts[key], "引用（ターミナル）\n```\n${pane.latest}\n```").filter { it.isNotEmpty() }.joinToString("\n") + "\n"
+                window.go(Place("bot", bot.text("id")))
+            }
+        }))
+        add(Choice("出力をコピー", "copy") { m.copy(pane.output, "コピーしました") })
+        add(Choice("画面を消す", "eraser") { pane.wipe() })
+    }
+}
+
+@Composable
+private fun PaneTab(terminal: Terminal, pane: Console, index: Int) {
+    val on = index == terminal.index
+    val tint = if (on) C.foreground else C.mutedText
+    val many = terminal.panes.size > 1
+    val name = pane.title.ifEmpty { "ペイン ${index + 1}" }
+    val corner = u(7)
+    val lit = many && on
+    Line(
+        Modifier.height(if (many) u(26) else u(30) - 1.dp).then(if (lit) Modifier.sheetEdge(C.border, corner) else Modifier)
+            .clip(RoundedCornerShape(topStart = corner, topEnd = corner))
+            .press("pane:$index", name, base = if (lit) C.accent else Color.Transparent, active = C.pressed) { terminal.index = index }
+            .then(if (lit) Modifier.sheetMark(C.primary) else Modifier)
+            .padding(start = if (many) s(2) else s(1), end = s(1)),
+        s(1),
+    ) {
+        if (pane.busy) Spinner(s(3.5f)) else Icon("terminal", size = s(3.5f), tint = tint)
+        Txt(name, Modifier.widthIn(max = u(160)).padding(horizontal = s(1)), size = Size.XS, color = tint, lines = 1)
+        if (many) RemoveX("$name を閉じる", "pane-close:$index") { terminal.close(index) }
+    }
+}
+
+@Composable
+private fun ConsoleView(m: Mobile, pane: Console, modifier: Modifier) {
+    Column(modifier.background(PAPER)) {
+        pane.Paper(Modifier.fillMaxWidth().weight(1f))
+        if (pane.given.isNotEmpty()) Line(Modifier.fillMaxWidth().padding(horizontal = u(12)), s(1)) {
+            Icon("file-input", size = rem(.875f), tint = DIM)
+            Txt(pane.given, Modifier.weight(1f), Size.XS, DIM, lines = 1)
+            Btn(icon = "x", fill = Fill.Ghost, size = Big.XS, tip = "入力を外す", tag = "drop-input", tint = DIM) { pane.given = "" }
+        }
+        Line(Modifier.fillMaxWidth().heightIn(min = u(36)).padding(start = u(12), end = s(1)), s(2)) {
+            Txt("$", size = SHELL, color = if (pane.busy) DIM else PROMPT, mono = true)
+            BasicTextField(
+                pane.input, { pane.input = it },
+                Modifier.weight(1f).focusRequester(pane.focus).testTag("terminal-input").semantics { contentDescription = "コマンド" }.onPreviewKeyEvent { event ->
+                    val up = event.key == Key.DirectionUp
+                    if (event.type != KeyEventType.KeyDown || !up && event.key != Key.DirectionDown) return@onPreviewKeyEvent false
+                    pane.recall(up)
+                    true
+                },
+                textStyle = style(SHELL, INK).copy(fontFamily = Look.mono), singleLine = true, cursorBrush = SolidColor(INK),
+                keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, false, KeyboardType.Text, ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { pane.run(m, pane.input.text) }),
+            )
+            Row {
+                if (pane.past.isNotEmpty()) Btn(icon = "history", fill = Fill.Ghost, size = Big.S, tip = "前に入力したコマンド", tag = "terminal-history", tint = DIM, place = { at ->
+                    m.layers.menu(at, pane.past.reversed().map { line -> Choice(line) { pane.fill(line) } })
+                }) {}
+                Btn(
+                    icon = "corner-down-left", fill = Fill.Ghost, size = Big.S, tip = "実行", tag = "terminal-run",
+                    enabled = !pane.busy && pane.input.text.isNotBlank(), tint = INK,
+                ) { pane.run(m, pane.input.text) }
+            }
+        }
+    }
+}
+
+suspend fun Mobile.programRows() = send(native("program", "command" to "list", "name" to "", "path" to "")).rows("items")
+
+fun Mobile.programs(pick: ((JSONObject) -> Unit)? = null) = programs(if (pick == null) "外部コマンド" else "ACP エージェント", pick)
+
+fun Mobile.programs(title: String, pick: ((JSONObject) -> Unit)?) = layers.dialog(title) { layer -> Programs(this@programs, layer, pick) }
+
+fun Mobile.ticket() = layers.dialog("完了チケット") { layer -> Ticket(this@ticket, layer) }
+
+@Composable
+private fun Programs(m: Mobile, layer: Layer, pick: ((JSONObject) -> Unit)?) {
+    val scope = rememberCoroutineScope()
+    var rows by remember { mutableStateOf<List<JSONObject>?>(null) }
+    var name by remember { mutableStateOf("") }
+    var fault by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    fun work(block: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        fault = ""
+        scope.launch {
+            try { block() }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) { fault = failure.message ?: "変更できませんでした" }
+            finally { busy = false }
+        }
+    }
+    suspend fun change(command: String, name: String, path: String) = m.send(native("program", "command" to command, "name" to name, "path" to path)).rows("items")
+    val add = rememberLauncherForActivityResult(OpenDocument()) { uri: Uri? ->
+        if (uri != null) work {
+            rows = m.staged(uri) { file -> change("install", name, file.absolutePath) }
+            name = ""
+        }
+    }
+    LaunchedEffect(Unit) { work { rows = m.programRows() } }
+    Stack(Modifier.fillMaxWidth(), s(3)) {
+        rows?.let { shown ->
+            if (shown.isEmpty()) Quiet("外部コマンドはありません", size = Size.SM)
+            Stack(Modifier.fillMaxWidth(), s(.5f)) {
+                for (row in shown) key(row.text("id")) {
+                    val id = row.text("id")
+                    Line(Modifier.fillMaxWidth(), s(1)) {
+                        Line(
+                            Modifier.weight(1f).press("program:$id", id, enabled = pick != null, corner = Round.md) {
+                                pick?.invoke(row)
+                                m.layers.close(layer)
+                            }.padding(s(2)),
+                        ) {
+                            Icon("package", size = rem(.875f), tint = C.mutedText)
+                            Txt(id, mono = true, lines = 1)
+                        }
+                        Btn(icon = "trash", fill = Fill.Ghost, size = Big.S, tip = "$id を削除", tag = "program-remove:$id") {
+                            m.layers.confirm("外部コマンドを削除", "「$id」を削除します。元に戻せません。", "削除する") { work { rows = change("remove", id, row.text("hash")) } }
+                        }
+                    }
+                }
+            }
+        }
+        Line(Modifier.fillMaxWidth()) {
+            Entry(name, { name = it }, Modifier.weight(1f), "名前", tag = "program-name", mono = true, kind = KeyboardType.Ascii)
+            Btn("Wasm を追加", "package-plus", tag = "program-add", enabled = name.isNotEmpty(), busy = busy) { add.launch(arrayOf("*/*")) }
+        }
+        if (fault.isNotEmpty()) Txt(fault, Modifier.testTag("fault"), color = C.danger)
+    }
+}
+
+@Composable
+private fun Ticket(m: Mobile, layer: Layer) {
+    val profile = remember { m.profile }
+    val scope = rememberCoroutineScope()
+    var secret by remember { mutableStateOf("") }
+    var stamp by remember { mutableStateOf("") }
+    var title by remember { mutableStateOf("") }
+    var place by remember { mutableStateOf("") }
+    var report by remember { mutableStateOf("") }
+    var fault by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    DisposableEffect(m) {
+        m.sensitive = true
+        onDispose { m.sensitive = false }
+    }
+    LaunchedEffect(m.locked, m.profile) { if (m.locked || m.profile != profile) m.layers.close(layer) }
+    fun submit() {
+        if (busy || m.locked || profile != m.profile || secret.isEmpty()) return
+        val last = stamp.isNotEmpty()
+        val request = if (last) native("ticket", "secret" to secret, "expected" to stamp, "body" to report) else native("ticket", "secret" to secret)
+        busy = true
+        fault = ""
+        scope.launch {
+            try {
+                val reply = m.send(request, profile)
+                if (m.locked || profile != m.profile) return@launch
+                if (last) {
+                    m.layers.close(layer)
+                    m.say("完了を報告しました")
+                    m.run { m.load() }
+                } else {
+                    title = reply.text("title")
+                    place = reply.text("scope")
+                    stamp = reply.text("stamp")
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) {
+                stamp = ""
+                fault = failure.message ?: "確認できませんでした"
+            } finally { busy = false }
+        }
+    }
+    Stack(Modifier.fillMaxWidth(), s(3)) {
+        if (stamp.isEmpty()) Entry(secret, { secret = it }, Modifier.fillMaxWidth(), "チケット", tag = "ticket-secret", secret = true, enabled = !busy, action = ImeAction.Go, done = ::submit)
+        else {
+            Stack(Modifier.fillMaxWidth(), s(.5f)) {
+                Txt(title)
+                if (place.isNotEmpty()) Quiet(place)
+            }
+            Entry(report, { report = it }, Modifier.fillMaxWidth(), "完了報告", tag = "ticket-report", enabled = !busy, lines = 4)
+        }
+        if (fault.isNotEmpty()) Txt(fault, Modifier.testTag("fault"), color = C.danger)
+        Foot {
+            if (stamp.isEmpty()) Btn("対象を確認", fill = Fill.Primary, tag = "ticket-check", enabled = secret.isNotEmpty(), busy = busy) { submit() }
+            else {
+                Btn("チケットを変更", fill = Fill.Ghost, tag = "ticket-change", enabled = !busy) {
+                    stamp = ""
+                    secret = ""
+                    report = ""
+                }
+                Btn("完了を報告", fill = Fill.Primary, tag = "ticket-send", enabled = report.isNotBlank(), busy = busy) { submit() }
+            }
+        }
+    }
+}

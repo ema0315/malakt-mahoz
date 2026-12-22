@@ -2,13 +2,19 @@ use super::{option, Values};
 use anyhow::{ensure, Context, Result};
 use malakt_core::{lock, new_id, now_ms, Store};
 use serde_json::{json, Value};
-use std::time::Duration;
+use std::{
+    collections::BTreeSet,
+    sync::{Mutex, MutexGuard, PoisonError},
+    time::Duration,
+};
 
 pub(super) mod acp;
 pub(super) mod agents;
-pub(super) mod layers;
+pub(crate) mod answer;
+pub(crate) mod layers;
 
 const INDEX: &str = "ai.chats";
+const THREADS: &str = "ai.threads";
 
 fn index(s: &Store) -> Result<Value> {
     let Some(value) = s.setting(INDEX)? else {
@@ -19,14 +25,17 @@ fn index(s: &Store) -> Result<Value> {
     Ok(data)
 }
 
-pub(super) fn list(s: &Store) -> Result<Vec<Value>> {
-    Ok(index(s)?["chats"]
+fn owner(s: &Store, chat: &Value) -> malakt_core::Result<String> {
+    Ok(s.ai_bot_or_main(chat["bot"].as_str())?.id)
+}
+
+pub(crate) fn list(s: &Store) -> Result<Vec<Value>> {
+    index(s)?["chats"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|c| c["mobile"] == true)
-        .map(|c| json!({"id":c["id"],"bot":c["bot"],"title":c["title"],"preview":c["preview"],"updated":c["updated"],"model":c["model"],"elapsed":c["elapsed"]}))
-        .collect())
+        .map(|c| Ok(json!({"id":c["id"],"bot":owner(s,c)?,"title":c["title"],"preview":c["preview"],"updated":c["updated"],"model":c["model"],"elapsed":c["elapsed"]})))
+        .collect()
 }
 
 pub(super) fn delete(s: &mut Store, id: &str, bot: &str, updated: i64) -> Result<()> {
@@ -36,16 +45,26 @@ pub(super) fn delete(s: &mut Store, id: &str, bot: &str, updated: i64) -> Result
         let entries = all["chats"].as_array_mut().ok_or_else(invalid)?;
         let i = entries
             .iter()
-            .position(|c| {
-                c["mobile"] == true && c["id"] == id && c["bot"] == bot && c["updated"] == updated
-            })
+            .position(|c| c["id"] == id && c["updated"] == updated)
             .ok_or_else(invalid)?;
-        if history(s, id, bot).map_err(|_| invalid())?.is_empty() {
+        if owner(s, &entries[i])? != bot || history(s, id, bot).map_err(|_| invalid())?.is_empty() {
             return Err(invalid());
         }
         entries.remove(i);
         if all["current"] == id {
             all["current"] = Value::Null;
+        }
+        let saved = s.setting(THREADS)?.unwrap_or_else(|| "[]".into());
+        let threads: Vec<Value> = serde_json::from_str(&saved).map_err(|_| invalid())?;
+        let (gone, kept): (Vec<Value>, Vec<Value>) =
+            threads.into_iter().partition(|t| t["of"]["chat"] == id);
+        for thread in &gone {
+            if let Some(thread) = thread["id"].as_str() {
+                s.set_setting(&key(thread), None)?;
+            }
+        }
+        if !gone.is_empty() {
+            s.set_setting(THREADS, Some(&json!(kept).to_string()))?;
         }
         s.set_setting(&key(id), None)?;
         s.set_setting(&format!("mobile.acp.chat.{id}"), None)?;
@@ -68,17 +87,18 @@ fn history(s: &Store, id: &str, bot: &str) -> Result<Vec<Value>> {
     };
     let data: Value = serde_json::from_str(&text)?;
     ensure!(
-        data["id"] == id && data["bot"] == bot && data["mobile"] == true,
+        data["id"] == id && owner(s, &data)? == bot,
         "会話を開けません"
     );
     let items = data["items"].as_array().context("会話を開けません")?;
-    ensure!(
-        items
-            .iter()
-            .all(|i| matches!(i["k"].as_str(), Some("user" | "assistant")) && i["t"].is_string()),
-        "テキスト以外の会話を含みます"
-    );
     Ok(items.clone())
+}
+
+fn spoken(items: &[Value]) -> Vec<&Value> {
+    items
+        .iter()
+        .filter(|i| matches!(i["k"].as_str(), Some("user" | "assistant")))
+        .collect()
 }
 
 fn rules(s: &Store, workspace: Option<&str>, auto: bool) -> Result<String> {
@@ -118,83 +138,15 @@ pub(super) fn open(
     let id = id.unwrap_or_else(new_id);
     let actor = s.ai_bot(bot)?;
     let items = history(s, &id, bot)?;
-    let notes = items
-        .iter()
-        .map(|i| {
-            let name = if i["k"] == "user" {
-                "自分"
-            } else {
-                &actor.name
-            };
-            format!("{}\n{}", name, i["t"].as_str().unwrap_or_default())
-        })
-        .collect::<Vec<_>>();
-    let mut fields = Vec::new();
-    let (selected, choices) = match routine {
+    let (selected, _) = match routine {
         Some(id) => agents::choices(s, "routine", Some(id))?,
         None => agents::choices(s, "chat", Some(&id))?,
     };
-    if !choices.is_empty() {
-        fields.push(json!({"input":"choice","id":"acpAgent","name":"この会話の端末内 ACP","choices":choices}));
-    }
-    for (key, label, input) in [
-        ("endpoint", "接続先（HTTPS / WSS / 端末内 ACP）", "text"),
-        ("model", "モデル", "text"),
-        ("token", "API キー（保存しません）", "secret"),
-        (
-            "tools",
-            "今回だけタスクとプラグインの読み取りを許可",
-            "toggle",
-        ),
-        (
-            "expanded_read",
-            "今回だけ予定・記録・成果物・設定も読み取る",
-            "toggle",
-        ),
-        ("propose", "今回だけ変更案を受け取る", "toggle"),
-        (
-            "expanded_write",
-            "今回だけ設定・削除を含む変更案を受け取る",
-            "toggle",
-        ),
-        ("style", "今回、この bot に会話の装飾を任せる", "toggle"),
-        ("include", "この bot の指示も送る", "toggle"),
-        ("policy", "表示した AI ルールも送る", "toggle"),
-        ("message", "メッセージ", "area"),
-    ] {
-        if key == "policy" && rules.is_empty() {
-            continue;
-        }
-        let mut field = option(key, label);
-        field["input"] = json!(input);
-        fields.push(field);
-    }
     Ok(
-        json!({"kind":"chat","id":id,"bot":bot,"title":actor.name,"look":look(s,&actor),"instructions":actor.instructions,"botModel":s.setting(&format!("mobile.model.{bot}"))?,
-        "pending":pending(s,&id)?,"routine":routine,"due":due,"workspace":workspace,"rules":rules,"history":items,"notes":notes,"files":[],"fields":fields,
+        json!({"id":id,"bot":bot,"look":layers::render(s,&actor),"instructions":actor.instructions,"botModel":s.setting(&format!("mobile.model.{bot}"))?,
+        "pending":pending(s,&id)?,"routine":routine,"due":due,"workspace":workspace,"rules":rules,"history":items,
         "values":{"acpAgent":selected,"endpoint":"","model":"","token":"","tools":"false","expanded_read":"false","propose":"false","expanded_write":"false","style":"false","policy":"false","include":"false","message":message}}),
     )
-}
-
-fn look(s: &Store, actor: &malakt_core::bots::AiBot) -> Value {
-    use malakt_core::bots::{Backdrop, Speaker};
-    let scene = actor.scene();
-    let rgb = |n: u32| format!("#{n:06x}");
-    let (kind, colors) = match scene.backdrop() {
-        Some(Backdrop::Tint(c)) => ("tint", c),
-        Some(Backdrop::Fade(c)) => ("fade", c),
-        Some(Backdrop::Lines(c)) => ("lines", c),
-        _ => ("", vec![]),
-    };
-    let bubbles = actor.bubbles();
-    let bubble = |speaker, dark| {
-        let b = bubbles.look(speaker, dark);
-        json!({"fill":b.fill.map(rgb),"text":b.text.or(scene.text).map(rgb),"border":b.border.map(rgb),"alpha":b.alpha.unwrap_or(1.)})
-    };
-    json!({"layers":layers::render(s,&scene),"kind":kind,"colors":colors.into_iter().map(rgb).collect::<Vec<_>>(),
-    "effects":scene.style().effects.iter().map(|e|e.as_str()).collect::<Vec<_>>(),
-    "botLight":bubble(Speaker::Bot,false),"meLight":bubble(Speaker::Me,false),
-    "botDark":bubble(Speaker::Bot,true),"meDark":bubble(Speaker::Me,true)})
 }
 
 pub(super) fn arrange(s: &mut Store, id: &str, mut v: Values, comment: bool) -> Result<Value> {
@@ -620,10 +572,54 @@ fn with_tools(
     unreachable!()
 }
 
+static STOPPED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+fn stopped() -> MutexGuard<'static, BTreeSet<String>> {
+    STOPPED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub(super) fn stop(id: &str) {
+    stopped().insert(id.to_owned());
+}
+
+fn going(id: &str) -> Result<()> {
+    ensure!(!stopped().remove(id), "止めました");
+    Ok(())
+}
+
+pub(super) fn answer(
+    s: &mut Store,
+    comment: &str,
+    bot: &str,
+    v: Values,
+    agent: &ureq::Agent,
+) -> Result<Value> {
+    let local = acp::local(s, &v)?;
+    let mut usage = None;
+    answer::answer(s, comment, bot, &v, |values, payload| {
+        complete(local.as_deref(), agent, values, payload, &mut usage)
+    })
+}
+
+fn stoppable(
+    s: &mut Store,
+    original: Value,
+    v: Values,
+    mut send: impl FnMut(&Values, &Value) -> Result<String>,
+) -> Result<Value> {
+    let id = original["id"].as_str().unwrap_or_default().to_owned();
+    stopped().remove(&id);
+    respond(s, original, v, |values, payload| {
+        let reply = send(values, payload);
+        going(&id)?;
+        reply
+    })
+}
+
 pub(super) fn ask(s: &mut Store, original: Value, v: Values, agent: &ureq::Agent) -> Result<Value> {
     let local = acp::local(s, &v)?;
     let mut usage = None;
-    let mut chat = respond(s, original, v, |values, payload| {
+    let mut chat = stoppable(s, original, v, |values, payload| {
         complete(local.as_deref(), agent, values, payload, &mut usage)
     })?;
     if let Some(text) = usage {
@@ -681,8 +677,8 @@ fn respond(
         messages.push(json!({"role":"system","content":"今回だけ、あなたの会話欄を装飾できます。JSON オブジェクトで、answer に通常の回答、background に fade:#182134,#31234a のようなグラデーション、tint:#334455、lines:#ffffff,width=1,gap=20、同梱画像 image:sky・image:forest・image:dusk、動き sparkle・float・spin・fall のレイヤーを半角空白で最大8層。例えば image:dusk fade:#182134,#31234a,alpha=0.5 sparkle:#ffdd88,shape=star,count=20,size=6-14,speed=1 。形は star・dot・rays、bubbles に bot:#303653,#ffffff me:#6a4ab9,#ffffff の形式で両者の吹き出しの背景色と読みやすい文字色を指定してください。変更しないキーは省略します。"}));
     }
     messages.extend(
-        before
-            .iter()
+        spoken(&before)
+            .into_iter()
             .map(|m| json!({"role":m["k"],"content":m["t"]})),
     );
     messages.push(json!({"role":"user","content":v["message"]}));
@@ -725,10 +721,11 @@ fn respond(
     };
     let end = now_ms();
     let mut items = before.clone();
-    items.push(json!({"k":"user","t":v["message"],"at":start}));
+    items.push(json!({"k":"user","t":v["message"],"at":start,"said":original["shown"]}));
     items.push(json!({"k":"assistant","t":reply,"at":end,"model":payload["model"],"elapsed":(end-start).max(0)}));
-    let title = items[0]["t"]
+    let title = items[0]["said"]
         .as_str()
+        .or(items[0]["t"].as_str())
         .unwrap_or_default()
         .chars()
         .take(48)
@@ -737,8 +734,16 @@ fn respond(
     if change.is_object() {
         change["at"] = json!(end);
     }
-    let chat =
-        json!({"id":id,"bot":bot,"pending":change,"items":items,"turns":items,"mobile":true});
+    let mut chat = match s.setting(&key(id))? {
+        Some(saved) => serde_json::from_str(&saved)?,
+        None => json!({"id":id,"bot":bot,"turns":[]}),
+    };
+    chat["turns"]
+        .as_array_mut()
+        .context("会話を開けません")?
+        .extend_from_slice(&items[before.len()..]);
+    chat["items"] = json!(items);
+    chat["pending"] = change;
     lock::write_while_unlocked(s, |s| {
         let invalid =
             || malakt_core::Error::Invalid("会話が更新されました。開き直してください".into());
@@ -759,8 +764,17 @@ fn respond(
         }
         let mut all = index(s).map_err(|_| invalid())?;
         let chats = all["chats"].as_array_mut().ok_or_else(invalid)?;
-        chats.retain(|entry| entry["id"] != id);
-        chats.insert(0,json!({"id":id,"bot":bot,"title":title,"preview":preview,"updated":end,"model":payload["model"],"elapsed":(end-start).max(0),"mobile":true,"task":null,"comment":null}));
+        let mut entry = match chats.iter().position(|entry| entry["id"] == id) {
+            Some(at) => chats.remove(at),
+            None => {
+                json!({"id":id,"bot":bot,"title":title,"task":null,"comment":original["comment"]})
+            }
+        };
+        entry["preview"] = json!(preview);
+        entry["updated"] = json!(end);
+        entry["model"] = payload["model"].clone();
+        entry["elapsed"] = json!((end - start).max(0));
+        chats.insert(0, entry);
         all["current"] = json!(id);
         if local {
             agents::save(s, "chat", id, &v)?;
@@ -772,7 +786,7 @@ fn respond(
 }
 
 mod jobs;
-pub(super) use jobs::{badge, job, jobs};
+pub(super) use jobs::{job, jobs};
 
 #[cfg(test)]
 mod tests {
@@ -936,9 +950,13 @@ mod tests {
         }).unwrap();
         assert_eq!(next["values"]["style"], "false");
         assert_eq!(next["history"][1]["t"], "c9g8y5");
-        assert_eq!(next["look"]["botLight"]["fill"], "#123456");
-        assert_eq!(s.ai_bot(&bot.id).unwrap().instructions, "xg6zfq");
-        assert_eq!(next["look"]["colors"][0], "#112233");
+        let styled = s.ai_bot(&bot.id).unwrap();
+        let bubble = styled
+            .bubbles()
+            .look(malakt_core::bots::Speaker::Bot, false);
+        assert_eq!(bubble.fill, Some(0x123456));
+        assert_eq!(styled.instructions, "xg6zfq");
+        assert_eq!(next["look"]["layers"][0]["colors"][0], "#112233");
     }
 
     #[test]
@@ -978,8 +996,8 @@ mod tests {
         let layers = &again["look"]["layers"];
         assert_eq!(layers[0]["kind"], "image");
         assert_eq!(layers[1]["alpha"], 0.5);
-        assert_eq!(layers[2]["shape"], "star");
-        assert_eq!(layers[2]["count"], 18);
+        assert_eq!(layers[2]["shape"], "backdrop/star");
+        assert_eq!(layers[2]["motes"].as_array().unwrap().len(), 18);
         assert_eq!(layers[3]["gap"], 30.0);
         assert_eq!(again["values"]["style"], "false");
         assert!(styled_reply(
@@ -1089,7 +1107,7 @@ mod tests {
             sent
         );
         assert_eq!(
-            open(&s, &other.id, None, None, None).unwrap()["notes"],
+            open(&s, &other.id, None, None, None).unwrap()["history"],
             json!([])
         );
         assert!(!s.setting(&key(id)).unwrap().unwrap().contains("c734yd"));
@@ -1255,6 +1273,204 @@ mod tests {
         assert!(!s.setting(&key(id)).unwrap().unwrap().contains("f8m4pk"));
     }
 
+    fn say(s: &mut Store, chat: Value, message: &str, reply: &str) -> Value {
+        let mut values: Values = serde_json::from_value(chat["values"].clone()).unwrap();
+        values.insert("model".into(), "r26bg9".into());
+        values.insert("message".into(), message.into());
+        respond(s, chat, values, |_, _| Ok(reply.into())).unwrap()
+    }
+
+    fn words(chat: &Value) -> Vec<&str> {
+        spoken(chat["history"].as_array().unwrap())
+            .into_iter()
+            .map(|item| item["t"].as_str().unwrap())
+            .collect()
+    }
+
+    fn saved(s: &Store, id: &str) -> Value {
+        serde_json::from_str(&s.setting(&key(id)).unwrap().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_chat_the_desktop_saved_again_stays_on_the_phone_and_goes_on() {
+        let mut s = Store::open_in_memory().unwrap();
+        let bot = s.create_ai_bot("m4t7zq", "").unwrap();
+        let chat = open(&s, &bot.id, None, None, None).unwrap();
+        let chat = say(&mut s, chat, "吾輩は猫である。", "名前はまだ無い。");
+        let id = chat["id"].as_str().unwrap().to_owned();
+
+        let (mut all, old) = (index(&s).unwrap(), saved(&s, &id));
+        let entry = &all["chats"][0];
+        all["chats"][0] = json!({
+            "id":entry["id"],"title":entry["title"],"task":entry["task"],"bot":entry["bot"],
+            "comment":entry["comment"],"updated":entry["updated"],"preview":entry["preview"]
+        });
+        s.set_setting(INDEX, Some(&all.to_string())).unwrap();
+        let body =
+            json!({"id":old["id"],"bot":old["bot"],"items":old["items"],"turns":old["turns"]});
+        s.set_setting(&key(&id), Some(&body.to_string())).unwrap();
+
+        assert_eq!(list(&s).unwrap()[0]["id"], json!(id));
+        let chat = open(&s, &bot.id, Some(id.clone()), None, None).unwrap();
+        let chat = say(&mut s, chat, "どこで生れたか", "とんと見当がつかぬ");
+        let all = [
+            "吾輩は猫である。",
+            "名前はまだ無い。",
+            "どこで生れたか",
+            "とんと見当がつかぬ",
+        ];
+        assert_eq!(words(&chat), all);
+        assert_eq!(list(&s).unwrap().len(), 1);
+        let updated = list(&s).unwrap()[0]["updated"].as_i64().unwrap();
+        delete(&mut s, &id, &bot.id, updated).unwrap();
+        assert!(list(&s).unwrap().is_empty());
+        assert!(s.setting(&key(&id)).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_chat_of_the_desktop_goes_on_and_keeps_all_that_the_desktop_saved() {
+        let mut s = Store::open_in_memory().unwrap();
+        let bot = s.main_ai_bot().unwrap();
+        let id = new_id();
+        let items = json!([
+            {"k":"files","f":[{"name":"q7xk2m.txt","path":"","image":false}],"at":1},
+            {"k":"user","t":"吾輩は猫である。","at":1},
+            {"k":"tool","t":"b8nq3v","s":"done","d":null,"at":2,"span":[1,2]},
+            {"k":"assistant","t":"名前はまだ無い。","at":3,"r":[{"e":"t4hz9w","bot":false}]}
+        ]);
+        let turns = json!([
+            {"k":"user","t":"吾輩は猫である。"},
+            {"k":"assistant","t":"","calls":[{"id":"c5drx9","name":"get_task","args":{}}]},
+            {"k":"tool","id":"c5drx9","name":"get_task","t":"h8mk45","e":false},
+            {"k":"assistant","t":"名前はまだ無い。","calls":[]}
+        ]);
+        let choice = json!({"provider":"u3tq94","model":"fj48a6","effort":""});
+        let body = json!({"id":id,"bot":null,"items":items,"turns":turns,"ctx":7,"ctxp":[3,4],"ai":choice});
+        s.set_setting(&key(&id), Some(&body.to_string())).unwrap();
+        let all = json!({"current":id,"chats":[{
+            "id":id,"title":"m5zg7q","task":"xf84kn","bot":null,"comment":"b2m6tc","updated":3,"preview":"名前はまだ無い。"
+        }]});
+        s.set_setting(INDEX, Some(&all.to_string())).unwrap();
+
+        let row = &list(&s).unwrap()[0];
+        assert_eq!(row["bot"], json!(bot.id));
+        let chat = open(&s, &bot.id, Some(id.clone()), None, None).unwrap();
+        assert_eq!(chat["history"], items);
+        let chat = say(&mut s, chat, "どこで生れたか", "とんと見当がつかぬ");
+        assert_eq!(words(&chat)[2..], ["どこで生れたか", "とんと見当がつかぬ"]);
+
+        let kept = saved(&s, &id);
+        for key in ["id", "bot", "ctx", "ctxp", "ai"] {
+            assert_eq!(kept[key], body[key], "{key}");
+        }
+        assert_eq!(
+            kept["items"].as_array().unwrap()[..4],
+            items.as_array().unwrap()[..]
+        );
+        assert_eq!(
+            kept["turns"].as_array().unwrap()[..4],
+            turns.as_array().unwrap()[..]
+        );
+        assert_eq!(kept["turns"][4]["t"], "どこで生れたか");
+        assert_eq!(kept["turns"][5]["t"], "とんと見当がつかぬ");
+        let entry = &index(&s).unwrap()["chats"][0];
+        assert_eq!(
+            [&entry["title"], &entry["task"], &entry["comment"]],
+            ["m5zg7q", "xf84kn", "b2m6tc"]
+        );
+        assert_eq!(entry["preview"], "とんと見当がつかぬ");
+    }
+
+    #[test]
+    fn a_deleted_chat_takes_its_threads_and_leaves_those_of_others() {
+        let mut s = Store::open_in_memory().unwrap();
+        let bot = s.create_ai_bot("m4t7zq", "").unwrap();
+        let chat = open(&s, &bot.id, None, None, None).unwrap();
+        let chat = say(&mut s, chat, "吾輩は猫である。", "名前はまだ無い。");
+        let id = chat["id"].as_str().unwrap().to_owned();
+        let thread = |id: &str, of: &str| json!({"id":id,"of":{"chat":of,"at":0},"bot":bot.id,"replies":1,"updated":1});
+        let threads = json!([thread("q7xk2m", &id), thread("t4hz9w", "b8nq3v")]);
+        s.set_setting(THREADS, Some(&threads.to_string())).unwrap();
+        for thread in ["q7xk2m", "t4hz9w"] {
+            s.set_setting(&key(thread), Some("{}")).unwrap();
+        }
+        let updated = list(&s).unwrap()[0]["updated"].as_i64().unwrap();
+        delete(&mut s, &id, &bot.id, updated).unwrap();
+        assert!(s.setting(&key("q7xk2m")).unwrap().is_none());
+        assert!(s.setting(&key("t4hz9w")).unwrap().is_some());
+        let kept: Value = serde_json::from_str(&s.setting(THREADS).unwrap().unwrap()).unwrap();
+        assert_eq!(kept, json!([thread("t4hz9w", "b8nq3v")]));
+    }
+
+    #[test]
+    fn a_stopped_reply_is_left_out_and_the_next_message_is_answered() {
+        let mut s = Store::open_in_memory().unwrap();
+        let bot = s.create_ai_bot("m4t7zq", "").unwrap();
+        let chat = open(&s, &bot.id, None, None, None).unwrap();
+        let id = chat["id"].as_str().unwrap().to_owned();
+        let mut values: Values = serde_json::from_value(chat["values"].clone()).unwrap();
+        values.insert("model".into(), "r26bg9".into());
+        values.insert("message".into(), "吾輩は猫である。".into());
+        let halted = stoppable(&mut s, chat.clone(), values.clone(), |_, _| {
+            stop(&id);
+            Ok("h8mk45".into())
+        });
+        assert_eq!(halted.unwrap_err().to_string(), "止めました");
+        assert!(list(&s).unwrap().is_empty());
+        let chat = stoppable(&mut s, chat, values, |_, _| Ok("名前はまだ無い。".into())).unwrap();
+        assert_eq!(words(&chat), ["吾輩は猫である。", "名前はまだ無い。"]);
+    }
+
+    #[test]
+    fn a_chat_that_used_tools_opens_and_goes_on_with_only_its_words() {
+        let mut s = Store::open_in_memory().unwrap();
+        let bot = s.create_ai_bot("m4t7zq", "").unwrap();
+        let id = new_id();
+        let items = json!([
+            {"k":"user","t":"吾輩は猫である。","at":1},
+            {"k":"tool","t":"b8nq3v","s":"done","d":null,"at":2},
+            {"k":"tool","t":"c5drx9","s":"done","d":null,"at":3},
+            {"k":"assistant","t":"名前はまだ無い。","at":4}
+        ]);
+        let turns =
+            json!([{"k":"user","t":"吾輩は猫である。"},{"k":"assistant","t":"名前はまだ無い。"}]);
+        let body = json!({"id":id,"bot":bot.id,"items":items,"turns":turns});
+        s.set_setting(&key(&id), Some(&body.to_string())).unwrap();
+
+        let chat = open(&s, &bot.id, Some(id.clone()), None, None).unwrap();
+        assert_eq!(chat["history"], items);
+        let mut values: Values = serde_json::from_value(chat["values"].clone()).unwrap();
+        values.insert("model".into(), "r26bg9".into());
+        values.insert("message".into(), "h8mk45".into());
+        let next = respond(&mut s, chat, values, |_, payload| {
+            assert_eq!(
+                payload["messages"],
+                json!([
+                    {"role":"user","content":"吾輩は猫である。"},
+                    {"role":"assistant","content":"名前はまだ無い。"},
+                    {"role":"user","content":"h8mk45"}
+                ])
+            );
+            Ok("u3tq94".into())
+        })
+        .unwrap();
+        assert_eq!(
+            next["history"].as_array().unwrap()[..4],
+            items.as_array().unwrap()[..]
+        );
+        let kept = saved(&s, &id);
+        let words: Vec<_> = kept["turns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|turn| turn["t"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            words,
+            ["吾輩は猫である。", "名前はまだ無い。", "h8mk45", "u3tq94"]
+        );
+    }
+
     #[test]
     fn removing_an_earlier_conversation_leaves_the_current_one_current() {
         let mut s = Store::open_in_memory().unwrap();
@@ -1281,23 +1497,15 @@ mod tests {
             s.delete_ai_rule(&rule.id).unwrap();
         }
         let ws = s.create_workspace(None, "k3vn8rtc").unwrap();
-        let ids = |chat: &Value| -> Vec<String> {
-            chat["fields"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|f| f["id"].as_str().unwrap().to_owned())
-                .collect()
-        };
         let plain = open(&s, &bot.id, None, Some("unfiled"), None).unwrap();
         assert!(plain["workspace"].is_null());
-        assert!(!ids(&plain).contains(&"policy".to_owned()));
-        assert!(ids(&plain).contains(&"message".to_owned()));
+        assert_eq!(plain["rules"], "");
+        assert_eq!(plain["values"]["message"], "");
         s.create_ai_rule(None, "h3nd8wzr", "吾輩は猫である。")
             .unwrap();
         let ruled = open(&s, &bot.id, None, Some(&ws.id), None).unwrap();
         assert_eq!(ruled["workspace"], ws.id);
-        assert!(ids(&ruled).contains(&"policy".to_owned()));
+        assert_eq!(ruled["rules"], "吾輩は猫である。");
     }
 
     #[test]

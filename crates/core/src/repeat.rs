@@ -99,6 +99,18 @@ fn time_label(time: &str) -> String {
         .to_owned()
 }
 
+pub const HOURS: [u32; 11] = [0, 6, 7, 8, 9, 10, 12, 13, 15, 17, 18];
+
+pub fn every_label(unit: Unit, every: u32) -> String {
+    match (unit, every) {
+        (Unit::Day, 1) => "毎日".into(),
+        (Unit::Week, 1) => "毎週".into(),
+        (Unit::Month, 1) => "毎月".into(),
+        (Unit::Year, 1) => "毎年".into(),
+        (unit, n) => format!("{n} {}ごと", unit.label()),
+    }
+}
+
 impl Rule {
     pub fn daily(from: &str) -> Self {
         Self::of(Unit::Day, from)
@@ -1490,5 +1502,13 @@ mod own_round_tests {
             store.repeat(&made[0]).unwrap().unwrap().next_at,
             "2026-12-07 15:00"
         );
+    }
+
+    #[test]
+    fn interval_labels() {
+        assert_eq!(every_label(Unit::Week, 1), "毎週");
+        assert_eq!(every_label(Unit::Week, 2), "2 週間ごと");
+        assert_eq!(every_label(Unit::Month, 3), "3 か月ごと");
+        assert_eq!(every_label(Unit::Day, 10), "10 日ごと");
     }
 }

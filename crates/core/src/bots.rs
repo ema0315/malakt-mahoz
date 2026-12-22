@@ -1,14 +1,15 @@
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
-pub use crate::bubbles::{BubbleLook, Bubbles, Shade, Speaker};
+pub use crate::bubbles::{fills as bubble_fills, BubbleLook, Bubbles, Shade, Speaker};
 use crate::model::{new_id, now_ms, Id};
 use crate::text::{normalize, normalize_line};
 use crate::{Error, Result, Store};
 
 pub use crate::backdrop::{
-    is_shape_word, tokens, unquote, Backdrop, BackdropStyle, Effect, Effects, Fit, Layer, Scene,
-    Shadow, Tuning, BUILT_IN_SHAPES, SHADOW, VIVID,
+    is_shape_word, opposite, tokens, unquote, Backdrop, BackdropStyle, Effect, Effects, Fit, Layer,
+    Scene, Shadow, Tuning, BUILT_IN_SHAPES, SHADOW, SHADOW_ALPHA, SHADOW_ALPHAS, SHADOW_BLUR,
+    SHADOW_BLURS, SHADOW_WIDTH, SHADOW_WIDTHS, VIVID,
 };
 
 pub const MAIN_BOT_SETTING: &str = "ai.bot.main";

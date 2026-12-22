@@ -36,7 +36,7 @@ pub(crate) fn catalog() -> Value {
             } else {
                 p.default_model()
             };
-            rows.push(json!({"id":p.as_str(),"name":p.label(),"group":access.group(),"kind":kind,
+            rows.push(json!({"id":p.as_str(),"name":p.label(),"short":p.short_label(),"badge":access.badge(),"group":access.group(),"kind":kind,
                 "url":endpoint(p),"model":default,"models":options(Some(p),vec![]),"effort":p.supports_effort() || p.runs_cli()}));
         }
         if access == Access::Acp {
@@ -44,7 +44,7 @@ pub(crate) fn catalog() -> Value {
                 ("acp", "ACP・端末内", LOCAL),
                 ("wss", "ACP・WebSocket", "wss://"),
             ] {
-                rows.push(json!({"id":id,"name":name,"group":access.group(),"kind":id,"url":url,"model":"default","models":[],"effort":true}));
+                rows.push(json!({"id":id,"name":name,"short":name,"badge":access.badge(),"group":access.group(),"kind":id,"url":url,"model":"default","models":[],"effort":true}));
             }
         }
     }
@@ -53,7 +53,7 @@ pub(crate) fn catalog() -> Value {
         ("custom-claude", "Claude 互換"),
         ("custom-gemini", "Gemini 互換"),
     ] {
-        rows.push(json!({"id":id,"name":name,"kind":"custom","group":Access::Api.group(),"url":"","model":"","models":[],"effort":id!="custom-gemini"}));
+        rows.push(json!({"id":id,"name":name,"short":name,"badge":Access::Api.badge(),"kind":"custom","group":Access::Api.group(),"url":"","model":"","models":[],"effort":id!="custom-gemini"}));
     }
     Value::Array(rows)
 }

@@ -1,5 +1,5 @@
 use super::{option, Store, Values};
-use crate::native::{invalid, Form};
+use crate::native::invalid;
 use malakt_core::Result;
 use serde_json::Value;
 
@@ -30,7 +30,11 @@ fn installed(s: &Store) -> Vec<Value> {
         .collect()
 }
 
-pub(super) fn choices(s: &Store, scope: &str, id: Option<&str>) -> Result<(String, Vec<Value>)> {
+pub(in crate::native) fn choices(
+    s: &Store,
+    scope: &str,
+    id: Option<&str>,
+) -> Result<(String, Vec<Value>)> {
     let selected = match id {
         Some(id) => saved(s, scope, id)?,
         None => String::new(),
@@ -54,24 +58,15 @@ pub(super) fn choices(s: &Store, scope: &str, id: Option<&str>) -> Result<(Strin
     Ok((selected, options))
 }
 
-pub(in crate::native) fn field(
-    s: &Store,
-    f: &mut Form,
-    scope: &str,
-    id: Option<&str>,
-) -> Result<()> {
-    let (selected, options) = choices(s, scope, id)?;
-    if !options.is_empty() {
-        f.choice(FIELD, "端末内 ACP の起動先", selected, options);
+pub(in crate::native) fn save(s: &mut Store, scope: &str, id: &str, v: &Values) -> Result<()> {
+    match v.get(FIELD) {
+        Some(selected) => set(s, scope, id, selected),
+        None => Ok(()),
     }
-    Ok(())
 }
 
-pub(in crate::native) fn save(s: &mut Store, scope: &str, id: &str, v: &Values) -> Result<()> {
-    let Some(selected) = v.get(FIELD) else {
-        return Ok(());
-    };
-    if *selected == saved(s, scope, id)? {
+pub(crate) fn set(s: &mut Store, scope: &str, id: &str, selected: &str) -> Result<()> {
+    if selected == saved(s, scope, id)? {
         return Ok(());
     }
     if !selected.is_empty()
@@ -80,10 +75,7 @@ pub(in crate::native) fn save(s: &mut Store, scope: &str, id: &str, v: &Values) 
     {
         return Err(invalid("端末のエージェントを選び直してください"));
     }
-    s.set_setting(
-        &key(scope, id),
-        (!selected.is_empty()).then_some(selected.as_str()),
-    )
+    s.set_setting(&key(scope, id), (!selected.is_empty()).then_some(selected))
 }
 
 pub(super) fn route(s: &Store, bot: &str, v: &mut Values) -> Result<bool> {

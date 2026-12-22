@@ -1,0 +1,72 @@
+package app.malakt.mobile
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import java.util.UUID
+
+fun Mobile.profileMenu(at: Rect) {
+    val m = this
+    layers.popup(at, Corner.TopRight, u(8)) { layer -> ProfilePanel(m, layer) }
+}
+
+@Composable
+private fun ProfilePanel(m: Mobile, layer: MenuLayer) {
+    var naming by remember { mutableStateOf<String?>(null) }
+    var text by remember { mutableStateOf("") }
+    val rename = { key: String, name: String ->
+        text = name
+        naming = key
+    }
+    val save = {
+        val key = naming
+        naming = null
+        if (key != null && text.isNotBlank()) { if (key.isEmpty()) m.selectProfile(UUID.randomUUID().toString(), text.trim()) else m.nameProfile(key, text) }
+    }
+    Popover(Modifier.width(u(280))) {
+        Stack(Modifier.fillMaxWidth(), s(.5f)) {
+            for (key in m.profiles.keys()) key(key) {
+                val name = m.profiles.text(key)
+                val here = key == m.profile
+                if (naming == key) NameField("user", text, { text = it }, save)
+                else Line(
+                    Modifier.fillMaxWidth().press("profile:$key", base = if (here) C.accent else Color.Transparent, active = C.secondaryHover, corner = Round.md) {
+                        if (here) m.layers.close(layer) else m.selectProfile(key)
+                    }.heightIn(min = rem(2)).padding(start = s(2), end = s(1)),
+                ) {
+                    Icon("user", size = rem(1))
+                    Txt(name, Modifier.weight(1f), lines = 1)
+                    if (here) Icon("check", size = rem(.875f), tint = C.mutedText)
+                    Btn(icon = "pencil", fill = Fill.Ghost, size = Big.XS, tip = "名前を変更", tag = "profile-rename:$key") { rename(key, name) }
+                }
+            }
+        }
+        Box(Modifier.fillMaxWidth().padding(s(1)).height(1.dp).background(C.border))
+        if (naming == "") NameField("plus", text, { text = it }, save)
+        else Line(Modifier.fillMaxWidth().press("profile-add", active = C.secondaryHover, corner = Round.md) { rename("", "") }.heightIn(min = rem(2)).padding(horizontal = s(2))) {
+            Icon("plus", size = rem(1), tint = C.mutedText)
+            Txt("プロファイルを追加", Modifier.weight(1f), lines = 1)
+        }
+    }
+}
+
+@Composable
+private fun NameField(icon: String, text: String, change: (String) -> Unit, save: () -> Unit) {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(Round.md)).background(C.accent).heightIn(min = rem(2)).padding(start = s(2), end = s(1)),
+        Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
+    ) {
+        Icon(icon, size = rem(1), tint = if (icon == "plus") C.mutedText else C.accentText)
+        Entry(text, change, Modifier.weight(1f), tip = "プロファイルの名前", tag = "profile-name", small = true, focus = focus, all = true, leave = save, done = save)
+    }
+}

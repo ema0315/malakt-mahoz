@@ -49,7 +49,35 @@ impl Kind {
             Kind::Composed => "json",
         }
     }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Kind::Html => "HTML",
+            Kind::Markdown => "Markdown",
+            Kind::Composed => "組み合わせ",
+        }
+    }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            Kind::Html => ICON,
+            Kind::Markdown => "file-text",
+            Kind::Composed => "layout-template",
+        }
+    }
+
+    pub fn starter(self) -> String {
+        match self {
+            Kind::Html => format!(
+                "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<title>{NEW_TITLE}</title>\n<style>\n  body {{ font-family: system-ui, sans-serif; margin: 2rem; }}\n</style>\n</head>\n<body>\n<h1>{NEW_TITLE}</h1>\n</body>\n</html>\n"
+            ),
+            Kind::Markdown => format!("# {NEW_TITLE}\n"),
+            Kind::Composed => Composition::default().body(),
+        }
+    }
 }
+
+pub const ICON: &str = "panels-top-left";
 
 pub const MAIN_SLOT: &str = "main";
 
@@ -2962,6 +2990,18 @@ mod tests {
         assert_eq!(
             store.artifact_stamp(&made.id).unwrap(),
             Some(made.updated_at)
+        );
+    }
+
+    #[test]
+    fn every_kind_has_its_own_name_and_icon() {
+        assert_eq!(
+            Kind::ALL.map(|k| (k.label(), k.icon())),
+            [
+                ("HTML", "panels-top-left"),
+                ("Markdown", "file-text"),
+                ("組み合わせ", "layout-template"),
+            ]
         );
     }
 }

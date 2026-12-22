@@ -1,58 +1,191 @@
 [
-  {"id":"Appearance","name":"見た目","sections":[
-    {"id":"Theme","name":"テーマ","rows":[{"id":"Themes","name":"テーマ"},{"id":"Mode","name":"明るさ"}]},
-    {"id":"Layout","name":"レイアウト","rows":[{"id":"Layouts","name":"レイアウト"}]},
-    {"id":"Backdrop","name":"背景","rows":[{"id":"Scene","name":"背景の画像"},{"id":"Clear","name":"透明度"},{"id":"Blur","name":"ぼかし"}]},
-    {"id":"Look","name":"色と書体","rows":[{"id":"Font","name":"フォント"},{"id":"MonoFont","name":"等幅フォント"},{"id":"Accent","name":"アクセント"},{"id":"Light","name":"背景（ライト）"},{"id":"Dark","name":"背景（ダーク）"}]},
-    {"id":"Display","name":"表示","rows":[{"id":"TextZoom","name":"文字の大きさ"},{"id":"Density","name":"密度"},{"id":"Feel","name":"ホバー"},{"id":"Cards","name":"カードで表示"},{"id":"Float","name":"パネルを浮かせる"}]},
-    {"id":"App","name":"アプリ","rows":[{"id":"AppNameShown","name":"アプリ名"},{"id":"AppName","name":"表示名"},{"id":"AppIcon","name":"アイコン"}]}
+  {"id": "Appearance", "name": "見た目", "icon": "palette", "sections": [
+    {"id": "Theme", "name": "テーマ", "icon": "palette", "rows": [
+      {"id": "Themes", "name": "テーマ", "look": "themes"}
+    ]},
+    {"id": "Layout", "name": "レイアウト", "icon": "layout-panel-left", "rows": [
+      {"id": "Layouts", "name": "レイアウト", "look": "layouts"}
+    ]},
+    {"id": "Backdrop", "name": "背景", "icon": "image", "rows": [
+      {"id": "Scene", "name": "背景の画像", "look": "scene", "words": "壁紙 ガラス 青い空 森 夕暮れ"},
+      {"id": "Clear", "name": "透明度", "look": "slider", "words": "ガラス 透明", "note": "画像の上の面の透け方", "nested": true},
+      {"id": "Blur", "name": "ぼかし", "look": "slider", "words": "ガラス", "note": "背景の画像のぼかし", "nested": true}
+    ]},
+    {"id": "Look", "name": "色と書体", "icon": "type", "rows": [
+      {"id": "Font", "name": "フォント", "look": "font", "words": "書体 文字 優先順 フォールバック"},
+      {"id": "MonoFont", "name": "等幅フォント", "look": "font", "words": "書体 ターミナル コード Nerd Font 優先順 フォールバック", "note": "ターミナルとコード"},
+      {"id": "Accent", "name": "アクセント", "look": "color", "words": "色 カラー"},
+      {"id": "Light", "name": "背景（ライト）", "look": "color", "words": "色 カラー"},
+      {"id": "Dark", "name": "背景（ダーク）", "look": "color", "words": "色 カラー"}
+    ]},
+    {"id": "Display", "name": "表示", "icon": "rows-3", "rows": [
+      {"id": "TextZoom", "name": "文字の大きさ", "look": "zoom", "words": "文字 大きさ 拡大 縮小 ズーム"},
+      {"id": "Density", "name": "密度", "look": "chips", "note": "一覧の行の間隔"},
+      {"id": "Feel", "name": "ホバー", "look": "chips", "note": "乗せたとき・押したときの見え方"},
+      {"id": "Cards", "name": "カードで表示", "look": "switch", "words": "カード", "note": "タスクの一覧"},
+      {"id": "Float", "name": "パネルを浮かせる", "look": "switch", "words": "カード パネル", "note": "パネルを角丸のカードにする"}
+    ]},
+    {"id": "App", "name": "アプリ", "icon": "shapes", "rows": [
+      {"id": "AppNameShown", "name": "アプリ名", "look": "chips", "words": "アプリ名 名前 ヘッダー タイトル"},
+      {"id": "AppName", "name": "表示名", "look": "text", "words": "アプリ名 名前 ヘッダー タイトル", "nested": true},
+      {"id": "AppIcon", "name": "アイコン", "look": "app_icon", "words": "アイコン タスクバー Dock ロゴ 画像"}
+    ]}
   ]},
-  {"id":"General","name":"一般","sections":[
-    {"id":"Startup","name":"スタートアップ","rows":[{"id":"Autostart","name":"ログインしたときに起動"}]},
-    {"id":"Update","name":"アップデート","rows":[{"id":"AutoUpdate","name":"自動アップデート"}]},
-    {"id":"Window","name":"ウィンドウ","rows":[{"id":"NewWindow","name":"新しいウィンドウ"},{"id":"Pomodoro","name":"ポモドーロ"},{"id":"Timer","name":"タイマー"}]},
-    {"id":"Browser","name":"ブラウザ","rows":[{"id":"Download0","name":"ダウンロードの保存先"},{"id":"Download1","name":"保存先を毎回確認する"},{"id":"Download2","name":"日付のフォルダ"},{"id":"BrowserData","name":"ブラウザのデータ"}]},
-    {"id":"Data","name":"データ","rows":[{"id":"Export","name":"エクスポート"},{"id":"Import","name":"インポート"}]}
+  {"id": "General", "name": "一般", "icon": "settings", "sections": [
+    {"id": "Startup", "name": "スタートアップ", "icon": "power", "rows": [
+      {"id": "Autostart", "name": "ログインしたときに起動", "look": "restore", "words": "スタートアップ 自動起動 起動 ログイン", "phone": "前のタブを開く"},
+      {"id": "Background", "name": "バックグラウンドで実行", "look": "background"},
+      {"id": "Resident", "name": "常駐", "look": "resident", "nested": true}
+    ]},
+    {"id": "Update", "name": "アップデート", "icon": "refresh-cw", "rows": [
+      {"id": "AutoUpdate", "name": "自動アップデート", "look": "update", "words": "更新 バージョン アップデート", "note": "ウィンドウを閉じたときに新しい版にする", "phone": "新しい版の確認", "phoneNote": ""}
+    ]},
+    {"id": "Window", "name": "ウィンドウ", "icon": "app-window", "rows": [
+      {"id": "NewWindow", "name": "新しいウィンドウ", "look": "open", "words": "ウィンドウ 開く", "phone": "新しいタブ"},
+      {"id": "Pomodoro", "name": "ポモドーロ", "look": "open", "words": "ウィンドウ タイマー 作業時間 休憩 音楽"},
+      {"id": "Timer", "name": "タイマー", "look": "open", "words": "ウィンドウ カウントダウン ストップウォッチ アラーム"}
+    ]},
+    {"id": "Browser", "name": "ブラウザ", "icon": "globe", "rows": [
+      {"id": "Download0", "name": "ダウンロードの保存先", "look": "folder", "words": "ダウンロード 保存先 フォルダー PDF", "note": "アプリ内ブラウザのダウンロードと PDF の保存先"},
+      {"id": "Download1", "name": "保存先を毎回確認する", "look": "switch", "words": "ダウンロード 保存先 確認 名前を付けて保存 PDF"},
+      {"id": "Download2", "name": "日付のフォルダ", "look": "pattern", "words": "ダウンロード 日付 フォルダー 形式 yyyy-mm-dd PDF", "note": "保存先の中に日付のフォルダを作る（yyyy・yy・mm・dd が日付、/ で区切ると入れ子）"},
+      {"id": "BrowserData", "name": "ブラウザのデータ", "look": "erase", "words": "ブラウザ Cookie キャッシュ ログイン 使用量 容量", "note": "アプリ内ブラウザのログインの情報とキャッシュ"}
+    ]},
+    {"id": "Data", "name": "データ", "icon": "database", "rows": [
+      {"id": "Export", "name": "エクスポート", "look": "export", "words": "書き出し バックアップ 保存", "note": "すべてのワークスペースをファイルに書き出す"},
+      {"id": "Import", "name": "インポート", "look": "import", "words": "読み込み 復元", "note": "書き出したファイルを読み込む"}
+    ]}
   ]},
-  {"id":"Tasks","name":"タスク","sections":[
-    {"id":"NewTask","name":"新しいタスク","rows":[{"id":"TaskStatus","name":"状態"},{"id":"TaskPriority","name":"優先度"},{"id":"TaskAssignee","name":"担当"},{"id":"TaskDue","name":"期限"},{"id":"TaskWorkspace","name":"ワークスペース"},{"id":"TaskRemember","name":"追加行の記憶"}]},
-    {"id":"TaskDone","name":"完了","rows":[{"id":"TaskAllDone","name":"担当者全員の完了"}]},
-    {"id":"TaskList","name":"一覧","rows":[{"id":"DueFormat","name":"期限の表示"}]},
-    {"id":"Stats","name":"統計","rows":[{"id":"TimeBasis","name":"所要時間の基準"},{"id":"StatsPeriod","name":"期間"},{"id":"StatsWeek","name":"週の区切り"}]}
+  {"id": "Tasks", "name": "タスク", "icon": "square-check", "sections": [
+    {"id": "NewTask", "name": "新しいタスク", "icon": "list-plus", "rows": [
+      {"id": "TaskStatus", "name": "状態", "look": "chips", "words": "タスク 新しいタスク 追加 状態 標準"},
+      {"id": "TaskPriority", "name": "優先度", "look": "chips", "words": "タスク 新しいタスク 追加 優先度"},
+      {"id": "TaskAssignee", "name": "担当", "look": "chips", "words": "タスク 新しいタスク 追加 担当"},
+      {"id": "TaskDue", "name": "期限", "look": "chips", "words": "タスク 新しいタスク 追加 期限"},
+      {"id": "TaskWorkspace", "name": "ワークスペース", "look": "place", "words": "タスク 新しいタスク 追加 未所属 ホーム", "note": "ホーム・すべてのタスクで追加したとき"},
+      {"id": "TaskRemember", "name": "追加行の記憶", "look": "switch", "words": "タスク 追加行 覚える 記憶", "note": "前に選んだ状態・優先度・担当"}
+    ]},
+    {"id": "TaskDone", "name": "完了", "icon": "circle-check", "rows": [
+      {"id": "TaskAllDone", "name": "担当者全員の完了", "look": "chips", "words": "タスク 完了 担当者 全員 自分の分"}
+    ]},
+    {"id": "TaskList", "name": "一覧", "icon": "list-checks", "rows": [
+      {"id": "DueFormat", "name": "期限の表示", "look": "chips", "words": "期限 開始 日付 相対 あと 残り", "note": "一覧の期限の出し方"}
+    ]},
+    {"id": "Stats", "name": "統計", "icon": "chart-column", "rows": [
+      {"id": "TimeBasis", "name": "所要時間の基準", "look": "basis", "words": "統計 アナリティクス 所要時間 基準 開始 完了 PR"},
+      {"id": "StatsPeriod", "name": "期間", "look": "chips", "words": "統計 アナリティクス 期間"},
+      {"id": "StatsWeek", "name": "週の区切り", "look": "chips", "words": "統計 アナリティクス 週 月曜 日曜"}
+    ]}
   ]},
-  {"id":"Workspaces","name":"ワークスペース","sections":[
-    {"id":"NewWorkspace","name":"新しいワークスペース","rows":[{"id":"WorkspaceFirst","name":"追加位置"},{"id":"WorkspaceAiIcon","name":"アイコンの自動選択"}]},
-    {"id":"EachWorkspace","name":"ワークスペースごと","rows":[{"id":"WorkspaceSettings","name":"基準日と既定値"}]}
+  {"id": "Workspaces", "name": "ワークスペース", "icon": "folders", "sections": [
+    {"id": "NewWorkspace", "name": "新しいワークスペース", "icon": "folder-plus", "rows": [
+      {"id": "WorkspaceFirst", "name": "追加位置", "look": "chips", "words": "ワークスペース 新しいワークスペース 追加 位置"},
+      {"id": "WorkspaceAiIcon", "name": "アイコンの自動選択", "look": "switch", "words": "ワークスペース アイコン AI 自動", "note": "名前から AI が選ぶ"}
+    ]},
+    {"id": "EachWorkspace", "name": "ワークスペースごと", "icon": "sliders-horizontal", "rows": [
+      {"id": "WorkspaceSettings", "name": "基準日と既定値", "look": "workspace", "words": "ワークスペース 設定 基準日 既定値 ターミナル"}
+    ]}
   ]},
-  {"id":"Ai","name":"AI","sections":[
-    {"id":"AiBots","name":"bot","rows":[{"id":"AiBots","name":"bot"}]},
-    {"id":"AiModel","name":"モデル","rows":[{"id":"AiService","name":"サービス"},{"id":"AiCustom","name":"名前と接続先"},{"id":"AiServer","name":"サーバー"},{"id":"AiChatGpt","name":"ChatGPT アカウント"},{"id":"AiUsageShell","name":"使用量のシェル"},{"id":"AiKey","name":"API キー"},{"id":"AiModel","name":"モデル"},{"id":"AiEffort","name":"考える深さ"},{"id":"AiAgentShell","name":"シェル"},{"id":"AiCoordinator","name":"振り分けのモデル"}]},
-    {"id":"AiBehavior","name":"動作","rows":[{"id":"AiAutoRun","name":"オート実行"},{"id":"AiArrange","name":"新しいタスクを整える"},{"id":"AiTrack","name":"コメントから進捗を更新する"},{"id":"AiBrowserLinks","name":"リンクのブラウザ取得"},{"id":"AiSlackBrowser","name":"Slack をブラウザで読む"},{"id":"AiShell","name":"AI のタブのシェル"}]},
-    {"id":"AiRules","name":"ルール","rows":[{"id":"AiRules","name":"ルール"}]},
-    {"id":"AiRoutines","name":"ルーティン","rows":[{"id":"AiRoutines","name":"ルーティン"}]},
-    {"id":"AiSchedules","name":"定時タスク","rows":[{"id":"AiSchedules","name":"定時タスク"}]},
-    {"id":"AiGithub","name":"GitHub","rows":[{"id":"AiAccount","name":"アカウント"},{"id":"AiWatch","name":"定期チェック"},{"id":"AiWatchMinutes","name":"間隔"},{"id":"AiWatchInstruction","name":"AI への指示"}]},
-    {"id":"AiCatch","name":"外部通知","rows":[{"id":"AiCatchOs","name":"OS の通知"},{"id":"AiCatchBrowser","name":"アプリ内ブラウザ"},{"id":"AiCatchRules","name":"ルール"},{"id":"AiCatchRecent","name":"最近の通知"}]}
+  {"id": "Ai", "name": "AI", "icon": "bot", "sections": [
+    {"id": "AiBots", "name": "bot", "icon": "bot-message-square", "rows": [
+      {"id": "AiBots", "name": "bot", "look": "bots", "words": "AI bot ボット キャラクター 名前 インストラクション 指示 アイコン 動き アニメーション 吹き出し 記憶 覚えたこと", "note": "名前・インストラクション・アイコン"}
+    ]},
+    {"id": "AiModel", "name": "モデル", "icon": "brain", "rows": [
+      {"id": "AiService", "name": "サービス", "look": "service", "words": "AI Claude ChatGPT OpenCode Cursor プロバイダー 接続先 ローカル Ollama LM Studio Gemini Google OpenRouter xAI Grok DeepSeek Groq Mistral OpenAI 互換 ACP エージェント Claude Code Codex Copilot goose Qwen pi"},
+      {"id": "AiCustom", "name": "名前と接続先", "look": "custom", "words": "AI サービス 接続先 ベース URL OpenAI 互換 ACP エージェント コマンド 追加 削除"},
+      {"id": "AiServer", "name": "サーバー", "look": "server", "words": "AI ローカル Ollama LM Studio llama.cpp vLLM LocalAI Jan URL ポート localhost"},
+      {"id": "AiChatGpt", "name": "ChatGPT アカウント", "look": "plan", "words": "AI ChatGPT OpenAI サインイン ログイン プラン SSO"},
+      {"id": "AiUsageShell", "name": "使用量のシェル", "look": "text", "words": "AI ChatGPT codex 使用量 ターミナル シェル WSL", "note": "使用量を読む codex を動かすシェル"},
+      {"id": "AiKey", "name": "API キー", "look": "key", "words": "AI キー 鍵"},
+      {"id": "AiModel", "name": "モデル", "look": "model"},
+      {"id": "AiEffort", "name": "考える深さ", "look": "effort", "words": "AI 考える"},
+      {"id": "AiAgentShell", "name": "シェル", "look": "agent", "words": "AI ACP エージェント シェル ターミナル プロファイル WSL PowerShell", "note": "ACP エージェントを起動するシェル", "phone": "接続先", "phoneNote": ""},
+      {"id": "AiCoordinator", "name": "振り分けのモデル", "look": "coordinator", "note": "考え中に送ったメッセージを、続きか並列かに振り分ける"}
+    ]},
+    {"id": "AiBehavior", "name": "動作", "icon": "bot", "rows": [
+      {"id": "AiAutoRun", "name": "オート実行", "look": "switch", "note": "コマンド実行とタスク削除を確認なしで行う"},
+      {"id": "AiArrange", "name": "新しいタスクを整える", "look": "switch", "note": "タスクを作ると、AI がリンクを読んでタイトルと説明を整える"},
+      {"id": "AiTrack", "name": "コメントから進捗を更新する", "look": "switch", "note": "タスクにコメントを書くと、AI が進捗・状態・期限を更新する"},
+      {"id": "AiBrowserLinks", "name": "リンクのブラウザ取得", "look": "switch", "words": "AI GitHub Slack gh slack-cli CLI リンク ブラウザ ログイン 取得", "note": "gh・Slack CLI で読めない GitHub と Slack のリンクを、アプリ内ブラウザのログインで読む"},
+      {"id": "AiSlackBrowser", "name": "Slack をブラウザで読む", "look": "switch", "words": "AI Slack slack-cli CLI リンク ブラウザ ログイン 取得 Web", "note": "Slack のリンクを、Slack CLI を使わずにアプリ内ブラウザのログインで読む"},
+      {"id": "AiShell", "name": "AI のタブのシェル", "look": "text", "words": "ターミナル シェル", "note": "AI のコマンドを動かすシェル"}
+    ]},
+    {"id": "AiRules", "name": "ルール", "icon": "scroll-text", "rows": [
+      {"id": "AiRules", "name": "ルール", "look": "rule", "words": "AI ルール 指示 前提 プロンプト ワークスペース", "note": "AI がいつも従う指示"}
+    ]},
+    {"id": "AiRoutines", "name": "ルーティン", "icon": "calendar-clock", "rows": [
+      {"id": "AiRoutines", "name": "ルーティン", "look": "routine", "words": "AI bot ルーティン 定時 定期 毎週 毎日 毎月 まとめ 報告 今すぐ実行 ワークスペース", "note": "決まった時刻に、bot がワークスペースで指示を実行する"}
+    ]},
+    {"id": "AiSchedules", "name": "定時タスク", "icon": "alarm-clock", "rows": [
+      {"id": "AiSchedules", "name": "定時タスク", "look": "schedule", "words": "定時 定期 毎週 毎日 毎月 報告 繰り返し スケジュール ワークスペース", "note": "決まった時刻に新しいタスクを作り、AI への指示があれば AI が実行する"}
+    ]},
+    {"id": "AiGithub", "name": "GitHub", "icon": "github", "rows": [
+      {"id": "AiAccount", "name": "アカウント", "look": "github", "words": "gh ログイン", "note": "gh でログインしているアカウント", "phoneNote": "GitHub のアカウント"},
+      {"id": "AiWatch", "name": "定期チェック", "look": "watch", "note": "タスクの issue・プルリクエストに進展があれば、AI がタスクにコメントする"},
+      {"id": "AiWatchMinutes", "name": "間隔", "look": "chips"},
+      {"id": "AiWatchInstruction", "name": "AI への指示", "look": "area"}
+    ]},
+    {"id": "AiCatch", "name": "外部通知", "icon": "inbox", "rows": [
+      {"id": "AiCatchOs", "name": "OS の通知", "look": "catch_os", "words": "AI bot メイン 外部通知 通知 受信 チャット 正規表現 ルール フィルター タスク化", "note": "ほかのアプリの通知を受け取る"},
+      {"id": "AiCatchBrowser", "name": "アプリ内ブラウザ", "look": "switch", "words": "AI bot メイン 外部通知 通知 受信 チャット 正規表現 ルール フィルター タスク化", "note": "アプリ内ブラウザのページの通知を受け取る"},
+      {"id": "AiCatchRules", "name": "ルール", "look": "catch", "words": "AI bot メイン 外部通知 通知 受信 チャット 正規表現 ルール フィルター タスク化", "note": "上から順に見て、最初に合ったルールの指示でメイン bot が動く"},
+      {"id": "AiCatchRecent", "name": "最近の通知", "look": "caught", "words": "AI bot メイン 外部通知 通知 受信 チャット 正規表現 ルール フィルター タスク化"}
+    ]}
   ]},
-  {"id":"Notices","name":"通知","sections":[
-    {"id":"Notices","name":"期限","rows":[{"id":"AlertTimed","name":"時刻つきの期限"},{"id":"AlertDate","name":"日付だけの期限"},{"id":"AlertHour","name":"日付だけの期限の時刻"},{"id":"Reminders","name":"期限の通知を予約"}]},
-    {"id":"DoneNotices","name":"ほかの人の完了","rows":[{"id":"DoneOn","name":"完了を知らせる"},{"id":"DoneWhen","name":"知らせるとき"},{"id":"DoneRoles","name":"完了にした人の役"},{"id":"DonePeople","name":"知らせる担当者"},{"id":"DoneWorkspaces","name":"知らせるワークスペース"}]}
+  {"id": "Notices", "name": "通知", "icon": "bell", "sections": [
+    {"id": "Notices", "name": "期限", "icon": "bell", "rows": [
+      {"id": "AlertTimed", "name": "時刻つきの期限", "look": "chips", "words": "期限 通知 リマインダー 分前 時間前"},
+      {"id": "AlertDate", "name": "日付だけの期限", "look": "chips", "words": "期限 通知 リマインダー 当日 前日"},
+      {"id": "AlertHour", "name": "日付だけの期限の時刻", "look": "chips", "words": "期限 通知 時刻"},
+      {"id": "Reminders", "name": "期限の通知を予約", "look": "alerts", "words": "リマインダー 期限 通知"},
+      {"id": "BootAlerts", "name": "再起動後の通知", "look": "boot_alerts", "nested": true}
+    ]},
+    {"id": "DoneNotices", "name": "ほかの人の完了", "icon": "check-check", "rows": [
+      {"id": "DoneOn", "name": "完了を知らせる", "look": "switch", "words": "完了 通知 担当者 完了チケット"},
+      {"id": "DoneWhen", "name": "知らせるとき", "look": "chips", "words": "完了 通知 1 人ずつ", "nested": true},
+      {"id": "DoneRoles", "name": "完了にした人の役", "look": "chips", "words": "完了 通知 役 RACI", "nested": true},
+      {"id": "DonePeople", "name": "知らせる担当者", "look": "except", "words": "完了 通知 担当者 人", "nested": true},
+      {"id": "DoneWorkspaces", "name": "知らせるワークスペース", "look": "except", "words": "完了 通知 ワークスペース", "nested": true}
+    ]}
   ]},
-  {"id":"People","name":"担当者","sections":[
-    {"id":"People","name":"担当者","rows":[{"id":"People","name":"担当者"}]}
+  {"id": "People", "name": "担当者", "icon": "users", "sections": [
+    {"id": "People", "name": "担当者", "icon": "users", "rows": [
+      {"id": "People", "name": "担当者", "look": "people", "words": "人 名前 追加 削除 自分 ワークスペース"}
+    ]}
   ]},
-  {"id":"Sync","name":"連携と同期","sections":[
-    {"id":"Sync","name":"連携と同期","rows":[{"id":"Devices","name":"端末間同期"},{"id":"Calendar","name":"カレンダー"},{"id":"Reminders","name":"リマインダー"},{"id":"CalDav","name":"連携"}]}
+  {"id": "Sync", "name": "連携と同期", "icon": "calendar-sync", "sections": [
+    {"id": "Sync", "name": "連携と同期", "icon": "calendar-sync", "rows": [
+      {"id": "Devices", "name": "端末間同期", "look": "devices", "words": "同期 端末間同期 スマホ ペアリング 照合コード"},
+      {"id": "Calendar", "name": "カレンダー", "look": "calendar", "words": "同期 カレンダー 予定"},
+      {"id": "RemindersApp", "name": "リマインダー", "look": "reminders", "words": "同期 リマインダー"},
+      {"id": "CalDav", "name": "連携", "look": "caldav", "words": "同期 連携 取り込み インポート Notion Redmine Backlog ClickUp Slack CSV CalDAV サーバー カレンダー Fastmail Nextcloud リマインダー アカウント"}
+    ]}
   ]},
-  {"id":"Security","name":"セキュリティ","sections":[
-    {"id":"Lock","name":"ロック","rows":[{"id":"LockOn","name":"ロック"},{"id":"AutoLock","name":"自動でロック"},{"id":"LockNow","name":"今すぐロック"},{"id":"LockedNotices","name":"ロック中の通知"}]},
-    {"id":"AccessKeys","name":"アクセスキー","rows":[{"id":"McpKeys","name":"アクセスキー"}]},
-    {"id":"McpConnection","name":"MCP の接続","rows":[{"id":"McpKeyless","name":"キーなしの接続"},{"id":"McpHttp","name":"HTTP 接続"}]}
+  {"id": "Security", "name": "セキュリティ", "icon": "shield", "sections": [
+    {"id": "Lock", "name": "ロック", "icon": "lock", "rows": [
+      {"id": "LockOn", "name": "ロック", "look": "lock", "words": "パスキー Windows Hello Touch ID"},
+      {"id": "AutoLock", "name": "自動でロック", "look": "chips", "words": "時間", "note": "操作がないままこの時間がたつとロックする", "nested": true},
+      {"id": "LockNow", "name": "今すぐロック", "look": "lock_now", "words": "ロック", "nested": true},
+      {"id": "LockedNotices", "name": "ロック中の通知", "look": "chips", "words": "ロック 通知", "nested": true}
+    ]},
+    {"id": "AccessKeys", "name": "アクセスキー", "icon": "key-round", "rows": [
+      {"id": "McpKeys", "name": "アクセスキー", "look": "keys", "words": "MCP キー トークン エージェント Claude Code Cursor Codex 期限 時間帯 セキュリティ"}
+    ]},
+    {"id": "McpConnection", "name": "MCP の接続", "icon": "plug", "rows": [
+      {"id": "McpKeyless", "name": "キーなしの接続", "look": "keyless", "words": "MCP アクセスキー エージェント Claude Code ロック 時間帯 セキュリティ"},
+      {"id": "McpHttp", "name": "HTTP 接続", "look": "http", "words": "MCP HTTP ポート URL 自動 固定 Streamable HTTP Claude Code", "note": "この PC のみ", "phoneNote": "この端末のみ"}
+    ]}
   ]},
-  {"id":"Keys","name":"キー操作","sections":[
-    {"id":"Keys","name":"キー操作","rows":[{"id":"Keys","name":"キー操作の一覧"},{"id":"PaneKeys","name":"ペインのキー"}]}
+  {"id": "Keys", "name": "キー操作", "icon": "keyboard", "sections": [
+    {"id": "Keys", "name": "キー操作", "icon": "keyboard", "rows": [
+      {"id": "Keys", "name": "キー操作の一覧", "look": "shortcuts", "words": "キー ショートカット 一覧"},
+      {"id": "PaneKeys", "name": "ペインのキー", "look": "pane_keys", "note": "Ctrl+B のあとに押すキー", "phoneHidden": true}
+    ]}
   ]},
-  {"id":"Plugins","name":"プラグイン","sections":[
-    {"id":"Plugins","name":"プラグイン","rows":[{"id":"Plugins","name":"プラグイン"},{"id":"PluginFolders","name":"フォルダー"}]}
+  {"id": "Plugins", "name": "プラグイン", "icon": "puzzle", "sections": [
+    {"id": "Plugins", "name": "プラグイン", "icon": "puzzle", "rows": [
+      {"id": "Plugins", "name": "プラグイン", "look": "plugins", "words": "拡張 拡張機能 プラグイン WASM 有効 無効"},
+      {"id": "PluginFolders", "name": "フォルダー", "look": "plugin_folder", "phoneHidden": true}
+    ]}
   ]}
 ]

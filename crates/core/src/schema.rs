@@ -1,4 +1,4 @@
-use rusqlite::Connection;
+use rusqlite::{Connection, TransactionBehavior};
 
 pub(crate) const MIGRATIONS: &[&str] = &[
     r#"
@@ -669,15 +669,21 @@ pub(crate) const MIGRATIONS: &[&str] = &[
 ];
 
 pub(crate) fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
-    let current: usize =
-        conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? as usize;
-    for (i, sql) in MIGRATIONS.iter().enumerate().skip(current) {
-        let tx = conn.transaction()?;
-        tx.execute_batch(sql)?;
-        tx.pragma_update(None, "user_version", (i + 1) as i64)?;
+    while at(conn)? < MIGRATIONS.len() {
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let next = at(&tx)?;
+        if let Some(sql) = MIGRATIONS.get(next) {
+            tx.execute_batch(sql)?;
+            tx.pragma_update(None, "user_version", (next + 1) as i64)?;
+        }
         tx.commit()?;
     }
     Ok(())
+}
+
+fn at(conn: &Connection) -> rusqlite::Result<usize> {
+    conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+        .map(|version| version as usize)
 }
 
 #[cfg(test)]
@@ -688,6 +694,22 @@ pub(crate) fn version() -> usize {
 #[cfg(test)]
 mod tests {
     use rusqlite::Connection;
+
+    #[test]
+    fn a_new_file_is_opened_from_many_places_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("h4v8qz.sqlite3");
+        std::thread::scope(|scope| {
+            let opened: Vec<_> = (0..8)
+                .map(|_| scope.spawn(|| crate::Store::open(&path).map(|_| ())))
+                .collect();
+            for one in opened {
+                one.join().unwrap().unwrap();
+            }
+        });
+        let conn = Connection::open(&path).unwrap();
+        assert_eq!(super::at(&conn).unwrap(), super::version());
+    }
 
     #[test]
     fn the_default_rule_joins_the_rules_already_there_and_changes_none_of_them() {

@@ -25,6 +25,24 @@ pub enum Selection {
 }
 
 impl Selection {
+    pub const ALL: [Self; 5] = [
+        Self::Tasks,
+        Self::Bots,
+        Self::Profile,
+        Self::BotDetails,
+        Self::Work,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Tasks => "ワークスペースとタスク",
+            Self::Bots => "bot",
+            Self::Profile => "タスクと bot",
+            Self::BotDetails => "bot と記憶・装飾",
+            Self::Work => "仕事一式",
+        }
+    }
+
     fn fields(self, kind: &str) -> Result<&'static [&'static str]> {
         match kind {
             WORKSPACE if !matches!(self, Self::Bots | Self::BotDetails) => Ok(&["name", "parent"]),
@@ -446,5 +464,24 @@ impl Store {
             ledger.save(s, &packet)?;
             Ok(packet)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_selection_is_listed_with_its_own_name() {
+        assert_eq!(
+            Selection::ALL.map(Selection::label),
+            [
+                "ワークスペースとタスク",
+                "bot",
+                "タスクと bot",
+                "bot と記憶・装飾",
+                "仕事一式",
+            ]
+        );
     }
 }

@@ -143,22 +143,28 @@ impl DownloadSettings {
                     .gap_1()
                     .child(
                         row()
+                            .max_w_full()
+                            .min_w_0()
                             .gap_1()
-                            .child(feel::gloss(
-                                button("download-folder")
-                                    .outline()
-                                    .small()
-                                    .max_w(px(320.))
-                                    .tooltip(shown.clone())
-                                    .child(
-                                        row()
-                                            .min_w_0()
-                                            .gap_2()
-                                            .child(app_icon("folder").small())
-                                            .child(div().min_w_0().truncate().child(shown)),
-                                    )
-                                    .on_click(cx.listener(|this, _, _, cx| this.choose_folder(cx))),
-                            ))
+                            .child(
+                                div().min_w_0().max_w(px(320.)).child(feel::gloss(
+                                    button("download-folder")
+                                        .outline()
+                                        .small()
+                                        .max_w_full()
+                                        .tooltip(shown.clone())
+                                        .child(
+                                            row()
+                                                .min_w_0()
+                                                .gap_2()
+                                                .child(app_icon("folder").small())
+                                                .child(div().min_w_0().truncate().child(shown)),
+                                        )
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| this.choose_folder(cx)),
+                                        ),
+                                )),
+                            )
                             .child(feel::gloss_when(
                                 rules.folder.is_some(),
                                 button("download-folder-reset")

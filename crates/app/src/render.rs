@@ -20,7 +20,7 @@ use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use malakt_core::bulk::{BulkOp, ListMode};
-use malakt_core::view::{self, AssigneeFilter, DueState, ListRow, Priority as Prio, Sort, Tab};
+use malakt_core::view::{self, AssigneeFilter, DueTone, ListRow, Priority as Prio, Sort, Tab};
 use malakt_core::{Comment, DueRule, Role as Raci, Status, Task as Todo, WORKSPACE_COLORS};
 
 use crate::ai::ShellPlace;
@@ -437,6 +437,12 @@ const APPEARANCE_HEIGHT: Pixels = px(700.);
 const PREVIEW_WIDTH: Pixels = px(300.);
 const SETTINGS_PREVIEW_WIDTH: Pixels = px(1080.);
 const SETTINGS_COMPACT_WIDTH: Pixels = px(760.);
+pub(crate) const NARROW: Pixels = px(448.);
+const THEME_CHOICES: [(crate::theme::Choice, &str); 3] = [
+    (crate::theme::Choice::Light, "sun"),
+    (crate::theme::Choice::Dark, "moon"),
+    (crate::theme::Choice::System, "monitor"),
+];
 const SETTINGS_CONTENT_WIDTH: Pixels = px(860.);
 pub(crate) const CONTROL_WIDTH: Pixels = px(220.);
 const PRESET_WIDTH: Pixels = px(124.);
@@ -779,6 +785,14 @@ pub(crate) fn col() -> Div {
     div().flex().flex_col()
 }
 
+fn settings_sides<T: Styled>(list: T, compact: bool) -> T {
+    if compact {
+        list.pl_5().pr_4()
+    } else {
+        list.pl_6().pr_5()
+    }
+}
+
 pub(crate) fn setting_card(cx: &App) -> Div {
     let theme = cx.theme();
     col()
@@ -795,11 +809,12 @@ pub(crate) fn setting_line(
     control: AnyElement,
     wide: bool,
     first: bool,
+    narrow: bool,
     theme: &gpui_kit::component::Theme,
 ) -> AnyElement {
     let label = col()
-        .flex_1()
-        .min_w(px(160.))
+        .when(narrow, |d| d.flex_auto().min_w_0())
+        .when(!narrow, |d| d.flex_1().min_w(px(160.)))
         .gap_0p5()
         .child(div().text_sm().child(name))
         .when_some(note, |d, note| {
@@ -810,6 +825,15 @@ pub(crate) fn setting_line(
                     .child(note),
             )
         });
+    let control = if narrow && !wide {
+        col()
+            .min_w_0()
+            .max_w_full()
+            .child(control)
+            .into_any_element()
+    } else {
+        control
+    };
     let line = if wide {
         col().py_4().gap_3().child(label).child(control)
     } else {
@@ -852,17 +876,22 @@ fn menu_choice(
     shown: SharedString,
     theme: &gpui_kit::component::Theme,
 ) -> Unpressed {
-    button(id).outline().w(CONTROL_WIDTH).h_8().child(
-        row()
-            .min_w_0()
-            .gap_2()
-            .child(div().flex_1().min_w_0().truncate().child(shown))
-            .child(
-                app_icon("chevron-down")
-                    .small()
-                    .text_color(theme.muted_foreground),
-            ),
-    )
+    button(id)
+        .outline()
+        .w(CONTROL_WIDTH)
+        .max_w_full()
+        .h_8()
+        .child(
+            row()
+                .min_w_0()
+                .gap_2()
+                .child(div().flex_1().min_w_0().truncate().child(shown))
+                .child(
+                    app_icon("chevron-down")
+                        .small()
+                        .text_color(theme.muted_foreground),
+                ),
+        )
 }
 
 fn percent_bar(percent: u8, width: Pixels, cx: &App) -> Div {
@@ -1288,18 +1317,8 @@ fn field_label(text: &'static str, cx: &App) -> Div {
 }
 
 pub(crate) fn workspace_color(color: Option<&str>) -> Option<Hsla> {
-    let hex = match color? {
-        "red" => 0xe5484d,
-        "orange" => 0xf76b15,
-        "yellow" => 0xd99a00,
-        "green" => 0x30a46c,
-        "teal" => 0x12a594,
-        "blue" => 0x3e63dd,
-        "purple" => 0x8e4ec6,
-        "pink" => 0xd6409f,
-        _ => return None,
-    };
-    Some(rgb(hex).into())
+    let tint = malakt_core::palette::tint(color?)?;
+    crate::theme::Color::parse(tint).map(crate::theme::hsla_of)
 }
 
 pub fn workspace_icon(
@@ -1477,38 +1496,18 @@ impl MainView {
 
     fn due_label(&self, task: &Todo, cx: &App) -> Div {
         let theme = cx.theme();
-        let format = crate::theme::due_format(cx);
-        let Some(due) = &task.due else {
-            return match &task.start {
-                Some(start) => {
-                    let text = view::format_start_only(start, &self.today, format);
-                    div()
-                        .when(!task.status.is_open(), |d| {
-                            d.text_color(theme.muted_foreground)
-                        })
-                        .child(text)
-                }
-                None => div().text_color(theme.muted_foreground).child("—"),
-            };
-        };
-        let relative = format == view::DueFormat::Relative;
-        let text = view::format_due(task.start.as_deref(), due, &self.today, format);
-        if !task.status.is_open() {
-            return div().text_color(theme.muted_foreground).child(text);
-        }
-        let past_day = malakt_core::date_of(due) < self.today.as_str();
-        match view::due_state(due, &view::now()) {
-            DueState::Overdue if relative && past_day => div().text_color(theme.danger).child(text),
-            DueState::Overdue => div()
-                .text_color(theme.danger)
-                .child(format!("{text}（期限切れ）")),
-            DueState::Today if relative => div().text_color(theme.primary).child(text),
-            DueState::Today => div()
-                .text_color(theme.primary)
-                .child(format!("{text}（今日）")),
-            DueState::Soon => div().text_color(theme.primary).child(text),
-            DueState::Later => div().child(text),
-        }
+        let (text, tone) = view::due_look(task, &view::now(), crate::theme::due_format(cx));
+        div()
+            .when_some(
+                match tone {
+                    DueTone::Normal => None,
+                    DueTone::Muted => Some(theme.muted_foreground),
+                    DueTone::Near => Some(theme.primary),
+                    DueTone::Late => Some(theme.danger),
+                },
+                |d, color| d.text_color(color),
+            )
+            .child(text)
     }
 
     fn nav_link(
@@ -2683,19 +2682,57 @@ impl MainView {
         }
     }
 
+    fn choose_theme(
+        &mut self,
+        choice: crate::theme::Choice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(error) = crate::theme::set(choice, window, cx) {
+            self.error = Some(format!("配色の選択を保存できませんでした。{error}").into());
+        }
+        if let Some(error) = crate::theme::take_failure(cx) {
+            self.error = Some(error.into());
+        }
+        cx.notify();
+    }
+
+    fn theme_menu(&self, cx: &mut Context<Self>) -> AnyElement {
+        let view = cx.entity().downgrade();
+        let current = crate::theme::choice(cx);
+        let icon = THEME_CHOICES
+            .into_iter()
+            .find_map(|(choice, icon)| (choice == current).then_some(icon))
+            .unwrap_or("monitor");
+        button("theme-menu")
+            .icon(app_icon(icon))
+            .ghost()
+            .small()
+            .tooltip("配色")
+            .pop_menu_at(gpui_kit::Anchor::TopRight, move |menu, _, _| {
+                THEME_CHOICES
+                    .into_iter()
+                    .fold(menu, |menu, (choice, icon)| {
+                        let view = view.clone();
+                        menu.item(
+                            PopupMenuItem::new(choice.label())
+                                .icon(app_icon(icon))
+                                .checked(choice == current)
+                                .on_click(move |_, window, cx| {
+                                    let _ = view.update(cx, |this, cx| {
+                                        this.choose_theme(choice, window, cx)
+                                    });
+                                }),
+                        )
+                    })
+            })
+    }
+
     fn theme_toggle(&self, cx: &mut Context<Self>) -> Div {
-        use crate::theme::Choice;
         let theme = cx.theme();
         let current = crate::theme::choice(cx);
         let mut toggle = row().flex_none().gap_0p5();
-        for (ix, (choice, icon)) in [
-            (Choice::Light, "sun"),
-            (Choice::Dark, "moon"),
-            (Choice::System, "monitor"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        for (ix, (choice, icon)) in THEME_CHOICES.into_iter().enumerate() {
             let active = choice == current;
             toggle = toggle.child(
                 div()
@@ -2708,15 +2745,7 @@ impl MainView {
                             .small()
                             .tooltip(choice.label())
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                if let Err(error) = crate::theme::set(choice, window, cx) {
-                                    this.error = Some(
-                                        format!("配色の選択を保存できませんでした。{error}").into(),
-                                    );
-                                }
-                                if let Some(error) = crate::theme::take_failure(cx) {
-                                    this.error = Some(error.into());
-                                }
-                                cx.notify();
+                                this.choose_theme(choice, window, cx)
                             })),
                     )),
             );
@@ -2890,7 +2919,11 @@ impl MainView {
                 .gap_1()
                 .when(floating || controls.is_none(), |d| d.pr_2())
                 .occlude()
-                .child(self.theme_toggle(cx))
+                .child(if window.viewport_size().width < NARROW {
+                    self.theme_menu(cx)
+                } else {
+                    self.theme_toggle(cx).into_any_element()
+                })
                 .child(feel::gloss(
                     button("pane-split")
                         .icon(app_icon("columns-2"))
@@ -2961,7 +2994,7 @@ impl MainView {
         )
     }
 
-    fn render_home(&self, roomy: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_home(&self, roomy: bool, narrow: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let due = self.due.clone();
         let count = due.len();
@@ -3030,7 +3063,7 @@ impl MainView {
                             count,
                             cx.processor(move |this, range: Range<usize>, _, cx| {
                                 range
-                                    .map(|ix| this.render_due_row(ix, &due[ix], roomy, cx))
+                                    .map(|ix| this.render_due_row(ix, &due[ix], roomy, narrow, cx))
                                     .collect::<Vec<_>>()
                             }),
                         )
@@ -3131,10 +3164,49 @@ impl MainView {
         ix: usize,
         task: &Todo,
         roomy: bool,
+        narrow: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme();
         let id = task.id.clone();
+        let due = {
+            let (view, format) = (cx.entity().downgrade(), crate::theme::due_format(cx));
+            div()
+                .id(("home-due", ix))
+                .when(narrow, |d| d.max_w_full())
+                .when(!narrow, |d| d.flex_none())
+                .child(
+                    self.due_label(task, cx)
+                        .when(!narrow, |d| d.w(px(170.)))
+                        .truncate()
+                        .text_sm(),
+                )
+                .test_support()
+                .right_menu(move |menu, _, _| crate::state::due_format_items(menu, &view, format))
+        };
+        let title = row()
+            .min_w_0()
+            .gap_1p5()
+            .child(
+                div()
+                    .id(("due-title", ix))
+                    .min_w_0()
+                    .truncate()
+                    .child(task.title.clone())
+                    .test_support(),
+            )
+            .children(self.read_only_mark(("due-read-only", ix), &id, px(12.), cx));
+        let (title, due) = if narrow {
+            let both = col()
+                .flex_1()
+                .min_w_0()
+                .gap_0p5()
+                .child(title.w_full())
+                .child(row().min_w_0().child(due));
+            (both, None)
+        } else {
+            (title.flex_1(), Some(due))
+        };
         row()
             .id(("due", ix))
             .w_full()
@@ -3146,14 +3218,7 @@ impl MainView {
             })
             .cursor_pointer()
             .lit(theme.list_hover, cx)
-            .child(
-                row()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_1p5()
-                    .child(div().min_w_0().truncate().child(task.title.clone()))
-                    .children(self.read_only_mark(("due-read-only", ix), &id, px(12.), cx)),
-            )
+            .child(title)
             .when(roomy, |d| {
                 d.child(
                     div()
@@ -3164,18 +3229,8 @@ impl MainView {
                         .child(self.workspace_name(task.workspace_id.as_deref())),
                 )
             })
-            .child({
-                let (view, format) = (cx.entity().downgrade(), crate::theme::due_format(cx));
-                div()
-                    .id(("home-due", ix))
-                    .flex_none()
-                    .child(self.due_label(task, cx).w(px(170.)).truncate().text_sm())
-                    .test_support()
-                    .right_menu(move |menu, _, _| {
-                        crate::state::due_format_items(menu, &view, format)
-                    })
-            })
-            .child(status_badge(task.status, cx).w(px(76.)))
+            .children(due)
+            .child(status_badge(task.status, cx).w(px(76.)).flex_none())
             .when(roomy, |d| {
                 d.child(
                     div()
@@ -5081,15 +5136,21 @@ impl MainView {
             .child(tab("preview", "プレビュー", preview, cx))
             .child(
                 div()
+                    .id(SharedString::from(format!("{key}-hint")))
                     .ml_auto()
+                    .min_w_0()
                     .pb_1()
                     .text_xs()
+                    .text_right()
                     .text_color(theme.muted_foreground)
-                    .child(if which == Compose::Comment {
-                        "Markdown が使えます（@ でメンション）"
-                    } else {
-                        "Markdown が使えます"
-                    }),
+                    .when(self.viewport_width >= NARROW, |d| {
+                        d.child(if which == Compose::Comment {
+                            "Markdown が使えます（@ でメンション）"
+                        } else {
+                            "Markdown が使えます"
+                        })
+                    })
+                    .test_support(),
             )
             .when(which.widens(), |d| {
                 d.child(
@@ -6092,7 +6153,7 @@ impl MainView {
                 }
             }));
         for (ix, url) in task.urls.iter().enumerate() {
-            let shown = crate::task_urls::shown(url);
+            let shown = malakt_ai::link::shown(url);
             let (link, aux, tip, remove): (SharedString, SharedString, SharedString, String) = (
                 url.clone().into(),
                 url.clone().into(),
@@ -6874,7 +6935,7 @@ impl MainView {
             ));
         }
 
-        let mut categories = row().gap_1p5().flex_wrap();
+        let mut categories = row().flex_1().min_w_0().gap_1p5().flex_wrap();
         for (i, c) in task.categories.iter().enumerate() {
             let value = c.clone();
             categories = categories.child(
@@ -6910,7 +6971,8 @@ impl MainView {
                 .id("category-input")
                 .aria_label("ラベル")
                 .small()
-                .w(px(168.)),
+                .w(px(168.))
+                .max_w_full(),
         );
 
         let parent = match &detail.parent {
@@ -8288,8 +8350,7 @@ impl MainView {
             return div()
                 .id("appearance-scroll")
                 .size_full()
-                .pl_6()
-                .pr_5()
+                .map(|d| settings_sides(d, laid.compact))
                 .child(
                     div()
                         .px_1()
@@ -8313,8 +8374,7 @@ impl MainView {
                             cx.processor(|this, ix: usize, _, cx| this.settings_section(ix, cx)),
                         )
                         .size_full()
-                        .pl_6()
-                        .pr_5()
+                        .map(|d| settings_sides(d, laid.compact))
                         .pb_4(),
                     )
                     .test_support(),
@@ -8375,7 +8435,7 @@ impl MainView {
         let theme = cx.theme().clone();
         let laid = self.settings_laid_now(cx);
         let nav_width = if laid.compact {
-            px(RAIL_BUTTON + 16.)
+            px(RAIL_BUTTON + 8.)
         } else {
             px(216.)
         };
@@ -8402,11 +8462,20 @@ impl MainView {
             .min_h_0()
             .gap_2()
             .when(laid.compact, |d| {
-                d.child(div().pl_6().pr_5().pb_2().child(self.settings_search()))
+                d.mr_neg_4().child(
+                    settings_sides(div(), true)
+                        .pb_2()
+                        .child(self.settings_search()),
+                )
             })
             .child(scroller)
             .when_some(self.error.clone(), |d, error| {
-                d.child(div().pl_6().text_sm().text_color(theme.danger).child(error))
+                d.child(
+                    settings_sides(div(), laid.compact)
+                        .text_sm()
+                        .text_color(theme.danger)
+                        .child(error),
+                )
             });
         let preview = laid.with_preview.then(|| {
             div()
@@ -9247,6 +9316,7 @@ impl MainView {
 
     fn setting_row(&self, item: &Setting, first: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
+        let narrow = self.viewport_width < NARROW;
         let edge = |d: Div| {
             d.when(!first, |d| {
                 d.border_t_1().border_color(theme.border.opacity(0.6))
@@ -9273,19 +9343,21 @@ impl MainView {
                     control,
                     row_kind.wide(),
                     first,
+                    narrow,
                     &theme,
                 );
             }
             SettingKey::Ai(row_kind) => {
                 let control = self
                     .ai_settings
-                    .update(cx, |settings, cx| settings.control(row_kind, cx));
+                    .update(cx, |settings, cx| settings.control(row_kind, narrow, cx));
                 return setting_line(
                     item.name,
                     item.note,
                     control,
                     row_kind.wide(),
                     first,
+                    narrow,
                     &theme,
                 );
             }
@@ -9306,6 +9378,7 @@ impl MainView {
                     self.caldav_settings.clone().into_any_element(),
                     true,
                     first,
+                    narrow,
                     &theme,
                 );
             }
@@ -9319,28 +9392,34 @@ impl MainView {
                         .on_click(cx.listener(|this, _, window, cx| this.open_keys(window, cx))),
                 )
                 .into_any_element();
-                return setting_line(item.name, item.note, open, false, first, &theme);
+                return setting_line(item.name, item.note, open, false, first, narrow, &theme);
             }
             SettingKey::PaneKeys => {
                 use malakt_core::panes::Keys;
-                let schemes = row().gap_1().children(Keys::ALL.into_iter().map(|scheme| {
-                    chip(
-                        ("pane-keys", scheme as usize),
-                        scheme.label(),
-                        self.pane_keys == scheme,
-                        cx,
-                    )
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.set_pane_keys(scheme, cx)
-                    }))
-                    .test_support()
-                }));
+                let schemes =
+                    row()
+                        .flex_wrap()
+                        .justify_end()
+                        .gap_1()
+                        .children(Keys::ALL.into_iter().map(|scheme| {
+                            chip(
+                                ("pane-keys", scheme as usize),
+                                scheme.label(),
+                                self.pane_keys == scheme,
+                                cx,
+                            )
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.set_pane_keys(scheme, cx)
+                            }))
+                            .test_support()
+                        }));
                 return setting_line(
                     item.name,
                     item.note,
                     schemes.into_any_element(),
                     false,
                     first,
+                    narrow,
                     &theme,
                 );
             }
@@ -9356,6 +9435,7 @@ impl MainView {
                     self.keyless_editor(cx),
                     true,
                     first,
+                    narrow,
                     &theme,
                 );
             }
@@ -9376,6 +9456,7 @@ impl MainView {
                     self.plugin_folders_editor(cx).into_any_element(),
                     true,
                     first,
+                    narrow,
                     &theme,
                 );
             }
@@ -9395,6 +9476,7 @@ impl MainView {
             row()
                 .id(id)
                 .w(CONTROL_WIDTH)
+                .min_w_0()
                 .h_8()
                 .px_3()
                 .gap_2()
@@ -9416,6 +9498,7 @@ impl MainView {
             div()
                 .id(id)
                 .w(CONTROL_WIDTH)
+                .min_w_0()
                 .child(Slider::new(state).accessibility_label(name))
                 .test_support()
         };
@@ -9636,6 +9719,8 @@ impl MainView {
                         .into_any_element()
                 }
                 SettingKey::Density => row()
+                    .flex_wrap()
+                    .justify_end()
                     .gap_1()
                     .children(crate::theme::Density::ALL.into_iter().enumerate().map(
                         |(ix, density)| {
@@ -9674,6 +9759,8 @@ impl MainView {
                 }
                 SettingKey::DueFormat => {
                     row()
+                        .flex_wrap()
+                        .justify_end()
                         .gap_1()
                         .children(view::DueFormat::ALL.into_iter().enumerate().map(
                             |(ix, format)| {
@@ -9697,6 +9784,8 @@ impl MainView {
                 }
                 SettingKey::Feel => {
                     row()
+                        .flex_wrap()
+                        .justify_end()
                         .gap_1()
                         .children(crate::theme::Feel::ALL.into_iter().enumerate().map(
                             |(ix, feel)| {
@@ -10014,7 +10103,7 @@ impl MainView {
                 }
             };
         let wide = item.key == SettingKey::AlertHour;
-        setting_line(item.name, item.note, control, wide, first, &theme)
+        setting_line(item.name, item.note, control, wide, first, narrow, &theme)
     }
 
     fn due_alert_row(&self, item: &Setting, timed: bool, cx: &mut Context<Self>) -> Div {
@@ -10102,7 +10191,7 @@ impl MainView {
         let picture = |preset: &Preset| {
             let dark = preset.dark(theme.is_dark());
             let (accent, page) = preset.swatch(dark);
-            let (accent, page): (Hsla, Hsla) = (accent.into(), page.into());
+            let (accent, page) = (crate::theme::hsla_of(accent), crate::theme::hsla_of(page));
             let ink = if dark {
                 gpui_kit::white()
             } else {
@@ -12312,7 +12401,9 @@ impl MainView {
         }
         let main = match self.nav {
             _ if self.task_pane => self.render_task_pane(cx),
-            Nav::Home => self.render_home(table, cx).into_any_element(),
+            Nav::Home => self
+                .render_home(table, list_width < NARROW, cx)
+                .into_any_element(),
             _ => self.render_list(table, cx).into_any_element(),
         };
         let panel = match self.task_pane {
@@ -12670,7 +12761,9 @@ fn draw_page(this: &mut MainView, window: &mut Window, cx: &mut Context<MainView
             .into_any_element()
     } else {
         match this.nav {
-            Nav::Home => this.render_home(frame.table, cx).into_any_element(),
+            Nav::Home => this
+                .render_home(frame.table, frame.narrow, cx)
+                .into_any_element(),
             _ => this.render_list(frame.table, cx).into_any_element(),
         }
     };
@@ -12790,6 +12883,7 @@ impl Render for MainView {
         self.frame = crate::state::PartFrame {
             wide,
             table,
+            narrow: list_width < NARROW,
             menu_only: !side && sidebar,
             panel_width,
         };
@@ -13222,7 +13316,7 @@ fn task_chip(title: SharedString, at: Point<Pixels>, cx: &App) -> Div {
 
 fn url_chip(url: &str, at: Point<Pixels>, cx: &App) -> Div {
     let theme = cx.theme();
-    let shown = crate::task_urls::shown(url);
+    let shown = malakt_ai::link::shown(url);
     row()
         .absolute()
         .left(at.x + px(10.))
@@ -13314,14 +13408,9 @@ fn enabled_summary<T>(
     verb: &str,
 ) -> SharedString {
     match list {
-        Ok(list) if list.is_empty() => "なし".into(),
         Ok(list) => {
             let on = list.iter().filter(|item| enabled(item)).count();
-            if on == list.len() {
-                format!("{} 件", list.len()).into()
-            } else {
-                format!("{} 件（{verb}のは {on} 件）", list.len()).into()
-            }
+            view::enabled_summary(list.len(), on, verb).into()
         }
         Err(error) => format!("読めませんでした: {error}").into(),
     }

@@ -1,39 +1,14 @@
 use base64::Engine;
 use malakt_core::{
-    bots::{Backdrop, Layer, Scene},
-    Store,
+    bots::{
+        opposite, AiBot, Backdrop, Effect, Layer, Scene, Tuning, SHADOW_ALPHA, SHADOW_BLUR,
+        SHADOW_WIDTH,
+    },
+    drift, palette, Store,
 };
 use serde_json::{json, Value};
 
-pub(in crate::native) fn badge(s: &Store, icon: Option<&str>) -> Option<String> {
-    let name = icon.filter(|id| malakt_core::icon::is_custom(id))?;
-    let bytes = s.custom_icon(name).ok()??;
-    let png = malakt_ai::picture::badge_png(&bytes)?;
-    Some(base64::engine::general_purpose::STANDARD.encode(png))
-}
-
-pub(in crate::native) fn save_badge(
-    s: &mut Store,
-    icon: &str,
-) -> malakt_core::Result<Option<String>> {
-    let Some(body) = icon.strip_prefix("data:image/png;base64,") else {
-        return Ok(super::super::optional(icon));
-    };
-    let invalid = || malakt_core::Error::Invalid("アイコンの画像を選び直してください".into());
-    if body.len() > malakt_core::icon::MAX_CUSTOM_ICON_BYTES * 2 {
-        return Err(invalid());
-    }
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(body)
-        .map_err(|_| invalid())?;
-    if bytes.len() > malakt_core::icon::MAX_CUSTOM_ICON_BYTES
-        || !bytes.starts_with(b"\x89PNG\r\n\x1a\n")
-        || malakt_ai::picture::badge_png(&bytes).is_none()
-    {
-        return Err(invalid());
-    }
-    s.add_custom_icon(&bytes).map(Some)
-}
+const DRAWING_PX: u32 = 2048;
 
 fn wallpaper(name: &str) -> Option<&'static [u8]> {
     Some(match name {
@@ -72,31 +47,110 @@ pub(in crate::native) fn resolve(s: &mut Store, raw: &str) -> malakt_core::Resul
     Ok(scene.key())
 }
 
-pub(super) fn render(s: &Store, scene: &Scene) -> Vec<Value> {
-    let mut bytes = 0;
-    scene.layers.iter().take(16).filter_map(|layer| {
-        let t=layer.tuning();
-        let (kind,colors,bitmap):(&str,&[u32],_)=match layer {
-            Layer::Motion(effect,c,_) => (effect.as_str(),c,None),
-            Layer::Paint(Backdrop::Image(name),_) => {
-                let data=s.custom_icon(name).ok()??;
-                bytes+=data.len();
-                if bytes>2*1024*1024 || malakt_core::icon::is_svg(&data){return None;}
-                ("image",&[],Some(base64::engine::general_purpose::STANDARD.encode(data)))
+fn rgb(hues: &[u32]) -> Vec<String> {
+    hues.iter().map(|hue| format!("#{hue:06x}")).collect()
+}
+
+fn drawn(s: &Store, bot: &AiBot, scene: &Scene, at: usize, layer: &Layer) -> Option<Value> {
+    let power = drift::strength(scene.vivid);
+    let own = || {
+        bot.color
+            .as_deref()
+            .and_then(palette::tint)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let colors = |hues: &[u32]| match hues {
+        [] => vec![own()],
+        hues => rgb(hues),
+    };
+    let tuning = layer.tuning();
+    Some(match layer {
+        Layer::Paint(Backdrop::Tint(hues), _) => json!({
+            "kind":"tint","colors":colors(hues),"alpha":tuning.alpha.unwrap_or(power.tint)
+        }),
+        Layer::Paint(Backdrop::Fade(hues), _) => json!({
+            "kind":"fade","colors":colors(hues),"alpha":tuning.alpha.unwrap_or(power.fade),
+            "angle":tuning.angle.unwrap_or(drift::DOWN)
+        }),
+        Layer::Paint(Backdrop::Lines(hues), _) => {
+            let alpha = tuning.alpha.unwrap_or(power.lines);
+            json!({
+                "kind":"lines","colors":colors(hues),"alpha":alpha,
+                "base":alpha * power.lines_base / power.lines,
+                "width":tuning.width.unwrap_or(drift::LINE_WIDTH),
+                "gap":tuning.gap.unwrap_or(drift::LINE_GAP)
+            })
+        }
+        Layer::Paint(Backdrop::Image(name), _) => {
+            let mut data = s.custom_icon(name).ok()??;
+            if malakt_core::icon::is_svg(&data) {
+                data = malakt_ai::picture::shrink_to(&data, DRAWING_PX).ok()?;
             }
-            Layer::Paint(Backdrop::Tint(c),_) => ("tint",c,None),
-            Layer::Paint(Backdrop::Fade(c),_) => ("fade",c,None),
-            Layer::Paint(Backdrop::Lines(c),_) => ("lines",c,None),
-        };
-        let (low,high)=t.size.unwrap_or((6.,16.));
-        let opacity=if matches!(layer,Layer::Motion(..)){0.45}else{1.};
-        Some(json!({"kind":kind,"colors":colors.iter().take(16).map(|c|format!("#{c:06x}")).collect::<Vec<_>>(),
-          "bitmap":bitmap,"alpha":t.alpha.unwrap_or(opacity).clamp(0.,1.),"fit":t.fit.map(|f|f.as_str()).unwrap_or("cover"),
-          "veil":t.veil.unwrap_or(0.).clamp(0.,1.),"angle":t.angle.unwrap_or(45.)%360.,
-          "count":t.count.unwrap_or(24).min(96),"min":low.clamp(1.,80.),"max":high.clamp(1.,80.),
-          "shape":t.shape.as_deref().unwrap_or("dot"),"speed":t.speed.unwrap_or(1.).clamp(0.,8.),
-          "width":t.width.unwrap_or(1.).clamp(0.5,32.),"gap":t.gap.unwrap_or(20.).clamp(4.,128.),"seed":t.seed.unwrap_or(0)%97}))
-    }).collect()
+            json!({
+                "kind":"image","bitmap":base64::engine::general_purpose::STANDARD.encode(data),
+                "alpha":tuning.alpha.unwrap_or(1.),"veil":tuning.veil.unwrap_or(power.veil),
+                "fit":tuning.fit.map_or("cover", |fit| fit.as_str())
+            })
+        }
+        Layer::Motion(effect, hues, _) => {
+            let colors = match hues.as_slice() {
+                [] if *effect == Effect::Sparkle && scene.vivid => vec!["#ffffff".into()],
+                [] => match scene.backdrop() {
+                    Some(Backdrop::Tint(hues) | Backdrop::Lines(hues)) if !hues.is_empty() => {
+                        rgb(&hues[..1])
+                    }
+                    Some(Backdrop::Fade(hues)) if !hues.is_empty() => rgb(&hues[hues.len() - 1..]),
+                    _ => vec![own()],
+                },
+                hues => rgb(hues),
+            };
+            let shape = tuning
+                .shape
+                .as_deref()
+                .unwrap_or(drift::defaults(*effect, scene.vivid).shape);
+            json!({
+                "kind":effect.as_str(),"colors":colors,
+                "shape":if drift::svg(shape).is_some() { format!("backdrop/{shape}") } else { shape.into() },
+                "motes":drift::motes(*effect, tuning, scene.vivid, at as u32)
+                    .iter()
+                    .map(|m| json!({
+                        "x":m.x,"y":m.y,"size":m.size,"period":m.period,"alpha":m.alpha,
+                        "turn":m.turn,"dx":m.dx,"dy":m.dy
+                    }))
+                    .collect::<Vec<_>>()
+            })
+        }
+    })
+}
+
+pub(crate) fn preview(s: &Store, bot: &AiBot, backdrop: &Backdrop) -> Value {
+    let layer = Layer::Paint(backdrop.clone(), Tuning::default());
+    json!({"layers":drawn(s, bot, &bot.scene(), 0, &layer).into_iter().collect::<Vec<_>>()})
+}
+
+pub(super) fn render(s: &Store, bot: &AiBot) -> Value {
+    let scene = bot.scene();
+    if scene.layers.is_empty() {
+        return Value::Null;
+    }
+    let shadow = scene.shadow.clone().unwrap_or_default();
+    let halo = shadow.color.or(scene.text.map(opposite));
+    let hex = |color: Option<u32>| color.map(|color| format!("#{color:06x}"));
+    json!({
+        "layers":scene
+            .layers
+            .iter()
+            .enumerate()
+            .filter_map(|(at, layer)| drawn(s, bot, &scene, at, layer))
+            .collect::<Vec<_>>(),
+        "ink":hex(scene.text),
+        "halo":{
+            "color":hex(halo),"alpha":shadow.alpha.unwrap_or(SHADOW_ALPHA).clamp(0., 1.),
+            "width":shadow.width.unwrap_or(SHADOW_WIDTH).max(0.),
+            "blur":shadow.blur.unwrap_or(SHADOW_BLUR).max(0.)
+        }
+    })
 }
 
 #[cfg(test)]
@@ -104,22 +158,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_picture_backdrop_is_sent_to_the_phone_unless_it_is_an_svg() {
+    fn a_picture_backdrop_reaches_the_phone_as_it_is_and_a_drawing_as_pixels() {
         let mut s = Store::open_in_memory().unwrap();
-        let photo = s.add_custom_icon(wallpaper("sky").unwrap()).unwrap();
-        let drawing = s
-            .add_custom_icon(br#"<svg xmlns="http://www.w3.org/2000/svg"/>"#)
-            .unwrap();
-        let shown = |name: String| {
-            let scene = Scene {
-                vivid: false,
-                layers: vec![Layer::Paint(Backdrop::Image(name), Default::default())],
-                text: None,
-                shadow: None,
-            };
-            render(&s, &scene).len()
+        let photo = wallpaper("sky").unwrap().to_vec();
+        let drawing = br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="2"/>"#.to_vec();
+        let bot = s.main_ai_bot().unwrap();
+        let mut sent = |bytes: &[u8]| {
+            let name = s.add_custom_icon(bytes).unwrap();
+            let shown = preview(&s, &bot, &Backdrop::Image(name));
+            base64::engine::general_purpose::STANDARD
+                .decode(shown["layers"][0]["bitmap"].as_str().unwrap())
+                .unwrap()
         };
-        assert_eq!(shown(photo), 1);
-        assert_eq!(shown(drawing), 0);
+        assert_eq!(sent(&photo), photo);
+        assert!(sent(&drawing).starts_with(b"\x89PNG"));
     }
 }

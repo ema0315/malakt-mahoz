@@ -4,14 +4,14 @@ use std::sync::Arc;
 
 use gpui_kit::component::{Theme, ThemeMode, ThemeSet};
 use gpui_kit::{App, Global, Hsla, RenderImage, Rgba, Window, WindowAppearance};
+use malakt_core::appearance::{fonts_text, parse_fonts, FONT, FONTS};
+pub use malakt_core::appearance::{tidy_fonts, STOCK_FONT as DEFAULT_FONT};
+pub use malakt_core::palette::{Color, Colors};
 
 use crate::db;
 
 const SETTING: &str = "theme";
-const FONT: &str = "font.family";
-const FONTS: &str = "font.families";
 const MONO: &str = "font.mono";
-pub const DEFAULT_FONT: &str = "LINE Seed JP";
 pub const SYMBOL_FONT: &str = "JetBrainsMono Nerd Font Mono";
 
 const SCENE: &str = "scene";
@@ -151,6 +151,14 @@ impl Look {
             Slot::Accent => self.accent,
             Slot::Light => self.light,
             Slot::Dark => self.dark,
+        }
+    }
+
+    pub fn colors(&self) -> Colors {
+        Colors {
+            accent: self.accent,
+            light: self.light,
+            dark: self.dark,
         }
     }
 }
@@ -503,11 +511,11 @@ impl Preset {
         let look = with_scene(self.look.clone(), &self.scene);
         let accent = look
             .accent
-            .unwrap_or_else(|| stock_color(dark, "primary.background"));
+            .unwrap_or_else(|| malakt_core::palette::stock_color(dark, "primary.background"));
         let page = if dark { look.dark } else { look.light };
         (
             accent,
-            page.unwrap_or_else(|| stock_color(dark, "background")),
+            page.unwrap_or_else(|| malakt_core::palette::stock_color(dark, "background")),
         )
     }
 
@@ -632,84 +640,14 @@ pub fn apply_layout(layout: &Layout, cx: &mut App) -> malakt_core::Result<()> {
     saved
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Color([f32; 3]);
-
-impl Color {
-    const WHITE: Color = Color([1., 1., 1.]);
-    const BLACK: Color = Color([0., 0., 0.]);
-
-    pub fn parse(hex: &str) -> Option<Self> {
-        let hex = hex.trim().strip_prefix('#')?;
-        if hex.len() < 6 || !hex.is_ascii() {
-            return None;
-        }
-        let part = |at: usize| u8::from_str_radix(&hex[at..at + 2], 16).ok();
-        Some(Color([
-            part(0)? as f32 / 255.,
-            part(2)? as f32 / 255.,
-            part(4)? as f32 / 255.,
-        ]))
-    }
-
-    pub fn hex(self) -> String {
-        let [r, g, b] = self.0.map(|v| (v.clamp(0., 1.) * 255.).round() as u8);
-        format!("#{r:02x}{g:02x}{b:02x}")
-    }
-
-    fn mix(self, other: Color, t: f32) -> Color {
-        let mut out = self.0;
-        for (a, b) in out.iter_mut().zip(other.0) {
-            *a += (b - *a) * t;
-        }
-        Color(out)
-    }
-
-    fn luminance(self) -> f32 {
-        let [r, g, b] = self.0.map(|v| {
-            if v <= 0.03928 {
-                v / 12.92
-            } else {
-                ((v + 0.055) / 1.055).powf(2.4)
-            }
-        });
-        0.2126 * r + 0.7152 * g + 0.0722 * b
-    }
-
-    pub(crate) fn contrast(self, other: Color) -> f32 {
-        let (a, b) = (self.luminance(), other.luminance());
-        (a.max(b) + 0.05) / (a.min(b) + 0.05)
-    }
-
-    fn readable(self, on: Color, toward: Color, ratio: f32) -> Color {
-        (0..=20)
-            .map(|step| self.mix(toward, step as f32 / 20.))
-            .find(|c| c.contrast(on) >= ratio)
-            .unwrap_or(toward)
-    }
-
-    fn ink(self) -> Color {
-        let dark = Color([0.09, 0.08, 0.07]);
-        if self.contrast(Color::WHITE) >= self.contrast(dark) {
-            Color::WHITE
-        } else {
-            dark
-        }
-    }
+pub fn color_of(shown: Hsla) -> Color {
+    let rgb = Rgba::from(shown);
+    Color::from([rgb.r, rgb.g, rgb.b])
 }
 
-impl From<Hsla> for Color {
-    fn from(color: Hsla) -> Self {
-        let rgb = Rgba::from(color);
-        Color([rgb.r, rgb.g, rgb.b])
-    }
-}
-
-impl From<Color> for Hsla {
-    fn from(color: Color) -> Self {
-        let [r, g, b] = color.0;
-        Rgba { r, g, b, a: 1. }.into()
-    }
+pub fn hsla_of(color: Color) -> Hsla {
+    let [r, g, b] = color.rgb();
+    Rgba { r, g, b, a: 1. }.into()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -747,196 +685,6 @@ impl Choice {
     }
 }
 
-const THEMES: &str = r##"{
-  "name": "Malakt Mahoz",
-  "themes": [
-    {
-      "name": "Malakt Mahoz Light",
-      "mode": "light",
-      "font.family": "LINE Seed JP",
-      "font.size": 16,
-      "radius": 8,
-      "radius.lg": 12,
-      "colors": {
-        "background": "#f4f3f4",
-        "foreground": "#1f1b26",
-        "border": "#dddae3",
-        "input.border": "#cfcbd8",
-        "ring": "#3f88c5",
-        "caret": "#1f1b26",
-        "selection.background": "#3f88c540",
-        "primary.background": "#86600f",
-        "primary.foreground": "#ffffff",
-        "primary.hover.background": "#75540d",
-        "primary.active.background": "#66490b",
-        "secondary.background": "#eeecf2",
-        "secondary.foreground": "#3a3445",
-        "secondary.hover.background": "#e4e1ea",
-        "secondary.active.background": "#d9d5e1",
-        "button.hover.background": "#f7ead0",
-        "button.active.background": "#e6cf9c",
-        "muted.background": "#ececed",
-        "muted.foreground": "#5d5868",
-        "accent.background": "#f7ead0",
-        "accent.foreground": "#4f3a0c",
-        "danger.background": "#b3344f",
-        "danger.foreground": "#ffffff",
-        "danger.hover.background": "#9f2d45",
-        "danger.active.background": "#8c273c",
-        "button.danger.background": "#b3344f",
-        "button.danger.foreground": "#ffffff",
-        "button.danger.hover.background": "#9f2d45",
-        "button.danger.active.background": "#8c273c",
-        "success.background": "#2c7a52",
-        "success.foreground": "#ffffff",
-        "button.success.background": "#2c7a52",
-        "button.success.foreground": "#ffffff",
-        "button.success.hover.background": "#276b48",
-        "button.success.active.background": "#215d3e",
-        "warning.background": "#b04e1c",
-        "warning.foreground": "#ffffff",
-        "info.background": "#3f88c5",
-        "info.foreground": "#ffffff",
-        "link.foreground": "#86600f",
-        "link.hover.foreground": "#75540d",
-        "link.active.foreground": "#66490b",
-        "popover.background": "#ffffff",
-        "popover.foreground": "#1f1b26",
-        "list.background": "#ffffff",
-        "list.hover.background": "#f4f1f8",
-        "list.active.background": "#f7ead080",
-        "list.active.border": "#86600f",
-        "list.head.background": "#f4f3f4",
-        "list.even.background": "#ffffff",
-        "table.background": "#ffffff",
-        "table.hover.background": "#f4f1f8",
-        "table.active.background": "#f7ead080",
-        "table.active.border": "#86600f",
-        "table.head.background": "#f4f3f4",
-        "table.head.foreground": "#5d5868",
-        "table.row.border": "#eceaf0",
-        "sidebar.background": "#ededef",
-        "sidebar.foreground": "#1f1b26",
-        "sidebar.border": "#dddae3",
-        "sidebar.accent.background": "#e0dde6",
-        "sidebar.accent.foreground": "#1f1b26",
-        "sidebar.primary.background": "#86600f",
-        "sidebar.primary.foreground": "#ffffff",
-        "title_bar.background": "#ededef",
-        "title_bar.border": "#dddae3",
-        "tab.background": "#00000000",
-        "tab.foreground": "#5d5868",
-        "tab.active.background": "#ffffff",
-        "tab.active.foreground": "#1f1b26",
-        "tab_bar.background": "#ececed",
-        "switch.background": "#cfcbd8",
-        "progress.bar.background": "#86600f",
-        "slider.background": "#86600f",
-        "slider.thumb.background": "#ffffff",
-        "scrollbar.background": "#00000000",
-        "scrollbar.thumb.background": "#5d586855",
-        "scrollbar.thumb.hover.background": "#5d586899",
-        "skeleton.background": "#e4e1ea",
-        "drag.border": "#3f88c5",
-        "drop_target.background": "#3f88c530",
-        "overlay": "#1f1b2666"
-      }
-    },
-    {
-      "name": "Malakt Mahoz Dark",
-      "mode": "dark",
-      "font.family": "LINE Seed JP",
-      "font.size": 16,
-      "radius": 8,
-      "radius.lg": 12,
-      "colors": {
-        "background": "#09090b",
-        "foreground": "#f2eff5",
-        "border": "#36313e",
-        "input.border": "#453f4f",
-        "ring": "#8cc6f0",
-        "caret": "#f2eff5",
-        "selection.background": "#8cc6f040",
-        "primary.background": "#efc25c",
-        "primary.foreground": "#1f1606",
-        "primary.hover.background": "#f3cd78",
-        "primary.active.background": "#e0b246",
-        "secondary.background": "#211e27",
-        "secondary.foreground": "#e6e1ec",
-        "secondary.hover.background": "#2b2733",
-        "secondary.active.background": "#36313e",
-        "button.hover.background": "#3b3121",
-        "button.active.background": "#6a5630",
-        "muted.background": "#262528",
-        "muted.foreground": "#b1abba",
-        "accent.background": "#3b3121",
-        "accent.foreground": "#f9e8c0",
-        "danger.background": "#f08ba0",
-        "danger.foreground": "#24090f",
-        "danger.hover.background": "#f4a0b1",
-        "danger.active.background": "#e9788f",
-        "button.danger.background": "#f08ba0",
-        "button.danger.foreground": "#24090f",
-        "button.danger.hover.background": "#f4a0b1",
-        "button.danger.active.background": "#e9788f",
-        "success.background": "#7dcfa0",
-        "success.foreground": "#0d1a13",
-        "button.success.background": "#7dcfa0",
-        "button.success.foreground": "#0d1a13",
-        "button.success.hover.background": "#97d9b3",
-        "button.success.active.background": "#70ba90",
-        "warning.background": "#ec9a63",
-        "warning.foreground": "#1f1006",
-        "info.background": "#8cc6f0",
-        "info.foreground": "#06141f",
-        "link.foreground": "#efc25c",
-        "link.hover.foreground": "#f3cd78",
-        "link.active.foreground": "#e0b246",
-        "popover.background": "#1b1a1d",
-        "popover.foreground": "#f2eff5",
-        "list.background": "#1b1a1d",
-        "list.hover.background": "#242228",
-        "list.active.background": "#3b312180",
-        "list.active.border": "#efc25c",
-        "list.head.background": "#09090b",
-        "list.even.background": "#1b1a1d",
-        "table.background": "#1b1a1d",
-        "table.hover.background": "#242228",
-        "table.active.background": "#3b312180",
-        "table.active.border": "#efc25c",
-        "table.head.background": "#09090b",
-        "table.head.foreground": "#b1abba",
-        "table.row.border": "#2a2730",
-        "sidebar.background": "#201f23",
-        "sidebar.foreground": "#f2eff5",
-        "sidebar.border": "#36313e",
-        "sidebar.accent.background": "#322f38",
-        "sidebar.accent.foreground": "#f2eff5",
-        "sidebar.primary.background": "#efc25c",
-        "sidebar.primary.foreground": "#1f1606",
-        "title_bar.background": "#201f23",
-        "title_bar.border": "#36313e",
-        "tab.background": "#00000000",
-        "tab.foreground": "#b1abba",
-        "tab.active.background": "#1b1a1d",
-        "tab.active.foreground": "#f2eff5",
-        "tab_bar.background": "#262528",
-        "switch.background": "#453f4f",
-        "progress.bar.background": "#efc25c",
-        "slider.background": "#efc25c",
-        "slider.thumb.background": "#1b1a1d",
-        "scrollbar.background": "#00000000",
-        "scrollbar.thumb.background": "#b1abba55",
-        "scrollbar.thumb.hover.background": "#b1abba99",
-        "skeleton.background": "#2b2733",
-        "drag.border": "#8cc6f0",
-        "drop_target.background": "#8cc6f030",
-        "overlay": "#000000a0"
-      }
-    }
-  ]
-}"##;
-
 pub fn choice(cx: &App) -> Choice {
     db::shared(cx)
         .read(cx)
@@ -952,15 +700,8 @@ pub fn look(cx: &App) -> Look {
     let store = &db::shared(cx).read(cx).store;
     let read = |key: &str| store.setting(key).ok().flatten();
     let color = |slot: Slot| read(slot.key()).and_then(|hex| Color::parse(&hex));
-    let fonts = match read(FONTS) {
-        Some(saved) => parse_fonts(&saved),
-        None => read(FONT)
-            .filter(|name| !name.is_empty())
-            .into_iter()
-            .collect(),
-    };
     Look {
-        fonts,
+        fonts: store.fonts().unwrap_or_default(),
         accent: color(Slot::Accent),
         light: color(Slot::Light),
         dark: color(Slot::Dark),
@@ -1058,7 +799,7 @@ pub fn apply_preset(preset: &Preset, window: &mut Window, cx: &mut App) -> Resul
     let values = [
         (SETTING, Some(mode.key().to_owned())),
         (SCENE, preset.scene.key()),
-        (FONTS, fonts_text(&look.fonts)),
+        (FONTS, fonts_text(&look.fonts, DEFAULT_FONT)),
         (FONT, None),
         (Slot::Accent.key(), hex(look.accent)),
         (Slot::Light.key(), hex(look.light)),
@@ -1218,11 +959,10 @@ fn render(scene: &Scene, dark: bool, blur: u8) -> Result<Option<Arc<RenderImage>
 }
 
 fn with_scene(mut look: Look, scene: &Scene) -> Look {
-    if let Some([accent, light, dark]) = scene.colors() {
-        look.accent.get_or_insert(accent);
-        look.light.get_or_insert(light);
-        look.dark.get_or_insert(dark);
-    }
+    let colors = look.colors().with_scene(scene.key().as_deref());
+    look.accent = colors.accent;
+    look.light = colors.light;
+    look.dark = colors.dark;
     look
 }
 
@@ -1240,7 +980,7 @@ pub fn shown(slot: Slot, cx: &App) -> Color {
         Slot::Accent => "primary.background",
         Slot::Light | Slot::Dark => "background",
     };
-    stock_color(config.mode.is_dark(), key)
+    malakt_core::palette::stock_color(config.mode.is_dark(), key)
 }
 
 pub fn strong_border(cx: &App) -> Hsla {
@@ -1284,11 +1024,7 @@ pub fn set(choice: Choice, window: &mut Window, cx: &mut App) -> malakt_core::Re
 }
 
 pub fn set_fonts(fonts: &[String], cx: &mut App) -> malakt_core::Result<()> {
-    let text = fonts_text(fonts);
-    db::shared(cx).update(cx, |db, _| {
-        db.store.set_setting(FONTS, text.as_deref())?;
-        db.store.set_setting(FONT, None)
-    })?;
+    db::shared(cx).update(cx, |db, _| db.store.set_fonts(fonts))?;
     reload(cx);
     Ok(())
 }
@@ -1304,30 +1040,6 @@ pub fn set_mono_fonts(fonts: Option<&[String]>, cx: &mut App) -> malakt_core::Re
     db::shared(cx).update(cx, |db, _| db.store.set_setting(MONO, text.as_deref()))?;
     reload(cx);
     Ok(())
-}
-
-pub fn tidy_fonts(fonts: &[String]) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for name in fonts {
-        let name = name.trim();
-        if !name.is_empty() && !out.iter().any(|have| have == name) {
-            out.push(name.to_owned());
-        }
-    }
-    out
-}
-
-fn fonts_text(fonts: &[String]) -> Option<String> {
-    let fonts = tidy_fonts(fonts);
-    if fonts.is_empty() || fonts == [DEFAULT_FONT] {
-        return None;
-    }
-    Some(serde_json::Value::from(fonts).to_string())
-}
-
-fn parse_fonts(saved: &str) -> Vec<String> {
-    let list: Vec<String> = serde_json::from_str(saved).unwrap_or_default();
-    tidy_fonts(&list)
 }
 
 pub fn set_color(slot: Slot, color: Option<Color>, cx: &mut App) -> malakt_core::Result<()> {
@@ -1367,169 +1079,12 @@ pub fn system_changed(window: &mut Window, cx: &mut App) {
     }
 }
 
-fn stock() -> serde_json::Value {
-    serde_json::from_str(THEMES).expect("同梱の配色は正しい JSON")
-}
-
-fn stock_color(dark: bool, key: &str) -> Color {
-    stock()["themes"][usize::from(dark)]["colors"][key]
-        .as_str()
-        .and_then(Color::parse)
-        .expect("同梱の配色にある色")
-}
-
 fn themes(look: &Look) -> ThemeSet {
     serde_json::from_value(overlaid(look)).expect("重ねたあとも正しい配色")
 }
 
 fn overlaid(look: &Look) -> serde_json::Value {
-    let mut set = stock();
-    for theme in set["themes"].as_array_mut().into_iter().flatten() {
-        if let Some(font) = look.fonts.first() {
-            theme["font.family"] = font.as_str().into();
-        }
-        let dark = theme["mode"] == "dark";
-        let background = if dark { look.dark } else { look.light };
-        let colors = theme["colors"].as_object_mut().expect("colors がある");
-        let mut put = |key: &str, value: String| {
-            colors.insert(key.to_owned(), value.into());
-        };
-        let read = |key: &str| stock_color(dark, key);
-        let (mut page, mut card, mut ink) = (
-            read("background"),
-            read("popover.background"),
-            read("foreground"),
-        );
-        if let Some(chosen) = background {
-            page = chosen;
-            ink = [
-                stock_color(false, "foreground"),
-                stock_color(true, "foreground"),
-                Color::BLACK,
-                Color::WHITE,
-            ]
-            .into_iter()
-            .find(|ink| ink.contrast(page) >= 7.)
-            .unwrap_or(
-                if page.contrast(Color::BLACK) >= page.contrast(Color::WHITE) {
-                    Color::BLACK
-                } else {
-                    Color::WHITE
-                },
-            );
-            let deep = ink.luminance() > page.luminance();
-            card = page.mix(Color::WHITE, if deep { 0.07 } else { 0.6 });
-            if ink.contrast(card) < 4.5 {
-                card = page;
-            }
-            let step = |light: f32, dark: f32| page.mix(ink, if deep { dark } else { light });
-            let (side, soft, line, field) = (
-                step(0.04, 0.09),
-                step(0.04, 0.11),
-                step(0.11, 0.2),
-                step(0.17, 0.27),
-            );
-            let faint = ink.mix(page, 0.3).readable(page, ink, 4.5);
-            for key in [
-                "background",
-                "list.head.background",
-                "table.head.background",
-            ] {
-                put(key, page.hex());
-            }
-            for key in [
-                "foreground",
-                "caret",
-                "popover.foreground",
-                "sidebar.foreground",
-                "sidebar.accent.foreground",
-                "tab.active.foreground",
-                "secondary.foreground",
-            ] {
-                put(key, ink.hex());
-            }
-            for key in [
-                "popover.background",
-                "list.background",
-                "list.even.background",
-                "table.background",
-                "tab.active.background",
-                "slider.thumb.background",
-            ] {
-                put(key, card.hex());
-            }
-            for key in ["border", "sidebar.border", "title_bar.border"] {
-                put(key, line.hex());
-            }
-            for key in ["input.border", "switch.background"] {
-                put(key, field.hex());
-            }
-            for key in ["sidebar.background", "title_bar.background"] {
-                put(key, side.hex());
-            }
-            for key in ["muted.background", "tab_bar.background"] {
-                put(key, soft.hex());
-            }
-            for key in [
-                "muted.foreground",
-                "table.head.foreground",
-                "tab.foreground",
-            ] {
-                put(key, faint.hex());
-            }
-            put("secondary.background", step(0.03, 0.09).hex());
-            put("secondary.hover.background", step(0.08, 0.14).hex());
-            put("secondary.active.background", step(0.13, 0.2).hex());
-            put("skeleton.background", step(0.08, 0.14).hex());
-            put("sidebar.accent.background", step(0.12, 0.18).hex());
-            put("table.row.border", step(0.07, 0.13).hex());
-            put("list.hover.background", card.mix(ink, 0.05).hex());
-            put("table.hover.background", card.mix(ink, 0.05).hex());
-            put("scrollbar.thumb.background", format!("{}55", faint.hex()));
-            put(
-                "scrollbar.thumb.hover.background",
-                format!("{}99", faint.hex()),
-            );
-        }
-        if look.accent.is_none() && background.is_none() {
-            continue;
-        }
-        let accent = look.accent.unwrap_or_else(|| read("primary.background"));
-        let deep = ink.luminance() > page.luminance();
-        let main = accent.readable(card, ink, 3.);
-        let text = accent.readable(page, ink, 4.5).readable(card, ink, 4.5);
-        let (hover, active) = if deep {
-            (main.mix(Color::WHITE, 0.2), main.mix(Color::BLACK, 0.1))
-        } else {
-            (main.mix(Color::BLACK, 0.12), main.mix(Color::BLACK, 0.24))
-        };
-        let tint = card.mix(accent, if deep { 0.22 } else { 0.18 });
-        for key in [
-            "primary.background",
-            "sidebar.primary.background",
-            "list.active.border",
-            "table.active.border",
-            "progress.bar.background",
-            "slider.background",
-        ] {
-            put(key, main.hex());
-        }
-        for key in ["primary.foreground", "sidebar.primary.foreground"] {
-            put(key, main.ink().hex());
-        }
-        put("primary.hover.background", hover.hex());
-        put("primary.active.background", active.hex());
-        put("link.foreground", text.hex());
-        put("link.hover.foreground", text.mix(ink, 0.2).hex());
-        put("link.active.foreground", text.mix(ink, 0.35).hex());
-        put("button.hover.background", tint.hex());
-        put("accent.background", tint.hex());
-        put("button.active.background", card.mix(accent, 0.4).hex());
-        put("accent.foreground", ink.mix(accent, 0.25).hex());
-        put("list.active.background", format!("{}80", tint.hex()));
-        put("table.active.background", format!("{}80", tint.hex()));
-    }
-    set
+    malakt_core::palette::overlaid(look.fonts.first().map(String::as_str), &look.colors())
 }
 
 fn install(look: &Look, cx: &mut App) {
@@ -1581,7 +1136,7 @@ fn repaint(mode: ThemeMode, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{make, overlaid, themes, Color, Look, Scene, BLINK_IDLE, THEMES};
+    use super::{make, overlaid, themes, Color, Look, Scene, BLINK_IDLE};
 
     #[test]
     fn the_text_size_steps_through_the_levels_and_is_saved_as_a_percent() {
@@ -1647,54 +1202,21 @@ mod tests {
     }
 
     #[test]
-    fn nothing_chosen_keeps_the_bundled_colors() {
-        let stock: serde_json::Value = serde_json::from_str(THEMES).unwrap();
-        assert_eq!(overlaid(&Look::default()), stock);
-    }
-
-    #[test]
-    fn chosen_colors_stay_readable() {
-        for (accent, light, dark) in [
-            ("#ffffff", "#ffffff", "#000000"),
-            ("#000000", "#fdf6e3", "#002b36"),
-            ("#ffee00", "#101010", "#f0f0f0"),
-            ("#3f88c5", "#3f88c5", "#3f88c5"),
-        ] {
-            let look = Look {
-                fonts: vec!["Noto Sans".into(), "Noto Sans SC".into()],
-                accent: Color::parse(accent),
-                light: Color::parse(light),
-                dark: Color::parse(dark),
-            };
-            assert_eq!(themes(&look).themes.len(), 2);
-            let set = overlaid(&look);
-            for theme in set["themes"].as_array().unwrap() {
-                assert_eq!(theme["font.family"], "Noto Sans");
-                let color =
-                    |key: &str| Color::parse(theme["colors"][key].as_str().unwrap()).unwrap();
-                let pairs = [
-                    ("foreground", "background", 4.5),
-                    ("popover.foreground", "popover.background", 4.5),
-                    ("muted.foreground", "background", 4.5),
-                    ("primary.foreground", "primary.background", 4.5),
-                    ("primary.background", "popover.background", 3.),
-                    (
-                        "button.success.foreground",
-                        "button.success.background",
-                        4.5,
-                    ),
-                    ("link.foreground", "background", 4.5),
-                    ("accent.foreground", "accent.background", 4.5),
-                ];
-                for (front, back, ratio) in pairs {
-                    let found = color(front).contrast(color(back));
-                    assert!(
-                        found >= ratio,
-                        "{accent} {light} {dark}: {front} / {back} = {found}"
-                    );
-                }
-            }
+    fn chosen_fonts_and_colors_make_a_light_and_a_dark_theme() {
+        let look = Look {
+            fonts: vec!["Noto Sans".into(), "Noto Sans SC".into()],
+            accent: Color::parse("#ffee00"),
+            light: Color::parse("#fdf6e3"),
+            dark: Color::parse("#002b36"),
+        };
+        let made = themes(&look).themes;
+        assert_eq!(made.len(), 2);
+        let set = overlaid(&look);
+        for theme in set["themes"].as_array().unwrap() {
+            assert_eq!(theme["font.family"], "Noto Sans");
         }
+        assert_eq!(set["themes"][0]["colors"]["background"], "#fdf6e3");
+        assert_eq!(set["themes"][1]["colors"]["background"], "#002b36");
     }
 
     #[test]
@@ -1725,33 +1247,12 @@ mod tests {
     }
 
     #[test]
-    fn font_lists_are_tidied_and_old_presets_keep_their_font() {
-        use super::{fonts_text, parse_fonts, tidy_fonts, Preset};
-        let list = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
-        assert_eq!(
-            tidy_fonts(&list(&[" Inter ", "", "Inter", "LINE Seed JP"])),
-            list(&["Inter", "LINE Seed JP"])
-        );
-        assert_eq!(fonts_text(&list(&["LINE Seed JP"])), None);
-        assert_eq!(fonts_text(&[]), None);
-        let saved = fonts_text(&list(&["て煮て食うとい", "LINE Seed JP"])).unwrap();
-        assert_eq!(
-            parse_fonts(&saved),
-            list(&["て煮て食うとい", "LINE Seed JP"])
-        );
-        assert!(parse_fonts("とんと").is_empty());
+    fn old_presets_keep_their_font() {
+        use super::Preset;
         let mut old = Preset::recommended().remove(0).to_json();
         old.as_object_mut().unwrap().remove("fonts");
         old["font"] = "Noto Serif".into();
         let read = Preset::from_json(&old).unwrap();
-        assert_eq!(read.look.fonts, list(&["Noto Serif"]));
-    }
-
-    #[test]
-    fn hex_round_trip() {
-        assert_eq!(Color::parse("#86600F").unwrap().hex(), "#86600f");
-        assert_eq!(Color::parse("86600f"), None);
-        assert_eq!(Color::parse("#86"), None);
-        assert_eq!(Color::parse("#何でも薄暗い"), None);
+        assert_eq!(read.look.fonts, ["Noto Serif"]);
     }
 }

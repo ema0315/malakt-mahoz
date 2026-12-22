@@ -1,597 +1,765 @@
 package app.malakt.mobile
 
-import androidx.compose.ui.test.*
-import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.lifecycle.ViewModelProvider
+import android.app.Application
+import android.app.job.JobScheduler
+import android.content.ContentValues
+import android.content.Intent
 import android.graphics.Bitmap
-import org.json.JSONObject
 import android.provider.CalendarContract
 import android.provider.CalendarContract.Calendars
-import android.content.ContentValues
+import android.provider.CalendarContract.Events
+import android.util.Base64
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.view.inspector.WindowInspector
 import android.webkit.WebView
-import java.util.concurrent.atomic.AtomicBoolean
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+import java.net.Socket
+import java.net.URI
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
-import kotlinx.coroutines.*
+import org.junit.rules.ExternalResource
+import org.junit.rules.RuleChain
 
-class NativeTest {
-    @get:Rule val ui = createAndroidComposeRule<Main>()
+private const val CAT = "吾輩は猫である。"
+private const val NAMELESS = "名前はまだ無い。"
+private const val WAIT = 30_000L
+
+open class NativeTest {
+    private val runner get() = InstrumentationRegistry.getInstrumentation()
+    private val app get() = runner.targetContext.applicationContext as Application
+    private val prefs get() = app.getSharedPreferences("profiles", 0)
+    private val mine = UUID.randomUUID().toString()
+    private val fresh = object : ExternalResource() {
+        override fun before() {
+            prefs.edit().putString("current", mine).putString("names", json(mine to "q8ab5n").toString()).commit()
+        }
+    }
+    private val ui = createAndroidComposeRule<Main>()
+    @get:Rule val rules: RuleChain = RuleChain.outerRule(fresh).around(ui)
+    private val m get() = ui.activity.client
+
+    protected open fun screenshot(): Bitmap = runner.uiAutomation.takeScreenshot()
+
+    private fun until(done: () -> Boolean) = ui.waitUntil(WAIT) {
+        ui.waitForIdle()
+        done()
+    }
 
     private fun ready() {
-        ui.waitForIdle()
-        ui.waitUntil(15000) { !ViewModelProvider(ui.activity)[Mobile::class.java].busy }
+        until { m.locked || m.working == 0 && m.reading == 0 && m.stamp > 0 && m.layers.stack.none { it.leaving } }
         ui.waitForIdle()
     }
 
-    private fun capture(index: Int) {
+    private fun on(block: Mobile.() -> Unit) {
         ready()
-        val screenshot=InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
-        ui.activity.openFileOutput("screen-$index.png",0).use {
-            assertTrue(screenshot.compress(Bitmap.CompressFormat.PNG,100,it))
-        }
-        screenshot.recycle()
+        ui.runOnUiThread { m.block() }
+        ready()
     }
 
-    private fun previewIn(view: View): WebView? {
-        if (view is WebView) return view
-        if (view is ViewGroup) {
-            for (index in 0 until view.childCount) previewIn(view.getChildAt(index))?.let { return it }
-        }
-        return null
-    }
+    private fun shown(tag: String) = ui.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
 
-    private fun expectPreview(title: String, body: String) {
-        val matched=AtomicBoolean(false)
-        var started=false
-        ui.waitUntil(15000) {
-            ui.runOnUiThread {
-                val view=WindowInspector.getGlobalWindowViews().firstNotNullOfOrNull(::previewIn)
-                if (!started && view!=null && view.progress==100 && view.title==title) {
-                    started=true
-                    view.setFindListener { _, count, complete ->
-                        if (complete) {
-                            view.clearMatches()
-                            if (count>0) view.postVisualStateCallback(1,object : WebView.VisualStateCallback() {
-                                override fun onComplete(requestId: Long) {
-                                    view.postOnAnimation { view.postOnAnimation { matched.set(true) } }
-                                }
-                            })
-                        }
-                    }
-                    view.findAllAsync(body)
-                }
-            }
-            matched.get()
-        }
+    private fun await(tag: String) = until { shown(tag) }
+
+    private fun reach(tag: String): SemanticsNodeInteraction {
+        ready()
+        await(tag)
+        val node = ui.onAllNodesWithTag(tag).onFirst()
+        if (runCatching { node.assertIsDisplayed() }.isFailure) node.performScrollTo()
+        ready()
+        return node
     }
 
     private fun tap(tag: String) {
-        ready()
-        ui.onNodeWithTag(tag).performClick()
+        val node = reach(tag)
+        until { SemanticsProperties.Disabled !in node.fetchSemanticsNode().config }
+        node.performClick()
         ready()
     }
 
-    private fun save(key: String, text: String) {
-        ui.onNodeWithTag("input-$key").performTextInput(text)
-        ui.onNodeWithText("保存").performClick()
+    private fun type(tag: String, text: String) {
+        reach(tag).performTextReplacement(text)
         ready()
-        ui.onNodeWithText(text,substring=true).assertExists()
     }
 
-    private fun calendarRoundTrip() {
-        val resolver=ui.activity.contentResolver
-        val account=java.util.UUID.randomUUID().toString()
-        val uri=Calendars.CONTENT_URI.buildUpon()
-            .appendQueryParameter(CalendarContract.CALLER_IS_SYNCADAPTER,"true")
-            .appendQueryParameter(Calendars.ACCOUNT_NAME,account)
-            .appendQueryParameter(Calendars.ACCOUNT_TYPE,CalendarContract.ACCOUNT_TYPE_LOCAL)
-            .build()
-        val created=resolver.insert(uri,ContentValues().apply {
-            put(Calendars.ACCOUNT_NAME,account)
-            put(Calendars.ACCOUNT_TYPE,CalendarContract.ACCOUNT_TYPE_LOCAL)
-            put(Calendars.OWNER_ACCOUNT,account)
-            put(Calendars.NAME,account)
-            put(Calendars.CALENDAR_DISPLAY_NAME,account)
-            put(Calendars.CALENDAR_COLOR,0xff487ab1.toInt())
-            put(Calendars.CALENDAR_ACCESS_LEVEL,Calendars.CAL_ACCESS_OWNER)
-            put(Calendars.CALENDAR_TIME_ZONE,java.time.ZoneId.systemDefault().id)
-            put(Calendars.VISIBLE,1)
-            put(Calendars.SYNC_EVENTS,1)
-        })!!
-        val calendar=created.lastPathSegment!!
+    private fun name(text: String) {
+        type("name", text)
+        ui.onNodeWithTag("name").performImeAction()
+        ready()
+    }
+
+    private fun ask(request: JSONObject) = runBlocking { m.send(request) }
+
+    private fun change(act: String, vararg entries: Pair<String, Any?>): JSONObject {
+        val done = ask(edit(act, *entries))
+        on { renew() }
+        return done
+    }
+
+    private fun write(title: String) = change("add_task", "scope" to "unfiled", "title" to title).text("id")
+
+    private fun setting(id: String) =
+        ask(screen("settings", "q" to "")).rows("pages").flatMap { it.rows("sections") }.flatMap { it.rows("rows") }.first { it.text("id") == id }
+
+    private fun fixture(name: String): File {
+        val raw = runner.context.assets.open(name).use { it.readBytes() }
+        return File.createTempFile("v7u9be", ".wasm", app.cacheDir).apply { writeBytes(Base64.decode(raw, Base64.DEFAULT)) }
+    }
+
+    private fun install(name: String, file: String): JSONObject {
+        val program = fixture(file)
         try {
-            val day=java.time.LocalDate.now().plusDays(33).toString()
-            val task=JSONObject().put("id","p6u4l1").put("title","吾輩は猫である。").put("due",day).put("description","名前はまだ無い。")
-            val event=writeEvent(resolver,calendar,task,null,true)
-            assertTrue(events(resolver,calendar,days=30).isEmpty())
-            val row=events(resolver,calendar,days=90,alerts=true).single()
-            assertEquals(event,row.text("id"))
-            assertEquals(day,row.text("due"))
-            assertFalse(CalendarChange(row,task,false,false).selectable)
-            task.put("due",day+" 13:25")
-            val change=CalendarChange(task,row,false,true)
-            assertEquals("更新　期限",change.diff)
-            assertTrue(runCatching {change.verifyTask(row,task)}.isFailure)
-            assertEquals(event,writeEvent(resolver,calendar,task,row,true))
-            val updated=events(resolver,calendar,days=365,alerts=true).single()
-            assertEquals(day+" 13:25",updated.text("due"))
-            assertEquals(3600000L,updated.getLong("duration"))
-            val series=resolver.insert(CalendarContract.Events.CONTENT_URI,ContentValues().apply{
-                put(CalendarContract.Events.CALENDAR_ID,calendar.toLong())
-                put(CalendarContract.Events.TITLE,"vu75bp")
-                put(CalendarContract.Events.DTSTART,updated.getLong("start"))
-                put(CalendarContract.Events.EVENT_TIMEZONE,java.time.ZoneId.systemDefault().id)
-                put(CalendarContract.Events.DURATION,"PT1H")
-                put(CalendarContract.Events.RRULE,"FREQ=DAILY;COUNT=2")
-            })!!
-            assertNotNull(series.lastPathSegment)
-            assertEquals(1,events(resolver,calendar).size)
-            val occurrences=events(resolver,calendar,recurring=true).filter {it.text("id").startsWith("occurrence.")}
-            assertEquals(2,occurrences.size)
-            val instance=occurrences.first()
-            assertEquals(instance.toString(),events(resolver,calendar,instance.text("id"),recurring=true).single().toString())
-            assertTrue(events(resolver,calendar,instance.text("id")).isEmpty())
-            assertEquals(1,resolver.query(CalendarContract.Reminders.CONTENT_URI,arrayOf(CalendarContract.Reminders._ID),
-                "event_id=?",arrayOf(event),null)!!.use {it.count})
-        } finally {
-            resolver.delete(uri,"_id=? AND account_name=?",arrayOf(calendar,account))
+            return ask(native("program", "command" to "install", "name" to name, "path" to program.path)).rows("items").first { it.text("id") == name }
+        } finally { program.delete() }
+    }
+
+    private fun capture(name: String) {
+        ready()
+        ui.runOnUiThread { ui.activity.window.insetsController?.hide(WindowInsets.Type.ime()) }
+        ui.waitForIdle()
+        app.openFileOutput("screen-$name.png", 0).use { assertTrue(screenshot().compress(Bitmap.CompressFormat.PNG, 100, it)) }
+    }
+
+    @Test fun aTaskStaysAfterTheScreenIsMadeAgain() {
+        tap("メニュー")
+        tap("ワークスペースを追加")
+        name("t9xw4d")
+        val space = m.shell.rows("workspaces").single { it.text("name") == "t9xw4d" }.text("id")
+        capture("menu")
+        tap("space:$space")
+        type("quick-add", CAT)
+        tap("quick-submit")
+        ui.onAllNodesWithText(CAT, useUnmergedTree = true).onFirst().performClick()
+        ready()
+        val id = m.window.task
+        tap("p-status")
+        tap("menu:進行中")
+        ui.onNodeWithTag("description").performScrollTo()
+        tap("description")
+        type("composer", "# $NAMELESS")
+        tap("description-save")
+        capture("task")
+        ui.activityRule.scenario.recreate()
+        ready()
+        assertEquals(id, m.window.task)
+        val task = ask(screen("task", "id" to id))
+        assertEquals("進行中", task.obj("status").text("label"))
+        assertEquals("# $NAMELESS", task.text("description"))
+        ui.onAllNodesWithText(NAMELESS).onFirst().assertExists()
+        tap("detail-close")
+        capture("list")
+        tap("プロファイル")
+        capture("profile")
+    }
+
+    @Test fun halfWrittenTextStaysWithItsProfile() {
+        on { window.go(Place("bot", base.text("mainBotId"))) }
+        type("message", NAMELESS)
+        ui.activityRule.scenario.recreate()
+        ready()
+        ui.onNodeWithTag("message").assertTextContains(NAMELESS)
+        on { background() }
+        assertTrue(NAMELESS in File(app.noBackupFilesDir, "texts-$mine.json").readText())
+        on { addProfile() }
+        on { window.go(Place("bot", base.text("mainBotId"))) }
+        ui.onNode(hasText(NAMELESS)).assertDoesNotExist()
+        on { selectProfile(mine) }
+        on { window.go(Place("bot", base.text("mainBotId"))) }
+        ui.onNodeWithTag("message").assertTextContains(NAMELESS)
+    }
+
+    @Test fun tabsComeBackInTheirOrderWithNamesAndFilters() {
+        write(CAT)
+        on {
+            resume(true)
+            window.go(Place("list", "all"))
+            window.ask("all", json("q" to "吾輩"))
+            window.terminal.pane.fill("tasks")
+            addWindow(Place("timer"))
+        }
+        ui.onNodeWithTag("tab:0").performTouchInput { longClick() }
+        tap("menu:名前を変更")
+        name("d3nx8b")
+        assertEquals("d3nx8b", m.windows[0].name)
+        on { naming = "tab:${windows[0].key}" }
+        name("")
+        assertEquals("", m.windows[0].name)
+        on { naming = "tab:${windows[0].key}" }
+        name("k7vq2m")
+        on { moveWindow(1, 0) }
+        capture("tabs")
+        ui.runOnUiThread {
+            val again = Mobile(app)
+            assertEquals(listOf("timer", "list"), again.windows.map { it.place.kind })
+            assertEquals(0, again.active)
+            val list = again.windows[1]
+            assertEquals("k7vq2m", list.name)
+            assertEquals("吾輩", list.query("all").text("q"))
+            assertEquals(listOf(Place()), list.back)
+            assertEquals("", list.terminal.pane.input.text)
+        }
+        tap("tab-close:0")
+        assertEquals(Place("list", "all"), m.window.place)
+        ui.onAllNodesWithText(CAT).onFirst().assertExists()
+    }
+
+    @Test fun theSearchFieldNarrowsTheList() {
+        write(CAT)
+        write(NAMELESS)
+        on { window.go(Place("list", "all")) }
+        type("list-search", "吾輩")
+        ui.onNodeWithTag("list-search").performImeAction()
+        ui.onNodeWithTag("list-search").assertIsNotFocused()
+        until { ui.onAllNodesWithText(NAMELESS, useUnmergedTree = true).fetchSemanticsNodes().isEmpty() }
+        ui.onAllNodesWithText(CAT, useUnmergedTree = true).onFirst().assertExists()
+        assertEquals("吾輩", m.window.query("all").text("q"))
+        capture("search")
+    }
+
+    @Test fun aPartOfTheDescriptionGetsAComment() {
+        val task = write(CAT)
+        change("description", "id" to task, "text" to NAMELESS)
+        on {
+            window.go(Place("list", "all"))
+            window.task = task
+        }
+        reach("description-quote")
+        ui.onAllNodesWithText(NAMELESS).onFirst().performTouchInput { longClick(center.copy(x = 30f)) }
+        tap("description-quote")
+        val quote = m.window.composing(task).quote
+        assertTrue(quote, quote.isNotEmpty() && quote in NAMELESS)
+        type("composer", CAT)
+        tap("comment-send")
+        val thread = ask(screen("task", "id" to task)).rows("timeline").single { it.text("kind") == "thread" }
+        assertEquals(quote, thread.obj("anchor").text("text"))
+        capture("quote")
+    }
+
+    @Test fun aTaskOpensATerminalOfItsOwn() {
+        val task = write(CAT)
+        on {
+            window.go(Place("list", "all"))
+            window.task = task
+        }
+        tap("task-terminal")
+        assertEquals(Place("terminal"), m.window.place)
+        assertEquals(listOf(task), m.window.terminal.panes.map { it.task })
+        ui.onAllNodesWithText(CAT).onFirst().assertExists()
+    }
+
+    @Test fun aFailedCheckKeepsItsReasonUntilItIsClosed() {
+        on {
+            window.go(Place("bot", base.text("mainBotId")))
+            check()
+        }
+        tap("checked-why")
+        assertEquals(2, ui.onAllNodesWithText("GitHub に接続していません").fetchSemanticsNodes().size)
+        capture("checked")
+        tap("check-close")
+        until { !shown("checked") }
+        assertEquals("", BackgroundWork.fault(app, mine, "watch"))
+    }
+
+    @Test fun pluginsAndProgramsRunAndTicketsFinishTasks() {
+        val task = write(CAT)
+        on { settings("Plugins") }
+        tap("plugin-switch:bundled")
+        tap("plugin-approve")
+        until { ask(screen("task", "id" to task)).rows("plugins").isNotEmpty() }
+        capture("plugins")
+        assertEquals("copy", ask(screen("task", "id" to task)).rows("plugins").first().rows("actions").first().text("id"))
+        assertTrue("task-markdown__checklist" in ask(native("console", "line" to "tools")).text("output"))
+        val program = install("t9df2x", "pipe.b64")
+        on {
+            layers.clear()
+            window.go(Place("terminal"))
+        }
+        type("terminal-input", "tasks | grep 吾輩 | run t9df2x k8q4bw")
+        tap("terminal-run")
+        until { !m.window.terminal.pane.busy }
+        val printed = m.window.terminal.pane.output
+        assertTrue(printed, "k8q4bw" in printed.substringAfter('\n') && "吾輩" in printed.substringAfter('\n'))
+        capture("terminal")
+        ask(native("program", "command" to "remove", "name" to "t9df2x", "path" to program.text("hash")))
+        val made = ask(native("console", "line" to "add 吾輩")).text("created")
+        val issued = JSONObject(ask(native("console", "line" to "issue_ticket ${json("task_id" to made)}")).text("output")).getString("ticket")
+        val ticket = ask(native("ticket", "secret" to issued))
+        assertEquals("吾輩", ticket.text("title"))
+        ask(native("ticket", "secret" to issued, "expected" to ticket.text("stamp"), "body" to NAMELESS))
+        assertEquals("completed", ask(screen("task", "id" to made)).obj("status").text("id"))
+    }
+
+    @Test fun aBotAnswersThroughAProgramOnTheDevice() {
+        tap("メニュー")
+        tap("bot を追加")
+        name("h6zm9r")
+        val bot = m.shell.rows("bots").single { it.text("name") == "h6zm9r" }.text("id")
+        change("put", "kind" to "bot", "id" to bot, "key" to "instructions", "value" to NAMELESS)
+        change("put", "kind" to "bot", "id" to bot, "key" to "background", "value" to "fade:#303054,#627ba1 sparkle:#ffeecc,shape=star,count=18")
+        val look = ask(screen("talk", "bot" to bot)).obj("look").rows("layers")
+        assertEquals("fade", look.first().text("kind"))
+        assertEquals("backdrop/star", look.last().text("shape"))
+        val program = install("b3qc8w", "acp.b64")
+        val service = m.services().first { it.text("kind") == "agent" }
+        val local = Connection("${localAgent}b3qc8w/${program.text("hash")}", "default", provider = service.text("id"))
+        assertEquals(listOf("xn3v7k"), ask(native("acp", "values" to local.json())).strings("models"))
+        on {
+            wanted = service.text("id")
+            keep(service, local)
+            openChat(bot)
+        }
+        type("message", NAMELESS)
+        tap("送信")
+        until { !m.talk(bot).running }
+        until { ui.onAllNodesWithText(CAT).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("", m.talk(bot).fault)
+        assertEquals("コンテキスト 73 / 8192 トークン", m.talk(bot).usage)
+        capture("chat")
+        val kept = m.talk(bot).id
+        tap("新しいチャット")
+        tap("会話の一覧")
+        capture("chats")
+        tap("chat:$kept")
+        until { m.talk(bot).id == kept }
+        val routine = change("make", "kind" to "routine", "workspace" to null).text("id")
+        for ((key, value) in listOf("bot" to bot, "prompt" to NAMELESS, "enabled" to false)) change("put", "kind" to "routine", "id" to routine, "key" to key, "value" to value)
+        on { automation("routine", "") }
+        tap("routine-run:$routine")
+        until { !m.talk(bot).running && m.talk(bot).id !in listOf("", kept) }
+        assertEquals("", m.talk(bot).fault)
+        assertTrue(m.talk(bot).history.any { it.text("text") == NAMELESS })
+        ask(native("program", "command" to "remove", "name" to "b3qc8w", "path" to program.text("hash")))
+    }
+
+    @Test fun servicesAndKeysStaySealedPerProfile() {
+        ready()
+        val services = m.services()
+        val standard = services.first { it.text("id") == "openai" }
+        val account = services.first { it.text("kind") == "plan" }
+        ui.runOnIdle {
+            val store = m.connections
+            val api = Connection.make(standard).copy(token = "z42jq6")
+            store.choose("ws7a4k", services, api)
+            assertEquals(api, store.read("ws7a4k"))
+            assertNull(store.read("y7q352"))
+            val plan = Connection.make(account)
+            assertTrue(plan.plan && plan.token.isEmpty() && plan.model.isNotEmpty())
+            store.savePlan("ws7a4k", json("secret" to "v5d4mb"))
+            store.choose("ws7a4k", services, plan)
+            assertEquals(plan, store.read("ws7a4k"))
+            assertEquals(api, store.option("ws7a4k", "openai", services))
+            assertEquals("v5d4mb", store.read("plan.ws7a4k")?.token)
+            val remote = Connection("wss://rj5h92.example/r6sq5b", "default", "yx7q6k", "/vm4dy8")
+            store.write("st6kw7", remote)
+            assertEquals(remote, store.read("st6kw7"))
+            assertFalse(prefs.all.values.any { "z42jq6" in it.toString() || "v5d4mb" in it.toString() || "yx7q6k" in it.toString() })
+            for (name in listOf("ws7a4k", "option.openai.ws7a4k", "plan.ws7a4k", "st6kw7")) store.write(name, null)
+            assertNull(store.read("ws7a4k"))
         }
     }
 
-    private fun privateDraftsAndDownloads() {
-        val folder=java.nio.file.Files.createTempDirectory(ui.activity.cacheDir.toPath(),"drafts").toFile()
-        try{
-            val record=JSONObject().put("kind","chat").put("bot","f56r4g").put("instructions","v8sd53")
-            val draft=ResumeDraft(record,mapOf("message" to "p94ds5","token" to "c6t5vg","expanded_read" to "true"))
-            ResumeDraft.write(folder,"ub45zr",listOf(draft))
-            val saved=ResumeDraft.read(folder,"ub45zr").single()
-            assertEquals(mapOf("message" to "p94ds5"),saved.values)
-            assertEquals("f56r4g",saved.source.text("bot"))
-            assertTrue(ResumeDraft.read(folder,"q59c4a").isEmpty())
-            val raw=folder.listFiles()!!.single().readText()
-            assertFalse(raw.contains("c6t5vg") || raw.contains("v8sd53") || raw.contains("expanded_read"))
-        }finally{folder.deleteRecursively()}
-        val site="https://a7k4bv.invalid/"
-        assertTrue(sameDownloadOrigin(site,"https://a7k4bv.invalid:443/a"))
-        assertFalse(sameDownloadOrigin(site,"https://a7k4bv.invalid:9443/a"))
-        assertFalse(sameDownloadOrigin(site,"https://q5m38g.invalid/a"))
-    }
-    @Test fun editAndRestore() {
-        privateDraftsAndDownloads()
-        calendarRoundTrip()
-        ready()
-        ui.onNodeWithText("＋ ワークスペース").performScrollTo().performClick()
-        ready()
-        save("name","q8ab5n")
-        tap("add")
-        save("title","吾輩は猫である。")
-        ui.runOnIdle {
-            val model = ViewModelProvider(ui.activity)[Mobile::class.java]
-            val workspace = model.workspace
-            model.workspace = "unfiled"
-            model.refresh()
-            model.workspace = workspace
-            model.refresh()
+    @Test fun settingsAreKeptAndEveryPageOpens() {
+        on { settings() }
+        val pages = ask(screen("settings", "q" to "")).rows("pages").map { it.text("id") }
+        assertEquals(11, pages.size)
+        for (page in pages) {
+            tap("page-nav:$page")
+            capture("settings-$page")
         }
+        on { layers.clear() }
+        on { settings("Appearance") }
+        await("settings")
+        ui.onNodeWithTag("settings").performScrollToNode(hasTestTag("card:Theme") or hasTestTag("setting:Themes"))
+        tap("theme-save")
+        name("f8x2kw")
+        val saved = setting("Themes").rows("choices").single { it.optBoolean("own") }
+        assertEquals("f8x2kw", saved.text("name"))
+        tap("theme-remove:${saved.text("id")}")
+        tap("confirm")
+        assertTrue(setting("Themes").rows("choices").none { it.optBoolean("own") })
+        change("put", "kind" to "settings", "id" to "", "key" to "TextZoom", "value" to "126")
+        ui.activityRule.scenario.recreate()
         ready()
-        capture(1)
-        val app=ui.activity.application
-        val storage=app.getSharedPreferences("profiles",0)
-        val target=storage.getString("current","data")!!
-        val scheduler=app.getSystemService(android.app.job.JobScheduler::class.java)
-        val mobile=ViewModelProvider(ui.activity)[Mobile::class.java]
+        assertEquals("126", setting("TextZoom").text("value"))
+        capture("zoom")
+    }
+
+    private fun open(section: String, tag: String) {
+        on { settings(section) }
+        await("settings")
+        ui.onNodeWithTag("settings").performScrollToNode(hasTestTag(tag))
+    }
+
+    @Test fun theFontsAreUsedInTheirOrder() {
+        val stock = setting("Font").text("stock")
+        val mono = setting("MonoFont").text("stock")
+        open("Look", "font:Font")
+        tap("font:Font")
+        type("フォントを検索", mono)
+        ui.onNodeWithTag("フォントを検索").performImeAction()
+        tap("font:$mono")
+        assertEquals(listOf(stock, mono), setting("Font").strings("fonts"))
+        ui.onNodeWithTag("font-grip:1", useUnmergedTree = true).performTouchInput { swipeUp(centerY, centerY - 1.5f * height) }
+        ready()
+        assertEquals(listOf(mono, stock), setting("Font").strings("fonts"))
+        ui.onNodeWithTag("font-row:0").assertTextContains(mono)
+        assertEquals(Fonts.family(listOf(mono, stock)), Look.family)
+        capture("fonts")
+        tap("dialog-close")
+        ui.onNodeWithTag("font:Font").assertTextContains("$mono, $stock")
+        tap("font:Font")
+        val down = ui.onNodeWithTag("font-row:0").fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == "下へ" }
+        on { down.action() }
+        assertEquals(listOf(stock, mono), setting("Font").strings("fonts"))
+        tap("font-remove:1")
+        assertFalse(setting("Font").optBoolean("changed"))
+        assertEquals(Look.stock, Look.family)
+    }
+
+    @Test fun anAccessKeyKeepsItsNameHoursAndExpiry() {
+        fun kept(kind: String) = ask(native("access", "command" to "list")).rows(kind)
+        open("AccessKeys", "key-add")
+        tap("key-add")
+        type("key-name-input", "x4jm8w")
+        ui.onNodeWithTag("key-name-input").performImeAction()
+        tap("key-hours:weekdays")
+        tap("key-from:all")
+        tap("menu:10:00")
+        tap("key-presets")
+        tap("menu:7 日")
+        capture("key")
+        val key = kept("keys").single()
+        assertEquals("x4jm8w", key.text("name"))
+        assertEquals("weekdays", key.text("hours"))
+        assertEquals(List(5) { listOf(600) } + List(2) { emptyList() }, key.grid("days").map { day -> day.map { it.optInt("from") } })
+        assertEquals(LocalDate.now().plusDays(7).toString(), key.text("expires").take(10))
+        tap("key-hours:per_day")
+        tap("key-day:6")
+        capture("key-days")
+        assertEquals(6, kept("keys").single().grid("days").count { it.isNotEmpty() })
+        tap("key-hours:always")
+        ui.onNodeWithTag("key-state").assertTextEquals("有効")
+        tap("key-back")
+        ui.onNodeWithTag("key:${key.text("id")}").assertTextContains("x4jm8w")
+        on { layers.clear() }
+        val rules = kept("rules").map { it.text("id") }
+        open("McpConnection", "keyless-add")
+        tap("keyless-add")
+        tap("key-read:true")
+        val rule = kept("rules").single { it.text("id") !in rules }
+        assertTrue(rule.optBoolean("read_only"))
+        tap("keyless-back")
+        tap("keyless:${rule.text("id")}")
+        tap("keyless-remove")
+        assertEquals(rules, kept("rules").map { it.text("id") })
+    }
+
+    @Test fun aConnectedCalendarGoesBackToItsWorkspace() {
+        fun place(name: String, read: Boolean) = json("href" to "/$name/", "name" to name, "read" to read)
+        fun calendars() = ask(native("caldav", "command" to "list")).rows("accounts").flatMap { it.rows("calendars") }.associateBy { it.text("name") }
+        val found = json(
+            "base" to "https://az5pk3.example/dav/", "user" to "h4n8wq", "addresses" to emptyList<String>(),
+            "calendars" to listOf(place("c7ge82", false), place("k3vw9r", true)),
+        )
+        val account = ask(native("caldav", "command" to "add", "values" to json("found" to "$found", "chosen" to "[\"/c7ge82/\"]", "name" to "t8mz4q"))).text("added")
+        val own = calendars().getValue("c7ge82").text("workspace")
+        assertTrue(own.isNotEmpty())
+        assertTrue(calendars().getValue("k3vw9r").isNull("workspace"))
+        val id = calendars().getValue("c7ge82").text("id")
+        open("Sync", "caldav")
+        tap("caldav-on:$id")
+        assertTrue(calendars().getValue("c7ge82").isNull("workspace"))
+        assertFalse(shown("caldav-link:$id"))
+        tap("caldav-on:$id")
+        assertEquals(own, calendars().getValue("c7ge82").text("workspace"))
+        capture("caldav")
+        tap("caldav-link:$id")
+        tap("menu:新しいワークスペース")
+        assertFalse(calendars().getValue("c7ge82").text("workspace") in setOf("", own))
+        tap("caldav-remove:$account")
+        tap("confirm")
+        assertTrue(calendars().isEmpty())
+    }
+
+    @Test fun anArtifactKeepsItsTextAndIsShownAsAPage() {
+        tap("メニュー")
+        tap("アーティファクト")
+        tap("add-artifact")
+        tap("menu:Markdown")
+        type("artifact-title", NAMELESS)
+        type("artifact-body", "# $CAT")
+        ui.activityRule.scenario.recreate()
+        ready()
+        tap("dialog-close")
+        val id = ask(screen("artifacts")).rows("rows").single().text("id")
+        capture("artifacts")
+        tap("edit:$id")
+        await("artifact-body")
+        ui.onNodeWithTag("artifact-title").assertTextContains(NAMELESS)
+        ui.onNodeWithTag("artifact-body").assertTextContains("# $CAT")
+        capture("artifact-edit")
+        tap("open-artifact")
+        await("artifact-view")
+        assertEquals(Place("artifact", id), m.window.place)
+        val saved = ask(native("edit", "kind" to "artifact", "id" to id)).obj("values")
+        assertEquals(NAMELESS, saved.text("title"))
+        assertEquals("# $CAT", saved.text("body"))
+        expectPage(CAT)
+        capture("artifact")
+    }
+
+    protected open fun expectPage(text: String) {
+        val found = AtomicInteger()
+        var asked = false
+        until {
+            ui.runOnUiThread {
+                val page = WindowInspector.getGlobalWindowViews().firstNotNullOfOrNull(::pageIn)
+                if (!asked && page?.progress == 100) {
+                    asked = true
+                    page.setFindListener { _, count, complete ->
+                        if (complete && count > 0) found.set(count) else asked = !complete
+                    }
+                    page.findAllAsync(text)
+                }
+            }
+            found.get() > 0
+        }
+    }
+
+    private fun pageIn(view: View): WebView? = when (view) {
+        is WebView -> view
+        is ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { pageIn(view.getChildAt(it)) }
+        else -> null
+    }
+
+    @Test fun aLockedProfileShowsNothingUntilItIsUnlocked() {
+        write(CAT)
+        on { window.go(Place("list", "all")) }
+        type("quick-add", NAMELESS)
+        on {
+            authentication = mine to true
+            verified(true)
+        }
+        assertTrue(m.lockEnabled)
+        ui.onAllNodesWithText(CAT).onFirst().assertExists()
+        on { background() }
+        ui.onNodeWithTag("unlock").assertIsDisplayed()
+        ui.onNodeWithText(CAT).assertDoesNotExist()
+        on {
+            authentication = mine to null
+            verified(false)
+        }
+        ui.onNodeWithTag("unlock").assertIsDisplayed()
+        on {
+            authentication = mine to null
+            verified(true)
+        }
+        ui.onAllNodesWithText(CAT).onFirst().assertExists()
+        ui.onNodeWithTag("quick-add").assertTextContains(NAMELESS)
+        on { settings("Security") }
+        tap("lock-now")
+        ui.onNodeWithTag("unlock").assertIsDisplayed()
+        on {
+            authentication = mine to false
+            verified(true)
+        }
+        assertFalse(m.lockEnabled)
+        ui.onNodeWithTag("unlock").assertDoesNotExist()
+    }
+
+    @Test fun dueTasksHaveAlarmsWhileTheyAreOn() {
+        val alarms = app.getSharedPreferences("alerts", 0)
+        val task = write(CAT)
+        change("date", "id" to task, "field" to "due", "value" to "${LocalDate.now().plusDays(3)} 13:25")
+        on { schedule(true) }
+        assertTrue(alarms.getStringSet(mine, emptySet())!!.single().startsWith("$mine.$task"))
+        val at = JSONObject(alarms.getString("times.$mine", "{}")!!).let { it.getLong(it.keys().next()) }
+        assertEquals(LocalDate.now().plusDays(3).atTime(13, 25).atZone(ZoneId.systemDefault()).toEpochSecond(), at)
+        on { schedule(false) }
+        assertTrue(alarms.getStringSet(mine, emptySet())!!.isEmpty())
+    }
+
+    @Test fun theHttpServerAnswersWithItsKeyAndStops() {
+        write(CAT)
+        val made = ask(native("access", "command" to "issue"))
+        ask(native("access", "command" to "read_only", "id" to made.text("made"), "values" to json("value" to "true")))
+        val key = made.text("secret")
+        on { settings("McpConnection") }
+        tap("http-start")
+        await("http-stop")
+        val url = URI(ask(native("mcp", "command" to "status")).text("url"))
+        val reply = post(url, key)
+        assertTrue(reply, CAT in reply)
+        assertFalse(CAT in post(url, "p4wz8c"))
+        capture("http")
+        tap("http-stop")
+        await("http-start")
+        assertTrue(runCatching { post(url, key) }.isFailure)
+    }
+
+    @Test fun aLockedScreenAnswersOnlyTheKeysAllowedWhileLocked() {
+        write(CAT)
+        val (shut, open) = List(2) { ask(native("access", "command" to "issue")) }
+        ask(native("access", "command" to "while_locked", "id" to open.text("made"), "values" to json("value" to "true")))
+        on { settings("McpConnection") }
+        tap("http-start")
+        await("http-stop")
+        val url = URI(ask(native("mcp", "command" to "status")).text("url"))
+        assertTrue(CAT in post(url, shut.text("secret")))
+        on { lock() }
+        assertFalse(CAT in post(url, shut.text("secret")))
+        assertTrue(CAT in post(url, open.text("secret")))
+        on {
+            authentication = mine to null
+            verified(true)
+        }
+        assertTrue(CAT in post(url, shut.text("secret")))
+        Main.stopHttp()
+    }
+
+    private fun post(url: URI, key: String): String = Socket(url.host, url.port).use { socket ->
+        val body = json("jsonrpc" to "2.0", "id" to 1, "method" to "tools/call", "params" to json("name" to "list_tasks", "arguments" to JSONObject())).toString()
+        val head = listOf(
+            "POST ${url.path} HTTP/1.1", "Host: ${url.host}:${url.port}", "Authorization: Bearer $key", "Content-Type: application/json",
+            "Accept: application/json, text/event-stream", "Content-Length: ${body.length}", "Connection: close",
+        )
+        socket.soTimeout = 10_000
+        socket.outputStream.write((head.joinToString("\r\n") + "\r\n\r\n" + body).toByteArray())
+        socket.outputStream.flush()
+        socket.inputStream.bufferedReader().readText()
+    }
+
+    @Test fun everyPlaceAndDialogOpens() {
+        val task = write(CAT)
+        write(NAMELESS)
+        change("status", "id" to task, "status" to "in_process")
+        change("comment", "id" to task, "body" to NAMELESS)
+        for (value in listOf("light", "dark")) {
+            change("theme", "value" to value)
+            val mark = if (value == "dark") "dark-" else ""
+            for (kind in listOf("home", "browser", "timer", "pomodoro")) {
+                on { window.go(Place(kind)) }
+                capture(mark + kind)
+            }
+            on { window.go(Place("list", "all")) }
+            capture("${mark}tasks")
+            on { window.task = task }
+            capture("${mark}detail")
+            for ((name, open) in listOf<Pair<String, Mobile.() -> Unit>>(
+                "notices" to { notices() }, "stats" to { stats("all") }, "history" to { history(task) }, "profiles" to { profileMenu(Rect(500f, 40f, 700f, 90f)) },
+            )) {
+                on(open)
+                capture(mark + name)
+                on { layers.clear() }
+            }
+        }
+    }
+
+    @Test fun aShellCommandRunsAfterItIsApproved() {
+        on { window.go(Place("terminal")) }
+        type("terminal-input", "sh printf 'q2sg9v' | tr a-z A-Z")
+        tap("terminal-run")
+        tap("confirm")
+        until { !m.window.terminal.pane.busy }
+        assertTrue("Q2SG9V" in m.window.terminal.pane.output)
+        capture("shell")
+        assertEquals("X84JMW", ask(native("shell", "line" to "tr a-z A-Z", "input" to "x84jmw")).text("output"))
+    }
+
+    @Test fun workInTheBackgroundStartsAndStops() {
+        val scheduler = app.getSystemService(JobScheduler::class.java)
+        ready()
+        prefs.edit().putBoolean("background.$mine", true).remove("last.$mine.tick").commit()
         runBlocking {
-            val catalog=mobile.send(native("plugin").put("command","list"))
-            val pkg=catalog.rows("packages").first()
-            val details=org.json.JSONObject().put("id",pkg.text("id"))
-            mobile.send(native("plugin").put("command","enable").put("values",details))
-            val task=catalog.rows("task").first{it.text("name")=="吾輩は猫である。"}
-            val form=mobile.send(native("edit").put("kind","task").put("id",task.text("id")))
-            assertEquals("copy",form.rows("plugins").first().rows("actions").first().text("id"))
-            assertTrue(mobile.send(native("console").put("line","tools")).text("output").contains("task-markdown__checklist"))
-            mobile.send(native("plugin").put("command","disable").put("values",details))
-            val bytes=InstrumentationRegistry.getInstrumentation().context.assets.open("pipe.b64").use{it.readBytes()}
-            val temp=java.io.File.createTempFile("v7u9be",".wasm",app.cacheDir)
-            temp.writeBytes(android.util.Base64.decode(bytes,android.util.Base64.DEFAULT))
-            val list=mobile.send(native("program").put("command","install").put("name","t9df2x").put("path",temp.path))
-            temp.delete()
-            val pipe=mobile.send(native("console").put("line","tasks | grep 吾輩 | run t9df2x k8q4bw")).text("output")
-            assertTrue(pipe.startsWith("k8q4bw") && pipe.contains("吾輩"))
-            val hash=list.rows("items").first{it.text("id")=="t9df2x"}.text("hash")
-            mobile.send(native("program").put("command","remove").put("name","t9df2x").put("path",hash))
-            val testTask=mobile.send(native("console").put("line","add 吾輩"))
-            val issueArgs=org.json.JSONObject().put("task_id",testTask.text("created"))
-            val issued=mobile.send(native("console").put("line","issue_ticket "+issueArgs))
-            val token=org.json.JSONObject(issued.text("output")).getString("ticket")
-            val ticketCheck=mobile.send(native("ticket").put("secret",token))
-            assertEquals("吾輩",ticketCheck.text("title"))
-            val ticketDone=mobile.send(native("ticket").put("secret",token).put("expected",ticketCheck.text("stamp")).put("body","名前はまだ無い。"))
-            assertTrue(ticketDone.text("id").isNotEmpty())
-            val cmd=mobile.send(native("shell").put("line","printf 'q2sg9v' | tr a-z A-Z"))
-            assertEquals("Q2SG9V",cmd.text("output"))
-            val stdin=mobile.send(native("shell").put("line","tr a-z A-Z").put("input","x84jmw"))
-            assertEquals("X84JMW",stdin.text("output"))
-            withContext(Dispatchers.Main){
-                storage.edit().putBoolean("background.$target",true).remove("last.$target.tick").apply()
+            withContext(Dispatchers.Main) {
                 assertTrue(BackgroundWork.schedule(app))
                 assertNotNull(scheduler.getPendingJob(BackgroundWork.id))
                 assertTrue(BackgroundWork.perform(app))
-                assertTrue(storage.getLong("last.$target.tick",0)>0)
-                assertTrue(BackgroundWork.history(app,target).any {it.contains("定時・繰り返し")})
-                assertTrue(BackgroundWork.begin(target))
-                try {assertFalse(BackgroundWork.perform(app,manual=true))} finally {BackgroundWork.finish(target)}
-                val service=android.content.Intent(app,ActiveWork::class.java)
+                assertTrue(prefs.getLong("last.$mine.tick", 0) > 0)
+                assertTrue(BackgroundWork.history(app, mine).any { it.name == "定時・繰り返し" && it.ok })
+                assertTrue(BackgroundWork.begin(mine))
+                try { assertFalse(BackgroundWork.perform(app, manual = true)) } finally { BackgroundWork.finish(mine) }
+                val service = Intent(app, ActiveWork::class.java)
                 app.startForegroundService(service)
-                withTimeout(10_000){while(!BackgroundWork.active)delay(50)}
+                withTimeout(WAIT) { while (!BackgroundWork.active) delay(50) }
                 app.startService(service.setAction("stop"))
-                withTimeout(10_000){while(BackgroundWork.active)delay(50)}
-                storage.edit().putBoolean("background.$target",false).apply()
+                withTimeout(WAIT) { while (BackgroundWork.active) delay(50) }
+                prefs.edit().putBoolean("background.$mine", false).commit()
                 assertTrue(BackgroundWork.schedule(app))
                 assertNull(scheduler.getPendingJob(BackgroundWork.id))
             }
         }
-        ui.runOnIdle {
-            storage.edit().putBoolean("resume.$target",true).apply()
-            mobile.windows[0]=mobile.windows[0].copy(name="吾輩",back=listOf(Location("more")))
-            mobile.query="吾輩"
-            mobile.windows[0].terminal.panes[0].input="tasks"
-            mobile.selectWindow(0,true)
-            assertTrue(mobile.windows[mobile.active].terminal.panes[0].input.isEmpty())
-            assertEquals("tasks",mobile.windows[0].terminal.panes[0].input)
-            assertFalse(mobile.windows[0].toRecord().toString().contains("\"input\""))
-        }
-        ready()
-        ui.runOnIdle {
-            mobile.query="名前"
-            mobile.reorderWindow(mobile.active,0)
-            val restored=Mobile(app,worker=true)
-            restored.restoreWindows()
-            assertEquals(2,restored.windows.size)
-            assertEquals(0,restored.active)
-            assertEquals("名前",restored.query)
-            assertEquals("吾輩",restored.windows[1].query)
-            assertEquals(listOf(Location("more")),restored.windows[0].back)
-            mobile.closeWindow(0)
-        }
-        ready()
-        ui.runOnIdle {
-            assertEquals("吾輩",mobile.query)
-            mobile.windows[0]=WorkWindow()
-            mobile.query=""
-            mobile.refresh()
-        }
-        ready()
-        tap("complete")
-        ui.activityRule.scenario.recreate()
-        ready()
-        ui.onNodeWithTag("complete").assertIsOn()
-        tap("bots")
-        tap("add")
-        ui.onNodeWithTag("input-instructions").performTextInput("名前はまだ無い。")
-        save("name","h6zm9r")
-        capture(2)
-        runBlocking {
-            val id=mobile.home.rows("bots").first {it.text("name")=="h6zm9r"}.text("id")
-            val original=mobile.send(native("edit").put("kind","bot").put("id",id)).getJSONObject("values")
-            val next=JSONObject(original.toString()).put("background","image:dusk sparkle:#ffeecc,shape=star,count=18")
-            mobile.send(native("save").put("kind","bot").put("id",id).put("original",original).put("values",next))
-            val layers=mobile.send(native("conversation").put("bot",id)).getJSONObject("look").rows("layers")
-            assertEquals("image",layers.first().text("kind"))
-            assertEquals("star",layers.last().text("shape"))
-            val acp=InstrumentationRegistry.getInstrumentation().context.assets.open("acp.b64").use{it.readBytes()}
-            val wasm=java.io.File.createTempFile("q7rj3v",".wasm",app.cacheDir)
-            wasm.writeBytes(android.util.Base64.decode(acp,android.util.Base64.DEFAULT))
-            val agent=mobile.send(native("program").put("command","install").put("name","b3qc8w").put("path",wasm.path))
-            wasm.delete()
-            val digest=agent.rows("items").first{it.text("id")=="b3qc8w"}.text("hash")
-            val local=Connection(localAgent+"b3qc8w/"+digest,"default")
-            val remote=Connection("wss://rj5h92.example/r6sq5b","default","yx7q6k","/vm4dy8")
-            mobile.connections.write("st6kw7",remote)
-            assertEquals(remote,mobile.connections.read("st6kw7"))
-            mobile.connections.write("st6kw7",local)
-            assertEquals(local,mobile.connections.read("st6kw7"))
-            mobile.connections.write("st6kw7",null)
-            val info=mobile.send(native("acp").put("values",local.json()))
-            assertEquals(listOf("xn3v7k"),info.strings("models"))
-            val start=mobile.send(native("conversation").put("bot",id))
-            val agents=start.rows("fields").first{it.text("id")=="acpAgent"}.rows("choices")
-            assertTrue(agents.any { it.text("id")==local.endpoint })
-            val question=local.json().put("message","名前はまだ無い。").put("include","true").put("acpAgent",local.endpoint)
-            val answer=mobile.send(native("ask").put("original",start).put("values",question))
-            assertEquals("吾輩は猫である。",answer.rows("history").last().text("t"))
-            assertEquals(local.endpoint,answer.getJSONObject("values").text("acpAgent"))
-            assertEquals("コンテキスト 73 / 8192 トークン",answer.text("acpUsage"))
-            mobile.send(native("program").put("command","remove").put("name","b3qc8w").put("path",digest))
-        }
-        ui.onAllNodesWithText("新しい会話").onFirst().performClick()
-        ready()
-        ui.runOnIdle {
-            assertEquals("false",mobile.editorValues["propose"])
-            assertEquals("false",mobile.editorValues["tools"])
-            assertTrue(mobile.form!!.rows("fields").any { it.text("id")=="propose" && it.text("input")=="toggle" })
-        }
-        ui.onNodeWithText("送信").assertExists()
-        ui.onNodeWithTag("chat-message").assertExists()
-        ui.onNodeWithText("今回だけタスクとプラグインの読み取りを許可").assertDoesNotExist()
-        ui.onNodeWithTag("chat-history").performClick()
-        ui.onNodeWithText("検索").assertExists()
-        ui.onNodeWithTag("chat-history").performClick()
-        ui.onNodeWithContentDescription("今回の送信設定").performClick()
-        ui.onNodeWithText("今回だけタスクとプラグインの読み取りを許可").performScrollTo().assertExists()
-        ui.onNodeWithText("完了").performClick()
-        ui.onNodeWithText("閉じる").performClick()
-        ready()
-        tap("sync")
-        ui.onNodeWithText("ワークスペースとタスク").performClick()
-        ui.onNodeWithText("bot のみ").performClick()
-        tap("sync")
-        ui.onNodeWithText("bot のみ").assertExists()
-        ui.onNodeWithTag("add").assertDoesNotExist()
-        capture(3)
-        tap("more")
-        capture(4)
-        tap("settings")
-        capture(5)
-        val model=ViewModelProvider(ui.activity)[Mobile::class.java]
-        val categories=model.form!!.rows("pages")
-        assertEquals(11,categories.size)
-        assertEquals(34,categories.sumOf {it.rows("sections").size})
-        fun openSetting(id:String) {
-            ui.onNodeWithTag("settings-list").performScrollToNode(hasTestTag("setting-"+id))
-            tap("setting-"+id)
-        }
-        fun openThemes() {
-            openSetting("Appearance")
-            openSetting("Theme")
-        }
-        openSetting("Appearance")
-        openSetting("Look")
-        capture(8)
-        ui.onNodeWithText("フォント").performClick()
-        ui.waitUntil(15000) { ui.onAllNodesWithText("あいうえお  AaBb  012345").fetchSemanticsNodes().isNotEmpty() }
-        capture(9)
-        ui.onNodeWithText("閉じる").performClick()
-        ui.onNodeWithText("アクセント").performScrollTo().performClick()
-        ui.onNodeWithTag("brightness").performSemanticsAction(SemanticsActions.SetProgress) { it(0.54f) }
-        capture(10)
-        ui.onNodeWithText("選択").performClick()
-        ui.runOnIdle {
-            val picked=model.editorValues["Accent"].orEmpty()
-            assertTrue(picked.matches(Regex("#[0-9A-F]{6}")))
-            val color=android.graphics.Color.parseColor(picked)
-            val expected=android.graphics.Color.HSVToColor(floatArrayOf(0f,0f,0.54f))
-            assertEquals(android.graphics.Color.red(expected),maxOf(android.graphics.Color.red(color),android.graphics.Color.green(color),android.graphics.Color.blue(color)))
-        }
-        ui.onNodeWithText("戻る").performClick()
-        openSetting("Display")
-        ui.onNodeWithTag("numeric-input").performTextReplacement("126")
-        ui.runOnIdle {assertEquals("126",model.editorValues["TextZoom"])}
-        ui.onNodeWithTag("numeric-input").performTextReplacement("8r7")
-        ui.runOnIdle {assertEquals("126",model.editorValues["TextZoom"])}
-        ui.onNodeWithText("戻る").performClick()
-        ui.onNodeWithText("保存").performClick()
-        ready()
-        tap("settings")
-        ui.runOnIdle {
-            assertEquals("126",model.editorValues["TextZoom"])
-            assertTrue(model.editorValues["Accent"].orEmpty().matches(Regex("#[0-9a-fA-F]{6}")))
-            model.editorValues["TextZoom"]="100"
-            model.editorValues["Accent"]=""
-        }
-        openThemes()
-        ui.runOnIdle { model.editorValues["presetName"]="f8x2kw" }
-        ui.onNodeWithText("保存").performClick()
-        ready()
-        tap("settings")
-        openThemes()
-        ui.onNodeWithText("保存したテーマを管理").performScrollTo().performClick()
-        ui.onNodeWithText("削除する").performScrollTo().performClick()
-        ui.onNodeWithText("削除を取り消す").performScrollTo().performClick()
-        ui.runOnIdle {
-            assertFalse(model.editorValues.containsKey("remove.saved-0"))
-            model.editorValues["rename.saved-0"]="pv73tq"
-        }
-        ui.onNodeWithText("保存").performClick()
-        ready()
-        tap("settings")
-        openThemes()
-        ui.onNodeWithText("保存したテーマを管理").performScrollTo().performClick()
-        ui.onNodeWithText("削除する").performScrollTo().performClick()
-        ui.onNodeWithText("保存時に削除　pv73tq").assertExists()
-        ui.onNodeWithText("保存").performClick()
-        ui.onNodeWithText("削除して保存").performClick()
-        ready()
-        tap("settings")
-        ui.runOnIdle {assertEquals("[]",model.editorValues["savedThemes"])}
-        openSetting("Ai")
-        openSetting("AiBots")
-        ui.onNodeWithText("bot を追加・編集・会話").assertExists()
-        ui.onNodeWithText("戻る").performClick()
-        ready()
-        ui.onNodeWithTag("ai-service-picker").assertExists()
-        fun selectService(name:String) {
-            ui.onNodeWithTag("ai-service-picker").performScrollTo().performClick()
-            ui.onNodeWithTag("choice-query").performTextInput(name)
-            ui.onNode(hasAnyAncestor(hasTestTag("choice-list")) and hasText(name)).performClick()
-        }
-        val services=model.form!!.rows("services")
-        val standard=services.first{it.text("id")=="openai"}
-        val planRow=services.first{it.text("id")=="chatgpt"}
-        ui.runOnIdle {
-            val profile="ws7a4k"
-            val store=model.connections
-            val api=Connection.make(standard).copy(token="z42jq6")
-            store.saveChoice(profile,services,null,api)
-            val plan=store.choice(profile,services,api,planRow)
-            assertTrue(plan.plan && plan.token.isEmpty() && plan.model.isNotEmpty())
-            assertTrue(runCatching{store.saveChoice(profile,services,api,plan)}.isFailure)
-            assertEquals(api,store.read(profile))
-            store.savePlan(profile,JSONObject().put("secret","v5d4mb"))
-            store.saveChoice(profile,services,api,plan)
-            assertEquals(plan,store.read(profile))
-            assertEquals(api,store.choice(profile,services,plan,standard))
-            assertEquals("v5d4mb",store.read("plan.$profile")?.token)
-            assertEquals("モデルを一覧から選択するか、モデル名を入力してください",runCatching{plan.copy(model="").validate()}.exceptionOrNull()?.message)
-            assertTrue(modelGroups(planRow.rows("models"),plan.model.uppercase()).containsKey("おすすめ"))
-            listOf(profile,"option.openai.$profile","plan.$profile").forEach{store.write(it,null)}
-        }
-        ui.onNodeWithText("API キー").assertExists()
-        ui.onNodeWithTag("ai-service-picker").performScrollTo().performClick()
-        ui.onNodeWithTag("choice-query").performTextInput("ChatGPT")
-        ui.onNodeWithText("サブスク").assertExists()
-        ui.onNode(hasAnyAncestor(hasTestTag("choice-list")) and hasText("API")).assertExists()
-        ui.onNode(hasAnyAncestor(hasTestTag("choice-list")) and hasText(standard.text("name"))).assertExists()
-        ui.onNode(hasAnyAncestor(hasTestTag("choice-list")) and hasText(planRow.text("name"))).performClick()
-        ui.onNodeWithText("ChatGPT にサインイン").assertExists()
-        ui.onNodeWithText("API キー").assertDoesNotExist()
-        ui.onNodeWithTag("ai-model-picker").performScrollTo().performClick()
-        ui.onNodeWithText("おすすめ").assertExists()
-        val second=planRow.rows("models")[1]
-        ui.onNodeWithTag("choice-query").performTextInput(second.text("id").uppercase())
-        ui.onNodeWithText(second.text("name")).performClick()
-        ui.onNodeWithTag("ai-model-picker").assertTextContains(second.text("name"))
-        selectService("ACP・端末内")
-        ui.onNodeWithText("選択・追加").assertExists()
-        ui.onNodeWithText("API キー").assertDoesNotExist()
-        selectService("ACP・WebSocket")
-        ui.onNodeWithText("サーバーの WSS URL").assertExists()
-        selectService(standard.text("name"))
-        ui.onNodeWithText("API キー").assertExists()
-        ui.onNodeWithText("戻る").performClick()
-        ready()
-        openSetting("Security")
-        openSetting("Lock")
-        ui.onNodeWithText("今すぐロック").performScrollTo().assertIsNotEnabled()
-        ui.onNodeWithText("保存").performClick()
-        ready()
-        ui.onNodeWithText("統計").performClick()
-        ready()
-        ui.onNodeWithText("閉じる").performClick()
-        ready()
-        ui.onNodeWithText("アーティファクト").performScrollTo().performClick()
-        ready()
-        ui.onNodeWithText("アーティファクトを追加").performClick()
-        ready()
-        ui.onNodeWithTag("input-title").performTextInput("名前はまだ無い。")
-        ui.onNodeWithTag("input-body").performScrollTo().performTextInput("# 吾輩は猫である。")
-        ready()
-        ui.activityRule.scenario.recreate()
-        ready()
-        ui.onNodeWithTag("input-title").assertTextContains("名前はまだ無い。")
-        ui.onNodeWithTag("input-body").performScrollTo().assertTextContains("# 吾輩は猫である。")
-        ui.onNodeWithText("後で続ける").performClick()
-        ready()
-        val folder=ui.activity.application.noBackupFilesDir
-        val draft=ResumeDraft.read(folder,model.profile).single()
-        assertEquals("名前はまだ無い。",draft.values["title"])
-        assertEquals("# 吾輩は猫である。",draft.values["body"])
-        assertTrue(ResumeDraft.read(folder,"68hr7f").isEmpty())
-        ui.onNodeWithText("再開 · ",substring=true).performClick()
-        ready()
-        ui.onNodeWithTag("input-title").assertTextContains("名前はまだ無い。")
-        ui.onNodeWithTag("input-body").performScrollTo().assertTextContains("# 吾輩は猫である。")
-        ui.onNodeWithText("保存").performClick()
-        ready()
-        assertTrue(ResumeDraft.read(folder,model.profile).isEmpty())
-        ui.onNodeWithText("名前はまだ無い。").performClick()
-        ready()
-        capture(6)
-        ui.onNodeWithTag("preview").assertIsDisplayed().assertIsEnabled().performClick()
-        ready()
-        ui.runOnIdle {
-            val model = ViewModelProvider(ui.activity)[Mobile::class.java]
-            assertTrue(model.preview?.text("html")?.contains("<h1>吾輩は猫である。</h1>")==true)
-        }
-        ui.onNodeWithText("プレビューを閉じる").assertExists()
+    }
+
+    @Test fun calendarEventsAreWrittenReadAndChanged() {
+        val resolver = app.contentResolver
+        val account = UUID.randomUUID().toString()
+        val uri = Calendars.CONTENT_URI.buildUpon()
+            .appendQueryParameter(CalendarContract.CALLER_IS_SYNCADAPTER, "true")
+            .appendQueryParameter(Calendars.ACCOUNT_NAME, account)
+            .appendQueryParameter(Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL)
+            .build()
+        val calendar = resolver.insert(uri, ContentValues().apply {
+            put(Calendars.ACCOUNT_NAME, account)
+            put(Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL)
+            put(Calendars.OWNER_ACCOUNT, account)
+            put(Calendars.NAME, account)
+            put(Calendars.CALENDAR_DISPLAY_NAME, account)
+            put(Calendars.CALENDAR_COLOR, 0xff487ab1.toInt())
+            put(Calendars.CALENDAR_ACCESS_LEVEL, Calendars.CAL_ACCESS_OWNER)
+            put(Calendars.CALENDAR_TIME_ZONE, ZoneId.systemDefault().id)
+            put(Calendars.VISIBLE, 1)
+            put(Calendars.SYNC_EVENTS, 1)
+        })!!.lastPathSegment!!
         try {
-            expectPreview("名前はまだ無い。","吾輩は猫である。")
-            val automation=InstrumentationRegistry.getInstrumentation().uiAutomation
-            ui.waitUntil(10000) {
-                val screen=automation.takeScreenshot()
-                val shot=screen.copy(Bitmap.Config.ARGB_8888,false)
-                screen.recycle()
-                try {
-                    fun hasText(top: Int, bottom: Int): Boolean {
-                        val colors=HashSet<Int>()
-                        for (y in top until bottom step 2) {
-                            for (x in shot.width/10 until shot.width*9/10 step 2) colors.add(shot.getPixel(x,y))
-                        }
-                        return colors.size>8
-                    }
-                    hasText(shot.height/16,shot.height/6) && hasText(shot.height/5,shot.height*2/3)
-                } finally {
-                    shot.recycle()
-                }
-            }
+            val day = LocalDate.now().plusDays(33).toString()
+            val task = json("id" to "p6u4l1", "title" to CAT, "due" to day, "description" to NAMELESS)
+            val event = writeEvent(resolver, calendar, task, null, true)
+            assertTrue(events(resolver, calendar, days = 30).isEmpty())
+            val row = events(resolver, calendar, days = 90, alerts = true).single()
+            assertEquals(event, row.text("id"))
+            assertEquals(day, row.text("due"))
+            assertFalse(CalendarChange(row, task, false, false).open)
+            val timed = task.with("due" to "$day 13:25")
+            assertEquals("期限", CalendarChange(timed, row, false, true).diff)
+            assertEquals(event, writeEvent(resolver, calendar, timed, row, true))
+            val updated = events(resolver, calendar, days = 365, alerts = true).single()
+            assertEquals("$day 13:25", updated.text("due"))
+            assertEquals(3_600_000L, updated.getLong("duration"))
+            resolver.insert(Events.CONTENT_URI, ContentValues().apply {
+                put(Events.CALENDAR_ID, calendar.toLong())
+                put(Events.TITLE, "vu75bp")
+                put(Events.DTSTART, updated.getLong("start"))
+                put(Events.EVENT_TIMEZONE, ZoneId.systemDefault().id)
+                put(Events.DURATION, "PT1H")
+                put(Events.RRULE, "FREQ=DAILY;COUNT=2")
+            })!!
+            assertEquals(1, events(resolver, calendar).size)
+            val turns = events(resolver, calendar, recurring = true).filter { it.text("id").startsWith("occurrence.") }
+            assertEquals(2, turns.size)
+            assertEquals(turns.first().toString(), events(resolver, calendar, turns.first().text("id"), recurring = true).single().toString())
+            val reminders = CalendarContract.Reminders.CONTENT_URI
+            assertEquals(1, resolver.query(reminders, arrayOf(CalendarContract.Reminders._ID), "event_id=?", arrayOf(event), null)!!.use { it.count })
         } finally {
-            capture(7)
+            resolver.delete(uri, "_id=? AND account_name=?", arrayOf(calendar, account))
         }
-        ui.onNodeWithText("プレビューを閉じる").performClick()
-        ready()
-        ui.onNodeWithText("閉じる").performClick()
-        ready()
-        ui.onNodeWithContentDescription("戻る").performClick()
-        ready()
-        tap("tasks")
-        ui.onNodeWithTag("complete").assertIsOn()
-        ui.runOnIdle {
-            assertEquals("",model.error)
-            model.selectWindow()
-        }
-        ready()
-        ui.runOnIdle {
-            assertEquals(2,model.windows.size)
-            assertEquals("",model.workspace)
-            model.selectWindow(0)
-        }
-        ready()
-        ui.runOnIdle {
-            assertTrue(model.workspace.isNotEmpty())
-            val config=Connection(model="78m3bwh",token="3k9xb64")
-            model.connections.write("f71am6",config)
-            assertEquals(config,model.connections.read("f71am6"))
-            assertNull(model.connections.read("y7q352"))
-            model.connections.write("f71am6",null)
-            model.authentication=model.profile to true
-            model.verified(true)
-            model.background()
-        }
-        ready()
-        ui.onNodeWithTag("unlock").assertExists()
-        ui.onNodeWithTag("complete").assertDoesNotExist()
-        ui.runOnIdle {
-            model.authentication=model.profile to false
-            model.verified(true)
-        }
-        ready()
-        ui.onNodeWithTag("complete").assertIsOn()
-        ui.onNodeWithContentDescription("プロファイル").performClick()
-        ui.onNodeWithText("画面ロックを設定").performClick()
-        ready()
-        ui.onNodeWithText("今すぐロック").performScrollTo().assertIsNotEnabled()
-        ui.onNodeWithText("保存").performClick()
-        ready()
-        tap("add")
-        ui.onNodeWithTag("input-title").performTextInput("名前はまだ無い。")
-        ui.runOnIdle {
-            model.authentication=model.profile to true
-            model.verified(true)
-            model.background()
-        }
-        ready()
-        ui.onNodeWithTag("input-title").assertDoesNotExist()
-        ui.onNodeWithTag("unlock").assertIsDisplayed()
-        ui.runOnIdle {
-            model.authentication=model.profile to false
-            model.verified(true)
-        }
-        ready()
-        ui.onNodeWithTag("input-title").assertTextContains("名前はまだ無い。")
     }
 }

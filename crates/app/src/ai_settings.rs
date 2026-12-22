@@ -975,7 +975,7 @@ impl AiSettings {
         crate::ai_pick::model_groups(self.pick.read(cx), &query)
     }
 
-    pub fn control(&self, row_kind: AiRow, cx: &mut Context<Self>) -> AnyElement {
+    pub fn control(&self, row_kind: AiRow, narrow: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let session = if row_kind.follows_place() {
             self.pick.read(cx)
@@ -1382,7 +1382,8 @@ impl AiSettings {
                 .collect();
                 col()
                     .flex_1()
-                    .min_w(CONTROL_WIDTH)
+                    .when(narrow, |d| d.w(CONTROL_WIDTH).max_w_full())
+                    .when(!narrow, |d| d.min_w(CONTROL_WIDTH))
                     .gap_1()
                     .child(
                         row()
@@ -1569,11 +1570,7 @@ impl AiSettings {
                 let current = session.watch.minutes;
                 let mut minutes_row = row().gap_1().flex_wrap().justify_end();
                 for minutes in WATCH_MINUTES {
-                    let text = if minutes < 60 {
-                        format!("{minutes} 分")
-                    } else {
-                        format!("{} 時間", minutes / 60)
-                    };
+                    let text = malakt_core::prefs::watch_label(minutes);
                     minutes_row = minutes_row.child(
                         chip(
                             ("ai-watch-minutes", minutes as usize),
@@ -1841,7 +1838,7 @@ impl AiSettings {
         )
     }
 
-    pub fn render_all(&self, cx: &mut Context<Self>) -> Div {
+    pub fn render_all(&self, narrow: bool, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let mut all = col().gap_4();
         for group in AiGroup::ALL {
@@ -1851,13 +1848,14 @@ impl AiSettings {
                 .collect();
             let mut card = crate::render::setting_card(cx);
             for (ix, row_kind) in rows.into_iter().enumerate() {
-                let control = self.control(row_kind, cx);
+                let control = self.control(row_kind, narrow, cx);
                 card = card.child(crate::render::setting_line(
                     row_kind.name(),
                     row_kind.note(),
                     control,
                     row_kind.wide(),
                     ix == 0,
+                    narrow,
                     &theme,
                 ));
             }
@@ -1881,7 +1879,8 @@ impl AiSettings {
 impl Render for AiSettings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_inputs(window, cx);
-        self.render_all(cx)
+        let narrow = window.viewport_size().width < crate::render::NARROW;
+        self.render_all(narrow, cx)
             .id("ai-settings-body")
             .track_focus(&self.focus)
     }
@@ -1945,7 +1944,14 @@ fn profile_choice(
         });
     row()
         .gap_1()
-        .child(div().w(CONTROL_WIDTH).flex().justify_end().child(menu))
+        .child(
+            div()
+                .w(CONTROL_WIDTH)
+                .min_w_0()
+                .flex()
+                .justify_end()
+                .child(menu),
+        )
         .child(feel::gloss_when(
             chosen.is_some(),
             button(SharedString::from(format!("{id}-reset")))

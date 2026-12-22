@@ -688,3 +688,51 @@ fn tasks_of_read_only_calendars_are_read_only() {
     assert!(!ids.contains(&inbox.id));
     assert_eq!(ids.len(), 2);
 }
+
+#[test]
+fn chosen_calendars_get_workspaces_under_one_named_after_the_account() {
+    let mut s = Store::open_in_memory().unwrap();
+    let found = ["w6hq2n", "m9sk4c"].map(|name| Found {
+        href: format!("/{name}/"),
+        name: name.into(),
+        read_only: false,
+    });
+    let url = "https://dav.ij8nrifm.example/dav/";
+    let account = s
+        .add_caldav_account(url, "me", "b3xv7t", &[], &found)
+        .unwrap();
+    let hrefs = vec![found[1].href.clone()];
+    assert_eq!(s.place_caldav_calendars(&account, &hrefs).unwrap(), 1);
+    let names = |s: &Store| {
+        let workspaces = s.workspaces().unwrap();
+        let mut paths: Vec<String> = crate::view::workspace_paths(&workspaces)
+            .into_values()
+            .collect();
+        paths.sort();
+        paths
+    };
+    assert_eq!(names(&s), ["b3xv7t", "b3xv7t / m9sk4c"]);
+
+    let calendars = s.caldav_calendars(&account.id).unwrap();
+    let place = |s: &Store, name: &str| {
+        let calendars = s.caldav_calendars(&account.id).unwrap();
+        calendars
+            .into_iter()
+            .find(|c| c.name == name)
+            .unwrap()
+            .workspace_id
+    };
+    let own = |name: &str| calendars.iter().find(|c| c.name == name).unwrap();
+    s.link_caldav_to_own(&account, own("w6hq2n"), false)
+        .unwrap();
+    assert_eq!(names(&s), ["b3xv7t", "b3xv7t / m9sk4c", "b3xv7t / w6hq2n"]);
+
+    let before = place(&s, "m9sk4c");
+    s.link_caldav_calendar(&own("m9sk4c").id, None).unwrap();
+    s.link_caldav_to_own(&account, own("m9sk4c"), true).unwrap();
+    assert_eq!(place(&s, "m9sk4c"), before);
+    s.link_caldav_to_own(&account, own("m9sk4c"), false)
+        .unwrap();
+    assert_ne!(place(&s, "m9sk4c"), before);
+    assert_eq!(names(&s).len(), 4);
+}

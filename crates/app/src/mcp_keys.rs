@@ -7,8 +7,7 @@ use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use malakt_core::access::{
-    self, AccessKey, Expiry, HoursMode, KeyPatch, Window as Hours, NEW_KEY_NAME, STANDARD_HOURS,
-    WEEKDAYS,
+    self, AccessKey, Expiry, HoursMode, KeyPatch, Window as Hours, NEW_KEY_NAME, WEEKDAYS,
 };
 use malakt_core::{view, Id};
 
@@ -17,11 +16,13 @@ use crate::feel::{self, Lit};
 use crate::fonts::MonoFont;
 use crate::mcp_http::{self, PortMode};
 use crate::press::button;
-use crate::render::{app_icon, col, px, row, Framed};
+use crate::render::{app_icon, col, px, row, Framed, NARROW};
 use crate::state::{CustomizeSection, LimitField, MainView};
 
 const ENTRY_ROW_HEIGHT: Pixels = px(52.);
 const LABEL_WIDTH: Pixels = px(96.);
+
+const KEYLESS_ADD: &str = "キーなしで使える時間を追加";
 
 impl MainView {
     pub fn access_keys(&self, cx: &App) -> Vec<AccessKey> {
@@ -443,56 +444,18 @@ impl MainView {
         minutes: u32,
         cx: &mut Context<Self>,
     ) {
-        let set = |range: &mut (u32, u32)| {
-            if from {
-                range.0 = minutes;
-            } else {
-                range.1 = minutes;
-            }
-        };
-        let windows = self.key_windows(id, cx);
-        let next = match day {
-            None => windows
-                .into_iter()
-                .map(|mut w| {
-                    let mut range = (w.from, w.to);
-                    set(&mut range);
-                    (w.from, w.to) = range;
-                    w
-                })
-                .collect(),
-            Some(day) => {
-                let mut days = access::day_hours(&windows);
-                let Some(range) = days.get_mut(day as usize).and_then(|d| d.get_mut(ix)) else {
-                    return;
-                };
-                set(range);
-                access::windows_of(&days)
-            }
-        };
+        let next = access::retimed(&self.key_windows(id, cx), day, ix, from, minutes);
         self.set_key_windows(id, next, cx);
     }
 
     pub fn toggle_key_day(&mut self, id: &str, day: u8, cx: &mut Context<Self>) {
         let windows = self.key_windows(id, cx);
-        let mut days = access::day_hours(&windows);
-        let used = days.iter().filter(|d| !d.is_empty()).count();
-        let Some(hours) = days.get(day as usize) else {
-            return;
-        };
-        if hours.is_empty() {
-            let range = days
-                .iter()
-                .find_map(|d| d.first().copied())
-                .unwrap_or(STANDARD_HOURS);
-            days[day as usize].push(range);
-        } else if used > 1 {
-            days[day as usize].clear();
-        } else {
+        let next = access::day_toggled(&windows, day);
+        if next == windows {
             return;
         }
         self.key_hours_per_day = Some(id.to_owned());
-        self.set_key_windows(id, access::windows_of(&days), cx);
+        self.set_key_windows(id, next, cx);
     }
 
     pub fn edit_key_limit(
@@ -642,19 +605,35 @@ impl MainView {
         for (ix, rule) in rules.iter().enumerate() {
             list = list.child(self.entry_row(("keyless", ix), rule, true, cx));
         }
+        let add = button("keyless-add");
+        let add = if self.slim() {
+            add.h_auto().min_h_8().max_w_full().child(
+                row()
+                    .min_w_0()
+                    .py_1()
+                    .gap_2()
+                    .child(app_icon("plus").size_4().flex_none())
+                    .child(div().min_w_0().whitespace_normal().child(KEYLESS_ADD)),
+            )
+        } else {
+            add.icon(app_icon("plus")).label(KEYLESS_ADD)
+        };
         col()
             .gap_3()
             .child(list)
             .child(
-                row().child(feel::gloss(
-                    button("keyless-add")
-                        .icon(app_icon("plus"))
-                        .label("キーなしで使える時間を追加")
-                        .framed(cx)
-                        .on_click(cx.listener(|this, _, _, cx| this.add_keyless_rule(cx))),
-                )),
+                div().max_w_full().child(
+                    row()
+                        .child(feel::gloss(add.framed(cx).on_click(
+                            cx.listener(|this, _, _, cx| this.add_keyless_rule(cx)),
+                        ))),
+                ),
             )
             .into_any_element()
+    }
+
+    fn slim(&self) -> bool {
+        self.viewport_width < NARROW
     }
 
     fn entry_row(
@@ -671,10 +650,18 @@ impl MainView {
         } else {
             (key.name.clone(), "key-round")
         };
-        let mut facts = vec![ability_label(key).to_owned(), lock_label(key).to_owned()];
+        let mut facts = vec![key.ability_label().to_owned(), key.lock_label().to_owned()];
         if !rule {
             facts.push(key.when_label());
         }
+        let slim = self.slim();
+        let fact = |text: String| {
+            div()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .when(!slim, |d| d.truncate())
+                .child(text)
+        };
         div()
             .id(id)
             .flex()
@@ -699,25 +686,21 @@ impl MainView {
                     .flex_1()
                     .min_w_0()
                     .gap_0p5()
-                    .child(div().text_sm().truncate().child(title))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .truncate()
-                            .child(facts.join("・")),
-                    )
+                    .child(if slim {
+                        row()
+                            .items_start()
+                            .gap_2()
+                            .child(div().flex_1().min_w_0().text_sm().child(title))
+                            .child(status_badge(key, &theme))
+                    } else {
+                        div().text_sm().truncate().child(title)
+                    })
+                    .child(fact(facts.join("・")))
                     .when(!rule, |d| {
-                        d.child(
-                            div()
-                                .text_xs()
-                                .text_color(theme.muted_foreground)
-                                .truncate()
-                                .child(format!("{}・{}", key.masked(), used_label(key))),
-                        )
+                        d.child(fact(format!("{}・{}", key.masked(), key.used_label())))
                     }),
             )
-            .child(status_badge(key, &theme))
+            .when(!slim, |d| d.child(status_badge(key, &theme)))
             .child(
                 app_icon("chevron-right")
                     .size_4()
@@ -756,7 +739,7 @@ impl MainView {
                             .child(format!(
                                 "発行 {}・{}",
                                 view::format_datetime(key.created_at),
-                                used_label(&key)
+                                key.used_label()
                             )),
                     )
                     .into_any_element(),
@@ -918,7 +901,7 @@ impl MainView {
         ));
         let mut body = col();
         for (ix, (label, content)) in lines.into_iter().enumerate() {
-            body = body.child(detail_line(label, content, ix == 0, &theme));
+            body = body.child(detail_line(label, content, ix == 0, self.slim(), &theme));
         }
         let remove_id = id.clone();
         let footer = if rule {
@@ -935,8 +918,10 @@ impl MainView {
         } else {
             let view_handle = cx.entity().downgrade();
             let (rotate_view, rotate_id) = (view_handle.clone(), id.clone());
+            let slim = self.slim();
             row()
                 .gap_1p5()
+                .flex_wrap()
                 .child(
                     button("access-key-rotate")
                         .icon(app_icon("refresh-cw"))
@@ -946,8 +931,9 @@ impl MainView {
                         .pop_menu(move |menu, _, _| {
                             let (view, id) = (rotate_view.clone(), rotate_id.clone());
                             menu.item(
-                                PopupMenuItem::new(
+                                lone_choice(
                                     "新しいキーを発行する（今のキーは使えなくなります）",
+                                    slim,
                                 )
                                 .on_click(move |_, window, cx| {
                                     let _ = view.update(cx, |this, cx| {
@@ -966,7 +952,7 @@ impl MainView {
                         .pop_menu(move |menu, _, _| {
                             let (view, id) = (view_handle.clone(), remove_id.clone());
                             menu.item(
-                                PopupMenuItem::new("このキーを失効させる（元に戻せません）")
+                                lone_choice("このキーを失効させる（元に戻せません）", slim)
                                     .on_click(move |_, _, cx| {
                                         let _ = view
                                             .update(cx, |this, cx| this.revoke_access_key(&id, cx));
@@ -991,6 +977,7 @@ impl MainView {
             .children(issued)
             .child(
                 body.px_3()
+                    .when(self.slim(), |d| d.px_2())
                     .rounded(feel::md())
                     .border_1()
                     .border_color(theme.border),
@@ -1090,6 +1077,7 @@ impl MainView {
                     table = table.child(
                         row()
                             .gap_3()
+                            .when(self.slim(), |d| d.gap_y_1().flex_wrap())
                             .items_start()
                             .child(
                                 row()
@@ -1128,6 +1116,7 @@ impl MainView {
         let slot = day.map_or(0, |d| 1 + d as usize * 8 + ix);
         row()
             .gap_1p5()
+            .when(self.slim(), |d| d.gap_1().flex_wrap())
             .child(self.time_choice(("access-entry-from", slot), key, day, ix, true, from, cx))
             .child(div().text_sm().child("〜"))
             .when(to <= from, |d| {
@@ -1166,7 +1155,7 @@ impl MainView {
             })
             .pop_menu(move |mut menu, _, _| {
                 menu = menu.max_h(px(320.));
-                for choice in time_choices(minutes, from) {
+                for choice in access::time_choices(minutes, from) {
                     let (view, key) = (view.clone(), key.clone());
                     menu = menu.item(
                         PopupMenuItem::new(access::clock(choice))
@@ -1292,6 +1281,7 @@ impl MainView {
         let port_value = match config.mode {
             PortMode::Auto => div()
                 .id("mcp-http-port")
+                .min_w_0()
                 .text_sm()
                 .text_color(theme.muted_foreground)
                 .child(match running {
@@ -1407,17 +1397,27 @@ impl MainView {
 
     fn issued_key_box(&self, secret: &str, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
-        let copy = |id: &'static str, icon: &str, what: Copy, cx: &mut Context<Self>| {
-            feel::gloss(
-                button(id)
-                    .icon(app_icon(icon))
-                    .label(what.label())
-                    .outline()
-                    .small()
-                    .tooltip(what.tip())
-                    .on_click(cx.listener(move |this, _, _, cx| this.copy_issued_key(what, cx))),
-            )
-        };
+        let slim = self.slim();
+        let copy =
+            |id: &'static str, icon: &str, what: Copy, cx: &mut Context<Self>| {
+                let named = if slim && what != Copy::Key {
+                    button(id).h_auto().min_h_6().max_w_full().child(
+                        row()
+                            .min_w_0()
+                            .py_0p5()
+                            .gap_1()
+                            .child(app_icon(icon).size_3p5().flex_none())
+                            .child(div().min_w_0().whitespace_normal().child(what.label())),
+                    )
+                } else {
+                    button(id).icon(app_icon(icon)).label(what.label())
+                };
+                feel::gloss(
+                    named.outline().small().tooltip(what.tip()).on_click(
+                        cx.listener(move |this, _, _, cx| this.copy_issued_key(what, cx)),
+                    ),
+                )
+            };
         col()
             .gap_2()
             .p_3()
@@ -1429,6 +1429,7 @@ impl MainView {
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
                             .text_sm()
                             .child("発行したキー（表示は今回のみ）"),
                     )
@@ -1504,34 +1505,11 @@ impl Copy {
     }
 }
 
-fn ability_label(key: &AccessKey) -> &'static str {
-    if key.read_only {
-        "読み取りのみ"
-    } else {
-        "読み書き"
-    }
-}
-
 fn lock_access_label(on: bool) -> &'static str {
     if on {
         "アクセスを許可する"
     } else {
         "アクセスを不可能にする"
-    }
-}
-
-fn lock_label(key: &AccessKey) -> &'static str {
-    if key.while_locked {
-        "ロック中アクセス許可"
-    } else {
-        "ロック中アクセス不可"
-    }
-}
-
-fn used_label(key: &AccessKey) -> String {
-    match key.used_at {
-        Some(at) => format!("最終使用 {}", view::format_datetime(at)),
-        None => "未使用".into(),
     }
 }
 
@@ -1567,42 +1545,39 @@ fn empty_line(
         .test_support()
 }
 
+fn lone_choice(text: &'static str, slim: bool) -> PopupMenuItem {
+    if slim {
+        PopupMenuItem::element(move |_, _| div().w(px(248.)).child(text))
+    } else {
+        PopupMenuItem::new(text)
+    }
+}
+
 fn detail_line(
     label: &'static str,
     content: AnyElement,
     first: bool,
+    slim: bool,
     theme: &gpui_kit::component::Theme,
 ) -> Div {
-    row()
-        .items_start()
-        .gap_3()
-        .py_2p5()
+    let line = if slim {
+        col().gap_1()
+    } else {
+        row().items_start().gap_3()
+    };
+    line.py_2p5()
         .when(!first, |d| {
             d.border_t_1().border_color(theme.border.opacity(0.6))
         })
         .child(
             div()
-                .w(LABEL_WIDTH)
+                .when(!slim, |d| d.w(LABEL_WIDTH).pt_1())
                 .flex_none()
-                .pt_1()
                 .text_sm()
                 .text_color(theme.muted_foreground)
                 .child(label),
         )
-        .child(div().flex_1().min_w_0().child(content))
-}
-
-fn time_choices(current: u32, from: bool) -> Vec<u32> {
-    let mut times: Vec<u32> = if from {
-        (0..48).map(|i| i * 30).collect()
-    } else {
-        (1..=48).map(|i| i * 30).collect()
-    };
-    if !times.contains(&current) {
-        times.push(current);
-        times.sort_unstable();
-    }
-    times
+        .child(div().when(!slim, |d| d.flex_1()).min_w_0().child(content))
 }
 
 #[cfg(test)]
@@ -1615,7 +1590,6 @@ mod tests {
     use malakt_core::access::AccessKey;
     use malakt_core::Store;
 
-    use super::time_choices;
     use crate::state::{CustomizeSection, MainView};
 
     fn open(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MainView>) {
@@ -1753,20 +1727,5 @@ mod tests {
             assert_eq!(view.read(cx).mcp_http(cx).port, 48213);
             assert!(view.read(cx).key_limit_editing.is_none());
         });
-    }
-
-    #[test]
-    fn time_menu_choices() {
-        let from = time_choices(9 * 60, true);
-        assert_eq!(from.len(), 48);
-        assert_eq!(from.first(), Some(&0));
-        assert_eq!(from.last(), Some(&(23 * 60 + 30)));
-        let to = time_choices(18 * 60, false);
-        assert_eq!(to.first(), Some(&30));
-        assert_eq!(to.last(), Some(&(24 * 60)));
-        let odd = time_choices(9 * 60 + 5, true);
-        assert_eq!(odd.len(), 49);
-        assert!(odd.windows(2).all(|w| w[0] < w[1]));
-        assert!(odd.contains(&(9 * 60 + 5)));
     }
 }

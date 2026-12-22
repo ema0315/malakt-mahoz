@@ -7,12 +7,10 @@ use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use malakt_core::bots::{
-    AiBot, Backdrop, BotPatch, BubbleLook, Effect, Scene, Shade, Shadow, Speaker,
+    AiBot, Backdrop, BotPatch, BubbleLook, Effect, Scene, Shade, Shadow, Speaker, SHADOW_ALPHAS,
+    SHADOW_BLURS, SHADOW_WIDTHS,
 };
 
-const SHADOW_ALPHAS: [f32; 4] = [0., 0.4, 0.7, 1.];
-const SHADOW_WIDTHS: [f32; 3] = [0.5, 1.5, 3.];
-const SHADOW_BLURS: [f32; 3] = [0., 1.5, 4.];
 use malakt_core::Store;
 
 use super::{col, delete_button, fold_mark, px, row, AiSettings};

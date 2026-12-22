@@ -188,6 +188,67 @@ pub fn windows_of(days: &[Vec<(u32, u32)>; 7]) -> Vec<Window> {
     windows
 }
 
+pub fn retimed(
+    windows: &[Window],
+    day: Option<u8>,
+    slot: usize,
+    from: bool,
+    minutes: u32,
+) -> Vec<Window> {
+    let set = |range: &mut (u32, u32)| {
+        if from {
+            range.0 = minutes;
+        } else {
+            range.1 = minutes;
+        }
+    };
+    let Some(day) = day else {
+        return windows
+            .iter()
+            .map(|w| {
+                let mut range = (w.from, w.to);
+                set(&mut range);
+                Window {
+                    days: w.days.clone(),
+                    from: range.0,
+                    to: range.1,
+                }
+            })
+            .collect();
+    };
+    let mut days = day_hours(windows);
+    match days.get_mut(day as usize).and_then(|d| d.get_mut(slot)) {
+        Some(range) => set(range),
+        None => return windows.to_vec(),
+    }
+    windows_of(&days)
+}
+
+pub fn day_toggled(windows: &[Window], day: u8) -> Vec<Window> {
+    let mut days = day_hours(windows);
+    let used = days.iter().filter(|d| !d.is_empty()).count();
+    let first = days.iter().find_map(|d| d.first().copied());
+    match days.get_mut(day as usize) {
+        Some(hours) if hours.is_empty() => hours.push(first.unwrap_or(STANDARD_HOURS)),
+        Some(hours) if used > 1 => hours.clear(),
+        _ => return windows.to_vec(),
+    }
+    windows_of(&days)
+}
+
+pub fn time_choices(current: u32, from: bool) -> Vec<u32> {
+    let mut times: Vec<u32> = if from {
+        (0..48).map(|i| i * 30).collect()
+    } else {
+        (1..=48).map(|i| i * 30).collect()
+    };
+    if !times.contains(&current) {
+        times.push(current);
+        times.sort_unstable();
+    }
+    times
+}
+
 pub fn clock(minutes: u32) -> String {
     format!("{}:{:02}", minutes / 60, minutes % 60)
 }
@@ -287,6 +348,29 @@ impl AccessKey {
             return "常時".into();
         }
         parts.join("・")
+    }
+
+    pub fn ability_label(&self) -> &'static str {
+        if self.read_only {
+            "読み取りのみ"
+        } else {
+            "読み書き"
+        }
+    }
+
+    pub fn lock_label(&self) -> &'static str {
+        if self.while_locked {
+            "ロック中アクセス許可"
+        } else {
+            "ロック中アクセス不可"
+        }
+    }
+
+    pub fn used_label(&self) -> String {
+        match self.used_at {
+            Some(at) => format!("最終使用 {}", crate::view::format_datetime(at)),
+            None => "未使用".into(),
+        }
     }
 
     pub fn usable_at(&self, at: NaiveDateTime) -> std::result::Result<(), Denied> {
@@ -667,9 +751,19 @@ pub fn check(
     secret: Option<&str>,
     now: i64,
 ) -> Result<std::result::Result<Grant, Denied>> {
+    let unlocked = lock::allows_outside(store, now)?;
+    check_while(store, secret, now, unlocked)
+}
+
+pub fn check_while(
+    store: &mut Store,
+    secret: Option<&str>,
+    now: i64,
+    unlocked: bool,
+) -> Result<std::result::Result<Grant, Denied>> {
     let secret = secret.map(str::trim).filter(|s| !s.is_empty());
     let Some(secret) = secret else {
-        return keyless_check(store, now);
+        return keyless_check(store, now, unlocked);
     };
     let Some(mut key) = store.access_key_by_secret(secret)? else {
         return Ok(Err(Denied::BadKey));
@@ -677,7 +771,7 @@ pub fn check(
     if let Err(denied) = key.usable_at(local(now)) {
         return Ok(Err(denied));
     }
-    if !key.while_locked && !lock::allows_outside(store, now)? {
+    if !key.while_locked && !unlocked {
         return Ok(Err(Denied::Locked));
     }
     let at = now * 1000;
@@ -694,7 +788,11 @@ pub fn check(
     }))
 }
 
-fn keyless_check(store: &mut Store, now: i64) -> Result<std::result::Result<Grant, Denied>> {
+fn keyless_check(
+    store: &mut Store,
+    now: i64,
+    unlocked: bool,
+) -> Result<std::result::Result<Grant, Denied>> {
     let rules = store.keyless_rules()?;
     if rules.is_empty() {
         return Ok(Err(Denied::NeedsKey));
@@ -710,7 +808,6 @@ fn keyless_check(store: &mut Store, now: i64) -> Result<std::result::Result<Gran
                 .join("、"),
         }));
     }
-    let unlocked = lock::allows_outside(store, now)?;
     let allowed: Vec<&&AccessKey> = open.iter().filter(|r| unlocked || r.while_locked).collect();
     if allowed.is_empty() {
         return Ok(Err(Denied::Locked));
@@ -778,6 +875,44 @@ fn local(now: i64) -> NaiveDateTime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_time_changes_every_day_or_one_day() {
+        let weekdays = HoursMode::Weekdays.apply(&[]);
+        let all = retimed(&weekdays, None, 0, true, 8 * 60);
+        assert_eq!(all[0].label(), "平日 8:00〜18:00");
+        let one = retimed(&all, Some(2), 0, false, 20 * 60);
+        let labels: Vec<String> = one.iter().map(Window::label).collect();
+        assert_eq!(labels, ["月・火・木・金 8:00〜18:00", "水 8:00〜20:00"]);
+    }
+
+    #[test]
+    fn a_day_is_added_with_the_first_hours_and_the_last_day_stays() {
+        let weekdays = HoursMode::Weekdays.apply(&[]);
+        let six = day_toggled(&weekdays, 5);
+        assert_eq!(six[0].label(), "月・火・水・木・金・土 9:00〜18:00");
+        assert_eq!(day_toggled(&six, 5), weekdays);
+        let monday = [0, 1, 2, 3, 4]
+            .into_iter()
+            .fold(weekdays, |w, day| day_toggled(&w, day));
+        assert_eq!(monday.len(), 1);
+        assert_eq!(day_toggled(&monday, monday[0].days[0]), monday);
+    }
+
+    #[test]
+    fn time_menu_choices() {
+        let from = time_choices(9 * 60, true);
+        assert_eq!(from.len(), 48);
+        assert_eq!(from.first(), Some(&0));
+        assert_eq!(from.last(), Some(&(23 * 60 + 30)));
+        let to = time_choices(18 * 60, false);
+        assert_eq!(to.first(), Some(&30));
+        assert_eq!(to.last(), Some(&(24 * 60)));
+        let odd = time_choices(9 * 60 + 5, true);
+        assert_eq!(odd.len(), 49);
+        assert!(odd.windows(2).all(|w| w[0] < w[1]));
+        assert!(odd.contains(&(9 * 60 + 5)));
+    }
 
     #[test]
     fn issue_list_update_and_revoke() {

@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
-    io::{self, Read, Write},
+    io::{Read, Write},
     path::Path,
 };
 use wasmi::{Config, Engine, Linker, Module, StoreLimits, StoreLimitsBuilder};
@@ -14,27 +14,6 @@ use wasmi_wasi::{
 };
 
 const SIZE: u64 = 12 * 1024 * 1024;
-const OUTPUT: usize = 200_000;
-
-#[derive(Default)]
-struct Capture {
-    data: Vec<u8>,
-    full: bool,
-}
-
-impl Write for Capture {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        if buf.len() > OUTPUT - self.data.len() {
-            self.full = true;
-            return Err(io::ErrorKind::WriteZero.into());
-        }
-        self.data.extend_from_slice(buf);
-        Ok(buf.len())
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
 
 struct Process {
     limits: StoreLimits,
@@ -72,22 +51,24 @@ pub(crate) fn limits() -> StoreLimits {
 }
 
 fn execute(module: &Module, args: &[String], input: &str) -> Result<String> {
-    let output = WritePipe::new(Capture::default());
+    let output = WritePipe::new(Vec::new());
     let wasi = WasiCtxBuilder::new()
         .args(args)?
         .stdin(Box::new(ReadPipe::from(input)))
         .stdout(Box::new(output.clone()))
         .stderr(Box::new(output.clone()))
         .build();
-    let code = invoke(module, wasi)?;
-    let buf = output
+    let ended = invoke(module, wasi);
+    let printed = output
         .try_into_inner()
         .ok()
         .context("出力を読み取れません")?;
-    ensure!(!buf.full, "出力は 200 KB までです");
-    let mut text = String::from_utf8_lossy(&buf.data).into_owned();
-    if code != 0 {
-        text.push_str(&format!("\n終了コード {code}"))
+    let mut text = String::from_utf8_lossy(&printed).into_owned();
+    match ended {
+        Ok(0) => {}
+        Ok(code) => text.push_str(&format!("\n終了コード {code}")),
+        Err(e) if text.is_empty() => return Err(e),
+        Err(e) => text.push_str(&format!("\n{e}")),
     }
     Ok(text)
 }

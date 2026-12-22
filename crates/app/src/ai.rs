@@ -29,7 +29,7 @@ pub use mirror::Cmd;
 const MAX_SHELL_LINES: usize = 4000;
 const MAX_WATCH_LINKS: usize = 50;
 const MAX_WATCH_CHARS: usize = 4000;
-pub const WATCH_MINUTES: [u32; 5] = [60, 180, 360, 720, 1440];
+pub use malakt_core::prefs::WATCH_MINUTES;
 const WATCH_TICK: std::time::Duration = std::time::Duration::from_secs(60);
 const WATCH_LAST_SETTING: &str = "ai.watch.last";
 

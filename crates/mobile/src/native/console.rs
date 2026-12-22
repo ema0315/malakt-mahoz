@@ -191,10 +191,6 @@ pub(super) fn run(s: &mut Store, line: &str, input: &str) -> Result<Value> {
             ),
         };
     }
-    if text.len() > 200_000 {
-        text.truncate(text.floor_char_boundary(200_000));
-        text.push_str("\n…");
-    }
     Ok(json!({"output":text,"changed":changed,"created":created}))
 }
 

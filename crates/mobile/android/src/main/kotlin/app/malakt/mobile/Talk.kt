@@ -1,0 +1,253 @@
+package app.malakt.mobile
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+
+val allowances = listOf(
+    "tools" to "タスクの読み取り", "expanded_read" to "予定・記録・設定の読み取り", "propose" to "変更",
+    "expanded_write" to "設定・削除の変更", "style" to "会話の装飾", "include" to "bot の指示", "policy" to "AI のルール",
+)
+private val usual = setOf("tools", "expanded_read", "propose", "expanded_write", "include", "policy")
+
+val efforts = listOf("default" to "標準", "low" to "low", "medium" to "medium", "high" to "high", "xhigh" to "xhigh", "max" to "max")
+
+class Talk(private val m: Mobile, val bot: String) {
+    var id by mutableStateOf("")
+        private set
+    var form by mutableStateOf<JSONObject?>(null)
+        private set
+    var page by mutableStateOf("")
+    var running by mutableStateOf(false)
+        private set
+    var since by mutableLongStateOf(0L)
+        private set
+    var sent by mutableStateOf("")
+        private set
+    var fault by mutableStateOf("")
+    var output by mutableStateOf("")
+        private set
+    var usage by mutableStateOf("")
+        private set
+    val about = mutableStateListOf<JSONObject>()
+    val opened = mutableStateListOf<Int>()
+    private var workspace = ""
+    var routine = ""
+        private set
+    private var always = false
+    private var fresh = false
+    private var job: Job? = null
+    private var round = 0
+    private val key = "talk.${m.profile}.$bot"
+    var pick by mutableStateOf(JSONObject(m.prefs.getString(key, "{}")!!))
+        private set
+
+    val draft get() = if (form?.rows("history").isNullOrEmpty()) "chat:$bot" else "chat:$id"
+    val history get() = form?.rows("rows").orEmpty()
+    val pending get() = form?.optJSONObject("pending")
+
+    fun choose(vararg entries: Pair<String, Any?>) {
+        pick = pick.with(*entries)
+        for (other in m.talks.values) if (other.key == key) other.pick = pick
+        m.prefs.edit().putString(key, pick.toString()).apply()
+    }
+
+    fun allowed(name: String) = pick.obj("allow").optBoolean(name, name in usual)
+
+    val seat = Seat(m, this)
+    fun served() = seat.served()
+
+    private fun ask() = screen("talk", "bot" to bot, "id" to id.ifEmpty { null }, "workspace" to workspace.ifEmpty { null }, "routine" to routine.ifEmpty { null })
+
+    fun open(chat: String, space: String = "") {
+        if (running) return
+        id = chat
+        workspace = space
+        routine = ""
+        fresh = chat.isEmpty()
+        always = false
+        fault = ""
+        output = ""
+        usage = ""
+        opened.clear()
+        form = null
+        load()
+    }
+
+    fun load() {
+        if (running || routine.isNotEmpty()) return
+        m.scope.launch {
+            try { read() }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) { fault = failure.message.orEmpty() }
+        }
+    }
+
+    private suspend fun read() {
+        if (id.isEmpty() && !fresh && routine.isEmpty()) {
+            val last = m.read(screen("chats", "q" to "")).rows("rows").firstOrNull { it.obj("bot").text("id") == bot }
+            id = last?.text("id").orEmpty()
+        }
+        val next = m.read(ask())
+        id = next.text("id")
+        form = next
+    }
+
+    fun run(routine: String, workspace: String) {
+        if (running) return
+        id = ""
+        this.workspace = workspace
+        this.routine = routine
+        fault = ""
+        usage = ""
+        form = null
+        start { form!!.obj("values").text("message") }
+    }
+
+    fun send(text: String) {
+        val links = about.joinToString(" ") { "[${it.text("title")}](${it.text("url")})" }
+        val message = listOf(links, text.trim()).filter { it.isNotEmpty() }.joinToString("\n")
+        if (message.isEmpty() || running || pending != null) return
+        m.drafts[draft] = ""
+        val kept = about.toList()
+        about.clear()
+        sent = message
+        start({
+            about.addAll(kept)
+            if (m.drafts[draft].isEmpty()) m.drafts[draft] = text
+        }) { message }
+    }
+
+    private fun start(lost: () -> Unit = {}, message: () -> String) {
+        val target = m.profile
+        val turn = ++round
+        running = true
+        since = System.currentTimeMillis()
+        fault = ""
+        output = ""
+        job = m.scope.launch {
+            var done = false
+            try {
+                read()
+                sent = message()
+                val original = checkNotNull(form)
+                val served = served()
+                val config = served.config ?: error("${served.name} の接続を設定してください")
+                val values = original.map("values") + fields(served, config) +
+                    allowances.associate { (name, _) -> name to allowed(name).toString() } + ("message" to sent)
+                val next = m.send(native("ask", "original" to original, "values" to values), target)
+                done = true
+                if (target != m.profile) return@launch
+                routine = ""
+                read()
+                usage = next.text("acpUsage")
+                sent = ""
+                val asked = pending
+                if (asked != null && (!asked.optBoolean("confirm") || always || m.base.obj("jobs").optBoolean("auto"))) settle(true)
+                m.load()
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) {
+                fault = failure.message.orEmpty()
+                if (!done) lost()
+            } finally {
+                if (turn == round) {
+                    sent = ""
+                    running = false
+                }
+            }
+        }
+    }
+
+    fun fields(served: Served, config: Connection): Map<String, String> = buildMap {
+        put("endpoint", config.endpoint)
+        put("model", served.model)
+        put("token", if (config.plan) "" else config.token)
+        (if (config.plan) "chatgpt" else config.provider)?.let { put("provider", it) }
+        config.cwd?.let { put("cwd", it) }
+        if (config.endpoint.startsWith(localAgent)) put("profileModel", config.model)
+        if (pick.text("service").isNotEmpty()) put("acpAgent", "profile")
+        if (pick.text("service").isNotEmpty() || pick.text("model").isNotEmpty()) put("selectedModel", "true")
+        put("effort", served.effort)
+    }
+
+    fun stop() {
+        if (!running) return
+        val asked = sent
+        val chat = id
+        round++
+        job?.cancel()
+        m.scope.launch { runCatching { m.send(native("stop", "id" to chat)) } }
+        running = false
+        sent = ""
+        if (m.drafts[draft].isEmpty()) m.drafts[draft] = asked
+    }
+
+    fun answer(approve: Boolean, keep: Boolean = false) {
+        if (running) return
+        if (keep) always = true
+        val turn = ++round
+        running = true
+        since = System.currentTimeMillis()
+        job = m.scope.launch {
+            try { settle(approve) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) { fault = failure.message.orEmpty() }
+            finally { if (turn == round) running = false }
+        }
+    }
+
+    private suspend fun settle(approve: Boolean) {
+        val done = m.send(native("review_proposal", "id" to id, "bot" to bot, "expected" to pending, "approve" to approve))
+        output = done.text("output")
+        read()
+        if ("\"ticket\"" in output) history.lastOrNull { it.text("kind") == "tools" }?.let { opened.add(it.optInt("at")) }
+        m.load()
+        for (job in done.rows("jobs")) m.arrange(job.text("id"), job.optBoolean("comment"))
+    }
+}
+
+fun Mobile.talk(bot: String, window: Window = this.window): Talk {
+    val own = bot(bot)?.text("id") ?: bot
+    return talks.getOrPut("${window.key}.$own") { Talk(this, own) }
+}
+
+fun Mobile.openChat(bot: String, id: String = "", workspace: String = "") {
+    val own = bot.ifEmpty { base.text("mainBotId") }
+    val talk = talk(own)
+    talk.page = ""
+    if (id.isEmpty() || talk.id != id) talk.open(id, workspace)
+    window.go(Place("bot", own))
+}
+
+fun Mobile.runRoutine(bot: String, routine: String, workspace: String) {
+    val talk = talk(bot)
+    talk.page = ""
+    talk.run(routine, workspace)
+    layers.clear()
+    window.go(Place("bot", bot))
+}
+
+fun Mobile.askAbout(task: JSONObject) {
+    val own = base.text("mainBotId")
+    openChat(own)
+    talk(own).about.apply {
+        clear()
+        add(json("title" to task.text("title"), "url" to task.text("url")))
+    }
+}
+
+fun Mobile.deleteChat(row: JSONObject) = layers.confirm("会話を消す", "「${row.text("title")}」を消します。元に戻せません。", "消す") {
+    run {
+        val id = row.text("id")
+        val bot = row.obj("bot").text("id")
+        send(native("delete_chat", "id" to id, "bot" to bot, "updated" to row.getLong("updated")))
+        for (talk in talks.values) if (talk.id == id) talk.open("")
+        load()
+    }
+}

@@ -1,0 +1,689 @@
+import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
+
+private let paperColor = hex("0f1115")
+private let inkColor = hex("d4d7dd")
+private let dimColor = hex("7d8590")
+private let promptColor = hex("7ee787")
+private let faultColor = hex("ff7b72")
+private let shellSize: CGFloat = 13 / 16
+private let ansi = [
+    "484f58", "ff7b72", "7ee787", "e3b341", "79c0ff", "d2a8ff", "76e3ea", "d4d7dd",
+    "7d8590", "ffa198", "aff5b4", "f2cc60", "a5d6ff", "e2c5ff", "b3f0ff", "ffffff",
+]
+private let escapes = try? NSRegularExpression(
+    pattern: "\u{1B}(?:\\[([0-9;:?]*)[ -/]*([@-~])|\\][^\u{07}\u{1B}]*(?:\u{07}|\u{1B}\\\\)|[@-Z\\\\^_])"
+)
+
+private func shade(_ index: Int) -> UIColor {
+    if index < 16 { return UIColor(hex(ansi[max(0, index)])) }
+    if index > 231 {
+        let grey = CGFloat(8 + (index - 232) * 10) / 255
+        return UIColor(red: grey, green: grey, blue: grey, alpha: 1)
+    }
+    let at = index - 16
+    func part(_ step: Int) -> CGFloat { step == 0 ? 0 : CGFloat(55 + step * 40) / 255 }
+    return UIColor(red: part(at / 36), green: part(at / 6 % 6), blue: part(at % 6), alpha: 1)
+}
+
+private struct Pen {
+    let base: UIColor
+    var ink: UIColor?
+    var back: UIColor?
+    var bold = false
+    var under = false
+
+    init(_ base: UIColor) { self.base = base }
+
+    mutating func apply(_ codes: [Int]) {
+        var at = 0
+        while at < codes.count {
+            let code = codes[at]
+            switch code {
+            case 0: self = Pen(base)
+            case 1: bold = true
+            case 22: bold = false
+            case 4: under = true
+            case 24: under = false
+            case 30...37: ink = shade(code - 30)
+            case 90...97: ink = shade(code - 82)
+            case 39: ink = nil
+            case 40...47: back = shade(code - 40)
+            case 100...107: back = shade(code - 92)
+            case 49: back = nil
+            case 38, 48:
+                var picked: UIColor?
+                if at + 2 < codes.count, codes[at + 1] == 5 {
+                    picked = shade(min(255, codes[at + 2]))
+                    at += 2
+                } else if at + 4 < codes.count, codes[at + 1] == 2 {
+                    picked = UIColor(red: CGFloat(codes[at + 2]) / 255, green: CGFloat(codes[at + 3]) / 255, blue: CGFloat(codes[at + 4]) / 255, alpha: 1)
+                    at += 4
+                }
+                if code == 38 { ink = picked } else { back = picked }
+            default: break
+            }
+            at += 1
+        }
+    }
+
+    func style(_ size: CGFloat, _ row: NSParagraphStyle) -> [NSAttributedString.Key: Any] {
+        var made: [NSAttributedString.Key: Any] = [.font: Look.face(rem(size), bold: bold, mono: true), .foregroundColor: ink ?? base, .paragraphStyle: row]
+        if let back { made[.backgroundColor] = back }
+        if under { made[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+        return made
+    }
+}
+
+func printed(_ text: String, _ color: UIColor, _ size: CGFloat = Size.XS) -> NSAttributedString {
+    let whole = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n") as NSString
+    let row = NSMutableParagraphStyle()
+    row.lineBreakMode = .byCharWrapping
+    row.minimumLineHeight = rem(size) * 1.54
+    row.maximumLineHeight = row.minimumLineHeight
+    let made = NSMutableAttributedString()
+    var pen = Pen(color)
+    var from = 0
+    for match in escapes?.matches(in: whole as String, range: NSRange(location: 0, length: whole.length)) ?? [] {
+        made.append(NSAttributedString(string: whole.substring(with: NSRange(location: from, length: match.range.location - from)), attributes: pen.style(size, row)))
+        from = NSMaxRange(match.range)
+        guard match.range(at: 2).location != NSNotFound, whole.substring(with: match.range(at: 2)) == "m" else { continue }
+        let codes = whole.substring(with: match.range(at: 1)).split(whereSeparator: { $0 == ";" || $0 == ":" }).map { Int($0) ?? 0 }
+        pen.apply(codes.isEmpty ? [0] : codes)
+    }
+    made.append(NSAttributedString(string: whole.substring(from: from), attributes: pen.style(size, row)))
+    return made
+}
+
+private func plainText(_ text: String) -> String {
+    escapes?.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: (text as NSString).length), withTemplate: "") ?? text
+}
+
+struct Printed: UIViewRepresentable {
+    private let text: NSAttributedString
+
+    init(_ text: NSAttributedString) { self.text = text }
+
+    func makeUIView(context: Context) -> UITextView {
+        let view = UITextView()
+        view.isEditable = false
+        view.isSelectable = true
+        view.isScrollEnabled = false
+        view.backgroundColor = .clear
+        view.textContainerInset = .zero
+        view.textContainer.lineFragmentPadding = 0
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        view.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        return view
+    }
+
+    func updateUIView(_ view: UITextView, context: Context) {
+        if !view.attributedText.isEqual(to: text) { view.attributedText = text }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
+        guard let wide = proposal.width, wide.isFinite, wide > 0 else { return nil }
+        return CGSize(width: wide, height: uiView.sizeThatFits(CGSize(width: wide, height: .greatestFiniteMagnitude)).height)
+    }
+}
+
+struct ShortcutCommand {
+    let id = UUID().uuidString.lowercased()
+    let name: String
+    let input: String
+    let profile: String
+
+    init?(_ line: String, _ input: String, _ profile: String) {
+        guard line.hasPrefix("shortcut ") else { return nil }
+        name = String(line.dropFirst(9)).trimmingCharacters(in: .whitespacesAndNewlines)
+        self.input = input
+        self.profile = profile
+    }
+
+    func link() throws -> URL {
+        guard !name.isEmpty else { throw Failure("ショートカットの名前を入力してください") }
+        guard input.utf8.count <= 4096 else { throw Failure("ショートカットに渡せる入力は 4 KB までです") }
+        var parts = URLComponents()
+        parts.scheme = "shortcuts"
+        parts.host = "x-callback-url"
+        parts.path = "/run-shortcut"
+        var items = [URLQueryItem(name: "name", value: name)]
+        if !input.isEmpty { items += [URLQueryItem(name: "input", value: "text"), URLQueryItem(name: "text", value: input)] }
+        for end in ["success", "cancel", "error"] { items.append(URLQueryItem(name: "x-" + end, value: "malakt-mahoz-result://shortcut/\(id)/\(end)")) }
+        parts.queryItems = items
+        parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        guard let link = parts.url else { throw Failure("ショートカットを開けませんでした") }
+        return link
+    }
+
+    func result(_ url: URL) -> Result<String, Error>? {
+        guard url.scheme == "malakt-mahoz-result", url.host == "shortcut", let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        switch parts.path {
+        case "/\(id)/success": return .success(parts.queryItems?.first { $0.name == "result" }?.value ?? "")
+        case "/\(id)/cancel": return .failure(Failure("キャンセルしました"))
+        case "/\(id)/error": return .failure(Failure(parts.queryItems?.first { $0.name == "errorMessage" }?.value ?? "ショートカットを実行できませんでした"))
+        default: return nil
+        }
+    }
+}
+
+@MainActor final class ShortcutSession {
+    private var pending: (ShortcutCommand, CheckedContinuation<String, Error>)?
+
+    func run(_ command: ShortcutCommand) async throws -> String {
+        guard pending == nil else { throw Failure("ほかのショートカットを実行しています") }
+        let link = try command.link()
+        return try await withCheckedThrowingContinuation { waiting in
+            pending = (command, waiting)
+            UIApplication.shared.open(link) { [weak self] ok in
+                if !ok { self?.finish(command.id, .failure(Failure("ショートカットを開けませんでした"))) }
+            }
+        }
+    }
+
+    @discardableResult
+    func receive(_ url: URL, profile: String, locked: Bool) -> Bool {
+        guard let command = pending?.0, let result = command.result(url) else { return false }
+        finish(command.id, command.profile == profile && !locked ? result : .failure(CancellationError()))
+        return true
+    }
+
+    func stop() {
+        if let command = pending?.0 { finish(command.id, .failure(Failure("待つのをやめました"))) }
+    }
+
+    private func finish(_ id: String, _ result: Result<String, Error>) {
+        guard let (command, waiting) = pending, command.id == id else { return }
+        pending = nil
+        waiting.resume(with: result)
+    }
+}
+
+@MainActor final class Console: ObservableObject, Identifiable {
+    enum Kind { case prompt, plain, fault }
+    struct Part {
+        let kind: Kind
+        let text: String
+    }
+
+    nonisolated let id = UUID().uuidString
+    let task: String
+    let title: String
+    let focus = Focus()
+    @Published var input = ""
+    @Published var given = ""
+    @Published private(set) var past: [String] = []
+    @Published private(set) var parts: [Part] = []
+    @Published private(set) var busy = false
+    @Published private(set) var waiting = false
+    private(set) var wiped = 0
+
+    init(_ task: String = "", _ title: String = "") {
+        self.task = task
+        self.title = title
+    }
+
+    var unused: Bool { task.isEmpty && parts.isEmpty && !busy && input.isEmpty }
+    var output: String { parts.map { ($0.kind == .prompt ? "$ " : "") + plainText($0.text) }.joined(separator: "\n") }
+    var latest: String { parts.suffix(from: parts.lastIndex { $0.kind == .prompt } ?? 0).map { ($0.kind == .prompt ? "$ " : "") + plainText($0.text) }.joined(separator: "\n") }
+
+    func wipe() {
+        wiped += 1
+        parts = []
+    }
+
+    func fill(_ text: String) {
+        input = text
+        focus.request()
+    }
+
+    func run(_ m: Mobile, _ command: String, approved: Bool = false) {
+        let line = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !busy, !m.locked, !line.isEmpty else { return }
+        let target = m.profile
+        let shortcut = ShortcutCommand(line, given, target)
+        if let shortcut, !approved {
+            m.layers.confirm("ショートカットを実行", shortcut.name, "今回だけ実行", danger: false) { [weak self] in self?.run(m, line, approved: true) }
+            return
+        }
+        if input.trimmingCharacters(in: .whitespacesAndNewlines) == line { input = "" }
+        if past.last != line { past.append(line) }
+        if line == "clear" { return wipe() }
+        let request = native("console", ["line": line, "input": given])
+        parts.append(Part(kind: .prompt, text: line))
+        given = ""
+        busy = true
+        waiting = shortcut != nil
+        Task {
+            defer {
+                busy = false
+                waiting = false
+            }
+            do {
+                var text = ""
+                if let shortcut { text = try await m.shortcutSession.run(shortcut) } else {
+                    let reply = try await m.send(request, target)
+                    text = reply.text("output")
+                    if m.profile == target, !m.locked {
+                        if reply.flag("changed") { try await m.load() }
+                        if !reply.text("created").isEmpty { m.arrange(reply.text("created"), comment: false) }
+                    }
+                }
+                if m.profile == target, !text.isEmpty { parts.append(Part(kind: .plain, text: text)) }
+            } catch is CancellationError {
+            } catch {
+                if m.profile == target { parts.append(Part(kind: .fault, text: error.localizedDescription)) }
+            }
+        }
+    }
+}
+
+@MainActor final class Terminal: ObservableObject {
+    @Published private(set) var panes = [Console()]
+    @Published var index = 0
+    @Published var split = false
+
+    var pane: Console { panes[index] }
+
+    func add() {
+        panes.append(Console())
+        index = panes.count - 1
+    }
+
+    func open(_ task: String, _ title: String) {
+        let made = Console(task, title)
+        if panes.count == 1 && pane.unused { panes = [made] } else { panes.append(made) }
+        index = panes.count - 1
+    }
+
+    func close(_ at: Int) {
+        guard panes.count > 1, panes.indices.contains(at) else { return }
+        panes.remove(at: at)
+        if index > at || index == panes.count { index -= 1 }
+        if panes.count == 1 { split = false }
+    }
+
+    func act(_ name: String) {
+        switch name {
+        case "ターミナルを追加": add()
+        case "前のターミナル": index = (index + panes.count - 1) % panes.count
+        case "次のターミナル": index = (index + 1) % panes.count
+        case "ターミナルを分割": if panes.count > 1 { split.toggle() }
+        case "ターミナルを閉じる": close(index)
+        default: return
+        }
+        pane.focus.request()
+    }
+}
+
+struct TerminalPage: View {
+    @ObservedObject var m: Mobile
+    @ObservedObject var window: Window
+
+    var body: some View { Consoles(m: m, window: window, terminal: window.terminal) }
+}
+
+private struct Consoles: View {
+    @ObservedObject var m: Mobile
+    let window: Window
+    @ObservedObject var terminal: Terminal
+    @Environment(\.look) private var look
+
+    private var shown: [Int] { terminal.split ? Array(terminal.panes.indices) : [terminal.index] }
+
+    var body: some View {
+        let _ = look
+        VStack(spacing: 0) {
+            bar
+            ForEach(shown, id: \.self) { index in
+                ConsoleView(m: m, pane: terminal.panes[index])
+                    .id(terminal.panes[index].id)
+                    .overlay(alignment: .leading) {
+                        if terminal.split && index == terminal.index { Rectangle().fill(C.primary).frame(width: 2).allowsHitTesting(false) }
+                    }
+                    .overlay(alignment: .top) { if index != shown.first { Rectangle().fill(dimColor.opacity(0.4)).frame(height: 1) } }
+                    .simultaneousGesture(TapGesture().onEnded { terminal.index = index })
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("terminal-page")
+    }
+
+    private var bar: some View {
+        HStack(spacing: s(1)) {
+            Side {
+                HStack(alignment: .bottom, spacing: s(1)) {
+                    ForEach(Array(terminal.panes.enumerated()), id: \.element.id) { index, pane in PaneTab(terminal: terminal, pane: pane, index: index) }
+                    Btn(icon: "plus", fill: .ghost, size: .xs, tip: "ペインを追加", tag: "pane-add") { terminal.act("ターミナルを追加") }.frame(height: u(26))
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            if terminal.panes.count > 1 {
+                Btn(icon: "rows-2", fill: .ghost, size: .xs, tip: "分割", tag: "pane-split", on: terminal.split) { terminal.split.toggle() }
+            }
+            Btn(icon: "ellipsis", fill: .ghost, size: .xs, tip: "操作", tag: "terminal-menu", place: { m.layers.menu($0, choices(terminal.pane), .topRight) })
+        }
+        .padding(.horizontal, s(2))
+        .frame(height: u(30) - 1)
+        .bottomLine()
+    }
+
+    private func choices(_ pane: Console) -> [Choice] {
+        let jobs = m.base.obj("jobs")
+        let bots = m.shell.rows("bots")
+        let drafts = bots.filter { !m.drafts[Talk.draftKey($0.selfID, "")].isEmpty }
+        var made = [
+            Choice("コマンド", "terminal", menu: ["help", "tasks", "spaces", "people", "files", "usage", "tools"].map { line in Choice(line, "") { pane.run(m, line) } }),
+        ]
+        if !jobs.text("shell").isEmpty { made.append(Choice("AI のコマンド", "sparkles") { pane.fill(jobs.text("shell")) }) }
+        if !jobs.text("usage").isEmpty { made.append(Choice("使用量のコマンド", "gauge") { pane.fill(jobs.text("usage")) }) }
+        made.append(Choice("ショートカット", "zap") { pane.fill("shortcut ") })
+        made.append(Choice("外部コマンド", "package") { m.programs("外部コマンド") { pane.fill("run \($0.selfID) ") } })
+        if !drafts.isEmpty {
+            made.append(Choice("下書きを入力に渡す", "file-input", menu: drafts.map { bot in
+                Choice(bot.text("name"), "", face: bot) { pane.given = m.drafts[Talk.draftKey(bot.selfID, "")] }
+            }))
+        }
+        made += [Choice.line, Choice("完了チケット", "ticket-check") { m.ticket() }]
+        guard !pane.parts.isEmpty else { return made }
+        return made + [
+            Choice.line,
+            Choice("チャットに引用", "text-quote", menu: bots.map { bot in Choice(bot.text("name"), "", face: bot) { quote(pane.latest, bot.selfID) } }),
+            Choice("出力をコピー", "copy") { m.copy(pane.output, "コピーしました") },
+            Choice("画面を消す", "eraser") { pane.wipe() },
+        ]
+    }
+
+    private func quote(_ text: String, _ bot: String) {
+        let key = Talk.draftKey(bot, "")
+        m.drafts[key] = [m.drafts[key], "引用（ターミナル）\n```\n\(text)\n```"].filter { !$0.isEmpty }.joined(separator: "\n") + "\n"
+        window.go(Place("bot", bot))
+    }
+}
+
+private struct PaneTab: View {
+    @ObservedObject var terminal: Terminal
+    @ObservedObject var pane: Console
+    let index: Int
+
+    var body: some View {
+        let on = index == terminal.index
+        let many = terminal.panes.count > 1
+        let lit = many && on
+        let corner = u(7)
+        let name = pane.title.isEmpty ? "ペイン \(index + 1)" : pane.title
+        HStack(spacing: s(1)) {
+            if pane.busy { Spinner(s(3.5)) } else { Icon("terminal", size: s(3.5), tint: on ? C.foreground : C.mutedText) }
+            Limit(max: u(160)) { Txt(name, size: Size.XS, color: on ? C.foreground : C.mutedText, lines: 1) }.padding(.horizontal, s(1))
+            if many { RemoveX("\(name) を閉じる", tag: "pane-close:\(index)") { terminal.close(index) } }
+        }
+        .padding(.leading, many ? s(2) : s(1)).padding(.trailing, s(1))
+        .frame(height: many ? u(26) : u(30) - 1)
+        .background(alignment: .bottom) { if lit { SheetMark() } }
+        .press("pane:\(index)", label: name, base: lit ? C.accent : .clear, active: C.pressed, on: on) { terminal.index = index }
+        .clipShape(Corners(corner, corner, 0, 0))
+        .overlay { if lit { SheetEdge(corner: corner).stroke(C.border, lineWidth: 1).allowsHitTesting(false) } }
+    }
+}
+
+private struct ConsoleView: View {
+    @ObservedObject var m: Mobile
+    @ObservedObject var pane: Console
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Paper(pane: pane, count: pane.parts.count, wiped: pane.wiped, size: rem(shellSize)).frame(maxWidth: .infinity, maxHeight: .infinity)
+            if !pane.given.isEmpty {
+                HStack(spacing: s(1)) {
+                    Icon("file-input", size: rem(0.875), tint: dimColor)
+                    Txt(pane.given, size: Size.XS, color: dimColor, lines: 1).frame(maxWidth: .infinity, alignment: .leading)
+                    Btn(icon: "x", fill: .ghost, size: .xs, tip: "入力を外す", tag: "drop-input", tint: dimColor) { pane.given = "" }
+                }
+                .padding(.horizontal, u(12))
+            }
+            HStack(spacing: s(2)) {
+                Txt("$", size: shellSize, color: pane.busy ? dimColor : promptColor, mono: true).accessibilityHidden(true)
+                Entry(
+                    pane.input, tip: "コマンド", tag: "terminal-input", mono: true, focus: pane.focus, kind: .asciiCapable, action: .send, bare: true,
+                    size: shellSize, color: inkColor, done: { pane.run(m, pane.input) }
+                ) { pane.input = $0 }
+                HStack(spacing: 0) {
+                    if !pane.past.isEmpty {
+                        Btn(icon: "history", fill: .ghost, size: .s, tip: "前に入力したコマンド", tag: "terminal-history", tint: dimColor, place: { rect in
+                            m.layers.menu(rect, pane.past.reversed().map { line in Choice(line, "") { pane.fill(line) } })
+                        })
+                    }
+                    if pane.waiting {
+                        Btn(icon: "square", fill: .ghost, size: .s, tip: "止める", tag: "terminal-stop", tint: inkColor) { m.shortcutSession.stop() }
+                    } else {
+                        Btn(icon: "corner-down-left", fill: .ghost, size: .s, tip: "実行", tag: "terminal-run", enabled: !pane.busy && !pane.input.isEmpty, tint: inkColor) {
+                            pane.run(m, pane.input)
+                        }
+                    }
+                }
+            }
+            .padding(.leading, u(12)).padding(.trailing, s(1))
+            .frame(minHeight: u(36))
+        }
+        .background(paperColor)
+        .environment(\.colorScheme, .dark)
+    }
+}
+
+private struct Paper: UIViewRepresentable {
+    let pane: Console
+    let count: Int
+    let wiped: Int
+    let size: CGFloat
+
+    @MainActor final class Keeper: NSObject, UIGestureRecognizerDelegate {
+        var shown = 0
+        var wiped = 0
+        var size: CGFloat = 0
+        var focus: Focus?
+
+        @objc func tapped() { focus?.request() }
+
+        func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+    }
+
+    func makeCoordinator() -> Keeper { Keeper() }
+
+    func makeUIView(context: Context) -> UITextView {
+        let view = UITextView()
+        view.isEditable = false
+        view.isSelectable = true
+        view.alwaysBounceVertical = true
+        view.indicatorStyle = .white
+        view.backgroundColor = .clear
+        view.textContainerInset = UIEdgeInsets(top: s(2), left: u(12), bottom: 0, right: u(12))
+        view.textContainer.lineFragmentPadding = 0
+        view.layoutManager.allowsNonContiguousLayout = true
+        view.accessibilityIdentifier = "terminal-output"
+        view.accessibilityLabel = "出力"
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Keeper.tapped))
+        tap.cancelsTouchesInView = false
+        tap.delegate = context.coordinator
+        view.addGestureRecognizer(tap)
+        return view
+    }
+
+    func updateUIView(_ view: UITextView, context: Context) {
+        let keeper = context.coordinator
+        keeper.focus = pane.focus
+        if keeper.wiped != wiped || keeper.size != size || keeper.shown > count {
+            view.attributedText = NSAttributedString(string: "")
+            keeper.wiped = wiped
+            keeper.size = size
+            keeper.shown = 0
+        }
+        guard keeper.shown < count else { return }
+        for part in pane.parts[keeper.shown..<count] {
+            let made = NSMutableAttributedString()
+            if view.textStorage.length > 0 { made.append(printed("\n", UIColor(inkColor), shellSize)) }
+            if part.kind == .prompt { made.append(printed("$ ", UIColor(promptColor), shellSize)) }
+            made.append(printed(part.text, UIColor(part.kind == .fault ? faultColor : inkColor), shellSize))
+            view.textStorage.append(made)
+        }
+        keeper.shown = count
+        DispatchQueue.main.async { view.scrollRangeToVisible(NSRange(location: view.textStorage.length, length: 0)) }
+    }
+}
+
+extension Mobile {
+    func programRows() async throws -> [Record] { try await send(native("program", ["command": "list", "name": "", "path": ""])).rows("items") }
+
+    func programs(_ pick: ((Record) -> Void)? = nil) { programs(pick == nil ? "外部コマンド" : "ACP エージェント", pick) }
+
+    func programs(_ title: String, _ pick: ((Record) -> Void)?) {
+        layers.dialog(title) { layer in Programs(m: self, layer: layer, pick: pick) }
+    }
+
+    func ticket() {
+        layers.dialog("完了チケット") { layer in Ticket(m: self, layer: layer, profile: self.profile) }
+    }
+}
+
+private struct Programs: View {
+    @ObservedObject var m: Mobile
+    let layer: DialogLayer
+    let pick: ((Record) -> Void)?
+    @State private var rows: [Record]?
+    @State private var name = ""
+    @State private var fault = ""
+    @State private var busy = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: s(3)) {
+            if let rows {
+                if rows.isEmpty { Quiet("外部コマンドはありません", size: Size.SM) }
+                VStack(spacing: s(0.5)) {
+                    ForEach(rows, id: \.selfID) { row in line(row) }
+                }
+            }
+            HStack(spacing: s(2)) {
+                Entry(name, hint: "名前", tag: "program-name", mono: true, kind: .asciiCapable) { name = $0 }
+                Btn("Wasm を追加", "package-plus", tag: "program-add", enabled: !name.isEmpty, busy: busy) {
+                    Picker.files(m, [UTType(filenameExtension: "wasm") ?? .data]) { urls in
+                        if let url = urls.first { install(url) }
+                    }
+                }
+            }
+            if !fault.isEmpty { Txt(fault, color: C.danger).accessibilityIdentifier("fault") }
+        }
+        .task { await work { rows = try await m.programRows() } }
+    }
+
+    private func line(_ row: Record) -> some View {
+        HStack(spacing: s(1)) {
+            HStack(spacing: s(2)) {
+                Icon("package", size: rem(0.875), tint: C.mutedText)
+                Txt(row.selfID, mono: true, lines: 1)
+                Spacer(minLength: 0)
+            }
+            .padding(s(2))
+            .press("program:\(row.selfID)", label: row.selfID, enabled: pick != nil, corner: Round.md) {
+                pick?(row)
+                m.layers.close(layer)
+            }
+            Btn(icon: "trash", fill: .ghost, size: .s, tip: "\(row.selfID) を削除", tag: "program-remove:\(row.selfID)") {
+                m.layers.confirm("外部コマンドを削除", "「\(row.selfID)」を削除します。元に戻せません。", "削除する") {
+                    Task { await work { rows = try await change("remove", row.selfID, row.text("hash")) } }
+                }
+            }
+        }
+    }
+
+    private func change(_ command: String, _ name: String, _ path: String) async throws -> [Record] {
+        try await m.send(native("program", ["command": command, "name": name, "path": path])).rows("items")
+    }
+
+    private func install(_ url: URL) {
+        Task {
+            await work {
+                rows = try await m.staged(url) { file in try await change("install", name, file.path) }
+                name = ""
+            }
+        }
+    }
+
+    private func work(_ block: @MainActor () async throws -> Void) async {
+        guard !busy else { return }
+        busy = true
+        fault = ""
+        defer { busy = false }
+        do { try await block() } catch is CancellationError {} catch { fault = error.localizedDescription }
+    }
+}
+
+private struct Ticket: View {
+    @ObservedObject var m: Mobile
+    let layer: DialogLayer
+    let profile: String
+    @State private var secret = ""
+    @State private var stamp = ""
+    @State private var title = ""
+    @State private var scope = ""
+    @State private var report = ""
+    @State private var fault = ""
+    @State private var busy = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: s(3)) {
+            if stamp.isEmpty {
+                Entry(secret, hint: "チケット", tag: "ticket-secret", secret: true, enabled: !busy, action: .go, done: submit) { secret = $0 }
+            } else {
+                VStack(alignment: .leading, spacing: s(0.5)) {
+                    Txt(title)
+                    if !scope.isEmpty { Quiet(scope) }
+                }
+                Entry(report, hint: "完了報告", tag: "ticket-report", enabled: !busy, lines: 4) { report = $0 }
+            }
+            if !fault.isEmpty { Txt(fault, color: C.danger).accessibilityIdentifier("fault") }
+            Foot {
+                if stamp.isEmpty {
+                    Btn("対象を確認", fill: .primary, tag: "ticket-check", enabled: !secret.isEmpty, busy: busy) { submit() }
+                } else {
+                    Btn("チケットを変更", fill: .ghost, tag: "ticket-change", enabled: !busy) {
+                        stamp = ""
+                        secret = ""
+                        report = ""
+                    }
+                    Btn("完了を報告", fill: .primary, tag: "ticket-send", enabled: !report.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, busy: busy) { submit() }
+                }
+            }
+        }
+        .onChange(of: m.locked) { if $0 { m.layers.close(layer) } }
+        .onChange(of: m.profile) { if $0 != profile { m.layers.close(layer) } }
+    }
+
+    private func submit() {
+        guard !busy, !m.locked, m.profile == profile, !secret.isEmpty else { return }
+        let last = !stamp.isEmpty
+        let request = last ? native("ticket", ["secret": secret, "expected": stamp, "body": report]) : native("ticket", ["secret": secret])
+        busy = true
+        fault = ""
+        Task {
+            defer { busy = false }
+            do {
+                let reply = try await m.send(request, profile)
+                guard !m.locked, m.profile == profile else { return }
+                if last {
+                    m.layers.close(layer)
+                    m.say("完了を報告しました")
+                    try await m.load()
+                } else {
+                    title = reply.text("title")
+                    scope = reply.text("scope")
+                    stamp = reply.text("stamp")
+                }
+            } catch {
+                stamp = ""
+                fault = error.localizedDescription
+            }
+        }
+    }
+}

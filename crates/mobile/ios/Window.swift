@@ -1,0 +1,126 @@
+import SwiftUI
+
+struct Place: Hashable {
+    var kind = "home"
+    var id = ""
+    var chat = ""
+
+    init(_ kind: String = "home", _ id: String = "", _ chat: String = "") {
+        self.kind = kind
+        self.id = id
+        self.chat = chat
+    }
+
+    init(_ row: Record) { self.init(row.text("kind").isEmpty ? "home" : row.text("kind"), row.selfID, row.text("chat")) }
+
+    var json: Record { ["kind": kind, "id": id, "chat": chat] }
+}
+
+@MainActor final class Window: ObservableObject, Identifiable {
+    nonisolated let key = UUID().uuidString
+    nonisolated var id: String { key }
+    @Published private(set) var place: Place
+    @Published private(set) var back: [Place] = []
+    @Published private(set) var ahead: [Place] = []
+    @Published var task = ""
+    @Published var comment = ""
+    @Published var menu = false
+    @Published var title = ""
+    @Published var name = ""
+    @Published var lists: [String: Record] = [:]
+    @Published var picked: [String] = []
+    @Published var folded: [String] = []
+    @Published private var modes: [String: Compose] = [:]
+    @Published var focused = ""
+    lazy var terminal = Terminal()
+    lazy var browser = Browsing()
+
+    init(_ place: Place = Place()) { self.place = place }
+
+    func composing(_ task: String) -> Compose { modes[task] ?? Compose() }
+
+    func compose(_ task: String, _ mode: Compose, focus: Bool = true) {
+        modes[task] = mode
+        focused = focus ? task : ""
+    }
+
+    func go(_ next: Place) {
+        menu = false
+        task = ""
+        guard next != place else { return }
+        back.append(place)
+        ahead = []
+        shift(next)
+    }
+
+    func swap(_ next: Place) { place = next }
+
+    @discardableResult
+    func move(_ backward: Bool) -> Bool {
+        if backward {
+            guard let next = back.popLast() else { return false }
+            ahead.append(place)
+            shift(next)
+        } else {
+            guard let next = ahead.popLast() else { return false }
+            back.append(place)
+            shift(next)
+        }
+        return true
+    }
+
+    private func shift(_ next: Place) {
+        place = next
+        title = ""
+        picked = []
+    }
+
+    func fold(_ id: String) {
+        if folded.contains(id) { folded.removeAll { $0 == id } } else { folded.append(id) }
+    }
+
+    func query(_ scope: String) -> Record { lists[scope] ?? [:] }
+
+    func ask(_ scope: String, _ set: Record) { lists[scope] = query(scope).merged(set) }
+
+    func record() -> Record {
+        json([
+            "place": place.json, "task": task, "name": name, "back": back.map(\.json), "ahead": ahead.map(\.json), "lists": lists,
+        ])
+    }
+
+    @discardableResult
+    func restore(_ record: Record) -> Window {
+        place = Place(record.obj("place"))
+        task = record.text("task")
+        name = record.text("name")
+        back = record.rows("back").map { Place($0) }
+        ahead = record.rows("ahead").map { Place($0) }
+        lists = record.obj("lists").compactMapValues { $0 as? Record }
+        return self
+    }
+
+    @discardableResult
+    func earlier(_ record: Record) -> Window {
+        place = Window.moved(record.obj("location"), record)
+        name = record.text("name")
+        back = record.rows("back").map { Window.moved($0, record) }
+        ahead = record.rows("forward").map { Window.moved($0, record) }
+        return self
+    }
+
+    static func moved(_ location: Record, _ record: Record = [:]) -> Place {
+        switch location.text("tab") {
+        case "tasks":
+            let space = record.text("workspace")
+            return Place("list", space.isEmpty ? "all" : space)
+        case "bots": return Place("bot", record.text("bot"), record.text("chat"))
+        case "more":
+            let pages = ["タイマー": "timer", "ポモドーロ": "pomodoro", "ターミナル": "terminal", "ブラウザ": "browser"]
+            return Place(pages[location.text("page")] ?? "home")
+        default: return Place()
+        }
+    }
+
+    func copied() -> Window { Window().restore(settled(record()) as? Record ?? [:]) }
+}

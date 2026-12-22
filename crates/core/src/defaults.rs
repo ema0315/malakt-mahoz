@@ -17,6 +17,25 @@ fn quick_key(workspace_id: Option<&str>) -> String {
     format!("quick_choice:{}", workspace_id.unwrap_or(""))
 }
 
+pub fn days(text: &str) -> Result<i32> {
+    let ascii: String = text
+        .trim()
+        .chars()
+        .map(|c| match c {
+            '０'..='９' => char::from(b'0' + (c as u32 - '０' as u32) as u8),
+            '－' | 'ー' | '−' => '-',
+            '＋' => '+',
+            c => c,
+        })
+        .collect();
+    if ascii.is_empty() {
+        return Ok(0);
+    }
+    ascii.parse().map_err(|_| {
+        Error::Invalid("基準日からの日数は、-7 のような整数で入力してください。".into())
+    })
+}
+
 pub fn clean(input: &TaskDefaults) -> Result<TaskDefaults> {
     let unique = |ids: &[Id]| {
         let mut out: Vec<Id> = Vec::new();
@@ -588,5 +607,13 @@ mod tests {
             MAX_DEFAULT_LINKS
         );
         assert!(clean(&links(MAX_DEFAULT_LINKS + 1)).is_err());
+    }
+
+    #[test]
+    fn days_from_the_base_date_are_read_in_half_and_full_width() {
+        assert_eq!(super::days("").unwrap(), 0);
+        assert_eq!(super::days(" -7 ").unwrap(), -7);
+        assert_eq!(super::days("－１４").unwrap(), -14);
+        assert_eq!(super::days("＋３").unwrap(), 3);
     }
 }

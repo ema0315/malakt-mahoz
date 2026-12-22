@@ -4032,6 +4032,133 @@ fn the_chat_comes_back_after_a_restart(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_chat_goes_on_between_the_desktop_and_the_phone(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    use base64::Engine;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    let phone = |request: Value| -> Value {
+        let mut client = malakt_mobile::Client::open(&path).unwrap();
+        let reply: Value = serde_json::from_str(&client.call(&request.to_string())).unwrap();
+        assert!(reply.get("error").is_none(), "{reply}");
+        reply
+    };
+    let talk = |bot: &Value, id: &Value| {
+        phone(json!({"op": "screen", "view": "talk", "bot": bot, "id": id}))
+    };
+    let chats = || phone(json!({"op": "screen", "view": "chats", "q": ""}))["rows"].clone();
+    let words = |row: &Value| -> Vec<String> {
+        let rows = talk(&row["bot"]["id"], &row["id"])["rows"].clone();
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["kind"] == "me" || row["kind"] == "bot")
+            .map(|row| row["text"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    let world = start_keyed(a, Store::open(&path).unwrap(), "k");
+    let agent = dir.path().join("dg2v5u.wasm");
+    let module = include_str!("../../mobile/tests/fixtures/acp.b64").trim();
+    let module = base64::engine::general_purpose::STANDARD
+        .decode(module)
+        .unwrap();
+    std::fs::write(&agent, module).unwrap();
+    let installed = phone(json!({
+        "op": "native", "action": "program", "command": "install",
+        "name": "dg2v5u", "path": agent,
+    }));
+    let hash = installed["items"][0]["hash"].as_str().unwrap();
+    let endpoint = format!("acp://local/dg2v5u/{hash}");
+    let ask = |bot: &Value, id: &Value, message: &str| {
+        let chat = talk(bot, id);
+        let mut values = chat["values"].clone();
+        values["endpoint"] = json!(endpoint);
+        values["model"] = json!("default");
+        values["message"] = json!(message);
+        phone(json!({"op": "native", "action": "ask", "original": chat, "values": values}))
+    };
+
+    world.reply(text_reply("とんと見当がつかぬ"));
+    let desktop = session(a);
+    a.update(|cx| {
+        desktop.update(cx, |s, cx| {
+            assert!(s.send("どこで生れたか", String::new(), cx));
+        })
+    });
+    wait(a, "とんと見当", |s| !s.busy && s.items.len() >= 2);
+    a.run_until_parked();
+
+    let started = chats()[0].clone();
+    assert_eq!(
+        (&started["title"], &started["preview"]),
+        (&json!("どこで生れたか"), &json!("とんと見当がつかぬ"))
+    );
+    assert_eq!(words(&started), ["どこで生れたか", "とんと見当がつかぬ"]);
+    let bot = &started["bot"]["id"];
+    ask(bot, &started["id"], "名前はまだ無い。");
+    ask(bot, &Value::Null, "ニャーニャー");
+
+    let world = start_keyed(b, Store::open(&path).unwrap(), "k");
+    b.run_until_parked();
+    let desktop = session(b);
+    let titles = |cx: &mut TestAppContext| {
+        let mut titles = read(cx, |s| {
+            s.chats
+                .iter()
+                .map(|c| c.title.to_string())
+                .collect::<Vec<_>>()
+        });
+        titles.sort();
+        titles
+    };
+    assert_eq!(titles(b), ["どこで生れたか", "ニャーニャー"]);
+    let id = started["id"].as_str().unwrap().to_owned();
+    b.update(|cx| desktop.update(cx, |s, cx| s.open_chat(&id, cx)));
+    let so_far = [
+        Item::User("どこで生れたか".into()),
+        Item::Assistant("とんと見当がつかぬ".into()),
+        Item::User("名前はまだ無い。".into()),
+        Item::Assistant("吾輩は猫である。".into()),
+    ];
+    assert_eq!(read(b, |s| s.items.clone()), so_far);
+    world.reply(text_reply("書生という人間"));
+    b.update(|cx| {
+        desktop.update(cx, |s, cx| {
+            assert!(s.send("一番獰悪な種族", String::new(), cx));
+        })
+    });
+    wait(b, "一番獰悪な種族", |s| {
+        !s.busy && s.items.len() >= 6
+    });
+    b.run_until_parked();
+
+    let rows = chats();
+    let of = |title: &str| {
+        let rows = rows.as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        rows.iter().find(|row| row["title"] == title).unwrap()
+    };
+    assert_eq!(
+        words(of("どこで生れたか")),
+        [
+            "どこで生れたか",
+            "とんと見当がつかぬ",
+            "名前はまだ無い。",
+            "吾輩は猫である。",
+            "一番獰悪な種族",
+            "書生という人間",
+        ]
+    );
+    assert_eq!(
+        words(of("ニャーニャー")),
+        ["ニャーニャー", "吾輩は猫である。"]
+    );
+}
+
+#[gpui_kit::test]
 fn every_chat_is_kept(cx: &mut TestAppContext) {
     let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let session = session(cx);

@@ -121,6 +121,12 @@ const IMAGE_KEYS: &[&str] = &["alpha", "veil", "fit"];
 const MOTION_KEYS: &[&str] = &["alpha", "angle", "count", "size", "speed", "shape", "seed"];
 const SHADOW_KEYS: &[&str] = &["alpha", "width", "blur"];
 pub const SHADOW: &str = "shadow";
+pub const SHADOW_ALPHA: f32 = 1.;
+pub const SHADOW_WIDTH: f32 = 1.5;
+pub const SHADOW_BLUR: f32 = 1.5;
+pub const SHADOW_ALPHAS: [f32; 4] = [0., 0.4, 0.7, 1.];
+pub const SHADOW_WIDTHS: [f32; 3] = [0.5, 1.5, 3.];
+pub const SHADOW_BLURS: [f32; 3] = [0., 1.5, 4.];
 pub const TEXT: &str = "text";
 pub const BUILT_IN_SHAPES: [&str; 3] = ["star", "dot", "rays"];
 
@@ -597,9 +603,29 @@ fn text_color(token: &str) -> Result<u32, String> {
         .ok_or_else(|| format!("{TEXT} には色を 1 つだけ #rrggbb か #rgb の形で書いてください"))
 }
 
+pub fn opposite(text: u32) -> u32 {
+    let [_, r, g, b] = text.to_be_bytes();
+    if u16::from(r.max(g).max(b)) + u16::from(r.min(g).min(b)) > 255 {
+        0x000000
+    } else {
+        0xffffff
+    }
+}
+
 pub fn is_shape_word(shape: &str) -> bool {
     !shape.is_empty()
         && shape
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_outline_of_text_is_black_on_light_and_white_on_dark() {
+        assert_eq!(opposite(0xf4e8c1), 0x000000);
+        assert_eq!(opposite(0x223344), 0xffffff);
+    }
 }

@@ -27,6 +27,7 @@ pub mod github;
 pub mod http;
 #[cfg(feature = "desktop")]
 pub mod keys;
+pub mod link;
 #[cfg(feature = "desktop")]
 pub mod local;
 #[cfg(feature = "desktop")]

@@ -1652,7 +1652,7 @@ fn comments_edit_mention_review_and_report(cx: &mut TestAppContext) {
     })
     .unwrap();
 
-    let anchor = malakt_mahoz::anchor_at("ったそうだ。**本文**を書く。", 18..28);
+    let anchor = malakt_core::Anchor::at("ったそうだ。**本文**を書く。", 18..28);
     assert_eq!(anchor.exact, "**本文**");
     assert_eq!(anchor.prefix, "ったそうだ。");
     assert_eq!(anchor.suffix, "を書く。");
@@ -4140,7 +4140,9 @@ fn font_and_colors_are_chosen_in_settings(cx: &mut TestAppContext) {
         assert!(cx.update(|cx| view.read(cx).color_pickers[slot].read(cx).is_open()));
         ui(cx, window, |window, cx| {
             let picker = view.read(cx).color_pickers[slot].clone();
-            picker.update(cx, |p, cx| p.select_color(color.into(), window, cx));
+            picker.update(cx, |p, cx| {
+                p.select_color(theme::hsla_of(color), window, cx)
+            });
         });
     };
     pick(cx, 0, "#1d4ed8");
@@ -4155,7 +4157,7 @@ fn font_and_colors_are_chosen_in_settings(cx: &mut TestAppContext) {
         saved(cx, "color.background.dark").as_deref(),
         Some("#002b36")
     );
-    let hex = |color: gpui_kit::Hsla| Color::from(color).hex();
+    let hex = |color: gpui_kit::Hsla| theme::color_of(color).hex();
     ui(cx, window, |window, cx| {
         theme::set(theme::Choice::Light, window, cx).unwrap()
     });
@@ -4317,7 +4319,8 @@ fn backdrop_and_cards_are_chosen_in_settings(cx: &mut TestAppContext) {
     let (window, view) = open(cx, wide());
     cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::All, cx)));
     let saved = |cx: &mut TestAppContext, key: &str| store(cx, |s| s.setting(key).unwrap());
-    let primary = |cx: &mut TestAppContext| cx.update(|cx| Color::from(cx.theme().primary).hex());
+    let primary =
+        |cx: &mut TestAppContext| cx.update(|cx| theme::color_of(cx.theme().primary).hex());
     ui(cx, window, |window, cx| {
         theme::set(theme::Choice::Light, window, cx).unwrap()
     });
@@ -4484,7 +4487,7 @@ fn themes_are_chosen_and_saved_in_settings(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, wide());
     let saved = |cx: &mut TestAppContext, key: &str| store(cx, |s| s.setting(key).unwrap());
-    let hex = |color: gpui_kit::Hsla| Color::from(color).hex();
+    let hex = |color: gpui_kit::Hsla| theme::color_of(color).hex();
     let stock: Vec<String> = Preset::recommended()
         .iter()
         .map(|p| p.name.clone())
@@ -9595,10 +9598,10 @@ fn estimate_is_typed_picked_and_counted_in_the_stats(cx: &mut TestAppContext) {
         let v = view.read(cx);
         assert_eq!(v.modal, malakt_mahoz::state::Modal::Stats(None));
         let stats = v.stats_view.as_ref().unwrap();
-        assert_eq!(stats.total.done, 1);
-        assert_eq!(stats.total.estimated, 1);
-        assert_eq!(stats.total.within, 1);
-        let charts = &stats.charts;
+        assert_eq!(stats.report.total.done, 1);
+        assert_eq!(stats.report.total.estimated, 1);
+        assert_eq!(stats.report.total.within, 1);
+        let charts = &stats.report.charts;
         assert_eq!(charts.trend.len(), 30);
         assert_eq!(charts.trend.last().unwrap().within, 1);
         assert_eq!(charts.spread[0].within, 1);
@@ -15748,6 +15751,7 @@ fn the_time_basis_and_stats_period_are_picked_in_the_stats(cx: &mut TestAppConte
             .stats_view
             .as_ref()
             .unwrap()
+            .report
             .groups
             .iter()
             .map(|(name, _)| name.as_str())
@@ -17037,7 +17041,7 @@ fn the_look_chosen_in_one_process_shows_in_every_process(cx: &mut TestAppContext
     let (child_window, _) = open(&mut child, wide());
     let dark = |cx: &mut TestAppContext| cx.update(|cx| cx.theme().mode.is_dark());
     let background =
-        |cx: &mut TestAppContext| cx.update(|cx| Color::from(cx.theme().background).hex());
+        |cx: &mut TestAppContext| cx.update(|cx| theme::color_of(cx.theme().background).hex());
 
     ui(cx, window, |window, cx| {
         theme::set(Choice::Dark, window, cx).unwrap()

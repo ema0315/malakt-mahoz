@@ -21,6 +21,14 @@ pub fn weekday(date: NaiveDate) -> usize {
     date.weekday().num_days_from_sunday() as usize
 }
 
+pub fn month_of(date: NaiveDate) -> (i32, u32) {
+    (date.year(), date.month())
+}
+
+pub fn day_of(date: NaiveDate) -> u32 {
+    date.day()
+}
+
 pub fn slash(date: NaiveDate) -> String {
     format!("{}/{}/{}", date.year(), date.month(), date.day())
 }

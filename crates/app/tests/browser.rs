@@ -3258,7 +3258,7 @@ fn artifacts_are_listed_made_edited_and_deleted_by_hand(cx: &mut TestAppContext)
         .opened;
     assert_eq!(made.kind, malakt_core::artifact::Kind::Markdown);
     assert_eq!(made.title, malakt_core::artifact::NEW_TITLE);
-    assert_eq!(made.body, malakt_mahoz::artifact_list::template(made.kind));
+    assert_eq!(made.body, made.kind.starter());
     input_and_press(cx, window, "て人間と", "enter");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Artifacts));
     let now = artifact_now(cx, &made.id).unwrap();
@@ -3353,7 +3353,7 @@ fn a_composed_artifact_is_made_wired_and_downloaded_by_hand(cx: &mut TestAppCont
         .expect("ていた事だけは")
         .opened;
     assert_eq!(made.kind, malakt_core::artifact::Kind::Composed);
-    assert_eq!(made.body, malakt_mahoz::artifact_list::template(made.kind));
+    assert_eq!(made.body, made.kind.starter());
     input_and_press(cx, window, "p5tj2xnc", "enter");
     let row_of = |cx: &mut TestAppContext| {
         cx.update(|cx| {

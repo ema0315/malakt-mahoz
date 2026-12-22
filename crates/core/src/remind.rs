@@ -23,18 +23,7 @@ impl Store {
 
     pub fn reminder_snapshot(&self) -> Result<Snapshot> {
         let workspaces = self.workspaces()?;
-        let by_id: HashMap<&str, &Workspace> =
-            workspaces.iter().map(|w| (w.id.as_str(), w)).collect();
-        let path = |id: &str| {
-            let mut names = Vec::new();
-            let mut at = by_id.get(id).copied();
-            while let Some(w) = at {
-                names.push(w.name.as_str());
-                at = w.parent_id.as_deref().and_then(|p| by_id.get(p).copied());
-            }
-            names.reverse();
-            names.join(" / ")
-        };
+        let paths = crate::view::workspace_paths(&workspaces);
         let mut stmt = self.conn.prepare_cached(
             "SELECT t.id, t.workspace_id, t.title, t.description, t.status, t.priority, t.due \
              FROM tasks t \
@@ -62,7 +51,7 @@ impl Store {
                     name: if list.is_empty() {
                         UNFILED_LIST.to_owned()
                     } else {
-                        path(&list)
+                        paths.get(list.as_str()).cloned().unwrap_or_default()
                     },
                     key: list.clone(),
                 });

@@ -260,7 +260,7 @@ impl AiSettings {
         let settings = cx.entity().downgrade();
         let scope_menu = button("routines-scope")
             .outline()
-            .w(CONTROL_WIDTH)
+            .w_full()
             .h_8()
             .child(
                 row()
@@ -306,7 +306,9 @@ impl AiSettings {
         );
         let top = row()
             .gap_1()
-            .when(picker, |d| d.child(scope_menu))
+            .when(picker, |d| {
+                d.child(div().w(CONTROL_WIDTH).min_w_0().child(scope_menu))
+            })
             .child(div().flex_1())
             .child(add);
 

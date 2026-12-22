@@ -1,136 +1,96 @@
 import SwiftUI
+import UIKit
 
-@MainActor
-extension Mobile {
-    @discardableResult func pulse(scheduled:Bool = false, manual:Bool = false,localOnly:Bool = false) async -> Bool {
-        var success = true
-        let target = profile
-        guard BackgroundWork.begin(target) else {return false}
-        defer {BackgroundWork.finish(target)}
-        let jobs = home.record("jobs")
-        for (command,minutes) in [("tick",1),("daily",1),("routine",1),("watch",Int(jobs.text("interval")) ?? 15),("release",1440)] {
-            if Task.isCancelled || locked || busy || form != nil || target != profile || !phase.isEmpty { return false }
-            if scheduled && !BackgroundWork.allowed(target) { return false }
-            if localOnly && command != "tick" {continue}
-            if command == "routine" && !jobs.flag("auto") { continue }
-            if command == "watch" && !jobs.flag("watch") { continue }
-            if command == "release" && !jobs.flag("refresh") { continue }
-            let key = "last."+target+"."+command
-            let now = Date().timeIntervalSince1970
-            if !(manual && command=="tick") && now - prefs.double(forKey:key) < Double(minutes*60) { continue }
-            prefs.set(now,forKey:key)
-            let ok=await backgroundJob(command,target:target,scheduled:scheduled)
-            if Task.isCancelled || target != profile || locked || (scheduled && !BackgroundWork.allowed(target)) {return false}
-            BackgroundWork.record(target,command,ok)
-            if !ok {
-                success = false
-                prefs.set(now-Double(minutes*60)+60,forKey:key)
+struct OnlineSetting: View {
+    @ObservedObject var m: Mobile
+    let row: Record
+
+    var body: some View {
+        if row.text("look") == "github" { GithubSetting(m: m).id(m.profile) } else { WatchSetting(m: m, row: row) }
+    }
+}
+
+private struct GithubSetting: View {
+    @ObservedObject var m: Mobile
+    @State private var token = ""
+    @State private var rows: [Record] = []
+    @State private var busy = false
+    @Environment(\.look) private var look
+
+    private var key: String { "github.\(m.profile)" }
+    private var typed: String { token.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        let _ = look
+        let account = (try? m.connections.read(key)) ?? nil
+        VStack(alignment: .trailing, spacing: s(2)) {
+            if let account { joined(account) } else { entry }
+            ForEach(rows, id: \.selfID) { row in
+                VStack(alignment: .leading, spacing: 0) {
+                    Quiet(row.text("repo"), lines: 1)
+                    Txt(row.text("name"))
+                }
+                .wide()
             }
         }
-        return success
     }
 
-    @discardableResult func backgroundJob(_ command:String,target:String,id:String = "",scheduled:Bool = false) async -> Bool {
-        guard !locked, target == profile, !Task.isCancelled else { return false }
-        do {
-            var fields = ["id":id]
-            if ["watch","routine","icon","daily"].contains(command),let config = try AIConnection.read(target) {
-                fields.merge(config.values) { _,new in new }
+    private var entry: some View {
+        HStack(spacing: s(1)) {
+            Entry(token, hint: "アクセストークン", tag: "github-token", small: true, secret: true, done: save) { token = $0 }
+            Btn(icon: "check", fill: .primary, size: .s, tip: "確認して保存", tag: "github-save", enabled: !typed.isEmpty, busy: busy, run: save)
+        }
+        .frame(maxWidth: CONTROL)
+    }
+
+    private func joined(_ account: Connection) -> some View {
+        HStack(spacing: s(1)) {
+            Icon("github", size: s(4), tint: C.mutedText).padding(.trailing, s(1))
+            Limit(max: CONTROL) { Txt("@\(account.model)", lines: 1).accessibilityIdentifier("github-account") }
+            Btn(icon: "refresh-cw", fill: .ghost, size: .s, tip: "今すぐ確認", tag: "github-check", busy: busy) { check(account.token, false) }
+            Btn(icon: "trash", fill: .ghost, size: .s, tip: "接続を削除", tag: "github-remove", run: remove)
+        }
+    }
+
+    private func save() { if !typed.isEmpty { check(typed, true) } }
+
+    private func check(_ secret: String, _ fresh: Bool) {
+        guard !busy else { return }
+        busy = true
+        let target = m.profile
+        m.run {
+            defer { busy = false }
+            let done = try await m.send(native("job", ["command": "github", "values": ["github": secret] as Record]), target)
+            guard !m.locked, m.profile == target else { return }
+            if fresh {
+                try m.connections.write("github.\(target)", Connection("https://api.github.com", done.text("account"), token: secret))
+                token = ""
+                dismissKeyboard()
             }
-            if command == "icon" && fields["endpoint"] == nil { return false }
-            if command == "watch" {
-                guard let account = try AIConnection.read("github."+target) else { throw Failure(message:"設定 → AI → GitHub で接続してください") }
-                fields["github"] = account.token
-            }
-            let reply = try await send("native",["action":"job","command":command,"values":fields],target:target)
-            guard !locked, profile == target, !Task.isCancelled else { return false }
-            if !reply.text("message").isEmpty && (command != "release" || reply.flag("changed")) { message = reply.text("message") }
-            if reply.flag("changed") && !scheduled { refresh() }
-            return true
-        } catch {
-            if !locked && target == profile { message = error.localizedDescription }
-            return false
+            rows = done.rows("rows")
+            m.say(done.text("message"))
+            m.objectWillChange.send()
+        }
+    }
+
+    private func remove() {
+        m.layers.confirm("GitHub の接続を削除", "保存したアクセストークンを消します。元に戻せません。", "削除") {
+            m.attempt { try m.connections.write(key, nil) }
+            rows = []
+            m.objectWillChange.send()
         }
     }
 }
 
-struct OnlineSettings:View {
-    @ObservedObject var m:Mobile
-    let github:Bool
-    @State private var enabled = false
-    @State private var token = ""
-    @State private var account = ""
-    @State private var response:Record = [:]
-    @State private var note = ""
-    @State private var busy = false
-    @State private var remove = false
+private struct WatchSetting: View {
+    @ObservedObject var m: Mobile
+    let row: Record
 
-    private func run(_ command:String) {
-        guard !busy, !m.locked else { return }
-        busy = true
-        let target = m.profile
-        let key = "github."+target
-        Task {
-            defer { busy = false }
-            do {
-                if command == "remove" {
-                    try AIConnection.remove(key)
-                    account = ""; token = ""; response = [:]; note = "接続を削除しました"
-                    return
-                }
-                var values = ["enabled":String(!enabled)]
-                if github {
-                    let saved = try AIConnection.read(key)
-                    values["github"] = token.isEmpty ? saved?.token : token
-                }
-                let result = try await m.send("native",["action":"job","command":command,"values":values],target:target)
-                guard !m.locked, m.profile == target else { return }
-                if command == "release_auto" { enabled = result.flag("refresh"); m.refresh(); return }
-                if github {
-                    if !token.isEmpty {
-                        try AIConnection(service:"GitHub",endpoint:"https://api.github.com",model:result.text("account"),token:token).save(key)
-                    }
-                    account = result.text("account")
-                    token = ""
-                }
-                response = result
-                note = result.text("message")
-            } catch { note = error.localizedDescription }
-        }
-    }
-
-    var body:some View {
-        Form {
-            if github {
-                Section("GitHub") {
-                    Text("通知を読み取れるアクセストークンを入力してください。認証情報は端末のキーチェーンに保存し、同期しません。")
-                    if !account.isEmpty { LabeledContent("アカウント",value:account) }
-                    SecureField("アクセストークン",text:$token).autocorrectionDisabled().textInputAutocapitalization(.never)
-                    Button(token.isEmpty ? "今すぐ確認" : "確認して保存") { run("github") }.disabled(token.isEmpty && account.isEmpty)
-                    if !account.isEmpty { Button("接続を削除",role:.destructive) { remove = true } }
-                }
-            } else {
-                Section("更新の確認") {
-                    Text("アプリの使用中に1日1回、公開版を確認します。インストールには再署名が必要です。")
-                    Toggle("自動で確認",isOn:Binding(get:{enabled},set:{_ in run("release_auto")}))
-                    Button("今すぐ確認") { run("release") }
-                    if let url = URL(string:m.home.record("jobs").text("releases")) { Link("配布ページを開く",destination:url) }
-                }
-            }
-            if busy { ProgressView() }
-            if !note.isEmpty { Text(note) }
-            ForEach(response.rows("rows"),id:\.selfID) { row in
-                VStack(alignment:.leading) {
-                    Text(row.text("repo")).font(.caption)
-                    Text(row.text("name")).textSelection(.enabled)
-                }
-            }
-        }.disabled(busy)
-        .navigationTitle(github ? "GitHub" : "アップデート")
-        .confirmationDialog("接続を削除しますか？",isPresented:$remove) { Button("削除",role:.destructive) { run("remove") } }
-        .onAppear {
-            enabled = m.home.record("jobs").flag("refresh")
-            if github { do { account = try AIConnection.read("github."+m.profile)?.model ?? "" } catch { note = error.localizedDescription } }
+    var body: some View {
+        let on = row.text("value") == "true"
+        HStack(spacing: s(1)) {
+            if on { Btn(icon: "play", fill: .ghost, size: .s, tip: "今すぐチェック", tag: "watch-now", busy: m.checking) { m.check(loud: true) } }
+            OnOff(on, tip: row.text("name"), tag: "switch:\(row.selfID)") { m.put(row, $0) }
         }
     }
 }

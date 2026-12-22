@@ -1,4 +1,4 @@
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{ensure, Context, Result};
 use malakt_core::Store;
 use rustix::{
     fs::{fcntl_setfl, OFlags},
@@ -14,7 +14,22 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(crate) fn run(s: &Store, line: &str, input: &str) -> Result<Value> {
+fn about(s: &Store, task: Option<&str>) -> Result<Vec<(&'static str, String)>> {
+    let Some(task) = task.map(|id| s.task(id)).transpose()? else {
+        return Ok(Vec::new());
+    };
+    let workspace = task.workspace_id.map(|id| s.workspace(&id)).transpose()?;
+    Ok(vec![
+        ("MALAKT_TASK_ID", task.id),
+        ("MALAKT_TASK_TITLE", task.title),
+        (
+            "MALAKT_WORKSPACE",
+            workspace.map(|w| w.name).unwrap_or_default(),
+        ),
+    ])
+}
+
+pub(crate) fn run(s: &Store, line: &str, input: &str, task: Option<&str>) -> Result<Value> {
     ensure!(
         !line.trim().is_empty() && line.len() <= 16384,
         "コマンドの長さを確認してください"
@@ -45,6 +60,7 @@ pub(crate) fn run(s: &Store, line: &str, input: &str) -> Result<Value> {
         .env("PATH", path)
         .env("HOME", &dir)
         .env("TMPDIR", &dir)
+        .envs(about(s, task)?)
         .current_dir(dir)
         .process_group(0)
         .stdin(stdin)
@@ -91,9 +107,6 @@ pub(crate) fn run(s: &Store, line: &str, input: &str) -> Result<Value> {
                     }
                 }
                 Ok(n) => {
-                    if data.len() + n > 200_000 {
-                        bail!("出力は 200 KB までです")
-                    }
                     data.extend_from_slice(&bytes[..n]);
                     continue;
                 }
@@ -119,6 +132,7 @@ mod tests {
     fn system_commands_pipe_files_under_the_open_profile() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path().join("h2mc47.sqlite3")).unwrap();
+        let run = |store: &Store, line: &str, input: &str| run(store, line, input, None);
         run(&store, "printf 'v9hyr2' > k94wzx", "").unwrap();
         assert_eq!(
             run(&store, "cat k94wzx | tr a-z A-Z", "").unwrap()["output"],
@@ -129,7 +143,7 @@ mod tests {
             "BTP5AN"
         );
         assert!(dir.path().join("h2mc47.shell/k94wzx").exists());
-        let large = "f8jm2y".repeat(30000);
+        let large = "f8jm2y".repeat(100_000);
         assert_eq!(run(&store, "cat", &large).unwrap()["output"], large);
         assert_eq!(
             run(&store, "wc -c", &"p".repeat(1024 * 1024)).unwrap()["output"]
@@ -139,5 +153,20 @@ mod tests {
             "1048576"
         );
         assert!(run(&store, "cat", &"a".repeat(1024 * 1024 + 1)).is_err());
+    }
+
+    #[test]
+    fn a_command_opened_from_a_task_knows_the_task() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path().join("q7xk2m.sqlite3")).unwrap();
+        let space = store.create_workspace(None, "t4hz9w").unwrap();
+        let draft = malakt_core::TaskDraft::titled("吾輩は猫である。");
+        let task = store.create_task(Some(&space.id), &draft).unwrap();
+        let line = r#"printf "$MALAKT_TASK_ID|$MALAKT_TASK_TITLE|$MALAKT_WORKSPACE""#;
+        assert_eq!(
+            run(&store, line, "", Some(&task.id)).unwrap()["output"],
+            format!("{}|吾輩は猫である。|t4hz9w", task.id)
+        );
+        assert_eq!(run(&store, line, "", None).unwrap()["output"], "||");
     }
 }

@@ -422,7 +422,7 @@ impl MainView {
         let panel = col()
             .id("estimate-pick")
             .occlude()
-            .w(px(PANEL_WIDTH))
+            .w(px(PANEL_WIDTH).min(self.viewport_width - px(16.)))
             .p_2()
             .gap_3()
             .rounded(feel::lg())

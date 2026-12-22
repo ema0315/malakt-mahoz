@@ -1,0 +1,487 @@
+import SwiftUI
+import UIKit
+
+struct Draft: Equatable {
+    var text: String
+    var range: NSRange
+
+    init(_ text: String = "", _ range: NSRange? = nil) {
+        self.text = text
+        self.range = range ?? NSRange(location: (text as NSString).length, length: 0)
+    }
+
+    var before: String { (text as NSString).substring(to: min(range.location, (text as NSString).length)) }
+    var after: String { (text as NSString).substring(from: min(NSMaxRange(range), (text as NSString).length)) }
+
+    func insert(_ piece: String) -> Draft {
+        let start = before
+        return Draft(start + piece + after, NSRange(location: ((start + piece) as NSString).length, length: 0))
+    }
+
+    func line(_ piece: String) -> Draft {
+        let lead = before.isEmpty || before.hasSuffix("\n") ? "" : "\n"
+        let trail = after.hasPrefix("\n") ? "" : "\n"
+        return insert(lead + piece + trail)
+    }
+}
+
+final class Focus {
+    weak var view: UIView?
+    var wanted = false
+
+    @MainActor func request() {
+        if let view, view.window != nil { view.becomeFirstResponder() } else { wanted = true }
+    }
+
+    @MainActor func leave() { view?.resignFirstResponder() }
+}
+
+struct FieldLook {
+    var hint = ""
+    var tip = ""
+    var tag = ""
+    var secret = false
+    var mono = false
+    var enabled = true
+    var all = false
+    var kind: UIKeyboardType = .default
+    var action: UIReturnKeyType = .done
+    var lines = 1
+    var most = 1
+    var least: CGFloat = 0
+    var size: CGFloat = Size.SM
+    var bold = false
+    var align: NSTextAlignment = .natural
+    var color: Color? = nil
+
+    var font: UIFont { Look.face(rem(size), bold: bold, mono: mono) }
+    var high: CGFloat { most == 1 ? rem(size) * 1.618 : rem(1.25) }
+    var gap: CGFloat { max(0, high - font.lineHeight) }
+    var ink: UIColor { UIColor(color ?? C.foreground) }
+    var plain: Bool { secret || mono || kind != .default }
+}
+
+struct Entry: View {
+    private let value: String
+    private let change: (String) -> Void
+    private let look: FieldLook
+    private let icon: String
+    private let small: Bool
+    private let clear: Bool
+    private let bare: Bool
+    private let focus: Focus?
+    private let leave: (() -> Void)?
+    private let done: (() -> Void)?
+    @State private var range: NSRange
+
+    init(
+        _ value: String, hint: String = "", tip: String? = nil, tag: String? = nil, icon: String = "", small: Bool = false, clear: Bool = false,
+        secret: Bool = false, mono: Bool = false, enabled: Bool = true, focus: Focus? = nil, all: Bool = false, kind: UIKeyboardType = .default,
+        action: UIReturnKeyType = .done, lines: Int = 1, most: Int? = nil, high: CGFloat = 0, bare: Bool = false, size: CGFloat = Size.SM, bold: Bool = false,
+        align: NSTextAlignment = .natural, color: Color? = nil,
+        leave: (() -> Void)? = nil, done: (() -> Void)? = nil, change: @escaping (String) -> Void
+    ) {
+        self.value = value
+        self.change = change
+        let name = tip ?? hint
+        look = FieldLook(
+            hint: hint, tip: name, tag: tag ?? name, secret: secret, mono: mono, enabled: enabled, all: all, kind: kind, action: action,
+            lines: lines, most: most ?? (lines > 1 ? Int.max : 1), least: high, size: size, bold: bold, align: align, color: color
+        )
+        self.icon = icon
+        self.small = small
+        self.clear = clear
+        self.bare = bare
+        self.focus = focus
+        self.leave = leave
+        self.done = done
+        _range = State(initialValue: NSRange(location: (value as NSString).length, length: 0))
+    }
+
+    var body: some View {
+        FieldFrame(
+            draft: Draft(value, range), look: look, icon: icon, small: small, clear: clear, bare: bare, focus: focus, leave: leave, done: done
+        ) { next in
+            range = next.range
+            if next.text != value { change(next.text) }
+        }
+    }
+}
+
+struct Field: View {
+    private let draft: Draft
+    private let change: (Draft) -> Void
+    private let look: FieldLook
+    private let icon: String
+    private let small: Bool
+    private let clear: Bool
+    private let bare: Bool
+    private let focus: Focus?
+    private let leave: (() -> Void)?
+    private let done: (() -> Void)?
+
+    init(
+        _ draft: Draft, hint: String = "", tip: String? = nil, tag: String? = nil, icon: String = "", small: Bool = false, clear: Bool = false,
+        mono: Bool = false, enabled: Bool = true, focus: Focus? = nil, lines: Int = 1, most: Int? = nil, bare: Bool = false,
+        size: CGFloat = Size.SM, leave: (() -> Void)? = nil, done: (() -> Void)? = nil, change: @escaping (Draft) -> Void
+    ) {
+        self.draft = draft
+        self.change = change
+        let name = tip ?? hint
+        look = FieldLook(
+            hint: hint, tip: name, tag: tag ?? name, mono: mono, enabled: enabled, lines: lines, most: most ?? (lines > 1 ? Int.max : 1), size: size
+        )
+        self.icon = icon
+        self.small = small
+        self.clear = clear
+        self.bare = bare
+        self.focus = focus
+        self.leave = leave
+        self.done = done
+    }
+
+    var body: some View {
+        FieldFrame(
+            draft: draft, look: look, icon: icon, small: small, clear: clear, bare: bare, focus: focus, leave: leave, done: done, change: change
+        )
+    }
+}
+
+private struct FieldFrame: View {
+    let draft: Draft
+    let look: FieldLook
+    let icon: String
+    let small: Bool
+    let clear: Bool
+    let bare: Bool
+    let focus: Focus?
+    let leave: (() -> Void)?
+    let done: (() -> Void)?
+    let change: (Draft) -> Void
+    @State private var lit = false
+    @State private var own = Focus()
+    @Environment(\.look) private var stamp
+
+    var body: some View {
+        let _ = stamp
+        let single = look.most == 1
+        let side: CGFloat = bare ? 0 : rem(small ? 0.5 : 0.625)
+        HStack(alignment: single ? .center : .top, spacing: 0) {
+            if !icon.isEmpty { Icon(icon, size: rem(0.875), tint: C.foreground).padding(.trailing, s(1.5)) }
+            text(single).padding(.vertical, single || bare ? 0 : s(1.5))
+            if clear && !draft.text.isEmpty { RemoveX("\(look.tip) を消す") { change(Draft("")) } }
+        }
+        .padding(.horizontal, side)
+        .frame(minHeight: bare ? nil : max(look.least, small ? rem(1.5) : rem(2)), alignment: single ? .center : .top)
+        .modifier(Box(bare: bare, lit: lit) { (focus ?? own).request() })
+        .opacity(look.enabled ? 1 : 0.5)
+    }
+
+    private func text(_ single: Bool) -> some View {
+        ZStack(alignment: .topLeading) {
+            if draft.text.isEmpty && !look.hint.isEmpty && !single {
+                Txt(look.hint, size: look.size, color: C.mutedText, bold: look.bold, mono: look.mono, lines: 1, leading: look.high / rem(look.size))
+            }
+            if single {
+                LineInput(draft: draft, look: look, focus: focus ?? own, lit: $lit, leave: leave, done: done, change: change)
+            } else {
+                AreaInput(draft: draft, look: look, focus: focus ?? own, lit: $lit, leave: leave, done: done, change: change)
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private struct Box: ViewModifier {
+        let bare: Bool
+        let lit: Bool
+        let run: () -> Void
+
+        func body(content: Content) -> some View {
+            if bare { content } else {
+                content
+                    .background(Touch { _ in run() })
+                    .background(C.field)
+                    .clipShape(RoundedRectangle(cornerRadius: Round.md, style: .circular))
+                    .overlay(Frame(color: lit ? C.ring : C.input, corner: Round.md))
+            }
+        }
+    }
+}
+
+final class InputKeeper: NSObject, UITextFieldDelegate, UITextViewDelegate {
+    var draft = Draft()
+    var look = FieldLook()
+    var signature = ""
+    var lit: (Bool) -> Void = { _ in }
+    var change: (Draft) -> Void = { _ in }
+    var leave: (() -> Void)?
+    var done: (() -> Void)?
+    private var begun = false
+    private var quiet = false
+
+    func silently(_ change: () -> Void) {
+        quiet = true
+        change()
+        quiet = false
+    }
+
+    private func start(_ view: UIView) {
+        begun = true
+        DispatchQueue.main.async { [weak self, weak view] in
+            guard let self, let view else { return }
+            self.lit(true)
+            if self.look.all {
+                (view as? UITextField)?.selectAll(nil)
+                (view as? UITextView)?.selectAll(nil)
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak view] in
+            guard let view, view.isFirstResponder else { return }
+            reveal(view)
+        }
+    }
+
+    private func finish() {
+        guard begun else { return }
+        begun = false
+        let lit = lit
+        let leave = leave
+        DispatchQueue.main.async {
+            lit(false)
+            leave?()
+        }
+    }
+
+    func send() {
+        if let done { done() }
+    }
+
+    func textFieldDidBeginEditing(_ field: UITextField) { start(field) }
+    func textFieldDidEndEditing(_ field: UITextField) { finish() }
+
+    func textFieldShouldReturn(_ field: UITextField) -> Bool {
+        if done == nil { field.resignFirstResponder() } else { send() }
+        return false
+    }
+
+    func textFieldDidChangeSelection(_ field: UITextField) { tell(field.text ?? "", selected(field)) }
+
+    func textViewDidBeginEditing(_ view: UITextView) { start(view) }
+    func textViewDidEndEditing(_ view: UITextView) { finish() }
+    func textViewDidChange(_ view: UITextView) {
+        tell(view.text, view.selectedRange)
+        view.invalidateIntrinsicContentSize()
+    }
+    func textViewDidChangeSelection(_ view: UITextView) { tell(view.text, view.selectedRange) }
+
+    func selected(_ field: UITextField) -> NSRange {
+        guard let range = field.selectedTextRange else { return NSRange(location: ((field.text ?? "") as NSString).length, length: 0) }
+        let start = field.offset(from: field.beginningOfDocument, to: range.start)
+        return NSRange(location: start, length: field.offset(from: range.start, to: range.end))
+    }
+
+    func tell(_ text: String, _ range: NSRange) {
+        let next = Draft(text, range)
+        guard next != draft else { return }
+        draft = next
+        if !quiet { change(next) }
+    }
+}
+
+@MainActor func reveal(_ view: UIView) {
+    var above = view.superview
+    while let next = above {
+        if let scroll = next as? UIScrollView, scroll.isScrollEnabled, scroll.contentSize.height > scroll.bounds.height {
+            var rect = view.convert(view.bounds, to: scroll)
+            if let text = view as? UITextView, let range = text.selectedTextRange {
+                let caret = text.caretRect(for: range.end)
+                if caret.origin.y.isFinite { rect = text.convert(caret, to: scroll) }
+            }
+            scroll.scrollRectToVisible(rect.insetBy(dx: 0, dy: -24), animated: true)
+            return
+        }
+        above = next.superview
+    }
+}
+
+final class FocusField: UITextField {
+    var focus: Focus?
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil, let focus, focus.wanted else { return }
+        focus.wanted = false
+        DispatchQueue.main.async { [weak self] in self?.becomeFirstResponder() }
+    }
+}
+
+final class FocusArea: UITextView {
+    var focus: Focus?
+    var send: (() -> Void)?
+
+    override var keyCommands: [UIKeyCommand]? {
+        send == nil ? nil : [UIKeyCommand(input: "\r", modifierFlags: .command, action: #selector(commit))]
+    }
+
+    @objc private func commit() { send?() }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil, let focus, focus.wanted else { return }
+        focus.wanted = false
+        DispatchQueue.main.async { [weak self] in self?.becomeFirstResponder() }
+    }
+}
+
+private struct LineInput: UIViewRepresentable {
+    let draft: Draft
+    let look: FieldLook
+    let focus: Focus
+    @Binding var lit: Bool
+    let leave: (() -> Void)?
+    let done: (() -> Void)?
+    let change: (Draft) -> Void
+
+    func makeCoordinator() -> InputKeeper { InputKeeper() }
+
+    func makeUIView(context: Context) -> FocusField {
+        let view = FocusField()
+        view.delegate = context.coordinator
+        view.borderStyle = .none
+        view.smartQuotesType = .no
+        view.smartDashesType = .no
+        view.smartInsertDeleteType = .no
+        view.autocapitalizationType = .none
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        view.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        view.addAction(UIAction { [weak keeper = context.coordinator, weak view] _ in
+            guard let keeper, let view else { return }
+            keeper.tell(view.text ?? "", keeper.selected(view))
+        }, for: .editingChanged)
+        view.focus = focus
+        focus.view = view
+        return view
+    }
+
+    func updateUIView(_ view: FocusField, context: Context) {
+        let keeper = context.coordinator
+        keeper.look = look
+        keeper.lit = { lit = $0 }
+        keeper.change = change
+        keeper.leave = leave
+        keeper.done = done
+        view.focus = focus
+        focus.view = view
+        view.isEnabled = look.enabled
+        view.accessibilityIdentifier = look.tag
+        view.accessibilityLabel = look.tip.isEmpty ? nil : look.tip
+        let signature = "\(Look.signature).\(look.size).\(look.bold).\(look.mono).\(look.secret).\(look.hint).\(look.kind.rawValue).\(look.action.rawValue).\(look.align.rawValue)"
+        if keeper.signature != signature {
+            keeper.signature = signature
+            view.font = look.font
+            view.tintColor = UIColor(C.foreground)
+            view.isSecureTextEntry = look.secret
+            view.keyboardType = look.kind
+            view.returnKeyType = look.action
+            view.textAlignment = look.align
+            view.autocorrectionType = look.plain ? .no : .default
+            view.spellCheckingType = look.plain ? .no : .default
+            view.attributedPlaceholder = NSAttributedString(string: look.hint, attributes: [.foregroundColor: UIColor(C.mutedText), .font: look.font])
+        }
+        view.textColor = look.ink
+        if view.markedTextRange == nil && view.text != draft.text {
+            keeper.silently { view.text = draft.text }
+            keeper.draft = Draft(draft.text, keeper.selected(view))
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: FocusField, context: Context) -> CGSize? {
+        let ideal = measure(draft.text.isEmpty ? look.hint : draft.text, look.size, bold: look.bold, mono: look.mono) + 4
+        let wide = proposal.width.map { $0.isFinite ? $0 : ideal } ?? ideal
+        return CGSize(width: wide, height: max(look.high, look.font.lineHeight))
+    }
+}
+
+private struct AreaInput: UIViewRepresentable {
+    let draft: Draft
+    let look: FieldLook
+    let focus: Focus
+    @Binding var lit: Bool
+    let leave: (() -> Void)?
+    let done: (() -> Void)?
+    let change: (Draft) -> Void
+
+    func makeCoordinator() -> InputKeeper { InputKeeper() }
+
+    private var attributes: [NSAttributedString.Key: Any] {
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = look.gap
+        style.alignment = look.align
+        return [.font: look.font, .foregroundColor: look.ink, .paragraphStyle: style]
+    }
+
+    func makeUIView(context: Context) -> FocusArea {
+        let view = FocusArea()
+        view.delegate = context.coordinator
+        view.backgroundColor = .clear
+        view.textContainer.lineFragmentPadding = 0
+        view.smartQuotesType = .no
+        view.smartDashesType = .no
+        view.smartInsertDeleteType = .no
+        view.autocapitalizationType = .none
+        view.showsHorizontalScrollIndicator = false
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        view.focus = focus
+        focus.view = view
+        return view
+    }
+
+    func updateUIView(_ view: FocusArea, context: Context) {
+        let keeper = context.coordinator
+        keeper.look = look
+        keeper.lit = { lit = $0 }
+        keeper.change = change
+        keeper.leave = leave
+        keeper.done = done
+        view.focus = focus
+        view.send = done
+        focus.view = view
+        view.isEditable = look.enabled
+        view.accessibilityIdentifier = look.tag
+        view.accessibilityLabel = look.tip.isEmpty ? nil : look.tip
+        let signature = "\(Look.signature).\(look.size).\(look.bold).\(look.mono).\(look.align.rawValue)"
+        let fresh = keeper.signature != signature
+        if fresh {
+            keeper.signature = signature
+            view.tintColor = UIColor(C.foreground)
+            view.keyboardType = look.kind
+            view.autocorrectionType = look.plain ? .no : .default
+            view.spellCheckingType = look.plain ? .no : .default
+            view.textContainerInset = UIEdgeInsets(top: look.gap / 2, left: 0, bottom: look.gap / 2, right: 0)
+        }
+        guard view.markedTextRange == nil else { return }
+        if view.text != draft.text || fresh {
+            let range = draft.range
+            keeper.silently {
+                view.attributedText = NSAttributedString(string: draft.text, attributes: attributes)
+                view.typingAttributes = attributes
+                if NSMaxRange(range) <= (draft.text as NSString).length { view.selectedRange = range }
+            }
+            keeper.draft = Draft(draft.text, view.selectedRange)
+        } else if view.selectedRange != draft.range && NSMaxRange(draft.range) <= (draft.text as NSString).length {
+            keeper.silently { view.selectedRange = draft.range }
+            keeper.draft = Draft(draft.text, view.selectedRange)
+        }
+        if draft.text.isEmpty { view.typingAttributes = attributes }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: FocusArea, context: Context) -> CGSize? {
+        let wide = proposal.width.map { $0.isFinite ? $0 : 320 } ?? 320
+        let fitted = uiView.sizeThatFits(CGSize(width: max(1, wide), height: .greatestFiniteMagnitude)).height
+        let least = look.high * CGFloat(look.lines)
+        let most = look.most == Int.max ? CGFloat.greatestFiniteMagnitude : look.high * CGFloat(look.most)
+        let scrolls = fitted > most + 1
+        if uiView.isScrollEnabled != scrolls { uiView.isScrollEnabled = scrolls }
+        return CGSize(width: wide, height: min(max(fitted, least), most))
+    }
+}

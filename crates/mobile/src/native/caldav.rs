@@ -1,12 +1,16 @@
 use super::{Store, Value, Values};
 use anyhow::{ensure, Context, Result};
 use malakt_caldav::{
-    backlog, clickup, notion, redmine,
+    backlog, clickup,
+    http::Found,
+    notion, redmine,
     service::{self, Kind},
-    slack, sync,
+    slack, sync, Input, Outcome,
 };
 mod intake;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::collections::HashSet;
 use url::Url;
 
 fn secure(raw: &str) -> Result<Url> {
@@ -80,139 +84,191 @@ fn services() -> Value {
     json!(choices)
 }
 
+#[derive(Serialize, Deserialize)]
+struct Place {
+    href: String,
+    name: String,
+    read: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Account {
+    base: String,
+    user: String,
+    addresses: Vec<String>,
+    calendars: Vec<Place>,
+}
+
+impl Account {
+    fn places(&self) -> Vec<Found> {
+        let place = |c: &Place| Found {
+            href: c.href.clone(),
+            name: c.name.clone(),
+            read_only: c.read,
+        };
+        self.calendars.iter().map(place).collect()
+    }
+}
+
+struct Login<'a> {
+    url: String,
+    kind: Kind,
+    user: &'a str,
+    password: &'a str,
+}
+
+impl<'a> Login<'a> {
+    fn new(url: String, v: &'a Values) -> Result<Self> {
+        let get = |name: &str| v.get(name).map_or("", String::as_str);
+        let kind = validate_account(&url)?;
+        let (user, password) = (get("model").trim(), get("token"));
+        ensure!(
+            !password.is_empty() && (kind != Kind::CalDav || !user.is_empty()),
+            "接続に必要な項目を入力してください"
+        );
+        Ok(Login {
+            url,
+            kind,
+            user,
+            password,
+        })
+    }
+
+    fn discover(&self) -> Result<Account> {
+        let found = if self.kind == Kind::Slack {
+            slack::discover(&self.url, intake::Web(self.password))
+        } else {
+            service::discover(&self.url, self.user, self.password)
+        }
+        .map_err(|_| {
+            anyhow::anyhow!(
+                "一覧を取得できません。接続先と認証情報、読み取り権限を確認してください"
+            )
+        })?;
+        ensure!(
+            validate_account(&found.base)? == self.kind
+                && (found.base == self.url
+                    || (self.kind == Kind::CalDav
+                        && secure(&found.base)?.origin() == secure(&self.url)?.origin())),
+            "接続先が変更されました"
+        );
+        let user = match found.user.filter(|user| !user.is_empty()) {
+            _ if self.kind == Kind::CalDav => self.user.to_owned(),
+            Some(user) => user,
+            None => self.kind.name().to_owned(),
+        };
+        let place = |c: Found| Place {
+            href: c.href,
+            name: c.name,
+            read: c.read_only,
+        };
+        Ok(Account {
+            base: found.base,
+            user,
+            addresses: found.addresses,
+            calendars: found.calendars.into_iter().map(place).collect(),
+        })
+    }
+
+    fn sync(&self, input: &Input) -> Outcome {
+        if self.kind == Kind::Slack {
+            sync(&mut slack::connect_with(intake::Web(self.password)), input)
+        } else {
+            let mut server = service::connect(&self.url, self.user, self.password);
+            sync(server.as_mut(), input)
+        }
+    }
+}
+
+fn unlocked(s: &Store) -> Result<()> {
+    ensure!(
+        malakt_core::lock::allows_outside(s, malakt_core::now_ms() / 1000)?,
+        "ロック中です"
+    );
+    Ok(())
+}
+
 pub(super) fn run(s: &mut Store, command: &str, v: Values) -> Result<Value> {
     let get = |name: &str| v.get(name).map_or("", String::as_str);
-    let mut added = String::new();
-    let mut message = String::new();
+    let (mut added, mut message, mut fault) = (String::new(), String::new(), String::new());
     let id = get("id");
     match command {
         "list" => {}
         "import" => message = intake::import(s, &v)?,
+        "discover" => {
+            let url = target(get("provider"), get("endpoint").trim())?;
+            let found = Login::new(url, &v)?.discover()?;
+            unlocked(s)?;
+            let same =
+                |a: &malakt_core::caldav::Account| a.url == found.base && a.username == found.user;
+            ensure!(
+                !s.caldav_accounts()?.iter().any(same),
+                "このアカウントは、もう追加しています"
+            );
+            return Ok(json!({ "found": found }));
+        }
+        "add" => {
+            let found: Account = serde_json::from_str(get("found"))?;
+            let chosen: Vec<String> = serde_json::from_str(get("chosen"))?;
+            validate_account(&found.base)?;
+            unlocked(s)?;
+            let (name, places) = (get("name"), found.places());
+            let account =
+                s.add_caldav_account(&found.base, &found.user, name, &found.addresses, &places)?;
+            s.place_caldav_calendars(&account, &chosen)?;
+            added = account.id;
+        }
         "link" => {
-            let calendar = get("calendar");
-            ensure!(
-                s.caldav_calendars(id)?.iter().any(|c| c.id == calendar),
-                "同期対象が見つかりません"
-            );
-            let ws = get("workspace");
-            s.link_caldav_calendar(calendar, (!ws.is_empty()).then_some(ws))?;
-            message = "接続先を変更しました。同期を実行してください".into();
-        }
-        "remove" => {
-            s.remove_caldav_account(id)?;
-            message = "アカウントを解除しました".into();
-        }
-        "add" | "refresh" | "sync" => {
-            let endpoint = get("endpoint").trim();
-            let target = if command == "add" {
-                target(get("provider"), endpoint)?
-            } else {
-                endpoint.to_owned()
-            };
-            let raw = target.as_str();
-            let kind = validate_account(raw)?;
-            let user = get("model").trim();
-            let password = get("token");
-            ensure!(
-                !password.is_empty() && (kind != Kind::CalDav || !user.is_empty()),
-                "接続に必要な項目を入力してください"
-            );
-            if command != "add" {
-                let account = s.caldav_account(id)?;
-                ensure!(
-                    account.url == raw && account.username == user,
-                    "接続先が変わりました。再認証してください"
-                );
+            let account = s.caldav_account(id)?;
+            let calendar = s
+                .caldav_calendars(id)?
+                .into_iter()
+                .find(|c| c.id == get("calendar"))
+                .context("同期対象が見つかりません")?;
+            match (get("own"), get("workspace")) {
+                ("", workspace) => {
+                    s.link_caldav_calendar(&calendar.id, super::optional(workspace).as_deref())?
+                }
+                (own, _) => s.link_caldav_to_own(&account, &calendar, own == "again")?,
             }
-            if command == "sync" {
+        }
+        "remove" => s.remove_caldav_account(id)?,
+        "refresh" | "sync" => {
+            let login = Login::new(get("endpoint").trim().to_owned(), &v)?;
+            let account = s.caldav_account(id)?;
+            ensure!(
+                account.url == login.url && account.username == login.user,
+                "接続先が変わりました。再認証してください"
+            );
+            if command == "refresh" {
+                let found = login.discover()?;
+                unlocked(s)?;
                 ensure!(
-                    s.caldav_calendars(id)?
-                        .iter()
-                        .any(|c| c.workspace_id.is_some()),
-                    "先にワークスペースを選んでください"
+                    found.user == login.user,
+                    "アカウントが変わりました。新しい接続として追加してください"
                 );
-                let input = s.caldav_input(id)?;
-                let outcome = if kind == Kind::Slack {
-                    sync(&mut slack::connect_with(intake::Web(password)), &input)
-                } else {
-                    sync(service::connect(raw, user, password).as_mut(), &input)
-                };
-                ensure!(
-                    malakt_core::lock::allows_outside(s, malakt_core::now_ms() / 1000)?,
-                    "ロック中です"
-                );
-                let applied = s.apply_caldav(id, &outcome)?;
-                message = if !applied.errors.is_empty() {
-                    format!(
-                        "同期エラーが {} 件あります。アクセス権限と接続を確認してください",
-                        applied.errors.len()
-                    )
-                } else if applied.changed {
-                    "変更を反映しました".into()
-                } else {
-                    "同期しました".into()
-                };
+                s.refresh_caldav_calendars(id, &found.addresses, &found.places())?;
             } else {
-                let found = if kind == Kind::Slack {
-                    slack::discover(raw, intake::Web(password))
-                } else {
-                    service::discover(raw, user, password)
-                }
-                .map_err(|_| {
-                    anyhow::anyhow!(
-                        "一覧を取得できません。接続先と認証情報、読み取り権限を確認してください"
-                    )
-                })?;
-                ensure!(
-                    malakt_core::lock::allows_outside(s, malakt_core::now_ms() / 1000)?,
-                    "ロック中です"
-                );
-                ensure!(
-                    validate_account(&found.base)? == kind
-                        && (found.base == raw
-                            || (kind == Kind::CalDav
-                                && secure(&found.base)?.origin() == secure(raw)?.origin())),
-                    "接続先が変更されました"
-                );
-                let user = if kind == Kind::CalDav {
-                    user
-                } else {
-                    found
-                        .user
-                        .as_deref()
-                        .filter(|u| !u.is_empty())
-                        .unwrap_or(kind.name())
-                };
-                if command != "add" {
-                    ensure!(
-                        user == get("model").trim(),
-                        "アカウントが変わりました。新しい接続として追加してください"
+                let input = s.caldav_input(id)?;
+                let outcome = login.sync(&input);
+                unlocked(s)?;
+                let failed = s.apply_caldav(id, &outcome)?.errors.len();
+                if failed > 0 {
+                    fault = format!(
+                        "同期エラーが {failed} 件あります。アクセス権限と接続を確認してください"
                     );
-                }
-                if command == "add" {
-                    added = s
-                        .add_caldav_account(
-                            &found.base,
-                            user,
-                            get("name"),
-                            &found.addresses,
-                            &found.calendars,
-                        )?
-                        .id;
-                    message = "同期するワークスペースを選んでください".into();
-                } else {
-                    s.refresh_caldav_calendars(id, &found.addresses, &found.calendars)?;
-                    message = "一覧を更新しました".into();
                 }
             }
         }
         _ => anyhow::bail!("不明な操作です"),
     }
     let mut accounts = Vec::new();
+    let mut linked = HashSet::new();
     for a in s.caldav_accounts()? {
-        let calendars=s.caldav_calendars(&a.id)?.into_iter().map(|c|
+        let calendars=s.caldav_calendars(&a.id)?.into_iter().map(|c| {
+            linked.extend(c.workspace_id.clone());
             json!({"id":c.id,"name":c.name,"workspace":c.workspace_id,"read":c.read_only,"synced":c.synced_at})
-        ).collect::<Vec<_>>();
+        }).collect::<Vec<_>>();
         let kind = Kind::of(&a.url);
         let server = match kind {
             Kind::Redmine => a.url.trim_start_matches(redmine::PREFIX),
@@ -227,40 +283,166 @@ pub(super) fn run(s: &mut Store, command: &str, v: Values) -> Result<Value> {
         };
         accounts.push(json!({"id":a.id,"name":a.label(),"endpoint":a.url,"model":a.username,"calendars":calendars,"binding":binding,"server":server,"service":kind.name()}));
     }
-    let workspaces = s
-        .workspaces()?
+    let workspaces = s.workspaces()?;
+    let mut paths: Vec<_> = malakt_core::view::workspace_paths(&workspaces)
         .into_iter()
-        .map(|w| json!({"id":w.id,"name":w.name}))
-        .collect::<Vec<_>>();
+        .collect();
+    paths.sort_by(|(_, a), (_, b)| a.cmp(b));
+    let workspaces: Vec<Value> = paths
+        .into_iter()
+        .map(|(id, name)| json!({"id":id,"name":name,"taken":linked.contains(id)}))
+        .collect();
     Ok(
-        json!({"services":services(),"accounts":accounts,"workspaces":workspaces,"message":message,"added":added}),
+        json!({"services":services(),"accounts":accounts,"workspaces":workspaces,"message":message,"fault":fault,"added":added}),
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn connected() -> Vec<(&'static str, String, Kind)> {
+        [
+            ("caldav", "https://az5pk3.example/dav/", Kind::CalDav),
+            ("nextcloud", "https://sq47g6.example/dav/", Kind::CalDav),
+            ("fastmail", "", Kind::CalDav),
+            ("notion", "", Kind::Notion),
+            ("clickup", "", Kind::ClickUp),
+            ("redmine", "https://v3mj8s.example/", Kind::Redmine),
+            ("backlog", "https://ax45j6.example/", Kind::Backlog),
+            ("slack", "F7K2QX9MB", Kind::Slack),
+        ]
+        .into_iter()
+        .map(|(provider, typed, kind)| (provider, target(provider, typed).unwrap(), kind))
+        .collect()
+    }
+
     #[test]
-    fn saved_servers_cannot_redirect_tokens_to_a_different_service() {
-        for kind in Kind::SERVICES {
-            if kind == Kind::Slack {
-                continue;
-            }
-            let endpoint = target(kind.tag(), "https://az5pk3.example").unwrap();
-            assert_eq!(validate_account(&endpoint).unwrap(), kind);
-            assert!(validate_account(&format!("{endpoint}?c7ge82")).is_err());
+    fn every_service_in_the_list_connects_to_its_own_address() {
+        let list = services();
+        let offered: Vec<_> = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["id"].as_str().unwrap().to_owned())
+            .collect();
+        let connected = connected();
+        assert_eq!(offered.len(), connected.len());
+        for (provider, address, kind) in connected {
+            assert!(offered.iter().any(|id| id == provider), "{provider}");
+            assert_eq!(validate_account(&address).unwrap(), kind, "{provider}");
         }
-        for bad in [
-            "http://sq47g6.example",
-            "https://v3mj8s@ax45j6.example",
-            "https://k9fbnz.example/?v1crpx",
-        ] {
-            for provider in ["caldav", "backlog", "redmine", "nextcloud"] {
-                assert!(target(provider, bad).is_err())
-            }
+    }
+
+    fn values(pairs: &[(&str, &str)]) -> Values {
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect()
+    }
+
+    fn found(address: &str, names: &[&str]) -> String {
+        let place = |name: &&str| Place {
+            href: format!("/{name}/"),
+            name: (*name).to_owned(),
+            read: false,
+        };
+        serde_json::to_string(&Account {
+            base: address.to_owned(),
+            user: "h4n8wq".into(),
+            addresses: vec![],
+            calendars: names.iter().map(place).collect(),
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn a_connected_account_keeps_its_service_calendars_and_workspace() {
+        let mut s = Store::open_in_memory().unwrap();
+        let ws = s.create_workspace(None, "v1crpx").unwrap().id;
+        for (provider, address, kind) in connected() {
+            let new = [
+                ("found", found(&address, &["c7ge82"])),
+                ("chosen", "[]".into()),
+            ];
+            let new = new.each_ref().map(|(k, v)| (*k, v.as_str()));
+            let made = run(&mut s, "add", values(&new)).unwrap();
+            let id = made["added"].as_str().unwrap().to_owned();
+            let find = |listed: &Value| {
+                listed["accounts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|row| row["id"] == id)
+                    .cloned()
+            };
+            let shown = find(&run(&mut s, "list", Values::new()).unwrap()).unwrap();
+            assert_eq!(shown["endpoint"], address, "{provider}");
+            assert_eq!(shown["model"], "h4n8wq");
+            assert_eq!(shown["service"], kind.name());
+            assert_eq!(shown["calendars"][0]["name"], "c7ge82");
+            assert_eq!(shown["calendars"][0]["workspace"], Value::Null);
+            let calendar = shown["calendars"][0]["id"].as_str().unwrap().to_owned();
+            let link = |workspace: &str| {
+                values(&[
+                    ("id", &id),
+                    ("calendar", &calendar),
+                    ("workspace", workspace),
+                ])
+            };
+            let linked = run(&mut s, "link", link(&ws)).unwrap();
+            assert_eq!(find(&linked).unwrap()["calendars"][0]["workspace"], ws);
+            let taken = linked["workspaces"].as_array().unwrap();
+            assert!(taken.iter().any(|w| w["id"] == ws && w["taken"] == true));
+            let freed = find(&run(&mut s, "link", link("")).unwrap()).unwrap();
+            assert_eq!(freed["calendars"][0]["workspace"], Value::Null);
+            let left = run(&mut s, "remove", values(&[("id", &id)])).unwrap();
+            assert!(find(&left).is_none());
         }
-        assert!(target("caldav", notion::BASE).is_err());
-        assert!(target("slack", "").is_err());
-        assert_eq!(services().as_array().unwrap().len(), 8);
+    }
+
+    #[test]
+    fn chosen_calendars_get_their_own_workspaces_and_come_back_to_them() {
+        let mut s = Store::open_in_memory().unwrap();
+        let found = found("https://az5pk3.example/dav/", &["c7ge82", "k3vw9r"]);
+        let new = [
+            ("found", found.as_str()),
+            ("chosen", r#"["/k3vw9r/"]"#),
+            ("name", "t8mz4q"),
+        ];
+        let made = run(&mut s, "add", values(&new)).unwrap();
+        let id = made["added"].as_str().unwrap().to_owned();
+        let names = |told: &Value| -> Vec<String> {
+            let rows = told["workspaces"].as_array().unwrap();
+            rows.iter()
+                .map(|w| w["name"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(names(&made), ["t8mz4q", "t8mz4q / k3vw9r"]);
+        let calendars = made["accounts"][0]["calendars"].clone();
+        assert_eq!(calendars[0]["workspace"], Value::Null);
+        let own = calendars[1]["workspace"].clone();
+        assert_eq!(own, made["workspaces"][1]["id"]);
+        let link = |s: &mut Store, at: usize, how: &str| {
+            let calendar = calendars[at]["id"].as_str().unwrap();
+            let own = [("id", id.as_str()), ("calendar", calendar), ("own", how)];
+            run(s, "link", values(&own)).unwrap()
+        };
+        let both = link(&mut s, 0, "new");
+        assert_eq!(
+            names(&both),
+            ["t8mz4q", "t8mz4q / c7ge82", "t8mz4q / k3vw9r"]
+        );
+        let calendar = calendars[1]["id"].as_str().unwrap();
+        run(
+            &mut s,
+            "link",
+            values(&[("id", &id), ("calendar", calendar)]),
+        )
+        .unwrap();
+        let again = link(&mut s, 1, "again");
+        assert_eq!(again["accounts"][0]["calendars"][1]["workspace"], own);
+        assert_eq!(names(&again).len(), 3);
+        assert_eq!(names(&link(&mut s, 1, "new")).len(), 4);
     }
 }

@@ -35,10 +35,9 @@ pub(super) fn list(s: &Store) -> Result<Vec<Value>> {
 pub(super) fn fields(s: &Store, id: Option<&str>, f: &mut Form, details: bool) -> Result<()> {
     let item = id.map(|key| s.artifact(key)).transpose()?;
     let a = item.as_ref();
-    f.text("title", "タイトル", a.map_or("", |a| &a.title));
+    f.set("title", a.map_or("", |a| &a.title));
     f.choice(
         "format",
-        "形式",
         a.map_or(Kind::Markdown, |a| a.kind).as_str(),
         Kind::ALL
             .iter()
@@ -58,18 +57,11 @@ pub(super) fn fields(s: &Store, id: Option<&str>, f: &mut Form, details: bool) -
     }
     f.choice(
         "task",
-        "関連タスク",
         a.and_then(|a| a.task_id.as_deref()).unwrap_or_default(),
         tasks,
     );
-    f.area("body", "本文", a.map_or("", |a| &a.body));
-    f.add(
-        "parts",
-        "末尾に加える部品（本文は空欄または組み合わせの JSON）",
-        "",
-        "multi",
-        parts,
-    );
+    f.set("body", a.map_or("", |a| &a.body));
+    f.add("parts", "", "multi", parts);
     if let Some(a) = a {
         f.values.insert("stamp".into(), a.updated_at.to_string());
         let mut versions = vec![option("", "編集中の内容")];
@@ -86,7 +78,7 @@ pub(super) fn fields(s: &Store, id: Option<&str>, f: &mut Form, details: bool) -
                     .map(|file| option(&file.path, &file.path)),
             );
         }
-        f.choice("version", "プレビューする版", "", versions);
+        f.choice("version", "", versions);
     }
     Ok(())
 }

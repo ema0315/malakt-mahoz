@@ -2,11 +2,13 @@ use crate::transport::{self, PortMode, Slot};
 use anyhow::{bail, ensure, Context, Result};
 use malakt_core::{access, lock, now_ms, Scope, Store, TaskFilter};
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex};
 
 pub const NAME: &str = "malakt-mahoz";
 
 static LISTENER: LazyLock<Mutex<(u64, Slot)>> = LazyLock::new(|| Mutex::new((0, Slot::default())));
+static HELD: AtomicBool = AtomicBool::new(false);
 
 #[no_mangle]
 pub extern "C" fn malakt_stop_http() {
@@ -22,6 +24,21 @@ pub extern "system" fn Java_app_malakt_mobile_Main_stopHttp(
     _: jni::objects::JClass,
 ) {
     malakt_stop_http();
+}
+
+#[no_mangle]
+pub extern "C" fn malakt_hold_http(on: bool) {
+    HELD.store(on, Ordering::Release);
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_app_malakt_mobile_Main_holdHttp(
+    _: jni::JNIEnv,
+    _: jni::objects::JClass,
+    on: jni::sys::jboolean,
+) {
+    malakt_hold_http(on != 0);
 }
 
 pub fn manage(
@@ -170,6 +187,9 @@ impl<F: FnOnce() -> malakt_core::Result<Store>> Server<F> {
         self.key = key;
     }
     fn call(&mut self, params: &Value) -> Result<Value> {
+        self.answer(params, HELD.load(Ordering::Acquire))
+    }
+    fn answer(&mut self, params: &Value, held: bool) -> Result<Value> {
         if let Some(open) = self.open.take() {
             self.store = Some(open()?);
         }
@@ -178,8 +198,8 @@ impl<F: FnOnce() -> malakt_core::Result<Store>> Server<F> {
             .as_mut()
             .context("プロファイルに接続できません")?;
         let now = now_ms() / 1000;
-        ensure!(lock::allows_outside(s, now)?, "ロック中です");
-        let grant = access::check(s, self.key.as_deref(), now)?
+        let unlocked = !held && lock::allows_outside(s, now)?;
+        let grant = access::check_while(s, self.key.as_deref(), now, unlocked)?
             .map_err(|d| anyhow::anyhow!(d.to_string()))?;
         let name = params["name"]
             .as_str()
@@ -285,6 +305,36 @@ mod tests {
         }
         let list = execute(&mut s, "list_tasks", &Value::Null).unwrap();
         assert_eq!(list["tasks"][0]["id"], t["id"]);
+    }
+
+    #[test]
+    fn a_locked_screen_answers_only_the_keys_allowed_while_locked() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("h6tz3m");
+        let mut s = Store::open(&path).unwrap();
+        s.ensure_self().unwrap();
+        let shut = s.issue_access_key("x8vd2k", false, false).unwrap();
+        let open = s.issue_access_key("b3nq7w", false, true).unwrap();
+        let answers = |key: Option<&str>, held: bool| {
+            let mut server = Server::new(|| Store::open(&path));
+            server.set_key(key.map(str::to_owned));
+            server
+                .answer(&json!({"name":"list_tasks","arguments":{}}), held)
+                .is_ok()
+        };
+        assert!(answers(Some(&shut.secret), false));
+        assert!(!answers(Some(&shut.secret), true));
+        assert!(answers(Some(&open.secret), true));
+
+        let rule = s.add_keyless_rule(false).unwrap();
+        assert!(answers(None, false));
+        assert!(!answers(None, true));
+        let patch = access::KeyPatch {
+            while_locked: Some(true),
+            ..Default::default()
+        };
+        s.update_access_key(&rule.id, &patch).unwrap();
+        assert!(answers(None, true));
     }
 
     #[test]

@@ -15,7 +15,7 @@ use crate::scroll::Menus;
 
 const NAME: &str = "artifact-chip";
 
-pub const ICON: &str = "panels-top-left";
+pub use malakt_core::artifact::ICON;
 
 const MAX_WIDTH: f32 = 320.;
 

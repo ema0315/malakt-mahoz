@@ -1,183 +1,162 @@
 package app.malakt.mobile
 
+import android.content.Context
+import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree
-import android.provider.DocumentsContract
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.*
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.*
-import org.json.JSONObject
 import java.io.File
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
-@Composable
-fun ValuePicker(label:String,current:String,choices:List<Pair<String,String>>,choose:(String)->Unit) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        OutlinedButton(onClick={open=true},enabled=choices.isNotEmpty()) {
-            Text(label+"　"+choices.find {it.first==current}?.second.orEmpty().ifEmpty {"選択"})
-        }
-        DropdownMenu(expanded=open,onDismissRequest={open=false}) {
-            choices.forEach { (value,name)->DropdownMenuItem(text={Text(name)},onClick={open=false;choose(value)}) }
-        }
-    }
-}
-
-@Composable
-fun PluginsScreen(m:Mobile,folders:Boolean){
-    val context=LocalContext.current
-    val scope=rememberCoroutineScope()
-    var catalog by remember {mutableStateOf(JSONObject())}
-    var selection by remember {mutableStateOf("")}
-    var status by remember {mutableStateOf("")}
-    var busy by remember {mutableStateOf(false)}
-    var confirm by remember {mutableStateOf("")}
-    val packages=catalog.rows("packages")
-    val pkg=packages.find {it.text("id")==selection} ?: packages.firstOrNull() ?: JSONObject()
-    val commands=pkg.rows("commands")
-    val values=remember(pkg) {mutableStateMapOf<String,String>().apply {
-        pkg.rows("fields").forEach { put(it.text("id"),it.text("value")) }
-    }}
-    fun key(c:JSONObject)=c.text("export")+"."+c.text("id")
-    var command by remember(pkg.text("id")) {mutableStateOf(commands.firstOrNull()?.let {key(it)}.orEmpty())}
-    val operation=commands.firstOrNull{key(it)==command} ?: JSONObject()
-    val rows=catalog.rows(operation.text("on"))
-    var target by remember(command,pkg.text("id")) {mutableStateOf(rows.firstOrNull()?.text("id").orEmpty())}
-    var args by remember(command,pkg.text("id")) {mutableStateOf("")}
-    val permissions=pkg.strings("permissions").joinToString("\n")
-    fun run(action:String,uri:android.net.Uri?=null,folder:Boolean=false) {
-        if(busy || m.locked)return
-        busy=true
-        val profile=m.profile
-        scope.launch {
-            var file:File?=null
-            try {
-                val v=JSONObject().put("id",pkg.text("id")).put("command",operation.text("id")).put("export",operation.text("export")).put("target",target).put("args",args)
-                if(uri!=null) {
-                    val path=if(folder) java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(),"plugin").toFile()
-                        else File.createTempFile("plugin",".zip",context.cacheDir)
-                    file=path
-                    if(folder){
-                        copyModule(context,treeFile(context,uri,"plugin.toml"),File(path,"plugin.toml"))
-                        val data=m.send(native("plugin").put("command","module_path").put("values",JSONObject().put("path",path.absolutePath)),profile)
-                        val module=data.getString("wasm").removePrefix("./")
-                        require(module.split('/').none{it in listOf("",".","..")} && !module.contains('\\') && module!="plugin.toml")
-                        val targetFile=File(path,module)
-                        require(targetFile.canonicalFile.toPath().startsWith(path.canonicalFile.toPath()))
-                        targetFile.parentFile?.mkdirs()
-                        copyModule(context,treeFile(context,uri,module),targetFile)
-                    }else copyModule(context,uri,path)
-                    v.put("path",path.absolutePath)
-                }
-                if(action=="save"){
-                    val settings=JSONObject()
-                    pkg.rows("fields").forEach {field->
-                        val id=field.text("id")
-                        val text=values[id].orEmpty()
-                        if(field.optBoolean("toggle")) settings.put(id,text.toBoolean()) else settings.put(id,text)
-                    }
-                    v.put("settings",settings.toString()).put("original",pkg.getJSONObject("settings").toString())
-                }
-                if(m.profile!=profile || m.locked)return@launch
-                catalog=m.send(native("plugin").put("command",action).put("values",v),profile)
-                if(action=="install") selection=catalog.rows("packages").last().text("id")
-                if(action=="remove")selection=""
-                if(action!="list")m.refresh()
-                status=mapOf("run" to "実行しました","save" to "保存しました","install" to "追加しました","remove" to "削除しました")[action].orEmpty()
-            }catch(e:Exception){status=e.message.orEmpty()}finally{file?.deleteRecursively();busy=false}
-        }
-    }
-    val folderPicker=rememberLauncherForActivityResult(OpenDocumentTree()) {uri-> if(uri!=null)run("install",uri,true)}
-    val picker=rememberLauncherForActivityResult(OpenDocument()) {uri-> if(uri!=null)run("install",uri)}
-    LaunchedEffect(m.profile) {run("list")}
-    if(confirm.isNotBlank()) AlertDialog(onDismissRequest={confirm=""},title={Text(when(confirm){"run"->"この操作に権限を許可しますか？";"enable"->"この端末で連携を許可しますか？";else->"プラグインと設定を削除しますか？"})},
-        text={Text(pkg.text("name")+"\n"+permissions)},confirmButton={Button(onClick={run(confirm);confirm=""}) {Text(when(confirm){"run"->"今回だけ許可";"enable"->"有効にする";else->"削除"})}},
-        dismissButton={TextButton(onClick={confirm=""}) {Text("キャンセル")}})
-    Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
-        Text(if(folders)"プラグインフォルダー" else "プラグイン",style=MaterialTheme.typography.titleMedium)
-        ValuePicker("プラグイン",pkg.text("id"),packages.map {it.text("id") to it.text("name")}){selection=it}
-        Text(pkg.text("folder")+"　"+pkg.text("version"))
-        Text(pkg.text("description"))
-        Text(permissions,style=MaterialTheme.typography.bodySmall)
-        if(folders) {
-            Text("フォルダーまたは ZIP を選ぶと、plugin.toml と指定された Wasm をこのプロファイルに取り込みます。有効にする前に権限を確認してください。")
-            Button(onClick={folderPicker.launch(null)},enabled=!busy){Text("フォルダーを選択")}
-            Button(onClick={picker.launch(arrayOf("application/zip","application/x-zip-compressed"))},enabled=!busy){Text("ZIP を選択")}
-            if(pkg.text("id")!="bundled")TextButton(onClick={confirm="remove"},enabled=!busy){Text("削除")}
-        }else{
-            Row(verticalAlignment=Alignment.CenterVertically){
-                Text("一覧の列・詳細・ツールを有効にする",Modifier.weight(1f))
-                Switch(pkg.optBoolean("enabled"),{if(it)confirm="enable" else run("disable")},enabled=!busy && pkg.has("id"))
-            }
-            Text("表示用の列とフィールドは読み取り専用です。タスクとワークスペースの詳細からコマンドを実行できます。",style=MaterialTheme.typography.bodySmall)
-            val fields=pkg.rows("fields")
-            fields.forEach { field->
-                val id=field.text("id")
-                val name=field.text("name")
-                val value=values[id].orEmpty()
-                val options=field.strings("options")
-                if(field.optBoolean("toggle")) Row(verticalAlignment=Alignment.CenterVertically){
-                    Text(name,Modifier.weight(1f));Switch(value.toBoolean(),{values[id]=it.toString()})
-                }else if(options.isNotEmpty())ValuePicker(name,value,options.map {it to it}) {values[id]=it}
-                else OutlinedTextField(value,{values[id]=it},label={Text(name)})
-            }
-            if(fields.isNotEmpty()) TextButton(onClick={run("save")},enabled=!busy){Text("設定を保存")}
-            ValuePicker("操作",command,commands.map {key(it) to it.text("name")}) {command=it}
-            ValuePicker(if(operation.text("on")=="workspace")"ワークスペース" else "タスク",target,rows.map {it.text("id") to it.text("name")}) {target=it}
-            if(operation.text("export")=="tool"){
-                Text(operation.text("input"))
-                OutlinedTextField(args,{args=it},label={Text("引数の JSON（空欄で選択タスク）")})
-            }
-            Button(onClick={confirm="run"},enabled=!busy && command.isNotEmpty() && (target.isNotEmpty() || (operation.text("export")=="tool" && args.isNotBlank()))){Text("権限を確認して実行")}
-        }
-        if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        Text(status)
-        val output=catalog.text("output")
-        if(output.isNotEmpty()) {
-            SelectionContainer {Text(output)}
-            Button(onClick={
-                context.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("Malakt",output))
-                status="コピーしました"
-            }){Text("コピー")}
-        }
-    }
-}
-
-private suspend fun treeFile(context:android.content.Context,tree:android.net.Uri,name:String)=withContext(Dispatchers.IO){
-    var id=DocumentsContract.getTreeDocumentId(tree)
-    for(part in name.split('/')){
-        val uri=DocumentsContract.buildChildDocumentsUriUsingTree(tree,id)
-        val next=context.contentResolver.query(uri,arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID,DocumentsContract.Document.COLUMN_DISPLAY_NAME),null,null,null)?.use { cursor->
-            var found:String?=null
-            while(cursor.moveToNext())if(cursor.getString(1)==part){
-                check(found==null){"同名のファイルが複数あります"}
-                found=cursor.getString(0)
-            }
+private suspend fun treeFile(context: Context, tree: Uri, name: String): Uri = withContext(Dispatchers.IO) {
+    val columns = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+    var id = DocumentsContract.getTreeDocumentId(tree)
+    for (part in name.split('/')) {
+        val inside = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id)
+        id = context.contentResolver.query(inside, columns, null, null, null)?.use { rows ->
+            var found: String? = null
+            while (rows.moveToNext()) if (rows.getString(1) == part) found = rows.getString(0)
             found
-        }
-        id=next ?: error("$name が見つかりません")
+        } ?: error("$name が見つかりません")
     }
-    DocumentsContract.buildDocumentUriUsingTree(tree,id)
+    DocumentsContract.buildDocumentUriUsingTree(tree, id)
 }
 
-suspend fun copyModule(context:android.content.Context,uri:android.net.Uri,path:File) {
-    withContext(Dispatchers.IO) {
-        context.contentResolver.openInputStream(uri)!!.use { input->
-            path.outputStream().use {out->
-                val buffer=ByteArray(32768)
-                var total=0
-                while(true){
-                    val n=input.read(buffer)
-                    if(n<0)break
-                    total+=n
-                    require(total<=12*1024*1024) {"ファイルが大きすぎます"}
-                    out.write(buffer,0,n)
+private suspend fun <T> Mobile.stagedPlugin(context: Context, tree: Uri, use: suspend (File) -> T): T {
+    val root = File(cache, UUID.randomUUID().toString()).canonicalFile
+    suspend fun copy(name: String) = withContext(Dispatchers.IO) {
+        val to = File(root, name).canonicalFile
+        require(to.path.startsWith(root.path + "/")) { "plugin.toml の Wasm の場所を開けません" }
+        to.parentFile?.mkdirs()
+        checkNotNull(context.contentResolver.openInputStream(treeFile(context, tree, name))).use { from -> to.outputStream().use { from.copyTo(it) } }
+    }
+    try {
+        copy("plugin.toml")
+        copy(send(native("plugin", "command" to "module_path", "values" to json("path" to root.absolutePath))).text("wasm").removePrefix("./"))
+        return use(root)
+    } finally { root.deleteRecursively() }
+}
+
+@Composable
+fun Plugins(m: Mobile) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var catalog by remember(m.profile) { mutableStateOf<JSONObject?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var fault by remember { mutableStateOf("") }
+    fun run(block: suspend () -> Unit) {
+        if (busy || m.locked) return
+        busy = true
+        fault = ""
+        scope.launch {
+            try { block() }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) { fault = failure.message ?: "変更できませんでした" }
+            finally { busy = false }
+        }
+    }
+    suspend fun change(command: String, vararg values: Pair<String, Any?>) {
+        val target = m.profile
+        val reply = m.send(native("plugin", "command" to command, "values" to json(*values)), target)
+        if (m.locked || m.profile != target) return
+        catalog = reply
+        if (command != "list") m.load()
+    }
+    val folder = rememberLauncherForActivityResult(OpenDocumentTree()) { uri ->
+        if (uri != null) run { m.stagedPlugin(context, uri) { change("install", "path" to it.absolutePath) } }
+    }
+    val zip = rememberLauncherForActivityResult(OpenDocument()) { uri -> if (uri != null) run { m.staged(uri) { change("install", "path" to it.absolutePath) } } }
+    LaunchedEffect(m.profile) { run { change("list") } }
+    Stack(Modifier.fillMaxWidth().testTag("plugins"), s(3)) {
+        catalog?.let { shown ->
+            Stack(Modifier.fillMaxWidth(), s(1)) {
+                for (row in shown.rows("packages")) key(row.text("id")) {
+                    PluginRow(m, shown, row, busy, { command -> run { change(command, "id" to row.text("id")) } }) { values, old ->
+                        change("save", "id" to row.text("id"), "settings" to values.toString(), "original" to old.toString())
+                    }
+                }
+                if (shown.rows("packages").isEmpty()) Quiet("プラグインはありません。", Modifier.padding(horizontal = s(2)), Size.SM)
+            }
+        }
+        if (fault.isNotEmpty()) Txt(fault, Modifier.testTag("fault"), color = C.danger)
+        Wrap {
+            Btn("読み直す", "refresh-cw", tag = "plugins-reload", busy = busy) {
+                run {
+                    change("list")
+                    m.say("プラグインを読み直しました")
+                }
+            }
+            Btn("追加", "plus", tag = "plugin-add", enabled = !busy, more = true, place = { at ->
+                m.layers.menu(at, listOf(
+                    Choice("フォルダー", "folder-open") { folder.launch(null) },
+                    Choice("ZIP", "file-archive") { zip.launch(arrayOf("application/zip", "application/x-zip-compressed")) },
+                ))
+            }) {}
+        }
+    }
+}
+
+@Composable
+private fun PluginRow(m: Mobile, catalog: JSONObject, row: JSONObject, busy: Boolean, change: (String) -> Unit, save: suspend (JSONObject, JSONObject) -> Unit) {
+    val id = row.text("id")
+    val name = row.text("name")
+    Tucked(Modifier.padding(horizontal = s(2)), head = {
+        Icon("puzzle", size = rem(1), tint = C.mutedText)
+        Txt(name, Modifier.weight(1f, false), lines = 1)
+        Quiet(row.text("version"), size = Size.SM, lines = 1)
+    }) {
+        Line(gap = s(2)) {
+            if (row.rows("fields").isNotEmpty()) Btn(icon = "sliders-horizontal", fill = Fill.Ghost, size = Big.XS, tip = "$name の設定", tag = "plugin-settings:$id") {
+                m.layers.dialog("$name の設定") { PluginSettings(m, row, save) }
+            }
+            if (row.rows("commands").isNotEmpty() || id != "bundled") Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.XS, tip = "$name の操作", tag = "plugin-menu:$id", place = { at ->
+                m.layers.menu(at, buildList {
+                    for (command in row.rows("commands")) add(Choice(command.text("name"), lineIcon(command)) {
+                        m.layers.dialog(command.text("name")) { layer -> PluginRun(m, layer, catalog, row, command) }
+                    })
+                    if (id == "bundled") return@buildList
+                    if (isNotEmpty()) add(Choice(kind = "line"))
+                    add(Choice("削除", "trash", danger = true) {
+                        m.layers.confirm("プラグインを削除", "「$name」と設定を削除します。元に戻せません。", "削除する") { change("remove") }
+                    })
+                })
+            }) {}
+        }
+        OnOff(row.optBoolean("enabled"), name, "plugin-switch:$id", !busy) { on ->
+            if (!on) change("disable")
+            else m.layers.dialog("$name ${row.text("version")}") { layer ->
+                Stack(Modifier.fillMaxWidth(), s(4)) {
+                    if (row.text("description").isNotEmpty()) Txt(row.text("description"))
+                    PluginLines(row)
+                    Txt(row.text("folder"), size = Size.XS, color = C.mutedText, mono = true)
+                    Foot {
+                        Btn("キャンセル", fill = Fill.Ghost, tag = "plugin-approve-cancel") { m.layers.close(layer) }
+                        Btn("有効にする", "puzzle", fill = Fill.Primary, tag = "plugin-approve") {
+                            m.layers.close(layer)
+                            change("enable")
+                        }
+                    }
                 }
             }
         }
@@ -185,49 +164,146 @@ suspend fun copyModule(context:android.content.Context,uri:android.net.Uri,path:
 }
 
 @Composable
-fun PluginDetails(m:Mobile,source:JSONObject,pkg:JSONObject){
-    val context=LocalContext.current
-    val scope=rememberCoroutineScope()
-    var action by remember(pkg){mutableStateOf<JSONObject?>(null)}
-    var busy by remember(pkg){mutableStateOf(false)}
-    var output by remember(pkg){mutableStateOf("")}
-    var note by remember(pkg){mutableStateOf("")}
-    Column {
-        Text(pkg.text("name"),style=MaterialTheme.typography.titleMedium)
-        pkg.rows("fields").forEach { field->
-            Text(field.text("name"),style=MaterialTheme.typography.labelMedium)
-            SelectionContainer { Text(field.text("markdown")) }
-        }
-        pkg.rows("actions").forEach { cmd->
-            OutlinedButton(onClick={action=cmd},enabled=!busy && !m.busy){Text(cmd.text("name"))}
-        }
-        if(note.isNotEmpty())Text(note)
-        if(output.isNotEmpty()){
-            SelectionContainer {Text(output)}
-            TextButton(onClick={
-                context.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("Malakt",output))
-                note="コピーしました"
-            }){Text("コピー")}
+internal fun Tucked(modifier: Modifier = Modifier, head: @Composable RowScope.() -> Unit, tail: @Composable RowScope.() -> Unit) =
+    Shared(s(2), u(96), modifier.fillMaxWidth().heightIn(min = u(36)), head, tail, s(2))
+
+private fun lineIcon(command: JSONObject) = when (command.text("export")) {
+    "command" -> "mouse-pointer-click"
+    "field" -> "file-text"
+    "column" -> "columns-3"
+    "tool" -> "wrench"
+    else -> "puzzle"
+}
+
+private fun told(command: JSONObject) = when (command.text("export")) {
+    "field" -> "タスクの詳細に欄「${command.text("name")}」"
+    "column" -> "タスクの一覧に列「${command.text("name")}」"
+    "tool" -> "AI と MCP にツール「${command.text("id")}」"
+    else -> "${if (command.text("on") == "workspace") "ワークスペース" else "タスク"}のメニューに「${command.text("name")}」"
+}
+
+@Composable
+private fun PluginLines(plugin: JSONObject, commands: Boolean = true) = Stack(Modifier.fillMaxWidth(), s(2)) {
+    val lines = plugin.strings("permissions").map { (if ("書き換える" in it) "pencil" else "eye") to it } +
+        if (commands) plugin.rows("commands").map { lineIcon(it) to told(it) } else emptyList()
+    for ((icon, text) in lines) Line(Modifier.fillMaxWidth()) {
+        Icon(icon, size = rem(1), tint = C.mutedText)
+        Txt(text, Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun PluginSettings(m: Mobile, plugin: JSONObject, save: suspend (JSONObject, JSONObject) -> Unit) {
+    val turn = remember { Mutex() }
+    var kept by remember { mutableStateOf(plugin.obj("settings")) }
+    var values by remember { mutableStateOf(kept) }
+    var fault by remember { mutableStateOf("") }
+    fun put(id: String, value: Any) {
+        val next = values.with(id to value)
+        values = next
+        m.scope.launch {
+            turn.withLock {
+                try {
+                    save(next, kept)
+                    kept = next
+                    fault = ""
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (failure: Exception) {
+                    values = kept
+                    fault = failure.message ?: "保存できませんでした"
+                }
+            }
         }
     }
-    action?.let {cmd->
-        AlertDialog(onDismissRequest={action=null},title={Text("保存済みの内容で実行しますか？")},
-            text={Text(pkg.strings("permissions").joinToString("\n"))},
-            confirmButton={Button(onClick={
-                action=null
-                busy=true
-                val target=m.profile
-                val args=JSONObject().put("id",pkg.text("id")).put("target",source.text("id")).put("command",cmd.text("id")).put("export","command")
-                scope.launch {
-                    try{
-                        if(m.locked || target!=m.profile)return@launch
-                        val reply=m.send(native("plugin").put("command","run").put("values",args),target)
-                        if(m.locked || target!=m.profile)return@launch
-                        note=reply.text("notice").ifEmpty {"実行しました"}
-                        output=reply.text("copy")
-                        m.refresh()
-                    }catch(e:Exception){note=e.message.orEmpty()}finally{busy=false}
+    Stack(Modifier.fillMaxWidth()) {
+        for (field in plugin.rows("fields")) key(field.text("id")) {
+            val id = field.text("id")
+            val name = field.text("name")
+            Line(Modifier.fillMaxWidth().heightIn(min = 32.dp), s(3)) {
+                Txt(name, Modifier.weight(1f))
+                if (field.optBoolean("toggle")) OnOff(values.optBoolean(id), name, "plugin-field:$id") { put(id, it) }
+                else if (field.strings("options").isNotEmpty()) Plain(values.text(id), "chevron-down", tag = "plugin-field:$id", tip = name) { at ->
+                    m.layers.menu(at, field.strings("options").map { option -> Choice(option, checked = option == values.text(id)) { put(id, option) } })
                 }
-            }){Text(cmd.text("name"))}},dismissButton={TextButton(onClick={action=null}){Text("キャンセル")}})
+                else Typed(values.text(id), Modifier.width(240.dp), tip = name, tag = "plugin-field:$id") { put(id, it) }
+            }
+        }
+    }
+    if (fault.isNotEmpty()) Txt(fault, color = C.danger)
+}
+
+@Composable
+private fun PluginRun(m: Mobile, layer: Layer, catalog: JSONObject, plugin: JSONObject, command: JSONObject) {
+    val scope = rememberCoroutineScope()
+    var target by remember { mutableStateOf("") }
+    var args by remember { mutableStateOf("") }
+    var output by remember { mutableStateOf("") }
+    var fault by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    val space = command.text("on") == "workspace"
+    val tool = command.text("export") == "tool"
+    val rows = catalog.rows(command.text("on"))
+    Stack(Modifier.fillMaxWidth(), s(3)) {
+        PluginLines(plugin, false)
+        Select(
+            rows.firstOrNull { it.text("id") == target }?.text("name") ?: "未選択", Modifier.fillMaxWidth(), "plugin-target",
+            if (space) "ワークスペース" else "タスク", if (space) "folder" else "list-todo",
+        ) { at -> m.layers.menu(at, rows.map { row -> Choice(row.text("name"), checked = row.text("id") == target) { target = row.text("id") } }) }
+        if (tool) Entry(args, { args = it }, Modifier.fillMaxWidth(), command.text("input"), "引数", "plugin-args", mono = true, lines = 3)
+        if (output.isNotEmpty()) {
+            val scroll = rememberScrollState()
+            Box(Modifier.fillMaxWidth().heightIn(max = 220.dp).clip(RoundedCornerShape(Round.md)).background(C.muted).fadingBar(scroll).verticalScroll(scroll).padding(s(2))) {
+                SelectionContainer { Txt(output, size = Size.XS, mono = true) }
+            }
+        }
+        if (fault.isNotEmpty()) Txt(fault, Modifier.testTag("fault"), color = C.danger)
+        Foot {
+            if (output.isNotEmpty()) Btn("コピー", "copy", fill = Fill.Ghost, tag = "plugin-copy") { m.copy(output, "コピーしました") }
+            Btn("今回だけ実行", "play", fill = Fill.Primary, tag = "plugin-run", enabled = target.isNotEmpty() || tool && args.isNotBlank(), busy = busy) {
+                busy = true
+                fault = ""
+                output = ""
+                scope.launch {
+                    try {
+                        val values = json("id" to plugin.text("id"), "command" to command.text("id"), "export" to command.text("export"), "target" to target, "args" to args)
+                        output = m.send(native("plugin", "command" to "run", "values" to values)).text("output")
+                        if (output.isEmpty()) m.say("実行しました")
+                        m.load()
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (failure: Exception) { fault = failure.message ?: "実行できませんでした" }
+                    finally { busy = false }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun PluginFields(m: Mobile, id: String, plugin: JSONObject) {
+    var busy by remember { mutableStateOf("") }
+    Stack(Modifier.fillMaxWidth(), s(2)) {
+        for (field in plugin.rows("fields")) key(field.text("id")) {
+            Stack(Modifier.fillMaxWidth(), s(1)) {
+                FieldLabel(field.text("name"))
+                view(m, screen("prose", "text" to field.text("markdown")))?.let { Prose(m, it.rows("blocks"), Modifier.fillMaxWidth()) }
+            }
+        }
+        if (plugin.rows("actions").isNotEmpty()) Wrap {
+            for (action in plugin.rows("actions")) {
+                val name = action.text("id")
+                Btn(action.text("name"), "puzzle", size = Big.S, tag = "plugin-action:$name", enabled = busy.isEmpty(), busy = busy == name) {
+                    busy = name
+                    m.run {
+                        try {
+                            val values = json("id" to plugin.text("id"), "command" to name, "export" to "command", "target" to id)
+                            val reply = m.send(native("plugin", "command" to "run", "values" to values))
+                            val notice = reply.text("notice")
+                            if (reply.text("copy").isEmpty()) m.say(notice.ifEmpty { "実行しました" }) else m.copy(reply.text("copy"), notice.ifEmpty { "コピーしました" })
+                            m.load()
+                        } finally { busy = "" }
+                    }
+                }
+            }
+        }
     }
 }

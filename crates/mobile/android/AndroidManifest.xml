@@ -12,6 +12,7 @@
         <service android:name=".ActiveWork" android:foregroundServiceType="specialUse" android:exported="false">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-started on-device task recurrence, due reminders and bot routines with a stop action" />
         </service>
+        <provider android:name=".Files" android:authorities="app.malakt.mobile.files" android:exported="false" android:grantUriPermissions="true" />
         <receiver android:name=".Alerts" android:exported="false" />
         <receiver android:name=".RestartAlarms" android:exported="false">
             <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /></intent-filter>

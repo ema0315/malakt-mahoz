@@ -14,7 +14,7 @@ use malakt_core::{view, Id};
 use crate::feel::{self, Lit};
 use crate::fonts::MonoFont;
 use crate::press::button;
-use crate::render::app_icon;
+use crate::render::{app_icon, NARROW};
 use crate::scroll::Menus;
 use crate::state::{MainView, Modal};
 
@@ -28,37 +28,11 @@ pub struct ArtifactEdit {
     pub kind: Kind,
 }
 
-pub fn template(kind: Kind) -> String {
-    match kind {
-        Kind::Html => format!(
-            "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<title>{NEW_TITLE}</title>\n<style>\n  body {{ font-family: system-ui, sans-serif; margin: 2rem; }}\n</style>\n</head>\n<body>\n<h1>{NEW_TITLE}</h1>\n</body>\n</html>\n"
-        ),
-        Kind::Markdown => format!("# {NEW_TITLE}\n"),
-        Kind::Composed => malakt_core::artifact::Composition::default().body(),
-    }
-}
-
 fn language(kind: Kind) -> &'static str {
     match kind {
         Kind::Html => "html",
         Kind::Markdown => "markdown",
         Kind::Composed => "json",
-    }
-}
-
-fn kind_label(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Html => "HTML",
-        Kind::Markdown => "Markdown",
-        Kind::Composed => "組み合わせ",
-    }
-}
-
-fn kind_icon(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Html => crate::artifact_chip::ICON,
-        Kind::Markdown => "file-text",
-        Kind::Composed => "layout-template",
     }
 }
 
@@ -100,7 +74,7 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Id> {
-        let body = template(kind);
+        let body = kind.starter();
         let made = self.write(cx, |s| s.create_artifact(None, NEW_TITLE, kind, &body))?;
         self.load_artifacts(cx);
         self.show_artifact_edit(made.clone(), window, cx);
@@ -353,8 +327,8 @@ impl MainView {
                 for kind in Kind::ALL {
                     let view = view.clone();
                     menu = menu.item(
-                        PopupMenuItem::new(kind_label(kind))
-                            .icon(app_icon(kind_icon(kind)))
+                        PopupMenuItem::new(kind.label())
+                            .icon(app_icon(kind.icon()))
                             .on_click(move |_, window, cx| {
                                 let _ = view.update(cx, |this, cx| {
                                     this.new_artifact(kind, window, cx);
@@ -402,7 +376,7 @@ impl MainView {
         theme: &gpui_kit::component::Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let mut meta = vec![kind_label(artifact.kind).to_owned()];
+        let mut meta = vec![artifact.kind.label().to_owned()];
         if let Some(task) = artifact
             .task_id
             .as_ref()
@@ -430,7 +404,7 @@ impl MainView {
             .cursor_pointer()
             .lit(theme.secondary_hover, cx)
             .child(
-                app_icon(kind_icon(artifact.kind))
+                app_icon(artifact.kind.icon())
                     .small()
                     .flex_none()
                     .text_color(theme.muted_foreground),
@@ -507,29 +481,25 @@ impl MainView {
         };
         let mut kinds = row().gap_1().flex_none();
         for (ix, kind) in Kind::ALL.into_iter().enumerate() {
-            kinds =
-                kinds.child(
-                    crate::render::chip(
-                        ("artifact-kind", ix),
-                        kind_label(kind),
-                        edit.kind == kind,
-                        cx,
-                    )
+            kinds = kinds.child(
+                crate::render::chip(("artifact-kind", ix), kind.label(), edit.kind == kind, cx)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.set_artifact_kind(kind, cx)
                     }))
                     .test_support(),
-                );
+            );
         }
         let id = edit.opened.id.clone();
+        let narrow = self.viewport_width < NARROW;
         col()
             .gap_3()
             .child(
                 row()
+                    .flex_wrap()
                     .gap_2()
                     .items_center()
                     .child(
-                        div().flex_1().min_w_0().child(
+                        div().flex_1().min_w(px(200.)).child(
                             Input::new(&self.inputs.artifact_title)
                                 .id("artifact-title")
                                 .aria_label("題名"),
@@ -555,11 +525,13 @@ impl MainView {
             })
             .child(
                 row()
+                    .flex_wrap()
                     .gap_2()
                     .child(feel::gloss(
                         button("artifact-open")
                             .icon(app_icon("external-link"))
-                            .label("保存して開く")
+                            .when(narrow, |b| b.tooltip("保存して開く"))
+                            .when(!narrow, |b| b.label("保存して開く"))
                             .ghost()
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 if this.save_artifact(cx) {

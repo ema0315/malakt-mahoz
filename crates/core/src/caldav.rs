@@ -512,6 +512,65 @@ impl Store {
         Ok(())
     }
 
+    pub fn place_caldav_calendars(&mut self, account: &Account, hrefs: &[String]) -> Result<usize> {
+        let mut chosen = self.caldav_calendars(&account.id)?;
+        chosen.retain(|c| hrefs.contains(&c.href));
+        if chosen.is_empty() {
+            return Ok(0);
+        }
+        let parent = self.create_workspace(None, &account.label())?;
+        for calendar in &chosen {
+            let own = self.create_workspace(Some(&parent.id), &calendar.name)?;
+            self.link_caldav_calendar(&calendar.id, Some(&own.id))?;
+        }
+        Ok(chosen.len())
+    }
+
+    pub fn link_caldav_to_own(
+        &mut self,
+        account: &Account,
+        calendar: &Calendar,
+        again: bool,
+    ) -> Result<()> {
+        let mut parent = None;
+        for c in self.caldav_calendars(&account.id)? {
+            if let Some(w) = c.workspace_id.as_deref() {
+                parent = self.workspace(w)?.parent_id;
+                if parent.is_some() {
+                    break;
+                }
+            }
+        }
+        let label = account.label();
+        let workspaces = self.workspaces()?;
+        let parent = match parent.or_else(|| {
+            let top = |w: &&Workspace| w.parent_id.is_none() && w.name == label;
+            workspaces.iter().find(top).map(|w| w.id.clone())
+        }) {
+            Some(parent) => parent,
+            None => self.create_workspace(None, &label)?.id,
+        };
+        let mut free = None;
+        if again {
+            let mut linked = HashSet::new();
+            for a in self.caldav_accounts()? {
+                for c in self.caldav_calendars(&a.id)? {
+                    linked.extend(c.workspace_id);
+                }
+            }
+            free = workspaces.into_iter().find(|w| {
+                w.parent_id.as_ref() == Some(&parent)
+                    && w.name == calendar.name
+                    && !linked.contains(&w.id)
+            });
+        }
+        let own = match free {
+            Some(own) => own,
+            None => self.create_workspace(Some(&parent), &calendar.name)?,
+        };
+        self.link_caldav_calendar(&calendar.id, Some(&own.id))
+    }
+
     pub fn caldav_links(&self, task_id: &str) -> Result<Vec<String>> {
         let base: Option<String> = self
             .conn

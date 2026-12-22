@@ -1,5 +1,6 @@
 use super::{invalid, Form, Result, Store, Value, Values};
-use malakt_core::appearance::{scene_colors, Theme, THEMES};
+use crate::screen::look::scene_named;
+use malakt_core::appearance::{fonts_text, parse_fonts, scene_colors, Theme, STOCK_FONT, THEMES};
 use serde_json::json;
 
 const KEYS: [&str; 8] = [
@@ -67,38 +68,13 @@ fn palette(data: &Values) -> Value {
             .min(max)
     };
     json!({
-        "scene":defaults.map(|_|name),
+        "scene":Some(name).filter(|name| scene_named(name)),
         "accent":color("color.accent",0),
         "light":color("color.background.light",1),
         "dark":color("color.background.dark",2),
         "clear":number("scene.clear",40,70),
         "blur":number("scene.blur",30,100)
     })
-}
-
-pub(super) fn home(s: &Store) -> Result<Value> {
-    let data = read(s)?;
-    let mut look = palette(&data);
-    let active = selected(&data);
-    look["id"] = json!(active.map_or("custom", |p| p.id));
-    look["mono"] = json!(active.is_some_and(|p| p.mono));
-    for key in [
-        "list.cards",
-        "panels.float",
-        "panel.overlay",
-        "font.family",
-        "font.mono",
-        "feel",
-        "text.zoom",
-        "app.name",
-        "app.name_hidden",
-        "app.icon",
-        "due.format",
-        "mobile.columns",
-    ] {
-        look[key] = json!(s.setting(key)?);
-    }
-    Ok(look)
 }
 
 pub(super) fn field(s: &Store, form: &mut Form) -> Result<()> {
@@ -117,18 +93,12 @@ pub(super) fn field(s: &Store, form: &mut Form) -> Result<()> {
         ("forest", "森"),
         ("dusk", "夕暮れ"),
     ];
-    form.choice("Scene", "背景の画像", value("scene", ""), choices(&scenes));
-    for (key, label, n, default, max) in [
-        ("Clear", "透明度", "scene.clear", "40", 70),
-        ("Blur", "ぼかし", "scene.blur", "30", 100),
+    form.choice("Scene", value("scene", ""), choices(&scenes));
+    for (key, n, default, max) in [
+        ("Clear", "scene.clear", "40", 70),
+        ("Blur", "scene.blur", "30", 100),
     ] {
-        form.add(
-            key,
-            label,
-            value(n, default),
-            "range",
-            vec![json!({"max":max})],
-        );
+        form.add(key, value(n, default), "range", vec![json!({"max":max})]);
     }
     for (index, (id, key)) in [
         ("Accent", "color.accent"),
@@ -144,11 +114,10 @@ pub(super) fn field(s: &Store, form: &mut Form) -> Result<()> {
                 scene_colors(scene).map(|colors| super::option(scene, colors[index]))
             })
             .collect();
-        form.add(id, id, value(key, ""), "color", defaults);
+        form.add(id, value(key, ""), "color", defaults);
     }
     form.choice(
         "Feel",
-        "ホバー",
         value("feel", ""),
         choices(&[
             ("", "標準"),
@@ -159,7 +128,6 @@ pub(super) fn field(s: &Store, form: &mut Form) -> Result<()> {
     );
     form.choice(
         "TextZoom",
-        "文字の大きさ",
         s.setting("text.zoom")?.unwrap_or_else(|| "100".into()),
         [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200]
             .into_iter()
@@ -179,7 +147,6 @@ pub(super) fn field(s: &Store, form: &mut Form) -> Result<()> {
     };
     form.choice(
         "Layouts",
-        "レイアウト",
         layout,
         choices(&[
             ("overlay", "重ねる詳細"),
@@ -228,6 +195,14 @@ pub(super) fn field(s: &Store, form: &mut Form) -> Result<()> {
                 data.insert(key.into(), get(name).into());
             }
         }
+        let fonts = match theme["fonts"].as_array() {
+            Some(names) => names
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect(),
+            None => vec![get("font").to_owned()],
+        };
         let clear = theme["clear"].as_u64().unwrap_or(40).min(70).to_string();
         let blur = theme["blur"].as_u64().unwrap_or(30).min(100).to_string();
         data.insert("scene.clear".into(), clear.clone());
@@ -236,7 +211,7 @@ pub(super) fn field(s: &Store, form: &mut Form) -> Result<()> {
             "id":format!("saved-{index}"),"name":get("name"),"palette":palette(&data),
             "values":{"theme":field("mode","system"),"density":field("density","standard"),
                 "Scene":scene,"Clear":clear,"Blur":blur,"Accent":get("accent"),"Dark":get("dark"),"Light":get("light"),
-                "Font":theme["fonts"][0].as_str().unwrap_or(get("font")),
+                "Font":fonts_text(&fonts, STOCK_FONT).unwrap_or_default(),
                 "Float":floating.to_string(),"Cards":cards.to_string(),"Feel":get("feel"),
                 "Layouts":if cards {"cards"} else if floating {"float"} else {"overlay"}}
         }));
@@ -247,7 +222,6 @@ pub(super) fn field(s: &Store, form: &mut Form) -> Result<()> {
         .insert("appearance".into(), serde_json::to_string(&current)?);
     form.add(
         "preset",
-        "テーマ",
         active.map_or("custom", |p| p.id),
         "preset",
         options,
@@ -293,7 +267,7 @@ pub(super) fn save_presets(s: &mut Store, v: &mut Values, old: &Values) -> Resul
     if !name.is_empty() {
         changed_names.push(presets.len());
         let text = |id: &str| super::optional(v[id].trim());
-        presets.push(json!({"name":name,"mode":v["theme"],"scene":text("Scene"),"fonts":text("Font").into_iter().collect::<Vec<_>>(),
+        presets.push(json!({"name":name,"mode":v["theme"],"scene":text("Scene"),"fonts":parse_fonts(&v["Font"]),
             "accent":text("Accent"),"light":text("Light"),"dark":text("Dark"),"clear":v["Clear"].parse::<u8>().unwrap_or(40),
             "blur":v["Blur"].parse::<u8>().unwrap_or(30),"density":v["density"],"feel":text("Feel"),
             "cards":v["Cards"]=="true","floating":v["Float"]=="true"}));
@@ -344,7 +318,7 @@ pub(super) fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
         }
         let text = v[id].trim();
         let valid = match id {
-            "Scene" => text.is_empty() || scene_colors(text).is_some(),
+            "Scene" => text.is_empty() || scene_named(text),
             "Clear" => text.parse::<u8>().is_ok_and(|n| n <= 70),
             "Blur" => text.parse::<u8>().is_ok_and(|n| n <= 100),
             "TextZoom" => text.parse::<u16>().is_ok_and(|n| (50..=200).contains(&n)),

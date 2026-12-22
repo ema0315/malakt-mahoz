@@ -1,0 +1,636 @@
+import SwiftUI
+import UIKit
+
+let defaultKeys: [(String, String)] = [
+    ("新しいタブ", "n"), ("前のタブ", "u"), ("次のタブ", "i"), ("タブを複製", "y"), ("タブを閉じる", "k"),
+    ("設定", ","), ("戻る", "["), ("進む", "]"), ("ホーム", "0"), ("すべてのタスク", "1"), ("bot", "2"), ("通知", "3"), ("ターミナル", "t"),
+    ("前のターミナル", "h"), ("ターミナルを分割", "g"), ("ターミナルを追加", "d"), ("次のターミナル", "j"), ("ターミナルを閉じる", "w"),
+]
+
+private let earlierKeys: [String: String] = [
+    "新しいウィンドウ": "新しいタブ", "前のウィンドウ": "前のタブ", "次のウィンドウ": "次のタブ", "ウィンドウを複製": "タブを複製", "ウィンドウを閉じる": "タブを閉じる",
+    "タスク": "すべてのタスク", "前のペイン": "前のターミナル", "次のペイン": "次のターミナル", "分割を切り替え": "ターミナルを分割",
+    "ペインを追加": "ターミナルを追加", "ペインを閉じる": "ターミナルを閉じる",
+]
+
+@MainActor final class Gate {
+    private var held = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    func pass<T>(_ work: () async throws -> T) async rethrows -> T {
+        if held { await withCheckedContinuation { waiting.append($0) } } else { held = true }
+        defer { if waiting.isEmpty { held = false } else { waiting.removeFirst().resume() } }
+        return try await work()
+    }
+}
+
+@MainActor final class Mobile: ObservableObject {
+    private static let renewal = Gate()
+
+    let prefs = UserDefaults.standard
+    let worker: Bool
+    let connections = Connections()
+    let layers = Layers()
+    let drafts = Drafts()
+    private(set) lazy var sync = Sync(self)
+    private(set) lazy var plan = Plan(self)
+    let shortcutSession = ShortcutSession()
+    weak var stage: UIWindow? { didSet { dress() } }
+
+    @Published private(set) var profiles: [String: String]
+    @Published private(set) var profile: String
+    @Published private(set) var hasAlerts: Bool
+    @Published private(set) var lockEnabled: Bool
+    @Published private(set) var locked: Bool { didSet { Rust.holdHttp(locked) } }
+    private var verifying = false
+    private var timer: Task<Void, Never>?
+
+    @Published private(set) var stamp = 0
+    @Published private(set) var shell = Record()
+    @Published private(set) var base = Record()
+    var talks: [String: Talk] = [:]
+    @Published var arranging: [String: String] = [:]
+    @Published var answers: [Answer] = []
+    @Published var lists: [String: Listed] = [:]
+    @Published var unsaved: [String: Connection] = [:]
+    @Published var wanted: String { didSet { prefs.set(wanted, forKey: "service.\(profile)") } }
+
+    @Published private(set) var windows = [Window()]
+    @Published private(set) var active = 0
+    var window: Window { windows[min(max(active, 0), windows.count - 1)] }
+    @Published var naming = ""
+    @Published private(set) var checking = false
+    private(set) var why = ""
+    @Published private(set) var shortcuts: [String: String]
+
+    var path: String { path(profile) }
+    private func path(_ profile: String) -> String { Folder.documents.appendingPathComponent("\(profile).sqlite3").path }
+
+    init(worker: Bool = false) {
+        self.worker = worker
+        let prefs = UserDefaults.standard
+        var names = prefs.dictionary(forKey: "profiles") as? [String: String] ?? [:]
+        if names["data"] == nil || names["data"] == "標準" { names["data"] = "デフォルト" }
+        profiles = names
+        let current = prefs.string(forKey: "current") ?? "data"
+        profile = current
+        hasAlerts = prefs.bool(forKey: "alerts.\(current)")
+        lockEnabled = prefs.bool(forKey: "lock.\(current)")
+        locked = prefs.bool(forKey: "lock.\(current)")
+        wanted = prefs.string(forKey: "service.\(current)") ?? ""
+        shortcuts = Mobile.keysKept(prefs.dictionary(forKey: "shortcuts") as? [String: String] ?? [:])
+        connections.changed = { [weak self] in self?.objectWillChange.send() }
+        if worker { return }
+        restoreWindows()
+        Look.path = path
+        if locked { peek() } else { open() }
+    }
+
+    private static func keysKept(_ saved: [String: String]) -> [String: String] {
+        var made: [String: String] = [:]
+        for (name, key) in saved {
+            let now = earlierKeys[name] ?? name
+            if defaultKeys.contains(where: { $0.0 == now }) && (made[now] == nil || now == name) { made[now] = key }
+        }
+        return made
+    }
+
+    private func peek() {
+        Task {
+            if let look = try? await call(screen("look"), profile) {
+                Look.read(look)
+                dress()
+                objectWillChange.send()
+            }
+        }
+    }
+
+    private func open() {
+        do { try drafts.load(profile) } catch { fail("書きかけの文を開けませんでした") }
+        refresh()
+        movePhoto()
+    }
+
+    func fail(_ text: String) { if !worker { layers.say(text, danger: true) } }
+
+    func say(_ text: String, undo: (() -> Void)? = nil) { if !worker { layers.say(text, undo: undo) } }
+
+    private func call(_ request: Record, _ target: String) async throws -> Record { try await Rust.later(path(target), request) }
+
+    func send(_ request: Record, _ target: String? = nil) async throws -> Record {
+        let target = target ?? profile
+        let values = request.obj("values")
+        let planned = ["answer", "ask", "arrange", "job", "models"].contains(request.text("action")) && values.text("provider") == "chatgpt"
+            && values.text("endpoint") == planEndpoint && values.text("token").isEmpty
+        guard planned else { return try await call(request, target) }
+        let token: String = try await Mobile.renewal.pass {
+            guard !locked, profile == target, let saved = try connections.read("plan.\(target)") else { throw Failure("ChatGPT にサインインしていません") }
+            let next = try await call(native("account", ["command": "token", "secret": saved.token]), target)
+            try connections.savePlan(target, next)
+            return next.text("token")
+        }
+        guard !locked, profile == target else { throw CancellationError() }
+        return try await call(request.with(["values": values.with(["token": token])]), target)
+    }
+
+    func read(_ ask: Record) async throws -> Record { try await call(ask, profile) }
+
+    @discardableResult
+    func run(_ block: @escaping @MainActor () async throws -> Void) -> Task<Void, Never> {
+        Task {
+            do { try await block() } catch { if !(error is CancellationError) { fail(error.localizedDescription) } }
+        }
+    }
+
+    func attempt(_ block: () throws -> Void) {
+        do { try block() } catch { fail(error.localizedDescription) }
+    }
+
+    func load() async throws {
+        let target = profile
+        let look = try await call(screen("look"), target)
+        let nextShell = try await call(screen("shell"), target)
+        let nextBase = try await call(screen("base"), target)
+        guard target == profile, !locked else { return }
+        Look.read(look)
+        shell = nextShell
+        let changed = base.text("autoLock") != nextBase.text("autoLock")
+        base = nextBase
+        if changed { resetTimer() }
+        stamp += 1
+        dress()
+    }
+
+    private func dress() {
+        let theme = Look.data.text("theme")
+        stage?.overrideUserInterfaceStyle = theme == "dark" ? .dark : theme == "light" ? .light : .unspecified
+        let name = Look.data.flag("appNamed") ? Look.data.text("appName") : ""
+        stage?.windowScene?.title = locked || name.isEmpty ? nil : name
+    }
+
+    func refresh() {
+        run { [self] in
+            _ = try await call(edit("sweep"), profile)
+            try await load()
+            if hasAlerts { try await updateAlarms(true) }
+        }
+    }
+
+    func act(_ request: Record, then: @escaping (Record) -> Void = { _ in }) {
+        run { [self] in
+            let target = profile
+            let done = try await call(request.with(["op": "act"]), target)
+            guard !locked, target == profile else { return }
+            let notice = done.text("notice")
+            if !notice.isEmpty { say(notice, undo: done.flag("undo") ? { [weak self] in self?.act(edit("undo")) } : nil) }
+            then(done)
+            try await load()
+            if hasAlerts { try await updateAlarms(true) }
+        }
+    }
+
+    func act(_ name: String, _ entries: [String: Any?] = [:], then: @escaping (Record) -> Void = { _ in }) { act(edit(name, entries), then: then) }
+
+    @discardableResult
+    func save(_ source: Record, _ values: [String: String]) async throws -> Record {
+        let done = try await send(native("save", ["kind": source.text("kind"), "id": source["id"], "original": source.obj("values"), "values": values]))
+        try await load()
+        return done
+    }
+
+    func keyText(_ name: String) -> String { shortcuts[name] ?? defaultKeys.first { $0.0 == name }?.1 ?? "" }
+
+    func bind(_ name: String, _ key: String) {
+        if name.isEmpty { shortcuts = [:] } else { shortcuts[name] = key }
+        prefs.set(shortcuts, forKey: "shortcuts")
+    }
+
+    @discardableResult
+    func shortcut(_ name: String) -> Bool {
+        guard !locked, layers.quiet else { return false }
+        switch name {
+        case "新しいタブ": addWindow()
+        case "前のタブ": select((active + windows.count - 1) % windows.count)
+        case "次のタブ": select((active + 1) % windows.count)
+        case "タブを複製": copyWindow(active)
+        case "タブを閉じる": closeWindow(active)
+        case "設定": settings()
+        case "戻る": window.move(true)
+        case "進む": window.move(false)
+        case "ホーム": window.go(Place())
+        case "すべてのタスク": window.go(Place("list", "all"))
+        case "bot": window.go(Place("bot", base.text("mainBotId")))
+        case "通知": notices()
+        case "ターミナル": window.go(Place("terminal"))
+        default:
+            guard window.place.kind == "terminal" else { return false }
+            window.terminal.act(name)
+        }
+        return true
+    }
+
+    func updateAlarms(_ enabled: Bool) async throws {
+        let target = profile
+        let rows = enabled ? try await send(native("alerts"), target).rows("alerts") : []
+        try await Alerts.apply(target, rows)
+    }
+
+    func schedule(_ enabled: Bool) {
+        run { [self] in
+            if enabled {
+                guard try await Alerts.allow() else { throw Failure("通知が許可されていません。端末の設定で許可してください。") }
+            }
+            try await updateAlarms(enabled)
+            prefs.set(enabled, forKey: "alerts.\(profile)")
+            hasAlerts = enabled
+        }
+    }
+
+    func authenticate(_ enable: Bool? = nil) {
+        guard !verifying else { return }
+        verifying = true
+        let target = profile
+        Task {
+            let passed = await Owner.confirm { fail($0) }
+            verifying = false
+            if passed && target == profile { verified(enable) }
+        }
+    }
+
+    func verified(_ enable: Bool? = nil) {
+        if let enable {
+            prefs.set(enable, forKey: "lock.\(profile)")
+            lockEnabled = enable
+            BackgroundWork.schedule()
+        }
+        let closed = locked
+        locked = false
+        resetTimer()
+        if closed { open() }
+    }
+
+    func resumed() { if !locked && Look.ready { refresh() } }
+
+    func background() {
+        keep()
+        Rust.stopHttp()
+        if lockEnabled { lock() }
+    }
+
+    func lock() {
+        keep()
+        timer?.cancel()
+        layers.clear()
+        stage?.rootViewController?.presentedViewController?.dismiss(animated: false)
+        locked = true
+        sync.cancel()
+        dismissKeyboard()
+    }
+
+    func keep() {
+        guard !worker else { return }
+        saveWindows()
+        if !locked { do { try drafts.save() } catch { fail("書きかけの文を残せませんでした") } }
+    }
+
+    func resetTimer() {
+        timer?.cancel()
+        guard lockEnabled, !locked, let minutes = Double(base.text("autoLock")), minutes > 0 else { return }
+        timer = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(minutes * 60_000_000_000))
+            if !Task.isCancelled { self?.lock() }
+        }
+    }
+
+    func pulse(manual: Bool = false, localOnly: Bool = false) async -> Bool {
+        let target = profile
+        guard BackgroundWork.begin(target) else { return false }
+        defer { BackgroundWork.finish(target) }
+        return await runJobs(manual, localOnly)
+    }
+
+    private func runJobs(_ manual: Bool, _ localOnly: Bool) async -> Bool {
+        var success = true
+        let target = profile
+        guard let jobs = base.maybe("jobs") else { return false }
+        for (command, minutes) in [("tick", 1), ("daily", 1), ("routine", 1), ("watch", jobs.int("interval", 15)), ("release", 1440)] {
+            if Task.isCancelled || locked || target != profile || !sync.phase.isEmpty { return false }
+            if worker && !BackgroundWork.allowed(target) { return false }
+            if localOnly && command != "tick" { continue }
+            if command == "routine" && !jobs.flag("auto") { continue }
+            if command == "watch" && !jobs.flag("watch") { continue }
+            if command == "release" && !jobs.flag("refresh") { continue }
+            let key = "last.\(target).\(command)"
+            let now = Date().timeIntervalSince1970
+            let wait = Double(minutes * 60)
+            if !(manual && command == "tick") && now - prefs.double(forKey: key) < wait { continue }
+            prefs.set(now, forKey: key)
+            let ok = await job(command, target)
+            if Task.isCancelled || locked || target != profile || (worker && !BackgroundWork.allowed(target)) { return false }
+            objectWillChange.send()
+            BackgroundWork.record(target, command, ok, why)
+            if !ok {
+                prefs.set(now - wait + 60, forKey: key)
+                success = false
+            }
+        }
+        return success
+    }
+
+    func check(loud: Bool = false) {
+        guard !checking else { return }
+        let target = profile
+        forgive("watch")
+        Task {
+            let ok = await job("watch", target)
+            guard target == profile, !locked else { return }
+            objectWillChange.send()
+            BackgroundWork.record(target, "watch", ok, why)
+            if loud && !ok && !why.isEmpty { fail(why) }
+        }
+    }
+
+    func forgive(_ job: String) {
+        objectWillChange.send()
+        BackgroundWork.dismiss(profile, job)
+    }
+
+    @discardableResult
+    func job(_ command: String, _ target: String, _ id: String = "") async -> Bool {
+        guard !locked, target == profile else { return false }
+        why = ""
+        if command == "watch" { checking = true }
+        defer { if command == "watch" { checking = false } }
+        do {
+            let asks = ["watch", "routine", "icon", "daily"].contains(command)
+            var values = asks ? try connections.read(target)?.json ?? [:] : [:]
+            values["id"] = id
+            if command == "icon" && !values.has("endpoint") { return false }
+            if command == "watch" {
+                guard let account = try connections.read("github.\(target)") else { throw Failure("GitHub に接続していません") }
+                values["github"] = account.token
+            }
+            let result = try await send(native("job", ["command": command, "values": values]), target)
+            guard !locked, profile == target else { return false }
+            if !result.text("message").isEmpty && (command != "release" || result.flag("changed")) { say(result.text("message")) }
+            if !worker && result.flag("changed") { try await load() }
+            return true
+        } catch {
+            guard !(error is CancellationError), !locked, profile == target else { return false }
+            why = error.localizedDescription
+            if command != "watch" { fail(why) }
+            return false
+        }
+    }
+
+    func loadJobs() async throws { base = try await send(screen("base")) }
+
+    func arrange(_ id: String, comment: Bool) {
+        guard base.flag(comment ? "track" : "arrange"), arranging[id] != "" else { return }
+        let target = profile
+        arranging[id] = ""
+        Task {
+            do {
+                let served = Seat(m: self).served()
+                guard let connection = served.config else { throw Failure("\(served.name) の接続を設定してください") }
+                let result = try await send(native("arrange", ["id": id, "comment": comment, "values": connection.json]), target)
+                guard target == profile else { return }
+                arranging[id] = nil
+                guard !locked else { return }
+                if result.flag("changed") { say("\(result.text("bot"))がタスクを更新しました") }
+                try await load()
+            } catch {
+                guard target == profile else { return }
+                arranging[id] = error is CancellationError ? nil : error.localizedDescription
+            }
+        }
+    }
+
+    func select(_ index: Int) {
+        guard windows.indices.contains(index) else { return }
+        active = index
+        saveWindows()
+    }
+
+    func addWindow(_ place: Place = Place()) {
+        windows.append(Window(place))
+        active = windows.count - 1
+        saveWindows()
+    }
+
+    func copyWindow(_ index: Int) {
+        windows.insert(windows[index].copied(), at: index + 1)
+        active = index + 1
+        saveWindows()
+    }
+
+    func closeWindow(_ index: Int) {
+        guard windows.indices.contains(index), windows.count > 1 else { return }
+        let key = windows[index].key
+        let next = index < active || active == windows.count - 1 ? max(0, active - 1) : active
+        active = min(next, windows.count - 2)
+        windows.remove(at: index)
+        talks = talks.filter { !$0.key.hasPrefix(key) || $0.value.running }
+        saveWindows()
+    }
+
+    func moveWindow(_ from: Int, _ to: Int) {
+        guard windows.indices.contains(from), windows.indices.contains(to), from != to else { return }
+        let shown = window
+        var next = windows
+        next.insert(next.remove(at: from), at: to)
+        windows = next
+        active = next.firstIndex { $0 === shown } ?? 0
+        saveWindows()
+    }
+
+    func saveWindows() {
+        guard !worker, prefs.bool(forKey: "resume.\(profile)") else { return }
+        prefs.set(line(["active": active, "windows": windows.map { $0.record() }] as Record), forKey: "windows.\(profile)")
+    }
+
+    private func restoreWindows() {
+        let made = kept()
+        windows = made.0.isEmpty ? [Window()] : made.0
+        active = min(max(made.1, 0), windows.count - 1)
+    }
+
+    private func kept() -> ([Window], Int) {
+        guard prefs.bool(forKey: "resume.\(profile)") else { return ([], 0) }
+        let key = "windows.\(profile)"
+        if let text = prefs.string(forKey: key), let saved = try? parsed(text) {
+            return (saved.rows("windows").map { Window().restore($0) }, saved.int("active"))
+        }
+        if let data = prefs.data(forKey: key), let saved = try? parsed(String(decoding: data, as: UTF8.self)) {
+            return (saved.rows("windows").map { Window().earlier($0) }, saved.int("active"))
+        }
+        if let data = prefs.data(forKey: "lastScreen.\(profile)"), let last = try? parsed(String(decoding: data, as: UTF8.self)) {
+            return ([Window(Window.moved(last))], 0)
+        }
+        return ([], 0)
+    }
+
+    var resumes: Bool { prefs.bool(forKey: "resume.\(profile)") }
+
+    func resume(_ on: Bool) {
+        prefs.set(on, forKey: "resume.\(profile)")
+        if on { saveWindows() } else { prefs.removeObject(forKey: "windows.\(profile)") }
+        objectWillChange.send()
+    }
+
+    func nameProfile(_ key: String, _ name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        profiles[key] = name
+        prefs.set(profiles, forKey: "profiles")
+    }
+
+    var orderedProfiles: [String] {
+        profiles.keys.sorted { a, b in
+            if a == "data" || b == "data" { return a == "data" && b != "data" }
+            return (profiles[a] ?? "").localizedStandardCompare(profiles[b] ?? "") == .orderedAscending
+        }
+    }
+
+    func selectProfile(_ key: String, _ name: String? = nil) {
+        run { [self] in try await change(key, name ?? profiles[key] ?? "") }
+    }
+
+    func change(_ key: String, _ name: String) async throws {
+        _ = try await call(screen("base"), key)
+        keep()
+        nameProfile(key, name)
+        prefs.set(key, forKey: "current")
+        BackgroundWork.cancel()
+        BackgroundWork.schedule()
+        sync.cancel()
+        plan.stop()
+        Rust.stopHttp()
+        profile = key
+        Look.path = path
+        Art.forget()
+        Pictures.forget()
+        lockEnabled = prefs.bool(forKey: "lock.\(key)")
+        locked = lockEnabled
+        hasAlerts = prefs.bool(forKey: "alerts.\(key)")
+        talks = [:]
+        arranging = [:]
+        answers = []
+        unsaved = [:]
+        wanted = prefs.string(forKey: "service.\(key)") ?? ""
+        layers.clear()
+        restoreWindows()
+        base = [:]
+        shell = [:]
+        Look.read(try await call(screen("look"), key))
+        dress()
+        if !locked {
+            try drafts.load(key)
+            try await load()
+            movePhoto()
+        }
+        resetTimer()
+    }
+
+    func staged<T>(_ url: URL, _ use: (URL) async throws -> T) async throws -> T {
+        let folder = try Folder.fresh()
+        defer { Folder.remove(folder) }
+        let open = url.startAccessingSecurityScopedResource()
+        defer { if open { url.stopAccessingSecurityScopedResource() } }
+        let name = ["", ".", "..", "/"].contains(url.lastPathComponent) ? "file" : url.lastPathComponent
+        let file = folder.appendingPathComponent(name)
+        try await Task.detached { try FileManager.default.copyItem(at: url, to: file) }.value
+        return try await use(file)
+    }
+
+    func attach(_ urls: [URL], _ id: String, schedule: Bool = false) {
+        run { [self] in
+            for url in urls {
+                _ = try await staged(url) { try await self.send(native("attach", ["id": id, "path": $0.path, "schedule": schedule])) }
+            }
+            try await load()
+        }
+    }
+
+    func detach(_ id: String, _ parent: String, schedule: Bool = false) {
+        run { [self] in
+            _ = try await send(native("detach", ["id": id, "parent": parent, "schedule": schedule]))
+            try await load()
+        }
+    }
+
+    func importProfile(_ url: URL) {
+        run { [self] in
+            try await staged(url) { file in
+                let key = UUID().uuidString
+                _ = try await self.call(native("import", ["path": file.path]), key)
+                try await self.change(key, file.deletingPathExtension().lastPathComponent)
+            }
+        }
+    }
+
+    func importTasks(_ url: URL, _ scope: String) {
+        run { [self] in
+            let done = try await staged(url) { try await self.send(edit("import", ["scope": scope, "path": $0.path])) }
+            say(done.text("notice"))
+            try await load()
+        }
+    }
+
+    func copied<T>(_ request: Record, _ use: (URL, Record) async throws -> T) async throws -> T {
+        let folder = try Folder.fresh()
+        defer { Folder.remove(folder) }
+        let file = folder.appendingPathComponent("file")
+        return try await use(file, try await send(request.with(["path": file.path])))
+    }
+
+    func export(_ name: String, _ request: Record) {
+        run { [self] in
+            let folder = try Folder.fresh()
+            let file = folder.appendingPathComponent(safeName(name))
+            do {
+                let done = try await send(request.with(["path": file.path]))
+                guard !locked else {
+                    Folder.remove(folder)
+                    return
+                }
+                Share.open(self, file) { [weak self] kept in
+                    Folder.remove(folder)
+                    if kept { self?.say(done.text("notice").isEmpty ? "保存しました。" : done.text("notice")) }
+                }
+            } catch {
+                Folder.remove(folder)
+                throw error
+            }
+        }
+    }
+
+    func copy(_ text: String, _ notice: String) {
+        UIPasteboard.general.string = text
+        say(notice)
+    }
+
+    func browse(_ url: String) {
+        guard let target = URL(string: url) else {
+            fail("リンクを開けるアプリがありません")
+            return
+        }
+        UIApplication.shared.open(target) { [weak self] ok in if !ok { self?.fail("リンクを開けるアプリがありません") } }
+    }
+
+    func present(_ page: UIViewController) {
+        guard var top = stage?.rootViewController else { return }
+        while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+        if let popover = page.popoverPresentationController, popover.sourceView == nil {
+            popover.sourceView = top.view
+            popover.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 1, height: 1)
+            popover.permittedArrowDirections = []
+        }
+        top.present(page, animated: true)
+    }
+}
+
+func safeName(_ name: String) -> String {
+    let last = name.split(separator: "/").last.map(String.init) ?? ""
+    return ["", ".", ".."].contains(last) ? "file" : last
+}
