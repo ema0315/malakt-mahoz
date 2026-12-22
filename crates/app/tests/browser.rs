@@ -7758,3 +7758,31 @@ every_shell_place!(
     every_shell_place_shows_and_restores_an_old_version_of_a_page,
     the_history_of_a_page_shows_an_old_version_and_restores_it_here
 );
+
+#[gpui_kit::test]
+fn a_slack_link_read_in_the_browser_says_to_sign_in(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    store
+        .set_setting("ai.links.slack_browser", Some("1"))
+        .unwrap();
+    let world = start(cx, store);
+    let (window, view) = open(cx);
+    let pane = open_chat(cx, window, &view);
+    let link = "https://t54mo7v4.slack.com/archives/C0123ABCD/p1700000000123456";
+    fetch_with_page(
+        cx,
+        window,
+        &pane,
+        &world,
+        "slack_fetch",
+        link,
+        json!({"done": true, "error": "signed_out"}),
+    )
+    .expect("ページを開く");
+    let (result, failed) = world.last_result();
+    assert!(failed, "{result}");
+    assert!(
+        result.starts_with("アプリ内ブラウザで Slack にログインしてください"),
+        "{result}"
+    );
+}

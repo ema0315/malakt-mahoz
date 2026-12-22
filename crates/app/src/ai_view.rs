@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use crate::fonts::MonoFont;
 use crate::press::{button, Unpressed};
-use gpui_kit::base::{ElementExt as _, TestSupportExt, TextSelection};
+use gpui_kit::base::{ElementExt as _, TestSupportExt, TestTextExt, TextSelection};
 use gpui_kit::component::button::{ButtonRounded, ButtonVariants};
 use gpui_kit::component::input::{
     Copy as CopyText, Input, InputEvent, InputState, MoveDown, MoveUp, Textarea, TextareaState,
@@ -169,9 +169,28 @@ pub enum Side {
     Runs,
 }
 
-pub fn run_details(run: &Run, theme: &gpui_kit::component::Theme) -> Div {
+pub fn fail_label(
+    title: impl Into<SharedString>,
+    error: &str,
+    theme: &gpui_kit::component::Theme,
+) -> Div {
+    let title = title.into();
+    let reason = crate::ai::brief_note(error);
+    col()
+        .flex_1()
+        .min_w_0()
+        .child(div().truncate().child(title.clone()).test_text(title))
+        .child(
+            div()
+                .text_color(theme.danger)
+                .child(reason.clone())
+                .test_text(reason),
+        )
+}
+
+pub fn run_details(run: &Run, theme: &gpui_kit::component::Theme, cx: &App) -> Div {
     let mut body = col().gap_1().px_3().pb_2().text_xs();
-    if let Some(error) = &run.error {
+    if let (Some(error), true) = (&run.error, run.detail.is_empty()) {
         body = body.child(div().text_color(theme.danger).child(error.clone()));
     }
     for item in &run.items {
@@ -183,7 +202,9 @@ pub fn run_details(run: &Run, theme: &gpui_kit::component::Theme) -> Div {
                 },
                 theme.muted_foreground,
             ),
-            Item::Error(text) if run.error.as_ref() == Some(text) => continue,
+            Item::Error(text) if run.error.as_ref() == Some(text) || !run.detail.is_empty() => {
+                continue
+            }
             Item::Error(text) => (crate::ai::brief_note(text), theme.danger),
             Item::User(text) | Item::Assistant(text) | Item::Notice(text) => {
                 (text.clone(), theme.foreground)
@@ -224,8 +245,46 @@ pub fn run_details(run: &Run, theme: &gpui_kit::component::Theme) -> Div {
         };
         body = body.child(div().text_color(color).child(text));
     }
+    if !run.detail.is_empty() {
+        let detail = run.detail.clone();
+        body = body.child(
+            row()
+                .gap_1()
+                .items_start()
+                .child(
+                    div()
+                        .id(SharedString::from(format!("run-detail-{}", run.id)))
+                        .flex_1()
+                        .min_w_0()
+                        .max_h(px(RUN_DETAIL_HEIGHT))
+                        .p_2()
+                        .rounded(feel::md())
+                        .bg(theme.muted)
+                        .text_color(theme.muted_foreground)
+                        .mono_font(cx)
+                        .child(
+                            div()
+                                .child(run.detail.clone())
+                                .test_text(run.detail.clone()),
+                        )
+                        .overflow_y_scrollbar(),
+                )
+                .child(feel::gloss(
+                    button(SharedString::from(format!("run-copy-{}", run.id)))
+                        .icon(app_icon("copy"))
+                        .ghost()
+                        .xsmall()
+                        .tooltip("コピー")
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(detail.to_string()))
+                        }),
+                )),
+        );
+    }
     body
 }
+
+const RUN_DETAIL_HEIGHT: f32 = 160.;
 
 fn paste_files(session: &WeakEntity<Session>, item: &ClipboardItem, cx: &mut App) -> bool {
     let Some((paths, images)) = pasted_files(item) else {
@@ -2580,6 +2639,15 @@ impl AiPane {
             .into_any_element()
     }
 
+    fn toggle_run(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.run_open = if self.run_open.as_deref() == Some(id) {
+            None
+        } else {
+            Some(id.to_owned())
+        };
+        cx.notify();
+    }
+
     fn open_task(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let op = crate::MainOp::OpenTask(id.to_owned());
         crate::open_in_place(op, window, cx);
@@ -2783,13 +2851,24 @@ impl AiPane {
                 } else {
                     Spinner::new().small().into_any_element()
                 })
-                .child(div().flex_1().min_w_0().truncate().child({
+                .child({
                     let label = match doing {
                         Some(doing) => format!("並列: {title} ・ {doing}"),
                         None => format!("並列: {title}"),
                     };
-                    label
-                }))
+                    match error.as_ref().filter(|_| done) {
+                        Some(error) => fail_label(label, error, &theme)
+                            .id(("ai-parallel-reason", ix))
+                            .test_support()
+                            .into_any_element(),
+                        None => div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(label)
+                            .into_any_element(),
+                    }
+                })
                 .children(elapsed.map(|elapsed| {
                     div()
                         .id(("ai-parallel-time", ix))
@@ -2815,6 +2894,7 @@ impl AiPane {
             }
             tray = tray.child(
                 line()
+                    .when(failed && done, |el| el.h_auto().py_1())
                     .bg(if failed {
                         theme.danger.opacity(0.12)
                     } else {
@@ -2859,65 +2939,98 @@ impl AiPane {
             );
         }
         for (ix, run) in failed.into_iter().enumerate() {
-            let detail = run.error.clone().unwrap_or_default();
+            let reason = run.error.clone().unwrap_or_default();
             let task = run.tasks.first().map(|(id, _)| id.clone());
-            let (retry, dismiss) = (run.id.clone(), run.id.clone());
+            let (toggle, retry, dismiss) = (run.id.clone(), run.id.clone(), run.id.clone());
+            let opened = self.run_open.as_deref() == Some(run.id.as_str());
             tray = tray.child(
-                line()
+                col()
+                    .rounded(feel::md())
                     .bg(theme.danger.opacity(0.12))
                     .child(
-                        row()
-                            .id(("ai-failed", ix))
-                            .flex_1()
-                            .min_w_0()
-                            .gap_2()
-                            .items_center()
-                            .cursor_pointer()
+                        line()
+                            .h_auto()
+                            .py_1()
                             .child(
-                                div()
-                                    .flex_none()
-                                    .text_color(theme.danger)
-                                    .child(app_icon("circle-x").size_3p5()),
-                            )
-                            .child(
-                                div()
+                                row()
+                                    .id(("ai-failed", ix))
                                     .flex_1()
                                     .min_w_0()
-                                    .truncate()
-                                    .child(Self::run_title(run.kind, &run.tasks)),
+                                    .gap_2()
+                                    .items_center()
+                                    .cursor_pointer()
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .text_color(theme.danger)
+                                            .child(app_icon("circle-x").size_3p5()),
+                                    )
+                                    .child(
+                                        fail_label(
+                                            Self::run_title(run.kind, &run.tasks),
+                                            &reason,
+                                            &theme,
+                                        )
+                                        .id(("ai-failed-reason", ix))
+                                        .test_support(),
+                                    )
+                                    .child(
+                                        div().flex_none().text_color(theme.muted_foreground).child(
+                                            app_icon(if opened {
+                                                "chevron-down"
+                                            } else {
+                                                "chevron-right"
+                                            })
+                                            .size_3p5(),
+                                        ),
+                                    )
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.toggle_run(&toggle, cx);
+                                    }))
+                                    .test_support(),
                             )
-                            .tooltip(move |window, cx| {
-                                gpui_kit::component::tooltip::Tooltip::new(detail.clone())
-                                    .build(window, cx)
+                            .child(feel::gloss(
+                                button(("ai-failed-retry", ix))
+                                    .icon(app_icon("refresh-cw"))
+                                    .ghost()
+                                    .xsmall()
+                                    .tooltip("もう一度実行")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.tray_host(cx)
+                                            .update(cx, |s, cx| s.retry_run(&retry, cx));
+                                    })),
+                            ))
+                            .when_some(task, |el, task| {
+                                el.child(feel::gloss(
+                                    button(("ai-failed-task", ix))
+                                        .icon(app_icon("list-todo"))
+                                        .ghost()
+                                        .xsmall()
+                                        .tooltip("タスクを開く")
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.open_task(&task, window, cx);
+                                        })),
+                                ))
                             })
-                            .on_click(cx.listener(move |this, _, window, cx| match &task {
-                                Some(id) => this.open_task(id, window, cx),
-                                None => this.open_side(Side::Runs, window, cx),
-                            }))
-                            .test_support(),
+                            .child(feel::gloss(
+                                button(("ai-failed-dismiss", ix))
+                                    .icon(app_icon("x"))
+                                    .ghost()
+                                    .xsmall()
+                                    .tooltip("表示を消す")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.tray_host(cx)
+                                            .update(cx, |s, cx| s.dismiss_run(&dismiss, cx));
+                                    })),
+                            )),
                     )
-                    .child(feel::gloss(
-                        button(("ai-failed-retry", ix))
-                            .icon(app_icon("refresh-cw"))
-                            .ghost()
-                            .xsmall()
-                            .tooltip("もう一度実行")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.tray_host(cx)
-                                    .update(cx, |s, cx| s.retry_run(&retry, cx));
-                            })),
-                    ))
-                    .child(feel::gloss(
-                        button(("ai-failed-dismiss", ix))
-                            .icon(app_icon("x"))
-                            .ghost()
-                            .xsmall()
-                            .tooltip("表示を消す")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.tray_host(cx)
-                                    .update(cx, |s, cx| s.dismiss_run(&dismiss, cx));
-                            })),
-                    )),
+                    .when(opened, |el| {
+                        el.child(
+                            run_details(&run, &theme, cx)
+                                .id(("ai-failed-detail", ix))
+                                .test_support(),
+                        )
+                    }),
             );
         }
         Some(tray.test_support().into_any_element())
@@ -3214,6 +3327,7 @@ impl AiPane {
                         .items_center()
                         .px_2()
                         .h_10()
+                        .when(failed, |el| el.h_auto().py_1())
                         .child(
                             row()
                                 .id(("ai-run-row", ix))
@@ -3240,14 +3354,24 @@ impl AiPane {
                                             .size_4(),
                                         ),
                                 )
-                                .child(
-                                    div()
+                                .child(match &run.error {
+                                    Some(reason) => fail_label(
+                                        Self::run_title(run.kind, &run.tasks),
+                                        reason,
+                                        &theme,
+                                    )
+                                    .text_sm()
+                                    .id(("ai-run-reason", ix))
+                                    .test_support()
+                                    .into_any_element(),
+                                    None => div()
                                         .flex_1()
                                         .min_w_0()
                                         .truncate()
                                         .text_sm()
-                                        .child(Self::run_title(run.kind, &run.tasks)),
-                                )
+                                        .child(Self::run_title(run.kind, &run.tasks))
+                                        .into_any_element(),
+                                })
                                 .child(
                                     div()
                                         .flex_none()
@@ -3256,13 +3380,7 @@ impl AiPane {
                                         .child(malakt_core::view::format_relative(run.at, now)),
                                 )
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.run_open =
-                                        if this.run_open.as_deref() == Some(toggle.as_str()) {
-                                            None
-                                        } else {
-                                            Some(toggle.clone())
-                                        };
-                                    cx.notify();
+                                    this.toggle_run(&toggle, cx);
                                 }))
                                 .test_support(),
                         )
@@ -3293,7 +3411,7 @@ impl AiPane {
                 );
             if opened {
                 entry = entry.child(
-                    run_details(run, &theme)
+                    run_details(run, &theme, cx)
                         .id(("ai-run-detail", ix))
                         .test_support(),
                 );

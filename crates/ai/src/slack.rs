@@ -92,6 +92,26 @@ pub fn find_links(text: &str) -> Vec<Link> {
     links
 }
 
+pub const AUTH_ERRORS: &[&str] = &[
+    "not_authed",
+    "invalid_auth",
+    "token_revoked",
+    "token_expired",
+    "account_inactive",
+];
+
+pub fn refusal(code: &str) -> &'static str {
+    match code {
+        code if AUTH_ERRORS.contains(&code) => "Slack にサインインし直してください",
+        "channel_not_found" => "Slack のチャンネルが見つかりません",
+        "not_in_channel" => "Slack のチャンネルに参加していません",
+        "missing_scope" => "Slack のトークンにメッセージを読む権限がありません",
+        "ratelimited" => "Slack の読み取りが多すぎて断られました",
+        "thread_not_found" | "message_not_found" => "Slack のメッセージが見つかりません",
+        _ => "Slack が読み取りを断りました",
+    }
+}
+
 impl Link {
     pub fn url(&self) -> String {
         let stamp = self.ts.replace('.', "");
@@ -148,7 +168,10 @@ impl Link {
                 .get("error")
                 .and_then(Value::as_str)
                 .unwrap_or("理由なし");
-            return Err(format!("Slack が断りました: {reason}"));
+            return Err(crate::fault(
+                refusal(reason),
+                format!("Slack が断りました: {reason}"),
+            ));
         }
         let text = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).map(str::to_owned);
         let messages = value
@@ -711,7 +734,7 @@ mod tests {
         let time = |_: i64| String::new();
         assert_eq!(
             link.format_response(r#"{"ok":false,"error":"not_authed"}"#, time),
-            Err("Slack が断りました: not_authed".into())
+            Err("Slack にサインインし直してください\nSlack が断りました: not_authed".into())
         );
         assert_eq!(
             link.format_response(r#"{"ok":true,"messages":[]}"#, time),
@@ -724,6 +747,36 @@ mod tests {
                 "{output}"
             );
         }
+    }
+
+    #[test]
+    fn each_refusal_from_slack_has_a_short_japanese_reason() {
+        let reasons: Vec<&str> = [
+            "invalid_auth",
+            "token_expired",
+            "channel_not_found",
+            "not_in_channel",
+            "missing_scope",
+            "ratelimited",
+            "thread_not_found",
+            "q7xk2mvp",
+        ]
+        .into_iter()
+        .map(refusal)
+        .collect();
+        assert_eq!(
+            reasons,
+            [
+                "Slack にサインインし直してください",
+                "Slack にサインインし直してください",
+                "Slack のチャンネルが見つかりません",
+                "Slack のチャンネルに参加していません",
+                "Slack のトークンにメッセージを読む権限がありません",
+                "Slack の読み取りが多すぎて断られました",
+                "Slack のメッセージが見つかりません",
+                "Slack が読み取りを断りました",
+            ]
+        );
     }
 
     #[test]

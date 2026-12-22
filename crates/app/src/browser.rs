@@ -5795,10 +5795,17 @@ async fn watch_reader(
         )?;
     }
     Err(if loaded.is_some() {
-        "ページを読み終わりませんでした".into()
+        READ_UNFINISHED.into()
     } else {
-        "ページの読み込みが終わりませんでした".into()
+        LOAD_UNFINISHED.into()
     })
+}
+
+const READ_UNFINISHED: &str = "ページを読み終わりませんでした";
+const LOAD_UNFINISHED: &str = "ページの読み込みが終わりませんでした";
+
+pub fn reader_timed_out(error: &str) -> bool {
+    error == READ_UNFINISHED || error == LOAD_UNFINISHED
 }
 
 pub fn print_title(raw: &str) -> Option<String> {
