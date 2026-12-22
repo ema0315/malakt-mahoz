@@ -45,4 +45,4 @@ jobs:
       - name: shell のテスト全部
         if: always()
         shell: bash
-        run: cargo test -p malakt-ai --lib --locked -- shell::
+        run: "cargo test -p malakt-ai --lib --locked -- shell::"
