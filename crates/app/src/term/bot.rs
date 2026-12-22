@@ -518,10 +518,26 @@ async fn report(
     let (text, cut) = screen(terminal, lines);
     note_session(id, &text, args, cx)?;
     let mut out = cx.update(|cx| match super::shared(cx).read(cx).tab(id) {
-        Some(tab) => tab_json(tab),
+        Some(tab) => {
+            let mut row = tab_json(tab);
+            if tab.resume.is_none() {
+                if let Some(cli) = tab.agent {
+                    row["tui"] = json!(cli.key());
+                }
+            }
+            if tab.run > 0 {
+                row["run"] = json!(tab.run);
+            }
+            row
+        }
         None => json!({"id": id, "closed": true}),
     });
     out["screen"] = json!(text);
+    if (out.get("resume").is_some() || out.get("tui").is_some())
+        && (action(args) == "open" || args["lines"].is_number())
+    {
+        out["full_screen"] = json!(true);
+    }
     if changing {
         out["changing"] = json!(true);
     }

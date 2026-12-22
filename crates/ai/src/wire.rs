@@ -626,8 +626,10 @@ fn responses_body(request: &Request) -> Value {
         "input": input,
         "tools": tools,
         "store": false,
-        "include": ["reasoning.encrypted_content"],
     });
+    if !request.tools.is_empty() {
+        body["include"] = json!(["reasoning.encrypted_content"]);
+    }
     if request.plan {
         body["stream"] = json!(true);
     }
@@ -941,14 +943,14 @@ fn cursor_prompt(request: &Request) -> String {
     let mut prompt = String::new();
     prompt.push_str(request.system);
     prompt.push_str(
-        "\n\n# ツールの使い方\n\
-         あなた自身のファイル操作やシェルは使わず、下のツールだけを使ってください。\n\
-         ただし、ユーザーが添えたファイルは、書いてあるパスのファイルを読んでかまいません。\n\
-         ツールを使うときは、次の形のコードブロックを返事に書きます（1 回の返事にいくつ書いてもかまいません）。\n\
-         ```malakt-tool\n{\"name\": \"ツール名\", \"arguments\": {}}\n```\n\
-         ブロックを書いたら、そこで返事を終えてください。結果が次の入力で届きます。\n\
-         ツールが要らなければ、ふつうに返事を書きます。\n\n# ツール\n",
+        "\n\nDo not use your own tools or shell. You may read user attachments at the supplied paths.\n",
     );
+    if !request.tools.is_empty() {
+        prompt.push_str(
+            "Answer normally unless you need the app tools below. For calls, end your reply with one or more blocks in this format and wait for results.\n\
+             ```malakt-tool\n{\"name\": \"tool_name\", \"arguments\": {}}\n```\n\n# ツール\n",
+        );
+    }
     for tool in request.tools {
         prompt.push_str(&format!(
             "- {}: {}\n  引数: {}\n",
@@ -1592,11 +1594,30 @@ mod tests {
     }
 
     #[test]
+    fn requests_without_tools_skip_tool_protocol_and_encrypted_reasoning() {
+        let turns = [Turn::User("吾輩は猫である。".into())];
+        let mut plain = request(&turns, &[], Effort::Default);
+        for plan in [false, true] {
+            plain.plan = plan;
+            let sent = body(Wire::Responses, &plain);
+            assert!(sent.get("include").is_none());
+            assert!(sent.get("reasoning").is_none());
+            assert_eq!(sent["store"], false);
+        }
+        let sent = body(Wire::Cursor, &plain);
+        let prompt = sent.as_str().unwrap();
+        assert!(!prompt.contains(CURSOR_FENCE));
+        assert!(prompt.contains("Do not use your own tools or shell"));
+        assert!(prompt.contains("吾輩は猫である。"));
+    }
+
+    #[test]
     fn responses_body_and_reply() {
         let (turns, tools) = (conversation(None), tools());
         let body = body(Wire::Responses, &request(&turns, &tools, Effort::Max));
         assert_eq!(body["instructions"], "system");
         assert_eq!(body["store"], false);
+        assert_eq!(body["include"], json!(["reasoning.encrypted_content"]));
         assert_eq!(body["reasoning"], json!({"effort": "max"}));
         assert_eq!(body["tools"][0]["name"], "list_tasks");
         let input = body["input"].as_array().unwrap();

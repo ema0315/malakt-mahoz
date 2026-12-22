@@ -12322,6 +12322,9 @@ impl Session {
                         span.1 = Some(malakt_core::now_ms());
                     }
                     let (output, is_error) = match output {
+                        Ok(output) if call.name == tools::TERMINAL => {
+                            (malakt_ai::compact::clip_terminal_output(output), false)
+                        }
                         Ok(output) => (clip_tail(&output, MAX_TOOL_OUTPUT_CHARS), false),
                         Err(error) => {
                             let mut error = clip_tail(&error, MAX_TOOL_OUTPUT_CHARS);

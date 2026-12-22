@@ -16215,11 +16215,29 @@ fn an_agent_cli_started_in_a_terminal_leaves_a_chip_that_resumes_it(cx: &mut Tes
         json!({"action": "send", "id": three, "text": bin.join("agy")}),
     );
     assert_eq!(runs(cx).len(), 2);
+    wait_terminal(cx, three, "ready-agy");
+    let last_screen =
+        || serde_json::from_str::<Value>(&tool_results(&world).last().unwrap().0).unwrap();
+    ask(
+        cx,
+        "t4c",
+        json!({"action": "read", "id": three, "lines": 200}),
+    );
+    let full = last_screen();
+    assert!(full["screen"].as_str().unwrap().contains("ready-agy"));
+    ask(cx, "t4d", json!({"action": "read", "id": three}));
+    let again = last_screen();
+    assert_eq!(
+        again["screen_skip"],
+        full["screen"].as_str().unwrap().lines().count()
+    );
+    assert_eq!(again["screen"], "");
     ask(
         cx,
         "t5",
         json!({"action": "read", "id": three, "session": told}),
     );
+    assert_eq!(last_screen()["screen"], full["screen"]);
     ask(cx, "t6", json!({"action": "read", "id": three}));
     let found = runs(cx);
     assert_eq!(found.len(), 3);
