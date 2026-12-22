@@ -9561,9 +9561,11 @@ every_place!(
 );
 
 fn keeps_a_long_path_chip_inside_the_reply_here(cx: &mut TestAppContext, spot: Spot) {
+    use malakt_mahoz::theme::{self, Choice, Feel};
+
     let world = start(cx);
     let here = place(cx, &world, spot, &world.a.id.clone());
-    let on = here.cx(cx);
+    let mut on = here.cx(cx);
     record_paths(cx);
     record_paths(&on);
     let dir = tempfile::tempdir().unwrap();
@@ -9573,14 +9575,20 @@ fn keeps_a_long_path_chip_inside_the_reply_here(cx: &mut TestAppContext, spot: S
     std::fs::create_dir_all(&folder).unwrap();
     let file = folder.join("p2mx7qkv9dzr4wnt.pdf");
     std::fs::write(&file, "q7xk2mvp").unwrap();
+    let text = format!("`{0}`  \n吾輩は猫である。  \n`{0}`", file.display());
+    let second = on.update(|cx| {
+        malakt_core::markdown::with_paths(&text, malakt_mahoz::path_chip::kinds(cx))
+            .rfind("[`")
+            .unwrap()
+    });
+    assert_ne!(second, 0);
     let talk = match spot {
         Spot::Child => session(cx),
         _ => on.update(|cx| here.chat.read(cx).session().clone()),
     };
     let at = cx.update(|cx| {
         talk.update(cx, |s, cx| {
-            s.items
-                .push(Item::Assistant(format!("`{}`", file.display()).into()));
+            s.items.push(Item::Assistant(text.into()));
             cx.notify();
             s.items.len() - 1
         })
@@ -9593,21 +9601,39 @@ fn keeps_a_long_path_chip_inside_the_reply_here(cx: &mut TestAppContext, spot: S
         }
         std::thread::sleep(Duration::from_millis(5));
     }
-    for width in [900., 640., 480., 360.] {
-        gpui_kit::VisualTestContext::from_window(here.window, &here.cx(cx))
-            .simulate_resize(gpui_kit::size(px(width), px(800.)));
-        cx.run_until_parked();
-        here.cx(cx).run_until_parked();
-        let shown = bounds_here(cx, &here, chip);
-        let reply = bounds_here(cx, &here, ("ai-assistant", at));
+    for feel in [Feel::Standard, Feel::Glass] {
+        on.update(|cx| theme::set_feel(feel, cx).unwrap());
+        for width in [900., 640., 480., 360.] {
+            gpui_kit::VisualTestContext::from_window(here.window, &on)
+                .simulate_resize(size(px(width), px(800.)));
+            cx.run_until_parked();
+            on.run_until_parked();
+            let reply = bounds_here(cx, &here, ("ai-assistant", at));
+            for offset in [0, second] {
+                let shown = bounds_here(cx, &here, (malakt_mahoz::path_chip::NAME, offset));
+                let row = bounds_here(cx, &here, ("path-chip-row", offset));
+                assert!(
+                    shown.left() >= reply.left()
+                        && shown.right() <= reply.right()
+                        && shown.left() >= row.left()
+                        && shown.right() <= row.right(),
+                    "{spot:?} {feel:?} {width}: {shown:?} {row:?} {reply:?}"
+                );
+            }
+        }
+        let before = seen_count("reveal", &file);
+        click_here(cx, &here, chip);
         assert!(
-            shown.left() >= reply.left() && shown.right() <= reply.right(),
-            "{spot:?} {width}: {shown:?} {reply:?}"
+            path_seen(cx, &here, "reveal", &file, before),
+            "{spot:?} {feel:?}"
         );
     }
-    let before = seen_count("reveal", &file);
-    click_here(cx, &here, chip);
-    assert!(path_seen(cx, &here, "reveal", &file, before), "{spot:?}");
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(&mut on, here.window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(&mut on, here.window, &format!("{spot:?} {choice:?}"));
+    }
 }
 every_place!(
     every_place_keeps_a_long_path_chip_inside_the_reply,
