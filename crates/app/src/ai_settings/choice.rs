@@ -102,7 +102,9 @@ pub fn buttons(
             .and_then(|known| known.iter().find(|m| m.id == id)?.name.clone());
         match named {
             Some(name) => name.into(),
-            None if id.is_empty() && agent.is_some() => "標準のモデル".into(),
+            None if id.is_empty() && agent.is_some() => {
+                agents::default_label(agent.as_deref().map_or(&[], Vec::as_slice))
+            }
             None => session.model_label(id),
         }
     };

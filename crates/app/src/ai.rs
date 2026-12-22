@@ -9040,6 +9040,51 @@ impl Session {
         }
     }
 
+    pub fn settings_label(&self) -> SharedString {
+        let mut parts = Vec::new();
+        if !self.effort_choices().is_empty() {
+            parts.push(self.effort_label().to_owned());
+        }
+        let values = self.model_values(self.model());
+        let usual = self
+            .provider
+            .is_agent()
+            .then(|| agents::values(self.agent_models(), self.model(), &Default::default()));
+        for control in self.model_controls() {
+            let value = malakt_ai::cursor::param_value(&values, &control.id).unwrap_or_default();
+            let shown = if control.switch {
+                malakt_ai::cursor::is_on(value)
+            } else {
+                usual.as_ref().is_none_or(|usual| {
+                    malakt_ai::cursor::param_value(usual, &control.id) != Some(value)
+                })
+            };
+            if shown {
+                parts.push(malakt_ai::cursor::value_label(&control, value));
+            }
+        }
+        parts.retain(|part| !part.is_empty());
+        if parts.is_empty() {
+            return Effort::Default.label().into();
+        }
+        parts.join(" · ").into()
+    }
+
+    pub fn service_label(&self) -> &'static str {
+        let short = self.provider.short_label();
+        let same = self.providers();
+        let same = same.iter().filter(|p| p.short_label() == short).count();
+        if same > 1 {
+            self.provider.label()
+        } else {
+            short
+        }
+    }
+
+    pub fn default_model_label(&self) -> SharedString {
+        agents::default_label(self.agent_models())
+    }
+
     pub fn effort_allowed(&self, effort: Effort) -> bool {
         let Some(wire) = effort.wire() else {
             return true;

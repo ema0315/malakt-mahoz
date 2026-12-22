@@ -3383,11 +3383,8 @@ fn picks_cursor_effort_and_fast_here(cx: &mut TestAppContext, spot: Spot) {
         (2, "q7xk2mvp-xhigh".into()),
         "{spot:?}"
     );
-    click_here(cx, &here, ("ai-pick-model-param", 1usize));
-    ui(&mut on, here.window, |window, cx| {
-        window.press("down", cx);
-        window.press("enter", cx);
-    });
+    click_here(cx, &here, "ai-pick-effort");
+    pick_menu_item_here(cx, &here, "fast");
     for _ in 0..1500 {
         cx.run_until_parked();
         on.run_until_parked();
@@ -3437,13 +3434,18 @@ fn runs_an_acp_agent_in_the_shell_chosen_beside_the_model_here(
     let talk = here
         .cx(cx)
         .update(|cx| here.chat.read(cx).session().clone());
-    assert!(!found_here(cx, &here, "ai-pick-shell"), "{spot:?}");
     here.cx(cx)
         .update(|cx| talk.update(cx, |s, cx| s.set_provider(agent, cx)));
     here.cx(cx).run_until_parked();
-    click_here(cx, &here, "ai-pick-shell");
+    click_here(cx, &here, "ai-menu");
+    pick_menu_item_here(cx, &here, "設定");
+    rest_here(cx, &here);
+    reveal_here(cx, &here, "agent-shell-choice");
+    click_here(cx, &here, "agent-shell-choice");
     pick_menu_item_here(cx, &here, "q7xk2mvp");
     here.cx(cx).run_until_parked();
+    click_here(cx, &here, "ai-settings-toggle");
+    rest_here(cx, &here);
     let chosen = here.cx(cx).update(|cx| talk.read(cx).choice());
     assert_eq!(chosen.shell.as_deref(), Some("q7xk2mvp"), "{spot:?}");
     say_here(cx, &here, "吾輩は猫である");
@@ -3618,10 +3620,6 @@ fn shows_the_settings_of_each_acp_model_here(cx: &mut TestAppContext, spot: Spot
         s.listed.len() == 2 && !s.models_busy()
     });
     assert!(!found_here(cx, &here, "ai-pick-effort"), "{spot:?}");
-    assert!(
-        !found_here(cx, &here, ("ai-pick-model-param", 0usize)),
-        "{spot:?}"
-    );
 
     click_here(cx, &here, "ai-pick-model");
     ui(&mut on, here.window, |window, cx| {
@@ -3636,16 +3634,11 @@ fn shows_the_settings_of_each_acp_model_here(cx: &mut TestAppContext, spot: Spot
         efforts.map(|(e, _)| e.label()).collect::<Vec<_>>()
     });
     assert_eq!(efforts, ["標準", "high", "ultra"], "{spot:?}");
-    let pills: [gpui_kit::ElementId; 5] = [
-        "ai-pick-provider".into(),
-        "ai-pick-model".into(),
-        "ai-pick-effort".into(),
-        ("ai-pick-model-param", 0usize).into(),
-        "ai-pick-shell".into(),
-    ];
-    let at = pills.map(|id| bounds_here(cx, &here, id));
+    let at = ["ai-pick-provider", "ai-pick-model", "ai-pick-effort"]
+        .map(|id| bounds_here(cx, &here, id));
     for (ix, pill) in at.iter().enumerate() {
         assert!(pill.size.width > px(40.), "{spot:?}: {at:?}");
+        assert_eq!(pill.top(), at[0].top(), "{spot:?}: {at:?}");
         assert!(
             at[ix + 1..].iter().all(|other| !pill.intersects(other)),
             "{spot:?}: {at:?}"
@@ -3654,13 +3647,15 @@ fn shows_the_settings_of_each_acp_model_here(cx: &mut TestAppContext, spot: Spot
     click_here(cx, &here, "ai-pick-effort");
     pick_menu_item_here(cx, &here, "ultra");
     until(cx, "選んだ深さ", &|s| s.effort.label() == "ultra");
-    click_here(cx, &here, ("ai-pick-model-param", 0usize));
+    click_here(cx, &here, "ai-pick-effort");
     pick_menu_item_here(cx, &here, "Fast");
     let fast = |s: &Session| {
         let values = s.model_values("y9fz3wqd");
         malakt_ai::cursor::param_value(&values, "fast").map(str::to_owned)
     };
     until(cx, "選んだ速さ", &|s| fast(s).as_deref() == Some("on"));
+    let shown = on.update(|cx| talk.read(cx).settings_label());
+    assert_eq!(shown, "ultra · Fast", "{spot:?}");
 
     say_here(cx, &here, "吾輩は猫である");
     wait_here(cx, &here, "ACP の返事");

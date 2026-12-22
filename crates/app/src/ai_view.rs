@@ -5222,14 +5222,13 @@ impl AiPane {
         let session = self.session.read(cx);
         let provider = session.provider;
         let model = session.model().to_owned();
-        let effort = session.effort;
         let pane = cx.entity().downgrade();
         let pill = |id: &'static str, label: SharedString, tip: SharedString| {
             button(id)
                 .ghost()
                 .small()
                 .h(px(28.))
-                .px_2p5()
+                .px_1p5()
                 .label(label)
                 .dropdown_caret(true)
                 .tooltip(tip)
@@ -5267,8 +5266,8 @@ impl AiPane {
                 Kind::Service,
                 pill(
                     "ai-pick-provider",
+                    session.service_label().into(),
                     provider.label().into(),
-                    "サービス".into(),
                 ),
             )
             .into_any_element(),
@@ -5279,7 +5278,7 @@ impl AiPane {
             } else if provider.compat().is_some() && !provider.is_agent() {
                 ("未選択".into(), "モデル".into())
             } else {
-                ("標準のモデル".into(), "モデル".into())
+                (session.default_model_label(), "モデル".into())
             };
             div()
                 .min_w_0()
@@ -5301,12 +5300,22 @@ impl AiPane {
                 .into_any_element()
         });
         let efforts = session.effort_choices();
-        if !efforts.is_empty() {
+        let controls = session.model_controls();
+        if !efforts.is_empty() || !controls.is_empty() {
             let pane = pane.clone();
-            let shown = session.effort_label();
+            let values = session.model_values(&model);
+            let shown_effort = session.effort_label();
+            let tip = if controls.is_empty() {
+                "考える深さ"
+            } else {
+                "モデルの設定"
+            };
             pills.push(
-                pill("ai-pick-effort", shown.into(), "考える深さ".into())
+                pill("ai-pick-effort", session.settings_label(), tip.into())
                     .pop_menu_at(Anchor::BottomLeft, move |mut menu, _, _| {
+                        if !controls.is_empty() && !efforts.is_empty() {
+                            menu = menu.label("考える深さ");
+                        }
                         for (e, allowed) in efforts.iter().copied() {
                             let pane = pane.clone();
                             menu = menu.item(
@@ -5319,7 +5328,7 @@ impl AiPane {
                                             .child(e.label())
                                     })
                                 })
-                                .checked(e == effort)
+                                .checked(e.label() == shown_effort)
                                 .disabled(!allowed)
                                 .on_click(move |_, _, cx| {
                                     let _ = pane.update(cx, |this, cx| {
@@ -5328,74 +5337,40 @@ impl AiPane {
                                 }),
                             );
                         }
-                        menu
-                    })
-                    .into_any_element(),
-            );
-        }
-        let values = session.model_values(&model);
-        for (ix, control) in session.model_controls().into_iter().enumerate() {
-            let current = malakt_ai::cursor::param_value(&values, &control.id)
-                .unwrap_or_default()
-                .to_owned();
-            let shown = Some(malakt_ai::cursor::value_label(&control, &current))
-                .filter(|l| !l.is_empty())
-                .unwrap_or_else(|| control.label.clone());
-            let pane = pane.clone();
-            pills.push(
-                button(("ai-pick-model-param", ix))
-                    .ghost()
-                    .small()
-                    .h(px(28.))
-                    .px_2p5()
-                    .label(SharedString::from(shown))
-                    .dropdown_caret(true)
-                    .tooltip(SharedString::from(control.label.clone()))
-                    .tooltip_placement(Placement::Right)
-                    .pop_menu_at(Anchor::BottomLeft, move |mut menu, _, _| {
-                        for choice in &control.choices {
-                            let label =
-                                Some(malakt_ai::cursor::value_label(&control, &choice.value))
-                                    .filter(|l| !l.is_empty())
-                                    .unwrap_or_else(|| choice.label.clone());
-                            let (pane, id, value) =
-                                (pane.clone(), control.id.clone(), choice.value.clone());
-                            menu = menu.item(
-                                PopupMenuItem::new(label)
-                                    .checked(choice.value == current)
-                                    .on_click(move |_, _, cx| {
-                                        let _ = pane.update(cx, |this, cx| {
-                                            this.session.update(cx, |s, cx| {
-                                                s.set_model_param(&id, &value, cx)
-                                            });
-                                        });
-                                    }),
-                            );
+                        let set = |id: &str, value: &str| {
+                            let (pane, id, value) = (pane.clone(), id.to_owned(), value.to_owned());
+                            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                                let _ = pane.update(cx, |this, cx| {
+                                    this.session
+                                        .update(cx, |s, cx| s.set_model_param(&id, &value, cx));
+                                });
+                            }
+                        };
+                        for control in controls.iter().filter(|c| !c.switch) {
+                            let current = malakt_ai::cursor::param_value(&values, &control.id);
+                            menu = menu.separator().label(control.label.clone());
+                            for choice in &control.choices {
+                                let label = malakt_ai::cursor::value_label(control, &choice.value);
+                                menu = menu.item(
+                                    PopupMenuItem::new(label)
+                                        .checked(Some(choice.value.as_str()) == current)
+                                        .on_click(set(&control.id, &choice.value)),
+                                );
+                            }
                         }
-                        menu
-                    })
-                    .into_any_element(),
-            );
-        }
-        if provider.is_agent() {
-            let chosen = session.agent_profile.clone();
-            let shown = crate::term::profile_label(chosen.as_deref(), cx);
-            let pane = pane.clone();
-            pills.push(
-                pill("ai-pick-shell", shown.into(), "シェル".into())
-                    .pop_menu_at(Anchor::BottomLeft, move |mut menu, _, cx| {
-                        for (label, id) in crate::term::shell_choices(cx) {
-                            let pane = pane.clone();
-                            let checked = id == chosen;
-                            menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
-                                move |_, _, cx| {
-                                    let _ = pane.update(cx, |this, cx| {
-                                        this.session.update(cx, |s, cx| {
-                                            s.set_agent_profile(id.as_deref(), cx)
-                                        });
-                                    });
-                                },
-                            ));
+                        menu = menu.separator();
+                        for control in controls.iter().filter(|c| c.switch) {
+                            let current = malakt_ai::cursor::param_value(&values, &control.id)
+                                .unwrap_or_default();
+                            let other = control.choices.iter().find(|c| c.value != current);
+                            let Some(other) = other else {
+                                continue;
+                            };
+                            menu = menu.item(
+                                PopupMenuItem::new(control.label.clone())
+                                    .checked(malakt_ai::cursor::is_on(current))
+                                    .on_click(set(&control.id, &other.value)),
+                            );
                         }
                         menu
                     })
@@ -6488,7 +6463,14 @@ impl AiPane {
                                     }),
                             ),
                     )
-                    .child(row().pt_2p5().gap_1().min_w_0().flex_wrap().children(pills)),
+                    .child(
+                        row()
+                            .pt_2p5()
+                            .gap_0p5()
+                            .min_w_0()
+                            .flex_wrap()
+                            .children(pills),
+                    ),
             );
         let threaded = self.session.read(cx).thread.clone();
         let root = threaded.as_ref().and_then(|of| {

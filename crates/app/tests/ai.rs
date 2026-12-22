@@ -12251,7 +12251,7 @@ fn the_settings_of_the_models_of_an_agent_are_kept_across_a_restart(
     let (window, view) = open(b, wide());
     open_chat(b, window, &view);
     assert!(found(b, window, "ai-pick-effort"));
-    assert!(found(b, window, ("ai-pick-model-param", 0usize)));
+    assert_eq!(read(b, |s| s.settings_label()), "ultra · Fast");
     wait(b, "取り直しの失敗", |s| s.models_fault().is_some());
     assert_eq!(read(b, shown), before);
     assert_eq!(store(b, |s| s.setting("ai.agent_models").unwrap()), saved);
@@ -14574,9 +14574,7 @@ fn cursor_effort_and_fast_are_picked_beside_the_model(cx: &mut TestAppContext) {
     );
     click(cx, window, "ai-settings-toggle");
     ui(cx, window, |window, cx| {
-        assert!(window.find(("ai-pick-model-param", 0usize)).visible());
-        assert!(window.find(("ai-pick-model-param", 1usize)).visible());
-        window.click(("ai-pick-model-param", 0usize), cx);
+        window.click("ai-pick-effort", cx);
     });
     press_keys(cx, window, &["down", "enter"]);
     assert_eq!(

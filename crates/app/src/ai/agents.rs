@@ -70,6 +70,13 @@ pub fn entry<'a>(models: &'a [CatalogModel], model: &str) -> Option<&'a CatalogM
     })
 }
 
+pub fn default_label(models: &[CatalogModel]) -> SharedString {
+    entry(models, "")
+        .filter(|m| !["", "default", "auto"].contains(&m.id.as_str()))
+        .map(|m| m.name.clone().unwrap_or_else(|| m.id.clone()).into())
+        .unwrap_or_else(|| "標準のモデル".into())
+}
+
 pub fn has_settings(models: &[CatalogModel], model: &str) -> bool {
     match entry(models, model) {
         Some(found) => found.agent.as_ref().is_some_and(|a| a.settings.is_some()),

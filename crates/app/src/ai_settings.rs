@@ -1190,7 +1190,7 @@ impl AiSettings {
                             {
                                 SharedString::from("未選択")
                             } else if model.is_empty() {
-                                SharedString::from("標準のモデル")
+                                session.default_model_label()
                             } else {
                                 session.model_label(&model)
                             },
