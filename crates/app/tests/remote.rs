@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use gpui_kit::test::TestQueryExt;
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
-use malakt_ai::keys::MemoryKeys;
+use malakt_ai::keys::{KeyStore, MemoryKeys};
 use malakt_core::phones::Phone;
 use malakt_core::Store;
 use malakt_mahoz::remote::{self, Door, Reach, Remote};
@@ -33,12 +33,12 @@ fn start(cx: &mut TestAppContext) -> Arc<MemoryKeys> {
     keys
 }
 
-fn start_with(cx: &mut TestAppContext, store: Store, keys: Arc<MemoryKeys>) {
+fn start_with(cx: &mut TestAppContext, store: Store, keys: Arc<dyn KeyStore>) {
     let reach = Reach(Arc::new(|| vec![IpAddr::from([127, 0, 0, 1])]));
     start_on(cx, store, keys, reach);
 }
 
-fn start_on(cx: &mut TestAppContext, store: Store, keys: Arc<MemoryKeys>, reach: Reach) {
+fn start_on(cx: &mut TestAppContext, store: Store, keys: Arc<dyn KeyStore>, reach: Reach) {
     cx.executor().allow_parking();
     std::env::set_var("PS1", "$ ");
     std::env::set_var("ENV", "");
@@ -729,6 +729,41 @@ fn the_settings_say_when_tailscale_is_not_there(cx: &mut TestAppContext) {
     until(cx, "つながる", |cx| !door(cx).addresses.is_empty());
     assert!(says(cx, window, "受付中"));
     assert!(visible(cx, window, "phone-add"));
+}
+
+struct ClosedKeys;
+
+impl KeyStore for ClosedKeys {
+    fn read(&self, _: &str, _: &str) -> Result<Option<String>, String> {
+        Err(malakt_ai::fault("名前はまだ無い。", "q7xk2mvp"))
+    }
+
+    fn write(&self, _: &str, _: &str, _: &str) -> Result<(), String> {
+        Err(malakt_ai::fault("名前はまだ無い。", "q7xk2mvp"))
+    }
+
+    fn remove(&self, _: &str, _: &str) -> Result<(), String> {
+        Err(malakt_ai::fault("名前はまだ無い。", "q7xk2mvp"))
+    }
+}
+
+#[gpui_kit::test]
+fn the_settings_say_in_one_line_why_the_phone_cannot_connect(cx: &mut TestAppContext) {
+    let _one = alone();
+    let reach = Reach(Arc::new(|| vec![IpAddr::from([127, 0, 0, 1])]));
+    start_on(
+        cx,
+        Store::open_in_memory().unwrap(),
+        Arc::new(ClosedKeys),
+        reach,
+    );
+    let (window, _) = settings(cx);
+    click(cx, window, "phone-access");
+    until(cx, "理由が出る", |cx| door(cx).error.is_some());
+    assert!(says(cx, window, "名前はまだ無い。"));
+    assert!(visible(cx, window, "phone-error"));
+    assert!(!found(cx, window, "phone-none"));
+    assert!(!found(cx, window, "phone-add"));
 }
 
 #[gpui_kit::test]

@@ -197,14 +197,16 @@ impl MainView {
                     })),
                 cx,
             ));
-        let mut list = col().gap_2();
-        if phones.is_empty() && door.on && door.joining.is_none() && door.code.is_none() {
-            list = list.child(empty_line("phone-none", "スマホなし", &theme));
-        }
-        for (ix, phone) in phones.iter().enumerate() {
-            let online = door.online.contains(&phone.id);
-            list = list.child(self.phone_row(ix, phone, online, cx));
-        }
+        let asked = door.joining.is_some() || door.code.is_some();
+        let none = phones.is_empty() && door.on && door.error.is_none() && !asked;
+        let list = (!phones.is_empty()).then(|| {
+            col()
+                .gap_2()
+                .children(phones.iter().enumerate().map(|(ix, phone)| {
+                    let online = door.online.contains(&phone.id);
+                    self.phone_row(ix, phone, online, cx)
+                }))
+        });
         let asking = match (&door.joining, &door.code) {
             (Some((name, digits)), _) => Some(self.phone_question(name, digits, cx)),
             (None, Some(code)) => Some(self.phone_code(code, door.until, cx)),
@@ -226,17 +228,20 @@ impl MainView {
             .child(head)
             .children(self.door_state(&door, cx))
             .children(asking)
-            .child(list)
+            .children(none.then(|| empty_line("phone-none", "スマホなし", &theme)))
+            .children(list)
             .children(add)
             .into_any_element()
     }
 
     fn door_state(&self, door: &Door, cx: &mut Context<Self>) -> Option<AnyElement> {
         let theme = cx.theme().clone();
-        if let Some(error) = door.error.clone() {
+        if let Some(error) = &door.error {
+            let error = malakt_ai::brief(error).to_owned();
             return Some(
                 row()
                     .id("phone-error")
+                    .aria_label(error.clone())
                     .gap_1p5()
                     .items_start()
                     .child(
