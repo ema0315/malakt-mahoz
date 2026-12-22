@@ -255,7 +255,8 @@ impl Live {
             };
             grid.at = at;
             grid.run = event["run"].take();
-            let rows = event["rows"].as_u64().unwrap_or_default().min(1000) as usize;
+            let count = |key: &str| event[key].as_u64().unwrap_or_default().min(1000) as usize;
+            let rows = count("rows") + count("more");
             grid.rows.resize(rows, (at, json!([])));
             for line in lines.as_array().into_iter().flatten() {
                 let y = line[0].as_u64().unwrap_or(u64::MAX) as usize;
@@ -266,6 +267,7 @@ impl Live {
             grid.head = json!({
                 "cols": event["cols"],
                 "rows": event["rows"],
+                "more": event["more"],
                 "cursor": event["cursor"],
                 "back": event["back"],
                 "history": event["history"],

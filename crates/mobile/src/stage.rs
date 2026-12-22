@@ -139,8 +139,9 @@ impl Room {
             .top
             .map_or(0, |top| (tab.lost + history).saturating_sub(top));
         let back = back.min(history);
-        let shown = lines.iter().skip(history - back).take(view.rows);
-        let rows: Vec<Value> = (0..view.rows)
+        let more = back.min(2);
+        let shown = lines.iter().skip(history - back);
+        let rows: Vec<Value> = (0..view.rows + more)
             .zip(
                 shown
                     .map(|line| pieces(line))
@@ -153,7 +154,7 @@ impl Room {
             (back == 0 && !tab.exited).then(|| json!([last, lines.len() - history - 1, "block"]));
         view.line.say(&json!({
             "event": "screen", "terminal": id, "run": 0, "cols": view.cols, "rows": view.rows,
-            "cursor": cursor, "back": back, "history": history, "lost": tab.lost, "lines": rows,
+            "more": more, "cursor": cursor, "back": back, "history": history, "lost": tab.lost, "lines": rows,
         }));
     }
 

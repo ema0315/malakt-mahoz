@@ -74,7 +74,7 @@ struct Pointer {
             guard at.count > 2, let x = at[0] as? NSNumber, let y = at[1] as? NSNumber else { return nil }
             return Pointer(x: x.intValue, y: y.intValue, shape: at[2] as? String ?? "")
         }
-        var next = (0..<rows).map { lines.indices.contains($0) ? lines[$0] : [] }
+        var next = (0..<rows + news.int("more")).map { lines.indices.contains($0) ? lines[$0] : [] }
         for line in news["lines"] as? [Any] ?? [] {
             guard let line = line as? [Any], line.count > 1, let y = (line[0] as? NSNumber)?.intValue, next.indices.contains(y) else { continue }
             next[y] = (line[1] as? [Any] ?? []).compactMap(Piece.init)
@@ -100,7 +100,7 @@ struct Pointer {
 
     private func trimmed(_ text: String) -> String { String(text.reversed().drop { $0.isWhitespace }.reversed()) }
 
-    func text() -> String { trimmed(lines.map(words).joined(separator: "\n")) }
+    func text() -> String { trimmed(lines.prefix(rows).map(words).joined(separator: "\n")) }
 }
 
 @MainActor final class Far: Pane {

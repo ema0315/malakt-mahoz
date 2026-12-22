@@ -600,6 +600,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("long answer") { rows().contains("90") }
         check(grid.accessibilityScroll(.down), "scrolled screen")
         await wait("past lines") { pane.sheet.back > 0 && !rows().contains("90") }
+        for under in 0...1 { check(pane.sheet.line(pane.sheet.first + pane.sheet.rows + under)?.isEmpty == false, "lines under the scrolled screen") }
         func picture() -> Data { UIGraphicsImageRenderer(bounds: grid.bounds).pngData { _ in grid.draw(grid.bounds) } }
         for _ in 0..<3 {
             let (back, seen) = (pane.sheet.back, picture())
@@ -669,7 +670,9 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.runRoutine(own, routine, "")
         let turn = m.talk(own)
         check(turn !== talk, "routine beside a waiting answer")
-        await seek("pc-allow", 120)
+        await wait("question of the routine", 120) { turn.asks != nil }
+        await pause(1)
+        await seek("pc-allow")
         await tap("停止")
         await wait("stopped routine", 60) { !turn.running }
         m.openChat(own, talk.id)
