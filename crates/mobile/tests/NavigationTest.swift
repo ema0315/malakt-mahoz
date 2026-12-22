@@ -707,7 +707,8 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("caldav-on:" + id)
         await wait("calendar without a workspace") { await kept("c7ge82").text("workspace").isEmpty && button("caldav-link:" + id) == nil }
         await tap("caldav-on:" + id)
-        await wait("same workspace again") { await kept("c7ge82").text("workspace") == own && shows("caldav-link:" + id) }
+        await wait("same workspace again") { await kept("c7ge82").text("workspace") == own }
+        await seek("caldav-link:" + id)
         await capture("caldav")
         await tap("caldav-link:" + id)
         await tap("menu:新しいワークスペース")
