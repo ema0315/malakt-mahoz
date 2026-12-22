@@ -103,7 +103,7 @@ class Sheet {
         history = news.optInt("history")
         lost = news.optInt("lost")
         cursor = news.optJSONArray("cursor")?.let { Cursor(it.optInt(0), it.optInt(1), it.optString(2)) }
-        val next = List(rows) { lines.getOrElse(it) { emptyList() } }.toMutableList()
+        val next = List(rows + news.optInt("more")) { lines.getOrElse(it) { emptyList() } }.toMutableList()
         val changed = news.optJSONArray("lines") ?: JSONArray()
         for (at in 0 until changed.length()) {
             val line = changed.getJSONArray(at)
@@ -121,7 +121,7 @@ class Sheet {
 
     fun line(at: Int): List<Piece>? = lines.getOrNull(at - first) ?: passed[at]
 
-    fun text() = lines.joinToString("\n") { line ->
+    fun text() = lines.take(rows).joinToString("\n") { line ->
         buildString {
             var x = 0
             for (piece in line) {

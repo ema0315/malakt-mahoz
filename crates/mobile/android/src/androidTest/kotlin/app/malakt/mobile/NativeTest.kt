@@ -842,6 +842,7 @@ open class NativeTest {
             still && last > 0
         }
         assertFalse("90" in pane.sheet.text().lines())
+        for (under in 0..1) assertFalse(pane.sheet.line(pane.sheet.first + pane.sheet.rows + under).isNullOrEmpty())
         repeat(3) {
             val (back, seen) = pane.sheet.back to pictureOfPc()
             stage("print")

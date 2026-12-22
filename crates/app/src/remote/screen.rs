@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 
 const FRAME: Duration = Duration::from_millis(40);
 const QUIET: Duration = Duration::from_millis(300);
+const UNDER: usize = 2;
 
 #[derive(Default)]
 struct Flags {
@@ -20,6 +21,12 @@ struct State {
     lost: Mutex<usize>,
     flags: Mutex<Flags>,
     wake: Condvar,
+}
+
+struct Shown {
+    view: Snapshot,
+    under: Vec<Value>,
+    lost: usize,
 }
 
 impl State {
@@ -53,9 +60,22 @@ impl State {
         self.touch();
     }
 
-    fn shown(&self, replica: &Terminal) -> (Snapshot, usize) {
+    fn shown(&self, replica: &Terminal) -> Shown {
         let lost = self.lost();
-        (replica.snapshot(), *lost)
+        let view = replica.snapshot();
+        let more = view.offset.min(view.rows).min(UNDER);
+        let mut under = Vec::new();
+        if more > 0 {
+            replica.scroll_to(view.offset - more);
+            let next = replica.snapshot();
+            replica.scroll_to(view.offset);
+            under.extend((next.rows - more..next.rows).map(|y| runs(&next, y)));
+        }
+        Shown {
+            view,
+            under,
+            lost: *lost,
+        }
     }
 
     fn touch(&self) {
@@ -69,6 +89,7 @@ impl State {
             watch,
             move |dump| match begin.replica.get() {
                 Some(replica) => {
+                    let _lost = begin.lost();
                     let (back, _) = replica.scroll_lines();
                     replica.restart(&dump);
                     replica.scroll_to(back);
@@ -178,8 +199,10 @@ struct Sent {
 }
 
 impl Sent {
-    fn next(&mut self, (shown, lost): &(Snapshot, usize), (id, run): (u64, u64)) -> Option<Value> {
-        let rows: Vec<Value> = (0..shown.rows).map(|y| runs(shown, y)).collect();
+    fn next(&mut self, seen: &Shown, (id, run): (u64, u64)) -> Option<Value> {
+        let shown = &seen.view;
+        let rows = (0..shown.rows).map(|y| runs(shown, y));
+        let rows: Vec<Value> = rows.chain(seen.under.iter().cloned()).collect();
         let caret = |caret| match caret {
             Caret::Block => "block",
             Caret::Beam => "beam",
@@ -188,10 +211,11 @@ impl Sent {
         let head = json!({
             "cols": shown.cols,
             "rows": shown.rows,
+            "more": seen.under.len(),
             "cursor": shown.cursor.map(|(x, y, shape)| json!([x, y, caret(shape)])),
             "back": shown.offset,
             "history": shown.history,
-            "lost": lost,
+            "lost": seen.lost,
         });
         let changed: Vec<Value> = rows
             .iter()
@@ -312,9 +336,9 @@ mod tests {
             state.feed(replica, Feed::Bytes(lines.as_bytes()));
         };
         let seen = || {
-            let (shown, lost) = state.shown(replica);
-            let first = texts(&runs(&shown, 0)).first().unwrap().2.clone();
-            (first, lost + shown.history - shown.offset)
+            let Shown { view, lost, .. } = state.shown(replica);
+            let first = texts(&runs(&view, 0)).first().unwrap().2.clone();
+            (first, lost + view.history - view.offset)
         };
         print(0, 100);
         state.scroll_to(Some(90));
@@ -323,20 +347,61 @@ mod tests {
         assert_eq!(seen(), ("89".to_owned(), 90));
         print(0, 20);
         assert_eq!(seen(), ("89".to_owned(), 90));
-        assert_eq!(state.shown(replica).1, 69);
+        assert_eq!(state.shown(replica).lost, 69);
         state.scroll_to(Some(120));
         assert_eq!(seen(), ("119".to_owned(), 120));
         state.scroll_to(None);
-        assert_eq!(state.shown(replica).0.offset, 0);
+        assert_eq!(state.shown(replica).view.offset, 0);
     }
 
-    fn drawn(text: &str) -> (Snapshot, usize) {
+    #[test]
+    fn a_scrolled_screen_carries_the_lines_right_under_it() {
+        let state = state("0\r\n1\r\n2\r\n3\r\n4\r\n5");
+        let replica = state.replica.get().unwrap();
+        let mut sent = Sent::default();
+        let mut seen = |line| {
+            state.scroll_to(line);
+            let next = sent.next(&state.shown(replica), (7, 0)).unwrap();
+            let lines = next["lines"].as_array().unwrap().iter();
+            let lines: Vec<(u64, String)> = lines
+                .map(|line| (line[0].as_u64().unwrap(), texts(&line[1])[0].2.clone()))
+                .collect();
+            (next["back"].clone(), next["more"].clone(), lines)
+        };
+        let lines = |of: &[(u64, &str)]| -> Vec<(u64, String)> {
+            of.iter()
+                .map(|(y, text)| (*y, (*text).to_owned()))
+                .collect()
+        };
+        assert_eq!(
+            seen(Some(1)),
+            (
+                json!(3),
+                json!(2),
+                lines(&[(0, "1"), (1, "2"), (2, "3"), (3, "4")])
+            )
+        );
+        assert_eq!(
+            seen(Some(3)),
+            (json!(1), json!(1), lines(&[(0, "3"), (1, "4"), (2, "5")]))
+        );
+        assert_eq!(
+            seen(None),
+            (json!(0), json!(0), lines(&[(0, "4"), (1, "5")]))
+        );
+    }
+
+    fn drawn(text: &str) -> Shown {
         let dump = Dump {
             cols: 20,
             rows: 2,
             bytes: text.as_bytes().to_vec(),
         };
-        (Terminal::replica(&dump, |_| {}, |_| {}).snapshot(), 0)
+        Shown {
+            view: Terminal::replica(&dump, |_| {}, |_| {}).snapshot(),
+            under: Vec::new(),
+            lost: 0,
+        }
     }
 
     fn texts(row: &Value) -> Vec<(u64, u64, String)> {
@@ -355,7 +420,7 @@ mod tests {
 
     #[test]
     fn a_row_is_sent_as_runs_with_wide_characters_apart() {
-        let (shown, _) = drawn("ab \x1b[31mcd\x1b[0m 猫だe");
+        let shown = drawn("ab \x1b[31mcd\x1b[0m 猫だe").view;
         assert_eq!(
             texts(&runs(&shown, 0)),
             [
