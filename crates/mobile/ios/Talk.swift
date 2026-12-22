@@ -88,7 +88,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
     }
 
     private func read() async throws {
-        if id.isEmpty && !fresh {
+        if id.isEmpty && !fresh && routine.isEmpty {
             let last = try await m.read(screen("chats", ["q": ""])).rows("rows").first { $0.obj("bot").selfID == bot }
             id = last?.selfID ?? ""
         }

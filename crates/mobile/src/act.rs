@@ -228,7 +228,7 @@ pub enum Act {
     DeleteWorkspace {
         id: Id,
     },
-    SaveSpace(SavedSpace),
+    SaveSpace(Box<SavedSpace>),
     AddIcon {
         path: String,
     },

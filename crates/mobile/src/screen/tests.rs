@@ -298,9 +298,10 @@ fn workspaces_are_made_named_placed_and_given_defaults() {
         &mut s,
         json!({"act":"place_workspace","id":below,"parent":null,"at":0}),
     );
+    let before = see(&mut s, json!({"view":"space","id":top}))["before"].clone();
     act(
         &mut s,
-        json!({"act":"save_space","id":top,"date":"2031-04-10","people":[],"links":[],"due":"relative","days":"-3","fixed":"","time":"18:00","priority":1,"labels":"t4hz9w、b8nq3v","description":"書生という人間"}),
+        json!({"act":"save_space","before":before,"id":top,"date":"2031-04-10","people":[],"links":[],"due":"relative","days":"-3","fixed":"","time":"18:00","priority":1,"labels":"t4hz9w、b8nq3v","description":"書生という人間"}),
     );
     let id = top.as_str().unwrap();
     let space = s.workspace(id).unwrap();
@@ -326,6 +327,33 @@ fn workspaces_are_made_named_placed_and_given_defaults() {
     assert_eq!(task.categories, ["b8nq3v", "t4hz9w"]);
     act(&mut s, json!({"act":"delete_workspace","id":below}));
     assert!(s.workspace(below.as_str().unwrap()).is_err());
+}
+
+#[test]
+fn saving_the_workspace_settings_keeps_what_was_changed_elsewhere_while_they_were_open() {
+    let mut s = store();
+    let id = s.create_workspace(None, "q7xk2m").unwrap().id;
+    let shown = see(&mut s, json!({"view":"space","id":id}));
+    s.set_workspace_date(&id, Some("2031-04-10")).unwrap();
+    s.set_task_defaults(&malakt_core::TaskDefaults {
+        workspace_id: id.clone(),
+        priority: Some(2),
+        description: "書生という人間".into(),
+        ..Default::default()
+    })
+    .unwrap();
+    act(
+        &mut s,
+        json!({"act":"save_space","before":shown["before"],"id":id,"date":"","people":[],"links":[],"due":"none","days":"","fixed":"","time":"","priority":null,"labels":"t4hz9w","description":""}),
+    );
+    let saved = s.task_defaults(&id).unwrap();
+    assert_eq!(
+        s.workspace(&id).unwrap().date.as_deref(),
+        Some("2031-04-10")
+    );
+    assert_eq!(saved.priority, Some(2));
+    assert_eq!(saved.description, "書生という人間");
+    assert_eq!(saved.categories, ["t4hz9w"]);
 }
 
 #[test]

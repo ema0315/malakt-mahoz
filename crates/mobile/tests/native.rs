@@ -272,9 +272,10 @@ fn shared_workspace_defaults_roles_due_notifications_and_stats_are_persistent() 
         "",
         json!({"timed":"5,10","days":"1,2","hour":"10","week":"monday","period":"all","basis":"created>completed","all_done":"false"}),
     );
+    let before = view(&mut m, json!({"view":"space","id":space}))["before"].clone();
     act(
         &mut m,
-        json!({"act":"save_space","id":space,"date":"","people":[user],"links":[],"due":"relative","days":"3","fixed":"","time":"11:25","priority":5,"labels":"y8txq6","description":"m54stq"}),
+        json!({"act":"save_space","before":before,"id":space,"date":"","people":[user],"links":[],"due":"relative","days":"3","fixed":"","time":"11:25","priority":5,"labels":"y8txq6","description":"m54stq"}),
     );
     act(
         &mut m,
@@ -419,9 +420,10 @@ fn mobile_creation_inherits_links_and_later_edits_keep_the_same_task() {
     let primary = space(&mut m, "se2d8x", None);
     let secondary = space(&mut m, "4e5ump", None);
     let another = space(&mut m, "enq6bx", None);
+    let before = view(&mut m, json!({"view":"space","id":primary}))["before"].clone();
     act(
         &mut m,
-        json!({"act":"save_space","id":primary,"date":"","people":[],"links":[secondary],"due":"none","days":"","fixed":"","time":"","priority":null,"labels":"","description":""}),
+        json!({"act":"save_space","before":before,"id":primary,"date":"","people":[],"links":[secondary],"due":"none","days":"","fixed":"","time":"","priority":null,"labels":"","description":""}),
     );
     let id = save(
         &mut m,

@@ -524,6 +524,13 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("menu:設定")
         await capture("bot")
         await tap("チャットに戻る")
+        let routine = try await act("make", ["kind": "routine", "workspace": nil]).selfID
+        for (key, value) in [("bot", bot), ("prompt", second), ("enabled", false)] as [(String, Any)] { try await put("routine", routine, key, value) }
+        try await m.load()
+        m.automation("routine", "")
+        await tap("routine-run:" + routine)
+        await wait("answer to the routine", 120) { !talk.running && talk.id != kept && talk.history.last?.text("text") == first }
+        check(talk.fault.isEmpty, "routine: \(talk.fault)")
         _ = try await m.send(native("program", ["command": "remove", "name": "f8te4v", "path": hash]))
     }
 

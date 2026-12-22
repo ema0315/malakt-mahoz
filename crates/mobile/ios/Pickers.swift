@@ -887,7 +887,7 @@ private struct SpaceForm: View {
             Btn("保存", fill: .primary) {
                 m.act("save_space", [
                     "id": id, "date": date, "people": people, "links": links, "due": kind, "days": days, "fixed": fixed, "time": time,
-                    "priority": Int(priority), "labels": labels, "description": text,
+                    "priority": Int(priority), "labels": labels, "description": text, "before": shown.obj("before"),
                 ]) { _ in m.layers.close(layer) }
             }
         }

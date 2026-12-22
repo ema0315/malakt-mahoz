@@ -333,8 +333,19 @@ open class NativeTest {
         assertEquals("", m.talk(bot).fault)
         assertEquals("コンテキスト 73 / 8192 トークン", m.talk(bot).usage)
         capture("chat")
+        val kept = m.talk(bot).id
+        tap("新しいチャット")
         tap("会話の一覧")
         capture("chats")
+        tap("chat:$kept")
+        until { m.talk(bot).id == kept }
+        val routine = change("make", "kind" to "routine", "workspace" to null).text("id")
+        for ((key, value) in listOf("bot" to bot, "prompt" to NAMELESS, "enabled" to false)) change("put", "kind" to "routine", "id" to routine, "key" to key, "value" to value)
+        on { automation("routine", "") }
+        tap("routine-run:$routine")
+        until { !m.talk(bot).running && m.talk(bot).id !in listOf("", kept) }
+        assertEquals("", m.talk(bot).fault)
+        assertTrue(m.talk(bot).history.any { it.text("text") == NAMELESS })
         ask(native("program", "command" to "remove", "name" to "b3qc8w", "path" to program.text("hash")))
     }
 

@@ -474,6 +474,7 @@ fun Mobile.spaceSettings(id: String) {
                 act(
                     "save_space", "id" to id, "date" to date, "people" to people.toList(), "links" to links.toList(), "due" to kind, "days" to days,
                     "fixed" to fixed, "time" to time, "priority" to priority.toIntOrNull(), "labels" to labels, "description" to body,
+                    "before" to start.obj("before"),
                 ) { layers.close(layer) }
             }
         } }

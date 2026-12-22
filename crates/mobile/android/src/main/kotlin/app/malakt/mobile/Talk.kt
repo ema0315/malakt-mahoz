@@ -90,7 +90,7 @@ class Talk(private val m: Mobile, val bot: String) {
     }
 
     private suspend fun read() {
-        if (id.isEmpty() && !fresh) {
+        if (id.isEmpty() && !fresh && routine.isEmpty()) {
             val last = m.read(screen("chats", "q" to "")).rows("rows").firstOrNull { it.obj("bot").text("id") == bot }
             id = last?.text("id").orEmpty()
         }
