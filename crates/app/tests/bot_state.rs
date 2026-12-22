@@ -2262,6 +2262,20 @@ fn shows_why_an_automatic_run_failed_here(cx: &mut TestAppContext, spot: Spot) {
         detail.contains("Slack CLI が見つかりません"),
         "{spot:?}: {detail}"
     );
+    let mut on = here.cx(cx);
+    for choice in [
+        malakt_mahoz::theme::Choice::Light,
+        malakt_mahoz::theme::Choice::Dark,
+    ] {
+        ui(&mut on, here.window, |window, cx| {
+            malakt_mahoz::theme::set(choice, window, cx).unwrap()
+        });
+        assert!(
+            found_here(cx, &here, ("ai-failed-detail", 0usize)),
+            "{spot:?} {choice:?}"
+        );
+        round_corners_show_what_is_around(&mut on, here.window, &format!("{spot:?} {choice:?}"));
+    }
     click_here(cx, &here, ("ai-failed", 0usize));
     assert!(
         !found_here(cx, &here, ("ai-failed-detail", 0usize)),

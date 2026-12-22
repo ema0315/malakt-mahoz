@@ -253,21 +253,25 @@ pub fn run_details(run: &Run, theme: &gpui_kit::component::Theme, cx: &App) -> D
                 .items_start()
                 .child(
                     div()
-                        .id(SharedString::from(format!("run-detail-{}", run.id)))
                         .flex_1()
                         .min_w_0()
-                        .max_h(px(RUN_DETAIL_HEIGHT))
-                        .p_2()
                         .rounded(feel::md())
+                        .overflow_hidden()
                         .bg(theme.muted)
-                        .text_color(theme.muted_foreground)
-                        .mono_font(cx)
                         .child(
                             div()
-                                .child(run.detail.clone())
-                                .test_text(run.detail.clone()),
-                        )
-                        .overflow_y_scrollbar(),
+                                .id(SharedString::from(format!("run-detail-{}", run.id)))
+                                .max_h(px(RUN_DETAIL_HEIGHT))
+                                .p_2()
+                                .text_color(theme.muted_foreground)
+                                .mono_font(cx)
+                                .child(
+                                    div()
+                                        .child(run.detail.clone())
+                                        .test_text(run.detail.clone()),
+                                )
+                                .overflow_y_scrollbar(),
+                        ),
                 )
                 .child(feel::gloss(
                     button(SharedString::from(format!("run-copy-{}", run.id)))
@@ -2946,6 +2950,7 @@ impl AiPane {
             tray = tray.child(
                 col()
                     .rounded(feel::md())
+                    .overflow_hidden()
                     .bg(theme.danger.opacity(0.12))
                     .child(
                         line()
