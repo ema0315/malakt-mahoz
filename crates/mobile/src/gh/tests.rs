@@ -39,7 +39,7 @@ fn a_command_gets_the_saved_account_and_its_own_folder() {
     assert!(folder.is_dir());
     assert_eq!(
         *seen.borrow(),
-        json!({"id":"p2wd7ksn","args":["issue","list","-R","h3nd8wzr/y9fz3wqd"],"input":"","folder":folder,"columns":44,"secrets":{"github.com":{USER:SECRET}}})
+        json!({"id":"p2wd7ksn","args":["issue","list","-R","h3nd8wzr/y9fz3wqd"],"input":"","folder":folder,"columns":44,"user":USER,"secrets":{"github.com":{USER:SECRET}}})
     );
 }
 
@@ -70,6 +70,28 @@ fn a_new_account_comes_back_and_works_as_the_next_one_to_send() {
         assert_eq!(token(&next).as_deref(), Some(SECRET));
         assert!(connected(&next));
     }
+}
+
+#[test]
+fn switching_between_saved_accounts_changes_the_one_the_app_uses() {
+    let (_dir, s) = profile();
+    let mut v = signed();
+    v.insert(
+        "github".into(),
+        json!({"github.com":{USER:SECRET,"vp9d2x":"d7uc7h"}}).to_string(),
+    );
+    act(
+        |ask| json!({"code":0,"output":"","links":[],"user":"vp9d2x","secrets":ask["secrets"],"changed":true}),
+    );
+    let account = run(&s, &split("auth switch --user vp9d2x"), "", &v)
+        .unwrap()
+        .account
+        .unwrap();
+    assert_eq!(account["account"], "vp9d2x");
+    for (key, name) in [("account", "account"), ("github", "secret")] {
+        v.insert(key.into(), account[name].as_str().unwrap().into());
+    }
+    assert_eq!(token(&v).as_deref(), Some("d7uc7h"));
 }
 
 #[test]

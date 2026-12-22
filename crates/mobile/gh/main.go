@@ -42,6 +42,7 @@ type request struct {
 	Input   string   `json:"input"`
 	Folder  string   `json:"folder"`
 	Columns int      `json:"columns"`
+	User    string   `json:"user"`
 	Secrets secrets  `json:"secrets"`
 }
 
@@ -90,6 +91,7 @@ func (o opener) Browse(link string) error {
 }
 
 type running struct {
+	id   string
 	out  *stream
 	stop context.CancelFunc
 }
@@ -98,16 +100,16 @@ type table struct {
 	sync.Mutex
 	idle   *sync.Cond
 	folder string
-	live   map[string]running
+	live   []*running
 }
 
 var desk = func() *table {
-	t := &table{live: map[string]running{}}
+	t := &table{}
 	t.idle = sync.NewCond(t)
 	return t
 }()
 
-func (t *table) sit(ask request) (*stream, context.Context) {
+func (t *table) sit(ask request) (*running, context.Context) {
 	t.Lock()
 	defer t.Unlock()
 	for len(t.live) > 0 && t.folder != ask.Folder {
@@ -117,25 +119,27 @@ func (t *table) sit(ask request) (*stream, context.Context) {
 		keyring.MockInit()
 	}
 	t.folder = ask.Folder
-	out := &stream{}
 	ctx, stop := context.WithCancel(context.Background())
-	t.live[ask.ID] = running{out, stop}
-	return out, ctx
+	now := &running{ask.ID, &stream{}, stop}
+	t.live = append(t.live, now)
+	return now, ctx
 }
 
-func (t *table) leave(id string) {
+func (t *table) leave(done *running) {
 	t.Lock()
 	defer t.Unlock()
-	t.live[id].stop()
-	delete(t.live, id)
+	done.stop()
+	t.live = slices.DeleteFunc(t.live, func(now *running) bool { return now == done })
 	t.idle.Broadcast()
 }
 
 func (t *table) said(id string) string {
 	t.Lock()
 	defer t.Unlock()
-	if now, ok := t.live[id]; ok {
-		return now.out.text()
+	for _, now := range t.live {
+		if now.id == id {
+			return now.out.text()
+		}
 	}
 	return ""
 }
@@ -143,14 +147,16 @@ func (t *table) said(id string) string {
 func (t *table) stop(id string) {
 	t.Lock()
 	defer t.Unlock()
-	if now, ok := t.live[id]; ok {
-		now.stop()
+	for _, now := range t.live {
+		if now.id == id {
+			now.stop()
+		}
 	}
 }
 
 func drawer(host string) string { return "gh:" + host }
 
-func account(auth gh.AuthConfig, given secrets) error {
+func account(auth gh.AuthConfig, given secrets, chosen string) error {
 	for _, host := range auth.Hosts() {
 		for _, user := range auth.UsersForHost(host) {
 			if given[host][user] == "" {
@@ -178,6 +184,9 @@ func account(auth gh.AuthConfig, given secrets) error {
 				}
 			}
 		}
+	}
+	if active, _ := auth.ActiveUser(hub); active != chosen && given[hub][chosen] != "" {
+		return auth.SwitchUser(hub, chosen)
 	}
 	return nil
 }
@@ -222,7 +231,7 @@ func prepare(ask request) (gh.Config, *iostreams.IOStreams, error) {
 		return nil, nil, err
 	}
 	cfg.Set("", "expiring_credentials", "disabled")
-	return cfg, iostreams.System(), account(cfg.Authentication(), ask.Secrets)
+	return cfg, iostreams.System(), account(cfg.Authentication(), ask.Secrets, ask.User)
 }
 
 func spoken(args []string) []string {
@@ -307,22 +316,23 @@ func work(ask request, out *stream, ctx context.Context) answer {
 	top.SetArgs(spoken(ask.Args))
 	top.SetOut(out)
 	top.SetErr(out)
+	before, _ := cfg.Authentication().ActiveUser(hub)
 	if cmd, err := top.ExecuteContextC(ctx); err != nil {
 		told.Code = complain(out, cmd, err)
 	}
 	auth := cfg.Authentication()
 	told.User, _ = auth.ActiveUser(hub)
 	told.Secrets = accounts(auth)
-	told.Changed = !maps.EqualFunc(told.Secrets, ask.Secrets, maps.Equal[map[string]string])
+	told.Changed = told.User != before || !maps.EqualFunc(told.Secrets, ask.Secrets, maps.Equal[map[string]string])
 	told.Output = out.text()
 	return told
 }
 
 func run(ask request) answer {
-	out, ctx := desk.sit(ask)
-	defer desk.leave(ask.ID)
+	now, ctx := desk.sit(ask)
+	defer desk.leave(now)
 	done := make(chan answer, 1)
-	go func() { done <- work(ask, out, ctx) }()
+	go func() { done <- work(ask, now.out, ctx) }()
 	select {
 	case told := <-done:
 		return told
@@ -332,7 +342,7 @@ func run(ask request) answer {
 	case told := <-done:
 		return told
 	case <-time.After(time.Second):
-		return answer{Code: 2, Output: out.text(), Links: []string{}, Secrets: ask.Secrets}
+		return answer{Code: 2, Output: now.out.text(), Links: []string{}, Secrets: ask.Secrets}
 	}
 }
 

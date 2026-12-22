@@ -171,3 +171,45 @@ func TestAStoppedSignInEndsWithoutAnAccount(t *testing.T) {
 		t.Fatalf("%+v", told)
 	}
 }
+
+func TestTwoCommandsWithoutANameBothFinish(t *testing.T) {
+	arrived, open := make(chan struct{}, 2), make(chan struct{})
+	folder := desktop(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		arrived <- struct{}{}
+		<-open
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"login":"q7xk2mvp"}`)
+	}))
+	done := make(chan answer)
+	for range 2 {
+		go func() {
+			done <- run(request{Folder: folder, Args: []string{"api", "user", "--jq", ".login"}, User: user, Secrets: signed()})
+		}()
+	}
+	<-arrived
+	<-arrived
+	close(open)
+	for range 2 {
+		if told := <-done; told.Code != 0 || told.Output != user+"\n" {
+			t.Fatalf("%+v", told)
+		}
+	}
+}
+
+func TestSwitchingTheAccountHandsBackTheOneInUse(t *testing.T) {
+	var seen []string
+	folder := desktop(t, answers(t, &seen, `{}`))
+	ask := request{ID: "a", Folder: folder, Args: []string{"auth", "switch", "--user", "vp9d2x"}, User: user, Secrets: secrets{hub: {user: secret, "vp9d2x": "d7uc7h"}}}
+	told := run(ask)
+	if told.Code != 0 || told.User != "vp9d2x" || !told.Changed || len(told.Secrets[hub]) != 2 {
+		t.Fatalf("%+v", told)
+	}
+	ask.Args, ask.User = []string{"auth", "token"}, told.User
+	if told := run(ask); told.Output != "d7uc7h\n" || told.Changed {
+		t.Fatalf("%+v", told)
+	}
+	ask.User = user
+	if told := run(ask); told.Output != secret+"\n" || told.User != user || told.Changed {
+		t.Fatalf("%+v", told)
+	}
+}

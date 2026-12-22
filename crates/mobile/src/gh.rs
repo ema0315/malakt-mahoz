@@ -223,13 +223,16 @@ pub(crate) fn run(s: &Store, args: &[String], input: &str, v: &Values) -> Result
         .with_extension("gh");
     fs::create_dir_all(&folder)?;
     let id = part(v, "id").to_owned();
-    live().insert(id.clone());
+    if !id.is_empty() {
+        live().insert(id.clone());
+    }
     let reply = asked(&json!({
         "id": id,
         "args": args,
         "input": input,
         "folder": folder.to_string_lossy(),
         "columns": part(v, "columns").parse::<u32>().unwrap_or(0),
+        "user": part(v, "account"),
         "secrets": hosts(v),
     }));
     live().remove(&id);

@@ -652,7 +652,8 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("key:" + key)
         await tap("key-revoke")
         await tap("menu:このキーを失効させる（元に戻せません）")
-        await wait("revoked key") { await kept("keys").isEmpty && shows("key-add") }
+        await wait("revoked key") { await kept("keys").isEmpty && !shows("key:" + key) }
+        await seek("key-add")
         await rest()
         let rules = await kept("rules").map(\.selfID)
         m.settings("McpConnection")
