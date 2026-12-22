@@ -87,6 +87,7 @@ fn start(cx: &mut TestAppContext, store: Store) -> World {
         files: std::env::temp_dir().join(format!("malakt-ai-files-{}", std::process::id())),
         staged: std::env::temp_dir().join(format!("malakt-ai-staged-{}", std::process::id())),
         warming: Default::default(),
+        refreshed: Default::default(),
     };
     cx.update(|cx| malakt_mahoz::init_with(store, config, cx));
     world

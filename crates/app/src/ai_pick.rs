@@ -133,17 +133,9 @@ pub fn entries(kind: Kind, query: &str, session: &Session) -> Vec<Entry> {
             }
             if !query.is_empty() {
                 for p in providers {
-                    let (known, listed): (Vec<SharedString>, &[SharedString]) =
-                        if p == session.provider {
-                            (session.recommended_models(), &session.listed)
-                        } else {
-                            (
-                                p.models().iter().map(|m| SharedString::from(*m)).collect(),
-                                &[],
-                            )
-                        };
+                    let known = session.recommended_models_of(p);
                     let mut models: Vec<SharedString> = Vec::new();
-                    for m in known.into_iter().chain(listed.iter().cloned()) {
+                    for m in known.into_iter().chain(session.listed_models_of(p)) {
                         let found = m.to_lowercase().contains(&query)
                             || session.model_label(&m).to_lowercase().contains(&query);
                         if found && !models.contains(&m) {
@@ -266,9 +258,10 @@ impl AiPicker {
             s.set_value("", window, cx);
             s.focus(window, cx);
         });
-        if kind == Kind::Model {
-            self.session.update(cx, |s, cx| s.want_models(cx));
-        }
+        self.session.update(cx, |s, cx| match kind {
+            Kind::Model => s.want_models(cx),
+            Kind::Service => s.want_saved_models(cx),
+        });
         self.cursor = self.first_row(cx);
         self.reveal(self.cursor);
         cx.notify();

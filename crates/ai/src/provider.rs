@@ -420,26 +420,26 @@ impl Provider {
     pub fn models(self) -> &'static [&'static str] {
         match self {
             Provider::Claude => &[
-                "claude-opus-5-5",
+                "claude-opus-5-6",
                 "claude-fable-5-2",
-                "claude-sonnet-5-5",
+                "claude-sonnet-5-6",
                 "claude-haiku-5-5",
             ],
             Provider::ChatGpt | Provider::OpenAi => &[
-                "gpt-6.2-astra",
+                "gpt-6.3-astra",
                 "gpt-6.2-sol",
                 "gpt-6.1-terra",
                 "gpt-6-luna",
             ],
             Provider::OpenCode => &[
-                "claude-sonnet-5-5",
+                "claude-sonnet-5-6",
                 "gpt-6.2-sol",
-                "kimi-k3",
+                "kimi-k3.1-pro",
                 "glm-5.3",
                 "big-pickle",
             ],
             Provider::OpenCodeGo => &[
-                "glm-5.3",
+                "glm-5.4",
                 "kimi-k3.1-pro",
                 "deepseek-v4.1-flash",
                 "qwen4-max",
@@ -451,23 +451,30 @@ impl Provider {
     }
 
     pub fn recommended<S: AsRef<str>>(self, listed: &[S]) -> Vec<String> {
+        let only_listed = self == Provider::ChatGpt && !listed.is_empty();
         let mut out: Vec<String> = Vec::new();
         for preset in self.models() {
-            let pick = match release(preset) {
-                None => preset.to_string(),
-                Some((head, version, tail)) => {
-                    let mut best = (version, preset.to_string());
-                    for id in listed {
-                        let id = id.as_ref();
-                        match release(id) {
-                            Some((h, v, t)) if h == head && t == tail && v > best.0 => {
-                                best = (v, id.to_owned());
-                            }
-                            _ => {}
+            let offered = !only_listed || listed.iter().any(|id| id.as_ref() == *preset);
+            let mut best = offered.then(|| preset.to_string());
+            if let Some((head, version, tail)) = release(preset) {
+                let mut newest = offered.then_some(version);
+                for id in listed {
+                    let id = id.as_ref();
+                    match release(id) {
+                        Some((h, v, t))
+                            if h == head
+                                && t == tail
+                                && newest.as_ref().is_none_or(|newest| v > *newest) =>
+                        {
+                            newest = Some(v);
+                            best = Some(id.to_owned());
                         }
+                        _ => {}
                     }
-                    best.1
                 }
+            }
+            let Some(pick) = best else {
+                continue;
             };
             if !out.contains(&pick) {
                 out.push(pick);
@@ -586,14 +593,16 @@ const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
 const PREFIX_TTL: &str = "1h";
 
 fn claude_has_fallbacks(model: &str) -> bool {
-    [
-        "claude-fable-5-2",
-        "claude-fable-5-1",
-        "claude-opus-5-5",
-        "claude-opus-5",
-        "claude-sonnet-5-5",
-    ]
-    .contains(&model)
+    let Some((family, version, tail)) = release(model) else {
+        return false;
+    };
+    let first: &[u32] = match family.as_str() {
+        "claude-fable-" => &[5, 1],
+        "claude-opus-" => &[5],
+        "claude-sonnet-" => &[5, 5],
+        _ => return false,
+    };
+    tail.is_empty() && version.as_slice() >= first
 }
 
 fn release(id: &str) -> Option<(String, Vec<u32>, String)> {
@@ -1032,7 +1041,7 @@ mod tests {
 
     #[test]
     fn each_service_gets_its_own_endpoint_and_auth() {
-        let claude = endpoint(Provider::Claude, "claude-opus-5-5", "k").unwrap();
+        let claude = endpoint(Provider::Claude, "claude-opus-5-6", "k").unwrap();
         assert_eq!(claude.wire, Wire::Messages);
         assert_eq!(claude.url, "https://api.anthropic.com/v1/messages");
         assert!(claude.headers.contains(&("x-api-key", "k".into())));
@@ -1157,16 +1166,16 @@ mod tests {
         assert_eq!(
             rows,
             [
-                ("claude", "Claude", "ANTHROPIC_API_KEY", "claude-opus-5-5"),
-                ("chatgpt", "ChatGPT", "", "gpt-6.2-astra"),
-                ("openai", "ChatGPT (API)", "OPENAI_API_KEY", "gpt-6.2-astra"),
+                ("claude", "Claude", "ANTHROPIC_API_KEY", "claude-opus-5-6"),
+                ("chatgpt", "ChatGPT", "", "gpt-6.3-astra"),
+                ("openai", "ChatGPT (API)", "OPENAI_API_KEY", "gpt-6.3-astra"),
                 (
                     "opencode",
                     "OpenCode",
                     "OPENCODE_API_KEY",
-                    "claude-sonnet-5-5"
+                    "claude-sonnet-5-6"
                 ),
-                ("opencode-go", "OpenCode Go", "OPENCODE_API_KEY", "glm-5.3"),
+                ("opencode-go", "OpenCode Go", "OPENCODE_API_KEY", "glm-5.4"),
                 ("cursor", "Cursor", "CURSOR_API_KEY", ""),
                 ("local", "ローカル AI", "LOCAL_AI_API_KEY", ""),
                 ("gemini", "Gemini", "GEMINI_API_KEY", ""),
@@ -1205,33 +1214,80 @@ mod tests {
             Provider::OpenAi.recommended(&[
                 "gpt-5.6-luna",
                 "gpt-6-astra",
-                "gpt-6.3-astra",
-                "gpt-6.3-astra-mini",
-                "gpt-6.3-astra-2026-11-20",
+                "gpt-6.4-astra",
+                "gpt-6.4-astra-mini",
+                "gpt-6.4-astra-2027-01-20",
                 "gpt-6.1-sol",
                 "gpt-7-terra",
             ]),
-            ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-7-terra", "gpt-6-luna"]
+            ["gpt-6.4-astra", "gpt-6.2-sol", "gpt-7-terra", "gpt-6-luna"]
         );
         assert_eq!(
-            Provider::Claude.recommended(&["claude-opus-5-6", "claude-opus-5-6-20261101"]),
-            [
-                "claude-opus-5-6",
-                "claude-fable-5-2",
+            Provider::Claude.recommended(&[
+                "claude-opus-5-5",
+                "claude-opus-5-7",
+                "claude-opus-5-7-20270301",
                 "claude-sonnet-5-5",
+            ]),
+            [
+                "claude-opus-5-7",
+                "claude-fable-5-2",
+                "claude-sonnet-5-6",
                 "claude-haiku-5-5"
             ]
         );
         assert_eq!(
-            Provider::OpenCode.recommended(&["big-pickle-2", "kimi-k3.2"]),
+            Provider::OpenCode.recommended(&["big-pickle-2", "kimi-k3.2-pro"]),
             [
-                "claude-sonnet-5-5",
+                "claude-sonnet-5-6",
                 "gpt-6.2-sol",
-                "kimi-k3.2",
+                "kimi-k3.2-pro",
                 "glm-5.3",
                 "big-pickle"
             ]
         );
+    }
+
+    #[test]
+    fn a_chatgpt_plan_recommends_the_newest_of_what_it_offers() {
+        assert_eq!(
+            Provider::ChatGpt.recommended::<&str>(&[]),
+            Provider::ChatGpt.models()
+        );
+        assert_eq!(
+            Provider::ChatGpt.recommended(&[
+                "gpt-6.1-astra",
+                "gpt-6.2-astra",
+                "gpt-6.3-sol",
+                "gpt-6-luna"
+            ]),
+            ["gpt-6.2-astra", "gpt-6.3-sol", "gpt-6-luna"]
+        );
+    }
+
+    #[test]
+    fn newer_claude_releases_keep_the_server_side_fallback() {
+        for model in [
+            "claude-opus-5",
+            "claude-opus-5-5",
+            "claude-opus-5-6",
+            "claude-opus-6",
+            "claude-sonnet-5-5",
+            "claude-sonnet-5-6",
+            "claude-sonnet-5-7",
+            "claude-fable-5-1",
+            "claude-fable-5-2",
+        ] {
+            assert!(claude_has_fallbacks(model), "{model}");
+        }
+        for model in [
+            "claude-opus-4-8",
+            "claude-sonnet-5",
+            "claude-fable-5",
+            "claude-haiku-5-5",
+        ] {
+            assert!(!claude_has_fallbacks(model), "{model}");
+        }
     }
 
     #[test]
