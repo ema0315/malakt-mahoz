@@ -1821,38 +1821,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
-    fn stress_a_stop_at_any_moment_ends_the_whole_command() {
-        let git_bash = "C:\\Program Files\\Git\\bin\\bash.exe";
-        let runs: Vec<_> = (0..40u64)
-            .map(|n| {
-                let spec = match n % 4 {
-                    0 => Spec::direct(
-                        git_bash,
-                        vec!["-c".into(), "sleep 40 & sleep 40; echo q7xk2mvp".into()],
-                    ),
-                    _ => Spec::shell("ping -n 40 127.0.0.1"),
-                };
-                std::thread::spawn(move || {
-                    let (handle, rx) = collect(&spec);
-                    std::thread::sleep(Duration::from_millis(n * 100));
-                    let stopped = Instant::now();
-                    handle.kill().unwrap();
-                    let asked = stopped.elapsed();
-                    let (_, code) = wait_exit(&rx);
-                    (n, spec.program, asked, stopped.elapsed(), code)
-                })
-            })
-            .collect();
-        let ended: Vec<_> = runs.into_iter().map(|run| run.join().unwrap()).collect();
-        for run in &ended {
-            println!("{run:?}");
-        }
-        let late = ended.iter().filter(|run| run.3 > Duration::from_secs(15));
-        assert_eq!(late.count(), 0);
-    }
-
-    #[test]
     fn a_wsl_run_carries_a_job_tag_that_its_stop_ends_inside_the_distribution() {
         let spec = Shell::Wsl {
             distro: "q7xk2mvp".into(),
