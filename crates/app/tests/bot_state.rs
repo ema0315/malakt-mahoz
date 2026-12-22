@@ -27,6 +27,7 @@ struct World {
     a: AiBot,
     b: AiBot,
     db: Option<(tempfile::TempDir, std::path::PathBuf)>,
+    model_lists: Arc<Mutex<std::collections::HashMap<String, Vec<String>>>>,
 }
 
 impl World {
@@ -98,6 +99,7 @@ fn start_with(cx: &mut TestAppContext, store: Store, bots: (AiBot, AiBot, AiBot)
     let replies: Arc<Mutex<VecDeque<Value>>> = Arc::default();
     let routes: Arc<Mutex<VecDeque<String>>> = Arc::default();
     let gh = Arc::new(Mutex::new("exit 1".to_owned()));
+    let model_lists: Arc<Mutex<std::collections::HashMap<String, Vec<String>>>> = Arc::default();
     let keys = Arc::new(MemoryKeys::default());
     keys.set(Provider::Claude, "sk-ant-1").unwrap();
     if let Some(key) = CURSOR_KEY_AT_START.with(|k| k.take()) {
@@ -151,23 +153,30 @@ fn start_with(cx: &mut TestAppContext, store: Store, bots: (AiBot, AiBot, AiBot)
                 })
             }
         }),
-        get: Arc::new(|url, _| {
-            if url == malakt_ai::usage::PRICES_URL {
-                return Ok(json!({"anthropic": {"models": {
-                    "claude-opus-5-6": {"cost": {"input": 4, "output": 20}}
-                }}})
-                .to_string());
+        get: Arc::new({
+            let model_lists = model_lists.clone();
+            move |url, _| {
+                if let Some(ids) = model_lists.lock().unwrap().get(url) {
+                    let rows: Vec<Value> = ids.iter().map(|id| json!({"id": id})).collect();
+                    return Ok(json!({"data": rows}).to_string());
+                }
+                if url == malakt_ai::usage::PRICES_URL {
+                    return Ok(json!({"anthropic": {"models": {
+                        "claude-opus-5-6": {"cost": {"input": 4, "output": 20}}
+                    }}})
+                    .to_string());
+                }
+                if url == "https://api.cursor.com/v1/models" {
+                    return Ok(json!({"items": [
+                        {"id": "q7xk2mvp", "displayName": "Q7xk 2mvp",
+                         "parameters": [
+                            {"id": "effort", "values": [{"value": "low"}, {"value": "xhigh"}]},
+                            {"id": "fast", "values": [{"value": "true"}, {"value": "false"}]}]},
+                    ]})
+                    .to_string());
+                }
+                Err(format!("かもあとで {url} を読めません"))
             }
-            if url == "https://api.cursor.com/v1/models" {
-                return Ok(json!({"items": [
-                    {"id": "q7xk2mvp", "displayName": "Q7xk 2mvp",
-                     "parameters": [
-                        {"id": "effort", "values": [{"value": "low"}, {"value": "xhigh"}]},
-                        {"id": "fast", "values": [{"value": "true"}, {"value": "false"}]}]},
-                ]})
-                .to_string());
-            }
-            Err(format!("かもあとで {url} を読めません"))
         }),
         probe: Arc::new(|url, _| Err(format!("かもあとで {url} あったそうだこ"))),
         form: Arc::new(|url, _| Err(format!("かもあとで {url} 輩はここで始"))),
@@ -193,6 +202,7 @@ fn start_with(cx: &mut TestAppContext, store: Store, bots: (AiBot, AiBot, AiBot)
         replies,
         routes,
         gh,
+        model_lists,
         config,
         first: bots.0,
         a: bots.1,
@@ -3779,6 +3789,76 @@ fn tells_why_an_acp_list_failed_and_asks_again_here(cx: &mut TestAppContext, spo
 every_place!(
     every_place_tells_why_an_acp_list_failed_and_asks_again_here,
     tells_why_an_acp_list_failed_and_asks_again_here
+);
+
+fn offers_the_newest_listed_models_in_the_service_search_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    world.config.keys.set(Provider::OpenAi, "sk-1").unwrap();
+    let before = json!({
+        "claude": {"models": ["claude-opus-5-6"]},
+        "openai": {"models": ["gpt-6.3-astra"]},
+    });
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            db.store
+                .set_setting("ai.listed", Some(&before.to_string()))
+                .unwrap()
+        })
+    });
+    for (url, ids) in [
+        (
+            "https://api.anthropic.com/v1/models?limit=100",
+            ["claude-opus-5-6", "claude-opus-5-7"],
+        ),
+        (
+            "https://api.openai.com/v1/models",
+            ["gpt-6.3-astra", "gpt-6.4-astra"],
+        ),
+    ] {
+        world
+            .model_lists
+            .lock()
+            .unwrap()
+            .insert(url.to_owned(), ids.map(str::to_owned).to_vec());
+    }
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    click_here(cx, &here, "ai-pick-provider");
+    let on = here.cx(cx);
+    for _ in 0..4 {
+        cx.run_until_parked();
+        on.run_until_parked();
+    }
+    let first = |of: Provider, query: &str| {
+        on.update(|cx| {
+            let talk = here.chat.read(cx).session().clone();
+            malakt_mahoz::ai_pick::entries(
+                malakt_mahoz::ai_pick::Kind::Service,
+                query,
+                talk.read(cx),
+            )
+            .into_iter()
+            .find_map(|entry| match entry {
+                malakt_mahoz::ai_pick::Entry::Model { provider, id } if provider == of => {
+                    Some(id.to_string())
+                }
+                _ => None,
+            })
+        })
+    };
+    assert_eq!(
+        first(Provider::Claude, "opus").as_deref(),
+        Some("claude-opus-5-7"),
+        "{spot:?}"
+    );
+    assert_eq!(
+        first(Provider::OpenAi, "astra").as_deref(),
+        Some("gpt-6.4-astra"),
+        "{spot:?}"
+    );
+}
+every_place!(
+    every_place_offers_the_newest_listed_models_in_the_service_search_here,
+    offers_the_newest_listed_models_in_the_service_search_here
 );
 
 #[cfg(unix)]

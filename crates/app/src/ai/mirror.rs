@@ -403,6 +403,7 @@ macro_rules! plain_fields {
             github_read,
             listed,
             listed_fresh,
+            listed_saves,
             agents_news,
             model_names,
             local_url,
@@ -761,7 +762,11 @@ impl ipc::Shared for Session {
                 )*
             };
         }
+        let listed_saves = self.listed_saves;
         plain_fields!(take_plain);
+        if self.listed_saves != listed_saves {
+            self.reread_listed(cx);
+        }
         macro_rules! take_lists {
             ($($f:ident),*) => {
                 $(

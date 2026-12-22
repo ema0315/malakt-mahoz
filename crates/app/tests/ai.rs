@@ -1623,6 +1623,7 @@ fn provider_model_and_effort_are_chosen_in_settings(cx: &mut TestAppContext) {
         [
             "https://api.anthropic.com/v1/models?limit=100",
             "https://api.anthropic.com/v1/models?limit=100",
+            "https://api.anthropic.com/v1/models?limit=100",
             "https://opencode.ai/inference/go/v1/models",
             malakt_ai::usage::GO_USAGE_URL,
         ]
