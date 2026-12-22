@@ -842,7 +842,7 @@ fn installed_wasm_reads_real_mobile_tasks_and_runs_all_four_exports() {
         &mut m,
         "task",
         None,
-        json!({"title":"吾輩は猫である。","workspace":ws}),
+        json!({"title":"吾輩は猫である。","workspace":ws,"description":"名前はまだ無い。".repeat(1000)}),
     );
     let pkg = send(&mut m, json!({"action":"plugin","command":"list"}));
     let p = &pkg["packages"][0];
@@ -1123,6 +1123,7 @@ fn enabled_plugin_follows_the_profile_and_shows_its_own_columns_fields_commands_
     drop(client);
     let mut client = Client::open(&path).unwrap();
     let detail = view(&mut client, sheet.clone());
+    assert_eq!(detail["plugins"][0]["actions"].as_array().unwrap().len(), 1);
     assert_eq!(detail["plugins"][0]["actions"][0]["id"], "copy");
     assert!(detail["plugins"][0]["fields"][0]["markdown"]
         .as_str()
@@ -1669,4 +1670,331 @@ fn a_first_start_that_reads_and_writes_at_once_makes_one_self() {
     });
     let people = Store::open(&path).unwrap().people().unwrap();
     assert_eq!(people.iter().filter(|p| p.is_self).count(), 1);
+}
+
+#[test]
+fn the_shared_entry_point_saves_a_task_description_into_the_profile_it_is_given() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, title) in [("q7xk2mvp", "吾輩は"), ("k3vn8rtc", "猫である")] {
+        let path = dir.path().join(name);
+        let ask = |request: Value| -> Value {
+            let reply = malakt_mobile::request(path.to_str().unwrap(), &request.to_string());
+            serde_json::from_str(&reply).unwrap()
+        };
+        let made = ask(json!({"op":"act","act":"add_task","title":title}));
+        let id = made["id"].as_str().unwrap();
+        ask(json!({"op":"act","act":"description","id":id,"text":"名前はまだ無い。"}));
+        let list = ask(json!({"op":"screen","view":"list","scope":"all"}));
+        assert_eq!(list["rows"].as_array().unwrap().len(), 1, "{list}");
+        assert_eq!(list["rows"][0]["title"], title);
+        let sheet = ask(json!({"op":"screen","view":"task","id":id}));
+        assert_eq!(sheet["description"], "名前はまだ無い。", "{sheet}");
+    }
+}
+
+#[test]
+fn home_filters_orders_and_searches_tasks_and_announces_what_is_past_due() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut m = Client::open(dir.path().join("h3nd8wzr")).unwrap();
+    let day = |n| malakt_core::view::add_days(&malakt_core::view::today(), n);
+    for (title, due, status) in [
+        ("吾輩は", day(20), "needs_action"),
+        ("猫である", format!("{} 00:00", day(0)), "needs_action"),
+        ("名前は", day(60), "needs_action"),
+        ("まだ無い", day(2), "completed"),
+        ("どこで", String::new(), "needs_action"),
+    ] {
+        save(
+            &mut m,
+            "task",
+            None,
+            json!({"title":title,"due":due,"status":status}),
+        );
+    }
+    let titles = |shown: &Value| -> Vec<String> {
+        let rows = shown.as_array().unwrap().iter();
+        rows.map(|t| t["title"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let home = view(&mut m, json!({"view":"home"}));
+    assert_eq!(titles(&home["due"]), ["猫である", "吾輩は"]);
+    let found = view(&mut m, json!({"view":"list","scope":"all","q":"名前"}));
+    assert_eq!(titles(&found["rows"]), ["名前は"]);
+    act(&mut m, json!({"act":"sweep"}));
+    let notices = view(&mut m, json!({"view":"notices"})).to_string();
+    assert!(
+        notices.contains("猫である") && !notices.contains("名前は"),
+        "{notices}"
+    );
+    let alerts = send(&mut m, json!({"action":"alerts"}))["alerts"].to_string();
+    assert!(
+        alerts.contains("吾輩は") && !alerts.contains("猫である"),
+        "{alerts}"
+    );
+}
+
+#[test]
+fn a_ticket_for_one_assignee_names_that_person_and_roles_are_listed_by_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("y9fz3wqd");
+    let mut m = Client::open(&path).unwrap();
+    let other = make(&mut m, "person", None, json!({"name":"p2wd7ksn"}));
+    let person = make(&mut m, "person", None, json!({"name":"z3r8wq"}));
+    let task = save(
+        &mut m,
+        "task",
+        None,
+        json!({"title":"吾輩は猫である。","people":person}),
+    );
+    let mut db = Store::open(&path).unwrap();
+    let secret = db.issue_ticket(&task, Some(&person)).unwrap().secret;
+    let preview = send(&mut m, json!({"action":"ticket","secret":secret}));
+    assert_eq!(preview["scope"], "担当者　z3r8wq");
+    let sheet = view(&mut m, json!({"view":"task","id":task}));
+    let mut props = sheet["props"].as_array().unwrap().iter();
+    let people = props.find(|prop| prop["id"] == "people").unwrap();
+    assert_eq!(people["people"][0]["name"], "z3r8wq");
+    assert_eq!(people["people"][0]["roles"], "R");
+    let mut choices = people["choices"].as_array().unwrap().iter();
+    let choice = choices.find(|choice| choice["id"] == person).unwrap();
+    assert_eq!(choice["roles"][0]["label"], "実行責任者");
+    assert_eq!(choice["roles"][0]["on"], true);
+    assert_ne!(other, person);
+}
+
+#[test]
+fn tasks_bots_and_catch_rules_are_deleted_and_a_workspace_is_renamed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut m = Client::open(dir.path().join("k4pz7wq")).unwrap();
+    let ws = space(&mut m, "q7xk2mvp", None);
+    act(
+        &mut m,
+        json!({"act":"rename_workspace","id":ws,"text":"k3vn8rtc"}),
+    );
+    let spaces = view(&mut m, json!({"view":"home"}))["spaces"].clone();
+    assert_eq!(spaces[0]["name"], "k3vn8rtc");
+    let task = save(&mut m, "task", None, json!({"title":"吾輩は"}));
+    let bot = make(&mut m, "bot", None, json!({"name":"h3nd8wzr"}));
+    let rule = make(
+        &mut m,
+        "catch",
+        None,
+        json!({"name":"y9fz3wqd","text":"猫"}),
+    );
+    for (id, shown, delete) in [
+        (
+            &task,
+            json!({"view":"list","scope":"all"}),
+            json!({"act":"delete_tasks","ids":[task]}),
+        ),
+        (
+            &bot,
+            json!({"view":"bots"}),
+            json!({"act":"delete_bot","id":bot}),
+        ),
+        (
+            &rule,
+            json!({"view":"auto","kind":"catch"}),
+            json!({"act":"drop","kind":"catch","id":rule}),
+        ),
+    ] {
+        let before = view(&mut m, shown.clone()).to_string();
+        assert!(before.contains(id), "{before}");
+        act(&mut m, delete);
+        assert!(!view(&mut m, shown).to_string().contains(id));
+    }
+}
+
+#[test]
+fn access_keys_and_keyless_rules_are_listed_and_added() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut m = Client::open(dir.path().join("p2wd7ksn")).unwrap();
+    let mut access = |command: &str| send(&mut m, json!({"action":"access","command":command}));
+    let count = |reply: &Value, of: &str| reply[of].as_array().unwrap().len();
+    let before = access("list");
+    access("add_rule");
+    let made = access("issue");
+    assert!(made["secret"].is_string());
+    let after = access("list");
+    assert_eq!(count(&after, "rules"), count(&before, "rules") + 1);
+    assert_eq!(count(&after, "keys"), count(&before, "keys") + 1);
+    assert!(after["secret"].is_null());
+    let last = after["rules"].as_array().unwrap().last().unwrap();
+    assert_eq!(last["facts"], json!(["読み書き・ロック中アクセス不可"]));
+}
+
+#[test]
+fn the_clock_skips_resets_counts_and_shows_elapsed_time_in_words() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut m = Client::open(dir.path().join("z3r8wq")).unwrap();
+    put(&mut m, "focus", "", json!({"rounds":6}));
+    assert_eq!(
+        send(&mut m, json!({"action":"edit","kind":"focus"}))["values"]["rounds"],
+        "6"
+    );
+    let mut clock = |command: &str, task: &str| {
+        send(
+            &mut m,
+            json!({"action":"clock","command":command,"task":task}),
+        )
+    };
+    let working = clock("work", "");
+    let skipped = clock("skip", "");
+    assert_ne!(skipped["phase"], working["phase"], "{skipped}");
+    let set = clock("duration", "1:02:03");
+    assert_eq!(set["timer"], "1:02:03", "{set}");
+    assert_eq!(set["kanji"], json!(["一時", "二分", "三秒"]), "{set}");
+    assert_eq!(set["focusKanji"], json!(["五分", "〇秒"]), "{set}");
+    assert_eq!(clock("add", "")["timer"], "1:03:03");
+    assert_eq!(clock("start", "")["run"], "running");
+    assert_eq!(clock("reset", "")["run"], "ready");
+    clock("duration", "0:01");
+    clock("start", "");
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    assert_eq!(clock("", "")["status"], "終わりました");
+    let watch = clock("stopwatch", "");
+    assert_eq!(watch["mode"], "stopwatch", "{watch}");
+}
+
+#[test]
+fn ai_settings_save_what_was_typed_and_show_it_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("h3nd8wzr");
+    let mut m = Client::open(&path).unwrap();
+    let person = make(&mut m, "person", None, json!({"name":"q7xk2mvp"}));
+    let other = make(&mut m, "person", None, json!({"name":"k3vn8rtc"}));
+    let shown = |m: &mut Client, id: &str| setting(m, id)["value"].clone();
+    assert_eq!(shown(&mut m, "WorkspaceAiIcon"), "false");
+    put(
+        &mut m,
+        "settings",
+        "",
+        json!({"WorkspaceAiIcon":true,"AiWatch":true,"AiWatchMinutes":"180","AiWatchInstruction":"吾輩は猫である。","DoneOn":true,"DonePeople":person,"Layouts":"cards"}),
+    );
+    drop(m);
+    let mut m = Client::open(&path).unwrap();
+    assert_eq!(shown(&mut m, "WorkspaceAiIcon"), "true");
+    assert_eq!(shown(&mut m, "AiWatchMinutes"), "180");
+    assert_eq!(shown(&mut m, "AiWatchInstruction"), "吾輩は猫である。");
+    assert_eq!(shown(&mut m, "DonePeople"), person);
+    assert_ne!(person, other);
+    assert_eq!(shown(&mut m, "Layouts"), "cards");
+}
+
+#[test]
+fn a_saved_repeat_opens_with_the_day_it_counts_from() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut m = Client::open(dir.path().join("y9fz3wqd")).unwrap();
+    let id = save(
+        &mut m,
+        "task",
+        None,
+        json!({"title":"吾輩は猫である。","due":"2030-01-07"}),
+    );
+    save(
+        &mut m,
+        "task",
+        Some(&id),
+        json!({"repeat":"week","from":"2030-01-07","every":"1"}),
+    );
+    let form = send(&mut m, json!({"action":"edit","kind":"task","id":id}));
+    assert_eq!(form["values"]["from"], "2030-01-07");
+    assert_eq!(form["values"]["repeat"], "week");
+}
+
+#[test]
+fn a_redmine_account_shows_its_server_and_adding_asks_for_the_missing_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("p2wd7ksn");
+    let mut m = Client::open(&path).unwrap();
+    let url = format!("{}https://z3r8wq.example", malakt_caldav::redmine::PREFIX);
+    Store::open(&path)
+        .unwrap()
+        .add_caldav_account(&url, "k4pz", "q7xk2mvp", &[], &[])
+        .unwrap();
+    let catalog = send(&mut m, json!({"action":"caldav","command":"list"}));
+    assert_eq!(catalog["accounts"][0]["server"], "https://z3r8wq.example");
+    let find = json!({"op":"native","action":"caldav","command":"discover","values":{"provider":"caldav","endpoint":"https://k3vn8rtc.example","model":"h3nd8wzr"}});
+    let reply = m.call(&find.to_string());
+    assert!(
+        reply.contains("接続に必要な項目を入力してください"),
+        "{reply}"
+    );
+}
+
+#[test]
+fn the_terminal_quotes_a_pipe_lists_files_and_commands_and_counts_replies() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("k3vn8rtc");
+    let mut m = Client::open(&path).unwrap();
+    let mut run = |line: &str| {
+        send(&mut m, json!({"action":"console","line":line}))["output"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(run("echo '吾輩は | 猫である'"), "吾輩は | 猫である");
+    assert!(run("help").contains("stdin"));
+    assert_eq!(run(""), run("help"));
+    let mut db = Store::open(&path).unwrap();
+    db.create_artifact(
+        None,
+        "q7xk2mvp",
+        malakt_core::artifact::Kind::Markdown,
+        "猫",
+    )
+    .unwrap();
+    assert!(run("files").ends_with("  q7xk2mvp"));
+    let bot = db.create_ai_bot("h3nd8wzr", "").unwrap();
+    let id = "01J00000000000000000000000";
+    let items = json!([{"k":"user","t":"吾輩は"},{"k":"assistant","t":"猫である"},
+        {"k":"user","t":"名前は"},{"k":"assistant","t":"まだ無い"}]);
+    db.set_setting(
+        &format!("ai.chat.{id}"),
+        Some(&json!({"id":id,"bot":bot.id,"mobile":true,"items":items}).to_string()),
+    )
+    .unwrap();
+    db.set_setting(
+        "ai.chats",
+        Some(&json!({"chats":[{"id":id,"bot":bot.id,"mobile":true}]}).to_string()),
+    )
+    .unwrap();
+    assert_eq!(run("usage"), "この端末の会話 1 件　返信 2 件");
+}
+
+#[test]
+fn a_workspace_icon_is_chosen_with_the_coordinator_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let profile = dir.path().join("q7xk2mvp");
+    let path = dir.path().join("k3vn8rtc.wasm");
+    std::fs::write(&path, acp_fixture("bo", "ok")).unwrap();
+    let mut client = Client::open(&profile).unwrap();
+    let list = send(
+        &mut client,
+        json!({"action":"program","command":"install","name":"k3vn8rtc","path":path}),
+    );
+    let endpoint = format!(
+        "acp://local/k3vn8rtc/{}",
+        list["items"][0]["hash"].as_str().unwrap()
+    );
+    let ws = space(&mut client, "h3nd8wzr", None);
+    put(
+        &mut client,
+        "settings",
+        "",
+        json!({"WorkspaceAiIcon":true,"AiCoordinator":"xn3v7k"}),
+    );
+    send(
+        &mut client,
+        json!({"action":"job","command":"icon","values":{"id":ws,"endpoint":endpoint,"model":"y9fz3wqd","token":""}}),
+    );
+    assert_eq!(
+        Store::open(&profile)
+            .unwrap()
+            .workspace(&ws)
+            .unwrap()
+            .icon
+            .as_deref(),
+        Some("book")
+    );
 }

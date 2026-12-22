@@ -278,7 +278,7 @@ fun TerminalPage(m: Mobile, window: Window) {
                 }
             }
             if (terminal.panes.size > 1) Btn(icon = "rows-2", fill = Fill.Ghost, size = Big.XS, tip = "分割", tag = "pane-split", on = terminal.split) { terminal.split = !terminal.split }
-            Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.XS, tip = "操作", tag = "terminal-menu", place = { at -> m.layers.menu(at, choices(m, window, terminal.pane)) }) {}
+            Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.XS, tip = "操作", tag = "terminal-menu", place = { at -> m.layers.menu(at, choices(m, window, terminal.pane), Corner.TopRight) }) {}
         }
         val shown = if (terminal.split) terminal.panes.indices.toList() else listOf(terminal.index)
         for (index in shown) {

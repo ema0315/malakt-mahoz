@@ -5,11 +5,14 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -23,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
@@ -30,22 +34,30 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.io.File
 import java.util.UUID
+import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 
 const val OWN_SCENE = "file:"
@@ -295,31 +307,135 @@ private fun Dot(color: Color, on: Boolean, tip: String, run: () -> Unit) = Box(
     contentAlignment = Alignment.Center,
 ) { Box(Modifier.size(u(24)).clip(CircleShape).background(color)) }
 
-fun Mobile.pickFont(row: JSONObject) = layers.dialog(row.text("name"), 440.dp) { layer ->
+fun Mobile.pickFont(row: JSONObject) = layers.dialog(row.text("name"), u(440)) { FontPicker(this@pickFont, row) }
+
+@Composable
+private fun FontPicker(m: Mobile, first: JSONObject) {
+    val id = first.text("id")
+    val rows = view(m, screen("settings", "q" to ""))?.rows("pages").orEmpty().flatMap { it.rows("sections") }.flatMap { it.rows("rows") }
+    val row = rows.firstOrNull { it.text("id") == id } ?: first
+    val stock = row.text("stock")
+    val saved = row.strings("fonts")
+    var list by remember(saved) { mutableStateOf(saved) }
     var find by remember { mutableStateOf("") }
-    val value = row.text("value")
-    val mono = row.text("id") == "MonoFont"
-    val names = remember { Fonts.names.filter { !mono || Fonts.even(it) } }
-    val rows = listOf("") + names.filter { it.contains(find.trim(), true) }
-    val put = { name: String ->
-        layers.close(layer)
-        put(row, name)
-    }
-    Entry(find, { find = it }, Modifier.fillMaxWidth(), "フォントを検索", icon = "search", clear = true)
-    val scroll = rememberLazyListState()
-    LazyColumn(Modifier.fillMaxWidth().height(u(300)).fadingBar(scroll), scroll) {
-        items(rows, key = { it }) { name ->
-            if (name.isEmpty() && !row.text("stock").contains(find.trim(), true)) return@items
-            Row(
-                Modifier.fillMaxWidth().press("font:$name", active = C.accent, corner = Round.md) { put(name) }.heightIn(min = u(40)).padding(horizontal = s(3)),
-                Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
-            ) {
-                val family = if (name.isEmpty()) (if (mono) Look.stockMono else Look.stock) else Fonts.family(name)
-                BasicText(name.ifEmpty { row.text("stock") }, Modifier.weight(1f), style(Size.BASE).copy(fontFamily = family), maxLines = 1)
-                if (name == value) Icon("check", size = rem(.875f), tint = C.primary)
+    val names = remember { Fonts.names }
+    val shown = names.filter { it.contains(find.trim(), true) }
+    val put: (List<String>) -> Unit = { next ->
+        val before = list
+        list = next
+        m.run {
+            try {
+                m.send(edit("put", "kind" to "settings", "id" to "", "key" to id, "value" to if (next == listOf(stock)) "" else JSONArray(next).toString()))
+                m.load()
+            } catch (failure: Exception) {
+                list = before
+                throw failure
             }
         }
-        if (rows.size == 1 && find.isNotBlank()) item { Quiet("見つかりません。", size = Size.SM) }
+    }
+    FontChain(list, put)
+    Box(Modifier.fillMaxWidth().height(u(1)).background(C.border))
+    Entry(find, { find = it }, Modifier.fillMaxWidth(), "フォントを検索", icon = "search", clear = true)
+    val scroll = rememberLazyListState()
+    LazyColumn(Modifier.fillMaxWidth().height(u(300)).fadingBar(scroll).testTag("fonts"), scroll) {
+        items(shown, key = { it }) { name ->
+            val on = name in list
+            Row(
+                Modifier.fillMaxWidth().padding(end = s(4)).height(u(40)).press("font:$name", active = C.primary.copy(alpha = .4f), corner = Round.md) {
+                    if (!on) put(list + name) else if (list.size > 1) put(list - name)
+                }.semantics { selected = on }.padding(horizontal = s(3)),
+                Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
+            ) {
+                FontName(name, Modifier.weight(1f))
+                Icon(if (on) "check" else "plus", size = rem(.875f), tint = if (on) C.primary else C.mutedText)
+            }
+        }
+        if (shown.isEmpty()) item { Quiet("見つかりません。", size = Size.SM) }
+    }
+}
+
+@Composable
+private fun FontName(name: String, modifier: Modifier, missing: Boolean = false) = BasicText(
+    name, modifier, style(Size.BASE, if (missing) C.mutedText else ink(), strike = missing).copy(fontFamily = Fonts.family(listOf(name)) ?: Look.family),
+    overflow = TextOverflow.Ellipsis, maxLines = 1,
+)
+
+private fun <T> List<T>.moved(from: Int, to: Int) = toMutableList().also { it.add(to, it.removeAt(from)) }
+
+@Composable
+private fun FontChain(list: List<String>, put: (List<String>) -> Unit) {
+    var from by remember(list) { mutableIntStateOf(-1) }
+    var over by remember(list) { mutableIntStateOf(-1) }
+    val high = u(40)
+    val gap = s(1)
+    val now by rememberUpdatedState(list)
+    val save by rememberUpdatedState(put)
+    Stack(Modifier.fillMaxWidth().testTag("font-chain"), gap) {
+        list.forEachIndexed { index, name ->
+            key(name) {
+                val show = remember { Animatable(0f) }
+                LaunchedEffect(Unit) { show.animateTo(1f, tween(200, easing = Quint)) }
+                Box(Modifier.graphicsLayer { alpha = show.value; translationY = (show.value - 1) * 7.5.dp.toPx() }) {
+                    FontRow(index, name, list.size > 1, from == index, high, {
+                        from = index
+                        over = index
+                    }, { over = (index + floor(it / (high + gap).toPx()).toInt()).coerceIn(now.indices) }, { kept ->
+                        if (kept && from >= 0 && over != from) save(now.moved(from, over))
+                        from = -1
+                    }, { put(list - name) }, listOfNotNull(
+                        CustomAccessibilityAction("上へ") { put(list.moved(index, index - 1)); true }.takeIf { index > 0 },
+                        CustomAccessibilityAction("下へ") { put(list.moved(index, index + 1)); true }.takeIf { index < list.lastIndex },
+                    ))
+                    if (from >= 0 && over == index && from != index) Box(
+                        Modifier.align(if (from < index) Alignment.BottomStart else Alignment.TopStart).offset(y = if (from < index) u(3) - 1.dp else 1.dp - u(3))
+                            .padding(horizontal = s(2) + 1.dp).fillMaxWidth().height(u(2)).clip(CircleShape).background(C.ring).testTag("font-mark"),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FontRow(
+    index: Int, name: String, many: Boolean, held: Boolean, high: Dp, start: () -> Unit, drag: Density.(Float) -> Unit, end: (Boolean) -> Unit, remove: () -> Unit,
+    actions: List<CustomAccessibilityAction>,
+) {
+    val missing = !Fonts.has(name)
+    val layers = LocalLayers.current
+    val first by rememberUpdatedState(start)
+    val along by rememberUpdatedState(drag)
+    val last by rememberUpdatedState(end)
+    Row(
+        Modifier.fillMaxWidth().height(high).alpha(if (held) .4f else 1f).panel(C.background, C.border, Round.md)
+            .semantics(true) { customActions = actions }.testTag("font-row:$index").padding(end = s(1)),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            Modifier.fillMaxHeight().testTag("font-grip:$index").pointerInput(Unit) {
+                var at = 0f
+                detectDragGestures({ first(); at = it.y }, { last(true) }, { last(false) }) { change, by ->
+                    change.consume()
+                    at += by.y
+                    along(at)
+                }
+            }.padding(start = s(2), end = s(2)),
+            Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
+        ) {
+            Icon("grip-vertical", size = rem(.875f), tint = C.mutedText)
+            Quiet("${index + 1}", Modifier.width(u(16)), lines = 1)
+        }
+        Line(Modifier.weight(1f)) {
+            FontName(name, Modifier.weight(1f), missing)
+            if (missing) {
+                var bounds by remember { mutableStateOf(Rect.Zero) }
+                Icon(
+                    "triangle-exclamation-point", Modifier.keep { bounds = it }.tap(tag = "font-missing:$index", label = "この端末にありません") { layers.tip("この端末にありません", bounds) },
+                    rem(.875f), C.warning,
+                )
+            }
+            if (many) RemoveX("外す", "font-remove:$index", remove)
+        }
     }
 }
 

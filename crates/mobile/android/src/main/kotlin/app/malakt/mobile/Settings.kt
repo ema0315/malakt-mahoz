@@ -62,8 +62,11 @@ private val gathered = setOf("AlertTimed", "AlertDate")
 private val folded = setOf("DoneWhen", "AutoLock", "LockedNotices")
 private val apple = setOf("reminders")
 
-fun Mobile.settings(section: String = "", about: String = "") = layers.dialog("設定", u(860), tall = true, bare = true) { layer ->
-    SettingsFrame(this@settings, section, about) { layers.close(layer) }
+fun Mobile.settings(section: String = "", about: String = "") {
+    val access = Access()
+    layers.dialog("設定", u(860), tall = true, bare = true) { layer ->
+        CompositionLocalProvider(LocalAccess provides access) { SettingsFrame(this@settings, section, about) { layers.close(layer) } }
+    }
 }
 
 private class Slot(val key: String, val page: Int, val show: @Composable () -> Unit)
@@ -277,17 +280,17 @@ fun Reset(run: () -> Unit) = Btn(icon = "rotate-ccw", fill = Fill.Ghost, size = 
 @Composable
 fun Plain(
     label: String, icon: String = "", modifier: Modifier = Modifier, tag: String = label, tip: String = "", enabled: Boolean = true, wide: Boolean = false,
-    more: Boolean = false, soft: Boolean = false, tall: Boolean = false, open: (Rect) -> Unit,
+    more: Boolean = false, soft: Boolean = false, tall: Boolean = false, wraps: Boolean = false, open: (Rect) -> Unit,
 ) {
     var bounds by remember { mutableStateOf(Rect.Zero) }
     Row(
         modifier.alpha(if (enabled) 1f else .5f).keep { bounds = it }.then(if (wide) Modifier.fillMaxWidth() else Modifier)
             .heightIn(min = s(if (tall) 8 else 6)).press(tag, tip, enabled, C.background, C.pressed, Round.md) { open(bounds) }
-            .edge(1.dp, C.input, RoundedCornerShape(Round.md)).padding(horizontal = if (tall) s(2.5f) else s(2)),
+            .edge(1.dp, C.input, RoundedCornerShape(Round.md)).padding(horizontal = if (tall) s(2.5f) else s(2), vertical = if (wraps) s(.5f) else 0.dp),
         Arrangement.spacedBy(if (soft || tall) s(2) else s(1), if (wide && !more) Alignment.CenterHorizontally else Alignment.Start), Alignment.CenterVertically,
     ) {
         if (icon.isNotEmpty()) Icon(icon, size = rem(if (tall) 1f else .875f), tint = if (soft) C.mutedText else C.foreground)
-        Txt(label, Modifier.weight(1f, fill = wide && more), lines = 1, leading = 1.25f)
+        Txt(label, Modifier.weight(1f, fill = wide && more), lines = if (wraps) Int.MAX_VALUE else 1, leading = 1.25f)
         if (more) Icon("chevron-down", size = rem(if (soft) .875f else .75f), tint = if (soft) C.mutedText else C.foreground)
     }
 }

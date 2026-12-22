@@ -202,7 +202,7 @@ private struct ChatBar: View {
                     Orb("zap", "オート実行", fill: C.warning.opacity(0.16), line: C.warning.opacity(0.4), tint: C.warning, tag: "auto") { talk.page = "settings" }
                 }
                 Orb("message-square-plus", "新しいチャット") { talk.open("") }
-                Orb("ellipsis", "メニュー", tag: "chat-menu", place: { m.layers.menu($0, menu()) })
+                Orb("ellipsis", "メニュー", tag: "chat-menu", place: { m.layers.menu($0, menu(), .topRight) })
             }
             pill(warned ? u(136) : u(176))
         }
@@ -221,7 +221,7 @@ private struct ChatBar: View {
             .padding(.leading, u(4)).padding(.trailing, u(10))
             .frame(height: ORB)
         }
-        .press("bot-pill", base: C.secondary, active: C.pressed, corner: ORB / 2, at: { m.layers.menu($0, m.botMenu(window, bot)) })
+        .press("bot-pill", base: C.secondary, active: C.pressed, corner: ORB / 2, at: { m.layers.menu($0, m.botMenu(window, bot), .topCenter) })
         .overlay(Capsule(style: .circular).strokeBorder(C.border, lineWidth: 1).allowsHitTesting(false))
     }
 
@@ -650,7 +650,7 @@ private struct Said: View {
                 m.act("new_artifact", ["task": nil, "kind": "markdown", "body": body]) { m.window.go(Place("artifact", $0.selfID)) }
             })
         }
-        m.layers.menu(rect, items)
+        m.layers.menu(rect, items, .free)
     }
 }
 
@@ -915,9 +915,9 @@ private struct Pills: View {
             service(served)
             if let config = served.config { model(served, config) }
             effort(served)
-            Caret("許可", "allow", "許可") { m.layers.popup($0) { _ in Allowances(talk: talk) } }
+            Caret("許可", "allow", "許可") { m.layers.popup($0, .bottomLeft) { _ in Allowances(talk: talk) } }
             if let line = usage.split(separator: "\n").first {
-                Caret(String(line), "usage", "使用状況") { m.layers.popup($0) { _ in Limit(high: u(320)) { Popover(width: u(280), corner: Round.md) { Txt(usage).padding(s(2)) } } } }
+                Caret(String(line), "usage", "使用状況") { m.layers.popup($0, .bottomLeft, high: u(320)) { _ in Popover(width: u(280), corner: Round.md) { Txt(usage).padding(s(2)) } } }
             }
         }
         .wide()
@@ -927,7 +927,7 @@ private struct Pills: View {
     private func service(_ served: Served) -> some View {
         let short = served.own.called ?? served.row.text("short")
         return Caret(short.isEmpty ? "サービス" : short, "service", "サービス") { rect in
-            m.layers.popup(rect) { layer in
+            m.layers.popup(rect, .bottomLeft) { layer in
                 ServicePick(m: m, on: served.id) { id in
                     m.layers.close(layer)
                     talk.seat.service(id)
@@ -938,7 +938,7 @@ private struct Pills: View {
 
     private func model(_ served: Served, _ config: Connection) -> some View {
         Caret(m.modelName(config, served.model), "model", "モデル", busy: m.listed(config)?.busy ?? false) { rect in
-            m.layers.popup(rect) { layer in
+            m.layers.popup(rect, .bottomLeft) { layer in
                 ModelPick(m: m, config: config, on: served.model) { id in
                     m.layers.close(layer)
                     talk.seat.model(id)
@@ -951,7 +951,7 @@ private struct Pills: View {
         let rows = m.depths(served)
         if !rows.isEmpty {
             Caret(rows.first { $0.0 == served.effort }?.1 ?? "標準", "effort", "考える深さ") { rect in
-                m.layers.menu(rect, rows.map { row in Choice(row.1, "", row.0 == served.effort) { talk.seat.effort(row.0) } })
+                m.layers.menu(rect, rows.map { row in Choice(row.1, "", row.0 == served.effort) { talk.seat.effort(row.0) } }, .bottomLeft)
             }
         }
     }

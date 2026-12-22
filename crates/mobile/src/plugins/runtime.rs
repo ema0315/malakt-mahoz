@@ -307,6 +307,7 @@ mod tests {
                 (local.get $p))
             (func (export "tool")(result i32)(local $p i64)
                 (call $set (call $byte (i32.const 98)) (call $byte (i32.const 55)))
+                (call $set (call $byte (i32.const 99)) (call $byte (i32.const 56)))
                 (local.set $p (call $get (call $byte (i32.const 98))))
                 (call $output (local.get $p) (call $length (local.get $p)))
                 (call $debug (call $byte (i32.const 115)))

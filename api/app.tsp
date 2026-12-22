@@ -257,6 +257,8 @@ op terminal(
   shell?: string,
   dir?: string,
   command?: string,
+
+  @doc("同じ CLI の会話では共有済みの経緯を繰り返さず、新しい指示や変更点だけを送る。")
   text?: string,
   enter?: boolean,
   keys?: string[],
@@ -272,7 +274,7 @@ op terminal(
   @doc("画面が変わらなくなったとみなす秒数。標準 2")
   idle?: float64,
 
-  @doc("screen に返す行数。スクロールで流れた行も後ろから数える。標準 200")
+  @doc("screen に返す末尾の行数（標準 200）。前の画面から screen_scroll 行流れた後の先頭 screen_skip 行は同じなので省く。lines を指定すると重複も含めて読み直せる。")
   lines?: int32,
 ): void;
 

@@ -274,7 +274,7 @@ struct Bubble: View {
     }
 
     private func tools(_ rect: CGRect) {
-        m.layers.popup(rect) { layer in
+        m.layers.popup(rect, .free) { layer in
             HStack(spacing: s(0.5)) {
                 tool(layer, "link", "リンク") { m.copy(row.text("url"), "リンクをコピーしました。") }
                 tool(layer, "copy", "コピー") { m.copy(row.text("body"), "コピーしました。") }

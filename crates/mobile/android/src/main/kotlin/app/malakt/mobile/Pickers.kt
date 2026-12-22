@@ -25,7 +25,7 @@ import org.json.JSONObject
 
 fun Mobile.setMenu(at: Rect, rows: List<JSONObject>, set: (JSONObject) -> Unit) = layers.menu(at, choices(rows, set))
 
-fun Mobile.pickDate(at: Rect, id: String, field: String, value: String) = layers.popup(at, true) { layer ->
+fun Mobile.pickDate(at: Rect, id: String, field: String, value: String) = layers.popup(at, edge = u(8)) { layer ->
     var now by remember { mutableStateOf(value) }
     Popover(Modifier.widthIn(max = u(340)).fillMaxWidth(), s(2)) {
         DatePicker(this@pickDate, now, json("task" to id, "field" to field)) { next ->
@@ -36,7 +36,7 @@ fun Mobile.pickDate(at: Rect, id: String, field: String, value: String) = layers
     }
 }
 
-fun Mobile.pickDate(at: Rect, value: String, about: JSONObject, change: (String) -> Unit) = layers.popup(at, true) { layer ->
+fun Mobile.pickDate(at: Rect, value: String, about: JSONObject, change: (String) -> Unit) = layers.popup(at, edge = u(8)) { layer ->
     var now by remember { mutableStateOf(value) }
     Popover(Modifier.widthIn(max = u(340)).fillMaxWidth(), s(2)) {
         DatePicker(this@pickDate, now, about) { next ->
@@ -182,7 +182,7 @@ private fun DayCell(day: JSONObject, first: Boolean, last: Boolean, modifier: Mo
     }
 }
 
-fun Mobile.pickEstimate(at: Rect, id: String, value: String) = layers.popup(at) { layer ->
+fun Mobile.pickEstimate(at: Rect, id: String, value: String) = layers.popup(at, edge = u(8)) { layer ->
     var text by remember { mutableStateOf(value) }
     val look = view(this, screen("estimate", "text" to text))
     val save = { next: String ->

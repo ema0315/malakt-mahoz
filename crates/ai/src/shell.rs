@@ -1858,12 +1858,15 @@ exec "$@"
             };
             assert!(alive(&pid));
             assert_eq!(wsl_load().live, 1);
+            let wsl_pid: u32 = started(dir.path(), "run")[0].parse().unwrap();
+            assert!(handle.is_running(wsl_pid));
             handle.kill().unwrap();
             assert!(wait_for_wsl_ends(Duration::from_secs(30)));
             assert!(!alive(&pid), "猫である {pid}");
             let (events, _) = wait_exit(&rx);
             assert!(!said(&events, WSL_STARTED));
             assert!(handle.is_done());
+            assert!(!handle.is_running(wsl_pid));
             assert_eq!(started(dir.path(), "run").len(), 1);
             assert_eq!(started(dir.path(), "end").len(), 1);
             nothing_is_left(dir.path());

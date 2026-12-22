@@ -333,3 +333,123 @@ fn bot_edits_keep_what_the_desktop_remembered() {
     assert_eq!(saved.instructions, "42fugk");
     assert_eq!(saved.memory, "r8me5u");
 }
+
+#[test]
+fn a_sync_of_over_a_megabyte_goes_over_the_pairing_channel() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("q7xk2mvp");
+    let target = root.path().join("k3vn8rtc");
+    let description = "吾輩は猫である。".repeat(50_000);
+    let mut draft = TaskDraft::titled("名前はまだ無い。");
+    draft.description = description.clone();
+    let task = Store::open(&path)
+        .unwrap()
+        .create_task(None, &draft)
+        .unwrap();
+    let mut a = Client::open(&path).unwrap();
+    let mut b = Client::open(&target).unwrap();
+    let host = call(
+        &mut a,
+        json!({"op":"start","address":"127.0.0.1:0","listen":true,"selection":"work"}),
+    );
+    call(
+        &mut b,
+        json!({"op":"start","address":host["address"],"listen":false,"selection":"work"}),
+    );
+    let code = wait(&mut a, "code");
+    assert_eq!(code, wait(&mut b, "code"));
+    call(&mut a, json!({"op":"approve","code":code}));
+    call(&mut b, json!({"op":"approve","code":code}));
+    wait(&mut b, "changes");
+    call(&mut b, json!({"op":"apply","choices":[]}));
+    let store = Store::open(target).unwrap();
+    assert_eq!(store.task(&task.id).unwrap().description, description);
+}
+
+#[test]
+fn leaving_a_pairing_after_approving_ends_it_for_the_other_side() {
+    let root = tempfile::tempdir().unwrap();
+    let mut a = Client::open(root.path().join("q7xk2mvp")).unwrap();
+    let mut b = Client::open(root.path().join("k3vn8rtc")).unwrap();
+    let host = call(
+        &mut a,
+        json!({"op":"start","address":"127.0.0.1:0","listen":true,"selection":"tasks"}),
+    );
+    call(
+        &mut b,
+        json!({"op":"start","address":host["address"],"listen":false,"selection":"tasks"}),
+    );
+    let code = wait(&mut a, "code");
+    assert_eq!(code, wait(&mut b, "code"));
+    call(&mut a, json!({"op":"approve","code":code}));
+    std::thread::sleep(Duration::from_millis(200));
+    drop(a);
+    std::thread::sleep(Duration::from_millis(200));
+    call(&mut b, json!({"op":"approve","code":code}));
+    let start = Instant::now();
+    let reply = loop {
+        let reply = b.call(r#"{"op":"poll"}"#);
+        if reply != "{}" || start.elapsed() > Duration::from_secs(8) {
+            break reply;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert!(reply.contains("error"), "{reply}");
+}
+
+#[test]
+fn the_addresses_offered_for_pairing_leave_out_this_device_itself() {
+    let root = tempfile::tempdir().unwrap();
+    let mut a = Client::open(root.path().join("q7xk2mvp")).unwrap();
+    let found = call(&mut a, json!({"op":"addresses"}));
+    assert!(!found.to_string().contains("127.0.0.1"), "{found}");
+}
+
+#[test]
+fn two_pair_commands_move_a_task_once_both_sides_answer_yes() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::process::{Child, Command, Stdio};
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("q7xk2mvp");
+    let target = root.path().join("k3vn8rtc");
+    Store::open(&path)
+        .unwrap()
+        .create_task(None, &TaskDraft::titled("吾輩は猫である。"))
+        .unwrap();
+    drop(Store::open(&target).unwrap());
+    let run = |db: &std::path::Path, side: &str, address: &str| -> Child {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_malakt-pair"))
+            .arg(db)
+            .args(["tasks", side, address])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"yes\nyes\n")
+            .unwrap();
+        child
+    };
+    let mut host = run(&path, "listen", "127.0.0.1:0");
+    let mut shown = BufReader::new(host.stdout.take().unwrap());
+    let mut first = String::new();
+    shown.read_line(&mut first).unwrap();
+    let address = first.split('"').nth(1).expect("address").to_owned();
+    let mut guest = run(&target, "connect", &address);
+    let mut said = String::new();
+    guest
+        .stdout
+        .take()
+        .unwrap()
+        .read_to_string(&mut said)
+        .unwrap();
+    assert!(guest.wait().unwrap().success(), "{said}");
+    shown.read_to_string(&mut first).unwrap();
+    assert!(host.wait().unwrap().success(), "{first}");
+    assert!(said.contains("この端末に反映しました"), "{said}");
+    let tasks = Store::open(target).unwrap().all_tasks().unwrap();
+    assert_eq!(tasks[0].title, "吾輩は猫である。");
+}

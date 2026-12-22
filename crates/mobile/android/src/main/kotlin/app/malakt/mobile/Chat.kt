@@ -157,7 +157,7 @@ private fun ChatBar(m: Mobile, window: Window, talk: Talk, bot: JSONObject, list
     val warned = m.base.obj("jobs").optBoolean("auto")
     var bounds by remember { mutableStateOf(Rect.Zero) }
     Row(
-        Modifier.keep { bounds = it }.press("bot-pill", base = C.secondary, active = C.pressed, corner = 99.dp) { layers.menu(bounds, m.botMenu(window, bot)) }
+        Modifier.keep { bounds = it }.press("bot-pill", base = C.secondary, active = C.pressed, corner = 99.dp) { layers.menu(bounds, m.botMenu(window, bot), Corner.TopCenter) }
             .height(ORB).widthIn(max = if (warned) u(136) else u(176)).edge(1.dp, C.border, CircleShape).padding(start = u(4), end = u(10)),
         Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
     ) {
@@ -176,7 +176,7 @@ private fun ChatBar(m: Mobile, window: Window, talk: Talk, bot: JSONObject, list
                 Choice("シェルを開く", "terminal") { window.go(Place("terminal")) },
                 Choice("新しいタブで開く", "app-window") { m.addWindow(Place("bot", talk.bot, talk.id)) },
                 Choice("AI の実行履歴", "list-todo") { talk.page = "runs" },
-            ))
+            ), Corner.TopRight)
         })
     }
 }
@@ -409,7 +409,7 @@ private fun Said(m: Mobile, row: JSONObject, look: Triple<Color, Color, Color?>,
                         if (mine) null else Choice("アーティファクトを作る", "file-plus") {
                             m.act("new_artifact", "task" to null, "kind" to "markdown", "body" to body) { m.window.go(Place("artifact", it.text("id"))) }
                         },
-                    ))
+                    ), Corner.Free)
                 }) {}.padding(horizontal = s(4), vertical = s(if (mine) 2 else 3)),
         ) {
             CompositionLocalProvider(LocalInk provides text, LocalHalo provides null) {
@@ -566,7 +566,7 @@ private fun Pills(m: Mobile, talk: Talk) = Wrap(Modifier.fillMaxWidth().padding(
     val layers = LocalLayers.current
     val usage = talk.usage
     Caret((served.own.called ?: served.row.text("short")).ifEmpty { "サービス" }, "service", "サービス") { at ->
-        layers.popup(at) { layer ->
+        layers.popup(at, Corner.BottomLeft) { layer ->
             ServicePick(m, served.id) { id ->
                 layers.close(layer)
                 talk.seat.service(id)
@@ -575,7 +575,7 @@ private fun Pills(m: Mobile, talk: Talk) = Wrap(Modifier.fillMaxWidth().padding(
     }
     served.config?.let { config ->
         Caret(m.modelName(config, served.model), "model", "モデル", m.listed(config)?.busy ?: false) { at ->
-            layers.popup(at) { layer ->
+            layers.popup(at, Corner.BottomLeft) { layer ->
                 ModelPick(m, config, served.model) { id ->
                     layers.close(layer)
                     talk.seat.model(id)
@@ -585,10 +585,10 @@ private fun Pills(m: Mobile, talk: Talk) = Wrap(Modifier.fillMaxWidth().padding(
     }
     val depths = m.depths(served)
     if (depths.isNotEmpty()) Caret(depths.firstOrNull { it.first == served.effort }?.second ?: "標準", "effort", "考える深さ") { at ->
-        layers.menu(at, depths.map { (id, label) -> Choice(label, checked = id == served.effort) { talk.seat.effort(id) } })
+        layers.menu(at, depths.map { (id, label) -> Choice(label, checked = id == served.effort) { talk.seat.effort(id) } }, Corner.BottomLeft)
     }
     Caret("許可", "allow", "許可") { at ->
-        layers.popup(at) {
+        layers.popup(at, Corner.BottomLeft) {
             Popover(Modifier.width(u(280)), corner = Round.md) {
                 for ((id, label) in allowances) {
                     val on = talk.allowed(id)
@@ -606,7 +606,7 @@ private fun Pills(m: Mobile, talk: Talk) = Wrap(Modifier.fillMaxWidth().padding(
         }
     }
     if (usage.isNotEmpty()) Caret(usage.lineSequence().first(), "usage", "使用状況") { at ->
-        layers.popup(at) {
+        layers.popup(at, Corner.BottomLeft) {
             Popover(Modifier.width(u(280)).heightIn(max = u(320)), corner = Round.md) {
                 Txt(usage, Modifier.padding(s(2)))
             }

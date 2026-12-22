@@ -15,7 +15,7 @@ import java.util.UUID
 
 fun Mobile.profileMenu(at: Rect) {
     val m = this
-    layers.popup(at) { layer -> ProfilePanel(m, layer) }
+    layers.popup(at, Corner.TopRight, u(8)) { layer -> ProfilePanel(m, layer) }
 }
 
 @Composable

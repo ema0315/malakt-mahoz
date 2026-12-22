@@ -262,7 +262,7 @@ fun BrowserPage(m: Mobile, window: Window) {
                 manager.clearFocus()
             }
             Btn(icon = "external-link", fill = Fill.Ghost, size = Big.S, tip = "ブラウザで開く", tag = "browser-external", enabled = browsing.page != null) { browsing.page?.let(m::browse) }
-            Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.S, tip = "操作", tag = "browser-menu", enabled = browsing.page != null, place = { m.layers.menu(it, choices(m, window, browsing)) }) {}
+            Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.S, tip = "操作", tag = "browser-menu", enabled = browsing.page != null, place = { m.layers.menu(it, choices(m, window, browsing), Corner.TopRight) }) {}
         }
         val progress by animateFloatAsState(if (browsing.loading) browsing.progress else 0f, if (Look.still || !browsing.loading) snap() else tween(200), label = "progress")
         Box(Modifier.fillMaxWidth().height(2.dp)) { Box(Modifier.fillMaxWidth(progress).fillMaxHeight().background(C.primary)) }

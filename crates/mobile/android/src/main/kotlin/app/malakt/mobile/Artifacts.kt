@@ -133,17 +133,14 @@ private class Document(private val m: Mobile, private val id: String) {
     }
     val parts get() = values["parts"].orEmpty().split(",").filter { it.isNotEmpty() }
 
-    suspend fun read() {
+    suspend fun read(kept: String = "") {
         val next = m.send(native("edit", "kind" to "artifact", "id" to id))
+        val saved = JSONObject(kept.ifEmpty { "{}" })
+        values = next.map("values") + saved.keys().asSequence().associateWith(saved::getString)
         form = next
-        values = next.map("values")
     }
 
-    suspend fun resume() {
-        read()
-        val kept = m.drafts[key]
-        if (kept.isNotEmpty()) values = values + JSONObject(kept).let { saved -> saved.keys().asSequence().associateWith(saved::getString) }
-    }
+    suspend fun resume() = read(m.drafts[key])
 
     suspend fun save() {
         set("version", "")

@@ -118,6 +118,7 @@ private struct SettingsFrame: View {
     let about: String
     let close: () -> Void
     @State private var find = ""
+    @StateObject private var access = Access()
 
     var body: some View {
         Reading(m, screen("settings", ["q": ""])) { all in
@@ -128,6 +129,7 @@ private struct SettingsFrame: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .environmentObject(access)
     }
 }
 
@@ -462,12 +464,13 @@ struct Plain: View {
     private let more: Bool
     private let soft: Bool
     private let tall: Bool
+    private let whole: Bool
     private let open: (CGRect) -> Void
     @Environment(\.look) private var look
 
     init(
         _ label: String, _ icon: String = "", tag: String? = nil, tip: String = "", enabled: Bool = true, wide: Bool = false, more: Bool = false,
-        soft: Bool = false, tall: Bool = false, open: @escaping (CGRect) -> Void
+        soft: Bool = false, tall: Bool = false, whole: Bool = false, open: @escaping (CGRect) -> Void
     ) {
         self.label = label
         self.icon = icon
@@ -478,6 +481,7 @@ struct Plain: View {
         self.more = more
         self.soft = soft
         self.tall = tall
+        self.whole = whole
         self.open = open
     }
 
@@ -486,7 +490,7 @@ struct Plain: View {
         let quiet = soft ? C.mutedText : C.foreground
         HStack(spacing: s(soft || tall ? 2 : 1)) {
             if !icon.isEmpty { Icon(icon, size: rem(tall ? 1 : 0.875), tint: quiet) }
-            Txt(label, lines: 1, leading: 1.25)
+            Txt(label, lines: whole ? nil : 1, leading: 1.25).padding(.vertical, whole ? s(0.5) : 0)
             if wide, more { Spacer(minLength: 0) }
             if more { Icon("chevron-down", size: rem(soft ? 0.875 : 0.75), tint: quiet) }
         }

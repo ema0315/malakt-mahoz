@@ -31,7 +31,7 @@ fun Devices(m: Mobile, label: @Composable () -> Unit) {
     Stack(Modifier.fillMaxWidth().testTag("devices")) {
         Split(Modifier.fillMaxWidth(), label, {
             Plain(parts.first { it.first == sync.part }.second, tag = "peer-scope", tip = "同期する範囲", enabled = idle, more = true, soft = true) { at ->
-                m.layers.menu(at, parts.map { (id, name) -> Choice(name, checked = id == sync.part) { sync.part = id } })
+                m.layers.menu(at, parts.map { (id, name) -> Choice(name, checked = id == sync.part) { sync.part = id } }, Corner.TopRight)
             }
         }, below = s(1))
         when {

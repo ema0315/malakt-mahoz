@@ -125,7 +125,7 @@ private fun HeaderBar(m: Mobile) {
     var bounds by remember { mutableStateOf(Rect.Zero) }
     Row(
         Modifier.fillMaxWidth().background(glass(C.background)).keep { bounds = it }
-            .pointerInput(Unit) { detectTapGestures(onLongPress = { m.headerMenu(bounds.copy(right = bounds.left)) }) }
+            .pointerInput(Unit) { detectTapGestures(onLongPress = { m.headerMenu(bounds) }) }
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
             .height(HEADER).bottomLine().padding(horizontal = s(2)),
         verticalAlignment = Alignment.CenterVertically,
@@ -141,7 +141,7 @@ private fun HeaderBar(m: Mobile) {
         val busy = m.talks.values.any { it.running } || m.arranging.values.any { it.isEmpty() }
         Line(gap = s(1)) {
             Btn(icon = icons.first { it.first == theme }.third, fill = Fill.Ghost, size = Big.S, tip = "配色", place = { at ->
-                m.layers.menu(at, icons.map { (id, name, icon) -> Choice(name, icon, theme == id) { m.act("theme", "value" to id) } })
+                m.layers.menu(at, icons.map { (id, name, icon) -> Choice(name, icon, theme == id) { m.act("theme", "value" to id) } }, Corner.TopRight)
             }) {}
             Btn(icon = "columns-2", fill = Fill.Ghost, size = Big.S, tip = "タブを追加", place = { m.pickPane(it) }) {}
             Btn(icon = "bot", fill = Fill.Ghost, size = Big.S, tip = "bots", busy = busy) { m.toggleBot() }
@@ -214,7 +214,7 @@ private fun Tabs(m: Mobile) {
                                 if (index < m.windows.lastIndex) Choice("右へ移動", "arrow-right") { m.moveWindow(index, index + 1) } else null,
                                 Choice(kind = "line"),
                                 Choice("閉じる", "x") { m.closeWindow(index) },
-                            ))
+                            ), Corner.Free)
                         },
                     ) { m.select(index) }.height(rem(2.2f)).padding(start = s(3), end = s(1)),
                     Arrangement.spacedBy(s(2)), Alignment.CenterVertically,

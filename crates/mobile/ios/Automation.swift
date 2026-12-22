@@ -23,6 +23,7 @@ struct Beside: Layout {
     let lead: CGFloat
     let gap: CGFloat
     let least: CGFloat
+    var drop: CGFloat = 0
 
     private func parted(_ wide: CGFloat) -> Bool { wide - lead - gap >= least }
 
@@ -37,7 +38,7 @@ struct Beside: Layout {
         if parted(wide) {
             let left = subviews[0].sizeThatFits(ProposedViewSize(width: lead, height: nil))
             let right = subviews[1].sizeThatFits(ProposedViewSize(width: wide - lead - gap, height: nil))
-            return CGSize(width: wide, height: max(left.height, right.height))
+            return CGSize(width: wide, height: max(left.height + drop, right.height))
         }
         let whole = ProposedViewSize(width: wide, height: nil)
         return CGSize(width: wide, height: subviews[0].sizeThatFits(whole).height + s(1) + subviews[1].sizeThatFits(whole).height)
@@ -46,7 +47,7 @@ struct Beside: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         guard subviews.count == 2 else { return }
         if parted(bounds.width) {
-            subviews[0].place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: lead, height: nil))
+            subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.minY + drop), anchor: .topLeading, proposal: ProposedViewSize(width: lead, height: nil))
             let right = CGPoint(x: bounds.minX + lead + gap, y: bounds.minY)
             subviews[1].place(at: right, anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width - lead - gap, height: nil))
             return

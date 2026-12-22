@@ -1031,6 +1031,22 @@ pub fn chat_elapsed_label(ms: i64) -> Option<String> {
     }
 }
 
+pub fn workspace_paths(workspaces: &[Workspace]) -> HashMap<&str, String> {
+    let by_id: HashMap<&str, &Workspace> = workspaces.iter().map(|w| (w.id.as_str(), w)).collect();
+    let path = |w: &Workspace| {
+        let up = |w: &&Workspace| w.parent_id.as_deref().and_then(|p| by_id.get(p).copied());
+        let mut names: Vec<&str> = std::iter::successors(by_id.get(w.id.as_str()).copied(), up)
+            .map(|w| w.name.as_str())
+            .collect();
+        names.reverse();
+        names.join(" / ")
+    };
+    workspaces
+        .iter()
+        .map(|w| (w.id.as_str(), path(w)))
+        .collect()
+}
+
 pub fn format_datetime(at_ms: i64) -> String {
     use chrono::TimeZone;
     match chrono::Local.timestamp_millis_opt(at_ms).single() {
@@ -1056,6 +1072,18 @@ pub fn format_bytes(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_workspace_path_starts_at_the_top() {
+        let mut s = crate::Store::open_in_memory().unwrap();
+        let top = s.create_workspace(None, "q8nw3k").unwrap();
+        let mid = s.create_workspace(Some(&top.id), "z5tx7m").unwrap();
+        let low = s.create_workspace(Some(&mid.id), "f2hb9r").unwrap();
+        let workspaces = s.workspaces().unwrap();
+        let paths = workspace_paths(&workspaces);
+        assert_eq!(paths[top.id.as_str()], "q8nw3k");
+        assert_eq!(paths[low.id.as_str()], "q8nw3k / z5tx7m / f2hb9r");
+    }
 
     #[test]
     fn chat_times_say_today_yesterday_or_the_date() {

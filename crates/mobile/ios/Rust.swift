@@ -17,6 +17,7 @@ enum Rust {
     }
 
     static func stopHttp() { malakt_stop_http() }
+    static func holdHttp(_ on: Bool) { malakt_hold_http(on) }
 }
 
 enum Folder {

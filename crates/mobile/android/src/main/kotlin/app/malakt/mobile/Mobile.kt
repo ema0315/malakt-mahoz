@@ -64,10 +64,16 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
         private set
     var lockEnabled by mutableStateOf(prefs.getBoolean("lock.$profile", false))
         private set
-    var locked by mutableStateOf(lockEnabled)
-        private set
+    private val shut = mutableStateOf(lockEnabled)
+    var locked: Boolean
+        get() = shut.value
+        private set(on) {
+            shut.value = on
+            Main.holdHttp(on)
+        }
     var sensitive by mutableStateOf(false)
     var authentication: Pair<String, Boolean?>? = null
+    var proven: (() -> Unit)? = null
     private var timer: Job? = null
 
     var stamp by mutableIntStateOf(0)
@@ -89,6 +95,8 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
     val arranging = mutableStateMapOf<String, String>()
     val answers = mutableStateListOf<Answer>()
     val sync = Sync(this)
+    private val linked = mutableMapOf<String, Accounts>()
+    val accounts get() = linked.getOrPut(profile) { Accounts(this) }
     val plan = Plan(this)
     val lists = mutableStateMapOf<String, Listed>()
     val unsaved = mutableStateMapOf<String, Connection>()
@@ -157,9 +165,9 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
         return call(request.with("values" to values!!.with("token" to token)), target)
     }
 
-    suspend fun read(ask: JSONObject): JSONObject {
+    suspend fun read(ask: JSONObject): JSONObject = withContext(Dispatchers.Main.immediate) {
         reading++
-        try { return call(ask, profile) } finally { reading-- }
+        try { call(ask, profile) } finally { reading-- }
     }
 
     fun run(block: suspend () -> Unit): Job = scope.launch {
@@ -275,6 +283,11 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
     }
 
     fun verified(ok: Boolean) {
+        proven?.let { then ->
+            proven = null
+            if (ok) then() else background()
+            return
+        }
         val request = authentication ?: return
         authentication = null
         if (!ok || request.first != profile) return
@@ -301,10 +314,11 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
     fun background() {
         keep()
         Main.stopHttp()
-        if (lockEnabled) lock()
+        if (lockEnabled && proven == null) lock()
     }
 
     fun lock() {
+        keep()
         timer?.cancel()
         layers.clear()
         locked = true
@@ -326,7 +340,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
         val minutes = base.text("autoLock").toLongOrNull() ?: return
         if (lockEnabled && !locked && minutes > 0) timer = scope.launch {
             delay(minutes * 60_000L)
-            background()
+            lock()
         }
     }
 

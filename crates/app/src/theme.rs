@@ -4,15 +4,14 @@ use std::sync::Arc;
 
 use gpui_kit::component::{Theme, ThemeMode, ThemeSet};
 use gpui_kit::{App, Global, Hsla, RenderImage, Rgba, Window, WindowAppearance};
+use malakt_core::appearance::{fonts_text, parse_fonts, FONT, FONTS};
+pub use malakt_core::appearance::{tidy_fonts, STOCK_FONT as DEFAULT_FONT};
 pub use malakt_core::palette::{Color, Colors};
 
 use crate::db;
 
 const SETTING: &str = "theme";
-const FONT: &str = "font.family";
-const FONTS: &str = "font.families";
 const MONO: &str = "font.mono";
-pub const DEFAULT_FONT: &str = "LINE Seed JP";
 pub const SYMBOL_FONT: &str = "JetBrainsMono Nerd Font Mono";
 
 const SCENE: &str = "scene";
@@ -701,15 +700,8 @@ pub fn look(cx: &App) -> Look {
     let store = &db::shared(cx).read(cx).store;
     let read = |key: &str| store.setting(key).ok().flatten();
     let color = |slot: Slot| read(slot.key()).and_then(|hex| Color::parse(&hex));
-    let fonts = match read(FONTS) {
-        Some(saved) => parse_fonts(&saved),
-        None => read(FONT)
-            .filter(|name| !name.is_empty())
-            .into_iter()
-            .collect(),
-    };
     Look {
-        fonts,
+        fonts: store.fonts().unwrap_or_default(),
         accent: color(Slot::Accent),
         light: color(Slot::Light),
         dark: color(Slot::Dark),
@@ -807,7 +799,7 @@ pub fn apply_preset(preset: &Preset, window: &mut Window, cx: &mut App) -> Resul
     let values = [
         (SETTING, Some(mode.key().to_owned())),
         (SCENE, preset.scene.key()),
-        (FONTS, fonts_text(&look.fonts)),
+        (FONTS, fonts_text(&look.fonts, DEFAULT_FONT)),
         (FONT, None),
         (Slot::Accent.key(), hex(look.accent)),
         (Slot::Light.key(), hex(look.light)),
@@ -1032,11 +1024,7 @@ pub fn set(choice: Choice, window: &mut Window, cx: &mut App) -> malakt_core::Re
 }
 
 pub fn set_fonts(fonts: &[String], cx: &mut App) -> malakt_core::Result<()> {
-    let text = fonts_text(fonts);
-    db::shared(cx).update(cx, |db, _| {
-        db.store.set_setting(FONTS, text.as_deref())?;
-        db.store.set_setting(FONT, None)
-    })?;
+    db::shared(cx).update(cx, |db, _| db.store.set_fonts(fonts))?;
     reload(cx);
     Ok(())
 }
@@ -1052,30 +1040,6 @@ pub fn set_mono_fonts(fonts: Option<&[String]>, cx: &mut App) -> malakt_core::Re
     db::shared(cx).update(cx, |db, _| db.store.set_setting(MONO, text.as_deref()))?;
     reload(cx);
     Ok(())
-}
-
-pub fn tidy_fonts(fonts: &[String]) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for name in fonts {
-        let name = name.trim();
-        if !name.is_empty() && !out.iter().any(|have| have == name) {
-            out.push(name.to_owned());
-        }
-    }
-    out
-}
-
-fn fonts_text(fonts: &[String]) -> Option<String> {
-    let fonts = tidy_fonts(fonts);
-    if fonts.is_empty() || fonts == [DEFAULT_FONT] {
-        return None;
-    }
-    Some(serde_json::Value::from(fonts).to_string())
-}
-
-fn parse_fonts(saved: &str) -> Vec<String> {
-    let list: Vec<String> = serde_json::from_str(saved).unwrap_or_default();
-    tidy_fonts(&list)
 }
 
 pub fn set_color(slot: Slot, color: Option<Color>, cx: &mut App) -> malakt_core::Result<()> {
@@ -1283,25 +1247,12 @@ mod tests {
     }
 
     #[test]
-    fn font_lists_are_tidied_and_old_presets_keep_their_font() {
-        use super::{fonts_text, parse_fonts, tidy_fonts, Preset};
-        let list = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
-        assert_eq!(
-            tidy_fonts(&list(&[" Inter ", "", "Inter", "LINE Seed JP"])),
-            list(&["Inter", "LINE Seed JP"])
-        );
-        assert_eq!(fonts_text(&list(&["LINE Seed JP"])), None);
-        assert_eq!(fonts_text(&[]), None);
-        let saved = fonts_text(&list(&["て煮て食うとい", "LINE Seed JP"])).unwrap();
-        assert_eq!(
-            parse_fonts(&saved),
-            list(&["て煮て食うとい", "LINE Seed JP"])
-        );
-        assert!(parse_fonts("とんと").is_empty());
+    fn old_presets_keep_their_font() {
+        use super::Preset;
         let mut old = Preset::recommended().remove(0).to_json();
         old.as_object_mut().unwrap().remove("fonts");
         old["font"] = "Noto Serif".into();
         let read = Preset::from_json(&old).unwrap();
-        assert_eq!(read.look.fonts, list(&["Noto Serif"]));
+        assert_eq!(read.look.fonts, ["Noto Serif"]);
     }
 }

@@ -584,6 +584,39 @@ fn settings_show_the_desktop_pages_and_keep_what_is_chosen() {
 }
 
 #[test]
+fn the_order_of_fonts_is_kept_and_drawn() {
+    let mut s = store();
+    let put = |s: &mut Store, id: &str, value: &str| {
+        act(
+            s,
+            json!({"act":"put","kind":"settings","key":id,"value":value}),
+        );
+    };
+    let row = |s: &mut Store, id: &str| {
+        let told = see(s, json!({"view":"settings","q":"フォールバック"}));
+        let rows = told["pages"][0]["sections"][0]["rows"].as_array().unwrap();
+        rows.iter().find(|row| row["id"] == id).unwrap().clone()
+    };
+    for (id, key) in [("Font", "fonts"), ("MonoFont", "monos")] {
+        let stock = row(&mut s, id)["stock"].as_str().unwrap().to_owned();
+        assert_eq!(row(&mut s, id)["fonts"], json!([stock]));
+        assert_eq!(see(&mut s, json!({"view":"look"}))[key], json!([]));
+        let order = json!(["r7qk2m", stock, "v8nx4t"]);
+        put(&mut s, id, &order.to_string());
+        let shown = row(&mut s, id);
+        assert_eq!((&shown["fonts"], &shown["changed"]), (&order, &json!(true)));
+        assert_eq!(shown["text"], format!("r7qk2m, {stock}, v8nx4t"));
+        assert_eq!(see(&mut s, json!({"view":"look"}))[key], order);
+        put(&mut s, id, "");
+        let shown = row(&mut s, id);
+        assert_eq!(
+            (&shown["fonts"], &shown["changed"]),
+            (&json!([stock]), &json!(false))
+        );
+    }
+}
+
+#[test]
 fn the_app_icon_and_the_people_left_out_of_done_notices_are_kept() {
     let mut s = store();
     let person = s.create_person("q7xk2m", false).unwrap().id;

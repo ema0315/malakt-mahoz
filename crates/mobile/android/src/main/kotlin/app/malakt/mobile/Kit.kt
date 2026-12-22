@@ -44,6 +44,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.PlatformTextStyle
@@ -273,6 +274,7 @@ fun Btn(
     more: Boolean = false,
     place: ((Rect) -> Unit)? = null,
     start: Boolean = false,
+    wraps: Boolean = false,
     run: () -> Unit,
 ) {
     val source = remember { MutableInteractionSource() }
@@ -296,14 +298,14 @@ fun Btn(
             .background(pressed(down, back, coat.active))
             .then(coat.line?.let { Modifier.border(1.dp, it, RoundedCornerShape(corner)) } ?: Modifier)
             .tap(source, enabled && !busy, tag, if (label.isEmpty()) tip else "", { layers.tip(tip, bounds) }) { place?.invoke(bounds); run() }
-            .then(if (label.isEmpty() && !more) Modifier else Modifier.padding(horizontal = rem(size.side) + edge, vertical = if (size == Big.XS) 1.dp else 2.dp)),
+            .then(if (label.isEmpty() && !more) Modifier else Modifier.padding(horizontal = rem(size.side) + edge, vertical = if (wraps) s(1) + edge else if (size == Big.XS) 1.dp else 2.dp)),
         contentAlignment = if (start) Alignment.CenterStart else Alignment.Center,
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(rem(size.gap)), verticalAlignment = Alignment.CenterVertically) {
             if (busy) Spinner(rem(size.icon), color)
             else if (icon.isNotEmpty()) Icon(icon, size = rem(size.icon), tint = color)
             if (label.isNotEmpty()) {
-                Txt(label, if (start || more) Modifier.weight(1f, fill = start) else Modifier, size.text, color, bold, lines = 1, leading = 1.25f)
+                Txt(label, if (start || more || wraps) Modifier.weight(1f, fill = start) else Modifier, size.text, color, bold, lines = if (wraps) Int.MAX_VALUE else 1, leading = 1.25f)
             }
             if (more) Icon("chevron-down", size = rem(.75f), tint = C.mutedText)
         }
@@ -338,10 +340,10 @@ fun Chip(label: String, on: Boolean, modifier: Modifier = Modifier, icon: String
 }
 
 @Composable
-fun Pill(label: String, on: Boolean, enabled: Boolean = true, run: () -> Unit) {
+fun Pill(label: String, on: Boolean, enabled: Boolean = true, tag: String = "", run: () -> Unit) {
     Box(
         Modifier.alpha(if (enabled) 1f else .5f).heightIn(min = s(7))
-            .press("", "", enabled, if (on) C.accent else C.background, C.pressed, 99.dp, null, run)
+            .press(tag, "", enabled, if (on) C.accent else C.background, C.pressed, 99.dp, null, run)
             .edge(1.dp, if (on) C.primary else C.border, CircleShape)
             .semantics { selected = on }
             .padding(horizontal = s(2), vertical = s(1)),
@@ -551,6 +553,7 @@ fun Field(
     done: (() -> Unit)? = null,
 ) {
     var lit by remember { mutableStateOf(false) }
+    val focuses = LocalFocusManager.current
     val shape = RoundedCornerShape(Round.md)
     val single = most == 1
     val high = if (small) rem(1.5f) else rem(2)
@@ -578,7 +581,7 @@ fun Field(
                 keyboardType = if (secret) KeyboardType.Password else kind,
                 imeAction = if (single) action else ImeAction.Default,
             ),
-            keyboardActions = KeyboardActions { done?.invoke() ?: defaultKeyboardAction(action) },
+            keyboardActions = KeyboardActions { done?.invoke() ?: focuses.clearFocus() },
             singleLine = single,
             minLines = lines,
             maxLines = most,

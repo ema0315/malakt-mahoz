@@ -1,12 +1,11 @@
 use anyhow::Result;
-use malakt_core::{alert, palette, prefs::watch_label, prefs::WATCH_MINUTES};
+use malakt_core::{
+    alert, appearance::STOCK_FONT, palette, prefs::watch_label, prefs::WATCH_MINUTES,
+};
 use serde_json::{json, Value};
 
 use super::{list::tree, menus, space_look, Ctx};
 use crate::native::{self, Values};
-
-const STOCK_FONT: &str = "LINE Seed JP";
-const STOCK_MONO: &str = "JetBrainsMono Nerd Font Mono";
 
 pub fn settings(ctx: &Ctx<'_>, q: &str) -> Result<Value> {
     let (values, fields) = native::settings_fields(ctx.s)?;
@@ -161,9 +160,16 @@ fn row(ctx: &Ctx<'_>, spec: &Value, values: &Values, fields: &[Value]) -> Result
             };
         }
         "Font" | "MonoFont" => {
-            let stock = if id == "Font" { STOCK_FONT } else { STOCK_MONO };
+            let (stock, mut fonts) = match id {
+                "Font" => (STOCK_FONT, ctx.s.fonts()?),
+                _ => (native::STOCK_MONO, native::mono_fonts(ctx.s)?),
+            };
+            if fonts.is_empty() {
+                fonts.push(stock.to_owned());
+            }
             line["stock"] = json!(stock);
-            line["text"] = json!(if value.is_empty() { stock } else { &value });
+            line["text"] = json!(fonts.join(", "));
+            line["fonts"] = json!(fonts);
         }
         "Accent" | "Light" | "Dark" => line["shown"] = json!(colour(values, id)),
         "AppIcon" => {

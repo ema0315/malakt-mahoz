@@ -1,8 +1,6 @@
 import SwiftUI
 import UIKit
 
-private func ability(_ readOnly: Bool) -> String { readOnly ? "読み取りのみ" : "読み書き" }
-
 private func clientText(_ url: String, _ key: String) -> String {
     let server: Record = ["type": "http", "url": url, "headers": ["Authorization": "Bearer \(key)"]]
     let config: Record = ["mcpServers": ["malakt-mahoz": server]]
@@ -10,10 +8,33 @@ private func clientText(_ url: String, _ key: String) -> String {
     return data.map { String(decoding: $0, as: UTF8.self) } ?? ""
 }
 
+struct Fresh {
+    let id: String
+    let secret: String
+}
+
+@MainActor final class Access: ObservableObject {
+    @Published private(set) var open = ""
+    @Published var naming = false
+    @Published var daily = false
+    @Published var issued: Fresh?
+
+    func show(_ id: String) {
+        open = id
+        naming = false
+        daily = false
+    }
+}
+
 private extension Mobile {
-    func access(_ command: String, _ entries: [String: Any?] = [:], then: @escaping (Record) -> Void = { _ in }) {
+    func access(
+        _ command: String, _ id: String = "", _ values: [String: String] = [:], lost: @escaping () -> Void = {}, then: @escaping (Record) -> Void = { _ in }
+    ) {
         run { [self] in
-            then(try await send(native("access", entries).with(["command": command])))
+            do { then(try await send(native("access", ["command": command, "id": id, "values": values]))) } catch {
+                lost()
+                throw error
+            }
             try await load()
         }
     }
@@ -21,211 +42,350 @@ private extension Mobile {
 
 struct AccessKeys: View {
     @ObservedObject var m: Mobile
-    @State private var open = ""
-    @State private var issued: (id: String, secret: String)?
-    @State private var adding = false
+    @EnvironmentObject private var access: Access
     @Environment(\.look) private var look
 
     var body: some View {
         let _ = look
         Reading(m, native("access", ["command": "list"])) { told in
             let keys = told.rows("keys")
-            VStack(alignment: .leading, spacing: s(3)) {
-                if let key = keys.first(where: { $0.selfID == open }) { detail(key, keys) } else { list(keys) }
-            }
-        }
-    }
-
-    @ViewBuilder private func list(_ keys: [Record]) -> some View {
-        if keys.isEmpty && !adding { Quiet("アクセスキーなし", size: Size.SM).padding(.horizontal, s(3)).padding(.vertical, s(2)) }
-        if !keys.isEmpty {
-            VStack(alignment: .leading, spacing: s(2)) {
-                ForEach(keys, id: \.selfID) { key in
-                    KeyRow(icon: "key-round", title: key.text("name"), facts: [ability(key.flag("read_only")), key.text("masked")], tag: "key:\(key.selfID)") {
-                        open = key.selfID
-                    }
-                }
-            }
-        }
-        if adding { NewKey(close: { adding = false }) { issue(keys, $0, $1) } }
-        else { Btn("アクセスキーを発行", "plus", tag: "key-add") { adding = true } }
-    }
-
-    private func detail(_ key: Record, _ keys: [Record]) -> some View {
-        let id = key.selfID
-        let name = key.text("name")
-        return KeyDetail("アクセスキー", tag: "key-back", back: { open = "" }) {
-            if let issued, issued.id == id { Issued(m: m, secret: issued.secret) { self.issued = nil } }
-        } lines: {
-            KeyLine("名前", first: true) { Txt(name).padding(.top, s(1)) }
-            KeyLine("キー") { Txt(key.text("masked"), mono: true, lines: 1).padding(.top, s(1)) }
-            KeyLine("権限") { Txt(ability(key.flag("read_only"))).padding(.top, s(1)) }
-        } foot: {
-            Plain("ローテート", "refresh-cw", tag: "key-rotate") { _ in
-                m.layers.confirm("「\(name)」のローテート", "新しいキーを発行します。今のキーは使えなくなります。", "発行") {
-                    m.access("rotate", ["id": id]) { issued = (id, $0.text("secret")) }
-                }
-            }
-            Btn("失効させる", "trash", fill: .dangerFramed, size: .s, tag: "key-revoke") {
-                m.layers.confirm("「\(name)」の失効", "このキーは使えなくなります。元に戻せません。", "失効させる") {
-                    m.access("revoke", ["id": id]) { _ in open = "" }
+            if let key = keys.first(where: { $0.selfID == access.open }) {
+                KeyDetail(m: m, access: access, told: told, kept: key, rule: false).id(key.selfID)
+            } else {
+                KeyList(keys: keys, icon: "key-round", tag: "key", none: "アクセスキーなし", open: access.show) {
+                    Btn("アクセスキーを発行", "plus", tag: "key-add", run: issue)
                 }
             }
         }
     }
 
-    private func issue(_ keys: [Record], _ name: String, _ readOnly: Bool) {
-        let known = Set(keys.map(\.selfID))
-        m.access("issue", ["name": name, "read_only": readOnly]) { done in
-            guard let made = done.rows("keys").first(where: { !known.contains($0.selfID) }) else { return }
-            issued = (made.selfID, done.text("secret"))
-            adding = false
-            open = made.selfID
+    private func issue() {
+        m.access("issue") { told in
+            let made = told.text("made")
+            access.show(made)
+            access.issued = Fresh(id: made, secret: told.text("secret"))
+            access.naming = true
         }
-    }
-}
-
-private struct NewKey: View {
-    let close: () -> Void
-    let done: (String, Bool) -> Void
-    @State private var name = ""
-    @State private var readOnly = true
-    @State private var focus = Focus()
-
-    private var given: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
-
-    private func issue() { if !given.isEmpty { done(given, readOnly) } }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: s(2)) {
-            Entry(name, hint: "名前", tag: "key-name", focus: focus, done: issue) { name = $0 }
-            Wrap(gap: s(1.5)) {
-                Pill("読み書き", !readOnly) { readOnly = false }
-                Pill("読み取りのみ", readOnly) { readOnly = true }
-            }
-            Foot {
-                Btn("キャンセル", fill: .ghost, size: .s, tag: "key-cancel", run: close)
-                Btn("発行", fill: .primary, size: .s, tag: "key-issue", enabled: !given.isEmpty, run: issue)
-            }
-        }
-        .padding(s(3) + 1)
-        .overlay(Frame(color: C.border, corner: Round.md))
-        .onAppear { focus.request() }
     }
 }
 
 struct Keyless: View {
     @ObservedObject var m: Mobile
-    @State private var open = ""
+    @EnvironmentObject private var access: Access
     @Environment(\.look) private var look
 
     var body: some View {
         let _ = look
         Reading(m, native("access", ["command": "list"])) { told in
             let rules = told.rows("rules")
-            VStack(alignment: .leading, spacing: s(3)) {
-                if let rule = rules.first(where: { $0.selfID == open }) { detail(rule, rules) } else { list(rules) }
-            }
-        }
-    }
-
-    @ViewBuilder private func list(_ rules: [Record]) -> some View {
-        if rules.isEmpty { Quiet("なし（アクセスキー必須）", size: Size.SM).padding(.horizontal, s(3)).padding(.vertical, s(2)) } else {
-            VStack(alignment: .leading, spacing: s(2)) {
-                ForEach(rules, id: \.selfID) { rule in
-                    KeyRow(icon: "plug-zap", title: rule.text("name"), facts: [ability(rule.flag("read_only"))], tag: "keyless:\(rule.selfID)") {
-                        open = rule.selfID
-                    }
+            if let rule = rules.first(where: { $0.selfID == access.open }) {
+                KeyDetail(m: m, access: access, told: told, kept: rule, rule: true).id(rule.selfID)
+            } else {
+                KeyList(keys: rules, icon: "plug-zap", tag: "keyless", none: "なし（アクセスキー必須）", open: access.show) {
+                    Btn("キーなしで使える時間を追加", "plus", tag: "keyless-add", whole: true) { m.access("add_rule") { access.show($0.text("made")) } }
                 }
             }
         }
-        Btn("キーなしの接続を追加", "plus", tag: "keyless-add") { add(rules, true) }
     }
+}
 
-    private func detail(_ rule: Record, _ rules: [Record]) -> some View {
-        let id = rule.selfID
-        let readOnly = rule.flag("read_only")
-        return KeyDetail("キーなしの接続", tag: "keyless-back", back: { open = "" }) { EmptyView() } lines: {
-            KeyLine("権限", first: true) {
-                Wrap(gap: s(1.5)) {
-                    Pill("読み書き", !readOnly) { if readOnly { turn(rules, id, false) } }
-                    Pill("読み取りのみ", readOnly) { if !readOnly { turn(rules, id, true) } }
+private struct KeyList<Add: View>: View {
+    let keys: [Record]
+    let icon: String
+    let tag: String
+    let none: String
+    let open: (String) -> Void
+    @ViewBuilder let add: () -> Add
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: s(3)) {
+            if keys.isEmpty { Quiet(none, size: Size.SM).padding(.horizontal, s(3)).padding(.vertical, s(2)) } else {
+                VStack(alignment: .leading, spacing: s(2)) {
+                    ForEach(keys, id: \.selfID) { key in KeyRow(key: key, icon: icon, tag: "\(tag):\(key.selfID)") { open(key.selfID) } }
                 }
             }
-        } foot: {
-            Btn("この決まりを外す", "trash", fill: .dangerFramed, size: .s, tag: "keyless-remove") {
-                m.access("remove_rule", ["id": id]) { _ in open = "" }
-            }
+            add()
         }
-    }
-
-    private func add(_ rules: [Record], _ readOnly: Bool, then: @escaping () -> Void = {}) {
-        let known = Set(rules.map(\.selfID))
-        m.access("add_rule", ["read_only": readOnly]) { done in
-            open = done.rows("rules").first { !known.contains($0.selfID) }?.selfID ?? ""
-            then()
-        }
-    }
-
-    private func turn(_ rules: [Record], _ id: String, _ readOnly: Bool) {
-        add(rules, readOnly) { m.access("remove_rule", ["id": id]) }
     }
 }
 
 private struct KeyRow: View {
+    let key: Record
     let icon: String
-    let title: String
-    let facts: [String]
     let tag: String
     let run: () -> Void
     @Environment(\.look) private var look
 
     var body: some View {
         let _ = look
+        let (title, state, facts) = (key.text("title"), key.text("state"), key.strings("facts"))
         HStack(spacing: s(3)) {
             Icon(icon, size: s(4), tint: C.mutedText)
             VStack(alignment: .leading, spacing: s(0.5)) {
-                Txt(title, lines: 1)
-                ForEach(facts, id: \.self) { Quiet($0, lines: 1) }
+                HStack(alignment: .top, spacing: s(2)) {
+                    Txt(title).wide()
+                    badge(state, key.flag("usable") ? C.foreground : C.danger)
+                }
+                ForEach(facts, id: \.self) { Quiet($0) }
             }
             .wide()
             Icon("chevron-right", size: s(4), tint: C.mutedText)
         }
         .padding(.horizontal, s(3) + 1).padding(.vertical, s(2) + 1)
         .frame(minHeight: u(52))
-        .press(tag, label: ([title] + facts).joined(separator: " "), active: C.muted, corner: Round.md, run: run)
+        .press(tag, label: ([title, state] + facts).joined(separator: " "), active: C.muted, corner: Round.md, run: run)
         .overlay(Frame(color: C.border, corner: Round.md))
+    }
+
+    private func badge(_ state: String, _ color: Color) -> some View {
+        Txt(state, size: Size.XS, color: color, lines: 1)
+            .padding(.horizontal, s(2) + 1).padding(.vertical, s(0.5) + 1)
+            .overlay(Capsule(style: .circular).strokeBorder(color.opacity(0.5), lineWidth: 1).allowsHitTesting(false))
+            .fixedSize()
     }
 }
 
-private struct KeyDetail<Top: View, Lines: View, Bottom: View>: View {
-    private let name: String
-    private let tag: String
-    private let back: () -> Void
-    private let top: Top
-    private let lines: Lines
-    private let foot: Bottom
+private struct KeyDetail: View {
+    @ObservedObject var m: Mobile
+    @ObservedObject var access: Access
+    let told: Record
+    let kept: Record
+    let rule: Bool
+    @State private var next: Record?
+    @State private var asking = false
+    @Environment(\.look) private var look
 
-    init(
-        _ name: String, tag: String, back: @escaping () -> Void, @ViewBuilder top: () -> Top, @ViewBuilder lines: () -> Lines, @ViewBuilder foot: () -> Bottom
-    ) {
-        self.name = name
-        self.tag = tag
-        self.back = back
-        self.top = top()
-        self.lines = lines()
-        self.foot = foot()
+    private var id: String { kept.selfID }
+    private var key: Record { next ?? kept }
+    private var days: [[Record]] { key.grid("days") }
+    private var mode: String { access.daily && days.contains { !$0.isEmpty } ? "per_day" : key.text("hours") }
+
+    var body: some View {
+        let _ = look
+        VStack(alignment: .leading, spacing: s(2)) {
+            Btn(
+                rule ? "キーなしの接続" : "アクセスキー", "chevron-left", fill: .ghost, size: .s, tip: "一覧に戻る", tag: rule ? "keyless-back" : "key-back"
+            ) {
+                dismissKeyboard()
+                access.show("")
+            }
+            if let issued = access.issued, issued.id == id { Issued(m: m, secret: issued.secret) { access.issued = nil } }
+            VStack(alignment: .leading, spacing: 0) {
+                if !rule {
+                    KeyLine("名前", first: true) { name }
+                    KeyLine("キー") {
+                        VStack(alignment: .leading, spacing: s(0.5)) {
+                            Txt(key.text("masked"), mono: true, lines: 1)
+                            Quiet(key.text("issued"))
+                        }
+                    }
+                }
+                KeyLine("状態", first: rule) { state }
+                KeyLine("権限") { ability }
+                KeyLine("ロック中") { locked }
+                KeyLine("開始") { starts }
+                KeyLine("期限") { expires }
+                KeyLine("利用時間") { hours }
+            }
+            .padding(.horizontal, s(2)).padding(1)
+            .overlay(Frame(color: C.border, corner: Round.md))
+            Wrap(gap: s(1.5)) { if rule { removal } else { turns } }
+        }
+        .onChange(of: line(kept)) { _ in next = nil }
+    }
+
+    @ViewBuilder private var name: some View {
+        if access.naming { KeyName(key.text("name"), save: rename) } else {
+            HStack(spacing: s(1.5)) {
+                Txt(key.text("name"), lines: 1)
+                Icon("pencil", size: s(3.5), tint: C.mutedText)
+            }
+            .padding(.horizontal, s(2))
+            .frame(height: u(26))
+            .press("key-name", label: key.text("name"), active: C.muted, corner: Round.md, hold: { m.layers.tip("名前を変更", $0) }) { access.naming = true }
+        }
+    }
+
+    private var state: some View {
+        let usable = key.flag("usable")
+        return Txt(usable ? key.text("state") : "無効（\(key.text("state"))）", color: usable ? nil : C.danger).accessibilityIdentifier("key-state")
+    }
+
+    private var ability: some View {
+        Wrap(gap: s(1.5)) {
+            ForEach([false, true], id: \.self) { only in
+                Pill(only ? "読み取りのみ" : "読み書き", key.flag("read_only") == only, tag: "key-read:\(only)") { change("read_only", ["value": String(only)]) }
+            }
+        }
+    }
+
+    private var locked: some View {
+        Wrap(gap: s(1.5)) {
+            ForEach([true, false], id: \.self) { on in
+                Pill(on ? "アクセスを許可する" : "アクセスを不可能にする", key.flag("while_locked") == on, tag: "key-locked:\(on)", enabled: !asking) { allow(on) }
+            }
+        }
+    }
+
+    private var starts: some View {
+        Wrap(gap: s(1)) {
+            moment("starts", "expires", rule ? "追加時" : "発行時")
+            if !key.text("starts").isEmpty { Btn("外す", fill: .ghost, size: .s, tag: "key-starts-clear") { change("starts") } }
+        }
+    }
+
+    private var expires: some View {
+        Wrap(gap: s(1)) {
+            moment("expires", "starts", "なし")
+            Btn("期間", "chevron-down", fill: .ghost, size: .s, tag: "key-presets", place: { at in
+                m.layers.menu(at, told.rows("presets").map { preset in Choice(preset.text("name")) { change("expires_in", ["value": preset.selfID]) } })
+            })
+        }
+    }
+
+    private func moment(_ field: String, _ other: String, _ none: String) -> some View {
+        DateField(key.text("\(field)Text"), "key-\(field)", none: none) { at in
+            m.pickDate(at, key.text(field), ["other": key.text(other)]) { change(field, ["value": $0]) }
+        }
+    }
+
+    private var hours: some View {
+        VStack(alignment: .leading, spacing: s(2)) {
+            Wrap(gap: s(1.5)) {
+                ForEach(told.rows("modes"), id: \.selfID) { one in
+                    Pill(one.text("name"), one.selfID == mode, tag: "key-hours:\(one.selfID)") {
+                        change("hours", ["value": one.selfID], daily: one.selfID == "per_day")
+                    }
+                }
+            }
+            if mode == "per_day" {
+                VStack(alignment: .leading, spacing: s(1)) { ForEach(days.indices, id: \.self) { weekday($0) } }
+            } else if let range = days.first(where: { !$0.isEmpty })?.first, mode != "always" { span(nil, 0, range) }
+        }
+    }
+
+    private func weekday(_ day: Int) -> some View {
+        let name = told.strings("weekdays")[day]
+        let on = !days[day].isEmpty
+        let last = on && days.filter { !$0.isEmpty }.count == 1
+        return Wrap(gap: s(3), gapY: s(1)) {
+            HStack(spacing: s(2)) {
+                Toggle(on, enabled: !last, tip: name, tag: "key-day:\(day)") { _ in change("day", ["day": String(day)], daily: true) }
+                Txt(name, lines: 1)
+            }
+            .frame(width: u(64), height: u(28), alignment: .leading)
+            if on {
+                VStack(alignment: .leading, spacing: s(1)) {
+                    ForEach(Array(days[day].enumerated()), id: \.offset) { slot, range in span(day, slot, range) }
+                }
+            } else { Quiet("なし", size: Size.SM).frame(height: u(28)) }
+        }
+    }
+
+    private func span(_ day: Int?, _ slot: Int, _ range: Record) -> some View {
+        Wrap(gap: s(1)) {
+            clock("from", day, slot, range)
+            Txt("〜")
+            if range.int("to") <= range.int("from") { Quiet("翌日", size: Size.SM) }
+            clock("to", day, slot, range)
+        }
+    }
+
+    private func clock(_ side: String, _ day: Int?, _ slot: Int, _ range: Record) -> some View {
+        let told: (Int) -> String = { String(format: "%d:%02d", $0 / 60, $0 % 60) }
+        let now = range.int(side)
+        let place = day.map(String.init) ?? "all"
+        let tag = "key-\(side):\(place)\(slot > 0 ? ":\(slot)" : "")"
+        return Plain(told(now), "chevron-down", tag: tag, tip: side == "from" ? "始まりの時刻" : "終わりの時刻") { at in
+            let times = (range["\(side)s"] as? [NSNumber] ?? []).map(\.intValue)
+            m.layers.menu(at, times.map { time in
+                Choice(told(time), "", time == now) {
+                    var values = ["slot": String(slot), "value": String(time)]
+                    if let day { values["day"] = String(day) }
+                    change(side, values)
+                }
+            }, high: u(320))
+        }
+    }
+
+    @ViewBuilder private var turns: some View {
+        Plain("ローテート", "refresh-cw", tag: "key-rotate", enabled: !asking) { at in
+            m.layers.menu(at, [Choice("新しいキーを発行する（今のキーは使えなくなります）", whole: true, run: rotate)])
+        }
+        Btn("失効させる", "trash", fill: .dangerFramed, size: .s, tag: "key-revoke", place: { at in
+            m.layers.menu(at, [Choice("このキーを失効させる（元に戻せません）", whole: true, run: revoke)])
+        })
+    }
+
+    private var removal: some View {
+        Btn("この決まりを外す", "trash", fill: .dangerFramed, size: .s, tag: "keyless-remove") { m.access("remove_rule", id) { _ in access.show("") } }
+    }
+
+    private func change(_ command: String, _ values: [String: String] = [:], daily each: Bool? = nil) {
+        m.access(command, id, values, lost: { access.naming = false }) { told in
+            next = told.rows(rule ? "rules" : "keys").first { $0.selfID == id }
+            if let each { access.daily = each }
+            if command == "name" { access.naming = false }
+        }
+    }
+
+    private func rename(_ text: String) {
+        let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty || name == key.text("name") { access.naming = false } else { change("name", ["value": name]) }
+    }
+
+    private func allow(_ on: Bool) {
+        guard key.flag("while_locked") != on else { return }
+        owned(on, rule ? "ロック中もキーなしの接続を許可する" : "ロック中もこのアクセスキーを許可する") { change("while_locked", ["value": String(on)]) }
+    }
+
+    private func rotate() {
+        let name = key.text("name")
+        owned(key.flag("while_locked"), "ロック中も使えるアクセスキーをローテートする") {
+            m.access("rotate", id) { told in
+                access.issued = Fresh(id: told.text("made"), secret: told.text("secret"))
+                m.say("アクセスキー「\(name)」をローテートしました。")
+            }
+        }
+    }
+
+    private func revoke() {
+        let name = key.text("name")
+        m.access("revoke", id) { _ in
+            access.show("")
+            access.issued = nil
+            m.say("アクセスキー「\(name)」を失効させました。")
+        }
+    }
+
+    private func owned(_ needed: Bool, _ reason: String, _ then: @escaping () -> Void) {
+        guard needed, m.lockEnabled else { return then() }
+        guard !asking else { return }
+        asking = true
+        let target = m.profile
+        Task {
+            let passed = await Owner.confirm(reason) { m.fail($0) }
+            asking = false
+            if passed && target == m.profile && !m.locked { then() }
+        }
+    }
+}
+
+private struct KeyName: View {
+    private let save: (String) -> Void
+    @State private var text: String
+    @State private var focus = Focus()
+
+    init(_ name: String, save: @escaping (String) -> Void) {
+        self.save = save
+        _text = State(initialValue: name)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: s(2)) {
-            Btn(name, "chevron-left", fill: .ghost, size: .s, tip: "一覧に戻る", tag: tag, run: back)
-            top
-            VStack(alignment: .leading, spacing: 0) { lines }
-                .padding(.horizontal, s(3)).padding(1)
-                .overlay(Frame(color: C.border, corner: Round.md))
-            Wrap(gap: s(1.5)) { foot }
-        }
+        Entry(
+            text, tip: "アクセスキーの名前", tag: "key-name-input", small: true, focus: focus, all: true, leave: { save(text) }, done: { dismissKeyboard() }
+        ) { text = $0 }
+            .onAppear { focus.request() }
     }
 }
 
@@ -243,8 +403,8 @@ private struct KeyLine<Content: View>: View {
 
     var body: some View {
         let _ = look
-        Beside(lead: u(96), gap: s(3), least: u(100)) {
-            Quiet(name, size: Size.SM).padding(.top, s(1))
+        Beside(lead: u(96), gap: s(3), least: u(280), drop: s(1)) {
+            Quiet(name, size: Size.SM)
             ZStack(alignment: .topLeading) { content }
         }
         .padding(.vertical, s(2.5))
@@ -263,7 +423,7 @@ private struct Issued: View {
     var body: some View {
         let _ = look
         VStack(alignment: .leading, spacing: s(2)) {
-            HStack(alignment: .top, spacing: s(2)) {
+            HStack(spacing: s(2)) {
                 Txt("発行したキー（表示は今回のみ）").wide()
                 Btn("隠す", "x", fill: .ghost, size: .s, tag: "key-hide", run: hide)
             }
@@ -271,7 +431,7 @@ private struct Issued: View {
             Wrap(gap: s(1.5)) {
                 Plain("キーをコピー", "copy", tag: "key-copy") { _ in m.copy(secret, "アクセスキーをコピーしました。") }
                 if !url.isEmpty {
-                    Plain("MCP の設定（JSON）", "braces", tag: "key-config") { _ in m.copy(clientText(url, secret), "MCP の設定をコピーしました。") }
+                    Plain("MCP の設定（JSON）", "braces", tag: "key-config", whole: true) { _ in m.copy(clientText(url, secret), "MCP の設定をコピーしました。") }
                 }
             }
         }

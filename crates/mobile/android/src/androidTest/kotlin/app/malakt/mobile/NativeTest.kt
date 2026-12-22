@@ -15,6 +15,8 @@ import android.view.WindowInsets
 import android.view.inspector.WindowInspector
 import android.webkit.WebView
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
@@ -63,7 +65,7 @@ open class NativeTest {
     }
 
     private fun ready() {
-        until { m.locked || m.working == 0 && m.reading == 0 && m.stamp > 0 }
+        until { m.locked || m.working == 0 && m.reading == 0 && m.stamp > 0 && m.layers.stack.none { it.leaving } }
         ui.waitForIdle()
     }
 
@@ -87,7 +89,9 @@ open class NativeTest {
     }
 
     private fun tap(tag: String) {
-        reach(tag).performClick()
+        val node = reach(tag)
+        until { SemanticsProperties.Disabled !in node.fetchSemanticsNode().config }
+        node.performClick()
         ready()
     }
 
@@ -222,6 +226,8 @@ open class NativeTest {
         write(NAMELESS)
         on { window.go(Place("list", "all")) }
         type("list-search", "吾輩")
+        ui.onNodeWithTag("list-search").performImeAction()
+        ui.onNodeWithTag("list-search").assertIsNotFocused()
         until { ui.onAllNodesWithText(NAMELESS, useUnmergedTree = true).fetchSemanticsNodes().isEmpty() }
         ui.onAllNodesWithText(CAT, useUnmergedTree = true).onFirst().assertExists()
         assertEquals("吾輩", m.window.query("all").text("q"))
@@ -385,6 +391,103 @@ open class NativeTest {
         capture("zoom")
     }
 
+    private fun open(section: String, tag: String) {
+        on { settings(section) }
+        await("settings")
+        ui.onNodeWithTag("settings").performScrollToNode(hasTestTag(tag))
+    }
+
+    @Test fun theFontsAreUsedInTheirOrder() {
+        val stock = setting("Font").text("stock")
+        val mono = setting("MonoFont").text("stock")
+        open("Look", "font:Font")
+        tap("font:Font")
+        type("フォントを検索", mono)
+        ui.onNodeWithTag("フォントを検索").performImeAction()
+        tap("font:$mono")
+        assertEquals(listOf(stock, mono), setting("Font").strings("fonts"))
+        ui.onNodeWithTag("font-grip:1", useUnmergedTree = true).performTouchInput { swipeUp(centerY, centerY - 1.5f * height) }
+        ready()
+        assertEquals(listOf(mono, stock), setting("Font").strings("fonts"))
+        ui.onNodeWithTag("font-row:0").assertTextContains(mono)
+        assertEquals(Fonts.family(listOf(mono, stock)), Look.family)
+        capture("fonts")
+        tap("dialog-close")
+        ui.onNodeWithTag("font:Font").assertTextContains("$mono, $stock")
+        tap("font:Font")
+        val down = ui.onNodeWithTag("font-row:0").fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == "下へ" }
+        on { down.action() }
+        assertEquals(listOf(stock, mono), setting("Font").strings("fonts"))
+        tap("font-remove:1")
+        assertFalse(setting("Font").optBoolean("changed"))
+        assertEquals(Look.stock, Look.family)
+    }
+
+    @Test fun anAccessKeyKeepsItsNameHoursAndExpiry() {
+        fun kept(kind: String) = ask(native("access", "command" to "list")).rows(kind)
+        open("AccessKeys", "key-add")
+        tap("key-add")
+        type("key-name-input", "x4jm8w")
+        ui.onNodeWithTag("key-name-input").performImeAction()
+        tap("key-hours:weekdays")
+        tap("key-from:all")
+        tap("menu:10:00")
+        tap("key-presets")
+        tap("menu:7 日")
+        capture("key")
+        val key = kept("keys").single()
+        assertEquals("x4jm8w", key.text("name"))
+        assertEquals("weekdays", key.text("hours"))
+        assertEquals(List(5) { listOf(600) } + List(2) { emptyList() }, key.grid("days").map { day -> day.map { it.optInt("from") } })
+        assertEquals(LocalDate.now().plusDays(7).toString(), key.text("expires").take(10))
+        tap("key-hours:per_day")
+        tap("key-day:6")
+        capture("key-days")
+        assertEquals(6, kept("keys").single().grid("days").count { it.isNotEmpty() })
+        tap("key-hours:always")
+        ui.onNodeWithTag("key-state").assertTextEquals("有効")
+        tap("key-back")
+        ui.onNodeWithTag("key:${key.text("id")}").assertTextContains("x4jm8w")
+        on { layers.clear() }
+        val rules = kept("rules").map { it.text("id") }
+        open("McpConnection", "keyless-add")
+        tap("keyless-add")
+        tap("key-read:true")
+        val rule = kept("rules").single { it.text("id") !in rules }
+        assertTrue(rule.optBoolean("read_only"))
+        tap("keyless-back")
+        tap("keyless:${rule.text("id")}")
+        tap("keyless-remove")
+        assertEquals(rules, kept("rules").map { it.text("id") })
+    }
+
+    @Test fun aConnectedCalendarGoesBackToItsWorkspace() {
+        fun place(name: String, read: Boolean) = json("href" to "/$name/", "name" to name, "read" to read)
+        fun calendars() = ask(native("caldav", "command" to "list")).rows("accounts").flatMap { it.rows("calendars") }.associateBy { it.text("name") }
+        val found = json(
+            "base" to "https://az5pk3.example/dav/", "user" to "h4n8wq", "addresses" to emptyList<String>(),
+            "calendars" to listOf(place("c7ge82", false), place("k3vw9r", true)),
+        )
+        val account = ask(native("caldav", "command" to "add", "values" to json("found" to "$found", "chosen" to "[\"/c7ge82/\"]", "name" to "t8mz4q"))).text("added")
+        val own = calendars().getValue("c7ge82").text("workspace")
+        assertTrue(own.isNotEmpty())
+        assertTrue(calendars().getValue("k3vw9r").isNull("workspace"))
+        val id = calendars().getValue("c7ge82").text("id")
+        open("Sync", "caldav")
+        tap("caldav-on:$id")
+        assertTrue(calendars().getValue("c7ge82").isNull("workspace"))
+        assertFalse(shown("caldav-link:$id"))
+        tap("caldav-on:$id")
+        assertEquals(own, calendars().getValue("c7ge82").text("workspace"))
+        capture("caldav")
+        tap("caldav-link:$id")
+        tap("menu:新しいワークスペース")
+        assertFalse(calendars().getValue("c7ge82").text("workspace") in setOf("", own))
+        tap("caldav-remove:$account")
+        tap("confirm")
+        assertTrue(calendars().isEmpty())
+    }
+
     @Test fun anArtifactKeepsItsTextAndIsShownAsAPage() {
         tap("メニュー")
         tap("アーティファクト")
@@ -485,7 +588,9 @@ open class NativeTest {
 
     @Test fun theHttpServerAnswersWithItsKeyAndStops() {
         write(CAT)
-        val key = ask(native("access", "command" to "issue", "name" to "x4jm8w", "read_only" to true)).text("secret")
+        val made = ask(native("access", "command" to "issue"))
+        ask(native("access", "command" to "read_only", "id" to made.text("made"), "values" to json("value" to "true")))
+        val key = made.text("secret")
         on { settings("McpConnection") }
         tap("http-start")
         await("http-stop")
@@ -497,6 +602,26 @@ open class NativeTest {
         tap("http-stop")
         await("http-start")
         assertTrue(runCatching { post(url, key) }.isFailure)
+    }
+
+    @Test fun aLockedScreenAnswersOnlyTheKeysAllowedWhileLocked() {
+        write(CAT)
+        val (shut, open) = List(2) { ask(native("access", "command" to "issue")) }
+        ask(native("access", "command" to "while_locked", "id" to open.text("made"), "values" to json("value" to "true")))
+        on { settings("McpConnection") }
+        tap("http-start")
+        await("http-stop")
+        val url = URI(ask(native("mcp", "command" to "status")).text("url"))
+        assertTrue(CAT in post(url, shut.text("secret")))
+        on { lock() }
+        assertFalse(CAT in post(url, shut.text("secret")))
+        assertTrue(CAT in post(url, open.text("secret")))
+        on {
+            authentication = mine to null
+            verified(true)
+        }
+        assertTrue(CAT in post(url, shut.text("secret")))
+        Main.stopHttp()
     }
 
     private fun post(url: URI, key: String): String = Socket(url.host, url.port).use { socket ->

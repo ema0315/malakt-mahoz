@@ -4,6 +4,7 @@ use malakt_core::{appearance::scene_colors, drift, glyph, icon, palette, Store};
 use serde_json::{json, Map, Value};
 
 use super::DEFAULT_WORKSPACE_ICON;
+use crate::native;
 
 pub const OWN_SCENE: &str = "file:";
 
@@ -47,8 +48,8 @@ pub fn look(s: &Store) -> Result<Value> {
         "light":light,"dark":dark,
         "theme":s.setting("theme")?.unwrap_or_else(|| "system".into()),
         "zoom":number("text.zoom", 100)?,
-        "font":s.setting("font.family")?,
-        "mono":s.setting("font.mono")?,
+        "fonts":s.fonts()?,
+        "monos":native::mono_fonts(s)?,
         "scene":scene(s)?,
         "clear":number("scene.clear", 40)?.min(70),
         "blur":number("scene.blur", 30)?.min(100),

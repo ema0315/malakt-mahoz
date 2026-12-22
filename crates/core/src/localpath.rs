@@ -360,4 +360,13 @@ mod tests {
             Some("/tmp/q7xk2mvp")
         );
     }
+
+    #[test]
+    fn a_path_does_not_start_inside_a_word_and_keeps_hidden_names_and_double_extensions() {
+        assert!(found("q7xk2mvp/tmp/a.txt である", UNIX).is_empty());
+        assert_eq!(
+            found("猫は ~/.q7xk2mvp と /tmp/k3vn8rtc.tar.gz を", UNIX),
+            ["~/.q7xk2mvp", "/tmp/k3vn8rtc.tar.gz"]
+        );
+    }
 }

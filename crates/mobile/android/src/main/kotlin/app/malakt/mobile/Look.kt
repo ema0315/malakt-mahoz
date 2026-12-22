@@ -1,10 +1,14 @@
 package app.malakt.mobile
 
+import android.content.Context
 import android.content.res.AssetManager
 import android.graphics.BitmapFactory
-import android.graphics.Paint
 import android.graphics.Typeface
+import android.graphics.fonts.Font as DeviceFont
+import android.graphics.fonts.FontFamily as DeviceFamily
+import android.os.Build
 import android.util.Base64
+import androidx.annotation.RequiresApi
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.size
@@ -12,6 +16,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -34,8 +39,12 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.AndroidFont
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontLoadingStrategy
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
@@ -129,20 +138,14 @@ object Look {
     val ready get() = light != null
     val colors: Palette get() = checkNotNull(if (dark) night else light)
     val rem get() = 17.6f * data.optInt("zoom", 100) / 100f * system
-    val family get() = chosen("font", stock)
-    val mono get() = chosen("mono", stockMono)
+    val family by derivedStateOf { Fonts.family(data.strings("fonts")) ?: stock }
+    val mono by derivedStateOf { Fonts.family(data.strings("monos")) ?: stockMono }
     val floating get() = data.optBoolean("floating")
     val cards get() = data.optBoolean("cards")
     val scene get() = data.text("scene")
     val feel get() = data.text("feel")
     val rows get() = data.optDouble("rows", 1.0).toFloat()
     val cardRows get() = data.optDouble("cardRows", 1.0).toFloat()
-
-    private fun chosen(key: String, usual: FontFamily): FontFamily = when (val name = data.text(key)) {
-        "" -> usual
-        "system" -> FontFamily.Default
-        else -> Fonts.family(name) ?: usual
-    }
 
     fun read(next: JSONObject) {
         if (next.toString() == data.toString()) return
@@ -152,31 +155,68 @@ object Look {
     }
 
     fun load(assets: AssetManager) {
+        Fonts.assets = assets
         stock = FontFamily(
-            Font("LINESeedJP-Regular.ttf", assets, FontWeight.Normal),
-            Font("LINESeedJP-Bold.ttf", assets, FontWeight.Bold),
+            Font(SEED, assets, FontWeight.Normal),
+            Font(SEED_BOLD, assets, FontWeight.Bold),
         )
-        stockMono = FontFamily(Font("JetBrainsMonoNerdFontMono-Regular.ttf", assets))
+        stockMono = FontFamily(Font(JETBRAINS, assets))
     }
 }
 
+private const val SEED_NAME = "LINE Seed JP"
+private const val SEED = "LINESeedJP-Regular.ttf"
+private const val SEED_BOLD = "LINESeedJP-Bold.ttf"
+private const val JETBRAINS = "JetBrainsMonoNerdFontMono-Regular.ttf"
+
 object Fonts {
+    lateinit var assets: AssetManager
+    private val carried = mapOf(SEED_NAME to listOf(SEED, SEED_BOLD), "JetBrainsMono Nerd Font Mono" to listOf(JETBRAINS))
     private val files by lazy {
         File("/system/fonts").listFiles().orEmpty().filter { it.extension.lowercase() in setOf("ttf", "otf", "ttc") }
-            .associateBy { it.nameWithoutExtension.removeSuffix("-Regular") }.filterKeys { '-' !in it }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
+            .associateBy { it.nameWithoutExtension.removeSuffix("-Regular") }.filterKeys { '-' !in it }
     }
     private val faces = HashMap<String, Typeface?>()
+    private val families = HashMap<List<String>, FontFamily>()
 
-    val names get() = files.keys.toList()
+    val names get() = listOf(SEED_NAME) + (carried.keys + files.keys - SEED_NAME).sortedWith(String.CASE_INSENSITIVE_ORDER)
 
-    private fun face(name: String) = faces.getOrPut(name) { files[name]?.let { runCatching { Typeface.createFromFile(it) }.getOrNull() } }
-
-    fun even(name: String): Boolean {
-        val paint = Paint().apply { typeface = face(name) ?: return false }
-        return listOf("i", "W", "0").map(paint::measureText).distinct().size == 1
+    private fun face(name: String) = faces.getOrPut(name) {
+        carried[name]?.let { Typeface.createFromAsset(assets, it.first()) }
+            ?: files[name]?.let { runCatching { Typeface.createFromFile(it) }.getOrNull() }
     }
 
-    fun family(name: String): FontFamily? = face(name)?.let { FontFamily(it) }
+    fun has(name: String) = face(name) != null
+
+    fun family(names: List<String>): FontFamily? {
+        val found = names.filter(::has)
+        val first = found.firstOrNull() ?: return null
+        if (first in carried && (found.size == 1 || Build.VERSION.SDK_INT < 29)) return if (first == SEED_NAME) Look.stock else Look.stockMono
+        return families.getOrPut(found) {
+            val face = (if (Build.VERSION.SDK_INT >= 29) runCatching { joined(found) }.getOrNull() else null) ?: checkNotNull(face(first))
+            FontFamily(Ready(face, FontWeight.Normal), Ready(heavy(face), FontWeight.Bold))
+        }
+    }
+
+    private fun heavy(face: Typeface) = if (Build.VERSION.SDK_INT >= 28) Typeface.create(face, 700, false) else Typeface.create(face, Typeface.BOLD)
+
+    @RequiresApi(29)
+    private fun joined(names: List<String>): Typeface {
+        val parts = names.map { name ->
+            val fonts = carried[name]?.map { DeviceFont.Builder(assets, it).build() } ?: listOf(DeviceFont.Builder(files.getValue(name)).build())
+            DeviceFamily.Builder(fonts.first()).apply { fonts.drop(1).forEach(::addFont) }.build()
+        }
+        return Typeface.CustomFallbackBuilder(parts.first()).apply { parts.drop(1).forEach(::addCustomFallback) }.build()
+    }
+}
+
+private class Ready(val face: Typeface, override val weight: FontWeight) : AndroidFont(FontLoadingStrategy.Blocking, Loader, FontVariation.Settings()) {
+    override val style get() = FontStyle.Normal
+}
+
+private object Loader : AndroidFont.TypefaceLoader {
+    override fun loadBlocking(context: Context, font: AndroidFont) = (font as Ready).face
+    override suspend fun awaitLoad(context: Context, font: AndroidFont) = (font as Ready).face
 }
 
 val C: Palette get() = Look.colors

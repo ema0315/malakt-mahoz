@@ -1,3 +1,4 @@
+mod access;
 mod appearance;
 mod automation;
 mod caldav;
@@ -19,7 +20,7 @@ use std::collections::BTreeMap;
 
 pub(crate) type Values = BTreeMap<String, String>;
 pub(crate) use chat::agents::set as set_agent;
-pub(crate) use settings::key as settings_key;
+pub(crate) use settings::{key as settings_key, mono_fonts, STOCK_MONO};
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
@@ -176,9 +177,10 @@ pub enum Action {
     },
     Access {
         command: String,
-        id: Option<String>,
-        name: Option<String>,
-        read_only: Option<bool>,
+        #[serde(default)]
+        id: String,
+        #[serde(default)]
+        values: Values,
     },
 }
 
@@ -419,40 +421,8 @@ impl Action {
             Self::Access {
                 command,
                 id,
-                name,
-                read_only,
-            } => lock::write_while_unlocked(s, |s| {
-                let mut secret = None;
-                match command.as_str() {
-                    "list" => {}
-                    "issue" => {
-                        secret = Some(
-                            s.issue_access_key(
-                                name.as_deref().unwrap_or_default(),
-                                read_only.unwrap_or(true),
-                                false,
-                            )?
-                            .secret,
-                        )
-                    }
-                    "revoke" => s.revoke_access_key(id.as_deref().unwrap_or_default())?,
-                    "rotate" => {
-                        secret = Some(
-                            s.rotate_access_key(id.as_deref().unwrap_or_default())?
-                                .secret,
-                        )
-                    }
-                    "add_rule" => {
-                        s.add_keyless_rule(read_only.unwrap_or(true))?;
-                    }
-                    "remove_rule" => s.remove_keyless_rule(id.as_deref().unwrap_or_default())?,
-                    _ => return Err(invalid("操作を選んでください")),
-                }
-                let row = |key: malakt_core::access::AccessKey| json!({"id":key.id,"name":key.name,"masked":key.masked(),"read_only":key.read_only});
-                Ok(
-                    json!({"secret":secret,"keys":s.access_keys()?.into_iter().map(row).collect::<Vec<_>>(),"rules":s.keyless_rules()?.into_iter().map(row).collect::<Vec<_>>()}),
-                )
-            })?,
+                values,
+            } => access::run(s, &command, &id, &values)?,
         })
     }
 }

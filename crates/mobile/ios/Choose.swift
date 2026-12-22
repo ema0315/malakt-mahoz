@@ -262,11 +262,8 @@ extension Mobile {
     func pickAppIcon(_ row: Record) { layers.dialog(row.text("name"), width: 520) { [self] _ in AppIcons(self, row) } }
 
     func pickFont(_ row: Record) {
-        layers.dialog(row.text("name"), width: 440) { [self] layer in
-            FontChoices(row: row) { [self] name in
-                layers.close(layer)
-                put(row, name)
-            }
+        layers.dialog(row.text("name"), width: 440) { [self] _ in
+            Reading(self, screen("settings", ["q": ""])) { [self] shown in FontPicker(self, settingRow(shown, row.selfID) ?? row) }
         }
     }
 
@@ -348,47 +345,176 @@ private struct Scenes: View {
     }
 }
 
-private struct FontChoices: View {
-    let row: Record
-    let pick: (String) -> Void
+private struct FontPicker: View {
+    private let m: Mobile
+    private let row: Record
+    @State private var chain: [String]
+    @State private var names: [String] = []
     @State private var find = ""
-    @State private var names: [String]
+    @State private var saving = 0
+    @State private var held: Int?
+    @State private var over: Int?
     @Environment(\.look) private var look
 
-    init(row: Record, pick: @escaping (String) -> Void) {
+    init(_ m: Mobile, _ row: Record) {
+        self.m = m
         self.row = row
-        self.pick = pick
-        _names = State(initialValue: Fonts.names(mono: row.selfID == "MonoFont"))
+        _chain = State(initialValue: row.strings("fonts"))
     }
+
+    private var kept: [String] { row.strings("fonts") }
 
     var body: some View {
         let _ = look
         let key = find.trimmingCharacters(in: .whitespacesAndNewlines)
-        let stock = row.text("stock")
         let shown = names.filter { key.isEmpty || $0.localizedCaseInsensitiveContains(key) }
         VStack(alignment: .leading, spacing: s(3)) {
-            Entry(find, hint: "フォントを検索", icon: "search", clear: true) { find = $0 }
-            Scroll(fill: true) {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    if key.isEmpty || stock.localizedCaseInsensitiveContains(key) { line("", stock) }
-                    ForEach(shown, id: \.self) { line($0, $0) }
-                    if shown.isEmpty && !key.isEmpty { Quiet("見つかりません。", size: Size.SM) }
+            VStack(spacing: s(1)) {
+                ForEach(Array(chain.enumerated()), id: \.element) { ix, name in
+                    link(ix, name).transition(Look.still ? .identity : .opacity.combined(with: .offset(y: -6)))
                 }
             }
+            Rule()
+            Entry(find, hint: "フォントを検索", icon: "search", clear: true) { find = $0 }
+            Scroll(fill: true) {
+                LazyVStack(alignment: .leading, spacing: 0) { ForEach(shown, id: \.self) { choice($0) } }
+            }
             .frame(height: u(300))
+            .overlay(alignment: .topLeading) { if shown.isEmpty && !key.isEmpty { Quiet("見つかりません。", size: Size.SM) } }
+        }
+        .onAppear { names = Fonts.names() }
+        .onChange(of: kept) { if saving == 0 { chain = $0 } }
+    }
+
+    private func link(_ ix: Int, _ name: String) -> some View {
+        let below = held.map { $0 < ix } ?? false
+        let last = chain.count - 1
+        return HStack(spacing: s(2)) {
+            face(ix, name)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(verbatim: Fonts.find(name, rem(1)) == nil ? "\(ix + 1) \(name)、この端末にありません" : "\(ix + 1) \(name)"))
+                .accessibilityIdentifier("font-row:\(ix)")
+                .accessibilityAction(named: Text(verbatim: "上へ")) { if ix > 0 { move(ix, ix - 1) } }
+                .accessibilityAction(named: Text(verbatim: "下へ")) { if ix < last { move(ix, ix + 1) } }
+            if last > 0 { RemoveX("外す", tag: "font-remove:\(ix)") { drop(name) } }
+        }
+        .padding(.leading, s(2) + 1).padding(.trailing, s(1) + 1)
+        .frame(height: u(40))
+        .background(RoundedRectangle(cornerRadius: Round.md, style: .circular).fill(C.background))
+        .overlay(Frame(color: C.border, corner: Round.md))
+        .opacity(held == ix ? 0.4 : 1)
+        .overlay(alignment: below ? .bottom : .top) {
+            if over == ix && held != ix {
+                Capsule(style: .circular).fill(C.ring).frame(height: u(2)).padding(.horizontal, s(2)).offset(y: below ? u(3) : -u(3)).allowsHitTesting(false)
+            }
         }
     }
 
-    private func line(_ name: String, _ label: String) -> some View {
-        let mono = row.selfID == "MonoFont"
-        let font = mono ? Fonts.mono(name, rem(1), false) : Fonts.text(name, rem(1), false)
+    private func face(_ ix: Int, _ name: String) -> some View {
+        let missing = Fonts.find(name, rem(1)) == nil
         return HStack(spacing: s(2)) {
-            Text(verbatim: label).font(Font(font as CTFont)).foregroundColor(C.foreground).lineLimit(1).wide()
-            if name == row.text("value") { Icon("check", size: rem(0.875), tint: C.primary) }
+            HStack(spacing: s(2)) {
+                Icon("grip-vertical", size: rem(0.875), tint: C.mutedText)
+                Txt(String(ix + 1), size: Size.XS, color: C.mutedText, lines: 1).frame(width: u(16), alignment: .leading)
+            }
+            .frame(maxHeight: .infinity)
+            .background(Grip(tag: "font-grip:\(ix)") { slide(ix, $0, $1) })
+            lettered(name, missing).wide()
+            if missing {
+                Icon("triangle-exclamation-point", size: rem(0.875), tint: C.warning)
+                    .background(Touch { m.layers.tip("この端末にありません", $0) })
+            }
+        }
+    }
+
+    private func lettered(_ name: String, _ missing: Bool = false) -> some View {
+        Text(verbatim: name).font(Font((Fonts.find(name, rem(1)) ?? Look.face(rem(1))) as CTFont))
+            .strikethrough(missing).foregroundColor(missing ? C.mutedText : C.foreground).lineLimit(1).allowsHitTesting(false)
+    }
+
+    private func choice(_ name: String) -> some View {
+        let on = chain.contains(name)
+        return HStack(spacing: s(2)) {
+            lettered(name).wide()
+            Icon(on ? "check" : "plus", size: rem(0.875), tint: on ? C.primary : C.mutedText)
         }
         .padding(.horizontal, s(3))
         .frame(minHeight: u(40))
-        .press("font:\(name)", active: C.accent, corner: Round.md) { pick(name) }
+        .press("font:\(name)", active: C.accent, corner: Round.md, on: on) { if on { drop(name) } else { set(chain + [name]) } }
+    }
+
+    private func slide(_ ix: Int, _ y: CGFloat?, _ done: Bool) {
+        let at = y.map { min(chain.count - 1, max(0, ix + Int(($0 / (u(40) + s(1))).rounded(.down)))) }
+        held = done ? nil : ix
+        over = done ? nil : at
+        if done, let at { move(ix, at) }
+    }
+
+    private func move(_ from: Int, _ to: Int) {
+        var next = chain
+        next.insert(next.remove(at: from), at: to)
+        set(next)
+    }
+
+    private func drop(_ name: String) { set(chain.filter { $0 != name }) }
+
+    private func set(_ next: [String]) {
+        guard next != chain, !next.isEmpty else { return }
+        withAnimation(quint(0.2)) { chain = next }
+        saving += 1
+        m.run {
+            defer { saving -= 1 }
+            do {
+                let text = next == [row.text("stock")] ? "" : line(next)
+                _ = try await m.send(edit("put", ["kind": "settings", "id": "", "key": row.selfID, "value": text]))
+                try await m.load()
+            } catch {
+                chain = kept
+                throw error
+            }
+        }
+    }
+}
+
+struct Grip: UIViewRepresentable {
+    let tag: String
+    let slide: (CGFloat?, Bool) -> Void
+
+    func makeUIView(context: Context) -> GripView { GripView() }
+
+    func updateUIView(_ view: GripView, context: Context) {
+        view.accessibilityIdentifier = tag
+        view.slide = slide
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: GripView, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? 1, height: proposal.height ?? 1)
+    }
+}
+
+final class GripView: UIView, UIGestureRecognizerDelegate {
+    var slide: (CGFloat?, Bool) -> Void = { _, _ in }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(moved))
+        pan.delegate = self
+        addGestureRecognizer(pan)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    @objc private func moved(_ pan: UIPanGestureRecognizer) {
+        switch pan.state {
+        case .began, .changed: slide(pan.location(in: self).y, false)
+        case .ended: slide(pan.location(in: self).y, true)
+        case .cancelled, .failed: slide(nil, true)
+        default: break
+        }
+    }
+
+    func gestureRecognizer(_ first: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+        other is UIPanGestureRecognizer
     }
 }
 

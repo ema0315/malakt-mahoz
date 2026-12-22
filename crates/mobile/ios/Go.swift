@@ -32,10 +32,10 @@ struct Reading<Content: View>: View {
 }
 
 extension Mobile {
-    func menuOf(_ at: CGRect, _ of: String, _ entries: [String: Any?] = [:]) {
+    func menuOf(_ at: CGRect, _ of: String, _ entries: [String: Any?] = [:], _ corner: Corner = .topLeft) {
         run { [self] in
             let rows = try await read(screen("menu", entries).with(["of": of])).rows("items")
-            layers.menu(at, choices(rows))
+            layers.menu(at, choices(rows), corner)
         }
     }
 

@@ -2,11 +2,13 @@ use crate::transport::{self, PortMode, Slot};
 use anyhow::{bail, ensure, Context, Result};
 use malakt_core::{access, lock, now_ms, Scope, Store, TaskFilter};
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex};
 
 pub const NAME: &str = "malakt-mahoz";
 
 static LISTENER: LazyLock<Mutex<(u64, Slot)>> = LazyLock::new(|| Mutex::new((0, Slot::default())));
+static HELD: AtomicBool = AtomicBool::new(false);
 
 #[no_mangle]
 pub extern "C" fn malakt_stop_http() {
@@ -22,6 +24,21 @@ pub extern "system" fn Java_app_malakt_mobile_Main_stopHttp(
     _: jni::objects::JClass,
 ) {
     malakt_stop_http();
+}
+
+#[no_mangle]
+pub extern "C" fn malakt_hold_http(on: bool) {
+    HELD.store(on, Ordering::Release);
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_app_malakt_mobile_Main_holdHttp(
+    _: jni::JNIEnv,
+    _: jni::objects::JClass,
+    on: jni::sys::jboolean,
+) {
+    malakt_hold_http(on != 0);
 }
 
 pub fn manage(
@@ -170,6 +187,9 @@ impl<F: FnOnce() -> malakt_core::Result<Store>> Server<F> {
         self.key = key;
     }
     fn call(&mut self, params: &Value) -> Result<Value> {
+        self.answer(params, HELD.load(Ordering::Acquire))
+    }
+    fn answer(&mut self, params: &Value, held: bool) -> Result<Value> {
         if let Some(open) = self.open.take() {
             self.store = Some(open()?);
         }
@@ -178,8 +198,8 @@ impl<F: FnOnce() -> malakt_core::Result<Store>> Server<F> {
             .as_mut()
             .context("プロファイルに接続できません")?;
         let now = now_ms() / 1000;
-        ensure!(lock::allows_outside(s, now)?, "ロック中です");
-        let grant = access::check(s, self.key.as_deref(), now)?
+        let unlocked = !held && lock::allows_outside(s, now)?;
+        let grant = access::check_while(s, self.key.as_deref(), now, unlocked)?
             .map_err(|d| anyhow::anyhow!(d.to_string()))?;
         let name = params["name"]
             .as_str()
@@ -288,6 +308,36 @@ mod tests {
     }
 
     #[test]
+    fn a_locked_screen_answers_only_the_keys_allowed_while_locked() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("h6tz3m");
+        let mut s = Store::open(&path).unwrap();
+        s.ensure_self().unwrap();
+        let shut = s.issue_access_key("x8vd2k", false, false).unwrap();
+        let open = s.issue_access_key("b3nq7w", false, true).unwrap();
+        let answers = |key: Option<&str>, held: bool| {
+            let mut server = Server::new(|| Store::open(&path));
+            server.set_key(key.map(str::to_owned));
+            server
+                .answer(&json!({"name":"list_tasks","arguments":{}}), held)
+                .is_ok()
+        };
+        assert!(answers(Some(&shut.secret), false));
+        assert!(!answers(Some(&shut.secret), true));
+        assert!(answers(Some(&open.secret), true));
+
+        let rule = s.add_keyless_rule(false).unwrap();
+        assert!(answers(None, false));
+        assert!(!answers(None, true));
+        let patch = access::KeyPatch {
+            while_locked: Some(true),
+            ..Default::default()
+        };
+        s.update_access_key(&rule.id, &patch).unwrap();
+        assert!(answers(None, true));
+    }
+
+    #[test]
     fn loopback_requires_a_grant_checks_each_write_and_closes_on_lock() {
         let dir = tempfile::tempdir().unwrap();
         let mut s = Store::open(dir.path().join("w4a33q")).unwrap();
@@ -334,5 +384,50 @@ mod tests {
         malakt_stop_http();
         assert!(TcpStream::connect(addr).is_err());
         assert!(manage(&mut s, "start", Some(39217), Some(false), Some(0)).is_err());
+        let before = manage(&mut s, "status", None, None, None).unwrap()["epoch"].as_u64();
+        let after = manage(&mut s, "stop", None, None, None).unwrap()["epoch"].as_u64();
+        assert!(after > before);
+    }
+
+    #[test]
+    fn mobile_lists_stay_searchable_and_workspaces_are_listed_in_the_local_form() {
+        let mut s = Store::open_in_memory().unwrap();
+        let ws = s.create_workspace(None, "q7xk2mvp").unwrap();
+        for title in ["吾輩は", "猫である"] {
+            execute(&mut s, "create_task", &json!({"title":title})).unwrap();
+        }
+        let found = execute(
+            &mut s,
+            "list_tasks",
+            &json!({"mobile_format":true,"query":"猫"}),
+        )
+        .unwrap();
+        assert_eq!(found["tasks"].as_array().unwrap().len(), 1, "{found}");
+        let spaces = execute(&mut s, "list_workspaces", &json!({"mobile_format":true})).unwrap();
+        assert_eq!(spaces, json!(s.workspaces().unwrap()));
+        assert_eq!(spaces[0]["id"], ws.id);
+        let names: Vec<_> = definitions()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_owned())
+            .collect();
+        for tool in malakt_ai::api::tools().iter().filter(|t| t.in_app_only) {
+            assert!(!names.contains(&tool.name.to_string()), "{}", tool.name);
+        }
+    }
+
+    #[test]
+    fn a_call_from_outside_works_while_the_locked_app_is_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("k3vn8rtc");
+        let mut s = Store::open(&path).unwrap();
+        s.ensure_self().unwrap();
+        lock::enable(&mut s).unwrap();
+        lock::mark_open(&mut s, now_ms() / 1000).unwrap();
+        s.add_keyless_rule(false).unwrap();
+        let mut server = Server::new(|| Store::open(&path));
+        let reply = server
+            .handle(r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_people","arguments":{}}}"#)
+            .unwrap();
+        assert!(reply.contains("\"isError\":false"), "{reply}");
     }
 }

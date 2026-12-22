@@ -364,7 +364,7 @@ private struct Consoles: View {
             if terminal.panes.count > 1 {
                 Btn(icon: "rows-2", fill: .ghost, size: .xs, tip: "分割", tag: "pane-split", on: terminal.split) { terminal.split.toggle() }
             }
-            Btn(icon: "ellipsis", fill: .ghost, size: .xs, tip: "操作", tag: "terminal-menu", place: { m.layers.menu($0, choices(terminal.pane)) })
+            Btn(icon: "ellipsis", fill: .ghost, size: .xs, tip: "操作", tag: "terminal-menu", place: { m.layers.menu($0, choices(terminal.pane), .topRight) })
         }
         .padding(.horizontal, s(2))
         .frame(height: u(30) - 1)

@@ -3901,6 +3901,9 @@ fn an_added_service_can_follow_gemini_or_claude(cx: &mut TestAppContext) {
     assert_eq!(read(cx, |s| s.listed.len()), 1);
     assert_eq!(read(cx, |s| s.model_label("gem-pro")), "Gem Pro");
     assert!(!found(cx, window, ("ai-effort", 0usize)));
+    ui(cx, window, |window, _| {
+        assert_eq!(window.find("ai-model-open").label(), Some("未選択"));
+    });
     cx.update(|cx| shared.update(cx, |s, cx| s.set_model("gem-pro", cx)));
     click(cx, window, "ai-settings-toggle");
     world.reply(json!({"candidates": [{
@@ -16342,11 +16345,29 @@ fn an_agent_cli_started_in_a_terminal_leaves_a_chip_that_resumes_it(cx: &mut Tes
         json!({"action": "send", "id": three, "text": bin.join("agy")}),
     );
     assert_eq!(runs(cx).len(), 2);
+    wait_terminal(cx, three, "ready-agy");
+    let last_screen =
+        || serde_json::from_str::<Value>(&tool_results(&world).last().unwrap().0).unwrap();
+    ask(
+        cx,
+        "t4c",
+        json!({"action": "read", "id": three, "lines": 200}),
+    );
+    let full = last_screen();
+    assert!(full["screen"].as_str().unwrap().contains("ready-agy"));
+    ask(cx, "t4d", json!({"action": "read", "id": three}));
+    let again = last_screen();
+    assert_eq!(
+        again["screen_skip"],
+        full["screen"].as_str().unwrap().lines().count()
+    );
+    assert_eq!(again["screen"], "");
     ask(
         cx,
         "t5",
         json!({"action": "read", "id": three, "session": told}),
     );
+    assert_eq!(last_screen()["screen"], full["screen"]);
     ask(cx, "t6", json!({"action": "read", "id": three}));
     let found = runs(cx);
     assert_eq!(found.len(), 3);
@@ -17602,4 +17623,62 @@ fn the_model_picker_draws_only_the_rows_in_view(cx: &mut TestAppContext) {
             .collect();
     });
     assert!(listed.len() >= 5 && listed.len() < 30, "{listed:?}");
+}
+
+#[gpui_kit::test]
+fn models_asked_for_again_while_being_read_are_read_once(cx: &mut TestAppContext) {
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
+    let (window, view) = open(cx, wide());
+    open_chat(cx, window, &view);
+    cx.run_until_parked();
+    let shared = session(cx);
+    let read_so_far = world.fetched.lock().unwrap().len();
+    cx.update(|cx| {
+        shared.update(cx, |s, cx| {
+            s.fetch_models(cx);
+            s.fetch_models(cx);
+        })
+    });
+    cx.run_until_parked();
+    wait(cx, "モデルの一覧の読み込み", |_| {
+        world.fetched.lock().unwrap().len() > read_so_far
+    });
+    cx.run_until_parked();
+    let asked = world.fetched.lock().unwrap()[read_so_far..].to_vec();
+    assert_eq!(asked, ["https://api.anthropic.com/v1/models?limit=100"]);
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_message_waiting_for_a_cli_service_is_not_offered_as_a_parallel_chat(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let gate = dir.path().join("gate");
+    let script = format!(
+        "#!/bin/sh\ncat > /dev/null\nwhile [ ! -f '{}' ]; do sleep 0.05; done\necho '{}'\n",
+        gate.display(),
+        json!({"type": "result", "subtype": "success", "result": "名前はまだ無い", "session_id": "q7xk2mvp"})
+    );
+    let program = dir.path().join("cursor-agent");
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::var("PATH").unwrap_or_default();
+    std::env::set_var("PATH", format!("{}:{path}", dir.path().display()));
+    let (world, window, pane) = cursor_chat(cx, Store::open_in_memory().unwrap());
+    say(cx, window, &pane, "吾輩は猫である");
+    wait(cx, "考え中の CLI", |s| s.command_running());
+    world.routes.lock().unwrap().push_back("CONTINUE".into());
+    say(cx, window, &pane, "どこで生れたか");
+    wait(cx, "待っている発言", |s| s.queued.len() == 1);
+    ui(cx, window, |window, cx| {
+        window.render_frame(cx);
+        let waiting = (0..10usize)
+            .find(|ix| window.try_find(("ai-waiting", *ix)).is_some())
+            .expect("待っている発言の印");
+        assert!(window.try_find(("ai-waiting-now", waiting)).is_some());
+        assert!(window.try_find(("ai-waiting-parallel", waiting)).is_none());
+        assert!(window.try_find(("ai-queued-parallel", 0usize)).is_none());
+    });
+    std::fs::write(&gate, "").unwrap();
+    wait(cx, "返事", |s| !s.busy && s.queued.is_empty());
 }

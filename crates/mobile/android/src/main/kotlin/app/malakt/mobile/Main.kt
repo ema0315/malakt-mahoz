@@ -22,6 +22,7 @@ class Main : ComponentActivity() {
     companion object {
         init { System.loadLibrary("malakt_mobile") }
         @JvmStatic external fun stopHttp()
+        @JvmStatic external fun holdHttp(on: Boolean)
         @JvmStatic external fun call(path: String, input: String): String
     }
 
@@ -29,14 +30,18 @@ class Main : ComponentActivity() {
     private var pulse: Job? = null
     private val verify = registerForActivityResult(StartActivityForResult()) { client.verified(it.resultCode == RESULT_OK) }
 
-    fun authenticate(enable: Boolean?) {
+    fun authenticate(enable: Boolean?) = prove("") { client.authentication = client.profile to enable }
+
+    fun confirm(what: String, then: () -> Unit) = prove(what) { client.proven = then }
+
+    private fun prove(what: String, ready: () -> Unit) {
         val manager = getSystemService(KeyguardManager::class.java)
-        val request = manager.createConfirmDeviceCredentialIntent("Malakt Mahoz", "")
+        val request = manager.createConfirmDeviceCredentialIntent("Malakt Mahoz", what)
         if (request == null || !manager.isDeviceSecure) {
             client.fail("端末に画面ロックが設定されていません")
             return
         }
-        client.authentication = client.profile to enable
+        ready()
         verify.launch(request)
     }
 

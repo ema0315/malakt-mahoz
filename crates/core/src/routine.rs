@@ -597,4 +597,18 @@ mod tests {
         assert_eq!(left.len(), 1);
         assert_eq!(left[0].name, "b");
     }
+
+    #[test]
+    fn finishing_a_due_routine_that_was_shown_moves_it_to_the_next_round() {
+        let (mut s, ws) = store();
+        let rule = weekly_at("2026-11-30", "15:00");
+        let r = s
+            .create_routine(Some(&ws), None, "週次", Some(&rule), "2026-11-30 12:00")
+            .unwrap();
+        s.update_routine(&r.id, &prompt("書く"), "2026-11-30 12:00")
+            .unwrap();
+        s.finish_due_routine(&r.id, "2026-11-30 15:00", "2026-11-30 15:01")
+            .unwrap();
+        assert_eq!(s.routine(&r.id).unwrap().next_at, "2026-12-07 15:00");
+    }
 }

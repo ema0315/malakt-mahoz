@@ -8,20 +8,26 @@ import UIKit
     var scrim: Bool { false }
 }
 
+enum Corner { case topLeft, topRight, topCenter, bottomLeft, free }
+
 final class MenuLayer: Layer {
     let at: CGRect
-    let over: Bool
+    let corner: Corner
+    let edge: CGFloat
+    let high: CGFloat?
     let content: (MenuLayer) -> AnyView
 
-    init(_ at: CGRect, _ over: Bool, _ content: @escaping (MenuLayer) -> AnyView) {
+    init(_ at: CGRect, _ corner: Corner, _ edge: CGFloat, _ high: CGFloat?, _ content: @escaping (MenuLayer) -> AnyView) {
         self.at = at
-        self.over = over
+        self.corner = corner
+        self.edge = edge
+        self.high = high
         self.content = content
     }
 }
 
 final class DialogLayer: Layer {
-    let title: String
+    @Published var title: String
     let width: CGFloat
     let tall: Bool
     let bare: Bool
@@ -60,12 +66,14 @@ struct Choice {
     var tint: Color? = nil
     var face: Record? = nil
     var danger = false
+    var off = false
+    var whole = false
     var menu: [Choice]? = nil
     var run: () -> Void = {}
 
     init(
         _ label: String = "", _ icon: String = "", _ checked: Bool? = nil, kind: String = "", tint: Color? = nil, face: Record? = nil,
-        danger: Bool = false, menu: [Choice]? = nil, run: @escaping () -> Void = {}
+        danger: Bool = false, off: Bool = false, whole: Bool = false, menu: [Choice]? = nil, run: @escaping () -> Void = {}
     ) {
         self.label = label
         self.icon = icon
@@ -74,6 +82,8 @@ struct Choice {
         self.tint = tint
         self.face = face
         self.danger = danger
+        self.off = off
+        self.whole = whole
         self.menu = menu
         self.run = run
     }
@@ -97,14 +107,17 @@ struct Choice {
     }
 
     @discardableResult
-    func popup<V: View>(_ at: CGRect, over: Bool = false, @ViewBuilder content: @escaping (MenuLayer) -> V) -> MenuLayer {
-        let layer = MenuLayer(at, over) { AnyView(content($0)) }
+    func popup<V: View>(
+        _ at: CGRect, _ corner: Corner = .topLeft, edge: CGFloat = 8, high: CGFloat? = .infinity, @ViewBuilder content: @escaping (MenuLayer) -> V
+    ) -> MenuLayer {
+        let layer = MenuLayer(at, corner, edge, high) { AnyView(content($0)) }
         open(layer)
         return layer
     }
 
-    func menu(_ at: CGRect, _ items: [Choice]) {
-        if !items.isEmpty { popup(at) { _ in Choices(items: items) } }
+    func menu(_ at: CGRect, _ items: [Choice], _ corner: Corner = .topLeft, high: CGFloat? = nil) {
+        guard !items.isEmpty else { return }
+        popup(at, corner, high: high) { _ in Choices(items: items) }
     }
 
     @discardableResult
@@ -247,12 +260,13 @@ private struct Show: View {
             .accessibilityHidden(true)
             inside
         }
+        .allowsHitTesting(!layer.leaving)
         .onAppear { withAnimation(quint(layer is MenuLayer ? 0.14 : 0.2)) { layer.shown = true } }
     }
 
     @ViewBuilder private var inside: some View {
         if let menu = layer as? MenuLayer {
-            Hang(at: menu.at, over: menu.over) { menu.content(menu) }
+            Hang(at: menu.at, corner: menu.corner, edge: menu.edge, high: menu.high) { menu.content(menu) }
                 .opacity(menu.shown ? 1 : 0)
                 .offset(y: menu.shown || Look.still ? 0 : -4)
         } else if let dialog = layer as? DialogLayer {
@@ -309,19 +323,24 @@ private struct Sheetlike: View {
 
 struct Hang<Content: View>: View {
     let at: CGRect
-    private let over: Bool
+    private let corner: Corner
+    private let edge: CGFloat
+    private let high: CGFloat?
     private let content: Content
 
-    init(at: CGRect, over: Bool = false, @ViewBuilder content: () -> Content) {
+    init(at: CGRect, corner: Corner = .topLeft, edge: CGFloat = 8, high: CGFloat? = .infinity, @ViewBuilder content: () -> Content) {
         self.at = at
-        self.over = over
+        self.corner = corner
+        self.edge = edge
+        self.high = high
         self.content = content()
     }
 
     var body: some View {
         GeometryReader { room in
             let origin = room.frame(in: .global).origin
-            Anchored(at: at.offsetBy(dx: -origin.x, dy: -origin.y), over: over) { content }
+            let whole = room.size.height + room.safeAreaInsets.top + room.safeAreaInsets.bottom
+            Anchored(at: at.offsetBy(dx: -origin.x, dy: -origin.y), corner: corner, edge: edge, most: high ?? min(whole / 2, rem(28.125))) { content }
                 .frame(width: room.size.width, height: room.size.height, alignment: .topLeading)
         }
     }
@@ -329,32 +348,28 @@ struct Hang<Content: View>: View {
 
 struct Anchored: Layout {
     let at: CGRect
-    private let edge = u(8)
-    private let gap: CGFloat = 4
-
-    private let over: Bool
-
-    init(at: CGRect, over: Bool = false) {
-        self.at = at
-        self.over = over
-    }
+    let corner: Corner
+    let edge: CGFloat
+    let most: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize { proposal.replacingUnspecifiedDimensions() }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let gap = s(1)
         let wide = bounds.width
         let high = bounds.height
-        let below = high - at.maxY - gap - edge
-        let above = at.minY - gap - edge
-        let most = max(0, over ? high - 2 * edge : min(max(below, above, high / 2), high - 2 * edge))
+        let room = ProposedViewSize(width: max(0, wide - 2 * edge), height: min(most, max(0, high - 2 * edge)))
         for item in subviews {
-            let size = item.sizeThatFits(ProposedViewSize(width: max(0, wide - 2 * edge), height: most))
-            var left = at.minX + size.width > wide - edge ? at.maxX - size.width : at.minX
-            left = min(max(left, edge), max(edge, wide - edge - size.width))
-            var top = high - edge - size.height
-            if size.height <= below { top = at.maxY + gap } else if size.height <= above { top = at.minY - gap - size.height }
-            top = max(top, edge)
-            item.place(at: CGPoint(x: bounds.minX + left, y: bounds.minY + top), anchor: .topLeading, proposal: ProposedViewSize(size))
+            let size = item.sizeThatFits(room)
+            let under = at.maxY + gap
+            let over = at.minY - gap - size.height
+            let above = corner == .bottomLeft || corner == .free && under + size.height > high - edge && over >= edge
+            let left = corner == .topRight ? at.maxX - size.width : corner == .topCenter ? at.midX - size.width / 2 : at.minX
+            let spot = CGPoint(
+                x: min(max(left, edge), max(edge, wide - edge - size.width)),
+                y: min(max(above ? over : under, edge), max(edge, high - edge - size.height))
+            )
+            item.place(at: CGPoint(x: bounds.minX + spot.x, y: bounds.minY + spot.y), anchor: .topLeading, proposal: ProposedViewSize(size))
         }
     }
 }
@@ -403,7 +418,7 @@ struct Choices: View {
         let widest = items.map { item -> CGFloat in
             if item.kind == "line" { return 0 }
             if item.kind == "heading" { return measure(item.label, Size.XS) }
-            let inside = measure(item.label, Size.SM) + (item.face != nil ? u(20) + s(2) : 0) + (item.kind == "main" ? s(3) + s(2) : 0)
+            let inside = (item.whole ? u(248) : measure(item.label, Size.SM)) + (item.face != nil ? u(20) + s(2) : 0) + (item.kind == "main" ? s(3) + s(2) : 0)
             return lead + inside + (item.menu != nil ? rem(0.75) + s(1) : 0)
         }.max() ?? 0
         return min(max(widest + s(1) * 2 + s(2) * 2 + 2, rem(8)), rem(20))
@@ -422,12 +437,12 @@ struct Choices: View {
     }
 
     private func option(_ item: Choice) -> some View {
-        let color = item.danger ? C.danger : C.popoverText
+        let color = item.off ? C.mutedText : item.danger ? C.danger : C.popoverText
         return HStack(spacing: s(1)) {
             if led { lead(item, color).frame(width: rem(0.75)) }
             HStack(spacing: s(2)) {
                 if let face = item.face { Speaker(face, u(20)) }
-                Txt(item.label, color: color, lines: 1)
+                Txt(item.label, color: color, lines: item.whole ? nil : 1)
                 if item.kind == "main" { MainStar() }
             }
             .wide()
@@ -435,7 +450,7 @@ struct Choices: View {
         }
         .padding(.horizontal, s(2))
         .frame(minHeight: rem(1.625))
-        .press("menu:\(item.label)", label: item.label, active: C.accent, corner: min(8, Round.md), on: item.checked, at: { rect in
+        .press("menu:\(item.label)", label: item.label, enabled: !item.off, active: C.accent, corner: min(8, Round.md), on: item.checked, at: { rect in
             if let menu = item.menu { layers?.menu(rect, menu) } else {
                 layers?.closeMenus()
                 item.run()
@@ -457,7 +472,7 @@ private struct TipBubble: View {
 
     var body: some View {
         let _ = look
-        Hang(at: tip.at) {
+        Hang(at: tip.at, corner: .free) {
             Txt(tip.text, size: Size.XS, color: C.popoverText, lines: 1)
                 .padding(.horizontal, s(2)).padding(.vertical, s(1))
                 .panel(C.popover, C.border, Round.md)

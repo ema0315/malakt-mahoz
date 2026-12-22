@@ -268,7 +268,7 @@ private struct Browser: View {
             Btn(icon: "external-link", fill: .ghost, size: .s, tip: "ブラウザで開く", tag: "browser-external", enabled: browsing.page != nil) {
                 if let url = browsing.page { m.browse(url.absoluteString) }
             }
-            Btn(icon: "ellipsis", fill: .ghost, size: .s, tip: "操作", tag: "browser-menu", enabled: browsing.page != nil, place: { m.layers.menu($0, choices) })
+            Btn(icon: "ellipsis", fill: .ghost, size: .s, tip: "操作", tag: "browser-menu", enabled: browsing.page != nil, place: { m.layers.menu($0, choices, .topRight) })
         }
         .padding(.horizontal, s(2))
         .frame(height: s(9))

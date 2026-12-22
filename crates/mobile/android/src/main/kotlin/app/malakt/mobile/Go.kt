@@ -21,8 +21,8 @@ fun view(m: Mobile, ask: JSONObject, lost: () -> Unit = {}): JSONObject? {
     return shown
 }
 
-fun Mobile.menuOf(at: Rect, of: String, vararg entries: Pair<String, Any?>) {
-    run { layers.menu(at, choices(read(screen("menu", "of" to of, *entries)).rows("items"))) }
+fun Mobile.menuOf(at: Rect, of: String, vararg entries: Pair<String, Any?>, corner: Corner = Corner.TopLeft) {
+    run { layers.menu(at, choices(read(screen("menu", "of" to of, *entries)).rows("items")), corner) }
 }
 
 fun Mobile.choices(rows: List<JSONObject>, set: (JSONObject) -> Unit = {}): List<Choice> = rows.map { row ->

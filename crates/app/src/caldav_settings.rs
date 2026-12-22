@@ -19,7 +19,7 @@ use crate::caldav::{CalDav, Syncer};
 use crate::db::{self, Db};
 use crate::feel;
 use crate::press::button;
-use crate::render::{app_icon, col, px, row};
+use crate::render::{app_icon, col, px, row, NARROW};
 
 const ROW_HEIGHT: Pixels = px(32.);
 const PICK_WIDTH: Pixels = px(220.);
@@ -223,6 +223,11 @@ enum Target {
     New,
     Again,
     Workspace(Id),
+}
+
+struct Spaces {
+    names: Vec<(Workspace, String)>,
+    linked: HashMap<Id, String>,
 }
 
 pub struct CalDavSettings {
@@ -731,31 +736,15 @@ impl CalDavSettings {
             cx.notify();
             return;
         }
-        let chosen: Vec<&str> = found
+        let chosen: Vec<String> = found
             .calendars
             .iter()
             .zip(on)
             .filter(|(_, on)| **on)
-            .map(|(c, _)| c.href.as_str())
+            .map(|(c, _)| c.href.clone())
             .collect();
         let linked = self.db.update(cx, |db, cx| {
-            let store = &mut db.store;
-            let linked = (|| -> malakt_core::Result<usize> {
-                let cals: Vec<Calendar> = store
-                    .caldav_calendars(&account.id)?
-                    .into_iter()
-                    .filter(|c| chosen.contains(&c.href.as_str()))
-                    .collect();
-                if cals.is_empty() {
-                    return Ok(0);
-                }
-                let parent = store.create_workspace(None, &account.label())?;
-                for c in &cals {
-                    let w = store.create_workspace(Some(&parent.id), &c.name)?;
-                    store.link_caldav_calendar(&c.id, Some(&w.id))?;
-                }
-                Ok(cals.len())
-            })();
+            let linked = db.store.place_caldav_calendars(&account, &chosen);
             cx.notify();
             linked
         });
@@ -801,52 +790,8 @@ impl CalDavSettings {
             let result = match &target {
                 Target::None => store.link_caldav_calendar(&calendar.id, None),
                 Target::Workspace(w) => store.link_caldav_calendar(&calendar.id, Some(w)),
-                Target::New | Target::Again => (|| {
-                    let mut parent = None;
-                    for c in store.caldav_calendars(account_id)? {
-                        if let Some(w) = c.workspace_id.as_deref() {
-                            if let Some(p) = store.workspace(w)?.parent_id {
-                                parent = Some(p);
-                                break;
-                            }
-                        }
-                    }
-                    let label = account.label();
-                    if parent.is_none() {
-                        parent = store
-                            .workspaces()?
-                            .into_iter()
-                            .find(|w| w.parent_id.is_none() && w.name == label)
-                            .map(|w| w.id);
-                    }
-                    let parent = match parent {
-                        Some(p) => p,
-                        None => store.create_workspace(None, &label)?.id,
-                    };
-                    let mut reuse = None;
-                    if target == Target::Again {
-                        let mut linked = std::collections::HashSet::new();
-                        for a in store.caldav_accounts()? {
-                            for c in store.caldav_calendars(&a.id)? {
-                                linked.extend(c.workspace_id);
-                            }
-                        }
-                        reuse = store
-                            .workspaces()?
-                            .into_iter()
-                            .find(|w| {
-                                w.parent_id.as_deref() == Some(parent.as_str())
-                                    && w.name == calendar.name
-                                    && !linked.contains(&w.id)
-                            })
-                            .map(|w| w.id);
-                    }
-                    let w = match reuse {
-                        Some(w) => w,
-                        None => store.create_workspace(Some(&parent), &calendar.name)?.id,
-                    };
-                    store.link_caldav_calendar(&calendar.id, Some(&w))
-                })(),
+                Target::New => store.link_caldav_to_own(account, calendar, false),
+                Target::Again => store.link_caldav_to_own(account, calendar, true),
             };
             cx.notify();
             result
@@ -961,20 +906,11 @@ impl CalDavSettings {
 
     fn workspace_names(&self, cx: &App) -> Vec<(Workspace, String)> {
         let workspaces = self.db.read(cx).store.workspaces().unwrap_or_default();
-        let by_id: HashMap<&str, &Workspace> =
-            workspaces.iter().map(|w| (w.id.as_str(), w)).collect();
-        let path = |w: &Workspace| {
-            let mut names = vec![w.name.as_str()];
-            let mut at = w.parent_id.as_deref().and_then(|p| by_id.get(p).copied());
-            while let Some(p) = at {
-                names.push(p.name.as_str());
-                at = p.parent_id.as_deref().and_then(|q| by_id.get(q).copied());
-            }
-            names.reverse();
-            names.join(" / ")
-        };
-        let mut out: Vec<(Workspace, String)> =
-            workspaces.iter().map(|w| (w.clone(), path(w))).collect();
+        let mut paths = view::workspace_paths(&workspaces);
+        let mut out: Vec<(Workspace, String)> = workspaces
+            .iter()
+            .map(|w| (w.clone(), paths.remove(w.id.as_str()).unwrap_or_default()))
+            .collect();
         out.sort_by(|a, b| a.1.cmp(&b.1));
         out
     }
@@ -984,8 +920,8 @@ impl CalDavSettings {
         account: &Account,
         cal: &Calendar,
         ix: usize,
-        names: &[(Workspace, String)],
-        linked: &HashMap<Id, String>,
+        Spaces { names, linked }: &Spaces,
+        slim: bool,
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = cx.theme().clone();
@@ -1015,7 +951,7 @@ impl CalDavSettings {
         let on = cal.workspace_id.is_some();
         let (toggle_account, toggle_cal) = (account.clone(), cal.clone());
         let (account, calendar) = (account.clone(), cal.clone());
-        row()
+        let named = row()
             .h(ROW_HEIGHT)
             .gap_2()
             .pl_6()
@@ -1044,43 +980,54 @@ impl CalDavSettings {
             )
             .when(cal.read_only, |d| {
                 d.child(app_icon("lock").size_4().text_color(theme.muted_foreground))
-            })
-            .when_some(current, |d, current| {
-                d.child(
-                    button(("caldav-link", ix))
-                        .label(current)
-                        .icon(app_icon("chevron-down"))
-                        .outline()
-                        .small()
-                        .w(PICK_WIDTH)
-                        .pop_menu(move |menu, _, _| {
-                            let mut menu = menu;
-                            for (i, (target, name, checked, enabled)) in
-                                choices.iter().cloned().enumerate()
-                            {
-                                if i == 2 {
-                                    menu = menu.separator();
-                                }
-                                let (view, account, calendar) =
-                                    (view.clone(), account.clone(), calendar.clone());
-                                menu = menu.item(
-                                    PopupMenuItem::new(name)
-                                        .checked(checked)
-                                        .disabled(!enabled)
-                                        .on_click(move |_, _, cx| {
-                                            let _ = view.update(cx, |this, cx| {
-                                                this.link(&account, &calendar, target.clone(), cx)
-                                            });
-                                        }),
-                                );
-                            }
-                            menu
+            });
+        let Some(current) = current else {
+            return named;
+        };
+        let pick = button(("caldav-link", ix))
+            .label(current)
+            .icon(app_icon("chevron-down"))
+            .outline()
+            .small();
+        let pick = if slim {
+            pick.w_full()
+        } else {
+            pick.w(PICK_WIDTH)
+        }
+        .pop_menu(move |menu, _, _| {
+            let mut menu = menu;
+            for (i, (target, name, checked, enabled)) in choices.iter().cloned().enumerate() {
+                if i == 2 {
+                    menu = menu.separator();
+                }
+                let (view, account, calendar) = (view.clone(), account.clone(), calendar.clone());
+                menu = menu.item(
+                    PopupMenuItem::new(name)
+                        .checked(checked)
+                        .disabled(!enabled)
+                        .on_click(move |_, _, cx| {
+                            let _ = view.update(cx, |this, cx| {
+                                this.link(&account, &calendar, target.clone(), cx)
+                            });
                         }),
-                )
-            })
+                );
+            }
+            menu
+        });
+        if slim {
+            col().child(named).child(div().pl_12().pb_1().child(pick))
+        } else {
+            named.child(pick)
+        }
     }
 
-    fn account_header(&self, account: &Account, ix: usize, cx: &mut Context<Self>) -> Div {
+    fn account_header(
+        &self,
+        account: &Account,
+        ix: usize,
+        slim: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let theme = cx.theme().clone();
         let state = self.syncer.read(cx).state(&account.id);
         let synced = self
@@ -1092,33 +1039,24 @@ impl CalDavSettings {
             .iter()
             .filter_map(|c| c.synced_at)
             .max();
-        let status: AnyElement = if state.syncing {
-            div()
-                .text_sm()
-                .text_color(theme.muted_foreground)
-                .child("同期中…")
-                .into_any_element()
-        } else if let Some(error) = state.error.clone() {
-            div()
-                .id(("caldav-error", ix))
-                .child(app_icon("cloud-alert").size_4().text_color(theme.danger))
-                .tooltip(move |window, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new(error.clone()).build(window, cx)
-                })
-                .test_support()
-                .into_any_element()
-        } else if let Some(at) = synced {
-            div()
-                .text_sm()
-                .text_color(theme.muted_foreground)
-                .child(format!("{} に同期", view::format_datetime(at)))
-                .into_any_element()
+        let error = state.error.clone().filter(|_| !state.syncing);
+        let said = if state.syncing {
+            Some("同期中…".to_owned())
+        } else if error.is_some() {
+            None
         } else {
-            div().into_any_element()
+            synced.map(|at| format!("{} に同期", view::format_datetime(at)))
         };
+        let said = said.map(|text| {
+            div()
+                .text_sm()
+                .text_color(theme.muted_foreground)
+                .child(text)
+        });
+        let (beside, under) = if slim { (None, said) } else { (said, None) };
         let (sync_account, remove_id) = (account.clone(), account.id.clone());
         let label = account.label();
-        row()
+        let named = row()
             .h(ROW_HEIGHT)
             .gap_2()
             .child(
@@ -1142,7 +1080,16 @@ impl CalDavSettings {
                     .child(account.label())
                     .test_support(),
             )
-            .child(status)
+            .children(error.map(|error| {
+                div()
+                    .id(("caldav-error", ix))
+                    .child(app_icon("cloud-alert").size_4().text_color(theme.danger))
+                    .tooltip(move |window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(error.clone()).build(window, cx)
+                    })
+                    .test_support()
+            }))
+            .children(beside)
             .child(feel::gloss(
                 icon_button("caldav-sync", "refresh-cw", "今すぐ同期")
                     .xsmall()
@@ -1158,7 +1105,10 @@ impl CalDavSettings {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.ask_remove(Removing::Account(remove_id.clone(), label.clone()), cx)
                     })),
-            )
+            );
+        col()
+            .child(named)
+            .children(under.map(|said| said.pl_6().pb_1()))
     }
 
     fn reminders_row(&self, cx: &mut Context<Self>) -> Div {
@@ -1614,24 +1564,27 @@ impl CalDavSettings {
 }
 
 impl Render for CalDavSettings {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
+        let slim = window.viewport_size().width < NARROW;
         let accounts = self.accounts(cx);
-        let names = self.workspace_names(cx);
-        let linked: HashMap<Id, String> = accounts
-            .iter()
-            .flat_map(|(_, cals)| cals.iter())
-            .filter_map(|c| Some((c.workspace_id.clone()?, c.name.clone())))
-            .collect();
+        let spaces = Spaces {
+            names: self.workspace_names(cx),
+            linked: accounts
+                .iter()
+                .flat_map(|(_, cals)| cals.iter())
+                .filter_map(|c| Some((c.workspace_id.clone()?, c.name.clone())))
+                .collect(),
+        };
         let mut list = col().w_full().gap_1().child(self.devices.clone());
         if crate::reminders::is_app(cx) && crate::reminders::enabled(cx) {
             list = list.child(self.reminders_row(cx));
         }
         let mut cal_ix = 0;
         for (ix, (account, cals)) in accounts.iter().enumerate() {
-            list = list.child(self.account_header(account, ix, cx));
+            list = list.child(self.account_header(account, ix, slim, cx));
             for cal in cals {
-                list = list.child(self.calendar_row(account, cal, cal_ix, &names, &linked, cx));
+                list = list.child(self.calendar_row(account, cal, cal_ix, &spaces, slim, cx));
                 cal_ix += 1;
             }
         }

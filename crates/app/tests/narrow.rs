@@ -8,7 +8,9 @@ use gpui_kit::{
     px, size, AnyWindowHandle, ElementId, Entity, Pixels, Size, TestAppContext, Window,
 };
 use malakt_ai::keys::MemoryKeys;
+use malakt_core::access::{self, KeyPatch};
 use malakt_core::artifact::Kind;
+use malakt_core::caldav::Found;
 use malakt_core::{Store, TaskDraft};
 use malakt_mahoz::state::CustomizeSection;
 use malakt_mahoz::{ai::KeyState, AiConfig, MainView};
@@ -293,4 +295,140 @@ fn phone_wide_keys_and_ports_stay_inside_their_cards(cx: &mut TestAppContext) {
             assert!(bounds.right() <= px(361.), "{id} {bounds:?}");
         });
     }
+}
+
+fn scroll_settings(cx: &mut TestAppContext, view: &Entity<MainView>, by: f32) {
+    cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.appearance_scroll.scroll_by(px(by));
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn phone_wide_access_keys_wrap_instead_of_cutting_the_text(cx: &mut TestAppContext) {
+    let (window, view, _) = start(cx);
+    let days: [Vec<(u32, u32)>; 7] = std::array::from_fn(|day| match day {
+        0..=4 => vec![(9 * 60, 12 * 60), (13 * 60, 18 * 60)],
+        _ => Vec::new(),
+    });
+    write_in(cx, &view, |s| {
+        let key = s
+            .issue_access_key("吾輩は猫である。名前はまだ無い。", false, false)?
+            .key;
+        s.update_access_key(
+            &key.id,
+            &KeyPatch {
+                expires: Some(Some("2041-04-09".into())),
+                windows: Some(access::windows_of(&days)),
+                ..Default::default()
+            },
+        )
+    })
+    .unwrap();
+    open_section(cx, window, &view, CustomizeSection::AccessKeys);
+    let row = |window: &Window| window.find(("access-key", 0usize)).bounds();
+    ui(cx, window, |window, _| {
+        assert!(row(window).size.height > px(100.), "{:?}", row(window));
+        assert_eq!(
+            outside(window, "appearance-scroll", 108., 361.),
+            Vec::<String>::new()
+        );
+    });
+
+    click(cx, window, ("access-key", 0usize));
+    for (id, menu) in [
+        ("access-key-name", false),
+        ("access-entry-starts", false),
+        ("access-entry-expiry-menu", false),
+        ("access-key-rotate", true),
+        ("access-key-revoke", true),
+    ] {
+        for _ in 0..20 {
+            let mut near = false;
+            ui(cx, window, |window, _| {
+                assert_eq!(
+                    outside(window, "appearance-scroll", 108., 361.),
+                    Vec::<String>::new()
+                );
+                near = window
+                    .try_find(id)
+                    .is_some_and(|e| e.visible() && e.bounds().bottom() < px(740.));
+            });
+            if near {
+                break;
+            }
+            scroll_settings(cx, &view, 100.);
+        }
+        assert!(found(cx, window, id), "{id}");
+        if menu {
+            click(cx, window, id);
+            ui(cx, window, |window, _| {
+                let menu = window.find("popup-menu").bounds();
+                assert!(menu.left() >= px(0.), "{id} {menu:?}");
+                assert!(menu.right() <= px(390.), "{id} {menu:?}");
+                assert!(menu.bottom() <= px(844.), "{id} {menu:?}");
+            });
+            press(cx, window, "escape");
+        }
+    }
+
+    let (window, view) = open(cx, wide());
+    open_section(cx, window, &view, CustomizeSection::AccessKeys);
+    ui(cx, window, |window, _| {
+        assert!(row(window).size.height < px(100.), "{:?}", row(window));
+    });
+}
+
+#[gpui_kit::test]
+fn phone_wide_calendars_show_the_workspace_under_the_name(cx: &mut TestAppContext) {
+    let (window, view, _) = start(cx);
+    write_in(cx, &view, |s| {
+        let ws = s
+            .create_workspace(None, "名前はまだ無い。どこで生れたか")?
+            .id;
+        let account = s.add_caldav_account(
+            "https://q7xk2mvp.example/dav/",
+            "u4hz9kqe",
+            "",
+            &[],
+            &[Found {
+                href: "/dav/r8vn2wtc/".into(),
+                name: "吾輩は猫である。名前はまだ無い。".into(),
+                read_only: true,
+            }],
+        )?;
+        let calendar = s.caldav_calendars(&account.id)?.remove(0);
+        s.link_caldav_calendar(&calendar.id, Some(&ws))
+    })
+    .unwrap();
+    open_section(cx, window, &view, CustomizeSection::Sync);
+    let parts = |window: &Window| {
+        (
+            window.find(("caldav-calendar", 0usize)).bounds(),
+            window.find(("caldav-link", 0usize)).bounds(),
+        )
+    };
+    ui(cx, window, |window, _| {
+        let (name, link) = parts(window);
+        assert!(name.bottom() <= link.top(), "{name:?} {link:?}");
+        assert!(
+            (name.left() - link.left()).abs() < px(8.),
+            "{name:?} {link:?}"
+        );
+        assert_eq!(
+            outside(window, "appearance-scroll", 108., 361.),
+            Vec::<String>::new()
+        );
+    });
+
+    let (window, view) = open(cx, wide());
+    open_section(cx, window, &view, CustomizeSection::Sync);
+    ui(cx, window, |window, _| {
+        let (name, link) = parts(window);
+        assert!(name.right() <= link.left(), "{name:?} {link:?}");
+        assert!((name.center().y - link.center().y).abs() < px(1.));
+    });
 }

@@ -5,7 +5,7 @@ extension Mobile {
     func setMenu(_ at: CGRect, _ rows: [Record], _ set: @escaping (Record) -> Void) { layers.menu(at, choices(rows, set)) }
 
     func pickDate(_ at: CGRect, _ id: String, _ field: String, _ value: String) {
-        layers.popup(at, over: true) { [self] layer in
+        layers.popup(at, edge: u(8)) { [self] layer in
             DatePopover(m: self, value: value, about: ["task": id, "field": field]) { [self] next in
                 act("date", ["id": id, "field": field, "value": next])
                 if next.isEmpty { layers.close(layer) }
@@ -14,7 +14,7 @@ extension Mobile {
     }
 
     func pickDate(_ at: CGRect, _ value: String, _ about: Record = [:], change: @escaping (String) -> Void) {
-        layers.popup(at, over: true) { [self] layer in
+        layers.popup(at, edge: u(8)) { [self] layer in
             DatePopover(m: self, value: value, about: about) { [self] next in
                 change(next)
                 if next.isEmpty { layers.close(layer) }
@@ -23,7 +23,7 @@ extension Mobile {
     }
 
     func pickEstimate(_ at: CGRect, _ id: String, _ value: String) {
-        layers.popup(at) { [self] layer in EstimatePopover(m: self, layer: layer, id: id, value: value) }
+        layers.popup(at, edge: u(8)) { [self] layer in EstimatePopover(m: self, layer: layer, id: id, value: value) }
     }
 
     func spaceIcon(_ id: String) {
@@ -733,19 +733,21 @@ extension Opener where Front == EmptyView {
 struct DateField: View {
     private let value: String
     private let tag: String
+    private let none: String
     private let open: (CGRect) -> Void
     @Environment(\.look) private var look
     @Environment(\.ink) private var ink
 
-    init(_ value: String, _ tag: String, open: @escaping (CGRect) -> Void) {
+    init(_ value: String, _ tag: String, none: String = "未設定", open: @escaping (CGRect) -> Void) {
         self.value = value
         self.tag = tag
+        self.none = none
         self.open = open
     }
 
     var body: some View {
         let _ = look
-        Txt(value.isEmpty ? "未設定" : value.replacingOccurrences(of: "-", with: "/"), color: value.isEmpty ? C.mutedText : ink ?? C.foreground, lines: 1)
+        Txt(value.isEmpty ? none : value.replacingOccurrences(of: "-", with: "/"), color: value.isEmpty ? C.mutedText : ink ?? C.foreground, lines: 1)
             .padding(.horizontal, s(2))
             .frame(minHeight: s(6))
             .press(tag, active: C.pressed, corner: Round.md, at: open)

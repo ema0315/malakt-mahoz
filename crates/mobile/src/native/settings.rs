@@ -1,5 +1,6 @@
 use super::{invalid, option, Form, Result, Store, Values};
 use malakt_core::{
+    appearance::{fonts_text, parse_fonts, tidy_fonts, STOCK_FONT},
     done_notice::{DoneNotices, When},
     download, lock,
     prefs::{NewAssignee, NewDue, StatsPref, TaskPref, WorkspacePref},
@@ -20,11 +21,12 @@ const FLAGS: &[(&str, &str, bool)] = &[
     ("AiCatchBrowser", "catch.browser", false),
     ("Download1", "mobile.download.ask", true),
 ];
+pub(crate) const STOCK_MONO: &str = "JetBrainsMono Nerd Font Mono";
+const MONO: &str = "font.mono";
+
 const TEXT: &[(&str, &str)] = &[
     ("AppName", "app.name"),
     ("AppIcon", "app.icon"),
-    ("Font", "font.family"),
-    ("MonoFont", "font.mono"),
     ("AiCoordinator", "mobile.ai.coordinator"),
     ("AiWatchInstruction", "ai.watch.instruction"),
     ("AiWatchMinutes", "ai.watch.minutes"),
@@ -32,13 +34,30 @@ const TEXT: &[(&str, &str)] = &[
     ("AiShell", "mobile.ai.shell"),
     ("AiUsageShell", "mobile.ai.usage_shell"),
 ];
+pub(crate) fn mono_fonts(s: &Store) -> Result<Vec<String>> {
+    Ok(match s.setting(MONO)? {
+        Some(saved) if !saved.starts_with('[') => tidy_fonts(&[saved]),
+        saved => parse_fonts(&saved.unwrap_or_default()),
+    })
+}
+
 pub(super) fn fields(s: &Store, f: &mut Form) -> Result<()> {
+    for (id, fonts, stock) in [
+        ("Font", s.fonts()?, STOCK_FONT),
+        ("MonoFont", mono_fonts(s)?, STOCK_MONO),
+    ] {
+        f.add(
+            id,
+            fonts_text(&fonts, stock).unwrap_or_default(),
+            "font",
+            vec![],
+        );
+    }
     for &(id, key, default) in FLAGS {
         f.flag(id, s.setting(key)?.map_or(default, |v| v == "1"));
     }
     for &(id, key) in TEXT {
         let input = match id {
-            "MonoFont" | "Font" => "font",
             "AiCoordinator" => "model",
             "AiWatchMinutes" => "number",
             "AppIcon" => "icon",
@@ -188,6 +207,13 @@ pub(super) fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
             }
             s.set_setting(key, super::optional(v[id].trim()).as_deref())?;
         }
+    }
+    if changed("Font") {
+        s.set_fonts(&parse_fonts(&v["Font"]))?;
+    }
+    if changed("MonoFont") {
+        let fonts = fonts_text(&parse_fonts(&v["MonoFont"]), STOCK_MONO);
+        s.set_setting(MONO, fonts.as_deref())?;
     }
     if changed("AppNameShown") {
         s.set_setting("app.name_hidden", (!on("AppNameShown")?).then_some("1"))?;

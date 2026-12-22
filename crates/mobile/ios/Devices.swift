@@ -23,7 +23,7 @@ struct Devices<Label: View>: View {
         VStack(alignment: .leading, spacing: s(2)) {
             Split(below: s(1)) { label() } control: {
                 Plain(parts.first { $0.0 == sync.part }?.1 ?? "", tag: "peer-scope", tip: "同期する範囲", enabled: idle, more: true, soft: true) { rect in
-                    m.layers.menu(rect, parts.map { part in Choice(part.1, "", part.0 == sync.part) { sync.part = part.0 } })
+                    m.layers.menu(rect, parts.map { part in Choice(part.1, "", part.0 == sync.part) { sync.part = part.0 } }, .topRight)
                 }
             }
             if idle { connect } else if !sync.addresses.isEmpty { places } else if sync.phase == "照合コードの確認" { compare } else if sync.phase == "受信内容の確認" { check } else { waiting }

@@ -134,4 +134,34 @@ mod tests {
             assert!(save(&mut s, "bot", bot, &values).is_err());
         }
     }
+
+    #[test]
+    fn a_bot_keeps_its_own_agent_until_another_one_is_picked() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Store::open(dir.path().join("q7xk2mvp")).unwrap();
+        let bot = "k3vn8rtc";
+        let own = "acp://local/h3nd8wzr/y9fz3wqd";
+        let other = "acp://local/p2wd7ksn/z3r8wq";
+        s.set_setting(&key("bot", bot), Some(own)).unwrap();
+        let routed = |selected: &str, model: &str| {
+            let mut v = Values::from([
+                ("endpoint".into(), own.to_owned()),
+                (FIELD.into(), selected.to_owned()),
+                ("model".into(), model.to_owned()),
+                ("profileModel".into(), "k4pz".to_owned()),
+            ]);
+            let pinned = route(&s, bot, &mut v).unwrap();
+            (pinned, v["endpoint"].clone(), v["model"].clone())
+        };
+        assert_eq!(routed(PROFILE, "k4pz"), (true, own.into(), "k4pz".into()));
+        assert_eq!(routed(own, "k4pz"), (false, own.into(), "k4pz".into()));
+        assert_eq!(
+            routed(other, "k4pz"),
+            (true, other.into(), "default".into())
+        );
+        assert_eq!(
+            routed(other, "z3r8wq"),
+            (true, other.into(), "z3r8wq".into())
+        );
+    }
 }

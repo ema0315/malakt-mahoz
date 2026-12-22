@@ -42,7 +42,8 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         [
             ("profile", begin), ("tasks", fill), ("drafts", drafts), ("pages", pages), ("detail", detail), ("quote", quote), ("notices", notices),
             ("artifacts", artifacts), ("terminal", terminal), ("browser", browser), ("clocks", clocks), ("chat", chat), ("checks", checks), ("incoming", incoming),
-            ("settings", settings), ("look", look), ("sync", sync), ("calendar", calendar), ("keys", keys), ("tabs", tabs), ("dark", dark),
+            ("settings", settings), ("look", look), ("fonts", fonts), ("access", access), ("sync", sync), ("calendar", calendar),
+            ("calendars", calendars), ("keys", keys), ("tabs", tabs), ("dark", dark),
             ("lock", lock), ("profiles", profiles), ("accounts", accounts), ("tools", tools), ("tickets", tickets), ("background", background),
         ]
     }
@@ -343,7 +344,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await enter("list-search", "生れた")
         await wait("typed search") { m.window.query(space).text("q") == "生れた" && typed("list-search") == "生れた" }
         await seek("task:" + part)
-        await wait("search") { button("task:" + task) == nil }
+        await wait("search") { !shows("task:" + task) }
         await enter("list-search", "")
         await seek("task:" + task)
         await tap("統計")
@@ -411,7 +412,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("add-artifact")
         await tap("menu:Markdown")
         await enter("artifact-title", first)
-        await tap("閉じる")
+        await tap("dialog-close")
         await wait("closed editor") { field("artifact-title") == nil }
         guard let made = try await m.read(screen("artifacts")).rows("rows").first?.selfID else { throw Failure("artifact") }
         await seek("artifact:" + made)
@@ -601,6 +602,58 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         try await m.load()
     }
 
+    private func fonts() async throws {
+        let (stock, mono) = (try await setting("Font").text("stock"), try await setting("MonoFont").text("stock"))
+        func kept() async -> [String] { (try? await setting("Font").strings("fonts")) ?? [] }
+        m.settings("Look")
+        await tap("font:Font")
+        await enter("フォントを検索", mono)
+        await tap("font:" + mono)
+        await wait("second font") { await kept() == [stock, mono] }
+        let grip = views(window).compactMap { $0 as? GripView }.last { $0.accessibilityIdentifier == "font-grip:1" }
+        for done in [false, true] { grip?.slide(-10, done) }
+        await wait("first font") { await kept() == [mono, stock] && Look.face(12).fontName.hasPrefix("JetBrainsMono") }
+        await capture("fonts")
+        await tap("font-remove:0")
+        await wait("standard font") { (try? await setting("Font").flag("changed")) == false && Look.face(12).fontName.hasPrefix("LINESeedJP") }
+    }
+
+    private func access() async throws {
+        func kept(_ kind: String) async -> [Record] { ((try? await m.send(native("access", ["command": "list"]))) ?? [:]).rows(kind) }
+        m.settings("AccessKeys")
+        await tap("key-add")
+        await enter("key-name-input", "x4jm8w", done: true)
+        await wait("name of the key") { await kept("keys").first?.text("name") == "x4jm8w" }
+        await tap("key-hours:weekdays")
+        await wait("hours of the key") { await kept("keys").first?.text("hours") == "weekdays" }
+        await tap("key-from:all")
+        await tap("menu:10:00")
+        await wait("start of the hours") { await kept("keys").first?.grid("days").filter { $0.first?.int("from") == 600 }.count == 5 }
+        await tap("key-presets")
+        await tap("menu:7 日")
+        let week = today(daysAhead(7))
+        await wait("expiry of the key") { await kept("keys").first?.text("expires").hasPrefix(week) == true }
+        await capture("key")
+        await tap("key-hours:per_day")
+        await tap("key-day:6")
+        await wait("hours of each day") { await kept("keys").first?.grid("days").filter { !$0.isEmpty }.count == 6 }
+        await capture("key-days")
+        await tap("key-back")
+        guard let key = await kept("keys").first?.selfID else { throw Failure("key") }
+        await tap("key:" + key)
+        await tap("key-revoke")
+        await tap("menu:このキーを失効させる（元に戻せません）")
+        await wait("revoked key") { await kept("keys").isEmpty && shows("key-add") }
+        await rest()
+        let rules = await kept("rules").map(\.selfID)
+        m.settings("McpConnection")
+        await tap("keyless-add")
+        await tap("key-read:true")
+        await wait("new rule") { await kept("rules").contains { !rules.contains($0.selfID) && $0.flag("read_only") } }
+        await tap("keyless-remove")
+        await wait("removed rule") { await kept("rules").map(\.selfID) == rules }
+    }
+
     private func sync() async throws {
         m.settings("Sync")
         await tap("peer-listen")
@@ -626,6 +679,31 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("calendar-in")
         await tap("calendar-read")
         await wait("same event and task") { button("calendar-read") != nil && button("calendar-all") == nil }
+    }
+
+    private func calendars() async throws {
+        func kept(_ name: String) async -> Record {
+            let accounts = ((try? await m.send(native("caldav", ["command": "list"]))) ?? [:]).rows("accounts")
+            return accounts.flatMap { $0.rows("calendars") }.first { $0.text("name") == name } ?? [:]
+        }
+        let places: [Record] = [("c7ge82", false), ("k3vw9r", true)].map { ["href": "/\($0.0)/", "name": $0.0, "read": $0.1] }
+        let found: Record = ["base": "https://az5pk3.example/dav/", "user": "h4n8wq", "addresses": [String](), "calendars": places]
+        let values: Record = ["found": line(found), "chosen": line(["/c7ge82/"]), "name": "t8mz4q"]
+        let account = try await m.send(native("caldav", ["command": "add", "values": values])).text("added")
+        let (id, own, other) = (await kept("c7ge82").selfID, await kept("c7ge82").text("workspace"), await kept("k3vw9r").text("workspace"))
+        check(!own.isEmpty && other.isEmpty, "workspace of the calendar")
+        m.settings("Sync")
+        await tap("caldav-on:" + id)
+        await wait("calendar without a workspace") { await kept("c7ge82").text("workspace").isEmpty && button("caldav-link:" + id) == nil }
+        await tap("caldav-on:" + id)
+        await wait("same workspace again") { await kept("c7ge82").text("workspace") == own && shows("caldav-link:" + id) }
+        await capture("caldav")
+        await tap("caldav-link:" + id)
+        await tap("menu:新しいワークスペース")
+        await wait("new workspace of the calendar") { ![own, ""].contains(await kept("c7ge82").text("workspace")) }
+        await tap("caldav-remove:" + account)
+        await tap("confirm")
+        await wait("removed account") { await kept("c7ge82").isEmpty }
     }
 
     private func keys() async throws {
@@ -697,18 +775,64 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.window.go(Place("list", space))
         await tap("task:" + task)
         await enter("composer", "k92cvb")
+        let (shut, open) = (try await issue(false), try await issue(true))
+        let idle = try await m.send(native("mcp", ["command": "status"]))
+        let server = try await m.send(native("mcp", ["command": "start", "port": 39217, "epoch": idle["epoch"]])).text("url")
         m.verified(true)
         m.lock()
         await wait("locked") { m.locked && m.layers.stack.isEmpty && shows("unlock") }
         check(button("メニュー") == nil && button("detail-close") == nil && field("composer") == nil, "content behind the lock")
         check(Mobile().locked, "lock of the next start")
         await capture("lock")
+        check(await !answers(server, shut), "key kept out while locked")
+        check(await answers(server, open), "key allowed while locked")
         m.verified()
         await wait("unlocked") { !m.locked && m.window.task == task && typed("composer") == "k92cvb" }
         m.verified(false)
         check(!m.lockEnabled, "lock turned off")
+        check(await answers(server, shut), "key after the lock")
+        Rust.stopHttp()
+        for key in [shut, open] { _ = try await m.send(native("access", ["command": "revoke", "id": key.selfID])) }
         await enter("composer", "")
         await tap("detail-close")
+    }
+
+    private func issue(_ held: Bool) async throws -> Record {
+        let made = try await m.send(native("access", ["command": "issue"]))
+        let id = made.text("made")
+        _ = try await m.send(native("access", ["command": "while_locked", "id": id, "values": ["value": String(held)]]))
+        return ["id": id, "secret": made.text("secret")]
+    }
+
+    private func answers(_ place: String, _ key: Record) async -> Bool {
+        guard let url = URL(string: place), let host = url.host, let port = url.port else { return false }
+        let body = #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_tasks","arguments":{}}}"#
+        let head = [
+            "POST \(url.path) HTTP/1.1", "Host: \(host):\(port)", "Authorization: Bearer \(key.text("secret"))", "Content-Type: application/json",
+            "Accept: application/json, text/event-stream", "Content-Length: \(body.utf8.count)", "Connection: close",
+        ].joined(separator: "\r\n")
+        let sent = Array((head + "\r\n\r\n" + body).utf8)
+        return await Task.detached {
+            var input: InputStream?
+            var output: OutputStream?
+            Stream.getStreamsToHost(withName: host, port: port, inputStream: &input, outputStream: &output)
+            guard let input, let output else { return false }
+            input.open()
+            output.open()
+            defer {
+                input.close()
+                output.close()
+            }
+            _ = output.write(sent, maxLength: sent.count)
+            var reply = Data()
+            var part = [UInt8](repeating: 0, count: 65536)
+            while true {
+                let count = input.read(&part, maxLength: part.count)
+                if count <= 0 { break }
+                reply.append(contentsOf: part[..<count])
+            }
+            return String(decoding: reply, as: UTF8.self).contains("\"isError\":false")
+        }.value
     }
 
     private func profiles() async throws {

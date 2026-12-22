@@ -4105,7 +4105,8 @@
             "type": "string"
           },
           "text": {
-            "type": "string"
+            "type": "string",
+            "description": "同じ CLI の会話では共有済みの経緯を繰り返さず、新しい指示や変更点だけを送る。"
           },
           "enter": {
             "type": "boolean"
@@ -4136,7 +4137,7 @@
           },
           "lines": {
             "type": "integer",
-            "description": "screen に返す行数。スクロールで流れた行も後ろから数える。標準 200"
+            "description": "screen に返す末尾の行数（標準 200）。前の画面から screen_scroll 行流れた後の先頭 screen_skip 行は同じなので省く。lines を指定すると重複も含めて読み直せる。"
           }
         },
         "required": [

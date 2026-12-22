@@ -156,7 +156,7 @@ private struct HeaderBar: View {
             title
             HStack(spacing: s(1)) {
                 Btn(icon: themes.first { $0.0 == theme }?.2 ?? "monitor", fill: .ghost, size: .s, tip: "配色", place: { rect in
-                    m.layers.menu(rect, themes.map { id, name, icon in Choice(name, icon, theme == id) { m.act("theme", ["value": id]) } })
+                    m.layers.menu(rect, themes.map { id, name, icon in Choice(name, icon, theme == id) { m.act("theme", ["value": id]) } }, .topRight)
                 })
                 Btn(icon: "columns-2", fill: .ghost, size: .s, tip: "タブを追加", place: { m.pickPane($0) })
                 Btn(icon: "bot", fill: .ghost, size: .s, tip: "bots", busy: busy) { m.toggleBot() }
@@ -168,7 +168,7 @@ private struct HeaderBar: View {
         }
         .padding(.horizontal, s(2))
         .frame(height: HEADER - 1)
-        .background(Touch(tag: "header", hold: { m.headerMenu(CGRect(x: $0.minX, y: $0.minY, width: 0, height: $0.height)) }) { _ in })
+        .background(Touch(tag: "header", hold: { m.headerMenu($0) }) { _ in })
         .bottomLine()
         .background(glass(C.background).ignoresSafeArea(edges: .top))
     }
@@ -268,7 +268,7 @@ private struct TabLabel: View {
         .ink(on ? C.accentText : C.mutedText)
         .padding(.leading, s(3)).padding(.trailing, s(1))
         .frame(height: rem(2.2))
-        .press("tab:\(index)", base: on ? C.accent : .clear, active: C.accent, on: on, hold: { m.layers.menu($0, menu()) }) { m.select(index) }
+        .press("tab:\(index)", base: on ? C.accent : .clear, active: C.accent, on: on, hold: { m.layers.menu($0, menu(), .free) }) { m.select(index) }
     }
 
     private func menu() -> [Choice] {

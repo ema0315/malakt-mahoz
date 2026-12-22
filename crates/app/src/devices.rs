@@ -507,6 +507,10 @@ mod tests {
     use super::{
         AppContext, Devices, Duration, Event, Pair, Selection, Stage, TestAppContext, WindowOptions,
     };
+    use gpui_kit::{
+        test::{TestEventExt, TestQueryExt, TestWindowExt},
+        MouseButton,
+    };
     use malakt_core::Store;
 
     #[gpui_kit::test]
@@ -566,5 +570,101 @@ mod tests {
             }
         }
         panic!()
+    }
+
+    #[gpui_kit::test]
+    fn only_the_chosen_scope_is_marked_to_sync(cx: &mut TestAppContext) {
+        cx.update(|cx| crate::init(Store::open_in_memory().unwrap(), cx));
+        let (window, screen) = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| Devices::new(window, cx))
+            })
+            .unwrap()
+        });
+        let mut marked = |choose: Option<Selection>| {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.click("peer-scope", cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+            let checked = cx
+                .update_window(window, |_, window, cx| {
+                    window.render_frame(cx);
+                    let checked = Selection::ALL
+                        .map(|scope| window.find_by_label(scope.label()).checked() == Some(true));
+                    if let Some(scope) = choose {
+                        let center = window.find_by_label(scope.label()).bounds().center();
+                        window.pointer_move(center, None, cx);
+                        window.pointer_down(center, MouseButton::Left, cx);
+                        window.pointer_up(center, MouseButton::Left, cx);
+                    }
+                    checked
+                })
+                .unwrap();
+            cx.run_until_parked();
+            checked
+        };
+        assert_eq!(
+            marked(Some(Selection::Bots)),
+            [true, false, false, false, false]
+        );
+        assert_eq!(marked(None), [false, true, false, false, false]);
+        cx.update(|cx| assert!(screen.read(cx).scope == Selection::Bots));
+    }
+
+    #[gpui_kit::test]
+    fn names_changed_on_both_devices_are_chosen_on_screen_before_applying(cx: &mut TestAppContext) {
+        cx.update(|cx| crate::init(Store::open_in_memory().unwrap(), cx));
+        let (window, screen) = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| Devices::new(window, cx))
+            })
+            .unwrap()
+        });
+        let mut phone = Store::open_in_memory().unwrap();
+        let first = phone.create_workspace(None, "h5cnp6").unwrap().id;
+        let second = phone.create_workspace(None, "w2rk9d").unwrap().id;
+        let db = cx.update(|cx| crate::db::shared(cx));
+        db.update(cx, |db, _| {
+            let shared = db.store.peer_packet(Selection::Tasks).unwrap();
+            shared
+                .review(phone.peer_packet(Selection::Tasks).unwrap())
+                .unwrap()
+                .apply(&mut db.store, &[])
+                .unwrap();
+            db.store.rename_workspace(&first, "j4tq8m").unwrap();
+            db.store.rename_workspace(&second, "n6vb3x").unwrap();
+        });
+        phone.rename_workspace(&first, "z8fd5s").unwrap();
+        phone.rename_workspace(&second, "c3ym7g").unwrap();
+        let mine = db.update(cx, |db, _| db.store.peer_packet(Selection::Tasks).unwrap());
+        let review = mine
+            .review(phone.peer_packet(Selection::Tasks).unwrap())
+            .unwrap();
+        let changed: Vec<String> = review.changes().iter().map(|c| c.after.clone()).collect();
+        screen.update(cx, |screen, cx| {
+            screen.stage = Stage::Check(review, vec![None; 2]);
+            cx.notify();
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(("peer-choice", 1usize), cx);
+            window.render_frame(cx);
+            window.click(("peer-choice", 2usize), cx);
+            window.render_frame(cx);
+            window.click("peer-apply", cx);
+        })
+        .unwrap();
+        let name = |cx: &mut TestAppContext, id: &str| {
+            db.update(cx, |db, _| db.store.workspace(id).unwrap().name)
+        };
+        let (taken, kept) = if changed[0] == "z8fd5s" {
+            ((&first, "z8fd5s"), (&second, "n6vb3x"))
+        } else {
+            ((&second, "c3ym7g"), (&first, "j4tq8m"))
+        };
+        assert_eq!(name(cx, taken.0), taken.1);
+        assert_eq!(name(cx, kept.0), kept.1);
     }
 }

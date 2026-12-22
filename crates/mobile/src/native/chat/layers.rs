@@ -8,6 +8,8 @@ use malakt_core::{
 };
 use serde_json::{json, Value};
 
+const DRAWING_PX: u32 = 2048;
+
 fn wallpaper(name: &str) -> Option<&'static [u8]> {
     Some(match name {
         "sky" => include_bytes!("../../../../app/assets/scenes/sky-light.jpg"),
@@ -81,7 +83,10 @@ fn drawn(s: &Store, bot: &AiBot, scene: &Scene, at: usize, layer: &Layer) -> Opt
             })
         }
         Layer::Paint(Backdrop::Image(name), _) => {
-            let data = s.custom_icon(name).ok()??;
+            let mut data = s.custom_icon(name).ok()??;
+            if malakt_core::icon::is_svg(&data) {
+                data = malakt_ai::picture::shrink_to(&data, DRAWING_PX).ok()?;
+            }
             json!({
                 "kind":"image","bitmap":base64::engine::general_purpose::STANDARD.encode(data),
                 "alpha":tuning.alpha.unwrap_or(1.),"veil":tuning.veil.unwrap_or(power.veil),
@@ -146,4 +151,26 @@ pub(super) fn render(s: &Store, bot: &AiBot) -> Value {
             "blur":shadow.blur.unwrap_or(SHADOW_BLUR).max(0.)
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_backdrop_reaches_the_phone_as_it_is_and_a_drawing_as_pixels() {
+        let mut s = Store::open_in_memory().unwrap();
+        let photo = wallpaper("sky").unwrap().to_vec();
+        let drawing = br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="2"/>"#.to_vec();
+        let bot = s.main_ai_bot().unwrap();
+        let mut sent = |bytes: &[u8]| {
+            let name = s.add_custom_icon(bytes).unwrap();
+            let shown = preview(&s, &bot, &Backdrop::Image(name));
+            base64::engine::general_purpose::STANDARD
+                .decode(shown["layers"][0]["bitmap"].as_str().unwrap())
+                .unwrap()
+        };
+        assert_eq!(sent(&photo), photo);
+        assert!(sent(&drawing).starts_with(b"\x89PNG"));
+    }
 }

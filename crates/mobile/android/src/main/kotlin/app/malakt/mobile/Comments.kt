@@ -121,7 +121,7 @@ fun Bubble(m: Mobile, window: Window, task: JSONObject, row: JSONObject, wide: B
     var bounds by remember { mutableStateOf(Rect.Zero) }
     LaunchedEffect(lit) { if (lit) bring.bringIntoView() }
     val tools = {
-        m.layers.popup(bounds) { layer ->
+        m.layers.popup(bounds, Corner.Free) { layer ->
             Row(Modifier.rise(Rise.Mid, 8.dp).panel(C.popover, C.border, 8.dp).padding(s(.5f)), Arrangement.spacedBy(s(.5f))) {
                 val tool: @Composable (String, String, () -> Unit) -> Unit = { icon, tip, run ->
                     Btn(icon = icon, fill = Fill.Ghost, tip = tip) {

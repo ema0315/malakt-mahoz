@@ -37,12 +37,43 @@ pub fn gist(description: &str) -> String {
     }
 }
 
+fn index_line(tool: &ToolDef) -> String {
+    let name = tool.name.as_ref();
+    if !crate::api::tools().iter().any(|t| {
+        t.group != crate::api::Group::Mcp && t.name == name && t.description == tool.description
+    }) {
+        return format!("{name}: {}", gist(&tool.description));
+    }
+    let hint = match name {
+        "update_workspace" => "rename, move, reorder",
+        "issue_ticket" | "revoke_tickets" => "task completion",
+        "list_categories" => "task labels",
+        "get_workspace_settings" | "update_workspace_settings" => "base date, task defaults",
+        "update_ai_bot" => "bot profile and instructions",
+        "get_time_stats" => "estimated vs actual time",
+        "set_time_basis" => "duration start and end",
+        "create_catch_rule" => "external notifications",
+        "get_done_notices" | "set_done_notices" => "completion ticket notifications",
+        "navigate" => "open app screen",
+        "pane" => "split view",
+        "set_on_top" => "keep window above others",
+        "browser" => "control in-app browser",
+        "read_browser" => "URL, title, selection, text",
+        "terminal" => "interactive CLI",
+        "update_now" => "install downloaded update and restart",
+        "get_customization" => "themes, layouts, appearance",
+        "apply_theme" => "built-in or saved theme",
+        "set_appearance" => "colors, fonts, density, background",
+        "set_ai_settings" => "bot settings",
+        "check_github" => "run scheduled check now",
+        "plugin_folder" => "add or remove search path",
+        _ => return name.to_owned(),
+    };
+    format!("{name}: {hint}")
+}
+
 pub fn index(tools: &[ToolDef]) -> String {
-    tools
-        .iter()
-        .map(|t| format!("{}: {}", t.name, gist(&t.description)))
-        .collect::<Vec<_>>()
-        .join("\n")
+    tools.iter().map(index_line).collect::<Vec<_>>().join("\n")
 }
 
 pub fn offered(all: Vec<ToolDef>) -> Vec<ToolDef> {
@@ -55,14 +86,14 @@ pub fn offered(all: Vec<ToolDef>) -> Vec<ToolDef> {
     sent.push(ToolDef {
         name: READ_TOOLS.into(),
         description: format!(
-            "ツールの定義（説明と引数）を読む。定義を渡していないツールの一覧は次のとおり。使う前に、要るツールの定義をこれで読み、{USE_TOOL} で呼ぶ。一度読んだ定義は、この会話でまた読まなくてよい。\n{}",
+            "Read definitions once per chat before calling these tools via {USE_TOOL}. Request only the names you need.\n{}",
             index(&rest)
         )
         .into(),
         schema: json!({
             "type": "object",
             "properties": {
-                "names": {"type": "array", "items": {"type": "string"}, "description": "読むツールの名前"}
+                "names": {"type": "array", "items": {"type": "string"}}
             },
             "required": ["names"],
             "additionalProperties": false
@@ -71,14 +102,14 @@ pub fn offered(all: Vec<ToolDef>) -> Vec<ToolDef> {
     sent.push(ToolDef {
         name: USE_TOOL.into(),
         description: format!(
-            "{READ_TOOLS} の一覧にあるツールを呼ぶ。args は {READ_TOOLS} で読んだ定義の引数をそのまま渡す。"
+            "Call a tool by name with args matching its schema from {READ_TOOLS}."
         )
         .into(),
         schema: json!({
             "type": "object",
             "properties": {
-                "name": {"type": "string", "description": "ツールの名前"},
-                "args": {"type": "object", "description": "ツールの引数"}
+                "name": {"type": "string"},
+                "args": {"type": "object"}
             },
             "required": ["name", "args"],
             "additionalProperties": false
@@ -168,6 +199,41 @@ mod tests {
             )
         );
         assert!(!sent[2].description.contains("list_tasks"));
+    }
+
+    #[test]
+    fn builtins_are_discoverable_by_name_and_keep_the_full_definition_on_demand() {
+        use crate::api::{definitions, Group};
+        let mut all = definitions(Group::Data);
+        all.extend(definitions(Group::App));
+        let sent = offered(all.clone());
+        let index = &sent
+            .iter()
+            .find(|t| t.name == READ_TOOLS)
+            .unwrap()
+            .description;
+        let names: Vec<_> = index
+            .lines()
+            .skip(1)
+            .map(|line| line.split_once(": ").map_or(line, |(name, _)| name))
+            .collect();
+        assert_eq!(
+            names,
+            all.iter()
+                .map(|t| t.name.as_ref())
+                .filter(|name| !CORE.contains(name))
+                .collect::<Vec<_>>()
+        );
+        assert!(index.lines().any(|line| line == "update_artifact"));
+        assert!(index.contains("\nterminal: interactive CLI"));
+        let read: Value =
+            serde_json::from_str(&read(&all, &json!({"names": names})).unwrap()).unwrap();
+        for (name, full) in names.iter().zip(read.as_array().unwrap()) {
+            let tool = all.iter().find(|t| t.name == *name).unwrap();
+            assert_eq!(full["name"], *name);
+            assert_eq!(full["description"], tool.description.as_ref());
+            assert_eq!(full["input_schema"], tool.schema);
+        }
     }
 
     #[test]

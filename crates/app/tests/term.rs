@@ -1256,6 +1256,82 @@ every_shell_place!(
     a_shell_works_here
 );
 
+fn repeated_bot_reads_share_the_screen_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    use malakt_ai::{compact, Turn};
+    use serde_json::{json, Value};
+
+    let (window, mut on) = shell_place(cx, spot);
+    click(&mut on, window, "term-new");
+    wait_text(&mut on, "$");
+    let id = terms(&mut on, |t| t.active_tab().unwrap().id);
+    let bot = cx.update(|cx| {
+        term::shared(cx).update(cx, |terms, _| {
+            let tab = terms.tabs.iter_mut().find(|tab| tab.id == id).unwrap();
+            tab.resume = Some(malakt_core::AgentRun {
+                cli: "claude".into(),
+                id: "q7xk2mvp".into(),
+                shell: "sh".into(),
+                dir: "w2hd5qpe".into(),
+                inner: None,
+            });
+        });
+        db::shared(cx).read(cx).store.main_ai_bot().unwrap()
+    });
+    run(
+        &mut on,
+        window,
+        "i=0; while [ $i -lt 210 ]; do echo k3vn8rtc-$i; i=$((i+1)); done; read x; echo h3nd8wzr-$x; read y",
+    );
+    wait_text(&mut on, "k3vn8rtc-209");
+    let read = |call: &str, lines: Option<u32>| {
+        let args = json!({"action":"read", "id":id, "lines":lines});
+        let output = cx
+            .foreground_executor()
+            .block_test(term::bot::run(&args, &bot, &[], &mut cx.to_async()))
+            .unwrap();
+        Turn::Tool {
+            id: call.into(),
+            name: term::bot::TOOL.into(),
+            output,
+            is_error: false,
+        }
+    };
+    let first = read("t1", None);
+    let repeated = read("t2", None);
+    run(&mut on, window, "y9fz3wqd");
+    wait_text(&mut on, "h3nd8wzr-y9fz3wqd");
+    let turns = [first, repeated, read("t3", None), read("t4", Some(200))];
+    let sent = compact::fit_from(&turns, 32_768, 0).unwrap();
+    let report = |turn: &Turn| {
+        let Turn::Tool { output, .. } = turn else {
+            panic!("{turn:?}")
+        };
+        serde_json::from_str::<Value>(output).unwrap()
+    };
+    assert_eq!(sent[0], turns[0]);
+    let same = report(&sent[1]);
+    assert_eq!(same["screen_skip"], 200);
+    assert_eq!(same["screen"], "");
+    let changed = report(&sent[2]);
+    let scroll = changed["screen_scroll"].as_u64().unwrap();
+    assert!(scroll > 0);
+    assert_eq!(changed["screen_skip"], 200 - scroll);
+    assert!(changed["screen"]
+        .as_str()
+        .unwrap()
+        .contains("h3nd8wzr-y9fz3wqd"));
+    assert_eq!(sent[3], turns[3]);
+    assert_eq!(report(&sent[3])["screen"], report(&turns[2])["screen"]);
+    assert!(report(&sent[3])["screen"]
+        .as_str()
+        .unwrap()
+        .contains("k3vn8rtc-209"));
+}
+every_shell_place!(
+    every_shell_place_shares_repeated_bot_reads_and_refreshes_the_whole_screen,
+    repeated_bot_reads_share_the_screen_here
+);
+
 fn a_shell_takes_dropped_text_here(cx: &mut TestAppContext, spot: ShellSpot) {
     let (window, mut on) = shell_place(cx, spot);
     let cx = &mut on;

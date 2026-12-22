@@ -154,27 +154,30 @@ enum Look {
     static func face(_ size: CGFloat, bold: Bool = false, mono: Bool = false) -> UIFont {
         let key = "\(size).\(bold).\(mono)"
         if let kept = fonts[key] { return kept }
-        let made = mono ? Fonts.mono(data.text("mono"), size, bold) : Fonts.text(data.text("font"), size, bold)
+        let made = Fonts.chain(data.strings(mono ? "monos" : "fonts"), mono, size, bold)
         fonts[key] = made
         return made
     }
 }
 
 enum Fonts {
-    static let stock = ("LINESeedJP-Regular", "LINESeedJP-Bold")
-    static let stockMono = "JetBrainsMonoNFM-Regular"
+    static let stock = "LINE Seed JP"
+    static let stockMono = "JetBrainsMono Nerd Font Mono"
+    private static let bundled = [stock: ("LINESeedJP-Regular", "LINESeedJP-Bold"), stockMono: ("JetBrainsMonoNFM-Regular", "JetBrainsMonoNFM-Regular")]
 
-    static func text(_ name: String, _ size: CGFloat, _ bold: Bool) -> UIFont {
+    static func chain(_ names: [String], _ mono: Bool, _ size: CGFloat, _ bold: Bool) -> UIFont {
+        let found = names.compactMap { find($0, size, bold) }
+        guard let lead = found.first ?? find(mono ? stockMono : stock, size, bold) else {
+            let weight: UIFont.Weight = bold ? .bold : .regular
+            return mono ? .monospacedSystemFont(ofSize: size, weight: weight) : .systemFont(ofSize: size, weight: weight)
+        }
+        let rest = found.dropFirst().map(\.fontDescriptor)
+        return rest.isEmpty ? lead : UIFont(descriptor: lead.fontDescriptor.addingAttributes([.cascadeList: rest]), size: size)
+    }
+
+    static func find(_ name: String, _ size: CGFloat, _ bold: Bool = false) -> UIFont? {
         if name == "system" { return .systemFont(ofSize: size, weight: bold ? .bold : .regular) }
-        if let own = find(name, size, bold) { return own }
-        return UIFont(name: bold ? stock.1 : stock.0, size: size) ?? .systemFont(ofSize: size, weight: bold ? .bold : .regular)
-    }
-
-    static func mono(_ name: String, _ size: CGFloat, _ bold: Bool) -> UIFont {
-        find(name, size, bold) ?? UIFont(name: stockMono, size: size) ?? .monospacedSystemFont(ofSize: size, weight: bold ? .bold : .regular)
-    }
-
-    static func find(_ name: String, _ size: CGFloat, _ bold: Bool) -> UIFont? {
+        if let own = bundled[name] { return UIFont(name: bold ? own.1 : own.0, size: size) }
         guard !name.isEmpty else { return nil }
         let plain: UIFont
         if let exact = UIFont(name: name, size: size) { plain = exact }
@@ -186,11 +189,13 @@ enum Fonts {
         return UIFont(descriptor: heavy, size: size)
     }
 
-    static func names(mono: Bool) -> [String] {
-        UIFont.familyNames.filter { family in
-            guard let first = UIFont.fontNames(forFamilyName: family).first, let font = UIFont(name: first, size: 12) else { return false }
-            return !mono || font.fontDescriptor.symbolicTraits.contains(.traitMonoSpace)
-        }.sorted()
+    static func names() -> [String] {
+        let own = Set(bundled.values.map(\.0))
+        let others = UIFont.familyNames.filter { family in
+            let faces = UIFont.fontNames(forFamilyName: family)
+            return !faces.isEmpty && own.isDisjoint(with: faces)
+        }
+        return [stock] + (others + [stockMono]).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
 }
 

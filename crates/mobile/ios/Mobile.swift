@@ -41,7 +41,7 @@ private let earlierKeys: [String: String] = [
     @Published private(set) var profile: String
     @Published private(set) var hasAlerts: Bool
     @Published private(set) var lockEnabled: Bool
-    @Published private(set) var locked: Bool
+    @Published private(set) var locked: Bool { didSet { Rust.holdHttp(locked) } }
     private var verifying = false
     private var timer: Task<Void, Never>?
 
@@ -282,7 +282,6 @@ private let earlierKeys: [String: String] = [
         timer?.cancel()
         layers.clear()
         stage?.rootViewController?.presentedViewController?.dismiss(animated: false)
-        Rust.stopHttp()
         locked = true
         sync.cancel()
         dismissKeyboard()

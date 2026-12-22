@@ -995,4 +995,28 @@ mod tests {
         assert_eq!(line_change("a\nb\nc", "a\nc\nd\ne"), (2, 1));
         assert_eq!(line_change("", "a\nb"), (2, 0));
     }
+
+    #[test]
+    fn an_old_file_is_read_from_the_database_on_disk_and_says_who_saved_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("k3vn8rtc.db");
+        let mut store = Store::open(&path).unwrap();
+        let made = store
+            .create_artifact_with_files(
+                None,
+                "q7xk2mvp",
+                Kind::Html,
+                "<p>吾輩は猫である</p>",
+                &[("app.js".into(), b"let a = 1;".to_vec())],
+            )
+            .unwrap();
+        assert_eq!(
+            version_file_from(&path, &made.id, &made.id, 1, None, "app.js")
+                .unwrap()
+                .unwrap(),
+            b"let a = 1;"
+        );
+        assert_eq!(by_name(&Actor::Me).as_deref(), Some("自分"));
+        assert_eq!(by_name(&Actor::Command).as_deref(), Some("コマンド"));
+    }
 }

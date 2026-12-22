@@ -332,7 +332,7 @@ private fun FolderRow(m: Mobile, window: Window, scope: String, row: JSONObject,
     Row(
         Modifier.fillMaxWidth().height(u(44) * Look.rows).then(if (card) Modifier.framedBox() else Modifier.bottomLine()).keep { bounds = it }
             .press("folder:$id", active = C.accent.copy(alpha = .6f), corner = if (card) Round.lg else 0.dp, hold = {
-                m.layers.menu(bounds, listOf(Choice("開く", run = go), Choice(if (open) "折りたたむ" else "展開", run = fold)))
+                m.layers.menu(bounds, listOf(Choice("開く", run = go), Choice(if (open) "折りたたむ" else "展開", run = fold)), Corner.Free)
             }, run = go).padding(start = s(3) + u(24) * row.optInt("depth"), end = s(3)),
         Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
     ) {
@@ -356,7 +356,7 @@ private fun TaskRow(m: Mobile, window: Window, row: JSONObject, card: Boolean) {
         Modifier.fillMaxWidth().heightIn(min = u(96) * Look.cardRows).then(if (card) Modifier.framedBox() else Modifier.bottomLine()).keep { bounds = it }
             .press(
                 "task:$id", base = if (picked || shown) C.accent.copy(alpha = .4f) else Color.Transparent, active = C.accent.copy(alpha = .6f),
-                corner = if (card) Round.lg else 0.dp, hold = { m.menuOf(bounds.copy(right = bounds.left + 1), "task", "id" to id) },
+                corner = if (card) Round.lg else 0.dp, hold = { m.menuOf(bounds, "task", "id" to id, corner = Corner.Free) },
             ) { window.task = id }
             .padding(horizontal = s(3)),
         Arrangement.spacedBy(s(1), Alignment.CenterVertically),

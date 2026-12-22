@@ -48,7 +48,7 @@ private struct Sheeting: View {
                         m.window.task = id
                     },
                     Choice("一覧に戻す", "list-todo") { window.task = "" },
-                ])
+                ], .topRight)
             })
             Btn(icon: "x", size: .s, tip: "閉じる", tag: "detail-close") { window.task = "" }
         }

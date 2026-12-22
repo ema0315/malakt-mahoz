@@ -617,3 +617,16 @@ fn row() -> Div {
 fn col() -> Div {
     div().flex().flex_col()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{language, Kind};
+
+    #[test]
+    fn the_editor_colors_each_kind_of_artifact_in_its_own_language() {
+        assert_eq!(
+            [Kind::Html, Kind::Markdown, Kind::Composed].map(language),
+            ["html", "markdown", "json"]
+        );
+    }
+}

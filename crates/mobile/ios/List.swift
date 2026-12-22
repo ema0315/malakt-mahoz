@@ -492,7 +492,7 @@ private struct FolderRow: View {
         .frame(height: u(44) * Look.rows - (card ? 2 : 1))
         .bottomLine(nil, !card)
         .press("folder:\(id)", active: C.accent.opacity(0.6), corner: card ? Round.lg : 0, hold: { rect in
-            m.layers.menu(rect, [Choice("開く", run: go), Choice(open ? "折りたたむ" : "展開", run: fold)])
+            m.layers.menu(rect, [Choice("開く", run: go), Choice(open ? "折りたたむ" : "展開", run: fold)], .free)
         }, run: go)
         .modifier(Carded(on: card))
     }
@@ -531,7 +531,7 @@ private struct TaskRow: View {
         .frame(minHeight: u(96) * Look.cardRows - (card ? 2 : 1))
         .bottomLine(nil, !card)
         .press("task:\(id)", base: lit ? C.accent.opacity(0.4) : .clear, active: C.accent.opacity(0.6), corner: card ? Round.lg : 0, hold: { rect in
-            m.menuOf(CGRect(x: rect.minX, y: rect.minY, width: 1, height: rect.height), "task", ["id": id])
+            m.menuOf(rect, "task", ["id": id], .free)
         }) { window.task = id }
         .modifier(Carded(on: card))
     }

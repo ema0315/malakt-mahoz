@@ -10,7 +10,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -20,15 +24,30 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
-private fun ability(readOnly: Boolean) = if (readOnly) "読み取りのみ" else "読み書き"
+private const val DAILY = "per_day"
 
 private fun clientText(url: String, key: String): String {
     val server = json("type" to "http", "url" to url, "headers" to mapOf("Authorization" to "Bearer $key"))
     return json("mcpServers" to mapOf("malakt-mahoz" to server)).toString(2).replace("\\/", "/")
 }
 
-private fun Mobile.access(command: String, vararg entries: Pair<String, Any?>, then: (JSONObject) -> Unit = {}) = run {
-    then(send(native("access", "command" to command, *entries)))
+class Access {
+    var open by mutableStateOf("")
+    var naming by mutableStateOf(false)
+    var daily by mutableStateOf(false)
+    var issued by mutableStateOf<Pair<String, String>?>(null)
+
+    fun show(id: String) {
+        open = id
+        naming = false
+        daily = false
+    }
+}
+
+val LocalAccess = compositionLocalOf<Access> { error("access") }
+
+private fun Mobile.access(command: String, id: String = "", vararg values: Pair<String, String>, then: (JSONObject) -> Unit = {}) = run {
+    then(send(native("access", "command" to command, "id" to id, "values" to json(*values))))
     load()
 }
 
@@ -36,146 +55,244 @@ private fun Modifier.boxed() = edge(1.dp, C.border, RoundedCornerShape(Round.md)
 
 @Composable
 fun AccessKeys(m: Mobile) {
-    var open by remember { mutableStateOf("") }
-    var issued by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var adding by remember { mutableStateOf(false) }
-    val keys = view(m, native("access", "command" to "list"))?.rows("keys") ?: return
-    val shown = keys.firstOrNull { it.text("id") == open }
+    val access = LocalAccess.current
+    val told = view(m, native("access", "command" to "list")) ?: return
+    val keys = told.rows("keys")
+    val key = keys.firstOrNull { it.text("id") == access.open }
+    if (key != null) return KeyDetail(m, access, told, key)
     Stack(Modifier.fillMaxWidth(), s(3)) {
-        if (shown != null) {
-            val id = shown.text("id")
-            val name = shown.text("name")
-            KeyDetail("アクセスキー", "key-back", { open = "" }, { issued?.takeIf { it.first == id }?.let { Issued(m, it.second) { issued = null } } }, {
-                KeyLine("名前", true) { Txt(name, Modifier.padding(top = s(1))) }
-                KeyLine("キー") { Txt(shown.text("masked"), Modifier.padding(top = s(1)), mono = true, lines = 1) }
-                KeyLine("権限") { Txt(ability(shown.optBoolean("read_only")), Modifier.padding(top = s(1))) }
-            }) {
-                Plain("ローテート", "refresh-cw", tag = "key-rotate") {
-                    m.layers.confirm("「$name」のローテート", "新しいキーを発行します。今のキーは使えなくなります。", "発行") {
-                        m.access("rotate", "id" to id) { issued = id to it.text("secret") }
-                    }
-                }
-                Btn("失効させる", "trash", fill = Fill.DangerFramed, size = Big.S, tag = "key-revoke") {
-                    m.layers.confirm("「$name」の失効", "このキーは使えなくなります。元に戻せません。", "失効させる") { m.access("revoke", "id" to id) { open = "" } }
-                }
+        if (keys.isEmpty()) Quiet("アクセスキーなし", Modifier.padding(horizontal = s(3), vertical = s(2)), Size.SM)
+        else Stack(Modifier.fillMaxWidth()) { for (row in keys) KeyRow("key-round", row, "key:${row.text("id")}") { access.show(row.text("id")) } }
+        Btn("アクセスキーを発行", "plus", tag = "key-add") {
+            m.access("issue") {
+                access.show(it.text("made"))
+                access.issued = it.text("made") to it.text("secret")
+                access.naming = true
             }
-            return@Stack
-        }
-        if (keys.isEmpty() && !adding) Quiet("アクセスキーなし", Modifier.padding(horizontal = s(3), vertical = s(2)), Size.SM)
-        if (keys.isNotEmpty()) Stack(Modifier.fillMaxWidth()) {
-            for (key in keys) KeyRow("key-round", key.text("name"), listOf(ability(key.optBoolean("read_only")), key.text("masked")), "key:${key.text("id")}") { open = key.text("id") }
-        }
-        if (adding) NewKey({ adding = false }) { name, readOnly ->
-            val known = keys.map { it.text("id") }
-            m.access("issue", "name" to name, "read_only" to readOnly) { done ->
-                done.rows("keys").firstOrNull { it.text("id") !in known }?.let {
-                    issued = it.text("id") to done.text("secret")
-                    adding = false
-                    open = it.text("id")
-                }
-            }
-        }
-        else Btn("アクセスキーを発行", "plus", tag = "key-add") { adding = true }
-    }
-}
-
-@Composable
-private fun NewKey(close: () -> Unit, done: (String, Boolean) -> Unit) {
-    var name by remember { mutableStateOf("") }
-    var readOnly by remember { mutableStateOf(true) }
-    val focus = remember { FocusRequester() }
-    val issue = { if (name.isNotBlank()) done(name.trim(), readOnly) }
-    LaunchedEffect(Unit) { focus.requestFocus() }
-    Stack(Modifier.fillMaxWidth().boxed().padding(s(3))) {
-        Entry(name, { name = it }, Modifier.fillMaxWidth(), "名前", tag = "key-name", focus = focus, done = issue)
-        Wrap(gap = s(1.5f)) {
-            Pill("読み書き", !readOnly) { readOnly = false }
-            Pill("読み取りのみ", readOnly) { readOnly = true }
-        }
-        Foot {
-            Btn("キャンセル", fill = Fill.Ghost, size = Big.S, tag = "key-cancel", run = close)
-            Btn("発行", fill = Fill.Primary, size = Big.S, tag = "key-issue", enabled = name.isNotBlank(), run = issue)
         }
     }
 }
 
 @Composable
 fun Keyless(m: Mobile) {
-    var open by remember { mutableStateOf("") }
-    val rules = view(m, native("access", "command" to "list"))?.rows("rules") ?: return
-    val shown = rules.firstOrNull { it.text("id") == open }
-    val add = { readOnly: Boolean, then: () -> Unit ->
-        val known = rules.map { it.text("id") }
-        m.access("add_rule", "read_only" to readOnly) { done ->
-            open = done.rows("rules").firstOrNull { it.text("id") !in known }?.text("id").orEmpty()
-            then()
-        }
-        Unit
-    }
+    val access = LocalAccess.current
+    val told = view(m, native("access", "command" to "list")) ?: return
+    val rules = told.rows("rules")
+    val rule = rules.firstOrNull { it.text("id") == access.open }
+    if (rule != null) return KeyDetail(m, access, told, rule, true)
     Stack(Modifier.fillMaxWidth(), s(3)) {
-        if (shown != null) {
-            val id = shown.text("id")
-            val readOnly = shown.optBoolean("read_only")
-            val turn = { next: Boolean -> if (next != readOnly) add(next) { m.access("remove_rule", "id" to id) } }
-            KeyDetail("キーなしの接続", "keyless-back", { open = "" }, {}, {
-                KeyLine("権限", true) {
-                    Wrap(gap = s(1.5f)) {
-                        Pill("読み書き", !readOnly) { turn(false) }
-                        Pill("読み取りのみ", readOnly) { turn(true) }
-                    }
-                }
-            }) {
-                Btn("この決まりを外す", "trash", fill = Fill.DangerFramed, size = Big.S, tag = "keyless-remove") { m.access("remove_rule", "id" to id) { open = "" } }
-            }
-            return@Stack
-        }
         if (rules.isEmpty()) Quiet("なし（アクセスキー必須）", Modifier.padding(horizontal = s(3), vertical = s(2)), Size.SM)
-        else Stack(Modifier.fillMaxWidth()) {
-            for (rule in rules) KeyRow("plug-zap", rule.text("name"), listOf(ability(rule.optBoolean("read_only"))), "keyless:${rule.text("id")}") { open = rule.text("id") }
-        }
-        Btn("キーなしの接続を追加", "plus", tag = "keyless-add") { add(true) {} }
+        else Stack(Modifier.fillMaxWidth()) { for (row in rules) KeyRow("plug-zap", row, "keyless:${row.text("id")}") { access.show(row.text("id")) } }
+        Btn("キーなしで使える時間を追加", "plus", tag = "keyless-add", wraps = true) { m.access("add_rule") { access.show(it.text("made")) } }
     }
 }
 
 @Composable
-private fun KeyRow(icon: String, title: String, facts: List<String>, tag: String, run: () -> Unit) = Row(
+private fun KeyRow(icon: String, key: JSONObject, tag: String, run: () -> Unit) = Row(
     Modifier.fillMaxWidth().heightIn(min = u(52)).press(tag, active = C.muted, corner = Round.md, run = run).boxed().padding(horizontal = s(3), vertical = s(2)),
     Arrangement.spacedBy(s(3)), Alignment.CenterVertically,
 ) {
     Icon(icon, size = s(4), tint = C.mutedText)
     Stack(Modifier.weight(1f), s(.5f)) {
-        Txt(title, lines = 1)
-        for (fact in facts) Quiet(fact, lines = 1)
+        Row(horizontalArrangement = Arrangement.spacedBy(s(2))) {
+            Txt(key.text("title"), Modifier.weight(1f))
+            val color = if (key.optBoolean("usable")) C.foreground else C.danger
+            Txt(key.text("state"), Modifier.edge(1.dp, color.copy(alpha = color.alpha * .5f), CircleShape).padding(horizontal = s(2), vertical = s(.5f)), Size.XS, color, lines = 1)
+        }
+        for (fact in key.strings("facts")) Quiet(fact)
     }
     Icon("chevron-right", size = s(4), tint = C.mutedText)
 }
 
 @Composable
-private fun KeyDetail(name: String, tag: String, back: () -> Unit, top: @Composable () -> Unit, lines: @Composable () -> Unit, foot: @Composable () -> Unit) =
+private fun KeyDetail(m: Mobile, access: Access, told: JSONObject, key: JSONObject, rule: Boolean = false) {
+    val id = key.text("id")
+    val activity = LocalContext.current as Main
+    val held = key.optBoolean("while_locked")
+    val owned = { what: String, run: () -> Unit -> if (m.lockEnabled) activity.confirm(what, run) else run() }
+    val reads = key.optBoolean("read_only")
     Stack(Modifier.fillMaxWidth()) {
-        Btn(name, "chevron-left", fill = Fill.Ghost, size = Big.S, tip = "一覧に戻る", tag = tag, run = back)
-        top()
-        Column(Modifier.fillMaxWidth().boxed().padding(horizontal = s(3))) { lines() }
-        Wrap(gap = s(1.5f)) { foot() }
+        Btn(if (rule) "キーなしの接続" else "アクセスキー", "chevron-left", fill = Fill.Ghost, size = Big.S, tip = "一覧に戻る", tag = if (rule) "keyless-back" else "key-back") { access.show("") }
+        access.issued?.takeIf { it.first == id }?.let { Issued(m, it.second) { access.issued = null } }
+        Column(Modifier.fillMaxWidth().boxed().padding(horizontal = s(2))) {
+            if (!rule) {
+                KeyLine("名前", true) { KeyName(m, access, key) }
+                KeyLine("キー") {
+                    Stack(gap = s(.5f)) {
+                        Txt(key.text("masked"), mono = true)
+                        Quiet(key.text("issued"))
+                    }
+                }
+            }
+            KeyLine("状態", rule) {
+                val usable = key.optBoolean("usable")
+                Txt(if (usable) key.text("state") else "無効（${key.text("state")}）", Modifier.testTag("key-state"), color = if (usable) ink() else C.danger)
+            }
+            KeyLine("権限") {
+                Wrap(gap = s(1.5f)) {
+                    for ((on, name) in listOf(false to "読み書き", true to "読み取りのみ")) Pill(name, reads == on, tag = "key-read:$on") { if (reads != on) m.access("read_only", id, "value" to "$on") }
+                }
+            }
+            KeyLine("ロック中") {
+                Wrap(gap = s(1.5f)) {
+                    for ((on, name) in listOf(true to "アクセスを許可する", false to "アクセスを不可能にする")) Pill(name, held == on, tag = "key-locked:$on") {
+                        val put = { m.access("while_locked", id, "value" to "$on"); Unit }
+                        if (held == on) Unit
+                        else if (on) owned(if (rule) "ロック中もキーなしの接続を許可する" else "ロック中もこのアクセスキーを許可する", put)
+                        else put()
+                    }
+                }
+            }
+            KeyLine("開始") {
+                Wrap(gap = s(1)) {
+                    Moment(m, key, "starts", "開始", if (rule) "追加時" else "発行時")
+                    if (!key.isNull("starts")) Btn("外す", fill = Fill.Ghost, size = Big.S, tag = "key-starts-clear") { m.access("starts", id) }
+                }
+            }
+            KeyLine("期限") {
+                Wrap(gap = s(1)) {
+                    Moment(m, key, "expires", "期限", "なし")
+                    Btn("期間", "chevron-down", fill = Fill.Ghost, size = Big.S, tag = "key-presets", place = { at ->
+                        m.layers.menu(at, told.rows("presets").map { row -> Choice(row.text("name")) { m.access("expires_in", id, "value" to row.text("id")) } })
+                    }) {}
+                }
+            }
+            KeyLine("利用時間") { Hours(m, access, told, key) }
+        }
+        Wrap(gap = s(1.5f)) {
+            if (rule) Btn("この決まりを外す", "trash", fill = Fill.DangerFramed, size = Big.S, tag = "keyless-remove") { m.access("remove_rule", id) { access.show("") } }
+            else {
+                Plain("ローテート", "refresh-cw", tag = "key-rotate") { at ->
+                    val turn = {
+                        m.access("rotate", id) {
+                            access.issued = id to it.text("secret")
+                            m.say("アクセスキー「${key.text("name")}」をローテートしました。")
+                        }
+                        Unit
+                    }
+                    m.layers.menu(at, listOf(Choice("新しいキーを発行する（今のキーは使えなくなります）", whole = true) { if (held) owned("ロック中も使えるアクセスキーをローテートする", turn) else turn() }))
+                }
+                Btn("失効させる", "trash", fill = Fill.DangerFramed, size = Big.S, tag = "key-revoke", place = { at ->
+                    m.layers.menu(at, listOf(Choice("このキーを失効させる（元に戻せません）", whole = true) {
+                        m.access("revoke", id) {
+                            access.show("")
+                            if (access.issued?.first == id) access.issued = null
+                            m.say("アクセスキー「${key.text("name")}」を失効させました。")
+                        }
+                    }))
+                }) {}
+            }
+        }
     }
+}
 
 @Composable
-private fun KeyLine(name: String, first: Boolean = false, content: @Composable () -> Unit) =
-    Beside(u(96), s(3), u(100), (if (first) Modifier else Modifier.topLine(C.border.copy(alpha = C.border.alpha * .6f))).padding(vertical = s(2.5f)), { Quiet(name, Modifier.padding(top = s(1)), Size.SM) }, content)
+private fun KeyLine(name: String, first: Boolean = false, content: @Composable () -> Unit) = Stack(
+    Modifier.fillMaxWidth().then(if (first) Modifier else Modifier.topLine(C.border.copy(alpha = C.border.alpha * .6f))).padding(vertical = s(2.5f)), s(1),
+) {
+    Quiet(name, size = Size.SM)
+    content()
+}
+
+@Composable
+private fun KeyName(m: Mobile, access: Access, key: JSONObject) {
+    val name = key.text("name")
+    if (!access.naming) return Row(
+        Modifier.height(u(26)).press("key-name", active = C.muted, corner = Round.md) { access.naming = true }.padding(horizontal = s(2)),
+        Arrangement.spacedBy(s(1.5f)), Alignment.CenterVertically,
+    ) {
+        Txt(name, Modifier.weight(1f, false), lines = 1)
+        Icon("pencil", size = rem(.875f), tint = C.mutedText)
+    }
+    var text by remember { mutableStateOf(name) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    val save = {
+        if (access.naming) {
+            access.naming = false
+            if (text.isNotBlank() && text.trim() != name) m.access("name", key.text("id"), "value" to text.trim())
+        }
+    }
+    Entry(text, { text = it }, Modifier.fillMaxWidth(), tip = "アクセスキーの名前", tag = "key-name-input", small = true, focus = focus, all = true, leave = save, done = save)
+}
+
+@Composable
+private fun Moment(m: Mobile, key: JSONObject, field: String, name: String, none: String) {
+    var bounds by remember { mutableStateOf(Rect.Zero) }
+    Box(
+        Modifier.keep { bounds = it }.heightIn(min = s(6)).press("key-$field", active = C.pressed, corner = Round.md) {
+            m.pickDate(bounds, key.text(field), JSONObject()) { m.access(field, key.text("id"), "value" to it) }
+        }.semantics { onClick("${name}を変更", null) }.padding(horizontal = s(2)),
+        contentAlignment = Alignment.CenterStart,
+    ) { Txt(key.text("${field}Text").ifEmpty { none }, color = if (key.isNull(field)) C.mutedText else ink(), lines = 1) }
+}
+
+@Composable
+private fun Hours(m: Mobile, access: Access, told: JSONObject, key: JSONObject) {
+    val id = key.text("id")
+    val days = key.grid("days")
+    val used = days.count { it.isNotEmpty() }
+    val mode = if (access.daily && used > 0) DAILY else key.text("hours")
+    Stack(Modifier.fillMaxWidth()) {
+        Wrap(gap = s(1.5f)) {
+            for (row in told.rows("modes")) Pill(row.text("name"), row.text("id") == mode, tag = "key-hours:${row.text("id")}") {
+                access.daily = row.text("id") == DAILY
+                m.access("hours", id, "value" to row.text("id"))
+            }
+        }
+        if (mode == DAILY) Stack(Modifier.fillMaxWidth(), s(1)) {
+            days.forEachIndexed { day, ranges ->
+                val on = ranges.isNotEmpty()
+                val name = told.strings("weekdays")[day]
+                Wrap(gap = s(3), gapY = s(1)) {
+                    Line(Modifier.size(u(64), u(28))) {
+                        Toggle(on, enabled = !on || used > 1, tip = name, tag = "key-day:$day") {
+                            access.daily = true
+                            m.access("day", id, "day" to "$day")
+                        }
+                        Txt(name, lines = 1)
+                    }
+                    if (on) Stack(gap = s(1)) { ranges.forEachIndexed { slot, range -> RangeLine(m, id, range, "$day", "day" to "$day", "slot" to "$slot") } }
+                    else Box(Modifier.height(u(28)), contentAlignment = Alignment.CenterStart) { Quiet("なし", size = Size.SM) }
+                }
+            }
+        }
+        else days.firstOrNull { it.isNotEmpty() }?.firstOrNull()?.takeIf { mode != "always" }?.let { RangeLine(m, id, it, "all") }
+    }
+}
+
+@Composable
+private fun RangeLine(m: Mobile, id: String, range: JSONObject, name: String, vararg at: Pair<String, String>) {
+    val from = range.optInt("from")
+    val to = range.optInt("to")
+    val times: @Composable (String, Int, String) -> Unit = { side, now, tip ->
+        Plain(clock(now), "chevron-down", tag = "key-$side:$name", tip = "$tip ${clock(now)}") { bounds ->
+            m.layers.menu(bounds, range.strings("${side}s").map(String::toInt).map { time -> Choice(clock(time), checked = time == now) { m.access(side, id, "value" to "$time", *at) } }, most = u(320))
+        }
+    }
+    Wrap(gap = s(1)) {
+        times("from", from, "始まりの時刻")
+        Txt("〜", lines = 1)
+        if (to <= from) Quiet("翌日", size = Size.SM, lines = 1)
+        times("to", to, "終わりの時刻")
+    }
+}
+
+private fun clock(minutes: Int) = "%d:%02d".format(minutes / 60, minutes % 60)
 
 @Composable
 private fun Issued(m: Mobile, secret: String, hide: () -> Unit) {
     var url by remember { mutableStateOf("") }
     LaunchedEffect(secret) { url = runCatching { m.send(native("mcp", "command" to "status")).text("url") }.getOrDefault("") }
     Stack(Modifier.fillMaxWidth().clip(RoundedCornerShape(Round.md)).background(C.secondary).padding(s(3))) {
-        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(2))) {
+        Line(Modifier.fillMaxWidth()) {
             Txt("発行したキー（表示は今回のみ）", Modifier.weight(1f))
             Btn("隠す", "x", fill = Fill.Ghost, size = Big.S, tag = "key-hide", run = hide)
         }
         SelectionContainer { Txt(secret, Modifier.testTag("key-secret"), mono = true) }
         Wrap(gap = s(1.5f)) {
             Plain("キーをコピー", "copy", tag = "key-copy") { m.copy(secret, "アクセスキーをコピーしました。") }
-            if (url.isNotEmpty()) Plain("MCP の設定（JSON）", "braces", tag = "key-config") { m.copy(clientText(url, secret), "MCP の設定をコピーしました。") }
+            if (url.isNotEmpty()) Plain("MCP の設定（JSON）", "braces", tag = "key-config", wraps = true) { m.copy(clientText(url, secret), "MCP の設定をコピーしました。") }
         }
     }
 }

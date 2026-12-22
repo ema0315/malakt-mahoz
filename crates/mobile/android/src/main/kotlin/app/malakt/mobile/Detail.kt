@@ -47,7 +47,7 @@ fun TaskSheet(m: Mobile, window: Window, id: String) {
                         m.window.task = id
                     },
                     Choice("一覧に戻す", "list-todo") { window.task = "" },
-                ))
+                ), Corner.TopRight)
             }) {}
             Btn(icon = "x", size = Big.S, tip = "閉じる", tag = "detail-close") { window.task = "" }
         }

@@ -3,7 +3,7 @@ import UIKit
 
 extension Mobile {
     func profileMenu(_ rect: CGRect) {
-        layers.popup(rect) { [self] layer in ProfilePanel(m: self, layer: layer) }
+        layers.popup(rect, .topRight, edge: u(8)) { [self] layer in ProfilePanel(m: self, layer: layer) }
     }
 }
 

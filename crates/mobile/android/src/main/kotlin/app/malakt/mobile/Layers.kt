@@ -22,11 +22,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -35,6 +40,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -47,16 +53,19 @@ sealed class Layer {
     open val scrim get() = 0f
 }
 
-class MenuLayer(val at: Rect, val over: Boolean, val content: @Composable (MenuLayer) -> Unit) : Layer()
+enum class Corner { TopLeft, TopRight, TopCenter, BottomLeft, Free }
+
+class MenuLayer(val at: Rect, val corner: Corner, val edge: Dp, val content: @Composable (MenuLayer) -> Unit) : Layer()
 
 class DialogLayer(
-    val title: String,
+    title: String,
     val width: Dp,
     val tall: Boolean,
     val bare: Boolean,
     val leave: () -> Boolean,
     val content: @Composable ColumnScope.(DialogLayer) -> Unit,
 ) : Layer() {
+    var title by mutableStateOf(title)
     override val scrim get() = 1f
 }
 
@@ -72,6 +81,8 @@ class Choice(
     val face: org.json.JSONObject? = null,
     val danger: Boolean = false,
     val menu: List<Choice>? = null,
+    val whole: Boolean = false,
+    val enabled: Boolean = true,
     val run: () -> Unit = {},
 )
 
@@ -92,10 +103,10 @@ class Layers(private val scope: CoroutineScope) {
         scope.launch { layer.shown.animateTo(1f, tween(time, easing = Quint)) }
     }
 
-    fun popup(at: Rect, over: Boolean = false, content: @Composable (MenuLayer) -> Unit) = open(MenuLayer(at, over, content), 140)
+    fun popup(at: Rect, corner: Corner = Corner.TopLeft, edge: Dp = 8.dp, content: @Composable (MenuLayer) -> Unit) = open(MenuLayer(at, corner, edge, content), 140)
 
-    fun menu(at: Rect, items: List<Choice>) {
-        if (items.isNotEmpty()) popup(at) { Choices(items, it) }
+    fun menu(at: Rect, items: List<Choice>, corner: Corner = Corner.TopLeft, most: Dp = Dp.Unspecified) {
+        if (items.isNotEmpty()) popup(at, corner) { Choices(items, it, most) }
     }
 
     fun dialog(
@@ -171,6 +182,10 @@ fun Foot(content: @Composable RowScope.() -> Unit) = Row(
 
 fun Modifier.covered(on: Boolean) = if (on) clearAndSetSemantics { } else this
 
+private fun Modifier.numb() = pointerInput(Unit) {
+    awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } }
+}
+
 @Composable
 fun Host(layers: Layers, content: @Composable () -> Unit) = CompositionLocalProvider(LocalLayers provides layers) {
     val focus = LocalFocusManager.current
@@ -189,7 +204,7 @@ private fun Show(layer: Layer, layers: Layers, covered: Boolean) {
     val at = layer.shown.value
     val focus = LocalFocusManager.current
     Box(
-        Modifier.fillMaxSize().covered(covered).imePadding()
+        Modifier.fillMaxSize().covered(covered).then(if (layer.leaving) Modifier.numb() else Modifier).imePadding()
             .then(if (layer.scrim > 0f) Modifier.background(C.overlay.copy(alpha = C.overlay.alpha * at)) else Modifier)
             .semantics { paneTitle = (layer as? DialogLayer)?.title.orEmpty() }
             .pointerInput(layer) {
@@ -200,7 +215,7 @@ private fun Show(layer: Layer, layers: Layers, covered: Boolean) {
             },
     ) {
         when (layer) {
-            is MenuLayer -> Anchored(layer.at, Modifier.graphicsLayer { alpha = at; translationY = (1f - at) * -4.dp.toPx() }, layer.over) {
+            is MenuLayer -> Anchored(layer.at, Modifier.graphicsLayer { alpha = at; translationY = (1f - at) * -4.dp.toPx() }, layer.corner, layer.edge) {
                 Box(Modifier.pointerInput(Unit) { detectTapGestures { } }) { layer.content(layer) }
             }
             is DialogLayer -> Frame(layer, at) { layers.close(layer) }
@@ -237,31 +252,36 @@ private fun BoxScope.Frame(layer: DialogLayer, at: Float, close: () -> Unit) {
 }
 
 @Composable
-fun Anchored(at: Rect, modifier: Modifier = Modifier, over: Boolean = false, content: @Composable () -> Unit) = Layout(content, modifier.fillMaxSize()) { items, limits ->
-    val edge = u(8).roundToPx()
-    val gap = 4.dp.roundToPx()
+fun Anchored(at: Rect, modifier: Modifier = Modifier, corner: Corner = Corner.TopLeft, edge: Dp = 8.dp, content: @Composable () -> Unit) = Layout(content, modifier.fillMaxSize()) { items, limits ->
+    val rim = edge.roundToPx()
+    val gap = s(1).roundToPx()
     val wide = limits.maxWidth
     val high = limits.maxHeight
-    val below = high - at.bottom.roundToInt() - gap - edge
-    val above = at.top.roundToInt() - gap - edge
-    val most = if (over) high - 2 * edge else maxOf(below, above, high / 2).coerceAtMost(high - 2 * edge)
-    val placed = items.map { it.measure(Constraints(maxWidth = (wide - 2 * edge).coerceAtLeast(0), maxHeight = most.coerceAtLeast(0))) }
+    val placed = items.map { it.measure(Constraints(maxWidth = (wide - 2 * rim).coerceAtLeast(0), maxHeight = (high - 2 * rim).coerceAtLeast(0))) }
     layout(wide, high) {
         for (item in placed) {
-            val left = if (at.left + item.width > wide - edge) at.right.roundToInt() - item.width else at.left.roundToInt()
-            val top = when {
-                item.height <= below -> at.bottom.roundToInt() + gap
-                item.height <= above -> at.top.roundToInt() - gap - item.height
-                else -> high - edge - item.height
+            val left = when (corner) {
+                Corner.TopRight -> at.right - item.width
+                Corner.TopCenter -> at.center.x - item.width / 2f
+                else -> at.left
             }
-            item.place(left.coerceIn(edge, maxOf(edge, wide - edge - item.width)), top.coerceAtLeast(edge))
+            val under = at.bottom + gap
+            val over = at.top - gap - item.height
+            val above = corner == Corner.BottomLeft || corner == Corner.Free && under + item.height > high - rim && over >= rim
+            val top = if (above) over else under
+            item.place(
+                left.roundToInt().coerceIn(rim, maxOf(rim, wide - rim - item.width)),
+                top.roundToInt().coerceIn(rim, maxOf(rim, high - rim - item.height)),
+            )
         }
     }
 }
 
 @Composable
-fun Popover(modifier: Modifier = Modifier, pad: Dp = s(1), corner: Dp = Round.lg, gap: Dp = 0.dp, content: @Composable ColumnScope.() -> Unit) {
-    val scroll = rememberScrollState()
+fun Popover(
+    modifier: Modifier = Modifier, pad: Dp = s(1), corner: Dp = Round.lg, gap: Dp = 0.dp, scroll: ScrollState = rememberScrollState(),
+    content: @Composable ColumnScope.() -> Unit,
+) {
     Column(
         modifier.rise(Rise.Mid, corner).panel(C.popover, C.border, corner).fadingBar(scroll).verticalScroll(scroll).padding(pad),
         Arrangement.spacedBy(gap), content = content,
@@ -269,15 +289,20 @@ fun Popover(modifier: Modifier = Modifier, pad: Dp = s(1), corner: Dp = Round.lg
 }
 
 @Composable
-fun Choices(items: List<Choice>, layer: MenuLayer) {
+fun Choices(items: List<Choice>, layer: MenuLayer, most: Dp = Dp.Unspecified) {
     val layers = LocalLayers.current
     val led = items.any { it.checked == true || it.icon.isNotEmpty() }
-    Popover(Modifier.width(IntrinsicSize.Max).widthIn(rem(8), rem(20)), corner = Round.md, gap = s(.5f)) {
+    val scroll = rememberScrollState()
+    val picked = items.indexOfFirst { it.checked == true }
+    var aim by remember { mutableIntStateOf(0) }
+    LaunchedEffect(aim) { scroll.scrollTo(aim) }
+    val high = if (most.isSpecified) most else minOf(with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } / 2, rem(28.125f))
+    Popover(Modifier.width(IntrinsicSize.Max).widthIn(rem(8), rem(20)).heightIn(max = high), corner = Round.md, gap = s(.5f), scroll = scroll) {
         for ((index, item) in items.withIndex()) key(index) {
             when (item.kind) {
                 "line" -> Box(Modifier.fillMaxWidth().bleed(s(1)).padding(vertical = s(.5f)).height(2.dp).background(C.border))
                 "heading" -> Quiet(item.label, Modifier.padding(horizontal = s(2), vertical = s(1)))
-                else -> Option(item, led) { bounds ->
+                else -> Option(item, led, if (index == picked) Modifier.onPlaced { aim = it.positionInParent().y.roundToInt() } else Modifier) { bounds ->
                     if (item.menu != null) layers.menu(bounds, item.menu)
                     else {
                         layers.closeMenus()
@@ -290,11 +315,11 @@ fun Choices(items: List<Choice>, layer: MenuLayer) {
 }
 
 @Composable
-private fun Option(item: Choice, led: Boolean, run: (Rect) -> Unit) {
+private fun Option(item: Choice, led: Boolean, modifier: Modifier, run: (Rect) -> Unit) {
     var bounds by remember { mutableStateOf(Rect.Zero) }
-    val color = if (item.danger) C.danger else C.popoverText
+    val color = if (!item.enabled) C.mutedText else if (item.danger) C.danger else C.popoverText
     Row(
-        Modifier.fillMaxWidth().keep { bounds = it }.press("menu:${item.label}", active = C.accent, corner = minOf(8.dp, Round.md)) { run(bounds) }
+        modifier.fillMaxWidth().keep { bounds = it }.press("menu:${item.label}", enabled = item.enabled, active = C.accent, corner = minOf(8.dp, Round.md)) { run(bounds) }
             .heightIn(min = rem(1.625f)).padding(horizontal = s(2)),
         Arrangement.spacedBy(s(1)), Alignment.CenterVertically,
     ) {
@@ -304,7 +329,7 @@ private fun Option(item: Choice, led: Boolean, run: (Rect) -> Unit) {
         }
         Line(Modifier.weight(1f)) {
             if (item.face != null) Speaker(item.face, u(20))
-            Txt(item.label, Modifier.weight(1f, fill = false), color = color, lines = 1)
+            Txt(item.label, if (item.whole) Modifier.width(u(248)) else Modifier.weight(1f, fill = false), color = color, lines = if (item.whole) Int.MAX_VALUE else 1)
             if (item.kind == "main") MainStar()
         }
         if (item.menu != null) Icon("chevron-right", size = rem(.75f), tint = C.mutedText)
@@ -314,7 +339,7 @@ private fun Option(item: Choice, led: Boolean, run: (Rect) -> Unit) {
 fun Modifier.keep(change: (Rect) -> Unit): Modifier = onGloballyPositioned { change(it.boundsInRoot()) }
 
 @Composable
-private fun Bubble(tip: Tip) = Anchored(tip.at) {
+private fun Bubble(tip: Tip) = Anchored(tip.at, corner = Corner.Free) {
     Box(Modifier.rise(Rise.Low, Round.md).panel(C.popover, C.border, Round.md).padding(horizontal = s(2), vertical = s(1))) {
         Txt(tip.text, size = Size.XS, color = C.popoverText, lines = 1)
     }

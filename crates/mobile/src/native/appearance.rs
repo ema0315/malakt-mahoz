@@ -1,6 +1,6 @@
 use super::{invalid, Form, Result, Store, Value, Values};
 use crate::screen::look::scene_named;
-use malakt_core::appearance::{scene_colors, Theme, THEMES};
+use malakt_core::appearance::{fonts_text, parse_fonts, scene_colors, Theme, STOCK_FONT, THEMES};
 use serde_json::json;
 
 const KEYS: [&str; 8] = [
@@ -195,6 +195,14 @@ pub(super) fn field(s: &Store, form: &mut Form) -> Result<()> {
                 data.insert(key.into(), get(name).into());
             }
         }
+        let fonts = match theme["fonts"].as_array() {
+            Some(names) => names
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect(),
+            None => vec![get("font").to_owned()],
+        };
         let clear = theme["clear"].as_u64().unwrap_or(40).min(70).to_string();
         let blur = theme["blur"].as_u64().unwrap_or(30).min(100).to_string();
         data.insert("scene.clear".into(), clear.clone());
@@ -203,7 +211,7 @@ pub(super) fn field(s: &Store, form: &mut Form) -> Result<()> {
             "id":format!("saved-{index}"),"name":get("name"),"palette":palette(&data),
             "values":{"theme":field("mode","system"),"density":field("density","standard"),
                 "Scene":scene,"Clear":clear,"Blur":blur,"Accent":get("accent"),"Dark":get("dark"),"Light":get("light"),
-                "Font":theme["fonts"][0].as_str().unwrap_or(get("font")),
+                "Font":fonts_text(&fonts, STOCK_FONT).unwrap_or_default(),
                 "Float":floating.to_string(),"Cards":cards.to_string(),"Feel":get("feel"),
                 "Layouts":if cards {"cards"} else if floating {"float"} else {"overlay"}}
         }));
@@ -259,7 +267,7 @@ pub(super) fn save_presets(s: &mut Store, v: &mut Values, old: &Values) -> Resul
     if !name.is_empty() {
         changed_names.push(presets.len());
         let text = |id: &str| super::optional(v[id].trim());
-        presets.push(json!({"name":name,"mode":v["theme"],"scene":text("Scene"),"fonts":text("Font").into_iter().collect::<Vec<_>>(),
+        presets.push(json!({"name":name,"mode":v["theme"],"scene":text("Scene"),"fonts":parse_fonts(&v["Font"]),
             "accent":text("Accent"),"light":text("Light"),"dark":text("Dark"),"clear":v["Clear"].parse::<u8>().unwrap_or(40),
             "blur":v["Blur"].parse::<u8>().unwrap_or(30),"density":v["density"],"feel":text("Feel"),
             "cards":v["Cards"]=="true","floating":v["Float"]=="true"}));

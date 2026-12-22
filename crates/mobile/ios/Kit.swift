@@ -505,6 +505,7 @@ struct Btn: View {
     private let more: Bool
     private let start: Bool
     private let wide: Bool
+    private let whole: Bool
     private let run: (CGRect) -> Void
     @State private var down = false
     @State private var anchor = Anchor()
@@ -514,7 +515,7 @@ struct Btn: View {
     init(
         _ label: String = "", _ icon: String = "", fill: Fill = .framed, size: Big = .m, tip: String? = nil, tag: String? = nil,
         enabled: Bool = true, busy: Bool = false, on: Bool = false, corner: CGFloat? = nil, bold: Bool = false, tint: Color? = nil,
-        more: Bool = false, start: Bool = false, wide: Bool = false, place: @escaping (CGRect) -> Void
+        more: Bool = false, start: Bool = false, wide: Bool = false, whole: Bool = false, place: @escaping (CGRect) -> Void
     ) {
         self.label = label
         self.icon = icon
@@ -531,17 +532,18 @@ struct Btn: View {
         self.more = more
         self.start = start
         self.wide = wide
+        self.whole = whole
         run = place
     }
 
     init(
         _ label: String = "", _ icon: String = "", fill: Fill = .framed, size: Big = .m, tip: String? = nil, tag: String? = nil,
         enabled: Bool = true, busy: Bool = false, on: Bool = false, corner: CGFloat? = nil, bold: Bool = false, tint: Color? = nil,
-        more: Bool = false, start: Bool = false, wide: Bool = false, run: @escaping () -> Void
+        more: Bool = false, start: Bool = false, wide: Bool = false, whole: Bool = false, run: @escaping () -> Void
     ) {
         self.init(
             label, icon, fill: fill, size: size, tip: tip, tag: tag, enabled: enabled, busy: busy, on: on, corner: corner, bold: bold, tint: tint,
-            more: more, start: start, wide: wide, place: { _ in run() }
+            more: more, start: start, wide: wide, whole: whole, place: { _ in run() }
         )
     }
 
@@ -577,7 +579,7 @@ struct Btn: View {
         let raised = !off && framed && Look.scene.isEmpty
         inside(down ? coat.activeText : off ? coat.text : tint ?? coat.text)
             .padding(.horizontal, square ? 0 : rem(size.side) + (framed ? 1 : 0))
-            .padding(.vertical, square ? 0 : (size == .xs ? 1 : 2))
+            .padding(.vertical, square ? 0 : whole ? s(1) : (size == .xs ? 1 : 2))
             .frame(minWidth: square ? high : nil, maxWidth: wide ? .infinity : nil, minHeight: high, alignment: start ? .leading : .center)
             .background(Touch(tag: tag, enabled: enabled && !busy, anchor: anchor, hold: hint, change: { down = $0 }, run: run))
             .background(Pressed(down: down, base: on && fill == .ghost ? C.secondary : coat.fill, active: coat.active))
@@ -591,7 +593,7 @@ struct Btn: View {
     private func inside(_ color: Color) -> some View {
         HStack(spacing: rem(size.gap)) {
             if busy { Spinner(rem(size.icon), color) } else if !icon.isEmpty { Icon(icon, size: rem(size.icon), tint: color) }
-            if !label.isEmpty { Txt(label, size: size.text, color: color, bold: bold, lines: 1, leading: 1.25) }
+            if !label.isEmpty { Txt(label, size: size.text, color: color, bold: bold, lines: whole ? nil : 1, leading: 1.25) }
             if start && wide && more { Spacer(minLength: 0) }
             if more { Icon("chevron-down", size: rem(0.75), tint: C.mutedText) }
         }
@@ -660,14 +662,16 @@ struct Chip: View {
 struct Pill: View {
     private let label: String
     private let on: Bool
+    private let tag: String
     private let enabled: Bool
     private let run: () -> Void
     @Environment(\.look) private var look
     @Environment(\.ink) private var ink
 
-    init(_ label: String, _ on: Bool, enabled: Bool = true, run: @escaping () -> Void) {
+    init(_ label: String, _ on: Bool, tag: String? = nil, enabled: Bool = true, run: @escaping () -> Void) {
         self.label = label
         self.on = on
+        self.tag = tag ?? label
         self.enabled = enabled
         self.run = run
     }
@@ -677,7 +681,7 @@ struct Pill: View {
         Txt(label, size: Size.XS, color: on ? C.accentText : ink ?? C.foreground, bold: on, lines: 1)
             .padding(.horizontal, s(2) + 1).padding(.vertical, s(1) + 1)
             .frame(minHeight: s(7))
-            .press(label, label: label, enabled: enabled, base: on ? C.accent : C.background, active: C.pressed, corner: 99, on: on, run: run)
+            .press(tag, label: label, enabled: enabled, base: on ? C.accent : C.background, active: C.pressed, corner: 99, on: on, run: run)
             .overlay(Capsule(style: .circular).strokeBorder(on ? C.primary : C.border, lineWidth: 1).allowsHitTesting(false))
             .opacity(enabled ? 1 : 0.5)
     }
