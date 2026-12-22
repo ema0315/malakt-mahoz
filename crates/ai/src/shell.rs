@@ -354,7 +354,7 @@ pub struct Handle {
 
 #[derive(Debug, Default)]
 struct Run {
-    pid: Option<u32>,
+    tree: Option<Tree>,
     wsl_job: Option<WslJob>,
 }
 
@@ -594,26 +594,82 @@ fn force(pid: u32) -> std::io::Result<()> {
         .map(|_| ())
 }
 
+#[derive(Debug, Clone)]
+struct Tree {
+    pid: u32,
+    #[cfg(windows)]
+    job: Option<crate::job::Job>,
+}
+
+impl Tree {
+    fn end(&self) -> std::io::Result<()> {
+        #[cfg(windows)]
+        if let Some(job) = &self.job {
+            return job.end(self.pid);
+        }
+        force(self.pid)
+    }
+}
+
+#[cfg(windows)]
+fn launch(
+    command: &mut Command,
+    background: bool,
+    wsl: bool,
+) -> std::io::Result<(std::process::Child, Tree)> {
+    use std::os::windows::process::CommandExt;
+    if wsl {
+        hide_window(command, background);
+        let child = command.spawn()?;
+        let pid = child.id();
+        return Ok((child, Tree { pid, job: None }));
+    }
+    command.creation_flags(window_flags(background) | crate::job::CREATE_SUSPENDED);
+    let mut child = command.spawn()?;
+    let job = crate::job::Job::holding(&child)
+        .inspect_err(|error| eprintln!("子のプロセスをまとめられませんでした: {error}"))
+        .ok();
+    if let Err(error) = crate::job::resume(&child) {
+        child.kill()?;
+        child.wait()?;
+        return Err(error);
+    }
+    let pid = child.id();
+    Ok((child, Tree { pid, job }))
+}
+
+#[cfg(not(windows))]
+fn launch(
+    command: &mut Command,
+    _background: bool,
+    _wsl: bool,
+) -> std::io::Result<(std::process::Child, Tree)> {
+    let child = command.spawn()?;
+    let pid = child.id();
+    Ok((child, Tree { pid }))
+}
+
 impl Handle {
     pub fn is_done(&self) -> bool {
         self.done.load(Ordering::SeqCst)
     }
 
-    fn runs(&self, pid: u32, wsl_job: Option<WslJob>) {
+    fn runs(&self, tree: Tree, wsl_job: Option<WslJob>) {
         let mut run = self.run.lock().unwrap_or_else(|e| e.into_inner());
-        run.pid = Some(pid);
+        run.tree = Some(tree);
         run.wsl_job = wsl_job;
     }
 
     fn ended(&self) {
         let mut run = self.run.lock().unwrap_or_else(|e| e.into_inner());
-        run.pid = None;
+        run.tree = None;
         run.wsl_job = None;
         *self.input.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     fn is_running(&self, pid: u32) -> bool {
-        self.run.lock().unwrap_or_else(|e| e.into_inner()).pid == Some(pid)
+        let run = self.run.lock().unwrap_or_else(|e| e.into_inner());
+        run.tree.as_ref().is_some_and(|tree| tree.pid == pid)
     }
 
     fn is_stopped(&self) -> bool {
@@ -654,15 +710,15 @@ impl Handle {
             return Ok(());
         }
         self.stopped.store(true, Ordering::SeqCst);
-        let (pid, job) = {
+        let (tree, job) = {
             let run = self.run.lock().unwrap_or_else(|e| e.into_inner());
-            (run.pid, run.wsl_job.clone())
+            (run.tree.clone(), run.wsl_job.clone())
         };
-        let Some(pid) = pid else {
+        let Some(tree) = tree else {
             return Ok(());
         };
         let Some(job) = job else {
-            return force(pid);
+            return tree.end();
         };
         *WSL_ENDING.lock().unwrap_or_else(|e| e.into_inner()) += 1;
         let handle = self.clone();
@@ -671,11 +727,11 @@ impl Handle {
                 eprintln!("WSL の中で動いていたプロセスを止められませんでした: {error}");
             }
             let until = std::time::Instant::now() + WSL_EXIT_WAIT;
-            while handle.is_running(pid) && std::time::Instant::now() < until {
+            while handle.is_running(tree.pid) && std::time::Instant::now() < until {
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
-            if handle.is_running(pid) {
-                if let Err(error) = force(pid) {
+            if handle.is_running(tree.pid) {
+                if let Err(error) = tree.end() {
                     eprintln!("wsl.exe を強制終了できませんでした: {error}");
                 }
             }
@@ -687,15 +743,20 @@ impl Handle {
 }
 
 #[cfg(windows)]
-fn hide_window(command: &mut Command, background: bool) {
-    use std::os::windows::process::CommandExt;
+fn window_flags(background: bool) -> u32 {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
-    command.creation_flags(if background {
+    if background {
         CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS
     } else {
         CREATE_NO_WINDOW
-    });
+    }
+}
+
+#[cfg(windows)]
+fn hide_window(command: &mut Command, background: bool) {
+    use std::os::windows::process::CommandExt;
+    command.creation_flags(window_flags(background));
 }
 
 #[cfg(not(windows))]
@@ -930,7 +991,6 @@ fn start(spec: &Spec, handle: &Handle, sink: Sink) -> std::io::Result<()> {
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    hide_window(&mut command, spec.background);
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -944,7 +1004,7 @@ fn start(spec: &Spec, handle: &Handle, sink: Sink) -> std::io::Result<()> {
             }
         }
     }
-    let mut child = command.spawn()?;
+    let (mut child, tree) = launch(&mut command, spec.background, wsl_job.is_some())?;
     let session = wsl_job.is_some().then(WslSession::open);
     if spec.background {
         lower_io(&child);
@@ -958,7 +1018,7 @@ fn start(spec: &Spec, handle: &Handle, sink: Sink) -> std::io::Result<()> {
         }
         _ => {}
     }
-    handle.runs(child.id(), wsl_job);
+    handle.runs(tree, wsl_job);
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
     let handle = handle.clone();
@@ -1206,16 +1266,15 @@ fn converse_once(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    hide_window(&mut command, true);
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
-    let mut child = command.spawn()?;
+    let (mut child, tree) = launch(&mut command, true, wsl_job.is_some())?;
     let _session = wsl_job.is_some().then(WslSession::open);
     let handle = Handle::default();
-    handle.runs(child.id(), wsl_job);
+    handle.runs(tree, wsl_job);
     let said = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let said_done = child.stderr.take().map(|err| {
         let said = said.clone();
@@ -1685,6 +1744,112 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(20));
         assert_ne!(code, Some(0));
         handle.kill().unwrap();
+    }
+
+    #[test]
+    fn a_stop_ends_what_a_finished_command_left_running() {
+        let spec = if cfg!(windows) {
+            Shell::Cmd.spec("start /b ping -n 60 127.0.0.1")
+        } else {
+            Spec::shell("echo q7xk2mvp; sleep 60 &")
+        };
+        let (handle, rx) = collect(&spec);
+        let first = rx.recv_timeout(Duration::from_secs(120)).unwrap();
+        assert!(matches!(first, Event::Stdout(_)), "{first:?}");
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!handle.is_done());
+        let stopped = Instant::now();
+        handle.kill().unwrap();
+        wait_exit(&rx);
+        assert!(stopped.elapsed() < Duration::from_secs(20));
+        assert!(handle.is_done());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_stop_leaves_an_app_that_the_command_opened_and_let_go() {
+        let open = "powershell -NoProfile -Command \"(Start-Process charmap -WindowStyle Hidden -PassThru).Id\"";
+        let (handle, rx) = collect(&Shell::Cmd.spec(&format!("{open} & ping -n 60 127.0.0.1")));
+        let mut lines = std::iter::from_fn(|| rx.recv_timeout(Duration::from_secs(120)).ok());
+        let app: u32 = lines
+            .find_map(|event| match event {
+                Event::Stdout(line) => line.trim().parse().ok(),
+                _ => None,
+            })
+            .unwrap();
+        assert!(
+            lines.any(|event| matches!(event, Event::Stdout(line) if line.contains("127.0.0.1")))
+        );
+        let stopped = Instant::now();
+        handle.kill().unwrap();
+        let (_, code) = wait_exit(&rx);
+        assert!(stopped.elapsed() < Duration::from_secs(20));
+        assert_ne!(code, Some(0));
+        let list = Command::new("tasklist")
+            .args(["/NH", "/FI", &format!("PID eq {app}")])
+            .output()
+            .unwrap();
+        let list = String::from_utf8_lossy(&list.stdout).into_owned();
+        assert!(list.contains("charmap.exe"), "{list}");
+        force(app).unwrap();
+    }
+
+    #[test]
+    fn a_program_left_open_by_a_command_keeps_running_after_the_command_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let note = dir.path().join("q7xk2mvp");
+        let command = if cfg!(windows) {
+            format!(
+                "Start-Process -WindowStyle Hidden cmd '/c ping -n 3 127.0.0.1 >NUL & echo q7xk2mvp>\"{}\"'",
+                note.display()
+            )
+        } else {
+            format!(
+                "(sleep 2; echo q7xk2mvp > '{}') >/dev/null 2>&1 &",
+                note.display()
+            )
+        };
+        let (handle, rx) = collect(&Spec::shell(&command));
+        let (events, code) = wait_exit(&rx);
+        assert_eq!(code, Some(0), "{events:?}");
+        handle.kill().unwrap();
+        let until = Instant::now() + Duration::from_secs(120);
+        while !std::fs::read_to_string(&note).is_ok_and(|text| text.trim() == "q7xk2mvp") {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn stress_a_stop_at_any_moment_ends_the_whole_command() {
+        let git_bash = "C:\\Program Files\\Git\\bin\\bash.exe";
+        let runs: Vec<_> = (0..40u64)
+            .map(|n| {
+                let spec = match n % 4 {
+                    0 => Spec::direct(
+                        git_bash,
+                        vec!["-c".into(), "sleep 40 & sleep 40; echo q7xk2mvp".into()],
+                    ),
+                    _ => Spec::shell("ping -n 40 127.0.0.1"),
+                };
+                std::thread::spawn(move || {
+                    let (handle, rx) = collect(&spec);
+                    std::thread::sleep(Duration::from_millis(n * 100));
+                    let stopped = Instant::now();
+                    handle.kill().unwrap();
+                    let asked = stopped.elapsed();
+                    let (_, code) = wait_exit(&rx);
+                    (n, spec.program, asked, stopped.elapsed(), code)
+                })
+            })
+            .collect();
+        let ended: Vec<_> = runs.into_iter().map(|run| run.join().unwrap()).collect();
+        for run in &ended {
+            println!("{run:?}");
+        }
+        let late = ended.iter().filter(|run| run.3 > Duration::from_secs(15));
+        assert_eq!(late.count(), 0);
     }
 
     #[test]

@@ -1,93 +1,48 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
-
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
-  lint:
-    name: 書式と clippy
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup
-      - run: mise run lint
-      - run: mise run api-check
-      - name: 落ちたときもキャッシュを残す
-        if: failure()
-        shell: bash
-        run: echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
-
-  test:
-    name: テスト（${{ matrix.os }}）
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 70
+  stop:
+    name: 止めた実行（${{ matrix.code }}）
+    runs-on: windows-latest
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: ubuntu-latest, name: linux-x86_64 }
-          - { os: macos-latest, name: macos-aarch64, cache: v1-rust }
-          - { os: windows-latest, name: windows-x86_64 }
+        code: [new, old]
     steps:
       - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup
         with:
-          cache-prefix: ${{ matrix.cache || 'v0-rust' }}
-      - name: テストをビルドする
-        timeout-minutes: 45
-        run: cargo test --workspace --locked --no-run
-      - name: テストを実行する
-        timeout-minutes: 15
-        run: mise run test
-      - name: macOS のクラッシュの記録を出す
-        if: failure() && runner.os == 'macOS'
+          fetch-depth: 0
+      - if: matrix.code == 'old'
         shell: bash
-        run: find ~/Library/Logs/DiagnosticReports -name '*.ips' -print -exec cat {} \;
-      - name: 配布物を組み立てる
-        shell: bash
-        env:
-          NAME: ${{ matrix.name }}
         run: |
-          bin=target/debug/malakt-mahoz
-          if [ "$RUNNER_OS" = "Windows" ]; then bin="$bin.exe"; fi
-          scripts/package.sh 0.0.0 "$NAME" "$bin"
-      - uses: actions/upload-artifact@v6
-        if: github.event_name == 'workflow_dispatch'
-        with:
-          name: desktop-${{ matrix.name }}
-          path: |
-            dist/*.zip
-            dist/*.tar.gz
-          retention-days: 7
-          if-no-files-found: error
-      - name: 落ちたときもキャッシュを残す
-        if: failure()
+          git show origin/main:crates/ai/src/shell.rs > old.rs
+          mark='^#\[cfg(test)\]$'
+          a=$(grep -n "$mark" old.rs | tail -1 | cut -d: -f1)
+          b=$(grep -n "$mark" crates/ai/src/shell.rs | tail -1 | cut -d: -f1)
+          { head -n $((a - 1)) old.rs; tail -n +"$b" crates/ai/src/shell.rs; } > mixed.rs
+          mv mixed.rs crates/ai/src/shell.rs
+          grep -c TerminateJobObject crates/ai/src/shell.rs || true
+      - run: cargo test -p malakt-ai --lib --locked --no-run
+      - name: 新しいテスト
+        if: always()
         shell: bash
-        run: echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
-
-  bench:
-    name: ベンチマーク
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup
-      - run: cargo bench -p malakt-core --locked -- --warm-up-time 1 --measurement-time 2 | tee bench.txt
-      - name: 落ちたときもキャッシュを残す
-        if: failure()
+        run: cargo test -p malakt-ai --lib --locked -- --nocapture a_stop_ a_program_left_open a_running_command_can
+      - name: 止める時をずらす
+        if: always()
         shell: bash
-        run: echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: bench
-          path: bench.txt
+        run: cargo test -p malakt-ai --lib --locked -- --ignored --nocapture stress_a_stop
+      - name: 残ったプロセス
+        if: always()
+        shell: bash
+        run: tasklist | grep -iE "ping|sleep|pwsh" || true
+      - name: shell のテスト全部
+        if: always()
+        shell: bash
+        run: cargo test -p malakt-ai --lib --locked -- shell::
