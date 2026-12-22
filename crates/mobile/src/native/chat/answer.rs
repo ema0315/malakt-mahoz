@@ -100,6 +100,7 @@ pub(in crate::native) fn answer(
         values.extend(v.clone());
         values.extend(TOOLS.map(|key| (key.to_owned(), "true".to_owned())));
         values.insert("message".into(), message);
+        values.insert("unattended".into(), "true".into());
         let next = respond(s, original, values, &mut send)?;
         let id = next["id"].as_str().context("会話を開けません")?.to_owned();
         if next["pending"].is_null() {

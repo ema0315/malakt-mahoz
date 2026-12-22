@@ -19,6 +19,55 @@ const WAIT: f64 = 15.;
 const IDLE: f64 = 2.;
 const PROMPT_WAIT: f64 = 5.;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gate {
+    Lock,
+    Open { tag: u64 },
+}
+
+impl Gate {
+    fn told(self, id: u64) -> u64 {
+        match self {
+            Gate::Lock => id,
+            Gate::Open { tag } => tag | id,
+        }
+    }
+}
+
+struct Typed {
+    terminal: Arc<Terminal>,
+    left: usize,
+}
+
+impl Typed {
+    fn text(terminal: &Arc<Terminal>, text: &str) -> Self {
+        terminal.input(text);
+        Self::left(terminal, text)
+    }
+
+    fn left(terminal: &Arc<Terminal>, text: &str) -> Self {
+        Self {
+            terminal: terminal.clone(),
+            left: text.chars().count(),
+        }
+    }
+
+    async fn press(&mut self, key: &str, cx: &mut AsyncApp) -> Result<(), String> {
+        cx.background_executor().timer(TYPE_GAP).await;
+        press(&self.terminal, key)?;
+        self.left = 0;
+        Ok(())
+    }
+}
+
+impl Drop for Typed {
+    fn drop(&mut self) {
+        for _ in 0..self.left {
+            let _ = press(&self.terminal, "backspace");
+        }
+    }
+}
+
 impl Terms {
     pub fn open_for_bot(
         &mut self,
@@ -28,16 +77,19 @@ impl Terms {
         dir: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) -> Result<u64, String> {
-        let (active, focus) = (self.active, self.focus_wanted);
-        let shown = self.error.take();
-        let opened = self.open_tab(shell, false, None, dir, cx);
-        let failed = std::mem::replace(&mut self.error, shown);
-        let Some(id) = opened else {
-            return Err(match failed {
-                Some(text) => text.to_string(),
-                None => "ロック中は、ターミナルを開けません".to_owned(),
-            });
-        };
+        self.open_for_bot_with(bot, name, shell, dir, Gate::Lock, cx)
+    }
+
+    fn open_for_bot_with(
+        &mut self,
+        bot: &AiBot,
+        name: Option<&str>,
+        shell: Option<&str>,
+        dir: Option<PathBuf>,
+        gate: Gate,
+        cx: &mut Context<Self>,
+    ) -> Result<u64, String> {
+        let id = self.open_behind(shell, dir, gate, cx)?;
         let label = match name.map(str::trim).filter(|name| !name.is_empty()) {
             Some(name) => bot_label(name, bot),
             None => bot.name.clone(),
@@ -46,6 +98,30 @@ impl Terms {
             tab.bot = Some(label.into());
             tab.bot_id = Some(bot.id.clone().into());
         }
+        cx.notify();
+        Ok(id)
+    }
+
+    pub(super) fn open_behind(
+        &mut self,
+        shell: Option<&str>,
+        dir: Option<PathBuf>,
+        gate: Gate,
+        cx: &mut Context<Self>,
+    ) -> Result<u64, String> {
+        let (active, focus) = (self.active, self.focus_wanted);
+        let shown = self.error.take();
+        let opened = match gate {
+            Gate::Lock => self.open_tab(shell, false, None, dir, cx),
+            Gate::Open { .. } => self.open_unguarded(shell, false, None, dir, cx),
+        };
+        let failed = std::mem::replace(&mut self.error, shown);
+        let Some(id) = opened else {
+            return Err(match failed {
+                Some(text) => text.to_string(),
+                None => "ロック中は、ターミナルを開けません".to_owned(),
+            });
+        };
         self.hidden.push(id);
         self.active = active;
         self.focus_wanted = active.is_some() && focus;
@@ -116,7 +192,7 @@ fn keys_arg(args: &Value) -> Result<Vec<&str>, String> {
     }
 }
 
-fn uses_tab(args: &Value) -> bool {
+pub fn uses_tab(args: &Value) -> bool {
     matches!(action(args), "send" | "read" | "close")
 }
 
@@ -265,9 +341,9 @@ pub fn ai_note(runs: &[malakt_core::AgentRun], cx: &App) -> Option<String> {
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
-fn tab_json(tab: &Tab) -> Value {
+fn tab_json(tab: &Tab, gate: Gate) -> Value {
     let mut row = json!({
-        "id": tab.id,
+        "id": gate.told(tab.id),
         "name": tab.label(),
         "shell": tab.shell,
         "opened_by": if tab.bot.is_some() { "bot" } else { "user" },
@@ -311,7 +387,7 @@ fn parse_key(name: &str) -> (String, bool, bool, bool) {
     )
 }
 
-fn press(terminal: &Terminal, name: &str) -> Result<(), String> {
+pub(super) fn press(terminal: &Terminal, name: &str) -> Result<(), String> {
     let (key, ctrl, alt, shift) = parse_key(name);
     let sent = terminal.key(&Key {
         name: &key,
@@ -372,13 +448,14 @@ fn screen(terminal: &Terminal, lines: usize) -> (String, bool) {
     (text.chars().skip(total - SCREEN_CHARS).collect(), true)
 }
 
-fn find(id: u64, cx: &mut AsyncApp) -> Result<Arc<Terminal>, String> {
+fn find(id: u64, gate: Gate, cx: &mut AsyncApp) -> Result<Arc<Terminal>, String> {
     cx.update(|cx| {
         super::shared(cx)
             .read(cx)
             .tab(id)
             .map(|tab| tab.terminal.clone())
             .ok_or_else(|| {
+                let id = gate.told(id);
                 format!("ターミナル {id} はありません。list で開いているターミナルを調べてください")
             })
     })
@@ -458,7 +535,13 @@ fn resumed(args: &Value) -> bool {
     text_arg(args, "resume").is_some()
 }
 
-fn note_session(id: u64, screen: &str, args: &Value, cx: &mut AsyncApp) -> Result<(), String> {
+fn note_session(
+    id: u64,
+    screen: &str,
+    args: &Value,
+    gate: Gate,
+    cx: &mut AsyncApp,
+) -> Result<(), String> {
     let told = text_arg(args, "session");
     if told.is_some_and(|session| !malakt_ai::agent::is_session(session)) {
         return Err("session は会話の ID です".into());
@@ -480,7 +563,8 @@ fn note_session(id: u64, screen: &str, args: &Value, cx: &mut AsyncApp) -> Resul
             let Some(cli) = tab.agent else {
                 return match told {
                     Some(_) => Err(format!(
-                        "ターミナル {id} では、エージェントの CLI を起動していません"
+                        "ターミナル {} では、エージェントの CLI を起動していません",
+                        gate.told(id)
                     )),
                     None => Ok(()),
                 };
@@ -503,6 +587,7 @@ async fn report(
     terminal: &Terminal,
     args: &Value,
     waits: (f64, f64),
+    gate: Gate,
     cx: &mut AsyncApp,
 ) -> Result<String, String> {
     let wait = seconds(args, "wait", waits.0)?;
@@ -516,10 +601,10 @@ async fn report(
     };
     let changing = settle(terminal, wait, idle, cx).await;
     let (text, cut) = screen(terminal, lines);
-    note_session(id, &text, args, cx)?;
+    note_session(id, &text, args, gate, cx)?;
     let mut out = cx.update(|cx| match super::shared(cx).read(cx).tab(id) {
         Some(tab) => {
-            let mut row = tab_json(tab);
+            let mut row = tab_json(tab, gate);
             if tab.resume.is_none() {
                 if let Some(cli) = tab.agent {
                     row["tui"] = json!(cli.key());
@@ -530,7 +615,7 @@ async fn report(
             }
             row
         }
-        None => json!({"id": id, "closed": true}),
+        None => json!({"id": gate.told(id), "closed": true}),
     });
     out["screen"] = json!(text);
     if (out.get("resume").is_some() || out.get("tui").is_some())
@@ -557,12 +642,12 @@ fn asked_session(line: &str) -> Option<String> {
         .flatten()
 }
 
-fn free(line: &str, tab: Option<u64>, cx: &mut AsyncApp) -> Result<(), String> {
+fn free(line: &str, tab: Option<u64>, gate: Gate, cx: &mut AsyncApp) -> Result<(), String> {
     let Some(session) = asked_session(line) else {
         return Ok(());
     };
     match cx.update(|cx| open_in(&session, cx)) {
-        Some(open) if Some(open) != tab => Err(busy_text(&session, open)),
+        Some(open) if Some(open) != tab => Err(busy_text(&session, gate.told(open))),
         _ => Ok(()),
     }
 }
@@ -572,11 +657,12 @@ async fn resume(
     session: &str,
     bot: &AiBot,
     runs: &[malakt_core::AgentRun],
+    gate: Gate,
     cx: &mut AsyncApp,
 ) -> Result<String, String> {
     if let Some(id) = cx.update(|cx| open_in(session, cx)) {
-        let terminal = find(id, cx)?;
-        let text = report(id, &terminal, args, (0., IDLE), cx).await?;
+        let terminal = find(id, gate, cx)?;
+        let text = report(id, &terminal, args, (0., IDLE), gate, cx).await?;
         let mut out: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
         out["already_open"] = json!(true);
         return Ok(out.to_string());
@@ -602,11 +688,12 @@ async fn resume(
         }
         let known = terms.profiles().iter().any(|p| p.id == run.shell);
         let name = text_arg(args, "name").or(Some(cli.label()));
-        let id = terms.open_for_bot(
+        let id = terms.open_for_bot_with(
             bot,
             name,
             known.then_some(run.shell.as_str()),
             Some(dir),
+            gate,
             cx,
         )?;
         let tab = terms
@@ -621,7 +708,7 @@ async fn resume(
             malakt_ai::agent::resume_line(&shell, cli, &program, &run.id, run.inner.as_deref());
         Ok::<_, String>((id, line))
     })?;
-    let terminal = find(id, cx)?;
+    let terminal = find(id, gate, cx)?;
     for _ in 0..ticks(PROMPT_WAIT) {
         if terminal.exited() || !terminal.tail(1).is_empty() {
             break;
@@ -629,26 +716,28 @@ async fn resume(
         cx.background_executor().timer(STEP).await;
     }
     terminal.input(&format!("{line}\r"));
-    report(id, &terminal, args, (WAIT, IDLE), cx).await
+    report(id, &terminal, args, (WAIT, IDLE), gate, cx).await
 }
 
 pub async fn run(
     args: &Value,
     bot: &AiBot,
     runs: &[malakt_core::AgentRun],
+    gate: Gate,
     cx: &mut AsyncApp,
 ) -> Result<String, String> {
     let terms = cx.update(|cx| super::shared(cx));
     match action(args) {
         "list" => Ok(terms.read_with(cx, |terms, _| {
-            json!({"terminals": terms.tabs.iter().map(tab_json).collect::<Vec<_>>()}).to_string()
+            let rows = terms.tabs.iter().map(|tab| tab_json(tab, gate));
+            json!({"terminals": rows.collect::<Vec<_>>()}).to_string()
         })),
         "open" => {
             if let Some(session) = text_arg(args, "resume") {
-                return resume(args, session, bot, runs, cx).await;
+                return resume(args, session, bot, runs, gate, cx).await;
             }
             if let Some(command) = text_arg(args, "command") {
-                free(command, None, cx)?;
+                free(command, None, gate, cx)?;
             }
             let shell = text_arg(args, "shell");
             let dir = match text_arg(args, "dir") {
@@ -677,14 +766,13 @@ pub async fn run(
                     .map(|tab| tab.id)
             });
             if let Some(id) = open {
-                let terminal = find(id, cx)?;
+                let terminal = find(id, gate, cx)?;
                 if let Some(command) = text_arg(args, "command") {
-                    free(command, Some(id), cx)?;
-                    terminal.input(&launched(id, command, false, cx));
-                    cx.background_executor().timer(TYPE_GAP).await;
-                    press(&terminal, "enter")?;
+                    free(command, Some(id), gate, cx)?;
+                    let mut typed = Typed::text(&terminal, &launched(id, command, false, cx));
+                    typed.press("enter", cx).await?;
                 }
-                let text = report(id, &terminal, args, (WAIT, IDLE), cx).await?;
+                let text = report(id, &terminal, args, (WAIT, IDLE), gate, cx).await?;
                 let mut out: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
                 out["already_open"] = json!(true);
                 return Ok(out.to_string());
@@ -702,14 +790,14 @@ pub async fn run(
                         ));
                     }
                 }
-                terms.open_for_bot(bot, text_arg(args, "name"), shell, dir, cx)
+                terms.open_for_bot_with(bot, text_arg(args, "name"), shell, dir, gate, cx)
             })?;
             if let Some(group) = text_arg(args, "group") {
                 terms.update(cx, |terms, cx| {
                     terms.group_tabs(vec![id], Some(group.to_owned()), cx)
                 });
             }
-            let terminal = find(id, cx)?;
+            let terminal = find(id, gate, cx)?;
             if let Some(command) = text_arg(args, "command") {
                 for _ in 0..ticks(PROMPT_WAIT) {
                     if terminal.exited() || !terminal.tail(1).is_empty() {
@@ -720,7 +808,7 @@ pub async fn run(
                 let command = launched(id, command, true, cx);
                 terminal.input(&format!("{command}\r"));
             }
-            report(id, &terminal, args, (WAIT, IDLE), cx).await
+            report(id, &terminal, args, (WAIT, IDLE), gate, cx).await
         }
         "send" => {
             let id = id_arg(args)?;
@@ -729,41 +817,43 @@ pub async fn run(
             if text.is_none() && keys.is_empty() {
                 return Err("text か keys が必要です".into());
             }
-            let terminal = find(id, cx)?;
+            let terminal = find(id, gate, cx)?;
             if terminal.exited() {
+                let id = gate.told(id);
                 return Err(format!("ターミナル {id} のシェルは終わっています"));
             }
+            let mut typed = Typed::left(&terminal, "");
             if let Some(text) = text {
-                free(text, Some(id), cx)?;
+                free(text, Some(id), gate, cx)?;
                 let enter = args.get("enter").and_then(Value::as_bool) != Some(false);
-                if text.contains('\n') {
+                typed = if text.contains('\n') {
                     terminal.paste(text);
+                    Typed::left(&terminal, text)
                 } else if enter {
-                    terminal.input(&launched(id, text, false, cx));
+                    Typed::text(&terminal, &launched(id, text, false, cx))
                 } else {
-                    terminal.input(text);
-                }
+                    Typed::text(&terminal, text)
+                };
                 if enter {
-                    cx.background_executor().timer(TYPE_GAP).await;
-                    press(&terminal, "enter")?;
+                    typed.press("enter", cx).await?;
                 }
             }
-            for key in keys {
-                cx.background_executor().timer(TYPE_GAP).await;
-                press(&terminal, key)?;
+            for key in &keys {
+                typed.press(key, cx).await?;
             }
-            report(id, &terminal, args, (WAIT, IDLE), cx).await
+            typed.left = 0;
+            report(id, &terminal, args, (WAIT, IDLE), gate, cx).await
         }
         "read" => {
             let id = id_arg(args)?;
-            let terminal = find(id, cx)?;
-            report(id, &terminal, args, (0., IDLE), cx).await
+            let terminal = find(id, gate, cx)?;
+            report(id, &terminal, args, (0., IDLE), gate, cx).await
         }
         "close" => {
             let id = id_arg(args)?;
-            find(id, cx)?;
+            find(id, gate, cx)?;
             terms.update(cx, |terms, cx| terms.end(id, cx));
-            Ok(json!({"closed": id}).to_string())
+            Ok(json!({"closed": gate.told(id)}).to_string())
         }
         other => Err(format!("action が正しくありません: {other}")),
     }

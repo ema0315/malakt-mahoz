@@ -218,6 +218,7 @@ private fun SettingRow(m: Mobile, seat: Seat, row: JSONObject, first: Boolean, a
             look in unnamed -> control()
             look == "http" -> HttpSetting(m, label)
             look == "devices" -> Devices(m, label)
+            look == "pcs" -> Pcs(m, label)
             id in gathered -> Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(2))) {
                 Row(Modifier.heightIn(min = s(6)), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) { label() }

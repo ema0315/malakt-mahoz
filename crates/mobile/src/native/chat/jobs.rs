@@ -227,7 +227,18 @@ fn daily(
     Ok(json!({}))
 }
 
+fn routine_values(draft: &Value, v: &mut Values, prompt: String) {
+    let pc = draft["values"]["pc"].as_str().unwrap_or_default();
+    v.insert("pc".into(), pc.into());
+    v.insert("message".into(), prompt);
+    v.insert("include".into(), "true".into());
+    v.insert("policy".into(), "true".into());
+}
+
 pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Result<Value> {
+    if command != "routine" {
+        v.remove("pcSecret");
+    }
     let agent = ureq::Agent::new_with_defaults();
     match command {
         "settings" => Ok(jobs(s)?),
@@ -269,9 +280,7 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
             let Some(r) = next else { return Ok(json!({})) };
             validate(&v)?;
             let draft = open(s, &r.bot_id, None, None, Some(&r.id))?;
-            v.insert("message".into(), r.prompt);
-            v.insert("include".into(), "true".into());
-            v.insert("policy".into(), "true".into());
+            routine_values(&draft, &mut v, r.prompt);
             ask(s, draft, v, &agent)?;
             Ok(
                 json!({"changed":true,"message":format!("「{}」を実行しました。bot で会話を確認できます",r.name)}),
@@ -518,6 +527,20 @@ mod tests {
         .unwrap();
         let asked = job(&mut s, "routine", Values::new()).unwrap_err();
         assert!(asked.to_string().contains("接続先を登録"), "{asked}");
+    }
+
+    #[test]
+    fn a_routine_runs_on_the_pc_of_its_bot() {
+        let mut v = Values::from([("pcSecret".into(), "k3vn8rtc".into())]);
+        let draft = json!({"values": {"pc": "q7xk2mvp", "message": "h3nd8wzr"}});
+        routine_values(&draft, &mut v, "吾輩は猫である。".into());
+        assert_eq!(v["pc"], "q7xk2mvp");
+        assert_eq!(v["pcSecret"], "k3vn8rtc");
+        assert_eq!(v["message"], "吾輩は猫である。");
+        assert_eq!(
+            (v["include"].as_str(), v["policy"].as_str()),
+            ("true", "true")
+        );
     }
 
     #[test]

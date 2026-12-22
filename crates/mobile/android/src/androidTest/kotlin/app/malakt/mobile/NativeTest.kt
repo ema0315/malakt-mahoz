@@ -1,5 +1,6 @@
 package app.malakt.mobile
 
+import android.Manifest
 import android.app.Application
 import android.app.job.JobScheduler
 import android.content.ContentValues
@@ -9,12 +10,16 @@ import android.provider.CalendarContract
 import android.provider.CalendarContract.Calendars
 import android.provider.CalendarContract.Events
 import android.util.Base64
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.inputmethod.EditorInfo
 import android.view.inspector.WindowInspector
 import android.webkit.WebView
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
@@ -45,6 +50,8 @@ import org.junit.rules.RuleChain
 private const val CAT = "吾輩は猫である。"
 private const val NAMELESS = "名前はまだ無い。"
 private const val WAIT = 30_000L
+
+private val Terminal.console get() = pane as Console
 
 open class NativeTest {
     private val runner get() = InstrumentationRegistry.getInstrumentation()
@@ -214,7 +221,7 @@ open class NativeTest {
             resume(true)
             window.go(Place("list", "all"))
             window.ask("all", json("q" to "吾輩"))
-            window.terminal.pane.fill("tasks")
+            window.terminal.console.fill("tasks")
             addWindow(Place("timer"))
         }
         ui.onNodeWithTag("tab:0").performTouchInput { longClick() }
@@ -236,7 +243,7 @@ open class NativeTest {
             assertEquals("k7vq2m", list.name)
             assertEquals("吾輩", list.query("all").text("q"))
             assertEquals(listOf(Place()), list.back)
-            assertEquals("", list.terminal.pane.input.text)
+            assertEquals("", list.terminal.console.input.text)
         }
         tap("tab-close:0")
         assertEquals(Place("list", "all"), m.window.place)
@@ -283,7 +290,7 @@ open class NativeTest {
         }
         tap("task-terminal")
         assertEquals(Place("terminal"), m.window.place)
-        assertEquals(listOf(task), m.window.terminal.panes.map { it.task })
+        assertEquals(listOf(task), m.window.terminal.panes.map { (it as Console).task })
         ui.onAllNodesWithText(CAT).onFirst().assertExists()
     }
 
@@ -316,13 +323,13 @@ open class NativeTest {
         }
         type("terminal-input", "tasks | grep 吾輩 | run t9df2x k8q4bw")
         tap("terminal-run")
-        until { !m.window.terminal.pane.busy }
-        val printed = m.window.terminal.pane.output
+        until { !m.window.terminal.console.busy }
+        val printed = m.window.terminal.console.output
         assertTrue(printed, "k8q4bw" in printed.substringAfter('\n') && "吾輩" in printed.substringAfter('\n'))
         capture("terminal")
         type("terminal-input", "gh --version")
         tap("terminal-run")
-        until { !m.window.terminal.pane.busy && "gh version" in m.window.terminal.pane.output }
+        until { !m.window.terminal.pane.busy && "gh version" in m.window.terminal.console.output }
         ask(native("program", "command" to "remove", "name" to "t9df2x", "path" to program.text("hash")))
         val made = ask(native("console", "line" to "add 吾輩")).text("created")
         val issued = JSONObject(ask(native("console", "line" to "issue_ticket ${json("task_id" to made)}")).text("output")).getString("ticket")
@@ -739,10 +746,234 @@ open class NativeTest {
         type("terminal-input", "sh printf 'q2sg9v' | tr a-z A-Z")
         tap("terminal-run")
         tap("confirm")
-        until { !m.window.terminal.pane.busy }
-        assertTrue("Q2SG9V" in m.window.terminal.pane.output)
+        until { !m.window.terminal.console.busy }
+        assertTrue("Q2SG9V" in m.window.terminal.console.output)
         capture("shell")
         assertEquals("X84JMW", ask(native("shell", "line" to "tr a-z A-Z", "input" to "x84jmw")).text("output"))
+    }
+
+    private fun stage(what: String) = ask(link("stage", "do" to what))
+
+    private fun paste() {
+        val code = stage("code").text("code")
+        on { copy(code, "") }
+        tap("pc-paste")
+        await("pc-digits")
+    }
+
+    private fun addPc() {
+        runner.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.CAMERA)
+        open("Remote", "pcs")
+        tap("pc-add")
+        await("scanner")
+        on { copy("", "") }
+        tap("pc-paste")
+        await("fault")
+        assertFalse(shown("pc-retry"))
+        paste()
+        capture("pc-digits")
+        tap("pc-stop")
+        await("pc-retry")
+        paste()
+        stage("allow")
+        await("pc-state")
+        until { ui.onAllNodesWithTag("pc-state", true).fetchSemanticsNodes().any { "接続中" in it.config[SemanticsProperties.Text].joinToString() } }
+        assertEquals(listOf("t4hz9wqm"), m.remote.pcs.map { it.text("name") })
+        assertFalse(prefs.all.values.any { m.connections.linkKey in it.toString() })
+        on { layers.hush() }
+    }
+
+    private fun screenOfPc(): View {
+        fun find(view: View): View? = if (view.onCheckIsTextEditor() && view.javaClass.name.endsWith("GridView")) view
+        else (view as? ViewGroup)?.let { group -> (0 until group.childCount).firstNotNullOfOrNull { find(group.getChildAt(it)) } }
+        return WindowInspector.getGlobalWindowViews().firstNotNullOf(::find)
+    }
+
+    private fun pictureOfPc(): Bitmap {
+        ui.waitForIdle()
+        val at = ui.onNodeWithTag("pc-screen").fetchSemanticsNode().boundsInRoot
+        return Bitmap.createBitmap(screenshot(), at.left.toInt(), at.top.toInt(), at.width.toInt(), at.height.toInt())
+    }
+
+    @Test fun aPcIsAddedAndItsTerminalIsUsed() {
+        addPc()
+        tap("pc-menu")
+        tap("menu:名前を変更")
+        name("m2c7yd8r")
+        until { m.remote.pcs.single().text("name") == "m2c7yd8r" }
+        capture("settings-pcs")
+        on {
+            layers.clear()
+            window.go(Place("terminal"))
+        }
+        tap("pane-add")
+        await("pc-new")
+        capture("pc-places")
+        tap("pc-new")
+        val pane = m.window.terminal.pane as Far
+        until { "$" in pane.sheet.text() }
+        ui.onNodeWithTag("pc-screen").performTouchInput { click() }
+        ui.runOnUiThread {
+            val view = screenOfPc()
+            val typing = checkNotNull(view.onCreateInputConnection(EditorInfo()))
+            typing.setComposingText("吾輩は", 1)
+            typing.commitText("吾輩は", 1)
+            typing.commitText("猫で", 1)
+            typing.deleteSurroundingText(1, 0)
+            view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+        }
+        until { "> 吾輩は猫" in pane.sheet.text().lines() }
+        assertNull(m.layers.notice)
+        capture("pc-terminal")
+        val tabs = ui.onNodeWithTag("pane-add").fetchSemanticsNode().boundsInRoot
+        assertNotEquals(PAPER.toArgb(), screenshot().getPixel(tabs.left.toInt(), tabs.top.toInt()))
+        ui.runOnUiThread { pane.type("seq 90\n") }
+        until { "90" in pane.sheet.text().lines() }
+        ui.onNodeWithTag("pc-screen").performTouchInput {
+            down(Offset(centerX, height * .2f))
+            repeat(10) { moveBy(Offset(0f, height * .05f)) }
+            cancel()
+        }
+        var last = 0
+        until {
+            Thread.sleep(300)
+            val still = pane.sheet.back == last
+            last = pane.sheet.back
+            still && last > 0
+        }
+        assertFalse("90" in pane.sheet.text().lines())
+        repeat(3) {
+            val (back, seen) = pane.sheet.back to pictureOfPc()
+            stage("print")
+            until { pane.sheet.back == back + 5 }
+            assertTrue(seen.sameAs(pictureOfPc()))
+        }
+        val (parked, kept) = pane.sheet.back to pictureOfPc()
+        stage("cut")
+        stage("print")
+        until { pane.sheet.back == parked + 5 && !shown("pc-waiting") }
+        assertTrue(kept.sameAs(pictureOfPc()))
+        val back = pane.sheet.back
+        ui.onNodeWithTag("pc-screen").performTouchInput { swipeDown() }
+        until { pane.sheet.back > back }
+        tap("key:ctrl")
+        ui.runOnUiThread { pane.type("c") }
+        until { pane.sheet.back == 0 && "$ ^C" in pane.sheet.text().lines() }
+        assertFalse(pane.ctrl)
+        ui.runOnUiThread { pane.type("exit\n") }
+        tap("pc-restart")
+        until { !pane.exited }
+        stage("lock")
+        await("pc-waiting")
+        until { pane.sheet.text().isEmpty() }
+        stage("unlock")
+        until { !shown("pc-waiting") && "$" in pane.sheet.text() }
+        on {
+            addWindow(Place("terminal"))
+            window.terminal.show(this, pane.pc, checkNotNull(pane.terminal), "")
+        }
+        val twin = m.window.terminal.pane as Far
+        assertNotSame(pane, twin)
+        until { "$" in twin.sheet.text() }
+        on { select(0) }
+        until { !shown("pc-waiting") && "$" in pane.sheet.text() }
+        assertEquals(twin.terminal, pane.terminal)
+        ui.runOnUiThread { pane.type("$NAMELESS\n") }
+        until { "> $NAMELESS" in pane.sheet.text().lines() }
+        tap("terminal-menu")
+        tap("menu:ターミナルを終了")
+        tap("confirm")
+        until { pane.gone }
+        tap("pc-new")
+        until { pane.terminal != null && "$" in pane.sheet.text() }
+        open("Remote", "pcs")
+        tap("pc-menu")
+        tap("menu:登録を取り消す")
+        tap("confirm")
+        until { m.remote.pcs.isEmpty() }
+    }
+
+    @Test fun aBotRunsCommandsOnThePcAfterTheyAreApproved() {
+        addPc()
+        on { layers.clear() }
+        val bot = m.shell.rows("bots").first().text("id")
+        val program = install("d8k3rw", "shell.b64")
+        val service = m.services().first { it.text("kind") == "agent" }
+        val local = Connection("${localAgent}d8k3rw/${program.text("hash")}", "default", provider = service.text("id"))
+        on {
+            wanted = service.text("id")
+            keep(service, local)
+            openChat(bot)
+        }
+        val talk = m.talk(bot)
+        assertEquals("t4hz9wqm", talk.pcs.single().text("name"))
+        type("message", NAMELESS)
+        tap("送信")
+        await("pc-ask")
+        capture("pc-ask")
+        on {
+            addWindow()
+            closeWindow(0)
+        }
+        assertFalse(shown("pc-ask"))
+        on { openChat(bot) }
+        await("pc-ask")
+        assertSame(talk, m.talk(bot))
+        val routine = change("make", "kind" to "routine", "workspace" to null).text("id")
+        for ((key, value) in listOf("bot" to bot, "prompt" to CAT, "enabled" to false)) change("put", "kind" to "routine", "id" to routine, "key" to key, "value" to value)
+        on {
+            addWindow()
+            closeWindow(0)
+            runRoutine(bot, routine, "")
+        }
+        val turn = m.talk(bot)
+        assertNotSame(talk, turn)
+        await("pc-ask")
+        tap("停止")
+        until { !turn.running }
+        on { openChat(bot, talk.id) }
+        await("pc-ask")
+        assertSame(talk, m.talk(bot))
+        on { addProfile() }
+        assertTrue(m.talks.isEmpty())
+        on { selectProfile(mine) }
+        on { openChat(bot) }
+        await("pc-ask")
+        assertSame(talk, m.talk(bot))
+        tap("pc-allow")
+        until { talk.steps.any { it.text("s") == "done" } && talk.asks != null }
+        capture("pc-steps")
+        tap("停止")
+        until { !talk.running }
+        assertTrue(talk.history.any { it.text("kind") == "tools" })
+        tap("pc")
+        tap("menu:使わない")
+        until { talk.pc.isEmpty() }
+        on { talk.choosePc(talk.pcs.single().text("id")) }
+        until { talk.pc.isNotEmpty() }
+        on {
+            connections.choose(mine, services(), null)
+            talk.send(CAT)
+            lock()
+        }
+        until { !talk.running }
+        on {
+            authentication = mine to null
+            verified(true)
+        }
+        assertEquals(CAT, m.drafts[talk.draft])
+        on {
+            keep(service, local)
+            openChat(bot, talk.id)
+            m.talk(bot).send(CAT)
+        }
+        await("pc-ask")
+        ask(native("program", "command" to "remove", "name" to "d8k3rw", "path" to program.text("hash")))
+        val (path, watch) = m.path to link("watch", "chat" to m.talk(bot).id, "after" to 0).toString()
+        fun going() = JSONObject(Main.call(path, watch)).optBoolean("running")
+        assertTrue(going())
+        ui.runOnUiThread { ui.activity.viewModelStore.clear() }
+        until { !going() }
     }
 
     @Test fun workInTheBackgroundStartsAndStops() {

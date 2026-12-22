@@ -17,6 +17,7 @@ use crate::feel::Lit;
 pub mod bot;
 pub mod groups;
 pub mod mirror;
+pub(crate) mod phone;
 
 const PROFILE_SETTING: &str = "term.profile";
 const AI_SHELL_SETTING: &str = "ai.shell";
@@ -774,6 +775,18 @@ impl Terms {
         if !self.db.read(cx).unlocked {
             return None;
         }
+        self.open_unguarded(profile, remember, task, dir, cx)
+    }
+
+    fn open_unguarded(
+        &mut self,
+        profile: Option<&str>,
+        remember: bool,
+        task: Option<TaskContext>,
+        dir: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) -> Option<u64> {
+        self.error = None;
         if self.profiles.is_none() {
             self.profiles = Some(malakt_term::profile::detect());
         }

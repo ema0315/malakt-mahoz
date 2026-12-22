@@ -1,0 +1,35 @@
+[
+  {
+    "name": "run_shell",
+    "description": "登録した PC でコマンドを 1 つ実行し、終了コードの code と出力の output を返す。git、gh、ビルド、テスト、claude -p のような対話なしの AI の CLI に使う。終わるまで待つ。dir は始めるフォルダーで、省くとホーム。",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "command": { "type": "string" },
+        "dir": { "type": "string" }
+      },
+      "required": ["command"]
+    }
+  },
+  {
+    "name": "terminal",
+    "description": "登録した PC のターミナルを操作する。対話する CLI、続けて動かすサーバーに使う。open は新しいターミナルを開く。name は作業が分かる名前、dir は始めるフォルダー、command は開いてすぐ実行する 1 行。send は id のターミナルに text を入力して Enter を押す。enter を false にすると押さない。keys は text のあとに順に押すキーで、enter、esc、tab、up、down、left、right、backspace、space、ctrl+c、shift+tab の形で書く。read は画面を読む。close は閉じる。list は開いているターミナルの一覧で、opened_by が user のものは使えない。open・send・read は、画面が idle 秒のあいだ変わらなくなるか、wait 秒たつまで待ってから、画面の文字を screen に返す。変わり続けていれば changing が true になる。使い終わったターミナルは close で閉じる。",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "action": { "type": "string", "enum": ["open", "send", "read", "close", "list"] },
+        "id": { "type": "integer" },
+        "name": { "type": "string" },
+        "dir": { "type": "string" },
+        "command": { "type": "string" },
+        "text": { "type": "string" },
+        "enter": { "type": "boolean" },
+        "keys": { "type": "array", "items": { "type": "string" } },
+        "wait": { "type": "number" },
+        "idle": { "type": "number" },
+        "lines": { "type": "integer" }
+      },
+      "required": ["action"]
+    }
+  }
+]

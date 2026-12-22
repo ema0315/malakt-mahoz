@@ -19,7 +19,7 @@ use crate::press::button;
 use crate::render::{app_icon, col, px, row, Framed, NARROW};
 use crate::state::{CustomizeSection, LimitField, MainView};
 
-const ENTRY_ROW_HEIGHT: Pixels = px(52.);
+pub(crate) const ENTRY_ROW_HEIGHT: Pixels = px(52.);
 const LABEL_WIDTH: Pixels = px(96.);
 
 const KEYLESS_ADD: &str = "キーなしで使える時間を追加";
@@ -632,7 +632,7 @@ impl MainView {
             .into_any_element()
     }
 
-    fn slim(&self) -> bool {
+    pub(crate) fn slim(&self) -> bool {
         self.viewport_width < NARROW
     }
 
@@ -1505,7 +1505,7 @@ impl Copy {
     }
 }
 
-fn lock_access_label(on: bool) -> &'static str {
+pub(crate) fn lock_access_label(on: bool) -> &'static str {
     if on {
         "アクセスを許可する"
     } else {
@@ -1530,7 +1530,7 @@ fn status_badge(key: &AccessKey, theme: &gpui_kit::component::Theme) -> Div {
         .child(text)
 }
 
-fn empty_line(
+pub(crate) fn empty_line(
     id: &'static str,
     text: &'static str,
     theme: &gpui_kit::component::Theme,
@@ -1553,7 +1553,7 @@ fn lone_choice(text: &'static str, slim: bool) -> PopupMenuItem {
     }
 }
 
-fn detail_line(
+pub(crate) fn detail_line(
     label: &'static str,
     content: AnyElement,
     first: bool,

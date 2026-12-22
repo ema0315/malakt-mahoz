@@ -80,20 +80,38 @@ struct Connection: Equatable {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "app.malakt.mobile.ai", kSecAttrAccount as String: name]
     }
 
-    func read(_ name: String) throws -> Connection? {
-        if let kept = opened[name] { return kept }
-        if absent.contains(name) { return nil }
+    private func fetch(_ name: String, _ failure: Failure) throws -> String? {
         var request = query(name)
         request[kSecReturnData as String] = true
         var found: CFTypeRef?
         let status = SecItemCopyMatching(request as CFDictionary, &found)
-        if status == errSecItemNotFound {
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = found as? Data else { throw failure }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private func store(_ name: String, _ text: String) throws {
+        let values: [String: Any] = [
+            kSecValueData as String: Data(text.utf8), kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+        ]
+        var status = SecItemUpdate(query(name) as CFDictionary, values as CFDictionary)
+        if status == errSecItemNotFound { status = SecItemAdd(query(name).merging(values) { _, next in next } as CFDictionary, nil) }
+        guard status == errSecSuccess else { throw Failure("保存できませんでした") }
+    }
+
+    func linkKey() throws -> String { try fetch("link", Failure("保存した PC の鍵を開けません。PC を追加し直してください")) ?? "" }
+
+    func keepLinkKey(_ secret: String) throws { try store("link", secret) }
+
+    func read(_ name: String) throws -> Connection? {
+        if let kept = opened[name] { return kept }
+        if absent.contains(name) { return nil }
+        let failure = Failure("保存した接続を開けません。AI の設定で選び直してください")
+        guard let text = try fetch(name, failure) else {
             absent.insert(name)
             return nil
         }
-        guard status == errSecSuccess, let data = found as? Data, let row = try? parsed(String(decoding: data, as: UTF8.self)) else {
-            throw Failure("保存した接続を開けません。AI の設定で選び直してください")
-        }
+        guard let row = try? parsed(text) else { throw failure }
         let made = Connection(row)
         opened[name] = made
         return made
@@ -119,12 +137,7 @@ struct Connection: Equatable {
             try config.validate()
             var row = config.json.with(["service": config.selection([]), "nickname": config.nickname])
             if config.nickname == nil { row["nickname"] = nil }
-            let values: [String: Any] = [
-                kSecValueData as String: Data(line(row).utf8), kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
-            ]
-            var status = SecItemUpdate(query(name) as CFDictionary, values as CFDictionary)
-            if status == errSecItemNotFound { status = SecItemAdd(query(name).merging(values) { _, next in next } as CFDictionary, nil) }
-            guard status == errSecSuccess else { throw Failure("保存できませんでした") }
+            try store(name, line(row))
         } else {
             let status = SecItemDelete(query(name) as CFDictionary)
             guard status == errSecSuccess || status == errSecItemNotFound else { throw Failure("保存できませんでした") }

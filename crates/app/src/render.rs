@@ -530,6 +530,7 @@ pub(crate) enum SettingKey {
     LockNow,
     McpKeyless,
     McpKeys,
+    PhoneAccess,
     McpHttp,
     People,
     CalDav,
@@ -7943,6 +7944,7 @@ impl MainView {
                     || this.preset_naming.is_some()
                     || this.pane_preset_naming.is_some()
                     || this.key_naming.is_some()
+                    || this.phones.naming.is_some()
                     || this.key_limit_editing.is_some();
             }))
             .on_click(cx.listener(|this, _, window, cx| this.dismiss_outside(window, cx)))
@@ -8585,6 +8587,7 @@ impl MainView {
                     );
                 ("ブラウザのデータを消す", px(440.), body)
             }
+            Some(SubModal::RemovePhone) => ("登録を取り消す", px(440.), self.phone_removal(cx)),
             Some(SubModal::RemoveAccount) => {
                 let (title, question) = self.caldav_settings.read(cx).remove_question();
                 let body = col()
@@ -9208,6 +9211,24 @@ impl MainView {
                 ]),
             ),
             Setting::new(
+                Section::Remote,
+                SettingKey::PhoneAccess,
+                "スマホからの接続",
+                None,
+                list(&[
+                    "リモート",
+                    "Tailscale",
+                    "QR",
+                    "登録",
+                    "許可",
+                    "端末",
+                    "ターミナル",
+                    "bot",
+                    "iPhone",
+                    "Android",
+                ]),
+            ),
+            Setting::new(
                 Section::Keys,
                 SettingKey::Keys,
                 "キー操作の一覧",
@@ -9423,6 +9444,11 @@ impl MainView {
                     &theme,
                 );
             }
+            SettingKey::PhoneAccess => {
+                return edge(div().py_3())
+                    .child(self.phone_editor(cx))
+                    .into_any_element();
+            }
             SettingKey::McpKeys => {
                 return edge(div().py_3())
                     .child(self.access_keys_editor(cx))
@@ -9513,6 +9539,7 @@ impl MainView {
                 | SettingKey::People
                 | SettingKey::CalDav
                 | SettingKey::McpKeys
+                | SettingKey::PhoneAccess
                 | SettingKey::McpKeyless
                 | SettingKey::McpHttp
                 | SettingKey::Plugins

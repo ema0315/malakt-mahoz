@@ -46,6 +46,7 @@ pub mod notice;
 pub mod palette;
 pub mod panes;
 pub mod peer;
+pub mod phones;
 pub mod pomodoro;
 pub mod prefs;
 pub mod prose;

@@ -35,6 +35,12 @@ class Talk(private val m: Mobile, val bot: String) {
         private set
     var usage by mutableStateOf("")
         private set
+    var steps by mutableStateOf(emptyList<JSONObject>())
+        private set
+    var asks by mutableStateOf<JSONObject?>(null)
+        private set
+    val pcs get() = form?.rows("pcs").orEmpty()
+    val pc get() = form?.obj("values")?.text("pc").orEmpty()
     val about = mutableStateListOf<JSONObject>()
     val opened = mutableStateListOf<Int>()
     private var workspace = ""
@@ -48,6 +54,7 @@ class Talk(private val m: Mobile, val bot: String) {
     var pick by mutableStateOf(JSONObject(m.prefs.getString(key, "{}")!!))
         private set
 
+    val held get() = running || fault.isNotEmpty()
     val draft get() = if (form?.rows("history").isNullOrEmpty()) "chat:$bot" else "chat:$id"
     val history get() = form?.rows("rows").orEmpty()
     val pending get() = form?.optJSONObject("pending")
@@ -104,6 +111,7 @@ class Talk(private val m: Mobile, val bot: String) {
         id = ""
         this.workspace = workspace
         this.routine = routine
+        always = false
         fault = ""
         usage = ""
         form = null
@@ -118,9 +126,14 @@ class Talk(private val m: Mobile, val bot: String) {
         val kept = about.toList()
         about.clear()
         sent = message
+        val target = m.profile
         start({
-            about.addAll(kept)
-            if (m.drafts[draft].isEmpty()) m.drafts[draft] = text
+            if (target != m.profile || m.locked) {
+                try { m.drafts.restore(target, draft, message) } catch (_: Exception) { m.fail("書きかけの文を残せませんでした") }
+            } else {
+                about.addAll(kept)
+                if (m.drafts[draft].isEmpty()) m.drafts[draft] = text
+            }
         }) { message }
     }
 
@@ -131,8 +144,11 @@ class Talk(private val m: Mobile, val bot: String) {
         since = System.currentTimeMillis()
         fault = ""
         output = ""
+        steps = emptyList()
+        asks = null
         job = m.scope.launch {
             var done = false
+            var watcher: Job? = null
             try {
                 read()
                 sent = message()
@@ -140,7 +156,9 @@ class Talk(private val m: Mobile, val bot: String) {
                 val served = served()
                 val config = served.config ?: error("${served.name} の接続を設定してください")
                 val values = original.map("values") + fields(served, config) +
-                    allowances.associate { (name, _) -> name to allowed(name).toString() } + ("message" to sent)
+                    allowances.associate { (name, _) -> name to allowed(name).toString() } + ("message" to sent) +
+                    (if (pc.isEmpty()) emptyMap() else mapOf("pcSecret" to m.pcSecret()))
+                if (pc.isNotEmpty()) watcher = m.scope.launch { watch(id) }
                 val next = m.send(native("ask", "original" to original, "values" to values), target)
                 done = true
                 if (target != m.profile) return@launch
@@ -156,12 +174,38 @@ class Talk(private val m: Mobile, val bot: String) {
                 fault = failure.message.orEmpty()
                 if (!done) lost()
             } finally {
+                watcher?.cancel()
+                m.remote.ease()
                 if (turn == round) {
+                    steps = emptyList()
+                    asks = null
                     sent = ""
                     running = false
                 }
             }
         }
+    }
+
+    private suspend fun watch(chat: String) {
+        var after = 0L
+        while (true) {
+            val news = try { m.hear(link("watch", "chat" to chat, "after" to after)) } catch (_: IllegalStateException) { return }
+            after = news.getLong("revision")
+            if (!news.optBoolean("running")) continue
+            steps = news.rows("steps")
+            asks = news.optJSONObject("asks")
+        }
+    }
+
+    fun decide(answer: String) {
+        val ask = asks?.getLong("id") ?: return
+        asks = null
+        m.run { m.send(link("decide", "chat" to id, "ask" to ask, "answer" to answer)) }
+    }
+
+    fun choosePc(pc: String) = m.run {
+        m.send(native("choose_pc", "bot" to bot, "id" to pc))
+        for (talk in m.talks.values) if (talk.bot == bot) talk.load()
     }
 
     fun fields(served: Served, config: Connection): Map<String, String> = buildMap {
@@ -181,6 +225,10 @@ class Talk(private val m: Mobile, val bot: String) {
         if (!running) return
         val asked = sent
         val chat = id
+        if (steps.isNotEmpty()) {
+            m.run { m.send(native("stop", "id" to chat)) }
+            return
+        }
         round++
         job?.cancel()
         m.scope.launch { runCatching { m.send(native("stop", "id" to chat)) } }
@@ -213,25 +261,38 @@ class Talk(private val m: Mobile, val bot: String) {
     }
 }
 
-fun Mobile.talk(bot: String, window: Window = this.window): Talk {
+fun Mobile.talk(bot: String, window: Window = this.window, chat: String = ""): Talk {
     val own = bot(bot)?.text("id") ?: bot
-    return talks.getOrPut("${window.key}.$own") { Talk(this, own) }
+    val key = "${window.key}.$own"
+    val kept = talks[key]
+    if (kept?.running == true) return kept
+    val wanted = chat.ifEmpty { kept?.id.orEmpty() }
+    val found = if (kept != null && wanted.isEmpty()) null else left(own, wanted)
+    if (kept != null && found == null) return kept
+    return (found ?: Talk(this, own)).also { talks[key] = it }
+}
+
+private fun Mobile.left(bot: String, chat: String): Talk? {
+    val open = windows.map { "${it.key}.$bot" }
+    val at = talks.entries.filter { (at, talk) -> talk.bot == bot && talk.held && at !in open && (chat.isEmpty() || talk.id == chat) }.maxByOrNull { it.value.running }?.key
+    return at?.let(talks::remove)
 }
 
 fun Mobile.openChat(bot: String, id: String = "", workspace: String = "") {
     val own = bot.ifEmpty { base.text("mainBotId") }
-    val talk = talk(own)
+    val talk = talk(own, chat = id)
     talk.page = ""
     if (id.isEmpty() || talk.id != id) talk.open(id, workspace)
     window.go(Place("bot", own))
 }
 
 fun Mobile.runRoutine(bot: String, routine: String, workspace: String) {
-    val talk = talk(bot)
+    val own = bot(bot)?.text("id") ?: bot
+    val talk = talks.getOrPut("${window.key}.$own") { Talk(this, own) }
     talk.page = ""
     talk.run(routine, workspace)
     layers.clear()
-    window.go(Place("bot", bot))
+    window.go(Place("bot", own))
 }
 
 fun Mobile.askAbout(task: JSONObject) {

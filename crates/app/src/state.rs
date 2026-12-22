@@ -190,6 +190,7 @@ pub enum CustomizeSection {
     DoneNotices,
     People,
     Sync,
+    Remote,
     Lock,
     AccessKeys,
     McpConnection,
@@ -202,7 +203,7 @@ impl CustomizeSection {
         Self::ALL.iter().position(|s| *s == self).unwrap_or(0)
     }
 
-    pub const ALL: [CustomizeSection; 34] = [
+    pub const ALL: [CustomizeSection; 35] = [
         CustomizeSection::Theme,
         CustomizeSection::Layout,
         CustomizeSection::Backdrop,
@@ -232,6 +233,7 @@ impl CustomizeSection {
         CustomizeSection::DoneNotices,
         CustomizeSection::People,
         CustomizeSection::Sync,
+        CustomizeSection::Remote,
         CustomizeSection::Lock,
         CustomizeSection::AccessKeys,
         CustomizeSection::McpConnection,
@@ -270,6 +272,7 @@ impl CustomizeSection {
             CustomizeSection::Update => "アップデート",
             CustomizeSection::People => "担当者",
             CustomizeSection::Sync => "連携と同期",
+            CustomizeSection::Remote => "リモート接続",
             CustomizeSection::Keys => "キー操作",
             CustomizeSection::Window => "ウィンドウ",
             CustomizeSection::Browser => "ブラウザ",
@@ -309,6 +312,7 @@ impl CustomizeSection {
             CustomizeSection::Update => "refresh-cw",
             CustomizeSection::People => "users",
             CustomizeSection::Sync => "calendar-sync",
+            CustomizeSection::Remote => "smartphone",
             CustomizeSection::Keys => "keyboard",
             CustomizeSection::Window => "app-window",
             CustomizeSection::Browser => "globe",
@@ -347,7 +351,7 @@ impl CustomizeSection {
             | CustomizeSection::AiCatch => SettingsPage::Ai,
             CustomizeSection::Notices | CustomizeSection::DoneNotices => SettingsPage::Notices,
             CustomizeSection::People => SettingsPage::People,
-            CustomizeSection::Sync => SettingsPage::Sync,
+            CustomizeSection::Sync | CustomizeSection::Remote => SettingsPage::Sync,
             CustomizeSection::Lock
             | CustomizeSection::AccessKeys
             | CustomizeSection::McpConnection => SettingsPage::Security,
@@ -400,6 +404,7 @@ pub enum SubModal {
     PluginSettings,
     AddAccount,
     RemoveAccount,
+    RemovePhone,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -537,6 +542,7 @@ pub struct Inputs {
     pub artifact_title: Entity<InputState>,
     pub artifact_body: Entity<gpui_kit::component::input::EditorState>,
     pub key_name: Entity<InputState>,
+    pub phone_name: Entity<InputState>,
     pub profile_name: Entity<InputState>,
     pub key_limit: Entity<InputState>,
     pub name: Entity<InputState>,
@@ -580,6 +586,7 @@ pub struct MainView {
     pub naming_task: Option<Id>,
     pub person_naming: Option<Id>,
     pub key_naming: Option<Id>,
+    pub phones: crate::phone_access::PhoneSettings,
     pub issued_access_key: Option<malakt_core::access::IssuedKey>,
     pub pending_key_unlock: Option<Id>,
     pub pending_key_rotate: Option<Id>,
@@ -862,6 +869,7 @@ impl MainView {
             }),
             name: input(window, cx, "名前"),
             key_name: input(window, cx, "名前"),
+            phone_name: input(window, cx, "名前"),
             profile_name: input(window, cx, "名前"),
             key_limit: input(window, cx, "12/31 18:00"),
             title: input(window, cx, "タイトル"),
@@ -987,6 +995,7 @@ impl MainView {
             cx.observe(&crate::update::shared(cx), |_, _, cx| cx.notify()),
             cx.observe(&crate::reminders::shared(cx), |_, _, cx| cx.notify()),
             cx.observe(&crate::mcp_http::shared(cx), |_, _, cx| cx.notify()),
+            cx.observe(&crate::remote::shared(cx), |_, _, cx| cx.notify()),
             cx.subscribe(
                 &crate::caldav::shared(cx),
                 |this, _, failed: &crate::caldav::Failed, cx| {
@@ -1025,6 +1034,7 @@ impl MainView {
         on_enter!(quick_add, submit_quick_add);
         on_enter!(name, save_person_name);
         on_enter!(key_name, save_access_key_name);
+        on_enter!(phone_name, save_phone_name);
         on_enter!(key_limit, save_key_limit);
         subs.push(cx.subscribe_in(
             &inputs.key_limit,
@@ -1041,6 +1051,15 @@ impl MainView {
             |this, _, event: &InputEvent, window, cx| {
                 if matches!(event, InputEvent::Blur) && this.key_naming.is_some() {
                     this.save_access_key_name(window, cx);
+                }
+            },
+        ));
+        subs.push(cx.subscribe_in(
+            &inputs.phone_name,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::Blur) {
+                    this.save_phone_name(window, cx);
                 }
             },
         ));
@@ -1312,6 +1331,7 @@ impl MainView {
             main_bot: None,
             person_naming: None,
             key_naming: None,
+            phones: Default::default(),
             issued_access_key: None,
             key_limits_open: None,
             key_hours_per_day: None,
@@ -4035,6 +4055,7 @@ impl MainView {
         crate::term::shared(cx).update(cx, |terms, cx| terms.load_profiles(cx));
         self.preset_naming = None;
         self.key_naming = None;
+        self.phones = Default::default();
         self.issued_access_key = None;
         self.key_limits_open = None;
         self.key_hours_per_day = None;
@@ -6362,6 +6383,7 @@ impl MainView {
         self.person_naming = None;
         self.preset_naming = None;
         self.key_naming = None;
+        self.phones = Default::default();
         self.key_limit_editing = None;
         self.modal = Modal::None;
         self.issued_ticket = None;
@@ -6416,6 +6438,7 @@ impl MainView {
             || self.key_naming.take().is_some()
             || self.key_limit_editing.take().is_some()
             || self.close_access_entry()
+            || self.close_phone()
         {
         } else if self.modal == Modal::ArtifactEdit {
             self.close_artifact_edit(cx);
@@ -6457,6 +6480,7 @@ impl MainView {
             || self.key_naming.take().is_some()
             || self.key_limit_editing.take().is_some()
             || self.close_access_entry()
+            || self.close_phone()
         {
         } else if self.modal != Modal::None {
             self.modal = Modal::None;

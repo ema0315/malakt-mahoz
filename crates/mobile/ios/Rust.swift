@@ -16,8 +16,41 @@ enum Rust {
         }
     }
 
+    static func hear(_ path: String, _ request: Record) async throws -> Record {
+        let ear = Ear()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { next in
+                ear.wait(next)
+                DispatchQueue.global(qos: .userInitiated).async { ear.end(Result { try call(path, request) }) }
+            }
+        } onCancel: { ear.end(.failure(CancellationError())) }
+    }
+
     static func stopHttp() { malakt_stop_http() }
     static func holdHttp(_ on: Bool) { malakt_hold_http(on) }
+}
+
+private final class Ear: @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiting: CheckedContinuation<Record, Error>?
+    private var ended = false
+
+    func wait(_ next: CheckedContinuation<Record, Error>) {
+        lock.lock()
+        let late = ended
+        if !late { waiting = next }
+        lock.unlock()
+        if late { next.resume(throwing: CancellationError()) }
+    }
+
+    func end(_ result: Result<Record, Error>) {
+        lock.lock()
+        let next = waiting
+        waiting = nil
+        ended = true
+        lock.unlock()
+        next?.resume(with: result)
+    }
 }
 
 enum Folder {

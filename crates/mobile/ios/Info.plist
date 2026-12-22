@@ -38,6 +38,7 @@
       </array>
     </dict>
   </dict>
+  <key>NSCameraUsageDescription</key><string>PC の設定に出る QR コードを読み取って PC を追加します。</string>
   <key>NSLocalNetworkUsageDescription</key><string>選んだ端末とワークスペース、タスク、bot を直接同期します。</string>
 </dict>
 </plist>

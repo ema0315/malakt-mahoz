@@ -435,3 +435,11 @@ fn the_input_place_is_the_cursor_a_full_screen_program_draws_while_the_real_one_
     let (terminal, _) = replica_of(30, 6, bar);
     assert_eq!(terminal.snapshot().input_at, Some((19, 4)));
 }
+
+#[test]
+fn a_replica_knows_the_size_it_was_told() {
+    let (a, _) = replica_of(20, 8, b"");
+    assert_eq!(a.size(), (20, 8));
+    a.feed(Feed::Resize { cols: 44, rows: 12 });
+    assert_eq!(a.size(), (44, 12));
+}
