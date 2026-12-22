@@ -3,16 +3,17 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use crate::acp_options::{current, legacy_models, values};
+use crate::acp_options::{
+    current, effort_option, is_boolean, legacy_models, model_option, settings, values, AgentModel,
+};
 use crate::provider::CatalogModel;
 use crate::shell::{self, Event, Follow, Shell, Spec};
 
 pub const PROTOCOL_VERSION: u64 = 1;
-pub const MODELS_WAIT: Duration = Duration::from_secs(60);
+pub const MODELS_WAIT: Duration = Duration::from_secs(180);
 const AUTH_REQUIRED: i64 = -32000;
 const METHOD_NOT_FOUND: i64 = -32601;
-const MODEL: &str = "model";
-const THOUGHT_LEVEL: &str = "thought_level";
+const SIGN_INS_ALREADY_DONE: [&str; 2] = ["cached_token", "cursor_login"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Goal {
@@ -20,13 +21,17 @@ enum Goal {
         prompt: String,
         model: String,
         effort: Option<String>,
+        settings: Vec<(String, String)>,
     },
-    Models,
+    Models {
+        model: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Step {
     Init,
+    SignIn,
     New,
     Set,
     Prompt,
@@ -44,8 +49,10 @@ pub struct Turn {
     session: String,
     options: Vec<Value>,
     legacy: Option<Value>,
+    sign_in: Option<String>,
     model_set: bool,
     effort_set: bool,
+    settings_set: usize,
     text: String,
     calls: String,
     used_own_tools: bool,
@@ -61,6 +68,7 @@ impl Turn {
         prompt: String,
         model: &str,
         effort: Option<&str>,
+        settings: Vec<(String, String)>,
     ) -> Self {
         Self::new(
             name,
@@ -69,12 +77,19 @@ impl Turn {
                 prompt,
                 model: model.to_owned(),
                 effort: effort.map(str::to_owned),
+                settings,
             },
         )
     }
 
-    pub fn models(name: &str, cwd: &Path) -> Self {
-        Self::new(name, cwd, Goal::Models)
+    pub fn models(name: &str, cwd: &Path, model: &str) -> Self {
+        Self::new(
+            name,
+            cwd,
+            Goal::Models {
+                model: model.to_owned(),
+            },
+        )
     }
 
     fn new(name: &str, cwd: &Path, goal: Goal) -> Self {
@@ -88,8 +103,10 @@ impl Turn {
             session: String::new(),
             options: Vec::new(),
             legacy: None,
+            sign_in: None,
             model_set: false,
             effort_set: false,
+            settings_set: 0,
             text: String::new(),
             calls: String::new(),
             used_own_tools: false,
@@ -108,7 +125,9 @@ impl Turn {
                 "protocolVersion": PROTOCOL_VERSION,
                 "clientCapabilities": {
                     "fs": {"readTextFile": false, "writeTextFile": false},
-                    "terminal": false
+                    "terminal": false,
+                    "session": {"configOptions": {"boolean": {}}},
+                    "_meta": {"parameterizedModelPicker": true}
                 },
                 "clientInfo": {
                     "name": "malakt-mahoz",
@@ -179,67 +198,96 @@ impl Turn {
         crate::fault(headline, format!("{message} {detail}").trim())
     }
 
-    fn option(&self, category: &str) -> Option<&Value> {
-        self.options
-            .iter()
-            .find(|option| option.get("category").and_then(Value::as_str) == Some(category))
+    fn no_such_model(&mut self, model: &str) {
+        self.fail(format!(
+            "{} に {model} というモデルがありません。モデルを選び直してください",
+            self.name
+        ));
+    }
+
+    fn set_model(&mut self, model: &str, must: bool) {
+        if model.is_empty() {
+            return;
+        }
+        let (listed, now, option) = if let Some(option) = model_option(&self.options).cloned() {
+            (values(&option), current(&option), Some(option))
+        } else if let Some(legacy) = &self.legacy {
+            let now = legacy["currentModelId"].as_str().unwrap_or_default();
+            (legacy_models(legacy), now.to_owned(), None)
+        } else {
+            if must {
+                self.fail(format!(
+                    "{} はモデルを選べません。モデルを空にしてください",
+                    self.name
+                ));
+            }
+            return;
+        };
+        if now == model {
+            return;
+        }
+        if !listed.iter().any(|(id, _)| id == model) {
+            if must {
+                self.no_such_model(model);
+            }
+            return;
+        }
+        if let Some(option) = option {
+            return self.set_option(&option, model);
+        }
+        self.step = Step::Set;
+        if let Some(legacy) = &mut self.legacy {
+            legacy["currentModelId"] = Value::String(model.to_owned());
+        }
+        let session = self.session.clone();
+        self.ask(
+            "session/set_model",
+            json!({"sessionId": session, "modelId": model}),
+        );
     }
 
     fn advance(&mut self) {
-        let Goal::Reply {
-            prompt,
-            model,
-            effort,
-        } = self.goal.clone()
-        else {
-            return;
+        let (model, wanted) = match self.goal.clone() {
+            Goal::Models { model } => (model, None),
+            Goal::Reply {
+                prompt,
+                model,
+                effort,
+                settings,
+            } => (model, Some((prompt, effort, settings))),
         };
+        let waiting = self.waiting;
         if !self.model_set {
             self.model_set = true;
-            if !model.is_empty() {
-                if let Some(option) = self.option(MODEL).cloned() {
-                    if current(&option) != model {
-                        if !values(&option).iter().any(|(value, _)| *value == model) {
-                            return self.fail(format!(
-                                "{} に {model} というモデルがありません。モデルを選び直してください",
-                                self.name
-                            ));
-                        }
-                        return self.set_option(&option, &model);
-                    }
-                } else if let Some(legacy) = self.legacy.clone() {
-                    let listed = legacy_models(&legacy);
-                    if legacy["currentModelId"].as_str() != Some(model.as_str()) {
-                        if !listed.iter().any(|(id, _)| *id == model) {
-                            return self.fail(format!(
-                                "{} に {model} というモデルがありません。モデルを選び直してください",
-                                self.name
-                            ));
-                        }
-                        self.step = Step::Set;
-                        let session = self.session.clone();
-                        return self.ask(
-                            "session/set_model",
-                            json!({"sessionId": session, "modelId": model}),
-                        );
-                    }
-                } else {
-                    return self.fail(format!(
-                        "{} はモデルを選べません。モデルを空にしてください",
-                        self.name
-                    ));
-                }
+            self.set_model(&model, wanted.is_some());
+            if self.waiting != waiting || self.step == Step::Done {
+                return;
             }
         }
         if !self.effort_set {
+            self.learn_settings();
+        }
+        let Some((prompt, effort, chosen)) = wanted else {
+            self.step = Step::Done;
+            self.outcome = Some(Ok(String::new()));
+            return;
+        };
+        if !self.effort_set {
             self.effort_set = true;
-            if let (Some(effort), Some(option)) = (effort, self.option(THOUGHT_LEVEL).cloned()) {
-                if current(&option) != effort
-                    && values(&option).iter().any(|(value, _)| *value == effort)
-                {
-                    return self.set_option(&option, &effort);
-                }
+            if let (Some(effort), Some(option)) = (effort, effort_option(&self.options).cloned()) {
+                self.set_when_offered(&option, &effort);
             }
+        }
+        while self.waiting == waiting && self.settings_set < chosen.len() {
+            let (id, value) = &chosen[self.settings_set];
+            self.settings_set += 1;
+            let option = self.options.iter().find(|option| option["id"] == **id);
+            if let Some(option) = option.cloned() {
+                self.set_when_offered(&option, value);
+            }
+        }
+        if self.waiting != waiting {
+            return;
         }
         self.step = Step::Prompt;
         let session = self.session.clone();
@@ -249,13 +297,27 @@ impl Turn {
         );
     }
 
+    fn set_when_offered(&mut self, option: &Value, value: &str) {
+        if current(option) != value && values(option).iter().any(|(v, _)| v == value) {
+            self.set_option(option, value);
+        }
+    }
+
     fn set_option(&mut self, option: &Value, value: &str) {
         self.step = Step::Set;
-        let session = self.session.clone();
-        self.ask(
-            "session/set_config_option",
-            json!({"sessionId": session, "configId": option["id"], "value": value}),
-        );
+        let mut params =
+            json!({"sessionId": self.session, "configId": option["id"], "value": value});
+        if is_boolean(option) {
+            params["type"] = Value::String("boolean".to_owned());
+            params["value"] = Value::Bool(value == "true");
+        }
+        self.ask("session/set_config_option", params);
+    }
+
+    fn open_session(&mut self) {
+        self.step = Step::New;
+        let cwd = self.cwd.clone();
+        self.ask("session/new", json!({"cwd": cwd, "mcpServers": []}));
     }
 
     fn reply_text(&self) -> String {
@@ -284,12 +346,27 @@ impl Turn {
                         version.map_or_else(|| "不明".to_owned(), |v| v.to_string())
                     ));
                 }
-                self.step = Step::New;
-                let cwd = self.cwd.clone();
-                self.ask("session/new", json!({"cwd": cwd, "mcpServers": []}));
+                self.sign_in = sign_in_already_done(&result);
+                self.open_session();
+            }
+            Step::SignIn => {
+                if let Some(error) = error {
+                    let text = self.failed_call(
+                        error,
+                        &format!("{} のサインインを使えませんでした。", self.name),
+                    );
+                    return self.fail(text);
+                }
+                self.open_session();
             }
             Step::New => {
                 if let Some(error) = error {
+                    if error["code"].as_i64() == Some(AUTH_REQUIRED) {
+                        if let Some(method) = self.sign_in.take() {
+                            self.step = Step::SignIn;
+                            return self.ask("authenticate", json!({"methodId": method}));
+                        }
+                    }
                     let text = self.failed_call(
                         error,
                         &format!("{} の会話を始められませんでした。", self.name),
@@ -305,15 +382,15 @@ impl Turn {
                     .cloned()
                     .unwrap_or_default();
                 self.legacy = result.get("models").filter(|m| m.is_object()).cloned();
-                if self.goal == Goal::Models {
-                    self.models = self.catalog();
+                self.models = self.catalog();
+                self.advance();
+            }
+            Step::Set => {
+                if let (Some(_), Goal::Models { .. }) = (error, &self.goal) {
                     self.step = Step::Done;
                     self.outcome = Some(Ok(String::new()));
                     return;
                 }
-                self.advance();
-            }
-            Step::Set => {
                 if let Some(error) = error {
                     let text = self.failed_call(
                         error,
@@ -394,26 +471,38 @@ impl Turn {
         self.answer(id, json!({"outcome": outcome}));
     }
 
+    fn current_model(&self) -> String {
+        match (model_option(&self.options), &self.legacy) {
+            (Some(option), _) => current(option),
+            (None, Some(legacy)) => legacy["currentModelId"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+            (None, None) => String::new(),
+        }
+    }
+
     fn catalog(&self) -> Vec<CatalogModel> {
-        let efforts: Vec<String> = self
-            .option(THOUGHT_LEVEL)
-            .map(values)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(value, _)| value)
-            .filter(|value| value != "default")
-            .collect();
-        let listed = match self.option(MODEL) {
-            Some(option) => values(option),
-            None => self.legacy.as_ref().map(legacy_models).unwrap_or_default(),
+        let mut listed = match (model_option(&self.options), &self.legacy) {
+            (Some(option), _) => values(option),
+            (None, Some(legacy)) => legacy_models(legacy),
+            (None, None) => Vec::new(),
         };
+        let now = self.current_model();
+        if !listed.iter().any(|(id, _)| *id == now) {
+            listed.push((now.clone(), String::new()));
+        }
         listed
             .into_iter()
             .map(|(id, name)| CatalogModel {
+                agent: Some(AgentModel {
+                    current: id == now,
+                    settings: None,
+                }),
                 id,
                 name: Some(name).filter(|n| !n.is_empty()),
                 api: None,
-                efforts: efforts.clone(),
+                efforts: Vec::new(),
                 tools: None,
                 vision: None,
                 context: None,
@@ -421,6 +510,53 @@ impl Turn {
             })
             .collect()
     }
+
+    fn learn_settings(&mut self) {
+        let efforts: Vec<String> = effort_option(&self.options)
+            .map(values)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(value, _)| value)
+            .filter(|value| value != "default")
+            .collect();
+        let found = settings(&self.options);
+        let now = self.current_model();
+        if let Some(entry) = self.models.iter_mut().find(|m| m.id == now) {
+            entry.efforts = efforts;
+            if let Some(agent) = &mut entry.agent {
+                agent.settings = Some(found);
+            }
+        }
+    }
+}
+
+fn sign_in_already_done(initialized: &Value) -> Option<String> {
+    if let Some(method) = initialized["_meta"]["defaultAuthMethodId"].as_str() {
+        return Some(method.to_owned());
+    }
+    initialized["authMethods"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|method| method["id"].as_str())
+        .find(|id| SIGN_INS_ALREADY_DONE.contains(id))
+        .map(str::to_owned)
+}
+
+pub fn with_known_settings(
+    mut listed: Vec<CatalogModel>,
+    known: &[CatalogModel],
+) -> Vec<CatalogModel> {
+    for model in &mut listed {
+        let Some(agent) = model.agent.as_mut().filter(|a| a.settings.is_none()) else {
+            continue;
+        };
+        if let Some(before) = known.iter().find(|k| k.id == model.id) {
+            agent.settings = before.agent.as_ref().and_then(|a| a.settings.clone());
+            model.efforts = before.efforts.clone();
+        }
+    }
+    listed
 }
 
 impl Follow for Turn {
@@ -545,9 +681,10 @@ pub fn ended_early(name: &str, output: &str) -> String {
 pub fn list_models(
     name: &str,
     launch: &Launch,
+    model: &str,
     wait: Duration,
 ) -> Result<Vec<CatalogModel>, String> {
-    let mut turn = Turn::models(name, &launch.dir);
+    let mut turn = Turn::models(name, &launch.dir, model);
     let mut spec = launch.spec.clone();
     spec.stdin = Some(turn.opening());
     let (tx, rx) = std::sync::mpsc::channel::<Event>();
@@ -641,7 +778,15 @@ mod tests {
         let opening: Value = serde_json::from_str(&turn.opening()).unwrap();
         assert_eq!(opening["method"], "initialize");
         assert_eq!(opening["params"]["protocolVersion"], 1);
-        assert_eq!(opening["params"]["clientCapabilities"]["terminal"], false);
+        assert_eq!(
+            opening["params"]["clientCapabilities"],
+            json!({
+                "fs": {"readTextFile": false, "writeTextFile": false},
+                "terminal": false,
+                "session": {"configOptions": {"boolean": {}}},
+                "_meta": {"parameterizedModelPicker": true}
+            })
+        );
         assert!(turn.line(&reply(
             0,
             json!({"protocolVersion": 1, "agentCapabilities": {}})
@@ -667,6 +812,7 @@ mod tests {
             "吾輩は猫である".into(),
             "y9fz3wqd",
             Some("high"),
+            Vec::new(),
         );
         started(&mut turn);
         let set = sent(&mut turn);
@@ -704,45 +850,208 @@ mod tests {
 
     #[test]
     fn the_current_model_and_no_effort_go_straight_to_the_prompt() {
-        let mut turn = Turn::reply("k3vn8rtc", &cwd(), "吾輩は".into(), "default", None);
+        let mut turn = Turn::reply(
+            "k3vn8rtc",
+            &cwd(),
+            "吾輩は".into(),
+            "default",
+            None,
+            Vec::new(),
+        );
         started(&mut turn);
         assert_eq!(sent(&mut turn)[0]["method"], "session/prompt");
-        let mut plain = Turn::reply("k3vn8rtc", &cwd(), "吾輩は".into(), "", Some("max"));
+        let mut plain = Turn::reply(
+            "k3vn8rtc",
+            &cwd(),
+            "吾輩は".into(),
+            "",
+            Some("max"),
+            Vec::new(),
+        );
         started(&mut plain);
         assert_eq!(sent(&mut plain)[0]["method"], "session/prompt");
     }
 
+    fn failed(id: u64, code: i64, message: &str) -> String {
+        json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}}).to_string()
+    }
+
+    type Found = (String, bool, Vec<String>, Option<Vec<String>>);
+
+    fn found(turn: &Turn) -> Vec<Found> {
+        turn.listed()
+            .iter()
+            .map(|m| {
+                let agent = m.agent.clone().unwrap();
+                let ids = agent
+                    .settings
+                    .map(|all| all.into_iter().map(|s| s.id).collect());
+                (m.id.clone(), agent.current, m.efforts.clone(), ids)
+            })
+            .collect()
+    }
+
+    fn fast_only_options() -> Value {
+        json!([
+            {"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "y9fz3wqd",
+             "options": [{"value": "default", "name": "Default"}, {"value": "y9fz3wqd", "name": "Y9fz"}]},
+            {"id": "effort", "name": "Effort", "category": "thought_level", "type": "select", "currentValue": "minimal",
+             "options": [{"value": "minimal", "name": "Minimal"}, {"value": "ultra", "name": "Ultra"}]},
+            {"id": "fast", "name": "Fast mode", "category": "speed", "type": "boolean", "currentValue": false},
+            {"id": "z4ty6bqs", "name": "Z4ty", "category": "model_config", "type": "select", "currentValue": "off",
+             "options": [{"value": "off", "name": "Off"}, {"value": "on", "name": "On"}]}
+        ])
+    }
+
     #[test]
-    fn models_come_from_the_model_option_with_its_efforts() {
-        let mut turn = Turn::models("k3vn8rtc", &cwd());
+    fn models_are_listed_with_the_settings_of_the_current_one() {
+        let mut turn = Turn::models("k3vn8rtc", &cwd(), "");
         started(&mut turn);
         assert!(turn.done());
         assert!(sent(&mut turn).is_empty());
-        let listed: Vec<(String, Option<String>, Vec<String>)> = turn
-            .listed()
-            .iter()
-            .map(|m| (m.id.clone(), m.name.clone(), m.efforts.clone()))
-            .collect();
         assert_eq!(
-            listed,
+            found(&turn),
             [
                 (
                     "default".into(),
-                    Some("Default".into()),
-                    vec!["low".into(), "high".into()]
+                    true,
+                    vec!["low".into(), "high".into()],
+                    Some(Vec::new())
                 ),
+                ("y9fz3wqd".into(), false, Vec::new(), None),
+            ]
+        );
+        assert_eq!(turn.listed()[1].name.as_deref(), Some("Y9fz"));
+    }
+
+    #[test]
+    fn the_chosen_model_is_set_to_read_its_own_settings() {
+        let mut turn = Turn::models("k3vn8rtc", &cwd(), "y9fz3wqd");
+        started(&mut turn);
+        assert!(!turn.done());
+        assert_eq!(
+            sent(&mut turn)[0]["params"],
+            json!({"sessionId": "h3nd8wzr", "configId": "model", "value": "y9fz3wqd"})
+        );
+        turn.line(&reply(2, json!({"configOptions": fast_only_options()})));
+        assert!(turn.done());
+        let ids = Some(vec!["fast".to_owned(), "z4ty6bqs".to_owned()]);
+        assert_eq!(
+            found(&turn),
+            [
+                ("default".into(), true, Vec::new(), None),
                 (
                     "y9fz3wqd".into(),
-                    Some("Y9fz".into()),
-                    vec!["low".into(), "high".into()]
+                    false,
+                    vec!["minimal".into(), "ultra".into()],
+                    ids.clone()
                 ),
             ]
+        );
+
+        let mut again = Turn::models("k3vn8rtc", &cwd(), "");
+        started(&mut again);
+        let both = with_known_settings(again.listed().to_vec(), turn.listed());
+        assert_eq!(both[0].efforts, ["low", "high"]);
+        assert_eq!(both[1].efforts, ["minimal", "ultra"]);
+        assert_eq!(
+            both[1].agent.as_ref().unwrap().settings,
+            turn.listed()[1].agent.as_ref().unwrap().settings
+        );
+    }
+
+    #[test]
+    fn a_reply_sets_each_chosen_setting_the_model_offers() {
+        let mut turn = Turn::reply(
+            "k3vn8rtc",
+            &cwd(),
+            "吾輩は".into(),
+            "y9fz3wqd",
+            Some("ultra"),
+            vec![
+                ("fast".into(), "true".into()),
+                ("q7xk2mvp".into(), "on".into()),
+                ("z4ty6bqs".into(), "on".into()),
+            ],
+        );
+        started(&mut turn);
+        let mut set = Vec::new();
+        for id in 2..6 {
+            let next = sent(&mut turn).remove(0);
+            assert_eq!(next["method"], "session/set_config_option");
+            set.push(next["params"].clone());
+            turn.line(&reply(id, json!({"configOptions": fast_only_options()})));
+        }
+        assert_eq!(
+            set,
+            [
+                json!({"sessionId": "h3nd8wzr", "configId": "model", "value": "y9fz3wqd"}),
+                json!({"sessionId": "h3nd8wzr", "configId": "effort", "value": "ultra"}),
+                json!({"sessionId": "h3nd8wzr", "configId": "fast", "type": "boolean", "value": true}),
+                json!({"sessionId": "h3nd8wzr", "configId": "z4ty6bqs", "value": "on"}),
+            ]
+        );
+        assert_eq!(sent(&mut turn)[0]["method"], "session/prompt");
+        assert_eq!(found(&turn)[1].2, ["minimal", "ultra"]);
+    }
+
+    #[test]
+    fn a_sign_in_done_in_the_cli_is_handed_over_before_the_session_opens() {
+        for (initialized, method) in [
+            (
+                json!({"protocolVersion": 1, "_meta": {"defaultAuthMethodId": "q7xk2mvp"},
+                       "authMethods": [{"id": "q7xk2mvp"}, {"id": "cached_token"}]}),
+                "q7xk2mvp",
+            ),
+            (
+                json!({"protocolVersion": 1, "authMethods": [{"id": "h3nd8wzr"}, {"id": "cursor_login"}]}),
+                "cursor_login",
+            ),
+        ] {
+            let mut turn = Turn::models("k3vn8rtc", &cwd(), "");
+            turn.line(&reply(0, initialized));
+            assert_eq!(sent(&mut turn)[0]["method"], "session/new");
+            turn.line(&failed(1, AUTH_REQUIRED, "Authentication required"));
+            let sign_in = sent(&mut turn);
+            assert_eq!(sign_in[0]["method"], "authenticate");
+            assert_eq!(sign_in[0]["params"], json!({"methodId": method}));
+            turn.line(&reply(2, json!({})));
+            assert_eq!(sent(&mut turn)[0]["method"], "session/new");
+            turn.line(&reply(
+                3,
+                json!({"sessionId": "h3nd8wzr", "configOptions": options()}),
+            ));
+            assert_eq!(turn.outcome(), Some(&Ok(String::new())));
+            assert_eq!(turn.listed().len(), 2);
+        }
+    }
+
+    #[test]
+    fn an_agent_without_a_finished_sign_in_is_told_to_sign_in() {
+        let mut turn = Turn::models("k3vn8rtc", &cwd(), "");
+        turn.line(&reply(
+            0,
+            json!({"protocolVersion": 1, "authMethods": [{"id": "q7xk2mvp"}]}),
+        ));
+        sent(&mut turn);
+        turn.line(&failed(1, AUTH_REQUIRED, "Authentication required"));
+        assert!(sent(&mut turn).is_empty());
+        assert_eq!(
+            turn.outcome(),
+            Some(&Err("k3vn8rtc にサインインしていません。ターミナルで k3vn8rtc を開いてサインインしてください".to_owned()))
         );
     }
 
     #[test]
     fn the_older_model_list_is_read_and_set_with_set_model() {
-        let mut turn = Turn::reply("k3vn8rtc", &cwd(), "吾輩は".into(), "p2wd7ksn", None);
+        let mut turn = Turn::reply(
+            "k3vn8rtc",
+            &cwd(),
+            "吾輩は".into(),
+            "p2wd7ksn",
+            None,
+            Vec::new(),
+        );
         turn.line(&reply(0, json!({"protocolVersion": 1})));
         sent(&mut turn);
         turn.line(&reply(1, json!({"sessionId": "h3nd8wzr", "models": {
@@ -759,7 +1068,7 @@ mod tests {
 
     #[test]
     fn permissions_allow_reading_and_refuse_the_rest() {
-        let mut turn = Turn::reply("k3vn8rtc", &cwd(), "吾輩は".into(), "", None);
+        let mut turn = Turn::reply("k3vn8rtc", &cwd(), "吾輩は".into(), "", None, Vec::new());
         started(&mut turn);
         sent(&mut turn);
         let ask = |id: u64, kind: &str| {
@@ -787,7 +1096,7 @@ mod tests {
 
     #[test]
     fn text_before_the_agents_own_tool_is_dropped() {
-        let mut turn = Turn::reply("k3vn8rtc", &cwd(), "吾輩は".into(), "", None);
+        let mut turn = Turn::reply("k3vn8rtc", &cwd(), "吾輩は".into(), "", None, Vec::new());
         started(&mut turn);
         sent(&mut turn);
         turn.line(&chunk("名前はまだ無い。"));
@@ -799,7 +1108,7 @@ mod tests {
 
     #[test]
     fn failures_are_told_in_japanese() {
-        let mut auth = Turn::reply("k3vn8rtc", &cwd(), "吾輩は".into(), "", None);
+        let mut auth = Turn::reply("k3vn8rtc", &cwd(), "吾輩は".into(), "", None, Vec::new());
         started(&mut auth);
         sent(&mut auth);
         auth.line(&json!({"jsonrpc": "2.0", "id": 2, "error": {"code": -32000, "message": "Authentication required"}}).to_string());
@@ -808,14 +1117,21 @@ mod tests {
             Some(&Err("k3vn8rtc にサインインしていません。ターミナルで k3vn8rtc を開いてサインインしてください".to_owned()))
         );
 
-        let mut missing = Turn::reply("k3vn8rtc", &cwd(), "吾輩は".into(), "p2wd7ksn", None);
+        let mut missing = Turn::reply(
+            "k3vn8rtc",
+            &cwd(),
+            "吾輩は".into(),
+            "p2wd7ksn",
+            None,
+            Vec::new(),
+        );
         started(&mut missing);
         assert!(
             crate::brief(missing.outcome().unwrap().as_ref().unwrap_err())
                 .contains("p2wd7ksn というモデルがありません")
         );
 
-        let mut old = Turn::reply("k3vn8rtc", &cwd(), "吾輩は".into(), "", None);
+        let mut old = Turn::reply("k3vn8rtc", &cwd(), "吾輩は".into(), "", None, Vec::new());
         old.line(&reply(0, json!({"protocolVersion": 2})));
         assert_eq!(
             old.outcome(),
@@ -824,7 +1140,7 @@ mod tests {
             ))
         );
 
-        let mut refused = Turn::reply("k3vn8rtc", &cwd(), "吾輩は".into(), "", None);
+        let mut refused = Turn::reply("k3vn8rtc", &cwd(), "吾輩は".into(), "", None, Vec::new());
         started(&mut refused);
         refused.line(&reply(2, json!({"stopReason": "refusal"})));
         assert_eq!(
@@ -873,7 +1189,7 @@ mod tests {
         assert!(launch.spec.keep_stdin && launch.spec.tells_start);
         assert_eq!(launch.spec.cwd.as_deref(), Some(dir));
         assert_eq!(launch.dir, Path::new("/mnt/c/h3nd8wzr/malakt-mahoz-acp"));
-        let mut turn = Turn::models("k3vn8rtc", &launch.dir);
+        let mut turn = Turn::models("k3vn8rtc", &launch.dir, "");
         turn.opening();
         turn.line(&reply(0, json!({"protocolVersion": 1})).to_string());
         let asked: Value = serde_json::from_str(&turn.take_writes()[0]).unwrap();
@@ -908,7 +1224,7 @@ mod tests {
         )
         .unwrap();
         let started = Instant::now();
-        let listed = list_models("k3vn8rtc", &found, Duration::from_secs(20)).unwrap();
+        let listed = list_models("k3vn8rtc", &found, "", Duration::from_secs(20)).unwrap();
         assert!(started.elapsed() < Duration::from_secs(20));
         assert_eq!(
             listed.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
@@ -917,7 +1233,7 @@ mod tests {
         let missing =
             super::launch("k3vn8rtc", "y9fz3wqd-p2wd7ksn-absent", dir.path(), &here).unwrap();
         assert_eq!(
-            list_models("k3vn8rtc", &missing, Duration::from_secs(5)).unwrap_err(),
+            list_models("k3vn8rtc", &missing, "", Duration::from_secs(5)).unwrap_err(),
             "k3vn8rtc のコマンド y9fz3wqd-p2wd7ksn-absent が見つかりません。入れてから送り直してください"
         );
     }

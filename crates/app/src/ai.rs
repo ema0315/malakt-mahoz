@@ -22,6 +22,7 @@ use serde_json::Value;
 
 use crate::db::{self, Db};
 
+pub mod agents;
 pub mod mirror;
 pub use mirror::Cmd;
 
@@ -1909,8 +1910,8 @@ pub struct Session {
     pub listed: Vec<SharedString>,
     pub listed_fresh: bool,
     catalog_fresh: bool,
-    listed_tried: bool,
-    models_fetching: Option<(Provider, Option<String>)>,
+    models_fetching: Option<Provider>,
+    pub agents_news: agents::News,
     listed_cache: HashMap<String, Listed>,
     model_names: HashMap<String, String>,
     catalog: Option<(Provider, Arc<Vec<CatalogModel>>)>,
@@ -2341,6 +2342,7 @@ pub fn split_chatgpt(store: &mut malakt_core::Store, keys: &dyn KeyStore) -> Res
 }
 
 pub fn init(config: AiConfig, cx: &mut App) {
+    cx.set_global(agents::Agents::default());
     let db = db::shared(cx);
     let split = if crate::ipc::is_child(cx) {
         Ok(())
@@ -2380,10 +2382,6 @@ pub fn follow_lock(unlocked: bool, cx: &mut App) {
 fn same_source(a: Provider, b: Provider) -> bool {
     let target = |p: Provider| p.compat().map(|c| (c.base, c.shape));
     a == b && target(a) == target(b)
-}
-
-fn same_fetch(a: &(Provider, Option<String>), b: &(Provider, Option<String>)) -> bool {
-    same_source(a.0, b.0) && a.1 == b.1
 }
 
 pub fn shared(cx: &App) -> Entity<Session> {
@@ -2501,10 +2499,7 @@ fn choice_from(v: &Value) -> Option<Choice> {
     Some(Choice {
         provider: v["provider"].as_str()?.to_owned(),
         model: v["model"].as_str()?.to_owned(),
-        effort: v["effort"]
-            .as_str()
-            .and_then(Effort::parse)
-            .unwrap_or(Effort::Default),
+        effort: v["effort"].as_str().map_or(Effort::Default, Effort::read),
         shell: v["shell"].as_str().map(str::to_owned),
     })
 }
@@ -2628,7 +2623,7 @@ impl Session {
                     Ok(saved) => {
                         efforts = saved
                             .into_iter()
-                            .filter_map(|(k, e)| Effort::parse(&e).map(|e| (k, e)))
+                            .map(|(k, e)| (k, Effort::read(&e)))
                             .collect();
                     }
                     Err(e) => {
@@ -2852,8 +2847,8 @@ impl Session {
             listed: Vec::new(),
             listed_fresh: false,
             catalog_fresh: false,
-            listed_tried: false,
             models_fetching: None,
+            agents_news: agents::News::default(),
             listed_cache,
             model_names,
             catalog: None,
@@ -3016,7 +3011,7 @@ impl Session {
             copied: mirror::Copied::default(),
             _subscriptions: Vec::new(),
         };
-        this.restore_listed();
+        this.restore_listed(cx);
         if worker {
             return this;
         }
@@ -3820,7 +3815,7 @@ impl Session {
             w.local_lacks = local.1;
             w.cursor_params = cursor_params;
             w.listed.clear();
-            w.restore_listed();
+            w.restore_listed(cx);
             w.bot = bot;
             w
         });
@@ -6431,8 +6426,10 @@ impl Session {
         self.agent_profile = choice.shell.clone().filter(|_| provider.is_agent());
         if moved {
             self.listed.clear();
-            self.restore_listed();
+            self.restore_listed(cx);
             self.refresh_key(cx);
+        } else {
+            self.look_up_agent(false, cx);
         }
         cx.notify();
     }
@@ -8472,6 +8469,12 @@ impl Session {
     }
 
     pub fn model_label(&self, id: &str) -> SharedString {
+        if self.provider.is_agent() {
+            let named = self.agent_models().iter().find(|m| m.id == id);
+            if let Some(name) = named.and_then(|m| m.name.clone()) {
+                return name.into();
+            }
+        }
         match self.model_names.get(id) {
             Some(name) => name.clone().into(),
             None => provider::display_name(id).into(),
@@ -8634,7 +8637,7 @@ impl Session {
             self.provider = edited;
             if url != old.base || shape != old.shape {
                 self.listed.clear();
-                self.restore_listed();
+                self.restore_listed(cx);
                 self.effort = self.saved_effort();
                 self.load_catalog(cx);
             }
@@ -8716,10 +8719,90 @@ impl Session {
         }
     }
 
-    fn restore_listed(&mut self) {
+    fn agent_target(&self) -> Option<agents::Target> {
+        self.provider.is_agent().then(|| agents::Target {
+            provider: self.provider,
+            shell: self.agent_profile.clone(),
+            model: self.model().to_owned(),
+        })
+    }
+
+    fn take_agent_models(&mut self, cx: &App) {
+        let Some(target) = self.agent_target() else {
+            return;
+        };
+        let models = agents::models(self, &target, cx);
+        self.listed = models
+            .iter()
+            .flat_map(|models| models.iter())
+            .filter(|m| !m.id.is_empty())
+            .map(|m| SharedString::from(m.id.clone()))
+            .collect();
+        self.catalog = models.map(|models| (self.provider, models));
+        self.listed_fresh = agents::is_fresh(&target, cx);
+        self.catalog_fresh = self.listed_fresh;
+    }
+
+    pub fn models_busy(&self) -> bool {
+        self.agent_target()
+            .is_some_and(|target| self.agents_news.busy(&target))
+    }
+
+    pub fn models_fault(&self) -> Option<SharedString> {
+        self.agents_news.fault(&self.agent_target()?)
+    }
+
+    fn look_up_agent(&mut self, again: bool, cx: &mut Context<Self>) {
+        if let Some(target) = self.agent_target() {
+            let asker = cx.weak_entity();
+            agents::look_up(self, target, again, Some(asker), cx);
+        }
+    }
+
+    pub fn want_choice_models(&mut self, choice: &Choice, again: bool, cx: &mut Context<Self>) {
+        if self.ask_owner(cx, || Cmd::WantChoiceModels {
+            choice: choice.clone(),
+            again,
+        }) {
+            return;
+        }
+        let Some(provider) = self
+            .provider_named(&choice.provider)
+            .filter(|p| p.is_agent())
+        else {
+            return;
+        };
+        let target = agents::Target {
+            provider,
+            shell: choice.shell.clone(),
+            model: choice.model.clone(),
+        };
+        agents::look_up(self, target, again, None, cx);
+    }
+
+    pub fn efforts_of(&self, choice: &Choice, cx: &App) -> Vec<Effort> {
+        let provider = self.provider_named(&choice.provider);
+        let Some(provider) = provider.filter(|p| p.is_agent()) else {
+            return Effort::ALL.to_vec();
+        };
+        let target = agents::Target {
+            provider,
+            shell: choice.shell.clone(),
+            model: choice.model.clone(),
+        };
+        let known = agents::models(self, &target, cx).unwrap_or_default();
+        agents::efforts(&known, &choice.model)
+    }
+
+    fn restore_listed(&mut self, cx: &App) {
         self.listed_fresh = false;
         self.catalog_fresh = false;
-        self.listed_tried = false;
+        if !self.is_mirror() {
+            self.agents_news = agents::news(cx);
+        }
+        if self.provider.is_agent() {
+            return self.take_agent_models(cx);
+        }
         if self.provider == Provider::Local || !self.listed.is_empty() {
             return;
         }
@@ -8800,8 +8883,11 @@ impl Session {
             return;
         }
         self.provider = provider;
+        if let Some(target) = self.agent_target() {
+            agents::ask_again(&target, cx);
+        }
         self.listed.clear();
-        self.restore_listed();
+        self.restore_listed(cx);
         self.effort = self.saved_effort();
         self.refresh_key(cx);
         self.remember(cx);
@@ -8820,6 +8906,7 @@ impl Session {
         }
         self.models.insert(self.provider, model.to_owned());
         self.effort = self.saved_effort();
+        self.look_up_agent(false, cx);
         self.remember(cx);
         cx.notify();
     }
@@ -8866,11 +8953,13 @@ impl Session {
             }
             return;
         }
+        if provider.is_agent() {
+            return self.look_up_agent(false, cx);
+        }
         if let Some(compat) = provider.compat() {
             if !self.listed_fresh
                 && !compat.base.is_empty()
-                && !(compat.is_agent() && self.listed_tried)
-                && (compat.is_agent() || matches!(self.key, KeyState::Present { .. }))
+                && matches!(self.key, KeyState::Present { .. })
             {
                 self.fetch_models(cx);
             }
@@ -8913,12 +9002,92 @@ impl Session {
         .detach();
     }
 
+    fn agent_models(&self) -> &[CatalogModel] {
+        match &self.catalog {
+            Some((provider, models)) if *provider == self.provider => models,
+            _ => &[],
+        }
+    }
+
+    pub fn effort_choices(&self) -> Vec<(Effort, bool)> {
+        if !self.provider.supports_effort() {
+            return Vec::new();
+        }
+        if self.provider.is_agent() {
+            return agents::efforts(self.agent_models(), self.model())
+                .into_iter()
+                .map(|effort| (effort, true))
+                .collect();
+        }
+        Effort::ALL
+            .into_iter()
+            .map(|effort| (effort, self.effort_allowed(effort)))
+            .collect()
+    }
+
+    pub fn effort_label(&self) -> &'static str {
+        let offered = self.effort_choices().iter().any(|(e, _)| *e == self.effort);
+        if offered {
+            self.effort.label()
+        } else {
+            Effort::Default.label()
+        }
+    }
+
+    pub fn settings_label(&self) -> SharedString {
+        let mut parts = Vec::new();
+        if !self.effort_choices().is_empty() {
+            parts.push(self.effort_label().to_owned());
+        }
+        let values = self.model_values(self.model());
+        let usual = self
+            .provider
+            .is_agent()
+            .then(|| agents::values(self.agent_models(), self.model(), &Default::default()));
+        for control in self.model_controls() {
+            let value = malakt_ai::cursor::param_value(&values, &control.id).unwrap_or_default();
+            let shown = if control.switch {
+                malakt_ai::cursor::is_on(value)
+            } else {
+                usual.as_ref().is_none_or(|usual| {
+                    malakt_ai::cursor::param_value(usual, &control.id) != Some(value)
+                })
+            };
+            if shown {
+                parts.push(malakt_ai::cursor::value_label(&control, value));
+            }
+        }
+        parts.retain(|part| !part.is_empty());
+        if parts.is_empty() {
+            return Effort::Default.label().into();
+        }
+        parts.join(" · ").into()
+    }
+
+    pub fn service_label(&self) -> &'static str {
+        let short = self.provider.short_label();
+        let same = self.providers();
+        let same = same.iter().filter(|p| p.short_label() == short).count();
+        if same > 1 {
+            self.provider.label()
+        } else {
+            short
+        }
+    }
+
+    pub fn default_model_label(&self) -> SharedString {
+        agents::default_label(self.agent_models())
+    }
+
     pub fn effort_allowed(&self, effort: Effort) -> bool {
         let Some(wire) = effort.wire() else {
             return true;
         };
         if !self.provider.supports_effort() {
             return false;
+        }
+        if self.provider.is_agent() {
+            return agents::efforts(self.agent_models(), self.model()).contains(&effort);
         }
         let Some((provider, catalog)) = &self.catalog else {
             return true;
@@ -8942,10 +9111,8 @@ impl Session {
             return;
         }
         self.agent_profile = id.map(str::to_owned);
-        self.listed.clear();
-        self.listed_fresh = false;
-        self.catalog_fresh = false;
-        self.listed_tried = false;
+        self.restore_listed(cx);
+        self.look_up_agent(false, cx);
         self.remember(cx);
         cx.notify();
     }
@@ -8987,7 +9154,17 @@ impl Session {
             .and_then(|m| m.cursor.as_ref())
     }
 
-    pub fn cursor_controls(&self) -> Vec<malakt_ai::cursor::Control> {
+    fn agent_chosen(&self, model: &str) -> std::collections::BTreeMap<String, String> {
+        self.cursor_params
+            .get(&effort_key(self.provider, model))
+            .and_then(|saved| serde_json::from_str(saved).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn model_controls(&self) -> Vec<malakt_ai::cursor::Control> {
+        if self.provider.is_agent() {
+            return agents::controls(self.agent_models(), self.model());
+        }
         if self.provider != Provider::Cursor {
             return Vec::new();
         }
@@ -8996,7 +9173,10 @@ impl Session {
             .unwrap_or_default()
     }
 
-    pub fn cursor_values(&self, model: &str) -> Vec<malakt_ai::cursor::Param> {
+    pub fn model_values(&self, model: &str) -> Vec<malakt_ai::cursor::Param> {
+        if self.provider.is_agent() {
+            return agents::values(self.agent_models(), model, &self.agent_chosen(model));
+        }
         let stored = self.cursor_params.get(model).map(String::as_str);
         match self.cursor_entry(model) {
             Some(entry) => malakt_ai::cursor::chosen(entry, stored),
@@ -9010,31 +9190,42 @@ impl Session {
         match self.cursor_entry(model) {
             Some(entry) => {
                 let selection =
-                    malakt_ai::cursor::api_selection(entry, &self.cursor_values(model), &[]);
+                    malakt_ai::cursor::api_selection(entry, &self.model_values(model), &[]);
                 malakt_ai::cursor::cli_model(&selection)
             }
             None => model.to_owned(),
         }
     }
 
-    pub fn set_cursor_param(&mut self, id: &str, value: &str, cx: &mut Context<Self>) {
+    pub fn set_model_param(&mut self, id: &str, value: &str, cx: &mut Context<Self>) {
         let (id, value) = (id.to_owned(), value.to_owned());
-        if self.ask_owner(cx, || Cmd::SetCursorParam {
+        if self.ask_owner(cx, || Cmd::SetModelParam {
             id: id.clone(),
             value: value.clone(),
         }) {
             return;
         }
         let model = self.model().to_owned();
-        let Some(entry) = self.cursor_entry(&model) else {
-            return;
+        let (at, chosen) = if self.provider.is_agent() {
+            let mut chosen = self.agent_chosen(&model);
+            chosen.insert(id, value);
+            let chosen = serde_json::to_string(&chosen);
+            (
+                effort_key(self.provider, &model),
+                chosen.expect("文字列だけの表は JSON にできる"),
+            )
+        } else {
+            let Some(entry) = self.cursor_entry(&model) else {
+                return;
+            };
+            let key = malakt_ai::cursor::choose(entry, &self.model_values(&model), &id, &value);
+            (model, key)
         };
-        let key = malakt_ai::cursor::choose(entry, &self.cursor_values(&model), &id, &value);
-        if self.cursor_params.get(&model) == Some(&key) {
+        if self.cursor_params.get(&at) == Some(&chosen) {
             return;
         }
         let mut params = self.cursor_params.clone();
-        params.insert(model, key);
+        params.insert(at, chosen);
         if self.worker {
             self.cursor_params = params;
             self.cursor_picked = true;
@@ -9413,8 +9604,10 @@ impl Session {
             }
             return;
         }
-        let tried_agent = self.provider.is_agent() && self.listed_tried;
-        if !self.listed_fresh && !tried_agent && matches!(self.key, KeyState::Present { .. }) {
+        if self.provider.is_agent() {
+            return self.look_up_agent(false, cx);
+        }
+        if !self.listed_fresh && matches!(self.key, KeyState::Present { .. }) {
             self.fetch_models(cx);
         }
     }
@@ -9433,13 +9626,12 @@ impl Session {
             .filter(|p| self.listed_cache.contains_key(&listed_key(*p)))
             .filter(|p| self.config.refreshed.begin(&listed_key(*p)))
             .collect();
-        let shell = self.agent_shell(cx);
         for provider in used {
-            let (config, shell) = (self.config.clone(), shell.clone());
+            let config = self.config.clone();
             cx.spawn(async move |this, cx| {
                 let result = cx
                     .background_executor()
-                    .spawn(async move { read_models(&config, provider, &shell) })
+                    .spawn(async move { read_models(&config, provider) })
                     .await;
                 let _ = this.update(cx, |this, cx| {
                     let Ok((models, catalog)) = result else {
@@ -9492,29 +9684,22 @@ impl Session {
             self.search_local(cx);
             return;
         }
-        let fetching = (self.provider, self.agent_profile.clone());
-        if self
-            .models_fetching
-            .as_ref()
-            .is_some_and(|other| same_fetch(other, &fetching))
-        {
+        if self.provider.is_agent() {
+            return self.look_up_agent(true, cx);
+        }
+        let (config, provider) = (self.config.clone(), self.provider);
+        let fetching = move |s: &Self| s.models_fetching.is_some_and(|p| same_source(p, provider));
+        if fetching(self) {
             return;
         }
-        self.models_fetching = Some(fetching.clone());
-        self.listed_tried = true;
-        let (config, provider) = (self.config.clone(), self.provider);
-        let shell = self.agent_shell(cx);
+        self.models_fetching = Some(provider);
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { read_models(&config, provider, &shell) })
+                .spawn(async move { read_models(&config, provider) })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if this
-                    .models_fetching
-                    .as_ref()
-                    .is_some_and(|other| same_fetch(other, &fetching))
-                {
+                if fetching(this) {
                     this.models_fetching = None;
                 }
                 if !same_source(this.provider, provider) {
@@ -12430,17 +12615,29 @@ impl Session {
                 return Err(format!("{} に渡す文章を作れませんでした", compat.name));
             };
             let chars = prompt.chars().count();
-            let (shell, shown) = this
+            let (shell, shown, target, chosen) = this
                 .update(cx, |s, cx| {
                     (
                         s.agent_shell(cx),
                         crate::term::profile_label(s.agent_profile.as_deref(), cx),
+                        agents::Target {
+                            provider,
+                            shell: s.agent_profile.clone(),
+                            model: model.to_owned(),
+                        },
+                        s.agent_chosen(model).into_iter().collect::<Vec<_>>(),
                     )
                 })
                 .map_err(gone)?;
             let launch = malakt_ai::acp::launch(compat.name, compat.base, &acp_dir()?, &shell)?;
-            let mut turn =
-                malakt_ai::acp::Turn::reply(compat.name, &launch.dir, prompt, model, effort.wire());
+            let mut turn = malakt_ai::acp::Turn::reply(
+                compat.name,
+                &launch.dir,
+                prompt,
+                model,
+                effort.wire(),
+                chosen,
+            );
             let mut spec = launch.spec;
             spec.stdin = Some(turn.opening());
             spec.display = format!("{} （{shown}、会話 {chars} 文字）", compat.base);
@@ -12456,6 +12653,10 @@ impl Session {
             let output = Self::run_command_following(this, spec, None, Some((&mut turn, show)), cx)
                 .await
                 .map_err(|e| malakt_ai::acp::start_failure(compat.name, &program, &e))?;
+            if !turn.listed().is_empty() {
+                let listed = turn.listed().to_vec();
+                cx.update(|cx| agents::learn(&target, listed, cx));
+            }
             let text = match turn.outcome() {
                 Some(Ok(text)) => text.clone(),
                 Some(Err(error)) => return Err(error.clone()),
@@ -13970,7 +14171,6 @@ type NamedModels = Vec<(String, Option<String>)>;
 fn read_models(
     config: &AiConfig,
     provider: Provider,
-    shell: &malakt_ai::shell::Shell,
 ) -> Result<(NamedModels, Option<Vec<CatalogModel>>), String> {
     if provider == Provider::Cursor {
         let (key, _) = keys::lookup(&*config.keys, provider, |n| (config.env)(n))?
@@ -13985,16 +14185,6 @@ fn read_models(
             .map(malakt_ai::cursor::catalog_model)
             .collect::<Vec<_>>();
         return Ok::<_, String>((models, Some(catalog)));
-    }
-    if let Some(compat) = provider.compat().filter(|c| c.is_agent()) {
-        let launch = malakt_ai::acp::launch(compat.name, compat.base, &acp_dir()?, shell)?;
-        let catalog =
-            malakt_ai::acp::list_models(compat.name, &launch, malakt_ai::acp::MODELS_WAIT)?;
-        let models = catalog
-            .iter()
-            .map(|m| (m.id.clone(), m.name.clone()))
-            .collect::<Vec<_>>();
-        return Ok((models, Some(catalog)));
     }
     let listed = || -> Result<Vec<(String, Option<String>)>, String> {
         if let Some(url) = provider.catalog_url() {

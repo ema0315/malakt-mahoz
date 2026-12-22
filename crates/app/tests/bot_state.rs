@@ -3381,7 +3381,7 @@ fn picks_cursor_effort_and_fast_here(cx: &mut TestAppContext, spot: Spot) {
     let here_model = |on: &mut TestAppContext| {
         on.update(|cx| {
             let s = talk.read(cx);
-            (s.cursor_controls().len(), s.cursor_cli_model("q7xk2mvp"))
+            (s.model_controls().len(), s.cursor_cli_model("q7xk2mvp"))
         })
     };
     for _ in 0..1500 {
@@ -3397,22 +3397,19 @@ fn picks_cursor_effort_and_fast_here(cx: &mut TestAppContext, spot: Spot) {
         (2, "q7xk2mvp-xhigh".into()),
         "{spot:?}"
     );
-    click_here(cx, &here, ("ai-pick-cursor-param", 1usize));
-    ui(&mut on, here.window, |window, cx| {
-        window.press("down", cx);
-        window.press("enter", cx);
-    });
+    click_here(cx, &here, "ai-pick-effort");
+    pick_menu_item_here(cx, &here, "fast");
     for _ in 0..1500 {
         cx.run_until_parked();
         on.run_until_parked();
-        if read(cx, |s| s.cursor_values("q7xk2mvp")).len() == 2 {
+        if read(cx, |s| s.model_values("q7xk2mvp")).len() == 2 {
             break;
         }
         std::thread::sleep(Duration::from_millis(10));
     }
     assert_eq!(
         read(cx, |s| malakt_ai::cursor::preset_key(
-            &s.cursor_values("q7xk2mvp")
+            &s.model_values("q7xk2mvp")
         )),
         "effort=xhigh,fast=true",
         "{spot:?}"
@@ -3435,69 +3432,6 @@ every_place!(
 );
 
 #[cfg(unix)]
-fn fake_acp_agent(dir: &std::path::Path) -> String {
-    use std::os::unix::fs::PermissionsExt;
-    let options = json!([
-        {"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "default",
-         "options": [{"value": "default", "name": "Default"}, {"value": "y9fz3wqd", "name": "Y9fz"}]},
-        {"id": "effort", "name": "Effort", "category": "thought_level", "type": "select", "currentValue": "default",
-         "options": [{"value": "default", "name": "Default"}, {"value": "high", "name": "High"}]}
-    ]);
-    let chunk = |text: &str| {
-        json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "h3nd8wzr",
-               "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}}})
-    };
-    let new = json!({"sessionId": "h3nd8wzr", "configOptions": options});
-    let set = json!({"configOptions": options});
-    let script = format!(
-        "#!/bin/sh\n\
-         log=\"$(dirname \"$0\")/said.jsonl\"\n\
-         while IFS= read -r line; do\n\
-           printf '%s\\n' \"$line\" >> \"$log\"\n\
-           head=${{line%%'\"params\"'*}}\n\
-           id=$(printf '%s' \"$head\" | sed -n 's/.*\"id\":\\([0-9]*\\).*/\\1/p')\n\
-           case \"$head\" in\n\
-             *'\"initialize\"'*) echo '{{\"jsonrpc\":\"2.0\",\"id\":'$id',\"result\":{{\"protocolVersion\":1}}}}' ;;\n\
-             *'\"session/new\"'*) echo '{{\"jsonrpc\":\"2.0\",\"id\":'$id',\"result\":{new}}}' ;;\n\
-             *'\"session/set_config_option\"'*) echo '{{\"jsonrpc\":\"2.0\",\"id\":'$id',\"result\":{set}}}' ;;\n\
-             *'\"session/prompt\"'*) echo '{a}'; sleep 1; echo '{b}'; echo '{{\"jsonrpc\":\"2.0\",\"id\":'$id',\"result\":{{\"stopReason\":\"end_turn\"}}}}' ;;\n\
-           esac\n\
-         done\n",
-        a = chunk("名前は"),
-        b = chunk("まだ無い。"),
-    );
-    let program = dir.join("q7xk2mvp-acp");
-    std::fs::write(&program, script).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-    program.display().to_string()
-}
-
-#[cfg(unix)]
-fn add_acp_agent(cx: &mut TestAppContext, dir: &std::path::Path) -> Provider {
-    let command = fake_acp_agent(dir);
-    let owner = session(cx);
-    cx.update(|cx| {
-        owner.update(cx, |s, cx| {
-            let added = s.add_custom(cx).expect("サービスを足せる");
-            s.edit_custom(
-                added,
-                "k3vn8rtc",
-                &command,
-                malakt_ai::provider::Shape::Acp,
-                cx,
-            );
-        })
-    });
-    cx.run_until_parked();
-    read(cx, |s| {
-        s.providers()
-            .into_iter()
-            .find(|p| p.label() == "k3vn8rtc")
-            .unwrap()
-    })
-}
-
-#[cfg(unix)]
 fn runs_an_acp_agent_in_the_shell_chosen_beside_the_model_here(
     cx: &mut TestAppContext,
     spot: Spot,
@@ -3514,13 +3448,18 @@ fn runs_an_acp_agent_in_the_shell_chosen_beside_the_model_here(
     let talk = here
         .cx(cx)
         .update(|cx| here.chat.read(cx).session().clone());
-    assert!(!found_here(cx, &here, "ai-pick-shell"), "{spot:?}");
     here.cx(cx)
         .update(|cx| talk.update(cx, |s, cx| s.set_provider(agent, cx)));
     here.cx(cx).run_until_parked();
-    click_here(cx, &here, "ai-pick-shell");
+    click_here(cx, &here, "ai-menu");
+    pick_menu_item_here(cx, &here, "設定");
+    rest_here(cx, &here);
+    reveal_here(cx, &here, "agent-shell-choice");
+    click_here(cx, &here, "agent-shell-choice");
     pick_menu_item_here(cx, &here, "q7xk2mvp");
     here.cx(cx).run_until_parked();
+    click_here(cx, &here, "ai-settings-toggle");
+    rest_here(cx, &here);
     let chosen = here.cx(cx).update(|cx| talk.read(cx).choice());
     assert_eq!(chosen.shell.as_deref(), Some("q7xk2mvp"), "{spot:?}");
     say_here(cx, &here, "吾輩は猫である");
@@ -3554,27 +3493,7 @@ every_place!(
 fn talks_through_an_acp_agent_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let dir = tempfile::tempdir().unwrap();
-    let command = fake_acp_agent(dir.path());
-    let owner = session(cx);
-    cx.update(|cx| {
-        owner.update(cx, |s, cx| {
-            let added = s.add_custom(cx).expect("サービスを足せる");
-            s.edit_custom(
-                added,
-                "k3vn8rtc",
-                &command,
-                malakt_ai::provider::Shape::Acp,
-                cx,
-            );
-        })
-    });
-    cx.run_until_parked();
-    let agent = read(cx, |s| {
-        s.providers()
-            .into_iter()
-            .find(|p| p.label() == "k3vn8rtc")
-            .unwrap()
-    });
+    let agent = add_acp_agent(cx, dir.path());
     assert!(agent.is_agent() && !agent.needs_key());
     let here = place(cx, &world, spot, &world.a.id.clone());
     let mut on = here.cx(cx);
@@ -3634,17 +3553,14 @@ fn talks_through_an_acp_agent_here(cx: &mut TestAppContext, spot: Spot) {
         ],
         "{spot:?}"
     );
-    let set: Vec<(&str, &str)> = said
-        .iter()
-        .filter(|m| m["method"] == "session/set_config_option")
-        .map(|m| {
-            (
-                m["params"]["configId"].as_str().unwrap(),
-                m["params"]["value"].as_str().unwrap(),
-            )
-        })
-        .collect();
-    assert_eq!(set, [("model", "y9fz3wqd"), ("effort", "high")], "{spot:?}");
+    assert_eq!(
+        common::set_in_the_last_acp_session(dir.path()),
+        [
+            ("model".to_owned(), "y9fz3wqd".to_owned()),
+            ("effort".to_owned(), "high".to_owned())
+        ],
+        "{spot:?}"
+    );
     let prompt = said.last().unwrap()["params"]["prompt"][0]["text"]
         .as_str()
         .unwrap();
@@ -3654,6 +3570,193 @@ fn talks_through_an_acp_agent_here(cx: &mut TestAppContext, spot: Spot) {
 every_place!(
     every_place_talks_through_an_acp_agent_here,
     talks_through_an_acp_agent_here
+);
+
+fn reveal_here(cx: &mut TestAppContext, here: &Here, id: impl Into<gpui_kit::ElementId>) {
+    let cx = &mut here.cx(cx);
+    let id = id.into();
+    let find = |window: &mut gpui_kit::Window, id: &gpui_kit::ElementId| match here.pane {
+        Some(pane) => window
+            .within(("pane", pane as usize))
+            .try_find(id.clone())
+            .map(|e| (e.visible(), e.bounds())),
+        None => window
+            .try_find(id.clone())
+            .map(|e| (e.visible(), e.bounds())),
+    };
+    for _ in 0..40 {
+        let mut seen = false;
+        ui(cx, here.window, |window, cx| {
+            let area = find(window, &"ai-chat".into()).unwrap().1;
+            seen = find(window, &id).is_some_and(|(visible, at)| {
+                visible && area.contains(&at.origin) && area.contains(&at.bottom_right())
+            });
+            if !seen {
+                window.dispatch_event(
+                    gpui_kit::PlatformInput::Scroll(gpui_kit::ScrollEvent {
+                        position: area.center(),
+                        delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-60.))),
+                        ..Default::default()
+                    }),
+                    cx,
+                );
+            }
+        });
+        if seen {
+            return;
+        }
+    }
+    panic!("{id:?} が見えるところまで送れません");
+}
+
+#[cfg(unix)]
+fn shows_the_settings_of_each_acp_model_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let agent = add_acp_agent(cx, dir.path());
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let others = read(cx, |s| s.bot_choice(&world.b.id));
+    let mut on = here.cx(cx);
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    let until = |cx: &mut TestAppContext, what: &str, f: &dyn Fn(&Session) -> bool| {
+        for _ in 0..1500 {
+            cx.run_until_parked();
+            here.cx(cx).run_until_parked();
+            if here.cx(cx).update(|cx| f(talk.read(cx))) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("{spot:?}: {what}");
+    };
+    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(agent, cx)));
+    until(cx, "モデルの一覧", &|s| {
+        s.listed.len() == 2 && !s.models_busy()
+    });
+    assert!(!found_here(cx, &here, "ai-pick-effort"), "{spot:?}");
+
+    click_here(cx, &here, "ai-pick-model");
+    ui(&mut on, here.window, |window, cx| {
+        window.input("Y9fz", cx);
+        window.press("enter", cx);
+    });
+    until(cx, "選んだモデルの設定", &|s| {
+        s.model() == "y9fz3wqd" && s.model_controls().len() == 1 && !s.models_busy()
+    });
+    let efforts = on.update(|cx| {
+        let efforts = talk.read(cx).effort_choices().into_iter();
+        efforts.map(|(e, _)| e.label()).collect::<Vec<_>>()
+    });
+    assert_eq!(efforts, ["標準", "high", "ultra"], "{spot:?}");
+    let at = ["ai-pick-provider", "ai-pick-model", "ai-pick-effort"]
+        .map(|id| bounds_here(cx, &here, id));
+    for (ix, pill) in at.iter().enumerate() {
+        assert!(pill.size.width > px(40.), "{spot:?}: {at:?}");
+        assert_eq!(pill.top(), at[0].top(), "{spot:?}: {at:?}");
+        assert!(
+            at[ix + 1..].iter().all(|other| !pill.intersects(other)),
+            "{spot:?}: {at:?}"
+        );
+    }
+    click_here(cx, &here, "ai-pick-effort");
+    pick_menu_item_here(cx, &here, "ultra");
+    until(cx, "選んだ深さ", &|s| s.effort.label() == "ultra");
+    click_here(cx, &here, "ai-pick-effort");
+    pick_menu_item_here(cx, &here, "Fast");
+    let fast = |s: &Session| {
+        let values = s.model_values("y9fz3wqd");
+        malakt_ai::cursor::param_value(&values, "fast").map(str::to_owned)
+    };
+    until(cx, "選んだ速さ", &|s| fast(s).as_deref() == Some("on"));
+    let shown = on.update(|cx| talk.read(cx).settings_label());
+    assert_eq!(shown, "ultra · Fast", "{spot:?}");
+
+    say_here(cx, &here, "吾輩は猫である");
+    wait_here(cx, &here, "ACP の返事");
+    assert_eq!(
+        common::set_in_the_last_acp_session(dir.path()),
+        [
+            ("model".to_owned(), "y9fz3wqd".to_owned()),
+            ("effort".to_owned(), "ultra".to_owned()),
+            ("fast".to_owned(), "on".to_owned())
+        ],
+        "{spot:?}"
+    );
+
+    click_here(cx, &here, "ai-menu");
+    pick_menu_item_here(cx, &here, "設定");
+    rest_here(cx, &here);
+    reveal_here(cx, &here, ("ai-effort", 2usize));
+    assert!(!found_here(cx, &here, ("ai-effort", 3usize)), "{spot:?}");
+    click_here(cx, &here, ("ai-effort", 1usize));
+    until(cx, "設定で選んだ深さ", &|s| {
+        s.effort == malakt_ai::Effort::High
+    });
+    reveal_here(cx, &here, ("ai-model-param", 0usize));
+    click_here(cx, &here, ("ai-model-param", 0usize));
+    until(cx, "設定で選んだ速さ", &|s| {
+        fast(s).as_deref() == Some("off")
+    });
+    assert_eq!(read(cx, |s| s.bot_choice(&world.b.id)), others, "{spot:?}");
+}
+#[cfg(unix)]
+every_place!(
+    every_place_shows_the_settings_of_each_acp_model_here,
+    shows_the_settings_of_each_acp_model_here
+);
+
+#[cfg(unix)]
+fn tells_why_an_acp_list_failed_and_asks_again_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let command = common::fake_acp_agent(dir.path());
+    std::fs::write(&command, "#!/bin/sh\nexit 1\n").unwrap();
+    let agent = common::add_agent_command(cx, &command);
+    let owner = session(cx);
+    cx.update(|cx| owner.update(cx, |s, cx| s.set_provider(Provider::Claude, cx)));
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let talk = here
+        .cx(cx)
+        .update(|cx| here.chat.read(cx).session().clone());
+    here.cx(cx)
+        .update(|cx| talk.update(cx, |s, cx| s.set_provider(agent, cx)));
+    let until = |cx: &mut TestAppContext, what: &str, f: &dyn Fn(&Session) -> bool| {
+        for _ in 0..1500 {
+            cx.run_until_parked();
+            here.cx(cx).run_until_parked();
+            if here.cx(cx).update(|cx| f(talk.read(cx))) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("{spot:?}: {what}");
+    };
+    until(cx, "失敗の理由", &|s| {
+        s.models_fault().is_some() && !s.models_busy()
+    });
+    click_here(cx, &here, "ai-pick-model");
+    let shown = |cx: &mut TestAppContext, id: &'static str| {
+        let mut found = false;
+        ui(&mut here.cx(cx), here.window, |window, _| {
+            found = window.try_find(id).is_some()
+        });
+        found
+    };
+    assert!(shown(cx, "ai-pick-fault"), "{spot:?}");
+    common::fake_acp_agent(dir.path());
+    ui(&mut here.cx(cx), here.window, |window, cx| {
+        window.click("ai-pick-refresh", cx)
+    });
+    until(cx, "取り直した一覧", &|s| {
+        s.listed.len() == 2 && s.error.is_none()
+    });
+    assert!(!shown(cx, "ai-pick-fault"), "{spot:?}");
+    assert!(shown(cx, "ai-pick-refresh"), "{spot:?}");
+}
+#[cfg(unix)]
+every_place!(
+    every_place_tells_why_an_acp_list_failed_and_asks_again_here,
+    tells_why_an_acp_list_failed_and_asks_again_here
 );
 
 #[cfg(unix)]
@@ -10687,7 +10790,7 @@ fn picks_the_ai_of_its_own_bot_in_the_settings_here(cx: &mut TestAppContext, spo
 
     click_here(cx, &here, "ai-menu");
     pick_menu_item_here(cx, &here, "設定");
-    click_here(cx, &here, ("ai-effort", effort as usize));
+    click_here(cx, &here, common::effort_chip(effort));
     rest_here(cx, &here);
 
     assert_eq!(choice(cx, &world.b.id).effort, effort, "{spot:?}");

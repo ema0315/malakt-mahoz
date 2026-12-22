@@ -116,6 +116,11 @@ impl AiSettings {
             .update(cx, |i, cx| i.set_value(name, window, cx));
         self.routine_prompt
             .update(cx, |i, cx| i.set_value(prompt, window, cx));
+        self.session.update(cx, |s, cx| {
+            if let Some(choice) = s.routine_choice(&r.id) {
+                s.want_choice_models(&choice, false, cx);
+            }
+        });
         cx.notify();
     }
 
@@ -565,8 +570,12 @@ impl AiSettings {
             let (settings, id) = (settings.clone(), id.clone());
             move |choice, cx: &mut App| {
                 let _ = settings.update(cx, |this, cx| {
-                    this.session
-                        .update(cx, |s, cx| s.set_routine_choice(&id, choice, cx));
+                    this.session.update(cx, |s, cx| {
+                        s.set_routine_choice(&id, choice.clone(), cx);
+                        if let Some(choice) = choice {
+                            s.want_choice_models(&choice, false, cx);
+                        }
+                    });
                     cx.notify();
                 });
             }
@@ -578,8 +587,10 @@ impl AiSettings {
                 "routine-model",
                 "routine-effort",
                 "routine-shell",
+                "routine-models",
+                "routine-models-fault",
             ],
-            session,
+            &self.session,
             session.routine_choice(&r.id),
             Some("bot の AI"),
             pick_ai,

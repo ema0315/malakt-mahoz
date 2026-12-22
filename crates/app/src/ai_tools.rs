@@ -1897,7 +1897,7 @@ impl Session {
             "model": self.model(),
             "listed_models": self.listed.iter().map(|m| m.to_string()).collect::<Vec<_>>(),
             "effort": self.effort.as_str(),
-            "efforts": malakt_ai::Effort::ALL.iter().filter(|e| self.effort_allowed(**e)).map(|e| e.as_str()).collect::<Vec<_>>(),
+            "efforts": self.effort_choices().iter().filter(|(_, allowed)| *allowed).map(|(e, _)| e.as_str()).collect::<Vec<_>>(),
             "routing_model": if self.coordinator_set() { self.coordinator_model() } else { String::new() },
             "arrange": self.arrange,
             "track": self.track,
@@ -1927,18 +1927,24 @@ impl Session {
                     })
             })
             .transpose()?;
-        let effort = str_arg(args, "effort")
-            .map(|e| {
-                malakt_ai::Effort::parse(e.trim()).ok_or_else(|| {
-                    let all: Vec<_> = malakt_ai::Effort::ALL.iter().map(|x| x.as_str()).collect();
-                    format!("effort は {} のどれかです: {e}", all.join(" / "))
-                })
-            })
-            .transpose()?;
         let model = str_arg(args, "model").map(str::trim);
         if model == Some("") {
             return Err("model が空です".into());
         }
+        let effort = str_arg(args, "effort")
+            .map(|e| {
+                let to = self.choice_of(provider.unwrap_or(self.provider), model);
+                let offered = self.efforts_of(&to, cx);
+                offered
+                    .iter()
+                    .find(|x| x.as_str() == e.trim())
+                    .copied()
+                    .ok_or_else(|| {
+                        let all: Vec<_> = offered.iter().map(|x| x.as_str()).collect();
+                        format!("effort は {} のどれかです: {e}", all.join(" / "))
+                    })
+            })
+            .transpose()?;
         let routing = str_arg(args, "routing_model").map(str::trim);
         let arrange = bool_arg(args, "arrange")?;
         let track = bool_arg(args, "track")?;

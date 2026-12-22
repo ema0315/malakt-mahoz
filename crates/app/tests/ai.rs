@@ -1552,7 +1552,7 @@ fn provider_model_and_effort_are_chosen_in_settings(cx: &mut TestAppContext) {
         assert!(window.try_find("ai-model-list").is_none());
         assert!(window.try_find_by_label("Claude Sonnet 5.6").is_some());
         assert!(window.try_find_by_label("claude-sonnet-5-6").is_none());
-        window.click(("ai-effort", Effort::High as usize), cx);
+        window.click(common::effort_chip(Effort::High), cx);
     });
     assert_eq!(
         read(cx, |s| (s.model().to_owned(), s.effort)),
@@ -1594,7 +1594,7 @@ fn provider_model_and_effort_are_chosen_in_settings(cx: &mut TestAppContext) {
         KeyState::Present { .. }
     ));
     assert_eq!(read(cx, |s| s.effort), Effort::Default);
-    click(cx, window, ("ai-effort", Effort::High as usize));
+    click(cx, window, common::effort_chip(Effort::High));
     assert_eq!(read(cx, |s| s.effort), Effort::High);
     world.reply(json!({"choices": [{"finish_reason": "stop", "message": {"content": "恐ろ"}}]}));
     click(cx, window, "ai-settings-toggle");
@@ -1633,7 +1633,7 @@ fn provider_model_and_effort_are_chosen_in_settings(cx: &mut TestAppContext) {
         [true, true, false, true, false, true]
     );
     open_settings(cx, window, &pane);
-    click(cx, window, ("ai-effort", Effort::Medium as usize));
+    click(cx, window, common::effort_chip(Effort::Medium));
     assert_eq!(read(cx, |s| s.effort), Effort::High);
     let session = session(cx);
     cx.update(|cx| session.update(cx, |s, cx| s.set_effort(Effort::Medium, cx)));
@@ -5628,7 +5628,7 @@ fn the_parallel_chat_window_has_the_ai_settings_of_every_bot_window(cx: &mut Tes
         assert!(window.try_find("ai-settings-toggle").is_some());
         assert!(window.try_find("ai-service-open").is_some());
     });
-    click(cx, threads, ("ai-effort", Effort::Low as usize));
+    click(cx, threads, common::effort_chip(Effort::Low));
     cx.run_until_parked();
     assert_eq!(cx.update(|cx| worker.read(cx).effort), Effort::Low);
     assert_eq!(read(cx, |s| s.bot_choice(&bot).effort), Effort::Low);
@@ -12192,6 +12192,146 @@ fn each_bot_keeps_the_shell_of_its_acp_agent_across_a_restart(
     );
 }
 
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_bot_and_a_routine_choose_from_the_models_of_an_agent(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let helper = store.create_ai_bot("たば", "").unwrap();
+    let workspace = store.create_workspace(None, "v2kc9xhp").unwrap().id;
+    let world = start_keyed(cx, store, "sk-ant-1");
+    let dir = tempfile::tempdir().unwrap();
+    add_acp_agent(cx, dir.path());
+    let shared = session(cx);
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_provider(Provider::Claude, cx)));
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    let choose = |cx: &mut TestAppContext, names: [&'static str; 4]| {
+        click(cx, window, names[0]);
+        pick_menu_item(cx, window, "k3vn8rtc");
+        for _ in 0..1500 {
+            cx.run_until_parked();
+            if found(cx, window, names[3]) && !found(cx, window, names[2]) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(!found(cx, window, names[2]), "標準のモデルに深さはない");
+        click(cx, window, names[1]);
+        pick_menu_item(cx, window, "Y9fz");
+        for _ in 0..1500 {
+            cx.run_until_parked();
+            if found(cx, window, names[3]) && found(cx, window, names[2]) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        click(cx, window, names[2]);
+        pick_menu_item(cx, window, "ultra");
+    };
+
+    open_settings(cx, window, &pane);
+    reveal(cx, window, "ai-chat", ("ai-bot-fold", 1usize));
+    click(cx, window, ("ai-bot-fold", 1usize));
+    reveal(cx, window, "ai-chat", "ai-bot-service");
+    choose(
+        cx,
+        [
+            "ai-bot-service",
+            "ai-bot-model",
+            "ai-bot-effort",
+            "ai-bot-models",
+        ],
+    );
+    let picked = read(cx, |s| s.bot_choice(&helper.id));
+    assert_eq!(
+        (picked.model.as_str(), picked.effort.label()),
+        ("y9fz3wqd", "ultra")
+    );
+    assert_eq!(read(cx, |s| s.provider), Provider::Claude);
+    click(cx, window, "ai-settings-toggle");
+
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            v.open_workspace_routines(&workspace, window, cx)
+        })
+    });
+    click(cx, window, "routine-add");
+    cx.run_until_parked();
+    press(cx, window, "escape");
+    click(cx, window, ("routine-fold", 0usize));
+    choose(
+        cx,
+        [
+            "routine-service",
+            "routine-model",
+            "routine-effort",
+            "routine-models",
+        ],
+    );
+    let id = cx.update(|cx| {
+        let store = &db::shared(cx).read(cx).store;
+        store.routines(Some(&workspace)).unwrap()[0].id.clone()
+    });
+    let picked = read(cx, |s| s.routine_choice(&id)).unwrap();
+    assert_eq!(
+        (picked.model.as_str(), picked.effort.label()),
+        ("y9fz3wqd", "ultra")
+    );
+    assert!(world.sent().is_empty());
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn the_settings_of_the_models_of_an_agent_are_kept_across_a_restart(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    let _world = start_with(a, Store::open(&path).unwrap());
+    let agent = add_acp_agent(a, dir.path());
+    let shared = session(a);
+    a.update(|cx| shared.update(cx, |s, cx| s.set_provider(agent, cx)));
+    wait(a, "モデルの一覧", |s| {
+        s.listed.len() == 2 && !s.models_busy()
+    });
+    a.update(|cx| shared.update(cx, |s, cx| s.set_model("y9fz3wqd", cx)));
+    wait(a, "選んだモデルの設定", |s| {
+        s.model_controls().len() == 1
+    });
+    a.update(|cx| {
+        shared.update(cx, |s, cx| {
+            s.set_effort(Effort::read("ultra"), cx);
+            s.set_model_param("fast", "on", cx);
+        })
+    });
+    let shown = |s: &Session| {
+        (
+            s.model_label(s.model()).to_string(),
+            s.listed.clone(),
+            s.effort_choices(),
+            s.effort_label(),
+            s.model_controls(),
+            s.model_values("y9fz3wqd"),
+        )
+    };
+    let before = read(a, shown);
+    assert_eq!((before.0.as_str(), before.3), ("Y9fz", "ultra"));
+    let saved = store(a, |s| s.setting("ai.agent_models").unwrap());
+    assert!(saved.is_some());
+
+    std::fs::write(agent.compat().unwrap().base, "#!/bin/sh\nexit 1\n").unwrap();
+    let _again = start_with(b, Store::open(&path).unwrap());
+    assert_eq!(read(b, shown), before);
+    let (window, view) = open(b, wide());
+    open_chat(b, window, &view);
+    assert!(found(b, window, "ai-pick-effort"));
+    assert_eq!(read(b, |s| s.settings_label()), "ultra · Fast");
+    wait(b, "取り直しの失敗", |s| s.models_fault().is_some());
+    assert_eq!(read(b, shown), before);
+    assert_eq!(store(b, |s| s.setting("ai.agent_models").unwrap()), saved);
+}
+
 #[gpui_kit::test]
 fn a_routine_runs_on_its_bot_or_its_own_ai(cx: &mut TestAppContext) {
     use malakt_mahoz::ai::Choice;
@@ -14475,7 +14615,7 @@ fn cursor_chat(cx: &mut TestAppContext, store: Store) -> (World, AnyWindowHandle
 fn cursor_choice(cx: &mut TestAppContext, model: &str) -> (String, String) {
     read(cx, |s| {
         (
-            malakt_ai::cursor::preset_key(&s.cursor_values(model)),
+            malakt_ai::cursor::preset_key(&s.model_values(model)),
             s.cursor_cli_model(model),
         )
     })
@@ -14492,14 +14632,14 @@ fn cursor_effort_and_fast_are_picked_beside_the_model(cx: &mut TestAppContext) {
     );
     assert_eq!(
         read(cx, |s| s
-            .cursor_controls()
+            .model_controls()
             .iter()
             .map(|c| c.label.clone())
             .collect::<Vec<_>>()),
         ["Effort", "Fast"]
     );
 
-    click(cx, window, ("ai-cursor-param", 16usize));
+    click(cx, window, ("ai-model-param", 16usize));
     assert_eq!(
         cursor_choice(cx, "q7xk2mvp"),
         (
@@ -14509,9 +14649,7 @@ fn cursor_effort_and_fast_are_picked_beside_the_model(cx: &mut TestAppContext) {
     );
     click(cx, window, "ai-settings-toggle");
     ui(cx, window, |window, cx| {
-        assert!(window.find(("ai-pick-cursor-param", 0usize)).visible());
-        assert!(window.find(("ai-pick-cursor-param", 1usize)).visible());
-        window.click(("ai-pick-cursor-param", 0usize), cx);
+        window.click("ai-pick-effort", cx);
     });
     press_keys(cx, window, &["down", "enter"]);
     assert_eq!(
@@ -14526,7 +14664,7 @@ fn cursor_effort_and_fast_are_picked_beside_the_model(cx: &mut TestAppContext) {
         cursor_choice(cx, "h3nd8wzr"),
         ("effort=high,fast=false".into(), "h3nd8wzr-high".into())
     );
-    cx.update(|cx| shared.update(cx, |s, cx| s.set_cursor_param("fast", "true", cx)));
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_model_param("fast", "true", cx)));
     assert_eq!(
         cursor_choice(cx, "h3nd8wzr"),
         (
@@ -14668,7 +14806,7 @@ fn model_lists_and_choices_are_kept_across_a_restart(
     a.update(|cx| {
         shared.update(cx, |s, cx| {
             s.set_model("q7xk2mvp", cx);
-            s.set_cursor_param("fast", "true", cx);
+            s.set_model_param("fast", "true", cx);
         })
     });
     pick_service(a, window, Provider::OpenCodeGo);
@@ -14677,7 +14815,7 @@ fn model_lists_and_choices_are_kept_across_a_restart(
     wait(a, "OpenCode Go の一覧", |s| s.listed_fresh);
     ui(a, window, |window, cx| window.click("ai-model-open", cx));
     ui(a, window, |window, cx| {
-        window.click(("ai-effort", Effort::High as usize), cx)
+        window.click(common::effort_chip(Effort::High), cx)
     });
     let shown = |cx: &mut TestAppContext| {
         read(cx, |s| {
@@ -14706,7 +14844,7 @@ fn model_lists_and_choices_are_kept_across_a_restart(
         read(b, |s| (
             s.model().to_owned(),
             s.listed.iter().map(|m| m.to_string()).collect::<Vec<_>>(),
-            s.cursor_controls().len(),
+            s.model_controls().len(),
             s.cursor_cli_model("q7xk2mvp"),
         )),
         (

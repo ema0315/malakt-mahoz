@@ -199,6 +199,7 @@ fn model(id: String, wire: Wire, base: &str) -> CatalogModel {
         vision: None,
         context: None,
         cursor: None,
+        agent: None,
     }
 }
 

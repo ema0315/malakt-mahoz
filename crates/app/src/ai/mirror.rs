@@ -179,7 +179,7 @@ pub enum Cmd {
     SetAgentProfile {
         id: Option<String>,
     },
-    SetCursorParam {
+    SetModelParam {
         id: String,
         value: String,
     },
@@ -232,6 +232,10 @@ pub enum Cmd {
     },
     Unqueue {
         ix: usize,
+    },
+    WantChoiceModels {
+        choice: Choice,
+        again: bool,
     },
     WantModels,
     WantSavedModels,
@@ -399,6 +403,7 @@ macro_rules! plain_fields {
             github_read,
             listed,
             listed_fresh,
+            agents_news,
             model_names,
             local_url,
             local_found,
@@ -978,7 +983,7 @@ impl ipc::Shared for Session {
             Cmd::SetCoordinator { model } => self.set_coordinator(model.as_deref(), cx),
             Cmd::SetEffort { effort } => self.set_effort(effort, cx),
             Cmd::SetAgentProfile { id } => self.set_agent_profile(id.as_deref(), cx),
-            Cmd::SetCursorParam { id, value } => self.set_cursor_param(&id, &value, cx),
+            Cmd::SetModelParam { id, value } => self.set_model_param(&id, &value, cx),
             Cmd::SetLocalUrl { url } => self.set_local_url(&url, cx),
             Cmd::SetModel { model } => self.set_model(&model, cx),
             Cmd::SetOpen { open } => self.set_open(open, cx),
@@ -998,6 +1003,7 @@ impl ipc::Shared for Session {
             Cmd::ToggleReaction { ix, emoji } => self.toggle_reaction(ix, &emoji, cx),
             Cmd::UndoTrack { id } => self.undo_track(&id, cx),
             Cmd::Unqueue { ix } => self.unqueue(ix, cx),
+            Cmd::WantChoiceModels { choice, again } => self.want_choice_models(&choice, again, cx),
             Cmd::WantModels => self.want_models(cx),
             Cmd::WantSavedModels => self.want_saved_models(cx),
             Cmd::WaitingBack { ix } => self.waiting_back(ix, cx),
