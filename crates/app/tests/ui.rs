@@ -12671,6 +12671,54 @@ every_task_place!(
     keeps_its_content_inside_the_round_corners_here
 );
 
+fn keeps_a_failed_run_inside_the_round_corners_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    use malakt_mahoz::ai::{self, Run, RunKind};
+    use malakt_mahoz::theme::{self, Choice};
+    let here = task_place(cx, spot);
+    let cx = &mut here.cx(cx);
+    let view = here.view.clone();
+    let task = write_in(cx, &view, |s| s.add_task_in(None, "吾輩は猫である。")).unwrap();
+    cx.update(|cx| {
+        ai::shared(cx).update(cx, |s, cx| {
+            s.runs.push(Run {
+                id: "h3nd8wzr".into(),
+                kind: RunKind::Arrange,
+                tasks: vec![(task.id.clone(), task.title.clone().into())],
+                at: malakt_core::now_ms(),
+                error: Some("名前はまだ無い".into()),
+                detail: ["q7xk2mvp"; 60].join("\n").into(),
+                seen: true,
+                items: Vec::new(),
+            });
+            cx.notify();
+        })
+    });
+    open_detail_here(cx, &here, &task.id);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    click_task_here(cx, &here, "ai-log");
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(cx, here.window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        ui(cx, here.window, |window, _| {
+            let found = match here.pane {
+                Some(pane) => window
+                    .within(("pane", pane as usize))
+                    .try_find(("ai-log-run", 0usize))
+                    .is_some(),
+                None => window.try_find(("ai-log-run", 0usize)).is_some(),
+            };
+            assert!(found, "{spot:?} {choice:?}");
+        });
+        round_corners_show_what_is_around(cx, here.window, &format!("{spot:?} {choice:?}"));
+    }
+}
+every_task_place!(
+    every_task_place_keeps_a_failed_run_inside_the_round_corners,
+    keeps_a_failed_run_inside_the_round_corners_here
+);
+
 fn open_detail_here(cx: &mut TestAppContext, here: &TaskHere, task: &str) {
     let view = here.view.clone();
     let id = task.to_owned();

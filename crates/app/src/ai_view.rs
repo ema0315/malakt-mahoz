@@ -3302,7 +3302,8 @@ impl AiPane {
 
     fn render_runs(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let session = self.session.read(cx);
+        let host = self.tray_host(cx);
+        let session = host.read(cx);
         let now = malakt_core::now_ms();
         let mut list = col().gap_1().p_2();
         if session.runs.is_empty() {
@@ -3396,7 +3397,8 @@ impl AiPane {
                                     .xsmall()
                                     .tooltip("もう一度実行")
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.session.update(cx, |s, cx| s.retry_run(&retry, cx));
+                                        this.tray_host(cx)
+                                            .update(cx, |s, cx| s.retry_run(&retry, cx));
                                     })),
                             ))
                         })

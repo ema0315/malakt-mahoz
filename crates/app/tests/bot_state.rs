@@ -2225,8 +2225,29 @@ fn texts_here(
     found
 }
 
+fn keeps_round_corners_here(
+    cx: &mut TestAppContext,
+    here: &Here,
+    id: (&'static str, usize),
+    spot: Spot,
+) {
+    use malakt_mahoz::theme::{self, Choice};
+    let mut on = here.cx(cx);
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(&mut on, here.window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        assert!(found_here(cx, here, id), "{spot:?} {choice:?} {id:?}");
+        round_corners_show_what_is_around(
+            &mut on,
+            here.window,
+            &format!("{spot:?} {choice:?} {id:?}"),
+        );
+    }
+}
+
 fn shows_why_an_automatic_run_failed_here(cx: &mut TestAppContext, spot: Spot) {
-    const LINK: &str = "https://q7xk2mvp.slack.com/archives/C0123ABCD/p1700000000123456";
+    const LINK: &str = "https://q7xk2mvp.slack.com/archives/C8K3VQ7XWD/p1738261904573826";
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());
     cx.update(|cx| {
@@ -2262,25 +2283,26 @@ fn shows_why_an_automatic_run_failed_here(cx: &mut TestAppContext, spot: Spot) {
         detail.contains("Slack CLI が見つかりません"),
         "{spot:?}: {detail}"
     );
-    let mut on = here.cx(cx);
-    for choice in [
-        malakt_mahoz::theme::Choice::Light,
-        malakt_mahoz::theme::Choice::Dark,
-    ] {
-        ui(&mut on, here.window, |window, cx| {
-            malakt_mahoz::theme::set(choice, window, cx).unwrap()
-        });
-        assert!(
-            found_here(cx, &here, ("ai-failed-detail", 0usize)),
-            "{spot:?} {choice:?}"
-        );
-        round_corners_show_what_is_around(&mut on, here.window, &format!("{spot:?} {choice:?}"));
-    }
+    keeps_round_corners_here(cx, &here, ("ai-failed-detail", 0usize), spot);
     click_here(cx, &here, ("ai-failed", 0usize));
     assert!(
         !found_here(cx, &here, ("ai-failed-detail", 0usize)),
         "{spot:?}"
     );
+    click_here(cx, &here, "ai-menu");
+    pick_menu_item_here(cx, &here, "AI の実行履歴");
+    rest_here(cx, &here);
+    assert_eq!(
+        texts_here(cx, &here, ("ai-run-reason", 0usize))[1],
+        "Slack CLI が見つかりません",
+        "{spot:?}"
+    );
+    click_here(cx, &here, ("ai-run-row", 0usize));
+    keeps_round_corners_here(cx, &here, ("ai-run-detail", 0usize), spot);
+    click_here(cx, &here, ("ai-run-retry", 0usize));
+    wait(cx, "名前はまだ無い", |s| {
+        !s.busy && s.runs.len() == 2
+    });
 }
 every_place!(
     every_place_shows_why_an_automatic_run_failed,

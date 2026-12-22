@@ -3369,7 +3369,7 @@ fn why_a_run_failed_is_kept_across_a_restart(
     b: &mut TestAppContext,
     c: &mut TestAppContext,
 ) {
-    const URL: &str = "https://v45vilpg.slack.com/archives/C0123ABCD/p1700000000123456";
+    const URL: &str = "https://v45vilpg.slack.com/archives/C8K3VQ7XWD/p1738261904573826";
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("data.sqlite3");
     let world = start_with(a, Store::open(&path).unwrap());
