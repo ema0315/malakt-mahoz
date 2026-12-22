@@ -234,6 +234,7 @@ pub enum Cmd {
         ix: usize,
     },
     WantModels,
+    WantSavedModels,
     WaitingBack {
         ix: usize,
     },
@@ -998,6 +999,7 @@ impl ipc::Shared for Session {
             Cmd::UndoTrack { id } => self.undo_track(&id, cx),
             Cmd::Unqueue { ix } => self.unqueue(ix, cx),
             Cmd::WantModels => self.want_models(cx),
+            Cmd::WantSavedModels => self.want_saved_models(cx),
             Cmd::WaitingBack { ix } => self.waiting_back(ix, cx),
             Cmd::WaitingNow { ix } => self.waiting_now(ix, cx),
             Cmd::WaitingToParallel { ix } => self.waiting_to_parallel(ix, cx),

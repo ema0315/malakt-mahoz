@@ -1397,6 +1397,26 @@ pub struct AiConfig {
     pub files: PathBuf,
     pub staged: PathBuf,
     pub warming: Arc<crate::warm::Warming>,
+    pub refreshed: Arc<Refreshed>,
+}
+
+#[derive(Default)]
+pub struct Refreshed(std::sync::Mutex<std::collections::HashSet<String>>);
+
+impl Refreshed {
+    fn begin(&self, list: &str) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(list.to_owned())
+    }
+
+    fn forget(&self, list: &str) {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(list);
+    }
 }
 
 pub fn staged_dir() -> PathBuf {
@@ -1446,6 +1466,7 @@ impl Default for AiConfig {
             files: files_dir(),
             staged: staged_dir(),
             warming: Arc::default(),
+            refreshed: Arc::default(),
         }
     }
 }
@@ -2440,6 +2461,19 @@ struct Listed {
     catalog: Vec<CatalogModel>,
 }
 
+impl Listed {
+    fn ids(&self) -> Vec<SharedString> {
+        if !self.models.is_empty() {
+            return self.models.iter().map(|m| m.clone().into()).collect();
+        }
+        self.catalog
+            .iter()
+            .filter(|m| m.api.is_some())
+            .map(|m| m.id.clone().into())
+            .collect()
+    }
+}
+
 fn listed_key(provider: Provider) -> String {
     match provider.compat() {
         Some(compat) => format!(
@@ -2566,10 +2600,23 @@ impl Session {
             let provider = read("ai.provider")
                 .and_then(|v| all.iter().copied().find(|p| p.as_str() == v))
                 .unwrap_or(Provider::Claude);
+            if let Some(saved) = read(LISTED_SETTING) {
+                match serde_json::from_str(&saved) {
+                    Ok(cache) => listed_cache = cache,
+                    Err(e) => {
+                        choices_error =
+                            Some(format!("保存したモデルの一覧を読めませんでした: {e}").into())
+                    }
+                }
+            }
+            let newest = |p: Provider| {
+                let listed = listed_cache.get(&listed_key(p))?;
+                p.recommended(&listed.ids()).into_iter().next()
+            };
             let models: HashMap<Provider, String> = all
                 .iter()
                 .copied()
-                .filter_map(|p| read(&setting_key(p)).map(|m| (p, m)))
+                .filter_map(|p| Some((p, read(&setting_key(p)).or_else(|| newest(p))?)))
                 .collect();
             let model = models
                 .get(&provider)
@@ -2661,15 +2708,6 @@ impl Session {
                 read(MODEL_NAMES_SETTING).and_then(|v| serde_json::from_str(&v).ok())
             {
                 model_names = names;
-            }
-            if let Some(saved) = read(LISTED_SETTING) {
-                match serde_json::from_str(&saved) {
-                    Ok(cache) => listed_cache = cache,
-                    Err(e) => {
-                        choices_error =
-                            Some(format!("保存したモデルの一覧を読めませんでした: {e}").into())
-                    }
-                }
             }
             if let Some(saved) = read(THREADS_SETTING) {
                 match serde_json::from_str(&saved) {
@@ -8418,11 +8456,25 @@ impl Session {
     }
 
     pub fn recommended_models(&self) -> Vec<SharedString> {
-        self.provider
-            .recommended(&self.listed)
+        self.recommended_models_of(self.provider)
+    }
+
+    pub fn recommended_models_of(&self, provider: Provider) -> Vec<SharedString> {
+        provider
+            .recommended(&self.listed_models_of(provider))
             .into_iter()
             .map(SharedString::from)
             .collect()
+    }
+
+    pub fn listed_models_of(&self, provider: Provider) -> Vec<SharedString> {
+        if provider == self.provider {
+            return self.listed.clone();
+        }
+        self.listed_cache
+            .get(&listed_key(provider))
+            .map(Listed::ids)
+            .unwrap_or_default()
     }
 
     pub fn model_label(&self, id: &str) -> SharedString {
@@ -8697,13 +8749,33 @@ impl Session {
         catalog: Option<&[CatalogModel]>,
         cx: &mut Context<Self>,
     ) {
+        let models = (self.provider == provider && self.listed_fresh)
+            .then(|| self.listed.iter().map(|m| m.to_string()).collect());
+        self.save_listed(provider, models, catalog, cx);
+    }
+
+    fn saved_listed(&self, cx: &App) -> Option<HashMap<String, Listed>> {
+        let saved = self.db.read(cx).store.setting(LISTED_SETTING).ok()??;
+        serde_json::from_str(&saved).ok()
+    }
+
+    fn save_listed(
+        &mut self,
+        provider: Provider,
+        models: Option<Vec<String>>,
+        catalog: Option<&[CatalogModel]>,
+        cx: &mut Context<Self>,
+    ) {
         if provider == Provider::Local {
             return;
         }
+        if let Some(saved) = self.saved_listed(cx) {
+            self.listed_cache = saved;
+        }
         let key = listed_key(provider);
         let mut saved = self.listed_cache.get(&key).cloned().unwrap_or_default();
-        if self.provider == provider && self.listed_fresh {
-            saved.models = self.listed.iter().map(|m| m.to_string()).collect();
+        if let Some(models) = models {
+            saved.models = models;
         }
         if let Some(catalog) = catalog {
             saved.catalog = catalog.to_vec();
@@ -9353,6 +9425,71 @@ impl Session {
         }
     }
 
+    pub fn want_saved_models(&mut self, cx: &mut Context<Self>) {
+        if let Some(saved) = self.saved_listed(cx) {
+            self.listed_cache = saved;
+        }
+        if self.ask_owner(cx, || Cmd::WantSavedModels) {
+            return;
+        }
+        let used: Vec<Provider> = self
+            .providers()
+            .into_iter()
+            .filter(|p| *p != self.provider && *p != Provider::Local && !p.is_agent())
+            .filter(|p| self.listed_cache.contains_key(&listed_key(*p)))
+            .filter(|p| self.config.refreshed.begin(&listed_key(*p)))
+            .collect();
+        let shell = self.agent_shell(cx);
+        for provider in used {
+            let (config, shell) = (self.config.clone(), shell.clone());
+            cx.spawn(async move |this, cx| {
+                let result = cx
+                    .background_executor()
+                    .spawn(async move { read_models(&config, provider, &shell) })
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    let Ok((models, catalog)) = result else {
+                        this.config.refreshed.forget(&listed_key(provider));
+                        return;
+                    };
+                    let ids = models.iter().map(|(id, _)| id.clone()).collect();
+                    this.save_listed(provider, Some(ids), catalog.as_deref(), cx);
+                    this.keep_names(&models, cx);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+    }
+
+    fn keep_names(&mut self, models: &[(String, Option<String>)], cx: &mut Context<Self>) {
+        let mut changed = false;
+        for (id, name) in models {
+            if let Some(name) = name.as_ref().filter(|name| !name.is_empty()) {
+                changed |= self.model_names.get(id) != Some(name);
+                self.model_names.insert(id.clone(), name.clone());
+            }
+        }
+        if !changed {
+            return;
+        }
+        if self.model_names.len() > MAX_MODEL_NAMES {
+            let keep: std::collections::HashSet<&str> = self
+                .listed
+                .iter()
+                .map(|id| id.as_ref())
+                .chain(models.iter().map(|(id, _)| id.as_str()))
+                .collect();
+            self.model_names.retain(|id, _| keep.contains(id.as_str()));
+        }
+        match serde_json::to_string(&self.model_names) {
+            Ok(json) => {
+                self.save_setting(MODEL_NAMES_SETTING, &json, cx);
+            }
+            Err(e) => self.error = Some(format!("モデルの名前を保存できませんでした: {e}").into()),
+        }
+    }
+
     pub fn fetch_models(&mut self, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::FetchModels) {
             return;
@@ -9376,93 +9513,7 @@ impl Session {
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move {
-                    if provider == Provider::Cursor {
-                        let (key, _) = keys::lookup(&*config.keys, provider, |n| (config.env)(n))?
-                            .ok_or("API キーが設定されていません")?;
-                        let entries = malakt_ai::cursor::catalog(&key, &*config.get)?;
-                        let models = entries
-                            .iter()
-                            .map(|e| (e.id.clone(), Some(e.label.clone())))
-                            .collect::<Vec<_>>();
-                        let catalog = entries
-                            .into_iter()
-                            .map(malakt_ai::cursor::catalog_model)
-                            .collect::<Vec<_>>();
-                        return Ok::<_, String>((models, Some(catalog)));
-                    }
-                    if let Some(compat) = provider.compat().filter(|c| c.is_agent()) {
-                        let launch =
-                            malakt_ai::acp::launch(compat.name, compat.base, &acp_dir()?, &shell)?;
-                        let catalog = malakt_ai::acp::list_models(
-                            compat.name,
-                            &launch,
-                            malakt_ai::acp::MODELS_WAIT,
-                        )?;
-                        let models = catalog
-                            .iter()
-                            .map(|m| (m.id.clone(), m.name.clone()))
-                            .collect::<Vec<_>>();
-                        return Ok((models, Some(catalog)));
-                    }
-                    let listed = || -> Result<Vec<(String, Option<String>)>, String> {
-                    if let Some(url) = provider.catalog_url() {
-                        let catalog = fetch_catalog(&config, url)?;
-                        return Ok(catalog
-                            .iter()
-                            .filter(|m| m.api.is_some())
-                            .map(|m| (m.id.clone(), m.name.clone()))
-                            .collect::<Vec<_>>());
-                    }
-                    if provider == Provider::ChatGpt {
-                        let token = chatgpt::access_token(&*config.keys, &*config.form)?;
-                        return chatgpt::models(&token, &*config.get);
-                    }
-                    if let Some(compat) = provider.compat() {
-                        if compat.base.is_empty() {
-                            return Err(format!(
-                                "{} の URL が入っていません。「設定」の「名前と接続先」に入れてください",
-                                compat.name
-                            ));
-                        }
-                        let (key, _) = keys::lookup(&*config.keys, provider, |n| (config.env)(n))?
-                            .ok_or("API キーが設定されていません")?;
-                        let (url, headers) = compat.models_request(&key);
-                        let text = (config.get)(&url, &headers)?;
-                        let value: Value = serde_json::from_str(&text)
-                            .map_err(|e| malakt_ai::fault("モデルの一覧を読めませんでした。", e))?;
-                        return compat.parse_models(&value);
-                    }
-                    if provider != Provider::Claude {
-                        return Err(format!(
-                            "{} のモデルの一覧は取得できません。モデルの名前を入力してください",
-                            provider.label()
-                        ));
-                    }
-                    let (key, _) = keys::lookup(&*config.keys, provider, |n| (config.env)(n))?
-                        .ok_or("API キーが設定されていません")?;
-                    let headers = [
-                        ("x-api-key", key),
-                        ("anthropic-version", "2026-10-21".to_owned()),
-                    ];
-                    let text =
-                        (config.get)("https://api.anthropic.com/v1/models?limit=100", &headers)?;
-                    let value: Value = serde_json::from_str(&text)
-                        .map_err(|e| malakt_ai::fault("モデルの一覧を読めませんでした。", e))?;
-                    Ok(value["data"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|m| {
-                            Some((
-                                m["id"].as_str()?.to_owned(),
-                                m["display_name"].as_str().map(str::to_owned),
-                            ))
-                        })
-                        .collect())
-                    };
-                    Ok((listed()?, None))
-                })
+                .spawn(async move { read_models(&config, provider, &shell) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this
@@ -9482,36 +9533,13 @@ impl Session {
                             this.catalog = Some((provider, Arc::new(catalog.clone())));
                             this.catalog_fresh = true;
                         }
-                        let mut changed = false;
-                        for (id, name) in &models {
-                            if let Some(name) = name.as_ref().filter(|name| !name.is_empty()) {
-                                changed |= this.model_names.get(id) != Some(name);
-                                this.model_names.insert(id.clone(), name.clone());
-                            }
-                        }
                         this.listed = models
-                            .into_iter()
-                            .map(|(id, _)| SharedString::from(id))
+                            .iter()
+                            .map(|(id, _)| SharedString::from(id.clone()))
                             .collect();
                         this.listed_fresh = true;
                         this.keep_listed(provider, catalog.as_deref(), cx);
-                        if changed {
-                            if this.model_names.len() > MAX_MODEL_NAMES {
-                                let listed = this.listed.clone();
-                                this.model_names
-                                    .retain(|id, _| listed.iter().any(|have| have == id));
-                            }
-                            match serde_json::to_string(&this.model_names) {
-                                Ok(json) => {
-                                    this.save_setting(MODEL_NAMES_SETTING, &json, cx);
-                                }
-                                Err(e) => {
-                                    this.error = Some(
-                                        format!("モデルの名前を保存できませんでした: {e}").into(),
-                                    )
-                                }
-                            }
-                        }
+                        this.keep_names(&models, cx);
                     }
                     Err(e) => {
                         this.error = Some(format!("モデルの一覧を取得できませんでした: {e}").into())
@@ -13938,6 +13966,96 @@ fn find_local(config: &AiConfig, url: &str) -> LocalFound {
         Ok((server, catalog))
     });
     (found, result)
+}
+
+type NamedModels = Vec<(String, Option<String>)>;
+
+fn read_models(
+    config: &AiConfig,
+    provider: Provider,
+    shell: &malakt_ai::shell::Shell,
+) -> Result<(NamedModels, Option<Vec<CatalogModel>>), String> {
+    if provider == Provider::Cursor {
+        let (key, _) = keys::lookup(&*config.keys, provider, |n| (config.env)(n))?
+            .ok_or("API キーが設定されていません")?;
+        let entries = malakt_ai::cursor::catalog(&key, &*config.get)?;
+        let models = entries
+            .iter()
+            .map(|e| (e.id.clone(), Some(e.label.clone())))
+            .collect::<Vec<_>>();
+        let catalog = entries
+            .into_iter()
+            .map(malakt_ai::cursor::catalog_model)
+            .collect::<Vec<_>>();
+        return Ok::<_, String>((models, Some(catalog)));
+    }
+    if let Some(compat) = provider.compat().filter(|c| c.is_agent()) {
+        let launch = malakt_ai::acp::launch(compat.name, compat.base, &acp_dir()?, shell)?;
+        let catalog =
+            malakt_ai::acp::list_models(compat.name, &launch, malakt_ai::acp::MODELS_WAIT)?;
+        let models = catalog
+            .iter()
+            .map(|m| (m.id.clone(), m.name.clone()))
+            .collect::<Vec<_>>();
+        return Ok((models, Some(catalog)));
+    }
+    let listed = || -> Result<Vec<(String, Option<String>)>, String> {
+        if let Some(url) = provider.catalog_url() {
+            let catalog = fetch_catalog(config, url)?;
+            return Ok(catalog
+                .iter()
+                .filter(|m| m.api.is_some())
+                .map(|m| (m.id.clone(), m.name.clone()))
+                .collect::<Vec<_>>());
+        }
+        if provider == Provider::ChatGpt {
+            let token = chatgpt::access_token(&*config.keys, &*config.form)?;
+            return chatgpt::models(&token, &*config.get);
+        }
+        if let Some(compat) = provider.compat() {
+            if compat.base.is_empty() {
+                return Err(format!(
+                    "{} の URL が入っていません。「設定」の「名前と接続先」に入れてください",
+                    compat.name
+                ));
+            }
+            let (key, _) = keys::lookup(&*config.keys, provider, |n| (config.env)(n))?
+                .ok_or("API キーが設定されていません")?;
+            let (url, headers) = compat.models_request(&key);
+            let text = (config.get)(&url, &headers)?;
+            let value: Value = serde_json::from_str(&text)
+                .map_err(|e| malakt_ai::fault("モデルの一覧を読めませんでした。", e))?;
+            return compat.parse_models(&value);
+        }
+        let (key, _) = keys::lookup(&*config.keys, provider, |n| (config.env)(n))?
+            .ok_or("API キーが設定されていません")?;
+        if provider == Provider::OpenAi {
+            let headers = [("authorization", format!("Bearer {key}"))];
+            let text = (config.get)(chatgpt::MODELS_URL, &headers)?;
+            let value: Value = serde_json::from_str(&text)
+                .map_err(|e| malakt_ai::fault("モデルの一覧を読めませんでした。", e))?;
+            return provider::parse_models(&value);
+        }
+        let headers = [
+            ("x-api-key", key),
+            ("anthropic-version", "2026-10-21".to_owned()),
+        ];
+        let text = (config.get)("https://api.anthropic.com/v1/models?limit=100", &headers)?;
+        let value: Value = serde_json::from_str(&text)
+            .map_err(|e| malakt_ai::fault("モデルの一覧を読めませんでした。", e))?;
+        Ok(value["data"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|m| {
+                Some((
+                    m["id"].as_str()?.to_owned(),
+                    m["display_name"].as_str().map(str::to_owned),
+                ))
+            })
+            .collect())
+    };
+    Ok((listed()?, None))
 }
 
 fn fetch_catalog(config: &AiConfig, url: &str) -> Result<Vec<CatalogModel>, String> {

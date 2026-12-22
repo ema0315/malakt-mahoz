@@ -154,7 +154,7 @@ fn start_with(cx: &mut TestAppContext, store: Store, bots: (AiBot, AiBot, AiBot)
         get: Arc::new(|url, _| {
             if url == malakt_ai::usage::PRICES_URL {
                 return Ok(json!({"anthropic": {"models": {
-                    "claude-opus-5-5": {"cost": {"input": 4, "output": 20}}
+                    "claude-opus-5-6": {"cost": {"input": 4, "output": 20}}
                 }}})
                 .to_string());
             }
@@ -185,6 +185,7 @@ fn start_with(cx: &mut TestAppContext, store: Store, bots: (AiBot, AiBot, AiBot)
         files: std::env::temp_dir().join(format!("malakt-bot-state-{}", std::process::id())),
         staged: std::env::temp_dir().join(format!("malakt-bot-staged-{}", std::process::id())),
         warming: Default::default(),
+        refreshed: Default::default(),
     };
     cx.update(|cx| malakt_mahoz::init_with(store, config.clone(), cx));
     World {
@@ -2702,7 +2703,7 @@ fn shows_api_cost_here(cx: &mut TestAppContext, spot: Spot) {
     wait_here(cx, &here, "生れたかと");
     click_here(cx, &here, "ai-usage");
     let month = chrono::Local::now().format("%-m").to_string();
-    let model = malakt_ai::provider::display_name("claude-opus-5-5");
+    let model = malakt_ai::provider::display_name("claude-opus-5-6");
     for label in [
         "今日 約 $6.00".to_owned(),
         format!("{month} 月 約 $6.00"),

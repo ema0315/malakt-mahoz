@@ -110,6 +110,7 @@ impl AiSettings {
 
     fn open_bot_now(&mut self, bot: &AiBot, window: &mut Window, cx: &mut Context<Self>) {
         self.bot_open = Some(bot.id.clone());
+        self.session.update(cx, |s, cx| s.want_saved_models(cx));
         self.bot_icons_open = false;
         let (name, text) = (bot.name.clone(), bot.instructions.clone());
         self.bot_loaded = (name.clone(), text.clone());

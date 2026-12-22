@@ -68,12 +68,9 @@ fn options(provider: Option<Provider>, list: List) -> Vec<Value> {
         })
         .take(4096)
         .collect::<BTreeMap<_, _>>();
-    let mut recommended = provider
+    let recommended = provider
         .map(|p| p.recommended(&names.keys().collect::<Vec<_>>()))
         .unwrap_or_default();
-    if provider == Some(Provider::ChatGpt) && !names.is_empty() {
-        recommended.retain(|id| names.contains_key(id));
-    }
     let mut seen = BTreeSet::new();
     let mut rows = Vec::new();
     for id in recommended.iter().chain(names.keys()) {

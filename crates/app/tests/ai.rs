@@ -47,6 +47,7 @@ struct World {
     fetched: Arc<Mutex<Vec<String>>>,
     cursor_fails: Arc<Mutex<usize>>,
     lists_down: Arc<Mutex<bool>>,
+    model_lists: Arc<Mutex<std::collections::HashMap<String, Vec<String>>>>,
     routes: Arc<Mutex<VecDeque<String>>>,
     routed: Arc<Mutex<Vec<Value>>>,
     files: tempfile::TempDir,
@@ -138,6 +139,7 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
         fetched: Arc::default(),
         cursor_fails: Arc::default(),
         lists_down: Arc::default(),
+        model_lists: Arc::default(),
         routes: Arc::default(),
         routed: Arc::default(),
         files: tempfile::tempdir().unwrap(),
@@ -160,6 +162,7 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
     let written = world.written.clone();
     let cursor_fails = world.cursor_fails.clone();
     let lists_down = world.lists_down.clone();
+    let model_lists = world.model_lists.clone();
     let github = world.github.clone();
     let (progress, inline) = (world.progress.clone(), world.inline.clone());
     let forge_watch = world.forge_watch.clone();
@@ -245,6 +248,10 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
                 })
                 .to_string());
             }
+            if let Some(ids) = model_lists.lock().unwrap().get(url) {
+                let rows: Vec<Value> = ids.iter().map(|id| json!({"id": id})).collect();
+                return Ok(json!({"data": rows}).to_string());
+            }
             if *lists_down.lock().unwrap()
                 && (url.ends_with("/go/v1/models") || url == "https://api.cursor.com/v1/models")
             {
@@ -252,7 +259,7 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
             }
             if url.ends_with("/go/v1/models") {
                 return Ok(json!({"data": [
-                    {"id": "glm-5.3", "type": "chat", "recommended_api": "chat-completions",
+                    {"id": "glm-5.4", "type": "chat", "recommended_api": "chat-completions",
                      "capabilities": {"reasoning": {"effort": ["low", "high", "max"]}},
                      "api": {"chat-completions": {"base_url": "https://opencode.ai/inference/go/openai/v1"}}},
                 ]})
@@ -407,6 +414,7 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
         files: world.files.path().to_path_buf(),
         staged: world.files.path().join("staged"),
         warming: world.warming.clone(),
+        refreshed: Arc::default(),
     };
     let world = World {
         config: Some(config.clone()),
@@ -877,7 +885,7 @@ fn the_ai_creates_a_task_and_the_list_updates(cx: &mut TestAppContext) {
     let (url, headers, first) = &sent[0];
     assert_eq!(url, "https://api.anthropic.com/v1/messages");
     assert!(headers.contains(&("x-api-key".into(), "sk-ant-1".into())));
-    assert_eq!(first["model"], "claude-opus-5-5");
+    assert_eq!(first["model"], "claude-opus-5-6");
     assert!(first.get("output_config").is_none(), "effort かぬ何でも薄");
     let first_message = first["messages"][0]["content"][0]["text"].as_str().unwrap();
     assert!(first_message.contains("すべてのタスク"), "{first_message}");
@@ -1542,18 +1550,18 @@ fn provider_model_and_effort_are_chosen_in_settings(cx: &mut TestAppContext) {
     click(cx, window, ("ai-model", 2usize));
     ui(cx, window, |window, cx| {
         assert!(window.try_find("ai-model-list").is_none());
-        assert!(window.try_find_by_label("Claude Sonnet 5.5").is_some());
-        assert!(window.try_find_by_label("claude-sonnet-5-5").is_none());
+        assert!(window.try_find_by_label("Claude Sonnet 5.6").is_some());
+        assert!(window.try_find_by_label("claude-sonnet-5-6").is_none());
         window.click(("ai-effort", Effort::High as usize), cx);
     });
     assert_eq!(
         read(cx, |s| (s.model().to_owned(), s.effort)),
-        ("claude-sonnet-5-5".into(), Effort::High)
+        ("claude-sonnet-5-6".into(), Effort::High)
     );
     world.reply(text_reply("はい"));
     say(cx, window, &pane, "泣いていた");
     let body = world.sent()[0].2.clone();
-    assert_eq!(body["model"], "claude-sonnet-5-5");
+    assert_eq!(body["model"], "claude-sonnet-5-6");
     assert_eq!(body["output_config"], json!({"effort": "high"}));
     assert_eq!(body["fallbacks"], "default");
 
@@ -1571,7 +1579,7 @@ fn provider_model_and_effort_are_chosen_in_settings(cx: &mut TestAppContext) {
     cx.update(|cx| {
         shared.update(cx, |s, cx| {
             s.set_effort(Effort::Low, cx);
-            s.set_model("claude-sonnet-5-5", cx);
+            s.set_model("claude-sonnet-5-6", cx);
         })
     });
     assert_eq!(read(cx, |s| s.effort), Effort::High);
@@ -1580,7 +1588,7 @@ fn provider_model_and_effort_are_chosen_in_settings(cx: &mut TestAppContext) {
 
     open_settings(cx, window, &pane);
     pick_service(cx, window, Provider::OpenCodeGo);
-    assert_eq!(read(cx, |s| s.model().to_owned()), "glm-5.3");
+    assert_eq!(read(cx, |s| s.model().to_owned()), "glm-5.4");
     assert!(matches!(
         read(cx, |s| s.key.clone()),
         KeyState::Present { .. }
@@ -1601,7 +1609,7 @@ fn provider_model_and_effort_are_chosen_in_settings(cx: &mut TestAppContext) {
     assert!(headers
         .iter()
         .any(|(k, v)| k == "x-opencode-session" && !v.is_empty()));
-    assert_eq!(body["model"], "glm-5.3");
+    assert_eq!(body["model"], "glm-5.4");
     assert_eq!(body["reasoning_effort"], "high");
     assert_eq!(body["stream"], true);
     assert_eq!(
@@ -1649,7 +1657,7 @@ fn provider_model_and_effort_are_chosen_in_settings(cx: &mut TestAppContext) {
         (
             Some("opencode-go".into()),
             Some(
-                r#"{"claude:claude-haiku-5-5":"low","claude:claude-sonnet-5-5":"high","opencode-go:glm-5.3":"medium"}"#
+                r#"{"claude:claude-haiku-5-5":"low","claude:claude-sonnet-5-6":"high","opencode-go:glm-5.4":"medium"}"#
                     .into()
             ),
             Some("claude-haiku-5-5".into())
@@ -3443,11 +3451,11 @@ fn model_and_effort_are_picked_under_the_input(cx: &mut TestAppContext) {
     assert_eq!(cx.update(|cx| pane.read(cx).picker.read(cx).open()), None);
 
     click(cx, window, "ai-pick-provider");
-    input(cx, window, "kimi-k3.1");
+    input(cx, window, "qwen4");
     press(cx, window, "enter");
     assert_eq!(
         read(cx, |s| (s.provider, s.model().to_owned())),
-        (Provider::OpenCodeGo, "kimi-k3.1-pro".into())
+        (Provider::OpenCodeGo, "qwen4-max".into())
     );
 
     click(cx, window, "ai-pick-provider");
@@ -3472,7 +3480,7 @@ fn the_recommended_models_follow_the_newest_listed_release(cx: &mut TestAppConte
     let shared = session(cx);
     cx.update(|cx| {
         shared.update(cx, |s, _| {
-            s.listed = vec!["claude-opus-5-5".into(), "claude-opus-5-6".into()];
+            s.listed = vec!["claude-opus-5-6".into(), "claude-opus-5-7".into()];
         })
     });
     let groups = read(cx, |s| malakt_mahoz::ai_pick::model_groups(s, ""));
@@ -3487,19 +3495,179 @@ fn the_recommended_models_follow_the_newest_listed_release(cx: &mut TestAppConte
     assert_eq!(
         names(0),
         [
-            "claude-opus-5-6",
+            "claude-opus-5-7",
             "claude-fable-5-2",
-            "claude-sonnet-5-5",
+            "claude-sonnet-5-6",
             "claude-haiku-5-5"
         ]
     );
     assert_eq!(groups[1].0.as_ref(), "claude");
-    assert_eq!(names(1), ["claude-opus-5-5"]);
+    assert_eq!(names(1), ["claude-opus-5-6"]);
 
     click(cx, window, "ai-pick-model");
-    input(cx, window, "Opus 5.6");
+    input(cx, window, "Opus 5.7");
     press(cx, window, "enter");
-    assert_eq!(read(cx, |s| s.model().to_owned()), "claude-opus-5-6");
+    assert_eq!(read(cx, |s| s.model().to_owned()), "claude-opus-5-7");
+}
+
+const CLAUDE_MODELS: &str = "https://api.anthropic.com/v1/models?limit=100";
+const OPENAI_MODELS: &str = "https://api.openai.com/v1/models";
+
+fn listing(world: &World, url: &str, ids: &[&str]) {
+    world.model_lists.lock().unwrap().insert(
+        url.to_owned(),
+        ids.iter().map(|id| (*id).to_owned()).collect(),
+    );
+}
+
+fn listed_before(provider: &str, listed: Value) -> Store {
+    let mut store = Store::open_in_memory().unwrap();
+    store.set_setting("ai.provider", Some(provider)).unwrap();
+    store
+        .set_setting("ai.listed", Some(&listed.to_string()))
+        .unwrap();
+    store
+}
+
+fn claude_listed_before() -> Store {
+    listed_before(
+        "opencode-go",
+        json!({"claude": {"models": ["claude-opus-5-6"]}}),
+    )
+}
+
+#[gpui_kit::test]
+fn searching_services_offers_the_newest_release_of_a_service_used_before(cx: &mut TestAppContext) {
+    let (world, window, _view, _pane) = chat_with(cx, claude_listed_before(), "k");
+    listing(
+        &world,
+        CLAUDE_MODELS,
+        &["claude-opus-5-6", "claude-opus-5-7"],
+    );
+    let found = |cx: &mut TestAppContext| {
+        read(cx, |s| {
+            malakt_mahoz::ai_pick::entries(malakt_mahoz::ai_pick::Kind::Service, "opus", s)
+                .into_iter()
+                .filter_map(|entry| match entry {
+                    malakt_mahoz::ai_pick::Entry::Model { provider, id } => {
+                        Some((provider, id.to_string()))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(found(cx), [(Provider::Claude, "claude-opus-5-6".into())]);
+
+    click(cx, window, "ai-pick-provider");
+    cx.run_until_parked();
+    assert_eq!(
+        found(cx),
+        [
+            (Provider::Claude, "claude-opus-5-7".into()),
+            (Provider::Claude, "claude-opus-5-6".into())
+        ]
+    );
+    input(cx, window, "Opus 5.7");
+    press(cx, window, "enter");
+    assert_eq!(
+        read(cx, |s| (s.provider, s.model().to_owned())),
+        (Provider::Claude, "claude-opus-5-7".into())
+    );
+    let asked = world.fetched.lock().unwrap().clone();
+    assert_eq!(asked.iter().filter(|u| *u == CLAUDE_MODELS).count(), 1);
+    assert!(!asked.iter().any(|u| u == OPENAI_MODELS));
+}
+
+#[gpui_kit::test]
+fn a_routine_offers_the_newest_release_of_a_service_used_before(cx: &mut TestAppContext) {
+    let world = start_keyed(cx, claude_listed_before(), "k");
+    listing(
+        &world,
+        CLAUDE_MODELS,
+        &["claude-opus-5-6", "claude-opus-5-7"],
+    );
+    let workspace = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let w = db.store.create_workspace(None, "v2kc9xhp").unwrap();
+            cx.notify();
+            w.id
+        })
+    });
+    let (window, view) = open(cx, wide());
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            v.open_workspace_routines(&workspace, window, cx)
+        })
+    });
+    click(cx, window, "routine-add");
+    cx.run_until_parked();
+    press(cx, window, "escape");
+    click(cx, window, ("routine-fold", 0usize));
+    cx.run_until_parked();
+    let id = cx.update(|cx| {
+        db::shared(cx)
+            .read(cx)
+            .store
+            .routines(Some(&workspace))
+            .unwrap()[0]
+            .id
+            .clone()
+    });
+    click(cx, window, "routine-service");
+    pick_menu_item(cx, window, Provider::Claude.label());
+    click(cx, window, "routine-model");
+    pick_menu_item(cx, window, "Claude Opus 5.7");
+    let choice = read(cx, |s| s.routine_choice(&id)).unwrap();
+    assert_eq!(
+        (choice.provider.as_str(), choice.model.as_str()),
+        ("claude", "claude-opus-5-7")
+    );
+}
+
+#[gpui_kit::test]
+fn the_openai_api_lists_its_models_and_recommends_the_newest(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::OpenAi, "sk-1").unwrap();
+    listing(
+        &world,
+        OPENAI_MODELS,
+        &["gpt-6.3-astra", "gpt-6.4-astra", "gpt-6-luna"],
+    );
+    let (window, view) = open(cx, wide());
+    open_chat(cx, window, &view);
+    click(cx, window, "ai-pick-provider");
+    input(cx, window, Provider::OpenAi.label());
+    press(cx, window, "enter");
+    assert_eq!(read(cx, |s| s.provider), Provider::OpenAi);
+    click(cx, window, "ai-pick-model");
+    cx.run_until_parked();
+    assert_eq!(read(cx, |s| s.error.clone()), None);
+    let groups = read(cx, |s| malakt_mahoz::ai_pick::model_groups(s, ""));
+    assert_eq!(groups[0].1[0].as_ref(), "gpt-6.4-astra");
+    assert_eq!(
+        read(cx, |s| s.listed.clone()),
+        ["gpt-6.3-astra", "gpt-6.4-astra", "gpt-6-luna"]
+    );
+}
+
+#[gpui_kit::test]
+fn a_service_without_a_chosen_model_starts_with_the_newest_listed_release(cx: &mut TestAppContext) {
+    let listed = json!({
+        "claude": {"models": ["claude-opus-5-7", "claude-sonnet-5-7"]},
+        "openai": {"models": ["gpt-6.4-astra"]},
+        "chatgpt": {"models": ["gpt-6.2-astra", "gpt-6-luna"]},
+    });
+    let mut store = listed_before("claude", listed);
+    store
+        .set_setting("ai.model.openai", Some("gpt-6-luna"))
+        .unwrap();
+    let _world = start_keyed(cx, store, "k");
+    assert_eq!(read(cx, |s| s.model().to_owned()), "claude-opus-5-7");
+    let first = |cx: &mut TestAppContext, provider| read(cx, |s| s.choice_of(provider, None)).model;
+    assert_eq!(first(cx, Provider::OpenAi), "gpt-6-luna");
+    assert_eq!(first(cx, Provider::ChatGpt), "gpt-6.2-astra");
+    assert_eq!(first(cx, Provider::OpenCodeGo), "glm-5.4");
 }
 
 #[gpui_kit::test]
@@ -14448,7 +14616,7 @@ fn model_lists_and_choices_are_kept_across_a_restart(
         })
     };
     let before = shown(a);
-    assert_eq!(before.2, ["glm-5.3"]);
+    assert_eq!(before.2, ["glm-5.4"]);
     assert_eq!(before.3, Effort::High);
 
     let again = start_with(b, Store::open(&path).unwrap());
