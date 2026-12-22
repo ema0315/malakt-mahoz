@@ -19272,3 +19272,89 @@ fn round_icons_show_the_drawing_in_the_middle_and_backdrops_keep_it_as_drawn(
         assert_eq!(inked_rows(&backdrop), (16, 63));
     });
 }
+
+fn wheel_over_here(
+    cx: &mut TestAppContext,
+    here: &TaskHere,
+    over: impl Into<gpui_kit::ElementId>,
+    by: f32,
+) {
+    let over = over.into();
+    let pane = here.pane;
+    ui(cx, here.window, move |window, cx| {
+        let delta = gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(by)));
+        match pane {
+            Some(pane) => window
+                .within(("pane", pane as usize))
+                .scroll(over.clone(), delta, cx),
+            None => window.scroll(over.clone(), delta, cx),
+        }
+    });
+}
+
+fn the_wheel_moves_only_the_task_list_under_it_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let parent = cx.clone();
+    let here = task_place_sized(cx, spot, win(1280., 420.));
+    let cx = &mut here.cx(cx);
+    let today = malakt_core::view::today();
+    parent.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            for _ in 0..40 {
+                let draft = malakt_core::TaskDraft {
+                    title: "吾輩は猫である。".into(),
+                    due: Some(today.clone()),
+                    ..Default::default()
+                };
+                db.store.create_task(None, &draft).unwrap();
+            }
+            cx.notify();
+        })
+    });
+    parent.run_until_parked();
+    cx.run_until_parked();
+    let view = here.view.clone();
+    ui(cx, here.window, |_, cx| {
+        view.update(cx, |v, cx| v.reload(cx))
+    });
+    let moved = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let view = view.read(cx);
+            (view.list_scroll.offset().y, view.page_scroll.offset().y)
+        })
+    };
+    assert_eq!(moved(cx), (px(0.), px(0.)), "{spot:?}");
+    wheel_over_here(cx, &here, ("title", 0usize), -60.);
+    assert_eq!(moved(cx), (px(-60.), px(0.)), "{spot:?}");
+
+    let mut before = None;
+    ui(cx, here.window, |window, cx| {
+        view.update(cx, |v, cx| v.go(Nav::Home, cx));
+        window.render_frame(cx);
+    });
+    let mine = |window: &mut gpui_kit::Window| {
+        let window = match here.pane {
+            Some(pane) => window.within(("pane", pane as usize)),
+            None => window.within("main-view"),
+        };
+        window.find("due-mine").bounds().top()
+    };
+    ui(cx, here.window, |window, _| before = Some(mine(window)));
+    let due = |cx: &mut TestAppContext| {
+        cx.update(|cx| view.read(cx).due_scroll.0.borrow().base_handle.offset().y)
+    };
+    assert_eq!(due(cx), px(0.), "{spot:?}");
+    wheel_over_here(cx, &here, ("due", 1usize), -60.);
+    assert_eq!(due(cx), px(-60.), "{spot:?}");
+    ui(cx, here.window, |window, _| {
+        assert_eq!(Some(mine(window)), before, "{spot:?}")
+    });
+    wheel_over_here(cx, &here, "due-mine", -60.);
+    assert_eq!(due(cx), px(-60.), "{spot:?}");
+    ui(cx, here.window, |window, _| {
+        assert!(Some(mine(window)) < before, "{spot:?}")
+    });
+}
+every_task_place!(
+    every_task_place_keeps_the_wheel_in_the_list_under_it,
+    the_wheel_moves_only_the_task_list_under_it_here
+);

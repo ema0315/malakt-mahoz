@@ -1721,7 +1721,11 @@ impl AiSettings {
         let mut models = div()
             .id("ai-model-list")
             .relative()
-            .child(list)
+            .child(crate::scroll::area(
+                "ai-model-list",
+                &self.model_scroll,
+                list,
+            ))
             .child(crate::scroll::bar("ai-model-list", &self.model_scroll));
         if none && !busy {
             models = models.child(

@@ -7203,7 +7203,7 @@ impl AiPane {
             .h(SHELL_ROW * count as f32)
             .flex_shrink(1.)
             .min_h_0()
-            .child(lines)
+            .child(scroll::area("ai-shell", &self.shell_scroll, lines))
             .child(scroll::bar_on_dark("ai-shell", &self.shell_scroll));
 
         col()
