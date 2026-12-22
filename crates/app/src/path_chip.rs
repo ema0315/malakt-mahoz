@@ -185,6 +185,7 @@ impl MarkdownPlugin for PathChip {
                         button((NAME, at))
                             .outline()
                             .small()
+                            .w_full()
                             .max_w(px(MAX_WIDTH))
                             .icon(app_icon(icon))
                             .label(written)
