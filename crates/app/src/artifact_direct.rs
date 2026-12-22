@@ -100,8 +100,22 @@ const SCRIPT: &str = r#"(() => {
     flush();
     return out;
   };
+  const initialOpen = new WeakMap();
+  const copyForSave = (root) => {
+    const copy = root.cloneNode(true);
+    const originals = root.querySelectorAll("details");
+    copy.querySelectorAll("details").forEach((item, i) => {
+      const original = originals[i];
+      if (!initialOpen.has(original)) initialOpen.set(original, original.getAttribute("open"));
+      const value = initialOpen.get(original);
+      item.removeAttribute("open");
+      if (value !== null) item.setAttribute("open", value);
+    });
+    return copy;
+  };
+  const contents = (area) => area.el.querySelector("details") ? copyForSave(area.el).innerHTML : area.el.innerHTML;
   const whole = (doc, full, bodyEditing) => {
-    const copy = doc.documentElement.cloneNode(true);
+    const copy = copyForSave(doc.documentElement);
     copy.querySelectorAll("[data-malakt-own]").forEach((el) => el.remove());
     const body = copy.querySelector("body");
     if (body && bodyEditing === null) body.removeAttribute("contenteditable");
@@ -112,11 +126,12 @@ const SCRIPT: &str = r#"(() => {
     if (mark) mark.remove();
     return (head ? head.innerHTML : "") + (body ? body.innerHTML : "");
   };
-  const written = () => areas.map(({ el, id, at, kind, full, bodyEditing }) => {
+  const written = () => areas.map((area) => {
+    const { el, id, at, kind, full, bodyEditing } = area;
     const part = { id, at };
     if (kind === "markdown") part.blocks = blocks(el);
     else if (el === el.ownerDocument.body) part.html = whole(el.ownerDocument, full, bodyEditing);
-    else part.html = el.innerHTML;
+    else part.html = contents(area);
     return part;
   });
   const changed = () => !!doc && JSON.stringify(written()) !== before;
@@ -139,8 +154,11 @@ const SCRIPT: &str = r#"(() => {
   const draft = (fresh) => {
     doc.querySelectorAll("input[type=checkbox]")
       .forEach((box) => box.toggleAttribute("checked", box.checked));
-    const now = areas.filter((area, i) => area.el.innerHTML !== base[i])
-      .map(({ el, id, nth, at }) => ({ id, nth, at, html: el.innerHTML }));
+    const now = areas.flatMap((area, i) => {
+      const html = contents(area);
+      const { id, nth, at } = area;
+      return html === base[i] ? [] : [{ id, nth, at, html }];
+    });
     const all = now.concat(rest);
     return all.length ? { areas: all, fresh: !!fresh } : null;
   };
@@ -191,7 +209,10 @@ const SCRIPT: &str = r#"(() => {
     const el = event.target;
     if (!areas.some((area) => area.kind === "html" && area.el.contains(el))) return;
     if (el.closest("script,style,template,noscript")) return;
-    if (event.type === "pointerdown" && !el.closest('svg text,button,a,summary,select,textarea,input,[contenteditable="false"]')) return;
+    if (event.type === "pointerdown") {
+      if (el.closest("summary")) return;
+      if (!el.closest('svg text,button,a,select,textarea,input,[contenteditable="false"]')) return;
+    }
     let box = el.getBoundingClientRect();
     let value, write;
     if (el.matches("input,textarea")) {
@@ -284,7 +305,7 @@ const SCRIPT: &str = r#"(() => {
     doc.addEventListener("pointerdown", editLabel, true);
     doc.addEventListener("dblclick", editLabel, true);
     doc.addEventListener("click", (e) => {
-      if (e.target.closest && e.target.closest("a[href],button,summary,input[type=submit],input[type=reset]")) e.preventDefault();
+      if (e.target.closest && e.target.closest("a[href],button,input[type=submit],input[type=reset]")) e.preventDefault();
     }, true);
     doc.defaultView.addEventListener("blur", flush);
   };
@@ -302,7 +323,7 @@ const SCRIPT: &str = r#"(() => {
         if (key) first.set(region.dataset.malaktEdit + " " + key, el.outerHTML);
       });
     });
-    base = areas.map((area) => area.el.innerHTML);
+    base = areas.map(contents);
     given = written().map((part) => JSON.stringify(part));
     before = JSON.stringify(written());
     if (!areas.length) {
@@ -472,6 +493,25 @@ mod tests {
         assert!(shown.contains("node.data = text"));
         assert!(shown.contains(r#"if (e.key === "Escape") { write(value);"#));
         assert!(shown.contains("area.el.innerHTML"));
+    }
+
+    #[test]
+    fn direct_editing_leaves_summary_clicks_to_the_browser_and_keeps_the_original_open_state() {
+        let shown = page(&Editing {
+            id: "p5tj2xnc".into(),
+            title: "r4ny8zqa".into(),
+            kind: Kind::Html,
+            at: 7,
+            whole: true,
+        });
+        assert!(shown.contains(r#"if (el.closest("summary")) return;"#));
+        assert!(shown.contains(r#"doc.addEventListener("dblclick", editLabel, true)"#));
+        assert!(shown.contains(
+            r#"e.target.closest("a[href],button,input[type=submit],input[type=reset]")"#
+        ));
+        assert!(shown.contains(r#"initialOpen.set(original, original.getAttribute("open"))"#));
+        assert!(shown.contains("copyForSave(doc.documentElement)"));
+        assert!(shown.contains("base = areas.map(contents)"));
     }
 
     #[test]
