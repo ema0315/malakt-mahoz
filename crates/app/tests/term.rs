@@ -1286,8 +1286,8 @@ fn repeated_bot_reads_share_the_screen_here(cx: &mut TestAppContext, spot: Shell
     let read = |call: &str, lines: Option<u32>| {
         let args = json!({"action":"read", "id":id, "lines":lines});
         let output = cx
-            .executor()
-            .block_on(term::bot::run(&args, &bot, &[], &mut cx.to_async()))
+            .foreground_executor()
+            .block_test(term::bot::run(&args, &bot, &[], &mut cx.to_async()))
             .unwrap();
         Turn::Tool {
             id: call.into(),
