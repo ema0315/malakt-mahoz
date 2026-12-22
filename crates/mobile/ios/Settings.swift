@@ -344,6 +344,7 @@ private struct SettingRow: View {
             if unnamed.contains(kind) { control.wide() }
             else if kind == "http" { HttpSetting(m: m) { label } }
             else if kind == "devices" { Devices(m: m, sync: m.sync) { label } }
+            else if kind == "pcs" { Pcs(m: m, remote: m.remote) { label } }
             else if gathered.contains(id) {
                 VStack(alignment: .leading, spacing: s(2)) {
                     HStack(spacing: 0) {

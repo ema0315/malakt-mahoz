@@ -1,0 +1,786 @@
+import Combine
+import SwiftUI
+import UIKit
+
+private let barColor = hex("1b1e25")
+private let keyColor = hex("2c303a")
+private let keyDown = hex("414654")
+private let paperTone = 0x0f1115
+private let inkTone = 0xd4d7dd
+private let bottomLine = -1
+
+struct Piece {
+    let x: Int
+    let width: Int
+    let text: String
+    let ink: Int
+    let paper: Int
+    let style: Int
+
+    init?(_ row: Any) {
+        guard let row = row as? [Any], row.count > 5, let text = row[2] as? String else { return nil }
+        func number(_ at: Int) -> Int { (row[at] as? NSNumber)?.intValue ?? 0 }
+        self.text = text
+        x = number(0)
+        width = number(1)
+        ink = number(3)
+        paper = number(4)
+        style = number(5)
+    }
+}
+
+struct Pointer {
+    let x: Int
+    let y: Int
+    let shape: String
+}
+
+@MainActor final class Sheet {
+    private(set) var cols = 0
+    private(set) var rows = 0
+    private(set) var back = 0
+    private(set) var history = 0
+    private(set) var lost = 0
+    private(set) var cursor: Pointer?
+    private var lines: [[Piece]] = []
+    private var passed: [Int: [Piece]] = [:]
+    var drawn: () -> Void = {}
+
+    var empty: Bool { lines.isEmpty }
+    var first: Int { lost + history - back }
+    var place: Int { back == 0 ? bottomLine : first }
+
+    func wipe() {
+        lines = []
+        passed = [:]
+        cursor = nil
+        back = 0
+        history = 0
+        lost = 0
+        drawn()
+    }
+
+    func take(_ news: Record) {
+        let end = lost + history
+        for (y, line) in lines.enumerated() where first + y < end { passed[first + y] = line }
+        let wide = news.int("cols")
+        if news.int("lost") + news.int("history") < end || wide != cols || news.int("back") == 0 { passed = [:] }
+        cols = wide
+        rows = news.int("rows")
+        back = news.int("back")
+        history = news.int("history")
+        lost = news.int("lost")
+        cursor = (news["cursor"] as? [Any]).flatMap { at in
+            guard at.count > 2, let x = at[0] as? NSNumber, let y = at[1] as? NSNumber else { return nil }
+            return Pointer(x: x.intValue, y: y.intValue, shape: at[2] as? String ?? "")
+        }
+        var next = (0..<rows).map { lines.indices.contains($0) ? lines[$0] : [] }
+        for line in news["lines"] as? [Any] ?? [] {
+            guard let line = line as? [Any], line.count > 1, let y = (line[0] as? NSNumber)?.intValue, next.indices.contains(y) else { continue }
+            next[y] = (line[1] as? [Any] ?? []).compactMap(Piece.init)
+        }
+        lines = next
+        drawn()
+    }
+
+    func line(_ at: Int) -> [Piece]? {
+        let y = at - first
+        return lines.indices.contains(y) ? lines[y] : passed[at]
+    }
+
+    private func words(_ line: [Piece]) -> String {
+        var made = ""
+        var x = 0
+        for piece in line {
+            made += String(repeating: " ", count: max(0, piece.x - x)) + piece.text
+            x = piece.x + piece.width
+        }
+        return trimmed(made)
+    }
+
+    private func trimmed(_ text: String) -> String { String(text.reversed().drop { $0.isWhitespace }.reversed()) }
+
+    func text() -> String { trimmed(lines.map(words).joined(separator: "\n")) }
+}
+
+@MainActor final class Far: Pane {
+    struct Extent: Equatable {
+        let cols: Int
+        let rows: Int
+    }
+
+    private unowned let m: Mobile
+    let pc: String
+    let link: PcLink
+    let sheet = Sheet()
+    private let shell: String
+    @Published private(set) var terminal: Int?
+    @Published private(set) var gone = false
+    @Published private(set) var fault = ""
+    @Published private(set) var blank = true
+    @Published private var called: String
+    @Published var ctrl = false
+    @Published var grid: Extent?
+    var bottom: () -> Void = {}
+    private var known: Bool
+    private var opening = false
+    private var ear: AnyCancellable?
+
+    init(_ m: Mobile, _ pc: String, _ terminal: Int? = nil, name: String = "", shell: String = "") {
+        self.m = m
+        self.pc = pc
+        self.shell = shell
+        link = PcLink(m, pc)
+        known = terminal != nil
+        called = name
+        super.init()
+        self.terminal = terminal
+        ear = link.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
+        link.heard = { [weak self] in self?.check() }
+    }
+
+    override var icon: String { "monitor" }
+    override var working: Bool { !gone && fault.isEmpty && (link.state != "refused" && link.state != "open" || !link.locked && terminal == nil) }
+    override var title: String { row?.text("name") ?? (called.isEmpty ? m.remote.name(pc) : called) }
+    override func more() -> Pane { Far(m, pc, shell: shell) }
+
+    private var row: Record? { terminal.flatMap { id in link.terminals?.first { $0.int("id") == id } } }
+    var exited: Bool { row?.flag("exited") ?? false }
+
+    private func fitted() async -> Extent? {
+        for await size in $grid.values { if let size { return size } }
+        return nil
+    }
+
+    func follow() async {
+        let id = terminal
+        await link.follow(id, begin: { [self] in
+            guard let size = await fitted(), let id, !Task.isCancelled else { return }
+            m.remote.show(self, id, size)
+        }, draw: { [self] news in
+            sheet.take(news)
+            if blank != sheet.empty { blank = sheet.empty }
+        })
+        if let id { m.remote.hide(self, id) }
+    }
+
+    private func check() {
+        if link.locked, !sheet.empty {
+            sheet.wipe()
+            blank = true
+        }
+        guard let rows = link.terminals else { return }
+        guard let id = terminal else {
+            if !gone && fault.isEmpty { open() }
+            return
+        }
+        if let here = rows.first(where: { $0.int("id") == id }) {
+            known = true
+            if called != here.text("name") { called = here.text("name") }
+        } else if known { drop() }
+    }
+
+    private func drop() {
+        terminal = nil
+        gone = true
+        sheet.wipe()
+        blank = true
+    }
+
+    func open() {
+        guard !opening, link.ready else { return }
+        opening = true
+        fault = ""
+        gone = false
+        Task {
+            defer { opening = false }
+            do {
+                guard let size = await fitted() else { return }
+                let made = try await link.ask("open", ["shell": shell.isEmpty ? nil : shell, "cols": size.cols, "rows": size.rows])
+                known = false
+                terminal = made.int("terminal")
+            } catch { fault = error.localizedDescription }
+        }
+    }
+
+    private func push(_ what: String, _ entries: [String: Any?] = [:]) {
+        guard let terminal else { return }
+        m.remote.push(pc, what, entries.merging(["terminal": terminal]) { _, next in next })
+    }
+
+    func type(_ text: String) {
+        guard !text.isEmpty else { return }
+        bottom()
+        if ctrl, text.unicodeScalars.count == 1, let one = text.unicodeScalars.first, (32...126).contains(one.value) { return press(text == " " ? "space" : text.lowercased()) }
+        push("type", ["text": text])
+    }
+
+    func press(_ key: String) {
+        bottom()
+        push("press", ["keys": [ctrl ? "ctrl+\(key)" : key]])
+        ctrl = false
+    }
+
+    func paste(_ text: String) {
+        guard !text.isEmpty else { return }
+        bottom()
+        push("paste", ["text": text])
+    }
+
+    func scroll(_ line: Int) { push("scroll", ["line": line < 0 ? nil : line]) }
+
+    func fit() { if let grid { push("fit", ["cols": grid.cols, "rows": grid.rows]) } }
+
+    func restart() { push("restart") }
+
+    func end() { push("end") }
+}
+
+final class PcTyping: UITextView, UITextViewDelegate {
+    weak var pane: Far?
+    var moved: () -> Void = {}
+
+    init() {
+        super.init(frame: .zero, textContainer: nil)
+        delegate = self
+        backgroundColor = .clear
+        isScrollEnabled = false
+        clipsToBounds = false
+        textContainerInset = .zero
+        textContainer.lineFragmentPadding = 0
+        textContainer.lineBreakMode = .byClipping
+        autocapitalizationType = .none
+        autocorrectionType = .no
+        spellCheckingType = .no
+        smartDashesType = .no
+        smartQuotesType = .no
+        smartInsertDeleteType = .no
+        keyboardAppearance = .dark
+        accessibilityIdentifier = "pc-input"
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    var composing: Bool { markedTextRange != nil }
+
+    private func flush() {
+        guard !composing, let said = text, !said.isEmpty else { return }
+        text = ""
+        moved()
+        pane?.type(said)
+    }
+
+    private func later() {
+        moved()
+        DispatchQueue.main.async { [weak self] in self?.flush() }
+    }
+
+    func textViewDidChange(_ view: UITextView) { later() }
+
+    override var hasText: Bool { true }
+
+    override func insertText(_ text: String) {
+        if composing {
+            super.insertText(text)
+            return later()
+        }
+        flush()
+        if text == "\n" { pane?.press("enter") } else { pane?.type(text) }
+    }
+
+    override func deleteBackward() {
+        if composing {
+            super.deleteBackward()
+            return later()
+        }
+        flush()
+        pane?.press("backspace")
+    }
+
+    override func setMarkedText(_ text: String?, selectedRange: NSRange) {
+        super.setMarkedText(text, selectedRange: selectedRange)
+        later()
+    }
+
+    override func unmarkText() {
+        super.unmarkText()
+        later()
+    }
+
+    override func paste(_ sender: Any?) { pane?.paste(UIPasteboard.general.string ?? "") }
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool { action == #selector(paste(_:)) || action == #selector(struck(_:)) }
+
+    override func caretRect(for position: UITextPosition) -> CGRect { .zero }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool { false }
+
+    override func becomeFirstResponder() -> Bool {
+        defer { moved() }
+        return super.becomeFirstResponder()
+    }
+
+    override func resignFirstResponder() -> Bool {
+        defer { moved() }
+        return super.resignFirstResponder()
+    }
+
+    private static let commands = every()
+
+    private static func every() -> [UIKeyCommand] {
+        let held: [(UIKeyModifierFlags, String)] = [(.control, "ctrl+"), (.alternate, "alt+"), (.shift, "shift+")]
+        func made(_ input: String, _ name: String, _ flags: UIKeyModifierFlags) -> UIKeyCommand {
+            let word = held.filter { flags.contains($0.0) }.map { $0.1 }.joined() + name
+            let command = UIKeyCommand(title: "", action: #selector(PcTyping.struck(_:)), input: input, modifierFlags: flags, propertyList: word)
+            command.wantsPriorityOverSystemBehavior = true
+            return command
+        }
+        let moves: [(String, String)] = [
+            (UIKeyCommand.inputEscape, "escape"), (UIKeyCommand.inputUpArrow, "up"), (UIKeyCommand.inputDownArrow, "down"),
+            (UIKeyCommand.inputLeftArrow, "left"), (UIKeyCommand.inputRightArrow, "right"), (UIKeyCommand.inputHome, "home"), (UIKeyCommand.inputEnd, "end"),
+            (UIKeyCommand.inputPageUp, "pageup"), (UIKeyCommand.inputPageDown, "pagedown"), (UIKeyCommand.f1, "f1"), (UIKeyCommand.f2, "f2"),
+            (UIKeyCommand.f3, "f3"), (UIKeyCommand.f4, "f4"), (UIKeyCommand.f5, "f5"), (UIKeyCommand.f6, "f6"), (UIKeyCommand.f7, "f7"),
+            (UIKeyCommand.f8, "f8"), (UIKeyCommand.f9, "f9"), (UIKeyCommand.f10, "f10"), (UIKeyCommand.f11, "f11"), (UIKeyCommand.f12, "f12"),
+        ]
+        let flags: [UIKeyModifierFlags] = [[], .shift, .control, .alternate, [.control, .shift], [.alternate, .shift], [.control, .alternate]]
+        var all: [UIKeyCommand] = []
+        for (input, name) in moves { for flag in flags { all.append(made(input, name, flag)) } }
+        for flag in [UIKeyModifierFlags.shift, .control, .alternate] { all.append(made("\r", "enter", flag)) }
+        for flag in [UIKeyModifierFlags.control, .alternate] { all.append(made("\u{8}", "backspace", flag)) }
+        for letter in "abcdefghijklmnopqrstuvwxyz0123456789[]\\/-.".map({ String($0) }) {
+            all.append(made(letter, letter, .control))
+            all.append(made(letter, letter, .alternate))
+        }
+        return all + [made("\t", "tab", []), made("\t", "tab", .shift), made(" ", "space", .control)]
+    }
+
+    override var keyCommands: [UIKeyCommand]? { composing ? nil : PcTyping.commands }
+
+    @objc private func struck(_ command: UIKeyCommand) { if let word = command.propertyList as? String { pane?.press(word) } }
+
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        if !composing, presses.contains(where: { $0.key?.keyCode == .keyboardDeleteForward }) { pane?.press("delete") } else { super.pressesBegan(presses, with: event) }
+    }
+}
+
+final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
+    private let pane: Far
+    private let typing = PcTyping()
+    private let page = UIScrollView()
+    private var font = UIFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+    private var cell: CGFloat = 1
+    private var high: CGFloat = 1
+    private var rise: CGFloat = 0
+    private var pad: CGFloat = 0
+    private var following = true
+    private var panned = false
+    private var sunk = false
+    private var asked = bottomLine
+    private var gone = 0
+    private var last = CGPoint.zero
+    private var inks: [Int: CGColor] = [:]
+    var menu: (CGRect) -> Void = { _ in }
+
+    init(_ pane: Far) {
+        self.pane = pane
+        super.init(frame: .zero)
+        isOpaque = true
+        contentMode = .redraw
+        backgroundColor = UIColor(paperColor)
+        page.delegate = self
+        page.backgroundColor = .clear
+        page.contentInsetAdjustmentBehavior = .never
+        page.isDirectionalLockEnabled = true
+        page.indicatorStyle = .white
+        page.scrollsToTop = false
+        page.keyboardDismissMode = .interactive
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
+        tap.cancelsTouchesInView = false
+        tap.delegate = self
+        page.addGestureRecognizer(tap)
+        page.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(held)))
+        addSubview(page)
+        typing.pane = pane
+        typing.textColor = UIColor(inkColor)
+        typing.moved = { [weak self] in
+            self?.place()
+            self?.setNeedsDisplay()
+        }
+        addSubview(typing)
+        isAccessibilityElement = true
+        accessibilityIdentifier = "pc-screen"
+        accessibilityLabel = "PC の画面"
+        pane.sheet.drawn = { [weak self] in self?.renew() }
+        pane.bottom = { [weak self] in self?.follow() }
+        pane.focus.view = typing
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var accessibilityValue: String? {
+        get { pane.sheet.text() }
+        set {}
+    }
+
+    override func accessibilityActivate() -> Bool { typing.becomeFirstResponder() }
+
+    private var sheet: Sheet { pane.sheet }
+    private var tall: CGFloat { bounds.height - pad }
+    private var wide: CGFloat { bounds.width - 2 * pad }
+    private var farthest: CGFloat { CGFloat(sheet.history) * high + max(0, CGFloat(sheet.rows) * high - tall) }
+    private var widest: CGFloat { max(0, CGFloat(sheet.cols) * cell - wide) }
+
+    func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { !(other is UILongPressGestureRecognizer) }
+
+    @objc private func tapped() { _ = typing.becomeFirstResponder() }
+
+    @objc private func held(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        menu(CGRect(origin: gesture.location(in: nil), size: .zero))
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil, pane.focus.wanted else { return }
+        pane.focus.wanted = false
+        DispatchQueue.main.async { [weak self] in _ = self?.typing.becomeFirstResponder() }
+    }
+
+    func dress(_ next: UIFont, _ side: CGFloat) {
+        guard font != next || pad != side else { return }
+        font = next
+        pad = side
+        cell = max(1, long("0"))
+        high = max(1, ceil(font.ascender - font.descender))
+        rise = font.ascender
+        typing.font = font
+        setNeedsLayout()
+    }
+
+    private func long(_ text: String) -> CGFloat { CGFloat(CTLineGetTypographicBounds(row(text), nil, nil, nil)) }
+
+    private func row(_ text: String) -> CTLine {
+        CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [
+            .font: font, NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true,
+        ]))
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        page.frame = bounds
+        if bounds.width > 2 * pad, bounds.height > pad {
+            let next = Far.Extent(cols: max(2, Int(wide / cell)), rows: max(1, Int(tall / high)))
+            DispatchQueue.main.async { [pane] in if pane.grid != next { pane.grid = next } }
+        }
+        renew()
+    }
+
+    private func renew() {
+        let moved = CGFloat(sheet.lost - gone) * high
+        gone = sheet.lost
+        asked = sheet.place
+        page.contentSize = CGSize(width: bounds.width + widest, height: bounds.height + farthest)
+        if !following, moved > 0 { page.contentOffset.y = max(0, page.contentOffset.y - moved) }
+        if following { settle() } else {
+            put(page.contentOffset.x, page.contentOffset.y)
+            following = page.contentOffset.y >= farthest - 0.5
+            request()
+        }
+        place()
+        setNeedsDisplay()
+    }
+
+    private func put(_ x: CGFloat, _ y: CGFloat) {
+        let next = CGPoint(x: min(max(x, 0), widest), y: min(max(y, 0), farthest))
+        if next != page.contentOffset, !page.isDragging, !page.isDecelerating { page.contentOffset = next }
+    }
+
+    private func settle() {
+        let over = max(0, CGFloat(sheet.rows) * high - tall)
+        let seen = sunk ? over : sheet.cursor.map { min(max(CGFloat($0.y + 1) * high - tall, 0), over) } ?? over
+        let x = CGFloat(sheet.cursor?.x ?? 0) * cell
+        let left = min(max(page.contentOffset.x, min(widest, max(0, x + 2 * cell - wide))), min(widest, x))
+        put(panned ? page.contentOffset.x : left, CGFloat(sheet.history) * high + seen)
+        request()
+    }
+
+    private func follow() {
+        if page.isDecelerating { page.setContentOffset(page.contentOffset, animated: false) }
+        following = true
+        panned = false
+        sunk = false
+        asked = bottomLine
+        settle()
+        place()
+        setNeedsDisplay()
+    }
+
+    func scrollViewDidScroll(_ view: UIScrollView) {
+        if page.isDragging || page.isDecelerating { wander(last) }
+        last = page.contentOffset
+        place()
+        setNeedsDisplay()
+    }
+
+    func scrollViewDidEndDragging(_ view: UIScrollView, willDecelerate: Bool) { if !willDecelerate { rest() } }
+
+    func scrollViewDidEndDecelerating(_ view: UIScrollView) { rest() }
+
+    private func rest() { DispatchQueue.main.async { [weak self] in self?.renew() } }
+
+    private func wander(_ before: CGPoint) {
+        let now = page.contentOffset
+        if now.x != before.x { panned = true }
+        if now.y != before.y {
+            following = now.y >= farthest - 0.5
+            sunk = following
+        }
+        request()
+    }
+
+    override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
+        guard direction == .up || direction == .down else { return false }
+        let before = page.contentOffset
+        put(before.x, before.y + (direction == .up ? tall : -tall))
+        wander(before)
+        return true
+    }
+
+    private func request() {
+        let top = min(max(page.contentOffset.y, 0), farthest)
+        let back = min(max(Int(ceil((CGFloat(sheet.history) * high - top) / high - 0.01)), 0), sheet.history)
+        let line = back == 0 ? bottomLine : sheet.lost + sheet.history - back
+        guard line != asked else { return }
+        asked = line
+        pane.scroll(line)
+    }
+
+    private func spot(_ at: Pointer) -> CGPoint {
+        CGPoint(
+            x: pad + CGFloat(at.x) * cell - page.contentOffset.x,
+            y: pad / 2 + CGFloat(sheet.history - sheet.back + at.y) * high - page.contentOffset.y
+        )
+    }
+
+    private func place() {
+        let at = sheet.cursor.map(spot) ?? CGPoint(x: pad, y: bounds.height - high)
+        let width = typing.composing ? ceil(long(typing.text ?? "")) + 2 : cell
+        let next = CGRect(x: min(at.x, max(pad, bounds.width - pad - width)), y: at.y, width: width, height: high)
+        if typing.frame != next { typing.frame = next }
+        typing.backgroundColor = typing.composing ? UIColor(keyColor) : .clear
+    }
+
+    private func shade(_ rgb: Int) -> CGColor {
+        if let kept = inks[rgb] { return kept }
+        let made = CGColor(red: CGFloat(rgb >> 16 & 255) / 255, green: CGFloat(rgb >> 8 & 255) / 255, blue: CGFloat(rgb & 255) / 255, alpha: 1)
+        inks[rgb] = made
+        return made
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard let pen = UIGraphicsGetCurrentContext() else { return }
+        pen.setFillColor(shade(paperTone))
+        pen.fill(bounds)
+        guard tall > 0 else { return }
+        let first = Int(floor(page.contentOffset.y / high))
+        for at in first...(first + Int(ceil(tall / high))) {
+            let y = pad / 2 + CGFloat(at) * high - page.contentOffset.y
+            for piece in sheet.line(sheet.lost + at) ?? [] { draw(piece, y, pen) }
+        }
+        if let at = sheet.cursor, !typing.composing { draw(at, spot(at), pen) }
+    }
+
+    private func draw(_ piece: Piece, _ y: CGFloat, _ pen: CGContext) {
+        let area = CGRect(x: pad + CGFloat(piece.x) * cell - page.contentOffset.x, y: y, width: CGFloat(piece.width) * cell, height: high)
+        guard area.maxX > 0, area.minX < bounds.width else { return }
+        if piece.paper != paperTone {
+            pen.setFillColor(shade(piece.paper))
+            pen.fill(area)
+        }
+        write(piece, area.origin, piece.ink, pen)
+        let thick = max(1, high / 16)
+        if piece.style & 4 != 0 { pen.fill(CGRect(x: area.minX, y: y + rise + 1.5 * thick, width: area.width, height: thick)) }
+        if piece.style & 8 != 0 { pen.fill(CGRect(x: area.minX, y: y + high * 0.55, width: area.width, height: thick)) }
+    }
+
+    private func write(_ piece: Piece, _ at: CGPoint, _ color: Int, _ pen: CGContext) {
+        let line = row(piece.text)
+        pen.setFillColor(shade(color))
+        let shifts: [CGFloat] = piece.style & 1 != 0 ? [0, font.pointSize / 28] : [0]
+        for shift in shifts {
+            pen.textMatrix = CGAffineTransform(a: 1, b: 0, c: piece.style & 2 != 0 ? 0.2 : 0, d: -1, tx: 0, ty: 0)
+            pen.textPosition = CGPoint(x: at.x + shift, y: at.y + rise)
+            CTLineDraw(line, pen)
+        }
+    }
+
+    private func draw(_ at: Pointer, _ spot: CGPoint, _ pen: CGContext) {
+        let under = sheet.line(sheet.first + at.y)?.first { at.x >= $0.x && at.x < $0.x + $0.width }
+        let broad = under.map { $0.width == 2 && $0.text.utf16.count < 3 } ?? false
+        let area = CGRect(origin: spot, size: CGSize(width: broad ? 2 * cell : cell, height: high))
+        pen.setFillColor(shade(inkTone))
+        guard typing.isFirstResponder else {
+            let thick = max(1, high / 16)
+            pen.setStrokeColor(shade(inkTone))
+            return pen.stroke(area.insetBy(dx: thick / 2, dy: thick / 2), width: thick)
+        }
+        switch at.shape {
+        case "beam": pen.fill(CGRect(x: area.minX, y: area.minY, width: max(2, cell / 6), height: high))
+        case "underline": pen.fill(CGRect(x: area.minX, y: area.maxY - max(2, high / 10), width: area.width, height: max(2, high / 10)))
+        default:
+            pen.fill(area)
+            guard let under else { return }
+            pen.saveGState()
+            pen.clip(to: area)
+            write(under, CGPoint(x: pad + CGFloat(under.x) * cell - page.contentOffset.x, y: area.minY), paperTone, pen)
+            pen.restoreGState()
+        }
+    }
+}
+
+private struct PcGridView: UIViewRepresentable {
+    let pane: Far
+    let font: UIFont
+    let side: CGFloat
+    let menu: (CGRect) -> Void
+
+    func makeUIView(context: Context) -> PcGrid { PcGrid(pane) }
+
+    func updateUIView(_ view: PcGrid, context: Context) {
+        view.menu = menu
+        view.dress(font, side)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: PcGrid, context: Context) -> CGSize? { proposal.replacingUnspecifiedDimensions() }
+}
+
+struct FarView: View {
+    @ObservedObject var m: Mobile
+    @ObservedObject var pane: Far
+    let menu: (CGRect) -> Void
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        VStack(spacing: 0) {
+            PcGridView(pane: pane, font: Look.face(rem(shellSize), mono: true), side: u(12), menu: menu)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay { FarWaiting(m: m, pane: pane) }
+                .clipped()
+            if pane.exited { exited } else { FarKeys(m: m, pane: pane) }
+        }
+        .background(paperColor)
+        .environment(\.colorScheme, .dark)
+        .task(id: pane.terminal) { await pane.follow() }
+        .task(id: pane.grid) {
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            if !Task.isCancelled { pane.fit() }
+        }
+    }
+
+    private var exited: some View {
+        HStack(spacing: s(2)) {
+            Txt("終了しました", color: dimColor, lines: 1).wide()
+            Btn("再起動", "rotate-cw", size: .s, tag: "pc-restart") { pane.restart() }
+        }
+        .padding(.horizontal, s(3)).padding(.vertical, s(1.5))
+        .background(barColor)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("pc-exited")
+    }
+}
+
+private struct FarWaiting: View {
+    @ObservedObject var m: Mobile
+    @ObservedObject var pane: Far
+
+    private var joined: Bool { pane.link.state == "open" }
+
+    var body: some View {
+        if joined && !pane.link.locked && pane.terminal != nil { EmptyView() }
+        else if !joined && pane.link.state != "refused" && !pane.blank { again } else { whole }
+    }
+
+    private var again: some View {
+        HStack(spacing: s(1)) {
+            Spinner(rem(0.75), dimColor)
+            Txt("接続待ち", size: Size.XS, color: dimColor, lines: 1)
+        }
+        .padding(.horizontal, s(2)).padding(.vertical, s(1))
+        .background(RoundedRectangle(cornerRadius: Round.md, style: .circular).fill(barColor))
+        .padding(s(2))
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("pc-waiting")
+    }
+
+    private var whole: some View {
+        VStack(spacing: s(3)) { told }
+            .padding(s(5))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(paperColor)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("pc-waiting")
+    }
+
+    @ViewBuilder private var told: some View {
+        let link = pane.link
+        let name = m.remote.name(pane.pc)
+        if link.state == "refused" { said("link-2-off", "\(name) に登録されていません") }
+        else if !joined {
+            Spinner(rem(1.25), dimColor)
+            Txt("\(name) に接続しています", color: inkColor, align: .center)
+            if !link.error.isEmpty { Txt(link.error, size: Size.XS, color: dimColor, align: .center) }
+        } else if link.locked { said("lock", "\(name) はロック中") }
+        else if pane.gone {
+            said("terminal", "終了しました")
+            Btn("新しいターミナル", "plus", tag: "pc-new") { pane.open() }
+        } else if !pane.fault.isEmpty {
+            said("circle-alert", pane.fault)
+            Btn("再試行", "refresh-cw", tag: "pc-retry") { pane.open() }
+        } else { Spinner(rem(1.25), dimColor) }
+    }
+
+    @ViewBuilder private func said(_ icon: String, _ text: String) -> some View {
+        Icon(icon, size: rem(1.75), tint: dimColor)
+        Txt(text, color: inkColor, align: .center)
+    }
+}
+
+private struct FarKeys: View {
+    @ObservedObject var m: Mobile
+    @ObservedObject var pane: Far
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        HStack(spacing: s(1)) {
+            cap("escape", "Esc") { pane.press("escape") }
+            cap("tab", "Tab") { pane.press("tab") }
+            cap("ctrl", "Ctrl", on: pane.ctrl) { pane.ctrl.toggle() }
+            cap("up", "上", "arrow-up") { pane.press("up") }
+            cap("down", "下", "arrow-down") { pane.press("down") }
+            cap("left", "左", "arrow-left") { pane.press("left") }
+            cap("right", "右", "arrow-right") { pane.press("right") }
+            cap("break", "^C") {
+                pane.ctrl = false
+                pane.press("ctrl+c")
+            }
+            cap("paste", "貼り付け", "clipboard-paste") { pane.paste(m.clipboard()) }
+        }
+        .padding(s(1.5))
+        .background(barColor)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("pc-keys")
+    }
+
+    private func cap(_ tag: String, _ tip: String, _ icon: String = "", on: Bool = false, run: @escaping () -> Void) -> some View {
+        let color = on ? C.primaryText : inkColor
+        return ZStack { if icon.isEmpty { Txt(tip, size: Size.XS, color: color, lines: 1) } else { Icon(icon, size: rem(0.875), tint: color) } }
+            .frame(maxWidth: .infinity)
+            .frame(height: u(30))
+            .press("key:\(tag)", label: tip, base: on ? C.primary : keyColor, active: keyDown, corner: Round.md, run: run)
+    }
+}

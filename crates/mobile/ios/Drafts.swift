@@ -56,6 +56,14 @@ import SwiftUI
         return made.filter { !$0.value.isEmpty }
     }
 
+    static func restore(_ profile: String, _ key: String, _ text: String) throws {
+        let drafts = Drafts()
+        try drafts.load(profile)
+        guard drafts[key].isEmpty else { return }
+        drafts[key] = text
+        try drafts.save()
+    }
+
     func save() throws {
         guard !profile.isEmpty, kept != written else { return }
         let next = kept

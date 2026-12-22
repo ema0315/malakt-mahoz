@@ -87,16 +87,35 @@ class Connections(private val prefs: SharedPreferences, private val key: () -> S
     private val opened = HashMap<String, Connection>()
     private var stamp by mutableIntStateOf(0)
 
+    var linkKey: String
+        get() {
+            val raw = prefs.getString("link.key", null) ?: return ""
+            return try { unseal("link", raw) } catch (_: Exception) { error("保存した PC の鍵を開けません。PC を追加し直してください") }
+        }
+        set(next) = check(prefs.edit().putString("link.key", seal("link", next)).commit()) { "保存できませんでした" }
+
+    private fun unseal(name: String, raw: String): String {
+        val bytes = Base64.decode(raw, Base64.NO_WRAP)
+        val cipher = Cipher.getInstance(SEAL)
+        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, NONCE))
+        cipher.updateAAD(name.toByteArray())
+        return String(cipher.doFinal(bytes, NONCE, bytes.size - NONCE), Charsets.UTF_8)
+    }
+
+    private fun seal(name: String, text: String): String {
+        val cipher = Cipher.getInstance(SEAL)
+        cipher.init(Cipher.ENCRYPT_MODE, key())
+        check(cipher.iv.size == NONCE)
+        cipher.updateAAD(name.toByteArray())
+        return Base64.encodeToString(cipher.iv + cipher.doFinal(text.toByteArray()), Base64.NO_WRAP)
+    }
+
     fun read(name: String): Connection? {
         stamp
         val raw = prefs.getString("ai.$name", null) ?: return null
         return opened.getOrPut(raw) {
             try {
-                val bytes = Base64.decode(raw, Base64.NO_WRAP)
-                val cipher = Cipher.getInstance(SEAL)
-                cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, NONCE))
-                cipher.updateAAD(name.toByteArray())
-                val row = JSONObject(String(cipher.doFinal(bytes, NONCE, bytes.size - NONCE), Charsets.UTF_8))
+                val row = JSONObject(unseal(name, raw))
                 fun part(key: String) = row.text(key).ifEmpty { null }
                 Connection(row.text("endpoint"), row.text("model"), row.text("token"), part("cwd"), part("provider"), part("nickname"))
             } catch (_: Exception) {
@@ -121,12 +140,7 @@ class Connections(private val prefs: SharedPreferences, private val key: () -> S
         if (config == null) editor.remove("ai.$name")
         else {
             config.validate()
-            val cipher = Cipher.getInstance(SEAL)
-            cipher.init(Cipher.ENCRYPT_MODE, key())
-            check(cipher.iv.size == NONCE)
-            cipher.updateAAD(name.toByteArray())
-            val sealed = cipher.iv + cipher.doFinal(config.json().with("nickname" to config.nickname).toString().toByteArray())
-            editor.putString("ai.$name", Base64.encodeToString(sealed, Base64.NO_WRAP))
+            editor.putString("ai.$name", seal(name, config.json().with("nickname" to config.nickname).toString()))
         }
         check(editor.commit()) { "保存できませんでした" }
         opened.clear()

@@ -2,16 +2,20 @@ pub mod account;
 mod act;
 mod data_tools;
 mod gh;
+pub mod link;
 #[path = "../../plugins/src/manifest.rs"]
 pub mod manifest;
 mod mcp;
 mod native;
 pub mod pair;
+mod pc;
 mod plugins;
 mod programs;
 mod screen;
 #[cfg(any(target_os = "android", all(test, unix)))]
 mod shell;
+#[cfg(feature = "stage")]
+mod stage;
 #[path = "../../core/src/mcp_transport.rs"]
 pub mod transport;
 
@@ -180,7 +184,7 @@ enum Lane {
     Own,
 }
 
-const SLOW: [&str; 16] = [
+const SLOW: [&str; 17] = [
     "answer",
     "account",
     "acp",
@@ -193,6 +197,7 @@ const SLOW: [&str; 16] = [
     "job",
     "mcp",
     "models",
+    "pc",
     "plugin",
     "program",
     "review_proposal",
@@ -209,6 +214,12 @@ fn lane(input: &str) -> Lane {
 }
 
 pub fn request(path: &str, input: &str) -> String {
+    if let Ok(now) = serde_json::from_str::<pc::Now>(input) {
+        return match now.run() {
+            Ok(value) => value.to_string(),
+            Err(e) => json!({"error":e.to_string()}).to_string(),
+        };
+    }
     static EDITS: std::sync::Mutex<Option<Client>> = std::sync::Mutex::new(None);
     static VIEWS: std::sync::Mutex<Option<Client>> = std::sync::Mutex::new(None);
     let run = || -> Result<String> {

@@ -1377,6 +1377,18 @@ fn acp_fixture(first: &str, second: &str) -> Vec<u8> {
 }
 
 #[test]
+fn the_screen_tests_have_an_agent_that_asks_for_a_command() {
+    let bytes = acp_fixture(
+        r#"{"tool":"run_shell","#,
+        r#""args":{"command":"吾輩は猫である。"}}"#,
+    );
+    assert_eq!(
+        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &bytes),
+        include_str!("fixtures/shell.b64").trim()
+    );
+}
+
+#[test]
 fn acp_stdio_checks_models_and_reopens_the_completed_bot_conversation() {
     let dir = tempfile::tempdir().unwrap();
     let profile = dir.path().join("nj864v.sqlite3");
