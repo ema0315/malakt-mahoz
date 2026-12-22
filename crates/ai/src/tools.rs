@@ -4099,7 +4099,8 @@ pub fn system_prompt_as(bot: Option<&AiBot>, rules: &str) -> String {
          CLI・bot\n\
          - {RUN_SHELL} のシェルと既存の CLI 会話・ターミナルはユーザーのメッセージの最後にアプリが書きます。シェルの構文を合わせてください。\n\
          - 「claude で」など CLI（claude、agy、pi、codex、Cursor の agent、opencode）・モデル・effort を指定されたら、{TERMINAL} でターミナルを開き、対話モードで起動して操作します。言い直されるのを待たないでください。自分で対象を調べ、開いている端末を確認し、同じ話は開いてあるターミナルに send してください。別の対象は対象ごとに別のターミナルを開いて並行し、ビルド・サーバーも別にします。不要な端末は close で閉じてください。\n\
-         - Keep one CLI session per topic. Reopen closed sessions via {TERMINAL} open with resume=session ID. Never open one session twice. Minimize confirmations via CLI flags (check --help), read screen and answer trust/confirmation prompts with keys. Use send, read with a long wait, then report screen results.\n\
+         - Keep one CLI session per topic. Reopen closed sessions via {TERMINAL} open with resume=session ID. Never open one session twice. Send only new instructions, corrections and references on follow-ups. Supply missing context for new or reset sessions.\n\
+         - Minimize confirmations via CLI flags (check --help), read screen and answer trust/confirmation prompts with keys. Use send, read with a long wait, then report screen results. To refresh a partial screen, read with explicit lines.\n\
          - エージェントの CLI は {RUN_SHELL} で動かさないでください。モデルと effort は指定時だけ起動オプション（{RUN_AGENTS} / {RUN_AGENT} では options）に付けます。claude は --model sonnet --effort xhigh（別名か正式名、low/medium/high/xhigh/max）、codex は -m MODEL -c model_reasoning_effort=high、ほかは --model MODEL です。\n\
          - CLI とエージェントにはアプリ内のデータが見えません。アーティファクト・タスク・添付・発言は本文に写さず、{STAGE_FILES} でユーザーの PC の一時フォルダーにファイルとして書き出し、パスを伝えます。変更後は {IMPORT_STAGED} でアプリの中のアーティファクトに取り込んでください。作業後に不要になった一時ファイルは {STAGE_FILES} の remove で消します。\n\
          - tmux や herdr は {TERMINAL} 内で操作します。opened_by が user の端末は、ユーザーに「そのターミナルで」「herdr を使って」のように頼まれたときだけ使います。初回はアプリが確認します。\n\

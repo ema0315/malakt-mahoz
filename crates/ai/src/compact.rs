@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 
@@ -5,6 +6,10 @@ use serde_json::Value;
 
 use crate::files::{FilePart, Kind};
 use crate::wire::{strip_thinking, ToolCall, ToolDef, Turn};
+
+mod terminal;
+
+pub use terminal::clip_terminal_output;
 
 pub const FALLBACK_WINDOW: u64 = 200_000;
 
@@ -352,16 +357,22 @@ pub fn squeeze_point(turns: &[Turn]) -> usize {
 
 pub fn fit_from(turns: &[Turn], room: u64, squeezed: usize) -> Option<Vec<Turn>> {
     let squeezed = squeezed.min(turns.len());
-    if squeezed == 0 {
+    let head = (squeezed > 0).then(|| digest(&turns[..squeezed], (room / 10).max(1), false));
+    let mut tail = Cow::Borrowed(&turns[squeezed..]);
+    terminal::shorten(&mut tail);
+    if squeezed == 0 && matches!(tail, Cow::Borrowed(_)) {
         return fit(turns, room);
     }
-    let head = digest(&turns[..squeezed], (room / 10).max(1), false);
-    let tail = &turns[squeezed..];
-    if tokens_of(&head) + turns_tokens(tail) > room {
-        return fit(turns, room);
+    if head.as_deref().map_or(0, tokens_of) + turns_tokens(&tail) > room {
+        let mut fitted = Cow::Owned(fit(turns, room)?);
+        terminal::shorten(&mut fitted);
+        return Some(fitted.into_owned());
     }
+    let Some(head) = head else {
+        return Some(tail.into_owned());
+    };
     let mut out = vec![Turn::User(head)];
-    out.extend(tail.iter().cloned());
+    out.extend(tail.into_owned());
     let mut out = join_users(out);
     strip_thinking(&mut out);
     Some(out)
