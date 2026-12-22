@@ -1,12 +1,51 @@
-use malakt_core::{bots::BotPatch, peer::Selection, Store, TaskDraft};
+use malakt_core::{bots::BotPatch, peer::Selection, Scope, Store, TaskDraft};
 use malakt_mobile::Client;
 use serde_json::{json, Value};
-use std::time::{Duration, Instant};
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
 
 fn call(client: &mut Client, req: Value) -> Value {
     let res: Value = serde_json::from_str(&client.call(&req.to_string())).unwrap();
     assert!(res.get("error").is_none(), "{res}");
     res
+}
+
+fn act(client: &mut Client, mut req: Value) -> Value {
+    req["op"] = json!("act");
+    call(client, req)
+}
+
+fn kept(path: &Path) -> Value {
+    let store = Store::open(path).unwrap();
+    let tasks = store.tasks(Scope::All, &Default::default()).unwrap();
+    let mut bots = store.ai_bots().unwrap();
+    bots.sort_by(|a, b| a.id.cmp(&b.id));
+    let tasks: Vec<Value> = tasks
+        .iter()
+        .map(|t| {
+            json!([
+                t.id,
+                t.title,
+                t.description,
+                t.status,
+                t.due,
+                t.workspace_id
+            ])
+        })
+        .collect();
+    let workspaces: Vec<Value> = store
+        .workspaces()
+        .unwrap()
+        .iter()
+        .map(|w| json!([w.id, w.name]))
+        .collect();
+    let bots: Vec<Value> = bots
+        .iter()
+        .map(|b| json!([b.id, b.name, b.instructions]))
+        .collect();
+    json!({"tasks":tasks,"workspaces":workspaces,"bots":bots})
 }
 
 fn wait(client: &mut Client, key: &str) -> Value {
@@ -25,26 +64,38 @@ fn wait(client: &mut Client, key: &str) -> Value {
 fn offline_then_connect_and_review_each_side() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("m8fr7g");
+    let target = root.path().join("p5yer8");
     let mut a = Client::open(&path).unwrap();
-    let mut b = Client::open(root.path().join("p5yer8")).unwrap();
-    let id =
-        call(&mut a, json!({"op":"workspace","name":"23bl4yr"}))["workspaces"][0]["id"].clone();
-    let before = call(
+    let mut b = Client::open(&target).unwrap();
+    let space = act(&mut a, json!({"act":"new_workspace"}))["id"].clone();
+    act(
         &mut a,
-        json!({"op":"task","title":"吾輩は猫である。","description":"r2a79g".repeat(12000),"workspace":id,"status":"in_process"}),
+        json!({"act":"rename_workspace","id":space,"text":"23bl4yr"}),
     );
+    let task = act(
+        &mut a,
+        json!({"act":"add_task","scope":space,"title":"吾輩は猫である。"}),
+    )["id"]
+        .clone();
+    act(
+        &mut a,
+        json!({"act":"description","id":task,"text":"r2a79g".repeat(12000)}),
+    );
+    act(
+        &mut a,
+        json!({"act":"status","id":task,"status":"in_process"}),
+    );
+    let before = kept(&path);
     drop(a);
     let mut a = Client::open(&path).unwrap();
-    assert_eq!(before, call(&mut a, json!({"op":"list"})));
-    call(
-        &mut b,
-        json!({"op":"bot","name":"bd0x2f","instructions":"9vidt1"}),
-    );
-    let original = call(&mut b, json!({"op":"list"}))["bots"][0].clone();
-    call(
-        &mut b,
-        json!({"op":"bot","name":"mt2e58","id":original["id"],"instructions":"rc0q35","original":original}),
-    );
+    assert_eq!(before, kept(&path));
+    let bot = act(&mut b, json!({"act":"new_bot"}))["id"].clone();
+    for (key, value) in [("name", "mt2e58"), ("instructions", "rc0q35")] {
+        act(
+            &mut b,
+            json!({"act":"put","kind":"bot","id":bot,"key":key,"value":value}),
+        );
+    }
     call(&mut a, json!({"op":"addresses"}));
     let listen = json!({"op":"start","address":"127.0.0.1:0","listen":true,"selection":"profile"});
     call(&mut a, listen.clone());
@@ -57,27 +108,22 @@ fn offline_then_connect_and_review_each_side() {
     let code = wait(&mut a, "code");
     assert_eq!(code, wait(&mut b, "code"));
     call(&mut a, json!({"op":"approve","code":code}));
-    assert_eq!(call(&mut b, json!({"op":"list"}))["tasks"], json!([]));
+    assert_eq!(kept(&target)["tasks"], json!([]));
     call(&mut b, json!({"op":"approve","code":code}));
     assert!(wait(&mut a, "changes").as_array().unwrap().len() >= 2);
     assert!(wait(&mut b, "changes").as_array().unwrap().len() >= 3);
-    let ra = call(&mut a, json!({"op":"apply","choices":[]}));
-    let rb = call(&mut b, json!({"op":"apply","choices":[]}));
-    assert_eq!(ra, rb);
-    let t = &rb["tasks"][0];
-    call(
+    call(&mut a, json!({"op":"apply","choices":[]}));
+    call(&mut b, json!({"op":"apply","choices":[]}));
+    let both = kept(&path);
+    assert_eq!(both, kept(&target));
+    act(
         &mut b,
-        json!({"op":"task","id":t["id"],"title":t["title"],"description":t["description"],"status":"completed","original":t}),
+        json!({"act":"status","id":task,"status":"completed"}),
     );
-    assert_eq!(
-        call(&mut b, json!({"op":"list"}))["tasks"][0]["status"],
-        "completed"
-    );
+    assert_eq!(kept(&target)["tasks"][0][3], "completed");
     drop(a);
-    assert_eq!(
-        ra,
-        call(&mut Client::open(path).unwrap(), json!({"op":"list"}))
-    );
+    Client::open(&path).unwrap();
+    assert_eq!(both, kept(&path));
 }
 
 #[test]
@@ -109,7 +155,7 @@ fn work_requires_approval_and_transfers_linked_tasks_and_comments_over_the_pairi
     call(&mut a, json!({"op":"approve","code":code}));
     call(&mut b, json!({"op":"approve","code":code}));
     assert!(!wait(&mut b, "changes").as_array().unwrap().is_empty());
-    assert_eq!(call(&mut b, json!({"op":"list"}))["tasks"], json!([]));
+    assert_eq!(kept(&target)["tasks"], json!([]));
     call(&mut b, json!({"op":"apply","choices":[]}));
     drop(b);
     let store = Store::open(target).unwrap();
@@ -239,7 +285,7 @@ fn syncing_the_primary_workspace_preserves_local_memberships() {
 }
 
 #[test]
-fn a_retried_task_edit_keeps_desktop_priority_and_assignees() {
+fn a_task_edit_keeps_desktop_priority_and_assignees() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("ps8k4a");
     let mut pc = Store::open(&path).unwrap();
@@ -248,28 +294,15 @@ fn a_retried_task_edit_keeps_desktop_priority_and_assignees() {
         .unwrap()
         .id;
     let mut client = Client::open(&path).unwrap();
-    let read = |c: &mut Client| call(c, json!({"op":"list"}))["tasks"][0].clone();
-    let edit = |original: Value| {
-        json!({"op":"task","id":id,"original":original,
-        "title":"8d4hgf","description":"","status":"needs_action"})
-    };
-    let original = read(&mut client);
-    let current = pc.update_task(&id, &TaskDraft::titled("w8w7jg")).unwrap();
-    let response: Value = serde_json::from_str(&client.call(&edit(original).to_string())).unwrap();
-    assert!(response["error"]
-        .as_str()
-        .unwrap()
-        .contains("開き直してください"));
-    assert_eq!(pc.task(&id).unwrap(), current);
-    let refreshed = read(&mut client);
+    call(&mut client, json!({"op":"screen","view":"task","id":id}));
     let person = pc.create_person("vj7t2p", false).unwrap().id;
     let draft = TaskDraft {
         priority: 3,
         assignee_ids: vec![person.clone()],
-        ..TaskDraft::from(&current)
+        ..TaskDraft::titled("w8w7jg")
     };
     pc.update_task(&id, &draft).unwrap();
-    call(&mut client, edit(refreshed));
+    act(&mut client, json!({"act":"title","id":id,"text":"8d4hgf"}));
     drop(client);
     drop(pc);
     let saved = Store::open(path).unwrap().task(&id).unwrap();
@@ -279,44 +312,20 @@ fn a_retried_task_edit_keeps_desktop_priority_and_assignees() {
 }
 
 #[test]
-fn bot_edits_recheck_instructions_and_keep_private_memory() {
+fn bot_edits_keep_what_the_desktop_remembered() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("xm75h2");
     let mut pc = Store::open(&path).unwrap();
     let id = pc.create_ai_bot("bc7x5a", "qa2ktr").unwrap().id;
     let mut client = Client::open(&path).unwrap();
-    let read = |c: &mut Client| {
-        call(c, json!({"op":"list"}))["bots"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|b| b["id"] == id)
-            .unwrap()
-            .clone()
-    };
-    let edit = |original: Value| {
-        json!({"op":"bot","id":id,"original":original,
-        "name":"d85gne","instructions":"42fugk"})
-    };
-    let original = read(&mut client);
-    let current = pc
-        .update_ai_bot(
-            &id,
-            &BotPatch {
-                instructions: Some("rw2xz8".into()),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-    let response: Value = serde_json::from_str(&client.call(&edit(original).to_string())).unwrap();
-    assert!(response["error"]
-        .as_str()
-        .unwrap()
-        .contains("開き直してください"));
-    assert_eq!(pc.ai_bot(&id).unwrap(), current);
-    let refreshed = read(&mut client);
+    call(&mut client, json!({"op":"screen","view":"bot","id":id}));
     pc.remember_ai_bot(&id, "r8me5u").unwrap();
-    call(&mut client, edit(refreshed));
+    for (key, value) in [("name", "d85gne"), ("instructions", "42fugk")] {
+        act(
+            &mut client,
+            json!({"act":"put","kind":"bot","id":id,"key":key,"value":value}),
+        );
+    }
     drop(client);
     drop(pc);
     let saved = Store::open(path).unwrap().ai_bot(&id).unwrap();

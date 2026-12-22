@@ -109,6 +109,8 @@ private struct SettingsFrame: View {
 
 private final class Spots {
     var rects: [String: CGRect] = [:]
+    var goal = ""
+    var until = Date.distantPast
 }
 
 private struct SettingsBody: View {
@@ -136,7 +138,7 @@ private struct SettingsBody: View {
                     VStack(alignment: .leading, spacing: 0) {
                         Entry(find, hint: "設定を検索", icon: "search", clear: true) { find = $0 }
                             .padding(EdgeInsets(top: 0, leading: s(5), bottom: s(2), trailing: s(4)))
-                        list(seat, slots, room.size.height)
+                        list(reader, seat, slots, room.size.height)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .leftLine()
@@ -160,41 +162,57 @@ private struct SettingsBody: View {
         }
     }
 
-    private func list(_ seat: Seat, _ slots: [Slot], _ high: CGFloat) -> some View {
+    private func list(_ reader: ScrollViewProxy, _ seat: Seat, _ slots: [Slot], _ high: CGFloat) -> some View {
         Scroll(fill: true) {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if slots.isEmpty { Quiet("見つかりません。", size: Size.SM) }
                 ForEach(slots) { slot in
                     SlotView(m: m, seat: seat, slot: slot, about: about, close: close)
-                        .background(GeometryReader { spot in follow(slot, spot.frame(in: .named("settings")), slots, high) })
+                        .background(GeometryReader { spot in follow(reader, slot, spot.frame(in: .named("settings")), slots, high) })
                         .id(slot.id)
                 }
             }
             .padding(EdgeInsets(top: 0, leading: s(5), bottom: s(4), trailing: s(4)))
         }
         .coordinateSpace(name: "settings")
+        .simultaneousGesture(DragGesture(minimumDistance: 4).onChanged { _ in spots.goal = "" })
         .accessibilityIdentifier("settings")
     }
 
-    private func follow(_ slot: Slot, _ rect: CGRect, _ slots: [Slot], _ high: CGFloat) -> some View {
+    private func follow(_ reader: ScrollViewProxy, _ slot: Slot, _ rect: CGRect, _ slots: [Slot], _ high: CGFloat) -> some View {
         Color.clear
-            .onAppear { note(slot, rect, slots, high) }
-            .onChange(of: rect) { note(slot, $0, slots, high) }
+            .onAppear { note(reader, slot, rect, slots, high) }
+            .onChange(of: rect) { note(reader, slot, $0, slots, high) }
             .onDisappear { spots.rects[slot.id] = nil }
     }
 
-    private func note(_ slot: Slot, _ rect: CGRect, _ slots: [Slot], _ high: CGFloat) {
+    private func note(_ reader: ScrollViewProxy, _ slot: Slot, _ rect: CGRect, _ slots: [Slot], _ high: CGFloat) {
         spots.rects[slot.id] = rect
         guard let last = slots.last else { return }
+        if !spots.goal.isEmpty { reach(reader, last, high) }
         let ended = (spots.rects[last.id]?.maxY ?? .infinity) <= high - rem(2)
         let top = slots.first { (spots.rects[$0.id]?.maxY ?? -1) > 8 }
         let next = ended ? last.page : top?.page ?? 0
         if next != page { page = next }
     }
 
+    private func reach(_ reader: ScrollViewProxy, _ last: Slot, _ high: CGFloat) {
+        guard Date() < spots.until else {
+            spots.goal = ""
+            return
+        }
+        let top = spots.rects[spots.goal]?.minY ?? .infinity
+        let bottom = spots.rects[last.id]?.maxY ?? .infinity
+        guard top < -8 || (top > 8 && bottom > high) else { return }
+        let goal = spots.goal
+        DispatchQueue.main.async { if spots.goal == goal { reader.scrollTo(goal, anchor: .top) } }
+    }
+
     private func jump(_ reader: ScrollViewProxy, _ key: String) {
+        spots.goal = key
+        spots.until = Date(timeIntervalSinceNow: 3)
         reader.scrollTo(key, anchor: .top)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { reader.scrollTo(key, anchor: .top) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { if spots.goal == key { reader.scrollTo(key, anchor: .top) } }
     }
 
     private func aim(_ reader: ScrollViewProxy, _ slots: [Slot]) {

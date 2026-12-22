@@ -309,28 +309,28 @@ pub fn chats(ctx: &Ctx<'_>, q: &str) -> Result<Value> {
     let none = list.is_empty();
     let rows: Vec<Value> = list
         .iter()
-        .filter(|chat| {
-            q.is_empty()
-                || ["title", "preview"].iter().any(|key| {
-                    chat[key]
-                        .as_str()
-                        .unwrap_or_default()
-                        .to_lowercase()
-                        .contains(&q)
-                })
-        })
         .filter_map(|chat| {
             let bot = ctx
                 .bots
                 .iter()
                 .find(|b| Some(b.id.as_str()) == chat["bot"].as_str())?;
+            let found = [
+                chat["title"].as_str(),
+                chat["preview"].as_str(),
+                Some(bot.name.as_str()),
+            ]
+            .into_iter()
+            .flatten()
+            .any(|text| text.to_lowercase().contains(&q));
             let updated = chat["updated"].as_i64().unwrap_or_default();
-            Some(json!({
-                "id":chat["id"],"bot":ctx.bot_face(bot),"title":chat["title"],
-                "preview":chat["preview"],"updated":updated,
-                "time":view::format_relative(updated, now),"model":chat["model"],
-                "took":chat["elapsed"].as_i64().and_then(view::chat_elapsed_label)
-            }))
+            found.then(|| {
+                json!({
+                    "id":chat["id"],"bot":ctx.bot_face(bot),"title":chat["title"],
+                    "preview":chat["preview"],"updated":updated,
+                    "time":view::format_relative(updated, now),"model":chat["model"],
+                    "took":chat["elapsed"].as_i64().and_then(view::chat_elapsed_label)
+                })
+            })
         })
         .collect();
     Ok(json!({

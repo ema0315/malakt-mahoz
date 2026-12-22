@@ -14,6 +14,8 @@ data class Place(val kind: String = "home", val id: String = "", val chat: Strin
 
 fun JSONObject.place() = Place(text("kind").ifEmpty { "home" }, text("id"), text("chat"))
 
+private val pages = mapOf("タイマー" to "timer", "ポモドーロ" to "pomodoro", "ターミナル" to "terminal", "ブラウザ" to "browser", "アーティファクト" to "artifacts")
+
 class Window(place: Place = Place()) {
     val key: String = UUID.randomUUID().toString()
     var place by mutableStateOf(place)
@@ -26,6 +28,7 @@ class Window(place: Place = Place()) {
     var comment by mutableStateOf("")
     var menu by mutableStateOf(false)
     var title by mutableStateOf("")
+    var name by mutableStateOf("")
     val lists = mutableStateMapOf<String, JSONObject>()
     val picked = mutableStateListOf<String>()
     val folded = mutableStateListOf<String>()
@@ -81,11 +84,29 @@ class Window(place: Place = Place()) {
     }
 
     fun record() = json(
-        "place" to place.json(), "task" to task,
+        "name" to name, "place" to place.json(), "task" to task,
         "back" to back.map { it.json() }, "ahead" to ahead.map { it.json() }, "lists" to lists.toMap(),
     )
 
-    fun restore(record: JSONObject) = apply {
+    private fun earlier(record: JSONObject) = apply {
+        val space = record.text("workspace").ifEmpty { "all" }
+        val spot = { row: JSONObject ->
+            when (row.text("tab")) {
+                "tasks" -> Place("list", space)
+                "bots" -> Place("bot", record.text("bot"), record.text("chat"))
+                "more" -> Place(pages[row.text("page")] ?: "home")
+                else -> Place()
+            }
+        }
+        name = record.text("name")
+        place = spot(record.obj("current"))
+        back = record.rows("back").map(spot)
+        ahead = record.rows("ahead").map(spot)
+        if (record.text("query").isNotEmpty()) lists[space] = json("q" to record.text("query"))
+    }
+
+    fun restore(record: JSONObject): Window = if (record.has("current")) earlier(record) else apply {
+        name = record.text("name")
         place = record.obj("place").place()
         task = record.text("task")
         back = record.rows("back").map { it.place() }

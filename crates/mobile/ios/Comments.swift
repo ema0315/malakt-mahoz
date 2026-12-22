@@ -3,11 +3,15 @@ import SwiftUI
 struct Compose: Hashable {
     var mode = "comment"
     var thread = ""
+    var quote = ""
 
-    init(_ mode: String = "comment", _ thread: String = "") {
+    init(_ mode: String = "comment", _ thread: String = "", quote: String = "") {
         self.mode = mode
         self.thread = thread
+        self.quote = quote
     }
+
+    var plain: Bool { mode == "comment" && quote.isEmpty }
 
     func key(_ task: String) -> String { mode == "reply" ? "reply:\(thread)" : "\(mode):\(task)" }
 }
@@ -333,9 +337,9 @@ private struct ComposeBox: View {
         let id = task.selfID
         let mode = mode
         VStack(alignment: .leading, spacing: s(2)) {
-            if mode.mode != "comment" { head(mode.mode == "report") }
+            if !mode.plain { head(mode) }
             Composer(m, mode.key(id), task.rows("mentions"), id, hint: "コメントを追加", focus: focus).id(mode.key(id))
-            if mode.mode == "comment" { ForEach(task.obj("compose").strings("notes"), id: \.self) { Quiet($0) } }
+            if mode.plain { ForEach(task.obj("compose").strings("notes"), id: \.self) { Quiet($0) } }
             actions(mode)
         }
         .wide()
@@ -343,7 +347,7 @@ private struct ComposeBox: View {
         .id("compose")
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("compose")
-        .task(id: "\(mode.mode).\(mode.thread).\(window.focused)") {
+        .task(id: "\(mode.mode).\(mode.thread).\(mode.quote).\(window.focused)") {
             guard window.focused == id else { return }
             window.focused = ""
             jump("compose")
@@ -351,21 +355,23 @@ private struct ComposeBox: View {
         }
     }
 
-    private func head(_ report: Bool) -> some View {
-        HStack(spacing: s(2)) {
-            Txt(report ? "完了報告を書く" : "スレッドに返信します", bold: report).wide()
+    private func head(_ mode: Compose) -> some View {
+        let report = mode.mode == "report"
+        return HStack(spacing: s(2)) {
+            if mode.quote.isEmpty { Txt(report ? "完了報告を書く" : "スレッドに返信します", bold: report).wide() }
+            else { Quiet("「\(mode.quote)」にレビューコメントを付けます", lines: 1).wide() }
             Btn("キャンセル", fill: .ghost, size: .xs, tag: "compose-cancel") { window.compose(task.selfID, Compose(), focus: false) }
         }
     }
 
     private func actions(_ mode: Compose) -> some View {
         let report = mode.mode == "report"
-        let rows = task.obj("compose").obj(mode.mode).rows(blank ? "empty" : "text")
+        let rows = task.obj("compose").obj(mode.quote.isEmpty ? mode.mode : "reply").rows(blank ? "empty" : "text")
         return Wrap {
             if !report {
                 Btn(mode.mode == "reply" ? "返信する" : "コメントする", fill: .primary, size: .s, tag: "comment-send", enabled: !blank) { send(false, nil) }
             }
-            if mode.mode == "comment" { Btn("レビューとしてコメント", size: .s, enabled: !blank) { send(true, nil) } }
+            if mode.plain { Btn("レビューとしてコメント", size: .s, enabled: !blank) { send(true, nil) } }
             ForEach(rows, id: \.name) { action in
                 StateBtn(action.text("name"), action.obj("look"), .s, enabled: !report || !blank) { send(false, action.obj("look").selfID) }
             }
@@ -377,7 +383,8 @@ private struct ComposeBox: View {
         let mode = mode
         let key = mode.key(id)
         let reply = mode.thread.isEmpty ? nil : mode.thread
-        m.act("comment", ["id": id, "body": text, "review": review, "reply": reply, "status": status]) { done in
+        let quote = mode.quote.isEmpty ? nil : mode.quote
+        m.act("comment", ["id": id, "body": text, "review": review, "reply": reply, "status": status, "quote": quote]) { done in
             m.drafts[key] = ""
             window.compose(id, Compose(), focus: false)
             m.said(id, done)

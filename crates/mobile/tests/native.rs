@@ -2,11 +2,70 @@ use malakt_core::{prefs::NewDue, Status, Store, TaskDraft};
 use malakt_mobile::Client;
 use serde_json::{json, Value};
 
-fn send(client: &mut Client, mut request: Value) -> Value {
-    request["op"] = json!("native");
+fn call(client: &mut Client, op: &str, mut request: Value) -> Value {
+    request["op"] = json!(op);
     let value: Value = serde_json::from_str(&client.call(&request.to_string())).unwrap();
     assert!(value.get("error").is_none(), "{value}");
     value
+}
+
+fn send(client: &mut Client, request: Value) -> Value {
+    call(client, "native", request)
+}
+
+fn act(client: &mut Client, request: Value) -> Value {
+    call(client, "act", request)
+}
+
+fn view(client: &mut Client, request: Value) -> Value {
+    call(client, "screen", request)
+}
+
+fn put(client: &mut Client, kind: &str, id: &str, values: Value) {
+    for (key, value) in values.as_object().unwrap() {
+        act(
+            client,
+            json!({"act":"put","kind":kind,"id":id,"key":key,"value":value}),
+        );
+    }
+}
+
+fn make(client: &mut Client, kind: &str, workspace: Option<&str>, values: Value) -> String {
+    let made = act(
+        client,
+        json!({"act":"make","kind":kind,"workspace":workspace}),
+    );
+    let id = made["id"].as_str().unwrap().to_owned();
+    put(client, kind, &id, values);
+    id
+}
+
+fn space(client: &mut Client, name: &str, parent: Option<&str>) -> String {
+    let made = act(client, json!({"act":"new_workspace","parent":parent}));
+    let id = made["id"].as_str().unwrap().to_owned();
+    act(
+        client,
+        json!({"act":"rename_workspace","id":id,"text":name}),
+    );
+    id
+}
+
+fn listed(client: &mut Client, scope: &str) -> Vec<Value> {
+    let list = view(client, json!({"view":"list","scope":scope}));
+    list["rows"].as_array().unwrap().clone()
+}
+
+fn setting(client: &mut Client, id: &str) -> Value {
+    let pages = view(client, json!({"view":"settings"}))["pages"].clone();
+    pages
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|page| page["sections"].as_array().unwrap())
+        .flat_map(|section| section["rows"].as_array().unwrap())
+        .find(|row| row["id"] == id)
+        .unwrap()
+        .clone()
 }
 
 fn save(client: &mut Client, kind: &str, id: Option<&str>, update: Value) -> String {
@@ -29,23 +88,13 @@ fn desktop_and_native_editors_share_preferences_task_fields_and_comments() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("wq85uz");
     let mut m = Client::open(&path).unwrap();
-    let parent = save(&mut m, "workspace", None, json!({"name":"p3uckq"}));
-    let ws = save(
-        &mut m,
-        "workspace",
-        None,
-        json!({"name":"gfc6t3","parent":parent}),
-    );
-    let person = save(
-        &mut m,
-        "person",
-        None,
-        json!({"name":"w73hps","note":"4cwmb7"}),
-    );
-    save(
+    let parent = space(&mut m, "p3uckq", None);
+    let ws = space(&mut m, "gfc6t3", Some(&parent));
+    let person = make(&mut m, "person", None, json!({"name":"w73hps"}));
+    put(
         &mut m,
         "settings",
-        None,
+        "",
         json!({"theme":"dark","density":"compact","status":"in_process","due":"tomorrow","priority":"1","workspace":ws}),
     );
     let id = save(
@@ -61,17 +110,15 @@ fn desktop_and_native_editors_share_preferences_task_fields_and_comments() {
         json!({"comment":"3yh5xt","description":"vtu6by"}),
     );
     let sub = save(&mut m, "task", None, json!({"title":"1a2xyc","parent":id}));
-    let list = send(
+    let list = view(
         &mut m,
-        json!({"action":"home","workspace":parent,"query":"3yh5xt","filter":"home","order":"due"}),
+        json!({"view":"list","scope":parent,"open":[ws],"tab":"others","q":"3yh5xt"}),
     );
-    assert_eq!(list["tasks"][0]["id"], id);
+    let found = list["rows"].as_array().unwrap();
+    assert!(found.iter().any(|row| row["id"] == id));
+    let sheet = view(&mut m, json!({"view":"task","id":id}));
+    assert!(sheet.to_string().contains("3yh5xt"));
     let form = send(&mut m, json!({"action":"edit","kind":"task","id":id}));
-    assert!(form["notes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|n| n.as_str().unwrap().contains("3yh5xt")));
     drop(m);
     let mut pc = Store::open(&path).unwrap();
     assert_eq!(pc.task_prefs().unwrap().due, NewDue::Tomorrow);
@@ -93,9 +140,9 @@ fn desktop_and_native_editors_share_preferences_task_fields_and_comments() {
     let stale = json!({"op":"native","action":"save","kind":"task","id":id,"original":form["values"],"values":form["values"]});
     assert!(m.call(&stale.to_string()).contains("開き直し"));
     assert_eq!(pc.task(&id).unwrap().title, "4hk9se");
-    let home = send(&mut m, json!({"action":"home","order":"priority"}));
-    assert_eq!(home["density"], "compact");
-    assert_eq!(home["theme"], "dark");
+    let look = view(&mut m, json!({"view":"look"}));
+    assert_eq!(look["rows"], 0.75);
+    assert_eq!(look["theme"], "dark");
 }
 
 #[test]
@@ -103,19 +150,33 @@ fn bot_memory_and_clocks_survive_reopening_the_profile() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("7tzj2b");
     let mut m = Client::open(&path).unwrap();
-    let id = save(
+    let id = make(
         &mut m,
         "bot",
         None,
         json!({"name":"v53adk","instructions":"ta5eyh"}),
     );
-    save(
+    act(
         &mut m,
-        "bot",
-        Some(&id),
-        json!({"memory":"bs6v9m","color":"teal"}),
+        json!({"act":"bot_icon","id":id,"icon":null,"color":"teal"}),
     );
-    save(&mut m, "focus", None, json!({"work":"40","short":"6"}));
+    Store::open(&path)
+        .unwrap()
+        .update_ai_bot(
+            &id,
+            &malakt_core::bots::BotPatch {
+                memory: Some("bs6v9m\nk4t7qz".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    act(&mut m, json!({"act":"forget","id":id,"fact":"k4t7qz"}));
+    put(&mut m, "focus", "", json!({"work":40,"short_break":6}));
+    let shown = send(&mut m, json!({"action":"edit","kind":"focus"}));
+    assert_eq!(
+        (&shown["values"]["work"], &shown["values"]["short"]),
+        (&json!("40"), &json!("6"))
+    );
     let task = save(&mut m, "task", None, json!({"title":"t5ac9y"}));
     let clock = send(
         &mut m,
@@ -160,7 +221,7 @@ fn bot_memory_and_clocks_survive_reopening_the_profile() {
     );
     assert_eq!(selected["face"], "hourglass");
     assert_eq!(selected["focusFace"], "tomato");
-    send(&mut m, json!({"action":"read_notices"}));
+    act(&mut m, json!({"act":"read_notices"}));
     drop(m);
     let pc = Store::open(path).unwrap();
     assert_eq!(pc.ai_bot(&id).unwrap().memory, "bs6v9m");
@@ -179,9 +240,9 @@ fn an_archive_carries_a_task_and_its_files_to_a_separate_profile() {
         &mut client,
         json!({"action":"attach","id":task,"path":file}),
     );
-    send(
+    act(
         &mut client,
-        json!({"action":"toggle","id":task,"status":"needs_action"}),
+        json!({"act":"status","id":task,"status":"completed"}),
     );
     let archive = dir.path().join("9pct3f.zip");
     send(&mut client, json!({"action":"export","path":archive}));
@@ -189,10 +250,11 @@ fn an_archive_carries_a_task_and_its_files_to_a_separate_profile() {
     send(&mut other, json!({"action":"import","path":archive}));
     let data = send(&mut other, json!({"action":"edit","kind":"task","id":task}));
     assert_eq!(data["values"]["status"], "completed");
+    let sheet = view(&mut other, json!({"view":"task","id":task}));
     let copy = dir.path().join("hmf4j8");
     send(
         &mut other,
-        json!({"action":"copy_file","id":data["files"][0]["id"],"path":copy}),
+        json!({"action":"copy_file","id":sheet["files"][0]["id"],"path":copy}),
     );
     assert_eq!(std::fs::read(copy).unwrap(), b"k6rc95");
 }
@@ -202,45 +264,42 @@ fn shared_workspace_defaults_roles_due_notifications_and_stats_are_persistent() 
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("ru73f2");
     let mut m = Client::open(&path).unwrap();
-    let space = save(&mut m, "workspace", None, json!({"name":"ph8qmb"}));
-    let user = save(&mut m, "person", None, json!({"name":"p58rye"}));
-    save(
+    let space = space(&mut m, "ph8qmb", None);
+    let user = make(&mut m, "person", None, json!({"name":"p58rye"}));
+    put(
         &mut m,
         "settings",
-        None,
+        "",
         json!({"timed":"5,10","days":"1,2","hour":"10","week":"monday","period":"all","basis":"created>completed","all_done":"false"}),
     );
-    save(
+    act(
         &mut m,
-        "workspace",
-        Some(&space),
-        json!({"people":user,"priority":"5","labels":"y8txq6","description":"m54stq","due":"3","time":"11:25","basis":"assigned>completed"}),
+        json!({"act":"save_space","id":space,"date":"","people":[user],"links":[],"due":"relative","days":"3","fixed":"","time":"11:25","priority":5,"labels":"y8txq6","description":"m54stq"}),
     );
-    let req = json!({"action":"edit","kind":"task","workspace":space});
-    let mut form = send(&mut m, req);
-    assert_eq!(form["values"]["people"], user);
-    assert_eq!(form["values"]["description"], "m54stq");
-    assert_eq!(form["values"]["priority"], "5");
-    let original = form["values"].clone();
-    form["values"]["title"] = json!("w8jv94");
-    let id = send(
+    act(
         &mut m,
-        json!({"action":"save","kind":"task","values":form["values"],"original":original}),
+        json!({"act":"workspace_basis","id":space,"value":"assigned>completed"}),
+    );
+    let id = act(
+        &mut m,
+        json!({"act":"add_task","scope":space,"title":"w8jv94"}),
     )["id"]
         .as_str()
         .unwrap()
         .to_owned();
+    let form = send(&mut m, json!({"action":"edit","kind":"task","id":id}));
+    assert_eq!(form["values"]["title"], "w8jv94");
+    assert_eq!(form["values"]["people"], user);
+    assert_eq!(form["values"]["description"], "m54stq");
+    assert_eq!(form["values"]["priority"], "5");
     save(
         &mut m,
         "task",
         Some(&id),
         json!({format!("roles_{user}"):"A,C",format!("done_{user}"):"true","basis":"created>self_done"}),
     );
-    let report = send(
-        &mut m,
-        json!({"action":"edit","kind":"stats","workspace":space}),
-    );
-    assert_eq!(report["notes"].as_array().unwrap().len(), 4);
+    let report = view(&mut m, json!({"view":"stats","scope":space}));
+    assert_eq!(report["title"], "「ph8qmb」の統計");
     drop(m);
     let pc = Store::open(path).unwrap();
     assert_eq!(pc.stats_prefs().unwrap().week.key(), "monday");
@@ -300,40 +359,37 @@ fn scheduled_templates_and_bot_rules_round_trip_in_their_workspace() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("c4z7t6");
     let mut m = Client::open(&path).unwrap();
-    let ws = save(&mut m, "workspace", None, json!({"name":"7qye8f"}));
-    let bot = save(&mut m, "bot", None, json!({"name":"9bca2z"}));
-    let schedule = save(
+    let ws = space(&mut m, "7qye8f", None);
+    let bot = make(&mut m, "bot", None, json!({"name":"9bca2z"}));
+    let schedule = make(
         &mut m,
         "schedule",
-        None,
-        json!({"title":"8cg5dy","workspace":ws,"due_days":"2","subtasks":"vrq78u","description":"m5k2rw"}),
+        Some(&ws),
+        json!({"name":"8cg5dy","due_days":2,"subtasks":"vrq78u","description":"m5k2rw"}),
     );
-    let routine = save(
+    let routine = make(
         &mut m,
         "routine",
-        None,
-        json!({"bot":bot,"name":"4bh7sr","workspace":ws,"prompt":"br35kj"}),
+        Some(&ws),
+        json!({"bot":bot,"name":"4bh7sr","prompt":"br35kj"}),
     );
-    let rule = save(
+    let rule = make(
         &mut m,
         "rule",
-        None,
-        json!({"body":"pt9y5c","name":"r8ktg3","workspace":ws,"apply":"chat"}),
+        Some(&ws),
+        json!({"body":"pt9y5c","name":"r8ktg3","apply":"chat"}),
     );
-    let initial = send(&mut m, json!({"action":"home"}));
     for (kind, id) in [
         ("rule", &rule),
         ("routine", &routine),
         ("schedule", &schedule),
     ] {
-        assert!(initial[kind]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|v| v["id"] == *id));
-        let form = send(&mut m, json!({"action":"edit","kind":kind,"id":id}));
-        assert_eq!(form["values"]["enabled"], "false");
-        save(&mut m, kind, Some(id), json!({"enabled":"true"}));
+        put(&mut m, kind, id, json!({"enabled":false}));
+        let shown = view(&mut m, json!({"view":"auto","kind":kind,"workspace":ws}));
+        let rows = shown["rows"].as_array().unwrap();
+        let row = rows.iter().find(|row| row["id"] == *id).unwrap();
+        assert_eq!(row["enabled"], false);
+        put(&mut m, kind, id, json!({"enabled":true}));
     }
     let zip = root.path().join("3jt9ew.zip");
     send(&mut m, json!({"action":"export","path":zip}));
@@ -360,14 +416,12 @@ fn mobile_creation_inherits_links_and_later_edits_keep_the_same_task() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("drz75s");
     let mut m = Client::open(&path).unwrap();
-    let primary = save(&mut m, "workspace", None, json!({"name":"se2d8x"}));
-    let secondary = save(&mut m, "workspace", None, json!({"name":"4e5ump"}));
-    let another = save(&mut m, "workspace", None, json!({"name":"enq6bx"}));
-    save(
+    let primary = space(&mut m, "se2d8x", None);
+    let secondary = space(&mut m, "4e5ump", None);
+    let another = space(&mut m, "enq6bx", None);
+    act(
         &mut m,
-        "workspace",
-        Some(&primary),
-        json!({"links":secondary}),
+        json!({"act":"save_space","id":primary,"date":"","people":[],"links":[secondary],"due":"none","days":"","fixed":"","time":"","priority":null,"labels":"","description":""}),
     );
     let id = save(
         &mut m,
@@ -376,8 +430,7 @@ fn mobile_creation_inherits_links_and_later_edits_keep_the_same_task() {
         json!({"title":"mc85dk","workspace":primary}),
     );
     for ws in [&primary, &secondary] {
-        let home = send(&mut m, json!({"action":"home","workspace":ws}));
-        assert_eq!(home["tasks"][0]["id"], id);
+        assert_eq!(listed(&mut m, ws)[0]["id"], id);
     }
     save(&mut m, "task", Some(&id), json!({"description":"4hqyz9"}));
     assert_eq!(
@@ -398,11 +451,18 @@ fn new_profiles_assign_the_same_self_after_reopening() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("mx5v89");
     let mut m = Client::open(&path).unwrap();
-    let form = send(&mut m, json!({"action":"edit","kind":"task"}));
-    let id = save(&mut m, "task", None, json!({"title":"4yfh2k"}));
+    let people = |m: &mut Client| {
+        let people = json!({"op":"screen","view":"people"}).to_string();
+        serde_json::from_str::<Value>(&m.call(&people)).unwrap()["rows"].clone()
+    };
+    let first = people(&mut m);
+    assert_eq!(first.as_array().unwrap().len(), 1);
+    let task = json!({"op":"act","act":"add_task","title":"4yfh2k"}).to_string();
+    let task: Value = serde_json::from_str(&m.call(&task)).unwrap();
     drop(m);
     let mut m = Client::open(&path).unwrap();
-    send(&mut m, json!({"action":"home"}));
+    m.call(&json!({"op":"act","act":"sweep"}).to_string());
+    assert_eq!(people(&mut m), first);
     let s = Store::open(path).unwrap();
     let me = s
         .people()
@@ -411,8 +471,8 @@ fn new_profiles_assign_the_same_self_after_reopening() {
         .filter(|p| p.is_self)
         .collect::<Vec<_>>();
     assert_eq!(me.len(), 1);
-    assert_eq!(form["values"]["people"], me[0].id);
-    assert_eq!(s.task(&id).unwrap().assignee_ids, [me[0].id.clone()]);
+    let task = s.task(task["id"].as_str().unwrap()).unwrap();
+    assert_eq!(task.assignee_ids, [me[0].id.clone()]);
 }
 
 #[test]
@@ -530,8 +590,8 @@ fn edit_preview_compose_restore_and_export_artifacts_offline() {
         &mut m,
         json!({"action":"bundle","id":parent,"path":zip,"stamp":form["values"]["stamp"]}),
     );
-    let home = send(&mut m, json!({"action":"home"}));
-    assert_eq!(home["artifact"].as_array().unwrap().len(), 2);
+    let made = view(&mut m, json!({"view":"artifacts"}));
+    assert_eq!(made["rows"].as_array().unwrap().len(), 2);
     let archive = root.path().join("hz2c6t.zip");
     send(&mut m, json!({"action":"export","path":archive}));
     let mut other = Client::open(root.path().join("r8kf73")).unwrap();
@@ -561,8 +621,8 @@ fn edit_preview_compose_restore_and_export_artifacts_offline() {
 fn moving_to_unfiled_requires_explicitly_removing_all_secondary_workspaces() {
     let root = tempfile::tempdir().unwrap();
     let mut m = Client::open(root.path().join("m5tj2k")).unwrap();
-    let primary = save(&mut m, "workspace", None, json!({"name":"c86bf2"}));
-    let link = save(&mut m, "workspace", None, json!({"name":"b3td7n"}));
+    let primary = space(&mut m, "c86bf2", None);
+    let link = space(&mut m, "b3td7n", None);
     let id = save(
         &mut m,
         "task",
@@ -587,15 +647,9 @@ fn moving_to_unfiled_requires_explicitly_removing_all_secondary_workspaces() {
         json!({"workspace":"","links":""}),
     );
     for ws in [primary, link] {
-        assert_eq!(
-            send(&mut m, json!({"action":"home","workspace":ws}))["tasks"],
-            json!([])
-        );
+        assert!(listed(&mut m, &ws).is_empty());
     }
-    assert_eq!(
-        send(&mut m, json!({"action":"home","workspace":"unfiled"}))["tasks"][0]["id"],
-        id
-    );
+    assert_eq!(listed(&mut m, "unfiled")[0]["id"], id);
 }
 
 #[test]
@@ -603,67 +657,46 @@ fn settings_pages_themes_and_bot_styles_follow_the_open_profile() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("w96h4c");
     let mut client = Client::open(&path).unwrap();
-    let request = json!({"action":"edit","kind":"settings"});
-    let first = send(&mut client, request.clone());
+    let request = json!({"view":"settings"});
+    let first = view(&mut client, request.clone());
     assert_eq!(first["pages"].as_array().unwrap().len(), 11);
-    assert_eq!(send(&mut client, request.clone()), first);
-    let fields = first["fields"].as_array().unwrap();
-    let field = |id: &str| fields.iter().find(|f| f["id"] == id).unwrap();
+    assert_eq!(view(&mut client, request.clone()), first);
     for (index, id) in ["Accent", "Light", "Dark"].into_iter().enumerate() {
-        assert_eq!(field(id)["input"], "color");
-        for scene in field("Scene")["choices"].as_array().unwrap().iter().skip(1) {
-            let name = scene["id"].as_str().unwrap();
+        let row = setting(&mut client, id);
+        for name in ["sky", "forest", "dusk"] {
             let color = malakt_core::appearance::scene_colors(name).unwrap()[index];
-            assert!(field(id)["choices"]
+            assert!(row["choices"]
                 .as_array()
                 .unwrap()
                 .iter()
                 .any(|v| v["id"] == name && v["name"] == color));
         }
     }
-    for (id, kind) in [
-        ("Font", "font"),
-        ("MonoFont", "font"),
-        ("AiCoordinator", "model"),
-        ("AiWatchMinutes", "number"),
-    ] {
-        assert_eq!(field(id)["input"], kind);
+    let chosen = |client: &mut Client| {
+        let themes = setting(client, "Themes")["choices"].clone();
+        let on = |theme: &&Value| theme["on"] == true;
+        let theme = themes.as_array().unwrap().iter().find(on).cloned();
+        theme.unwrap()["id"].clone()
+    };
+    let themes = setting(&mut client, "Themes")["choices"].clone();
+    for theme in themes.as_array().unwrap() {
+        put(&mut client, "settings", "", json!({"preset":theme["id"]}));
+        assert_eq!(chosen(&mut client), theme["id"]);
     }
-    let themes = first["fields"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|f| f["id"] == "preset")
-        .unwrap()["choices"]
-        .as_array()
-        .unwrap();
-    for preset in themes {
-        let mut updates = preset["values"].clone();
-        updates.as_object_mut().unwrap().retain(|_, v| !v.is_null());
-        updates["preset"] = preset["id"].clone();
-        save(&mut client, "settings", None, updates);
-        let view = send(&mut client, json!({"action":"home"}));
-        assert_eq!(view["appearance"]["id"], preset["id"]);
-    }
-    let bot = save(
+    let bot = make(
         &mut client,
         "bot",
         None,
-        json!({"name":"d3gt4f","instructions":"q6h8fa"}),
+        json!({"name":"d3gt4f","instructions":"q6h8fa","background":"fade:#112233,#abcdef sparkle","bubbles":"bot:#123456,#ffffff me:#eef1fe,#334455","checkIn":"09:05","model":"j4gq1i"}),
     );
-    save(
-        &mut client,
-        "bot",
-        Some(&bot),
-        json!({"background":"fade:#112233,#abcdef sparkle","bubbles":"bot:#123456,#ffffff me:#eef1fe,#334455","motion":"bounce","checkIn":"9:5","daily":"true","botModel":"j4gq1i"}),
-    );
-    save(
+    act(&mut client, json!({"act":"main_bot","id":bot}));
+    put(
         &mut client,
         "settings",
-        None,
-        json!({"main":bot,"AiArrange":"true","AiTrack":"true","TextZoom":"125","TaskRemember":"false","WorkspaceAiIcon":"false","DoneOn":"true","AutoLock":"5","LockedNotices":"hidden"}),
+        "",
+        json!({"AiArrange":"true","AiTrack":"true","TextZoom":"125","TaskRemember":"false","WorkspaceAiIcon":"false","DoneOn":"true","AutoLock":"5","LockedNotices":"hidden"}),
     );
-    let old = send(&mut client, request.clone());
+    let old = view(&mut client, request.clone());
     drop(client);
     let mut pc = Store::open(&path).unwrap();
     assert_eq!(pc.main_ai_bot().unwrap().id, bot);
@@ -671,51 +704,40 @@ fn settings_pages_themes_and_bot_styles_follow_the_open_profile() {
     assert!(!pc.task_prefs().unwrap().remember_quick);
     assert!(pc.done_notices().unwrap().enabled);
     let mut reopened = Client::open(&path).unwrap();
-    assert_eq!(send(&mut reopened, request.clone()), old);
-    let chat = send(&mut reopened, json!({"action":"conversation","bot":bot}));
-    let layers = chat["look"]["layers"].as_array().unwrap();
+    assert_eq!(view(&mut reopened, request), old);
+    let talk = view(&mut reopened, json!({"view":"talk","bot":bot}));
+    let layers = talk["look"]["layers"].as_array().unwrap();
     assert_eq!(layers[0]["colors"][0], "#112233");
     assert_eq!(layers.len(), 2);
     assert_eq!(layers[1]["kind"], "sparkle");
-    let talk: Value = serde_json::from_str(
-        &reopened.call(&json!({"op":"screen","view":"talk","bot":bot}).to_string()),
-    )
-    .unwrap();
     assert_eq!(talk["bubbles"]["light"]["bot"]["fill"], "#123456ff");
-    let edited = send(
-        &mut reopened,
-        json!({"action":"edit","kind":"bot","id":bot}),
-    );
-    assert_eq!(edited["values"]["checkIn"], "09:05");
-    assert_eq!(edited["values"]["daily"], "true");
-    assert_eq!(edited["values"]["botModel"], "j4gq1i");
-    save(&mut reopened, "bot", Some(&bot), json!({"checkIn":""}));
-    let stopped = send(
-        &mut reopened,
-        json!({"action":"edit","kind":"bot","id":bot}),
-    );
-    assert_eq!(stopped["values"]["daily"], "false");
+    assert_eq!(talk["botModel"], "j4gq1i");
+    let daily = format!("mobile.daily.{bot}");
+    let check_in = |pc: &Store| pc.ai_bot(&bot).unwrap().check_in;
+    assert_eq!(check_in(&pc).as_deref(), Some("09:05"));
+    assert_eq!(pc.setting(&daily).unwrap().as_deref(), Some("1"));
+    put(&mut reopened, "bot", &bot, json!({"checkIn":null}));
+    assert_eq!(check_in(&pc), None);
+    assert_eq!(pc.setting(&daily).unwrap(), None);
     pc.set_setting("color.accent", Some("#356781")).unwrap();
-    let stale=reopened.call(&json!({"op":"native","action":"save","kind":"settings","original":old["values"],"values":old["values"]}).to_string());
-    assert!(stale.contains("別の場所で変更されました"));
+    put(&mut reopened, "settings", "", json!({"TextZoom":"110"}));
     assert_eq!(
         pc.setting("color.accent").unwrap().as_deref(),
         Some("#356781")
     );
     let mut second = Client::open(dir.path().join("p4k1vm")).unwrap();
-    let home = send(&mut second, json!({"action":"home"}));
-    assert_eq!(home["appearance"]["id"], "standard");
-    assert_eq!(home["arrange"], false);
+    assert_eq!(chosen(&mut second), "standard");
+    assert_eq!(view(&mut second, json!({"view":"base"}))["arrange"], false);
 }
 
 #[test]
 fn device_notifications_follow_the_profile_and_respect_title_privacy() {
     let dir = tempfile::tempdir().unwrap();
     let mut m = Client::open(dir.path().join("z3un9v")).unwrap();
-    save(
+    put(
         &mut m,
         "settings",
-        None,
+        "",
         json!({"days":"0,1","hour":"11","LockedNotices":"hidden"}),
     );
     let due = malakt_core::view::add_days(&malakt_core::view::today(), 4);
@@ -723,7 +745,7 @@ fn device_notifications_follow_the_profile_and_respect_title_privacy() {
     let plan = send(&mut m, json!({"action":"alerts"}));
     assert_eq!(plan["alerts"].as_array().unwrap().len(), 2);
     assert!(!plan.to_string().contains("ov2n7j"));
-    save(&mut m, "settings", None, json!({"LockedNotices":"title"}));
+    put(&mut m, "settings", "", json!({"LockedNotices":"title"}));
     assert_eq!(
         send(&mut m, json!({"action":"alerts"}))["alerts"][0]["title"],
         "ov2n7j"
@@ -740,31 +762,25 @@ fn named_colors_can_be_saved_and_reapplied_after_reopening() {
     let d = tempfile::tempdir().unwrap();
     let path = d.path().join("mngyr4");
     let mut m = Client::open(&path).unwrap();
-    save(
-        &mut m,
-        "settings",
-        None,
-        json!({"presetName":"mb2wn8","Accent":"#127369","theme":"dark","AiEffort":"xhigh"}),
-    );
-    save(
-        &mut m,
-        "settings",
-        None,
-        json!({"Accent":"#997799","theme":"light"}),
-    );
+    for (key, value) in [
+        ("Accent", "#127369"),
+        ("theme", "dark"),
+        ("AiEffort", "xhigh"),
+        ("presetName", "mb2wn8"),
+        ("Accent", "#997799"),
+        ("theme", "light"),
+    ] {
+        put(&mut m, "settings", "", json!({key:value}));
+    }
     drop(m);
     let mut m = Client::open(&path).unwrap();
-    let settings = send(&mut m, json!({"action":"edit","kind":"settings"}));
-    assert_eq!(settings["values"]["AiEffort"], "xhigh");
-    let options = &settings["pages"][0]["sections"][0]["rows"][0]["choices"];
-    let preset = options.as_array().unwrap().last().unwrap();
+    assert_eq!(setting(&mut m, "AiEffort")["value"], "xhigh");
+    let themes = setting(&mut m, "Themes");
+    let preset = themes["choices"].as_array().unwrap().last().unwrap();
     assert_eq!(preset["name"], "mb2wn8");
-    let mut changes = preset["values"].clone();
-    changes["preset"] = preset["id"].clone();
-    save(&mut m, "settings", None, changes);
-    let result = send(&mut m, json!({"action":"home"}));
-    assert_eq!(result["theme"], "dark");
-    assert_eq!(result["appearance"]["accent"], "#127369");
+    put(&mut m, "settings", "", json!({"preset":preset["id"]}));
+    assert_eq!(view(&mut m, json!({"view":"look"}))["theme"], "dark");
+    assert_eq!(setting(&mut m, "Accent")["value"], "#127369");
 }
 
 #[test]
@@ -773,7 +789,7 @@ fn caldav_accounts_link_workspaces_without_exporting_credentials() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("y4g5wq");
     let mut m = Client::open(&path).unwrap();
-    let ws = save(&mut m, "workspace", None, json!({"name":"6g84t4"}));
+    let ws = space(&mut m, "6g84t4", None);
     let mut db = Store::open(&path).unwrap();
     let a = db
         .add_caldav_account(
@@ -821,7 +837,7 @@ fn caldav_accounts_link_workspaces_without_exporting_credentials() {
 fn installed_wasm_reads_real_mobile_tasks_and_runs_all_four_exports() {
     let dir = tempfile::tempdir().unwrap();
     let mut m = Client::open(dir.path().join("z6tr3s")).unwrap();
-    let ws = save(&mut m, "workspace", None, json!({"name":"g5v42w"}));
+    let ws = space(&mut m, "g5v42w", None);
     let id = save(
         &mut m,
         "task",
@@ -856,20 +872,20 @@ fn installed_wasm_reads_real_mobile_tasks_and_runs_all_four_exports() {
 fn external_notifications_respect_filters_and_only_prepare_a_draft() {
     let dir = tempfile::tempdir().unwrap();
     let mut m = Client::open(dir.path().join("w7a4ss")).unwrap();
-    let id = save(
+    let id = make(
         &mut m,
         "catch",
         None,
-        json!({"name":"cm58rr","app":"c77xj9","text":"d4v4w5","skip":"s8qk4r","enabled":"true","prompt":"g6k2he"}),
+        json!({"name":"cm58rr","app":"c77xj9","text":"d4v4w5","skip":"s8qk4r","enabled":true,"prompt":"g6k2he"}),
     );
     let capture = json!({"action":"incoming","command":"capture","values":{"source":"browser","app":"c77xj9","title":"d4v4w5","body":"p34p7s"}});
     assert_eq!(send(&mut m, capture.clone())["changed"], false);
-    save(&mut m, "settings", None, json!({"AiCatchBrowser":"true"}));
+    put(&mut m, "settings", "", json!({"AiCatchBrowser":"true"}));
     let mut excluded = capture.clone();
     excluded["values"]["body"] = json!("s8qk4r");
     assert_eq!(send(&mut m, excluded)["changed"], false);
     assert_eq!(send(&mut m, capture.clone())["changed"], true);
-    let again = send(&mut m, capture);
+    let again = send(&mut m, capture.clone());
     assert_eq!(again["changed"], false);
     let key = &again["items"][0]["id"];
     let draft = send(
@@ -887,40 +903,29 @@ fn external_notifications_respect_filters_and_only_prepare_a_draft() {
         let got = send(&mut m, item);
         assert_eq!(got["items"].as_array().unwrap().len(), n);
     }
-    send(
-        &mut m,
-        json!({"action":"incoming","command":"remove","values":{"id":id}}),
-    );
+    act(&mut m, json!({"act":"drop","kind":"catch","id":id}));
+    assert_eq!(send(&mut m, capture)["changed"], false);
 }
 
 #[test]
-fn removal_checks_the_shown_version_before_deleting_a_person() {
+fn a_removed_person_leaves_the_list_of_people() {
     let dir = tempfile::tempdir().unwrap();
     let mut m = Client::open(dir.path().join("vm2duz")).unwrap();
-    let id = save(&mut m, "person", None, json!({"name":"vp9d2x"}));
-    let edit = json!({"action":"edit","kind":"person","id":id});
-    let first = send(&mut m, edit.clone());
-    save(&mut m, "person", Some(&id), json!({"note":"d7uc7h"}));
-    let mut delete =
-        json!({"op":"native","action":"delete","kind":"person","id":id,"original":first["values"]});
-    assert!(m.call(&delete.to_string()).contains("error"));
-    delete["original"] = send(&mut m, edit)["values"].clone();
-    assert_eq!(send(&mut m, delete)["removed"], id);
-    assert!(send(&mut m, json!({"action":"home"}))["people"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .all(|v| v["id"] != id));
+    let id = make(&mut m, "person", None, json!({"name":"vp9d2x"}));
+    let listed = |m: &mut Client| {
+        let people = view(m, json!({"view":"people"}));
+        people["rows"].to_string().contains("vp9d2x")
+    };
+    assert!(listed(&mut m));
+    act(&mut m, json!({"act":"drop","kind":"person","id":id}));
+    assert!(!listed(&mut m));
 }
 
 #[test]
 fn settings_actions_have_a_destination_in_both_clients() {
     let dir = tempfile::tempdir().unwrap();
     let mut m = Client::open(dir.path().join("mp85qm")).unwrap();
-    let edit = send(&mut m, json!({"action":"edit","kind":"settings"}));
-    let shown: Value =
-        serde_json::from_str(&m.call(&json!({"op":"screen","view":"settings"}).to_string()))
-            .unwrap();
+    let shown = view(&mut m, json!({"view":"settings"}));
     let clients = [
         include_str!("../ios/Settings.swift"),
         include_str!("../android/src/main/kotlin/app/malakt/mobile/Settings.kt"),
@@ -937,8 +942,8 @@ fn settings_actions_have_a_destination_in_both_clients() {
                 for client in clients {
                     assert!(client.contains(&format!("\"{look}\"")), "{id}: {look}");
                 }
-                if let Some(field) = row["field"].as_str() {
-                    assert!(edit["values"].get(field).is_some(), "{id}");
+                if row["field"].is_string() {
+                    assert!(row["value"].is_string(), "{id}");
                 }
             }
         }
@@ -949,24 +954,17 @@ fn settings_actions_have_a_destination_in_both_clients() {
 fn removing_a_workspace_and_its_local_tasks_is_atomic() {
     let dir = tempfile::tempdir().unwrap();
     let mut client = Client::open(dir.path().join("en3tk6")).unwrap();
-    let ws = save(&mut client, "workspace", None, json!({"name":"pf76qy"}));
+    let ws = space(&mut client, "pf76qy", None);
     save(
         &mut client,
         "task",
         None,
         json!({"title":"ky88r2","workspace":ws}),
     );
-    let shown = send(
-        &mut client,
-        json!({"action":"edit","kind":"workspace","id":ws}),
-    );
-    send(
-        &mut client,
-        json!({"action":"delete","kind":"workspace","id":ws,"original":shown["values"]}),
-    );
-    let home = send(&mut client, json!({"action":"home"}));
-    assert_eq!(home["workspaces"], json!([]));
-    assert_eq!(home["tasks"], json!([]));
+    act(&mut client, json!({"act":"delete_workspace","id":ws}));
+    let shell = view(&mut client, json!({"view":"shell"}));
+    assert_eq!(shell["workspaces"], json!([]));
+    assert!(listed(&mut client, "all").is_empty());
 }
 
 #[test]
@@ -974,7 +972,7 @@ fn desktop_services_are_selectable_and_file_intake_reuses_existing_tasks() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("w5p6zy");
     let mut m = Client::open(&db).unwrap();
-    let ws = save(&mut m, "workspace", None, json!({"name":"bxza5w"}));
+    let ws = space(&mut m, "bxza5w", None);
     let list = send(&mut m, json!({"action":"caldav","command":"list"}));
     let services = list["services"].as_array().unwrap();
     for kind in malakt_caldav::service::Kind::SERVICES {
@@ -1071,6 +1069,34 @@ fn wasi_programs_keep_arguments_pipes_and_profiles_separate() {
 }
 
 #[test]
+fn a_command_shows_everything_it_printed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("q7xk2m.wasm");
+    let bytes = wat::parse_str(
+        r#"(module
+        (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32)(result i32)))
+        (memory (export "memory") 1)
+        (func (export "_start") (local $n i32)
+            (memory.fill (i32.const 64) (i32.const 97) (i32.const 50000))
+            (i32.store (i32.const 0) (i32.const 64))
+            (i32.store (i32.const 4) (i32.const 50000))
+            (loop $again
+                (drop (call $write (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 24)))
+                (local.set $n (i32.add (local.get $n) (i32.const 1)))
+                (br_if $again (i32.lt_u (local.get $n) (i32.const 6))))))"#,
+    )
+    .unwrap();
+    std::fs::write(&path, bytes).unwrap();
+    let mut client = Client::open(dir.path().join("t4hz9w.sqlite3")).unwrap();
+    send(
+        &mut client,
+        json!({"action":"program","command":"install","name":"q7xk2m","path":path}),
+    );
+    let reply = send(&mut client, json!({"action":"console","line":"run q7xk2m"}));
+    assert_eq!(reply["output"], "a".repeat(300_000));
+}
+
+#[test]
 fn enabled_plugin_follows_the_profile_and_shows_its_own_columns_fields_commands_and_tools() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("v3m6fb.sqlite3");
@@ -1087,8 +1113,8 @@ fn enabled_plugin_follows_the_profile_and_shows_its_own_columns_fields_commands_
         .unwrap();
     drop(store);
     let mut client = Client::open(&path).unwrap();
-    let edit = json!({"action":"edit","kind":"task","id":task.id});
-    assert_eq!(send(&mut client, edit.clone())["plugins"], json!([]));
+    let sheet = json!({"view":"task","id":task.id});
+    assert_eq!(view(&mut client, sheet.clone())["plugins"], json!([]));
     let v = json!({"id":"bundled"});
     send(
         &mut client,
@@ -1096,14 +1122,15 @@ fn enabled_plugin_follows_the_profile_and_shows_its_own_columns_fields_commands_
     );
     drop(client);
     let mut client = Client::open(&path).unwrap();
-    let detail = send(&mut client, edit.clone());
+    let detail = view(&mut client, sheet.clone());
     assert_eq!(detail["plugins"][0]["actions"][0]["id"], "copy");
     assert!(detail["plugins"][0]["fields"][0]["markdown"]
         .as_str()
         .unwrap()
         .contains("0 / 1"));
-    let home = send(&mut client, json!({"action":"home"}));
-    assert!(home["tasks"].to_string().contains("0/1"));
+    assert!(json!(listed(&mut client, "all"))
+        .to_string()
+        .contains("0/1"));
     let tools = send(&mut client, json!({"action":"console","line":"tools"}));
     assert!(tools["output"]
         .as_str()
@@ -1121,7 +1148,7 @@ fn enabled_plugin_follows_the_profile_and_shows_its_own_columns_fields_commands_
         &mut client,
         json!({"action":"plugin","command":"disable","values":v}),
     );
-    assert_eq!(send(&mut client, edit)["plugins"], json!([]));
+    assert_eq!(view(&mut client, sheet)["plugins"], json!([]));
 }
 
 #[test]
@@ -1151,12 +1178,8 @@ fn periodic_jobs_create_due_tasks_once_across_restarts() {
     drop(m);
     let mut m = Client::open(&path).unwrap();
     assert_eq!(send(&mut m, tick)["changed"], false);
-    let list = send(&mut m, json!({"action":"home"}));
-    assert!(list["tasks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|t| t["title"] == "qv5k2r"));
+    let made = |t: &Value| t["title"] == "qv5k2r";
+    assert_eq!(listed(&mut m, "all").iter().filter(|t| made(t)).count(), 1);
 }
 
 #[test]
@@ -1167,14 +1190,37 @@ fn mobile_task_and_schedule_files_use_separate_parents_and_round_trip() {
     std::fs::write(&source, "吾輩は猫である。").unwrap();
     for kind in ["schedule", "task"] {
         let schedule = kind == "schedule";
-        let parent = save(&mut client, kind, None, json!({"title":"名前はまだ無い。"}));
+        let parent = if schedule {
+            make(&mut client, kind, None, json!({"name":"名前はまだ無い。"}))
+        } else {
+            save(&mut client, kind, None, json!({"title":"名前はまだ無い。"}))
+        };
+        let files = |client: &mut Client| -> Vec<(String, String)> {
+            let (rows, name) = if schedule {
+                let shown = view(client, json!({"view":"auto","kind":"schedule"}));
+                let fields = shown["rows"][0]["fields"].as_array().unwrap().clone();
+                let kept = fields.into_iter().find(|field| field["id"] == "files");
+                (kept.unwrap()["rows"].clone(), "text")
+            } else {
+                let sheet = view(client, json!({"view":"task","id":parent}));
+                (sheet["files"].clone(), "name")
+            };
+            let text = |row: &Value, key: &str| row[key].as_str().unwrap().to_owned();
+            rows.as_array()
+                .unwrap()
+                .iter()
+                .map(|row| (text(row, "id"), text(row, name)))
+                .collect()
+        };
         let file = send(
             &mut client,
             json!({"action":"attach","id":parent,"path":source,"schedule":schedule}),
         );
-        let edit = json!({"action":"edit","id":parent,"kind":kind});
-        let kept = send(&mut client, edit.clone())["files"][0].clone();
-        assert_eq!((&kept["id"], &kept["name"]), (&file["id"], &file["name"]));
+        let kept = files(&mut client);
+        assert_eq!(
+            (&json!(kept[0].0), &json!(kept[0].1)),
+            (&file["id"], &file["name"])
+        );
         assert_eq!(
             file["text"]
                 .as_str()
@@ -1191,10 +1237,7 @@ fn mobile_task_and_schedule_files_use_separate_parents_and_round_trip() {
         assert!(client.call(&detach.to_string()).contains("error"));
         detach["parent"] = json!(parent);
         send(&mut client, detach);
-        assert!(send(&mut client, edit)["files"]
-            .as_array()
-            .unwrap()
-            .is_empty());
+        assert!(files(&mut client).is_empty());
     }
 }
 
@@ -1240,55 +1283,42 @@ fn saved_theme_edits_preserve_the_active_palette_and_require_the_original_list()
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("g7kb3q");
     let mut m = Client::open(&path).unwrap();
+    put(&mut m, "settings", "", json!({"Accent":"#3727AA"}));
     for name in ["kr5z8q", "t2mp7j"] {
-        save(
-            &mut m,
-            "settings",
-            None,
-            json!({"presetName":name,"Accent":"#3727AA"}),
-        );
+        put(&mut m, "settings", "", json!({"presetName":name}));
     }
-    let previous = send(&mut m, json!({"action":"edit","kind":"settings"}));
-    let reject = |m: &mut Client, change: Value| {
-        let mut v = previous["values"].clone();
-        for (k, x) in change.as_object().unwrap() {
-            v[k] = x.clone();
-        }
-        let req = json!({"op":"native","action":"save","kind":"settings","original":previous["values"],"values":v});
-        let answer: Value = serde_json::from_str(&m.call(&req.to_string())).unwrap();
-        assert!(answer["error"].is_string(), "{change}");
+    let reject = |m: &mut Client, key: &str, value: &str| {
+        let request =
+            json!({"op":"act","act":"put","kind":"settings","id":"","key":key,"value":value});
+        let answer: Value = serde_json::from_str(&m.call(&request.to_string())).unwrap();
+        assert!(answer["error"].is_string(), "{key} {value}");
     };
-    reject(&mut m, json!({"rename.saved-0":" t2mp7j "}));
-    reject(&mut m, json!({"rename.saved-0":""}));
+    let first = setting(&mut m, "Themes")["choices"][0]["name"].clone();
+    reject(&mut m, "rename.saved-0", " t2mp7j ");
+    reject(&mut m, "rename.saved-0", "");
+    reject(&mut m, "rename.saved-1", first.as_str().unwrap());
     reject(
         &mut m,
-        json!({"rename.saved-1":previous["pages"][0]["sections"][0]["rows"][0]["choices"][0]["name"]}),
+        "rename.saved-0",
+        malakt_core::appearance::THEMES[0].name,
     );
-    reject(
-        &mut m,
-        json!({"rename.saved-0":malakt_core::appearance::THEMES[0].name}),
-    );
-    reject(&mut m, json!({"remove.saved-0":"t2mp7j"}));
-    reject(&mut m, json!({"remove.saved-7":"kr5z8q"}));
-    reject(&mut m, json!({"remove.saved-0":"kr5z8q","Accent":"z8y7j3"}));
-    let before = send(&mut m, json!({"action":"home"}))["appearance"].clone();
-    save(
-        &mut m,
-        "settings",
-        None,
-        json!({"remove.saved-0":"kr5z8q","rename.saved-1":" m93vjk "}),
-    );
-    reject(&mut m, json!({"remove.saved-0":"kr5z8q"}));
+    reject(&mut m, "remove.saved-0", "t2mp7j");
+    reject(&mut m, "remove.saved-7", "kr5z8q");
+    reject(&mut m, "Accent", "z8y7j3");
+    let look = json!({"view":"look"});
+    let before = view(&mut m, look.clone());
+    put(&mut m, "settings", "", json!({"rename.saved-1":" m93vjk "}));
+    put(&mut m, "settings", "", json!({"remove.saved-0":"kr5z8q"}));
+    reject(&mut m, "remove.saved-0", "kr5z8q");
     drop(m);
     let mut m = Client::open(&path).unwrap();
-    let updated = send(&mut m, json!({"action":"edit","kind":"settings"}));
-    let list: Vec<Value> =
-        serde_json::from_str(updated["values"]["savedThemes"].as_str().unwrap()).unwrap();
+    let saved = Store::open(&path).unwrap().setting("presets").unwrap();
+    let list: Vec<Value> = serde_json::from_str(&saved.unwrap()).unwrap();
     assert_eq!(list.len(), 1);
     assert_eq!(list[0]["name"], "m93vjk");
     assert_eq!(list[0]["accent"], "#3727AA");
-    save(&mut m, "settings", None, json!({"remove.saved-0":"m93vjk"}));
-    assert_eq!(send(&mut m, json!({"action":"home"}))["appearance"], before);
+    put(&mut m, "settings", "", json!({"remove.saved-0":"m93vjk"}));
+    assert_eq!(view(&mut m, look), before);
     assert!(Store::open(path)
         .unwrap()
         .setting("presets")
@@ -1329,9 +1359,13 @@ fn acp_fixture(first: &str, second: &str) -> Vec<u8> {
         (memory (export "memory") 1)
         {data}
         (func $consume
-            (i32.store (i32.const 0) (i32.const 8192))
-            (i32.store (i32.const 4) (i32.const 57344))
-            (drop (call $read (i32.const 0)(i32.const 0)(i32.const 1)(i32.const 16))))
+            (loop $more
+                (i32.store (i32.const 0) (i32.const 8192))
+                (i32.store (i32.const 4) (i32.const 57344))
+                (drop (call $read (i32.const 0)(i32.const 0)(i32.const 1)(i32.const 16)))
+                (br_if $more (if (result i32) (i32.load (i32.const 16))
+                    (then (i32.ne (i32.load8_u (i32.add (i32.const 8191) (i32.load (i32.const 16)))) (i32.const 10)))
+                    (else (i32.const 0))))))
         (func $send (param i32 i32)
             (i32.store (i32.const 0) (local.get 0))
             (i32.store (i32.const 4) (local.get 1))
@@ -1365,13 +1399,13 @@ fn acp_stdio_checks_models_and_reopens_the_completed_bot_conversation() {
         info,
         json!({"models":["xn3v7k"],"current":"xn3v7k","efforts":[]})
     );
-    let bot = save(
+    let bot = make(
         &mut client,
         "bot",
         None,
         json!({"name":"c8j3yp","instructions":"n3gf7z"}),
     );
-    let chat = send(&mut client, json!({"action":"conversation","bot":bot}));
+    let chat = view(&mut client, json!({"view":"talk","bot":bot}));
     v["message"] = json!("名前はまだ無い。");
     v["include"] = json!("true");
     let answer = send(
@@ -1382,9 +1416,9 @@ fn acp_stdio_checks_models_and_reopens_the_completed_bot_conversation() {
     assert_eq!(answer["acpUsage"], "コンテキスト 73 / 8192 トークン");
     drop(client);
     let mut client = Client::open(&profile).unwrap();
-    let reopened = send(
+    let reopened = view(
         &mut client,
-        json!({"action":"conversation","bot":bot,"id":answer["id"]}),
+        json!({"view":"talk","bot":bot,"id":answer["id"]}),
     );
     assert_eq!(reopened["history"], answer["history"]);
     assert!(reopened.get("acpUsage").is_none());
@@ -1393,6 +1427,20 @@ fn acp_stdio_checks_models_and_reopens_the_completed_bot_conversation() {
         json!({"action":"ask","original":reopened,"values":v}),
     );
     assert_eq!(again["history"][3]["t"], "吾輩は猫である。");
+    let mut last = again;
+    for length in [3000, 9, 1] {
+        let open = view(
+            &mut client,
+            json!({"view":"talk","bot":bot,"id":last["id"]}),
+        );
+        v["message"] = json!("名前はまだ無い。".repeat(length));
+        last = send(
+            &mut client,
+            json!({"action":"ask","original":open,"values":v}),
+        );
+        let told = last["history"].as_array().unwrap().last().unwrap();
+        assert_eq!(told["t"], "吾輩は猫である。");
+    }
 }
 
 #[test]
@@ -1413,18 +1461,14 @@ fn acp_arrangement_uses_the_main_bot_and_requires_the_selected_module() {
     let hash = list["items"][0]["hash"].as_str().unwrap();
     let endpoint = format!("acp://local/zv3q4f/{hash}");
     let v = json!({"endpoint":endpoint,"model":"default","token":""});
-    let bot = save(
+    let bot = make(
         &mut client,
         "bot",
         None,
         json!({"name":"u4wh7m","instructions":"ry652d"}),
     );
-    save(
-        &mut client,
-        "settings",
-        None,
-        json!({"main":bot,"AiArrange":"true"}),
-    );
+    put(&mut client, "settings", "", json!({"AiArrange":"true"}));
+    act(&mut client, json!({"act":"main_bot","id":bot}));
     let id = save(
         &mut client,
         "task",
@@ -1458,64 +1502,57 @@ fn acp_arrangement_uses_the_main_bot_and_requires_the_selected_module() {
 
 #[test]
 fn bot_photo_round_trips_and_clearing_it_keeps_the_other_bot_and_source() {
-    use base64::{engine::general_purpose::STANDARD, Engine};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("q3m7pf.sqlite3");
-    let png =
-        malakt_ai::picture::shrink_to(include_bytes!("../../app/assets/scenes/dusk-dark.jpg"), 96)
-            .unwrap();
+    let photo = dir.path().join("h2k8vd.jpg");
+    std::fs::write(
+        &photo,
+        include_bytes!("../../app/assets/scenes/dusk-dark.jpg"),
+    )
+    .unwrap();
     let mut client = Client::open(&path).unwrap();
-    let first = save(
+    let first = make(
         &mut client,
         "bot",
         None,
         json!({"name":"zf7k59","instructions":"j4gs8p"}),
     );
-    let other = save(
+    let other = make(
         &mut client,
         "bot",
         None,
         json!({"name":"ft63ut","instructions":"p68jn3"}),
     );
-    save(
+    let faces = |client: &mut Client| {
+        let rows = view(client, json!({"view":"bots"}))["rows"].clone();
+        let icon = |id: &str| {
+            let mut rows = rows.as_array().unwrap().iter();
+            rows.find(|bot| bot["id"] == id).unwrap()["icon"].clone()
+        };
+        [icon(&first), icon(&other)]
+    };
+    let before = faces(&mut client);
+    let made = act(&mut client, json!({"act":"add_icon","path":photo}));
+    let icon = made["name"].as_str().unwrap().to_owned();
+    assert!(malakt_core::icon::is_custom(&icon));
+    act(
         &mut client,
-        "bot",
-        Some(&first),
-        json!({"icon":format!("data:image/png;base64,{}",STANDARD.encode(&png)),"motion":"spin"}),
+        json!({"act":"bot_icon","id":first,"icon":icon,"color":null}),
     );
     drop(client);
     let mut client = Client::open(&path).unwrap();
-    let form = send(
+    assert_eq!(faces(&mut client), [json!(icon), before[1].clone()]);
+    let kept = Store::open(&path).unwrap().custom_icon(&icon).unwrap();
+    let drawn = view(&mut client, json!({"view":"draw","names":[icon]}));
+    assert!(drawn[&icon]["image"].is_string());
+    act(
         &mut client,
-        json!({"action":"edit","kind":"bot","id":first}),
+        json!({"act":"bot_icon","id":first,"icon":null,"color":null}),
     );
-    let id = form["values"]["icon"].as_str().unwrap();
-    assert!(malakt_core::icon::is_custom(id));
-    let home = send(&mut client, json!({"action":"home"}));
-    let rows = home["bots"].as_array().unwrap();
-    let selected = rows.iter().find(|b| b["id"] == first).unwrap();
-    assert_eq!(selected["motion"], "spin");
-    assert_eq!(
-        selected["badgeImage"],
-        STANDARD.encode(malakt_ai::picture::badge_png(&png).unwrap())
-    );
-    assert!(rows
-        .iter()
-        .find(|b| b["id"] == other)
-        .unwrap()
-        .get("badgeImage")
-        .is_none());
-    save(&mut client, "bot", Some(&first), json!({"icon":""}));
-    let home = send(&mut client, json!({"action":"home"}));
-    assert!(home["bots"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .all(|b| b.get("badgeImage").is_none()));
-    assert_eq!(
-        Store::open(&path).unwrap().custom_icon(id).unwrap(),
-        Some(png)
-    );
+    assert_eq!(faces(&mut client), before);
+    let source = Store::open(&path).unwrap().custom_icon(&icon).unwrap();
+    assert!(source.is_some());
+    assert_eq!(source, kept);
 }
 
 #[test]
@@ -1540,19 +1577,19 @@ fn acp_bot_routine_and_conversation_choose_independent_pinned_agents() {
     };
     let first = install(&mut client, "jf8tz3", "吾輩は猫である");
     let other = install(&mut client, "w3g7cx", "名前はまだ無い");
-    let bot = save(
+    let bot = make(
         &mut client,
         "bot",
         None,
         json!({"name":"v53tcp","acpAgent":other}),
     );
-    let routine = save(
+    let routine = make(
         &mut client,
         "routine",
         None,
         json!({"bot":bot,"name":"7bpg9z","prompt":"v3p8tf","acpAgent":first}),
     );
-    let chat = send(&mut client, json!({"action":"conversation","bot":bot}));
+    let chat = view(&mut client, json!({"view":"talk","bot":bot}));
     let mut v =
         json!({"endpoint":first,"token":"","model":"default","message":"h7uq4x","include":"true"});
     let answer = send(
@@ -1560,9 +1597,9 @@ fn acp_bot_routine_and_conversation_choose_independent_pinned_agents() {
         json!({"action":"ask","original":chat,"values":v}),
     );
     assert_eq!(answer["history"][1]["t"], "名前はまだ無い。");
-    let draft = send(
+    let draft = view(
         &mut client,
-        json!({"action":"conversation","bot":bot,"routine":routine}),
+        json!({"view":"talk","bot":bot,"routine":routine}),
     );
     assert_eq!(draft["values"]["acpAgent"], first);
     let run = send(
@@ -1578,9 +1615,9 @@ fn acp_bot_routine_and_conversation_choose_independent_pinned_agents() {
     assert_eq!(switched["history"][3]["t"], "吾輩は猫である。");
     drop(client);
     let mut client = Client::open(&profile).unwrap();
-    let reopened = send(
+    let reopened = view(
         &mut client,
-        json!({"action":"conversation","bot":bot,"id":switched["id"]}),
+        json!({"view":"talk","bot":bot,"id":switched["id"]}),
     );
     assert_eq!(reopened["values"]["acpAgent"], "profile");
     v["acpAgent"] = json!(other);
@@ -1599,9 +1636,9 @@ fn acp_bot_routine_and_conversation_choose_independent_pinned_agents() {
     let request = json!({"op":"native","action":"ask","original":pinned,"values":v});
     let failed: Value = serde_json::from_str(&client.call(&request.to_string())).unwrap();
     assert!(failed["error"].is_string());
-    let stale = send(
+    let stale = view(
         &mut client,
-        json!({"action":"conversation","bot":bot,"id":pinned["id"]}),
+        json!({"view":"talk","bot":bot,"id":pinned["id"]}),
     );
     assert_eq!(stale["history"], pinned["history"]);
     assert_eq!(stale["values"]["acpAgent"], other);
@@ -1611,4 +1648,25 @@ fn acp_bot_routine_and_conversation_choose_independent_pinned_agents() {
         json!({"action":"ask","original":stale,"values":v}),
     );
     assert_eq!(next["history"][7]["t"], "吾輩は猫である。");
+}
+
+#[test]
+fn a_first_start_that_reads_and_writes_at_once_makes_one_self() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("t8w2kp.sqlite3");
+    let file = path.to_str().unwrap();
+    std::thread::scope(|scope| {
+        for request in [
+            json!({"op":"screen","view":"shell"}),
+            json!({"op":"act","act":"sweep"}),
+            json!({"op":"native","action":"job","command":"tick"}),
+        ] {
+            scope.spawn(move || {
+                let answer = malakt_mobile::request(file, &request.to_string());
+                assert!(!answer.contains("\"error\""), "{answer}");
+            });
+        }
+    });
+    let people = Store::open(&path).unwrap().people().unwrap();
+    assert_eq!(people.iter().filter(|p| p.is_self).count(), 1);
 }

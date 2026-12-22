@@ -3,6 +3,7 @@ package app.malakt.mobile
 import android.util.AtomicFile
 import androidx.compose.runtime.mutableStateMapOf
 import java.io.File
+import org.json.JSONArray
 import org.json.JSONObject
 
 class Drafts(private val folder: File) {
@@ -10,7 +11,7 @@ class Drafts(private val folder: File) {
     private var profile = ""
     private var written = "{}"
 
-    private fun file(profile: String) = AtomicFile(File(folder, "drafts-$profile.json"))
+    private fun file(profile: String) = AtomicFile(File(folder, "texts-$profile.json"))
 
     operator fun get(key: String) = kept[key].orEmpty()
 
@@ -23,10 +24,24 @@ class Drafts(private val folder: File) {
         kept.clear()
         written = "{}"
         val file = file(profile)
-        if (!file.baseFile.exists()) return
+        if (!file.baseFile.exists()) return earlier(AtomicFile(File(folder, "drafts-$profile.json")))
         written = file.readFully().toString(Charsets.UTF_8)
         val saved = JSONObject(written)
         for (key in saved.keys()) kept[key] = saved.text(key)
+    }
+
+    private fun earlier(file: AtomicFile) {
+        if (!file.baseFile.exists()) return
+        val entries = JSONArray(file.readFully().toString(Charsets.UTF_8))
+        for (entry in List(entries.length(), entries::getJSONObject).reversed()) {
+            val source = entry.obj("source")
+            val values = entry.obj("values")
+            val id = source.text("id")
+            when (source.text("kind")) {
+                "chat" -> this["chat:${id.ifEmpty { source.text("bot") }}"] = values.text("message")
+                "task" -> if (id.isNotEmpty()) this["comment:$id"] = values.text("comment")
+            }
+        }
     }
 
     fun save() {

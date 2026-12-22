@@ -31,7 +31,10 @@ data class Connection(
     val local get() = endpoint.startsWith(localAgent)
     val called get() = nickname?.takeIf { it.isNotEmpty() }
 
-    fun json() = json("endpoint" to endpoint, "model" to model, "token" to token, "cwd" to cwd, "provider" to if (plan) "chatgpt" else provider)
+    fun json() = JSONObject(
+        listOf("endpoint" to endpoint, "model" to model, "token" to token, "cwd" to cwd, "provider" to if (plan) "chatgpt" else provider)
+            .filter { it.second != null }.toMap(),
+    )
 
     fun selection(options: List<JSONObject>): String = when {
         provider != null -> provider

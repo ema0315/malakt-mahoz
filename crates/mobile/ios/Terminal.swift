@@ -208,6 +208,8 @@ struct ShortcutCommand {
     }
 
     nonisolated let id = UUID().uuidString
+    let task: String
+    let title: String
     let focus = Focus()
     @Published var input = ""
     @Published var given = ""
@@ -217,6 +219,12 @@ struct ShortcutCommand {
     @Published private(set) var waiting = false
     private(set) var wiped = 0
 
+    init(_ task: String = "", _ title: String = "") {
+        self.task = task
+        self.title = title
+    }
+
+    var unused: Bool { task.isEmpty && parts.isEmpty && !busy && input.isEmpty }
     var output: String { parts.map { ($0.kind == .prompt ? "$ " : "") + plainText($0.text) }.joined(separator: "\n") }
     var latest: String { parts.suffix(from: parts.lastIndex { $0.kind == .prompt } ?? 0).map { ($0.kind == .prompt ? "$ " : "") + plainText($0.text) }.joined(separator: "\n") }
 
@@ -283,6 +291,12 @@ struct ShortcutCommand {
         index = panes.count - 1
     }
 
+    func open(_ task: String, _ title: String) {
+        let made = Console(task, title)
+        if panes.count == 1 && pane.unused { panes = [made] } else { panes.append(made) }
+        index = panes.count - 1
+    }
+
     func close(_ at: Int) {
         guard panes.count > 1, panes.indices.contains(at) else { return }
         panes.remove(at: at)
@@ -292,11 +306,11 @@ struct ShortcutCommand {
 
     func act(_ name: String) {
         switch name {
-        case "ペインを追加": add()
-        case "前のペイン": index = (index + panes.count - 1) % panes.count
-        case "次のペイン": index = (index + 1) % panes.count
-        case "分割を切り替え": if panes.count > 1 { split.toggle() }
-        case "ペインを閉じる": close(index)
+        case "ターミナルを追加": add()
+        case "前のターミナル": index = (index + panes.count - 1) % panes.count
+        case "次のターミナル": index = (index + 1) % panes.count
+        case "ターミナルを分割": if panes.count > 1 { split.toggle() }
+        case "ターミナルを閉じる": close(index)
         default: return
         }
         pane.focus.request()
@@ -346,7 +360,7 @@ private struct Consoles: View {
             }
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
-            Btn(icon: "plus", fill: .ghost, size: .s, tip: "ペインを追加", tag: "pane-add") { terminal.act("ペインを追加") }
+            Btn(icon: "plus", fill: .ghost, size: .s, tip: "ペインを追加", tag: "pane-add") { terminal.act("ターミナルを追加") }
             if terminal.panes.count > 1 {
                 Btn(icon: "rows-2", fill: .ghost, size: .s, tip: "分割", tag: "pane-split", on: terminal.split) { terminal.split.toggle() }
             }
@@ -397,15 +411,16 @@ private struct PaneTab: View {
 
     var body: some View {
         let on = index == terminal.index
+        let name = pane.title.isEmpty ? "ペイン \(index + 1)" : pane.title
         HStack(spacing: s(1.5)) {
             if pane.busy { Spinner(rem(0.875)) } else { Icon("square-terminal", size: rem(0.875), tint: on ? C.foreground : C.mutedText) }
-            Txt("ペイン \(index + 1)", size: Size.XS, color: on ? C.foreground : C.mutedText, lines: 1)
-            if terminal.panes.count > 1 { RemoveX("ペイン \(index + 1) を閉じる", tag: "pane-close:\(index)") { terminal.close(index) } }
+            Limit(max: 160) { Txt(name, size: Size.XS, color: on ? C.foreground : C.mutedText, lines: 1) }
+            if terminal.panes.count > 1 { RemoveX("\(name) を閉じる", tag: "pane-close:\(index)") { terminal.close(index) } }
         }
         .padding(.leading, s(2))
         .padding(.trailing, terminal.panes.count > 1 ? s(0.5) : s(2))
         .frame(minHeight: u(24))
-        .press("pane:\(index)", label: "ペイン \(index + 1)", corner: Round.md, on: on) { terminal.index = index }
+        .press("pane:\(index)", label: name, corner: Round.md, on: on) { terminal.index = index }
     }
 }
 

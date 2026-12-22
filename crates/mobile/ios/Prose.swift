@@ -28,6 +28,7 @@ struct Tapped {
 
 private struct TappedKey: EnvironmentKey { static let defaultValue: Tapped? = nil }
 private struct SelectsKey: EnvironmentKey { static let defaultValue = false }
+private struct PickedKey: EnvironmentKey { static let defaultValue: Picked? = nil }
 
 extension EnvironmentValues {
     var tapped: Tapped? {
@@ -37,6 +38,10 @@ extension EnvironmentValues {
     var selects: Bool {
         get { self[SelectsKey.self] }
         set { self[SelectsKey.self] = newValue }
+    }
+    var picked: Picked? {
+        get { self[PickedKey.self] }
+        set { self[PickedKey.self] = newValue }
     }
 }
 
@@ -568,10 +573,25 @@ private struct Drawn: UIViewRepresentable {
     }
 }
 
+@MainActor final class Picked {
+    weak var view: UITextView?
+
+    var text: String {
+        guard let view, let range = view.selectedTextRange else { return "" }
+        return (view.text(in: range) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
 private final class ChosenKeeper: NSObject, UITextViewDelegate {
     let ruler = Ruler()
     var signature = ""
     var open: (Int) -> Void = { _ in }
+    var picked: Picked?
+
+    func textViewDidChangeSelection(_ view: UITextView) {
+        guard let picked else { return }
+        if view.selectedRange.length > 0 { picked.view = view } else if picked.view === view { picked.view = nil }
+    }
 
     func textView(_ view: UITextView, shouldInteractWith url: URL, in range: NSRange, interaction: UITextItemInteraction) -> Bool {
         if interaction == .invokeDefaultAction, let at = Int(url.lastPathComponent) { open(at) }
@@ -605,7 +625,10 @@ private struct Chosen: UIViewRepresentable {
         return view
     }
 
-    func updateUIView(_ view: UITextView, context: Context) { show(view, context.coordinator) }
+    func updateUIView(_ view: UITextView, context: Context) {
+        context.coordinator.picked = context.environment.picked
+        show(view, context.coordinator)
+    }
 
     private func show(_ view: UITextView, _ keeper: ChosenKeeper) {
         keeper.open = open

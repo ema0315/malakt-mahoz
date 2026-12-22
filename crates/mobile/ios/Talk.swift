@@ -19,6 +19,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
     @Published private(set) var sent = ""
     @Published var fault = ""
     @Published private(set) var output = ""
+    @Published private(set) var usage = ""
     @Published var about: [Record] = []
     @Published var opened: [Int] = []
     @Published private(set) var pick: Record
@@ -73,6 +74,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
         always = false
         fault = ""
         output = ""
+        usage = ""
         opened = []
         form = nil
         load()
@@ -101,6 +103,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
         self.workspace = workspace
         self.routine = routine
         fault = ""
+        usage = ""
         form = nil
         start { [self] in form?.obj("values").text("message") ?? "" }
     }
@@ -148,7 +151,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
                 guard target == m.profile else { return }
                 routine = ""
                 try await read()
-                form = form?.with(["acpUsage": next.text("acpUsage")])
+                usage = next.text("acpUsage")
                 sent = ""
                 if let asked = pending, !asked.flag("confirm") || always || m.base.obj("jobs").flag("auto") { try await settle(true) }
                 try await m.load()

@@ -86,7 +86,7 @@ pub(in crate::native) fn answer(
         .as_array()
         .into_iter()
         .flatten()
-        .find(|c| c["comment"] == json!(task.id) && c["bot"] == bot && c["mobile"] == true)
+        .find(|c| c["comment"] == json!(task.id) && c["bot"] == bot)
         .and_then(|c| c["id"].as_str())
         .map(str::to_owned);
     let mut message = prompt(s, &task, &said, named)?;

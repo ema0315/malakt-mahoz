@@ -38,6 +38,14 @@ val defaultKeys = linkedMapOf(
     "前のターミナル" to "h", "ターミナルを分割" to "g", "ターミナルを追加" to "d", "次のターミナル" to "j", "ターミナルを閉じる" to "w",
 )
 
+private val earlierKeys = mapOf(
+    "新しいウィンドウ" to "新しいタブ", "前のウィンドウ" to "前のタブ", "次のウィンドウ" to "次のタブ", "ウィンドウを複製" to "タブを複製", "ウィンドウを閉じる" to "タブを閉じる",
+    "タスク" to "すべてのタスク", "前のペイン" to "前のターミナル", "次のペイン" to "次のターミナル", "分割を切り替え" to "ターミナルを分割",
+    "ペインを追加" to "ターミナルを追加", "ペインを閉じる" to "ターミナルを閉じる",
+)
+
+fun boundKeys(saved: JSONObject): JSONObject = JSONObject().also { for (name in saved.keys()) it.put(earlierKeys[name] ?: name, saved.text(name)) }
+
 class Mobile @JvmOverloads constructor(app: Application, private val worker: Boolean = false) : AndroidViewModel(app) {
     companion object { private val renewal = Mutex() }
 
@@ -65,6 +73,10 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
     var stamp by mutableIntStateOf(0)
         private set
     var reading by mutableIntStateOf(0)
+        private set
+    var checking by mutableStateOf(false)
+        private set
+    var why = ""
         private set
     var working by mutableIntStateOf(0)
         private set
@@ -94,7 +106,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
     val window get() = windows[active.coerceIn(windows.indices)]
     var naming by mutableStateOf("")
 
-    var shortcuts by mutableStateOf(JSONObject(prefs.getString("shortcuts", "{}")!!))
+    var shortcuts by mutableStateOf(boundKeys(JSONObject(prefs.getString("shortcuts", "{}")!!)))
         private set
 
     val scope get() = viewModelScope
@@ -341,7 +353,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
             val ok = job(command, target)
             currentCoroutineContext().ensureActive()
             if (locked || target != profile || (worker && !BackgroundWork.allowed(getApplication(), target))) return false
-            BackgroundWork.record(getApplication(), target, command, ok)
+            BackgroundWork.record(getApplication(), target, command, ok, why)
             if (!ok) {
                 prefs.edit().putLong(key, now - minutes * 60_000L + 60_000L).apply()
                 success = false
@@ -350,8 +362,22 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
         return success
     }
 
+    fun check(loud: Boolean = false) {
+        val target = profile
+        if (checking) return
+        BackgroundWork.dismiss(getApplication(), target, "watch")
+        scope.launch {
+            val ok = job("watch", target)
+            if (target != profile || locked) return@launch
+            BackgroundWork.record(getApplication(), target, "watch", ok, why)
+            if (loud && !ok) fail(why)
+        }
+    }
+
     suspend fun job(command: String, target: String, id: String = ""): Boolean {
         if (locked || target != profile) return false
+        why = ""
+        if (command == "watch") checking = true
         try {
             val values = if (command in setOf("watch", "routine", "icon", "daily")) connections.read(target)?.json() ?: JSONObject() else JSONObject()
             values.put("id", id)
@@ -364,9 +390,10 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
             return true
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) {
-            if (!locked && profile == target) fail(failure.message.orEmpty())
+            why = failure.message.orEmpty()
+            if (!locked && profile == target && command != "watch") fail(why)
             return false
-        }
+        } finally { if (command == "watch") checking = false }
     }
 
     suspend fun loadJobs() {

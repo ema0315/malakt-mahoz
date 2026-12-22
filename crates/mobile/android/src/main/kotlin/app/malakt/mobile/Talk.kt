@@ -33,6 +33,8 @@ class Talk(private val m: Mobile, val bot: String) {
     var fault by mutableStateOf("")
     var output by mutableStateOf("")
         private set
+    var usage by mutableStateOf("")
+        private set
     val about = mutableStateListOf<JSONObject>()
     val opened = mutableStateListOf<Int>()
     private var workspace = ""
@@ -72,6 +74,7 @@ class Talk(private val m: Mobile, val bot: String) {
         always = false
         fault = ""
         output = ""
+        usage = ""
         opened.clear()
         form = null
         load()
@@ -102,6 +105,7 @@ class Talk(private val m: Mobile, val bot: String) {
         this.workspace = workspace
         this.routine = routine
         fault = ""
+        usage = ""
         form = null
         start { form!!.obj("values").text("message") }
     }
@@ -142,7 +146,7 @@ class Talk(private val m: Mobile, val bot: String) {
                 if (target != m.profile) return@launch
                 routine = ""
                 read()
-                form = form?.with("acpUsage" to next.text("acpUsage"))
+                usage = next.text("acpUsage")
                 sent = ""
                 val asked = pending
                 if (asked != null && (!asked.optBoolean("confirm") || always || m.base.obj("jobs").optBoolean("auto"))) settle(true)

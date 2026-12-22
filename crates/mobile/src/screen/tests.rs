@@ -446,7 +446,7 @@ fn a_run_of_tools_is_one_row_between_the_messages() {
     let mut s = store();
     let bot = s.main_ai_bot().unwrap().id;
     let id = malakt_core::model::new_id();
-    let chat = json!({"id":id,"bot":bot,"turns":[],"mobile":true,"items":[
+    let chat = json!({"id":id,"bot":bot,"turns":[],"items":[
         {"k":"user","t":"吾輩は猫である。","at":1},
         {"k":"tool","t":"q7xk2m","s":"done","at":2},
         {"k":"tool","t":"t4hz9w","s":"done","at":3},
@@ -605,7 +605,7 @@ fn an_answered_proposal_shows_what_was_done_or_refused() {
     let mut s = store();
     let bot = s.main_ai_bot().unwrap().id;
     let id = malakt_core::model::new_id();
-    let chat = json!({"id":id,"bot":bot,"turns":[],"mobile":true,"items":[
+    let chat = json!({"id":id,"bot":bot,"turns":[],"items":[
         {"k":"user","t":"吾輩は猫である。","at":1},
         {"k":"assistant","t":"名前はまだ無い。\n変更案を実行しました","said":"名前はまだ無い。","did":["q7xk2m"],"at":2},
         {"k":"user","t":"t4hz9w","said":"続ける","at":3},
@@ -623,6 +623,143 @@ fn an_answered_proposal_shows_what_was_done_or_refused() {
     assert_eq!(rows[3]["rows"], json!(["q7xk2m"]));
     assert_eq!(rows[4]["text"], "続ける");
     assert_eq!(rows[6]["text"], "拒否しました");
+}
+
+#[test]
+fn an_answer_of_only_tools_is_the_tools_row_without_an_empty_bubble() {
+    let mut s = store();
+    let bot = s.main_ai_bot().unwrap().id;
+    let id = malakt_core::model::new_id();
+    let chat = json!({"id":id,"bot":bot,"turns":[],"items":[
+        {"k":"user","t":"吾輩は猫である。","at":1},
+        {"k":"assistant","t":"\n変更案を実行しました","said":"","did":["q7xk2m","t4hz9w"],"at":2},
+        {"k":"user","t":"b8nq3v","said":"続ける","at":3},
+        {"k":"assistant","t":"名前はまだ無い。","at":4}
+    ]});
+    s.set_setting(&format!("ai.chat.{id}"), Some(&chat.to_string()))
+        .unwrap();
+    let talk = see(&mut s, json!({"view":"talk","bot":bot,"id":id}));
+    let rows = &talk["rows"];
+    assert_eq!(texts(rows, "kind"), ["time", "me", "tools", "note", "bot"]);
+    assert_eq!(rows[2]["text"], "ツール 2 件");
+    assert_eq!(rows[4]["text"], "名前はまだ無い。");
+}
+
+#[test]
+fn everything_a_desktop_chat_holds_has_a_row() {
+    let mut s = store();
+    let bot = s.main_ai_bot().unwrap().id;
+    let id = malakt_core::model::new_id();
+    let chat = json!({"id":id,"bot":bot,"turns":[],"items":[
+        {"k":"refs","refs":[{"kind":"task","id":"m5zg7q","name":"q7xk2m"}]},
+        {"k":"files","f":[{"name":"t4hz9w.png","path":"","image":true},{"name":"b8nq3v.txt","path":"","image":false}]},
+        {"k":"user","t":"吾輩は猫である。"},
+        {"k":"tool","t":"c5drx9","s":"failed","d":"h8mk45"},
+        {"k":"agent","run":{"cli":"r26bg9","id":"fj48a6"}},
+        {"k":"talk","run":{"cli":"r26bg9","id":"fj48a6"},"p":"どこで生れたか","r":"とんと見当がつかぬ"},
+        {"k":"agents","id":"u3tq94","jobs":[{"t":"xf84kn"},{"t":"b2m6tc"}]},
+        {"k":"thread","chat":"gz5shq","t":"9afhv7","reply":"薄暗いじめじめした所で","e":null},
+        {"k":"notice","t":"f4tm8y"},
+        {"k":"error","t":"mv83bz"},
+        {"k":"assistant","t":"名前はまだ無い。"},
+        {"k":"choices","c":["y64ncr","rsv9ct"]}
+    ]});
+    s.set_setting(&format!("ai.chat.{id}"), Some(&chat.to_string()))
+        .unwrap();
+    let talk = see(&mut s, json!({"view":"talk","bot":bot,"id":id}));
+    let rows: Vec<(&str, &str)> = talk["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| (r["kind"].as_str().unwrap(), r["text"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("me", "「q7xk2m」"),
+            ("me", "「t4hz9w.png」「b8nq3v.txt」"),
+            ("me", "吾輩は猫である。"),
+            ("tools", "ツール 1 件"),
+            ("tools", "r26bg9 の会話: fj48a6"),
+            ("tools", "r26bg9 の会話: fj48a6"),
+            ("tools", "エージェントに並列で頼んだ作業: 2 件"),
+            ("tools", "9afhv7"),
+            ("note", "f4tm8y"),
+            ("note", "mv83bz"),
+            ("bot", "名前はまだ無い。"),
+            ("note", "y64ncr / rsv9ct"),
+        ]
+    );
+    let inside = |at: usize| &talk["rows"][at]["rows"];
+    assert_eq!(inside(3), &json!(["c5drx9: h8mk45"]));
+    assert_eq!(inside(5), &json!(["どこで生れたか", "とんと見当がつかぬ"]));
+    assert_eq!(inside(6), &json!(["xf84kn", "b2m6tc"]));
+    assert_eq!(inside(7), &json!(["薄暗いじめじめした所で"]));
+}
+
+#[test]
+fn a_sweep_tells_once_about_the_task_whose_time_has_come() {
+    use malakt_core::view;
+    let mut s = store();
+    let now = view::now();
+    let later = view::add_days(malakt_core::date_of(&now), 3);
+    for (title, due) in [("q7xk2m", now), ("t4hz9w", later)] {
+        let draft = TaskDraft {
+            due: Some(due),
+            ..TaskDraft::titled(title)
+        };
+        s.create_task(None, &draft).unwrap();
+    }
+    for _ in 0..2 {
+        act(&mut s, json!({"act":"sweep"}));
+        let notices = see(&mut s, json!({"view":"notices"}));
+        let texts = texts(&notices["rows"], "text");
+        assert_eq!(texts.len(), 1, "{texts:?}");
+        assert!(texts[0].contains("q7xk2m"), "{texts:?}");
+    }
+}
+
+#[test]
+fn a_comment_on_the_drawn_words_is_a_thread_on_that_part_of_the_description() {
+    let mut s = store();
+    let draft = TaskDraft {
+        description: "吾輩は**猫**である。[名前](https://q7xk2m.example)はまだ無い。".into(),
+        ..TaskDraft::titled("t4hz9w")
+    };
+    let task = s.create_task(None, &draft).unwrap().id;
+    for (quote, exact) in [
+        ("吾輩は", "吾輩は"),
+        ("猫である", "猫**である"),
+        ("名前はまだ", "名前](https://q7xk2m.example)はまだ"),
+    ] {
+        let made = act(
+            &mut s,
+            json!({"act":"comment","id":task,"body":"b8nq3v","reply":null,"status":null,"quote":quote}),
+        );
+        let sheet = see(&mut s, json!({"view":"task","id":task}));
+        let rows = sheet["timeline"].as_array().unwrap();
+        let thread = rows.iter().find(|row| row["id"] == made["id"]).unwrap();
+        assert_eq!(thread["kind"], "thread");
+        assert_eq!(thread["anchor"], json!({"text":exact,"found":true}));
+    }
+}
+
+#[test]
+fn chats_are_found_by_their_words_and_by_the_name_of_the_bot() {
+    let mut s = store();
+    let main = s.main_ai_bot().unwrap();
+    let other = s.create_ai_bot("Q7xk2M", "").unwrap();
+    let chats = json!({"current":null,"chats":[
+        {"id":"m5zg7q","title":"t4hz9w","task":null,"bot":null,"comment":null,"updated":1,"preview":"吾輩は猫である。"},
+        {"id":"b8nq3v","title":"c5drx9","task":null,"bot":other.id,"comment":null,"updated":2,"preview":"名前はまだ無い。"}
+    ]});
+    s.set_setting("ai.chats", Some(&chats.to_string())).unwrap();
+    let mut find = |q: &str| see(&mut s, json!({"view":"chats","q":q}))["rows"].clone();
+    assert_eq!(texts(&find(""), "id"), ["b8nq3v", "m5zg7q"]);
+    assert_eq!(find("")[1]["bot"]["id"], json!(main.id));
+    assert_eq!(texts(&find("t4hz"), "id"), ["m5zg7q"]);
+    assert_eq!(texts(&find("まだ無い"), "id"), ["b8nq3v"]);
+    assert_eq!(texts(&find("q7xk"), "id"), ["b8nq3v"]);
 }
 
 #[test]

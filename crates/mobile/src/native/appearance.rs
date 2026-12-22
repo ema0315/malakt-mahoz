@@ -77,31 +77,6 @@ fn palette(data: &Values) -> Value {
     })
 }
 
-pub(super) fn home(s: &Store) -> Result<Value> {
-    let data = read(s)?;
-    let mut look = palette(&data);
-    let active = selected(&data);
-    look["id"] = json!(active.map_or("custom", |p| p.id));
-    look["mono"] = json!(active.is_some_and(|p| p.mono));
-    for key in [
-        "list.cards",
-        "panels.float",
-        "panel.overlay",
-        "font.family",
-        "font.mono",
-        "feel",
-        "text.zoom",
-        "app.name",
-        "app.name_hidden",
-        "app.icon",
-        "due.format",
-        "mobile.columns",
-    ] {
-        look[key] = json!(s.setting(key)?);
-    }
-    Ok(look)
-}
-
 pub(super) fn field(s: &Store, form: &mut Form) -> Result<()> {
     let current = read(s)?;
     let active = selected(&current);
@@ -118,18 +93,12 @@ pub(super) fn field(s: &Store, form: &mut Form) -> Result<()> {
         ("forest", "森"),
         ("dusk", "夕暮れ"),
     ];
-    form.choice("Scene", "背景の画像", value("scene", ""), choices(&scenes));
-    for (key, label, n, default, max) in [
-        ("Clear", "透明度", "scene.clear", "40", 70),
-        ("Blur", "ぼかし", "scene.blur", "30", 100),
+    form.choice("Scene", value("scene", ""), choices(&scenes));
+    for (key, n, default, max) in [
+        ("Clear", "scene.clear", "40", 70),
+        ("Blur", "scene.blur", "30", 100),
     ] {
-        form.add(
-            key,
-            label,
-            value(n, default),
-            "range",
-            vec![json!({"max":max})],
-        );
+        form.add(key, value(n, default), "range", vec![json!({"max":max})]);
     }
     for (index, (id, key)) in [
         ("Accent", "color.accent"),
@@ -145,11 +114,10 @@ pub(super) fn field(s: &Store, form: &mut Form) -> Result<()> {
                 scene_colors(scene).map(|colors| super::option(scene, colors[index]))
             })
             .collect();
-        form.add(id, id, value(key, ""), "color", defaults);
+        form.add(id, value(key, ""), "color", defaults);
     }
     form.choice(
         "Feel",
-        "ホバー",
         value("feel", ""),
         choices(&[
             ("", "標準"),
@@ -160,7 +128,6 @@ pub(super) fn field(s: &Store, form: &mut Form) -> Result<()> {
     );
     form.choice(
         "TextZoom",
-        "文字の大きさ",
         s.setting("text.zoom")?.unwrap_or_else(|| "100".into()),
         [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200]
             .into_iter()
@@ -180,7 +147,6 @@ pub(super) fn field(s: &Store, form: &mut Form) -> Result<()> {
     };
     form.choice(
         "Layouts",
-        "レイアウト",
         layout,
         choices(&[
             ("overlay", "重ねる詳細"),
@@ -248,7 +214,6 @@ pub(super) fn field(s: &Store, form: &mut Form) -> Result<()> {
         .insert("appearance".into(), serde_json::to_string(&current)?);
     form.add(
         "preset",
-        "テーマ",
         active.map_or("custom", |p| p.id),
         "preset",
         options,

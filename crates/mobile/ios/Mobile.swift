@@ -59,6 +59,8 @@ private let earlierKeys: [String: String] = [
     @Published private(set) var active = 0
     var window: Window { windows[min(max(active, 0), windows.count - 1)] }
     @Published var naming = ""
+    @Published private(set) var checking = false
+    private(set) var why = ""
     @Published private(set) var shortcuts: [String: String]
 
     var path: String { path(profile) }
@@ -326,7 +328,8 @@ private let earlierKeys: [String: String] = [
             prefs.set(now, forKey: key)
             let ok = await job(command, target)
             if Task.isCancelled || locked || target != profile || (worker && !BackgroundWork.allowed(target)) { return false }
-            BackgroundWork.record(target, command, ok)
+            objectWillChange.send()
+            BackgroundWork.record(target, command, ok, why)
             if !ok {
                 prefs.set(now - wait + 60, forKey: key)
                 success = false
@@ -335,9 +338,30 @@ private let earlierKeys: [String: String] = [
         return success
     }
 
+    func check(loud: Bool = false) {
+        guard !checking else { return }
+        let target = profile
+        forgive("watch")
+        Task {
+            let ok = await job("watch", target)
+            guard target == profile, !locked else { return }
+            objectWillChange.send()
+            BackgroundWork.record(target, "watch", ok, why)
+            if loud && !ok && !why.isEmpty { fail(why) }
+        }
+    }
+
+    func forgive(_ job: String) {
+        objectWillChange.send()
+        BackgroundWork.dismiss(profile, job)
+    }
+
     @discardableResult
     func job(_ command: String, _ target: String, _ id: String = "") async -> Bool {
         guard !locked, target == profile else { return false }
+        why = ""
+        if command == "watch" { checking = true }
+        defer { if command == "watch" { checking = false } }
         do {
             let asks = ["watch", "routine", "icon", "daily"].contains(command)
             var values = asks ? try connections.read(target)?.json ?? [:] : [:]
@@ -353,7 +377,9 @@ private let earlierKeys: [String: String] = [
             if !worker && result.flag("changed") { try await load() }
             return true
         } catch {
-            if !(error is CancellationError) && !locked && profile == target { fail(error.localizedDescription) }
+            guard !(error is CancellationError), !locked, profile == target else { return false }
+            why = error.localizedDescription
+            if command != "watch" { fail(why) }
             return false
         }
     }
@@ -366,7 +392,8 @@ private let earlierKeys: [String: String] = [
         arranging[id] = ""
         Task {
             do {
-                guard let connection = try connections.read(target) else { throw Failure("AI のサービスを選んでいません") }
+                let served = Seat(m: self).served()
+                guard let connection = served.config else { throw Failure("\(served.name) の接続を設定してください") }
                 let result = try await send(native("arrange", ["id": id, "comment": comment, "values": connection.json]), target)
                 guard target == profile else { return }
                 arranging[id] = nil

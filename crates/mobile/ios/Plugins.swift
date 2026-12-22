@@ -19,7 +19,7 @@ struct Plugins: View {
             }
             if !fault.isEmpty { Fault(fault) { fault = "" } }
             Wrap {
-                Btn("読み直す", "refresh-cw", tag: "plugins-reload", busy: busy) { work("list") { m.say("プラグインを読み直しました") } }
+                Btn("読み直す", "refresh-cw", tag: "plugins-reload", busy: busy) { work("list", then: { m.say("プラグインを読み直しました") }) }
                 Btn("追加", "plus", tag: "plugin-add", enabled: !busy, more: true, place: { rect in
                     m.layers.menu(rect, [Choice("フォルダー", "folder-open") { pick(folder: true) }, Choice("ZIP", "file-archive") { pick(folder: false) }])
                 })

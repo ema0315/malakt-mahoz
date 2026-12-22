@@ -133,7 +133,7 @@ private enum class Kind { Prompt, Plain, Fault }
 
 private class Printout(val kind: Kind, val text: AnnotatedString)
 
-class Console {
+class Console(val task: String = "", val title: String = "") {
     val id: String = UUID.randomUUID().toString()
     val focus = FocusRequester()
     private val lines = mutableStateListOf<Printout>()
@@ -186,7 +186,7 @@ class Console {
         step = 0
         if (line == "clear") return wipe()
         val target = m.profile
-        val request = if (shell) native("shell", "line" to line.removePrefix("sh "), "input" to given) else native("console", "line" to line, "input" to given)
+        val request = if (shell) native("shell", "line" to line.removePrefix("sh "), "input" to given, "task" to task.ifEmpty { null }) else native("console", "line" to line, "input" to given)
         put(Kind.Prompt, line)
         given = ""
         busy = true
@@ -235,6 +235,12 @@ class Terminal {
     var split by mutableStateOf(false)
     val pane get() = panes[index]
 
+    fun open(task: String, title: String) {
+        val fresh = panes.size == 1 && pane.task.isEmpty() && pane.empty && !pane.busy && pane.input.text.isEmpty()
+        if (fresh) panes[0] = Console(task, title) else panes += Console(task, title)
+        index = panes.lastIndex
+    }
+
     fun close(at: Int) {
         if (panes.size < 2 || at !in panes.indices) return
         val next = if (index > at || index == panes.lastIndex) index - 1 else index
@@ -245,14 +251,14 @@ class Terminal {
 
     fun act(name: String) {
         when (name) {
-            "ペインを追加" -> {
+            "ターミナルを追加" -> {
                 panes += Console()
                 index = panes.lastIndex
             }
-            "前のペイン" -> index = (index + panes.size - 1) % panes.size
-            "次のペイン" -> index = (index + 1) % panes.size
-            "分割を切り替え" -> if (panes.size > 1) split = !split
-            "ペインを閉じる" -> close(index)
+            "前のターミナル" -> index = (index + panes.size - 1) % panes.size
+            "次のターミナル" -> index = (index + 1) % panes.size
+            "ターミナルを分割" -> if (panes.size > 1) split = !split
+            "ターミナルを閉じる" -> close(index)
         }
     }
 }
@@ -266,7 +272,7 @@ fun TerminalPage(m: Mobile, window: Window) {
             Line(Modifier.weight(1f).horizontalScroll(scroll), s(.5f)) {
                 terminal.panes.forEachIndexed { index, pane -> key(pane.id) { PaneTab(terminal, pane, index) } }
             }
-            Btn(icon = "plus", fill = Fill.Ghost, size = Big.S, tip = "ペインを追加", tag = "pane-add") { terminal.act("ペインを追加") }
+            Btn(icon = "plus", fill = Fill.Ghost, size = Big.S, tip = "ペインを追加", tag = "pane-add") { terminal.act("ターミナルを追加") }
             if (terminal.panes.size > 1) Btn(icon = "rows-2", fill = Fill.Ghost, size = Big.S, tip = "分割", tag = "pane-split", on = terminal.split) { terminal.split = !terminal.split }
             Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.S, tip = "操作", tag = "terminal-menu", place = { at -> m.layers.menu(at, choices(m, window, terminal.pane)) }) {}
         }
@@ -323,14 +329,15 @@ private fun PaneTab(terminal: Terminal, pane: Console, index: Int) {
     val on = index == terminal.index
     val tint = if (on) C.foreground else C.mutedText
     val many = terminal.panes.size > 1
+    val name = pane.title.ifEmpty { "ペイン ${index + 1}" }
     Line(
-        Modifier.heightIn(min = u(24)).press("pane:$index", "ペイン ${index + 1}", base = if (on) C.muted else Color.Transparent, corner = Round.md) { terminal.index = index }
+        Modifier.heightIn(min = u(24)).press("pane:$index", name, base = if (on) C.muted else Color.Transparent, corner = Round.md) { terminal.index = index }
             .padding(start = s(2), end = if (many) s(.5f) else s(2)),
         s(1.5f),
     ) {
         if (pane.busy) Spinner(rem(.875f)) else Icon("square-terminal", size = rem(.875f), tint = tint)
-        Txt("ペイン ${index + 1}", size = Size.XS, color = tint, lines = 1)
-        if (many) RemoveX("ペイン ${index + 1} を閉じる", "pane-close:$index") { terminal.close(index) }
+        Txt(name, Modifier.widthIn(max = 160.dp), size = Size.XS, color = tint, lines = 1)
+        if (many) RemoveX("$name を閉じる", "pane-close:$index") { terminal.close(index) }
     }
 }
 

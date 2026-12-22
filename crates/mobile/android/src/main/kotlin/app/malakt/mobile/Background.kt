@@ -16,6 +16,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.IBinder
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.text.SimpleDateFormat
@@ -49,6 +50,7 @@ object BackgroundWork {
     var active by mutableStateOf(false)
     var visible = false
     private var running = false
+    private var turns by mutableIntStateOf(0)
     private val processing = mutableSetOf<String>()
     private val labels = linkedMapOf(
         "tick" to "定時・繰り返し", "daily" to "毎日の声かけ", "routine" to "ルーティン", "watch" to "GitHub の通知", "release" to "更新の確認",
@@ -63,8 +65,21 @@ object BackgroundWork {
         processing.remove(target)
     }
 
-    fun record(context: Context, target: String, job: String, ok: Boolean) =
-        prefs(context).edit().putLong("checked.$target.$job", System.currentTimeMillis()).putBoolean("ok.$target.$job", ok).apply()
+    fun record(context: Context, target: String, job: String, ok: Boolean, why: String = "") {
+        prefs(context).edit().putLong("checked.$target.$job", System.currentTimeMillis()).putBoolean("ok.$target.$job", ok)
+            .apply { if (ok || why.isBlank()) remove("why.$target.$job") else putString("why.$target.$job", why) }.apply()
+        turns++
+    }
+
+    fun fault(context: Context, target: String, job: String): String {
+        turns
+        return prefs(context).getString("why.$target.$job", "")!!
+    }
+
+    fun dismiss(context: Context, target: String, job: String) {
+        prefs(context).edit().remove("why.$target.$job").apply()
+        turns++
+    }
 
     fun history(context: Context, target: String): List<Ran> {
         val prefs = prefs(context)

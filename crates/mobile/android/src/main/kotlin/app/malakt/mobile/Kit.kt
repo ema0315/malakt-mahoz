@@ -495,6 +495,7 @@ fun Entry(
     bare: Boolean = false,
     size: Float = Size.SM,
     bold: Boolean = false,
+    middle: Boolean = false,
     leave: (() -> Unit)? = null,
     done: (() -> Unit)? = null,
 ) {
@@ -502,7 +503,7 @@ fun Entry(
     if (field.text != value) field = field.copy(text = value, selection = TextRange(value.length))
     Field(
         field, { field = it; if (it.text != value) change(it.text) }, modifier, hint, tip, tag, icon, small, clear, secret, mono,
-        enabled, focus, kind, action, lines, most, bare, size, bold, leave, done,
+        enabled, focus, kind, action, lines, most, bare, size, bold, middle, leave, done,
     )
 }
 
@@ -528,6 +529,7 @@ fun Field(
     bare: Boolean = false,
     size: Float = Size.SM,
     bold: Boolean = false,
+    middle: Boolean = false,
     leave: (() -> Unit)? = null,
     done: (() -> Unit)? = null,
 ) {
@@ -543,7 +545,7 @@ fun Field(
             Icon(icon, size = rem(.875f), tint = C.foreground)
             Spacer(Modifier.width(s(1.5f)))
         }
-        val text = style(size, C.foreground, bold, mono)
+        val text = style(size, C.foreground, bold, mono).let { if (middle) it.copy(textAlign = TextAlign.Center) else it }
         BasicTextField(
             field,
             change,
@@ -566,7 +568,7 @@ fun Field(
             visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
             cursorBrush = SolidColor(C.foreground),
             decorationBox = { inner ->
-                Box(Modifier.padding(vertical = if (single || bare) 0.dp else s(1.5f)), contentAlignment = Alignment.TopStart) {
+                Box(Modifier.padding(vertical = if (single || bare) 0.dp else s(1.5f)), contentAlignment = if (middle) Alignment.TopCenter else Alignment.TopStart) {
                     if (field.text.isEmpty() && hint.isNotEmpty()) BasicText(hint, style = text.copy(color = C.mutedText), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     inner()
                 }

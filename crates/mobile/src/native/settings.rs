@@ -1,4 +1,4 @@
-use super::{invalid, option, Form, Result, Store, Value, Values};
+use super::{invalid, option, Form, Result, Store, Values};
 use malakt_core::{
     done_notice::{DoneNotices, When},
     download, lock,
@@ -6,7 +6,6 @@ use malakt_core::{
     timing::{Basis, Period, WeekStart},
     view, Role, Roles, Status,
 };
-use serde_json::json;
 
 const FLAGS: &[(&str, &str, bool)] = &[
     ("Cards", "list.cards", false),
@@ -35,7 +34,7 @@ const TEXT: &[(&str, &str)] = &[
 ];
 pub(super) fn fields(s: &Store, f: &mut Form) -> Result<()> {
     for &(id, key, default) in FLAGS {
-        f.flag(id, id, s.setting(key)?.map_or(default, |v| v == "1"));
+        f.flag(id, s.setting(key)?.map_or(default, |v| v == "1"));
     }
     for &(id, key) in TEXT {
         let input = match id {
@@ -45,26 +44,19 @@ pub(super) fn fields(s: &Store, f: &mut Form) -> Result<()> {
             "AppIcon" => "icon",
             _ => "text",
         };
-        f.add(id, id, s.setting(key)?.unwrap_or_default(), input, vec![]);
+        f.add(id, s.setting(key)?.unwrap_or_default(), input, vec![]);
     }
     f.flag(
         "AppNameShown",
-        "アプリ名",
         s.setting("app.name_hidden")?.as_deref() != Some("1"),
     );
-    f.flag(
-        "TaskRemember",
-        "追加行の記憶",
-        s.task_prefs()?.remember_quick,
-    );
+    f.flag("TaskRemember", s.task_prefs()?.remember_quick);
     f.flag(
         "WorkspaceAiIcon",
-        "アイコンの自動選択",
         s.workspace_prefs()?.ai_icon && s.setting("mobile.icon.enabled")?.as_deref() == Some("1"),
     );
     f.choice(
         "DueFormat",
-        "期限の表示",
         view::DueFormat::from_key(s.setting("due.format")?.as_deref()).key(),
         view::DueFormat::ALL
             .iter()
@@ -73,7 +65,6 @@ pub(super) fn fields(s: &Store, f: &mut Form) -> Result<()> {
     );
     f.choice(
         "AiEffort",
-        "考える深さ",
         s.setting("mobile.ai.effort")?.unwrap_or_default(),
         vec![
             option("", "標準"),
@@ -84,21 +75,10 @@ pub(super) fn fields(s: &Store, f: &mut Form) -> Result<()> {
             option("max", "max"),
         ],
     );
-    let main = s.main_ai_bot()?;
-    f.choice(
-        "main",
-        "メイン bot",
-        main.id,
-        s.ai_bots()?
-            .iter()
-            .map(|b| option(&b.id, &b.name))
-            .collect(),
-    );
     let notices = s.done_notices()?;
-    f.flag("DoneOn", "完了を知らせる", notices.enabled);
+    f.flag("DoneOn", notices.enabled);
     f.choice(
         "DoneWhen",
-        "知らせるとき",
         notices.when.code(),
         When::ALL
             .iter()
@@ -107,7 +87,6 @@ pub(super) fn fields(s: &Store, f: &mut Form) -> Result<()> {
     );
     f.add(
         "DoneRoles",
-        "完了にした人の役",
         notices
             .roles
             .iter()
@@ -140,7 +119,6 @@ pub(super) fn fields(s: &Store, f: &mut Form) -> Result<()> {
     ] {
         f.add(
             id,
-            id,
             all.iter()
                 .filter(|(k, _)| !muted.contains(k))
                 .map(|(k, _)| k.clone())
@@ -152,7 +130,6 @@ pub(super) fn fields(s: &Store, f: &mut Form) -> Result<()> {
     }
     f.choice(
         "LockedNotices",
-        "ロック中の通知",
         lock::locked_notices(s)?.code(),
         lock::LockedNotices::ALL
             .into_iter()
@@ -167,7 +144,6 @@ pub(super) fn fields(s: &Store, f: &mut Form) -> Result<()> {
     );
     f.choice(
         "AutoLock",
-        "自動でロック",
         lock::auto_after(s)?
             .map(|v| v.to_string())
             .unwrap_or_default(),
@@ -212,9 +188,6 @@ pub(super) fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
             }
             s.set_setting(key, super::optional(v[id].trim()).as_deref())?;
         }
-    }
-    if changed("main") {
-        s.set_main_ai_bot(&v["main"])?;
     }
     if changed("AppNameShown") {
         s.set_setting("app.name_hidden", (!on("AppNameShown")?).then_some("1"))?;
@@ -394,24 +367,4 @@ pub(crate) fn key(id: &str) -> &str {
         "AlertHour" => "hour",
         other => other,
     }
-}
-
-pub(super) fn navigation(f: &Form) -> Value {
-    let mut pages = crate::settings_catalog();
-    for page in pages.as_array_mut().unwrap() {
-        for section in page["sections"].as_array_mut().unwrap() {
-            for row in section["rows"].as_array_mut().unwrap() {
-                let key = key(row["id"].as_str().unwrap());
-                if let Some(field) = f.fields.iter().find(|x| x["id"] == key) {
-                    let name = row["name"].clone();
-                    let mut next = field.clone();
-                    next["name"] = name;
-                    *row = next;
-                } else {
-                    row["input"] = json!("action");
-                }
-            }
-        }
-    }
-    pages
 }

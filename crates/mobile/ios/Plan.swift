@@ -84,6 +84,8 @@ extension Connections {
         }
     }
 
+    func usage() { m.browse("https://chatgpt.com/settings/usage") }
+
     func signOut() {
         m.run { [self] in
             let done = try await ask("logout")

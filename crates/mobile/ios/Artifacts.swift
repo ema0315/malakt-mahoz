@@ -105,20 +105,44 @@ extension Mobile {
     @Published var scripts = false
     @Published var fault = ""
     @Published var turn = 0
+    private let m: Mobile
+    private let id: String
     private var folder: URL?
+    private var key: String { "artifact:\(id)" }
+
+    init(_ m: Mobile, _ id: String) {
+        self.m = m
+        self.id = id
+    }
 
     func choices(_ key: String) -> [Record] { form?.rows("fields").first { $0.selfID == key }?.rows("choices") ?? [] }
     func name(_ key: String) -> String { choices(key).first { $0.selfID == values[key] ?? "" }?.text("name") ?? "" }
     var parts: [String] { (values["parts"] ?? "").split(separator: ",").map(String.init) }
 
-    func open(_ m: Mobile, _ id: String) async throws {
-        let next = try await m.send(native("edit", ["kind": "artifact", "id": id]))
-        form = next
-        values = next.map("values")
-        try await draw(m, id)
+    func set(_ name: String, _ value: String) {
+        values[name] = value
+        if editing { m.drafts[key] = line(values) }
     }
 
-    func draw(_ m: Mobile, _ id: String) async throws {
+    func done() {
+        m.drafts[key] = ""
+        editing = false
+        fault = ""
+    }
+
+    func open() async throws {
+        let next = try await m.send(native("edit", ["kind": "artifact", "id": id]))
+        let kept = m.drafts[key]
+        form = next
+        values = next.map("values")
+        if !kept.isEmpty {
+            for (name, value) in try parsed(kept) { values[name] = plain(value) }
+            editing = true
+        }
+        try await draw()
+    }
+
+    func draw() async throws {
         let made = try Folder.fresh()
         let files = made.appendingPathComponent("files").path
         do {
@@ -144,10 +168,17 @@ struct ArtifactPage: View {
     @ObservedObject var m: Mobile
     @ObservedObject var window: Window
     let id: String
-    @StateObject private var page = Document()
+    @StateObject private var page: Document
     @State private var focus = Focus()
     @State private var busy = false
     @Environment(\.look) private var look
+
+    init(m: Mobile, window: Window, id: String) {
+        self.m = m
+        self.window = window
+        self.id = id
+        _page = StateObject(wrappedValue: Document(m, id))
+    }
 
     var body: some View {
         let _ = look
@@ -169,7 +200,7 @@ struct ArtifactPage: View {
     private func load() async {
         guard !page.editing else { return }
         do {
-            try await page.open(m, id)
+            try await page.open()
             window.title = page.values["title"] ?? ""
             if m.naming == id {
                 m.naming = ""
@@ -228,10 +259,10 @@ struct ArtifactPage: View {
         VStack(spacing: 0) {
             Scroll(fill: true) {
                 VStack(alignment: .leading, spacing: s(2)) {
-                    Entry(page.values["title"] ?? "", tip: "タイトル", tag: "artifact-title", focus: focus, all: true) { page.values["title"] = $0 }
+                    Entry(page.values["title"] ?? "", tip: "タイトル", tag: "artifact-title", focus: focus, all: true) { page.set("title", $0) }
                     Wrap(gap: s(1)) {
                         ForEach(page.choices("format"), id: \.selfID) { kind in
-                            Chip(kind.text("name"), page.values["format"] == kind.selfID, tag: "format:\(kind.selfID)") { page.values["format"] = kind.selfID }
+                            Chip(kind.text("name"), page.values["format"] == kind.selfID, tag: "format:\(kind.selfID)") { page.set("format", kind.selfID) }
                         }
                     }
                     Select(
@@ -239,7 +270,7 @@ struct ArtifactPage: View {
                         icon: "list-todo", small: true, open: { pick($0, "task") }
                     )
                     if page.values["format"] == "composed" { parts }
-                    Entry(page.values["body"] ?? "", tip: "本文", tag: "artifact-body", mono: true, lines: 14, size: Size.XS) { page.values["body"] = $0 }
+                    Entry(page.values["body"] ?? "", tip: "本文", tag: "artifact-body", mono: true, lines: 14, size: Size.XS) { page.set("body", $0) }
                     ForEach(page.form?.rows("files") ?? [], id: \.selfID) { file in
                         HStack(spacing: s(2)) {
                             Icon("file", size: rem(0.875), tint: C.mutedText)
@@ -266,13 +297,13 @@ struct ArtifactPage: View {
             ForEach(page.parts, id: \.self) { part in
                 HStack(spacing: s(1)) {
                     Txt(page.choices("parts").first { $0.selfID == part }?.text("name") ?? part, size: Size.XS, lines: 1)
-                    RemoveX("部品を外す", tag: "part:\(part)") { page.values["parts"] = page.parts.filter { $0 != part }.joined(separator: ",") }
+                    RemoveX("部品を外す", tag: "part:\(part)") { page.set("parts", page.parts.filter { $0 != part }.joined(separator: ",")) }
                 }
                 .padding(.leading, s(2)).panel(C.background, C.border, Round.md)
             }
             Btn("部品", "plus", fill: .ghost, size: .s, tag: "add-part", place: { at in
                 m.layers.menu(at, page.choices("parts").filter { !page.parts.contains($0.selfID) }.map { part in
-                    Choice(part.text("name")) { page.values["parts"] = (page.parts + [part.selfID]).joined(separator: ",") }
+                    Choice(part.text("name")) { page.set("parts", (page.parts + [part.selfID]).joined(separator: ",")) }
                 })
             })
         }
@@ -280,7 +311,7 @@ struct ArtifactPage: View {
 
     private func pick(_ at: CGRect, _ key: String) {
         m.layers.menu(at, page.choices(key).map { row in
-            Choice(row.text("name"), "", row.selfID == page.values[key]) { page.values[key] = row.selfID }
+            Choice(row.text("name"), "", row.selfID == page.values[key]) { page.set(key, row.selfID) }
         })
     }
 
@@ -291,8 +322,8 @@ struct ArtifactPage: View {
     }
 
     private func choose(_ version: String) {
-        page.values["version"] = version
-        m.run { try await page.draw(m, id) }
+        page.set("version", version)
+        m.run { try await page.draw() }
     }
 
     private func restore() {
@@ -320,10 +351,9 @@ struct ArtifactPage: View {
         Task { @MainActor in
             defer { busy = false }
             do {
-                page.values["version"] = ""
+                page.set("version", "")
                 try await m.save(form, page.values)
-                page.editing = false
-                page.fault = ""
+                page.done()
                 await load()
             } catch { page.fault = error.localizedDescription }
         }

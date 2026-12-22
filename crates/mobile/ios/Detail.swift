@@ -64,13 +64,13 @@ private struct Sheeting: View {
                 TitleRow(m: m, task: task)
                 Links(m: m, task: task)
             }
-            Hand(m: m, task: task)
+            Hand(m: m, window: window, task: task)
             Made(m: m, task: task)
             Card(gap: s(3)) { ForEach(task.rows("props"), id: \.name) { Prop(m: m, window: window, task: task, prop: $0) } }
             Actions(m: m, task: task)
             Pinned(m: m, window: window, task: task)
             Reports(m: m, window: window, task: task)
-            Description(m: m, task: task)
+            Description(m: m, window: window, task: task)
             more
         }
         .wide()
@@ -228,6 +228,7 @@ private struct LinkChip: View {
 
 private struct Hand: View {
     @ObservedObject var m: Mobile
+    let window: Window
     let task: Record
     @Environment(\.look) private var look
 
@@ -252,7 +253,13 @@ private struct Hand: View {
                 Btn(icon: "x", fill: .ghost, size: .s, tip: "閉じる", tag: "arrange-close") { m.arranging[id] = nil }
             }
         }
-        Btn(icon: "bot", fill: .ghost, size: .xs, tip: "このタスクについて AI と話す") { m.askAbout(task) }
+        HStack(spacing: 0) {
+            Btn(icon: "bot", fill: .ghost, size: .xs, tip: "このタスクについて AI と話す") { m.askAbout(task) }
+            Btn(icon: "terminal", fill: .ghost, size: .xs, tip: "このタスクでターミナルを開く", tag: "task-terminal") {
+                window.terminal.open(id, task.text("title"))
+                window.go(Place("terminal"))
+            }
+        }
     }
 }
 
@@ -734,14 +741,17 @@ private struct Reports: View {
 
 private struct Description: View {
     @ObservedObject var m: Mobile
+    let window: Window
     let task: Record
     @State private var open: Bool
     @State private var written: String?
     @State private var focus = Focus()
+    @State private var picked = Picked()
     @Environment(\.look) private var look
 
-    init(m: Mobile, task: Record) {
+    init(m: Mobile, window: Window, task: Record) {
         self.m = m
+        self.window = window
         self.task = task
         _open = State(initialValue: !m.drafts["description:\(task.selfID)"].isEmpty)
     }
@@ -756,10 +766,18 @@ private struct Description: View {
                 Quiet("説明を追加…", size: Size.SM).padding(.vertical, s(1)).wide()
                     .press("description", active: C.accent.opacity(0.4), corner: Round.md) { open = true }
             } else {
-                Prose(m, task.rows("prose")).environment(\.selects, true)
-                Btn("編集", fill: .ghost, size: .xs, tag: "description") { open = true }
+                Prose(m, task.rows("prose")).environment(\.selects, true).environment(\.picked, picked)
+                HStack(spacing: s(1)) {
+                    Btn("編集", fill: .ghost, size: .xs, tag: "description") { open = true }
+                    Btn("選択範囲にコメント", fill: .ghost, size: .xs, tag: "description-quote", run: quote)
+                }
             }
         }
+    }
+
+    private func quote() {
+        let text = picked.text
+        if text.isEmpty { m.fail("説明の文章を選択してください。") } else { window.compose(task.selfID, Compose(quote: text)) }
     }
 
     @ViewBuilder private var editor: some View {

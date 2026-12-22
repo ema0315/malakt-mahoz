@@ -1652,7 +1652,7 @@ fn comments_edit_mention_review_and_report(cx: &mut TestAppContext) {
     })
     .unwrap();
 
-    let anchor = malakt_mahoz::anchor_at("ったそうだ。**本文**を書く。", 18..28);
+    let anchor = malakt_core::Anchor::at("ったそうだ。**本文**を書く。", 18..28);
     assert_eq!(anchor.exact, "**本文**");
     assert_eq!(anchor.prefix, "ったそうだ。");
     assert_eq!(anchor.suffix, "を書く。");

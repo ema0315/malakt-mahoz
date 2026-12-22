@@ -73,14 +73,8 @@ private fun GithubSetting(m: Mobile) {
 @Composable
 private fun WatchSetting(m: Mobile, row: JSONObject) {
     val on = row.text("value") == "true"
-    var busy by remember { mutableStateOf(false) }
     Line(gap = s(1)) {
-        if (on) Btn(icon = "play", fill = Fill.Ghost, size = Big.S, tip = "今すぐチェック", tag = "watch-now", busy = busy) {
-            busy = true
-            m.run {
-                try { if (m.job("watch", m.profile)) BackgroundWork.record(m.getApplication(), m.profile, "watch", true) } finally { busy = false }
-            }
-        }
+        if (on) Btn(icon = "play", fill = Fill.Ghost, size = Big.S, tip = "今すぐチェック", tag = "watch-now", busy = m.checking) { m.check(true) }
         OnOff(on, row.text("name"), "switch:${row.text("id")}") { m.put(row, it) }
     }
 }

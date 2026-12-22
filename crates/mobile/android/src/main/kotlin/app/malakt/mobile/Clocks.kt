@@ -735,7 +735,7 @@ fun TimerPage(m: Mobile) {
                     editor = if (!editing) null else ({ look ->
                         Entry(
                             draft, { draft = it }, Modifier.width(u(176)), tip = "時間", tag = "timer-input", focus = focus, all = true, kind = KeyboardType.Ascii,
-                            size = minOf(look.font, u(40)) / rem(1f), leave = { editing = false },
+                            size = minOf(look.font, u(40)) / rem(1f), middle = true, leave = { editing = false },
                         ) { commit() }
                         LaunchedEffect(Unit) { focus.requestFocus() }
                     }),

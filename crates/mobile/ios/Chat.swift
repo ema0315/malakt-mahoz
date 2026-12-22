@@ -399,6 +399,7 @@ private struct Conversation: View {
         VStack(spacing: 0) {
             History(m: m, talk: talk, bot: bot)
             if !talk.fault.isEmpty { Fault(talk.fault) { talk.fault = "" } }
+            if bot.flag("main") { Checked(m: m) }
             Talkbox(m: m, talk: talk, drafts: m.drafts, bot: bot)
         }
         .ink(ink.isEmpty ? nil : hex(ink))
@@ -430,6 +431,62 @@ struct Fault: View {
         .padding(.horizontal, s(3)).padding(.bottom, s(2))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("fault")
+    }
+}
+
+private struct Checked: View {
+    @ObservedObject var m: Mobile
+    @State private var open = false
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        let why = BackgroundWork.fault(m.profile, "watch")
+        if m.checking || !why.isEmpty {
+            ZStack {
+                if m.checking { busy } else { failed(why) }
+            }
+            .ink(C.foreground)
+            .environment(\.halo, nil)
+            .padding(.horizontal, s(3)).padding(.bottom, s(2))
+        }
+    }
+
+    private var busy: some View {
+        HStack(spacing: s(2)) {
+            Spinner(rem(0.875))
+            Quiet("定期チェック", lines: 1)
+        }
+        .wide()
+        .padding(.horizontal, s(2))
+        .frame(height: s(7))
+        .background(RoundedRectangle(cornerRadius: Round.md, style: .circular).fill(C.muted))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("checking")
+    }
+
+    private func failed(_ why: String) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: s(2)) {
+                HStack(spacing: s(2)) {
+                    Icon("circle-x", size: s(3.5), tint: C.danger)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Txt("定期チェック", size: Size.XS, lines: 1)
+                        Txt(why.split(separator: "\n").first.map(String.init) ?? "", size: Size.XS, color: C.danger)
+                    }
+                    .wide()
+                    Icon(open ? "chevron-down" : "chevron-right", size: s(3.5), tint: C.mutedText)
+                }
+                .tap("checked-why") { open.toggle() }
+                Btn(icon: "refresh-cw", fill: .ghost, size: .xs, tip: "もう一度実行", tag: "check-again") { m.check() }
+                Btn(icon: "x", fill: .ghost, size: .xs, tip: "表示を消す", tag: "check-close") { m.forgive("watch") }
+            }
+            .padding(.horizontal, s(2)).padding(.vertical, s(1))
+            if open { Txt(why, size: Size.XS, color: C.danger).wide().padding(.horizontal, s(3)).padding(.bottom, s(2)) }
+        }
+        .background(RoundedRectangle(cornerRadius: Round.md, style: .circular).fill(C.danger.opacity(0.12)))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("checked")
     }
 }
 
@@ -830,13 +887,15 @@ private struct Pills: View {
     var body: some View {
         let _ = look
         let served = talk.served()
-        let usage = talk.form?.text("acpUsage") ?? ""
+        let usage = talk.usage
         Wrap(gap: s(0.5)) {
             service(served)
             if let config = served.config { model(served, config) }
             effort(served)
             Caret("許可", "allow", "許可") { m.layers.popup($0) { _ in Allowances(talk: talk) } }
-            if !usage.isEmpty { Quiet(usage, lines: 1).padding(.horizontal, s(1.5)).frame(height: s(7)) }
+            if let line = usage.split(separator: "\n").first {
+                Caret(String(line), "usage", "使用状況") { m.layers.popup($0) { _ in Popover(width: 280, corner: Round.md) { Txt(usage).padding(s(2)) } } }
+            }
         }
         .wide()
         .padding(.top, s(2.5))

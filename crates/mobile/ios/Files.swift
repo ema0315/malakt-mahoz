@@ -1,7 +1,7 @@
 import QuickLook
 import UIKit
 
-@MainActor final class Files: NSObject, QLPreviewControllerDataSource, QLPreviewControllerDelegate {
+@MainActor final class Files: NSObject, QLPreviewControllerDataSource, @preconcurrency QLPreviewControllerDelegate {
     private static var kept: [Files] = []
     private let url: URL
     private let closed: () -> Void

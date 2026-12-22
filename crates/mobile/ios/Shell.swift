@@ -119,8 +119,8 @@ extension Mobile {
         case "bot":
             guard let row = bot(place.id) else { return Spot("bot", "bot") }
             return Spot(row.text("name"), face: row)
-        case "artifacts": return Spot("アーティファクト", "layout")
-        case "artifact": return Spot(window.title.isEmpty ? "アーティファクト" : window.title, "layout")
+        case "artifacts": return Spot("アーティファクト", "panels-top-left")
+        case "artifact": return Spot(window.title.isEmpty ? "アーティファクト" : window.title, "panels-top-left")
         case "terminal": return Spot("ターミナル", "square-terminal")
         case "browser": return Spot(window.title.isEmpty ? "ブラウザ" : window.title, "globe")
         case "timer": return Spot("タイマー", "alarm-clock")
@@ -219,7 +219,7 @@ extension Mobile {
             items.append(open(space.text("name"), space.text("icon"), Place("list", space.selfID), tint: hue(space.text("tint"), C.foreground)))
         }
         for bot in shell.rows("bots") { items.append(open(bot.text("name"), "", Place("bot", bot.selfID), face: bot)) }
-        items.append(open("アーティファクト", "layout", Place("artifacts")))
+        items.append(open("アーティファクト", "panels-top-left", Place("artifacts")))
         items.append(open("ターミナル", "square-terminal", Place("terminal")))
         items.append(open("ブラウザ", "globe", Place("browser")))
         items.append(open("タイマー", "alarm-clock", Place("timer")))
@@ -257,7 +257,12 @@ private struct TabLabel: View {
         let title = window.name.isEmpty ? spot.title : window.name
         HStack(spacing: s(2)) {
             SpotIcon(spot, rem(0.95))
-            Limit(max: 130) { Name(m, window.key, title) { window.name = $0 } }
+            Limit(max: 130) {
+                Name(m, window.key, title, blank: true) {
+                    window.name = $0 == spot.title ? "" : $0
+                    m.saveWindows()
+                }
+            }
             RemoveX("\(title) を閉じる", tag: "tab-close:\(index)") { m.closeWindow(index) }
         }
         .ink(on ? C.accentText : C.mutedText)
@@ -359,7 +364,7 @@ private struct MenuPage: View {
             VStack(alignment: .leading, spacing: s(1)) {
                 NavLink("ホーム", "house", place.kind == "home") { window.go(Place()) }
                 NavLink("通知", "bell", count: m.shell.int("unread")) { m.notices() }
-                NavLink("アーティファクト", "layout", place.kind == "artifacts") { window.go(Place("artifacts")) }
+                NavLink("アーティファクト", "panels-top-left", place.kind == "artifacts") { window.go(Place("artifacts")) }
                 NavLink("すべてのタスク", "list-todo", place == Place("list", "all")) { window.go(Place("list", "all")) }
                 NavLink("未所属", "inbox", place == Place("list", "unfiled")) { window.go(Place("list", "unfiled")) }
                 Heading(name: "ワークスペース", icon: "layers", add: "ワークスペースを追加") { m.act("new_workspace") { m.naming = $0.selfID } }
@@ -476,19 +481,21 @@ struct Name: View {
     private let name: String
     private let size: CGFloat
     private let bold: Bool
+    private let blank: Bool
     private let save: (String) -> Void
 
-    init(_ m: Mobile, _ id: String, _ name: String, size: CGFloat = Size.SM, bold: Bool = false, save: @escaping (String) -> Void) {
+    init(_ m: Mobile, _ id: String, _ name: String, size: CGFloat = Size.SM, bold: Bool = false, blank: Bool = false, save: @escaping (String) -> Void) {
         self.m = m
         self.id = id
         self.name = name
         self.size = size
         self.bold = bold
+        self.blank = blank
         self.save = save
     }
 
     var body: some View {
-        if m.naming == id && !id.isEmpty { Naming(m: m, id: id, name: name, size: size, bold: bold, save: save) }
+        if m.naming == id && !id.isEmpty { Naming(m: m, id: id, name: name, size: size, bold: bold, blank: blank, save: save) }
         else { Txt(name, size: size, bold: bold, lines: 1) }
     }
 }
@@ -499,16 +506,18 @@ private struct Naming: View {
     let name: String
     let size: CGFloat
     let bold: Bool
+    let blank: Bool
     let save: (String) -> Void
     @State private var text: String
     @State private var focus = Focus()
 
-    init(m: Mobile, id: String, name: String, size: CGFloat, bold: Bool, save: @escaping (String) -> Void) {
+    init(m: Mobile, id: String, name: String, size: CGFloat, bold: Bool, blank: Bool, save: @escaping (String) -> Void) {
         self.m = m
         self.id = id
         self.name = name
         self.size = size
         self.bold = bold
+        self.blank = blank
         self.save = save
         _text = State(initialValue: name)
     }
@@ -522,6 +531,6 @@ private struct Naming: View {
         guard m.naming == id else { return }
         m.naming = ""
         let next = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !next.isEmpty && next != name { save(next) }
+        if (blank || !next.isEmpty) && next != name { save(next) }
     }
 }

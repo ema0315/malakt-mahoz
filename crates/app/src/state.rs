@@ -2653,7 +2653,7 @@ impl MainView {
             cx.notify();
             return;
         };
-        self.set_pending_anchor(anchor_at(source, range), window, cx);
+        self.set_pending_anchor(Anchor::at(source, range), window, cx);
     }
 
     pub fn shown_wide(&self) -> Option<Compose> {
@@ -6784,26 +6784,6 @@ fn toggle(list: &mut Vec<Id>, id: &str) {
             list.remove(ix);
         }
         None => list.push(id.to_owned()),
-    }
-}
-
-pub fn anchor_at(source: &str, range: std::ops::Range<usize>) -> Anchor {
-    const CONTEXT: usize = 32;
-    let before = &source[..range.start];
-    let after = &source[range.end..];
-    let prefix_start = before
-        .char_indices()
-        .rev()
-        .nth(CONTEXT - 1)
-        .map_or(0, |(i, _)| i);
-    let suffix_end = after
-        .char_indices()
-        .nth(CONTEXT)
-        .map_or(after.len(), |(i, _)| i);
-    Anchor {
-        exact: source[range].to_owned(),
-        prefix: before[prefix_start..].to_owned(),
-        suffix: after[..suffix_end].to_owned(),
     }
 }
 

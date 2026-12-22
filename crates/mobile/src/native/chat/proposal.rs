@@ -322,9 +322,11 @@ fn decide(s: &mut Store, id: &str, bot: &str, expected: &Value, approve: bool) -
             "変更案を取り消しました"
         }
     ));
+    if let Some(turn) = chat["turns"].as_array_mut().and_then(|t| t.last_mut()) {
+        *turn = last.clone();
+    }
     chat["pending"] = Value::Null;
     chat["items"] = json!(items);
-    chat["turns"] = json!(super::spoken(&items));
     s.set_setting(&key(id), Some(&chat.to_string()))?;
     let mut index = super::index(s)?;
     if let Some(entry) = index["chats"]

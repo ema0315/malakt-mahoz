@@ -1,5 +1,5 @@
 use super::{option, Store, Values};
-use crate::native::{invalid, Form};
+use crate::native::invalid;
 use malakt_core::Result;
 use serde_json::Value;
 
@@ -56,19 +56,6 @@ pub(in crate::native) fn choices(
         options.push(option(&selected, "削除または変更済み・再選択してください"));
     }
     Ok((selected, options))
-}
-
-pub(in crate::native) fn field(
-    s: &Store,
-    f: &mut Form,
-    scope: &str,
-    id: Option<&str>,
-) -> Result<()> {
-    let (selected, options) = choices(s, scope, id)?;
-    if !options.is_empty() {
-        f.choice(FIELD, "端末内 ACP の起動先", selected, options);
-    }
-    Ok(())
 }
 
 pub(in crate::native) fn save(s: &mut Store, scope: &str, id: &str, v: &Values) -> Result<()> {

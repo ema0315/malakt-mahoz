@@ -59,7 +59,7 @@ fun TaskSheet(m: Mobile, window: Window, id: String) {
                 TitleRow(m, task)
                 Links(m, task)
             }
-            Hand(m, task)
+            Hand(m, window, task)
             Made(m, task)
             Card(gap = s(3), pad = s(4)) { for (prop in task.rows("props")) Prop(m, window, task, prop) }
             Actions(m, task)
@@ -69,7 +69,7 @@ fun TaskSheet(m: Mobile, window: Window, id: String) {
                 for (comment in pinned) Bubble(m, window, task, comment, true)
             }
             Reports(m, window, task)
-            Description(m, task, readonly)
+            Description(m, window, task, readonly)
             for (plugin in task.rows("plugins")) PluginCard(m, task, plugin)
             Subtasks(m, window, task)
             Attachments(m, task)
@@ -161,7 +161,7 @@ private fun LinkChip(icon: String, label: String, tip: String, hold: (() -> Unit
 }
 
 @Composable
-private fun Hand(m: Mobile, task: JSONObject) {
+private fun Hand(m: Mobile, window: Window, task: JSONObject) {
     val id = task.text("id")
     val state = m.arranging[id]
     if (state == "") Row(horizontalArrangement = Arrangement.spacedBy(s(2)), verticalAlignment = Alignment.CenterVertically) {
@@ -177,7 +177,13 @@ private fun Hand(m: Mobile, task: JSONObject) {
         }
         Btn(icon = "x", fill = Fill.Ghost, size = Big.S, tip = "閉じる", tag = "arrange-close") { m.arranging.remove(id) }
     }
-    Row { Btn(icon = "bot", fill = Fill.Ghost, size = Big.XS, tip = "このタスクについて AI と話す") { m.askAbout(task) } }
+    Row {
+        Btn(icon = "bot", fill = Fill.Ghost, size = Big.XS, tip = "このタスクについて AI と話す") { m.askAbout(task) }
+        Btn(icon = "terminal", fill = Fill.Ghost, size = Big.XS, tip = "このタスクでターミナルを開く", tag = "task-terminal") {
+            window.terminal.open(id, task.text("title"))
+            window.go(Place("terminal"))
+        }
+    }
 }
 
 @Composable
@@ -439,7 +445,7 @@ private fun Reports(m: Mobile, window: Window, task: JSONObject) {
 }
 
 @Composable
-private fun Description(m: Mobile, task: JSONObject, readonly: Boolean) {
+private fun Description(m: Mobile, window: Window, task: JSONObject, readonly: Boolean) {
     val id = task.text("id")
     val key = "description:$id"
     var open by remember(id) { mutableStateOf(m.drafts[key].isNotEmpty()) }
@@ -463,8 +469,15 @@ private fun Description(m: Mobile, task: JSONObject, readonly: Boolean) {
         } else if (task.text("description").isBlank()) {
             Box(Modifier.fillMaxWidth().press("description", active = C.accent.copy(alpha = .4f), corner = Round.md) { open = true }.padding(vertical = s(1))) { Quiet("説明を追加…", size = Size.SM) }
         } else {
-            SelectionContainer { Prose(m, task.rows("prose"), Modifier.fillMaxWidth()) }
-            Btn("編集", fill = Fill.Ghost, size = Big.XS, tag = "description") { open = true }
+            val picked = remember(id) { Picked() }
+            picked.Around { Prose(m, task.rows("prose"), Modifier.fillMaxWidth()) }
+            Row(horizontalArrangement = Arrangement.spacedBy(s(1))) {
+                Btn("編集", fill = Fill.Ghost, size = Big.XS, tag = "description") { open = true }
+                if (!readonly) Btn("選択範囲にコメント", fill = Fill.Ghost, size = Big.XS, tag = "description-quote") {
+                    val quote = picked.text()
+                    if (quote.isEmpty()) m.fail("説明の文章を選択してください。") else window.compose(id, Compose(quote = quote))
+                }
+            }
         }
     }
 }

@@ -12,7 +12,7 @@ use malakt_core::{
     estimate::{self, Reading},
     intake, lock, repeat,
     timing::Basis,
-    view, weblink, Error, Id, NewComment, Role, Status, Store, Task, TaskDraft,
+    view, weblink, Anchor, Error, Id, NewComment, Role, Status, Store, Task, TaskDraft,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -183,6 +183,7 @@ pub enum Act {
         review: bool,
         reply: Option<Id>,
         status: Option<Status>,
+        quote: Option<String>,
     },
     EditComment {
         id: Id,
@@ -373,7 +374,7 @@ impl Act {
                 let now = view::now();
                 s.sweep_repeats(&now)?;
                 s.sweep_schedules(&now)?;
-                s.sweep_due_alerts(malakt_core::now_ms())?;
+                s.sweep_due_alerts(malakt_core::now_ms() / 1000)?;
                 return Ok(json!({}));
             }
             Act::Export { path } => {
@@ -640,7 +641,8 @@ impl Act {
                 review,
                 reply,
                 status,
-            } => comment(s, &id, body, review, reply, status),
+                quote,
+            } => comment(s, &id, body, review, reply, status, quote),
             Act::EditComment { id, text } => {
                 s.update_comment(&id, &text)?;
                 done()
@@ -820,6 +822,7 @@ fn comment(
     review: bool,
     reply: Option<Id>,
     status: Option<Status>,
+    quote: Option<String>,
 ) -> malakt_core::Result<Value> {
     let me = me(s)?;
     if let Some(status) = status {
@@ -831,6 +834,10 @@ fn comment(
             None => json!({}),
         });
     }
+    let anchor = match quote {
+        Some(quote) => Anchor::find(&s.task(id)?.description, &quote),
+        None => None,
+    };
     let made = s.add_comment_with(
         id,
         me.as_deref(),
@@ -838,6 +845,7 @@ fn comment(
             body,
             review: review && reply.is_none(),
             reply_to: reply,
+            anchor,
             ..Default::default()
         },
     )?;

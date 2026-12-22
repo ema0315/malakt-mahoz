@@ -404,6 +404,64 @@ pub struct Anchor {
     pub suffix: String,
 }
 
+fn is_markup(c: char) -> bool {
+    c.is_whitespace() || "*_`~[]()#>-+|\\!".contains(c)
+}
+
+fn drawn(source: &str) -> Vec<(usize, char)> {
+    let mut out = Vec::new();
+    let mut in_target = false;
+    let mut before = ' ';
+    for (at, c) in source.char_indices() {
+        if in_target {
+            in_target = c != ')';
+        } else if c == '(' && before == ']' {
+            in_target = true;
+        } else if !is_markup(c) {
+            out.push((at, c));
+        }
+        before = c;
+    }
+    out
+}
+
+impl Anchor {
+    pub fn at(source: &str, range: std::ops::Range<usize>) -> Self {
+        const CONTEXT: usize = 32;
+        let before = &source[..range.start];
+        let after = &source[range.end..];
+        let prefix_start = before
+            .char_indices()
+            .rev()
+            .nth(CONTEXT - 1)
+            .map_or(0, |(i, _)| i);
+        let suffix_end = after
+            .char_indices()
+            .nth(CONTEXT)
+            .map_or(after.len(), |(i, _)| i);
+        Self {
+            exact: source[range].to_owned(),
+            prefix: before[prefix_start..].to_owned(),
+            suffix: after[..suffix_end].to_owned(),
+        }
+    }
+
+    pub fn find(source: &str, quote: &str) -> Option<Self> {
+        let quote = quote.trim();
+        let words: Vec<char> = quote.chars().filter(|c| !is_markup(*c)).collect();
+        let last = words.len().checked_sub(1)?;
+        if let Some(start) = source.find(quote) {
+            return Some(Self::at(source, start..start + quote.len()));
+        }
+        let drawn = drawn(source);
+        let run = drawn
+            .windows(words.len())
+            .find(|run| run.iter().map(|(_, c)| c).eq(&words))?;
+        let (end, c) = run[last];
+        Some(Self::at(source, run[0].0..end + c.len_utf8()))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct NewComment {
     pub body: String,

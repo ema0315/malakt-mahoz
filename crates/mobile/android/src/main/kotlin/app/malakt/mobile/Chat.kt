@@ -274,8 +274,39 @@ private fun Conversation(m: Mobile, window: Window, talk: Talk, bot: JSONObject,
             Column(Modifier.fillMaxSize()) {
                 History(m, window, talk, bot, Modifier.weight(1f))
                 if (talk.fault.isNotEmpty()) Fault(talk.fault) { talk.fault = "" }
+                if (bot.optBoolean("main")) Checked(m)
                 Talkbox(m, talk, bot)
             }
+        }
+    }
+}
+
+@Composable
+private fun Checked(m: Mobile) {
+    val app = m.getApplication<android.app.Application>()
+    val why = BackgroundWork.fault(app, m.profile, "watch")
+    var open by remember { mutableStateOf(false) }
+    if (!m.checking && why.isEmpty()) return
+    val shape = RoundedCornerShape(Round.md)
+    val place = Modifier.fillMaxWidth().padding(horizontal = s(3)).padding(bottom = s(2)).clip(shape)
+    CompositionLocalProvider(LocalInk provides C.foreground, LocalHalo provides null) {
+        if (m.checking) Line(place.background(C.muted).height(s(7)).padding(horizontal = s(2)).testTag("checking")) {
+            Spinner(rem(.875f))
+            Quiet("定期チェック", Modifier.weight(1f), lines = 1)
+        } else Column(place.background(C.danger.copy(alpha = .12f)).testTag("checked")) {
+            Line(Modifier.fillMaxWidth().padding(horizontal = s(2), vertical = s(1))) {
+                Line(Modifier.weight(1f).tap(tag = "checked-why") { open = !open }) {
+                    Icon("circle-x", size = s(3.5f), tint = C.danger)
+                    Column(Modifier.weight(1f)) {
+                        Txt("定期チェック", size = Size.XS, lines = 1)
+                        Txt(why.lineSequence().first(), size = Size.XS, color = C.danger)
+                    }
+                    Icon(if (open) "chevron-down" else "chevron-right", size = s(3.5f), tint = C.mutedText)
+                }
+                Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.XS, tip = "もう一度実行", tag = "check-again") { m.check() }
+                Btn(icon = "x", fill = Fill.Ghost, size = Big.XS, tip = "表示を消す", tag = "check-close") { BackgroundWork.dismiss(app, m.profile, "watch") }
+            }
+            if (open) Txt(why, Modifier.padding(horizontal = s(3)).padding(bottom = s(2)), Size.XS, C.danger)
         }
     }
 }
@@ -504,7 +535,7 @@ private fun Caret(label: String, tag: String, tip: String, busy: Boolean = false
 private fun Pills(m: Mobile, talk: Talk) = Wrap(Modifier.fillMaxWidth().padding(top = s(2.5f)), s(.5f)) {
     val served = talk.served()
     val layers = LocalLayers.current
-    val usage = talk.form?.text("acpUsage").orEmpty()
+    val usage = talk.usage
     Caret((served.own.called ?: served.row.text("short")).ifEmpty { "サービス" }, "service", "サービス") { at ->
         layers.popup(at) { layer ->
             ServicePick(m, served.id) { id ->

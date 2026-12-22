@@ -42,6 +42,7 @@ test -s dark.png
 stage "Install navigation tests"
 xcrun simctl terminate "$device" "$app"
 xcrun simctl install "$device" target/aarch64-apple-ios-sim/NavigationTests.app
+for service in calendar reminders; do xcrun simctl privacy "$device" grant "$service" "$app"; done
 data=$(xcrun simctl get_app_container "$device" "$app" data)
 export SIMCTL_CHILD_MALAKT_NAVIGATION_RUN="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 result="$data/tmp/navigation-result.txt"
@@ -54,10 +55,8 @@ until grep -Fsxq "Navigation test passed $SIMCTL_CHILD_MALAKT_NAVIGATION_RUN" "$
   tail -2 navigation.log || true
 done
 grep -Fx "Navigation test passed $SIMCTL_CHILD_MALAKT_NAVIGATION_RUN" "$result"
-test -s "$data/tmp/screen-08-preview.png"
-test -s "$data/tmp/screen-09.png"
-test -s "$data/tmp/screen-13-drafts.png"
-test -s "$data/tmp/screen-14-console.png"
-export LC_ALL=C
-sections=("$data"/tmp/screen-06-[A-Z]*.png)
-test "${#sections[@]}" -eq 34
+for screen in home menu list detail detail-2 comments status date notices stats history chat chats checked bot artifacts artifact terminal browser \
+    timer pomodoro sync scene tabs lock home-dark detail-dark chat-dark settings-appearance-dark \
+    settings-{appearance,general,tasks,workspaces,ai,notices,people,sync,security,keys,plugins}; do
+    test -s "$data/tmp/screen-$screen.png"
+done

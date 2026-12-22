@@ -17,11 +17,15 @@ import UIKit
     static func begin(_ target: String) -> Bool { processing.insert(target).inserted }
     static func finish(_ target: String) { processing.remove(target) }
 
-    static func record(_ target: String, _ job: String, _ ok: Bool) {
+    static func record(_ target: String, _ job: String, _ ok: Bool, _ why: String = "") {
         let prefs = UserDefaults.standard
         prefs.set(Date(), forKey: "checked.\(target).\(job)")
         prefs.set(ok, forKey: "ok.\(target).\(job)")
+        if ok || why.isEmpty { dismiss(target, job) } else { prefs.set(why, forKey: "why.\(target).\(job)") }
     }
+
+    static func fault(_ target: String, _ job: String) -> String { UserDefaults.standard.string(forKey: "why.\(target).\(job)") ?? "" }
+    static func dismiss(_ target: String, _ job: String) { UserDefaults.standard.removeObject(forKey: "why.\(target).\(job)") }
 
     static func history(_ target: String) -> [(name: String, ok: Bool, at: Date)] {
         let prefs = UserDefaults.standard

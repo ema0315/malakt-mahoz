@@ -174,6 +174,7 @@ private struct PlanSetting: View {
             HStack(spacing: s(1)) {
                 Icon("circle-user-round", size: rem(1), tint: C.mutedText).padding(.trailing, s(1))
                 Txt(account, lines: 1).accessibilityIdentifier("plan-account")
+                Btn(icon: "chart-column", fill: .ghost, size: .s, tip: "使用量", tag: "plan-usage") { plan.usage() }
                 Btn(icon: "log-out", fill: .ghost, size: .s, tip: "サインアウト", tag: "plan-out") { plan.signOut() }
             }
         } else {

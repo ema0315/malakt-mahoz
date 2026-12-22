@@ -16,10 +16,9 @@ pub mod transport;
 
 use anyhow::{bail, ensure, Context, Result};
 use malakt_core::{
-    bots::BotPatch,
     lock, now_ms,
     peer::{Packet, Review, Selection},
-    Scope, Status, Store, TaskDraft, TaskFilter,
+    Store,
 };
 use pair::{Event, Pair};
 use serde::Deserialize;
@@ -40,25 +39,6 @@ enum Request {
     Native {
         #[serde(flatten)]
         action: native::Action,
-    },
-    List,
-    Workspace {
-        name: String,
-    },
-    Task {
-        id: Option<String>,
-        workspace: Option<String>,
-        title: String,
-        description: String,
-        due: Option<String>,
-        status: Status,
-        original: Option<Value>,
-    },
-    Bot {
-        id: Option<String>,
-        name: String,
-        instructions: String,
-        original: Option<Value>,
     },
     Addresses,
     Start {
@@ -94,23 +74,14 @@ fn task(t: &malakt_core::Task) -> Value {
     json!({"id":t.id,"title":t.title,"description":t.description,"status":t.status,"due":t.due,"workspace":t.workspace_id})
 }
 
-fn bot(b: &malakt_core::bots::AiBot) -> Value {
-    json!({"id":b.id,"name":b.name,"instructions":b.instructions})
-}
-
-fn check_original(current: Value, original: Option<Value>) -> malakt_core::Result<()> {
-    if Some(current) != original {
-        return Err(malakt_core::Error::Invalid(
-            "別の場所で変更されました。開き直してください".into(),
-        ));
-    }
-    Ok(())
-}
-
 impl Client {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        static OPENING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _one_at_a_time = OPENING.lock().unwrap_or_else(|e| e.into_inner());
+        let mut store = Store::open(path)?;
+        store.ensure_self()?;
         Ok(Self {
-            store: Store::open(path)?,
+            store,
             stage: Stage::Idle,
         })
     }
@@ -130,74 +101,15 @@ impl Client {
         let s = &mut self.store;
         ensure!(lock::allows_outside(s, now_ms() / 1000)?, "ロック中です");
         match request {
-            Request::Screen { view } => return view.read(s),
-            Request::Act { act } => return act.run(s),
-            Request::Native { action } => return action.run(s),
-            Request::List => {}
-            Request::Workspace { name } => {
-                s.create_workspace(None, &name)?;
-            }
-            Request::Task {
-                id,
-                workspace,
-                title,
-                description,
-                due,
-                status,
-                original,
-            } => {
-                if let Some(id) = id {
-                    lock::write_while_unlocked(s, |s| {
-                        let old = s.task(&id)?;
-                        check_original(task(&old), original)?;
-                        let mut draft = TaskDraft::from(&old);
-                        draft.title = title;
-                        draft.description = description;
-                        draft.status = status;
-                        draft.due = due;
-                        s.update_task(&id, &draft)
-                    })?;
-                } else {
-                    s.create_task(
-                        workspace.as_deref(),
-                        &TaskDraft {
-                            title,
-                            description,
-                            status,
-                            due,
-                            ..Default::default()
-                        },
-                    )?;
-                }
-            }
-            Request::Bot {
-                id,
-                name,
-                instructions,
-                original,
-            } => {
-                if let Some(id) = id {
-                    lock::write_while_unlocked(s, |s| {
-                        check_original(bot(&s.ai_bot(&id)?), original)?;
-                        s.update_ai_bot(
-                            &id,
-                            &BotPatch {
-                                name: Some(name),
-                                instructions: Some(instructions),
-                                ..Default::default()
-                            },
-                        )
-                    })?;
-                } else {
-                    s.create_ai_bot(&name, &instructions)?;
-                }
-            }
+            Request::Screen { view } => view.read(s),
+            Request::Act { act } => act.run(s),
+            Request::Native { action } => action.run(s),
             Request::Addresses => {
                 let selections: Vec<_> = malakt_core::peer::Selection::ALL
                     .into_iter()
                     .map(|part| json!({"id":part,"name":part.label()}))
                     .collect();
-                return Ok(json!({"addresses":pair::addresses()?,"selections":selections}));
+                Ok(json!({"addresses":pair::addresses()?,"selections":selections}))
             }
             Request::Start {
                 selection,
@@ -208,7 +120,7 @@ impl Client {
                 let pair = Pair::start(selection, &address, listen)?;
                 let result = json!({"address":pair.address});
                 self.stage = Stage::Pairing(pair, None);
-                return Ok(result);
+                Ok(result)
             }
             Request::Poll => {
                 let pair = match &self.stage {
@@ -221,7 +133,7 @@ impl Client {
                             bail!("接続し直してください")
                         };
                         *c = Some(code.clone());
-                        return Ok(json!({"code":code}));
+                        Ok(json!({"code":code}))
                     }
                     Some(Event::Received(packet)) => {
                         let Stage::Sending(_, local) = std::mem::take(&mut self.stage) else {
@@ -230,9 +142,9 @@ impl Client {
                         let review = local.review(packet)?;
                         let result = json!({"changes":review.changes()});
                         self.stage = Stage::Reviewing(review);
-                        return Ok(result);
+                        Ok(result)
                     }
-                    None => return Ok(json!({})),
+                    None => Ok(json!({})),
                 }
             }
             Request::Approve { code } => {
@@ -243,33 +155,20 @@ impl Client {
                 let local = s.peer_packet(pair.selection)?;
                 pair.approve(local.clone())?;
                 self.stage = Stage::Sending(pair, local);
-                return Ok(json!({}));
+                Ok(json!({}))
             }
             Request::Apply { choices } => {
                 let Stage::Reviewing(review) = std::mem::take(&mut self.stage) else {
                     bail!("受信データがありません")
                 };
                 review.apply(s, &choices)?;
+                Ok(json!({}))
             }
             Request::Cancel => {
                 self.stage = Stage::Idle;
-                return Ok(json!({}));
+                Ok(json!({}))
             }
         }
-        let tasks = s
-            .tasks(Scope::All, &TaskFilter::default())?
-            .iter()
-            .map(task)
-            .collect::<Vec<_>>();
-        let mut sorted_bots = s.ai_bots()?;
-        sorted_bots.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
-        let bots = sorted_bots.iter().map(bot).collect::<Vec<_>>();
-        let workspaces = s
-            .workspaces()?
-            .iter()
-            .map(|w| json!({"id":w.id,"name":w.name}))
-            .collect::<Vec<_>>();
-        Ok(json!({"tasks":tasks,"workspaces":workspaces,"bots":bots}))
     }
 }
 

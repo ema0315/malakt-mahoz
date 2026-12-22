@@ -104,6 +104,7 @@ private fun ArtifactRow(m: Mobile, window: Window, row: JSONObject, download: (S
 }
 
 private class Document(private val m: Mobile, private val id: String) {
+    private val key = "artifact:$id"
     var form by mutableStateOf<JSONObject?>(null)
     var values by mutableStateOf(emptyMap<String, String>())
     var shown by mutableStateOf<JSONObject?>(null)
@@ -114,13 +115,23 @@ private class Document(private val m: Mobile, private val id: String) {
 
     fun choices(key: String) = form?.rows("fields")?.firstOrNull { it.text("id") == key }?.rows("choices").orEmpty()
     fun name(key: String) = choices(key).firstOrNull { it.text("id") == values[key].orEmpty() }?.text("name").orEmpty()
-    fun set(key: String, value: String) { values = values + (key to value) }
+    fun set(name: String, value: String) {
+        values = values + (name to value)
+        if (editing) m.drafts[key] = JSONObject(values).toString()
+    }
+    fun done() {
+        m.drafts[key] = ""
+        editing = false
+        fault = ""
+    }
     val parts get() = values["parts"].orEmpty().split(",").filter { it.isNotEmpty() }
 
     suspend fun open() {
         val next = m.send(native("edit", "kind" to "artifact", "id" to id))
         form = next
-        values = next.map("values")
+        val kept = m.drafts[key]
+        values = next.map("values") + if (kept.isEmpty()) emptyMap() else JSONObject(kept).let { saved -> saved.keys().asSequence().associateWith(saved::getString) }
+        editing = kept.isNotEmpty()
         draw()
     }
 
@@ -188,12 +199,10 @@ fun ArtifactPage(m: Mobile, window: Window, id: String) {
                 val form = page.form ?: return@Editor
                 page.set("version", "")
                 m.save(form, page.values)
-                page.editing = false
-                page.fault = ""
-                load()
+                page.done()
+                scope.launch { load() }
             }) {
-                page.editing = false
-                page.fault = ""
+                page.done()
                 scope.launch { load() }
             }
             LaunchedEffect(Unit) { if (fresh) focus.requestFocus(); fresh = false }

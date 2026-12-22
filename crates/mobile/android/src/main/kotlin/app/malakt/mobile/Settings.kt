@@ -13,6 +13,7 @@ import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -30,11 +31,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 val CONTROL get() = u(220)
 private val PAGES_WIDE get() = u(760)
+private const val SETTLE = 3_000L
 private val unnamed = setOf("themes", "layouts", "people", "keys", "plugins")
 private val broad = setOf(
     "bots", "service", "custom", "server", "model", "agent", "rule", "routine", "schedule", "catch", "caught",
@@ -56,17 +60,20 @@ private fun ColumnScope.SettingsFrame(m: Mobile, section: String, about: String,
     val shown = view(m, screen("settings", "q" to find.trim())) ?: return
     val seat = remember { Seat(m) }
     val scroll = rememberLazyListState()
-    val scope = rememberCoroutineScope()
     val pages = m.pagesOf(shown, seat)
     val slots = slots(m, seat, pages, about, close)
     val page by remember(slots) { derivedStateOf { slots.getOrNull(if (scroll.canScrollForward) scroll.firstVisibleItemIndex else slots.lastIndex)?.page ?: 0 } }
-    val jump = { key: String -> scope.launch { slots.indexOfFirst { it.key == key }.takeIf { it >= 0 }?.let { scroll.scrollToItem(it) } } }
     var aimed by remember { mutableStateOf(section) }
-    LaunchedEffect(slots.size) {
-        if (aimed.isEmpty()) return@LaunchedEffect
+    val jump = { page: String -> aimed = page }
+    val dragged by scroll.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(slots.size, aimed) {
         val at = slots.indexOfFirst { it.key == "page:$aimed" || it.key == "section:$aimed" || it.key == "card:$aimed" }
+        if (at < 0) return@LaunchedEffect
+        scroll.scrollToItem(at)
+        withTimeoutOrNull(SETTLE) {
+            snapshotFlow { dragged to (scroll.firstVisibleItemIndex != at && scroll.canScrollForward) }.takeWhile { !it.first }.collect { if (it.second) scroll.scrollToItem(at) }
+        }
         aimed = ""
-        if (at >= 0) scroll.scrollToItem(at)
     }
     BoxWithConstraints(Modifier.weight(1f)) {
         val wide = maxWidth >= PAGES_WIDE
@@ -80,10 +87,10 @@ private fun ColumnScope.SettingsFrame(m: Mobile, section: String, about: String,
                     val id = row.text("id")
                     val hit = pages.any { it.text("id") == id }
                     val on = pages.getOrNull(page)?.text("id") == id
-                    if (wide) NavLink(row.text("name"), row.text("icon"), on, modifier = Modifier.alpha(if (hit) 1f else .4f), tag = "page-nav:$id") { jump("page:$id") }
+                    if (wide) NavLink(row.text("name"), row.text("icon"), on, modifier = Modifier.alpha(if (hit) 1f else .4f), tag = "page-nav:$id") { jump(id) }
                     else Box(
                         Modifier.alpha(if (hit) 1f else .4f).size(u(36))
-                            .press("page-nav:$id", row.text("name"), hit, if (on) C.accent else androidx.compose.ui.graphics.Color.Transparent, C.accent, Round.md) { jump("page:$id") },
+                            .press("page-nav:$id", row.text("name"), hit, if (on) C.accent else androidx.compose.ui.graphics.Color.Transparent, C.accent, Round.md) { jump(id) },
                         contentAlignment = Alignment.Center,
                     ) { Icon(row.text("icon"), size = u(14), tint = if (on) C.accentText else C.foreground) }
                 }

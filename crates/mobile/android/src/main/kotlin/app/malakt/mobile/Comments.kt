@@ -23,7 +23,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 
-data class Compose(val mode: String = "comment", val thread: String = "") {
+data class Compose(val mode: String = "comment", val thread: String = "", val quote: String = "") {
     fun key(task: String) = if (mode == "reply") "reply:$thread" else "$mode:$task"
 }
 
@@ -207,9 +207,9 @@ private fun ComposeBox(m: Mobile, window: Window, task: JSONObject) {
     val bring = remember { BringIntoViewRequester() }
     LaunchedEffect(mode, window.focused) {
         if (window.focused == id) {
-            window.focused = ""
             bring.bringIntoView()
             focus.requestFocus()
+            window.focused = ""
         }
     }
     val compose = task.obj("compose")
@@ -217,7 +217,7 @@ private fun ComposeBox(m: Mobile, window: Window, task: JSONObject) {
     val blank = text.isBlank()
     val send = { review: Boolean, status: String? ->
         m.act(
-            "comment", "id" to id, "body" to text, "review" to review, "reply" to mode.thread.ifEmpty { null }, "status" to status,
+            "comment", "id" to id, "body" to text, "review" to review, "reply" to mode.thread.ifEmpty { null }, "status" to status, "quote" to mode.quote.ifEmpty { null },
         ) { done ->
             m.drafts[key] = ""
             window.compose(id, Compose(), false)
@@ -226,18 +226,21 @@ private fun ComposeBox(m: Mobile, window: Window, task: JSONObject) {
         Unit
     }
     val report = mode.mode == "report"
+    val quoting = mode.quote.isNotEmpty()
+    val plain = mode.mode == "comment" && !quoting
     val frame = if (report) Modifier.clip(RoundedCornerShape(Round.md)).background(C.success.copy(alpha = .05f)).border(2.dp, C.success.copy(alpha = .6f), RoundedCornerShape(Round.md)).padding(s(2)) else Modifier
     Stack(Modifier.fillMaxWidth().then(frame).bringIntoViewRequester(bring).testTag("compose")) {
-        if (mode.mode != "comment") Row(horizontalArrangement = Arrangement.spacedBy(s(2)), verticalAlignment = Alignment.CenterVertically) {
-            Txt(if (report) "完了報告を書く" else "スレッドに返信します", Modifier.weight(1f), bold = report)
+        if (!plain) Row(horizontalArrangement = Arrangement.spacedBy(s(2)), verticalAlignment = Alignment.CenterVertically) {
+            if (quoting) Quiet("「${mode.quote}」にレビューコメントを付けます", Modifier.weight(1f), lines = 1)
+            else Txt(if (report) "完了報告を書く" else "スレッドに返信します", Modifier.weight(1f), bold = report)
             Btn("キャンセル", fill = Fill.Ghost, size = Big.XS, tag = "compose-cancel") { window.compose(id, Compose(), false) }
         }
         Composer(m, key, task.rows("mentions"), id, "コメントを追加", focus)
-        if (mode.mode == "comment") for (note in compose.strings("notes")) Quiet(note)
+        if (plain) for (note in compose.strings("notes")) Quiet(note)
         Wrap {
             if (!report) Btn(if (mode.mode == "reply") "返信する" else "コメントする", fill = Fill.Primary, size = Big.S, tag = "comment-send", enabled = !blank) { send(false, null) }
-            if (mode.mode == "comment") Btn("レビューとしてコメント", size = Big.S, enabled = !blank) { send(true, null) }
-            for (action in compose.obj(mode.mode).rows(if (blank) "empty" else "text")) StateBtn(action.text("name"), action.obj("look"), Big.S, !report || !blank) { send(false, action.obj("look").text("id")) }
+            if (plain) Btn("レビューとしてコメント", size = Big.S, enabled = !blank) { send(true, null) }
+            for (action in compose.obj(if (quoting) "reply" else mode.mode).rows(if (blank) "empty" else "text")) StateBtn(action.text("name"), action.obj("look"), Big.S, !report || !blank) { send(false, action.obj("look").text("id")) }
         }
     }
 }

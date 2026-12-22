@@ -198,6 +198,8 @@ private fun Tabs(m: Mobile) {
             key(window.key) {
                 val on = index == m.active
                 val spot = m.spot(window)
+                val title = window.name.ifEmpty { spot.title }
+                val naming = "tab:${window.key}"
                 var bounds by remember { mutableStateOf(Rect.Zero) }
                 val color = if (on) C.accentText else C.mutedText
                 Row(
@@ -206,6 +208,7 @@ private fun Tabs(m: Mobile) {
                         hold = {
                             layers.menu(bounds, listOfNotNull(
                                 Choice("複製", "copy") { m.copyWindow(index) },
+                                Choice("名前を変更", "pencil") { m.naming = naming },
                                 if (index > 0) Choice("左へ移動", "arrow-left") { m.moveWindow(index, index - 1) } else null,
                                 if (index < m.windows.lastIndex) Choice("右へ移動", "arrow-right") { m.moveWindow(index, index + 1) } else null,
                                 Choice(kind = "line"),
@@ -217,9 +220,12 @@ private fun Tabs(m: Mobile) {
                 ) {
                     Ink(color) {
                         SpotIcon(spot, rem(.95f))
-                        Txt(spot.title, Modifier.widthIn(max = 130.dp), lines = 1)
+                        Name(m, naming, title, Modifier.widthIn(max = 130.dp), blank = true) {
+                            window.name = if (it == spot.title) "" else it
+                            m.saveWindows()
+                        }
                     }
-                    RemoveX("${spot.title} を閉じる", "tab-close:$index") { m.closeWindow(index) }
+                    RemoveX("$title を閉じる", "tab-close:$index") { m.closeWindow(index) }
                 }
             }
         }
@@ -368,7 +374,7 @@ private fun SpaceRow(m: Mobile, window: Window, space: JSONObject, on: Boolean, 
 }
 
 @Composable
-fun Name(m: Mobile, id: String, name: String, modifier: Modifier = Modifier, size: Float = Size.SM, bold: Boolean = false, save: (String) -> Unit) {
+fun Name(m: Mobile, id: String, name: String, modifier: Modifier = Modifier, size: Float = Size.SM, bold: Boolean = false, blank: Boolean = false, save: (String) -> Unit) {
     if (m.naming != id) {
         Txt(name, modifier, size, bold = bold, lines = 1)
         return
@@ -379,7 +385,7 @@ fun Name(m: Mobile, id: String, name: String, modifier: Modifier = Modifier, siz
     val done = {
         if (m.naming == id) {
             m.naming = ""
-            if (text.isNotBlank() && text != name) save(text.trim())
+            if ((blank || text.isNotBlank()) && text != name) save(text.trim())
         }
     }
     Entry(text, { text = it }, modifier, tip = "名前", tag = "name", focus = focus, all = true, bare = true, size = size, bold = bold, leave = done, done = done)

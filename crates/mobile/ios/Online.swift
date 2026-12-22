@@ -85,21 +85,12 @@ private struct GithubSetting: View {
 private struct WatchSetting: View {
     @ObservedObject var m: Mobile
     let row: Record
-    @State private var busy = false
 
     var body: some View {
         let on = row.text("value") == "true"
         HStack(spacing: s(1)) {
-            if on { Btn(icon: "play", fill: .ghost, size: .s, tip: "今すぐチェック", tag: "watch-now", busy: busy, run: check) }
+            if on { Btn(icon: "play", fill: .ghost, size: .s, tip: "今すぐチェック", tag: "watch-now", busy: m.checking) { m.check(loud: true) } }
             OnOff(on, tip: row.text("name"), tag: "switch:\(row.selfID)") { m.put(row, $0) }
-        }
-    }
-
-    private func check() {
-        busy = true
-        m.run {
-            defer { busy = false }
-            if await m.job("watch", m.profile) { BackgroundWork.record(m.profile, "watch", true) }
         }
     }
 }
