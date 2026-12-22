@@ -1357,6 +1357,30 @@ fn the_ai_chooses_the_provider_model_and_effort(cx: &mut TestAppContext) {
     assert!(changed["listed_models"].is_array());
 }
 
+#[cfg(unix)]
+#[gpui_kit::test]
+fn the_ai_chooses_an_effort_only_the_model_of_an_agent_has(cx: &mut TestAppContext) {
+    start(cx, Store::open_in_memory().unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    let agent = add_acp_agent(cx, dir.path());
+    let shared = session(cx);
+    cx.update(|cx| {
+        shared.update(cx, |s, cx| {
+            s.set_provider(agent, cx);
+            s.set_model("y9fz3wqd", cx);
+        })
+    });
+    wait(cx, "選んだモデルの設定", |s| {
+        s.model_controls().len() == 1
+    });
+    let now = setting_tool(cx, "get_ai_settings", json!({})).unwrap();
+    assert_eq!(now["efforts"], json!(["default", "high", "ultra"]));
+    let changed = setting_tool(cx, "set_ai_settings", json!({"effort": "ultra"})).unwrap();
+    assert_eq!(changed["effort"], "ultra");
+    let refused = setting_tool(cx, "set_ai_settings", json!({"effort": "medium"})).unwrap_err();
+    assert!(refused.contains("default / high / ultra"), "{refused}");
+}
+
 fn plugin_copy(root: &std::path::Path) {
     let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../examples/plugins/task-markdown");

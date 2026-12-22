@@ -118,6 +118,10 @@ impl AiSettings {
             .update(cx, |s, cx| s.set_value(name, window, cx));
         self.bot_text
             .update(cx, |s, cx| s.set_value(text, window, cx));
+        self.session.update(cx, |s, cx| {
+            let choice = s.bot_choice(&bot.id);
+            s.want_choice_models(&choice, false, cx);
+        });
         cx.notify();
     }
 
@@ -601,8 +605,10 @@ impl AiSettings {
                     return;
                 };
                 let _ = settings.update(cx, |this, cx| {
-                    this.session
-                        .update(cx, |s, cx| s.set_bot_choice(&id, choice, cx));
+                    this.session.update(cx, |s, cx| {
+                        s.set_bot_choice(&id, choice.clone(), cx);
+                        s.want_choice_models(&choice, false, cx);
+                    });
                     cx.notify();
                 });
             }
@@ -614,8 +620,10 @@ impl AiSettings {
                 "ai-bot-model",
                 "ai-bot-effort",
                 "ai-bot-shell",
+                "ai-bot-models",
+                "ai-bot-models-fault",
             ],
-            session,
+            &self.session,
             Some(session.bot_choice(&bot.id)),
             None,
             pick_ai,

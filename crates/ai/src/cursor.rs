@@ -217,6 +217,7 @@ pub fn catalog_model(entry: Entry) -> crate::provider::CatalogModel {
         vision: None,
         context: None,
         cursor: Some(entry),
+        agent: None,
     }
 }
 
@@ -618,12 +619,16 @@ pub fn controls(entry: &Entry) -> Vec<Control> {
     controls
 }
 
+pub fn is_on(value: &str) -> bool {
+    value == "true" || value == "on"
+}
+
 pub fn value_label(control: &Control, value: &str) -> String {
     if value.is_empty() {
         return String::new();
     }
     if control.switch {
-        if value == "true" {
+        if is_on(value) {
             return control.label.clone();
         }
         if control.id == FAST {

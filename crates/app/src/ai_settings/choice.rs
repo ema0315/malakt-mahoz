@@ -9,20 +9,22 @@ use malakt_ai::provider::Access;
 use malakt_ai::Effort;
 
 use super::row;
+use crate::ai::agents::{self, Target};
 use crate::ai::{Choice, Session};
 
 pub type PickChoice = Rc<dyn Fn(Option<Choice>, &mut App)>;
 
-pub type Names = [&'static str; 4];
+pub type Names = [&'static str; 6];
 
 pub fn buttons(
     names: Names,
-    session: &Session,
+    talk: &Entity<Session>,
     choice: Option<Choice>,
     unset: Option<&'static str>,
     pick: PickChoice,
     cx: &App,
 ) -> Div {
+    let session = talk.read(cx);
     let provider = choice
         .as_ref()
         .and_then(|c| session.provider_named(&c.provider));
@@ -81,30 +83,57 @@ pub fn buttons(
                 menu
             }
         });
-    let mut out = row().gap_2().flex_wrap().child(service);
+    let mut out = row().gap_2().flex_wrap().items_center().child(service);
     let (Some(choice), Some(provider)) = (choice, provider) else {
         return out;
     };
 
-    let mut models: Vec<String> = session
-        .recommended_models_of(provider)
-        .into_iter()
-        .chain(session.listed_models_of(provider))
-        .map(|m| m.to_string())
-        .collect();
+    let target = Target {
+        provider,
+        shell: choice.shell.clone(),
+        model: choice.model.clone(),
+    };
+    let agent = provider
+        .is_agent()
+        .then(|| agents::models(session, &target, cx).unwrap_or_default());
+    let label = |id: &str| -> SharedString {
+        let named = agent
+            .as_ref()
+            .and_then(|known| known.iter().find(|m| m.id == id)?.name.clone());
+        match named {
+            Some(name) => name.into(),
+            None if id.is_empty() && agent.is_some() => {
+                agents::default_label(agent.as_deref().map_or(&[], Vec::as_slice))
+            }
+            None => session.model_label(id),
+        }
+    };
+    let mut models: Vec<String> = if let Some(known) = &agent {
+        known.iter().map(|m| m.id.clone()).collect()
+    } else {
+        session
+            .recommended_models_of(provider)
+            .into_iter()
+            .chain(session.listed_models_of(provider))
+            .map(|m| m.to_string())
+            .collect()
+    };
     models.push(choice.model.clone());
     let mut seen = std::collections::HashSet::new();
-    models.retain(|m| !m.is_empty() && seen.insert(m.clone()));
+    models.retain(|m| {
+        (!m.is_empty() || agent.is_some() && choice.model.is_empty()) && seen.insert(m.clone())
+    });
     let models: Vec<(SharedString, Choice)> = models
         .into_iter()
         .map(|m| {
-            (
-                session.model_label(&m),
-                session.choice_of(provider, Some(&m)),
-            )
+            let to = Choice {
+                shell: choice.shell.clone(),
+                ..session.choice_of(provider, Some(&m))
+            };
+            (label(&m), to)
         })
         .collect();
-    let model_label = session.model_label(&choice.model);
+    let model_label = label(&choice.model);
     let model = button(names[1])
         .accessibility_label(format!("モデル: {model_label}"))
         .label(model_label)
@@ -164,10 +193,17 @@ pub fn buttons(
         out = out.child(shell);
     }
 
-    out.when(provider.supports_effort(), |d| {
+    let efforts = match &agent {
+        None if !provider.supports_effort() => Vec::new(),
+        _ => session.efforts_of(&choice, cx),
+    };
+    out = out.when(!efforts.is_empty(), |d| {
+        let shown = Some(choice.effort)
+            .filter(|e| efforts.contains(e))
+            .unwrap_or(Effort::Default);
         let effort = button(names[2])
-            .accessibility_label(format!("考える深さ: {}", choice.effort.label()))
-            .label(choice.effort.label())
+            .accessibility_label(format!("考える深さ: {}", shown.label()))
+            .label(shown.label())
             .outline()
             .small()
             .dropdown_caret(true)
@@ -175,7 +211,7 @@ pub fn buttons(
             .pop_menu({
                 let chosen = choice.clone();
                 move |mut menu, _, _| {
-                    for effort in Effort::ALL {
+                    for effort in efforts.iter().copied() {
                         let pick = pick.clone();
                         let to = Choice {
                             effort,
@@ -183,7 +219,7 @@ pub fn buttons(
                         };
                         menu = menu.item(
                             PopupMenuItem::new(effort.label())
-                                .checked(effort == chosen.effort)
+                                .checked(effort == shown)
                                 .on_click(move |_, _, cx| pick(Some(to.clone()), cx)),
                         );
                     }
@@ -191,5 +227,17 @@ pub fn buttons(
                 }
             });
         d.child(effort)
-    })
+    });
+    if agent.is_none() {
+        return out;
+    }
+    let busy = session.agents_news.busy(&target);
+    let fault = session.agents_news.fault(&target).filter(|_| !busy);
+    let talk = talk.clone();
+    out = out.child(crate::ai_pick::refresh(names[4], busy, move |cx| {
+        talk.update(cx, |s, cx| s.want_choice_models(&choice, true, cx))
+    }));
+    super::col()
+        .child(out)
+        .children(fault.map(|fault| crate::ai_pick::fault_line(names[5], fault, cx)))
 }
