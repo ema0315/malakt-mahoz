@@ -22,6 +22,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -546,7 +547,7 @@ fun FarView(m: Mobile, pane: Far, menu: (Rect) -> Unit, modifier: Modifier) {
         Box(Modifier.fillMaxWidth().weight(1f)) {
             AndroidView(
                 { GridView(it, pane, menu) },
-                Modifier.fillMaxSize().testTag("pc-screen").semantics {
+                Modifier.fillMaxSize().clipToBounds().testTag("pc-screen").semantics {
                     contentDescription = "PC の画面"
                     pane.sheet.stamp
                     text = AnnotatedString(pane.sheet.text())

@@ -710,6 +710,7 @@ struct Output: View {
     var body: some View {
         let _ = look
         Limit(high: OUTPUT) { Scroll { Printed(printed(text, UIColor(C.foreground))).padding(s(2)) }.frame(maxWidth: .infinity) }
+            .wide()
             .background(C.muted)
             .clipShape(RoundedRectangle(cornerRadius: Round.md, style: .circular))
     }

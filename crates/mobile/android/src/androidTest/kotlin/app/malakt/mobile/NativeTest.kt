@@ -18,6 +18,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inspector.WindowInspector
 import android.webkit.WebView
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
@@ -706,6 +707,7 @@ open class NativeTest {
         until { ui.onAllNodesWithTag("pc-state", true).fetchSemanticsNodes().any { "接続中" in it.config[SemanticsProperties.Text].joinToString() } }
         assertEquals(listOf("t4hz9wqm"), m.remote.pcs.map { it.text("name") })
         assertFalse(prefs.all.values.any { m.connections.linkKey in it.toString() })
+        on { layers.hush() }
     }
 
     private fun screenOfPc(): View {
@@ -742,7 +744,10 @@ open class NativeTest {
             view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
         }
         until { "> 吾輩は猫" in pane.sheet.text().lines() }
+        assertNull(m.layers.notice)
         capture("pc-terminal")
+        val tabs = ui.onNodeWithTag("pane-add").fetchSemanticsNode().boundsInRoot
+        assertNotEquals(PAPER.toArgb(), screenshot().getPixel(tabs.left.toInt(), tabs.top.toInt()))
         ui.runOnUiThread { pane.type("seq 90\n") }
         until { "90" in pane.sheet.text().lines() }
         ui.onNodeWithTag("pc-screen").performTouchInput { swipeDown() }

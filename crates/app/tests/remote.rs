@@ -135,6 +135,7 @@ impl Handset {
     fn ask(&self, input: Value) -> Result<Value, String> {
         let said = malakt_mobile::request(&self.path, &input.to_string());
         let said: Value = serde_json::from_str(&said).unwrap();
+        assert!(said.is_object(), "{said}");
         match said.get("error") {
             Some(error) => Err(error.as_str().unwrap().to_owned()),
             None => Ok(said),

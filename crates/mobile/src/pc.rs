@@ -293,7 +293,8 @@ impl Now {
                         .is_some_and(|what| ALLOWED.contains(&what)),
                     "この操作はできません"
                 );
-                live(&id)?.ask(ask)
+                let said = live(&id)?.ask(ask)?;
+                Ok(if said.is_object() { said } else { json!({}) })
             }
             Self::Watch { chat, after } => Ok(work::watch(&chat, after)),
             Self::Decide { chat, answer } => {
