@@ -25,6 +25,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size as Extent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -49,12 +50,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
-private val PAPER = hex("0f1115")
-private val INK = hex("d4d7dd")
-private val DIM = hex("7d8590")
+internal val PAPER = hex("0f1115")
+internal val INK = hex("d4d7dd")
+internal val DIM = hex("7d8590")
 private val PROMPT = hex("7ee787")
 private val FAULT = hex("ff7b72")
-private const val SHELL = 13f / 16
+internal const val SHELL = 13f / 16
 private val ansi = listOf(
     "484f58", "ff7b72", "7ee787", "e3b341", "79c0ff", "d2a8ff", "76e3ea", "d4d7dd",
     "7d8590", "ffa198", "aff5b4", "f2cc60", "a5d6ff", "e2c5ff", "b3f0ff", "ffffff",
@@ -135,17 +136,27 @@ private enum class Kind { Prompt, Plain, Fault }
 
 private class Printout(val kind: Kind, val text: AnnotatedString)
 
-class Console(val task: String = "", val title: String = "") {
+abstract class Pane {
     val id: String = UUID.randomUUID().toString()
+    abstract val icon: String
+    abstract val title: String
+    abstract val busy: Boolean
+    abstract fun more(): Pane
+}
+
+class Console(val task: String = "", override val title: String = "") : Pane() {
+    override val icon get() = "terminal"
     val focus = FocusRequester()
     private val lines = mutableStateListOf<Printout>()
     private val runs = mutableListOf<Int>()
     val past = mutableStateListOf<String>()
     var input by mutableStateOf(TextFieldValue())
     var given by mutableStateOf("")
-    var busy by mutableStateOf(false)
+    override var busy by mutableStateOf(false)
         private set
     private var step = 0
+
+    override fun more() = Console()
 
     val empty get() = lines.isEmpty()
     val output get() = quoted(0)
@@ -232,15 +243,25 @@ class Console(val task: String = "", val title: String = "") {
 }
 
 class Terminal {
-    val panes = mutableStateListOf(Console())
+    val panes = mutableStateListOf<Pane>(Console())
     var index by mutableIntStateOf(0)
     var split by mutableStateOf(false)
     val pane get() = panes[index]
 
     fun open(task: String, title: String) {
-        val fresh = panes.size == 1 && pane.task.isEmpty() && pane.empty && !pane.busy && pane.input.text.isEmpty()
-        if (fresh) panes[0] = Console(task, title) else panes += Console(task, title)
+        val only = panes.singleOrNull() as? Console
+        if (only != null && only.task.isEmpty() && only.empty && !only.busy && only.input.text.isEmpty()) panes[0] = Console(task, title)
+        else add(Console(task, title))
+    }
+
+    fun add(pane: Pane) {
+        panes += pane
         index = panes.lastIndex
+    }
+
+    fun show(m: Mobile, pc: String, terminal: Long, name: String) {
+        val at = panes.indexOfFirst { it is Far && it.pc == pc && it.terminal == terminal }
+        if (at < 0) add(Far(m, pc, terminal, name)) else index = at
     }
 
     fun close(at: Int) {
@@ -253,10 +274,7 @@ class Terminal {
 
     fun act(name: String) {
         when (name) {
-            "ターミナルを追加" -> {
-                panes += Console()
-                index = panes.lastIndex
-            }
+            "ターミナルを追加" -> add(pane.more())
             "前のターミナル" -> index = (index + panes.size - 1) % panes.size
             "次のターミナル" -> index = (index + 1) % panes.size
             "ターミナルを分割" -> if (panes.size > 1) split = !split
@@ -269,12 +287,15 @@ class Terminal {
 fun TerminalPage(m: Mobile, window: Window) {
     val terminal = window.terminal
     val scroll = rememberScrollState()
+    LoadPcs(m)
     Column(Modifier.fillMaxSize().testTag("terminal-page")) {
         Line(Modifier.fillMaxWidth().height(u(30)).bottomLine().padding(horizontal = s(2)), s(1)) {
             Row(Modifier.weight(1f).fillMaxHeight().horizontalScroll(scroll), Arrangement.spacedBy(s(1)), Alignment.Bottom) {
                 terminal.panes.forEachIndexed { index, pane -> key(pane.id) { PaneTab(terminal, pane, index) } }
                 Box(Modifier.height(u(26)), Alignment.Center) {
-                    Btn(icon = "plus", fill = Fill.Ghost, size = Big.XS, tip = "ペインを追加", tag = "pane-add") { terminal.act("ターミナルを追加") }
+                    Btn(icon = "plus", fill = Fill.Ghost, size = Big.XS, tip = "ペインを追加", tag = "pane-add", place = { at ->
+                        if (m.remote.pcs.isEmpty()) terminal.add(Console()) else m.layers.popup(at) { Places(m, terminal) }
+                    }) {}
                 }
             }
             if (terminal.panes.size > 1) Btn(icon = "rows-2", fill = Fill.Ghost, size = Big.XS, tip = "分割", tag = "pane-split", on = terminal.split) { terminal.split = !terminal.split }
@@ -284,19 +305,89 @@ fun TerminalPage(m: Mobile, window: Window) {
         for (index in shown) {
             val pane = terminal.panes.getOrNull(index) ?: continue
             key(pane.id) {
-                ConsoleView(
-                    m, pane,
-                    Modifier.fillMaxWidth().weight(1f)
-                        .pointerInput(index) { awaitPointerEventScope { while (true) if (awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial).changes.any { it.pressed }) terminal.index = index } }
-                        .drawWithContent {
-                            drawContent()
-                            if (index != shown.first()) drawRect(DIM.copy(alpha = .4f), size = Extent(size.width, 1.dp.toPx()))
-                            if (terminal.split && index == terminal.index) drawRect(C.primary, Offset.Zero, Extent(2.dp.toPx(), size.height))
-                        },
-                )
+                val modifier = Modifier.fillMaxWidth().weight(1f)
+                    .pointerInput(index) { awaitPointerEventScope { while (true) if (awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial).changes.any { it.pressed }) terminal.index = index } }
+                    .drawWithContent {
+                        drawContent()
+                        if (index != shown.first()) drawRect(DIM.copy(alpha = .4f), size = Extent(size.width, 1.dp.toPx()))
+                        if (terminal.split && index == terminal.index) drawRect(C.primary, Offset.Zero, Extent(2.dp.toPx(), size.height))
+                    }
+                when (pane) {
+                    is Console -> ConsoleView(m, pane, modifier)
+                    is Far -> FarView(m, pane, { at -> m.layers.menu(at, choices(m, window, pane), Corner.Free) }, modifier)
+                }
             }
         }
     }
+}
+
+@Composable
+private fun Places(m: Mobile, terminal: Terminal) = Popover(Modifier.width(u(260)), corner = Round.md) {
+    PlaceLine("smartphone", "この端末", "pane-here") { m.layers.closeMenus(); terminal.add(Console()) }
+    for (row in m.remote.pcs) key(row.text("id")) { PcPlaces(m, terminal, row.text("id"), row.text("name")) }
+}
+
+@Composable
+private fun PcPlaces(m: Mobile, terminal: Terminal, pc: String, name: String) {
+    val link = rememberLink(m, pc)
+    Box(Modifier.fillMaxWidth().bleed(s(1)).padding(vertical = s(1)).height(1.dp).background(C.border))
+    Line(Modifier.fillMaxWidth().padding(horizontal = s(2), vertical = s(1))) {
+        Quiet(name, Modifier.weight(1f), lines = 1)
+        if (!link.ready) PcState(link)
+    }
+    if (link.error.isNotEmpty() && link.state != "open") Quiet(link.error, Modifier.padding(horizontal = s(2)).padding(bottom = s(1)))
+    if (!link.ready) return
+    fun add(shell: String) {
+        m.layers.closeMenus()
+        terminal.add(Far(m, pc, shell = shell))
+    }
+    PlaceLine("plus", "新しいターミナル", "pc-new", link.shells.size > 1) { at ->
+        if (link.shells.size < 2) add("")
+        else m.layers.menu(at, link.shells.map { shell -> Choice(shell.text("name"), checked = shell.text("id") == link.shell) { add(shell.text("id")) } })
+    }
+    for (row in link.terminals.orEmpty()) key(row.optLong("id")) {
+        PlaceLine(if (row.optBoolean("bot")) "sparkles" else "terminal", row.text("name"), "pc-terminal:${row.optLong("id")}") {
+            m.layers.closeMenus()
+            terminal.show(m, pc, row.getLong("id"), row.text("name"))
+        }
+    }
+}
+
+@Composable
+private fun PlaceLine(icon: String, text: String, tag: String, more: Boolean = false, run: (Rect) -> Unit) {
+    var bounds by remember { mutableStateOf(Rect.Zero) }
+    Line(Modifier.fillMaxWidth().keep { bounds = it }.press(tag, active = C.accent, corner = Round.md) { run(bounds) }.heightIn(min = s(9)).padding(horizontal = s(2)), s(2.5f)) {
+        Icon(icon, size = rem(1), tint = C.popoverText)
+        Txt(text, Modifier.weight(1f), color = C.popoverText, lines = 1)
+        if (more) Icon("chevron-right", size = rem(.75f), tint = C.mutedText)
+    }
+}
+
+private fun choices(m: Mobile, window: Window, pane: Pane) = when (pane) {
+    is Console -> choices(m, window, pane)
+    is Far -> choices(m, window, pane)
+    else -> emptyList()
+}
+
+private fun Mobile.quoting(window: Window, text: () -> String) = Choice("チャットに引用", "text-quote", menu = shell.rows("bots").map { bot ->
+    Choice(bot.text("name"), face = bot) {
+        val key = chatKey(bot.text("id"))
+        drafts[key] = listOf(drafts[key], "引用（ターミナル）\n```\n${text()}\n```").filter { it.isNotEmpty() }.joinToString("\n") + "\n"
+        window.go(Place("bot", bot.text("id")))
+    }
+})
+
+private fun choices(m: Mobile, window: Window, pane: Far): List<Choice> = buildList {
+    if (pane.terminal == null) return@buildList
+    add(Choice("貼り付け", "clipboard-paste") { pane.paste(m.clipboard()) })
+    if (!pane.sheet.empty) {
+        add(Choice("画面をコピー", "copy") { m.copy(pane.sheet.text(), "コピーしました") })
+        add(m.quoting(window) { pane.sheet.text() })
+    }
+    add(Choice(kind = "line"))
+    add(Choice("ターミナルを終了", "power", danger = true) {
+        m.layers.confirm("ターミナルを終了", "PC の「${pane.title}」を終了します。動いているコマンドも止まります。", "終了する") { pane.end() }
+    })
 }
 
 private fun choices(m: Mobile, window: Window, pane: Console): List<Choice> {
@@ -314,22 +405,17 @@ private fun choices(m: Mobile, window: Window, pane: Console): List<Choice> {
         }))
         add(Choice(kind = "line"))
         add(Choice("完了チケット", "ticket-check") { m.ticket() })
+        if (m.remote.pcs.isEmpty()) add(Choice("PC を追加", "monitor") { m.addPc() })
         if (pane.empty) return@buildList
         add(Choice(kind = "line"))
-        add(Choice("チャットに引用", "text-quote", menu = bots.map { bot ->
-            Choice(bot.text("name"), face = bot) {
-                val key = chatKey(bot.text("id"))
-                m.drafts[key] = listOf(m.drafts[key], "引用（ターミナル）\n```\n${pane.latest}\n```").filter { it.isNotEmpty() }.joinToString("\n") + "\n"
-                window.go(Place("bot", bot.text("id")))
-            }
-        }))
+        add(m.quoting(window) { pane.latest })
         add(Choice("出力をコピー", "copy") { m.copy(pane.output, "コピーしました") })
         add(Choice("画面を消す", "eraser") { pane.wipe() })
     }
 }
 
 @Composable
-private fun PaneTab(terminal: Terminal, pane: Console, index: Int) {
+private fun PaneTab(terminal: Terminal, pane: Pane, index: Int) {
     val on = index == terminal.index
     val tint = if (on) C.foreground else C.mutedText
     val many = terminal.panes.size > 1
@@ -344,7 +430,7 @@ private fun PaneTab(terminal: Terminal, pane: Console, index: Int) {
             .padding(start = if (many) s(2) else s(1), end = s(1)),
         s(1),
     ) {
-        if (pane.busy) Spinner(s(3.5f)) else Icon("terminal", size = s(3.5f), tint = tint)
+        if (pane.busy) Spinner(s(3.5f)) else Icon(pane.icon, size = s(3.5f), tint = tint)
         Txt(name, Modifier.widthIn(max = u(160)).padding(horizontal = s(1)), size = Size.XS, color = tint, lines = 1)
         if (many) RemoveX("$name を閉じる", "pane-close:$index") { terminal.close(index) }
     }

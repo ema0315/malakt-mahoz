@@ -19,6 +19,12 @@ const WAIT: f64 = 15.;
 const IDLE: f64 = 2.;
 const PROMPT_WAIT: f64 = 5.;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gate {
+    Lock,
+    Open,
+}
+
 impl Terms {
     pub fn open_for_bot(
         &mut self,
@@ -28,16 +34,19 @@ impl Terms {
         dir: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) -> Result<u64, String> {
-        let (active, focus) = (self.active, self.focus_wanted);
-        let shown = self.error.take();
-        let opened = self.open_tab(shell, false, None, dir, cx);
-        let failed = std::mem::replace(&mut self.error, shown);
-        let Some(id) = opened else {
-            return Err(match failed {
-                Some(text) => text.to_string(),
-                None => "ロック中は、ターミナルを開けません".to_owned(),
-            });
-        };
+        self.open_for_bot_with(bot, name, shell, dir, Gate::Lock, cx)
+    }
+
+    fn open_for_bot_with(
+        &mut self,
+        bot: &AiBot,
+        name: Option<&str>,
+        shell: Option<&str>,
+        dir: Option<PathBuf>,
+        gate: Gate,
+        cx: &mut Context<Self>,
+    ) -> Result<u64, String> {
+        let id = self.open_behind(shell, dir, gate, cx)?;
         let label = match name.map(str::trim).filter(|name| !name.is_empty()) {
             Some(name) => bot_label(name, bot),
             None => bot.name.clone(),
@@ -46,6 +55,30 @@ impl Terms {
             tab.bot = Some(label.into());
             tab.bot_id = Some(bot.id.clone().into());
         }
+        cx.notify();
+        Ok(id)
+    }
+
+    pub(super) fn open_behind(
+        &mut self,
+        shell: Option<&str>,
+        dir: Option<PathBuf>,
+        gate: Gate,
+        cx: &mut Context<Self>,
+    ) -> Result<u64, String> {
+        let (active, focus) = (self.active, self.focus_wanted);
+        let shown = self.error.take();
+        let opened = match gate {
+            Gate::Lock => self.open_tab(shell, false, None, dir, cx),
+            Gate::Open => self.open_unguarded(shell, false, None, dir, cx),
+        };
+        let failed = std::mem::replace(&mut self.error, shown);
+        let Some(id) = opened else {
+            return Err(match failed {
+                Some(text) => text.to_string(),
+                None => "ロック中は、ターミナルを開けません".to_owned(),
+            });
+        };
         self.hidden.push(id);
         self.active = active;
         self.focus_wanted = active.is_some() && focus;
@@ -311,7 +344,7 @@ fn parse_key(name: &str) -> (String, bool, bool, bool) {
     )
 }
 
-fn press(terminal: &Terminal, name: &str) -> Result<(), String> {
+pub(super) fn press(terminal: &Terminal, name: &str) -> Result<(), String> {
     let (key, ctrl, alt, shift) = parse_key(name);
     let sent = terminal.key(&Key {
         name: &key,
@@ -572,6 +605,7 @@ async fn resume(
     session: &str,
     bot: &AiBot,
     runs: &[malakt_core::AgentRun],
+    gate: Gate,
     cx: &mut AsyncApp,
 ) -> Result<String, String> {
     if let Some(id) = cx.update(|cx| open_in(session, cx)) {
@@ -602,11 +636,12 @@ async fn resume(
         }
         let known = terms.profiles().iter().any(|p| p.id == run.shell);
         let name = text_arg(args, "name").or(Some(cli.label()));
-        let id = terms.open_for_bot(
+        let id = terms.open_for_bot_with(
             bot,
             name,
             known.then_some(run.shell.as_str()),
             Some(dir),
+            gate,
             cx,
         )?;
         let tab = terms
@@ -636,6 +671,7 @@ pub async fn run(
     args: &Value,
     bot: &AiBot,
     runs: &[malakt_core::AgentRun],
+    gate: Gate,
     cx: &mut AsyncApp,
 ) -> Result<String, String> {
     let terms = cx.update(|cx| super::shared(cx));
@@ -645,7 +681,7 @@ pub async fn run(
         })),
         "open" => {
             if let Some(session) = text_arg(args, "resume") {
-                return resume(args, session, bot, runs, cx).await;
+                return resume(args, session, bot, runs, gate, cx).await;
             }
             if let Some(command) = text_arg(args, "command") {
                 free(command, None, cx)?;
@@ -702,7 +738,7 @@ pub async fn run(
                         ));
                     }
                 }
-                terms.open_for_bot(bot, text_arg(args, "name"), shell, dir, cx)
+                terms.open_for_bot_with(bot, text_arg(args, "name"), shell, dir, gate, cx)
             })?;
             if let Some(group) = text_arg(args, "group") {
                 terms.update(cx, |terms, cx| {

@@ -35,6 +35,12 @@ class Talk(private val m: Mobile, val bot: String) {
         private set
     var usage by mutableStateOf("")
         private set
+    var steps by mutableStateOf(emptyList<JSONObject>())
+        private set
+    var asks by mutableStateOf<JSONObject?>(null)
+        private set
+    val pcs get() = form?.rows("pcs").orEmpty()
+    val pc get() = form?.obj("values")?.text("pc").orEmpty()
     val about = mutableStateListOf<JSONObject>()
     val opened = mutableStateListOf<Int>()
     private var workspace = ""
@@ -131,8 +137,11 @@ class Talk(private val m: Mobile, val bot: String) {
         since = System.currentTimeMillis()
         fault = ""
         output = ""
+        steps = emptyList()
+        asks = null
         job = m.scope.launch {
             var done = false
+            var watcher: Job? = null
             try {
                 read()
                 sent = message()
@@ -140,7 +149,9 @@ class Talk(private val m: Mobile, val bot: String) {
                 val served = served()
                 val config = served.config ?: error("${served.name} の接続を設定してください")
                 val values = original.map("values") + fields(served, config) +
-                    allowances.associate { (name, _) -> name to allowed(name).toString() } + ("message" to sent)
+                    allowances.associate { (name, _) -> name to allowed(name).toString() } + ("message" to sent) +
+                    (if (pc.isEmpty()) emptyMap() else mapOf("pcSecret" to m.pcSecret()))
+                if (pc.isNotEmpty()) watcher = m.scope.launch { watch(id) }
                 val next = m.send(native("ask", "original" to original, "values" to values), target)
                 done = true
                 if (target != m.profile) return@launch
@@ -156,12 +167,38 @@ class Talk(private val m: Mobile, val bot: String) {
                 fault = failure.message.orEmpty()
                 if (!done) lost()
             } finally {
+                watcher?.cancel()
+                m.remote.ease()
                 if (turn == round) {
+                    steps = emptyList()
+                    asks = null
                     sent = ""
                     running = false
                 }
             }
         }
+    }
+
+    private suspend fun watch(chat: String) {
+        var after = 0L
+        while (true) {
+            val news = try { m.hear(link("watch", "chat" to chat, "after" to after)) } catch (_: IllegalStateException) { return }
+            after = news.getLong("revision")
+            if (!news.optBoolean("running")) continue
+            steps = news.rows("steps")
+            asks = news.optJSONObject("asks")
+        }
+    }
+
+    fun decide(answer: String) {
+        if (asks == null) return
+        asks = null
+        m.run { m.send(link("decide", "chat" to id, "answer" to answer)) }
+    }
+
+    fun choosePc(pc: String) = m.run {
+        m.send(native("choose_pc", "bot" to bot, "id" to pc))
+        for (talk in m.talks.values) if (talk.bot == bot) talk.load()
     }
 
     fun fields(served: Served, config: Connection): Map<String, String> = buildMap {
@@ -180,6 +217,10 @@ class Talk(private val m: Mobile, val bot: String) {
         if (!running) return
         val asked = sent
         val chat = id
+        if (steps.isNotEmpty()) {
+            m.run { m.send(native("stop", "id" to chat)) }
+            return
+        }
         round++
         job?.cancel()
         m.scope.launch { runCatching { m.send(native("stop", "id" to chat)) } }

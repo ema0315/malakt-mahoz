@@ -1,0 +1,319 @@
+use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
+use std::time::Duration;
+
+use malakt_mobile::link::host::Line;
+use malakt_term::{style, Caret, Cell, Feed, Snapshot, Terminal};
+use serde_json::{json, Value};
+
+const FRAME: Duration = Duration::from_millis(40);
+const QUIET: Duration = Duration::from_millis(300);
+
+#[derive(Default)]
+struct Flags {
+    dirty: bool,
+    stop: bool,
+}
+
+#[derive(Default)]
+struct State {
+    replica: OnceLock<Terminal>,
+    flags: Mutex<Flags>,
+    wake: Condvar,
+}
+
+impl State {
+    fn flags(&self) -> std::sync::MutexGuard<'_, Flags> {
+        self.flags.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn touch(&self) {
+        self.flags().dirty = true;
+        self.wake.notify_one();
+    }
+
+    fn follow(self: &Arc<Self>, owner: &Terminal, watch: u64) {
+        let (begin, tap) = (self.clone(), self.clone());
+        owner.watch(
+            watch,
+            move |dump| match begin.replica.get() {
+                Some(replica) => {
+                    let (back, _) = replica.scroll_lines();
+                    replica.restart(&dump);
+                    replica.scroll_to(back);
+                }
+                None => {
+                    begin
+                        .replica
+                        .get_or_init(|| Terminal::replica(&dump, |_| {}, |_| {}));
+                }
+            },
+            move |feed: Feed<'_>| {
+                if let Some(replica) = tap.replica.get() {
+                    replica.feed(feed);
+                }
+                tap.touch();
+            },
+        );
+        self.touch();
+    }
+}
+
+pub(super) struct Screen {
+    pub run: u64,
+    state: Arc<State>,
+    owner: Weak<Terminal>,
+    watch: u64,
+}
+
+impl Screen {
+    pub fn start(line: Line, id: u64, run: u64, owner: &Arc<Terminal>, watch: u64) -> Self {
+        let state = Arc::new(State::default());
+        state.follow(owner, watch);
+        let (shown, weak) = (state.clone(), Arc::downgrade(owner));
+        std::thread::spawn(move || pump(&shown, &weak, watch, &line, (id, run)));
+        Self {
+            run,
+            state,
+            owner: Arc::downgrade(owner),
+            watch,
+        }
+    }
+
+    pub fn scroll_to(&self, back: usize) {
+        if let Some(replica) = self.state.replica.get() {
+            replica.scroll_to(back);
+            self.state.touch();
+        }
+    }
+
+    pub fn to_bottom(&self) {
+        self.scroll_to(0);
+    }
+}
+
+impl Drop for Screen {
+    fn drop(&mut self) {
+        self.state.flags().stop = true;
+        self.state.wake.notify_one();
+        if let Some(owner) = self.owner.upgrade() {
+            owner.unwatch(self.watch);
+        }
+    }
+}
+
+fn pump(state: &Arc<State>, owner: &Weak<Terminal>, watch: u64, line: &Line, at: (u64, u64)) {
+    let mut sent = Sent::default();
+    let mut checked = false;
+    loop {
+        let dirty = {
+            let mut flags = state.flags();
+            if !flags.dirty && !flags.stop {
+                flags = if checked {
+                    state.wake.wait(flags).unwrap_or_else(|e| e.into_inner())
+                } else {
+                    let waited = state.wake.wait_timeout(flags, QUIET);
+                    waited.unwrap_or_else(|e| e.into_inner()).0
+                };
+            }
+            if flags.stop {
+                return;
+            }
+            std::mem::take(&mut flags.dirty)
+        };
+        let Some(replica) = state.replica.get() else {
+            continue;
+        };
+        if !dirty {
+            if !checked {
+                checked = true;
+                if let Some(owner) = owner.upgrade() {
+                    if owner.check() != replica.check() && !state.flags().dirty {
+                        state.follow(&owner, watch);
+                    }
+                }
+            }
+            continue;
+        }
+        checked = false;
+        if let Some(event) = sent.next(&replica.snapshot(), at) {
+            if !line.push(&event) {
+                return;
+            }
+            std::thread::sleep(FRAME);
+        }
+    }
+}
+
+#[derive(Default)]
+struct Sent {
+    rows: Vec<Value>,
+    head: Value,
+}
+
+impl Sent {
+    fn next(&mut self, shown: &Snapshot, (id, run): (u64, u64)) -> Option<Value> {
+        let rows: Vec<Value> = (0..shown.rows).map(|y| runs(shown, y)).collect();
+        let caret = |caret| match caret {
+            Caret::Block => "block",
+            Caret::Beam => "beam",
+            Caret::Underline => "underline",
+        };
+        let head = json!({
+            "cols": shown.cols,
+            "rows": shown.rows,
+            "cursor": shown.cursor.map(|(x, y, shape)| json!([x, y, caret(shape)])),
+            "back": shown.offset,
+            "history": shown.history,
+        });
+        let changed: Vec<Value> = rows
+            .iter()
+            .enumerate()
+            .filter(|(y, row)| self.rows.get(*y) != Some(*row))
+            .map(|(y, row)| json!([y, row]))
+            .collect();
+        if changed.is_empty() && head == self.head && rows.len() == self.rows.len() {
+            return None;
+        }
+        let mut event = head.clone();
+        event["event"] = json!("screen");
+        event["terminal"] = json!(id);
+        event["run"] = json!(run);
+        event["lines"] = json!(changed);
+        self.rows = rows;
+        self.head = head;
+        Some(event)
+    }
+}
+
+struct Run {
+    x: usize,
+    width: usize,
+    text: String,
+    fg: u32,
+    bg: u32,
+    style: u8,
+    plain: bool,
+}
+
+const LINED: u8 = style::UNDERLINE | style::STRIKE;
+const DRAWN: u8 = style::BOLD | style::ITALIC | LINED;
+
+fn blank(cell: &Cell) -> bool {
+    cell.c == ' ' && cell.style & LINED == 0
+}
+
+impl Run {
+    fn takes(&self, cell: &Cell, style: u8) -> bool {
+        self.bg == cell.bg
+            && ((blank(cell) && self.style & LINED == 0)
+                || (self.fg == cell.fg && self.style == style))
+    }
+
+    fn trim(&mut self) {
+        if self.plain && self.bg == malakt_term::BACKGROUND && self.style & LINED == 0 {
+            self.text.truncate(self.text.trim_end().len());
+            self.width = self.text.len();
+        }
+    }
+}
+
+fn runs(shown: &Snapshot, y: usize) -> Value {
+    let from = y * shown.cols;
+    let mut runs: Vec<Run> = Vec::new();
+    let cells = shown.cells.get(from..from + shown.cols).unwrap_or_default();
+    for (x, cell) in cells.iter().enumerate() {
+        if cell.style & style::SPACER != 0 {
+            continue;
+        }
+        let extra = shown
+            .combining
+            .binary_search_by_key(&(from + x), |(at, _)| *at)
+            .ok()
+            .and_then(|at| shown.combining.get(at))
+            .map(|(_, extra)| extra.as_str());
+        let plain = extra.is_none() && (cell.c == ' ' || cell.c.is_ascii_graphic());
+        let style = cell.style & DRAWN;
+        match runs.last_mut() {
+            Some(last) if plain && last.plain && last.takes(cell, style) => {
+                last.text.push(cell.c);
+                last.width += 1;
+            }
+            _ => runs.push(Run {
+                x,
+                width: if cell.style & style::WIDE != 0 { 2 } else { 1 },
+                text: cell.c.to_string() + extra.unwrap_or_default(),
+                fg: cell.fg,
+                bg: cell.bg,
+                style,
+                plain,
+            }),
+        }
+    }
+    if let Some(last) = runs.last_mut() {
+        last.trim();
+    }
+    runs.iter()
+        .filter(|run| run.width > 0)
+        .map(|run| json!([run.x, run.width, run.text, run.fg, run.bg, run.style]))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use malakt_term::Dump;
+
+    fn drawn(text: &str) -> Snapshot {
+        let dump = Dump {
+            cols: 20,
+            rows: 2,
+            bytes: text.as_bytes().to_vec(),
+        };
+        Terminal::replica(&dump, |_| {}, |_| {}).snapshot()
+    }
+
+    fn texts(row: &Value) -> Vec<(u64, u64, String)> {
+        row.as_array()
+            .unwrap()
+            .iter()
+            .map(|run| {
+                (
+                    run[0].as_u64().unwrap(),
+                    run[1].as_u64().unwrap(),
+                    run[2].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_row_is_sent_as_runs_with_wide_characters_apart() {
+        let shown = drawn("ab \x1b[31mcd\x1b[0m 猫だe");
+        assert_eq!(
+            texts(&runs(&shown, 0)),
+            [
+                (0, 3, "ab ".to_owned()),
+                (3, 3, "cd ".to_owned()),
+                (6, 2, "猫".to_owned()),
+                (8, 2, "だ".to_owned()),
+                (10, 1, "e".to_owned()),
+            ]
+        );
+        assert_eq!(runs(&shown, 1), json!([]));
+    }
+
+    #[test]
+    fn only_the_rows_that_changed_are_sent() {
+        let mut sent = Sent::default();
+        let first = sent.next(&drawn("ab\r\ncd"), (7, 0)).unwrap();
+        assert_eq!(first["terminal"], 7);
+        assert_eq!(first["lines"].as_array().unwrap().len(), 2);
+        assert_eq!(first["cursor"], json!([2, 1, "block"]));
+        assert!(sent.next(&drawn("ab\r\ncd"), (7, 0)).is_none());
+        let next = sent.next(&drawn("ab\r\nce"), (7, 0)).unwrap();
+        let lines = next["lines"].as_array().unwrap();
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0][0], 1);
+        assert_eq!(texts(&lines[0][1]), [(0, 2, "ce".to_owned())]);
+    }
+}

@@ -20,6 +20,8 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
     @Published var fault = ""
     @Published private(set) var output = ""
     @Published private(set) var usage = ""
+    @Published private(set) var steps: [Record] = []
+    @Published private(set) var asks: Record?
     @Published var about: [Record] = []
     @Published var opened: [Int] = []
     @Published private(set) var pick: Record
@@ -42,6 +44,8 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
     var draft: String { Talk.draftKey(bot, form?.rows("history").isEmpty ?? true ? "" : id) }
     var history: [Record] { form?.rows("rows") ?? [] }
     var pending: Record? { form?.maybe("pending") }
+    var pcs: [Record] { form?.rows("pcs") ?? [] }
+    var pc: String { form?.obj("values").text("pc") ?? "" }
 
     func choose(_ entries: [String: Any?]) {
         m.objectWillChange.send()
@@ -128,10 +132,17 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
         since = Date()
         fault = ""
         output = ""
+        steps = []
+        asks = nil
         job = Task {
             var done = false
+            var watcher: Task<Void, Never>?
             defer {
+                watcher?.cancel()
+                m.remote.ease()
                 if !Task.isCancelled {
+                    steps = []
+                    asks = nil
                     sent = ""
                     running = false
                 }
@@ -145,6 +156,11 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
                 var values = original.map("values").merging(fields(served, config)) { _, next in next }
                 for (name, _) in allowances { values[name] = String(allowed(name)) }
                 values["message"] = sent
+                if !pc.isEmpty {
+                    let chat = id
+                    values["pcSecret"] = m.pcSecret()
+                    watcher = Task { await watch(chat) }
+                }
                 let next = try await m.send(native("ask", ["original": original, "values": values]), target)
                 done = true
                 try Task.checkCancellation()
@@ -163,6 +179,29 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
         }
     }
 
+    private func watch(_ chat: String) async {
+        var after = 0
+        while let news = try? await m.hear(linked("watch", ["chat": chat, "after": after])), !Task.isCancelled {
+            after = news.int("revision")
+            guard news.flag("running") else { continue }
+            steps = news.rows("steps")
+            asks = news.maybe("asks")
+        }
+    }
+
+    func decide(_ answer: String) {
+        guard asks != nil else { return }
+        asks = nil
+        m.run { [self] in _ = try await m.send(linked("decide", ["chat": id, "answer": answer])) }
+    }
+
+    func choosePc(_ pc: String) {
+        m.run { [self] in
+            _ = try await m.send(native("choose_pc", ["bot": bot, "id": pc]))
+            for talk in m.talks.values where talk.bot == bot { talk.load() }
+        }
+    }
+
     func fields(_ served: Served, _ config: Connection) -> [String: String] {
         var made = ["endpoint": config.endpoint, "model": served.model, "token": config.plan ? "" : config.token, "effort": served.effort]
         made["provider"] = config.plan ? "chatgpt" : config.provider
@@ -177,6 +216,10 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
         guard running else { return }
         let asked = sent
         let chat = id
+        if !steps.isEmpty {
+            m.run { [self] in _ = try await m.send(native("stop", ["id": chat])) }
+            return
+        }
         job?.cancel()
         Task { _ = try? await m.send(native("stop", ["id": chat])) }
         running = false

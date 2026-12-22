@@ -5,15 +5,15 @@ cd "$(dirname "$0")/../../.."
 host=$(uname -s | tr '[:upper:]' '[:lower:]')
 bin=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/$host-x86_64/bin
 case "${1:-device}" in
-    device) rust=aarch64-linux-android; abi=arm64-v8a ;;
-    emulator) rust=x86_64-linux-android; abi=x86_64 ;;
+    device) rust=aarch64-linux-android; abi=arm64-v8a; features= ;;
+    emulator) rust=x86_64-linux-android; abi=x86_64; features=stage ;;
     *) exit 2 ;;
 esac
 target=$(echo "$rust" | tr - _)
 linker=$(echo "$target" | tr '[:lower:]' '[:upper:]')
 export "CC_$target=$bin/${rust}26-clang" "AR_$target=$bin/llvm-ar"
 export "CARGO_TARGET_${linker}_LINKER=$bin/${rust}26-clang"
-cargo rustc --locked -p malakt-mobile --lib --target "$rust" -- -C link-arg=-Wl,-z,max-page-size=16384
+cargo rustc --locked -p malakt-mobile --lib --target "$rust" --features "$features" -- -C link-arg=-Wl,-z,max-page-size=16384
 out=target/mobile-android
 mkdir -p "$out/jniLibs/$abi" "$out/res/drawable"
 cp crates/app/assets/icon/icon.png "$out/res/drawable/"

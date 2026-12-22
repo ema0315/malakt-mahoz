@@ -350,9 +350,10 @@ private fun Failed(text: String, close: () -> Unit) = Row(
 @Composable
 private fun History(m: Mobile, window: Window, talk: Talk, bot: JSONObject, modifier: Modifier) {
     val rows = talk.history
-    val extra = (if (talk.sent.isNotEmpty()) 1 else 0) + (if (talk.running) 1 else 0) + (if (talk.pending != null) 1 else 0)
+    val extra = (if (talk.sent.isNotEmpty()) 1 else 0) + (if (talk.running) 1 else 0) + (if (talk.pending != null) 1 else 0) +
+        (if (talk.steps.isNotEmpty()) 1 else 0) + (if (talk.asks != null) 1 else 0)
     val scroll = rememberLazyListState()
-    val key = talk.id to rows.size + extra
+    val key = Triple(talk.id, rows.size + extra, talk.steps.size)
     LaunchedEffect(key) { if (rows.size + extra > 0) scroll.scrollToItem(rows.size + extra - 1, Int.MAX_VALUE / 2) }
     if (talk.form != null && rows.isEmpty() && extra == 0) return Blank(m, talk, bot, modifier)
     val sides = talk.form?.optJSONObject("bubbles")?.obj(if (Look.dark) "dark" else "light")
@@ -371,6 +372,8 @@ private fun History(m: Mobile, window: Window, talk: Talk, bot: JSONObject, modi
             }
         }
         if (talk.sent.isNotEmpty()) item { Said(m, json("text" to talk.sent), mine, true) }
+        if (talk.steps.isNotEmpty()) item { Steps(talk.steps) }
+        talk.asks?.let { asks -> item { PcAsk(talk, asks) } }
         if (talk.running) item {
             Line(Modifier.padding(horizontal = s(1), vertical = s(1)), s(3)) {
                 Face(bot, u(24), busy = true)
@@ -453,6 +456,45 @@ private fun Output(text: String) {
     val scroll = rememberScrollState()
     Box(Modifier.fillMaxWidth().heightIn(max = 220.dp).clip(RoundedCornerShape(Round.md)).background(C.muted).fadingBar(scroll).verticalScroll(scroll).padding(s(2))) {
         androidx.compose.foundation.text.selection.SelectionContainer { Txt(text, size = Size.XS, mono = true) }
+    }
+}
+
+@Composable
+private fun Steps(steps: List<JSONObject>) = CompositionLocalProvider(LocalInk provides C.foreground, LocalHalo provides null) {
+    Stack(Modifier.fillMaxWidth().rise(Rise.Low, Round.md).panel(C.background, C.border, Round.md).padding(horizontal = s(2), vertical = s(1.5f)).testTag("pc-steps"), s(1)) {
+        for (step in steps) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(2))) {
+            Box(Modifier.height(rem(Size.XS * 1.618f)), Alignment.Center) {
+                when (step.text("s")) {
+                    "running" -> Spinner(s(3))
+                    "done" -> Icon("check", size = s(3), tint = C.success)
+                    "denied" -> Icon("ban", size = s(3), tint = C.mutedText)
+                    else -> Icon("x", size = s(3), tint = C.danger)
+                }
+            }
+            Column(Modifier.weight(1f)) {
+                Txt(step.text("t"), size = Size.XS)
+                if (step.text("d").isNotEmpty()) Txt(step.text("d"), size = Size.XS, color = C.danger)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PcAsk(talk: Talk, asks: JSONObject) = CompositionLocalProvider(LocalInk provides C.foreground, LocalHalo provides null) {
+    Column(
+        Modifier.fillMaxWidth().rise(Rise.Mid, Round.md).panel(C.background, C.primary, Round.md).padding(s(3)).testTag("pc-ask"),
+        Arrangement.spacedBy(s(2)),
+    ) {
+        Line {
+            Icon("monitor", size = rem(.875f), tint = C.mutedText)
+            Txt("${asks.text("pc")} で実行", Modifier.weight(1f), lines = 1)
+        }
+        Output(asks.text("text"))
+        Wrap(Modifier.fillMaxWidth(), end = true) {
+            Btn("拒否", fill = Fill.Ghost, size = Big.S, tag = "pc-deny") { talk.decide("deny") }
+            Btn("このチャットでは常に許可", size = Big.S, tag = "pc-always") { talk.decide("always") }
+            Btn("許可", fill = Fill.Primary, size = Big.S, tag = "pc-allow") { talk.decide("allow") }
+        }
     }
 }
 
@@ -604,6 +646,10 @@ private fun Pills(m: Mobile, talk: Talk) = Wrap(Modifier.fillMaxWidth().padding(
                 }
             }
         }
+    }
+    if (talk.pcs.isNotEmpty()) Caret(talk.pcs.firstOrNull { it.text("id") == talk.pc }?.text("name") ?: "PC なし", "pc", "PC") { at ->
+        layers.menu(at, talk.pcs.map { row -> Choice(row.text("name"), checked = row.text("id") == talk.pc) { talk.choosePc(row.text("id")) } } +
+            Choice("使わない", checked = talk.pc.isEmpty()) { talk.choosePc("") }, Corner.BottomLeft)
     }
     if (usage.isNotEmpty()) Caret(usage.lineSequence().first(), "usage", "使用状況") { at ->
         layers.popup(at, Corner.BottomLeft) {

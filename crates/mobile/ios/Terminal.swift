@@ -2,12 +2,12 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-private let paperColor = hex("0f1115")
-private let inkColor = hex("d4d7dd")
-private let dimColor = hex("7d8590")
+let paperColor = hex("0f1115")
+let inkColor = hex("d4d7dd")
+let dimColor = hex("7d8590")
 private let promptColor = hex("7ee787")
 private let faultColor = hex("ff7b72")
-private let shellSize: CGFloat = 13 / 16
+let shellSize: CGFloat = 13 / 16
 private let ansi = [
     "484f58", "ff7b72", "7ee787", "e3b341", "79c0ff", "d2a8ff", "76e3ea", "d4d7dd",
     "7d8590", "ffa198", "aff5b4", "f2cc60", "a5d6ff", "e2c5ff", "b3f0ff", "ffffff",
@@ -200,29 +200,40 @@ struct ShortcutCommand {
     }
 }
 
-@MainActor final class Console: ObservableObject, Identifiable {
+@MainActor class Pane: ObservableObject, Identifiable {
+    nonisolated let id = UUID().uuidString
+    let focus = Focus()
+    @Published fileprivate(set) var busy = false
+
+    var icon: String { "terminal" }
+    var title: String { "" }
+    var working: Bool { busy }
+    func more() -> Pane { Console() }
+}
+
+@MainActor final class Console: Pane {
     enum Kind { case prompt, plain, fault }
     struct Part {
         let kind: Kind
         let text: String
     }
 
-    nonisolated let id = UUID().uuidString
     let task: String
-    let title: String
-    let focus = Focus()
+    private let name: String
     @Published var input = ""
     @Published var given = ""
     @Published private(set) var past: [String] = []
     @Published private(set) var parts: [Part] = []
-    @Published private(set) var busy = false
     @Published private(set) var waiting = false
     private(set) var wiped = 0
 
     init(_ task: String = "", _ title: String = "") {
         self.task = task
-        self.title = title
+        name = title
+        super.init()
     }
+
+    override var title: String { name }
 
     var unused: Bool { task.isEmpty && parts.isEmpty && !busy && input.isEmpty }
     var output: String { parts.map { ($0.kind == .prompt ? "$ " : "") + plainText($0.text) }.joined(separator: "\n") }
@@ -280,21 +291,25 @@ struct ShortcutCommand {
 }
 
 @MainActor final class Terminal: ObservableObject {
-    @Published private(set) var panes = [Console()]
+    @Published private(set) var panes: [Pane] = [Console()]
     @Published var index = 0
     @Published var split = false
 
-    var pane: Console { panes[index] }
+    var pane: Pane { panes[index] }
 
-    func add() {
-        panes.append(Console())
+    func add(_ pane: Pane) {
+        panes.append(pane)
         index = panes.count - 1
     }
 
     func open(_ task: String, _ title: String) {
         let made = Console(task, title)
-        if panes.count == 1 && pane.unused { panes = [made] } else { panes.append(made) }
-        index = panes.count - 1
+        if panes.count == 1, let only = pane as? Console, only.unused { panes = [made] } else { add(made) }
+    }
+
+    func show(_ m: Mobile, _ pc: String, _ terminal: Int, _ name: String) {
+        let kept = panes.firstIndex { pane in (pane as? Far).map { $0.pc == pc && $0.terminal == terminal } ?? false }
+        if let kept { index = kept } else { add(Far(m, pc, terminal, name: name)) }
     }
 
     func close(_ at: Int) {
@@ -306,7 +321,7 @@ struct ShortcutCommand {
 
     func act(_ name: String) {
         switch name {
-        case "ターミナルを追加": add()
+        case "ターミナルを追加": add(pane.more())
         case "前のターミナル": index = (index + panes.count - 1) % panes.count
         case "次のターミナル": index = (index + 1) % panes.count
         case "ターミナルを分割": if panes.count > 1 { split.toggle() }
@@ -337,7 +352,7 @@ private struct Consoles: View {
         VStack(spacing: 0) {
             bar
             ForEach(shown, id: \.self) { index in
-                ConsoleView(m: m, pane: terminal.panes[index])
+                inside(terminal.panes[index])
                     .id(terminal.panes[index].id)
                     .overlay(alignment: .leading) {
                         if terminal.split && index == terminal.index { Rectangle().fill(C.primary).frame(width: 2).allowsHitTesting(false) }
@@ -347,8 +362,18 @@ private struct Consoles: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .loadsPcs(m)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("terminal-page")
+    }
+
+    @ViewBuilder private func inside(_ pane: Pane) -> some View {
+        if let far = pane as? Far { FarView(m: m, pane: far) { m.layers.menu($0, choices(far), .free) } }
+        else if let console = pane as? Console { ConsoleView(m: m, pane: console) }
+    }
+
+    private func add(_ rect: CGRect) {
+        if m.remote.pcs.isEmpty { terminal.add(Console()) } else { m.layers.popup(rect) { _ in Places(m: m, terminal: terminal) } }
     }
 
     private var bar: some View {
@@ -356,7 +381,7 @@ private struct Consoles: View {
             Side {
                 HStack(alignment: .bottom, spacing: s(1)) {
                     ForEach(Array(terminal.panes.enumerated()), id: \.element.id) { index, pane in PaneTab(terminal: terminal, pane: pane, index: index) }
-                    Btn(icon: "plus", fill: .ghost, size: .xs, tip: "ペインを追加", tag: "pane-add") { terminal.act("ターミナルを追加") }.frame(height: u(26))
+                    Btn(icon: "plus", fill: .ghost, size: .xs, tip: "ペインを追加", tag: "pane-add", place: add).frame(height: u(26))
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -369,6 +394,27 @@ private struct Consoles: View {
         .padding(.horizontal, s(2))
         .frame(height: u(30) - 1)
         .bottomLine()
+    }
+
+    private func choices(_ pane: Pane) -> [Choice] {
+        if let far = pane as? Far { return choices(far) }
+        return (pane as? Console).map { choices($0) } ?? []
+    }
+
+    private func choices(_ pane: Far) -> [Choice] {
+        guard pane.terminal != nil else { return [] }
+        var made = [Choice("貼り付け", "clipboard-paste") { pane.paste(m.clipboard()) }]
+        if !pane.blank {
+            made.append(Choice("画面をコピー", "copy") { m.copy(pane.sheet.text(), "コピーしました") })
+            made.append(quoting { pane.sheet.text() })
+        }
+        return made + [Choice.line, Choice("ターミナルを終了", "power", danger: true) {
+            m.layers.confirm("ターミナルを終了", "PC の「\(pane.title)」を終了します。動いているコマンドも止まります。", "終了する") { pane.end() }
+        }]
+    }
+
+    private func quoting(_ text: @escaping () -> String) -> Choice {
+        Choice("チャットに引用", "text-quote", menu: m.shell.rows("bots").map { bot in Choice(bot.text("name"), "", face: bot) { quote(text(), bot.selfID) } })
     }
 
     private func choices(_ pane: Console) -> [Choice] {
@@ -388,10 +434,11 @@ private struct Consoles: View {
             }))
         }
         made += [Choice.line, Choice("完了チケット", "ticket-check") { m.ticket() }]
+        if m.remote.pcs.isEmpty { made.append(Choice("PC を追加", "monitor") { m.addPc() }) }
         guard !pane.parts.isEmpty else { return made }
         return made + [
             Choice.line,
-            Choice("チャットに引用", "text-quote", menu: bots.map { bot in Choice(bot.text("name"), "", face: bot) { quote(pane.latest, bot.selfID) } }),
+            quoting { pane.latest },
             Choice("出力をコピー", "copy") { m.copy(pane.output, "コピーしました") },
             Choice("画面を消す", "eraser") { pane.wipe() },
         ]
@@ -404,9 +451,103 @@ private struct Consoles: View {
     }
 }
 
+private struct Places: View {
+    @ObservedObject var m: Mobile
+    let terminal: Terminal
+
+    var body: some View {
+        Popover(width: u(260), corner: Round.md) {
+            PlaceLine(icon: "smartphone", text: "この端末", tag: "pane-here") { _ in
+                m.layers.closeMenus()
+                terminal.add(Console())
+            }
+            ForEach(m.remote.pcs, id: \.selfID) { row in PcPlaces(m: m, terminal: terminal, pc: row.selfID, name: row.text("name")) }
+        }
+    }
+}
+
+private struct PcPlaces: View {
+    @ObservedObject var m: Mobile
+    let terminal: Terminal
+    let pc: String
+    let name: String
+    @StateObject private var link: PcLink
+    @Environment(\.look) private var look
+
+    init(m: Mobile, terminal: Terminal, pc: String, name: String) {
+        self.m = m
+        self.terminal = terminal
+        self.pc = pc
+        self.name = name
+        _link = StateObject(wrappedValue: PcLink(m, pc))
+    }
+
+    var body: some View {
+        let _ = look
+        VStack(alignment: .leading, spacing: 0) {
+            Rule().padding(.vertical, s(1)).bleed(s(1))
+            HStack(spacing: s(2)) {
+                Quiet(name, lines: 1).wide()
+                if !link.ready { PcState(link: link) }
+            }
+            .padding(.horizontal, s(2)).padding(.vertical, s(1))
+            if !link.error.isEmpty && link.state != "open" { Quiet(link.error).padding(.horizontal, s(2)).padding(.bottom, s(1)) }
+            if link.ready { places }
+        }
+        .task { await link.follow() }
+    }
+
+    @ViewBuilder private var places: some View {
+        PlaceLine(icon: "plus", text: "新しいターミナル", tag: "pc-new", more: link.shells.count > 1) { rect in
+            if link.shells.count < 2 { return add("") }
+            m.layers.menu(rect, link.shells.map { shell in Choice(shell.text("name"), "", shell.selfID == link.shell) { add(shell.selfID) } })
+        }
+        ForEach(link.terminals ?? [], id: \.selfID) { row in
+            PlaceLine(icon: row.flag("bot") ? "sparkles" : "terminal", text: row.text("name"), tag: "pc-terminal:\(row.selfID)") { _ in
+                m.layers.closeMenus()
+                terminal.show(m, pc, row.int("id"), row.text("name"))
+            }
+        }
+    }
+
+    private func add(_ shell: String) {
+        m.layers.closeMenus()
+        terminal.add(Far(m, pc, shell: shell))
+    }
+}
+
+private struct PlaceLine: View {
+    let icon: String
+    let text: String
+    let tag: String
+    var more = false
+    let run: (CGRect) -> Void
+    @Environment(\.look) private var look
+
+    init(icon: String, text: String, tag: String, more: Bool = false, run: @escaping (CGRect) -> Void) {
+        self.icon = icon
+        self.text = text
+        self.tag = tag
+        self.more = more
+        self.run = run
+    }
+
+    var body: some View {
+        let _ = look
+        HStack(spacing: s(2.5)) {
+            Icon(icon, size: rem(1), tint: C.popoverText)
+            Txt(text, color: C.popoverText, lines: 1).wide()
+            if more { Icon("chevron-right", size: rem(0.75), tint: C.mutedText) }
+        }
+        .padding(.horizontal, s(2))
+        .frame(minHeight: s(9))
+        .press(tag, label: text, active: C.accent, corner: Round.md, at: run)
+    }
+}
+
 private struct PaneTab: View {
     @ObservedObject var terminal: Terminal
-    @ObservedObject var pane: Console
+    @ObservedObject var pane: Pane
     let index: Int
 
     var body: some View {
@@ -416,7 +557,7 @@ private struct PaneTab: View {
         let corner = u(7)
         let name = pane.title.isEmpty ? "ペイン \(index + 1)" : pane.title
         HStack(spacing: s(1)) {
-            if pane.busy { Spinner(s(3.5)) } else { Icon("terminal", size: s(3.5), tint: on ? C.foreground : C.mutedText) }
+            if pane.working { Spinner(s(3.5)) } else { Icon(pane.icon, size: s(3.5), tint: on ? C.foreground : C.mutedText) }
             Limit(max: u(160)) { Txt(name, size: Size.XS, color: on ? C.foreground : C.mutedText, lines: 1) }.padding(.horizontal, s(1))
             if many { RemoveX("\(name) を閉じる", tag: "pane-close:\(index)") { terminal.close(index) } }
         }

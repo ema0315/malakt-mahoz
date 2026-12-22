@@ -1,5 +1,6 @@
 package app.malakt.mobile
 
+import android.Manifest
 import android.app.Application
 import android.app.job.JobScheduler
 import android.content.ContentValues
@@ -9,9 +10,11 @@ import android.provider.CalendarContract
 import android.provider.CalendarContract.Calendars
 import android.provider.CalendarContract.Events
 import android.util.Base64
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.inputmethod.EditorInfo
 import android.view.inspector.WindowInspector
 import android.webkit.WebView
 import androidx.compose.ui.geometry.Rect
@@ -42,6 +45,8 @@ import org.junit.rules.RuleChain
 private const val CAT = "吾輩は猫である。"
 private const val NAMELESS = "名前はまだ無い。"
 private const val WAIT = 30_000L
+
+private val Terminal.console get() = pane as Console
 
 open class NativeTest {
     private val runner get() = InstrumentationRegistry.getInstrumentation()
@@ -192,7 +197,7 @@ open class NativeTest {
             resume(true)
             window.go(Place("list", "all"))
             window.ask("all", json("q" to "吾輩"))
-            window.terminal.pane.fill("tasks")
+            window.terminal.console.fill("tasks")
             addWindow(Place("timer"))
         }
         ui.onNodeWithTag("tab:0").performTouchInput { longClick() }
@@ -214,7 +219,7 @@ open class NativeTest {
             assertEquals("k7vq2m", list.name)
             assertEquals("吾輩", list.query("all").text("q"))
             assertEquals(listOf(Place()), list.back)
-            assertEquals("", list.terminal.pane.input.text)
+            assertEquals("", list.terminal.console.input.text)
         }
         tap("tab-close:0")
         assertEquals(Place("list", "all"), m.window.place)
@@ -261,7 +266,7 @@ open class NativeTest {
         }
         tap("task-terminal")
         assertEquals(Place("terminal"), m.window.place)
-        assertEquals(listOf(task), m.window.terminal.panes.map { it.task })
+        assertEquals(listOf(task), m.window.terminal.panes.map { (it as Console).task })
         ui.onAllNodesWithText(CAT).onFirst().assertExists()
     }
 
@@ -294,8 +299,8 @@ open class NativeTest {
         }
         type("terminal-input", "tasks | grep 吾輩 | run t9df2x k8q4bw")
         tap("terminal-run")
-        until { !m.window.terminal.pane.busy }
-        val printed = m.window.terminal.pane.output
+        until { !m.window.terminal.console.busy }
+        val printed = m.window.terminal.console.output
         assertTrue(printed, "k8q4bw" in printed.substringAfter('\n') && "吾輩" in printed.substringAfter('\n'))
         capture("terminal")
         ask(native("program", "command" to "remove", "name" to "t9df2x", "path" to program.text("hash")))
@@ -678,10 +683,122 @@ open class NativeTest {
         type("terminal-input", "sh printf 'q2sg9v' | tr a-z A-Z")
         tap("terminal-run")
         tap("confirm")
-        until { !m.window.terminal.pane.busy }
-        assertTrue("Q2SG9V" in m.window.terminal.pane.output)
+        until { !m.window.terminal.console.busy }
+        assertTrue("Q2SG9V" in m.window.terminal.console.output)
         capture("shell")
         assertEquals("X84JMW", ask(native("shell", "line" to "tr a-z A-Z", "input" to "x84jmw")).text("output"))
+    }
+
+    private fun stage(what: String) = ask(link("stage", "do" to what))
+
+    private fun addPc() {
+        runner.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.CAMERA)
+        open("Remote", "pcs")
+        tap("pc-add")
+        await("scanner")
+        val code = stage("code").text("code")
+        on { copy(code, "") }
+        tap("pc-paste")
+        await("pc-digits")
+        capture("pc-digits")
+        stage("allow")
+        await("pc-state")
+        until { ui.onAllNodesWithTag("pc-state", true).fetchSemanticsNodes().any { "接続中" in it.config[SemanticsProperties.Text].joinToString() } }
+        assertEquals(listOf("t4hz9wqm"), m.remote.pcs.map { it.text("name") })
+        assertFalse(prefs.all.values.any { m.connections.linkKey in it.toString() })
+    }
+
+    private fun screenOfPc(): View {
+        fun find(view: View): View? = if (view.onCheckIsTextEditor() && view.javaClass.name.endsWith("GridView")) view
+        else (view as? ViewGroup)?.let { group -> (0 until group.childCount).firstNotNullOfOrNull { find(group.getChildAt(it)) } }
+        return WindowInspector.getGlobalWindowViews().firstNotNullOf(::find)
+    }
+
+    @Test fun aPcIsAddedAndItsTerminalIsUsed() {
+        addPc()
+        tap("pc-menu")
+        tap("menu:名前を変更")
+        name("m2c7yd8r")
+        until { m.remote.pcs.single().text("name") == "m2c7yd8r" }
+        capture("settings-pcs")
+        on {
+            layers.clear()
+            window.go(Place("terminal"))
+        }
+        tap("pane-add")
+        await("pc-new")
+        capture("pc-places")
+        tap("pc-new")
+        val pane = m.window.terminal.pane as Far
+        until { "$" in pane.sheet.text() }
+        ui.onNodeWithTag("pc-screen").performTouchInput { click() }
+        ui.runOnUiThread {
+            val view = screenOfPc()
+            val typing = checkNotNull(view.onCreateInputConnection(EditorInfo()))
+            typing.setComposingText("吾輩は", 1)
+            typing.commitText("吾輩は", 1)
+            typing.commitText("猫で", 1)
+            typing.deleteSurroundingText(1, 0)
+            view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+        }
+        until { "> 吾輩は猫" in pane.sheet.text().lines() }
+        capture("pc-terminal")
+        ui.runOnUiThread { pane.type("seq 90\n") }
+        until { "90" in pane.sheet.text().lines() }
+        ui.onNodeWithTag("pc-screen").performTouchInput { swipeDown() }
+        until { pane.sheet.back > 0 && "90" !in pane.sheet.text().lines() }
+        tap("key:ctrl")
+        ui.runOnUiThread { pane.type("c") }
+        until { pane.sheet.back == 0 && "$ ^C" in pane.sheet.text().lines() }
+        assertFalse(pane.ctrl)
+        ui.runOnUiThread { pane.type("exit\n") }
+        tap("pc-restart")
+        until { !pane.exited }
+        stage("lock")
+        await("pc-waiting")
+        stage("unlock")
+        until { !shown("pc-waiting") }
+        tap("terminal-menu")
+        tap("menu:ターミナルを終了")
+        tap("confirm")
+        until { pane.gone }
+        tap("pc-new")
+        until { pane.terminal != null && "$" in pane.sheet.text() }
+        open("Remote", "pcs")
+        tap("pc-menu")
+        tap("menu:登録を取り消す")
+        tap("confirm")
+        until { m.remote.pcs.isEmpty() }
+    }
+
+    @Test fun aBotRunsCommandsOnThePcAfterTheyAreApproved() {
+        addPc()
+        on { layers.clear() }
+        val bot = m.shell.rows("bots").first().text("id")
+        val program = install("d8k3rw", "shell.b64")
+        val service = m.services().first { it.text("kind") == "agent" }
+        val local = Connection("${localAgent}d8k3rw/${program.text("hash")}", "default", provider = service.text("id"))
+        on {
+            wanted = service.text("id")
+            keep(service, local)
+            openChat(bot)
+        }
+        val talk = m.talk(bot)
+        assertEquals("t4hz9wqm", talk.pcs.single().text("name"))
+        type("message", NAMELESS)
+        tap("送信")
+        await("pc-ask")
+        capture("pc-ask")
+        tap("pc-allow")
+        until { talk.steps.any { it.text("s") == "done" } && talk.asks != null }
+        capture("pc-steps")
+        tap("停止")
+        until { !talk.running }
+        assertTrue(talk.history.any { it.text("kind") == "tools" })
+        tap("pc")
+        tap("menu:使わない")
+        until { talk.pc.isEmpty() }
+        ask(native("program", "command" to "remove", "name" to "d8k3rw", "path" to program.text("hash")))
     }
 
     @Test fun workInTheBackgroundStartsAndStops() {

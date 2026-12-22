@@ -4640,7 +4640,11 @@ fn keeps_the_settings_inside_the_round_corners_here(cx: &mut TestAppContext, spo
     let (here, mut on, view) = settings_here(cx, &world, spot);
     let cx = &mut on;
     let window = here.window;
-    for section in [CustomizeSection::ALL[0], CustomizeSection::AiGithub] {
+    for section in [
+        CustomizeSection::ALL[0],
+        CustomizeSection::AiGithub,
+        CustomizeSection::Remote,
+    ] {
         ui(cx, window, |window, cx| {
             view.update(cx, |v, cx| v.show_appearance_section(section, window, cx))
         });

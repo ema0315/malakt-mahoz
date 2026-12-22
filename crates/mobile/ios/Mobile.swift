@@ -34,6 +34,7 @@ private let earlierKeys: [String: String] = [
     let drafts = Drafts()
     private(set) lazy var sync = Sync(self)
     private(set) lazy var plan = Plan(self)
+    private(set) lazy var remote = Remote(self)
     let shortcutSession = ShortcutSession()
     weak var stage: UIWindow? { didSet { dress() } }
 
@@ -42,6 +43,7 @@ private let earlierKeys: [String: String] = [
     @Published private(set) var hasAlerts: Bool
     @Published private(set) var lockEnabled: Bool
     @Published private(set) var locked: Bool { didSet { Rust.holdHttp(locked) } }
+    @Published private(set) var awake: Bool
     private var verifying = false
     private var timer: Task<Void, Never>?
 
@@ -68,6 +70,7 @@ private let earlierKeys: [String: String] = [
 
     init(worker: Bool = false) {
         self.worker = worker
+        awake = !worker
         let prefs = UserDefaults.standard
         var names = prefs.dictionary(forKey: "profiles") as? [String: String] ?? [:]
         if names["data"] == nil || names["data"] == "標準" { names["data"] = "デフォルト" }
@@ -134,6 +137,8 @@ private let earlierKeys: [String: String] = [
     }
 
     func read(_ ask: Record) async throws -> Record { try await call(ask, profile) }
+
+    func hear(_ ask: Record) async throws -> Record { try await Rust.hear(path, ask) }
 
     @discardableResult
     func run(_ block: @escaping @MainActor () async throws -> Void) -> Task<Void, Never> {
@@ -265,14 +270,21 @@ private let earlierKeys: [String: String] = [
         }
         let closed = locked
         locked = false
+        awake = true
         resetTimer()
         if closed { open() }
     }
 
-    func resumed() { if !locked && Look.ready { refresh() } }
+    func resumed() {
+        guard !locked else { return }
+        awake = true
+        if Look.ready { refresh() }
+    }
 
     func background() {
         keep()
+        awake = false
+        remote.rest(false)
         Rust.stopHttp()
         if lockEnabled { lock() }
     }
@@ -283,6 +295,8 @@ private let earlierKeys: [String: String] = [
         layers.clear()
         stage?.rootViewController?.presentedViewController?.dismiss(animated: false)
         locked = true
+        awake = false
+        remote.rest(true)
         sync.cancel()
         dismissKeyboard()
     }
@@ -360,12 +374,16 @@ private let earlierKeys: [String: String] = [
         guard !locked, target == profile else { return false }
         why = ""
         if command == "watch" { checking = true }
-        defer { if command == "watch" { checking = false } }
+        defer {
+            if command == "watch" { checking = false }
+            if command == "routine" { remote.ease() }
+        }
         do {
             let asks = ["watch", "routine", "icon", "daily"].contains(command)
             var values = asks ? try connections.read(target)?.json ?? [:] : [:]
             values["id"] = id
             if command == "icon" && !values.has("endpoint") { return false }
+            if command == "routine" { values["pcSecret"] = pcSecret() }
             if command == "watch" {
                 guard let account = try connections.read("github.\(target)") else { throw Failure("GitHub に接続していません") }
                 values["github"] = account.token
@@ -382,6 +400,8 @@ private let earlierKeys: [String: String] = [
             return false
         }
     }
+
+    func pcSecret() -> String { (try? connections.linkKey()) ?? "" }
 
     func loadJobs() async throws { base = try await send(screen("base")) }
 
@@ -504,6 +524,8 @@ private let earlierKeys: [String: String] = [
         BackgroundWork.cancel()
         BackgroundWork.schedule()
         sync.cancel()
+        remote.rest(true)
+        remote.forget()
         plan.stop()
         Rust.stopHttp()
         profile = key
@@ -609,6 +631,8 @@ private let earlierKeys: [String: String] = [
         UIPasteboard.general.string = text
         say(notice)
     }
+
+    func clipboard() -> String { UIPasteboard.general.string ?? "" }
 
     func browse(_ url: String) {
         guard let target = URL(string: url) else {

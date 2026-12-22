@@ -1831,10 +1831,10 @@ pub enum ShellPlace {
 }
 
 #[derive(Default)]
-struct Output {
+pub(crate) struct Output {
     stdout: String,
-    all: String,
-    code: Option<i32>,
+    pub(crate) all: String,
+    pub(crate) code: Option<i32>,
     cut: (Cut, Cut),
 }
 
@@ -1848,14 +1848,14 @@ const MAX_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 const OUTPUT_HEAD_BYTES: usize = 64 * 1024;
 
 impl Output {
-    fn push(&mut self, line: &str, stdout: bool) {
+    pub(crate) fn push(&mut self, line: &str, stdout: bool) {
         if stdout {
             push_capped(&mut self.stdout, &mut self.cut.0, line);
         }
         push_capped(&mut self.all, &mut self.cut.1, line);
     }
 
-    fn finish(mut self) -> Self {
+    pub(crate) fn finish(mut self) -> Self {
         for (text, cut) in [(&mut self.stdout, self.cut.0), (&mut self.all, self.cut.1)] {
             if let (Some(at), true) = (cut.at, cut.chars > 0) {
                 text.insert_str(
@@ -13217,7 +13217,9 @@ impl Session {
                 Err(e) => return failed(e),
             };
             let runs = this.read_with(cx, |s, _| s.agent_runs()).map_err(gone)?;
-            let result = crate::term::bot::run(&call.args, &bot, &runs, cx).await;
+            let result =
+                crate::term::bot::run(&call.args, &bot, &runs, crate::term::bot::Gate::Lock, cx)
+                    .await;
             return Ok(result.map_err(ToolError::Failed));
         }
         if name == crate::browser::READ_TOOL {

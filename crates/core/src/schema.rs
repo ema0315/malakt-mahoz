@@ -666,6 +666,16 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         SELECT RAISE(ABORT, 'artifact objects are kept while the artifact is there');
     END;
     "#,
+    r#"
+    CREATE TABLE phones (
+        id TEXT PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL,
+        public_key TEXT NOT NULL UNIQUE,
+        while_locked INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        used_at INTEGER
+    ) STRICT, WITHOUT ROWID;
+    "#,
 ];
 
 pub(crate) fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {

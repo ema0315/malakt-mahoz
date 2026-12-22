@@ -7,7 +7,9 @@ case "${1:-simulator}" in
     *) exit 2 ;;
 esac
 export IPHONEOS_DEPLOYMENT_TARGET=16.0
-cargo build --locked --lib -p malakt-mobile --target "$rust"
+features=
+if [ "${1:-simulator}" = simulator-test ]; then features=stage; fi
+cargo build --locked --lib -p malakt-mobile --target "$rust" --features "$features"
 out="target/$rust/Malakt.app"
 if [ "${1:-simulator}" = simulator-test ]; then
     out="target/$rust/NavigationTests.app"
@@ -23,7 +25,7 @@ for size in 120:60x60@2x 180:60x60@3x 152:76x76@2x~ipad 167:83.5x83.5@2x~ipad; d
     sips -z "${size%%:*}" "${size%%:*}" crates/app/assets/icon/icon.png --out "$out/AppIcon${size#*:}.png" >/dev/null
 done
 cp crates/mobile/ios/Info.plist "$out"
-if [ "$out" = "target/$rust/NavigationTests.app" ]; then cp crates/mobile/tests/fixtures/pipe.b64 crates/mobile/tests/fixtures/acp.b64 "$out"; fi
+if [ "$out" = "target/$rust/NavigationTests.app" ]; then cp crates/mobile/tests/fixtures/pipe.b64 crates/mobile/tests/fixtures/acp.b64 crates/mobile/tests/fixtures/shell.b64 "$out"; fi
 if [ "$sdk" = iphonesimulator ]; then
     entitlements="$out.entitlements"
     identifier=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$out/Info.plist")
@@ -39,7 +41,7 @@ fi
 xcrun --sdk "$sdk" swiftc -parse-as-library -swift-version 5 -target "$triple" \
     -sdk "$(xcrun --sdk "$sdk" --show-sdk-path)" \
     -import-objc-header crates/mobile/ios/Bridge.h crates/mobile/ios/*.swift "$@" \
-    "target/$rust/debug/libmalakt_mobile.a" -framework BackgroundTasks -framework UIKit -framework PhotosUI -framework ImageIO -framework SafariServices -framework SwiftUI -framework WebKit \
+    "target/$rust/debug/libmalakt_mobile.a" -framework AVFoundation -framework BackgroundTasks -framework UIKit -framework PhotosUI -framework ImageIO -framework SafariServices -framework SwiftUI -framework WebKit \
     -framework MediaPlayer -framework EventKit -framework LocalAuthentication -framework UserNotifications -framework Security -framework SystemConfiguration -framework CoreFoundation \
     -liconv -lz -lc++ -o "$out/Malakt"
 if [ "$sdk" = iphonesimulator ]; then

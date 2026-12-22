@@ -20,6 +20,10 @@ private let first = "吾輩は猫である。"
 private let second = "名前はまだ無い。"
 private let third = "とんと見当がつかぬ。"
 
+private extension Terminal {
+    @MainActor var console: Console { pane as? Console ?? Console() }
+}
+
 private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days * 86_400) }
 
 @MainActor private final class Hand {
@@ -42,6 +46,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         [
             ("profile", begin), ("tasks", fill), ("drafts", drafts), ("pages", pages), ("detail", detail), ("quote", quote), ("notices", notices),
             ("artifacts", artifacts), ("terminal", terminal), ("browser", browser), ("clocks", clocks), ("chat", chat), ("checks", checks), ("incoming", incoming),
+            ("pcs", pcs), ("pc-bot", pcBot),
             ("settings", settings), ("look", look), ("fonts", fonts), ("access", access), ("sync", sync), ("calendar", calendar),
             ("calendars", calendars), ("keys", keys), ("tabs", tabs), ("dark", dark),
             ("lock", lock), ("profiles", profiles), ("accounts", accounts), ("tools", tools), ("tickets", tickets), ("background", background),
@@ -435,13 +440,13 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         let shell = m.window.terminal
         check(m.window.place == Place("terminal") && shell.panes.count == 1 && shell.pane.title == first, "terminal of the task")
         await enter("terminal-input", "tasks | grep 見当 | count", done: true)
-        await wait("console") { !shell.pane.busy && shell.pane.parts.last?.text == "1" }
+        await wait("console") { !shell.pane.busy && shell.console.parts.last?.text == "1" }
         await enter("terminal-input", "tasks", done: true)
-        await wait("task list") { !shell.pane.busy && shell.pane.output.contains(third) }
+        await wait("task list") { !shell.pane.busy && shell.console.output.contains(third) }
         await tap("pane-add")
         await enter("terminal-input", "k92cvb")
         await tap("pane:0")
-        check(shell.panes.count == 2 && shell.panes[0].input.isEmpty && shell.panes[1].input == "k92cvb", "input of each pane")
+        check(shell.panes.map { ($0 as? Console)?.input } == ["", "k92cvb"], "input of each pane")
         await capture("terminal")
         shell.close(1)
     }
@@ -532,6 +537,103 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("answer to the routine", 120) { !talk.running && talk.id != kept && talk.history.last?.text("text") == first }
         check(talk.fault.isEmpty, "routine: \(talk.fault)")
         _ = try await m.send(native("program", ["command": "remove", "name": "f8te4v", "path": hash]))
+    }
+
+    private func stage(_ what: String) async throws -> Record { try await m.send(linked("stage", ["do": what])) }
+
+    private func pcs() async throws {
+        m.settings("Remote")
+        await tap("pc-add")
+        UIPasteboard.general.string = try await stage("code").text("code")
+        await capture("pc-add")
+        await tap("pc-paste")
+        await seek("pc-stop")
+        await pause(1.5)
+        await capture("pc-digits")
+        await wait("approval on the PC") { (try? await stage("allow")) != nil }
+        await wait("added PC") { m.remote.pcs.map { $0.text("name") } == ["t4hz9wqm"] && button("pc-stop") == nil }
+        check(try !m.connections.linkKey().isEmpty, "saved key")
+        await tap("pc-menu")
+        await tap("menu:名前を変更")
+        await enter("name", "m2c7yd8r", done: true)
+        await wait("name of the PC") { m.remote.pcs.first?.text("name") == "m2c7yd8r" }
+        await capture("settings-pcs")
+        await rest()
+        m.window.go(Place("terminal"))
+        await tap("pane-add")
+        await seek("pc-new")
+        await capture("pc-places")
+        await tap("pc-new")
+        await wait("terminal of the PC") { m.window.terminal.pane is Far }
+        guard let pane = m.window.terminal.pane as? Far else { return }
+        func rows() -> [String] { pane.sheet.text().components(separatedBy: "\n") }
+        await wait("prompt of the PC") { rows() == ["$"] }
+        guard let typing = field("pc-input") as? PcTyping, let grid = typing.superview as? PcGrid else { throw Failure("screen of the PC") }
+        _ = typing.becomeFirstResponder()
+        await pause(1)
+        typing.setMarkedText("吾輩は", selectedRange: NSRange(location: 3, length: 0))
+        await pause(0.3)
+        check(typing.composing && rows() == ["$"], "text before it is settled")
+        save(shot(), "pc-typing")
+        typing.unmarkText()
+        await wait("settled text") { rows() == ["$ 吾輩は"] }
+        typing.insertText("猫で")
+        typing.deleteBackward()
+        typing.insertText("\n")
+        await wait("answer of the PC") { rows().contains("> 吾輩は猫") }
+        await capture("pc-terminal")
+        pane.type("seq 90\n")
+        await wait("long answer") { rows().contains("90") }
+        check(grid.accessibilityScroll(.down), "scrolled screen")
+        await wait("past lines") { pane.sheet.back > 0 && !rows().contains("90") }
+        await tap("key:ctrl")
+        pane.type("c")
+        await wait("key with Ctrl") { pane.sheet.back == 0 && rows().contains("$ ^C") && !pane.ctrl }
+        pane.type("exit\n")
+        await tap("pc-restart")
+        await wait("restarted terminal") { !pane.exited && rows() == ["$"] }
+        _ = try await stage("lock")
+        await wait("locked PC") { pane.link.locked }
+        await capture("pc-locked")
+        _ = try await stage("unlock")
+        await wait("unlocked PC") { pane.link.ready }
+        await tap("terminal-menu")
+        await tap("menu:ターミナルを終了")
+        await tap("confirm")
+        await wait("ended terminal") { pane.gone }
+        await tap("pc-new")
+        await wait("next terminal") { pane.terminal != nil && rows() == ["$"] }
+        m.window.terminal.close(m.window.terminal.index)
+    }
+
+    private func pcBot() async throws {
+        let before = try m.connections.read(key)
+        let hash = try await program("shell", "d8k3rw")
+        try m.connections.choose(key, m.services(), Connection(localAgent + "d8k3rw/" + hash, "default"))
+        let own = m.base.text("mainBotId")
+        m.openChat(own)
+        let talk = m.talk(own)
+        await wait("PC of the bot") { talk.pcs.first?.selfID == talk.pc && !talk.pc.isEmpty }
+        await enter("message", second)
+        await tap("送信")
+        await seek("pc-allow", 120)
+        await capture("pc-ask")
+        await tap("pc-allow")
+        await wait("next command", 120) { talk.steps.contains { $0.text("s") == "done" } && talk.asks != nil }
+        await capture("pc-steps")
+        await tap("停止")
+        await wait("stopped answer", 60) { !talk.running }
+        check(talk.history.contains { $0.text("kind") == "tools" }, "commands of the answer")
+        await tap("pc")
+        await tap("menu:使わない")
+        await wait("bot without a PC") { talk.pc.isEmpty }
+        _ = try await m.send(native("program", ["command": "remove", "name": "d8k3rw", "path": hash]))
+        try m.connections.choose(key, m.services(), before)
+        m.settings("Remote")
+        await tap("pc-menu")
+        await tap("menu:登録を取り消す")
+        await tap("confirm")
+        await wait("removed PC") { m.remote.pcs.isEmpty }
     }
 
     private func checks() async throws {
@@ -732,11 +834,11 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     private func tabs() async throws {
         m.resume(true)
-        m.window.terminal.pane.input = "tasks"
+        m.window.terminal.console.input = "tasks"
         await tap("タブを追加")
         await tap("menu:すべてのタスク")
         await wait("new tab") { m.windows.count == 2 && m.active == 1 && m.window.place == Place("list", "all") }
-        check(m.window.terminal.pane.input.isEmpty, "terminal of the new tab")
+        check(m.window.terminal.console.input.isEmpty, "terminal of the new tab")
         for (typed, kept) in [("k92cvb", "k92cvb"), ("", ""), ("m5zx82", "m5zx82")] {
             m.naming = m.window.key
             await enter("name", typed, done: true)
@@ -751,10 +853,10 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         check(again.windows.count == 3 && again.active == 0 && again.window.query("all").text("q") == "吾輩", "restored tabs")
         check(again.windows.last?.name == "m5zx82" && again.windows.last?.query("all").text("q") == "名前", "restored search")
         await tap("tab:1")
-        check(m.active == 1 && m.window.terminal.pane.input == "tasks", "first tab")
+        check(m.active == 1 && m.window.terminal.console.input == "tasks", "first tab")
         while m.windows.count > 1 { m.closeWindow(m.active == 0 ? 1 : 0) }
         check(Mobile().windows.count == 1, "closed tabs")
-        m.window.terminal.pane.input = ""
+        m.window.terminal.console.input = ""
         m.resume(false)
     }
 

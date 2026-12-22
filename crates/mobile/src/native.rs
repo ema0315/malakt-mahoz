@@ -52,6 +52,14 @@ pub enum Action {
         #[serde(default)]
         values: Values,
     },
+    Pc {
+        #[serde(flatten)]
+        command: crate::pc::Command,
+    },
+    ChoosePc {
+        bot: String,
+        id: String,
+    },
     Mcp {
         command: String,
         port: Option<u16>,
@@ -203,6 +211,11 @@ fn optional(text: &str) -> Option<String> {
 impl Action {
     pub fn run(self, s: &mut Store) -> anyhow::Result<Value> {
         Ok(match self {
+            Self::Pc { command } => return command.run(s),
+            Self::ChoosePc { bot, id } => {
+                chat::work::choose(s, &bot, &id)?;
+                json!({})
+            }
             Self::Caldav { command, values } => caldav::run(s, &command, values)?,
             Self::Mcp {
                 command,

@@ -1,0 +1,456 @@
+use super::channel::{self, Kind, Sender, Shaken};
+use super::{Code, Key, Keys, APPROVAL, PING, SILENCE};
+use anyhow::{ensure, Context, Result};
+use polling::{Event, Events, Poller};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread;
+use std::time::{Duration, Instant};
+
+pub const OFFER: Duration = Duration::from_secs(300);
+pub const PORTS: std::ops::RangeInclusive<u16> = 47_810..=47_909;
+const SCAN: Duration = Duration::from_secs(10);
+const SHAKING: usize = 16;
+
+pub struct Joining {
+    pub key: Key,
+    pub name: String,
+    pub digits: String,
+    pub answer: SyncSender<Option<String>>,
+    pub gone: Arc<AtomicBool>,
+}
+
+pub trait Desk: Send + Sync + 'static {
+    fn device(&self, key: &Key) -> Option<String>;
+    fn joining(&self, joining: Joining);
+    fn opened(&self, line: &Line);
+    fn asked(&self, line: &Line, ask: Value);
+    fn closed(&self, line: &Line);
+    fn changed(&self);
+}
+
+enum Out {
+    Say(Vec<u8>),
+    Push(Vec<u8>, SyncSender<()>),
+}
+
+#[derive(Clone)]
+pub struct Line {
+    pub id: u64,
+    pub device: String,
+    out: mpsc::Sender<Out>,
+    socket: Arc<TcpStream>,
+}
+
+impl Line {
+    pub fn say(&self, value: &Value) {
+        let _ = self.out.send(Out::Say(value.to_string().into_bytes()));
+    }
+
+    pub fn push(&self, value: &Value) -> bool {
+        let (sent, wait) = mpsc::sync_channel(1);
+        self.out
+            .send(Out::Push(value.to_string().into_bytes(), sent))
+            .is_ok()
+            && wait.recv().is_ok()
+    }
+
+    pub fn answer(&self, ask: &Value, answer: Result<Value, String>) {
+        let id = &ask["id"];
+        self.say(&match answer {
+            Ok(value) => json!({"id": id, "ok": value}),
+            Err(error) => json!({"id": id, "error": error}),
+        });
+    }
+
+    pub fn close(&self) {
+        let _ = self.socket.shutdown(Shutdown::Both);
+    }
+}
+
+struct Offer {
+    once: Key,
+    until: Instant,
+}
+
+struct Shared {
+    keys: Keys,
+    name: String,
+    port: u16,
+    find: Box<dyn Fn() -> Vec<IpAddr> + Send + Sync>,
+    desk: Arc<dyn Desk>,
+    offer: Mutex<Option<Offer>>,
+    lines: Mutex<HashMap<u64, Line>>,
+    bound: Mutex<Vec<IpAddr>>,
+    next: AtomicU64,
+    shaking: AtomicUsize,
+    look: AtomicBool,
+    stopped: AtomicBool,
+}
+
+pub struct Host {
+    shared: Arc<Shared>,
+    poller: Arc<Poller>,
+    running: Option<thread::JoinHandle<()>>,
+}
+
+pub struct Config {
+    pub keys: Keys,
+    pub name: String,
+    pub port: u16,
+}
+
+fn locked<T>(it: &Mutex<T>) -> MutexGuard<'_, T> {
+    it.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn free_port(find: impl Fn() -> Vec<IpAddr>) -> Option<u16> {
+    let mut at = find();
+    if at.is_empty() {
+        at.push(IpAddr::from([127, 0, 0, 1]));
+    }
+    PORTS.into_iter().find(|port| {
+        at.iter()
+            .all(|ip| TcpListener::bind(SocketAddr::new(*ip, *port)).is_ok())
+    })
+}
+
+#[derive(Default)]
+struct Doors {
+    open: Vec<(usize, IpAddr, TcpListener)>,
+    next: usize,
+}
+
+impl Doors {
+    fn settle(&mut self, shared: &Shared, poller: &Poller) -> Result<()> {
+        let wanted = (shared.find)();
+        let before = locked(&shared.bound).clone();
+        self.open.retain(|(_, ip, listener)| {
+            let kept = wanted.contains(ip);
+            if !kept {
+                let _ = poller.delete(listener);
+            }
+            kept
+        });
+        let mut failed = None;
+        for ip in wanted {
+            if self.open.iter().any(|(_, open, _)| *open == ip) {
+                continue;
+            }
+            match self.add(ip, shared.port, poller) {
+                Ok(()) => {}
+                Err(e) => failed = Some(e),
+            }
+        }
+        let bound: Vec<IpAddr> = self.open.iter().map(|(_, ip, _)| *ip).collect();
+        if bound != before {
+            *locked(&shared.bound) = bound;
+            shared.desk.changed();
+        }
+        match failed.filter(|_| self.open.is_empty()) {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
+    }
+
+    fn add(&mut self, ip: IpAddr, port: u16, poller: &Poller) -> Result<()> {
+        let listener = TcpListener::bind(SocketAddr::new(ip, port))
+            .with_context(|| format!("ポート {port} を開けませんでした"))?;
+        listener.set_nonblocking(true)?;
+        self.next += 1;
+        unsafe { poller.add(&listener, Event::readable(self.next))? };
+        self.open.push((self.next, ip, listener));
+        Ok(())
+    }
+}
+
+impl Host {
+    pub fn start(
+        config: Config,
+        find: impl Fn() -> Vec<IpAddr> + Send + Sync + 'static,
+        desk: Arc<dyn Desk>,
+    ) -> Result<Self> {
+        let shared = Arc::new(Shared {
+            keys: config.keys,
+            name: config.name,
+            port: config.port,
+            find: Box::new(find),
+            desk,
+            offer: Mutex::default(),
+            lines: Mutex::default(),
+            bound: Mutex::default(),
+            next: AtomicU64::new(1),
+            shaking: AtomicUsize::new(0),
+            look: AtomicBool::new(false),
+            stopped: AtomicBool::new(false),
+        });
+        let poller = Arc::new(Poller::new()?);
+        let mut doors = Doors::default();
+        doors.settle(&shared, &poller)?;
+        let running = {
+            let (shared, poller) = (shared.clone(), poller.clone());
+            thread::spawn(move || listen(&shared, &poller, doors))
+        };
+        Ok(Self {
+            shared,
+            poller,
+            running: Some(running),
+        })
+    }
+
+    pub fn addresses(&self) -> Vec<IpAddr> {
+        locked(&self.shared.bound).clone()
+    }
+
+    pub fn look(&self) {
+        self.shared.look.store(true, Ordering::SeqCst);
+        let _ = self.poller.notify();
+    }
+
+    pub fn port(&self) -> u16 {
+        self.shared.port
+    }
+
+    pub fn offer(&self) -> Result<Code> {
+        let addresses = self.addresses();
+        ensure!(
+            !addresses.is_empty(),
+            "Tailscale のアドレスがありません。Tailscale を起動してください"
+        );
+        let mut once = [0; 32];
+        getrandom::fill(&mut once)
+            .map_err(|_| anyhow::anyhow!("登録のコードを作れませんでした"))?;
+        *locked(&self.shared.offer) = Some(Offer {
+            once,
+            until: Instant::now() + OFFER,
+        });
+        Ok(Code {
+            host: self.shared.keys.public,
+            once,
+            port: self.shared.port,
+            addresses,
+            name: self.shared.name.clone(),
+        })
+    }
+
+    pub fn withdraw(&self) {
+        locked(&self.shared.offer).take();
+    }
+
+    pub fn online(&self) -> Vec<String> {
+        locked(&self.shared.lines)
+            .values()
+            .map(|line| line.device.clone())
+            .collect()
+    }
+
+    pub fn cut(&self, device: &str) {
+        for line in locked(&self.shared.lines).values() {
+            if line.device == device {
+                line.close();
+            }
+        }
+    }
+
+    pub fn tell(&self, value: &Value) {
+        for line in locked(&self.shared.lines).values() {
+            line.say(value);
+        }
+    }
+}
+
+impl Drop for Host {
+    fn drop(&mut self) {
+        self.shared.stopped.store(true, Ordering::SeqCst);
+        self.withdraw();
+        for line in locked(&self.shared.lines).values() {
+            line.close();
+        }
+        let woken = self.poller.notify().is_ok();
+        if let Some(running) = self.running.take().filter(|_| woken) {
+            let _ = running.join();
+        }
+    }
+}
+
+fn listen(shared: &Arc<Shared>, poller: &Arc<Poller>, mut doors: Doors) {
+    let mut events = Events::new();
+    let mut scanned = Instant::now();
+    while !shared.stopped.load(Ordering::SeqCst) {
+        events.clear();
+        let wait = SCAN.saturating_sub(scanned.elapsed());
+        if poller.wait(&mut events, Some(wait)).is_err() {
+            thread::sleep(Duration::from_secs(1));
+        }
+        for event in events.iter() {
+            let Some((key, _, listener)) = doors.open.iter().find(|(key, ..)| *key == event.key)
+            else {
+                continue;
+            };
+            while let Ok((stream, _)) = listener.accept() {
+                welcome(shared, stream);
+            }
+            let _ = poller.modify(listener, Event::readable(*key));
+        }
+        if shared.look.swap(false, Ordering::SeqCst) || scanned.elapsed() >= SCAN {
+            let _ = doors.settle(shared, poller);
+            scanned = Instant::now();
+        }
+    }
+    for (_, _, listener) in &doors.open {
+        let _ = poller.delete(listener);
+    }
+}
+
+fn welcome(shared: &Arc<Shared>, stream: TcpStream) {
+    if shared.stopped.load(Ordering::SeqCst)
+        || shared.shaking.fetch_add(1, Ordering::SeqCst) >= SHAKING
+    {
+        shared.shaking.fetch_sub(1, Ordering::SeqCst);
+        return;
+    }
+    let shared = shared.clone();
+    thread::spawn(move || {
+        let shaken = channel::ready(&stream).and_then(|()| channel::kind(&stream));
+        let shaken = shaken.and_then(|kind| match kind {
+            Kind::Join => shake_join(&shared, stream).map(|shaken| (kind, shaken)),
+            Kind::Open => channel::accept_open(stream, &shared.keys, |key| {
+                shared.desk.device(key).is_some()
+            })
+            .map(|shaken| (kind, shaken)),
+        });
+        shared.shaking.fetch_sub(1, Ordering::SeqCst);
+        let _ = match shaken {
+            Ok((Kind::Join, shaken)) => take_in(&shared, shaken),
+            Ok((Kind::Open, shaken)) => serve(&shared, shaken),
+            Err(e) => Err(e),
+        };
+    });
+}
+
+fn shake_join(shared: &Shared, mut stream: TcpStream) -> Result<Shaken> {
+    let once = locked(&shared.offer)
+        .as_ref()
+        .filter(|offer| Instant::now() < offer.until)
+        .map(|offer| offer.once);
+    let Some(once) = once else {
+        channel::refuse(&mut stream);
+        anyhow::bail!("登録を受け付けていません");
+    };
+    let shaken = channel::accept_join(stream, &shared.keys, &once)?;
+    let mut offer = locked(&shared.offer);
+    ensure!(
+        offer.as_ref().is_some_and(|offer| offer.once == once),
+        "このコードは使い終わっています"
+    );
+    offer.take();
+    Ok(shaken)
+}
+
+fn take_in(shared: &Shared, mut shaken: Shaken) -> Result<()> {
+    let hello: Value = serde_json::from_slice(&shaken.receiver.receive()?)?;
+    let socket = shaken.receiver.socket()?;
+    let (answer, answered) = mpsc::sync_channel(1);
+    let gone = Arc::new(AtomicBool::new(false));
+    shared.desk.joining(Joining {
+        key: shaken.remote,
+        name: channel::named(&hello),
+        digits: shaken.digits,
+        answer,
+        gone: gone.clone(),
+    });
+    let until = Instant::now() + APPROVAL;
+    socket.set_nonblocking(true)?;
+    let device = loop {
+        match answered.recv_timeout(Duration::from_millis(200)) {
+            Ok(device) => break device,
+            Err(RecvTimeoutError::Disconnected) => break None,
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        let left = matches!(socket.peek(&mut [0]), Ok(0))
+            || socket
+                .peek(&mut [0])
+                .is_err_and(|e| e.kind() != std::io::ErrorKind::WouldBlock);
+        if left || Instant::now() >= until || shared.stopped.load(Ordering::SeqCst) {
+            break None;
+        }
+    };
+    gone.store(true, Ordering::SeqCst);
+    socket.set_nonblocking(false)?;
+    shared.desk.changed();
+    let said = match device {
+        Some(device) => json!({"device": device, "name": shared.name}),
+        None => json!({}),
+    };
+    shaken.sender.send(said.to_string().as_bytes())?;
+    channel::drain(&socket);
+    Ok(())
+}
+
+fn write(mut sender: Sender, queued: mpsc::Receiver<Out>) {
+    loop {
+        let (data, sent) = match queued.recv_timeout(PING) {
+            Ok(Out::Say(data)) => (data, None),
+            Ok(Out::Push(data, sent)) => (data, Some(sent)),
+            Err(RecvTimeoutError::Timeout) => (b"{}".to_vec(), None),
+            Err(RecvTimeoutError::Disconnected) => break,
+        };
+        if sender.send(&data).is_err() {
+            break;
+        }
+        if let Some(sent) = sent {
+            let _ = sent.send(());
+        }
+    }
+    sender.close();
+}
+
+fn serve(shared: &Shared, shaken: Shaken) -> Result<()> {
+    let mut receiver = shaken.receiver;
+    let first: Value = serde_json::from_slice(&receiver.receive()?)?;
+    receiver.patience(SILENCE)?;
+    let device = shared
+        .desk
+        .device(&shaken.remote)
+        .context("登録していないスマホです")?;
+    let (out, queued) = mpsc::channel();
+    let line = Line {
+        id: shared.next.fetch_add(1, Ordering::SeqCst),
+        device: device.clone(),
+        out,
+        socket: Arc::new(receiver.socket()?),
+    };
+    {
+        let mut lines = locked(&shared.lines);
+        for other in lines.values().filter(|other| other.device == device) {
+            other.close();
+        }
+        lines.insert(line.id, line.clone());
+    }
+    let sender = shaken.sender;
+    thread::spawn(move || write(sender, queued));
+    let allowed = !shared.stopped.load(Ordering::SeqCst)
+        && shared.desk.device(&shaken.remote).as_deref() == Some(device.as_str());
+    if allowed {
+        shared.desk.opened(&line);
+        let mut ask = Ok(first);
+        while let Ok(value) = ask {
+            if value["do"].is_string() {
+                shared.desk.asked(&line, value);
+            }
+            ask = receiver
+                .receive()
+                .and_then(|data| Ok(serde_json::from_slice(&data)?));
+        }
+    }
+    line.close();
+    locked(&shared.lines).remove(&line.id);
+    if allowed {
+        shared.desk.closed(&line);
+    }
+    Ok(())
+}

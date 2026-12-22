@@ -24,9 +24,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -95,6 +97,9 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
     val arranging = mutableStateMapOf<String, String>()
     val answers = mutableStateListOf<Answer>()
     val sync = Sync(this)
+    val remote = Remote(this)
+    var awake by mutableStateOf(!worker)
+        private set
     private val linked = mutableMapOf<String, Accounts>()
     val accounts get() = linked.getOrPut(profile) { Accounts(this) }
     val plan = Plan(this)
@@ -143,10 +148,17 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
         if (!worker) layers.say(text, false, undo)
     }
 
-    private suspend fun call(request: JSONObject, target: String): JSONObject = withContext(Dispatchers.IO) {
+    private fun reply(request: JSONObject, target: String): JSONObject {
         val answer = JSONObject(Main.call(path(target), request.toString()))
         if (answer.has("error")) error(answer.text("error"))
-        answer
+        return answer
+    }
+
+    private suspend fun call(request: JSONObject, target: String): JSONObject = withContext(Dispatchers.IO) { reply(request, target) }
+
+    suspend fun hear(request: JSONObject): JSONObject = suspendCancellableCoroutine { next ->
+        val target = profile
+        Dispatchers.IO.asExecutor().execute { next.resumeWith(runCatching { reply(request, target) }) }
     }
 
     suspend fun send(request: JSONObject, target: String = profile): JSONObject {
@@ -301,18 +313,23 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
         }
         val closed = locked
         locked = false
+        awake = true
         resetTimer()
         if (closed) open()
     }
 
     fun resumed() {
-        if (locked || !Look.ready) return
+        if (locked) return
+        awake = true
+        if (!Look.ready) return
         refresh()
         if (base.obj("jobs").optBoolean("os") && NotificationReader.ready) run { if (readNotices() > 0) load() }
     }
 
     fun background() {
         keep()
+        awake = false
+        remote.rest(false)
         Main.stopHttp()
         if (lockEnabled && proven == null) lock()
     }
@@ -322,6 +339,8 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
         timer?.cancel()
         layers.clear()
         locked = true
+        awake = false
+        remote.rest(true)
         sync.cancel()
     }
 
@@ -396,6 +415,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
             val values = if (command in setOf("watch", "routine", "icon", "daily")) connections.read(target)?.json() ?: JSONObject() else JSONObject()
             values.put("id", id)
             if (command == "icon" && !values.has("endpoint")) return false
+            if (command == "routine") values.put("pcSecret", pcSecret())
             if (command == "watch") values.put("github", connections.read("github.$target")?.token ?: error("GitHub に接続していません"))
             val result = send(native("job", "command" to command, "values" to values), target)
             if (locked || profile != target) return false
@@ -407,8 +427,13 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
             why = failure.message.orEmpty()
             if (!locked && profile == target && command != "watch") fail(why)
             return false
-        } finally { if (command == "watch") checking = false }
+        } finally {
+            if (command == "watch") checking = false
+            if (command == "routine") remote.ease()
+        }
     }
+
+    fun pcSecret() = runCatching { connections.linkKey }.getOrDefault("")
 
     suspend fun loadJobs() {
         base = send(screen("base"))
@@ -514,6 +539,8 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
         BackgroundWork.stop(getApplication())
         BackgroundWork.schedule(getApplication())
         sync.cancel()
+        remote.rest(true)
+        remote.forget()
         plan.stop()
         Main.stopHttp()
         profile = key
@@ -591,6 +618,10 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
     fun copy(text: String, notice: String) {
         getApplication<Application>().getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("", text))
         say(notice)
+    }
+
+    fun clipboard(): String = getApplication<Application>().let { app ->
+        app.getSystemService(ClipboardManager::class.java).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(app)?.toString().orEmpty()
     }
 
     fun browse(url: String) {

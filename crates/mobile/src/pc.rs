@@ -1,0 +1,382 @@
+mod live;
+
+use crate::link::{self, join, key_of, key_text, Code, Join, Keys};
+use crate::native::chat::work;
+use anyhow::{bail, ensure, Context, Result};
+use live::Live;
+use malakt_core::{lock, now_ms, Store};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::net::{IpAddr, Shutdown, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+const SAVED: &str = "mobile.pcs";
+const OPENING: Duration = Duration::from_secs(12);
+const STEP: Duration = Duration::from_millis(150);
+const RETURN: Duration = Duration::from_secs(600);
+const ALLOWED: [&str; 10] = [
+    "open", "view", "leave", "fit", "type", "paste", "press", "scroll", "restart", "end",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Pc {
+    pub id: String,
+    pub name: String,
+    pub port: u16,
+    pub addresses: Vec<IpAddr>,
+    pub added: i64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "command", rename_all = "snake_case")]
+pub enum Command {
+    List,
+    Join {
+        code: String,
+        name: String,
+        #[serde(default)]
+        secret: String,
+    },
+    Joined,
+    Cancel,
+    Open {
+        id: String,
+        secret: String,
+    },
+    Rename {
+        id: String,
+        name: String,
+    },
+    Forget {
+        id: String,
+    },
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "link", rename_all = "snake_case")]
+pub(crate) enum Now {
+    Wait {
+        id: String,
+        #[serde(default)]
+        after: u64,
+        terminal: Option<u64>,
+        #[serde(default)]
+        shown: u64,
+    },
+    Ask {
+        id: String,
+        ask: Value,
+    },
+    Watch {
+        chat: String,
+        #[serde(default)]
+        after: u64,
+    },
+    Decide {
+        chat: String,
+        answer: work::Answer,
+    },
+    Rest {
+        #[serde(default)]
+        now: bool,
+    },
+    #[cfg(feature = "stage")]
+    Stage {
+        #[serde(rename = "do")]
+        what: String,
+    },
+}
+
+struct Asked {
+    join: Option<Join>,
+    socket: TcpStream,
+}
+
+static LIVE: Mutex<BTreeMap<String, Arc<Live>>> = Mutex::new(BTreeMap::new());
+static JOINING: Mutex<Option<Asked>> = Mutex::new(None);
+static RESTING: AtomicBool = AtomicBool::new(false);
+
+fn held<T>(it: &Mutex<T>) -> MutexGuard<'_, T> {
+    it.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub(crate) fn saved(s: &Store) -> Result<Vec<Pc>> {
+    Ok(match s.setting(SAVED)? {
+        Some(text) => serde_json::from_str(&text).context("登録した PC を読めません")?,
+        None => Vec::new(),
+    })
+}
+
+fn change<T>(s: &mut Store, change: impl FnOnce(&mut Vec<Pc>) -> Result<T>) -> Result<T> {
+    let mut failed = None;
+    let done = lock::write_while_unlocked(s, |s| {
+        let changed = saved(s).and_then(|mut pcs| Ok((change(&mut pcs)?, pcs)));
+        let written = changed.and_then(|(value, pcs)| {
+            s.set_setting(SAVED, Some(&serde_json::to_string(&pcs)?))?;
+            Ok(value)
+        });
+        written.map_err(|e| {
+            let text = e.to_string();
+            failed = Some(e);
+            malakt_core::Error::Invalid(text)
+        })
+    });
+    match failed {
+        Some(e) => Err(e),
+        None => Ok(done?),
+    }
+}
+
+fn live(id: &str) -> Result<Arc<Live>> {
+    held(&LIVE)
+        .get(id)
+        .cloned()
+        .context("PC につながっていません")
+}
+
+fn cancel() {
+    if let Some(asked) = held(&JOINING).take() {
+        let _ = asked.socket.shutdown(Shutdown::Both);
+    }
+}
+
+fn found<'a>(pcs: &'a mut [Pc], id: &str) -> Result<&'a mut Pc> {
+    pcs.iter_mut()
+        .find(|pc| pc.id == id)
+        .context("この PC は登録されていません")
+}
+
+fn list(s: &Store) -> Result<Value> {
+    let live = held(&LIVE);
+    let rows: Vec<Value> = saved(s)?
+        .iter()
+        .map(|pc| {
+            let state = live.get(&pc.id).map_or("closed", |live| live.state());
+            json!({"id": pc.id, "name": pc.name, "state": state})
+        })
+        .collect();
+    Ok(json!({ "pcs": rows }))
+}
+
+impl Command {
+    pub fn run(self, s: &mut Store) -> Result<Value> {
+        match self {
+            Self::List => list(s),
+            Self::Join { code, name, secret } => {
+                cancel();
+                let code = Code::parse(&code)?;
+                let keys = if secret.is_empty() {
+                    Keys::generate()?
+                } else {
+                    Keys::parse(&secret)?
+                };
+                let asked = join(code, &keys, &name)?;
+                let shown = json!({
+                    "digits": asked.digits,
+                    "name": asked.code.name,
+                    "secret": keys.text(),
+                });
+                *held(&JOINING) = Some(Asked {
+                    socket: asked.socket()?,
+                    join: Some(asked),
+                });
+                Ok(shown)
+            }
+            Self::Joined => {
+                let asked = held(&JOINING)
+                    .as_mut()
+                    .and_then(|asked| asked.join.take())
+                    .context("登録を中止しました")?;
+                let code = asked.code.clone();
+                let joined = asked.wait();
+                held(&JOINING).take();
+                let pc = Pc {
+                    id: key_text(&code.host),
+                    name: joined?.name,
+                    port: code.port,
+                    addresses: code.addresses,
+                    added: now_ms(),
+                };
+                let id = pc.id.clone();
+                change(s, |pcs| {
+                    match pcs.iter_mut().find(|old| old.id == pc.id) {
+                        Some(old) => *old = pc,
+                        None => pcs.push(pc),
+                    }
+                    Ok(())
+                })?;
+                close(&id);
+                Ok(json!({ "id": id }))
+            }
+            Self::Cancel => {
+                cancel();
+                Ok(json!({}))
+            }
+            Self::Open { id, secret } => {
+                let mut pcs = saved(s)?;
+                let pc = found(&mut pcs, &id)?.clone();
+                RESTING.store(false, Ordering::SeqCst);
+                connect(pc, &secret)?;
+                Ok(json!({}))
+            }
+            Self::Rename { id, name } => {
+                let name = name.trim().to_owned();
+                ensure!(!name.is_empty(), "PC の名前を入力してください");
+                change(s, |pcs| {
+                    found(pcs, &id)?.name = name;
+                    Ok(())
+                })?;
+                list(s)
+            }
+            Self::Forget { id } => {
+                change(s, |pcs| {
+                    let before = pcs.len();
+                    pcs.retain(|pc| pc.id != id);
+                    ensure!(pcs.len() < before, "この PC は登録されていません");
+                    Ok(())
+                })?;
+                close(&id);
+                list(s)
+            }
+        }
+    }
+}
+
+fn connect(pc: Pc, secret: &str) -> Result<()> {
+    let keys = Keys::parse(secret)?;
+    let mut all = held(&LIVE);
+    match all.get(&pc.id).filter(|live| live.uses(&pc, &keys)) {
+        Some(live) => live.hurry(),
+        None => {
+            if let Some(old) = all.insert(pc.id.clone(), Live::start(pc, keys)) {
+                old.stop();
+            }
+        }
+    }
+    Ok(())
+}
+
+fn rest() {
+    for live in std::mem::take(&mut *held(&LIVE)).into_values() {
+        live.stop();
+    }
+}
+
+pub(crate) fn settle(busy: bool) {
+    if !busy && RESTING.load(Ordering::SeqCst) {
+        rest();
+    }
+}
+
+fn close(id: &str) {
+    if let Some(live) = held(&LIVE).remove(id) {
+        live.stop();
+    }
+}
+
+impl Now {
+    pub fn run(self) -> Result<Value> {
+        match self {
+            Self::Wait {
+                id,
+                after,
+                terminal,
+                shown,
+            } => Ok(live(&id)?.wait(after, terminal, shown)),
+            Self::Ask { id, ask } => {
+                ensure!(
+                    ask["do"]
+                        .as_str()
+                        .is_some_and(|what| ALLOWED.contains(&what)),
+                    "この操作はできません"
+                );
+                live(&id)?.ask(ask)
+            }
+            Self::Watch { chat, after } => Ok(work::watch(&chat, after)),
+            Self::Decide { chat, answer } => {
+                work::decide(&chat, answer)?;
+                Ok(json!({}))
+            }
+            #[cfg(feature = "stage")]
+            Self::Stage { what } => crate::stage::run(&what),
+            Self::Rest { now } => {
+                RESTING.store(true, Ordering::SeqCst);
+                settle(!now && work::busy());
+                Ok(json!({}))
+            }
+        }
+    }
+}
+
+pub(crate) fn tools() -> Vec<Value> {
+    serde_json::from_str(include_str!("pc/tools.json")).unwrap_or_default()
+}
+
+pub(crate) struct Caller<'a> {
+    pub pc: &'a Pc,
+    pub secret: &'a str,
+    pub bot: &'a str,
+    pub name: &'a str,
+}
+
+fn ready(pc: &str, going: &dyn Fn() -> bool, until: Instant) -> Result<Arc<Live>> {
+    loop {
+        ensure!(going(), "止めました");
+        let live = held(&LIVE).get(pc).cloned();
+        if let Some(live) = live {
+            match live.state() {
+                "open" => return Ok(live),
+                "refused" => bail!(live.error()),
+                _ => {}
+            }
+        }
+        ensure!(Instant::now() < until, "PC につながっていません");
+        std::thread::sleep(STEP);
+    }
+}
+
+pub(crate) fn tool(
+    caller: &Caller,
+    name: &str,
+    args: &Value,
+    going: &dyn Fn() -> bool,
+) -> Result<Value> {
+    let call = malakt_core::new_id();
+    let ask = json!({
+        "do": "tool",
+        "call": call,
+        "name": name,
+        "args": args,
+        "bot": {"id": caller.bot, "name": caller.name},
+    });
+    connect(caller.pc.clone(), caller.secret)?;
+    let mut until = Instant::now() + OPENING;
+    loop {
+        let live = ready(&caller.pc.id, going, until)?;
+        until = Instant::now() + RETURN;
+        let Ok(answer) = live.send(ask.clone()) else {
+            continue;
+        };
+        loop {
+            match answer.recv_timeout(STEP) {
+                Ok(answer) => {
+                    let _ = live.send(json!({"do": "took", "call": call}));
+                    return answer.map_err(anyhow::Error::msg);
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            }
+            if !going() {
+                let _ = live.send(json!({"do": "stop", "call": call}));
+                bail!("止めました");
+            }
+        }
+    }
+}
+
+pub(crate) fn host_key(pc: &Pc) -> Result<link::Key> {
+    key_of(&pc.id)
+}

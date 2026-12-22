@@ -129,6 +129,7 @@ fn main() {
                     })
                 })
                 .expect("開いたばかりのウィンドウがありません");
+            malakt_mahoz::remote::start_at_launch(cx);
             if malakt_mahoz::profile_icon::changed(cx) {
                 malakt_mahoz::profile_icon::apply_all(cx);
             }

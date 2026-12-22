@@ -522,7 +522,7 @@ private struct History: View {
     @State private var ended = true
     @Environment(\.look) private var look
 
-    private var extra: Int { (talk.sent.isEmpty ? 0 : 1) + (talk.running ? 1 : 0) + (talk.pending == nil ? 0 : 1) }
+    private var extra: Int { (talk.sent.isEmpty ? 0 : 1) + (talk.running ? 1 : 0) + (talk.pending == nil ? 0 : 1) + (talk.steps.isEmpty ? 0 : 1) + (talk.asks == nil ? 0 : 1) }
 
     var body: some View {
         let _ = look
@@ -544,6 +544,8 @@ private struct History: View {
                 LazyVStack(alignment: .leading, spacing: s(2)) {
                     ForEach(Array(rows.indices), id: \.self) { row(rows[$0], mine, theirs) }
                     if !talk.sent.isEmpty { Said(m: m, row: ["text": talk.sent], coat: mine, mine: true, wide: wide) }
+                    if !talk.steps.isEmpty { Steps(steps: talk.steps) }
+                    if let asks = talk.asks { PcAsk(talk: talk, asks: asks) }
                     if talk.running { working }
                     if let pending = talk.pending, !talk.running { Ask(talk: talk, pending: pending) }
                     Color.clear.frame(height: 1).id("end").onAppear { ended = true }.onDisappear { ended = false }
@@ -552,7 +554,7 @@ private struct History: View {
             }
             .accessibilityIdentifier("history")
             .onAppear { jump(reader) }
-            .onChange(of: "\(talk.id).\(rows.count + extra)") { _ in jump(reader) }
+            .onChange(of: "\(talk.id).\(rows.count + extra).\(talk.steps.count)") { _ in jump(reader) }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in if ended { jump(reader, 0.3) } }
         }
     }
@@ -710,6 +712,74 @@ struct Output: View {
         Limit(high: OUTPUT) { Scroll { Printed(printed(text, UIColor(C.foreground))).padding(s(2)) }.frame(maxWidth: .infinity) }
             .background(C.muted)
             .clipShape(RoundedRectangle(cornerRadius: Round.md, style: .circular))
+    }
+}
+
+private struct Steps: View {
+    let steps: [Record]
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        VStack(alignment: .leading, spacing: s(1)) { ForEach(Array(steps.indices), id: \.self) { row(steps[$0]) } }
+            .wide()
+            .padding(.horizontal, s(2)).padding(.vertical, s(1.5))
+            .panel(C.background, C.border, Round.md)
+            .rise(.low, Round.md)
+            .ink(nil)
+            .environment(\.halo, nil)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("pc-steps")
+    }
+
+    private func row(_ step: Record) -> some View {
+        HStack(alignment: .top, spacing: s(2)) {
+            ZStack { mark(step.text("s")) }.frame(height: rem(Size.XS * 1.618))
+            VStack(alignment: .leading, spacing: 0) {
+                Txt(step.text("t"), size: Size.XS)
+                if !step.text("d").isEmpty { Txt(step.text("d"), size: Size.XS, color: C.danger) }
+            }
+            .wide()
+        }
+    }
+
+    @ViewBuilder private func mark(_ state: String) -> some View {
+        switch state {
+        case "running": Spinner(s(3))
+        case "done": Icon("check", size: s(3), tint: C.success)
+        case "denied": Icon("ban", size: s(3), tint: C.mutedText)
+        default: Icon("x", size: s(3), tint: C.danger)
+        }
+    }
+}
+
+private struct PcAsk: View {
+    @ObservedObject var talk: Talk
+    let asks: Record
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        VStack(alignment: .leading, spacing: s(2)) {
+            HStack(spacing: s(2)) {
+                Icon("monitor", size: rem(0.875), tint: C.mutedText)
+                Txt("\(asks.text("pc")) で実行", lines: 1).wide()
+            }
+            Output(asks.text("text"))
+            Wrap(end: true) {
+                Btn("拒否", fill: .ghost, size: .s, tag: "pc-deny") { talk.decide("deny") }
+                Btn("このチャットでは常に許可", size: .s, tag: "pc-always") { talk.decide("always") }
+                Btn("許可", fill: .primary, size: .s, tag: "pc-allow") { talk.decide("allow") }
+            }
+        }
+        .wide()
+        .padding(s(3))
+        .panel(C.background, C.primary, Round.md)
+        .rise(.mid, Round.md)
+        .ink(nil)
+        .environment(\.halo, nil)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("pc-ask")
     }
 }
 
@@ -916,6 +986,12 @@ private struct Pills: View {
             if let config = served.config { model(served, config) }
             effort(served)
             Caret("許可", "allow", "許可") { m.layers.popup($0, .bottomLeft) { _ in Allowances(talk: talk) } }
+            if !talk.pcs.isEmpty {
+                Caret(talk.pcs.first { $0.selfID == talk.pc }?.text("name") ?? "PC なし", "pc", "PC") { rect in
+                    let rows = talk.pcs.map { row in Choice(row.text("name"), "", row.selfID == talk.pc) { talk.choosePc(row.selfID) } }
+                    m.layers.menu(rect, rows + [Choice("使わない", "", talk.pc.isEmpty) { talk.choosePc("") }], .bottomLeft)
+                }
+            }
             if let line = usage.split(separator: "\n").first {
                 Caret(String(line), "usage", "使用状況") { m.layers.popup($0, .bottomLeft, high: u(320)) { _ in Popover(width: u(280), corner: Round.md) { Txt(usage).padding(s(2)) } } }
             }

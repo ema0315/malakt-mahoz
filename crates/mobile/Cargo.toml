@@ -8,6 +8,9 @@ repository.workspace = true
 [lib]
 crate-type = ["lib", "cdylib", "staticlib"]
 
+[features]
+stage = ["dep:polling"]
+
 [dependencies]
 malakt-caldav.workspace = true
 malakt-ai = { path = "../ai", default-features = false }
@@ -21,7 +24,7 @@ sha2 = "0.10"
 malakt-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-snow = "0.10"
+snow = "0.10.2"
 getrandom = "0.3"
 httparse = "1"
 if-addrs = "0.14"
@@ -31,6 +34,10 @@ tungstenite = "0.28"
 webpki-roots = "1"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 base64 = "0.22"
+polling = { version = "3", optional = true }
+
+[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
+polling = "3"
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"

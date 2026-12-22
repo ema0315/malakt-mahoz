@@ -1,0 +1,325 @@
+package app.malakt.mobile
+
+import android.os.Build
+import android.provider.Settings
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+
+const val LINK_CODE = "malakt-link:"
+
+fun pc(command: String, vararg entries: Pair<String, Any?>) = native("pc", "command" to command, *entries)
+fun link(what: String, vararg entries: Pair<String, Any?>) = json("link" to what, *entries)
+
+class Link(private val m: Mobile, val pc: String) {
+    var state by mutableStateOf("closed")
+        private set
+    var error by mutableStateOf("")
+        private set
+    var locked by mutableStateOf(false)
+        private set
+    var shells by mutableStateOf(emptyList<JSONObject>())
+        private set
+    var shell by mutableStateOf("")
+        private set
+    var terminals by mutableStateOf<List<JSONObject>?>(null)
+        private set
+
+    val ready get() = state == "open" && !locked
+
+    suspend fun follow(terminal: Long? = null, begin: suspend () -> Unit = {}, draw: (JSONObject) -> Unit = {}) = m.remote.using {
+        while (true) {
+            snapshotFlow { m.awake }.first { it }
+            try { listen(terminal, begin, draw) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) {
+                state = "closed"
+                error = failure.message.orEmpty()
+                delay(2000)
+            }
+            delay(200)
+        }
+    }
+
+    private suspend fun listen(terminal: Long?, begin: suspend () -> Unit, draw: (JSONObject) -> Unit) {
+        m.send(pc("open", "id" to pc, "secret" to m.connections.linkKey))
+        begin()
+        var seen = 0L
+        while (m.awake) {
+            val news = m.hear(link("wait", "id" to pc, "after" to seen, "terminal" to terminal, "shown" to seen))
+            seen = news.getLong("revision")
+            state = news.text("state")
+            error = news.text("error")
+            locked = news.optBoolean("locked")
+            if (state == "closed") return
+            if (state == "open") {
+                shells = news.rows("shells")
+                shell = news.text("shell")
+                terminals = news.rows("terminals")
+            }
+            news.optJSONObject("screen")?.let(draw)
+        }
+    }
+
+    suspend fun ask(what: String, vararg entries: Pair<String, Any?>): JSONObject = m.send(link("ask", "id" to pc, "ask" to json("do" to what, *entries)))
+}
+
+class Outbox(private val m: Mobile, private val pc: String) {
+    private val queue = ArrayDeque<JSONObject>()
+    private var busy = false
+
+    fun push(ask: JSONObject) {
+        if (!joined(ask)) queue.addLast(ask)
+        if (busy) return
+        busy = true
+        m.scope.launch {
+            try { while (queue.isNotEmpty()) deliver(queue.removeFirst()) } finally { busy = false }
+        }
+    }
+
+    private suspend fun deliver(ask: JSONObject) {
+        try { m.send(link("ask", "id" to pc, "ask" to ask)) }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) { if (ask.text("do") !in setOf("view", "leave", "fit", "scroll")) m.fail(failure.message ?: "PC に送れませんでした") }
+    }
+
+    private fun joined(ask: JSONObject): Boolean {
+        val last = queue.lastOrNull() ?: return false
+        if (last.text("do") != ask.text("do") || last.text("terminal") != ask.text("terminal")) return false
+        when (ask.text("do")) {
+            "type" -> last.put("text", last.text("text") + ask.text("text"))
+            "press" -> last.put("keys", wrap(last.strings("keys") + ask.strings("keys")))
+            "scroll" -> last.put("back", ask.getInt("back"))
+            "fit" -> last.put("cols", ask.getInt("cols")).put("rows", ask.getInt("rows"))
+            else -> return false
+        }
+        return true
+    }
+}
+
+class Remote(private val m: Mobile) {
+    var pcs by mutableStateOf(emptyList<JSONObject>())
+        private set
+    private var users = 0
+    private val boxes = HashMap<String, Outbox>()
+    private val shown = HashMap<Pair<String, Long>, Far>()
+
+    fun name(id: String) = pcs.firstOrNull { it.text("id") == id }?.text("name").orEmpty()
+
+    suspend fun load() {
+        val target = m.profile
+        val rows = m.send(pc("list"), target).rows("pcs")
+        if (target == m.profile && !m.locked) pcs = rows
+    }
+
+    fun forget() {
+        pcs = emptyList()
+        shown.clear()
+    }
+
+    fun change(request: JSONObject) = m.run {
+        m.send(request)
+        load()
+    }
+
+    suspend fun <T> using(block: suspend () -> T): T {
+        users++
+        try { return block() }
+        finally {
+            users--
+            if (users == 0) m.scope.launch {
+                delay(400)
+                ease()
+            }
+        }
+    }
+
+    fun ease() {
+        if (users == 0 || !m.awake) rest(false)
+    }
+
+    fun rest(now: Boolean) {
+        m.scope.launch { m.send(link("rest", "now" to now)) }
+    }
+
+    fun push(pc: String, what: String, vararg entries: Pair<String, Any?>) = boxes.getOrPut(pc) { Outbox(m, pc) }.push(json("do" to what, *entries))
+
+    fun show(pane: Far, terminal: Long, cols: Int, rows: Int) {
+        shown.put(pane.pc to terminal, pane)?.takeIf { it !== pane }?.drop()
+        push(pane.pc, "view", "terminal" to terminal, "cols" to cols, "rows" to rows)
+    }
+
+    fun hide(pane: Far, terminal: Long) {
+        if (shown[pane.pc to terminal] !== pane) return
+        shown.remove(pane.pc to terminal)
+        push(pane.pc, "leave", "terminal" to terminal)
+    }
+}
+
+@Composable
+fun rememberLink(m: Mobile, pc: String): Link {
+    val link = remember(m, pc) { Link(m, pc) }
+    LaunchedEffect(link) { link.follow() }
+    return link
+}
+
+@Composable
+fun LoadPcs(m: Mobile) = LaunchedEffect(m.stamp, m.profile) {
+    try { m.remote.load() }
+    catch (cancelled: CancellationException) { throw cancelled }
+    catch (failure: Exception) { m.fail(failure.message ?: "PC の一覧を読み込めませんでした") }
+}
+
+@Composable
+fun Pcs(m: Mobile, label: @Composable () -> Unit) {
+    LoadPcs(m)
+    Stack(Modifier.fillMaxWidth().testTag("pcs")) {
+        label()
+        for (row in m.remote.pcs) key(row.text("id")) { PcRow(m, row) }
+        Plain("PC を追加", "plus", tag = "pc-add") { m.addPc() }
+    }
+}
+
+@Composable
+fun Lamp(color: Color) = Box(Modifier.size(s(2)).clip(CircleShape).background(color))
+
+@Composable
+fun PcState(link: Link) = Line(gap = s(1)) {
+    val (word, color) = when {
+        link.state == "refused" -> "登録なし" to C.danger
+        link.state == "open" && link.locked -> "ロック中" to C.warning
+        link.state == "open" -> "接続中" to C.success
+        link.state == "opening" && link.error.isEmpty() -> "接続待ち" to null
+        else -> "未接続" to C.mutedText
+    }
+    if (color == null) Spinner(s(2.5f)) else Lamp(color)
+    Quiet(word, Modifier.testTag("pc-state"), lines = 1)
+}
+
+@Composable
+private fun PcRow(m: Mobile, row: JSONObject) {
+    val id = row.text("id")
+    val name = row.text("name")
+    val link = rememberLink(m, id)
+    Line(Modifier.fillMaxWidth().panel(Color.Transparent, C.border, Round.md).padding(start = s(3), end = s(1)).padding(vertical = s(2)).testTag("pc:$name"), s(3)) {
+        Icon("monitor", size = rem(1.125f), tint = C.mutedText)
+        Stack(Modifier.weight(1f), s(.5f)) {
+            Name(m, "pc:$id", name, Modifier.fillMaxWidth()) { m.remote.change(pc("rename", "id" to id, "name" to it)) }
+            PcState(link)
+            if (link.error.isNotEmpty() && link.state != "open") Quiet(link.error)
+        }
+        Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.S, tip = "$name のメニュー", tag = "pc-menu", place = { at ->
+            m.layers.menu(at, listOf(
+                Choice("名前を変更", "pen") { m.naming = "pc:$id" },
+                Choice("登録を取り消す", "trash", danger = true) {
+                    m.layers.confirm("登録を取り消す", "「$name」の登録を取り消します。使うときは追加し直します。", "取り消す") { m.remote.change(pc("forget", "id" to id)) }
+                },
+            ), Corner.TopRight)
+        }) {}
+    }
+}
+
+fun Mobile.addPc() = layers.dialog("PC を追加") { layer -> AddPc(this@addPc, layer) }
+
+private fun Mobile.deviceName() = Settings.Global.getString(getApplication<android.app.Application>().contentResolver, "device_name")?.takeIf { it.isNotBlank() } ?: Build.MODEL
+
+private class Joining(private val m: Mobile, private val close: () -> Unit) {
+    var name by mutableStateOf("")
+        private set
+    var digits by mutableStateOf("")
+        private set
+    var fault by mutableStateOf("")
+        private set
+    var busy by mutableStateOf(false)
+        private set
+    var tried by mutableStateOf("")
+        private set
+    private var turn = 0
+
+    fun scan(code: String) {
+        if (code != tried) start(code)
+    }
+
+    fun start(code: String) {
+        if (busy) return
+        val mine = ++turn
+        tried = code
+        busy = true
+        fault = ""
+        m.scope.launch {
+            try {
+                val kept = runCatching { m.connections.linkKey }.getOrDefault("")
+                val asked = m.send(pc("join", "code" to code, "name" to m.deviceName(), "secret" to kept))
+                if (mine != turn) return@launch quit()
+                if (kept.isEmpty()) m.connections.linkKey = asked.text("secret")
+                name = asked.text("name")
+                digits = asked.text("digits")
+                m.send(pc("joined"))
+                m.remote.load()
+                if (mine != turn) return@launch
+                m.say("$name を追加しました")
+                close()
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) { if (mine == turn) fault = failure.message ?: "PC を追加できませんでした" }
+            finally {
+                if (mine == turn) {
+                    digits = ""
+                    busy = false
+                }
+            }
+        }
+    }
+
+    private fun quit() {
+        m.scope.launch { m.send(pc("cancel")) }
+    }
+
+    fun stop() {
+        if (!busy) return
+        turn++
+        digits = ""
+        busy = false
+        quit()
+    }
+}
+
+@Composable
+private fun AddPc(m: Mobile, layer: Layer) {
+    val join = remember { Joining(m) { m.layers.close(layer) } }
+    DisposableEffect(join) { onDispose { join.stop() } }
+    if (join.busy) Column(
+        Modifier.fillMaxWidth().padding(vertical = s(8)).testTag("pc-joining"), Arrangement.spacedBy(s(3)), Alignment.CenterHorizontally,
+    ) {
+        Icon("monitor", size = rem(3), tint = C.mutedText)
+        if (join.digits.isEmpty()) {
+            Line {
+                Spinner()
+                Txt("接続しています")
+            }
+        } else {
+            Txt(join.name, size = Size.LG, align = TextAlign.Center)
+            Txt(join.digits.chunked(3).joinToString(" "), Modifier.testTag("pc-digits"), 2.5f, mono = true, lines = 1)
+            Quiet("PC の数字と同じなら、PC で許可", size = Size.SM)
+        }
+        Btn("中止", tag = "pc-stop") { join.stop() }
+    } else {
+        Scanner(Modifier.fillMaxWidth().aspectRatio(1f)) { join.scan(it) }
+        if (join.fault.isNotEmpty()) Line(Modifier.fillMaxWidth()) {
+            Txt(join.fault, Modifier.weight(1f).testTag("fault"), color = C.danger)
+            Btn("再試行", "refresh-cw", size = Big.S, tag = "pc-retry") { join.start(join.tried) }
+        }
+        Plain("コードを貼り付け", "clipboard-paste", tag = "pc-paste", wide = true, tall = true) { join.start(m.clipboard().trim()) }
+    }
+}

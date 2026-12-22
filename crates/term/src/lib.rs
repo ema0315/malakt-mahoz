@@ -620,6 +620,11 @@ impl Terminal {
                 parser.lock().unwrap().advance(&mut *term, bytes);
             }
             Feed::Resize { cols, rows } => {
+                {
+                    let mut size = self.shared.size.lock().unwrap();
+                    size.num_cols = cols as u16;
+                    size.num_lines = rows as u16;
+                }
                 self.term.lock().resize(Size { cols, rows });
             }
         }
