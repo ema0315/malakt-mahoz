@@ -465,11 +465,13 @@ fn open_chat(
         .expect("チャットが開く")
 }
 
-#[cfg(unix)]
 fn fake_agent(cx: &mut TestAppContext, fake: &std::path::Path, script: impl AsRef<[u8]>) {
-    use std::os::unix::fs::PermissionsExt;
     std::fs::write(fake, script).unwrap();
-    std::fs::set_permissions(fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
     let program = fake.to_string_lossy().into_owned();
     cx.update(|cx| ai::shared(cx).update(cx, |s, _| s.agent_program = Some(program.clone())));
 }
@@ -10850,19 +10852,23 @@ fn ctrl_c_kills_a_running_agent(cx: &mut TestAppContext) {
     assert!(started.elapsed() < Duration::from_secs(30));
 }
 
-#[cfg(unix)]
 #[gpui_kit::test]
 fn an_agy_that_stays_open_after_its_result_is_stopped(cx: &mut TestAppContext) {
     let (world, window, _view, pane) = chat(cx, "k");
     let dir = tempfile::tempdir().unwrap();
-    let fake = dir.path().join("agy");
-    fake_agent(
-        cx,
-        &fake,
-    "#!/bin/sh\ncat > /dev/null\n\
-     echo '{\"event\":\"result\",\"result\":{\"conversation_id\":\"w9gu4dly\",\"status\":\"INTERRUPTED\",\"response\":\"\"}}'\n\
-     sleep 60\n",
-    );
+    let result = r#"{"event":"result","result":{"conversation_id":"w9gu4dly","status":"INTERRUPTED","response":""}}"#;
+    let (name, script) = if cfg!(windows) {
+        (
+            "agy.cmd",
+            format!("@echo off\r\nmore >nul\r\necho {result}\r\nping -n 120 127.0.0.1 >nul\r\n"),
+        )
+    } else {
+        (
+            "agy",
+            format!("#!/bin/sh\ncat > /dev/null\necho '{result}'\nsleep 60\n"),
+        )
+    };
+    fake_agent(cx, &dir.path().join(name), script);
     let work = dir.path().to_string_lossy().into_owned();
     world.tool(
         "t1",
@@ -10872,7 +10878,12 @@ fn an_agy_that_stays_open_after_its_result_is_stopped(cx: &mut TestAppContext) {
     world.reply(text_reply("フワフワした感じがあった"));
     say(cx, window, &pane, "吾輩は猫");
     click(cx, window, "ai-allow");
-    wait(cx, "は書生という人間", |s| !s.busy);
+    let until = std::time::Instant::now() + Duration::from_secs(100);
+    while read(cx, |s| s.busy) {
+        assert!(std::time::Instant::now() < until, "は書生という人間");
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(10));
+    }
     assert!(!read(cx, |s| s.agents_running()));
     let result = world.sent()[1].2["messages"][2]["content"][0]["content"]
         .as_str()
