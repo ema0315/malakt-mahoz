@@ -98,6 +98,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
     private val linked = mutableMapOf<String, Accounts>()
     val accounts get() = linked.getOrPut(profile) { Accounts(this) }
     val plan = Plan(this)
+    val github = Github(this)
     val lists = mutableStateMapOf<String, Listed>()
     val unsaved = mutableStateMapOf<String, Connection>()
     private var asked by mutableStateOf(prefs.getString("service.$profile", "")!!)
@@ -151,9 +152,9 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
 
     suspend fun send(request: JSONObject, target: String = profile): JSONObject {
         val values = request.optJSONObject("values")
-        val planned = request.text("action") in setOf("ask", "arrange", "job", "models") && values?.text("provider") == "chatgpt" &&
+        val planned = request.text("action") in setOf("answer", "ask", "arrange", "job", "models") && values?.text("provider") == "chatgpt" &&
             values.text("endpoint") == planEndpoint && values.text("token").isEmpty()
-        if (!planned) return call(request, target)
+        if (!planned) return call(request, target).also { reply -> reply.optJSONObject("github")?.let { github.keep(it, target) } }
         val token = renewal.withLock {
             check(!locked && profile == target)
             val saved = connections.read("plan.$target") ?: error("ChatGPT にサインインしていません")
@@ -396,7 +397,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
             val values = if (command in setOf("watch", "routine", "icon", "daily")) connections.read(target)?.json() ?: JSONObject() else JSONObject()
             values.put("id", id)
             if (command == "icon" && !values.has("endpoint")) return false
-            if (command == "watch") values.put("github", connections.read("github.$target")?.token ?: error("GitHub に接続していません"))
+            if (command == "watch") github.values(target).ifEmpty { error("GitHub に接続していません") }.forEach { (name, value) -> values.put(name, value) }
             val result = send(native("job", "command" to command, "values" to values), target)
             if (locked || profile != target) return false
             if (result.text("message").isNotBlank() && (command != "release" || result.optBoolean("changed"))) say(result.text("message"))
@@ -515,6 +516,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
         BackgroundWork.schedule(getApplication())
         sync.cancel()
         plan.stop()
+        github.cancel()
         Main.stopHttp()
         profile = key
         Look.path = path

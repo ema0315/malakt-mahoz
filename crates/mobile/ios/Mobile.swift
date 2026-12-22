@@ -34,6 +34,7 @@ private let earlierKeys: [String: String] = [
     let drafts = Drafts()
     private(set) lazy var sync = Sync(self)
     private(set) lazy var plan = Plan(self)
+    private(set) lazy var github = Github(self)
     let shortcutSession = ShortcutSession()
     weak var stage: UIWindow? { didSet { dress() } }
 
@@ -122,7 +123,11 @@ private let earlierKeys: [String: String] = [
         let values = request.obj("values")
         let planned = ["answer", "ask", "arrange", "job", "models"].contains(request.text("action")) && values.text("provider") == "chatgpt"
             && values.text("endpoint") == planEndpoint && values.text("token").isEmpty
-        guard planned else { return try await call(request, target) }
+        guard planned else {
+            let reply = try await call(request, target)
+            if let account = reply["github"] as? Record { try github.keep(account, target) }
+            return reply
+        }
         let token: String = try await Mobile.renewal.pass {
             guard !locked, profile == target, let saved = try connections.read("plan.\(target)") else { throw Failure("ChatGPT にサインインしていません") }
             let next = try await call(native("account", ["command": "token", "secret": saved.token]), target)
@@ -367,8 +372,9 @@ private let earlierKeys: [String: String] = [
             values["id"] = id
             if command == "icon" && !values.has("endpoint") { return false }
             if command == "watch" {
-                guard let account = try connections.read("github.\(target)") else { throw Failure("GitHub に接続していません") }
-                values["github"] = account.token
+                let account = try github.values(target)
+                guard !account.isEmpty else { throw Failure("GitHub に接続していません") }
+                values.merge(account) { _, next in next }
             }
             let result = try await send(native("job", ["command": command, "values": values]), target)
             guard !locked, profile == target else { return false }
@@ -505,6 +511,7 @@ private let earlierKeys: [String: String] = [
         BackgroundWork.schedule()
         sync.cancel()
         plan.stop()
+        github.cancel()
         Rust.stopHttp()
         profile = key
         Look.path = path

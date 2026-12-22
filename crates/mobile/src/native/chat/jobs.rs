@@ -293,7 +293,8 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
             if command == "watch" {
                 ensure!(enabled(s, "ai.watch.enabled")?, "定期チェックは無効です");
             }
-            let token = v.remove("github").context("GitHub に接続してください")?;
+            let token = crate::gh::token(&v).context("GitHub に接続してください")?;
+            v.remove("github");
             let account = github("user", Some(&token))?;
             let login = account["login"]
                 .as_str()
