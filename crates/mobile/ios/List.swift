@@ -71,43 +71,6 @@ struct Flex: Layout {
     }
 }
 
-extension View {
-    func slice(_ first: Bool, _ last: Bool) -> some View {
-        padding(.horizontal, 1)
-            .clipShape(Corners(first ? Round.lg : 0, first ? Round.lg : 0, last ? Round.lg : 0, last ? Round.lg : 0))
-            .background(Slice(first: first, last: last))
-    }
-}
-
-private struct Slice: View {
-    let first: Bool
-    let last: Bool
-    @Environment(\.look) private var look
-
-    var body: some View {
-        let _ = look
-        let corner = Round.lg
-        let out: CGFloat = 8
-        ZStack {
-            if Look.scene.isEmpty { ForEach(1..<4) { step in halo(CGFloat(step) * 0.7, corner) } }
-            RoundedRectangle(cornerRadius: corner, style: .circular).fill(glass(C.popover))
-            Frame(color: C.border, corner: corner)
-        }
-        .padding(.top, first ? 0 : -corner * 2).padding(.bottom, last ? 0 : -corner * 2)
-        .padding(EdgeInsets(top: first ? out : 0, leading: out, bottom: last ? out : 0, trailing: out))
-        .clipped()
-        .padding(EdgeInsets(top: first ? -out : 0, leading: -out, bottom: last ? -out : 0, trailing: -out))
-        .allowsHitTesting(false)
-    }
-
-    private func halo(_ grow: CGFloat, _ corner: CGFloat) -> some View {
-        RoundedRectangle(cornerRadius: corner + grow, style: .circular)
-            .fill(Color.black.opacity(Look.dark ? 0.12 : 0.028))
-            .padding(-grow * 0.6)
-            .offset(y: 1)
-    }
-}
-
 struct ListPage: View {
     @ObservedObject var m: Mobile
     @ObservedObject var window: Window
@@ -135,26 +98,24 @@ private struct ListBody: View {
         let _ = look
         let rows = list.rows("rows")
         Scroll(fill: true) {
-            LazyVStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: s(3)) {
                 Head(m: m, window: window, scope: scope, list: list, add: add)
-                VStack(alignment: .leading, spacing: 0) {
-                    TabStrip(window: window, scope: scope, list: list)
-                    Filters(m: m, window: window, scope: scope, list: list)
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        TabStrip(window: window, scope: scope, list: list)
+                        Filters(m: m, window: window, scope: scope, list: list)
+                    }
+                    if !window.picked.isEmpty { BulkBar(m: m, window: window, list: list).padding(s(2)) }
+                    if rows.isEmpty { blank }
+                    ForEach(rows, id: \.rowKey) { row in line(row) }
+                    if list.flag("more") { Color.clear.wide().frame(height: 1).id("more:\(rows.count)").onAppear(perform: grow) }
+                    QuickAdd(m: m, drafts: m.drafts, window: window, scope: scope, list: list)
                 }
-                .slice(true, false).padding(.top, s(3))
-                if !window.picked.isEmpty { BulkBar(m: m, window: window, list: list).padding(s(2)).slice(false, false) }
-                if rows.isEmpty { blank.slice(false, false) }
-                ForEach(rows, id: \.rowKey) { row in line(row).slice(false, false) }
-                if list.flag("more") { Color.clear.wide().frame(height: 1).slice(false, false).id("more:\(rows.count)").onAppear(perform: grow) }
-                QuickAdd(m: m, drafts: m.drafts, window: window, scope: scope, list: list).slice(false, true)
+                .pane(long: true)
             }
-            .padding(EdgeInsets(top: s(6), leading: s(6), bottom: 90, trailing: s(6)))
+            .padding(EdgeInsets(top: s(3), leading: s(6), bottom: s(6), trailing: s(6)))
         }
         .accessibilityIdentifier("list")
-        .overlay(alignment: .bottomTrailing) {
-            Btn(icon: "plus", fill: .primary, size: .l, tip: "新しいタスク", tag: "fab", corner: 99, run: add)
-                .rise(.high, 99).padding(.trailing, s(6)).padding(.bottom, u(16))
-        }
         .onAppear { settle(list.strings("visible")) }
         .onChange(of: list.strings("visible")) { settle($0) }
     }
@@ -292,7 +253,7 @@ private struct TabStrip: View {
             }
             .padding(s(2))
         }
-        .wide().bottomLine().background(C.muted.opacity(0.5))
+        .wide().bottomLine()
     }
 }
 
@@ -428,7 +389,6 @@ struct Select: View {
         .frame(minHeight: small ? rem(1.5) : rem(2))
         .press(tag, label: tip.isEmpty ? "" : "\(tip) \(value)", enabled: enabled, base: C.field, active: C.pressed, corner: Round.md, at: open)
         .overlay(Frame(color: raised ? C.border : C.input, corner: Round.md))
-        .rise(.low, Round.md, raised && Look.scene.isEmpty)
         .opacity(enabled ? 1 : 0.5)
     }
 }
@@ -508,7 +468,7 @@ private struct FolderRow: View {
 
 private struct Carded: ViewModifier {
     let on: Bool
-    func body(content: Content) -> some View { if on { content.framedBox() } else { content } }
+    func body(content: Content) -> some View { if on { content.pane(Round.lg) } else { content } }
 }
 
 private struct TaskRow: View {
@@ -699,7 +659,6 @@ private struct QuickAdd: View {
         }
         .wide()
         .padding(.horizontal, s(3)).padding(.vertical, s(2))
-        .background(C.muted.opacity(0.3))
     }
 
     private func pick(_ rect: CGRect) {

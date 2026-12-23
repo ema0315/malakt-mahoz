@@ -44,7 +44,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     var steps: [(String, @MainActor () async throws -> Void)] {
         [
-            ("profile", begin), ("tasks", fill), ("drafts", drafts), ("pages", pages), ("detail", detail), ("quote", quote), ("notices", notices),
+            ("profile", begin), ("tasks", fill), ("drafts", drafts), ("pages", pages), ("dock", dock), ("glass", glass), ("detail", detail), ("quote", quote), ("notices", notices),
             ("artifacts", artifacts), ("terminal", terminal), ("browser", browser), ("clocks", clocks), ("chat", chat), ("checks", checks), ("incoming", incoming),
             ("pcs", pcs), ("pc-bot", pcBot),
             ("settings", settings), ("look", look), ("fonts", fonts), ("access", access), ("sync", sync), ("calendar", calendar),
@@ -189,19 +189,17 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         dismissKeyboard()
         m.layers.hush()
         await pause(0.9)
-        let page = views(window).compactMap { $0 as? WKWebView }.last { !$0.bounds.isEmpty && reachable($0) }
-        let picture = try? await page?.takeSnapshot(configuration: nil)
-        save(shot { if let page, let picture { picture.draw(in: page.convert(page.bounds, to: self.window)) } }, name)
+        let folder = FileManager.default.temporaryDirectory
+        let made = folder.appendingPathComponent("screen-\(name).png")
+        do { try Data().write(to: folder.appendingPathComponent("want-\(name)")) } catch { return flaw("picture \(name)") }
+        await wait("picture \(name)", 20) { FileManager.default.fileExists(atPath: made.path) }
         say("Captured \(name)")
     }
 
-    private func shot(_ more: () -> Void = {}) -> UIImage {
+    private func shot() -> UIImage {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 2
-        return UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
-            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
-            more()
-        }
+        return UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
     }
 
     private func save(_ image: UIImage, _ name: String) {
@@ -355,6 +353,73 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("統計")
         await capture("stats")
         await back()
+    }
+
+    private var stops: UITabBar? { views(window).compactMap { $0 as? UITabBar }.last { $0.accessibilityIdentifier == "dock" && !$0.bounds.isEmpty } }
+
+    private func choose(_ stop: Stop) async {
+        await wait("dock") { stops != nil }
+        guard let bar = stops, let item = bar.items?.first(where: { $0.tag == stop.rawValue }) else { return flaw("stop \(stop.name)") }
+        bar.selectedItem = item
+        bar.delegate?.tabBar?(bar, didSelect: item)
+        await pause(0.3)
+    }
+
+    private func dock() async throws {
+        m.window.go(Place("list", space))
+        await wait("stop of the list") { stops?.selectedItem?.tag == Stop.tasks.rawValue }
+        check(stops?.items?.map(\.title) == ["タスク", "bot", "同期", "その他"], "names of the stops")
+        await choose(.bots)
+        await wait("bot from the dock") { m.window.place.kind == "bot" && stops?.selectedItem?.tag == Stop.bots.rawValue }
+        await choose(.tasks)
+        await wait("back to the same list") { m.window.place == Place("list", space) }
+        await choose(.more)
+        await wait("menu from the dock") { m.window.menu && stops?.selectedItem?.tag == Stop.more.rawValue }
+        check(button("fab") == nil, "no button to add behind the menu")
+        await choose(.more)
+        await wait("closed menu") { !m.window.menu && stops?.selectedItem?.tag == Stop.tasks.rawValue }
+        await choose(.sync)
+        await wait("sync from the dock") { !m.layers.stack.isEmpty }
+        await rest()
+        await wait("stop after the settings") { stops?.selectedItem?.tag == Stop.tasks.rawValue }
+        await tap("task:" + task)
+        await wait("no button to add on a task") { button("fab") == nil }
+        await choose(.tasks)
+        await wait("task closed from the dock") { m.window.task.isEmpty && m.window.place == Place("list", space) }
+        if let page = longest, let bar = stops {
+            let edge = window.bounds.maxY - bar.convert(bar.bounds, to: window).minY
+            check(page.adjustedContentInset.bottom >= edge && page.convert(page.bounds, to: window).maxY == window.bounds.maxY, "list under the dock")
+        }
+        field("list-search")?.becomeFirstResponder()
+        await wait("dock hidden by the keyboard") { stops == nil }
+        dismissKeyboard()
+        await wait("dock after the keyboard") { stops != nil }
+        m.window.go(Place("terminal"))
+        await wait("no dock on the terminal") { stops == nil }
+        await choose(first: Place())
+    }
+
+    private func choose(first place: Place) async {
+        m.window.go(place)
+        await wait("dock again") { stops != nil }
+        await choose(.tasks)
+        check(m.window.place == Place(), "home from the dock")
+    }
+
+    private func glass() async throws {
+        let part = onScreen(-500, 3000, 800)
+        check(part.top == 440 && part.height == 920, "glass only around the screen")
+        check(onScreen(100, 200, 800) == (0, 200), "whole glass of a short card")
+        let gray = sheer("#e6e6e6", over: "#ffffff", strength: 1)
+        check(abs(gray.red * gray.alpha + 1 - gray.alpha - 230.0 / 255) < 0.01 && gray.alpha < 0.2, "same colour through the glass")
+        check(sheer("#ffffff", over: "#ffffff").alpha == 0, "nothing over the same colour")
+        check(bloom("#f7c9d4", dark: false).max() ?? 0 > bloom("#f7c9d4", dark: true).max() ?? 1, "darker glow at night")
+        check(Look.solid == UIAccessibility.isReduceTransparencyEnabled, "setting of the phone")
+        let tokens = Look.data.obj("light")
+        func depth(_ color: Color) -> CGFloat { UIColor(color).cgColor.alpha }
+        let (clear, full) = (Palette(tokens, solid: false), Palette(tokens, solid: true))
+        check([clear.raised, clear.inner, clear.muted, clear.secondary, clear.primaryFill].allSatisfy { depth($0) < 1 }, "faces to see through")
+        check([full.raised, full.inner, full.muted, full.secondary, full.primaryFill, full.veil].allSatisfy { depth($0) == 1 }, "faces without transparency")
     }
 
     private func detail() async throws {

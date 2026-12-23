@@ -369,7 +369,7 @@ struct Script {
             let context = page.cgContext
             let box = CGRect(x: 1, y: 0, width: whole, height: high)
             let round = face == nil ? min(Round.md, high / 2) : high / 2
-            (face == nil ? UIColor(C.background) : UIColor(C.primary.opacity(0.14))).setFill()
+            (face == nil ? UIColor(C.raised) : UIColor(C.primary.opacity(0.14))).setFill()
             UIBezierPath(roundedRect: box, cornerRadius: round).fill()
             if face == nil {
                 UIColor(C.border).setStroke()
@@ -730,7 +730,7 @@ private struct Grid: View {
                             line(rows[at], at, widths, small).bottomLine(nil, at < rows.count - 1)
                         }
                     }
-                    .panel(C.background, C.border, Round.md)
+                    .panel(C.raised, C.border, Round.md)
                 }
             }
         }

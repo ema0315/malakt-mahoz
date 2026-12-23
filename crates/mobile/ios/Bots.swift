@@ -184,7 +184,7 @@ private struct Emblem: View {
         let (icon, color) = (bot.text("icon"), bot.text("color"))
         Beside(lead: u(68), gap: s(3), least: u(140)) {
             Face(face.with(["main": false]), u(56), round: false).frame(width: u(68), height: u(68))
-                .press("bot-icon", label: "アイコンを変える", base: C.background, active: C.secondaryHover, corner: Round.md) {
+                .press("bot-icon", label: "アイコンを変える", base: C.raised, active: C.secondaryHover, corner: Round.md) {
                     m.iconDialog("「\(face.text("name"))」のアイコン", icon.isEmpty ? face.text("icon") : icon, color, change: keep)
                 }
                 .overlay(Frame(color: C.border, corner: Round.md))

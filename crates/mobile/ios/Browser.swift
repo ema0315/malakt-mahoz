@@ -227,24 +227,30 @@ private struct Browser: View {
 
     var body: some View {
         let _ = look
-        VStack(spacing: 0) {
-            bar
-            GeometryReader { place in
-                Rectangle().fill(C.primary).frame(width: place.size.width * browsing.progress)
-                    .opacity(browsing.loading ? 1 : 0)
-                    .animation(quint(0.2), value: browsing.progress)
+        page
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .bar(.top) {
+                VStack(spacing: 6) {
+                    bar.overlay(alignment: .bottom) { reading }.pane(BAR / 2, thick: .menu, inset: false)
+                    if let url = browsing.offer { strip(url).pane(BAR / 2, thick: .menu, inset: false) }
+                    if browsing.finding { FindBar(browsing: browsing).pane(BAR / 2, thick: .menu, inset: false) }
+                }
+                .padding(.horizontal, 6).padding(.bottom, 6)
             }
-            .frame(height: 2)
-            .accessibilityHidden(true)
-            if let url = browsing.offer { strip(url) }
-            if browsing.finding { FindBar(browsing: browsing) }
-            page
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("browser-page")
         .onAppear { window.title = browsing.title }
         .onChange(of: browsing.title) { window.title = $0 }
+    }
+
+    private var reading: some View {
+        GeometryReader { place in
+            Rectangle().fill(C.primary).frame(width: place.size.width * browsing.progress)
+                .opacity(browsing.loading ? 1 : 0)
+                .animation(quint(0.2), value: browsing.progress)
+        }
+        .frame(height: 2)
+        .accessibilityHidden(true)
     }
 
     private var bar: some View {
@@ -271,7 +277,7 @@ private struct Browser: View {
             Btn(icon: "ellipsis", fill: .ghost, size: .s, tip: "操作", tag: "browser-menu", enabled: browsing.page != nil, place: { m.layers.menu($0, choices, .topRight) })
         }
         .padding(.horizontal, s(2))
-        .frame(height: s(9))
+        .frame(height: BAR)
     }
 
     private var choices: [Choice] {
@@ -321,8 +327,8 @@ private struct Browser: View {
             Btn("保存", fill: .primary, size: .s, tag: "download-save", busy: browsing.busy) { browsing.save(m) }
             RemoveX("閉じる", tag: "download-close") { browsing.offer = nil }
         }
-        .padding(.horizontal, s(3)).padding(.vertical, s(1))
-        .bottomLine()
+        .padding(.leading, s(4)).padding(.trailing, s(2))
+        .frame(minHeight: BAR)
     }
 
     private var page: some View {
@@ -330,7 +336,7 @@ private struct Browser: View {
         let blank = browsing.page == nil && !browsing.loading
         return ZStack {
             Surface(web: browsing.web).frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
-                .ignoresSafeArea(.container, edges: .bottom)
+                .ignoresSafeArea(.container)
                 .opacity(failed || blank ? 0 : 1)
             if failed {
                 VStack(spacing: s(2)) {
@@ -368,8 +374,7 @@ private struct FindBar: View {
             }
         }
         .padding(.horizontal, s(2))
-        .frame(height: s(9) - 1)
-        .topLine()
+        .frame(height: BAR)
         .onAppear { focus.request() }
     }
 }

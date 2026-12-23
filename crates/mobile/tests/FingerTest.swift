@@ -1,0 +1,139 @@
+import XCTest
+
+final class FingerTest: XCTestCase {
+    @MainActor private var app: XCUIApplication { XCUIApplication(bundleIdentifier: "app.malakt.mobile") }
+
+    @MainActor private func thing(_ tag: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: tag).firstMatch }
+
+    @MainActor private var tasks: XCUIElementQuery { app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'task:'")) }
+
+    @MainActor private var dock: XCUIElement { app.tabBars.firstMatch }
+
+    @MainActor private var keyboard: XCUIElement { app.keyboards.firstMatch }
+
+    @MainActor private func say(_ text: String) { print("FINGER \(text)") }
+
+    @MainActor @discardableResult
+    private func wait(_ label: String, _ seconds: TimeInterval = 12, _ passed: () -> Bool) -> Bool {
+        let end = Date(timeIntervalSinceNow: seconds)
+        repeat {
+            if passed() {
+                say("ok \(label)")
+                return true
+            }
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.2))
+        } while Date() < end
+        XCTFail(label)
+        return false
+    }
+
+    @MainActor private func touch(_ tag: String) {
+        let found = thing(tag)
+        wait("see \(tag)") { found.exists && found.isHittable }
+        if found.exists { found.tap() }
+    }
+
+    @MainActor private func choose(_ name: String) {
+        let stop = dock.buttons[name]
+        wait("see the stop \(name)") { stop.exists && stop.isHittable }
+        if stop.exists { stop.tap() }
+    }
+
+    @MainActor private func drag(_ from: CGVector, _ to: CGVector, _ speed: XCUIGestureVelocity = .default) {
+        let start = app.coordinate(withNormalizedOffset: from)
+        start.press(forDuration: 0.02, thenDragTo: app.coordinate(withNormalizedOffset: to), withVelocity: speed, thenHoldForDuration: 0)
+    }
+
+    @MainActor private func up() { drag(CGVector(dx: 0.5, dy: 0.7), CGVector(dx: 0.5, dy: 0.25)) }
+
+    @MainActor private func down() { drag(CGVector(dx: 0.5, dy: 0.3), CGVector(dx: 0.5, dy: 0.75)) }
+
+    @MainActor private func fromTheEdge() { drag(CGVector(dx: 0.004, dy: 0.5), CGVector(dx: 0.8, dy: 0.5)) }
+
+    @MainActor private func write(_ tag: String, _ text: String) {
+        touch(tag)
+        wait("keyboard for \(tag)") { keyboard.exists }
+        thing(tag).typeText(text)
+    }
+
+    @MainActor private func aboveKeyboard(_ tag: String) {
+        wait("\(tag) above the keyboard") { keyboard.exists && thing(tag).frame.maxY <= keyboard.frame.minY + 1 }
+        wait("no dock over the keyboard") { !dock.exists || !dock.isHittable }
+    }
+
+    @MainActor
+    func testScreensFollowTheFinger() {
+        continueAfterFailure = true
+        app.launch()
+        wait("dock", 40) { dock.exists && dock.isHittable }
+
+        touch("fab")
+        write("title-input", "吾輩は猫である。")
+        aboveKeyboard("title-input")
+        touch("detail-close")
+        wait("closed task") { !thing("title-input").exists && dock.isHittable }
+
+        choose("その他")
+        touch("すべてのタスク")
+        wait("list") { tasks.firstMatch.exists }
+        up()
+        touch("quick-add")
+        for word in ["q7xk2mvp", "m5zx82", "k92cvb", "r7a5s4", "p4yn8c", "v5ft4z", "h74ma9", "d5jg7r", "w8dk3r", "x8c2nq", "t4hb9x", "c7ge82"] {
+            thing("quick-add").typeText(word + "\n")
+            wait("added \(word)") { app.staticTexts[word].exists || app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", word)).firstMatch.exists }
+        }
+        aboveKeyboard("quick-add")
+        down()
+        wait("keyboard put away by the scroll") { !keyboard.exists }
+        down()
+        down()
+
+        let row = tasks.firstMatch
+        wait("first row") { row.exists && row.isHittable }
+        let before = row.frame.minY
+        drag(CGVector(dx: 0.5, dy: 0.7), CGVector(dx: 0.5, dy: 0.5), .slow)
+        wait("list follows the finger") { !row.exists || row.frame.minY < before - 60 }
+        up()
+        up()
+        up()
+        wait("last row above the dock") { thing("quick-submit").isHittable && thing("quick-submit").frame.maxY <= dock.frame.minY }
+        down()
+        down()
+        down()
+        wait("list back at the top") { row.exists && abs(row.frame.minY - before) < 2 }
+
+        row.tap()
+        wait("task") { thing("detail-close").exists && thing("detail-close").isHittable }
+        up()
+        up()
+        down()
+        fromTheEdge()
+        wait("task closed from the edge") { !thing("detail-close").exists }
+        fromTheEdge()
+        wait("page before the list") { !thing("list-search").exists }
+        fromTheEdge()
+        wait("menu from the edge") { thing("ホーム").exists && thing("ホーム").isHittable }
+        up()
+        down()
+        touch("ホーム")
+
+        choose("bot")
+        wait("bot") { thing("message").exists }
+        write("message", "名前はまだ無い。")
+        aboveKeyboard("message")
+        down()
+        wait("keyboard put away by the chat") { !keyboard.exists }
+        wait("dock after the keyboard") { dock.exists && dock.isHittable }
+
+        dock.buttons["bot"].press(forDuration: 0.4, thenDragTo: dock.buttons["タスク"])
+        wait("stop chosen by sliding") { !thing("message").exists }
+
+        choose("同期")
+        wait("settings") { thing("dialog-title").exists }
+        up()
+        up()
+        down()
+        touch("dialog-close")
+        wait("closed settings") { !thing("dialog-title").exists && dock.isHittable }
+    }
+}

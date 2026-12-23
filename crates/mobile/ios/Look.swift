@@ -3,16 +3,38 @@ import SwiftUI
 import UIKit
 
 func hex(_ text: String) -> Color {
-    let digits = text.hasPrefix("#") ? String(text.dropFirst()) : text
-    let value = Int(digits.prefix(6), radix: 16) ?? 0
-    let alpha = digits.count == 8 ? Int(digits.suffix(2), radix: 16) ?? 255 : 255
-    return Color(
-        .sRGB, red: Double((value >> 16) & 255) / 255, green: Double((value >> 8) & 255) / 255,
-        blue: Double(value & 255) / 255, opacity: Double(alpha) / 255
-    )
+    let parts = channels(text)
+    return Color(.sRGB, red: parts[0], green: parts[1], blue: parts[2], opacity: parts[3])
 }
 
 func hue(_ text: String, _ fallback: Color) -> Color { text.isEmpty ? fallback : hex(text) }
+
+func channels(_ text: String) -> [Double] {
+    let digits = text.hasPrefix("#") ? String(text.dropFirst()) : text
+    let value = Int(digits.prefix(6), radix: 16) ?? 0
+    let alpha = digits.count == 8 ? Int(digits.suffix(2), radix: 16) ?? 255 : 255
+    return [Double((value >> 16) & 255) / 255, Double((value >> 8) & 255) / 255, Double(value & 255) / 255, Double(alpha) / 255]
+}
+
+func sheer(_ text: String, over base: String, strength: Double = 1.4) -> (red: Double, green: Double, blue: Double, alpha: Double) {
+    let top = channels(text), under = channels(base)
+    let gaps = (0..<3).map { (top[$0] - under[$0]) * top[3] }
+    let needs = zip(gaps, under).map { gap, from -> Double in
+        if gap == 0 { return 0 }
+        return gap > 0 ? gap / (1 - from) : -gap / from
+    }
+    let least = needs.max() ?? 0
+    guard least > 0 else { return (under[0], under[1], under[2], 0) }
+    let shade = (0..<3).map { min(1, max(0, under[$0] + gaps[$0] / least)) }
+    return (shade[0], shade[1], shade[2], min(1, least * strength))
+}
+
+func bloom(_ text: String, dark: Bool) -> [Double] {
+    let parts = channels(text).prefix(3)
+    let least = parts.min() ?? 0, most = parts.max() ?? 0
+    let (bright, deep) = dark ? (0.3, 0.72) : (0.96, 0.32)
+    return parts.map { bright * (1 - deep * (most > least ? 1 - ($0 - least) / (most - least) : 0)) }
+}
 
 struct Palette {
     let background: Color
@@ -55,28 +77,42 @@ struct Palette {
     let toggle: Color
     let thumb: Color
     let overlay: Color
+    let raised: Color
+    let inner: Color
+    let veil: Color
+    let primaryFill: Color
+    let successFill: Color
+    let dangerFill: Color
+    let rim: [Color]
+    let glow: [Color]
     let high: Color = hex("#b04e1c")
     let medium: Color = hex("#80660d")
 
-    init(_ tokens: Record, dark: Bool = false) {
+    init(_ tokens: Record, dark: Bool = false, solid: Bool = true) {
         func of(_ key: String) -> Color { hex(tokens.text(key)) }
+        func thin(_ key: String, _ base: String = "popover.background") -> Color {
+            guard !solid else { return of(key) }
+            let made = sheer(tokens.text(key), over: tokens.text(base))
+            return Color(.sRGB, red: made.red, green: made.green, blue: made.blue, opacity: made.alpha)
+        }
+        func filled(_ key: String) -> Color { of(key).opacity(solid ? 1 : 0.82) }
         background = of("background")
         foreground = of("foreground")
-        border = of("border")
-        input = of("input.border")
-        field = dark ? of("input.border").opacity(0.3) : of("background")
+        border = thin("border")
+        input = thin("input.border")
+        field = dark ? of("input.border").opacity(0.3) : of("background").opacity(solid ? 1 : 0.42)
         ring = of("ring")
         selection = of("selection.background")
         primary = of("primary.background")
         primaryText = of("primary.foreground")
         primaryPressed = of("primary.active.background")
-        secondary = of("secondary.background")
+        secondary = thin("secondary.background")
         secondaryText = of("secondary.foreground")
-        secondaryHover = of("secondary.hover.background")
-        pressed = of("button.active.background")
-        muted = of("muted.background")
+        secondaryHover = thin("secondary.hover.background")
+        pressed = thin("button.active.background")
+        muted = thin("muted.background")
         mutedText = of("muted.foreground")
-        accent = of("accent.background")
+        accent = thin("accent.background")
         accentText = of("accent.foreground")
         danger = of("danger.background")
         dangerText = of("danger.foreground")
@@ -92,14 +128,25 @@ struct Palette {
         popover = of("popover.background")
         popoverText = of("popover.foreground")
         sidebar = of("sidebar.background")
-        sidebarBorder = of("sidebar.border")
-        sidebarAccent = of("sidebar.accent.background")
-        listHover = of("list.hover.background")
-        listActive = of("list.active.background")
-        rowBorder = of("table.row.border")
-        toggle = of("switch.background")
+        sidebarBorder = thin("sidebar.border")
+        sidebarAccent = thin("sidebar.accent.background", "sidebar.background")
+        listHover = thin("list.hover.background")
+        listActive = thin("list.active.background")
+        rowBorder = thin("table.row.border")
+        toggle = thin("switch.background")
         thumb = of("scrollbar.thumb.background")
-        overlay = of("overlay")
+        overlay = solid ? of("overlay") : Color.black.opacity(dark ? 0.14 : 0.05)
+        raised = solid ? of("background") : Color.white.opacity(dark ? 0.09 : 0.36)
+        inner = solid ? of("popover.background") : Color.white.opacity(dark ? 0.06 : 0.28)
+        veil = of("popover.background")
+        primaryFill = filled("primary.background")
+        successFill = filled("success.background")
+        dangerFill = filled("danger.background")
+        rim = dark ? [Color.white.opacity(0.34), Color.white.opacity(0.08)] : [Color.white.opacity(0.9), Color.white.opacity(0.3)]
+        glow = ["primary.background", "info.background", "danger.background", "warning.background"].map { key in
+            let soft = bloom(tokens.text(key), dark: dark)
+            return Color(.sRGB, red: soft[0], green: soft[1], blue: soft[2], opacity: 1)
+        }
     }
 
     var faint: Color { mutedText.opacity(0.5) }
@@ -122,6 +169,8 @@ enum Look {
     private(set) static var data = Record()
     private static var light = Palette([:])
     private static var night = Palette([:])
+    private static var lightSolid = Palette([:])
+    private static var nightSolid = Palette([:])
     private static var fonts: [String: UIFont] = [:]
     private(set) static var ready = false
     private(set) static var stamp = 0
@@ -129,9 +178,12 @@ enum Look {
     static var system: CGFloat = 1
     static var path = ""
     static var still = false
+    static var solid = false
     static var wide: CGFloat = 390
+    static var tall: CGFloat = 844
+    static var foot: CGFloat = 34
 
-    static var colors: Palette { dark ? night : light }
+    static var colors: Palette { solid ? (dark ? nightSolid : lightSolid) : dark ? night : light }
     static var rem: CGFloat { 17.6 * CGFloat(data.num("zoom", 100)) / 100 * system }
     static var floating: Bool { data.flag("floating") }
     static var cards: Bool { data.flag("cards") }
@@ -139,12 +191,14 @@ enum Look {
     static var feel: String { data.text("feel") }
     static var rows: CGFloat { CGFloat(data.num("rows", 1)) }
     static var cardRows: CGFloat { CGFloat(data.num("cardRows", 1)) }
-    static var signature: String { "\(stamp).\(dark).\(system)" }
+    static var signature: String { "\(stamp).\(dark).\(system).\(solid)" }
 
     static func read(_ next: Record) {
         guard line(next) != line(data) || !ready else { return }
-        light = Palette(next.obj("light"))
-        night = Palette(next.obj("dark"), dark: true)
+        light = Palette(next.obj("light"), solid: false)
+        night = Palette(next.obj("dark"), dark: true, solid: false)
+        lightSolid = Palette(next.obj("light"))
+        nightSolid = Palette(next.obj("dark"), dark: true)
         data = next
         fonts = [:]
         ready = true
@@ -215,6 +269,9 @@ enum Size {
 enum Round {
     static var md: CGFloat { Look.floating ? 12 : rem(0.375) }
     static var lg: CGFloat { Look.floating ? 14 : rem(0.5) }
+    static let pane: CGFloat = 20
+    static let menu: CGFloat = 16
+    static let sheet: CGFloat = 26
 }
 
 private struct InkKey: EnvironmentKey { static let defaultValue: Color? = nil }

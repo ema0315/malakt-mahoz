@@ -448,7 +448,7 @@ struct AutoField: View {
                     RemoveX("URL を外す", tag: "\(tag)-remove:\(url.selfID)") { drop(url.selfID) }
                 }
                 .padding(.leading, s(2)).padding(.trailing, s(0.5)).padding(.vertical, s(0.5))
-                .panel(C.background, C.border, Round.md)
+                .panel(C.raised, C.border, Round.md)
             }
         }
     }
@@ -502,7 +502,7 @@ struct MenuFace: View {
         }
         .padding(.horizontal, s(2) + 1)
         .frame(minHeight: rem(1.5))
-        .press(tag, label: "\(row.text("name")): \(row.text("text"))", base: C.background, active: C.pressed, corner: Round.md, at: place)
+        .press(tag, label: "\(row.text("name")): \(row.text("text"))", base: C.raised, active: C.pressed, corner: Round.md, at: place)
         .overlay(Frame(color: C.input, corner: Round.md))
     }
 }

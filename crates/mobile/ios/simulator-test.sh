@@ -1,17 +1,17 @@
 #!/bin/bash
 set -euo pipefail
-app=app.malakt.mobile
-version=$1
-device=$(xcrun simctl list devices available -j | jq -er --argjson version "$version" '
-  [.devices | to_entries[] | select(.key | contains(".iOS-"))
-    | select((.key | split(".iOS-")[1] | split("-")[0] | tonumber) == $version)
-    | .value[] | select(.name | startswith("iPhone"))]
-    | sort_by(if .name | test(" [0-9]+e$") then 0 elif .name | test("Pro|Max|Plus|Air") then 2 else 1 end)
-    | .[0].udid')
-stage() {
-  echo "$(date -u '+%T')  $*"
-}
+. crates/mobile/ios/simulator.sh
 data=
+picture() {
+  for want in "$data"/tmp/want-*; do
+    test -e "$want" || continue
+    name=$(basename "$want" | cut -c6-)
+    xcrun simctl io "$device" screenshot "$PWD/part.png" 2>/dev/null
+    sips -Z 1748 part.png >/dev/null
+    mv part.png "$data/tmp/screen-$name.png"
+    rm "$want"
+  done
+}
 finish() {
   test -z "$data" || cp "$data"/tmp/screen-*.png . || true
   stage "Shutdown"
@@ -51,8 +51,12 @@ pid=$(xcrun simctl launch --stdout="$PWD/navigation.log" --stderr="$PWD/navigati
 [[ "$pid" =~ ^[0-9]+$ ]]
 until grep -Fsxq "Navigation test passed $SIMCTL_CHILD_MALAKT_NAVIGATION_RUN" "$result"; do
   if ! kill -0 "$pid" 2>/dev/null; then break; fi
-  sleep 5
-  tail -2 navigation.log || true
+  sleep 0.3
+  picture
+  if [ $((SECONDS / 5)) != "${told:-}" ]; then
+    told=$((SECONDS / 5))
+    tail -2 navigation.log || true
+  fi
 done
 grep -Fx "Navigation test passed $SIMCTL_CHILD_MALAKT_NAVIGATION_RUN" "$result"
 for screen in home menu list detail detail-2 comments status date notices stats history chat chats checked bot artifacts artifact terminal browser \

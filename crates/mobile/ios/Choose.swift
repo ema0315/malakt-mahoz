@@ -42,7 +42,7 @@ private struct Tile<Content: View>: View {
         VStack(alignment: .leading, spacing: s(1)) { content }
             .padding(s(1) + 2)
             .frame(width: wide, alignment: .leading)
-            .press(tag, active: C.primary.opacity(0.4), corner: Round.lg, on: on, run: run)
+            .press(tag, base: C.inner, active: C.primary.opacity(0.4), corner: Round.lg, on: on, run: run)
             .overlay(Frame(color: on ? C.primary : .clear, corner: Round.lg, width: 2))
     }
 }
@@ -196,7 +196,7 @@ private struct LayoutPicture: View {
                 if id == "three" { side(false).frame(width: u(30)) }
             }
             .padding(float ? u(5) : 0)
-            if over { side(true).frame(width: u(44)).rise(.high, 0) }
+            if over { side(true).frame(width: u(44)).shadow(color: Color.black.opacity(Look.dark ? 0.5 : 0.2), radius: 8, y: 4) }
         }
         .pictured(56, C.muted)
     }
@@ -400,7 +400,7 @@ private struct FontPicker: View {
         }
         .padding(.leading, s(2) + 1).padding(.trailing, s(1) + 1)
         .frame(height: u(40))
-        .background(RoundedRectangle(cornerRadius: Round.md, style: .circular).fill(C.background))
+        .background(RoundedRectangle(cornerRadius: Round.md, style: .circular).fill(C.raised))
         .overlay(Frame(color: C.border, corner: Round.md))
         .opacity(held == ix ? 0.4 : 1)
         .overlay(alignment: below ? .bottom : .top) {
@@ -833,7 +833,7 @@ struct ColorWell: View {
             .padding(4)
             .frame(width: rem(1.75), height: rem(1.75))
             .allowsHitTesting(false)
-            .press(tag, label: tip, base: C.background, active: C.pressed, corner: Round.md, at: { rect in
+            .press(tag, label: tip, base: C.raised, active: C.pressed, corner: Round.md, at: { rect in
                 layers?.popup(rect) { _ in ColorPicker(value.isEmpty ? hexText(C.foreground) : value, featured, change: change) }
             })
             .overlay(Frame(color: C.input, corner: Round.md))

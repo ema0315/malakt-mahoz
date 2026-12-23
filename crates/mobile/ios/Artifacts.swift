@@ -367,7 +367,7 @@ private struct Editor: View {
                     Txt(page.choices("parts").first { $0.selfID == part }?.text("name") ?? part, size: Size.XS, lines: 1)
                     RemoveX("部品を外す", tag: "part:\(part)") { page.write("parts", page.parts.filter { $0 != part }.joined(separator: ",")) }
                 }
-                .padding(.leading, s(2)).panel(C.background, C.border, Round.md)
+                .padding(.leading, s(2)).panel(C.raised, C.border, Round.md)
             }
             Btn("部品", "plus", fill: .ghost, size: .s, tag: "add-part", place: { at in
                 m.layers.menu(at, page.choices("parts").filter { !page.parts.contains($0.selfID) }.map { part in

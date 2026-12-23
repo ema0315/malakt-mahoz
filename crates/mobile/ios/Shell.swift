@@ -6,6 +6,7 @@ struct App: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var letters
     @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.accessibilityReduceTransparency) private var solid
 
     var body: some View {
         let _ = prepare()
@@ -17,6 +18,7 @@ struct App: View {
         .onChange(of: scheme) { _ in m.objectWillChange.send() }
         .onChange(of: letters) { _ in m.objectWillChange.send() }
         .onChange(of: still) { _ in m.objectWillChange.send() }
+        .onChange(of: solid) { _ in m.objectWillChange.send() }
     }
 
     private func prepare() {
@@ -27,7 +29,10 @@ struct App: View {
         }
         Look.system = UIFontMetrics.default.scaledValue(for: 17) / 17
         Look.still = still
-        Look.wide = m.stage?.bounds.width ?? UIScreen.main.bounds.width
+        Look.solid = solid
+        let room = m.stage?.bounds.size ?? UIScreen.main.bounds.size
+        (Look.wide, Look.tall) = (room.width, room.height)
+        Look.foot = m.stage?.safeAreaInsets.bottom ?? Look.foot
     }
 }
 
@@ -47,11 +52,14 @@ private struct Shown: View {
     }
 
     private var shell: some View {
-        VStack(spacing: 0) {
-            HeaderBar(m: m, window: m.window)
-            Tabs(m: m)
-            Page(m: m, window: m.window).id(m.window.key).frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
+        Page(m: m, window: m.window).id(m.window.key).frame(maxWidth: .infinity, maxHeight: .infinity)
+            .bar(.bottom) { Dock(m: m, window: m.window) }
+            .bar(.top) {
+                VStack(spacing: 0) {
+                    HeaderBar(m: m, window: m.window)
+                    Tabs(m: m)
+                }
+            }
     }
 }
 
@@ -157,8 +165,13 @@ private struct HeaderBar: View {
 
     var body: some View {
         let _ = look
-        HStack(spacing: 0) {
+        HStack(spacing: s(1.5)) {
             title
+                .padding(.leading, s(1.5)).padding(.trailing, s(3))
+                .frame(height: BAR)
+                .background(Touch(tag: "header", hold: { m.headerMenu($0) }) { _ in })
+                .pane(BAR / 2, thick: .menu, inset: false)
+            Spacer(minLength: 0)
             HStack(spacing: s(1)) {
                 Btn(icon: themes.first { $0.0 == theme }?.2 ?? "monitor", fill: .ghost, size: .s, tip: "配色", place: { rect in
                     m.layers.menu(rect, themes.map { id, name, icon in Choice(name, icon, theme == id) { m.act("theme", ["value": id]) } }, .topRight)
@@ -170,12 +183,12 @@ private struct HeaderBar: View {
                 Btn(icon: "user", fill: .ghost, size: .s, tip: "プロファイル", place: { m.profileMenu($0) })
                 Btn(icon: "settings", fill: .ghost, size: .s, tip: "設定") { m.settings() }
             }
+            .padding(.horizontal, s(2))
+            .frame(height: BAR)
+            .pane(BAR / 2, thick: .menu, inset: false)
         }
-        .padding(.horizontal, s(2))
-        .frame(height: HEADER - 1)
-        .background(Touch(tag: "header", hold: { m.headerMenu($0) }) { _ in })
-        .bottomLine()
-        .background(glass(C.background).ignoresSafeArea(edges: .top))
+        .padding(.horizontal, 6)
+        .frame(height: HEADER)
     }
 
     private var title: some View {
@@ -184,7 +197,7 @@ private struct HeaderBar: View {
             Btn(icon: "menu", fill: .ghost, size: .s, tip: "メニュー", on: window.menu) { window.menu.toggle() }
             MainStar()
             if spot.tint != nil || spot.face != nil { SpotIcon(spot, u(18)) }
-            Txt(spot.title, size: Size.BASE, bold: true, lines: 1).wide().accessibilityIdentifier("title").accessibilityAddTraits(.isHeader)
+            Txt(spot.title, size: Size.BASE, bold: true, lines: 1).accessibilityIdentifier("title").accessibilityAddTraits(.isHeader)
         }
     }
 
@@ -283,7 +296,7 @@ private struct PanePicker: View {
                         Txt(item.label, bold: true, lines: 1).wide().accessibilityIdentifier("pane-preview")
                         Quiet(item.kind, lines: 2)
                     }
-                }.padding(s(2)).panel(C.secondary, C.border, Round.lg)
+                }.padding(s(2)).pane()
             }
             HStack(spacing: s(2)) {
                 Entry(query, hint: "カラムを検索", tag: "pane-search", icon: "search", clear: true) { query = $0 }
@@ -321,10 +334,11 @@ private struct Tabs: View {
                     ForEach(Array(m.windows.enumerated()), id: \.element.key) { index, window in TabLabel(m: m, window: window, index: index) }
                     Btn(icon: "plus", fill: .ghost, size: .s, tip: "タブを追加", tag: "tab-add", run: { m.pickPane() }).padding(.horizontal, s(1))
                 }
+                .padding(4)
             }
-            .fixedSize(horizontal: false, vertical: true)
-            .bottomLine()
-            .background(glass(C.sidebar))
+            .frame(height: 40)
+            .pane(20, thick: .menu, inset: false)
+            .padding(.horizontal, 6).padding(.bottom, 6)
         }
     }
 }
@@ -350,8 +364,8 @@ private struct TabLabel: View {
         }
         .ink(on ? C.accentText : C.mutedText)
         .padding(.leading, s(3)).padding(.trailing, s(1))
-        .frame(height: rem(2.2))
-        .press("tab:\(index)", base: on ? C.accent : .clear, active: C.accent, on: on, hold: { m.layers.menu($0, menu(), .free) }) { m.select(index) }
+        .frame(height: 32)
+        .press("tab:\(index)", base: on ? C.accent : .clear, active: C.accent, corner: 16, on: on, hold: { m.layers.menu($0, menu(), .free) }) { m.select(index) }
     }
 
     private func menu() -> [Choice] {
@@ -405,15 +419,15 @@ private struct Page: View {
             ZStack(alignment: .leading) {
                 C.overlay.opacity(window.menu ? 1 : min(1, slide / max(width, 1)))
                     .contentShape(Rectangle()).onTapGesture { window.menu = false }
+                    .ignoresSafeArea()
                 MenuPage(m: m, window: window)
                     .frame(width: width)
-                    .navigationGlass(C.sidebar, radius: 24)
+                    .pane(Round.sheet, thick: .menu, inset: false)
                     .padding(s(2))
                     .offset(x: offset)
                     .transition(Look.still ? .opacity : .move(edge: .leading))
             }
         }
-        .clipped()
         .transition(.opacity)
     }
 
@@ -429,8 +443,13 @@ private struct Page: View {
             TaskSheet(m: m, window: window, id: id).id(id)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { if !Look.scene.isEmpty { Backdrop() } }
-        .background(C.background)
+        .background {
+            ZStack {
+                C.background
+                Backdrop()
+            }
+            .ignoresSafeArea()
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("sheet")
     }

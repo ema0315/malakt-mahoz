@@ -1,7 +1,8 @@
 import SwiftUI
 import UIKit
 
-var HEADER: CGFloat { u(46) }
+let HEADER: CGFloat = 56
+let BAR: CGFloat = 44
 var ROW: CGFloat { u(60) * Look.rows }
 let Star: Color = hex("#f5a623")
 
@@ -87,48 +88,6 @@ struct Quiet: View {
     }
 }
 
-enum Rise {
-    case low, mid, high
-
-    struct Cast {
-        let y: CGFloat
-        let blur: CGFloat
-        let spread: CGFloat
-        let alpha: Double
-    }
-
-    var casts: [Cast] {
-        switch self {
-        case .low: return [Cast(y: 1, blur: 3, spread: 0, alpha: 0.10), Cast(y: 1, blur: 2, spread: -1, alpha: 0.08)]
-        case .mid: return [Cast(y: 4, blur: 10, spread: -2, alpha: 0.12), Cast(y: 2, blur: 4, spread: -2, alpha: 0.08)]
-        case .high: return [Cast(y: 12, blur: 28, spread: -6, alpha: 0.20), Cast(y: 4, blur: 10, spread: -4, alpha: 0.12)]
-        }
-    }
-}
-
-struct Shade: View {
-    let level: Rise
-    let corner: CGFloat
-    @Environment(\.look) private var look
-
-    var body: some View {
-        let _ = look
-        let casts = level.casts
-        ZStack {
-            cast(casts[0])
-            cast(casts[1])
-        }.allowsHitTesting(false)
-    }
-
-    private func cast(_ cast: Rise.Cast) -> some View {
-        let alpha = Look.dark ? min(cast.alpha * 4.5, 0.9) : cast.alpha
-        return RoundedRectangle(cornerRadius: corner, style: .circular)
-            .inset(by: 1 - cast.spread)
-            .fill(C.background)
-            .shadow(color: Color.black.opacity(alpha), radius: cast.blur / 2, x: 0, y: cast.y)
-    }
-}
-
 struct Frame: View {
     let color: Color
     let corner: CGFloat
@@ -150,10 +109,6 @@ struct Rule: View {
 }
 
 extension View {
-    @ViewBuilder func rise(_ level: Rise, _ corner: CGFloat, _ on: Bool = true) -> some View {
-        if on { background(Shade(level: level, corner: corner)) } else { self }
-    }
-
     func bleed(_ side: CGFloat) -> some View { padding(.horizontal, -side) }
 
     func spill(_ more: CGFloat) -> some View { padding(.trailing, -more) }
@@ -163,10 +118,6 @@ extension View {
             .background(fill)
             .clipShape(RoundedRectangle(cornerRadius: corner, style: .circular))
             .overlay(Frame(color: line ?? .clear, corner: corner))
-    }
-
-    func framedBox(_ fill: Color? = nil, _ corner: CGFloat = Round.lg) -> some View {
-        panel(fill ?? C.popover, C.border, corner).rise(.low, corner, Look.scene.isEmpty)
     }
 
     func bottomLine(_ color: Color? = nil, _ on: Bool = true) -> some View {
@@ -470,11 +421,11 @@ struct Coat {
     init(_ kind: Fill) {
         switch kind {
         case .ghost: (fill, line, text, active, activeText) = (.clear, nil, C.secondaryText, C.pressed, C.accentText)
-        case .framed: (fill, line, text, active, activeText) = (C.background, C.border, C.foreground, C.pressed, C.foreground)
-        case .primary: (fill, line, text, active, activeText) = (C.primary, C.primary, C.primaryText, C.primaryPressed, C.primaryText)
-        case .success: (fill, line, text, active, activeText) = (C.success, C.success, C.successText, C.successPressed, C.successText)
-        case .danger: (fill, line, text, active, activeText) = (C.danger, C.danger, C.dangerText, C.dangerPressed, C.dangerText)
-        case .dangerFramed: (fill, line, text, active, activeText) = (C.background, C.danger.opacity(0.4), C.danger, C.dangerPressed, C.dangerText)
+        case .framed: (fill, line, text, active, activeText) = (C.raised, C.border, C.foreground, C.pressed, C.foreground)
+        case .primary: (fill, line, text, active, activeText) = (C.primaryFill, C.primary, C.primaryText, C.primaryPressed, C.primaryText)
+        case .success: (fill, line, text, active, activeText) = (C.successFill, C.success, C.successText, C.successPressed, C.successText)
+        case .danger: (fill, line, text, active, activeText) = (C.dangerFill, C.danger, C.dangerText, C.dangerPressed, C.dangerText)
+        case .dangerFramed: (fill, line, text, active, activeText) = (C.raised, C.danger.opacity(0.4), C.danger, C.dangerPressed, C.dangerText)
         }
     }
 
@@ -510,6 +461,7 @@ struct Btn: View {
     @State private var down = false
     @State private var anchor = Anchor()
     @Environment(\.layers) private var layers
+    @Environment(\.glazed) private var glazed
     @Environment(\.look) private var look
 
     init(
@@ -576,16 +528,15 @@ struct Btn: View {
         let round = corner ?? Round.md
         let high = rem(size.height)
         let framed = fill == .framed || fill == .dangerFramed
-        let raised = !off && framed && Look.scene.isEmpty
+        let floats = !glazed && !off && fill != .ghost && !Look.solid
         inside(down ? coat.activeText : off ? coat.text : tint ?? coat.text)
             .padding(.horizontal, square ? 0 : rem(size.side) + (framed ? 1 : 0))
             .padding(.vertical, square ? 0 : whole ? s(1) : (size == .xs ? 1 : 2))
             .frame(minWidth: square ? high : nil, maxWidth: wide ? .infinity : nil, minHeight: high, alignment: start ? .leading : .center)
             .background(Touch(tag: tag, enabled: enabled && !busy, anchor: anchor, hold: hint, change: { down = $0 }, run: run))
-            .background(Pressed(down: down, base: on && fill == .ghost ? C.secondary : coat.fill, active: coat.active))
+            .background(Pressed(down: down, base: floats ? .clear : on && fill == .ghost ? C.secondary : coat.fill, active: coat.active))
             .clipShape(RoundedRectangle(cornerRadius: round, style: .circular))
-            .overlay(Frame(color: coat.line ?? .clear, corner: round))
-            .rise(.low, round, raised)
+            .modifier(Afloat(on: floats, corner: round, tint: framed ? nil : coat.fill, line: fill == .framed ? nil : coat.line, frame: coat.line))
             .opacity(busy ? 0.8 : 1)
             .spoken(tag, label.isEmpty ? tip : label, enabled: enabled && !busy, on: on ? true : nil) { run(anchor.rect) }
     }
@@ -600,6 +551,18 @@ struct Btn: View {
     }
 
     private func hint(_ rect: CGRect) { layers?.tip(tip, rect) }
+}
+
+private struct Afloat: ViewModifier {
+    let on: Bool
+    let corner: CGFloat
+    let tint: Color?
+    let line: Color?
+    let frame: Color?
+
+    func body(content: Content) -> some View {
+        if on { content.pane(corner, tint: tint, line: line, inset: false) } else { content.overlay(Frame(color: frame ?? .clear, corner: corner)) }
+    }
 }
 
 struct Spinner: View {
@@ -652,7 +615,7 @@ struct Chip: View {
         }
         .padding(.horizontal, s(2) + 1).padding(.vertical, s(0.5) + 1)
         .press(
-            tag, label: label.isEmpty ? tip : label, base: on ? C.primary : .clear, active: on ? C.primaryPressed : C.pressed, corner: Round.md, on: on,
+            tag, label: label.isEmpty ? tip : label, base: on ? C.primaryFill : .clear, active: on ? C.primaryPressed : C.pressed, corner: Round.md, on: on,
             hold: hint.isEmpty ? nil : { layers?.tip(hint, $0) }, run: run
         )
         .overlay(Frame(color: on ? C.primary : C.border, corner: Round.md))
@@ -681,7 +644,7 @@ struct Pill: View {
         Txt(label, size: Size.XS, color: on ? C.accentText : ink ?? C.foreground, bold: on, lines: 1)
             .padding(.horizontal, s(2) + 1).padding(.vertical, s(1) + 1)
             .frame(minHeight: s(7))
-            .press(tag, label: label, enabled: enabled, base: on ? C.accent : C.background, active: C.pressed, corner: 99, on: on, run: run)
+            .press(tag, label: label, enabled: enabled, base: on ? C.accent : C.raised, active: C.pressed, corner: 99, on: on, run: run)
             .overlay(Capsule(style: .circular).strokeBorder(on ? C.primary : C.border, lineWidth: 1).allowsHitTesting(false))
             .opacity(enabled ? 1 : 0.5)
     }
@@ -806,7 +769,7 @@ struct StatusBadge: View {
         }
         .padding(.horizontal, s(2) + 1).padding(.vertical, s(0.5) + 1)
         .frame(width: width, alignment: .leading)
-        .background(Capsule(style: .circular).fill(C.background))
+        .background(Capsule(style: .circular).fill(C.raised))
         .overlay(Capsule(style: .circular).strokeBorder(C.border, lineWidth: 1))
         .fixedSize()
         .allowsHitTesting(false)
@@ -1023,7 +986,7 @@ struct Card<Content: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: gap) { content }.wide().padding(pad).framedBox()
+        VStack(alignment: .leading, spacing: gap) { content }.wide().padding(pad).pane()
     }
 }
 

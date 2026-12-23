@@ -2,7 +2,8 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-let paperColor = hex("0f1115")
+let nightColor = hex("0f1115")
+var paperColor: Color { nightColor.opacity(Look.solid ? 1 : 0.62) }
 let inkColor = hex("d4d7dd")
 let dimColor = hex("7d8590")
 private let promptColor = hex("7ee787")
@@ -391,18 +392,17 @@ private struct Consoles: View {
 
     var body: some View {
         let _ = look
-        VStack(spacing: 0) {
+        VStack(spacing: 6) {
             bar
             ForEach(shown, id: \.self) { index in
                 inside(terminal.panes[index])
                     .id(terminal.panes[index].id)
-                    .overlay(alignment: .leading) {
-                        if terminal.split && index == terminal.index { Rectangle().fill(C.primary).frame(width: 2).allowsHitTesting(false) }
-                    }
-                    .overlay(alignment: .top) { if index != shown.first { Rectangle().fill(dimColor.opacity(0.4)).frame(height: 1) } }
+                    .pane(tint: paperColor, line: terminal.split && index == terminal.index ? C.primary : nil, inset: false)
+                    .environment(\.colorScheme, .dark)
                     .simultaneousGesture(TapGesture().onEnded { terminal.index = index })
             }
         }
+        .padding(.horizontal, 6).padding(.bottom, 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .loadsPcs(m)
         .accessibilityElement(children: .contain)
@@ -421,21 +421,21 @@ private struct Consoles: View {
     private var bar: some View {
         HStack(spacing: s(1)) {
             Side {
-                HStack(alignment: .bottom, spacing: s(1)) {
+                HStack(spacing: s(1)) {
                     ForEach(Array(terminal.panes.enumerated()), id: \.element.id) { index, pane in PaneTab(terminal: terminal, pane: pane, index: index) }
                     Btn(icon: "plus", fill: .ghost, size: .xs, tip: "ペインを追加", tag: "pane-add", place: add).frame(height: u(26))
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             if terminal.panes.count > 1 {
                 Btn(icon: "rows-2", fill: .ghost, size: .xs, tip: "分割", tag: "pane-split", on: terminal.split) { terminal.split.toggle() }
             }
             Btn(icon: "ellipsis", fill: .ghost, size: .xs, tip: "操作", tag: "terminal-menu", place: { m.layers.menu($0, choices(terminal.pane), .topRight) })
         }
         .padding(.horizontal, s(2))
-        .frame(height: u(30) - 1)
-        .bottomLine()
+        .frame(height: 38)
+        .pane(19, thick: .menu, inset: false)
     }
 
     private func choices(_ pane: Pane) -> [Choice] {
@@ -500,7 +500,7 @@ private struct Places: View {
     let terminal: Terminal
 
     var body: some View {
-        Popover(width: u(260), corner: Round.md) {
+        Popover(width: u(260)) {
             PlaceLine(icon: "smartphone", text: "この端末", tag: "pane-here") { _ in
                 m.layers.closeMenus()
                 terminal.add(Console())
@@ -598,7 +598,6 @@ private struct PaneTab: View {
         let on = index == terminal.index
         let many = terminal.panes.count > 1
         let lit = many && on
-        let corner = u(7)
         let name = pane.title.isEmpty ? "ペイン \(index + 1)" : pane.title
         HStack(spacing: s(1)) {
             if pane.working { Spinner(s(3.5)) } else { Icon(pane.icon, size: s(3.5), tint: on ? C.foreground : C.mutedText) }
@@ -606,11 +605,8 @@ private struct PaneTab: View {
             if many { RemoveX("\(name) を閉じる", tag: "pane-close:\(index)") { terminal.close(index) } }
         }
         .padding(.leading, many ? s(2) : s(1)).padding(.trailing, s(1))
-        .frame(height: many ? u(26) : u(30) - 1)
-        .background(alignment: .bottom) { if lit { SheetMark() } }
-        .press("pane:\(index)", label: name, base: lit ? C.accent : .clear, active: C.pressed, on: on) { terminal.index = index }
-        .clipShape(Corners(corner, corner, 0, 0))
-        .overlay { if lit { SheetEdge(corner: corner).stroke(C.border, lineWidth: 1).allowsHitTesting(false) } }
+        .frame(height: 30)
+        .press("pane:\(index)", label: name, base: lit ? C.accent : .clear, active: C.pressed, corner: 15, on: on) { terminal.index = index }
     }
 }
 
@@ -658,8 +654,6 @@ private struct ConsoleView: View {
             .padding(.leading, u(12)).padding(.trailing, s(1))
             .frame(minHeight: u(36))
         }
-        .background(paperColor)
-        .environment(\.colorScheme, .dark)
     }
 }
 
