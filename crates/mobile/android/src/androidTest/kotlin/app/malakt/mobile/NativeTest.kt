@@ -67,7 +67,12 @@ open class NativeTest {
     @get:Rule val rules: RuleChain = RuleChain.outerRule(fresh).around(ui)
     private val m get() = ui.activity.client
 
+    private fun awaitWindowFocus() = ui.waitUntil(WAIT) {
+        ui.runOnUiThread { ui.activity.hasWindowFocus() }
+    }
+
     protected open fun screenshot(): Bitmap {
+        awaitWindowFocus()
         val drawn = CountDownLatch(1)
         ui.runOnUiThread {
             ui.activity.window.decorView.viewTreeObserver.registerFrameCommitCallback { drawn.countDown() }
@@ -755,8 +760,12 @@ open class NativeTest {
     private fun stage(what: String) = ask(link("stage", "do" to what))
 
     private fun paste() {
+        awaitWindowFocus()
         val code = stage("code").text("code")
-        on { copy(code, "") }
+        on {
+            copy(code, "")
+            assertTrue(clipboard() == code)
+        }
         tap("pc-paste")
         await("pc-digits")
     }

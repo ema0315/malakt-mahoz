@@ -325,17 +325,25 @@ private struct Browser: View {
         .bottomLine()
     }
 
-    @ViewBuilder private var page: some View {
-        if !browsing.fault.isEmpty {
-            VStack(spacing: s(2)) {
-                Txt(browsing.fault, color: C.danger, align: .center)
-                Btn("もう一度開く", "rotate-cw", fill: .ghost, size: .s, tag: "browser-retry") { browsing.again() }
+    private var page: some View {
+        let failed = !browsing.fault.isEmpty
+        let blank = browsing.page == nil && !browsing.loading
+        return ZStack {
+            Surface(web: browsing.web).frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
+                .ignoresSafeArea(.container, edges: .bottom)
+                .opacity(failed || blank ? 0 : 1)
+            if failed {
+                VStack(spacing: s(2)) {
+                    Txt(browsing.fault, color: C.danger, align: .center)
+                    Btn("もう一度開く", "rotate-cw", fill: .ghost, size: .s, tag: "browser-retry") { browsing.again() }
+                }
+                .padding(s(4))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if blank {
+                Icon("globe", size: s(8), tint: C.mutedText).frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
+                    .onTapGesture { focus.request() }
             }
-            .padding(s(4))
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if browsing.page == nil && !browsing.loading {
-            Icon("globe", size: s(8), tint: C.mutedText).frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle()).onTapGesture { focus.request() }
-        } else { Surface(web: browsing.web).frame(maxWidth: .infinity, maxHeight: .infinity).clipped().ignoresSafeArea(.container, edges: .bottom) }
+        }
     }
 }
 
