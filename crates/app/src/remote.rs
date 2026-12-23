@@ -1,3 +1,4 @@
+mod agent;
 mod live;
 mod mind;
 mod near;
@@ -1078,6 +1079,7 @@ impl Remote {
                 line.answer(&ask, answer);
             }
             "tool" => self.tool(&line, ask, cx),
+            "agent" => self.agent(&line, ask, cx),
             _ => {
                 let answer = self.terminal(&line, what, &ask, cx);
                 line.answer(&ask, answer);
@@ -1106,6 +1108,7 @@ impl Remote {
             answer["terminals"] = json!([]);
         } else {
             answer["terminals"] = json!(self.rows(cx));
+            answer["agents"] = json!(agent::added(cx));
         }
         self.told = None;
         answer

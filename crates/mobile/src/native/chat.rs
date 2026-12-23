@@ -1,4 +1,4 @@
-use super::{option, Values};
+use super::Values;
 use crate::gh;
 use anyhow::{ensure, Context, Result};
 use malakt_ai::reply;
@@ -13,8 +13,7 @@ use std::{
     time::Duration,
 };
 
-pub(super) mod acp;
-pub(super) mod agents;
+pub(super) mod agent;
 pub(crate) mod answer;
 pub(crate) mod layers;
 pub(crate) mod work;
@@ -145,30 +144,22 @@ pub(super) fn open(
     let id = id.unwrap_or_else(new_id);
     let actor = s.ai_bot(bot)?;
     let items = history(s, &id, bot)?;
-    let (selected, _) = match routine {
-        Some(id) => agents::choices(s, "routine", Some(id))?,
-        None => agents::choices(s, "chat", Some(&id))?,
-    };
     let on = work::choice(s)?;
     Ok(
         json!({"id":id,"bot":bot,"look":layers::render(s,&actor),"instructions":actor.instructions,"botModel":s.setting(&format!("mobile.model.{bot}"))?,
         "pending":pending(s,&id)?,"routine":routine,"due":due,"workspace":workspace,"rules":rules,"history":items,
-        "values":{"pc":on.pc,"pcShell":on.shell,"acpAgent":selected,"endpoint":"","model":"","token":"","tools":"false","expanded_read":"false","propose":"false","expanded_write":"false","style":"false","policy":"false","include":"false","message":message}}),
+        "values":{"pc":on.pc,"pcShell":on.shell,"endpoint":"","model":"","token":"","tools":"false","expanded_read":"false","propose":"false","expanded_write":"false","style":"false","policy":"false","include":"false","message":message}}),
     )
 }
 
-pub(super) fn arrange(s: &mut Store, id: &str, mut v: Values, comment: bool) -> Result<Value> {
-    let local = acp::local(s, &v)?;
-    if local.is_some() {
-        agents::route(s, &s.main_ai_bot()?.id, &mut v)?;
-    }
+pub(super) fn arrange(s: &mut Store, id: &str, v: Values, comment: bool) -> Result<Value> {
+    let place = agent::Place::of(s, &v)?;
     edit_task(s, id, &v, comment, |body| {
         complete(
-            local.as_deref(),
+            place.as_ref(),
             &ureq::Agent::new_with_defaults(),
             &v,
             body,
-            &mut None,
             None,
         )
     })
@@ -398,16 +389,19 @@ impl<R: std::io::Read> std::io::Read for Heard<'_, R> {
 }
 
 fn complete(
-    local: Option<&std::path::Path>,
+    place: Option<&agent::Place>,
     agent: &ureq::Agent,
     v: &Values,
     payload: &Value,
-    usage: &mut Option<String>,
     turn: Option<&Turn>,
 ) -> Result<String> {
+    #[cfg(feature = "stage")]
+    if let Some(reply) = crate::stage::reply(v, payload) {
+        return reply;
+    }
     let url = v["endpoint"].trim();
-    if local.is_some() || url.starts_with("wss:") {
-        return acp::prompt(local, v, payload, usage);
+    if agent::is_agent(v) {
+        return agent::reply(place, v, payload, turn);
     }
     use malakt_ai::provider::Wire;
     let destination = services::destination(v, payload)?;
@@ -720,38 +714,25 @@ pub(super) fn answer(
     v: Values,
     agent: &ureq::Agent,
 ) -> Result<Value> {
-    let local = acp::local(s, &v)?;
-    let mut usage = None;
+    let place = agent::Place::of(s, &v)?;
     answer::answer(s, comment, bot, &v, |values, payload| {
-        complete(local.as_deref(), agent, values, payload, &mut usage, None)
+        complete(place.as_ref(), agent, values, payload, None)
     })
 }
 
 pub(super) fn ask(s: &mut Store, original: Value, v: Values, agent: &ureq::Agent) -> Result<Value> {
-    let local = acp::local(s, &v)?;
-    let mut usage = None;
+    let place = agent::Place::of(s, &v)?;
     let id = original["id"].as_str().unwrap_or_default().to_owned();
-    let mut chat = respond(s, original, v, |values, payload| {
+    respond(s, original, v, |values, payload| {
         let turn = Turn::now(&id);
-        complete(
-            local.as_deref(),
-            agent,
-            values,
-            payload,
-            &mut usage,
-            turn.as_ref(),
-        )
-    })?;
-    if let Some(text) = usage {
-        chat["acpUsage"] = json!(text);
-    }
-    Ok(chat)
+        complete(place.as_ref(), agent, values, payload, turn.as_ref())
+    })
 }
 
 fn respond(
     s: &mut Store,
     original: Value,
-    mut v: Values,
+    v: Values,
     mut send: impl FnMut(&Values, &Value) -> Result<String>,
 ) -> Result<Value> {
     let id = original["id"].as_str().context("会話を開けません")?;
@@ -811,23 +792,13 @@ fn respond(
     );
     messages.push(json!({"role":"user","content":v["message"]}));
     let start = now_ms();
-    let local = v["endpoint"].starts_with(acp::LOCAL);
-    if local && !v.contains_key("acpAgent") {
-        if let Some(selected) = original["values"]["acpAgent"].as_str() {
-            v.insert("acpAgent".into(), selected.to_string());
-        }
-    }
-    let override_bot = agents::route(s, bot, &mut v)?;
-    let model = s.setting(&format!("mobile.model.{bot}"))?.filter(|m| {
-        !override_bot
-            && !m.trim().is_empty()
-            && !v.get("selectedModel").is_some_and(|v| v == "true")
-    });
+    let model = s
+        .setting(&format!("mobile.model.{bot}"))?
+        .filter(|m| !m.trim().is_empty() && !v.get("selectedModel").is_some_and(|v| v == "true"));
     let mut payload =
         json!({"model":model.as_deref().unwrap_or(v["model"].trim()),"messages":messages});
     if let Some(choice) = v.get("effort") {
-        let level =
-            malakt_ai::provider::Effort::parse(choice).context("考える深さを選んでください")?;
+        let level = malakt_ai::provider::Effort::read(choice);
         if level != malakt_ai::provider::Effort::Default {
             payload["reasoning_effort"] = json!(level.as_str());
         }
@@ -916,9 +887,6 @@ fn respond(
         entry["elapsed"] = json!((end - start).max(0));
         chats.insert(0, entry);
         all["current"] = json!(id);
-        if local {
-            agents::save(s, "chat", id, &v)?;
-        }
         s.set_setting(&key(id), Some(&chat.to_string()))?;
         s.set_setting(INDEX, Some(&all.to_string()))
     })?;
@@ -1018,6 +986,26 @@ mod tests {
         }
         assert_eq!(s.task(&task).unwrap().title, "名前はまだ無い。");
         assert!(s.comments(&task).unwrap().is_empty());
+    }
+
+    #[test]
+    fn deleting_a_task_is_asked_about_with_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Store::open(dir.path().join("c7jx3p")).unwrap();
+        let bot = s.create_ai_bot("q7xk2m", "").unwrap();
+        let task = s.add_task_in(None, "吾輩は猫である。").unwrap().id;
+        let chat = open(&s, &bot.id, None, None, None).unwrap();
+        let mut values: Values = serde_json::from_value(chat["values"].clone()).unwrap();
+        values.insert("expanded_write".into(), "true".into());
+        values.insert("model".into(), "y1u26x".into());
+        values.insert("message".into(), "fx7aes".into());
+        let answer = respond(&mut s, chat, values, |_, _| {
+            Ok(json!({"tool":"delete_task","args":{"id":task}}).to_string())
+        })
+        .unwrap();
+        assert_eq!(answer["pending"]["name"], "delete_task");
+        assert_eq!(answer["pending"]["confirm"], true);
+        assert_eq!(answer["pending"]["target"], "吾輩は猫である。");
     }
 
     #[test]

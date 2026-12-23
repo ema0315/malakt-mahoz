@@ -57,7 +57,7 @@ private val roomed = setOf(
     "WorkspaceFirst", "WorkspaceAiIcon", "WorkspaceSettings", "AlertHour", "DoneRoles", "DonePeople", "DoneWorkspaces",
 )
 private val broad = setOf(
-    "bots", "service", "custom", "server", "model", "agent", "rule", "routine", "schedule", "catch", "caught",
+    "bots", "service", "custom", "server", "model", "rule", "routine", "schedule", "catch", "caught",
     "keyless", "http", "devices", "calendar", "caldav", "area", "pattern",
 )
 private val gathered = setOf("AlertTimed", "AlertDate")
@@ -143,9 +143,8 @@ private fun Mobile.fits(row: JSONObject, served: Served, caught: Boolean): Boole
         "server" -> kind == "local"
         "plan" -> kind == "plan"
         "key" -> kind in setOf("api", "custom", "local")
-        "agent" -> kind in agents
-        "effort" -> served.row.optBoolean("effort") || listed(served.own)?.efforts.orEmpty().isNotEmpty()
-        "coordinator" -> kind !in agents
+        "effort" -> depths(served).isNotEmpty()
+        "coordinator" -> kind != "agent"
         in apple -> false
         else -> when (row.text("id")) {
             "AutoLock", "LockedNotices" -> lockEnabled
@@ -387,7 +386,7 @@ private fun Control(m: Mobile, seat: Seat, row: JSONObject, about: String, close
         "import" -> ImportSetting(m)
         "lock" -> LockSetting(m)
         "lock_now" -> Plain("ロック", "lock", tag = "lock-now") { m.lock() }
-        "service", "custom", "server", "plan", "key", "agent", "model", "effort", "coordinator" -> AiSetting(m, seat, row)
+        "service", "custom", "server", "plan", "key", "model", "effort", "coordinator" -> AiSetting(m, seat, row)
         "github", "watch" -> OnlineSetting(m, row)
         "account" -> AccountSetting(m, row)
         "caught" -> Caught(m)

@@ -35,6 +35,14 @@ pub(crate) struct Pc {
     pub port: u16,
     pub addresses: Vec<IpAddr>,
     pub added: i64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agents: Vec<Agent>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Agent {
+    pub id: String,
+    pub name: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -182,6 +190,7 @@ fn joined() -> Result<Pc> {
         port: code.port,
         addresses: code.addresses,
         added: now_ms(),
+        agents: Vec::new(),
     })
 }
 
@@ -202,9 +211,16 @@ fn follow_moves(s: &mut Store) -> Result<()> {
         let live = held(&LIVE);
         let mut any = false;
         for pc in pcs {
-            if let Some((port, addresses)) = live.get(&pc.id).and_then(|live| live.place()) {
+            let Some(live) = live.get(&pc.id) else {
+                continue;
+            };
+            if let Some((port, addresses)) = live.place() {
                 any |= pc.port != port || pc.addresses != addresses;
                 (pc.port, pc.addresses) = (port, addresses);
+            }
+            if let Some(agents) = live.agents() {
+                any |= pc.agents != agents;
+                pc.agents = agents;
             }
         }
         any
@@ -224,7 +240,7 @@ fn list(s: &Store) -> Result<Value> {
         .iter()
         .map(|pc| {
             let state = live.get(&pc.id).map_or("closed", |live| live.state());
-            json!({"id": pc.id, "name": pc.name, "state": state})
+            json!({"id": pc.id, "name": pc.name, "state": state, "agents": pc.agents})
         })
         .collect();
     Ok(json!({ "pcs": rows }))
@@ -495,15 +511,24 @@ pub(crate) fn tool(
     args: &Value,
     going: &dyn Fn() -> bool,
 ) -> Result<Value> {
-    let call = malakt_core::new_id();
-    let mut ask = json!({
+    let ask = json!({
         "do": "tool",
-        "call": call,
         "name": name,
         "args": args,
         "shell": caller.shell,
         "bot": {"id": caller.bot, "name": caller.name},
     });
+    done(caller, ask, going, &|_| {})
+}
+
+pub(crate) fn done(
+    caller: &Caller,
+    mut ask: Value,
+    going: &dyn Fn() -> bool,
+    says: &dyn Fn(&str),
+) -> Result<Value> {
+    let call = malakt_core::new_id();
+    ask["call"] = json!(call);
     connect(caller.pc.clone(), caller.secret)?;
     let mut sent = false;
     loop {
@@ -513,6 +538,7 @@ pub(crate) fn tool(
             Err(_) if sent && !refused(&caller.pc.id) => return Err(call_off(caller, &call)),
             Err(why) => return Err(why),
         };
+        live.listen(&call);
         let Ok(answer) = live.send(ask.clone()) else {
             std::thread::sleep(STEP);
             continue;
@@ -522,13 +548,18 @@ pub(crate) fn tool(
         loop {
             match answer.recv_timeout(STEP) {
                 Ok(answer) => {
+                    live.heard(&call);
                     let _ = live.send(json!({"do": "took", "call": call}));
                     return answer.map_err(anyhow::Error::msg);
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             }
+            if let Some(text) = live.said(&call) {
+                says(&text);
+            }
             if !going() {
+                live.heard(&call);
                 return Err(call_off(caller, &call));
             }
         }

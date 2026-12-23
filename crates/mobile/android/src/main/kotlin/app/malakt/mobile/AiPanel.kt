@@ -44,21 +44,15 @@ fun AiSetting(m: Mobile, seat: Seat, row: JSONObject) {
                 "plan" -> PlanSetting(m.plan, if (m.mirrored) row.text("text").ifEmpty { null } else m.plan.account)
                 "key" -> if (m.mirrored) KeySetting(row.text("text"), !row.optBoolean("needed"), row.optBoolean("own"), name, { m.put(row, "") }) { m.put(row, it) }
                 else KeySetting(served.own.token.let { if (it.isEmpty()) "" else masked(it) }, served.kind != "api", true, name, { m.dropKey(served) }) { m.keep(served.row, served.own.copy(token = it)) }
-                else -> AgentSetting(m, served)
+                else -> {}
             }
         }
     }
 }
 
-fun Mobile.steps(served: Served): List<Pair<String, String>> {
-    told(served.own)?.let { return it }
-    val told = listed(served.own)?.efforts.orEmpty()
-    return if (told.isNotEmpty()) efforts.filter { it.first == "default" || it.first in told } else if (served.row.optBoolean("effort")) efforts else emptyList()
-}
-
 @Composable
 private fun Depths(m: Mobile, seat: Seat, served: Served) {
-    Wrap(gap = s(1)) { for ((id, label) in m.steps(served)) Ticked(label, id == served.effort, "effort:$id") { seat.effort(id) } }
+    Wrap(gap = s(1)) { for ((id, label) in m.depths(served)) Ticked(label, id == served.effort, "effort:$id") { seat.effort(id) } }
 }
 
 @Composable
@@ -197,58 +191,5 @@ private fun KeySetting(kept: String, optional: Boolean, own: Boolean, tip: Strin
             text = ""
             editing = false
         }
-    }
-}
-
-@Composable
-private fun AgentSetting(m: Mobile, served: Served) {
-    val remote = served.own.cwd != null
-    val turn = { next: Boolean ->
-        if (next != remote) {
-            val saved = runCatching { m.connections.option(m.profile, served.id, m.services()) }.getOrNull()
-            if (saved != null && (saved.cwd != null) == next) m.unsaved.remove("${served.id}.${m.profile}")
-            else m.keep(served.row, Connection.make(served.row, next))
-        }
-    }
-    Stack(Modifier.fillMaxWidth()) {
-        if (served.kind == "agent") Wrap(gap = s(1)) {
-            Ticked("端末内", !remote, "agent-local") { turn(false) }
-            Ticked("WebSocket", remote, "agent-remote") { turn(true) }
-        }
-        if (remote) AgentServer(m, served) else AgentProgram(m, served)
-    }
-}
-
-@Composable
-private fun AgentProgram(m: Mobile, served: Served) {
-    val name = served.own.endpoint.removePrefix(localAgent).substringBefore('/')
-    val pick = { row: JSONObject -> m.keep(served.row, Connection("$localAgent${row.text("id")}/${row.text("hash")}", "default", provider = served.id)) }
-    Plain(name.ifEmpty { "未選択" }, "square-terminal", tag = "agent-program", tip = "プログラム", wide = true, more = true) { at ->
-        m.run {
-            val rows = m.programRows()
-            if (rows.isEmpty()) m.programs(pick)
-            else m.layers.menu(at, rows.map { row -> Choice(row.text("id"), checked = row.text("id") == name) { pick(row) } } + listOf(
-                Choice(kind = "line"), Choice("追加と削除", "settings") { m.programs(pick) },
-            ))
-        }
-    }
-}
-
-@Composable
-private fun AgentServer(m: Mobile, served: Served) {
-    var url by remember { mutableStateOf(served.own.endpoint) }
-    var folder by remember { mutableStateOf(served.own.cwd ?: "/") }
-    var token by remember { mutableStateOf(served.own.token) }
-    val save = {
-        val place = url.trim()
-        val moved = served.own.endpoint != place && served.own.token == token.trim()
-        if (moved) token = ""
-        val next = served.own.copy(endpoint = place, cwd = folder.trim(), token = token.trim(), model = served.own.model.ifEmpty { "default" })
-        if (next != served.own) m.keep(served.row, next)
-    }
-    Stack(Modifier.fillMaxWidth()) {
-        Lined("URL") { Entry(url, { url = it }, Modifier.fillMaxWidth(), "wss://", "サーバーの URL", "agent-url", small = true, kind = KeyboardType.Uri, leave = save, done = save) }
-        Lined("作業フォルダ") { Entry(folder, { folder = it }, Modifier.fillMaxWidth(), "/", "作業フォルダ", "agent-folder", small = true, mono = true, leave = save, done = save) }
-        Lined("トークン") { Entry(token, { token = it }, Modifier.fillMaxWidth(), "任意", "トークン", "agent-token", small = true, secret = true, leave = save, done = save) }
     }
 }

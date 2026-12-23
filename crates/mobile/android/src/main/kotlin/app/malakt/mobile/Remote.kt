@@ -63,8 +63,10 @@ class Link(private val m: Mobile, val pc: String) {
         while (m.awake) {
             val news = m.hear(link("wait", "id" to pc, "after" to seen, "terminal" to terminal, "shown" to seen))
             seen = news.getLong("revision")
+            val opened = !ready && news.text("state") == "open"
             state = news.text("state")
             error = news.text("why")
+            if (opened) m.remote.load()
             if (state == "closed") return
             if (state == "open") {
                 shells = news.rows("shells")
@@ -123,7 +125,10 @@ class Remote(private val m: Mobile) {
     suspend fun load() = withContext(Dispatchers.Main.immediate) {
         val target = m.profile
         val rows = m.send(pc("list"), target).rows("pcs")
-        if (target == m.profile && !m.locked) pcs = rows
+        if (target != m.profile || m.locked) return@withContext
+        val changed = rows.toString() != pcs.toString()
+        pcs = rows
+        if (changed) m.loadJobs()
     }
 
     fun forget() {

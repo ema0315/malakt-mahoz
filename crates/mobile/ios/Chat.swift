@@ -1030,12 +1030,15 @@ private struct Caret: View {
 }
 
 extension Mobile {
+    func levels(_ row: Record, _ own: Connection, _ model: String) -> [(String, String)]? {
+        guard row.flag("effort") else { return [] }
+        guard own.agent else { return efforts }
+        guard let told = listed(own)?.efforts[model] else { return nil }
+        return told.isEmpty ? [] : [efforts[0]] + told.map { ($0, $0) }
+    }
+
     func depths(_ served: Served) -> [(String, String)] {
-        guard let config = served.config else { return [] }
-        if let told = told(config) { return told }
-        let told = listed(config)?.efforts ?? []
-        if !told.isEmpty { return efforts.filter { $0.0 == "default" || told.contains($0.0) } }
-        return served.row.flag("effort") ? efforts : []
+        told(served.own) ?? levels(served.row, served.own, served.model) ?? efforts
     }
 }
 
@@ -1047,14 +1050,10 @@ private struct Pills: View {
     var body: some View {
         let _ = look
         let served = talk.served()
-        let usage = talk.usage.isEmpty ? served.config.flatMap { m.listed($0) }?.usage ?? "" : talk.usage
         Wrap(gap: s(1.5)) {
             service(served)
             if let config = served.config { model(served, config) }
             effort(served)
-            if let line = usage.split(separator: "\n").first {
-                Caret(String(line), "usage", "使用状況") { m.layers.popup($0, .bottomLeft, high: u(320)) { _ in Popover(width: u(280)) { Txt(usage).padding(s(2)) } } }
-            }
         }
         .wide()
         .padding(.top, s(2.5))
@@ -1084,7 +1083,7 @@ private struct Pills: View {
     }
 
     @ViewBuilder private func effort(_ served: Served) -> some View {
-        let rows = m.depths(served)
+        let rows = served.ready ? m.depths(served) : []
         if !rows.isEmpty {
             Caret(rows.first { $0.0 == served.effort }?.1 ?? "標準", "effort", "考える深さ") { rect in
                 m.layers.menu(rect, rows.map { row in Choice(row.1, "", row.0 == served.effort) { talk.seat.effort(row.0) } }, .bottomLeft)
@@ -1214,6 +1213,7 @@ struct ServicePick: View {
             if rows.isEmpty { Quiet("見つかりません", size: Size.SM).padding(s(2)) }
             if m.mirrored { PickRow(tag: "service:add", label: "サービスを追加", on: false, badge: "") { pick("add") } }
         }
+        .loadsPcs(m, when: !m.mirrored)
     }
 }
 

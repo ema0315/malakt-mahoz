@@ -1,39 +1,39 @@
 import Foundation
 import Security
 
-let localAgent = "acp://local/"
+let pcAgent = "acp://pc"
 let planEndpoint = "https://api.openai.com/v1/responses"
 
 struct Connection: Equatable {
     var endpoint: String
     var model: String
     var token = ""
-    var cwd: String? = nil
     var provider: String? = nil
     var nickname: String? = nil
 
     var plan: Bool { provider == "chatgpt" || (provider == nil && endpoint == planEndpoint && token.isEmpty) }
-    var local: Bool { endpoint.hasPrefix(localAgent) }
+    var agent: Bool { endpoint == pcAgent }
     var called: String? { nickname?.isEmpty == false ? nickname : nil }
 
-    init(_ endpoint: String, _ model: String, token: String = "", cwd: String? = nil, provider: String? = nil, nickname: String? = nil) {
+    init(_ endpoint: String, _ model: String, token: String = "", provider: String? = nil, nickname: String? = nil) {
         self.endpoint = endpoint
         self.model = model
         self.token = token
-        self.cwd = cwd
         self.provider = provider
         self.nickname = nickname
     }
 
     init(_ row: Record) {
         func part(_ key: String) -> String? { row.text(key).isEmpty ? nil : row.text(key) }
-        self.init(row.text("endpoint"), row.text("model"), token: row.text("token"), cwd: part("cwd"), provider: part("provider"), nickname: part("nickname"))
+        let url = row.text("endpoint")
+        if url != pcAgent, url.hasPrefix("acp:") || url.hasPrefix("wss:") { self.init(pcAgent, "default", provider: part("provider")) } else {
+            self.init(url, row.text("model"), token: row.text("token"), provider: part("provider"), nickname: part("nickname"))
+        }
         if provider == nil, ["session", "custom"].contains(row.text("service")) { provider = row.text("service") }
     }
 
     var json: Record {
         var row: Record = ["endpoint": endpoint, "model": model, "token": token]
-        if let cwd { row["cwd"] = cwd }
         if let provider = plan ? "chatgpt" : provider { row["provider"] = provider }
         return row
     }
@@ -41,8 +41,6 @@ struct Connection: Equatable {
     func selection(_ options: [Record]) -> String {
         if let provider { return provider }
         if plan { return "chatgpt" }
-        if cwd != nil { return "wss" }
-        if local { return "acp" }
         return options.first { !endpoint.isEmpty && $0.text("url") == endpoint }?.selfID ?? "custom"
     }
 
@@ -52,23 +50,14 @@ struct Connection: Equatable {
             guard endpoint == planEndpoint, token.isEmpty else { throw Failure("ChatGPT アカウントでサインインしてください") }
             return
         }
-        if local {
-            let whole = endpoint.range(of: "^acp://local/[a-zA-Z0-9_-]{1,48}/[a-f0-9]{64}$", options: .regularExpression) != nil
-            guard whole, token.isEmpty, cwd == nil else { throw Failure("端末内のエージェントを選んでください") }
-            return
-        }
-        let scheme = cwd == nil ? "https" : "wss"
-        if let cwd, !cwd.hasPrefix("/") { throw Failure("作業フォルダは / から始めてください") }
-        guard let url = URLComponents(string: endpoint), url.scheme == scheme, url.host?.isEmpty == false,
+        if agent { return }
+        guard let url = URLComponents(string: endpoint), url.scheme == "https", url.host?.isEmpty == false,
               url.user == nil, url.password == nil, url.query == nil, url.fragment == nil else {
-            throw Failure("\(scheme.uppercased()) の URL を入力してください")
+            throw Failure("HTTPS の URL を入力してください")
         }
     }
 
-    static func make(_ row: Record, remote: Bool = false) -> Connection {
-        let wss = row.text("kind") == "wss" || (row.text("kind") == "agent" && remote)
-        return Connection(wss ? "wss://" : row.text("url"), row.text("model"), cwd: wss ? "/" : nil, provider: row.selfID)
-    }
+    static func make(_ row: Record) -> Connection { Connection(row.text("url"), row.text("model"), provider: row.selfID) }
 }
 
 @MainActor final class Connections {

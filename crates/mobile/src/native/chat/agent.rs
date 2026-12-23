@@ -1,0 +1,277 @@
+use super::{work, Result, Store, Turn, Values};
+use crate::pc::{self, Caller, Pc};
+use anyhow::{ensure, Context};
+use serde_json::{json, Value};
+
+pub(super) const PC: &str = "acp://pc";
+const NEEDS_PC: &str = "設定の「シェル」で PC を選んでください";
+
+#[derive(Clone)]
+pub(super) struct Place {
+    pc: Pc,
+    shell: String,
+    secret: String,
+}
+
+pub(super) fn is_agent(v: &Values) -> bool {
+    v.get("endpoint").is_some_and(|url| url == PC)
+}
+
+fn chosen(s: &Store) -> Result<Option<(Pc, String)>> {
+    let on = work::choice(s)?;
+    let found = pc::saved(s)?.into_iter().find(|pc| pc.id == on.pc);
+    Ok(found.map(|pc| (pc, on.shell)))
+}
+
+pub(in crate::native) fn at(s: &Store) -> Result<String> {
+    let on = work::choice(s)?;
+    Ok(format!("{}/{}", on.pc, on.shell))
+}
+
+pub(super) fn added(s: &Store) -> Result<Vec<pc::Agent>> {
+    Ok(chosen(s)?.map(|(pc, _)| pc.agents).unwrap_or_default())
+}
+
+impl Place {
+    pub fn find(s: &Store, v: &Values) -> Result<Self> {
+        let (pc, shell) = chosen(s)?.context(NEEDS_PC)?;
+        let secret = v.get("pcSecret").cloned().unwrap_or_default();
+        ensure!(!secret.is_empty(), "PC を登録し直してください");
+        Ok(Self { pc, shell, secret })
+    }
+
+    pub fn of(s: &Store, v: &Values) -> Result<Option<Self>> {
+        is_agent(v).then(|| Self::find(s, v)).transpose()
+    }
+
+    fn ask(
+        &self,
+        v: &Values,
+        model: &str,
+        more: Value,
+        going: &dyn Fn() -> bool,
+        says: &dyn Fn(&str),
+    ) -> Result<Value> {
+        let model = Some(model.trim()).filter(|model| *model != "default");
+        let mut ask = json!({
+            "do": "agent",
+            "agent": v.get("provider").context("サービスを選んでください")?,
+            "shell": self.shell,
+            "model": model.unwrap_or_default(),
+        });
+        for (key, value) in more.as_object().into_iter().flatten() {
+            ask[key] = value.clone();
+        }
+        let caller = Caller {
+            pc: &self.pc,
+            secret: &self.secret,
+            shell: &self.shell,
+            bot: "",
+            name: "",
+        };
+        pc::done(&caller, ask, going, says)
+    }
+}
+
+pub(in crate::native) fn models(s: &Store, v: &Values) -> Result<Value> {
+    let model = v.get("model").map(String::as_str).unwrap_or_default();
+    Place::find(s, v)?.ask(v, model, Value::Null, &|| true, &|_| {})
+}
+
+pub(super) fn reply(
+    place: Option<&Place>,
+    v: &Values,
+    payload: &Value,
+    turn: Option<&Turn>,
+) -> Result<String> {
+    let messages = payload["messages"]
+        .as_array()
+        .context("会話を確認してください")?;
+    let (last, before) = messages
+        .split_last()
+        .context("メッセージを入力してください")?;
+    let last = last["content"]
+        .as_str()
+        .context("テキストを入力してください")?;
+    let prompt = match before {
+        [] => last.to_owned(),
+        _ => format!("指示とこれまでの会話（JSON）\n{}\n\n{last}", json!(before)),
+    };
+    let model = payload["model"]
+        .as_str()
+        .context("モデルを選択してください")?;
+    let more = json!({"prompt": prompt, "effort": payload["reasoning_effort"]});
+    let talking = turn.map(work::Talking::begin);
+    let going = || turn.is_none_or(Turn::going);
+    let says = |text: &str| {
+        if let Some(talking) = &talking {
+            talking.says(text);
+        }
+    };
+    let place = place.context(NEEDS_PC)?;
+    let done = place.ask(v, model, more, &going, &says)?;
+    let text = done["text"].as_str().unwrap_or_default();
+    ensure!(!text.trim().is_empty(), "テキストの応答がありません");
+    Ok(text.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::link::Keys;
+    use crate::native::chat::{arrange, ask as say, job, open, stop};
+    use crate::pc::desk::{alone, until, Far};
+    use std::sync::atomic::Ordering;
+    use std::sync::MutexGuard;
+
+    struct Room {
+        s: Store,
+        bot: String,
+        v: Values,
+        far: Far,
+        dir: tempfile::TempDir,
+        _one: MutexGuard<'static, ()>,
+    }
+
+    fn room() -> Room {
+        let one = alone();
+        let far = Far::start("p7a2b4");
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Store::open(dir.path().join("x6r82k")).unwrap();
+        let bot = s.create_ai_bot("t6wy8k", "").unwrap().id;
+        s.set_setting("mobile.pcs", Some(&json!([far.row()]).to_string()))
+            .unwrap();
+        let secret = Keys::generate().unwrap().text();
+        let v = [
+            ("pcSecret", secret.as_str()),
+            ("endpoint", PC),
+            ("provider", "claude-code"),
+            ("token", ""),
+            ("model", "default"),
+            ("message", "吾輩は猫である。"),
+            ("include", "false"),
+        ];
+        Room {
+            s,
+            bot,
+            v: Values::from(v.map(|(key, value)| (key.to_owned(), value.to_owned()))),
+            far,
+            dir,
+            _one: one,
+        }
+    }
+
+    impl Drop for Room {
+        fn drop(&mut self) {
+            pc::close(&self.far.id);
+        }
+    }
+
+    #[test]
+    fn the_models_and_the_answer_come_from_the_agent_of_the_chosen_pc() {
+        let mut room = room();
+        let chosen = json!({"pc": room.far.id, "shell": "w8dk3r", "name": "n4rj9w"});
+        room.s
+            .set_setting(work::SHELL, Some(&chosen.to_string()))
+            .unwrap();
+        let listed = models(&room.s, &room.v).unwrap();
+        assert_eq!(listed["models"][0]["id"], "y9fz3wqd");
+        assert_eq!(room.far.ran()[0]["model"], "");
+        room.v.insert("model".into(), "y9fz3wqd".into());
+        room.v.insert("effort".into(), "ultra".into());
+        let chat = open(&room.s, &room.bot, None, None, None).unwrap();
+        let web = ureq::Agent::new_with_defaults();
+        let chat = say(&mut room.s, chat, room.v.clone(), &web).unwrap();
+        assert_eq!(chat["history"][1]["t"], "名前はまだ無い。");
+        let sent = &room.far.ran()[1];
+        assert_eq!(
+            [
+                &sent["agent"],
+                &sent["shell"],
+                &sent["model"],
+                &sent["effort"]
+            ],
+            ["claude-code", "w8dk3r", "y9fz3wqd", "ultra"]
+        );
+        assert_eq!(sent["prompt"], "吾輩は猫である。");
+        say(&mut room.s, chat, room.v.clone(), &web).unwrap();
+        let prompt = room.far.ran()[2]["prompt"].clone();
+        assert!(prompt.as_str().unwrap().contains("名前はまだ無い。"));
+    }
+
+    #[test]
+    fn the_text_is_shown_while_the_agent_answers_and_stopping_ends_it() {
+        let room = room();
+        room.far.front.hold.store(true, Ordering::SeqCst);
+        let chat = open(&room.s, &room.bot, None, None, None).unwrap();
+        let id = chat["id"].as_str().unwrap().to_owned();
+        let path = room.dir.path().join("x6r82k");
+        let v = room.v.clone();
+        let saying = std::thread::spawn(move || {
+            let mut s = Store::open(path).unwrap();
+            let web = ureq::Agent::new_with_defaults();
+            say(&mut s, chat, v, &web).unwrap_err().to_string()
+        });
+        until("途中の文が出る", || {
+            work::watch(&id, 0)["text"] == "吾輩は"
+        });
+        assert!(work::busy());
+        stop(&id).unwrap();
+        assert_eq!(saying.join().unwrap(), "止めました");
+        assert_eq!(room.far.front.stops.lock().unwrap().len(), 1);
+        let after = work::watch(&id, 0);
+        assert_eq!(
+            [&after["running"], &after["text"]],
+            [&json!(false), &json!("")]
+        );
+        room.far.front.hold.store(false, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn a_new_task_is_arranged_by_the_agent_of_the_pc() {
+        let mut room = room();
+        room.s.set_setting("ai.arrange", Some("1")).unwrap();
+        let task = room.s.add_task_in(None, "吾輩は猫である。").unwrap().id;
+        let failed = arrange(&mut room.s, &task, room.v.clone(), false);
+        assert!(failed.unwrap_err().to_string().contains("反映できません"));
+        let prompt = room.far.ran()[0]["prompt"].clone();
+        assert!(prompt.as_str().unwrap().contains("吾輩は猫である。"));
+    }
+
+    #[test]
+    fn a_workspace_icon_is_chosen_by_the_agent_of_the_pc_with_the_coordinator_model() {
+        let mut room = room();
+        *room.far.front.says.lock().unwrap() = Some("book".into());
+        for (key, value) in [
+            ("mobile.icon.enabled", "1"),
+            ("mobile.ai.coordinator", "xn3v7k"),
+        ] {
+            room.s.set_setting(key, Some(value)).unwrap();
+        }
+        let id = room.s.create_workspace(None, "h3nd8wzr").unwrap().id;
+        room.v.insert("id".into(), id.clone());
+        job(&mut room.s, "icon", room.v.clone()).unwrap();
+        let icon = room.s.workspace(&id).unwrap().icon;
+        assert_eq!(icon.as_deref(), Some("book"));
+        assert_eq!(room.far.ran()[0]["model"], "xn3v7k");
+    }
+
+    #[test]
+    fn an_agent_needs_a_pc_and_the_agents_added_on_it_are_listed() {
+        let mut room = room();
+        let mut row = room.far.row();
+        row["agents"] = json!([{"id": "custom-1", "name": "k3vn8rtc"}]);
+        room.s
+            .set_setting("mobile.pcs", Some(&json!([row]).to_string()))
+            .unwrap();
+        let names = |s: &Store| -> Vec<String> {
+            let agents = added(s).unwrap();
+            agents.into_iter().map(|agent| agent.name).collect()
+        };
+        assert_eq!(names(&room.s), ["k3vn8rtc"]);
+        room.s.set_setting(work::SHELL, Some("off")).unwrap();
+        assert!(names(&room.s).is_empty());
+        let refused = models(&room.s, &room.v).unwrap_err();
+        assert_eq!(refused.to_string(), NEEDS_PC);
+    }
+}

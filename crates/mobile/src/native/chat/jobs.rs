@@ -1,3 +1,4 @@
+use super::agent::Place;
 use super::{ask, complete, effort, open, Result, Store, Values};
 use anyhow::{bail, ensure, Context};
 use malakt_core::{download, lock, now_ms, view};
@@ -145,14 +146,12 @@ fn select_icon(
     Ok(json!({"changed":true,"message":format!("{} アイコンを設定しました",badge(Some(icon)))}))
 }
 
-const CONNECTION: [&str; 9] = [
+const CONNECTION: [&str; 7] = [
     "endpoint",
     "model",
     "token",
     "provider",
     "cwd",
-    "profileModel",
-    "acpAgent",
     "selectedModel",
     "effort",
 ];
@@ -169,15 +168,14 @@ fn as_bot(v: &mut Values, bot: &str) -> Result<()> {
     Ok(())
 }
 
-fn runs_here(v: &Values) -> Result<bool> {
+fn uses_agent(v: &Values) -> Result<bool> {
     let bots: BTreeMap<String, Values> = match v.get("bots") {
         Some(raw) => serde_json::from_str(raw)?,
         None => BTreeMap::new(),
     };
     Ok(std::iter::once(v)
         .chain(bots.values())
-        .filter_map(|values| values.get("endpoint"))
-        .any(|endpoint| endpoint.starts_with(super::acp::LOCAL)))
+        .any(super::agent::is_agent))
 }
 
 const CLAIM_MS: i64 = 15 * 60 * 1000;
@@ -276,7 +274,7 @@ fn routine_values(draft: &Value, v: &mut Values, prompt: String) {
 }
 
 pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Result<Value> {
-    if command != "routine" {
+    if command != "routine" && !uses_agent(&v)? {
         v.remove("pcSecret");
     }
     let agent = ureq::Agent::new_with_defaults();
@@ -295,23 +293,21 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
                 .setting("mobile.ai.coordinator")?
                 .filter(|m| !m.is_empty())
                 .unwrap_or_else(|| v["model"].clone());
-            let local = super::acp::local(s, &v)?;
+            let place = Place::of(s, &v)?;
             select_icon(
                 s,
                 id,
-                |body| complete(local.as_deref(), &agent, &v, body, &mut None, None),
+                |body| complete(place.as_ref(), &agent, &v, body, None),
                 &model,
             )
         }
         "daily" => {
-            let folder = match runs_here(&v)? {
-                true => Some(crate::programs::directory(s)?),
+            let place = match uses_agent(&v)? {
+                true => Some(Place::find(s, &v)?),
                 false => None,
             };
             daily(s, &view::now(), v, |values, body| {
-                let local = values["endpoint"].starts_with(super::acp::LOCAL);
-                let folder = folder.as_deref().filter(|_| local);
-                complete(folder, &agent, values, body, &mut None, None)
+                complete(place.as_ref(), &agent, values, body, None)
             })
         }
         "routine" => {
@@ -573,18 +569,15 @@ mod tests {
     }
 
     #[test]
-    fn a_program_of_one_bot_is_found_in_its_connection() {
+    fn an_agent_of_one_bot_is_found_in_its_connection() {
         let own = |bots: &str| {
             Values::from([
                 ("endpoint".into(), "e2r9mh".into()),
                 ("bots".into(), bots.into()),
             ])
         };
-        assert!(!runs_here(&own(r#"{"q7xk2mvp":{"endpoint":"g4t8zp"}}"#)).unwrap());
-        assert!(runs_here(&own(
-            r#"{"q7xk2mvp":{"endpoint":"acp:\/\/local\/n6t3wd\/k92cvb"}}"#
-        ))
-        .unwrap());
+        assert!(!uses_agent(&own(r#"{"q7xk2mvp":{"endpoint":"g4t8zp"}}"#)).unwrap());
+        assert!(uses_agent(&own(r#"{"q7xk2mvp":{"endpoint":"acp:\/\/pc"}}"#)).unwrap());
     }
 
     #[test]

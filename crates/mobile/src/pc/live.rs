@@ -1,4 +1,4 @@
-use super::{held, host_key, stops, Pc, STOPS};
+use super::{held, host_key, stops, Agent, Pc, STOPS};
 use crate::link::{neighbours, Guest, Keys, Said, PC_NEEDS_LOCK, UNKNOWN};
 use anyhow::{ensure, Context, Result};
 use serde_json::{json, Value};
@@ -73,6 +73,7 @@ pub(super) struct Live {
     guest: Mutex<Option<Arc<Guest>>>,
     seen: Mutex<Seen>,
     news: Condvar,
+    saying: Mutex<BTreeMap<String, Option<String>>>,
 }
 
 impl Live {
@@ -98,6 +99,7 @@ impl Live {
                 hurry: false,
             }),
             news: Condvar::new(),
+            saying: Mutex::default(),
         });
         let kept = live.clone();
         std::thread::spawn(move || kept.keep());
@@ -111,6 +113,22 @@ impl Live {
 
     pub fn place(&self) -> Option<(u16, Vec<IpAddr>)> {
         held(&self.seen).place.clone()
+    }
+
+    pub fn agents(&self) -> Option<Vec<Agent>> {
+        serde_json::from_value(held(&self.seen).hello["agents"].clone()).ok()
+    }
+
+    pub fn listen(&self, call: &str) {
+        held(&self.saying).entry(call.to_owned()).or_default();
+    }
+
+    pub fn said(&self, call: &str) -> Option<String> {
+        held(&self.saying).get_mut(call)?.take()
+    }
+
+    pub fn heard(&self, call: &str) {
+        held(&self.saying).remove(call);
     }
 
     pub fn state(&self) -> &'static str {
@@ -267,6 +285,13 @@ impl Live {
                 self.change(|seen| seen.terminals = event["terminals"].clone());
             }
             Some("screen") => self.draw(event),
+            Some("agent") => {
+                let mut saying = held(&self.saying);
+                let call = event["call"].as_str().and_then(|call| saying.get_mut(call));
+                if let Some(said) = call {
+                    *said = event["text"].as_str().map(str::to_owned);
+                }
+            }
             Some("changed") => self.change(|seen| seen.changes += 1),
             Some("addresses") => self.change(|seen| {
                 let place = serde_json::from_value::<Vec<IpAddr>>(event["addresses"].clone());

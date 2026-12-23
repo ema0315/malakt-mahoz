@@ -17,9 +17,11 @@ const STOPPED: &str = "止めました";
 const ENDED: &str = "PC で止められました";
 const LOST: &str = "PC との接続が切れて、結果を確認できません";
 
+pub(super) type Key = (String, String);
+
 #[derive(Default)]
 pub(super) struct Jobs {
-    all: HashMap<(String, String), Job>,
+    all: HashMap<Key, Job>,
     apps: HashMap<String, String>,
 }
 
@@ -46,13 +48,13 @@ impl Job {
     }
 }
 
-fn key(line: &Line, ask: &Value) -> Option<(String, String)> {
+fn key(line: &Line, ask: &Value) -> Option<Key> {
     let call = ask["call"].as_str().filter(|call| !call.is_empty())?;
     Some((line.device.clone(), call.to_owned()))
 }
 
 impl Jobs {
-    fn stop(&mut self, key: &(String, String)) {
+    fn stop(&mut self, key: &Key) {
         let Some(job) = self.all.get_mut(key) else {
             return;
         };
@@ -122,22 +124,57 @@ fn speaker(ask: &Value) -> AiBot {
 }
 
 impl Remote {
-    pub(super) fn tool(&mut self, line: &Line, ask: Value, cx: &mut Context<Self>) {
-        let Some(key) = key(line, &ask) else {
-            line.answer(&ask, Err("call が必要です".into()));
-            return;
+    fn is_new(&mut self, line: &Line, ask: &Value) -> Option<Key> {
+        let Some(key) = key(line, ask) else {
+            line.answer(ask, Err("call が必要です".into()));
+            return None;
         };
         if let Some(job) = self.jobs.all.get_mut(&key) {
             match &job.done {
-                Some(done) => line.answer(&ask, done.clone()),
-                None => job.waiting.push((line.clone(), ask)),
+                Some(done) => line.answer(ask, done.clone()),
+                None => job.waiting.push((line.clone(), ask.clone())),
             }
-            return;
+            return None;
         }
         if ask["again"] == true {
-            line.answer(&ask, Err(LOST.into()));
-            return;
+            line.answer(ask, Err(LOST.into()));
+            return None;
         }
+        Some(key)
+    }
+
+    pub(super) fn begins(&mut self, line: &Line, ask: &Value) -> Option<Key> {
+        let key = self.is_new(line, ask)?;
+        self.jobs.all.insert(key.clone(), Job::default());
+        self.wait(&key, line, ask.clone());
+        Some(key)
+    }
+
+    pub(super) fn waits_for(&mut self, key: &Key, task: Task<()>) {
+        if let Some(job) = self.jobs.all.get_mut(key) {
+            job.typing = Some(task);
+        }
+    }
+
+    pub(super) fn runs(&mut self, key: &Key, handle: shell::Handle) {
+        if let Some(job) = self.jobs.all.get_mut(key) {
+            job.running = Some(handle);
+        }
+    }
+
+    pub(super) fn tells(&self, key: &Key, text: &str) {
+        let Some(job) = self.jobs.all.get(key) else {
+            return;
+        };
+        for (line, _) in &job.waiting {
+            line.say(&json!({"event": "agent", "call": key.1, "text": text}));
+        }
+    }
+
+    pub(super) fn tool(&mut self, line: &Line, ask: Value, cx: &mut Context<Self>) {
+        let Some(key) = self.is_new(line, &ask) else {
+            return;
+        };
         let mut args = ask["args"].clone();
         let shell = ask["shell"].as_str().filter(|id| !id.is_empty());
         let shell = shell.map(str::to_owned);
@@ -172,21 +209,19 @@ impl Remote {
                     let done = bot::run(&args, &speaker, &[], Gate::Open { tag }, cx).await;
                     let _ = this.update(cx, |this, _| this.finish(&at, done.map(Value::from)));
                 });
-                if let Some(job) = self.jobs.all.get_mut(&key) {
-                    job.typing = Some(typing);
-                }
+                self.waits_for(&key, typing);
             }
             _ => line.answer(&ask, Err("このツールは PC にありません".into())),
         }
     }
 
-    fn wait(&mut self, key: &(String, String), line: &Line, ask: Value) {
+    fn wait(&mut self, key: &Key, line: &Line, ask: Value) {
         if let Some(job) = self.jobs.all.get_mut(key) {
             job.waiting.push((line.clone(), ask));
         }
     }
 
-    fn finish(&mut self, key: &(String, String), done: Result<Value, String>) {
+    pub(super) fn finish(&mut self, key: &Key, done: Result<Value, String>) {
         let Some(job) = self.jobs.all.get_mut(key) else {
             return;
         };
@@ -218,13 +253,7 @@ impl Remote {
         }
     }
 
-    fn run_shell(
-        &mut self,
-        key: (String, String),
-        args: &Value,
-        shell: Option<&str>,
-        cx: &mut Context<Self>,
-    ) {
+    fn run_shell(&mut self, key: Key, args: &Value, shell: Option<&str>, cx: &mut Context<Self>) {
         let Some(command) = args["command"].as_str().filter(|c| !c.trim().is_empty()) else {
             self.finish(&key, Err("command が必要です".into()));
             return;
@@ -255,9 +284,7 @@ impl Remote {
                 return;
             }
         };
-        if let Some(job) = self.jobs.all.get_mut(&key) {
-            job.running = Some(handle);
-        }
+        self.runs(&key, handle);
         cx.spawn(async move |this, cx| {
             let done = cx
                 .background_executor()

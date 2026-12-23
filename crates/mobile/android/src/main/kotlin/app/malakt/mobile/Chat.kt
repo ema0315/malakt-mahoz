@@ -630,7 +630,6 @@ private fun Caret(label: String, tag: String, tip: String, busy: Boolean = false
 private fun Pills(m: Mobile, talk: Talk) = Wrap(Modifier.fillMaxWidth().padding(top = s(2.5f)), s(.5f)) {
     val served = talk.served()
     val layers = LocalLayers.current
-    val usage = talk.usage.ifEmpty { served.config?.let(m::listed)?.usage.orEmpty() }
     Caret((served.own.called ?: served.row.text("short")).ifEmpty { if (m.mirrored) served.name else "サービス" }, "service", "サービス") { at ->
         layers.popup(at, Corner.BottomLeft) { layer ->
             ServicePick(m, served.id) { id ->
@@ -649,16 +648,9 @@ private fun Pills(m: Mobile, talk: Talk) = Wrap(Modifier.fillMaxWidth().padding(
             }
         }
     }
-    val depths = m.depths(served)
+    val depths = if (served.ready) m.depths(served) else emptyList()
     if (depths.isNotEmpty()) Caret(depths.firstOrNull { it.first == served.effort }?.second ?: "標準", "effort", "考える深さ") { at ->
         layers.menu(at, depths.map { (id, label) -> Choice(label, checked = id == served.effort) { talk.seat.effort(id) } }, Corner.BottomLeft)
-    }
-    if (usage.isNotEmpty()) Caret(usage.lineSequence().first(), "usage", "使用状況") { at ->
-        layers.popup(at, Corner.BottomLeft) {
-            Popover(Modifier.width(u(280)).heightIn(max = u(320)), corner = Round.md) {
-                Txt(usage, Modifier.padding(s(2)))
-            }
-        }
     }
 }
 
@@ -695,6 +687,7 @@ private fun Heading(text: String) = Box(Modifier.fillMaxWidth().height(rem(Size.
 
 @Composable
 fun ServicePick(m: Mobile, on: String, pick: (String) -> Unit) {
+    if (!m.mirrored) LoadPcs(m)
     var find by remember { mutableStateOf("") }
     val rows = m.services().filter { m.called(it).contains(find.trim(), true) || it.text("group").contains(find.trim(), true) }
     Picker(find, { find = it }) {

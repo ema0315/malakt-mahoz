@@ -2,6 +2,7 @@ use crate::link::host::{free_port, port_for, Config, Desk, Host, Joining, Line};
 use crate::link::knock::knock;
 use crate::link::serve::{self, Serve};
 use crate::link::{key_text, Key, Keys, PC_NEEDS_LOCK};
+use crate::native::Values;
 use crate::plugins::{Shelf, ShelfChange, Shelved};
 use anyhow::{bail, Context, Result};
 use malakt_caldav::http::{Discovery, Found};
@@ -12,6 +13,7 @@ use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 const PC: &str = "t4hz9wqm";
 const PROFILE: &str = "g6r1nxkd";
@@ -20,6 +22,10 @@ const INK: u32 = 0xd4d7dd;
 const PROMPT: u32 = 0x7ee787;
 const KEPT: usize = 100;
 const PRINTED: usize = 5;
+const STILL: &str = "https://r5mt28.example/";
+const SPOKEN: &str = "吾輩は猫である。名前はまだ無い。どこで生れたか頓と見当がつかぬ。";
+const LETTER: Duration = Duration::from_millis(60);
+const VIEW_ONLY: &str = "このスマホは閲覧のみです";
 
 struct Tab {
     name: String,
@@ -177,6 +183,46 @@ pub fn run(what: &str) -> Result<Value> {
         _ => bail!("この操作はありません"),
     }
     Ok(json!({}))
+}
+
+fn part(v: &Values) -> Option<&str> {
+    v.get("endpoint")?.strip_prefix(STILL)
+}
+
+pub fn reply(v: &Values, payload: &Value) -> Option<Result<String>> {
+    let said = payload["messages"].as_array()?.last()?;
+    Some(Ok(match part(v)? {
+        "echo" => said["content"].as_str()?.to_owned(),
+        "shell" => {
+            json!({"tool": "run_shell", "args": {"command": "吾輩は猫である。"}}).to_string()
+        }
+        _ => "吾輩は猫である。".to_owned(),
+    }))
+}
+
+pub fn models(v: &Values) -> Option<Result<Value>> {
+    part(v)?;
+    let row = json!({"id": "xn3v7k", "name": "xn3v7k", "group": "おすすめ", "listed": true});
+    Some(Ok(json!({ "models": [row] })))
+}
+
+fn agent(line: Line, ask: Value) {
+    let levels = json!(["high", "ultra"]);
+    if ask["prompt"].is_null() {
+        let answer = json!({"current": "default", "efforts": [], "models": [
+            {"id": "default", "name": "Default", "efforts": []},
+            {"id": "y9fz3wqd", "name": "Y9fz", "efforts": levels},
+        ]});
+        return line.answer(&ask, Ok(answer));
+    }
+    std::thread::spawn(move || {
+        for (at, letter) in SPOKEN.char_indices() {
+            std::thread::sleep(LETTER);
+            let text = &SPOKEN[..at + letter.len_utf8()];
+            line.say(&json!({"event": "agent", "call": ask["call"], "text": text}));
+        }
+        line.answer(&ask, Ok(json!({ "text": SPOKEN })));
+    });
 }
 
 fn pieces(text: &str) -> Vec<Value> {
@@ -515,6 +561,7 @@ impl Practice {
         json!({
             "name": PC, "terminals": held(&self.room).rows(),
             "shells": [{"id": "sh", "name": "sh"}], "shell": "sh",
+            "agents": [{"id": "custom-1", "name": "c8j3yp"}],
             "edit": !self.views.load(Ordering::SeqCst),
             "addresses": loopback(),
             "profile": {"name": PROFILE, "icon": "briefcase", "tint": null},
@@ -572,6 +619,10 @@ impl Desk for Practice {
                 line.answer(&ask, answer);
             }
             what if serve::takes(what) => self.serve(line, ask),
+            "agent" | "tool" if self.views.load(Ordering::SeqCst) => {
+                line.answer(&ask, Err(VIEW_ONLY.into()));
+            }
+            "agent" => agent(line.clone(), ask),
             _ => {
                 let answer = held(&self.room).ask(line, &ask);
                 line.answer(&ask, answer);

@@ -265,15 +265,10 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         return pages.flatMap { $0.rows("sections") }.flatMap { $0.rows("rows") }.first { $0.selfID == id } ?? [:]
     }
 
-    private func program(_ resource: String, _ name: String) async throws -> String {
-        guard let file = Bundle.main.url(forResource: resource, withExtension: "b64"),
-              let bytes = Data(base64Encoded: try Data(contentsOf: file), options: .ignoreUnknownCharacters) else { throw Failure(resource) }
-        let copy = FileManager.default.temporaryDirectory.appendingPathComponent(name + ".wasm")
-        try bytes.write(to: copy)
-        defer { try? FileManager.default.removeItem(at: copy) }
-        let kept = try await m.send(native("program", ["command": "install", "name": name, "path": copy.path]))
-        guard let hash = kept.rows("items").first(where: { $0.selfID == name })?.text("hash") else { throw Failure(name) }
-        return hash
+    private func answering(_ how: String) throws -> Connection {
+        let still = Connection("https://r5mt28.example/" + how, "default", provider: "custom")
+        try m.connections.choose(key, m.services(), still)
+        return still
     }
 
     private func begin() async throws {
@@ -822,11 +817,9 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         try await put("bot", bot, "checkIn", "09:05")
         try await put("bot", bot, "model", "xn3v7k")
         try await m.load()
-        let hash = try await program("acp", "f8te4v")
-        let local = Connection(localAgent + "f8te4v/" + hash, "default")
-        try m.connections.choose(key, m.services(), local)
-        check(try Connections().read(key) == local, "saved agent")
-        check(try await m.send(native("acp", ["values": local.json])).strings("models") == ["xn3v7k"], "models of the agent")
+        let still = try answering("cat")
+        check(try Connections().read(key) == still, "saved service")
+        check(try await m.send(native("models", ["values": still.json])).rows("models").map(\.selfID) == ["xn3v7k"], "models of the service")
         await tap("メニュー")
         await tap("bot:" + bot)
         await wait("bot page") { m.window.place == Place("bot", bot) && m.talk(bot).form != nil }
@@ -839,7 +832,6 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("送信")
         await wait("answer", 120) { !talk.running && talk.history.last?.text("text") == first }
         check(talk.fault.isEmpty, "answer: \(talk.fault)")
-        check(talk.usage == "コンテキスト 73 / 8192 トークン", "usage of the agent")
         await capture("chat")
         let kept = talk.id
         await tap("新しいチャット")
@@ -860,13 +852,11 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("routine-run:" + routine)
         await wait("answer to the routine", 120) { !talk.running && talk.id != kept && talk.history.last?.text("text") == first }
         check(talk.fault.isEmpty, "routine: \(talk.fault)")
-        _ = try await m.send(native("program", ["command": "remove", "name": "f8te4v", "path": hash]))
     }
 
     private func consent() async throws {
         let before = try m.connections.read(key)
-        let hash = try await program("echo", "w5nk8t")
-        try m.connections.choose(key, m.services(), Connection(localAgent + "w5nk8t/" + hash, "default"))
+        _ = try answering("echo")
         let own = m.base.text("mainBotId")
         let other = try await act("new_bot").selfID
         var made: [String] = []
@@ -895,15 +885,12 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("refused") { !talk.running && talk.pending == nil }
         check(m.shell.rows("bots").contains { $0.selfID == other }, "bot kept after the refusal")
         try await act("delete_bot", ["id": other])
-        _ = try await m.send(native("program", ["command": "remove", "name": "w5nk8t", "path": hash]))
         try m.connections.choose(key, m.services(), before)
     }
 
     private func asking() async throws {
         let before = try m.connections.read(key)
-        let hash = try await program("acp", "c5m9tb")
-        let local = Connection(localAgent + "c5m9tb/" + hash, "default")
-        try m.connections.choose(key, m.services(), local)
+        _ = try answering("cat")
         try await m.load()
         m.window.go(Place("bot", bot))
         let talk = m.talk(bot)
@@ -951,7 +938,6 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await enter("pick-search", group.key)
         for row in group.value { await seek("service:" + row.selfID) }
         await rest()
-        _ = try await m.send(native("program", ["command": "remove", "name": "c5m9tb", "path": hash]))
         try m.connections.choose(key, m.services(), before)
     }
 
@@ -1181,10 +1167,47 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.window.terminal.close(m.window.terminal.index)
     }
 
+    private func pcAgent(_ own: String) async throws {
+        guard let service = m.services().first(where: { $0.text("kind") == "agent" })?.selfID else { throw Failure("agent") }
+        m.settings("AiModel")
+        await tap("service")
+        await wait("agents added on the PC") { m.services().contains { $0.text("name") == "c8j3yp" } }
+        await tap("service:" + service)
+        await tap("model")
+        await seek("model:y9fz3wqd", 60)
+        await capture("acp-models")
+        await tap("model:y9fz3wqd")
+        await wait("depths of the model") { m.depths(Seat(m: m).served()).map(\.0) == ["default", "high", "ultra"] }
+        await tap("effort:ultra")
+        await wait("chosen agent") { let served = Seat(m: m).served(); return served.id == service && served.model == "y9fz3wqd" && served.effort == "ultra" }
+        await rest()
+        m.openChat(own)
+        let talk = m.talk(own)
+        await wait("bot page") { talk.form != nil }
+        await enter("message", second)
+        await tap("送信")
+        await wait("answer that is being written", 60) { talk.running && talk.writing.hasPrefix("吾輩は猫") }
+        await capture("acp-writing")
+        await wait("answer of the agent", 60) { !talk.running && talk.history.last?.text("text").hasPrefix(first + second) == true }
+        check(talk.fault.isEmpty, "agent: \(talk.fault)")
+        await capture("acp-answer")
+        await enter("message", first)
+        await tap("送信")
+        await wait("next answer", 60) { !talk.writing.isEmpty }
+        await tap("停止")
+        await wait("stopped agent", 60) { !talk.running && m.drafts[talk.draft] == first }
+        _ = try await stage("view")
+        await tap("送信")
+        await wait("agent refused to a phone that only views", 60) { talk.fault == "このスマホは閲覧のみです" }
+        _ = try await stage("edit")
+        m.drafts[talk.draft] = ""
+        try await put("settings", "", "AiEffort", "")
+        try await m.load()
+    }
+
     private func pcBot() async throws {
         let before = try m.connections.read(key)
-        let hash = try await program("shell", "d8k3rw")
-        try m.connections.choose(key, m.services(), Connection(localAgent + "d8k3rw/" + hash, "default"))
+        _ = try answering("shell")
         let own = m.base.text("mainBotId")
         m.openChat(own)
         let talk = m.talk(own)
@@ -1244,7 +1267,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.verified()
         await wait("message kept over the lock") { !m.locked && m.drafts[talk.draft] == first }
         m.drafts[talk.draft] = ""
-        _ = try await m.send(native("program", ["command": "remove", "name": "d8k3rw", "path": hash]))
+        try await pcAgent(own)
         try m.connections.choose(key, m.services(), before)
         m.settings("Remote")
         await tap("pc-menu")
@@ -1857,7 +1880,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     private func accounts() async throws {
         let store = m.connections
-        let remote = Connection("wss://vg53xk.example/p4yn8c", "default", token: "fx52zk", cwd: "/h74ma9")
+        let remote = Connection("https://vg53xk.example/p4yn8c", "default", token: "fx52zk")
         try store.write("t4hb9x", remote)
         check(try Connections().read("t4hb9x") == remote, "saved connection")
         try store.write("t4hb9x", nil)

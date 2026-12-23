@@ -90,7 +90,8 @@ fn standard(id: &str) -> Option<&'static str> {
 fn row(ctx: &Ctx<'_>, spec: &Value, values: &Values, fields: &[Value]) -> Result<Option<Value>> {
     let id = text(&spec["id"]);
     let desktop = native::on_desktop();
-    let hidden = spec["phoneHidden"] == true && !(desktop && id == "AiUsageShell");
+    let hidden =
+        spec["phoneHidden"] == true && !(desktop && matches!(id, "AiUsageShell" | "AiAgentShell"));
     if hidden || !shown(id, values) {
         return Ok(None);
     }

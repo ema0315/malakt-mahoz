@@ -430,7 +430,7 @@ fn ours(ask: &Value) -> bool {
             _ => false,
         },
         _ => match is("action") {
-            "models" | "acp" | "account" | "gh" | "program" | "shell" | "tui" => true,
+            "models" | "acp" | "account" | "gh" | "shell" | "tui" => true,
             "job" => matches!(is("command"), "release" | "release_auto" | "github"),
             _ => false,
         },

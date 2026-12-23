@@ -32,6 +32,7 @@ struct Work {
     turn: u64,
     running: bool,
     speaking: bool,
+    talking: bool,
     text: String,
     steps: Vec<Value>,
     asks: Value,
@@ -114,6 +115,7 @@ impl Speaking {
         change(&turn.chat, |work| {
             work.turn = turn.number;
             work.speaking = true;
+            work.talking = false;
             work.text.clear();
             work.steps.clear();
         });
@@ -156,13 +158,42 @@ pub(crate) fn decide(chat: &str, ask: u64, answer: Answer) -> Result<()> {
 pub(crate) fn busy() -> bool {
     works()
         .values()
-        .any(|work| work.running && work.asks.is_null())
+        .any(|work| work.talking || work.running && work.asks.is_null())
 }
 
 pub(super) fn steps_run(chat: &str) -> bool {
     works()
         .get(chat)
         .is_some_and(|work| work.running && !work.steps.is_empty())
+}
+
+pub(super) struct Talking<'a>(&'a super::Turn);
+
+impl<'a> Talking<'a> {
+    pub fn begin(turn: &'a super::Turn) -> Self {
+        let talking = Self(turn);
+        talking.change(|work| work.talking = true);
+        talking
+    }
+
+    pub fn says(&self, text: &str) {
+        self.change(|work| work.text = text.to_owned());
+    }
+
+    fn change(&self, act: impl FnOnce(&mut Work)) {
+        change(&self.0.chat, |work| {
+            if work.turn == self.0.number {
+                act(work);
+            }
+        });
+    }
+}
+
+impl Drop for Talking<'_> {
+    fn drop(&mut self) {
+        self.change(|work| work.talking = false);
+        pc::settle(busy());
+    }
 }
 
 pub(super) struct Runner {

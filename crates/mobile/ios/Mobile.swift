@@ -474,7 +474,7 @@ private let earlierKeys: [String: String] = [
             if ["routine", "daily"].contains(command) { values["bots"] = line(ownChoices()) }
             values["id"] = id
             if command == "icon" && !values.has("endpoint") { return false }
-            if command == "routine" { values["pcSecret"] = pcSecret() }
+            if asks { values["pcSecret"] = pcSecret() }
             if command == "watch", !mirrored {
                 let account = try github.values(target)
                 guard !account.isEmpty else { throw Failure("GitHub に接続していません") }
@@ -511,7 +511,7 @@ private let earlierKeys: [String: String] = [
             do {
                 let served = Seat(m: self).served()
                 guard let connection = served.config else { throw Failure("\(served.name) の接続を設定してください") }
-                let result = try await send(native("arrange", ["id": id, "comment": comment, "values": connection.json]), target)
+                let result = try await send(native("arrange", ["id": id, "comment": comment, "values": connection.json.with(["pcSecret": pcSecret()])]), target)
                 guard target == profile else { return }
                 arranging[id] = nil
                 guard !locked else { return }

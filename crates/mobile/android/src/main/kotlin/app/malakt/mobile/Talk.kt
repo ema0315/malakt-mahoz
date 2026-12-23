@@ -27,8 +27,6 @@ class Talk(private val m: Mobile, val bot: String) {
     var fault by mutableStateOf("")
     var output by mutableStateOf("")
         private set
-    var usage by mutableStateOf("")
-        private set
     var writing by mutableStateOf("")
     var steps by mutableStateOf(emptyList<JSONObject>())
         private set
@@ -94,7 +92,6 @@ class Talk(private val m: Mobile, val bot: String) {
         always = emptySet()
         fault = ""
         output = ""
-        usage = ""
         opened.clear()
         form = null
         load()
@@ -129,7 +126,6 @@ class Talk(private val m: Mobile, val bot: String) {
         pick = kept(key)
         always = emptySet()
         fault = ""
-        usage = ""
         form = null
         start { form!!.obj("values").text("message") }
     }
@@ -178,14 +174,13 @@ class Talk(private val m: Mobile, val bot: String) {
                 }
                 val values = original.map("values") + own + ("message" to sent) + (if (pc.isEmpty()) emptyMap() else mapOf("pcSecret" to m.pcSecret()))
                 watcher = m.scope.launch { watch(id) }
-                val next = m.send(native("ask", "original" to original, "values" to values), target)
+                m.send(native("ask", "original" to original, "values" to values), target)
                 watcher.cancel()
                 done = true
                 if (target != m.profile) return@launch
                 routine = ""
                 read()
                 settlePick()
-                usage = next.text("acpUsage")
                 sent = ""
                 writing = ""
                 val asked = pending
@@ -193,6 +188,7 @@ class Talk(private val m: Mobile, val bot: String) {
                 m.load()
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) {
+                if (turn != round) return@launch
                 fault = failure.message.orEmpty()
                 if (!done) lost()
             } finally {
@@ -232,9 +228,7 @@ class Talk(private val m: Mobile, val bot: String) {
         put("model", served.model)
         put("token", if (config.plan) "" else config.token)
         (if (config.plan) "chatgpt" else config.provider)?.let { put("provider", it) }
-        config.cwd?.let { put("cwd", it) }
-        if (config.endpoint.startsWith(localAgent)) put("profileModel", config.model)
-        if (pick.text("service").isNotEmpty()) put("acpAgent", "profile")
+        if (config.agent) put("pcSecret", m.pcSecret())
         if (pick.text("service").isNotEmpty() || pick.text("model").isNotEmpty()) put("selectedModel", "true")
         put("effort", served.effort)
         putAll(m.github.values())
@@ -266,7 +260,7 @@ class Talk(private val m: Mobile, val bot: String) {
         job = m.scope.launch {
             try { settle(approve) }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (failure: Exception) { fault = failure.message.orEmpty() }
+            catch (failure: Exception) { if (turn == round) fault = failure.message.orEmpty() }
             finally {
                 if (turn == round) {
                     running = false
