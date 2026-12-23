@@ -7,12 +7,12 @@ use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use malakt_core::bots::AiBot;
-use malakt_core::repeat::{self, Rule};
+use malakt_core::repeat;
 use malakt_core::routine::{Routine, RoutinePatch};
 use malakt_core::Store;
 
 use super::rules::workspace_tree;
-use super::{col, fold_mark, name_input, name_label, px, row, AiSettings, CONTROL_WIDTH};
+use super::{col, fold_mark, name_input, name_label, newer, px, row, AiSettings, CONTROL_WIDTH};
 use crate::feel::{self, Lit};
 use crate::render::app_icon;
 use crate::repeat_view::{repeat_menu, Pick};
@@ -112,6 +112,7 @@ impl AiSettings {
         self.routine_open = Some(r.id.clone());
         self.session.update(cx, |s, cx| s.want_saved_models(cx));
         let (name, prompt) = (r.name.clone(), r.prompt.clone());
+        self.routine_loaded = (name.clone(), prompt.clone());
         self.routine_name
             .update(cx, |i, cx| i.set_value(name, window, cx));
         self.routine_prompt
@@ -151,17 +152,16 @@ impl AiSettings {
             return;
         };
         let name = self.routine_name.read(cx).value().trim().to_owned();
-        if name.is_empty() || name == r.name {
+        if name.is_empty() || name == r.name || name == self.routine_loaded.0.trim() {
             return;
         }
-        self.patch_routine(
-            &r.id,
-            RoutinePatch {
-                name: Some(name),
-                ..RoutinePatch::default()
-            },
-            cx,
-        );
+        let patch = RoutinePatch {
+            name: Some(name.clone()),
+            ..RoutinePatch::default()
+        };
+        if self.patch_routine(&r.id, patch, cx) {
+            self.routine_loaded.0 = name;
+        }
     }
 
     pub(super) fn save_routine_prompt(&mut self, cx: &mut Context<Self>) {
@@ -173,17 +173,36 @@ impl AiSettings {
             return;
         };
         let prompt = self.routine_prompt.read(cx).value().to_string();
-        if prompt.trim() == r.prompt {
+        if prompt.trim() == r.prompt || prompt.trim() == self.routine_loaded.1.trim() {
             return;
         }
-        self.patch_routine(
-            &r.id,
-            RoutinePatch {
-                prompt: Some(prompt),
-                ..RoutinePatch::default()
-            },
-            cx,
-        );
+        let patch = RoutinePatch {
+            prompt: Some(prompt.clone()),
+            ..RoutinePatch::default()
+        };
+        if self.patch_routine(&r.id, patch, cx) {
+            self.routine_loaded.1 = prompt;
+        }
+    }
+
+    pub(super) fn reload_open_routine(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(r) = self
+            .routine_open
+            .clone()
+            .and_then(|id| self.routine(&id, cx))
+        else {
+            return;
+        };
+        let shown = self.routine_name.read(cx).value();
+        if let Some(name) = newer(&shown, &mut self.routine_loaded.0, r.name) {
+            self.routine_name
+                .update(cx, |i, cx| i.set_value(name, window, cx));
+        }
+        let shown = self.routine_prompt.read(cx).value();
+        if let Some(prompt) = newer(&shown, &mut self.routine_loaded.1, r.prompt) {
+            self.routine_prompt
+                .update(cx, |i, cx| i.set_value(prompt, window, cx));
+        }
     }
 
     pub fn cancel_routine(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -202,10 +221,11 @@ impl AiSettings {
         cx.notify();
     }
 
-    fn patch_routine(&mut self, id: &str, patch: RoutinePatch, cx: &mut Context<Self>) {
+    fn patch_routine(&mut self, id: &str, patch: RoutinePatch, cx: &mut Context<Self>) -> bool {
         let id = id.to_owned();
         let now = malakt_core::view::now();
-        self.write_routines(cx, |s| s.update_routine(&id, &patch, &now));
+        self.write_routines(cx, |s| s.update_routine(&id, &patch, &now))
+            .is_some()
     }
 
     fn delete_routine(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -601,19 +621,15 @@ impl AiSettings {
 
         let pick: Pick = std::rc::Rc::new({
             let (settings, id) = (settings.clone(), id.clone());
-            move |rule: Option<Rule>, cx: &mut App| {
-                let Some(rule) = rule else {
-                    return;
-                };
+            move |change, cx| {
                 let _ = settings.update(cx, |this, cx| {
-                    this.patch_routine(
-                        &id,
-                        RoutinePatch {
-                            rule: Some(rule),
-                            ..RoutinePatch::default()
-                        },
-                        cx,
-                    )
+                    let patch = this.routine(&id, cx).map(|r| RoutinePatch {
+                        rule: change(&r.rule),
+                        ..RoutinePatch::default()
+                    });
+                    if let Some(patch) = patch {
+                        this.patch_routine(&id, patch, cx);
+                    }
                 });
             }
         });

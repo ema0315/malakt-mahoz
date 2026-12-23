@@ -1,6 +1,8 @@
 use anyhow::Result;
-use malakt_core::{text::split_list, timing, view, DueRule, Id, Store, TaskDefaults};
-use serde::{Deserialize, Serialize};
+use malakt_core::{
+    defaults::WorkspaceSettings, text::split_list, timing, view, DueRule, Id, Store, TaskDefaults,
+};
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{person_face, space_look, Ctx};
@@ -40,7 +42,7 @@ pub fn space(ctx: &Ctx<'_>, id: &str) -> Result<Value> {
     let on = |count: usize, all: usize, verb: &str| view::enabled_summary(all, count, verb);
     Ok(json!({
         "id":id,"name":space.name,"date":space.date,
-        "before":Shown{date:space.date.clone(),defaults:defaults.clone()},
+        "before":WorkspaceSettings{date:space.date.clone(),defaults:defaults.clone()},
         "people":people,"links":links,
         "due":{"kind":kind,"days":days,"date":date,"time":defaults.due_time},
         "dues":[
@@ -60,24 +62,6 @@ pub fn space(ctx: &Ctx<'_>, id: &str) -> Result<Value> {
     }))
 }
 
-#[derive(Serialize, Deserialize)]
-struct Shown {
-    date: Option<String>,
-    defaults: TaskDefaults,
-}
-
-fn chosen<T: PartialEq>(new: &mut T, before: &T, now: T) {
-    if new == before {
-        *new = now;
-    }
-}
-
-fn picked(new: &mut Vec<Id>, before: &[Id], now: Vec<Id>) {
-    if new.len() == before.len() && new.iter().all(|id| before.contains(id)) {
-        *new = now;
-    }
-}
-
 #[derive(Deserialize)]
 pub struct Saved {
     id: Id,
@@ -91,53 +75,31 @@ pub struct Saved {
     priority: Option<u8>,
     labels: String,
     description: String,
-    before: Shown,
+    before: WorkspaceSettings,
 }
 
 impl Saved {
     pub fn save(self, s: &mut Store) -> malakt_core::Result<()> {
-        let mut defaults = TaskDefaults {
-            workspace_id: self.id.clone(),
-            assignee_ids: self.people,
-            due: match self.due.as_str() {
-                "relative" => DueRule::Relative {
-                    days: malakt_core::defaults::days(&self.days)?,
+        let input = WorkspaceSettings {
+            date: (!self.date.is_empty()).then_some(self.date),
+            defaults: TaskDefaults {
+                workspace_id: self.id,
+                assignee_ids: self.people,
+                due: match self.due.as_str() {
+                    "relative" => DueRule::Relative {
+                        days: malakt_core::defaults::days(&self.days)?,
+                    },
+                    "fixed" => DueRule::Fixed { date: self.fixed },
+                    _ => DueRule::None,
                 },
-                "fixed" => DueRule::Fixed { date: self.fixed },
-                _ => DueRule::None,
+                due_time: self.time,
+                priority: self.priority,
+                categories: split_list(&self.labels),
+                description: self.description,
+                link_workspace_ids: self.links,
             },
-            due_time: self.time,
-            priority: self.priority,
-            categories: split_list(&self.labels),
-            description: self.description,
-            link_workspace_ids: self.links,
         };
-        malakt_core::defaults::clean(&defaults)?;
-        let now = s.task_defaults(&self.id)?;
-        let Shown {
-            date,
-            defaults: old,
-        } = self.before;
-        picked(
-            &mut defaults.assignee_ids,
-            &old.assignee_ids,
-            now.assignee_ids,
-        );
-        picked(
-            &mut defaults.link_workspace_ids,
-            &old.link_workspace_ids,
-            now.link_workspace_ids,
-        );
-        chosen(&mut defaults.due, &old.due, now.due);
-        chosen(&mut defaults.due_time, &old.due_time, now.due_time);
-        chosen(&mut defaults.priority, &old.priority, now.priority);
-        chosen(&mut defaults.categories, &old.categories, now.categories);
-        chosen(&mut defaults.description, &old.description, now.description);
-        if self.date != date.unwrap_or_default() {
-            s.set_workspace_date(&self.id, Some(&self.date))?;
-        }
-        s.set_task_defaults(&defaults)?;
-        Ok(())
+        s.save_workspace_settings(&self.before, &input)
     }
 }
 
