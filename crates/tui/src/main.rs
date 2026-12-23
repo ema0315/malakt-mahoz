@@ -1,5 +1,6 @@
 mod app;
 mod bot;
+mod dots;
 mod draw;
 mod editor;
 mod shell;
@@ -14,6 +15,7 @@ const USAGE: &str = "\
   malakt                                  画面を開く（閉じても bot とシェルは裏で動く）
   malakt add <題> [--workspace <名前か ID>]   タスクを追加
   malakt stop                             裏で動いている本体を終える
+  malakt icons <名前[:色]>...                アイコンのドット絵を大きさごとに並べる
 
 データベースの場所は、環境変数 MALAKT_MAHOZ_DB で変えられます。
 ";
@@ -67,6 +69,9 @@ fn main() {
         Some("serve") => database().and_then(|db| app::serve(&db)),
         Some("stop") => database().and_then(|db| wire::stop(&db)),
         Some("add") => add(&args[1..]),
+        Some("icons") => database()
+            .and_then(|db| Store::open(db).map_err(|e| e.to_string()))
+            .map(|store| dots::compare(&store, &args[1..])),
         _ => {
             eprint!("{USAGE}");
             std::process::exit(2);

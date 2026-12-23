@@ -1,8 +1,9 @@
+use malakt_core::bots::AiBot;
 use malakt_core::panes::PaneId;
 use malakt_core::view::{self, DueFormat, DueTone, Priority};
 use malakt_core::{Status, Task};
 use malakt_term::{style, BACKGROUND};
-use ratatui::layout::{Alignment, Constraint, Layout as Split, Margin, Position, Rect};
+use ratatui::layout::{Alignment, Constraint, Layout as Split, Margin, Offset, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph};
@@ -12,6 +13,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::{App, Go, Pane, Place, TaskList, Typing, SETTINGS};
 use crate::bot::{Chat, State};
+use crate::dots;
 use crate::editor::Editor;
 
 const PAGE: Color = Color::Rgb(0x09, 0x09, 0x0b);
@@ -122,12 +124,43 @@ pub fn all(app: &mut App, frame: &mut Frame) {
     }
 }
 
+fn tint(bot: &AiBot) -> Color {
+    dots::tint(bot).parse().unwrap_or(GOLD)
+}
+
+fn portrait(app: &App, frame: &mut Frame, area: Rect, bot: &AiBot, ground: Color) -> bool {
+    let (Some(grain), Some(picture)) = (app.grain, app.album.get(bot)) else {
+        return false;
+    };
+    let lines = picture.lines(
+        area.width as usize,
+        area.height as usize,
+        grain,
+        ground,
+        app.tall,
+    );
+    frame.render_widget(Paragraph::new(lines), area);
+    true
+}
+
+fn word(chat: Option<&Chat>) -> &'static str {
+    match chat.map(|c| &c.state) {
+        Some(State::Thinking) => "考え中",
+        Some(State::Asking(_)) => "返事待ち",
+        Some(State::Failed(_)) => "失敗",
+        _ => "",
+    }
+}
+
 fn mark(app: &App, chat: Option<&Chat>) -> Span<'static> {
     match chat.map(|c| &c.state) {
         Some(State::Thinking) => Span::styled(SPIN[app.tick % SPIN.len()], ink(BLUE)),
         Some(State::Asking(_)) => Span::styled("?", ink(ORANGE).add_modifier(Modifier::BOLD)),
         Some(State::Failed(_)) => Span::styled("!", ink(RED)),
-        _ => Span::styled("●", ink(LINE)),
+        _ => {
+            let bot = chat.and_then(|c| app.bots.iter().find(|b| b.id == c.bot));
+            Span::styled("●", ink(bot.map_or(LINE, tint)))
+        }
     }
 }
 
@@ -150,6 +183,8 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
         _ => false,
     };
     let mut rows: Vec<(Line<'static>, String, Option<Go>)> = Vec::new();
+    let others = app.workspaces.len() + app.shells.len() + 13;
+    let faces_fit = app.grain.is_some() && inner.height as usize >= others + app.bots.len() * 3;
     let width = inner.width as usize;
     let head = |rows: &mut Vec<_>, name: &str| {
         rows.push((Line::default(), String::new(), None));
@@ -187,25 +222,21 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
     }
     head(&mut rows, "bot");
     for bot in &app.bots {
-        let chat = app
-            .chats
-            .values()
-            .filter(|c| c.bot == bot.id)
-            .max_by_key(|c| (c.busy(), c.since));
-        let word = match chat.map(|c| &c.state) {
-            Some(State::Thinking) => "考え中",
-            Some(State::Asking(_)) => "返事待ち",
-            Some(State::Failed(_)) => "失敗",
-            _ => "",
-        };
+        let chat = latest(app, &bot.id);
         rows.push((
             Line::from(vec![
                 mark(app, chat),
                 Span::raw(format!(" {}", cut(&bot.name, width.saturating_sub(12)))),
             ]),
-            word.into(),
+            word(chat).into(),
             Some(Go::Bot(bot.id.clone())),
         ));
+        if faces_fit {
+            for _ in 0..2 {
+                let go = Some(Go::Bot(bot.id.clone()));
+                rows.push((Line::default(), String::new(), go));
+            }
+        }
     }
     head(&mut rows, "ターミナル");
     for (id, tab) in &app.shells {
@@ -225,6 +256,8 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
         Some(Go::NewShell),
     ));
     let last = inner.height.saturating_sub(1);
+    let mut faces = Vec::new();
+    let mut under = None;
     let spots: Vec<_> = rows
         .into_iter()
         .take(last.saturating_sub(1) as usize)
@@ -237,6 +270,36 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
             if on {
                 frame.render_widget(Block::new().style(Style::new().bg(RAISED)), area);
             }
+            if let (Some(Go::Bot(id)), true) = (&go, faces_fit) {
+                let Some(bot) = app.bots.iter().find(|b| b.id == *id) else {
+                    return (area, go);
+                };
+                if line.width() > 0 {
+                    let face = Rect {
+                        width: 6,
+                        height: 3,
+                        ..area
+                    };
+                    faces.push((face.intersection(inner), bot, on));
+                    let beside = Rect {
+                        x: area.x + 7,
+                        width: area.width - 7,
+                        ..area
+                    };
+                    let chat = latest(app, id);
+                    put(frame, beside, Line::raw(bot.name.clone()));
+                    if !word(chat).is_empty() {
+                        let state = vec![
+                            mark(app, chat),
+                            Span::styled(format!(" {}", word(chat)), ink(MUTED)),
+                        ];
+                        under = Some((beside.offset(Offset::new(0, 1)), Line::from(state)));
+                    }
+                } else if let Some((area, state)) = under.take() {
+                    put(frame, area, state);
+                }
+                return (area, go);
+            }
             put(frame, area, line);
             let side = wide(&note);
             let right = Rect {
@@ -248,8 +311,18 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
             (area, go)
         })
         .collect();
+    for (area, bot, on) in faces {
+        portrait(app, frame, area, bot, if on { RAISED } else { SIDE });
+    }
     app.spots
         .extend(spots.into_iter().filter_map(|(area, go)| Some((area, go?))));
+}
+
+fn latest<'a>(app: &'a App, bot: &str) -> Option<&'a Chat> {
+    app.chats
+        .values()
+        .filter(|c| c.bot == bot)
+        .max_by_key(|c| (c.busy(), c.since))
 }
 
 fn branch(app: &App, parent: Option<&str>, depth: usize, out: &mut Vec<(usize, String, String)>) {
@@ -628,6 +701,11 @@ fn said(item: &Value, width: usize) -> Vec<Line<'static>> {
     }
 }
 
+fn provider_of(app: &App) -> String {
+    let model = app.setting("ai.model");
+    malakt_ai::provider::display_name(&model)
+}
+
 fn talk(
     app: &App,
     frame: &mut Frame,
@@ -643,6 +721,42 @@ fn talk(
         Constraint::Length(rows.clamp(1, 6) + 2),
     ])
     .areas(area);
+    let bot = app.bots.iter().find(|b| b.id == chat.bot);
+    let mut body = body;
+    if let Some(bot) = bot.filter(|_| app.grain.is_some() && body.height >= 12) {
+        if chat.items().is_empty() {
+            let face = Rect::new(
+                body.x + body.width.saturating_sub(12) / 2,
+                body.y + 1,
+                12,
+                6,
+            );
+            portrait(app, frame, face.intersection(body), bot, CARD);
+            let name = row(body, 8);
+            let text = Line::raw(bot.name.clone()).alignment(Alignment::Center);
+            put(frame, name, text);
+        } else {
+            let face = Rect::new(body.x, body.y, 6, 3);
+            portrait(app, frame, face.intersection(body), bot, CARD);
+            let beside = Rect {
+                x: body.x + 8,
+                width: body.width.saturating_sub(8),
+                ..body
+            };
+            put(frame, row(beside, 0), Line::raw(bot.name.clone()));
+            let state = if word(Some(chat)).is_empty() {
+                Line::styled(provider_of(app), ink(MUTED))
+            } else {
+                Line::from(vec![
+                    mark(app, Some(chat)),
+                    Span::styled(format!(" {}", word(Some(chat))), ink(MUTED)),
+                ])
+            };
+            put(frame, row(beside, 1), state);
+            body.y += 4;
+            body.height -= 4;
+        }
+    }
     let width = body.width as usize;
     let mut lines: Vec<Line> = Vec::new();
     let mut before = "";

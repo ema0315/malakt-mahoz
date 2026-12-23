@@ -9,8 +9,15 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]
 pub enum Sent {
-    Hello { token: String, cols: u16, rows: u16 },
-    Stop { token: String },
+    Hello {
+        token: String,
+        cols: u16,
+        rows: u16,
+        tall: f32,
+    },
+    Stop {
+        token: String,
+    },
     Input(event::Event),
 }
 
@@ -93,6 +100,16 @@ pub fn stop(db: &Path) -> Result<(), String> {
     send(&mut stream, &Sent::Stop { token }).map_err(|e| e.to_string())
 }
 
+pub fn cell_tall() -> f32 {
+    match terminal::window_size() {
+        Ok(size) if size.width > 0 && size.height > 0 && size.columns > 0 && size.rows > 0 => {
+            (f32::from(size.height) / f32::from(size.rows))
+                / (f32::from(size.width) / f32::from(size.columns))
+        }
+        _ => 2.,
+    }
+}
+
 struct Screen;
 
 impl Screen {
@@ -129,7 +146,16 @@ pub fn attach(db: &Path) -> Result<(), String> {
     };
     let (cols, rows) = terminal::size().map_err(text)?;
     let screen = Screen::enter().map_err(text)?;
-    send(&mut stream, &Sent::Hello { token, cols, rows }).map_err(text)?;
+    send(
+        &mut stream,
+        &Sent::Hello {
+            token,
+            cols,
+            rows,
+            tall: cell_tall(),
+        },
+    )
+    .map_err(text)?;
     let mut shown = stream.try_clone().map_err(text)?;
     let ended = std::thread::spawn(move || {
         let mut out = std::io::stdout();

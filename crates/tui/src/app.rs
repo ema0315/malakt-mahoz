@@ -20,12 +20,13 @@ use ratatui::{TerminalOptions, Viewport};
 use serde_json::{json, Value};
 
 use crate::bot::{self, Chat, State, Step, Work};
+use crate::dots::{Album, Grain};
 use crate::editor::Editor;
 use crate::wire::{self, Sent};
 use crate::{draw, shell};
 
 pub enum Msg {
-    Join(u64, TcpStream, u16, u16),
+    Join(u64, TcpStream, (u16, u16), f32),
     Leave(u64),
     Input(u64, Event),
     Shell,
@@ -91,7 +92,8 @@ pub struct Tab {
     pub name: String,
 }
 
-pub const SETTINGS: [(&str, &str); 4] = [
+pub const SETTINGS: [(&str, &str); 5] = [
+    ("tui.dots", "ドット絵"),
     ("panes.keys", "ペインのキー"),
     ("ai.provider", "AI のサービス"),
     ("ai.model", "モデル"),
@@ -111,6 +113,9 @@ pub struct App {
     pub workspaces: Vec<Workspace>,
     pub counts: HashMap<String, u32>,
     pub bots: Vec<AiBot>,
+    pub album: Album,
+    pub grain: Option<Grain>,
+    pub tall: f32,
     pub people: Vec<Person>,
     pub keys: Keys,
     pub prefix: bool,
@@ -144,6 +149,9 @@ impl App {
             workspaces: Vec::new(),
             counts: HashMap::new(),
             bots: Vec::new(),
+            album: Album::default(),
+            grain: None,
+            tall: 2.,
             people: Vec::new(),
             keys,
             prefix: false,
@@ -176,6 +184,8 @@ impl App {
         self.workspaces = self.store.workspaces()?;
         self.counts = self.store.open_task_counts()?;
         self.bots = self.store.ai_bots()?;
+        self.album.load(&self.store, &self.bots);
+        self.grain = Grain::of(&self.store.setting("tui.dots")?.unwrap_or_default());
         self.people = self.store.people()?;
         self.keys = Keys::from_code(&self.store.setting("panes.keys")?.unwrap_or_default());
         let me = self.me();
@@ -659,6 +669,7 @@ impl App {
         let (provider, model) = bot::service(&self.store);
         match key {
             "panes.keys" => self.keys.label().to_owned(),
+            "tui.dots" => self.grain.map_or("なし", Grain::label).to_owned(),
             "ai.provider" => provider.label().to_owned(),
             "ai.model" => model,
             _ => self.store.setting(key).ok().flatten().unwrap_or_default(),
@@ -692,6 +703,12 @@ impl App {
             KeyCode::Enter | KeyCode::Char(' ') => {
                 use malakt_ai::Provider::{Claude, Local, OpenAi};
                 let next = match (name, provider) {
+                    ("tui.dots", _) => match self.grain {
+                        None => Grain::Sixth.code(),
+                        Some(Grain::Sixth) => Grain::Quarter.code(),
+                        Some(Grain::Quarter) => Grain::Half.code(),
+                        Some(Grain::Half) => "none",
+                    },
                     ("panes.keys", _) if self.keys == Keys::Herdr => Keys::Tmux.code(),
                     ("panes.keys", _) => Keys::Herdr.code(),
                     ("ai.provider", Claude) => OpenAi.as_str(),
@@ -941,8 +958,9 @@ fn welcome(stream: TcpStream, id: u64, token: &str, out: &Sender<Msg>) {
             token: given,
             cols,
             rows,
+            tall,
         }) if given == token => {
-            let _ = out.send(Msg::Join(id, stream, cols, rows));
+            let _ = out.send(Msg::Join(id, stream, (cols, rows), tall));
         }
         Some(Sent::Stop { token: given }) if given == token => {
             let _ = out.send(Msg::Stop);
@@ -994,7 +1012,8 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
         }
         for msg in first.into_iter().chain(inbox.try_iter()) {
             match msg {
-                Msg::Join(id, stream, cols, rows) => {
+                Msg::Join(id, stream, (cols, rows), tall) => {
+                    app.tall = tall;
                     if let Some(old) = guest.take() {
                         let _ = old.stream.shutdown(Shutdown::Both);
                     }
