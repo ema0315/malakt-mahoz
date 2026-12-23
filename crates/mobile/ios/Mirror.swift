@@ -80,14 +80,29 @@ private struct MirrorSheet: View {
     let close: () -> Void
     @State private var info = Record()
     @State private var name = ""
+    @State private var saves = 0
+    @State private var saved = false
     @Environment(\.look) private var look
 
     var body: some View {
         let _ = look
         VStack(alignment: .leading, spacing: s(3)) {
             VStack(alignment: .leading, spacing: s(1)) {
-                Quiet("このスマホでの名前")
-                Entry(name, tip: "このスマホでの名前", tag: "mirror-name", enabled: !info.flag("sync"), leave: save, done: save) { name = $0 }
+                HStack(spacing: s(1)) {
+                    Quiet("このスマホでの名前")
+                    Spacer(minLength: 0)
+                    if saved {
+                        HStack(spacing: s(1)) {
+                            Icon("check", size: rem(0.875), tint: C.success)
+                            Quiet("保存済み")
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("mirror-saved")
+                        .transition(.opacity)
+                    }
+                }
+                .animation(quint(0.2), value: saved)
+                Entry(name, tip: "このスマホでの名前", tag: "mirror-name", enabled: !info.flag("sync"), leave: save) { name = $0 }
             }
             Split { Txt("名前を PC と同期") } control: {
                 Toggle(info.flag("sync"), tip: "名前を PC と同期", tag: "mirror-sync") { put(name.isEmpty ? info.text("theirs") : name, $0) }
@@ -102,12 +117,19 @@ private struct MirrorSheet: View {
             }
         }
         .task(id: "\(m.stamp)") { await load() }
+        .task(id: saves) {
+            guard saves > 0 else { return }
+            saved = true
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            if !Task.isCancelled { saved = false }
+        }
+        .onDisappear(perform: save)
     }
 
     private func load() async {
         guard let next = try? await m.send(distant("info"), key) else { return }
+        if name == info.text("name") { name = next.text("name") }
         info = next
-        name = next.text("name")
     }
 
     private func save() {
@@ -120,6 +142,7 @@ private struct MirrorSheet: View {
             info = try await m.send(distant("name", ["own": own, "sync": sync]), key)
             name = info.text("name")
             m.nameProfile(key, name)
+            if !sync { saves += 1 }
         }
     }
 }
