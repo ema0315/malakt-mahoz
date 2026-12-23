@@ -87,6 +87,12 @@ fun TaskSheet(m: Mobile, window: Window, id: String) {
 fun Section(name: String, modifier: Modifier = Modifier) = Txt(name, modifier, Size.BASE, bold = true, lines = 1)
 
 @Composable
+private fun WhenGone(run: () -> Unit) {
+    val last by rememberUpdatedState(run)
+    DisposableEffect(Unit) { onDispose { last() } }
+}
+
+@Composable
 private fun TitleRow(m: Mobile, task: JSONObject) {
     val id = task.text("id")
     val title = task.text("title")
@@ -112,6 +118,7 @@ private fun TitleRow(m: Mobile, task: JSONObject) {
             if (now.isNotBlank() && now.trim() != title) m.act("title", "id" to id, "text" to now.trim())
         }
     }
+    WhenGone(done)
     LaunchedEffect(Unit) { focus.requestFocus() }
     val manager = LocalFocusManager.current
     Entry(
@@ -266,12 +273,14 @@ fun Inline(text: String, empty: String, tag: String, save: (String) -> Unit) {
         }
         return
     }
-    Entry(open, { now = it }, Modifier.fillMaxWidth(), tag = "$tag-input", tip = empty, focus = focus, most = 8, leave = {
+    val done = {
         if (now != null) {
             now = null
             if (open != text) save(open)
         }
-    })
+    }
+    WhenGone(done)
+    Entry(open, { now = it }, Modifier.fillMaxWidth(), tag = "$tag-input", tip = empty, focus = focus, most = 8, leave = done)
     LaunchedEffect(Unit) { focus.requestFocus() }
 }
 

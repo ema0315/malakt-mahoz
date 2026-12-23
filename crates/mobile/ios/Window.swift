@@ -22,7 +22,9 @@ struct Place: Hashable {
     @Published private(set) var place: Place
     @Published private(set) var back: [Place] = []
     @Published private(set) var ahead: [Place] = []
-    @Published var task = ""
+    @Published var task = "" {
+        willSet { if !task.isEmpty && newValue != task { dismissKeyboard() } }
+    }
     @Published var comment = ""
     @Published var menu = false
     @Published private var titles: [Place: String] = [:]
@@ -83,6 +85,7 @@ struct Place: Hashable {
     }
 
     private func shift(_ next: Place) {
+        dismissKeyboard()
         carry(next)
         place = next
         picked = []

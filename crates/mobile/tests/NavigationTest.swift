@@ -340,6 +340,14 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     }
 
     private func drafts() async throws {
+        let open = m.window.task
+        await tap("detail-title")
+        await enter("title-input", third)
+        await tap("detail-close")
+        await wait("title kept by the close") { await sheet(open).text("title") == third }
+        try await act("title", ["id": open, "text": first])
+        m.window.task = open
+        await wait("task again") { await sheet(open).text("title") == first && shows("detail-title") }
         await enter("composer", "k92cvb")
         await tap("detail-close")
         await wait("closed task") { m.window.task.isEmpty }

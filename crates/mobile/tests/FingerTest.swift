@@ -54,6 +54,14 @@ final class FingerTest: XCTestCase {
 
     @MainActor private func down() { drag(CGVector(dx: 0.5, dy: 0.3), CGVector(dx: 0.5, dy: 0.75)) }
 
+    @MainActor private func top() {
+        for _ in 0..<8 {
+            let was = thing("list-search").exists ? thing("list-search").frame.minY : -1
+            down()
+            if thing("list-search").exists && thing("list-search").frame.minY == was { return }
+        }
+    }
+
     @MainActor private func fromTheEdge() { drag(CGVector(dx: 0.004, dy: 0.5), CGVector(dx: 0.8, dy: 0.5)) }
 
     @MainActor private func pullRight() { drag(CGVector(dx: 0.3, dy: 0.5), CGVector(dx: 0.9, dy: 0.52)) }
@@ -95,8 +103,7 @@ final class FingerTest: XCTestCase {
         aboveKeyboard("quick-add")
         down()
         wait("keyboard put away by the scroll") { !keyboard.exists }
-        down()
-        down()
+        top()
 
         let row = tasks.firstMatch
         wait("first row") { row.exists && row.isHittable }
@@ -107,12 +114,12 @@ final class FingerTest: XCTestCase {
         up()
         up()
         wait("last row above the dock") { thing("quick-submit").isHittable && thing("quick-submit").frame.maxY <= dock.frame.minY }
-        down()
-        down()
-        down()
+        top()
         wait("list back at the top") { row.exists && abs(row.frame.minY - before) < 2 }
 
-        row.tap()
+        let name = app.staticTexts["吾輩は猫である。"].firstMatch
+        wait("name of the task kept by the close") { name.exists && name.isHittable }
+        (name.exists ? name : row).tap()
         wait("task") { thing("detail-close").exists && thing("detail-close").isHittable }
         up()
         up()
