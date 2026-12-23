@@ -23,7 +23,6 @@ use std::collections::BTreeMap;
 pub(crate) type Values = BTreeMap<String, String>;
 pub use caldav::Ties;
 pub(crate) use caldav::{tie_this_thread, ties};
-pub(crate) use chat::agents::set as set_agent;
 pub(crate) use chat::work::chosen as chosen_shell;
 pub(crate) use settings::{key as settings_key, mono_fonts, STOCK_MONO};
 
@@ -71,13 +70,6 @@ pub enum Action {
     Shell {
         line: String,
         task: Option<String>,
-    },
-    Program {
-        command: String,
-        #[serde(default)]
-        name: String,
-        #[serde(default)]
-        path: String,
     },
     Console {
         line: String,
@@ -250,12 +242,7 @@ impl Action {
             #[cfg(target_os = "android")]
             Self::Shell { line, task } => crate::shell::run(s, &line, task.as_deref())?,
             Self::Models { values } => chat::services::models(&values)?,
-            Self::Acp { values } => chat::acp::check(s, &values)?,
-            Self::Program {
-                command,
-                name,
-                path,
-            } => crate::programs::manage(s, &command, &name, &path)?,
+            Self::Acp { values } => chat::agent::models(s, &values)?,
             Self::Console { line, values } => console::run(s, &line, &values)?,
             Self::Gh { command, values } => crate::gh::handle(s, &command, &values)?,
             Self::Plugin { command, values } => crate::plugins::manage(s, &command, values)?,
@@ -440,10 +427,6 @@ pub(crate) fn settings_fields(s: &Store) -> Result<(Values, Vec<Value>)> {
     Ok((form.values, form.fields))
 }
 
-pub(crate) fn agents(s: &Store, scope: &str, id: &str) -> Result<(String, Vec<Value>)> {
-    chat::agents::choices(s, scope, Some(id))
-}
-
 pub(crate) fn watch_minutes(s: &Store) -> Result<u32> {
     let chosen = s
         .setting("ai.watch.minutes")?
@@ -506,7 +489,7 @@ pub(crate) fn base(s: &Store) -> Result<Value> {
     let main = s.main_ai_bot()?;
     let on = |key: &str| -> Result<bool> { Ok(s.setting(key)?.as_deref() == Some("1")) };
     Ok(json!({
-        "services":crate::ai_services(),"jobs":chat::jobs(s)?,"autoLock":lock::phone_auto_after(s)?,
+        "services":chat::services::listed(s).map_err(|e| invalid(&format!("{e:#}")))?,"agentAt":chat::agent::at(s).map_err(|e| invalid(&format!("{e:#}")))?,"jobs":chat::jobs(s)?,"autoLock":lock::phone_auto_after(s)?,
         "effort":s.setting("mobile.ai.effort")?.unwrap_or_default(),
         "arrange":on("ai.arrange")?,"track":on("ai.track")?,"mainBot":main.name,"mainBotId":main.id
     }))

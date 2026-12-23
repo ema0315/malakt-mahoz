@@ -13,7 +13,6 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
     @Published private(set) var sent = ""
     @Published var fault = ""
     @Published private(set) var output = ""
-    @Published private(set) var usage = ""
     @Published private(set) var steps: [Record] = []
     @Published private(set) var asks: Record?
     @Published var writing = ""
@@ -87,7 +86,6 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
         always = []
         fault = ""
         output = ""
-        usage = ""
         opened = []
         form = nil
         load()
@@ -120,7 +118,6 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
         pick = Talk.kept(m, key)
         always = []
         fault = ""
-        usage = ""
         form = nil
         start { [self] in form?.obj("values").text("message") ?? "" }
     }
@@ -182,7 +179,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
                 if m.mirrored || !pc.isEmpty { values["pcSecret"] = m.pcSecret() }
                 let chat = id
                 watcher = Task { await watch(chat) }
-                let next = try await m.send(native("ask", ["original": original, "values": values]), target)
+                _ = try await m.send(native("ask", ["original": original, "values": values]), target)
                 watcher?.cancel()
                 done = true
                 try Task.checkCancellation()
@@ -190,7 +187,6 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
                 routine = ""
                 try await read()
                 settlePick()
-                usage = next.text("acpUsage")
                 sent = ""
                 writing = ""
                 if !m.mirrored, let asked = pending, !asked.flag("confirm") || always.contains(asked.text("name")) || m.base.obj("jobs").flag("auto") { try await settle(true) }
@@ -223,9 +219,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
     func fields(_ served: Served, _ config: Connection) -> [String: String] {
         var made = ["endpoint": config.endpoint, "model": served.model, "token": config.plan ? "" : config.token, "effort": served.effort]
         made["provider"] = config.plan ? "chatgpt" : config.provider
-        made["cwd"] = config.cwd
-        if config.local { made["profileModel"] = config.model }
-        if !pick.text("service").isEmpty { made["acpAgent"] = "profile" }
+        if config.agent { made["pcSecret"] = m.pcSecret() }
         if !pick.text("service").isEmpty || !pick.text("model").isEmpty { made["selectedModel"] = "true" }
         return made.merging((try? m.github.values()) ?? [:]) { _, next in next }
     }

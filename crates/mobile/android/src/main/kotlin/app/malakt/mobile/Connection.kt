@@ -15,7 +15,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import org.json.JSONObject
 
-const val localAgent = "acp://local/"
+const val pcAgent = "acp://pc"
 private const val SEAL = "AES/GCM/NoPadding"
 private const val NONCE = 12
 
@@ -23,24 +23,21 @@ data class Connection(
     val endpoint: String,
     val model: String,
     val token: String = "",
-    val cwd: String? = null,
     val provider: String? = null,
     val nickname: String? = null,
 ) {
     val plan get() = provider == "chatgpt" || (provider == null && endpoint == planEndpoint && token.isEmpty())
-    val local get() = endpoint.startsWith(localAgent)
+    val agent get() = endpoint == pcAgent
     val called get() = nickname?.takeIf { it.isNotEmpty() }
 
     fun json() = JSONObject(
-        listOf("endpoint" to endpoint, "model" to model, "token" to token, "cwd" to cwd, "provider" to if (plan) "chatgpt" else provider)
+        listOf("endpoint" to endpoint, "model" to model, "token" to token, "provider" to if (plan) "chatgpt" else provider)
             .filter { it.second != null }.toMap(),
     )
 
     fun selection(options: List<JSONObject>): String = when {
         provider != null -> provider
         plan -> "chatgpt"
-        cwd != null -> "wss"
-        local -> "acp"
         else -> options.firstOrNull { endpoint.isNotBlank() && it.text("url") == endpoint }?.text("id") ?: "custom"
     }
 
@@ -50,23 +47,15 @@ data class Connection(
             require(endpoint == planEndpoint && token.isEmpty()) { "ChatGPT アカウントでサインインしてください" }
             return
         }
-        if (local) {
-            require(Regex("acp://local/[a-zA-Z0-9_-]{1,48}/[a-f0-9]{64}").matches(endpoint) && token.isEmpty() && cwd == null) { "端末内のエージェントを選んでください" }
-            return
-        }
+        if (agent) return
         val uri = runCatching { URI(endpoint) }.getOrNull()
-        val scheme = if (cwd != null) "wss" else "https"
-        require(cwd == null || cwd.startsWith("/")) { "作業フォルダは / から始めてください" }
-        require(uri != null && uri.scheme == scheme && !uri.host.isNullOrEmpty() && uri.userInfo == null && uri.query == null && uri.fragment == null) {
-            "${scheme.uppercase()} の URL を入力してください"
+        require(uri != null && uri.scheme == "https" && !uri.host.isNullOrEmpty() && uri.userInfo == null && uri.query == null && uri.fragment == null) {
+            "HTTPS の URL を入力してください"
         }
     }
 
     companion object {
-        fun make(row: JSONObject, remote: Boolean = false): Connection {
-            val wss = row.text("kind") == "wss" || (row.text("kind") == "agent" && remote)
-            return Connection(if (wss) "wss://" else row.text("url"), row.text("model"), cwd = if (wss) "/" else null, provider = row.text("id"))
-        }
+        fun make(row: JSONObject) = Connection(row.text("url"), row.text("model"), provider = row.text("id"))
     }
 }
 
@@ -117,7 +106,9 @@ class Connections(private val prefs: SharedPreferences, private val key: () -> S
             try {
                 val row = JSONObject(unseal(name, raw))
                 fun part(key: String) = row.text(key).ifEmpty { null }
-                Connection(row.text("endpoint"), row.text("model"), row.text("token"), part("cwd"), part("provider"), part("nickname"))
+                val url = row.text("endpoint")
+                if (url != pcAgent && (url.startsWith("acp:") || url.startsWith("wss:"))) Connection(pcAgent, "default", provider = part("provider"))
+                else Connection(url, row.text("model"), row.text("token"), part("provider"), part("nickname"))
             } catch (_: Exception) {
                 error("保存した接続を開けません。AI の設定で選び直してください")
             }

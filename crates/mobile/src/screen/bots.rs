@@ -8,7 +8,6 @@ use serde_json::{json, Value};
 use crate::native::chat::layers;
 
 use super::{
-    auto::agent,
     field::{menu, Put},
     menus::{item, Entry},
     Ctx,
@@ -38,7 +37,6 @@ pub fn bot(ctx: &Ctx<'_>, id: &str) -> Result<Value> {
             bubbles(&put, &bot, Speaker::Me)
         ],
         "model":ctx.s.setting(&crate::native::bot_model(&bot.id))?.unwrap_or_default(),
-        "agent":agent(ctx, &put, "bot")?,
         "checkIn":check_in(&put, &bot),
         "memories":bot.memories().map(|fact| json!({
             "text":fact,"act":{"act":"forget","id":bot.id,"fact":fact}

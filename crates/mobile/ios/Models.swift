@@ -1,7 +1,6 @@
 import SwiftUI
 
 private let FIRST = "claude"
-let agents: Set<String> = ["agent", "acp", "wss"]
 
 struct Served {
     let row: Record
@@ -18,11 +17,12 @@ struct Served {
 
 struct Listed {
     var rows: [Record] = []
-    var efforts: [String] = []
+    var efforts: [String: [String]] = [:]
+    var asked: Set<String> = []
+    var next: Connection?
     var busy = false
     var fault = ""
     var current = ""
-    var usage = ""
 }
 
 struct Mindset {
@@ -109,11 +109,11 @@ extension Mobile {
         } catch { return false }
     }
 
-    private func listKey(_ config: Connection) -> String { "\(profile).\(config.selection(services())).\(config.endpoint)" }
+    private func listKey(_ config: Connection) -> String { "\(profile).\(config.selection(services())).\(config.agent ? base.text("agentAt") : config.endpoint)" }
 
     func listed(_ config: Connection) -> Listed? {
         guard let mind = mind(config) else { return lists[listKey(config)] }
-        return Listed(rows: mind.said.rows("models"), efforts: mind.said.rows("efforts").map(\.selfID), busy: mind.busy, fault: mind.fault)
+        return Listed(rows: mind.said.rows("models"), busy: mind.busy, fault: mind.fault)
     }
 
     func told(_ config: Connection) -> [(String, String)]? {
@@ -134,7 +134,7 @@ extension Mobile {
         case "": return "未選択"
         case "default":
             let current = listed(config)?.current ?? ""
-            return current.isEmpty || current == "default" ? "標準のモデル" : current
+            return current.isEmpty || current == "default" ? "標準のモデル" : modelName(config, current)
         default: return models(config).first { $0.selfID == model }?.text("name") ?? model
         }
     }
@@ -159,13 +159,25 @@ extension Mobile {
         let id = config.selection(services())
         guard let row = services().first(where: { $0.selfID == id }) else { return }
         let key = listKey(config)
-        let list = lists[key] ?? Listed()
-        guard lists(row, config), !list.busy, again || (list.rows.isEmpty && list.fault.isEmpty) else { return }
+        var list = lists[key] ?? Listed()
+        let agent = row.text("kind") == "agent"
+        let known = agent ? list.asked.contains(config.model) : !list.rows.isEmpty || !list.fault.isEmpty
+        guard lists(row, config), again || !known else { return }
+        guard !list.busy else {
+            if agent { lists[key]?.next = config }
+            return
+        }
         let target = profile
-        lists[key] = Listed(rows: list.rows, efforts: list.efforts, busy: true, current: list.current, usage: list.usage)
-        Task {
-            let next = await fetched(row, config, list, target)
+        list.asked.insert(config.model)
+        list.busy = true
+        list.fault = ""
+        lists[key] = list
+        Task { [list] in
+            var next = await fetched(row, config, list, target)
+            let later = lists[key]?.next
+            next.next = nil
             lists[key] = next
+            if let later { listModels(later) }
             guard let first = next.rows.first, config.model.isEmpty, target == profile, connection(row).model.isEmpty else { return }
             var chosen = connection(row)
             chosen.model = first.selfID
@@ -174,21 +186,26 @@ extension Mobile {
     }
 
     private func fetched(_ row: Record, _ config: Connection, _ list: Listed, _ target: String) async -> Listed {
-        var next = Listed(rows: list.rows, efforts: list.efforts, current: list.current, usage: list.usage)
+        var next = list
+        next.busy = false
         do {
             let values = config.json.with(["provider": row.selfID])
-            if agents.contains(row.text("kind")) {
-                let reply = try await send(native("acp", ["values": values]), target)
-                next.efforts = reply.strings("efforts")
+            if row.text("kind") == "agent" {
+                let reply = try await send(native("acp", ["values": values.with(["pcSecret": pcSecret()])]), target)
+                let models = reply.rows("models")
+                next.efforts = ["default": reply.strings("efforts")]
+                for model in models where model.has("efforts") && model.selfID != "default" { next.efforts[model.selfID] = model.strings("efforts") }
                 next.current = reply.text("current")
-                next.usage = reply.text("acpUsage")
                 var rows: [Record] = [["id": "default", "name": "標準のモデル", "group": "おすすめ"]]
-                for name in reply.strings("models") where name != "default" { rows.append(["id": name, "name": name, "group": "利用可能なモデル"]) }
+                for model in models where model.selfID != "default" { rows.append(["id": model.selfID, "name": model.text("name"), "group": "利用可能なモデル"]) }
                 next.rows = rows
             } else {
                 next.rows = try await send(native("models", ["values": values]), target).rows("models")
             }
-        } catch { next.fault = error.localizedDescription }
+        } catch {
+            next.fault = error.localizedDescription
+            next.asked.remove(config.model)
+        }
         return next
     }
 
@@ -268,7 +285,8 @@ extension Mobile {
         let bot = chosen.isEmpty ? talk?.form?.text("botModel") ?? kept : ""
         let model = [talk?.pick.text("model") ?? "", bot, own.model].first { !$0.isEmpty } ?? ""
         let effort = [talk?.pick.text("effort") ?? "", m.base.text("effort"), "default"].first { !$0.isEmpty } ?? ""
-        return Served(row: row, own: own, ready: m.ready(row, own), model: model, effort: effort)
+        let offered = m.levels(row, own, model)?.contains { $0.0 == effort } ?? true
+        return Served(row: row, own: own, ready: m.ready(row, own), model: model, effort: offered ? effort : "default")
     }
 
     func service(_ id: String) {
@@ -290,6 +308,10 @@ extension Mobile {
             var next = served.own
             next.model = id
             m.keep(served.row, next)
+        } else if served.own.agent {
+            var next = served.own
+            next.model = id
+            m.listModels(next)
         }
     }
 

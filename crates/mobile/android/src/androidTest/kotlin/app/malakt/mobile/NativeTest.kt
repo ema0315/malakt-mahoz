@@ -180,18 +180,6 @@ open class NativeTest {
     private fun setting(id: String) =
         ask(screen("settings", "q" to "")).rows("pages").flatMap { it.rows("sections") }.flatMap { it.rows("rows") }.first { it.text("id") == id }
 
-    private fun fixture(name: String): File {
-        val raw = runner.context.assets.open(name).use { it.readBytes() }
-        return File.createTempFile("v7u9be", ".wasm", app.cacheDir).apply { writeBytes(Base64.decode(raw, Base64.DEFAULT)) }
-    }
-
-    private fun install(name: String, file: String): JSONObject {
-        val program = fixture(file)
-        try {
-            return ask(native("program", "command" to "install", "name" to name, "path" to program.path)).rows("items").first { it.text("id") == name }
-        } finally { program.delete() }
-    }
-
     private fun capture(name: String) {
         ready()
         ui.runOnUiThread { ui.activity.window.insetsController?.hide(WindowInsets.Type.ime()) }
@@ -386,7 +374,7 @@ open class NativeTest {
         assertEquals("completed", ask(screen("task", "id" to made)).obj("status").text("id"))
     }
 
-    @Test fun aBotAnswersThroughAProgramOnTheDevice() {
+    @Test fun aBotAnswersAndItsChatsAreKept() {
         tap("メニュー")
         tap("bot を追加")
         name("h6zm9r")
@@ -396,21 +384,14 @@ open class NativeTest {
         val look = ask(screen("talk", "bot" to bot)).obj("look").rows("layers")
         assertEquals("fade", look.first().text("kind"))
         assertEquals("backdrop/star", look.last().text("shape"))
-        val program = install("b3qc8w", "acp.b64")
-        val service = services().first { it.text("kind") == "agent" }
-        val local = Connection("${localAgent}b3qc8w/${program.text("hash")}", "default", provider = service.text("id"))
-        assertEquals(listOf("xn3v7k"), ask(native("acp", "values" to local.json())).strings("models"))
-        on {
-            wanted = service.text("id")
-            keep(service, local)
-            openChat(bot)
-        }
+        val still = answering("cat")
+        assertEquals(listOf("xn3v7k"), ask(native("models", "values" to still.json())).rows("models").map { it.text("id") })
+        on { openChat(bot) }
         type("message", NAMELESS)
         tap("送信")
         until { !m.talk(bot).running }
         until { ui.onAllNodesWithText(CAT).fetchSemanticsNodes().isNotEmpty() }
         assertEquals("", m.talk(bot).fault)
-        assertEquals("コンテキスト 73 / 8192 トークン", m.talk(bot).usage)
         capture("chat")
         val kept = m.talk(bot).id
         tap("新しいチャット")
@@ -425,7 +406,6 @@ open class NativeTest {
         until { !m.talk(bot).running && m.talk(bot).id !in listOf("", kept) }
         assertEquals("", m.talk(bot).fault)
         assertTrue(m.talk(bot).history.any { it.text("text") == NAMELESS })
-        ask(native("program", "command" to "remove", "name" to "b3qc8w", "path" to program.text("hash")))
     }
 
     @Test fun aPluginThatFailsLeavesTheTasksOpen() {
@@ -505,16 +485,10 @@ open class NativeTest {
     }
 
     @Test fun aKindThatIsAlwaysAllowedDoesNotAllowAnother() {
-        val program = install("w5nk8t", "echo.b64")
-        val service = services().first { it.text("kind") == "agent" }
-        val local = Connection("${localAgent}w5nk8t/${program.text("hash")}", "default", provider = service.text("id"))
+        answering("echo")
         val tasks = listOf(CAT, NAMELESS).map(::write)
         val other = change("new_bot").text("id")
-        on {
-            wanted = service.text("id")
-            keep(service, local)
-            window.go(Place("bot", base.text("mainBotId")))
-        }
+        on { window.go(Place("bot", base.text("mainBotId"))) }
         val talk = m.talk(m.base.text("mainBotId"))
         fun ask(tool: String, id: String) {
             type("message", json("tool" to tool, "args" to json("id" to id)).toString())
@@ -537,18 +511,16 @@ open class NativeTest {
         tap("拒否")
         until { talk.pending == null }
         assertTrue(m.shell.rows("bots").any { it.text("id") == other })
-        ask(native("program", "command" to "remove", "name" to "w5nk8t", "path" to program.text("hash")))
     }
 
-    private fun answering(name: String, wasm: String): Pair<JSONObject, Connection> {
-        val program = install(name, wasm)
-        val service = services().first { it.text("kind") == "agent" }
-        val local = Connection("${localAgent}$name/${program.text("hash")}", "default", provider = service.text("id"))
+    private fun answering(how: String): Connection {
+        val service = services().first { it.text("id") == "custom" }
+        val still = Connection("https://r5mt28.example/$how", "default", provider = "custom")
         on {
-            wanted = service.text("id")
-            keep(service, local)
+            wanted = "custom"
+            keep(service, still)
         }
-        return program to local
+        return still
     }
 
     private fun say(bot: String, text: String) {
@@ -582,7 +554,7 @@ open class NativeTest {
     }
 
     @Test fun aModelIsChosenForOneChatAndGoesToTheJobsOfItsBot() {
-        val (program, _) = answering("n6t3wd", "acp.b64")
+        answering("cat")
         val bot = m.base.text("mainBotId")
         on { openChat(bot) }
         say(bot, NAMELESS)
@@ -601,7 +573,6 @@ open class NativeTest {
         on { talk(bot).open(second) }
         until { m.talk(bot).id == second && m.talk(bot).history.isNotEmpty() }
         assertEquals("default", m.talk(bot).served().model)
-        ask(native("program", "command" to "remove", "name" to "n6t3wd", "path" to program.text("hash")))
     }
 
     @Test fun whatTheTerminalPrintedIsCopiedAndCleared() {
@@ -868,7 +839,7 @@ open class NativeTest {
     }
 
     @Test fun onlyTheServiceTheModelAndTheEffortAreBelowTheMessage() {
-        val (program, _) = answering("k7d3xn", "acp.b64")
+        answering("cat")
         val bot = m.base.text("mainBotId")
         on { openChat(bot) }
         ui.onNodeWithTag("service").assertIsDisplayed()
@@ -876,7 +847,6 @@ open class NativeTest {
         ui.onNodeWithTag("allow").assertDoesNotExist()
         ui.onNodeWithTag("pc").assertDoesNotExist()
         say(bot, NAMELESS)
-        ask(native("program", "command" to "remove", "name" to "k7d3xn", "path" to program.text("hash")))
     }
 
     @Test fun anAnswerIsShownWhileItIsWritten() {
@@ -911,14 +881,9 @@ open class NativeTest {
     }
 
     @Test fun aChatShowsPartsToSelect() {
-        val (program, local) = answering("c5m9tb", "acp.b64")
+        answering("cat")
         val bot = m.base.text("mainBotId")
         on { openChat(bot) }
-        on { listModels(local, true) }
-        until { m.listed(local)?.busy == false }
-        ui.onNodeWithTag("usage", true).assertDoesNotExist()
-        on { listed(local)?.usage = NAMELESS }
-        ui.onNodeWithTag("usage", true).assertIsDisplayed()
         say(bot, NAMELESS)
         ui.onAllNodesWithTag("said-bot").onFirst().performTouchInput { longClick(centerLeft + Offset(8f, 0f)) }
         tap("menu:一部を選択")
@@ -926,7 +891,6 @@ open class NativeTest {
         ui.onNode(hasText(CAT) and hasAnyAncestor(hasTestTag("selectable")), true).assertIsDisplayed()
         capture("select")
         on { layers.clear() }
-        ask(native("program", "command" to "remove", "name" to "c5m9tb", "path" to program.text("hash")))
     }
 
     @Test fun servicesAreFoundByTheirGroup() {
@@ -995,7 +959,7 @@ open class NativeTest {
             assertEquals(plan, store.read("ws7a4k"))
             assertEquals(api, store.option("ws7a4k", "openai", services))
             assertEquals("v5d4mb", store.read("plan.ws7a4k")?.token)
-            val remote = Connection("wss://rj5h92.example/r6sq5b", "default", "yx7q6k", "/vm4dy8")
+            val remote = Connection("https://rj5h92.example/r6sq5b", "default", "yx7q6k")
             store.write("st6kw7", remote)
             assertEquals(remote, store.read("st6kw7"))
             assertFalse(prefs.all.values.any { "z42jq6" in it.toString() || "v5d4mb" in it.toString() || "yx7q6k" in it.toString() })
@@ -1937,14 +1901,8 @@ open class NativeTest {
         addPc()
         on { layers.clear() }
         val bot = m.shell.rows("bots").first().text("id")
-        val program = install("d8k3rw", "shell.b64")
-        val service = services().first { it.text("kind") == "agent" }
-        val local = Connection("${localAgent}d8k3rw/${program.text("hash")}", "default", provider = service.text("id"))
-        on {
-            wanted = service.text("id")
-            keep(service, local)
-            openChat(bot)
-        }
+        val still = answering("shell")
+        on { openChat(bot) }
         val talk = m.talk(bot)
         val pc = m.remote.pcs.single().text("id")
         until { talk.pc == pc }
@@ -2009,17 +1967,58 @@ open class NativeTest {
         }
         assertEquals(CAT, m.drafts[talk.draft])
         on {
-            keep(service, local)
+            keep(services().first { it.text("id") == "custom" }, still)
             openChat(bot, talk.id)
             m.talk(bot).send(CAT)
         }
         await("pc-ask")
-        ask(native("program", "command" to "remove", "name" to "d8k3rw", "path" to program.text("hash")))
         val (path, watch) = m.path to link("watch", "chat" to m.talk(bot).id, "after" to 0).toString()
         fun going() = JSONObject(Main.call(path, watch)).optBoolean("running")
         assertTrue(going())
         ui.runOnUiThread { ui.activity.viewModelStore.clear() }
         until { !going() }
+    }
+
+    @Test fun aBotAnswersThroughAnAcpAgentOfThePc() {
+        addPc()
+        on { layers.clear() }
+        val service = services().first { it.text("kind") == "agent" }.text("id")
+        on { settings("AiModel") }
+        tap("service")
+        await("service:custom-1")
+        tap("service:$service")
+        tap("model")
+        await("model:y9fz3wqd")
+        capture("acp-models")
+        tap("model:y9fz3wqd")
+        await("effort:ultra")
+        tap("effort:ultra")
+        until { Seat(m).served().let { listOf(it.id, it.model, it.effort) } == listOf(service, "y9fz3wqd", "ultra") }
+        ui.onNodeWithTag("effort:low").assertDoesNotExist()
+        capture("acp-settings")
+        on { layers.clear() }
+        val bot = m.shell.rows("bots").first().text("id")
+        on { openChat(bot) }
+        type("message", NAMELESS)
+        tap("送信")
+        until { m.talk(bot).writing.startsWith("吾輩は猫") }
+        ui.onNode(hasText("吾輩は猫", substring = true) and hasAnyAncestor(hasTestTag("history")), true).assertIsDisplayed()
+        assertTrue(m.talk(bot).running)
+        capture("acp-writing")
+        until { !m.talk(bot).running }
+        assertEquals("", m.talk(bot).fault)
+        assertTrue(m.talk(bot).history.last().text("text").startsWith(CAT + NAMELESS))
+        capture("acp-answer")
+        type("message", CAT)
+        tap("送信")
+        until { m.talk(bot).writing.isNotEmpty() }
+        tap("停止")
+        until { !m.talk(bot).running }
+        assertEquals(CAT, m.drafts[m.talk(bot).draft])
+        stage("view")
+        tap("送信")
+        until { m.talk(bot).fault == "このスマホは閲覧のみです" }
+        stage("edit")
     }
 
     @Test fun scheduledWorkRunsWhileTheAppIsOpen() {

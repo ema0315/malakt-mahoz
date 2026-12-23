@@ -41,17 +41,8 @@ struct AiSetting: View {
                 next.token = token
                 m.keep(served.row, next)
             }).id("\(served.id).\(m.profile)")
-        default: AgentSetting(m: m, served: served).id("\(served.id).\(m.profile)")
+        default: EmptyView()
         }
-    }
-}
-
-extension Mobile {
-    func steps(_ served: Served) -> [(String, String)] {
-        if let told = told(served.own) { return told }
-        let told = listed(served.own)?.efforts ?? []
-        if !told.isEmpty { return efforts.filter { $0.0 == "default" || told.contains($0.0) } }
-        return served.row.flag("effort") ? efforts : []
     }
 }
 
@@ -61,7 +52,7 @@ private struct Depths: View {
     let served: Served
 
     var body: some View {
-        let rows = m.steps(served)
+        let rows = m.depths(served)
         Wrap(gap: s(1)) {
             ForEach(Array(rows.indices), id: \.self) { index in
                 Ticked(rows[index].1, rows[index].0 == served.effort, "effort:\(rows[index].0)") { seat.effort(rows[index].0) }
@@ -338,92 +329,5 @@ private struct KeySetting: View {
         text = ""
         editing = false
         dismissKeyboard()
-    }
-}
-
-private struct AgentSetting: View {
-    @ObservedObject var m: Mobile
-    let served: Served
-
-    private var remote: Bool { served.own.cwd != nil }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: s(2)) {
-            if served.kind == "agent" {
-                Wrap(gap: s(1)) {
-                    Ticked("端末内", !remote, "agent-local") { turn(false) }
-                    Ticked("WebSocket", remote, "agent-remote") { turn(true) }
-                }
-            }
-            if remote { AgentServer(m: m, served: served) } else { program }
-        }
-    }
-
-    private var program: some View {
-        let name = served.own.endpoint.dropFirst(localAgent.count).split(separator: "/").first.map(String.init) ?? ""
-        return Plain(name.isEmpty ? "未選択" : name, "square-terminal", tag: "agent-program", tip: "プログラム", wide: true, more: true) { rect in
-            m.run {
-                let rows = try await m.programRows()
-                if rows.isEmpty { m.programs(pick) } else { m.layers.menu(rect, choices(rows, name)) }
-            }
-        }
-    }
-
-    private func choices(_ rows: [Record], _ name: String) -> [Choice] {
-        rows.map { row in Choice(row.selfID, "", row.selfID == name) { pick(row) } } + [Choice.line, Choice("追加と削除", "settings") { m.programs(pick) }]
-    }
-
-    private func pick(_ row: Record) {
-        m.keep(served.row, Connection("\(localAgent)\(row.selfID)/\(row.text("hash"))", "default", provider: served.id))
-    }
-
-    private func turn(_ next: Bool) {
-        guard next != remote else { return }
-        let saved = (try? m.connections.option(m.profile, served.id, m.services())) ?? nil
-        if let saved, (saved.cwd != nil) == next { m.unsaved["\(served.id).\(m.profile)"] = nil } else { m.keep(served.row, Connection.make(served.row, remote: next)) }
-    }
-}
-
-private struct AgentServer: View {
-    @ObservedObject var m: Mobile
-    let served: Served
-    @State private var url: String
-    @State private var folder: String
-    @State private var token: String
-
-    init(m: Mobile, served: Served) {
-        self.m = m
-        self.served = served
-        _url = State(initialValue: served.own.endpoint)
-        _folder = State(initialValue: served.own.cwd ?? "/")
-        _token = State(initialValue: served.own.token)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: s(2)) {
-            Lined("URL") {
-                Entry(url, hint: "wss://", tip: "サーバーの URL", tag: "agent-url", small: true, kind: .URL, leave: save, done: save) { url = $0 }
-            }
-            Lined("作業フォルダ") {
-                Entry(folder, hint: "/", tip: "作業フォルダ", tag: "agent-folder", small: true, mono: true, leave: save, done: save) { folder = $0 }
-            }
-            Lined("トークン") {
-                Entry(token, hint: "任意", tip: "トークン", tag: "agent-token", small: true, secret: true, leave: save, done: save) { token = $0 }
-            }
-        }
-    }
-
-    private func save() {
-        let place = url.trimmingCharacters(in: .whitespacesAndNewlines)
-        let key = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        var next = served.own
-        if next.endpoint != place && next.token == key {
-            token = ""
-            next.token = ""
-        } else { next.token = key }
-        next.endpoint = place
-        next.cwd = folder.trimmingCharacters(in: .whitespacesAndNewlines)
-        next.model = next.model.isEmpty ? "default" : next.model
-        if next != served.own { m.keep(served.row, next) }
     }
 }

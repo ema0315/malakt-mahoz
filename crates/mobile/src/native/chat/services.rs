@@ -8,7 +8,6 @@ use std::time::Duration;
 
 pub(super) const CLAUDE: &str = "https://api.anthropic.com/v1/messages";
 const API: &str = "https://api.openai.com/v1/chat/completions";
-const LOCAL: &str = "acp://local/";
 
 fn endpoint(p: Provider) -> String {
     match p {
@@ -16,13 +15,17 @@ fn endpoint(p: Provider) -> String {
         Provider::OpenAi => API.to_owned(),
         Provider::Claude => CLAUDE.to_owned(),
         Provider::OpenCode | Provider::OpenCodeGo => p.catalog_url().unwrap_or_default().to_owned(),
-        p if p.runs_cli() => LOCAL.to_owned(),
+        p if p.runs_cli() => super::agent::PC.to_owned(),
         Provider::Compat(c) => format!("{}/chat/completions", c.base),
         _ => String::new(),
     }
 }
 
-pub(crate) fn catalog() -> Value {
+pub(in crate::native) fn listed(s: &malakt_core::Store) -> Result<Value> {
+    Ok(catalog(&super::agent::added(s)?))
+}
+
+pub(crate) fn catalog(added: &[crate::pc::Agent]) -> Value {
     let mut rows = Vec::new();
     for access in Access::ALL {
         for p in Provider::ALL.into_iter().filter(|p| p.access() == access) {
@@ -40,14 +43,11 @@ pub(crate) fn catalog() -> Value {
             rows.push(json!({"id":p.as_str(),"name":p.label(),"short":p.short_label(),"badge":access.badge(),"group":access.group(),"kind":kind,
                 "url":endpoint(p),"model":default,"models":options(Some(p),vec![]),"effort":p.supports_effort() || p.runs_cli()}));
         }
-        if access == Access::Acp {
-            for (id, name, url) in [
-                ("acp", "ACP・端末内", LOCAL),
-                ("wss", "ACP・WebSocket", "wss://"),
-            ] {
-                rows.push(json!({"id":id,"name":name,"short":name,"badge":access.badge(),"group":access.group(),"kind":id,"url":url,"model":"default","models":[],"effort":true}));
-            }
-        }
+    }
+    for agent in added {
+        let access = Access::Acp;
+        rows.push(json!({"id":agent.id,"name":agent.name,"short":agent.name,"badge":access.badge(),"group":access.group(),"kind":"agent",
+            "url":super::agent::PC,"model":"default","models":[],"effort":true}));
     }
     for (id, name) in [
         ("custom", "OpenAI 互換"),
@@ -227,6 +227,10 @@ fn list(v: &Values, get_plan: &crate::account::GetFn) -> Result<Value> {
 }
 
 pub(in crate::native) fn models(v: &Values) -> Result<Value> {
+    #[cfg(feature = "stage")]
+    if let Some(models) = crate::stage::models(v) {
+        return models;
+    }
     list(v, &|url, headers| get(url, headers, reply::describe_plan))
 }
 
@@ -413,7 +417,7 @@ mod tests {
 
     #[test]
     fn each_service_is_listed_with_its_address_and_kind_and_a_local_server_gets_its_api_path() {
-        let rows = catalog();
+        let rows = catalog(&[]);
         let row = |id: &str| {
             rows.as_array()
                 .unwrap()
@@ -425,7 +429,7 @@ mod tests {
         assert_eq!(row(Provider::Claude.as_str())["url"], CLAUDE);
         assert_eq!(row(Provider::Local.as_str())["kind"], "local");
         let agent = Provider::ALL.into_iter().find(|p| p.runs_cli()).unwrap();
-        assert_eq!(row(agent.as_str())["url"], LOCAL);
+        assert_eq!(row(agent.as_str())["url"], super::super::agent::PC);
         let host = "https://q7xk2mvp.example";
         assert_eq!(base("local", host).unwrap(), format!("{host}/v1"));
         assert_eq!(base("custom", host).unwrap(), host);

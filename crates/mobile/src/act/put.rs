@@ -83,7 +83,6 @@ fn routine(s: &mut Store, id: &str, key: &str, value: Value) -> Result<()> {
         "rule" => patch.rule = Some(read::<Rule>(value)?),
         "prompt" => patch.prompt = Some(read(value)?),
         "enabled" => patch.enabled = Some(read(value)?),
-        "acpAgent" => return native::set_agent(s, "routine", id, &read::<String>(value)?),
         _ => return Err(invalid("項目を確認してください")),
     }
     s.update_routine(id, &patch, &view::now())?;
@@ -293,7 +292,6 @@ fn bot(s: &mut Store, id: &str, key: &str, value: Value) -> Result<()> {
             let key = native::bot_model(id);
             return s.set_setting(&key, (!model.is_empty()).then_some(model));
         }
-        "acpAgent" => return native::set_agent(s, "bot", id, &read::<String>(value)?),
         _ => return Err(invalid("項目を確認してください")),
     }
     s.update_ai_bot(id, &patch)?;

@@ -97,7 +97,7 @@
       {"id": "AiKey", "name": "API キー", "look": "key", "words": "AI キー 鍵"},
       {"id": "AiModel", "name": "モデル", "look": "model"},
       {"id": "AiEffort", "name": "考える深さ", "look": "effort", "words": "AI 考える"},
-      {"id": "AiAgentShell", "name": "シェル", "look": "agent", "words": "AI ACP エージェント シェル ターミナル プロファイル WSL PowerShell", "note": "ACP エージェントを起動するシェル", "phone": "接続先", "phoneNote": ""},
+      {"id": "AiAgentShell", "name": "シェル", "look": "agent", "words": "AI ACP エージェント シェル ターミナル プロファイル WSL PowerShell", "note": "ACP エージェントを起動するシェル", "phoneHidden": true},
       {"id": "AiCoordinator", "name": "振り分けのモデル", "look": "coordinator", "note": "考え中に送ったメッセージを、続きか並列かに振り分ける"}
     ]},
     {"id": "AiBehavior", "name": "動作", "icon": "bot", "rows": [

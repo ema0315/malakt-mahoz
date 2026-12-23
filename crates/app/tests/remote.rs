@@ -640,16 +640,17 @@ impl Bot {
     }
 
     fn guest(cx: &mut TestAppContext, keys: &Keys, code: &Code, app: &str) -> Guest {
-        let open = || {
-            Guest::open(
-                keys,
-                &code.host,
-                code.port,
-                &code.addresses,
-                &[],
-                |_: Said| {},
-            )
-        };
+        Self::hearing(cx, keys, code, app, |_| {})
+    }
+
+    fn hearing(
+        cx: &mut TestAppContext,
+        keys: &Keys,
+        code: &Code,
+        app: &str,
+        hear: impl Fn(Said) + Send + Sync + 'static,
+    ) -> Guest {
+        let open = move || Guest::open(keys, &code.host, code.port, &code.addresses, &[], hear);
         during(cx, || {
             let guest = open().unwrap();
             guest
@@ -834,6 +835,91 @@ fn a_stopped_terminal_command_is_not_entered(cx: &mut TestAppContext) {
     let sent = sent.as_str().unwrap();
     assert!(sent.contains("h-4"), "{sent}");
     assert!(!sent.contains("b-3"), "{sent}");
+}
+
+fn agent(call: &str, provider: malakt_ai::Provider, more: Value) -> Value {
+    let mut ask = json!({"do": "agent", "call": call, "agent": provider.as_str()});
+    let more = more.as_object().unwrap().clone();
+    ask.as_object_mut().unwrap().extend(more);
+    ask
+}
+
+#[gpui_kit::test]
+fn a_phone_uses_the_acp_agents_of_the_pc(cx: &mut TestAppContext) {
+    let _one = alone();
+    start(cx);
+    turn_on(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let provider = add_acp_agent(cx, dir.path());
+    let mut bot = Bot::joined(cx);
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let told = heard.clone();
+    bot.guest = Bot::hearing(cx, &bot.keys, &bot.code, "a1", move |said| {
+        if let Said::Event(event) = said {
+            if event["event"] == "agent" {
+                told.lock().unwrap().push(event);
+            }
+        }
+    });
+    let hello = json!({"do": "hello", "app": "a1", "lock": true});
+    let hello = during(cx, || bot.guest.ask(hello, WAIT).unwrap());
+    assert_eq!(
+        hello["agents"],
+        json!([{"id": provider.as_str(), "name": "k3vn8rtc"}])
+    );
+    let listed = agent("c1", provider, json!({"model": "y9fz3wqd"}));
+    let listed = during(cx, || bot.guest.ask(listed, WAIT).unwrap());
+    assert_eq!(listed["current"], "default");
+    assert_eq!(listed["models"][0]["id"], "default");
+    let chosen = json!({"id": "y9fz3wqd", "name": "Y9fz", "efforts": ["high", "ultra"]});
+    assert_eq!(listed["models"][1], chosen);
+    let ask = json!({"model": "y9fz3wqd", "effort": "ultra", "prompt": "吾輩は猫である"});
+    let ask = agent("c2", provider, ask);
+    let answer = during(cx, || bot.guest.ask(ask, WAIT).unwrap());
+    assert_eq!(answer, json!({"text": "名前はまだ無い。"}));
+    let first = json!({"event": "agent", "call": "c2", "text": "名前は"});
+    assert_eq!(heard.lock().unwrap()[0], first);
+    let set = [("model", "y9fz3wqd"), ("effort", "ultra")];
+    let set = set.map(|(id, value)| (id.to_owned(), value.to_owned()));
+    assert_eq!(set_in_the_last_acp_session(dir.path()), set);
+    let id = phones(cx)[0].id.clone();
+    with(cx, |remote, cx| remote.can_edit(&id, false, cx));
+    let ask = agent("c3", provider, json!({"prompt": "吾輩は猫である"}));
+    let refused = during(cx, || bot.guest.ask(ask, WAIT));
+    assert_eq!(refused.unwrap_err().to_string(), "このスマホは閲覧のみです");
+}
+
+#[gpui_kit::test]
+fn an_agent_stopped_from_the_phone_ends_on_the_pc(cx: &mut TestAppContext) {
+    let _one = alone();
+    start(cx);
+    turn_on(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("w8dk3r");
+    let ready = dir.path().join("n4rj9w");
+    let command = format!(
+        "sh -c 'test -e {} || exit 1; echo $$ > {}; exec sleep 600'",
+        ready.display(),
+        path.display()
+    );
+    let provider = add_agent_command(cx, &command);
+    std::fs::write(&ready, "").unwrap();
+    let bot = Bot::joined(cx);
+    let ask = agent("c1", provider, json!({"prompt": "吾輩は猫である"}));
+    let answer = bot.guest.send(ask).unwrap();
+    let mut pid = String::new();
+    until(cx, "エージェントが始まる", |_| {
+        let read = std::fs::read_to_string(&path).unwrap_or_default();
+        pid = read.trim().to_owned();
+        !pid.is_empty()
+    });
+    during(cx, || {
+        bot.guest
+            .ask(json!({"do": "stop", "call": "c1"}), WAIT)
+            .unwrap()
+    });
+    until(cx, "エージェントが終わる", |_| !runs(&pid));
+    assert!(said(cx, "返事が来る", &answer).is_err());
 }
 
 #[gpui_kit::test]
@@ -1246,6 +1332,31 @@ fn start_with_bot(cx: &mut TestAppContext) -> (tempfile::TempDir, String, Arc<Mu
 
 fn ended(text: &str) -> Value {
     json!({"stop_reason": "end_turn", "content": [{"type": "text", "text": text}]})
+}
+
+#[gpui_kit::test]
+fn a_message_from_the_phone_is_answered_by_the_acp_agent_of_the_pc(cx: &mut TestAppContext) {
+    let _one = alone();
+    let (_dir, bot, said) = start_with_bot(cx);
+    turn_on(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let provider = add_acp_agent(cx, dir.path());
+    let phone = Synced::joined(cx);
+    let chat = malakt_core::new_id();
+    let service = mind(&bot, "", json!({"service": provider.as_str()}));
+    let shown = phone.ask(cx, service).unwrap();
+    assert_eq!(shown["service"]["name"], "k3vn8rtc");
+    let model = mind(&bot, "", json!({"model": "y9fz3wqd"}));
+    phone.ask(cx, model).unwrap();
+    let ask = json!({"op": "native", "action": "ask",
+        "original": {"id": chat, "bot": bot}, "values": {"message": "吾輩は猫である"}});
+    phone.ask(cx, ask).unwrap();
+    let talk = json!({"op": "screen", "view": "talk", "bot": bot, "id": chat});
+    let shown = phone.ask(cx, talk).unwrap();
+    assert!(shown.to_string().contains("名前はまだ無い。"));
+    let set = set_in_the_last_acp_session(dir.path());
+    assert!(set.contains(&("model".into(), "y9fz3wqd".into())));
+    assert!(said.lock().unwrap().is_empty());
 }
 
 #[gpui_kit::test]
@@ -2573,6 +2684,10 @@ fn the_shells_and_the_server_of_the_pc_are_chosen_from_the_phone(cx: &mut TestAp
     assert_eq!(setting(&phone, cx, "AiShell")["value"], "r8");
     change(&phone, cx, "AiShell", "").unwrap();
     assert_eq!(terms(cx, |t| t.ai_profile.clone()), None);
+    choose_service(&phone, cx, "acp-claude");
+    assert_eq!(setting(&phone, cx, "AiAgentShell")["value"], "");
+    change(&phone, cx, "AiAgentShell", "r8").unwrap();
+    assert_eq!(setting(&phone, cx, "AiAgentShell")["value"], "r8");
     choose_service(&phone, cx, "local");
     change(&phone, cx, "AiServer", "http://w8r3kd.example:1234").unwrap();
     let url = cx.update(|cx| malakt_mahoz::ai::shared(cx).read(cx).local_url.clone());

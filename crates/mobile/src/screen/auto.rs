@@ -162,7 +162,6 @@ fn routine(ctx: &Ctx<'_>, r: &Routine) -> Result<Value> {
     );
     picker["face"] = json!(bot.map(|b| ctx.bot_face(b)));
     let mut fields = vec![picker];
-    fields.extend(agent(ctx, &put, "routine")?);
     fields.push(when(&put, &r.rule, r.enabled.then_some(r.next_at.as_str())));
     fields.push(put.area("prompt", "指示", &r.prompt, ""));
     Ok(json!({
@@ -171,34 +170,6 @@ fn routine(ctx: &Ctx<'_>, r: &Routine) -> Result<Value> {
         "bot":r.bot_id,"run":!r.prompt.trim().is_empty(),
         "state":state(&put, r.enabled),"fields":fields
     }))
-}
-
-pub fn agent(ctx: &Ctx<'_>, put: &Put<'_>, scope: &str) -> Result<Option<Value>> {
-    let (selected, choices) = crate::native::agents(ctx.s, scope, put.id)?;
-    if choices.is_empty() {
-        return Ok(None);
-    }
-    let text = |v: &Value| v["name"].as_str().unwrap_or_default().to_owned();
-    let shown = choices
-        .iter()
-        .find(|c| c["id"] == selected)
-        .map(text)
-        .unwrap_or_default();
-    let items = choices
-        .iter()
-        .map(|c| {
-            item(text(c))
-                .checked(c["id"] == selected)
-                .act(put.act("acpAgent", c["id"].clone()))
-        })
-        .collect();
-    Ok(Some(menu(
-        "acpAgent",
-        "ACP エージェント",
-        "terminal",
-        shown,
-        items,
-    )))
 }
 
 fn offset(

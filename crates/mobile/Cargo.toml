@@ -31,9 +31,6 @@ httparse = "1"
 if-addrs = "0.14"
 anyhow = "1"
 ureq = { version = "3", features = ["json"] }
-tungstenite = "0.28"
-webpki-roots = "1"
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 base64 = "0.22"
 polling = { version = "3", optional = true }
 
@@ -47,6 +44,7 @@ jni = "0.21"
 wat = "1"
 tempfile = "3"
 p12-keystore = "0.4.2"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

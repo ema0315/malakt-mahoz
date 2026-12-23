@@ -13,6 +13,7 @@ pub(crate) struct Front {
     pub removed: AtomicBool,
     pub hold: AtomicBool,
     pub ran: Mutex<Vec<Value>>,
+    pub says: Mutex<Option<String>>,
     pub stops: Mutex<Vec<Value>>,
     pub views: Arc<Mutex<Vec<Value>>>,
 }
@@ -29,7 +30,8 @@ impl Desk for Front {
 
     fn asked(&self, line: &Line, ask: Value) {
         let answer = match ask["do"].as_str() {
-            Some("hello") => json!({"terminals": [{"id": 7}], "shells": []}),
+            Some("hello") => json!({"terminals": [{"id": 7}], "shells": [],
+                "agents": [{"id": "custom-1", "name": "k3vn8rtc"}]}),
             Some("tool") => {
                 self.ran.lock().unwrap().push(ask.clone());
                 if self.hold.load(Ordering::SeqCst) {
@@ -38,6 +40,21 @@ impl Desk for Front {
                 match ask["name"].as_str() {
                     Some("run_shell") => json!({"code": 0, "output": "名前はまだ無い。"}),
                     _ => json!("{\"id\":4}"),
+                }
+            }
+            Some("agent") => {
+                self.ran.lock().unwrap().push(ask.clone());
+                if self.hold.load(Ordering::SeqCst) {
+                    line.say(&json!({"event": "agent", "call": ask["call"], "text": "吾輩は"}));
+                    return;
+                }
+                let model = json!({"id": "y9fz3wqd", "name": "Y9fz", "efforts": ["ultra"]});
+                match ask["prompt"].is_null() {
+                    true => json!({"models": [model], "current": "y9fz3wqd", "efforts": ["ultra"]}),
+                    false => {
+                        let says = self.says.lock().unwrap().clone();
+                        json!({"text": says.unwrap_or_else(|| "名前はまだ無い。".into())})
+                    }
                 }
             }
             Some("stop") => {

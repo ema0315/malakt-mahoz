@@ -521,7 +521,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
             if (command in setOf("routine", "daily")) values.put("bots", ownChoices().toString())
             values.put("id", id)
             if (command == "icon" && !values.has("endpoint")) return false
-            if (command == "routine") values.put("pcSecret", pcSecret())
+            if (command in setOf("watch", "routine", "icon", "daily")) values.put("pcSecret", pcSecret())
             if (command == "watch" && !mirrored) github.values(target).ifEmpty { error("GitHub に接続していません") }.forEach { (name, value) -> values.put(name, value) }
             val result = send(native("job", "command" to command, "values" to values), target)
             if (locked || profile != target) return false
@@ -555,7 +555,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
             try {
                 val served = Seat(this@Mobile).served()
                 val connection = served.config ?: error("${served.name} の接続を設定してください")
-                val result = send(native("arrange", "id" to id, "comment" to comment, "values" to connection.json()), target)
+                val result = send(native("arrange", "id" to id, "comment" to comment, "values" to connection.json().with("pcSecret" to pcSecret())), target)
                 arranging.remove(id)
                 if (target == profile && !locked) {
                     if (result.optBoolean("changed")) say(result.text("bot") + "がタスクを更新しました")

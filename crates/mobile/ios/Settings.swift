@@ -6,7 +6,7 @@ var CONTROL: CGFloat { u(220) }
 private var PAGES: CGFloat { u(760) }
 private let unnamed: Set<String> = ["themes", "layouts", "people", "keys", "plugins"]
 private let broad: Set<String> = [
-    "bots", "service", "custom", "server", "model", "agent", "rule", "routine", "schedule", "catch", "caught",
+    "bots", "service", "custom", "server", "model", "rule", "routine", "schedule", "catch", "caught",
     "keyless", "http", "devices", "calendar", "reminders", "caldav", "area", "pattern",
 ]
 private let gathered: Set<String> = ["AlertTimed", "AlertDate"]
@@ -36,9 +36,8 @@ extension Mobile {
         case "server": return kind == "local"
         case "plan": return kind == "plan"
         case "key": return ["api", "custom", "local"].contains(kind)
-        case "agent": return agents.contains(kind)
-        case "effort": return served.row.flag("effort") || listed(served.own)?.efforts.isEmpty == false
-        case "coordinator": return !agents.contains(kind)
+        case "effort": return !depths(served).isEmpty
+        case "coordinator": return kind != "agent"
         default: break
         }
         switch row.selfID {
@@ -704,7 +703,7 @@ private struct Editors: View {
 
     var body: some View {
         switch row.text("look") {
-        case "service", "custom", "server", "plan", "key", "model", "effort", "coordinator", "agent": AiSetting(m: m, seat: seat, row: row)
+        case "service", "custom", "server", "plan", "key", "model", "effort", "coordinator": AiSetting(m: m, seat: seat, row: row)
         case "github", "watch": OnlineSetting(m: m, row: row)
         case "account": AccountSetting(m: m, row: row)
         case "caught": Caught(m: m)

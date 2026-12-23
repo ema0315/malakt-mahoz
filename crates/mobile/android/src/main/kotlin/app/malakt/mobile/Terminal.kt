@@ -1,8 +1,5 @@
 package app.malakt.mobile
 
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -52,7 +49,6 @@ import androidx.compose.ui.unit.dp
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import org.json.JSONObject
 
 internal val PAPER = hex("0f1115")
 internal val INK = hex("d4d7dd")
@@ -460,66 +456,5 @@ private fun ConsoleView(m: Mobile, pane: Console, lowest: Boolean, modifier: Mod
                 ) { pane.run(m, pane.input.text) }
             }
         }
-    }
-}
-
-suspend fun Mobile.programRows() = send(native("program", "command" to "list", "name" to "", "path" to "")).rows("items")
-
-fun Mobile.programs(pick: (JSONObject) -> Unit) = layers.dialog("ACP エージェント") { layer -> Programs(this@programs, layer, pick) }
-
-@Composable
-private fun Programs(m: Mobile, layer: Layer, pick: (JSONObject) -> Unit) {
-    val scope = rememberCoroutineScope()
-    var rows by remember { mutableStateOf<List<JSONObject>?>(null) }
-    var name by remember { mutableStateOf("") }
-    var fault by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    fun work(block: suspend () -> Unit) {
-        if (busy) return
-        busy = true
-        fault = ""
-        scope.launch {
-            try { block() }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (failure: Exception) { fault = failure.message ?: "変更できませんでした" }
-            finally { busy = false }
-        }
-    }
-    suspend fun change(command: String, name: String, path: String) = m.send(native("program", "command" to command, "name" to name, "path" to path)).rows("items")
-    val add = rememberLauncherForActivityResult(OpenDocument()) { uri: Uri? ->
-        if (uri != null) work {
-            rows = m.staged(uri) { file -> change("install", name, file.absolutePath) }
-            name = ""
-        }
-    }
-    LaunchedEffect(Unit) { work { rows = m.programRows() } }
-    Stack(Modifier.fillMaxWidth(), s(3)) {
-        rows?.let { shown ->
-            if (shown.isEmpty()) Quiet("外部コマンドはありません", size = Size.SM)
-            Stack(Modifier.fillMaxWidth(), s(.5f)) {
-                for (row in shown) key(row.text("id")) {
-                    val id = row.text("id")
-                    Line(Modifier.fillMaxWidth(), s(1)) {
-                        Line(
-                            Modifier.weight(1f).press("program:$id", id, corner = Round.md) {
-                                pick(row)
-                                m.layers.close(layer)
-                            }.padding(s(2)),
-                        ) {
-                            Icon("package", size = rem(.875f), tint = C.mutedText)
-                            Txt(id, mono = true, lines = 1)
-                        }
-                        Btn(icon = "trash", fill = Fill.Ghost, size = Big.S, tip = "$id を削除", tag = "program-remove:$id") {
-                            m.layers.confirm("外部コマンドを削除", "「$id」を削除します。元に戻せません。", "削除する") { work { rows = change("remove", id, row.text("hash")) } }
-                        }
-                    }
-                }
-            }
-        }
-        Line(Modifier.fillMaxWidth()) {
-            Entry(name, { name = it }, Modifier.weight(1f), "名前", tag = "program-name", mono = true, kind = KeyboardType.Ascii)
-            Btn("Wasm を追加", "package-plus", tag = "program-add", enabled = name.isNotEmpty(), busy = busy) { add.launch(arrayOf("*/*")) }
-        }
-        if (fault.isNotEmpty()) Txt(fault, Modifier.testTag("fault"), color = C.danger)
     }
 }

@@ -194,7 +194,7 @@ enum Lane {
     Own,
 }
 
-const SLOW: [&str; 17] = [
+const SLOW: [&str; 16] = [
     "answer",
     "account",
     "acp",
@@ -209,7 +209,6 @@ const SLOW: [&str; 17] = [
     "models",
     "pc",
     "plugin",
-    "program",
     "review_proposal",
     "shell",
 ];
@@ -293,7 +292,7 @@ mod ios {
 }
 
 pub fn ai_services() -> Value {
-    native::chat::services::catalog()
+    native::chat::services::catalog(&[])
 }
 
 pub fn settings_catalog() -> Value {

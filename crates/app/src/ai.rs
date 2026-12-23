@@ -14399,7 +14399,7 @@ fn fetch_catalog(config: &AiConfig, url: &str) -> Result<Vec<CatalogModel>, Stri
     provider::parse_catalog(&value)
 }
 
-fn acp_dir() -> Result<std::path::PathBuf, String> {
+pub(crate) fn acp_dir() -> Result<std::path::PathBuf, String> {
     let dir = std::env::temp_dir().join("malakt-mahoz-acp");
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("{} を作れませんでした: {e}", dir.display()))?;

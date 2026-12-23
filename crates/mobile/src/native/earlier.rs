@@ -12,8 +12,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{
-    automation, bot_daily, bot_model, form, invalid, optional, save, save_settings, set_agent,
-    settings_form, Form, Kind, Values,
+    automation, bot_daily, bot_model, form, invalid, optional, save, save_settings, settings_form,
+    Form, Kind, Values,
 };
 
 #[derive(Deserialize)]
@@ -232,9 +232,6 @@ fn bot(s: &mut Store, id: Option<&str>, v: &Values) -> Result<String> {
     if let Some(daily) = v.get("daily") {
         s.set_setting(&bot_daily(&id), flag(daily)?.then_some("1"))?;
     }
-    if let Some(agent) = v.get("acpAgent") {
-        set_agent(s, "bot", &id, agent)?;
-    }
     Ok(id)
 }
 
@@ -295,9 +292,6 @@ fn auto(s: &mut Store, kind: &str, id: Option<&str>, v: &Values) -> Result<Strin
                 enabled,
             };
             s.update_routine(&id, &patch, &now)?;
-            if let Some(agent) = v.get("acpAgent") {
-                set_agent(s, "routine", &id, agent)?;
-            }
         }
         "schedule" => {
             let before = s.schedule(&id)?;

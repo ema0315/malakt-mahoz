@@ -47,7 +47,9 @@ func linked(_ what: String, _ entries: [String: Any?] = [:]) -> Record { json(en
         while m.awake {
             let news = try await m.hear(linked("wait", ["id": pc, "after": seen, "terminal": terminal, "shown": seen]))
             seen = news.int("revision")
+            let opened = !ready && news.text("state") == "open"
             take(news)
+            if opened { await m.remote.load() }
             if state == "closed" { return }
             if let screen = news.maybe("screen") { draw(screen) }
         }
@@ -129,7 +131,9 @@ func linked(_ what: String, _ entries: [String: Any?] = [:]) -> Record { json(en
         let target = m.profile
         do {
             let rows = try await m.send(pcAction("list"), target).rows("pcs")
-            if target == m.profile, !m.locked, line(rows) != line(pcs) { pcs = rows }
+            guard target == m.profile, !m.locked, line(rows) != line(pcs) else { return }
+            pcs = rows
+            try await m.loadJobs()
         } catch { if !(error is CancellationError), target == m.profile { m.fail(error.localizedDescription) } }
     }
 
@@ -180,7 +184,7 @@ func linked(_ what: String, _ entries: [String: Any?] = [:]) -> Record { json(en
 }
 
 extension View {
-    func loadsPcs(_ m: Mobile) -> some View { task(id: "\(m.profile).\(m.stamp)") { await m.remote.load() } }
+    func loadsPcs(_ m: Mobile, when on: Bool = true) -> some View { task(id: "\(m.profile).\(m.stamp)") { if on { await m.remote.load() } } }
 }
 
 struct Pcs<Label: View>: View {

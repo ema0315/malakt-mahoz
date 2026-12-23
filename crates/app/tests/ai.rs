@@ -4033,12 +4033,51 @@ fn the_chat_comes_back_after_a_restart(cx: &mut TestAppContext) {
     assert!(visible(cx, window, "ai-chats-empty"));
 }
 
+struct AgentPc;
+
+impl malakt_mobile::link::host::Desk for AgentPc {
+    fn device(&self, _: &malakt_mobile::link::Key) -> Option<String> {
+        Some("h3n07f".into())
+    }
+
+    fn joining(&self, _: malakt_mobile::link::host::Joining) {}
+
+    fn opened(&self, _: &malakt_mobile::link::host::Line) {}
+
+    fn asked(&self, line: &malakt_mobile::link::host::Line, ask: Value) {
+        let answer = match ask["do"].as_str() {
+            Some("agent") => json!({"text": "吾輩は猫である。"}),
+            _ => Value::Null,
+        };
+        line.answer(&ask, Ok(answer));
+    }
+
+    fn closed(&self, _: &malakt_mobile::link::host::Line) {}
+
+    fn changed(&self) {}
+}
+
+fn agent_pc() -> (malakt_mobile::link::host::Host, Value) {
+    use malakt_mobile::link::{host, key_text, Keys};
+    let here = || vec![std::net::IpAddr::from([127, 0, 0, 1])];
+    let keys = Keys::generate().unwrap();
+    let port = host::free_port(host::port_for("dg2v5u"), here).unwrap();
+    let row = json!({"id": key_text(&keys.public), "name": "dg2v5u", "port": port,
+        "addresses": here(), "added": 1});
+    let config = host::Config {
+        keys,
+        name: "dg2v5u".into(),
+        port,
+    };
+    let pc = host::Host::start(config, here, Arc::new(AgentPc)).unwrap();
+    (pc, row)
+}
+
 #[gpui_kit::test]
 fn a_chat_goes_on_between_the_desktop_and_the_phone(
     a: &mut TestAppContext,
     b: &mut TestAppContext,
 ) {
-    use base64::Engine;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("data.sqlite3");
     let phone = |request: Value| -> Value {
@@ -4062,22 +4101,18 @@ fn a_chat_goes_on_between_the_desktop_and_the_phone(
     };
 
     let world = start_keyed(a, Store::open(&path).unwrap(), "k");
-    let agent = dir.path().join("dg2v5u.wasm");
-    let module = include_str!("../../mobile/tests/fixtures/acp.b64").trim();
-    let module = base64::engine::general_purpose::STANDARD
-        .decode(module)
+    let (_pc, row) = agent_pc();
+    let mut store = Store::open(&path).unwrap();
+    store
+        .set_setting("mobile.pcs", Some(&json!([row]).to_string()))
         .unwrap();
-    std::fs::write(&agent, module).unwrap();
-    let installed = phone(json!({
-        "op": "native", "action": "program", "command": "install",
-        "name": "dg2v5u", "path": agent,
-    }));
-    let hash = installed["items"][0]["hash"].as_str().unwrap();
-    let endpoint = format!("acp://local/dg2v5u/{hash}");
+    let secret = malakt_mobile::link::Keys::generate().unwrap().text();
     let ask = |bot: &Value, id: &Value, message: &str| {
         let chat = talk(bot, id);
         let mut values = chat["values"].clone();
-        values["endpoint"] = json!(endpoint);
+        values["provider"] = json!("claude-code");
+        values["endpoint"] = json!("acp://pc");
+        values["pcSecret"] = json!(secret);
         values["model"] = json!("default");
         values["message"] = json!(message);
         phone(json!({"op": "native", "action": "ask", "original": chat, "values": values}))
