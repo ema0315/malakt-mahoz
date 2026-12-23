@@ -350,6 +350,15 @@ struct ShortcutCommand {
         if let kept { index = kept } else { add(Far(m, pc, terminal, name: name)) }
     }
 
+    func hand(_ line: String, _ text: String) {
+        if !(pane is Console) {
+            if let kept = panes.firstIndex(where: { $0 is Console }) { index = kept } else { add(Console()) }
+        }
+        guard let console = pane as? Console else { return }
+        console.given = text
+        console.fill(line)
+    }
+
     func stopPrograms() {
         for case let pane as Console in panes { pane.program?.stopped = true }
     }
@@ -461,21 +470,18 @@ private struct Consoles: View {
     }
 
     private func choices(_ pane: Console) -> [Choice] {
-        let jobs = m.base.obj("jobs")
         let bots = m.shell.rows("bots")
-        let drafts = bots.filter { !m.drafts[Talk.draftKey($0.selfID, "")].isEmpty }
+        let key = { (bot: Record) in m.talks["\(window.key).\(bot.selfID)"]?.draft ?? Talk.draftKey(bot.selfID, "") }
+        let drafts = bots.filter { !m.drafts[key($0)].isEmpty }
         var made = [
             Choice("コマンド", "terminal", menu: ["help", "tasks", "spaces", "people", "files", "usage", "tools"].map { line in Choice(line, "") { pane.run(m, line) } }),
         ]
-        if !jobs.text("shell").isEmpty { made.append(Choice("AI のコマンド", "sparkles") { pane.fill(jobs.text("shell")) }) }
-        if !jobs.text("usage").isEmpty { made.append(Choice("使用量のコマンド", "gauge") { pane.fill(jobs.text("usage")) }) }
         made.append(Choice("ショートカット", "zap") { pane.fill("shortcut ") })
         made.append(Choice("GitHub", "github") { pane.fill("gh ") })
-        made.append(Choice("対話実行", "terminal") { m.programs("対話実行") { pane.fill("tui \($0.selfID) ") } })
-        made.append(Choice("外部コマンド", "package") { m.programs("外部コマンド") { pane.fill("run \($0.selfID) ") } })
+        made += m.commands { pane.fill($0) }
         if !drafts.isEmpty {
             made.append(Choice("下書きを入力に渡す", "file-input", menu: drafts.map { bot in
-                Choice(bot.text("name"), "", face: bot) { pane.given = m.drafts[Talk.draftKey(bot.selfID, "")] }
+                Choice(bot.text("name"), "", face: bot) { pane.given = m.drafts[key(bot)] }
             }))
         }
         made += [Choice.line, Choice("完了チケット", "ticket-check") { m.ticket() }]
@@ -490,9 +496,19 @@ private struct Consoles: View {
     }
 
     private func quote(_ text: String, _ bot: String) {
-        let key = Talk.draftKey(bot, "")
-        m.drafts[key] = [m.drafts[key], "引用（ターミナル）\n```\n\(text)\n```"].filter { !$0.isEmpty }.joined(separator: "\n") + "\n"
-        window.go(Place("bot", bot))
+        m.quote(bot, "引用（ターミナル）\n```\n\(text)\n```")
+    }
+}
+
+extension Mobile {
+    func commands(_ fill: @escaping (String) -> Void) -> [Choice] {
+        let jobs = base.obj("jobs")
+        var made: [Choice] = []
+        if !jobs.text("shell").isEmpty { made.append(Choice("AI のコマンド", "sparkles") { fill(jobs.text("shell")) }) }
+        if !jobs.text("usage").isEmpty { made.append(Choice("使用量のコマンド", "gauge") { fill(jobs.text("usage")) }) }
+        made.append(Choice("対話実行", "terminal") { [self] in programs("対話実行") { fill("tui \($0.selfID) ") } })
+        made.append(Choice("外部コマンド", "package") { [self] in programs("外部コマンド") { fill("run \($0.selfID) ") } })
+        return made
     }
 }
 

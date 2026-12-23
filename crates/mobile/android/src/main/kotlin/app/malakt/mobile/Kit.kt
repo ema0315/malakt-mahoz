@@ -653,7 +653,7 @@ fun NavLink(
     hold: (() -> Unit)? = null,
     run: () -> Unit,
 ) = Row(
-    modifier.fillMaxWidth().press(tag, base = if (on) C.accent else Color.Transparent, active = C.sidebarAccent, corner = Round.md, hold = hold, run = run)
+    modifier.fillMaxWidth().semantics { selected = on }.press(tag, base = if (on) C.accent else Color.Transparent, active = C.sidebarAccent, corner = Round.md, hold = hold, run = run)
         .padding(horizontal = s(3), vertical = s(2)),
     Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
 ) {

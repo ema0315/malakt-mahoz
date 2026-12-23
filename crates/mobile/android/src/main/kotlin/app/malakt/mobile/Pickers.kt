@@ -552,6 +552,51 @@ fun Mobile.notices() = layers.dialog("通知", bare = true) { layer ->
     if (notices.optInt("unread") > 0) Box(Modifier.padding(horizontal = s(4))) { Foot { Btn("すべて既読にする", size = Big.S) { m.act("read_notices") } } }
 }
 
+fun Mobile.unfinished() = layers.dialog("書きかけ", bare = true) { layer ->
+    val m = this@unfinished
+    val left = m.drafts.left.toList()
+    var shown by remember { mutableStateOf(emptyList<JSONObject>()) }
+    LaunchedEffect(left) {
+        if (left.isEmpty()) return@LaunchedEffect layers.close(layer)
+        try { shown = m.read(native("earlier", "drafts" to left)).rows("drafts") } catch (failure: Exception) { m.fail(failure.message.orEmpty()) }
+    }
+    val scroll = rememberScrollState()
+    Column(
+        Modifier.weight(1f, false).heightIn(max = u(520)).fadingBar(scroll).verticalScroll(scroll).padding(horizontal = s(4)),
+        Arrangement.spacedBy(s(3)),
+    ) {
+        left.zip(shown).forEachIndexed { index, (draft, about) ->
+            Card {
+                Txt(about.text("title"), lines = 1)
+                for (row in about.rows("rows")) Stack(gap = s(.5f)) {
+                    FieldLabel(row.text("name"))
+                    Txt(row.text("text"))
+                }
+                Line {
+                    Push()
+                    Btn("破棄", size = Big.S, tag = "draft-drop:$index") { m.attempt { m.drafts.drop(draft) } }
+                    Btn("続ける", fill = Fill.Primary, size = Big.S, tag = "draft-go:$index") {
+                        m.run {
+                            val made = m.send(native("resume", "draft" to draft))
+                            m.drafts.drop(draft)
+                            m.load()
+                            val id = made.text("id")
+                            layers.close(layer)
+                            when (made.text("kind")) {
+                                "task" -> { m.window.menu = false; m.window.task = id }
+                                "workspace" -> m.window.go(Place("list", id))
+                                "bot" -> m.window.go(Place("bot", id))
+                                "artifact" -> m.window.go(Place("artifact", id))
+                                else -> m.say("「${about.text("title")}」を保存しました。")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 fun Mobile.history(id: String) = layers.dialog("変更履歴", u(600), bare = true) {
     val history = view(this@history, screen("history", "id" to id)) ?: return@dialog
     val rows = history.rows("rows")

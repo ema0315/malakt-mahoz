@@ -271,15 +271,7 @@ private struct KeySetting: View {
     }
 
     private func remove() {
-        if served.kind == "api" {
-            let id = served.id
-            m.forget(served.row)
-            m.wanted = id
-            return
-        }
-        var next = served.own
-        next.token = ""
-        m.keep(served.row, next)
+        m.dropKey(served)
     }
 }
 

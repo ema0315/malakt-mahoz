@@ -77,7 +77,7 @@ extension Mobile {
     }
 
     func back(revealMenu: Bool = false) {
-        if layers.back() { return }
+        if layers.back() || locked { return }
         if window.menu { window.menu = false }
         else if !window.task.isEmpty { window.task = "" }
         else if !window.move(true) && revealMenu { window.menu = true }
@@ -89,6 +89,7 @@ struct LockScreen: View {
 
     var body: some View {
         VStack(spacing: s(3)) {
+            AppMark(size: Size.LG)
             Txt("ロックされています", size: Size.XL)
             Btn("パスキーで解除", "fingerprint-pattern", fill: .primary, tag: "unlock") { m.authenticate() }
             if m.profiles.count > 1 {
@@ -102,6 +103,23 @@ struct LockScreen: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private struct AppMark: View {
+    let size: CGFloat
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        let icon = Look.data.text("appIcon")
+        let name = Look.data.flag("appNamed") ? Look.data.text("appName") : ""
+        if !icon.isEmpty || !name.isEmpty {
+            HStack(spacing: s(2)) {
+                if !icon.isEmpty { Icon(icon, size: rem(1.25), tint: hue(Look.data.text("appTint"), C.foreground)) }
+                if !name.isEmpty { Txt(name, size: size, lines: 1).accessibilityIdentifier("app-mark") }
+            }
+        }
     }
 }
 
@@ -229,6 +247,7 @@ extension Mobile {
         var items: [Choice] = []
         if lockEnabled { items.append(Choice("ロックする", "lock") { [self] in lock() }) }
         items.append(Choice("元に戻す", "undo-2") { [self] in undo() })
+        if !window.ahead.isEmpty { items.append(Choice("進む", "arrow-right") { [self] in window.move(false) }) }
         items.append(Choice("新しいウィンドウ", "app-window") { [self] in pickPane() })
         items.append(Choice("設定", "settings") { [self] in settings() })
         items.append(Choice("キー操作", "keyboard") { [self] in keys() })
@@ -245,17 +264,17 @@ extension Mobile {
     func pickPane() {
         let items = panes()
         layers.dialog("新しいウィンドウ", tall: true, bare: true) { [self] layer in
-            PanePicker(items: items) { item in
+            PanePicker(items: items.map(\.0)) { index, here in
                 self.layers.close(layer)
                 self.window.menu = false
-                item.run()
+                if here { self.window.go(items[index].1) } else { self.addWindow(items[index].1) }
             }
         }
     }
 
-    private func panes() -> [Choice] {
-        func open(_ name: String, _ icon: String, _ place: Place, tint: Color? = nil, face: Record? = nil) -> Choice {
-            Choice(name, icon, kind: place.preview, tint: tint, face: face) { [self] in addWindow(place) }
+    private func panes() -> [(Choice, Place)] {
+        func open(_ name: String, _ icon: String, _ place: Place, tint: Color? = nil, face: Record? = nil) -> (Choice, Place) {
+            (Choice(name, icon, kind: place.preview, tint: tint, face: face) {}, place)
         }
         var items = [
             open("ホーム", "house", Place()), open("すべてのタスク", "list-todo", Place("list", "all")), open("未所属", "inbox", Place("list", "unfiled")),
@@ -266,6 +285,7 @@ extension Mobile {
         for bot in shell.rows("bots") { items.append(open(bot.text("name"), "", Place("bot", bot.selfID), face: bot)) }
         items.append(open("ターミナル", "square-terminal", Place("terminal")))
         items.append(open("ブラウザ", "globe", Place("browser")))
+        items.append(open("会話の一覧", "history", Place("chats")))
         items.append(open("タイマー", "alarm-clock", Place("timer")))
         items.append(open("ポモドーロ", "timer", Place("pomodoro")))
         return items
@@ -279,6 +299,7 @@ private extension Place {
         case "bot": return "bot との会話・履歴"
         case "terminal": return "端末内のコマンド・PC 接続"
         case "browser": return "Web ページ・ダウンロード"
+        case "chats": return "会話を探して開く"
         case "timer": return "カウントダウン・ストップウォッチ"
         case "pomodoro": return "集中と休憩の繰り返し"
         default: return "期限が近いタスク・ワークスペース"
@@ -288,7 +309,7 @@ private extension Place {
 
 private struct PanePicker: View {
     let items: [Choice]
-    let open: (Choice) -> Void
+    let open: (Int, Bool) -> Void
     @State private var query = ""
     @State private var selection: Int?
 
@@ -317,8 +338,11 @@ private struct PanePicker: View {
             }
             HStack(spacing: s(2)) {
                 Entry(query, hint: "カラムを検索", tag: "pane-search", icon: "search", clear: true) { query = $0 }
+                Btn(icon: "replace", tip: "今のウィンドウで開く", tag: "pane-here", enabled: current != nil) {
+                    if let current { open(current, true) }
+                }
                 Btn("開く", fill: .primary, tag: "pane-open", enabled: current != nil) {
-                    if let current { open(items[current]) }
+                    if let current { open(current, false) }
                 }
             }
         }.padding(.horizontal, s(4))
@@ -409,14 +433,23 @@ private struct Page: View {
     var body: some View {
         let _ = look
         let place = window.place
+        let beside = Look.beside && place.kind == "list" && Look.wide >= 700
         ZStack {
-            ZStack {
-                inside(place).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).id(place).transition(entering)
+            HStack(spacing: 0) {
+                if beside && Look.columns == 3 { MenuPage(m: m, window: window).frame(width: rem(15)) }
+                ZStack {
+                    inside(place).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).id(place).transition(entering)
+                }
+                if beside && !window.task.isEmpty {
+                    TaskSheet(m: m, window: window, id: window.task).id(window.task)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).leftLine()
+                        .accessibilityElement(children: .contain).accessibilityIdentifier("column-task")
+                }
             }
-            .accessibilityHidden(!window.task.isEmpty || window.menu)
-            .allowsHitTesting(!window.menu && window.task.isEmpty)
+            .accessibilityHidden((!beside && !window.task.isEmpty) || window.menu)
+            .allowsHitTesting(!window.menu && (beside || window.task.isEmpty))
             .animation(quint(0.16), value: place)
-            if !window.task.isEmpty {
+            if !beside && !window.task.isEmpty {
                 sheet(window.task).offset(x: slide).transition(sliding)
             }
             if window.menu || (slide > 0 && canReveal) {
@@ -428,9 +461,11 @@ private struct Page: View {
         .animation(quint(window.task.isEmpty ? 0.15 : 0.2), value: window.task.isEmpty)
         .background(EdgePan(edge: .left, drag: drag, release: release))
         .background(EdgePan(edge: .right) { across, speed in
-            if m.layers.quiet && window.task.isEmpty && !window.menu && (across < -80 || speed < -500) { window.move(false) }
+            if m.layers.quiet && window.task.isEmpty && !window.menu && !turning(false) && (across < -80 || speed < -500) { window.move(false) }
         })
     }
+
+    private func turning(_ backward: Bool) -> Bool { window.place.kind == "browser" && (backward ? window.browser.back : window.browser.forward) }
 
     private var canReveal: Bool { window.task.isEmpty && window.back.isEmpty && !window.menu && m.layers.quiet }
 
@@ -480,10 +515,12 @@ private struct Page: View {
     }
 
     private func drag(_ across: CGFloat) {
+        if turning(true) && window.task.isEmpty && !window.menu && m.layers.quiet { return }
         if m.layers.quiet && (!window.task.isEmpty || (canReveal && !Look.still)) { slide = max(0, across) }
     }
 
     private func release(_ across: CGFloat, _ speed: CGFloat) {
+        if turning(true) && window.task.isEmpty && !window.menu && m.layers.quiet { return }
         withAnimation(Look.still ? nil : quint(0.2)) {
             m.edgeBack(across, speed)
             slide = 0
@@ -499,6 +536,7 @@ private struct Page: View {
         case "browser": BrowserPage(m: m, window: window)
         case "timer": TimerPage(m: m)
         case "pomodoro": PomodoroPage(m: m)
+        case "chats": ChatsPage(m: m, window: window)
         default: HomePage(m: m, window: window)
         }
     }
@@ -514,9 +552,11 @@ private struct MenuPage: View {
         let place = window.place
         Scroll(fill: true) {
             VStack(alignment: .leading, spacing: s(1)) {
+                AppMark(size: Size.BASE).padding(.horizontal, s(3)).padding(.vertical, s(1))
                 NavLink("ホーム", "house", place.kind == "home") { window.go(Place()) }
                 NavLink("通知", "bell", count: m.shell.int("unread")) { m.notices() }
                 NavLink("アーティファクト", "panels-top-left") { m.artifacts() }
+                if !m.drafts.left.isEmpty { NavLink("書きかけ", "pen", count: m.drafts.left.count) { m.unfinished() } }
                 NavLink("すべてのタスク", "list-todo", place == Place("list", "all")) { window.go(Place("list", "all")) }
                 NavLink("未所属", "inbox", place == Place("list", "unfiled")) { window.go(Place("list", "unfiled")) }
                 Heading(name: "ワークスペース", icon: "layers", add: "ワークスペースを追加") { m.act("new_workspace") { m.naming = $0.selfID } }

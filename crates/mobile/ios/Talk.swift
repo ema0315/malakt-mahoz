@@ -36,7 +36,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
         self.m = m
         self.bot = bot
         key = "talk.\(m.profile).\(bot)"
-        pick = (m.prefs.string(forKey: key).flatMap { try? parsed($0) }) ?? [:]
+        pick = Talk.kept(m, key)
     }
 
     static func draftKey(_ bot: String, _ id: String) -> String { "chat:\(id.isEmpty ? bot : id)" }
@@ -48,16 +48,45 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
     var pcs: [Record] { form?.rows("pcs") ?? [] }
     var pc: String { form?.obj("values").text("pc") ?? "" }
 
+    private static func kept(_ m: Mobile, _ name: String) -> Record { (m.prefs.string(forKey: name).flatMap { try? parsed($0) }) ?? [:] }
+
+    private var own: String? { form?.rows("history").isEmpty ?? true ? nil : "\(key).\(id)" }
+
+    private func picked() -> Record {
+        guard let own else { return Talk.kept(m, key) }
+        return Talk.kept(m, [own, key + ".before", key].first { m.prefs.object(forKey: $0) != nil } ?? key)
+    }
+
     func choose(_ entries: [String: Any?]) {
         m.objectWillChange.send()
         let next = pick.with(entries)
+        if m.prefs.object(forKey: key + ".before") == nil { m.prefs.set(line(Talk.kept(m, key)), forKey: key + ".before") }
         m.prefs.set(line(next), forKey: key)
+        if let own { m.prefs.set(line(next), forKey: own) }
         pick = next
-        for talk in m.talks.values where talk.key == key { talk.pick = next }
+        for talk in m.talks.values where talk.key == key { talk.pick = talk.picked() }
+    }
+
+    private func settlePick() {
+        if let own { m.prefs.set(line(pick), forKey: own) }
+    }
+
+    func ready() async throws {
+        if form == nil && !running { try await read() }
+    }
+
+    @Published private(set) var once: Record?
+    var limited: Bool { once != nil || allowances.contains { allowed($0.0) != usual.contains($0.0) } }
+
+    func once(_ on: Bool) { once = on ? pick.obj("allow") : nil }
+
+    func allow(_ name: String, _ on: Bool) {
+        let next = (once ?? pick.obj("allow")).with([name: on])
+        if once != nil { once = next } else { choose(["allow": next]) }
     }
 
     func allowed(_ name: String) -> Bool {
-        let set = pick.obj("allow")
+        let set = once ?? pick.obj("allow")
         return set.has(name) ? set.flag(name) : usual.contains(name)
     }
 
@@ -100,6 +129,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
         let next = try await m.read(ask())
         id = next.selfID
         form = next
+        if !running { pick = picked() }
     }
 
     func run(_ routine: String, _ workspace: String) {
@@ -107,6 +137,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
         id = ""
         self.workspace = workspace
         self.routine = routine
+        pick = Talk.kept(m, key)
         always = []
         fault = ""
         usage = ""
@@ -148,6 +179,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
                 watcher?.cancel()
                 m.remote.ease()
                 if !Task.isCancelled {
+                    if done && pending == nil { once = nil }
                     steps = []
                     asks = nil
                     sent = ""
@@ -174,6 +206,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
                 guard target == m.profile else { return }
                 routine = ""
                 try await read()
+                settlePick()
                 usage = next.text("acpUsage")
                 sent = ""
                 if let asked = pending, !asked.flag("confirm") || always.contains(asked.text("name")) || m.base.obj("jobs").flag("auto") { try await settle(true) }
@@ -240,7 +273,12 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
         running = true
         since = Date()
         job = Task {
-            defer { if !Task.isCancelled { running = false } }
+            defer {
+                if !Task.isCancelled {
+                    if pending == nil { once = nil }
+                    running = false
+                }
+            }
             do { try await settle(approve) } catch {
                 if error is CancellationError || Task.isCancelled { return }
                 fault = error.localizedDescription
@@ -260,6 +298,16 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
 }
 
 extension Mobile {
+    func quote(_ bot: String, _ text: String) {
+        run { [self] in
+            window.go(Place("bot", bot))
+            let talk = talk(bot)
+            talk.page = ""
+            try await talk.ready()
+            drafts[talk.draft] = [drafts[talk.draft], text].filter { !$0.isEmpty }.joined(separator: "\n") + "\n"
+        }
+    }
+
     func talk(_ bot: String, _ window: Window? = nil, chat: String = "") -> Talk {
         let own = self.bot(bot)?.selfID ?? bot
         let key = "\((window ?? self.window).key).\(own)"

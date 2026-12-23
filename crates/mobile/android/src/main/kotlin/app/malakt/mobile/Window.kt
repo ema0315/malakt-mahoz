@@ -16,6 +16,8 @@ fun JSONObject.place() = Place(text("kind").ifEmpty { "home" }, text("id"), text
 
 private val pages = mapOf("タイマー" to "timer", "ポモドーロ" to "pomodoro", "ターミナル" to "terminal", "ブラウザ" to "browser")
 
+private val local = setOf("open", "limit", "quick")
+
 class Window(place: Place = Place()) {
     val key: String = UUID.randomUUID().toString()
     var place by mutableStateOf(place)
@@ -29,6 +31,7 @@ class Window(place: Place = Place()) {
     var menu by mutableStateOf(false)
     var title by mutableStateOf("")
     var name by mutableStateOf("")
+    private var seen = ""
     val lists = mutableStateMapOf<String, JSONObject>()
     val picked = mutableStateListOf<String>()
     val folded = mutableStateListOf<String>()
@@ -71,7 +74,17 @@ class Window(place: Place = Place()) {
         return true
     }
 
+    private fun carry(next: Place) {
+        if (place.kind == "list") seen = place.id
+        if (next.kind != "list" || seen.isEmpty() || seen == next.id) return
+        val here = json(*local.filter(query(next.id)::has).map { it to query(next.id).get(it) }.toTypedArray())
+        val from = query(seen)
+        for (key in from.keys()) if (key !in local) here.put(key, from.get(key))
+        lists[next.id] = here
+    }
+
     private fun shift(next: Place) {
+        carry(next)
         place = next
         title = ""
         picked.clear()
@@ -102,7 +115,11 @@ class Window(place: Place = Place()) {
         place = spot(record.obj("current"))
         back = record.rows("back").map(spot)
         ahead = record.rows("ahead").map(spot)
-        if (record.text("query").isNotEmpty()) lists[space] = json("q" to record.text("query"))
+        val tab = mapOf("open" to "open", "home" to "open", "finished" to "closed")[record.text("filter")]
+        val sort = listOf("due", "priority", "new").indexOf(record.text("order"))
+        val kept = json("q" to record.text("query").ifEmpty { null }, "tab" to tab, "sort" to sort.takeIf { it > 0 })
+        for (key in kept.keys().asSequence().toList()) if (kept.isNull(key)) kept.remove(key)
+        if (kept.length() > 0) lists[space] = kept
     }
 
     fun restore(record: JSONObject): Window = if (record.has("current")) earlier(record) else apply {

@@ -35,6 +35,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -308,6 +309,14 @@ class Terminal {
         if (at < 0) add(Far(m, pc, terminal, name)) else index = at
     }
 
+    fun hand(line: String, text: String) {
+        val at = if (pane is Console) index else panes.indexOfFirst { it is Console }
+        if (at < 0) add(Console()) else index = at
+        val console = pane as Console
+        console.given = text
+        console.fill(line)
+    }
+
     fun stopPrograms() {
         for (pane in panes) (pane as? Console)?.program?.stopped = true
     }
@@ -419,12 +428,8 @@ private fun choices(m: Mobile, window: Window, pane: Pane) = when (pane) {
     else -> emptyList()
 }
 
-private fun Mobile.quoting(window: Window, text: () -> String) = Choice("チャットに引用", "text-quote", menu = shell.rows("bots").map { bot ->
-    Choice(bot.text("name"), face = bot) {
-        val key = chatKey(bot.text("id"))
-        drafts[key] = listOf(drafts[key], "引用（ターミナル）\n```\n${text()}\n```").filter { it.isNotEmpty() }.joinToString("\n") + "\n"
-        window.go(Place("bot", bot.text("id")))
-    }
+private fun Mobile.quoting(text: () -> String) = Choice("チャットに引用", "text-quote", menu = shell.rows("bots").map { bot ->
+    Choice(bot.text("name"), face = bot) { quote(bot.text("id"), "引用（ターミナル）\n```\n${text()}\n```") }
 })
 
 private fun choices(m: Mobile, window: Window, pane: Far): List<Choice> = buildList {
@@ -432,7 +437,7 @@ private fun choices(m: Mobile, window: Window, pane: Far): List<Choice> = buildL
     add(Choice("貼り付け", "clipboard-paste") { pane.paste(m.clipboard()) })
     if (!pane.sheet.empty) {
         add(Choice("画面をコピー", "copy") { m.copy(pane.sheet.text(), "コピーしました") })
-        add(m.quoting(window) { pane.sheet.text() })
+        add(m.quoting { pane.sheet.text() })
     }
     add(Choice(kind = "line"))
     add(Choice("ターミナルを終了", "power", danger = true) {
@@ -440,27 +445,32 @@ private fun choices(m: Mobile, window: Window, pane: Far): List<Choice> = buildL
     })
 }
 
+fun Mobile.commands(fill: (String) -> Unit): List<Choice> = buildList {
+    val jobs = base.obj("jobs")
+    if (jobs.text("shell").isNotEmpty()) add(Choice("AI のコマンド", "sparkles") { fill(jobs.text("shell")) })
+    if (jobs.text("usage").isNotEmpty()) add(Choice("使用量のコマンド", "gauge") { fill(jobs.text("usage")) })
+    add(Choice("対話実行", "terminal") { programs("対話実行") { fill("tui ${it.text("id")} ") } })
+    add(Choice("外部コマンド", "package") { programs("外部コマンド") { fill("run ${it.text("id")} ") } })
+}
+
 private fun choices(m: Mobile, window: Window, pane: Console): List<Choice> {
-    val jobs = m.base.obj("jobs")
     val bots = m.shell.rows("bots")
-    val drafts = bots.filter { m.drafts[chatKey(it.text("id"))].isNotEmpty() }
+    val key = { bot: JSONObject -> bot.text("id").let { m.talks[it]?.draft ?: chatKey(it) } }
+    val drafts = bots.filter { m.drafts[key(it)].isNotEmpty() }
     return buildList {
         add(Choice("コマンド", "terminal", menu = listOf("help", "tasks", "spaces", "people", "files", "usage", "tools").map { line -> Choice(line) { pane.run(m, line) } }))
-        if (jobs.text("shell").isNotEmpty()) add(Choice("AI のコマンド", "sparkles") { pane.fill(jobs.text("shell")) })
-        if (jobs.text("usage").isNotEmpty()) add(Choice("使用量のコマンド", "gauge") { pane.fill(jobs.text("usage")) })
         add(Choice("シェル", "square-terminal") { pane.fill("sh ") })
         add(Choice("GitHub", "github") { pane.fill("gh ") })
-        add(Choice("対話実行", "terminal") { m.programs("対話実行") { pane.fill("tui ${it.text("id")} ") } })
-        add(Choice("外部コマンド", "package") { m.programs("外部コマンド") { pane.fill("run ${it.text("id")} ") } })
+        addAll(m.commands(pane::fill))
         if (drafts.isNotEmpty()) add(Choice("下書きを入力に渡す", "file-input", menu = drafts.map { bot ->
-            Choice(bot.text("name"), face = bot) { pane.given = m.drafts[chatKey(bot.text("id"))] }
+            Choice(bot.text("name"), face = bot) { pane.given = m.drafts[key(bot)] }
         }))
         add(Choice(kind = "line"))
         add(Choice("完了チケット", "ticket-check") { m.ticket() })
         if (m.remote.pcs.isEmpty()) add(Choice("PC を追加", "monitor") { m.addPc() })
         if (pane.empty) return@buildList
         add(Choice(kind = "line"))
-        add(m.quoting(window) { pane.latest })
+        add(m.quoting { pane.latest })
         add(Choice("出力をコピー", "copy") { m.copy(pane.output, "コピーしました") })
         add(Choice("画面を消す", "eraser") { pane.wipe() })
     }
@@ -477,7 +487,7 @@ private fun PaneTab(terminal: Terminal, pane: Pane, index: Int) {
     Line(
         Modifier.height(if (many) u(26) else u(30) - 1.dp).then(if (lit) Modifier.sheetEdge(C.border, corner) else Modifier)
             .clip(RoundedCornerShape(topStart = corner, topEnd = corner))
-            .press("pane:$index", name, base = if (lit) C.accent else Color.Transparent, active = C.pressed) { terminal.index = index }
+            .semantics { selected = on }.press("pane:$index", name, base = if (lit) C.accent else Color.Transparent, active = C.pressed) { terminal.index = index }
             .then(if (lit) Modifier.sheetMark(C.primary) else Modifier)
             .padding(start = if (many) s(2) else s(1), end = s(1)),
         s(1),

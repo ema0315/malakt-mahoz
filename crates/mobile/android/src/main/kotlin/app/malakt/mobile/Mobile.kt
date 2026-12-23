@@ -102,6 +102,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
     val remote = Remote(this)
     var awake by mutableStateOf(!worker)
         private set
+    private val told = HashMap<String, String>()
     private val linked = mutableMapOf<String, Accounts>()
     val accounts get() = linked.getOrPut(profile) { Accounts(this) }
     val plan = Plan(this)
@@ -324,6 +325,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
         }
         val closed = locked
         locked = false
+        layers.unveil()
         awake = true
         resetTimer()
         if (closed) open()
@@ -349,7 +351,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
         windows.forEach { it.terminal.stopPrograms() }
         keep()
         timer?.cancel()
-        layers.clear()
+        layers.veil()
         locked = true
         awake = false
         remote.rest(false)
@@ -399,7 +401,6 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
         for ((command, minutes) in listOf("tick" to 1, "daily" to 1, "routine" to 1, "watch" to jobs.optInt("interval", 15), "release" to 1440)) {
             if (!currentCoroutineContext().isActive || locked || target != profile || sync.phase.isNotEmpty()) return false
             if (worker && !BackgroundWork.allowed(getApplication(), target)) return false
-            if (command == "routine" && !jobs.optBoolean("auto")) continue
             if (command == "watch" && !jobs.optBoolean("watch")) continue
             if (command == "release" && !jobs.optBoolean("refresh")) continue
             val key = "last.$target.$command"
@@ -435,7 +436,8 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
         why = ""
         if (command == "watch") checking = true
         try {
-            val values = if (command in setOf("watch", "routine", "icon", "daily")) connections.read(target)?.json() ?: JSONObject() else JSONObject()
+            val values = if (command in setOf("watch", "routine", "icon", "daily")) connections.read(target)?.takeIf(::usable)?.json() ?: JSONObject() else JSONObject()
+            if (command in setOf("routine", "daily")) values.put("bots", ownChoices().toString())
             values.put("id", id)
             if (command == "icon" && !values.has("endpoint")) return false
             if (command == "routine") values.put("pcSecret", pcSecret())
@@ -444,11 +446,12 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
             if (locked || profile != target) return false
             if (result.text("message").isNotBlank() && (command != "release" || result.optBoolean("changed"))) say(result.text("message"))
             if (!worker && result.optBoolean("changed")) load()
+            told.remove(command)
             return true
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) {
             why = failure.message.orEmpty()
-            if (!locked && profile == target && command != "watch") fail(why)
+            if (!locked && profile == target && command != "watch" && told.put(command, why) != why) fail(why)
             return false
         } finally {
             if (command == "watch") checking = false

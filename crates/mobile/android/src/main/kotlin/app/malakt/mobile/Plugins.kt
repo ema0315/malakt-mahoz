@@ -130,10 +130,13 @@ private fun PluginRow(m: Mobile, catalog: JSONObject, row: JSONObject, busy: Boo
             if (row.rows("fields").isNotEmpty()) Btn(icon = "sliders-horizontal", fill = Fill.Ghost, size = Big.XS, tip = "$name の設定", tag = "plugin-settings:$id") {
                 m.layers.dialog("$name の設定") { PluginSettings(m, row, save) }
             }
-            if (row.rows("commands").isNotEmpty() || id != "bundled") Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.XS, tip = "$name の操作", tag = "plugin-menu:$id", place = { at ->
+            Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.XS, tip = "$name の操作", tag = "plugin-menu:$id", place = { at ->
                 m.layers.menu(at, buildList {
                     for (command in row.rows("commands")) add(Choice(command.text("name"), lineIcon(command)) {
                         m.layers.dialog(command.text("name")) { layer -> PluginRun(m, layer, catalog, row, command) }
+                    })
+                    add(Choice("詳細", "info") {
+                        m.layers.dialog("$name ${row.text("version")}") { Stack(Modifier.fillMaxWidth().testTag("plugin-about"), s(4)) { PluginAbout(row) } }
                     })
                     if (id == "bundled") return@buildList
                     if (isNotEmpty()) add(Choice(kind = "line"))
@@ -147,9 +150,7 @@ private fun PluginRow(m: Mobile, catalog: JSONObject, row: JSONObject, busy: Boo
             if (!on) change("disable")
             else m.layers.dialog("$name ${row.text("version")}") { layer ->
                 Stack(Modifier.fillMaxWidth(), s(4)) {
-                    if (row.text("description").isNotEmpty()) Txt(row.text("description"))
-                    PluginLines(row)
-                    Txt(row.text("folder"), size = Size.XS, color = C.mutedText, mono = true)
+                    PluginAbout(row)
                     Foot {
                         Btn("キャンセル", fill = Fill.Ghost, tag = "plugin-approve-cancel") { m.layers.close(layer) }
                         Btn("有効にする", "puzzle", fill = Fill.Primary, tag = "plugin-approve") {
@@ -161,6 +162,13 @@ private fun PluginRow(m: Mobile, catalog: JSONObject, row: JSONObject, busy: Boo
             }
         }
     }
+}
+
+@Composable
+private fun PluginAbout(row: JSONObject) {
+    if (row.text("description").isNotEmpty()) Txt(row.text("description"))
+    PluginLines(row)
+    if (row.text("folder").isNotEmpty()) Txt(row.text("folder"), size = Size.XS, color = C.mutedText, mono = true)
 }
 
 @Composable

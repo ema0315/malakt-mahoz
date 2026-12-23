@@ -22,6 +22,8 @@ class Listed {
     var efforts by mutableStateOf(emptyList<String>())
     var busy by mutableStateOf(false)
     var fault by mutableStateOf("")
+    var current by mutableStateOf("")
+    var usage by mutableStateOf("")
 }
 
 fun Mobile.services() = base.rows("services")
@@ -59,7 +61,7 @@ fun Mobile.models(config: Connection): List<JSONObject> {
 
 fun Mobile.modelName(config: Connection, model: String): String = when (model) {
     "" -> "未選択"
-    "default" -> "標準のモデル"
+    "default" -> listed(config)?.current?.takeIf { it.isNotEmpty() && it != "default" } ?: "標準のモデル"
     else -> models(config).firstOrNull { it.text("id") == model }?.text("name") ?: model
 }
 
@@ -85,6 +87,8 @@ fun Mobile.listModels(config: Connection, again: Boolean = false) {
                 val reply = send(native("acp", "values" to values), target)
                 val first = json("id" to "default", "name" to "標準のモデル", "group" to "おすすめ")
                 list.efforts = reply.strings("efforts")
+                list.current = reply.text("current")
+                list.usage = reply.text("acpUsage")
                 list.rows = listOf(first) + reply.strings("models").filter { it != "default" }.map { json("id" to it, "name" to it, "group" to "利用可能なモデル") }
             } else list.rows = send(native("models", "values" to values), target).rows("models")
         } catch (cancelled: CancellationException) { throw cancelled }
@@ -117,6 +121,28 @@ fun Mobile.forget(row: JSONObject) = attempt {
     connections.write("option.$id.$profile", null)
     if (runCatching { connections.read(profile) }.getOrNull()?.selection(services()) == id) connections.write(profile, null)
     unsaved.remove("$id.$profile")
+}
+
+fun Mobile.dropKey(served: Served) {
+    val bare = served.own.copy(token = "")
+    if (served.kind != "api") return keep(served.row, bare)
+    attempt {
+        if (runCatching { connections.read(profile) }.getOrNull()?.selection(services()) == served.id) connections.write(profile, bare)
+        connections.write("option.${served.id}.$profile", bare)
+        unsaved.remove("${served.id}.$profile")
+    }
+}
+
+fun Mobile.usable(config: Connection) = services().firstOrNull { it.text("id") == config.selection(services()) }?.let { ready(it, config) } ?: true
+
+fun Mobile.ownChoices() = JSONObject().also { own ->
+    for (bot in shell.rows("bots")) {
+        val talk = Talk(this, bot.text("id"))
+        val picked = talk.pick.text("service") + talk.pick.text("model") + talk.pick.text("effort")
+        val served = talk.served()
+        val config = served.config
+        if (picked.isNotEmpty() && config != null) own.put(talk.bot, JSONObject(talk.fields(served, config)))
+    }
 }
 
 class Seat(private val m: Mobile, private val talk: Talk? = null, private val kept: String = "") {

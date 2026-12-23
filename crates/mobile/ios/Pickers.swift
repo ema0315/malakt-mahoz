@@ -92,6 +92,10 @@ extension Mobile {
         }
     }
 
+    func unfinished() {
+        layers.dialog("書きかけ", bare: true) { [self] layer in Unfinished(m: self, drafts: drafts, layer: layer) }
+    }
+
     func history(_ id: String) {
         layers.dialog("変更履歴", width: u(600), bare: true) { [self] _ in Reading(self, screen("history", ["id": id])) { History(shown: $0) } }
     }
@@ -979,6 +983,68 @@ private struct Notices: View {
             m.act("read_notice", ["id": id])
             m.layers.close(layer)
             if let next = notice.maybe("go") { m.go(next) }
+        }
+    }
+}
+
+private struct Unfinished: View {
+    @ObservedObject var m: Mobile
+    @ObservedObject var drafts: Drafts
+    let layer: DialogLayer
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        Reading(m, native("earlier", ["drafts": drafts.left])) { shown in
+            let rows = shown.rows("drafts")
+            Limit(min: 460, high: u(520)) {
+                Scroll {
+                    VStack(alignment: .leading, spacing: s(3)) {
+                        ForEach(Array(rows.enumerated()), id: \.offset) { index, row in card(index, row) }
+                    }
+                    .wide()
+                    .padding(.horizontal, s(4))
+                }
+            }
+        }
+        .onChange(of: drafts.left.count) { if $0 == 0 { m.layers.close(layer) } }
+    }
+
+    private func card(_ index: Int, _ about: Record) -> some View {
+        Card {
+            Txt(about.text("title"), lines: 1)
+            ForEach(Array(about.rows("rows").enumerated()), id: \.offset) { _, row in
+                VStack(alignment: .leading, spacing: s(0.5)) {
+                    FieldLabel(row.text("name"))
+                    Txt(row.text("text"))
+                }
+            }
+            HStack(spacing: s(2)) {
+                Spacer(minLength: 0)
+                Btn("破棄", size: .s, tag: "draft-drop:\(index)") { m.attempt { try drafts.drop(index) } }
+                Btn("続ける", fill: .primary, size: .s, tag: "draft-go:\(index)") { go(index, about.text("title")) }
+            }
+        }
+    }
+
+    private func go(_ index: Int, _ title: String) {
+        guard drafts.left.indices.contains(index) else { return }
+        let draft = drafts.left[index]
+        m.run {
+            let made = try await m.send(native("resume", ["draft": draft]))
+            try drafts.drop(index)
+            try await m.load()
+            m.layers.close(layer)
+            let id = made.selfID
+            switch made.text("kind") {
+            case "task":
+                m.window.menu = false
+                m.window.task = id
+            case "workspace": m.window.go(Place("list", id))
+            case "bot": m.window.go(Place("bot", id))
+            case "artifact": m.window.go(Place("artifact", id))
+            default: m.say("「\(title)」を保存しました。")
+            }
         }
     }
 }

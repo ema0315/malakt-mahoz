@@ -51,7 +51,8 @@ class Talk(private val m: Mobile, val bot: String) {
     private var job: Job? = null
     private var round = 0
     private val key = "talk.${m.profile}.$bot"
-    var pick by mutableStateOf(JSONObject(m.prefs.getString(key, "{}")!!))
+    private val own get() = "$key.$id".takeIf { !form?.rows("history").isNullOrEmpty() }
+    var pick by mutableStateOf(kept(key))
         private set
 
     val held get() = running || fault.isNotEmpty()
@@ -59,13 +60,46 @@ class Talk(private val m: Mobile, val bot: String) {
     val history get() = form?.rows("rows").orEmpty()
     val pending get() = form?.optJSONObject("pending")
 
-    fun choose(vararg entries: Pair<String, Any?>) {
-        pick = pick.with(*entries)
-        for (other in m.talks.values) if (other.key == key) other.pick = pick
-        m.prefs.edit().putString(key, pick.toString()).apply()
+    private fun kept(name: String) = JSONObject(m.prefs.getString(name, null) ?: "{}")
+
+    private fun picked(): JSONObject {
+        val chat = own ?: return kept(key)
+        return kept(listOf(chat, "$key.before", key).firstOrNull(m.prefs::contains) ?: key)
     }
 
-    fun allowed(name: String) = pick.obj("allow").optBoolean(name, name in usual)
+    fun choose(vararg entries: Pair<String, Any?>) {
+        val next = pick.with(*entries)
+        val editor = m.prefs.edit()
+        if (!m.prefs.contains("$key.before")) editor.putString("$key.before", kept(key).toString())
+        editor.putString(key, next.toString())
+        own?.let { editor.putString(it, next.toString()) }
+        editor.apply()
+        pick = next
+        for (other in m.talks.values) if (other.key == key) other.pick = other.picked()
+    }
+
+    private fun settlePick() {
+        own?.let { m.prefs.edit().putString(it, pick.toString()).apply() }
+    }
+
+    suspend fun ready() {
+        if (form == null && !running) read()
+    }
+
+    var once by mutableStateOf<JSONObject?>(null)
+        private set
+    val limited get() = once != null || allowances.any { (name, _) -> allowed(name) != (name in usual) }
+
+    fun allowed(name: String) = (once ?: pick.obj("allow")).optBoolean(name, name in usual)
+
+    fun once(on: Boolean) {
+        once = if (on) JSONObject(pick.obj("allow").toString()) else null
+    }
+
+    fun allow(name: String, on: Boolean) {
+        val next = JSONObject((once ?: pick.obj("allow")).toString()).put(name, on)
+        if (once != null) once = next else choose("allow" to next)
+    }
 
     val seat = Seat(m, this)
     fun served() = seat.served()
@@ -104,6 +138,7 @@ class Talk(private val m: Mobile, val bot: String) {
         val next = m.read(ask())
         id = next.text("id")
         form = next
+        if (!running) pick = picked()
     }
 
     fun run(routine: String, workspace: String) {
@@ -111,6 +146,7 @@ class Talk(private val m: Mobile, val bot: String) {
         id = ""
         this.workspace = workspace
         this.routine = routine
+        pick = kept(key)
         always = emptySet()
         fault = ""
         usage = ""
@@ -164,6 +200,7 @@ class Talk(private val m: Mobile, val bot: String) {
                 if (target != m.profile) return@launch
                 routine = ""
                 read()
+                settlePick()
                 usage = next.text("acpUsage")
                 sent = ""
                 val asked = pending
@@ -177,6 +214,7 @@ class Talk(private val m: Mobile, val bot: String) {
                 watcher?.cancel()
                 m.remote.ease()
                 if (turn == round) {
+                    if (done && pending == null) once = null
                     steps = emptyList()
                     asks = null
                     sent = ""
@@ -247,7 +285,12 @@ class Talk(private val m: Mobile, val bot: String) {
             try { settle(approve) }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) { fault = failure.message.orEmpty() }
-            finally { if (turn == round) running = false }
+            finally {
+                if (turn == round) {
+                    if (pending == null) once = null
+                    running = false
+                }
+            }
         }
     }
 
@@ -259,6 +302,14 @@ class Talk(private val m: Mobile, val bot: String) {
         m.load()
         for (job in done.rows("jobs")) m.arrange(job.text("id"), job.optBoolean("comment"))
     }
+}
+
+fun Mobile.quote(bot: String, text: String) = run {
+    window.go(Place("bot", bot))
+    val talk = talk(bot)
+    talk.page = ""
+    talk.ready()
+    drafts[talk.draft] = listOf(drafts[talk.draft], text).filter { it.isNotEmpty() }.joinToString("\n") + "\n"
 }
 
 fun Mobile.talk(bot: String, window: Window = this.window, chat: String = ""): Talk {

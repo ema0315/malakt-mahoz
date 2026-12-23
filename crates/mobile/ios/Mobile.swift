@@ -284,6 +284,7 @@ private let earlierKeys: [String: String] = [
         }
         let closed = locked
         locked = false
+        layers.unveil()
         awake = true
         resetTimer()
         if closed { open() }
@@ -307,7 +308,7 @@ private let earlierKeys: [String: String] = [
         windows.forEach { $0.terminal.stopPrograms() }
         keep()
         timer?.cancel()
-        layers.clear()
+        layers.veil()
         stage?.rootViewController?.presentedViewController?.dismiss(animated: false)
         locked = true
         awake = false
@@ -346,7 +347,6 @@ private let earlierKeys: [String: String] = [
             if Task.isCancelled || locked || target != profile || !sync.phase.isEmpty { return false }
             if worker && !BackgroundWork.allowed(target) { return false }
             if localOnly && command != "tick" { continue }
-            if command == "routine" && !jobs.flag("auto") { continue }
             if command == "watch" && !jobs.flag("watch") { continue }
             if command == "release" && !jobs.flag("refresh") { continue }
             let key = "last.\(target).\(command)"
@@ -395,7 +395,9 @@ private let earlierKeys: [String: String] = [
         }
         do {
             let asks = ["watch", "routine", "icon", "daily"].contains(command)
-            var values = asks ? try connections.read(target)?.json ?? [:] : [:]
+            var values: Record = [:]
+            if asks, let saved = try connections.read(target), usable(saved) { values = saved.json }
+            if ["routine", "daily"].contains(command) { values["bots"] = line(ownChoices()) }
             values["id"] = id
             if command == "icon" && !values.has("endpoint") { return false }
             if command == "routine" { values["pcSecret"] = pcSecret() }
@@ -408,14 +410,17 @@ private let earlierKeys: [String: String] = [
             guard !locked, profile == target else { return false }
             if !result.text("message").isEmpty && (command != "release" || result.flag("changed")) { say(result.text("message")) }
             if !worker && result.flag("changed") { try await load() }
+            told[command] = nil
             return true
         } catch {
             guard !(error is CancellationError), !locked, profile == target else { return false }
             why = error.localizedDescription
-            if command != "watch" { fail(why) }
+            if command != "watch" && told.updateValue(why, forKey: command) != why { fail(why) }
             return false
         }
     }
+
+    private var told: [String: String] = [:]
 
     func pcSecret() -> String { (try? connections.linkKey()) ?? "" }
 
