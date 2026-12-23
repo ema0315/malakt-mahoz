@@ -137,3 +137,26 @@ final class EdgeView: UIView, UIGestureRecognizerDelegate {
         other is UIPanGestureRecognizer
     }
 }
+
+private struct NavigationGlass: ViewModifier {
+    let color: Color
+    let radius: CGFloat
+    @Environment(\.accessibilityReduceTransparency) private var solid
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        if solid {
+            content.background(color, in: shape).clipShape(shape)
+        } else if #available(iOS 26.0, *) {
+            content.clipShape(shape).glassEffect(.regular, in: shape)
+        } else {
+            content.background(.regularMaterial, in: shape).clipShape(shape)
+        }
+    }
+}
+
+extension View {
+    func navigationGlass(_ color: Color, radius: CGFloat) -> some View {
+        modifier(NavigationGlass(color: color, radius: radius))
+    }
+}

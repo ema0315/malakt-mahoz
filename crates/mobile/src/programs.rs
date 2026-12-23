@@ -188,7 +188,8 @@ fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
-pub(crate) fn run(s: &Store, command: &str, input: &str) -> Result<String> {
+pub(crate) fn load(s: &Store, command: &str, input: &str) -> Result<(Vec<String>, Vec<u8>)> {
+    ensure!(command.len() <= 16384, "コマンドが長すぎます");
     let args = shlex::split(command).context("引用符を閉じてください")?;
     let name = args
         .first()
@@ -197,6 +198,11 @@ pub(crate) fn run(s: &Store, command: &str, input: &str) -> Result<String> {
     ensure!(input.len() <= 2_000_000, "入力は 2 MB までです");
     let bytes = read(&directory(s)?.join(format!("{name}.wasm")))
         .context("外部コマンドを追加してください")?;
+    Ok((args, bytes))
+}
+
+pub(crate) fn run(s: &Store, command: &str, input: &str) -> Result<String> {
+    let (args, bytes) = load(s, command, input)?;
     let engine = engine();
     let module = Module::new(&engine, &bytes)?;
     execute(&module, &args, input)

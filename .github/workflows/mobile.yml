@@ -117,14 +117,17 @@ jobs:
           cache-on-failure: true
       - run: sh crates/mobile/ios/build.sh simulator
       - run: sh crates/mobile/ios/build.sh simulator-test
+      - name: シミュレータを起動してアプリをインストールする
+        timeout-minutes: 12
+        run: bash crates/mobile/ios/simulator-test.sh ${{ matrix.ios }} prepare
       - run: ditto -c -k --keepParent target/aarch64-apple-ios-sim/Malakt.app Malakt.zip
       - uses: actions/upload-artifact@v6
         with:
           name: ios-arm64-simulator${{ matrix.suffix }}
           path: Malakt.zip
-      - name: 通常起動と画面操作をシミュレータで確認する
-        timeout-minutes: 32
-        run: bash crates/mobile/ios/simulator-test.sh ${{ matrix.ios }}
+      - name: 通常起動と明暗の切り替えを確認する
+        timeout-minutes: 12
+        run: bash crates/mobile/ios/simulator-test.sh ${{ matrix.ios }} launch
       - uses: actions/upload-artifact@v6
         if: always()
         with:
@@ -132,6 +135,9 @@ jobs:
           path: |
             launch.png
             dark.png
+      - name: 画面操作をシミュレータで確認する
+        timeout-minutes: 32
+        run: bash crates/mobile/ios/simulator-test.sh ${{ matrix.ios }} navigation
       - uses: actions/upload-artifact@v6
         if: always()
         with:

@@ -220,7 +220,7 @@ private let earlierKeys: [String: String] = [
     func shortcut(_ name: String) -> Bool {
         guard !locked, layers.quiet else { return false }
         switch name {
-        case "新しいタブ": addWindow()
+        case "新しいタブ": pickPane()
         case "前のタブ": select((active + windows.count - 1) % windows.count)
         case "次のタブ": select((active + 1) % windows.count)
         case "タブを複製": copyWindow(active)
@@ -296,6 +296,7 @@ private let earlierKeys: [String: String] = [
     }
 
     func lock() {
+        windows.forEach { $0.terminal.stopPrograms() }
         keep()
         timer?.cancel()
         layers.clear()
@@ -456,6 +457,7 @@ private let earlierKeys: [String: String] = [
         let key = windows[index].key
         let next = index < active || active == windows.count - 1 ? max(0, active - 1) : active
         active = min(next, windows.count - 2)
+        windows[index].terminal.stopPrograms()
         windows.remove(at: index)
         talks = talks.filter { !$0.key.hasPrefix(key) || $0.value.held }
         saveWindows()
@@ -477,6 +479,7 @@ private let earlierKeys: [String: String] = [
     }
 
     private func restoreWindows() {
+        windows.forEach { $0.terminal.stopPrograms() }
         let made = kept()
         windows = made.0.isEmpty ? [Window()] : made.0
         active = min(max(made.1, 0), windows.count - 1)

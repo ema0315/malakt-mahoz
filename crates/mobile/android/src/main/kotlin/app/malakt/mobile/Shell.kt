@@ -144,7 +144,7 @@ private fun HeaderBar(m: Mobile) {
             Btn(icon = icons.first { it.first == theme }.third, fill = Fill.Ghost, size = Big.S, tip = "配色", place = { at ->
                 m.layers.menu(at, icons.map { (id, name, icon) -> Choice(name, icon, theme == id) { m.act("theme", "value" to id) } }, Corner.TopRight)
             }) {}
-            Btn(icon = "columns-2", fill = Fill.Ghost, size = Big.S, tip = "タブを追加", place = { m.pickPane(it) }) {}
+            Btn(icon = "columns-2", fill = Fill.Ghost, size = Big.S, tip = "タブを追加", run = { m.pickPane() })
             Btn(icon = "bot", fill = Fill.Ghost, size = Big.S, tip = "bots", busy = busy) { m.toggleBot() }
             Box {
                 Btn(icon = "bell", fill = Fill.Ghost, size = Big.S, tip = "通知") { m.notices() }
@@ -158,7 +158,7 @@ private fun HeaderBar(m: Mobile) {
 
 fun Mobile.headerMenu(at: Rect) = layers.menu(at, listOfNotNull(
     if (lockEnabled) Choice("ロックする", "lock") { lock() } else null,
-    Choice("新しいタブ", "app-window", menu = panes()),
+    Choice("新しいウィンドウ", "app-window") { pickPane() },
     Choice("設定", "settings") { settings() },
     Choice("キー操作", "keyboard") { keys() },
 ))
@@ -170,21 +170,85 @@ fun Mobile.toggleBot() {
     } else window.go(Place("bot", base.text("mainBotId")))
 }
 
-fun Mobile.pickPane(at: Rect) = layers.menu(at, panes())
+fun Mobile.pickPane() {
+    val items = panes()
+    layers.dialog("新しいウィンドウ", tall = true, bare = true) { layer ->
+        PanePicker(items) { chosen ->
+            layers.close(layer)
+            window.menu = false
+            chosen.run()
+        }
+    }
+}
+
+private val Place.preview get() = when (kind) {
+    "list" -> "タスク一覧・検索・絞り込み"
+    "bot" -> "bot との会話・履歴"
+    "terminal" -> "端末内のコマンド・PC 接続"
+    "browser" -> "Web ページ・ダウンロード"
+    "timer" -> "カウントダウン・ストップウォッチ"
+    "pomodoro" -> "集中と休憩の繰り返し"
+    else -> "期限が近いタスク・ワークスペース"
+}
+
+@Composable
+private fun PanePicker(items: List<Choice>, open: (Choice) -> Unit) {
+    var query by remember { mutableStateOf("") }
+    var selection by remember { mutableStateOf<Choice?>(null) }
+    val rows = items.filter { (it.label + it.kind).contains(query.trim(), true) }
+    val current = selection?.takeIf { it in rows } ?: rows.firstOrNull()
+    @Composable fun Mark(item: Choice, size: Dp) {
+        if (item.face != null) Face(item.face, size)
+        else Icon(item.icon, size = size, tint = item.tint ?: C.foreground)
+    }
+    Column(Modifier.fillMaxSize().padding(horizontal = s(4)), Arrangement.spacedBy(s(2))) {
+        val scroll = rememberScrollState()
+        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(scroll), Arrangement.spacedBy(s(1))) {
+            if (rows.isEmpty()) Quiet("一致する候補がありません")
+            for (item in rows) {
+                val on = item == current
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .press("menu:" + item.label, base = if (on) C.accent else Color.Transparent, active = C.pressed, corner = Round.md) { selection = item }
+                        .padding(horizontal = s(2)),
+                    Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
+                ) {
+                    Mark(item, rem(1.1f))
+                    Txt(item.label, Modifier.weight(1f), lines = 1)
+                    if (on) Icon("check", size = rem(1), tint = C.primary)
+                }
+            }
+        }
+        if (current != null) {
+            Row(Modifier.fillMaxWidth().panel(C.secondary, C.border, Round.lg).padding(s(2)), Arrangement.spacedBy(s(2)), Alignment.CenterVertically) {
+                Mark(current, rem(1.6f))
+                Column(Modifier.weight(1f)) {
+                    Txt(current.label, Modifier.testTag("pane-preview"), bold = true, lines = 1)
+                    Quiet(current.kind, lines = 2)
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(2)), Alignment.CenterVertically) {
+            Entry(query, { query = it }, Modifier.weight(1f), "カラムを検索", tag = "pane-search", icon = "search", clear = true)
+            Btn("開く", fill = Fill.Primary, tag = "pane-open", enabled = current != null) { current?.let(open) }
+        }
+    }
+}
 
 private fun Mobile.panes(): List<Choice> {
-    val open = { place: Place -> { addWindow(place) } }
+    fun open(name: String, icon: String, place: Place, color: Color? = null, face: JSONObject? = null) =
+        Choice(name, icon, kind = place.preview, tint = color, face = face) { addWindow(place) }
     val items = mutableListOf(
-        Choice("ホーム", "house", run = open(Place())),
-        Choice("すべてのタスク", "list-todo", run = open(Place("list", "all"))),
-        Choice("未所属", "inbox", run = open(Place("list", "unfiled"))),
+        open("ホーム", "house", Place()),
+        open("すべてのタスク", "list-todo", Place("list", "all")),
+        open("未所属", "inbox", Place("list", "unfiled")),
     )
-    for (space in shell.rows("workspaces")) items += Choice(space.text("name"), space.text("icon"), tint = tint(space.text("tint"), C.foreground), run = open(Place("list", space.text("id"))))
-    for (bot in shell.rows("bots")) items += Choice(bot.text("name"), face = bot, run = open(Place("bot", bot.text("id"))))
-    items += Choice("ターミナル", "square-terminal", run = open(Place("terminal")))
-    items += Choice("ブラウザ", "globe", run = open(Place("browser")))
-    items += Choice("タイマー", "alarm-clock", run = open(Place("timer")))
-    items += Choice("ポモドーロ", "timer", run = open(Place("pomodoro")))
+    for (row in shell.rows("workspaces")) items += open(row.text("name"), row.text("icon"), Place("list", row.text("id")), tint(row.text("tint"), C.foreground))
+    for (row in shell.rows("bots")) items += open(row.text("name"), "", Place("bot", row.text("id")), face = row)
+    items += open("ターミナル", "square-terminal", Place("terminal"))
+    items += open("ブラウザ", "globe", Place("browser"))
+    items += open("タイマー", "alarm-clock", Place("timer"))
+    items += open("ポモドーロ", "timer", Place("pomodoro"))
     return items
 }
 
@@ -231,7 +295,7 @@ private fun Tabs(m: Mobile) {
                 }
             }
         }
-        Btn(icon = "plus", fill = Fill.Ghost, size = Big.S, tip = "タブを追加", tag = "tab-add", modifier = Modifier.padding(horizontal = s(1)), place = { m.pickPane(it) }) {}
+        Btn(icon = "plus", fill = Fill.Ghost, size = Big.S, tip = "タブを追加", tag = "tab-add", modifier = Modifier.padding(horizontal = s(1)), run = { m.pickPane() })
     }
 }
 

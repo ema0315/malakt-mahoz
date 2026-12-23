@@ -225,6 +225,7 @@ struct ShortcutCommand {
     @Published private(set) var past: [String] = []
     @Published private(set) var parts: [Part] = []
     @Published private(set) var waiting = false
+    @Published private(set) var program: LocalProgram?
     private(set) var wiped = 0
     private(set) var asking = ""
     private var mark = 0
@@ -276,7 +277,10 @@ struct ShortcutCommand {
         if past.last != line { past.append(line) }
         if line == "clear" { return wipe() }
         var request = native("console", ["line": line, "input": given])
-        let github = line.hasPrefix("gh ") || line.contains(" | gh ")
+        let local = line.hasPrefix("tui ") ? LocalProgram() : nil
+        let initial = given
+        program = local
+        let github = local == nil && (line.hasPrefix("gh ") || line.contains(" | gh "))
         parts.append(Part(kind: .prompt, text: line))
         mark = parts.count
         given = ""
@@ -292,6 +296,7 @@ struct ShortcutCommand {
             defer {
                 follower?.cancel()
                 if github { m.github.leave() }
+                program = nil
                 busy = false
                 waiting = false
                 asking = ""
@@ -299,7 +304,10 @@ struct ShortcutCommand {
             do {
                 if github { request = request.with(["values": try m.github.values().merging(["id": asking, "columns": String(columns())]) { _, next in next }]) }
                 var text = ""
-                if let shortcut { text = try await m.shortcutSession.run(shortcut) } else {
+                if let local {
+                    text = try await local.execute(m, target, String(line.dropFirst(4)), initial)
+                    guard m.profile == target, !m.locked else { return }
+                } else if let shortcut { text = try await m.shortcutSession.run(shortcut) } else {
                     let reply = try await m.send(request, target)
                     follower?.cancel()
                     text = reply.text("output")
@@ -341,8 +349,13 @@ struct ShortcutCommand {
         if let kept { index = kept } else { add(Far(m, pc, terminal, name: name)) }
     }
 
+    func stopPrograms() {
+        for case let pane as Console in panes { pane.program?.stopped = true }
+    }
+
     func close(_ at: Int) {
         guard panes.count > 1, panes.indices.contains(at) else { return }
+        (panes[at] as? Console)?.program?.stopped = true
         panes.remove(at: at)
         if index > at || index == panes.count { index -= 1 }
         if panes.count == 1 { split = false }
@@ -457,6 +470,7 @@ private struct Consoles: View {
         if !jobs.text("usage").isEmpty { made.append(Choice("使用量のコマンド", "gauge") { pane.fill(jobs.text("usage")) }) }
         made.append(Choice("ショートカット", "zap") { pane.fill("shortcut ") })
         made.append(Choice("GitHub", "github") { pane.fill("gh ") })
+        made.append(Choice("対話実行", "terminal") { m.programs("対話実行") { pane.fill("tui \($0.selfID) ") } })
         made.append(Choice("外部コマンド", "package") { m.programs("外部コマンド") { pane.fill("run \($0.selfID) ") } })
         if !drafts.isEmpty {
             made.append(Choice("下書きを入力に渡す", "file-input", menu: drafts.map { bot in
@@ -605,6 +619,11 @@ private struct ConsoleView: View {
     @ObservedObject var pane: Console
 
     var body: some View {
+        if let program = pane.program { ProgramView(m: m, pane: program) }
+        else { console }
+    }
+
+    private var console: some View {
         VStack(spacing: 0) {
             Paper(pane: pane, count: pane.parts.count, wiped: pane.wiped, size: rem(shellSize)).frame(maxWidth: .infinity, maxHeight: .infinity)
             if !pane.given.isEmpty {

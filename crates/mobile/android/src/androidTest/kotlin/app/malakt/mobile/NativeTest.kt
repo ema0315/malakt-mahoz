@@ -227,8 +227,19 @@ open class NativeTest {
             window.go(Place("list", "all"))
             window.ask("all", json("q" to "吾輩"))
             window.terminal.console.fill("tasks")
-            addWindow(Place("timer"))
+            shortcut(keyText("新しいタブ"))
         }
+        type("pane-search", "タイマー")
+        tap("menu:タイマー")
+        ui.onNodeWithTag("pane-preview").assertTextContains("タイマー")
+        assertEquals(1, m.windows.size)
+        tap("dialog-close")
+        assertEquals("tasks", m.window.terminal.console.input.text)
+        on { pickPane() }
+        tap("menu:タイマー")
+        capture("pane-preview")
+        tap("pane-open")
+        until { m.windows.size == 2 && m.window.place.kind == "timer" }
         ui.onNodeWithTag("tab:0").performTouchInput { longClick() }
         tap("menu:名前を変更")
         name("d3nx8b")
@@ -310,6 +321,30 @@ open class NativeTest {
         tap("check-close")
         until { !shown("checked") }
         assertEquals("", BackgroundWork.fault(app, mine, "watch"))
+    }
+
+    @Test fun interactiveMenuTakesKeysThenReturnsToTheLocalConsole() {
+        val program = install("v5ft4z", "menu.b64")
+        on { window.go(Place("terminal")) }
+        fun start() {
+            type("terminal-input", "tui v5ft4z")
+            tap("terminal-run")
+            until { m.window.terminal.console.program?.sheet?.text() == "k7" }
+        }
+        start()
+        val sheet = checkNotNull(m.window.terminal.console.program).sheet
+        assertNull(sheet.cursor)
+        assertEquals(0, sheet.inputAt?.x)
+        assertEquals(1, sheet.cursorWidth)
+        tap("key:down")
+        until { sheet.text() == "n4" }
+        capture("tui")
+        tap("key:enter")
+        until { !m.window.terminal.console.busy && m.window.terminal.console.output.endsWith("x8") }
+        start()
+        tap("terminal-stop")
+        until { !m.window.terminal.console.busy && m.window.terminal.console.program == null }
+        ask(native("program", "command" to "remove", "name" to "v5ft4z", "path" to program.text("hash")))
     }
 
     @Test fun pluginsAndProgramsRunAndTicketsFinishTasks() {
@@ -411,6 +446,18 @@ open class NativeTest {
             for (name in listOf("ws7a4k", "option.openai.ws7a4k", "plan.ws7a4k", "st6kw7")) store.write(name, null)
             assertNull(store.read("ws7a4k"))
         }
+    }
+
+    @Test fun searchingModelsOnlyOffersKnownChoices() {
+        on { settings("AiModel") }
+        tap("service")
+        tap("service:openai")
+        val before = Seat(m).served().model
+        tap("model")
+        type("pick-search", "q8y3pv")
+        ui.onNodeWithTag("model:typed").assertDoesNotExist()
+        ui.onNodeWithText("見つかりません").assertExists()
+        assertEquals(before, Seat(m).served().model)
     }
 
     @Test fun settingsAreKeptAndEveryPageOpens() {

@@ -85,6 +85,14 @@ pub enum Action {
         expected: Option<String>,
         body: Option<String>,
     },
+    Tui {
+        id: String,
+        line: String,
+        cols: u16,
+        rows: u16,
+        #[serde(default)]
+        input: String,
+    },
     Console {
         line: String,
         #[serde(default)]
@@ -220,6 +228,13 @@ fn optional(text: &str) -> Option<String> {
 impl Action {
     pub fn run(self, s: &mut Store) -> anyhow::Result<Value> {
         Ok(match self {
+            Self::Tui {
+                id,
+                line,
+                cols,
+                rows,
+                input,
+            } => crate::tui::start(s, id, &line, cols, rows, input)?,
             Self::Pc { command } => return command.run(s),
             Self::ChoosePc { bot, id } => {
                 chat::work::choose(s, &bot, &id)?;

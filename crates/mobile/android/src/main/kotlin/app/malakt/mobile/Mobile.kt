@@ -267,7 +267,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
     fun shortcut(key: String): Boolean {
         val name = defaultKeys.keys.firstOrNull { keyText(it) == key } ?: return false
         when (name) {
-            "新しいタブ" -> addWindow()
+            "新しいタブ" -> pickPane()
             "前のタブ" -> select((active + windows.size - 1) % windows.size)
             "次のタブ" -> select((active + 1) % windows.size)
             "タブを複製" -> copyWindow(active)
@@ -338,6 +338,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
     }
 
     fun lock() {
+        windows.forEach { it.terminal.stopPrograms() }
         keep()
         timer?.cancel()
         layers.clear()
@@ -496,6 +497,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
 
     fun closeWindow(index: Int) {
         if (index !in windows.indices || windows.size < 2) return
+        windows[index].terminal.stopPrograms()
         windows.removeAt(index)
         if (index < active || active > windows.lastIndex) active--
         saveWindows()
@@ -518,6 +520,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
     private fun restoreWindows() {
         val saved = if (prefs.getBoolean("resume.$profile", false)) JSONObject(prefs.getString("windows.$profile", "{}")!!) else JSONObject()
         val restored = saved.rows("windows").map { Window().restore(it) }.ifEmpty { listOf(Window()) }
+        windows.forEach { it.terminal.stopPrograms() }
         windows.clear()
         windows.addAll(restored)
         active = saved.optInt("active").coerceIn(windows.indices)

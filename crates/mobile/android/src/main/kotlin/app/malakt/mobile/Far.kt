@@ -40,6 +40,9 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -73,6 +76,15 @@ class Sheet {
         private set
     var cursor: Cursor? = null
         private set
+    var inputAt: Cursor? = null
+        private set
+    private var width = 0
+    val cursorWidth: Int get() {
+        if (width in 1..2) return width
+        val at = cursor ?: return 1
+        val piece = line(first + at.y)?.firstOrNull { it.x == at.x }
+        return if (piece?.width == 2 && piece.text.any { it.code >= 128 }) 2 else 1
+    }
     private var lines = emptyList<List<Piece>>()
     private val passed = HashMap<Int, List<Piece>>()
     var stamp by mutableIntStateOf(0)
@@ -86,6 +98,8 @@ class Sheet {
         lines = emptyList()
         passed.clear()
         cursor = null
+        inputAt = null
+        width = 0
         back = 0
         history = 0
         lost = 0
@@ -103,6 +117,8 @@ class Sheet {
         history = news.optInt("history")
         lost = news.optInt("lost")
         cursor = news.optJSONArray("cursor")?.let { Cursor(it.optInt(0), it.optInt(1), it.optString(2)) }
+        inputAt = news.optJSONArray("inputAt")?.let { Cursor(it.optInt(0), it.optInt(1), "") } ?: cursor
+        width = news.optInt("cursorWidth")
         val next = List(rows + news.optInt("more")) { lines.getOrElse(it) { emptyList() } }.toMutableList()
         val changed = news.optJSONArray("lines") ?: JSONArray()
         for (at in 0 until changed.length()) {
@@ -133,9 +149,78 @@ class Sheet {
     }.trimEnd()
 }
 
-class Far(private val m: Mobile, val pc: String, terminal: Long? = null, name: String = "", private val shell: String = "") : Pane() {
-    val link = Link(m, pc)
+abstract class GridPane : Pane() {
     val sheet = Sheet()
+    var ctrl by mutableStateOf(false)
+    var grid by mutableStateOf<Pair<Int, Int>?>(null)
+    var bottom: () -> Unit = {}
+
+    protected abstract fun push(what: String, vararg entries: Pair<String, Any?>)
+
+    fun type(text: String) {
+        if (text.isEmpty()) return
+        bottom()
+        if (ctrl && text.length == 1 && text[0] in ' '..'~') return press(letterKey(text))
+        push("type", "text" to text)
+    }
+
+    fun press(key: String) {
+        bottom()
+        push("press", "keys" to listOf(if (ctrl) "ctrl+$key" else key))
+        ctrl = false
+    }
+
+    fun paste(text: String) {
+        if (text.isEmpty()) return
+        bottom()
+        push("paste", "text" to text)
+    }
+
+    fun scroll(line: Int) = push("scroll", "line" to line.takeIf { it >= 0 })
+
+    fun fit() {
+        val (cols, rows) = grid ?: return
+        push("fit", "cols" to cols, "rows" to rows)
+    }
+
+}
+
+class LocalProgram : GridPane() {
+    override val icon get() = "terminal"
+    override val title get() = "対話実行"
+    override val busy get() = !stopped
+    override fun more() = Console()
+    private val events = mutableListOf<JSONObject>()
+    var stopped = false
+
+    override fun push(what: String, vararg entries: Pair<String, Any?>) {
+        events.add(json("do" to what, *entries))
+    }
+
+    suspend fun execute(m: Mobile, target: String, command: String, input: String): String {
+        val (cols, rows) = withTimeoutOrNull(500) { snapshotFlow { grid }.filterNotNull().first() } ?: (80 to 24)
+        if (stopped || m.locked || m.profile != target) return ""
+        try {
+            withContext(NonCancellable) {
+                m.send(native("tui", "id" to id, "line" to command, "input" to input, "rows" to rows, "cols" to cols), target)
+            }
+            while (!stopped && !m.locked && m.profile == target) {
+                val step = json("tui" to id, "events" to events)
+                events.clear()
+                val reply = m.send(step, target)
+                if (reply.optBoolean("done")) return reply.text("output")
+                reply.optJSONObject("screen")?.let(sheet::take)
+                delay(40)
+            }
+            return ""
+        } finally {
+            withContext(NonCancellable) { m.send(json("tui" to id, "close" to true), target) }
+        }
+    }
+}
+
+class Far(private val m: Mobile, val pc: String, terminal: Long? = null, name: String = "", private val shell: String = "") : GridPane() {
+    val link = Link(m, pc)
     var terminal by mutableStateOf(terminal)
         private set
     private var called by mutableStateOf(name)
@@ -144,9 +229,6 @@ class Far(private val m: Mobile, val pc: String, terminal: Long? = null, name: S
         private set
     var fault by mutableStateOf("")
         private set
-    var ctrl by mutableStateOf(false)
-    var grid by mutableStateOf<Pair<Int, Int>?>(null)
-    var bottom: () -> Unit = {}
     private var opening = false
 
     override val icon get() = "monitor"
@@ -200,35 +282,9 @@ class Far(private val m: Mobile, val pc: String, terminal: Long? = null, name: S
         }
     }
 
-    private fun push(what: String, vararg entries: Pair<String, Any?>) {
+    override fun push(what: String, vararg entries: Pair<String, Any?>) {
         val id = terminal ?: return
         m.remote.push(pc, what, "terminal" to id, *entries)
-    }
-
-    fun type(text: String) {
-        if (text.isEmpty()) return
-        bottom()
-        if (ctrl && text.length == 1 && text[0] in ' '..'~') return press(letterKey(text))
-        push("type", "text" to text)
-    }
-
-    fun press(key: String) {
-        bottom()
-        push("press", "keys" to listOf(if (ctrl) "ctrl+$key" else key))
-        ctrl = false
-    }
-
-    fun paste(text: String) {
-        if (text.isEmpty()) return
-        bottom()
-        push("paste", "text" to text)
-    }
-
-    fun scroll(line: Int) = push("scroll", "line" to line.takeIf { it >= 0 })
-
-    fun fit() {
-        val (cols, rows) = grid ?: return
-        push("fit", "cols" to cols, "rows" to rows)
     }
 
     fun restart() = push("restart")
@@ -257,7 +313,7 @@ private fun named(event: KeyEvent): String? = when (event.keyCode) {
 
 private fun letterKey(text: String) = if (text == " ") "space" else text.lowercase()
 
-private class GridView(context: Context, private val pane: Far, private val menu: (Rect) -> Unit) : View(context) {
+private class GridView(context: Context, private val pane: GridPane, private val menu: (Rect) -> Unit) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG)
     private var cell = 1f
     private var high = 1f
@@ -358,7 +414,7 @@ private class GridView(context: Context, private val pane: Far, private val menu
 
     private fun settle() {
         if (width == 0 || height == 0) return
-        val at = sheet.cursor
+        val at = sheet.inputAt
         val over = maxOf(0f, sheet.rows * high - tall)
         val seen = if (at == null || sunk) over else ((at.y + 1) * high - tall).coerceIn(0f, over)
         top = sheet.history * high + seen
@@ -428,7 +484,7 @@ private class GridView(context: Context, private val pane: Far, private val menu
             val y = pad / 2 + at * high - top
             sheet.line(sheet.lost + at)?.forEach { piece(canvas, it, y) }
         }
-        val at = sheet.cursor ?: return
+        val at = (if (composing.isNotEmpty()) sheet.inputAt else sheet.cursor) ?: return
         val x = pad + at.x * cell - left
         val y = pad / 2 + (sheet.history - sheet.back + at.y) * high - top
         if (composing.isNotEmpty()) compose(canvas, x, y) else cursor(canvas, at, x, y)
@@ -458,7 +514,7 @@ private class GridView(context: Context, private val pane: Far, private val menu
 
     private fun cursor(canvas: Canvas, at: Cursor, x: Float, y: Float) {
         val under = sheet.line(sheet.first + at.y)?.firstOrNull { at.x >= it.x && at.x < it.x + it.width }
-        val broad = if (under != null && under.width == 2 && under.text.length < 3) 2 * cell else cell
+        val broad = sheet.cursorWidth * cell
         paint.color = ink
         if (!isFocused) {
             paint.style = Paint.Style.STROKE
@@ -558,16 +614,21 @@ private class GridView(context: Context, private val pane: Far, private val menu
 
 @Composable
 fun FarView(m: Mobile, pane: Far, menu: (Rect) -> Unit, lowest: Boolean, modifier: Modifier) {
-    val foot = if (lowest) Modifier.foot() else Modifier
     val link = pane.link
-    val face = LocalFontFamilyResolver.current.resolve(Look.mono).value as Typeface
-    val density = LocalDensity.current
-    val size = with(density) { rem(SHELL).toPx() }
-    val side = with(density) { u(12).toPx() }
     LaunchedEffect(pane, pane.terminal) { pane.follow() }
     LaunchedEffect(pane, link.terminals) { pane.check() }
     LaunchedEffect(pane, link.locked) { if (link.locked) pane.sheet.wipe() }
     LaunchedEffect(pane, link.ready, pane.terminal) { if (link.ready && pane.terminal == null && !pane.gone && pane.fault.isEmpty()) pane.open() }
+    GridPage(m, pane, menu, lowest, modifier)
+}
+
+@Composable
+fun GridPage(m: Mobile, pane: GridPane, menu: (Rect) -> Unit, lowest: Boolean, modifier: Modifier) {
+    val foot = if (lowest) Modifier.foot() else Modifier
+    val face = LocalFontFamilyResolver.current.resolve(Look.mono).value as Typeface
+    val density = LocalDensity.current
+    val size = with(density) { rem(SHELL).toPx() }
+    val side = with(density) { u(12).toPx() }
     LaunchedEffect(pane, pane.grid) {
         delay(120)
         pane.fit()
@@ -577,8 +638,8 @@ fun FarView(m: Mobile, pane: Far, menu: (Rect) -> Unit, lowest: Boolean, modifie
         Box(Modifier.fillMaxWidth().weight(1f)) {
             AndroidView(
                 { GridView(it, pane, menu) },
-                Modifier.fillMaxSize().clipToBounds().testTag("pc-screen").semantics {
-                    contentDescription = "PC の画面"
+                Modifier.fillMaxSize().clipToBounds().testTag(if (pane is Far) "pc-screen" else "tui-screen").semantics {
+                    contentDescription = if (pane is Far) "PC の画面" else "端末内の対話実行"
                     pane.sheet.stamp
                     text = AnnotatedString(pane.sheet.text())
                 },
@@ -587,9 +648,16 @@ fun FarView(m: Mobile, pane: Far, menu: (Rect) -> Unit, lowest: Boolean, modifie
                 it.dress(face, size, side)
                 it.renew()
             }
-            Waiting(m, pane)
+            if (pane is Far) Waiting(m, pane)
         }
-        if (pane.exited) Line(Modifier.fillMaxWidth().background(BAR).then(foot).padding(horizontal = s(3), vertical = s(1.5f)).testTag("pc-exited")) {
+        if (pane is LocalProgram) {
+            Line(Modifier.fillMaxWidth().background(BAR).padding(horizontal = s(2)), s(2)) {
+                Txt("端末内で実行中", Modifier.weight(1f), size = Size.XS, color = INK)
+                Btn("停止", fill = Fill.Ghost, tag = "terminal-stop", tint = INK) { pane.stopped = true }
+                Btn("Enter", fill = Fill.Framed, tag = "key:enter") { pane.press("enter") }
+            }
+        }
+        if (pane is Far && pane.exited) Line(Modifier.fillMaxWidth().background(BAR).then(foot).padding(horizontal = s(3), vertical = s(1.5f)).testTag("pc-exited")) {
             Txt("終了しました", Modifier.weight(1f), color = DIM, lines = 1)
             Btn("再起動", "rotate-cw", size = Big.S, tag = "pc-restart") { pane.restart() }
         } else Keys(m, pane, foot)
@@ -637,7 +705,7 @@ private fun BoxScope.Waiting(m: Mobile, pane: Far) {
 }
 
 @Composable
-private fun Keys(m: Mobile, pane: Far, foot: Modifier) = Row(Modifier.fillMaxWidth().background(BAR).then(foot).padding(s(1.5f)).testTag("pc-keys"), Arrangement.spacedBy(s(1))) {
+private fun Keys(m: Mobile, pane: GridPane, foot: Modifier) = Row(Modifier.fillMaxWidth().background(BAR).then(foot).padding(s(1.5f)).testTag("pc-keys"), Arrangement.spacedBy(s(1))) {
     @Composable fun Cap(tag: String, tip: String, icon: String = "", on: Boolean = false, run: () -> Unit) = Box(
         Modifier.weight(1f).height(u(30)).press("key:$tag", if (icon.isEmpty()) "" else tip, base = if (on) C.primary else KEY, active = KEY_DOWN, corner = Round.md, run = run),
         Alignment.Center,

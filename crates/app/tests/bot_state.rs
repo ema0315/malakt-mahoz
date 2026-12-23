@@ -9337,6 +9337,11 @@ fn continues_the_cli(cx: &mut TestAppContext, spot: Spot, from_reply: bool) {
     let (other, _) = open(cx);
     let here = place(cx, &world, spot, &world.a.id.clone());
     let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("k7vh9p"),
+        "printf '%s\\n' \"$@\" > n4fz8c && printf 'x8gb5m\\n'\n",
+    )
+    .unwrap();
     let run = malakt_core::AgentRun {
         cli: "claude".into(),
         id: "q7xk2mvp".into(),
@@ -9346,7 +9351,9 @@ fn continues_the_cli(cx: &mut TestAppContext, spot: Spot, from_reply: bool) {
     };
     let on = here.cx(cx);
     for app in [cx.clone(), on.clone()] {
-        app.update(|cx| ai::shared(cx).update(cx, |s, _| s.agent_program = Some("echo".into())));
+        app.update(|cx| {
+            ai::shared(cx).update(cx, |s, _| s.agent_program = Some("sh ./k7vh9p".into()))
+        });
     }
     let talk = match spot {
         Spot::Child => session(cx),
@@ -9387,12 +9394,9 @@ fn continues_the_cli(cx: &mut TestAppContext, spot: Spot, from_reply: bool) {
     let resumed = |cx: &mut TestAppContext| {
         cx.update(|cx| {
             let terms = terms.read(cx);
-            terms.active_tab().is_some_and(|tab| {
-                tab.terminal
-                    .tail(50)
-                    .lines()
-                    .any(|l| l.ends_with("--resume q7xk2mvp") && !l.contains("echo"))
-            })
+            terms
+                .active_tab()
+                .is_some_and(|tab| tab.terminal.tail(50).lines().any(|l| l.ends_with("x8gb5m")))
         })
     };
     for _ in 0..1500 {
@@ -9404,6 +9408,13 @@ fn continues_the_cli(cx: &mut TestAppContext, spot: Spot, from_reply: bool) {
         }
         std::thread::sleep(Duration::from_millis(10));
     }
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("n4fz8c"))
+            .as_deref()
+            .ok(),
+        Some("--resume\nq7xk2mvp\n"),
+        "{spot:?}"
+    );
     assert!(resumed(cx), "{spot:?}");
     assert_eq!(cx.update(|cx| terms.read(cx).tabs.len()), 1, "{spot:?}");
     assert!(found_here(cx, &here, "term-screen"), "{spot:?}");

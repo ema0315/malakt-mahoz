@@ -724,13 +724,6 @@ fun ModelPick(m: Mobile, config: Connection, on: String, pick: (String) -> Unit)
                 PickRow("model:$id", row.text("name"), id == on, if (row.text("name") == id) "" else id) { pick(id) }
             }
         }
-        if (word.isNotEmpty() && rows.none { it.text("id") == word }) Row(
-            Modifier.fillMaxWidth().press("model:typed", active = C.pressed, corner = Round.md) { pick(word) }.padding(horizontal = s(2), vertical = s(1)),
-            Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
-        ) {
-            Icon("pen", size = rem(1), tint = C.mutedText)
-            Txt(word, Modifier.weight(1f), lines = 1)
-            Quiet("この ID を使う", lines = 1)
-        } else if (rows.isEmpty()) Quiet("モデルはありません", Modifier.padding(s(2)), Size.SM)
+        if (rows.isEmpty()) Quiet(if (word.isEmpty()) "モデルはありません" else "見つかりません", Modifier.padding(s(2)), Size.SM)
     }
 }

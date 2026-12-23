@@ -3,7 +3,7 @@ use crate::gh;
 use anyhow::{ensure, Context, Result};
 use serde_json::json;
 
-const HELP:&str="gh 引数　GitHub を操作\nprograms　登録した外部コマンド\nrun 名前 引数　WASI を実行（パイプ入力可）\ntasks　タスク一覧\nshow ID　タスクの詳細\nadd タイトル　タスクを追加\nspaces　ワークスペース\npeople　担当者\nfiles　アーティファクト\ncat ID　本文を表示\nusage　端末内の会話数と返信数\ntools　利用できるツール\nツール名 JSON　任意のツールの実行\nclear　画面を消去\necho 文字列　文字列を出力\nstdin　入力を出力\n出力の絞り込み　| grep [-i] 検索語　| head 件数　| tail 件数　| sort [-r]　| uniq　| count　| wc -l";
+const HELP:&str="gh 引数　GitHub を操作\nprograms　登録した外部コマンド\nrun 名前 引数　WASI を実行（パイプ入力可）\ntui 名前 引数　端末内で対話実行\ntasks　タスク一覧\nshow ID　タスクの詳細\nadd タイトル　タスクを追加\nspaces　ワークスペース\npeople　担当者\nfiles　アーティファクト\ncat ID　本文を表示\nusage　端末内の会話数と返信数\ntools　利用できるツール\nツール名 JSON　任意のツールの実行\nclear　画面を消去\necho 文字列　文字列を出力\nstdin　入力を出力\n出力の絞り込み　| grep [-i] 検索語　| head 件数　| tail 件数　| sort [-r]　| uniq　| count　| wc -l";
 
 fn pipeline(line: &str) -> Vec<&str> {
     let mut start = 0;
@@ -207,6 +207,7 @@ pub(super) fn run(s: &mut Store, line: &str, input: &str, values: &Values) -> Re
             ),
         };
     }
+    let text = crate::tui::render(text);
     Ok(json!({"output":text,"changed":changed,"created":created,"links":links,"github":account}))
 }
 

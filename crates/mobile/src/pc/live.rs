@@ -269,6 +269,8 @@ impl Live {
                 "rows": event["rows"],
                 "more": event["more"],
                 "cursor": event["cursor"],
+                "inputAt": event["inputAt"],
+                "cursorWidth": event["cursorWidth"],
                 "back": event["back"],
                 "history": event["history"],
                 "lost": event["lost"],
