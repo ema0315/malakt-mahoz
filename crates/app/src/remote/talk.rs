@@ -175,6 +175,7 @@ impl Remote {
         cx: &mut Context<Self>,
     ) -> Result<Value, String> {
         let id = ask["id"].as_str().unwrap_or_default();
+        self.db.update(cx, |_, cx| cx.notify());
         ai::shared(cx).update(cx, |shared, cx| {
             let same = shared
                 .chats

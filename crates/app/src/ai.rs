@@ -2011,7 +2011,7 @@ pub struct Session {
     read_only: bool,
     routine: bool,
     from_phone: bool,
-    own_workspace: Option<Option<String>>,
+    phone_workspace: Option<Option<String>>,
     pub asked: HashMap<usize, SharedString>,
     ask_note: Option<String>,
     asked_user: Option<String>,
@@ -2965,7 +2965,7 @@ impl Session {
             read_only: false,
             routine: false,
             from_phone: false,
-            own_workspace: None,
+            phone_workspace: None,
             asked: HashMap::new(),
             ask_note: None,
             asked_user: None,
@@ -6513,7 +6513,8 @@ impl Session {
                 }
             }
         } else {
-            workspaces.extend(self.workspace.clone());
+            let own = self.phone_workspace.as_ref().unwrap_or(&self.workspace);
+            workspaces.extend(own.clone());
         }
         let ids: Vec<&str> = workspaces.iter().map(String::as_str).collect();
         let auto = self.auto || self.routine;
@@ -10572,8 +10573,7 @@ impl Session {
             false => self.send_blocked(text, cx),
         };
         if refused.is_none() {
-            self.leave_phone();
-            self.own_workspace = Some(std::mem::replace(&mut self.workspace, workspace));
+            self.phone_workspace = Some(workspace);
         }
         let sent = refused.is_none() && self.send(text, place, cx);
         self.from_phone = false;
@@ -10591,9 +10591,7 @@ impl Session {
     }
 
     pub(crate) fn leave_phone(&mut self) {
-        if let Some(own) = self.own_workspace.take() {
-            self.workspace = own;
-        }
+        self.phone_workspace = None;
     }
 
     fn refuses(&self, text: &str, cx: &App) -> Option<&'static str> {

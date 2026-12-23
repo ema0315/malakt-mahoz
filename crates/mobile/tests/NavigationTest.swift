@@ -1020,8 +1020,15 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("no lock on the PC", 30) { shows("pc-needs-lock") && button("fab") == nil }
         check(await titles().isEmpty, "copy without the lock of the PC")
         await capture("mirror-pc-needs-lock")
+        m.selectProfile("data")
+        await wait("another profile") { m.profile == "data" }
+        m.selectProfile(far)
+        await wait("back while the PC has no lock") { m.profile == far && m.locked }
         _ = try await stage("on")
-        await wait("lock of the PC again", 60) { m.edits && button("fab") != nil }
+        m.verified()
+        await wait("lock of the PC again", 60) { !m.locked && m.edits }
+        m.window.go(Place("list", "all"))
+        await seek("fab")
         m.stop(.sync, m.window)
         await wait("name of the PC") { typed("mirror-name") == "g6r1nxkd" }
         await tap("mirror-sync")
