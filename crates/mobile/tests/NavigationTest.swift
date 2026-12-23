@@ -1354,6 +1354,8 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     private func uncover() async {
         for _ in 0..<10 {
             guard let shown = window.rootViewController?.presentedViewController else { return }
+            await wait("opened \(type(of: shown))") { !shown.isBeingPresented }
+            await pause(1.5)
             shown.dismiss(animated: false)
             await pause(0.3)
         }
@@ -1371,6 +1373,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
                 await pause(0.8)
                 let here = controls().compactMap(\.accessibilityIdentifier).filter { !$0.hasPrefix("page-nav:") && !below.contains($0) }
                 check(!here.isEmpty || section.selfID == "Keys", "nothing to press in \(section.selfID)")
+                say("Pressing \(section.selfID) \(here.count)")
                 for tag in here where !leaving.contains(tag) && known.insert(sort(tag)).inserted {
                     await uncover()
                     if m.layers.stack.count != 1 {
@@ -1381,6 +1384,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
                     m.layers.hush()
                     guard let view = controls().last(where: { $0.accessibilityIdentifier == tag }) else { continue }
                     let before = await sight()
+                    say("Press \(tag)")
                     view.fire()
                     var changed = false
                     for _ in 0..<20 where !changed {
