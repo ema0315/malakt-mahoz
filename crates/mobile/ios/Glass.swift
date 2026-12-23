@@ -152,6 +152,16 @@ extension View {
     }
 }
 
+private struct Emerge: ViewModifier {
+    let shown: Bool
+
+    func body(content: Content) -> some View { content.fades(shown) }
+}
+
+extension AnyTransition {
+    static var emerge: AnyTransition { .modifier(active: Emerge(shown: false), identity: Emerge(shown: true)) }
+}
+
 private struct Fade: View {
     let top: Bool
     @Environment(\.look) private var look

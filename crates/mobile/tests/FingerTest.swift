@@ -70,7 +70,7 @@ final class FingerTest: XCTestCase {
     func testScreensFollowTheFinger() {
         continueAfterFailure = true
         app.launch()
-        wait("dock", 40) { dock.exists && dock.isHittable }
+        guard wait("dock", 40, { dock.exists && dock.isHittable }) else { return }
 
         touch("fab")
         write("title-input", "吾輩は猫である。")
@@ -129,6 +129,10 @@ final class FingerTest: XCTestCase {
         down()
         wait("keyboard put away by the chat") { !keyboard.exists }
         wait("dock after the keyboard") { dock.exists && dock.isHittable }
+        touch("message")
+        aboveKeyboard("message")
+        down()
+        wait("keyboard put away again") { !keyboard.exists && dock.isHittable }
 
         if #available(iOS 26.0, *) { stop("bot").press(forDuration: 0.4, thenDragTo: stop("タスク")) } else { choose("タスク") }
         wait("page of the tasks") { !thing("message").exists }

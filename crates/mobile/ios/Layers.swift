@@ -242,7 +242,7 @@ struct Host<Content: View>: View {
         .environment(\.layers, layers)
     }
 
-    private var rising: AnyTransition { Look.still ? .opacity : .offset(y: 180) }
+    private var rising: AnyTransition { Look.still ? .opacity : .move(edge: .bottom) }
 }
 
 private struct Show: View {

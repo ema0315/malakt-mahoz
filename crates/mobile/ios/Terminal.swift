@@ -405,6 +405,7 @@ private struct Consoles: View {
         .padding(.horizontal, 6).padding(.bottom, 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .loadsPcs(m)
+        .preference(key: Ground.self, value: Ground.busy)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("terminal-page")
     }

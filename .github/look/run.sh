@@ -18,6 +18,9 @@ try() {
     sed -n '/Call graph/,/Thread_/p' "look/$name-$2.sample" | head -5
     grep -A60 'com.apple.main-thread' "look/$name-$2.sample" | cut -c1-220
     tail -30 "look/$name.err"
+    sleep 15
+    python3 .github/look/crash.py
+    cp ~/Library/Logs/DiagnosticReports/Malakt*.ips look/ 2> /dev/null
   fi
   xcrun simctl terminate "$device" "$app"
 }

@@ -131,7 +131,7 @@ private struct BotRoom: View {
                     .bar(.top) { SideBar(title: "AI の実行履歴") { talk.page = "" } }
             default:
                 Conversation(m: m, talk: talk, bot: bot) { ChatBar(m: m, window: window, talk: talk, bot: bot) { listing.toggle() } }
-                    .overlay(Listing(open: listing, close: { listing = false }) { Chats(m: m, window: window) { listing = false } })
+                    .overlay(Listing(open: listing, close: { listing = false }) { Chats(m: m, window: window) { listing = false } }.environment(\.floor, talk.form?.maybe("look") == nil ? 0 : Ground.busy))
             }
         }
         .accessibilityElement(children: .contain)
@@ -543,11 +543,13 @@ private struct History: View {
     @ObservedObject var talk: Talk
     let bot: Record
     @State private var wide: CGFloat = 0
-    @State private var ended = true
+    @State private var tail: CGFloat = 0
     @State private var floor: CGFloat = 0
     @Environment(\.look) private var look
 
     private var extra: Int { (talk.sent.isEmpty ? 0 : 1) + (talk.running ? 1 : 0) + (talk.pending == nil ? 0 : 1) + (talk.steps.isEmpty ? 0 : 1) + (talk.asks == nil ? 0 : 1) }
+
+    private var ended: Bool { tail <= floor + s(6) }
 
     var body: some View {
         let _ = look
@@ -574,7 +576,7 @@ private struct History: View {
                     if let asks = talk.asks { PcAsk(talk: talk, asks: asks) }
                     if talk.running { working }
                     if let pending = talk.pending, !talk.running { Ask(talk: talk, pending: pending) }
-                    Color.clear.frame(height: 1).id("end").background { Brink { ended = $0 <= floor + s(6) } }.onDisappear { ended = false }
+                    Color.clear.frame(height: 1).id("end").background { Brink { tail = $0 } }.onDisappear { tail = .infinity }
                 }
                 .padding(s(3))
             }

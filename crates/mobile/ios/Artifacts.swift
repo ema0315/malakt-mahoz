@@ -253,14 +253,21 @@ struct ArtifactPage: View {
         .bottomLine()
     }
 
+    private func leaf(_ shown: Record, _ clear: Bool, _ inset: UIEdgeInsets) -> some View {
+        Paper(document: shown, scripts: page.scripts, clear: clear, inset: inset, fault: { page.fault = $0 })
+            .id("\(page.turn).\(page.scripts).\(clear)")
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(clear ? C.veil.opacity(Ground.busy) : .clear)
+    }
+
     @ViewBuilder private var paper: some View {
         if let shown = page.shown {
-            let clear = page.values["format"] == "markdown" && !Look.solid
+            let clear = !Look.solid && shown.text("html").contains(sheet)
             GeometryReader { room in
-                Paper(document: shown, scripts: page.scripts, clear: clear, inset: spare(EdgeInsets(top: 0, leading: 0, bottom: room.safeAreaInsets.bottom, trailing: 0)), fault: { page.fault = $0 })
-                    .id("\(page.turn).\(page.scripts).\(clear)")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .ignoresSafeArea(.container, edges: .bottom)
+                if #available(iOS 26.0, *) {
+                    leaf(shown, clear, spare(EdgeInsets(top: 0, leading: 0, bottom: room.safeAreaInsets.bottom, trailing: 0)))
+                        .ignoresSafeArea(.container, edges: .bottom)
+                } else { leaf(shown, clear, .zero) }
             }
             .overlay { if !page.fault.isEmpty { Txt(page.fault, color: C.danger, align: .center).padding(s(4)) } }
         } else {
@@ -448,6 +455,8 @@ private final class LocalFiles: NSObject, WKURLSchemeHandler, WKNavigationDelega
     }
 }
 
+private let sheet = "body{margin:0;background:var(--bg);"
+
 private struct Paper: UIViewRepresentable {
     let document: Record
     let scripts: Bool
@@ -456,7 +465,7 @@ private struct Paper: UIViewRepresentable {
     let fault: (String) -> Void
 
     private var shown: Record {
-        clear ? document.with(["html": document.text("html").replacingOccurrences(of: "body{margin:0;background:var(--bg);", with: "body{margin:0;")]) : document
+        clear ? document.with(["html": document.text("html").replacingOccurrences(of: sheet, with: "body{margin:0;")]) : document
     }
 
     func makeCoordinator() -> LocalFiles { LocalFiles(shown) { text in DispatchQueue.main.async { fault(text) } } }

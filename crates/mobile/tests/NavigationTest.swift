@@ -579,8 +579,13 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("page", 90) { web.host == "a7k4bv.invalid" && web.title == "m5zx82" && !web.loading }
         await capture("browser")
         let top = views(window).first { $0.accessibilityIdentifier == "browser-reload" }.map { $0.convert($0.bounds, to: window).maxY } ?? 0
-        check(top > 0 && web.web.scrollView.contentInset.top >= top && web.web.scrollView.contentOffset.y <= -top, "page below the floating bars")
-        check(web.web.scrollView.contentInset.bottom >= Dock.height, "end of the page above the dock")
+        let paper = web.web.convert(web.web.bounds, to: window)
+        if #available(iOS 26.0, *) {
+            check(top > 0 && web.web.scrollView.contentInset.top >= top && web.web.scrollView.contentOffset.y <= -top, "page below the floating bars")
+            check(paper == window.bounds && web.web.scrollView.contentInset.bottom >= Dock.height, "end of the page above the dock")
+        } else {
+            check(top > 0 && paper.minY >= top && paper.maxY <= window.bounds.maxY - Dock.height, "page between the bars")
+        }
         web.hold(URL(string: "https://a7k4bv.invalid:443/a"))
         await wait("same site") { shows("download-signed") }
         for other in ["https://a7k4bv.invalid:9443/a", "https://q5m38g.invalid/a"] {
@@ -1103,7 +1108,9 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("配色")
         await tap("menu:ダーク")
         await wait("dark theme") { window.traitCollection.userInterfaceStyle == .dark }
-        await wait("dark glass on the open page") { colour(glassy).reduce(0, +) < 300 }
+        await wait("dark glass on the open page") { colour(glassy).reduce(0, +) < 180 }
+        say("Dark glass \(colour(glassy))")
+        check(window.rootViewController?.preferredStatusBarStyle == .lightContent, "light clock on the dark page")
         m.window.go(Place())
         await capture("home-dark")
         m.window.go(Place("list", space))

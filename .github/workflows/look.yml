@@ -10,6 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { runner: macos-15, ios: 18, xcode: /Applications/Xcode_26.3.app }
           - { runner: macos-26, ios: 26 }
           - { runner: xcode-27, ios: 27 }
     runs-on: ${{ matrix.runner }}
@@ -25,6 +26,8 @@ jobs:
         with:
           shared-key: mobile-simulator-${{ matrix.ios }}
           save-if: false
+      - if: matrix.xcode
+        run: echo "DEVELOPER_DIR=${{ matrix.xcode }}" >> "$GITHUB_ENV"
       - run: python3 .github/look/patch.py
       - run: sh crates/mobile/ios/build.sh simulator
       - run: bash .github/look/run.sh ${{ matrix.ios }}

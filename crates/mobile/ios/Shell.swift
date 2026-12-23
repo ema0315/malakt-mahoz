@@ -15,6 +15,7 @@ struct App: View {
             if Look.ready { Shown(m: m) } else { hex(scheme == .dark ? "#09090b" : "#f4f3f4").ignoresSafeArea() }
         }
         .environment(\.look, Look.signature)
+        .onChange(of: Look.signature) { _ in m.stage?.rootViewController?.setNeedsStatusBarAppearanceUpdate() }
         .onChange(of: scheme) { _ in m.objectWillChange.send() }
         .onChange(of: letters) { _ in m.objectWillChange.send() }
         .onChange(of: still) { _ in m.objectWillChange.send() }
@@ -50,12 +51,14 @@ private struct Shown: View {
                 Backdrop().ignoresSafeArea()
                 if m.locked { LockScreen(m: m) } else { shell }
             }
+            .environment(\.floor, 0)
         }
+        .environment(\.floor, m.locked ? 0 : ground)
         .environment(\.colorScheme, C.deep ? .dark : .light)
     }
 
     private var shell: some View {
-        Page(m: m, window: m.window).id(m.window.key).frame(maxWidth: .infinity, maxHeight: .infinity)
+        Page(m: m, window: m.window, ground: ground).id(m.window.key).frame(maxWidth: .infinity, maxHeight: .infinity)
             .onPreferenceChange(Ground.self) { ground = $0 }
             .bar(.bottom) { Dock(m: m, window: m.window) }
             .bar(.top) {
@@ -399,6 +402,7 @@ private struct TabLabel: View {
 private struct Page: View {
     @ObservedObject var m: Mobile
     @ObservedObject var window: Window
+    let ground: Double
     @State private var slide: CGFloat = 0
     @Environment(\.look) private var look
 
@@ -417,7 +421,7 @@ private struct Page: View {
             }
             if window.menu || (slide > 0 && canReveal) {
                 shade
-                drawer
+                drawer.environment(\.floor, ground)
             }
         }
         .animation(Look.still ? nil : quint(0.2), value: window.menu)
@@ -453,10 +457,10 @@ private struct Page: View {
     }
 
     private var entering: AnyTransition {
-        .asymmetric(insertion: .opacity.combined(with: .offset(y: 8)), removal: .opacity.animation(.linear(duration: 0.06)))
+        .asymmetric(insertion: Look.still ? .opacity : .offset(y: 8), removal: .opacity.animation(.linear(duration: 0.06)))
     }
 
-    private var sliding: AnyTransition { .opacity.combined(with: .offset(x: 48)) }
+    private var sliding: AnyTransition { Look.still ? .opacity : .move(edge: .trailing) }
 
     private func sheet(_ id: String) -> some View {
         ZStack {

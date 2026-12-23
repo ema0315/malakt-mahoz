@@ -49,7 +49,6 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     lazy var web: WKWebView = {
         let made = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
         made.navigationDelegate = self
-        made.isOpaque = false
         made.accessibilityIdentifier = "browser-view"
         let change = { [weak self] in
             Task { @MainActor in self?.read() }
@@ -333,12 +332,18 @@ private struct Browser: View {
         .frame(minHeight: BAR)
     }
 
+    private func surface(_ inset: UIEdgeInsets) -> some View {
+        Surface(web: browsing.web, inset: inset).frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
+    }
+
     private var page: some View {
         let failed = !browsing.fault.isEmpty
         let blank = browsing.page == nil && !browsing.loading
         return ZStack {
             GeometryReader { room in
-                Surface(web: browsing.web, inset: spare(room.safeAreaInsets)).frame(maxWidth: .infinity, maxHeight: .infinity).clipped().ignoresSafeArea(.container)
+                if #available(iOS 26.0, *) {
+                    surface(spare(room.safeAreaInsets)).ignoresSafeArea(.container, edges: .vertical)
+                } else { surface(.zero) }
             }
             .opacity(failed || blank ? 0 : 1)
             if failed {
@@ -389,6 +394,7 @@ func spare(_ room: EdgeInsets) -> UIEdgeInsets {
 extension WKWebView {
     func keepClear(_ inset: UIEdgeInsets) {
         scrollView.contentInsetAdjustmentBehavior = .never
+        scrollView.automaticallyAdjustsScrollIndicatorInsets = false
         let old = scrollView.contentInset
         guard old != inset else { return }
         let top = scrollView.contentOffset.y <= 1 - old.top

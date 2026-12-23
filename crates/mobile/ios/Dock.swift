@@ -67,7 +67,7 @@ struct Dock: View {
                         Icon("plus", size: rem(1.4), tint: C.primaryText).frame(width: Dock.height, height: Dock.height)
                             .press("fab", label: tip, active: C.primaryPressed, corner: Dock.height / 2, hold: { m.layers.tip(tip, $0) }) { m.add(window) }
                             .pane(Dock.height / 2, tint: C.primaryFill, inset: false)
-                            .transition(.scale(scale: 0.6).combined(with: .opacity))
+                            .transition(.scale(scale: 0.6).combined(with: .emerge))
                     }
                 }
                 .animation(quint(0.2), value: adds)

@@ -13,10 +13,13 @@ picture() {
   done
 }
 finish() {
+  code=$?
+  if [ "$code" != 0 ] && kill -0 "${pid:-}" 2>/dev/null; then sample "$pid" 2 -mayDie 2>/dev/null | grep -A70 'com.apple.main-thread' || true; fi
   test -z "$data" || cp "$data"/tmp/screen-*.png . || true
   stage "Shutdown"
   xcrun simctl shutdown "$device" || true
   if [ -f navigation.log ]; then tail -100 navigation.log; fi
+  if [ -f navigation-errors.log ]; then grep -v LaunchServicesMigrator navigation-errors.log | tail -20 || true; fi
   if [ -f picture-errors.log ]; then tail -5 picture-errors.log; fi
 }
 trap finish EXIT
@@ -24,6 +27,7 @@ stage "Boot iOS $version"
 xcrun simctl bootstatus "$device" -b
 stage "Install"
 xcrun simctl ui "$device" appearance light
+xcrun simctl status_bar "$device" override --time 9:41
 xcrun simctl install "$device" target/aarch64-apple-ios-sim/Malakt.app
 stage "Launch"
 pid=$(xcrun simctl launch "$device" "$app" | awk 'END{print $NF}')
