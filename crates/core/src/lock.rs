@@ -14,6 +14,80 @@ pub fn mark_closed(store: &mut Store) -> Result<()> {
     store.set_setting(OPEN_KEY, None)
 }
 
+const CLOSED_KEY: &str = "lock.closed_at";
+const USED_KEY: &str = "lock.used_at";
+pub const MARK_EVERY: i64 = 60;
+const USE_EVERY: i64 = 20;
+
+#[derive(Default)]
+pub struct Gate {
+    version: Option<i64>,
+    open: Option<String>,
+    closed: Option<String>,
+    used: i64,
+    told: i64,
+}
+
+impl Gate {
+    pub fn from_now(store: &Store) -> Result<Self> {
+        Ok(Self {
+            open: store.setting(OPEN_KEY)?,
+            closed: store.setting(CLOSED_KEY)?,
+            ..Self::default()
+        })
+    }
+
+    pub fn turned(&mut self, store: &Store, open: bool, now: i64) -> Result<Option<bool>> {
+        let version = store.data_version()?;
+        if self.version == Some(version) {
+            return Ok(None);
+        }
+        let opened = std::mem::replace(&mut self.open, store.setting(OPEN_KEY)?) != self.open;
+        let closed = std::mem::replace(&mut self.closed, store.setting(CLOSED_KEY)?) != self.closed;
+        let used = store.setting(USED_KEY)?.and_then(|v| v.parse().ok());
+        self.used = used.unwrap_or(0);
+        self.version = Some(version);
+        Ok(match open {
+            true => (closed && self.open.is_none()).then_some(false),
+            false => (opened && !self.needs_mark(now, OPEN_FOR)).then_some(true),
+        })
+    }
+
+    fn needs_mark(&self, now: i64, every: i64) -> bool {
+        let at = self.open.as_ref().and_then(|v| v.parse::<i64>().ok());
+        at.is_none_or(|at| (now - at).abs() >= every)
+    }
+
+    pub fn keep_open(&mut self, store: &mut Store, now: i64) -> Result<()> {
+        if self.needs_mark(now, MARK_EVERY) {
+            mark_open(store, now)?;
+            self.open = Some(now.to_string());
+        }
+        Ok(())
+    }
+
+    pub fn leave(&mut self, store: &mut Store) -> Result<()> {
+        self.open = None;
+        mark_closed(store)
+    }
+
+    pub fn lock(&mut self, store: &mut Store) -> Result<()> {
+        let at = crate::now_ms().to_string();
+        store.set_setting(CLOSED_KEY, Some(&at))?;
+        self.closed = Some(at);
+        self.leave(store)
+    }
+
+    pub fn share_use(&mut self, store: &mut Store, last: i64) -> Result<i64> {
+        if last - self.told >= USE_EVERY && last > self.used {
+            store.set_setting(USED_KEY, Some(&last.to_string()))?;
+            self.told = last;
+            self.used = last;
+        }
+        Ok(last.max(self.used))
+    }
+}
+
 std::thread_local! {
     static TRUSTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -140,6 +214,41 @@ pub fn disable(store: &mut Store) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_screens_on_one_computer_open_and_lock_together() {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || Store::open(dir.path().join("q7.sqlite3")).unwrap();
+        let (mut a, mut b) = (open(), open());
+        enable(&mut a).unwrap();
+        let mut one = Gate::from_now(&a).unwrap();
+        let mut two = Gate::from_now(&b).unwrap();
+        assert_eq!(two.turned(&b, false, 1_000).unwrap(), None);
+
+        one.keep_open(&mut a, 1_000).unwrap();
+        assert_eq!(two.turned(&b, false, 1_001).unwrap(), Some(true));
+        assert_eq!(two.turned(&b, true, 1_002).unwrap(), None);
+
+        one.leave(&mut a).unwrap();
+        assert_eq!(two.turned(&b, true, 1_003).unwrap(), None);
+        two.keep_open(&mut b, 1_003).unwrap();
+        assert!(allows_outside(&a, 1_004).unwrap());
+
+        two.lock(&mut b).unwrap();
+        assert_eq!(one.turned(&a, true, 1_005).unwrap(), Some(false));
+        assert!(!allows_outside(&a, 1_005).unwrap());
+    }
+
+    #[test]
+    fn using_either_screen_counts_for_both() {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || Store::open(dir.path().join("q7.sqlite3")).unwrap();
+        let (mut a, mut b) = (open(), open());
+        let (mut one, mut two) = (Gate::default(), Gate::default());
+        one.share_use(&mut a, 1_000).unwrap();
+        two.turned(&b, true, 1_000).unwrap();
+        assert_eq!(two.share_use(&mut b, 900).unwrap(), 1_000);
+    }
 
     #[test]
     fn another_writer_cannot_change_a_task_between_read_and_save() {

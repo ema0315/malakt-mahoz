@@ -7,8 +7,8 @@ pub struct Db {
     pub verifying: bool,
     pub opened_dir: std::path::PathBuf,
     data_version: i64,
-    open_mark: Option<i64>,
-    mark_cleared: bool,
+    gate: lock::Gate,
+    marked: Option<bool>,
     pub last_input: i64,
     pub next_alert: Option<i64>,
     next_expiry: Option<i64>,
@@ -109,7 +109,8 @@ impl crate::ipc::Shared for Db {
     }
 }
 
-const OPEN_MARK_EVERY: i64 = 60;
+#[cfg(test)]
+const OPEN_MARK_EVERY: i64 = lock::MARK_EVERY;
 
 const EXPIRE_EVERY: i64 = 60 * 60;
 
@@ -143,14 +144,15 @@ impl Db {
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let opened_dir = opened_root().join(format!("{}-{n}", std::process::id()));
         let data_version = store.data_version().unwrap_or(0);
+        let gate = lock::Gate::from_now(&store).unwrap_or_default();
         Self {
             store,
             unlocked,
             verifying: false,
             opened_dir,
             data_version,
-            open_mark: None,
-            mark_cleared: false,
+            gate,
+            marked: None,
             last_input: unix_now(),
             next_alert: None,
             next_expiry: None,
@@ -224,17 +226,16 @@ impl Db {
         }
         let open = self.unlocked && lock::is_enabled(&self.store).unwrap_or(false);
         if !open {
-            if !self.mark_cleared && lock::mark_closed(&mut self.store).is_ok() {
-                self.open_mark = None;
-                self.mark_cleared = true;
+            let done = match self.marked {
+                Some(true) => self.gate.lock(&mut self.store),
+                Some(false) => return,
+                None => self.gate.leave(&mut self.store),
+            };
+            if done.is_ok() {
+                self.marked = Some(false);
             }
-        } else if self
-            .open_mark
-            .is_none_or(|at| (now - at).abs() >= OPEN_MARK_EVERY)
-            && lock::mark_open(&mut self.store, now).is_ok()
-        {
-            self.open_mark = Some(now);
-            self.mark_cleared = false;
+        } else if self.gate.keep_open(&mut self.store, now).is_ok() {
+            self.marked = Some(true);
         }
     }
 
@@ -242,10 +243,25 @@ impl Db {
         if self.remote {
             return;
         }
-        if lock::mark_closed(&mut self.store).is_ok() {
-            self.open_mark = None;
-            self.mark_cleared = true;
+        if self.gate.leave(&mut self.store).is_ok() {
+            self.marked = Some(false);
         }
+    }
+
+    fn turned_outside(&mut self, now: i64) -> Option<bool> {
+        if self.remote || !lock::is_enabled(&self.store).unwrap_or(false) {
+            return None;
+        }
+        let turned = self.gate.turned(&self.store, self.unlocked, now).ok()?;
+        if turned == Some(false) {
+            self.marked = Some(false);
+        }
+        if self.unlocked && lock::auto_after(&self.store).ok().flatten().is_some() {
+            if let Ok(last) = self.gate.share_use(&mut self.store, self.last_input) {
+                self.last_input = last;
+            }
+        }
+        turned
     }
 
     fn sweep_due_alerts(&mut self, now: i64) -> malakt_core::Result<malakt_core::notice::Sweep> {
@@ -455,6 +471,14 @@ pub fn watch_keys(cx: &mut App) {
     cx.intercept_keystrokes(|_, _, cx| note_input(cx)).detach();
 }
 
+fn follow_outside(now: i64, cx: &mut App) {
+    match shared(cx).update(cx, |db, _| db.turned_outside(now)) {
+        Some(true) => unlock(cx),
+        Some(false) => lock_now(cx),
+        None => {}
+    }
+}
+
 pub fn lock_if_idle(now: i64, cx: &mut App) {
     if shared(cx).read(cx).idle_lock_due(now) {
         lock_now(cx);
@@ -509,6 +533,7 @@ pub fn watch(cx: &mut App) {
             let today = malakt_core::view::today();
             let new_day = std::mem::replace(&mut day, today.clone()) != today;
             cx.update(|cx| {
+                follow_outside(unix_now(), cx);
                 lock_if_idle(unix_now(), cx);
                 let outside = shared(cx).update(cx, |db, cx| {
                     db.sync_open_mark(unix_now());
@@ -558,6 +583,34 @@ mod tests {
         cx.run_until_parked();
         assert!(notified.get() > 0);
         cx.update(|cx| assert!(crate::on_top::saved(crate::on_top::Kind::Pomodoro, cx)));
+    }
+
+    #[gpui_kit::test]
+    fn the_app_opens_and_locks_with_the_terminal(cx: &mut gpui_kit::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data.sqlite3");
+        let mut terminal = Store::open(&path).unwrap();
+        lock::enable(&mut terminal).unwrap();
+        cx.update(|cx| crate::init(Store::open(&path).unwrap(), cx));
+        cx.update(super::watch);
+        cx.run_until_parked();
+        let mut gate = lock::Gate::from_now(&terminal).unwrap();
+        let wait = |cx: &mut gpui_kit::TestAppContext| {
+            cx.executor().advance_clock(super::WATCH_EVERY);
+            cx.run_until_parked();
+            cx.update(|cx| super::locked(cx))
+        };
+        assert!(wait(cx));
+        gate.keep_open(&mut terminal, super::unix_now()).unwrap();
+        assert!(!wait(cx));
+        gate.lock(&mut terminal).unwrap();
+        assert!(wait(cx));
+        cx.update(super::unlock);
+        let turned = gate.turned(&terminal, false, super::unix_now()).unwrap();
+        assert_eq!(turned, Some(true));
+        cx.update(super::lock_now);
+        let turned = gate.turned(&terminal, true, super::unix_now()).unwrap();
+        assert_eq!(turned, Some(false));
     }
 
     #[gpui_kit::test]
@@ -692,7 +745,7 @@ mod tests {
 
         lock::disable(&mut db.store).unwrap();
         db.sync_open_mark(1_300);
-        assert!(db.open_mark.is_none());
+        assert_eq!(db.marked, Some(false));
         assert!(allows(9_999));
     }
 

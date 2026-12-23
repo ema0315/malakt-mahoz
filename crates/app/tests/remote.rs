@@ -1195,12 +1195,12 @@ fn a_profile_has_a_name_on_the_phone_that_can_follow_the_pc(cx: &mut TestAppCont
     assert_eq!(phone.info()["name"], "k92cvb");
 }
 
-fn start_with_bot(cx: &mut TestAppContext) -> (tempfile::TempDir, String, Arc<Mutex<Vec<String>>>) {
+type Answers = dyn Fn(&Value, &dyn Fn(&str)) -> Value + Send + Sync;
+
+fn start_answering(cx: &mut TestAppContext, answers: Arc<Answers>) -> (tempfile::TempDir, String) {
     let dir = tempfile::tempdir().unwrap();
     let keys = Arc::new(MemoryKeys::default());
     keys.set(malakt_ai::Provider::Claude, "q7xk2mvp").unwrap();
-    let said = Arc::new(Mutex::new(Vec::new()));
-    let heard = said.clone();
     let mut store = Store::open(dir.path().join("e6r9tb")).unwrap();
     malakt_core::lock::enable(&mut store).unwrap();
     let bot = store.create_ai_bot("m2c7yd", "").unwrap().id;
@@ -1210,19 +1210,30 @@ fn start_with_bot(cx: &mut TestAppContext) -> (tempfile::TempDir, String, Arc<Mu
         let config = AiConfig {
             keys,
             env: Arc::new(|_| None),
-            post: Arc::new(move |_, _, body, on_text| {
-                let asked = format!("{}{}", body["messages"], body["system"]);
-                heard.lock().unwrap().push(asked);
-                on_text("名前はまだ無い");
-                Ok(json!({"stop_reason": "end_turn", "content": [
-                    {"type": "text", "text": "名前はまだ無い"}]}))
-            }),
+            post: Arc::new(move |_, _, body, on_text| Ok(answers(body, on_text))),
             ..AiConfig::default()
         };
         malakt_mahoz::init_with(store, config, cx);
         db::unlock(cx);
     });
+    (dir, bot)
+}
+
+fn start_with_bot(cx: &mut TestAppContext) -> (tempfile::TempDir, String, Arc<Mutex<Vec<String>>>) {
+    let said = Arc::new(Mutex::new(Vec::new()));
+    let heard = said.clone();
+    let answers = move |body: &Value, on_text: &dyn Fn(&str)| {
+        let asked = format!("{}{}", body["messages"], body["system"]);
+        heard.lock().unwrap().push(asked);
+        on_text("名前はまだ無い");
+        ended("名前はまだ無い")
+    };
+    let (dir, bot) = start_answering(cx, Arc::new(answers));
     (dir, bot, said)
+}
+
+fn ended(text: &str) -> Value {
+    json!({"stop_reason": "end_turn", "content": [{"type": "text", "text": text}]})
 }
 
 #[gpui_kit::test]
@@ -1936,4 +1947,84 @@ fn closing_the_app_ends_the_commands_of_a_terminal(cx: &mut TestAppContext) {
     cx.update(malakt_mahoz::remote::stop);
     let told = here.hears(cx, "止まる", |said| said["id"] == 100);
     assert_eq!(told["error"], "PC で止められました");
+}
+
+#[gpui_kit::test]
+fn a_terminal_reaches_the_app_through_the_door_with_its_token(cx: &mut TestAppContext) {
+    use malakt_core::door;
+    let _one = alone();
+    let dir = start_on_disk(cx);
+    make_task(cx, "吾輩は猫である。");
+    let db = dir.path().join("q7xk2mvp");
+    cx.update(|cx| malakt_mahoz::here::start(&db, cx)).unwrap();
+    let knock = |token: Option<&str>| {
+        let (mut stream, held) = door::knock(&door::of_app(&db)).unwrap();
+        let token = token.unwrap_or(&held.token);
+        door::say(&mut stream, &json!({"token": token})).unwrap();
+        let (tx, said) = std::sync::mpsc::channel::<Value>();
+        let reader = stream.try_clone().unwrap();
+        std::thread::spawn(move || {
+            for value in door::hear(reader) {
+                let _ = tx.send(value);
+            }
+        });
+        (stream, said)
+    };
+    let (mut stream, said) = knock(None);
+    door::say(&mut stream, &json!({"id": 1, "do": "hello"})).unwrap();
+    door::say(&mut stream, &json!({"id": 2, "do": "call", "ask": list()})).unwrap();
+    let mut heard = Vec::new();
+    until(cx, "一覧が届く", |_| {
+        heard.extend(said.try_iter());
+        heard.iter().any(|v| v["id"] == 2)
+    });
+    assert!(heard
+        .iter()
+        .any(|v| v.to_string().contains("吾輩は猫である。")));
+
+    let (_stream, said) = knock(Some("m9z4q"));
+    until(cx, "違うトークンは切られる", |_| {
+        said.try_recv() == Err(std::sync::mpsc::TryRecvError::Disconnected)
+    });
+}
+
+#[gpui_kit::test]
+fn a_terminal_hears_the_confirmation_and_the_text_while_the_bot_answers(cx: &mut TestAppContext) {
+    let _one = alone();
+    let task = Arc::new(Mutex::new(String::new()));
+    let doomed = task.clone();
+    let answers = move |_: &Value, _: &dyn Fn(&str)| {
+        let id = std::mem::take(&mut *doomed.lock().unwrap());
+        if id.is_empty() {
+            return ended("名前はまだ無い");
+        }
+        json!({"stop_reason": "tool_use", "content": [
+            {"type": "tool_use", "id": "t1", "name": "delete_task", "input": {"id": id}}]})
+    };
+    let (_dir, bot) = start_answering(cx, Arc::new(answers));
+    *task.lock().unwrap() = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            let draft = malakt_core::TaskDraft::titled("吾輩は猫である");
+            db.store.create_task(None, &draft).unwrap().id
+        })
+    });
+    let mut here = Here::opened(cx);
+    let chat = cx.update(|cx| ai::shared(cx).read(cx).chat_id().to_owned());
+    let say = json!({"do": "say", "bot": bot, "chat": chat, "text": "吾輩は猫である"});
+    assert_eq!(here.ask(cx, say).get("error"), None);
+    let asking = here.hears(cx, "確認が届く", |said| said["asks"].is_object());
+    cx.update(|cx| {
+        ai::shared(cx).update(cx, |s, cx| {
+            s.streaming = Some("どこで生れたか".into());
+            cx.emit(ai::TextChanged);
+        })
+    });
+    here.hears(cx, "途中の文が届く", |said| {
+        said["running"] == true && said["text"] == "どこで生れたか"
+    });
+    let ask = asking["asks"]["id"].clone();
+    let deny = json!({"do": "decide", "chat": chat, "ask": ask, "answer": "deny"});
+    assert_eq!(here.ask(cx, deny).get("error"), None);
+    let done = here.hears(cx, "返答が終わる", |said| said["running"] == false);
+    assert_eq!(done["text"], "名前はまだ無い");
 }

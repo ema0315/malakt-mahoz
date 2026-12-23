@@ -10,7 +10,7 @@ pub use malakt_core::home::{
 pub const DEFAULT_LABEL: &str = "デフォルト";
 
 const LIST: &str = "profiles.json";
-const FRONT: &str = "front";
+use malakt_core::home::FRONT;
 const SYNC: &str = "sync";
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]

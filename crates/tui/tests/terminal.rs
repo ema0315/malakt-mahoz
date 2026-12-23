@@ -2,8 +2,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use malakt_core::{home, Store};
+use malakt_core::{door, home, lock, Store};
 use malakt_term::{style, Action, Button, Key, Options, Terminal};
+use serde_json::{json, Value};
 
 const MALAKT: &str = env!("CARGO_BIN_EXE_malakt");
 const PREFIX: &str = "\x02";
@@ -159,29 +160,85 @@ fn panes_and_shells_stay_after_the_screen_is_closed_and_opened_again() {
 }
 
 #[test]
-fn a_bot_takes_messages_only_while_the_app_is_closed() {
+fn a_message_goes_through_the_app_only_while_it_is_open() {
     let desk = Desk::new();
-    let bots = Store::open(desk.db()).unwrap().ai_bots().unwrap();
-    assert!(!bots.is_empty());
+    let mut store = Store::open(desk.db()).unwrap();
+    let bot = store.ai_bots().unwrap().remove(0);
     let app = app_opens(&desk.db());
+    let listener = door::open(&door::of_app(&desk.db()), "q7xk2mvp", 0).unwrap();
     let terminal = desk.open();
-    wait(&terminal, "画面が出る", |s| s.contains(&bots[0].name));
-    press(&terminal, &[PREFIX, " "]);
-    wait(&terminal, "中身を選べる", |s| {
-        s.contains("新しいターミナル")
-    });
-    press(&terminal, &["bot", "\r"]);
-    let refused = |s: &str| s.contains("アプリから送ってください");
-    wait(&terminal, "送れないことがわかる", refused);
+    wait(&terminal, "画面が出る", |s| s.contains(&bot.name));
+    click(&terminal, place(&terminal, &bot.name));
+    wait(&terminal, "bot が開く", |s| s.contains("メッセージ"));
     press(&terminal, &["m9z4q", "\r"]);
-    let store = Store::open(desk.db()).unwrap();
-    std::thread::sleep(Duration::from_millis(500));
-    assert!(screen(&terminal).contains("m9z4q"));
-    assert!(store.setting_keys("ai.chat.*").unwrap().is_empty());
-    drop(app);
+
+    let (mut stream, _) = listener.accept().unwrap();
+    let mut asks = door::hear::<Value>(stream.try_clone().unwrap());
+    let mut next = || asks.next().unwrap();
+    assert_eq!(next()["token"], "q7xk2mvp");
+    assert_eq!(next()["do"], "hello");
+    let say = next();
+    assert_eq!((&say["do"], &say["text"]), (&json!("say"), &json!("m9z4q")));
+    assert_eq!(say["bot"], json!(bot.id));
+    let chat = say["chat"].as_str().unwrap().to_owned();
+    let mut tell = |value: Value| door::say(&mut stream, &value).unwrap();
+    tell(json!({"id": say["id"], "ok": null}));
+    let step = json!({"k": "tool", "t": "w5t2n6", "s": "done"});
+    tell(
+        json!({"event": "chat", "chat": chat, "running": true, "steps": [step],
+        "asks": {"id": 1, "tool": "t6", "text": "h3vz8n"}, "text": ""}),
+    );
+    wait(&terminal, "途中と確認が出る", |s| {
+        s.contains("w5t2n6") && s.contains("h3vz8n") && s.contains("許可")
+    });
+    press(&terminal, &["y"]);
+    let decide = next();
+    assert_eq!(
+        (&decide["do"], &decide["ask"], &decide["answer"]),
+        (&json!("decide"), &json!(1), &json!("allow"))
+    );
+    tell(
+        json!({"event": "chat", "chat": chat, "running": true, "steps": [step],
+        "asks": null, "text": "k3v8"}),
+    );
+    wait(&terminal, "途中の答えが出る", |s| {
+        s.contains("k3v8") && s.contains("考え中")
+    });
+    let saved = json!({"id": chat, "bot": bot.id, "turns": [], "items": [
+        {"k": "user", "t": "m9z4q"}, step, {"k": "assistant", "t": "k3v8x1"}]});
+    store
+        .set_setting(&format!("ai.chat.{chat}"), Some(&saved.to_string()))
+        .unwrap();
+    tell(
+        json!({"event": "chat", "chat": chat, "running": false, "steps": [step],
+        "asks": null, "text": "k3v8x1"}),
+    );
+    wait(&terminal, "答えが残る", |s| {
+        s.contains("k3v8x1") && !s.contains("考え中")
+    });
+    assert!(store.setting_keys("tui.chat.*").unwrap().is_empty());
+
+    press(&terminal, &["j6mz4q", "\r"]);
+    let say = next();
+    tell(json!({"id": say["id"], "error": "p2xw7d"}));
+    wait(&terminal, "断られた発言は入力欄に戻る", |s| {
+        s.contains("p2xw7d") && s.matches("j6mz4q").count() == 1 && !s.contains("考え中")
+    });
+
     press(&terminal, &["\r"]);
-    wait(&terminal, "送れる", |_| {
-        store.setting_keys("ai.chat.*").unwrap().len() == 1
+    assert_eq!(next()["text"], "j6mz4q");
+    drop((asks, stream, listener, app));
+    wait(&terminal, "途中で閉じたことがわかる", |s| {
+        s.contains("アプリ") && !s.contains("考え中")
+    });
+    let turns = || {
+        let saved = store.setting(&format!("ai.chat.{chat}")).unwrap().unwrap();
+        let saved: Value = serde_json::from_str(&saved).unwrap();
+        saved["turns"].as_array().unwrap().len()
+    };
+    press(&terminal, &["\x15", "g2kr8v", "\r"]);
+    wait(&terminal, "閉じたあとは自分で送る", |_| {
+        turns() == 1
     });
 }
 
@@ -307,4 +364,73 @@ fn pasted_lines_stay_in_the_message_until_enter() {
     assert!(store.setting_keys("ai.chat.*").unwrap().is_empty());
     let (first, second) = (place(&terminal, "m9z4q"), place(&terminal, "k3v8x1"));
     assert_eq!((first.0, first.1 + 1), second);
+}
+
+#[test]
+fn links_in_an_answer_ask_the_app_to_open_them() {
+    let desk = Desk::new();
+    let mut store = Store::open(desk.db()).unwrap();
+    let bot = store.ai_bots().unwrap().remove(0);
+    let said = "[k3v8x1](malakt-mahoz://task/w4n8) と [m9z4q](malakt-mahoz://artifact/z3)";
+    let chat = json!({
+        "id": "c4", "bot": bot.id, "turns": [],
+        "items": [{"k": "assistant", "t": said}],
+    });
+    let index = json!({"current": "c4", "chats": [{"id": "c4", "bot": bot.id}]});
+    for (key, value) in [("ai.chat.c4", chat), ("ai.chats", index)] {
+        store.set_setting(key, Some(&value.to_string())).unwrap();
+    }
+    let _app = app_opens(&desk.db());
+    let terminal = desk.open();
+    wait(&terminal, "画面が出る", |s| s.contains(&bot.name));
+    click(&terminal, place(&terminal, &bot.name));
+    wait(&terminal, "名前だけが出る", |s| {
+        s.contains("k3v8x1 と m9z4q") && !s.contains("malakt-mahoz://")
+    });
+    let asked = |what: &str| {
+        wait(&terminal, what, |_| desk.dir.path().join("open").exists());
+        home::take_opens(desk.dir.path())
+    };
+    click(&terminal, place(&terminal, "k3v8x1"));
+    assert_eq!(asked("クリックで開く"), ["malakt-mahoz://task/w4n8"]);
+    press(&terminal, &["\t", "\r"]);
+    assert_eq!(asked("Tab で選んで開く"), ["malakt-mahoz://artifact/z3"]);
+    press(&terminal, &["\t", "\r"]);
+    assert_eq!(asked("前のリンク"), ["malakt-mahoz://task/w4n8"]);
+}
+
+#[test]
+fn the_screen_opens_and_locks_with_the_app_on_the_same_computer() {
+    let desk = Desk::new();
+    assert!(desk.run(&["add", "k3v8x1"]));
+    let mut store = Store::open(desk.db()).unwrap();
+    lock::enable(&mut store).unwrap();
+    let mut gate = lock::Gate::from_now(&store).unwrap();
+    let now = || malakt_core::now_ms() / 1000;
+    let _app = app_opens(&desk.db());
+    let terminal = desk.open();
+    wait(&terminal, "ロック中で開く", |s| {
+        s.contains("ロック中") && s.contains("Ctrl+Q で閉じる")
+    });
+    gate.keep_open(&mut store, now()).unwrap();
+    let opened = |s: &str| s.contains("k3v8x1");
+    wait(&terminal, "アプリの解除で開く", opened);
+
+    press(&terminal, &[PREFIX, "\x0c"]);
+    wait(&terminal, "ロックできる", |s| s.contains("ロック中"));
+    let turned = gate.turned(&store, true, now()).unwrap();
+    assert_eq!(turned, Some(false));
+
+    gate.keep_open(&mut store, now()).unwrap();
+    wait(&terminal, "もう一度開く", opened);
+    press(&terminal, &["\x11"]);
+    closes(&terminal);
+    let again = desk.open();
+    wait(&again, "解除中のアプリがあればすぐ開く", opened);
+    gate.lock(&mut store).unwrap();
+    wait(&again, "アプリのロックで閉じる", |s| {
+        s.contains("ロック中") && !opened(s)
+    });
+    press(&again, &["\x11"]);
+    closes(&again);
 }

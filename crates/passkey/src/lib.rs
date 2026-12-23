@@ -42,6 +42,16 @@ pub fn verify(request: &Request) -> Result<(), Failure> {
     os::verify(request)
 }
 
+#[cfg(windows)]
+pub fn front_window() -> Option<isize> {
+    os::front_window()
+}
+
+#[cfg(not(windows))]
+pub fn front_window() -> Option<isize> {
+    None
+}
+
 #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 mod os {
     pub fn verify(_: &super::Request) -> Result<(), super::Failure> {

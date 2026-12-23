@@ -1,9 +1,11 @@
 mod app;
 mod bot;
+mod desk;
 mod dots;
 mod draw;
 mod editor;
 mod head;
+mod link;
 mod shell;
 mod wire;
 

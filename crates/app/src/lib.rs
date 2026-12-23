@@ -57,6 +57,7 @@ pub mod file_drag;
 pub mod fonts;
 #[cfg(feature = "hangs")]
 pub mod hangs;
+pub mod here;
 mod history_view;
 pub mod icons;
 pub mod image_view;
@@ -71,6 +72,7 @@ mod mention_chip;
 pub mod motion;
 pub mod now_playing;
 pub mod on_top;
+pub mod outside_links;
 pub mod pane_pick;
 pub mod panes;
 pub mod part;

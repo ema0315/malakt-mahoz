@@ -11,7 +11,8 @@ use crossterm::event::{
 use malakt_core::bots::AiBot;
 use malakt_core::panes::{resize_step, Action, Dir, Keys, Layout, PaneId};
 use malakt_core::{
-    home, lock, view, Comment, Person, Scope, Status, Store, Task, TaskDraft, TaskFilter, Workspace,
+    door, home, lock, view, Comment, Person, Scope, Status, Store, Task, TaskDraft, TaskFilter,
+    Workspace,
 };
 use malakt_term::keys::{Action as Press, Button};
 use malakt_term::Terminal;
@@ -21,18 +22,22 @@ use ratatui::{TerminalOptions, Viewport};
 use serde_json::{json, Value};
 
 use crate::bot::{self, Chat, State, Step, Work};
+use crate::desk::Desk;
 use crate::dots::{Album, Grain};
 use crate::editor::Editor;
 use crate::head::{self, Head};
-use crate::wire::{self, Sent};
-use crate::{draw, shell};
+use crate::wire::{self, Refusal, Sent};
+use crate::{draw, link, shell};
 
 pub enum Msg {
     Join(u64, TcpStream, (u16, u16), f32),
     Leave(u64),
     Input(u64, Event),
+    Unlock(u64, Result<(), Refusal>),
     Shell,
     Bot(String, Step),
+    Desk(Value),
+    DeskGone,
     Stop,
 }
 
@@ -50,6 +55,7 @@ pub enum Go {
     Shell(u32),
     NewShell,
     Settings,
+    Outside(&'static str),
 }
 
 #[derive(Clone)]
@@ -58,6 +64,7 @@ pub enum Spot {
     Row(PaneId, usize),
     Tab(PaneId),
     Head,
+    Link(String),
 }
 
 #[derive(PartialEq)]
@@ -89,6 +96,7 @@ pub enum Pane {
         chat: String,
         editor: Editor,
         back: usize,
+        link: Option<usize>,
     },
     Shell(u32),
     Settings {
@@ -106,18 +114,25 @@ impl Pane {
     }
 }
 
+#[derive(Clone, PartialEq)]
+pub enum Unlock {
+    Closed(Option<Refusal>),
+    Asking,
+    Open,
+}
+
 pub struct Tab {
     pub terminal: Terminal,
     pub name: String,
 }
 
-pub const BY_APP: &str = "アプリを開いている間は、アプリから送ってください";
-
+const AUTO_LOCK: &str = "lock.auto_minutes";
 pub const OWN_SETTINGS: usize = 2;
-pub const SETTINGS: [(&str, &str); 6] = [
+pub const SETTINGS: [(&str, &str); 7] = [
     ("tui.dots", "ドット絵"),
     (head::SETTING, "プレフィックスキー"),
     ("panes.keys", "ペインのキー"),
+    (AUTO_LOCK, "自動でロック"),
     ("ai.provider", "AI のサービス"),
     ("ai.model", "モデル"),
     ("ai.local.url", "ローカル AI の URL"),
@@ -128,7 +143,15 @@ pub struct App {
     db: PathBuf,
     out: Sender<Msg>,
     pub locked: bool,
+    pub unlock: Unlock,
+    auto_lock: Option<u32>,
+    gate: lock::Gate,
+    lockable: bool,
+    seen_by_someone: bool,
+    used_at: i64,
     pub app_open: bool,
+    desk: Option<Desk>,
+    sent: HashMap<u64, (String, String)>,
     pub layout: Layout,
     pub panes: HashMap<PaneId, Pane>,
     pub chats: BTreeMap<String, Chat>,
@@ -167,7 +190,15 @@ impl App {
             db: db.to_owned(),
             out,
             locked: true,
+            unlock: Unlock::Closed(None),
+            auto_lock: None,
+            gate: lock::Gate::default(),
+            lockable: false,
+            seen_by_someone: false,
+            used_at: 0,
             app_open: false,
+            desk: None,
+            sent: HashMap::new(),
             layout: Layout::default(),
             panes: HashMap::new(),
             chats: BTreeMap::new(),
@@ -209,7 +240,25 @@ impl App {
     }
 
     fn refresh(&mut self) -> malakt_core::Result<()> {
-        self.locked = !lock::allows_outside(&self.store, malakt_core::now_ms() / 1000)?;
+        self.app_open = home::held(&self.db);
+        for chat in self.chats.values_mut() {
+            if chat.waiting && !chat.busy() && !self.app_open {
+                if let Err(error) = chat.save(&mut self.store, &self.db) {
+                    self.notice = Some(format!("会話を保存できませんでした。{error}"));
+                }
+            }
+        }
+        self.lockable = lock::is_enabled(&self.store)?;
+        let now = malakt_core::now_ms() / 1000;
+        let open = self.unlock == Unlock::Open;
+        match self.gate.turned(&self.store, open, now)? {
+            _ if !self.lockable => self.unlock = Unlock::Open,
+            Some(false) => self.unlock = Unlock::Closed(None),
+            Some(true) if self.app_open && self.seen_by_someone => self.unlock = Unlock::Open,
+            _ => {}
+        }
+        self.auto_lock = lock::auto_after(&self.store)?;
+        self.locked = self.unlock != Unlock::Open;
         if self.locked {
             return Ok(());
         }
@@ -227,17 +276,65 @@ impl App {
                 list.read(&self.store, me.as_deref())?;
             }
         }
-        self.app_open = home::held(&self.db);
         for chat in self.chats.values_mut() {
-            if chat.waiting && !chat.busy() && !self.app_open {
-                if let Err(error) = chat.save(&mut self.store, &self.db) {
-                    self.notice = Some(format!("会話を保存できませんでした。{error}"));
-                }
-            }
             chat.reread(&self.store)?;
         }
         self.seen = self.store.data_version()?;
         Ok(())
+    }
+
+    fn lock(&mut self) {
+        if self.lockable {
+            self.unlock = Unlock::Closed(None);
+            let done = self.gate.lock(&mut self.store);
+            self.note(done);
+        }
+    }
+
+    fn joined(&mut self) {
+        self.seen_by_someone = true;
+        self.gate = lock::Gate::default();
+        self.unlock = Unlock::Closed(None);
+        self.used_at = malakt_core::now_ms() / 1000;
+        self.note(Ok(()));
+    }
+
+    fn left(&mut self) {
+        self.seen_by_someone = false;
+        let alone = self.lockable && self.unlock == Unlock::Open && !home::held(&self.db);
+        self.unlock = Unlock::Closed(None);
+        let done = match alone {
+            true => self.gate.leave(&mut self.store),
+            false => Ok(()),
+        };
+        self.note(done);
+    }
+
+    fn keep_open(&mut self, now: i64) {
+        if !self.lockable || !self.seen_by_someone || self.unlock != Unlock::Open {
+            return;
+        }
+        let kept = self.gate.share_use(&mut self.store, self.used_at);
+        let used = kept.as_ref().map_or(self.used_at, |at| *at);
+        let idle = |minutes| lock::idle_long_enough(used, now, minutes);
+        if self.auto_lock.is_some_and(idle) {
+            return self.lock();
+        }
+        if let Err(error) = kept.and_then(|_| self.gate.keep_open(&mut self.store, now)) {
+            self.notice = Some(error.to_string());
+        }
+    }
+
+    fn unlocked(&mut self, answer: Result<(), Refusal>) {
+        if self.unlock != Unlock::Asking {
+            return;
+        }
+        self.used_at = malakt_core::now_ms() / 1000;
+        self.unlock = match answer {
+            Ok(()) => Unlock::Open,
+            Err(why) => Unlock::Closed(Some(why)),
+        };
+        self.note(Ok(()));
     }
 
     fn note(&mut self, done: malakt_core::Result<()>) {
@@ -277,6 +374,12 @@ impl App {
         }
         for bot in &self.bots {
             out.push(("bot".into(), bot.name.clone(), Go::Bot(bot.id.clone())));
+        }
+        for (name, url) in [
+            ("ポモドーロ", "malakt-mahoz://pomodoro"),
+            ("タイマー", "malakt-mahoz://timer"),
+        ] {
+            out.push(("アプリ".into(), name.into(), Go::Outside(url)));
         }
         for (id, tab) in &self.shells {
             out.push((
@@ -335,8 +438,10 @@ impl App {
                     chat,
                     editor: Editor::default(),
                     back: 0,
+                    link: None,
                 }
             }
+            Go::Outside(url) => return self.open_link(url),
             Go::Shell(id) => {
                 let held = self
                     .panes
@@ -442,10 +547,15 @@ impl App {
             }
         };
         self.app_open = closed.is_none();
-        if self.app_open {
-            self.notice = Some(BY_APP.into());
-            return Some(text);
+        if self.app_open && !chat.waiting {
+            let ask = json!({"do": "say", "bot": chat.bot, "chat": id, "text": text});
+            chat.say_in_app(&text);
+            let (db, out) = (&self.db, &self.out);
+            let desk = self.desk.get_or_insert_with(|| Desk::open(db, out.clone()));
+            self.sent.insert(desk.ask(ask), (id.to_owned(), text));
+            return None;
         }
+        chat.writing.clear();
         if let Err(error) = chat.reread(&self.store) {
             self.notice = Some(format!("会話を読めませんでした。{error}"));
             return Some(text);
@@ -466,6 +576,62 @@ impl App {
         bot::start(work, self.out.clone());
         self.saved(saved);
         None
+    }
+
+    fn give_back(&mut self, id: &str, text: &str) {
+        if let Some(chat) = self.chats.get_mut(id) {
+            chat.refused_by_app();
+        }
+        for pane in self.panes.values_mut() {
+            if let Pane::Bot { chat, editor, .. } = pane {
+                if chat == id {
+                    let typed = editor.take();
+                    let gap = if typed.is_empty() { "" } else { "\n" };
+                    *editor = Editor::with(&format!("{text}{gap}{typed}"));
+                    return;
+                }
+            }
+        }
+    }
+
+    fn told(&mut self, told: &Value) {
+        match told["event"].as_str() {
+            Some("chat") => {
+                let id = told["chat"].as_str().unwrap_or_default();
+                if let Some(chat) = self.chats.get_mut(id) {
+                    chat.told_by_app(told);
+                    if !chat.busy() {
+                        self.note(Ok(()));
+                    }
+                }
+            }
+            Some("unlocked") => {
+                if let Some(desk) = &mut self.desk {
+                    desk.greet();
+                }
+            }
+            _ => {
+                let sent = told["id"].as_u64().and_then(|id| self.sent.remove(&id));
+                if let (Some((id, text)), Some(why)) = (sent, told["error"].as_str()) {
+                    self.give_back(&id, &text);
+                    self.notice = Some(why.to_owned());
+                }
+            }
+        }
+    }
+
+    fn desk_gone(&mut self) {
+        self.desk = None;
+        let sent = std::mem::take(&mut self.sent);
+        if !sent.is_empty() {
+            self.notice = Some("アプリにつなげませんでした。もう一度送ってください".into());
+        }
+        for (id, text) in sent.into_values() {
+            self.give_back(&id, &text);
+        }
+        for chat in self.chats.values_mut() {
+            chat.left_by_app();
+        }
     }
 
     fn step(&mut self, id: &str, step: Step) {
@@ -532,6 +698,7 @@ impl App {
             }
             match key.code {
                 KeyCode::Char('q') => return false,
+                KeyCode::Char('l') if key.modifiers.contains(KeyModifiers::CONTROL) => self.lock(),
                 KeyCode::Char('s') => self.sidebar = !self.sidebar,
                 KeyCode::Char(' ') => {
                     self.panes.insert(self.layout.focus(), Pane::pick());
@@ -551,6 +718,10 @@ impl App {
         }
         self.inside(key);
         true
+    }
+
+    fn open_link(&mut self, url: &str) {
+        self.notice = link::open(&self.db, url).err();
     }
 
     fn choose_head(&mut self, key: KeyEvent) {
@@ -578,7 +749,29 @@ impl App {
         match &mut pane {
             Pane::Pick { query, at } => next = self.key_pick(query, at, key),
             Pane::Tasks(list) => self.key_tasks(list, key),
-            Pane::Bot { chat, editor, back } => self.key_bot(chat, editor, back, key),
+            Pane::Bot {
+                chat,
+                editor,
+                back,
+                link,
+            } => match (key.code, *link) {
+                (KeyCode::Tab, held) => {
+                    let all = self.chats.get(chat.as_str()).map_or(0, Chat::links);
+                    *link = held.unwrap_or(all).checked_sub(1);
+                    *back = 0;
+                }
+                (KeyCode::Enter, Some(ix)) => {
+                    let url = self.chats.get(chat.as_str()).and_then(|c| c.link(ix));
+                    if let Some(url) = url {
+                        self.open_link(&url);
+                    }
+                }
+                (KeyCode::Esc, Some(_)) => *link = None,
+                _ => {
+                    *link = None;
+                    self.key_bot(chat, editor, back, key);
+                }
+            },
             Pane::Shell(id) => {
                 if let Some(tab) = self.shells.get(id) {
                     tab.terminal.to_bottom();
@@ -639,6 +832,13 @@ impl App {
             }
             KeyCode::Char('a') => list.typing = Typing::Task,
             KeyCode::Char('/') => list.typing = Typing::Search,
+            KeyCode::Char('o') => {
+                if let Some(task) = list.tasks.get(list.at) {
+                    let url = malakt_core::tasklink::url(&task.id);
+                    self.open_link(&url);
+                }
+                return;
+            }
             KeyCode::Tab => {
                 list.closed = !list.closed;
                 list.at = 0;
@@ -675,7 +875,6 @@ impl App {
         &mut self,
         write: impl FnOnce(&mut Store) -> malakt_core::Result<T>,
     ) -> malakt_core::Result<()> {
-        lock::write_while_unlocked(&mut self.store, |_| Ok(()))?;
         write(&mut self.store).map(|_| ())
     }
 
@@ -718,6 +917,9 @@ impl App {
                 _ => return,
             };
             chat.state = State::Thinking;
+            if let (Some(answer), Some(desk)) = (chat.app_answer(allow), &mut self.desk) {
+                desk.ask(answer);
+            }
             if let Some(answer) = chat.answer.take() {
                 let _ = answer.send(allow);
             }
@@ -752,6 +954,11 @@ impl App {
             head::SETTING => self.head.label(),
             "panes.keys" => self.keys.label().to_owned(),
             "tui.dots" => self.grain.map_or("なし", Grain::label).to_owned(),
+            AUTO_LOCK => match self.auto_lock {
+                _ if !self.lockable => "ロックなし".into(),
+                Some(minutes) => format!("{minutes} 分後"),
+                None => "しない".into(),
+            },
             "ai.provider" => provider.label().to_owned(),
             "ai.model" => model,
             _ => self.store.setting(key).ok().flatten().unwrap_or_default(),
@@ -786,6 +993,17 @@ impl App {
                 use malakt_ai::Provider::{Claude, Local, OpenAi};
                 if name == head::SETTING {
                     self.choosing_head = true;
+                    return;
+                }
+                if name == AUTO_LOCK {
+                    let next = match self.auto_lock {
+                        None => lock::AUTO_CHOICES.first().copied(),
+                        Some(now) => lock::AUTO_CHOICES.into_iter().find(|m| *m > now),
+                    };
+                    if self.lockable {
+                        let done = self.write(|s| lock::set_auto_after(s, next));
+                        self.note(done);
+                    }
                     return;
                 }
                 let next = match (name, provider) {
@@ -837,6 +1055,7 @@ impl App {
                         self.prefix = !self.prefix;
                         return;
                     }
+                    Some(Spot::Link(url)) => return self.open_link(&url),
                     None => {}
                 }
                 match under {
@@ -873,8 +1092,14 @@ impl App {
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
                 let up = mouse.kind == MouseEventKind::ScrollUp;
                 match under.and_then(|id| self.panes.get_mut(&id)) {
-                    Some(Pane::Bot { back, .. }) if up => *back += 3,
-                    Some(Pane::Bot { back, .. }) => *back = back.saturating_sub(3),
+                    Some(Pane::Bot { back, link, .. }) => {
+                        *link = None;
+                        *back = if up {
+                            *back + 3
+                        } else {
+                            back.saturating_sub(3)
+                        };
+                    }
                     Some(Pane::Tasks(list)) => {
                         let last = list.tasks.len().saturating_sub(1);
                         list.at = if up {
@@ -1111,12 +1336,13 @@ fn edit(editor: &mut Editor, key: KeyEvent) {
 struct Guest {
     id: u64,
     stream: TcpStream,
-    screen: ratatui::Terminal<CrosstermBackend<std::io::BufWriter<TcpStream>>>,
+    screen: ratatui::Terminal<CrosstermBackend<std::io::BufWriter<wire::Frames>>>,
 }
 
 impl Guest {
     fn new(id: u64, stream: TcpStream, cols: u16, rows: u16) -> std::io::Result<Self> {
-        let mut writer = std::io::BufWriter::with_capacity(1 << 16, stream.try_clone()?);
+        let mut writer =
+            std::io::BufWriter::with_capacity(1 << 16, wire::Frames(stream.try_clone()?));
         writer.write_all(b"\x1b[2J")?;
         let viewport = Viewport::Fixed(Rect::new(0, 0, cols, rows));
         let screen = ratatui::Terminal::with_options(
@@ -1131,7 +1357,7 @@ fn welcome(stream: TcpStream, id: u64, token: &str, out: &Sender<Msg>) {
     let Ok(reader) = stream.try_clone() else {
         return;
     };
-    let mut inputs = wire::read(reader);
+    let mut inputs = door::hear(reader);
     match inputs.next() {
         Some(Sent::Hello {
             token: given,
@@ -1148,9 +1374,12 @@ fn welcome(stream: TcpStream, id: u64, token: &str, out: &Sender<Msg>) {
         _ => return,
     }
     for sent in inputs {
-        if let Sent::Input(event) = sent {
-            let _ = out.send(Msg::Input(id, event));
-        }
+        let _ = out.send(match sent {
+            Sent::Input(event) => Msg::Input(id, event),
+            Sent::Unlocked => Msg::Unlock(id, Ok(())),
+            Sent::Refused(why) => Msg::Unlock(id, Err(why)),
+            Sent::Hello { .. } | Sent::Stop { .. } => continue,
+        });
     }
     let _ = out.send(Msg::Leave(id));
 }
@@ -1198,22 +1427,40 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
                         let _ = old.stream.shutdown(Shutdown::Both);
                     }
                     guest = Guest::new(id, stream, cols, rows).ok();
+                    app.joined();
                 }
                 Msg::Leave(id) => {
-                    guest = guest.take().filter(|g| g.id != id);
+                    if guest.as_ref().is_some_and(|g| g.id == id) {
+                        guest = None;
+                        app.left();
+                    }
+                }
+                Msg::Unlock(id, answer) => {
+                    if guest.as_ref().is_some_and(|g| g.id == id) {
+                        app.unlocked(answer);
+                    }
                 }
                 Msg::Input(id, event) => {
                     let Some(on) = guest.as_mut().filter(|g| g.id == id) else {
                         continue;
                     };
+                    if !matches!(event, Event::Resize(..)) {
+                        app.used_at = malakt_core::now_ms() / 1000;
+                    }
                     let stay = match event {
                         Event::Resize(cols, rows) => {
                             on.screen.resize(Rect::new(0, 0, cols, rows)).is_ok()
                         }
-                        Event::Key(key) if key.kind != KeyEventKind::Release && !app.locked => {
-                            app.key(key)
+                        Event::Key(key) if key.kind == KeyEventKind::Release => true,
+                        Event::Key(key) if app.locked && head::closes(key) => false,
+                        Event::Key(_) if app.locked => {
+                            if app.unlock != Unlock::Asking {
+                                app.unlock = Unlock::Asking;
+                                let _ = wire::ask_verify(&mut on.stream);
+                            }
+                            true
                         }
-                        Event::Key(key) if app.locked => !head::closes(key),
+                        Event::Key(key) => app.key(key),
                         Event::Mouse(mouse) if !app.locked => {
                             app.mouse(mouse);
                             true
@@ -1227,10 +1474,13 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
                     if !stay {
                         let _ = on.stream.shutdown(Shutdown::Both);
                         guest = None;
+                        app.left();
                     }
                 }
                 Msg::Shell => {}
                 Msg::Bot(id, step) => app.step(&id, step),
+                Msg::Desk(told) => app.told(&told),
+                Msg::DeskGone => app.desk_gone(),
                 Msg::Stop => {
                     for tab in app.shells.values() {
                         tab.terminal.kill();
@@ -1243,6 +1493,7 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
             }
         }
         app.end_exited_shells();
+        app.keep_open(malakt_core::now_ms() / 1000);
         if let Some(on) = &mut guest {
             if on.screen.draw(|frame| draw::all(app, frame)).is_err() {
                 guest = None;

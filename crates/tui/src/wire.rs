@@ -1,4 +1,4 @@
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use crossterm::{cursor, event, execute, style, terminal};
+use malakt_core::door::{self, Door};
 use malakt_core::home;
 use serde::{Deserialize, Serialize};
 
@@ -21,12 +22,71 @@ pub enum Sent {
         token: String,
     },
     Input(event::Event),
+    Unlocked,
+    Refused(Refusal),
 }
 
-#[derive(Serialize, Deserialize)]
-struct Door {
-    port: u16,
-    token: String,
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+pub enum Refusal {
+    NoPasskey,
+    Other(String),
+}
+
+const PROTOCOL: u32 = 2;
+const DRAW: u8 = 0;
+const VERIFY: u8 = 1;
+
+pub enum Shown {
+    Draw(Vec<u8>),
+    Verify,
+}
+
+pub struct Frames(pub TcpStream);
+
+impl Write for Frames {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        frame(&mut self.0, DRAW, bytes)?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+
+fn frame(stream: &mut TcpStream, kind: u8, bytes: &[u8]) -> std::io::Result<()> {
+    let mut out = vec![kind];
+    out.extend((bytes.len() as u32).to_le_bytes());
+    out.extend(bytes);
+    stream.write_all(&out)
+}
+
+pub fn ask_verify(stream: &mut TcpStream) -> std::io::Result<()> {
+    frame(stream, VERIFY, &[])
+}
+
+pub fn next_shown(stream: &mut impl Read) -> std::io::Result<Shown> {
+    let mut head = [0u8; 5];
+    stream.read_exact(&mut head)?;
+    let mut bytes = vec![0; u32::from_le_bytes([head[1], head[2], head[3], head[4]]) as usize];
+    stream.read_exact(&mut bytes)?;
+    Ok(match head[0] {
+        VERIFY => Shown::Verify,
+        _ => Shown::Draw(bytes),
+    })
+}
+
+fn verify() -> Sent {
+    let request = malakt_passkey::Request {
+        app: "Malakt Mahoz".into(),
+        action: "ロックを解除".into(),
+        window: malakt_passkey::front_window(),
+    };
+    match malakt_passkey::verify(&request) {
+        Ok(()) => Sent::Unlocked,
+        Err(malakt_passkey::Failure::Unavailable) => Sent::Refused(Refusal::NoPasskey),
+        Err(error) => Sent::Refused(Refusal::Other(error.to_string())),
+    }
 }
 
 fn door_path(db: &Path) -> PathBuf {
@@ -34,44 +94,15 @@ fn door_path(db: &Path) -> PathBuf {
 }
 
 pub fn listen(db: &Path) -> Result<(TcpListener, String), String> {
-    let text = |e: std::io::Error| e.to_string();
-    let listener = TcpListener::bind("127.0.0.1:0").map_err(text)?;
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;
     let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    let door = Door {
-        port: listener.local_addr().map_err(text)?.port(),
-        token: token.clone(),
-    };
-    let path = door_path(db);
-    let _ = std::fs::remove_file(&path);
-    let mut open = std::fs::OpenOptions::new();
-    open.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
-    let mut file = open.open(&path).map_err(text)?;
-    serde_json::to_writer(&mut file, &door).map_err(|e| e.to_string())?;
+    let listener = door::open(&door_path(db), &token, PROTOCOL).map_err(|e| e.to_string())?;
     Ok((listener, token))
 }
 
-pub fn send(stream: &mut impl Write, sent: &Sent) -> std::io::Result<()> {
-    let mut line = serde_json::to_vec(sent)?;
-    line.push(b'\n');
-    stream.write_all(&line)
-}
-
-pub fn read(stream: TcpStream) -> impl Iterator<Item = Sent> {
-    BufReader::new(stream)
-        .lines()
-        .map_while(Result::ok)
-        .map_while(|line| serde_json::from_str(&line).ok())
-}
-
-fn connect(db: &Path) -> Option<(TcpStream, String)> {
-    let door: Door = serde_json::from_slice(&std::fs::read(door_path(db)).ok()?).ok()?;
-    let stream = TcpStream::connect(("127.0.0.1", door.port)).ok()?;
-    stream.set_nodelay(true).ok()?;
-    Some((stream, door.token))
+fn connect(db: &Path) -> Option<(TcpStream, Door)> {
+    door::knock(&door_path(db))
 }
 
 fn serving_exe() -> std::io::Result<PathBuf> {
@@ -86,7 +117,7 @@ fn serving_exe() -> std::io::Result<PathBuf> {
     }
 }
 
-fn start(db: &Path) -> Result<(TcpStream, String), String> {
+fn start(db: &Path) -> Result<(TcpStream, Door), String> {
     let db = &std::path::absolute(db).map_err(|e| e.to_string())?;
     let mut command = Command::new(serving_exe().map_err(|e| e.to_string())?);
     if let Some(dir) = db.parent() {
@@ -116,8 +147,8 @@ fn start(db: &Path) -> Result<(TcpStream, String), String> {
 }
 
 pub fn stop(db: &Path) -> Result<(), String> {
-    let (mut stream, token) = connect(db).ok_or("本体は動いていません")?;
-    send(&mut stream, &Sent::Stop { token }).map_err(|e| e.to_string())
+    let (mut stream, Door { token, .. }) = connect(db).ok_or("本体は動いていません")?;
+    door::say(&mut stream, &Sent::Stop { token }).map_err(|e| e.to_string())
 }
 
 fn cell_tall() -> f32 {
@@ -198,16 +229,19 @@ fn pasted(inputs: Vec<Event>) -> Vec<Event> {
 
 pub fn attach(db: &Path) -> Result<(), String> {
     let text = |e: std::io::Error| e.to_string();
-    let (mut stream, token) = match connect(db) {
+    let (mut stream, door) = match connect(db) {
         Some(found) => found,
         None => start(db)?,
     };
+    if door.protocol != PROTOCOL {
+        return Err("前の版が裏で動いています。malakt stop で終えてから開いてください".into());
+    }
     let (cols, rows) = terminal::size().map_err(text)?;
     let screen = Screen::enter().map_err(text)?;
-    send(
+    door::say(
         &mut stream,
         &Sent::Hello {
-            token,
+            token: door.token,
             cols,
             rows,
             tall: cell_tall(),
@@ -215,20 +249,29 @@ pub fn attach(db: &Path) -> Result<(), String> {
     )
     .map_err(text)?;
     let mut shown = stream.try_clone().map_err(text)?;
+    let (verified, answers) = std::sync::mpsc::channel();
     let ended = std::thread::spawn(move || {
         let mut out = std::io::stdout();
-        let mut bytes = [0u8; 65536];
-        while let Ok(n @ 1..) = shown.read(&mut bytes) {
-            if out
-                .write_all(&bytes[..n])
-                .and_then(|()| out.flush())
-                .is_err()
-            {
-                break;
+        while let Ok(shown) = next_shown(&mut shown) {
+            match shown {
+                Shown::Verify => {
+                    let verified = verified.clone();
+                    std::thread::spawn(move || verified.send(verify()));
+                }
+                Shown::Draw(bytes) => {
+                    if out.write_all(&bytes).and_then(|()| out.flush()).is_err() {
+                        break;
+                    }
+                }
             }
         }
     });
     while !ended.is_finished() {
+        if let Ok(answer) = answers.try_recv() {
+            if door::say(&mut stream, &answer).is_err() {
+                break;
+            }
+        }
         if event::poll(Duration::from_millis(100)).map_err(text)? {
             let mut inputs = vec![event::read().map_err(text)?];
             while cfg!(windows) && event::poll(Duration::from_millis(2)).map_err(text)? {
@@ -241,7 +284,7 @@ pub fn attach(db: &Path) -> Result<(), String> {
             };
             let sent = inputs
                 .into_iter()
-                .try_for_each(|input| send(&mut stream, &Sent::Input(input)));
+                .try_for_each(|input| door::say(&mut stream, &Sent::Input(input)));
             if sent.is_err() {
                 break;
             }

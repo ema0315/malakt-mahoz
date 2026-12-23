@@ -24,6 +24,7 @@ pub mod defaults;
 pub mod diff;
 pub mod direct;
 pub mod done_notice;
+pub mod door;
 pub mod download;
 pub mod drift;
 pub mod error;
