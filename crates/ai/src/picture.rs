@@ -93,6 +93,24 @@ pub fn shrink_to(bytes: &[u8], px: u32) -> Result<Vec<u8>, String> {
     Ok(png.into_inner())
 }
 
+pub fn photo(path: &Path, px: u32) -> Result<Vec<u8>, String> {
+    let name = file_name(path);
+    let bytes =
+        std::fs::read(path).map_err(|error| format!("画像 {name} を読めませんでした。{error}"))?;
+    let decoded = image::load_from_memory(&bytes)
+        .map_err(|error| format!("画像 {name} を開けませんでした。{error}"))?;
+    let small = if decoded.width() > px {
+        decoded.resize(px, u32::MAX, image::imageops::FilterType::Triangle)
+    } else {
+        decoded
+    };
+    let mut jpeg = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgb8(small.into_rgb8())
+        .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+        .map_err(|error| error.to_string())?;
+    Ok(jpeg.into_inner())
+}
+
 fn shrink_svg(bytes: &[u8], px: u32) -> Result<Vec<u8>, String> {
     use resvg::{tiny_skia, usvg};
     let tree = usvg::Tree::from_data(bytes, &usvg::Options::default())

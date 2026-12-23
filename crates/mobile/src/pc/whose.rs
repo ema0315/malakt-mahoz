@@ -20,23 +20,21 @@ const TWINS: [(&str, &str); 7] = [
 
 pub(super) fn row(id: &str) -> Option<Whose> {
     Some(match id {
+        "AutoUpdate" | "NewWindow" | "Pomodoro" | "Timer" | "Download0" | "Download1"
+        | "Download2" | "BrowserData" | "Import" | "Reminders" | "Calendar" | "RemindersApp"
+        | "LockOn" | "AutoLock" | "LockNow" | "LockedNotices" | "Keys" | "AiService"
+        | "AiModel" | "AiEffort" | "Devices" | "Pcs" => Whose::Phone,
         "Themes" | "Layouts" | "Scene" | "Clear" | "Blur" | "Font" | "MonoFont" | "Accent"
         | "Light" | "Dark" | "TextZoom" | "Density" | "Feel" | "Cards" | "Float"
-        | "AppNameShown" | "AppName" | "AppIcon" | "AutoUpdate" | "NewWindow" | "Pomodoro"
-        | "Timer" | "Download0" | "Download1" | "Download2" | "BrowserData" | "Import"
-        | "Reminders" | "Calendar" | "RemindersApp" | "LockOn" | "AutoLock" | "LockNow"
-        | "LockedNotices" | "Keys" | "AiService" | "AiModel" | "AiEffort" | "Devices" | "Pcs" => {
-            Whose::Phone
-        }
-        "Export" | "TaskStatus" | "TaskPriority" | "TaskAssignee" | "TaskDue" | "TaskWorkspace"
-        | "TaskRemember" | "TaskAllDone" | "DueFormat" | "TimeBasis" | "StatsPeriod"
-        | "StatsWeek" | "WorkspaceFirst" | "WorkspaceAiIcon" | "WorkspaceSettings" | "AiBots"
-        | "AiAutoRun" | "AiArrange" | "AiTrack" | "AiBrowserLinks" | "AiSlackBrowser"
-        | "AiRules" | "AiRoutines" | "AiSchedules" | "AiWatch" | "AiWatchMinutes"
-        | "AiWatchInstruction" | "AiCatchOs" | "AiCatchBrowser" | "AiCatchRules"
-        | "AiCatchRecent" | "AlertTimed" | "AlertDate" | "AlertHour" | "DoneOn" | "DoneWhen"
-        | "DoneRoles" | "DonePeople" | "DoneWorkspaces" | "People" | "McpKeys" | "McpKeyless"
-        | "CalDav" | "McpHttp" | "Plugins" => Whose::Pc,
+        | "AppNameShown" | "AppName" | "AppIcon" | "Export" | "TaskStatus" | "TaskPriority"
+        | "TaskAssignee" | "TaskDue" | "TaskWorkspace" | "TaskRemember" | "TaskAllDone"
+        | "DueFormat" | "TimeBasis" | "StatsPeriod" | "StatsWeek" | "WorkspaceFirst"
+        | "WorkspaceAiIcon" | "WorkspaceSettings" | "AiBots" | "AiAutoRun" | "AiArrange"
+        | "AiTrack" | "AiBrowserLinks" | "AiSlackBrowser" | "AiRules" | "AiRoutines"
+        | "AiSchedules" | "AiWatch" | "AiWatchMinutes" | "AiWatchInstruction" | "AiCatchOs"
+        | "AiCatchBrowser" | "AiCatchRules" | "AiCatchRecent" | "AlertTimed" | "AlertDate"
+        | "AlertHour" | "DoneOn" | "DoneWhen" | "DoneRoles" | "DonePeople" | "DoneWorkspaces"
+        | "People" | "McpKeys" | "McpKeyless" | "CalDav" | "McpHttp" | "Plugins" => Whose::Pc,
         "AiCustom" | "AiServer" | "AiChatGpt" | "AiKey" | "AiAgentShell" | "AiCoordinator"
         | "AiShell" | "AiAccount" | "AiUsageShell" | "PaneKeys" => Whose::Live,
         _ if TWINS.iter().any(|(_, twin)| *twin == id) => Whose::Live,
@@ -62,7 +60,7 @@ pub(super) fn key(key: &str) -> Whose {
         .filter_map(|spec| spec["id"].as_str())
         .find(|id| settings_key(id) == key)
         .and_then(row)
-        .unwrap_or(Whose::Phone)
+        .unwrap_or(Whose::Pc)
 }
 
 pub(super) fn merged(phone: &Value, pc: &Value, live: &Value) -> Value {
@@ -164,8 +162,10 @@ mod tests {
         for spec in rows(&crate::settings_catalog()) {
             let id = spec["id"].as_str().unwrap();
             let twin = id != "Autostart" && TWINS.iter().any(|(phone, _)| *phone == id);
-            let known = look.contains(&id)
-                || lock.contains(&id)
+            if look.contains(&id) {
+                assert_eq!(row(id), Some(Whose::Pc), "{id}");
+            }
+            let known = lock.contains(&id)
                 || phone_only.contains(&id)
                 || done_on_the_spot.contains(&id)
                 || through_mind.contains(&id);
@@ -175,16 +175,20 @@ mod tests {
 
     #[test]
     fn a_change_goes_to_the_side_that_shows_the_setting() {
+        for name in ["AutoLock", "LockedNotices"] {
+            assert_eq!(key(settings_key(name)), Whose::Phone, "{name}");
+        }
         for name in [
             "preset",
             "theme",
             "remove.saved-h6tz3m",
             "density",
-            "AutoLock",
+            "status",
+            "timed",
+            "AiAutoRun",
+            "DoneWhen",
+            "first",
         ] {
-            assert_eq!(key(name), Whose::Phone, "{name}");
-        }
-        for name in ["status", "timed", "AiAutoRun", "DoneWhen", "first"] {
             assert_eq!(key(name), Whose::Pc, "{name}");
         }
     }

@@ -613,6 +613,8 @@ private let earlierKeys: [String: String] = [
     func change(_ key: String, _ name: String, proven: Bool = false) async throws {
         if proven { try await reach(key) }
         if proven || !Mobile.mirrors(key) { _ = try await call(screen("base"), key) }
+        let look = try? await call(screen("look"), key)
+        if let look { await Scenery.prepare(look) }
         keep()
         nameProfile(key, name)
         prefs.set(key, forKey: "current")
@@ -644,7 +646,7 @@ private let earlierKeys: [String: String] = [
         restoreWindows()
         base = [:]
         shell = [:]
-        Look.read(try await call(screen("look"), key))
+        if let look { Look.read(look) }
         dress()
         if !locked {
             try drafts.load(key)

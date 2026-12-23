@@ -102,8 +102,28 @@ pub struct Backdrop {
     made_from: (Scene, bool, u8),
 }
 
+const LOOK: [&str; 14] = [
+    SETTING,
+    malakt_core::appearance::FONT,
+    malakt_core::appearance::FONTS,
+    MONO,
+    SCENE,
+    SCENE_CLEAR,
+    SCENE_BLUR,
+    CARDS,
+    FLOAT,
+    PRESETS,
+    OVERLAY,
+    DENSITY,
+    FEEL,
+    TEXT_ZOOM,
+];
+
+type Saved = Vec<Option<String>>;
+
 #[derive(Default)]
 struct Shown {
+    saved: Saved,
     backdrop: Option<Backdrop>,
     failed: Option<String>,
 }
@@ -1006,6 +1026,9 @@ pub fn init(cx: &mut App) {
     apply(choice(cx), None, cx);
     Theme::update(cx, |theme| theme.cursor_blink = cursor_blink());
     crate::ipc::on_note(CHANGED, |_, _, cx| follow_others(cx), cx);
+    cx.global_mut::<Shown>().saved = saved(cx);
+    cx.observe(&db::shared(cx), |_, cx| follow_saved(cx))
+        .detach();
 }
 
 pub const BLINK_IDLE: std::time::Duration = std::time::Duration::from_secs(10);
@@ -1058,11 +1081,26 @@ fn reload(cx: &mut App) {
 
 const CHANGED: &str = "theme.changed";
 
+fn saved(cx: &App) -> Saved {
+    let store = &db::shared(cx).read(cx).store;
+    let slots = Slot::ALL.map(Slot::key);
+    let keys = LOOK.into_iter().chain(slots);
+    keys.map(|key| store.setting(key).ok().flatten()).collect()
+}
+
+fn follow_saved(cx: &mut App) {
+    if cx.global::<Shown>().saved != saved(cx) {
+        follow_others(cx);
+    }
+}
+
 fn tell_others(cx: &mut App) {
+    cx.global_mut::<Shown>().saved = saved(cx);
     crate::ipc::send_note(None, CHANGED, serde_json::Value::Null, cx);
 }
 
 fn follow_others(cx: &mut App) {
+    cx.global_mut::<Shown>().saved = saved(cx);
     FEEL_NOW.set(saved_feel(cx));
     install(&with_scene(look(cx), &scene(cx)), cx);
     apply(choice(cx), None, cx);

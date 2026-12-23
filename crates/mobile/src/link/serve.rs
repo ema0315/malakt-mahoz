@@ -10,8 +10,10 @@ use super::host::Line;
 pub use crate::native::Ties;
 use crate::native::{as_desktop, tie_this_thread};
 use crate::pc::far::{carry, kind, Carry, Kind};
+use crate::screen::look::OWN_SCENE;
 use crate::Client;
 
+const SCENE_WIDTH: u32 = 960;
 const PIECE: usize = 4 * 1024 * 1024;
 const VIEW_ONLY: &str = "このプロファイルは閲覧のみです";
 const NOT_HERE: &str = "この操作は PC にありません";
@@ -37,7 +39,7 @@ struct Worker {
 }
 
 pub fn takes(what: &str) -> bool {
-    matches!(what, "call" | "copy" | "put" | "get" | "drop")
+    matches!(what, "call" | "copy" | "put" | "get" | "drop" | "scene")
 }
 
 impl Serve {
@@ -97,6 +99,7 @@ impl Worker {
         match ask["do"].as_str() {
             Some("call") => self.call(ask["ask"].clone(), edit),
             Some("copy") => self.copy(ask["have"].as_str().unwrap_or_default()),
+            Some("scene") => self.scene(),
             Some("put") if !edit => Err(VIEW_ONLY.into()),
             Some("put") => {
                 let data = ask["data"].as_str().unwrap_or_default();
@@ -140,6 +143,28 @@ impl Worker {
         Ok(said)
     }
 
+    fn scene(&mut self) -> Result<Value, String> {
+        let store = Store::open(&self.path).map_err(|e| e.to_string())?;
+        let scene = store.setting("scene").map_err(|e| e.to_string())?;
+        let file = scene.as_deref().and_then(|s| s.strip_prefix(OWN_SCENE));
+        let photo = malakt_ai::picture::photo(Path::new(file.ok_or(LOST)?), SCENE_WIDTH)?;
+        Ok(self.hold(photo))
+    }
+
+    fn keep_scene(&mut self, file: &Value) -> Result<Value, String> {
+        let id = file["id"].as_str().unwrap_or_default();
+        let data = self.files.remove(id).ok_or(LOST)?;
+        let dir = self
+            .path
+            .with_file_name("scenes")
+            .join(malakt_core::new_id());
+        let at = dir.join(plain(file["name"].as_str().unwrap_or_default()));
+        std::fs::create_dir_all(&dir)
+            .and_then(|()| std::fs::write(&at, data))
+            .map_err(|e| format!("画像を保存できませんでした: {e}"))?;
+        Ok(json!(format!("{OWN_SCENE}{}", at.display())))
+    }
+
     fn call(&mut self, mut ask: Value, edit: bool) -> Result<Value, String> {
         let does = kind(&ask).ok_or(NOT_HERE)?;
         if does == Kind::Write && !edit {
@@ -163,6 +188,9 @@ impl Worker {
         } else if carried == Some(Carry::Out) {
             ask["path"] = json!(out);
         }
+        if ask["act"] == "put" && ask["file"].is_object() {
+            ask["value"] = self.keep_scene(&ask["file"].take())?;
+        }
         ask["cache"] = Value::Null;
         let client = match &mut self.client {
             Some(client) => client,
@@ -171,13 +199,16 @@ impl Worker {
                 self.client.insert(opened)
             }
         };
-        let said: Value = serde_json::from_str(&as_desktop(|| client.call(&ask.to_string())))
+        let mut said: Value = serde_json::from_str(&as_desktop(|| client.call(&ask.to_string())))
             .map_err(|e| e.to_string())?;
         if let Some(error) = said["error"]
             .as_str()
             .filter(|_| said.get("error").is_some())
         {
             return Err(error.to_owned());
+        }
+        if ask["op"] == "screen" && ask["view"] == "look" {
+            stamp_scene(&mut said);
         }
         if carried == Some(Carry::Out) {
             let data = read(&out)?;
@@ -187,6 +218,19 @@ impl Worker {
         }
         Ok(said)
     }
+}
+
+fn stamp_scene(look: &mut Value) {
+    let file = look["scene"]
+        .as_str()
+        .and_then(|s| s.strip_prefix(OWN_SCENE));
+    let Some(file) = file else { return };
+    let stamp = std::fs::metadata(file).ok().map(|now| {
+        let at = now.modified().ok();
+        let at = at.and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok());
+        format!("{}-{}", at.unwrap_or_default().as_millis(), now.len())
+    });
+    look["sceneAt"] = json!(stamp);
 }
 
 fn read(path: &Path) -> Result<Vec<u8>, String> {

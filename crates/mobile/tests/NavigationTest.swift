@@ -988,6 +988,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         try await openPc()
         let far = m.profile
         await wait("name from the PC") { m.profiles[far] == "g6r1nxkd" }
+        await wait("look of the PC") { Look.scene == "sky" }
         m.window.go(Place("list", "all"))
         await wait("tasks of the PC") { await titles().contains(first) }
         let before = Int(Date().timeIntervalSince1970 * 1000)
@@ -1052,8 +1053,9 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await capture("mirror-pc-needs-lock")
         m.selectProfile("data")
         await wait("another profile") { m.profile == "data" }
+        await wait("own look of another profile") { Look.scene.isEmpty }
         m.selectProfile(far)
-        await wait("back while the PC has no lock") { m.profile == far && !m.locked && m.pcUnguarded && shows("profile") }
+        await wait("back while the PC has no lock") { m.profile == far && !m.locked && m.pcUnguarded && shows("profile") && Look.scene == "sky" }
         _ = try await stage("on")
         await wait("lock of the PC again", 60) { !m.locked && m.edits }
         m.window.go(Place("list", "all"))

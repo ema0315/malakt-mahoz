@@ -1018,6 +1018,9 @@ impl MainView {
                 this.sync_date_texts(window, cx);
                 this.sync_estimate_text(window, cx);
                 this.sync_editing(window, cx);
+                if this.modal == Modal::Appearance {
+                    this.sync_color_pickers(window, cx);
+                }
             }),
         ];
         macro_rules! on_enter {

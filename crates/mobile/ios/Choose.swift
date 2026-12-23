@@ -341,7 +341,10 @@ private struct Scenes: View {
     private func put(_ scene: String) { m.act("put", ["kind": "settings", "id": "", "key": "Scene", "value": scene]) }
 
     private func choose() {
-        Picker.photo(m) { data, name in m.run { put(try await m.keepPhoto(data, name)) } }
+        Picker.photo(m) { data, name in m.run {
+            let kept = try await m.keepPhoto(data, name)
+            put(m.mirrored ? Scenery.own + Scenery.file(kept).path : kept)
+        } }
     }
 }
 

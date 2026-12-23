@@ -125,6 +125,7 @@ impl Open {
 }
 
 fn fill(s: &mut Store) -> Result<()> {
+    s.set_setting("scene", Some("sky"))?;
     for title in ["吾輩は猫である。", "名前はまだ無い。"] {
         s.add_task_in(None, title)?;
     }
