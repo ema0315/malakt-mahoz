@@ -733,6 +733,16 @@ open class NativeTest {
         ui.onNodeWithTag("list-search").assertTextContains(CAT)
     }
 
+    @Test fun workspaceCardsOfTheHomeHaveTheSameRoomOnBothSides() {
+        val space = change("new_workspace").text("id")
+        on { window.go(Place()) }
+        await("card:$space")
+        val room = ui.onNodeWithTag("shell").fetchSemanticsNode().boundsInRoot
+        val card = ui.onNodeWithTag("card:$space").fetchSemanticsNode().boundsInRoot
+        assertEquals(card.left - room.left, room.right - card.right, 2f)
+        capture("home-spaces")
+    }
+
     @Test fun searchAndOrderOfAnEarlierVersionAreKept() {
         val old = json("current" to json("tab" to "tasks"), "workspace" to "unfiled", "query" to "吾輩", "filter" to "finished", "order" to "new", "back" to emptyList<Any>(), "ahead" to emptyList<Any>())
         val window = Window().restore(old)

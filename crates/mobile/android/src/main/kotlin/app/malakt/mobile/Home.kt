@@ -69,7 +69,7 @@ private fun DueRow(m: Mobile, window: Window, task: JSONObject, line: Boolean) {
 
 @Composable
 private fun SpaceCard(space: JSONObject, run: () -> Unit) = Row(
-    Modifier.width(u(248)).then(if (Look.scene.isEmpty()) Modifier.rise(Rise.Low, Round.lg) else Modifier)
+    Modifier.fillMaxWidth().then(if (Look.scene.isEmpty()) Modifier.rise(Rise.Low, Round.lg) else Modifier)
         .press("card:${space.text("id")}", base = glass(C.popover), corner = Round.lg, run = run)
         .edge(1.dp, C.border, RoundedCornerShape(Round.lg)).padding(start = s(2), top = s(2), bottom = s(2), end = s(3)),
     Arrangement.spacedBy(s(2.5f)), Alignment.CenterVertically,
