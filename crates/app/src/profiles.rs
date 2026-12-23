@@ -272,6 +272,16 @@ pub fn ask_front(base: &Path, id: &str) -> Result<(), String> {
     })
 }
 
+pub fn hand_unlock(base: &Path, id: &str) -> Result<(), String> {
+    let path = database_in(base, id);
+    if !path.exists() {
+        return Ok(());
+    }
+    malakt_core::Store::open(&path)
+        .and_then(|mut store| malakt_core::lock::hand_over(&mut store, crate::db::unix_now()))
+        .map_err(|e| format!("プロファイルのロックを解除できませんでした: {e}"))
+}
+
 pub fn ask_sync(profiles: &Profiles, id: &str) -> Result<(), String> {
     let dir = dir_in(&profiles.base, id);
     std::fs::create_dir_all(&dir)

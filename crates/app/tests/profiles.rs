@@ -9,7 +9,7 @@ use gpui_kit::{
     px, size, AnyWindowHandle, AppContext, Bounds, Entity, Point, TestAppContext, WindowBounds,
     WindowOptions,
 };
-use malakt_core::Store;
+use malakt_core::{lock, Store};
 use malakt_mahoz::profiles::{self, Profiles};
 use malakt_mahoz::{MainView, Modal};
 
@@ -364,4 +364,68 @@ fn what_the_terminal_asks_for_opens_once_the_app_is_unlocked(cx: &mut TestAppCon
     cx.run_until_parked();
     assert_eq!(shown(cx), Some(task));
     assert!(malakt_core::home::take_opens(&base).is_empty());
+}
+
+fn locked_profile(base: &Path, id: &str) -> PathBuf {
+    let path = profiles::database_in(base, id);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    lock::enable(&mut Store::open(&path).unwrap()).unwrap();
+    path
+}
+
+fn starts_unlocked(cx: &mut TestAppContext, path: &Path) -> bool {
+    let store = Store::open(path).unwrap();
+    cx.update(|cx| {
+        malakt_mahoz::db::init(store, cx);
+        malakt_mahoz::db::shared(cx).read(cx).unlocked
+    })
+}
+
+#[gpui_kit::test]
+fn an_unlocked_window_opens_another_profile_without_the_passkey(cx: &mut TestAppContext) {
+    let (_dir, base) = tmp();
+    let other = profiles::add(&base, "x4pz7hqa").unwrap();
+    let path = locked_profile(&base, &other.id);
+    let opened = start(cx, &base, "");
+    let (window, _) = open(cx);
+    cx.update(|cx| {
+        malakt_mahoz::db::shared(cx).update(cx, |db, _| lock::enable(&mut db.store).unwrap())
+    });
+    click(cx, window, "profile-menu");
+    click(cx, window, ("profile-row", 1usize));
+    assert_eq!(*opened.lock().unwrap(), [other.id]);
+    assert!(starts_unlocked(cx, &path));
+    assert!(!starts_unlocked(cx, &path));
+}
+
+#[gpui_kit::test]
+fn a_window_without_a_lock_leaves_another_profile_locked(cx: &mut TestAppContext) {
+    let (_dir, base) = tmp();
+    let other = profiles::add(&base, "x4pz7hqa").unwrap();
+    let path = locked_profile(&base, &other.id);
+    start(cx, &base, "");
+    let (window, _) = open(cx);
+    click(cx, window, "profile-menu");
+    click(cx, window, ("profile-row", 1usize));
+    assert!(!starts_unlocked(cx, &path));
+}
+
+#[gpui_kit::test]
+fn a_running_profile_is_unlocked_when_it_is_opened_from_an_unlocked_one(cx: &mut TestAppContext) {
+    let (_dir, base) = tmp();
+    let other = profiles::add(&base, "x4pz7hqa").unwrap();
+    let path = locked_profile(&base, &other.id);
+    cx.update(|cx| {
+        malakt_mahoz::init(Store::open(&path).unwrap(), cx);
+        malakt_mahoz::db::watch(cx);
+    });
+    let unlocked = |cx: &mut TestAppContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(3));
+        cx.run_until_parked();
+        cx.update(|cx| malakt_mahoz::db::shared(cx).read(cx).unlocked)
+    };
+    assert!(!unlocked(cx));
+    profiles::hand_unlock(&base, &other.id).unwrap();
+    assert!(unlocked(cx));
 }
