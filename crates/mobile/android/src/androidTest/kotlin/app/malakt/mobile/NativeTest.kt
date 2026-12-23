@@ -728,6 +728,22 @@ open class NativeTest {
         ui.onNodeWithText("j4f9qs").assertIsDisplayed()
     }
 
+    @Test fun theChosenIconIsWornOnTheHomeScreen() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val front = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(app.packageName)
+        fun worn() = app.packageManager.queryIntentActivities(front, 0).map { it.activityInfo.name.substringAfterLast('.') }
+        assertEquals(listOf("Home"), worn())
+        on { settings("App") }
+        tap("app-icon")
+        tap("app-icon:star")
+        ui.waitUntil(WAIT) { worn() == listOf("home_star_standard") }
+        capture("app-icon")
+        tap("color:teal")
+        ui.waitUntil(WAIT) { worn() == listOf("home_star_teal") }
+        tap("app-icon:")
+        ui.waitUntil(WAIT) { worn() == listOf("Home") }
+    }
+
     @Test fun conditionsOfTheListStayInTheNextWorkspace() {
         val space = change("new_workspace").text("id")
         on { window.go(Place("list", "all")) }

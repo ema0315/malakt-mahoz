@@ -29,6 +29,9 @@ for size in 120:60x60@2x 180:60x60@3x 152:76x76@2x~ipad 167:83.5x83.5@2x~ipad; d
     sips -z "${size%%:*}" "${size%%:*}" crates/app/assets/icon/icon.png --out "$out/AppIcon${size#*:}.png" >/dev/null
 done
 cp crates/mobile/ios/Info.plist "$out"
+cargo run --locked -p malakt-home-icons -- ios "$out"
+plutil -insert CFBundleIcons.CFBundleAlternateIcons -json "$(cat "${out%.app}.phone.json")" "$out/Info.plist"
+plutil -insert 'CFBundleIcons~ipad.CFBundleAlternateIcons' -json "$(cat "${out%.app}.pad.json")" "$out/Info.plist"
 if [ "$out" = "target/$rust/NavigationTests.app" ]; then cp crates/mobile/tests/fixtures/menu.b64 crates/mobile/tests/fixtures/pipe.b64 crates/mobile/tests/fixtures/acp.b64 crates/mobile/tests/fixtures/shell.b64 crates/mobile/tests/fixtures/echo.b64 "$out"; fi
 if [ "$sdk" = iphonesimulator ]; then
     entitlements="$out.entitlements"

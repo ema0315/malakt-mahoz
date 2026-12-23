@@ -27,6 +27,9 @@ android {
             res.srcDirs = ['res', '../../../target/mobile-android/res']
         }
     }
+    buildTypes.configureEach { type ->
+        sourceSets.getByName(type.name).manifest.srcFile '../../../target/mobile-android/home.xml'
+    }
     signingConfigs {
         debug {
             def key = file('../../../target/mobile-debug.p12')

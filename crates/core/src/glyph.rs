@@ -62,6 +62,15 @@ pub const WORKSPACE_ICONS: [&str; 48] = [
     "shopping-cart",
 ];
 
+pub fn home_icon(icon: &str, color: Option<&str>) -> Option<String> {
+    WORKSPACE_ICONS.contains(&icon).then(|| {
+        let color = color
+            .filter(|color| crate::WORKSPACE_COLORS.contains(color))
+            .unwrap_or("standard");
+        format!("home_{}_{color}", icon.replace('-', "_"))
+    })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Category {
     Nature,

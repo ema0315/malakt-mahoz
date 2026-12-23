@@ -220,6 +220,7 @@ pub fn glyphs(s: &Store, ask: Glyphs) -> Result<Value> {
                 "name":c.label(),"icon":c.icon(),"value":i,"on":Some(i) == ask.category
             }))
             .collect::<Vec<_>>(),
+        "home":found.iter().filter(|name| WORKSPACE_ICONS.contains(name)).collect::<Vec<_>>(),
         "icons":found,
         "colors":WORKSPACE_COLORS
             .iter()

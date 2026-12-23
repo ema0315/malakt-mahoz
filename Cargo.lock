@@ -6316,6 +6316,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "malakt-home-icons"
+version = "0.1.0"
+dependencies = [
+ "malakt-core",
+ "resvg 0.45.1",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "malakt-mahoz"
 version = "0.1.0"
 dependencies = [

@@ -273,6 +273,10 @@ private fun AppIcons(m: Mobile, row: JSONObject) {
     val found = view(m, screen("glyphs", "q" to find, "category" to null, "limit" to 320)) ?: return
     val names = found.strings("own") + found.strings("icons").filter { !it.startsWith("emoji-") }.take(160)
     val tint = if (drawn) palette.firstOrNull { it.first == color }?.second.orEmpty() else ""
+    val home = found.strings("home").toSet()
+    val cell: @Composable (String) -> Unit = { name ->
+        AppCell(name, name, icon == name, tint) { put(name, if (name.startsWith("custom") || !drawn) "" else color) }
+    }
     LaunchedEffect(names) { withContext(Dispatchers.IO) { Art.load(names) } }
     Wrap(gap = s(1)) {
         val glyph = if (drawn) icon else "folder"
@@ -286,9 +290,15 @@ private fun AppIcons(m: Mobile, row: JSONObject) {
     val scroll = rememberScrollState()
     Column(Modifier.fillMaxWidth().height(u(320)).fadingBar(scroll).verticalScroll(scroll)) {
         if (names.isEmpty()) Quiet("見つかりません。", size = Size.SM)
+        if (find.isBlank() || home.isNotEmpty()) Quiet("ホーム画面とアプリの中", Modifier.padding(bottom = s(2)), Size.SM)
         Wrap(gap = s(1)) {
             if (find.isBlank()) AppCell("", "標準", icon.isEmpty(), "") { put("", "") }
-            for (name in names) key(name) { AppCell(name, name, icon == name, tint) { put(name, if (name.startsWith("custom") || !drawn) "" else color) } }
+            for (name in names.filter { it in home }) key(name) { cell(name) }
+        }
+        val inside = names.filter { it !in home }
+        if (inside.isNotEmpty()) {
+            Quiet("アプリの中だけ", Modifier.padding(vertical = s(2)), Size.SM)
+            Wrap(gap = s(1)) { for (name in inside) key(name) { cell(name) } }
         }
     }
 }

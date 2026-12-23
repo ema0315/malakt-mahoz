@@ -51,6 +51,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             ("settings", settings), ("look", look), ("fonts", fonts), ("access", access), ("sync", sync), ("calendar", calendar),
             ("calendars", calendars), ("keys", keys), ("tabs", tabs), ("pulls", pulls), ("listed", listed), ("dark", dark),
             ("lock", lock), ("form", form), ("leaving", leaving), ("bare", bare), ("jobs", jobs), ("profiles", profiles), ("accounts", accounts), ("tools", tools), ("tickets", tickets), ("background", background),
+            ("home-icon", homeIcon),
         ]
     }
 
@@ -1884,6 +1885,17 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         check(seen.text("title") == "どこで生れたか" && !seen.text("stamp").isEmpty, "read ticket")
         _ = try await m.send(native("ticket", ["secret": secret, "expected": seen.text("stamp"), "body": second]))
         check(await sheet(made).obj("status").selfID == "completed", "used ticket")
+    }
+
+    private func homeIcon() async throws {
+        m.settings("App")
+        await tap("app-icon")
+        await seek("app-icon:star")
+        await capture("app-icon")
+        await tap("color:teal")
+        await tap("app-icon:star")
+        await wait("icon on the home screen", 20) { UIApplication.shared.alternateIconName == "home_star_teal" }
+        await pause(2)
     }
 
     private func background() async throws {

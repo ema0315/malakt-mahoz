@@ -3,7 +3,9 @@ package app.malakt.mobile
 import android.app.Application
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.SystemClock
 import android.provider.OpenableColumns
@@ -253,6 +255,20 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
         stamp++
     }
 
+    private fun wear() {
+        if (worker) return
+        val app = getApplication<Application>()
+        val doors = app.packageManager
+        val front = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(app.packageName)
+        val shown = doors.queryIntentActivities(front, 0).map { it.activityInfo.name }
+        val next = "app.malakt.mobile." + Look.data.text("homeIcon").ifEmpty { "Home" }
+        val turn = { name: String, state: Int ->
+            doors.setComponentEnabledSetting(ComponentName(app.packageName, name), state, PackageManager.DONT_KILL_APP)
+        }
+        if (next !in shown) turn(next, PackageManager.COMPONENT_ENABLED_STATE_ENABLED)
+        for (old in shown - next) turn(old, PackageManager.COMPONENT_ENABLED_STATE_DISABLED)
+    }
+
     fun refresh() = run {
         call(edit("sweep"), profile)
         load()
@@ -294,6 +310,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
             tell(done)
             then(done)
             load()
+            if (request.text("act") == "app_icon" || request.text("key") == "AppIcon") wear()
             if (hasAlerts) updateAlarms(true)
         }
     }
