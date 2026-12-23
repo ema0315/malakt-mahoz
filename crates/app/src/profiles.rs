@@ -3,14 +3,13 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-pub const ENV: &str = "MALAKT_MAHOZ_PROFILE";
-pub const ENV_DATA: &str = "MALAKT_MAHOZ_DATA";
-pub const ARG: &str = "--profile";
+pub use malakt_core::home::{
+    base_dir, current_id, database_in, dir_in, held, key_service_of, take_arg, valid_id, ARG, ENV,
+    ENV_DATA,
+};
 pub const DEFAULT_LABEL: &str = "デフォルト";
 
-const DATA_DIR: &str = "malakt-mahoz";
 const LIST: &str = "profiles.json";
-const DIR: &str = "profiles";
 const FRONT: &str = "front";
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -49,21 +48,6 @@ struct File {
     profiles: Vec<Profile>,
 }
 
-pub fn valid_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 64
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-}
-
-pub fn current_id() -> String {
-    std::env::var(ENV)
-        .ok()
-        .filter(|id| valid_id(id))
-        .unwrap_or_default()
-}
-
 pub fn export_env() -> Vec<(String, String)> {
     let mut env = Vec::new();
     if std::env::var_os(ENV_DATA).is_some_and(|d| !d.is_empty()) {
@@ -79,60 +63,11 @@ pub fn export_env() -> Vec<(String, String)> {
     env
 }
 
-pub fn take_arg(args: &mut Vec<String>) -> Result<Option<String>, String> {
-    let Some(at) = args.iter().position(|a| a == ARG) else {
-        return Ok(None);
-    };
-    if at + 1 >= args.len() {
-        return Err(format!("{ARG} のあとにプロファイルの ID がありません"));
-    }
-    let id = args.remove(at + 1);
-    args.remove(at);
-    if !id.is_empty() && !valid_id(&id) {
-        return Err(format!("プロファイルの ID「{id}」が正しくありません"));
-    }
-    Ok(Some(id))
-}
-
-pub fn base_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os(ENV_DATA).filter(|d| !d.is_empty()) {
-        return PathBuf::from(dir);
-    }
-    if let Some(db) = std::env::var_os("MALAKT_MAHOZ_DB").filter(|d| !d.is_empty()) {
-        if let Some(parent) = Path::new(&db).parent() {
-            return parent.to_owned();
-        }
-    }
-    dirs::data_local_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join(DATA_DIR)
-}
-
-pub fn dir_in(base: &Path, id: &str) -> PathBuf {
-    if id.is_empty() {
-        base.to_owned()
-    } else {
-        base.join(DIR).join(id)
-    }
-}
-
-pub fn database_in(base: &Path, id: &str) -> PathBuf {
-    dir_in(base, id).join(crate::DATA_FILE)
-}
-
 pub fn app_id_of(id: &str) -> String {
     if id.is_empty() {
         crate::APP_ID.to_owned()
     } else {
         format!("{}.{id}", crate::APP_ID)
-    }
-}
-
-pub fn key_service_of(id: &str) -> String {
-    if id.is_empty() {
-        "malakt-mahoz".to_owned()
-    } else {
-        format!("malakt-mahoz.{id}")
     }
 }
 
@@ -286,16 +221,6 @@ pub fn set_look(
 
 pub fn running(base: &Path, id: &str) -> bool {
     held(&database_in(base, id))
-}
-
-pub fn held(db: &Path) -> bool {
-    let Ok(file) = std::fs::File::open(crate::mcp::running_file(db)) else {
-        return false;
-    };
-    matches!(
-        file.try_lock_shared(),
-        Err(std::fs::TryLockError::WouldBlock)
-    )
 }
 
 pub fn remove(base: &Path, id: &str) -> Result<(), String> {

@@ -114,13 +114,12 @@ pub mod warm;
 mod webview;
 pub mod ws_drag;
 
-use std::path::PathBuf;
-
 use gpui_kit::*;
 
 pub use ai::AiConfig;
 pub use ai_view::{AiPane, PaneMode};
 pub use db::{Db, Shared};
+pub use malakt_core::home::{database_path, move_database};
 pub use state::{
     Assets, CommentMode, Compose, Incoming, MainView, Modal, Nav, NOTICE_FADE, NOTICE_LIFE,
 };
@@ -147,31 +146,6 @@ pub const FRAME_CONTEXT: &str = "WindowFrame";
 pub const UI_SCALE: f32 = 1.25;
 pub const TEXT_SCALE: f32 = 1.1;
 pub const APP_ID: &str = "io.github.ema0315.malakt-mahoz";
-
-pub fn database_path() -> PathBuf {
-    if let Some(path) = std::env::var_os("MALAKT_MAHOZ_DB") {
-        return PathBuf::from(path);
-    }
-    let base = profiles::base_dir();
-    let id = profiles::current_id();
-    let dir = profiles::dir_in(&base, &id);
-    let _ = std::fs::create_dir_all(&dir);
-    let moved_here = id.is_empty() && std::env::var_os(profiles::ENV_DATA).is_none();
-    if let Some(old) = dirs::data_dir()
-        .map(|old| old.join(DATA_DIR))
-        .filter(|_| moved_here)
-    {
-        if let Err(error) = move_database(&old, &dir) {
-            eprintln!(
-                "データベースを {} から {} へ移せませんでした: {error}",
-                old.display(),
-                dir.display()
-            );
-            return old.join(DATA_FILE);
-        }
-    }
-    dir.join(DATA_FILE)
-}
 
 pub fn app_name() -> &'static str {
     static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -200,39 +174,6 @@ pub fn profile_label() -> Option<&'static str> {
 pub fn app_id() -> &'static str {
     static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     ID.get_or_init(|| profiles::app_id_of(&profiles::current_id()))
-}
-
-const DATA_DIR: &str = "malakt-mahoz";
-pub(crate) const DATA_FILE: &str = "data.sqlite3";
-
-pub fn move_database(old: &std::path::Path, new: &std::path::Path) -> std::io::Result<()> {
-    if old == new || !old.join(DATA_FILE).exists() || new.join(DATA_FILE).exists() {
-        return Ok(());
-    }
-    let names = [
-        format!("{DATA_FILE}-wal"),
-        format!("{DATA_FILE}-shm"),
-        DATA_FILE.to_owned(),
-    ];
-    let mut moved: Vec<&String> = Vec::new();
-    for name in &names {
-        let from = old.join(name);
-        if !from.exists() {
-            continue;
-        }
-        let result = std::fs::rename(&from, new.join(name)).or_else(|_| {
-            std::fs::copy(&from, new.join(name)).and_then(|_| std::fs::remove_file(&from))
-        });
-        if let Err(error) = result {
-            for name in moved {
-                let _ = std::fs::rename(new.join(name), old.join(name));
-            }
-            let _ = std::fs::remove_file(new.join(name));
-            return Err(error);
-        }
-        moved.push(name);
-    }
-    Ok(())
 }
 
 pub fn init(store: malakt_core::Store, cx: &mut App) {

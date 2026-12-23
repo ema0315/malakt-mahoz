@@ -32,6 +32,7 @@ pub mod face;
 pub mod from_html;
 pub mod glyph;
 pub mod history;
+pub mod home;
 pub mod icon;
 pub mod intake;
 pub mod issueref;
