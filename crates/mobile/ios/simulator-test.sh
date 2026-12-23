@@ -77,10 +77,15 @@ result="$data/tmp/navigation-result.txt"
 stage "Launch navigation tests"
 pid=$(xcrun simctl launch --stdout="$PWD/navigation.log" --stderr="$PWD/navigation-errors.log" "$device" "$app" | awk 'END{print $NF}')
 [[ "$pid" =~ ^[0-9]+$ ]]
+began=$SECONDS
 until grep -Fsxq "Navigation test passed $SIMCTL_CHILD_MALAKT_NAVIGATION_RUN" "$result"; do
   if ! kill -0 "$pid" 2>/dev/null; then break; fi
   sleep 0.3
   picture
+  if [ $((SECONDS - began)) -gt 1740 ]; then
+    stage "Out of time"
+    break
+  fi
   size=$(wc -c < navigation.log)
   if [ "$size" != "${seen:-}" ]; then
     seen=$size

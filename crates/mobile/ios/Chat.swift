@@ -915,6 +915,7 @@ private struct Talkbox: View {
     @ObservedObject var drafts: Drafts
     let bot: Record
     @State private var field = Draft()
+    @State private var focus = Focus()
     @Environment(\.look) private var look
 
     private var now: Draft {
@@ -942,7 +943,7 @@ private struct Talkbox: View {
                 if !talk.about.isEmpty { chips }
                 HStack(alignment: .bottom, spacing: s(1)) {
                     Orb("plus", "ファイルを添付", plain: true, run: attach)
-                    Field(now, hint: "\(bot.text("name")) に聞く", tag: "message", most: rows, bare: true, done: send, change: put)
+                    Field(now, hint: "\(bot.text("name")) に聞く", tag: "message", focus: focus, most: rows, bare: true, done: send, change: put)
                         .padding(.horizontal, s(2.5))
                         .frame(minHeight: ORB)
                     if talk.running { Orb("square", "停止", fill: C.raised, line: C.danger.opacity(0.4), tint: C.danger) { talk.stop() } }
@@ -950,7 +951,7 @@ private struct Talkbox: View {
                 }
             }
             .padding(s(1))
-            .background(Touch { _ in })
+            .background(Touch { _ in focus.request() })
             .pane(corner, thick: .menu)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("talkbox")

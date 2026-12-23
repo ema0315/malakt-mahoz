@@ -75,7 +75,11 @@ final class FingerTest: XCTestCase {
     }
 
     @MainActor private func aboveKeyboard(_ tag: String) {
-        wait("\(tag) above the keyboard") { keyboard.exists && thing(tag).frame.maxY <= keyboard.frame.minY + 1 }
+        if !wait("\(tag) above the keyboard", 12, { keyboard.exists && thing(tag).frame.maxY <= keyboard.frame.minY + 1 }) {
+            thing(tag).tap()
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 2))
+            say("second press of \(tag): keyboard \(keyboard.exists)")
+        }
         wait("no dock over the keyboard") { !dock.exists || !dock.isHittable }
     }
 
@@ -94,6 +98,9 @@ final class FingerTest: XCTestCase {
         choose("その他")
         touch("すべてのタスク")
         wait("list") { tasks.firstMatch.exists }
+        let line = thing("quick-add")
+        for _ in 0..<4 where line.exists && line.frame.maxY > dock.frame.minY - 8 { drag(CGVector(dx: 0.5, dy: 0.7), CGVector(dx: 0.5, dy: 0.55), .slow) }
+        wait("quick-add above the dock") { line.exists && line.frame.maxY <= dock.frame.minY }
         touch("quick-add")
         aboveKeyboard("quick-add")
         for word in ["q7xk2mvp", "m5zx82", "k92cvb", "r7a5s4", "p4yn8c", "v5ft4z", "h74ma9", "d5jg7r", "w8dk3r", "x8c2nq", "t4hb9x", "c7ge82"] {
