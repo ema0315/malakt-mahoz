@@ -87,10 +87,6 @@ impl Jobs {
         self.apps.remove(device);
         self.drop_where(|of, _| of == device, ENDED);
     }
-
-    pub fn stop_all(&mut self) {
-        self.drop_where(|_, _| true, ENDED);
-    }
 }
 
 fn speaker(ask: &Value) -> AiBot {

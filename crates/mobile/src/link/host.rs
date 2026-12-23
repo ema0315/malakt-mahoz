@@ -46,12 +46,42 @@ enum Out {
 pub struct Line {
     pub id: u64,
     pub device: String,
-    pub from: IpAddr,
+    pub from: Option<IpAddr>,
     out: mpsc::Sender<Out>,
-    socket: Arc<TcpStream>,
+    hang_up: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl Line {
+    pub fn here(
+        name: &str,
+        mut send: impl FnMut(&[u8]) -> bool + Send + 'static,
+        hang_up: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1 << 48);
+        let (out, queued) = mpsc::channel();
+        thread::spawn(move || {
+            for out in queued {
+                let (data, sent) = match out {
+                    Out::Say(data) => (data, None),
+                    Out::Push(data, sent) => (data, Some(sent)),
+                };
+                if !send(&data) {
+                    break;
+                }
+                if let Some(sent) = sent {
+                    let _ = sent.send(());
+                }
+            }
+        });
+        Self {
+            id: NEXT.fetch_add(1, Ordering::SeqCst),
+            device: format!("here:{name}"),
+            from: None,
+            out,
+            hang_up: Arc::new(hang_up),
+        }
+    }
+
     pub fn say(&self, value: &Value) {
         let _ = self.out.send(Out::Say(value.to_string().into_bytes()));
     }
@@ -73,7 +103,7 @@ impl Line {
     }
 
     pub fn close(&self) {
-        let _ = self.socket.shutdown(Shutdown::Both);
+        (self.hang_up)();
     }
 }
 
@@ -589,9 +619,11 @@ fn serve(shared: &Shared, shaken: Shaken) -> Result<()> {
     let line = Line {
         id: shared.next.fetch_add(1, Ordering::SeqCst),
         device: device.clone(),
-        from: socket.peer_addr()?.ip(),
+        from: Some(socket.peer_addr()?.ip()),
         out,
-        socket: Arc::new(socket),
+        hang_up: Arc::new(move || {
+            let _ = socket.shutdown(Shutdown::Both);
+        }),
     };
     {
         let mut lines = locked(&shared.lines);

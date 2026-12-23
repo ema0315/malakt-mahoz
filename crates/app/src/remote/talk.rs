@@ -8,7 +8,8 @@ use super::Remote;
 use crate::ai::{self, Decision, Item, Session, ToolState};
 
 const EVERY: Duration = Duration::from_millis(120);
-const PLACE: &str = "スマホ";
+const PHONE: &str = "スマホ";
+const TERMINAL: &str = "ターミナル";
 const GONE: &str = "確認は終わっています";
 
 pub(super) struct Talking {
@@ -130,8 +131,9 @@ impl Remote {
                 }
             })?,
         };
+        let place = if line.from.is_some() { PHONE } else { TERMINAL };
         let sent = session.update(cx, |session, cx| {
-            session.send_from_phone(text, PLACE.into(), cx)
+            session.send_from_phone(text, place.into(), cx)
         });
         if let Err(why) = sent {
             if !front {
