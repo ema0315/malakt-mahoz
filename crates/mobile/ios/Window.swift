@@ -43,11 +43,6 @@ struct Place: Hashable {
 
     func entitle(_ place: Place, _ title: String) { titles[place] = title }
 
-    func forget(_ place: Place) {
-        back.removeAll { $0 == place }
-        ahead.removeAll { $0 == place }
-    }
-
     func composing(_ task: String) -> Compose { modes[task] ?? Compose() }
 
     func compose(_ task: String, _ mode: Compose, focus: Bool = true) {

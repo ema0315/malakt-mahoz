@@ -172,10 +172,9 @@ private class Document(private val m: Mobile, private val id: String) {
 fun ArtifactPage(m: Mobile, window: Window, id: String) {
     val page = remember(id, m.profile) { Document(m, id) }
     val download = downloads(m)
+    var fault by remember(page) { mutableStateOf("") }
     fun leave() {
-        val own = Place("artifact", id)
-        if (window.place != own) window.forget(own)
-        else if (!window.move(true)) window.go(Place())
+        if (!window.move(true)) window.go(Place())
     }
     suspend fun load() {
         try {
@@ -184,8 +183,7 @@ fun ArtifactPage(m: Mobile, window: Window, id: String) {
             window.entitle(Place("artifact", id), page.values["title"].orEmpty())
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) {
-            m.fail(failure.message ?: "読み込めませんでした")
-            if (page.form == null) leave()
+            fault = failure.message ?: "読み込めませんでした"
         }
     }
     val pick = rememberLauncherForActivityResult(OpenMultipleDocuments()) { uris ->
@@ -198,6 +196,12 @@ fun ArtifactPage(m: Mobile, window: Window, id: String) {
         }
     }
     LaunchedEffect(m.stamp, page) { load() }
+    LaunchedEffect(fault, window.place) {
+        if (fault.isEmpty() || window.place != Place("artifact", id)) return@LaunchedEffect
+        m.fail(fault)
+        fault = ""
+        if (page.form == null) leave()
+    }
     DisposableEffect(page) { onDispose { page.leave() } }
     fun choose(version: String) {
         page.set("version", version)

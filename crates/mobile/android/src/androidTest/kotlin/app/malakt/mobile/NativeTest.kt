@@ -20,6 +20,7 @@ import android.view.inspector.WindowInspector
 import android.webkit.WebView
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.SemanticsActions
@@ -774,6 +775,38 @@ open class NativeTest {
         capture("pull-down")
         ui.onNodeWithTag("dialog-title").performTouchInput { up() }
         until { m.layers.stack.isEmpty() }
+    }
+
+    @Test fun aPullThatIsLetGoChangesNothing() {
+        on { window.go(Place("list", "all")) }
+        type("quick-add", CAT)
+        tap("quick-submit")
+        ready()
+        on { window.restore(json("place" to Place("list", "all").json(), "back" to listOf(Place("list", "unfiled").json(), Place("artifact", "q7xk2mvp").json(), Place("list", "m5zx82").json()))) }
+        val pick = SemanticsMatcher("task to pick") { it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("pick:") == true }
+        until { ui.onAllNodes(pick, true).fetchSemanticsNodes().isNotEmpty() }
+        tap(ui.onAllNodes(pick, true).onFirst().fetchSemanticsNode().config[SemanticsProperties.TestTag])
+        val picked = m.window.picked.toList()
+        assertEquals(1, picked.size)
+        val short = {
+            ui.onNodeWithTag("shell").performTouchInput {
+                down(center)
+                repeat(4) { moveBy(Offset(width * .1f, 0f), 60) }
+            }
+            ready()
+            ui.onNodeWithTag("shell").performTouchInput {
+                repeat(3) { moveBy(Offset(width * -.1f, 0f), 100) }
+                advanceEventTime(300)
+                up()
+            }
+            ready()
+        }
+        short()
+        assertEquals(picked, m.window.picked.toList())
+        on { window.restore(json("place" to Place("list", "all").json(), "back" to listOf(Place("artifact", "q7xk2mvp").json()))) }
+        short()
+        assertEquals(listOf(Place("artifact", "q7xk2mvp")), m.window.back)
+        assertEquals(Place("list", "all"), m.window.place)
     }
 
     @Test fun menuListsTheWindows() {
