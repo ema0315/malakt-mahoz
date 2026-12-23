@@ -168,6 +168,17 @@ fn as_bot(v: &mut Values, bot: &str) -> Result<()> {
     Ok(())
 }
 
+fn runs_here(v: &Values) -> Result<bool> {
+    let bots: BTreeMap<String, Values> = match v.get("bots") {
+        Some(raw) => serde_json::from_str(raw)?,
+        None => BTreeMap::new(),
+    };
+    Ok(std::iter::once(v)
+        .chain(bots.values())
+        .filter_map(|values| values.get("endpoint"))
+        .any(|endpoint| endpoint.starts_with(super::acp::LOCAL)))
+}
+
 const CLAIM_MS: i64 = 15 * 60 * 1000;
 
 fn in_flight(s: &Store, claim: &str) -> malakt_core::Result<bool> {
@@ -290,7 +301,7 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
             )
         }
         "daily" => {
-            let folder = match v.values().any(|text| text.contains(super::acp::LOCAL)) {
+            let folder = match runs_here(&v)? {
                 true => Some(crate::programs::directory(s)?),
                 false => None,
             };
@@ -560,6 +571,21 @@ mod tests {
             Ok("吾輩は猫である。".into())
         })
         .unwrap();
+    }
+
+    #[test]
+    fn a_program_of_one_bot_is_found_in_its_connection() {
+        let own = |bots: &str| {
+            Values::from([
+                ("endpoint".into(), "e2r9mh".into()),
+                ("bots".into(), bots.into()),
+            ])
+        };
+        assert!(!runs_here(&own(r#"{"q7xk2mvp":{"endpoint":"g4t8zp"}}"#)).unwrap());
+        assert!(runs_here(&own(
+            r#"{"q7xk2mvp":{"endpoint":"acp:\/\/local\/n6t3wd\/k92cvb"}}"#
+        ))
+        .unwrap());
     }
 
     #[test]

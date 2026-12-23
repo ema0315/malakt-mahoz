@@ -132,6 +132,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
 
     init {
         if (!worker) {
+            Main.holdHttp(locked)
             File(cache, "open").deleteRecursively()
             restoreWindows()
             Look.path = path
@@ -462,6 +463,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
     fun pcSecret() = runCatching { connections.linkKey }.getOrDefault("")
 
     suspend fun loadJobs() {
+        shell = send(screen("shell"))
         base = send(screen("base"))
     }
 

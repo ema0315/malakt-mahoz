@@ -2188,6 +2188,14 @@ fn what_was_being_written_in_an_earlier_version_goes_on() {
         let made = send(&mut client, json!({"action":"resume","draft":draft}));
         made["id"].as_str().unwrap().to_owned()
     };
+    let chosen = resume(
+        "task",
+        None,
+        json!({"title":"","workspace":ws}),
+        json!({"title":"c9w5fk","workspace":ws}),
+    );
+    let chosen = store.task(&chosen).unwrap();
+    assert_eq!(chosen.workspace_id.as_deref(), Some(ws.as_str()));
     let made = resume(
         "task",
         Some(&kept.id),
@@ -2295,6 +2303,24 @@ fn what_was_being_written_in_an_earlier_version_goes_on() {
     let routine = store.routine(&routine).unwrap();
     assert_eq!(routine.prompt, "吾輩は猫である。");
     assert_eq!(routine.rule.time.as_deref(), Some("09:00"));
+    let mut elsewhere = routine.rule.clone();
+    elsewhere.time = Some("18:00".into());
+    let patch = malakt_core::routine::RoutinePatch {
+        rule: Some(elsewhere),
+        ..Default::default()
+    };
+    let mut other = Store::open(dir.path().join("w6p2xt.sqlite3")).unwrap();
+    other
+        .update_routine(&routine.id, &patch, "2026-07-11 09:00")
+        .unwrap();
+    resume(
+        "routine",
+        Some(&routine.id),
+        rhythm.clone(),
+        with(rhythm.clone(), json!({"every":"3"})),
+    );
+    let rule = store.routine(&routine.id).unwrap().rule;
+    assert_eq!((rule.every, rule.time.as_deref()), (3, Some("18:00")));
     let schedule = resume(
         "schedule",
         None,

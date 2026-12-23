@@ -379,9 +379,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         let query = m.window.query(space)
         check(query.int("sort") == 2 && query.text("tab") == "closed" && query["limit"] == nil, "conditions in the next workspace")
         m.window.lists = [:]
-        let window = Window().restore([
-            "current": ["tab": "tasks"], "workspace": "unfiled", "query": "吾輩", "filter": "finished", "order": "new", "back": [Any](), "ahead": [Any](),
-        ])
+        let window = Window().earlier(["location": ["tab": "tasks"], "workspace": "unfiled", "query": "吾輩", "filter": "finished", "order": "new"])
         let kept = window.query("unfiled")
         check(window.place == Place("list", "unfiled") && kept.text("q") == "吾輩" && kept.text("tab") == "closed" && kept.int("sort") == 2, "conditions of an earlier version")
     }
@@ -848,7 +846,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("bot page") { m.talk(own).form != nil }
         let talk = m.talk(own)
         func propose(_ tool: String, _ id: String) async {
-            await enter("message", line(["tool": tool, "args": ["id": id]]))
+            await enter("message", "{\"tool\":\"\(tool)\",\"args\":\(line(["id": id]))}")
             await tap("送信")
             await wait("proposal", 120) { !talk.running }
         }
@@ -880,6 +878,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.window.go(Place("bot", bot))
         let talk = m.talk(bot)
         await wait("bot page") { talk.form != nil }
+        await pause(1)
         await tap("新しいチャット")
         await wait("new chat") { talk.form != nil && talk.history.isEmpty }
         func ask() async {
@@ -899,6 +898,9 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         let chat = talk.id
         talk.choose(["model": "xn3v7k"])
         check(m.ownChoices().map(bot)["model"] == "xn3v7k", "model for the jobs of the bot")
+        let worker = Mobile(worker: true)
+        try await worker.loadJobs()
+        check(worker.ownChoices().map(bot)["model"] == "xn3v7k", "model for the work in the background")
         await tap("新しいチャット")
         await wait("another chat") { talk.form != nil && talk.history.isEmpty }
         talk.choose(["model": "default"])
@@ -1167,6 +1169,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await enter("name", "q8g4vh", done: true)
         await wait("saved theme") { (try? await setting("Themes").rows("choices").last { $0.flag("own") }?.text("name")) == "q8g4vh" }
         guard let own = try await setting("Themes").rows("choices").last(where: { $0.flag("own") })?.selfID else { throw Failure("theme") }
+        await pause(1)
         await tap("theme-remove:" + own)
         await tap("confirm")
         await wait("removed theme") { (try? await setting("Themes").rows("choices").contains { $0.flag("own") }) == false }
@@ -1458,6 +1461,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         guard let service = m.services().first(where: { $0.selfID == "openai" }) else { throw Failure("service") }
         var config = Connection.make(service)
         (config.model, config.token) = ("z8c5rt", "z42jq6")
+        m.wanted = service.selfID
         m.keep(service, config)
         m.settings("Ai")
         await tap("key-delete")

@@ -62,6 +62,7 @@ open class NativeTest {
     private val fresh = object : ExternalResource() {
         override fun before() {
             prefs.edit().putString("current", mine).putString("names", json(mine to "q8ab5n").toString()).commit()
+            Main.holdHttp(true)
         }
     }
     private val ui = createAndroidComposeRule<Main>()
@@ -85,6 +86,11 @@ open class NativeTest {
 
     protected open fun turn() {
         ui.runOnUiThread { ui.activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+    }
+
+    private fun services(): List<JSONObject> {
+        ready()
+        return m.services()
     }
 
     private fun until(done: () -> Boolean) = ui.waitUntil(WAIT) {
@@ -402,7 +408,7 @@ open class NativeTest {
         assertEquals("fade", look.first().text("kind"))
         assertEquals("backdrop/star", look.last().text("shape"))
         val program = install("b3qc8w", "acp.b64")
-        val service = m.services().first { it.text("kind") == "agent" }
+        val service = services().first { it.text("kind") == "agent" }
         val local = Connection("${localAgent}b3qc8w/${program.text("hash")}", "default", provider = service.text("id"))
         assertEquals(listOf("xn3v7k"), ask(native("acp", "values" to local.json())).strings("models"))
         on {
@@ -511,7 +517,7 @@ open class NativeTest {
 
     @Test fun aKindThatIsAlwaysAllowedDoesNotAllowAnother() {
         val program = install("w5nk8t", "echo.b64")
-        val service = m.services().first { it.text("kind") == "agent" }
+        val service = services().first { it.text("kind") == "agent" }
         val local = Connection("${localAgent}w5nk8t/${program.text("hash")}", "default", provider = service.text("id"))
         val tasks = listOf(CAT, NAMELESS).map(::write)
         val other = change("new_bot").text("id")
@@ -547,7 +553,7 @@ open class NativeTest {
 
     private fun answering(name: String, wasm: String): Pair<JSONObject, Connection> {
         val program = install(name, wasm)
-        val service = m.services().first { it.text("kind") == "agent" }
+        val service = services().first { it.text("kind") == "agent" }
         val local = Connection("${localAgent}$name/${program.text("hash")}", "default", provider = service.text("id"))
         on {
             wanted = service.text("id")
@@ -595,6 +601,10 @@ open class NativeTest {
         assertTrue(bot !in m.ownChoices().keys().asSequence())
         on { talk(bot).choose("model" to "xn3v7k") }
         assertEquals("xn3v7k", m.ownChoices().map(bot)["model"])
+        lateinit var worker: Mobile
+        ui.runOnUiThread { worker = Mobile(app, true) }
+        runBlocking { worker.loadJobs() }
+        assertEquals("xn3v7k", worker.ownChoices().map(bot)["model"])
         tap("新しいチャット")
         say(bot, NAMELESS)
         val second = m.talk(bot).id
@@ -649,7 +659,7 @@ open class NativeTest {
     }
 
     @Test fun removingAKeyLeavesTheServiceAndItsModel() {
-        val service = m.services().first { it.text("id") == "openai" }
+        val service = services().first { it.text("id") == "openai" }
         on { keep(service, Connection.make(service).copy(model = "z8c5rt", token = "z42jq6")) }
         open("Ai", "key-delete")
         tap("key-delete")
@@ -814,7 +824,7 @@ open class NativeTest {
         val bot = m.base.text("mainBotId")
         on { openChat(bot) }
         tap("service")
-        val (group, rows) = m.services().groupBy { it.text("group") }.entries.first { (name, rows) -> rows.none { name in it.text("name") } }
+        val (group, rows) = services().groupBy { it.text("group") }.entries.first { (name, rows) -> rows.none { name in it.text("name") } }
         type("pick-search", group)
         for (row in rows) ui.onNodeWithTag("service:${row.text("id")}").assertExists()
         capture("service-group")
@@ -837,7 +847,7 @@ open class NativeTest {
 
     @Test fun servicesAndKeysStaySealedPerProfile() {
         ready()
-        val services = m.services()
+        val services = services()
         val standard = services.first { it.text("id") == "openai" }
         val account = services.first { it.text("kind") == "plan" }
         ui.runOnIdle {
@@ -1375,7 +1385,7 @@ open class NativeTest {
         on { layers.clear() }
         val bot = m.shell.rows("bots").first().text("id")
         val program = install("d8k3rw", "shell.b64")
-        val service = m.services().first { it.text("kind") == "agent" }
+        val service = services().first { it.text("kind") == "agent" }
         val local = Connection("${localAgent}d8k3rw/${program.text("hash")}", "default", provider = service.text("id"))
         on {
             wanted = service.text("id")
