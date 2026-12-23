@@ -3823,6 +3823,18 @@ fn takes_the_models_of_an_updated_acp_agent_here(cx: &mut TestAppContext, spot: 
     rest_here(cx, &here);
     until(cx, "はじめの版", "0.1.0", "y9fz3wqd");
     reveal_here(cx, &here, "ai-agent-version");
+    for choice in [
+        malakt_mahoz::theme::Choice::Light,
+        malakt_mahoz::theme::Choice::Dark,
+    ] {
+        let on = &mut here.cx(cx);
+        ui(on, here.window, |window, cx| {
+            malakt_mahoz::theme::set(choice, window, cx).unwrap()
+        });
+        common::round_corners_show_what_is_around(on, here.window, &format!("{spot:?} {choice:?}"));
+        on.simulate_window_scale(here.window, 1.);
+        on.run_until_parked();
+    }
     click_here(cx, &here, "ai-settings-toggle");
     rest_here(cx, &here);
 
