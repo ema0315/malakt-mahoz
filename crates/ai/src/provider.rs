@@ -59,7 +59,7 @@ impl Shape {
         match self {
             Shape::OpenAi | Shape::Claude => "https://example.com/v1",
             Shape::Gemini => "https://example.com/v1beta",
-            Shape::Acp => "npx -y @agentclientprotocol/claude-agent-acp",
+            Shape::Acp => "npx -y @agentclientprotocol/claude-agent-acp@latest",
         }
     }
 
@@ -160,12 +160,12 @@ impl Compat {
         Compat::agent(
             "acp-claude",
             "Claude Code (ACP)",
-            "npx -y @agentclientprotocol/claude-agent-acp",
+            "npx -y @agentclientprotocol/claude-agent-acp@latest",
         ),
         Compat::agent(
             "acp-codex",
             "Codex (ACP)",
-            "npx -y @agentclientprotocol/codex-acp",
+            "npx -y @agentclientprotocol/codex-acp@latest",
         ),
         Compat::agent("acp-agy", "Antigravity (ACP)", "agy acp"),
         Compat::agent("acp-copilot", "GitHub Copilot (ACP)", "copilot --acp"),
@@ -173,12 +173,12 @@ impl Compat {
         Compat::agent(
             "acp-grok",
             "Grok Build (ACP)",
-            "npx -y @xai-official/grok agent stdio",
+            "npx -y @xai-official/grok@latest agent stdio",
         ),
         Compat::agent("acp-opencode", "OpenCode (ACP)", "opencode acp"),
         Compat::agent("acp-goose", "goose (ACP)", "goose acp"),
         Compat::agent("acp-qwen", "Qwen Code (ACP)", "qwen --acp"),
-        Compat::agent("acp-pi", "pi (ACP)", "npx -y pi-acp"),
+        Compat::agent("acp-pi", "pi (ACP)", "npx -y pi-acp@latest"),
     ];
 
     const fn agent(id: &'static str, name: &'static str, command: &'static str) -> Compat {
@@ -1393,6 +1393,19 @@ mod tests {
     }
 
     #[test]
+    fn agents_run_by_npx_ask_for_the_latest_version() {
+        let packages: Vec<&str> = Compat::AGENTS
+            .iter()
+            .filter_map(|agent| agent.base.strip_prefix("npx -y "))
+            .map(|rest| rest.split(' ').next().unwrap())
+            .collect();
+        assert_eq!(packages.len(), 4);
+        for package in packages {
+            assert!(package.ends_with("@latest"), "{package}");
+        }
+    }
+
+    #[test]
     fn acp_agents_run_a_command_without_a_key() {
         let agents: Vec<Provider> = Provider::ALL.into_iter().filter(|p| p.is_agent()).collect();
         assert_eq!(agents.len(), Compat::AGENTS.len());
@@ -1434,7 +1447,7 @@ mod tests {
                 ("OpenAI 互換", "https://example.com/v1"),
                 ("Claude 互換", "https://example.com/v1"),
                 ("Gemini 互換", "https://example.com/v1beta"),
-                ("ACP", "npx -y @agentclientprotocol/claude-agent-acp"),
+                ("ACP", "npx -y @agentclientprotocol/claude-agent-acp@latest"),
             ]
         );
         assert!(Provider::Claude.supports_effort());

@@ -18,6 +18,8 @@ pub struct Setting {
 pub struct AgentModel {
     pub current: bool,
     pub settings: Option<Vec<Setting>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
 }
 
 pub fn current(option: &Value) -> String {
