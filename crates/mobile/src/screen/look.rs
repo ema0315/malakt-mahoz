@@ -44,6 +44,7 @@ pub fn look(s: &Store) -> Result<Value> {
         .setting("app.name")?
         .map(|name| name.trim().to_owned())
         .filter(|name| !name.is_empty());
+    let (icon, tone) = (s.setting("app.icon")?, s.setting("app.icon_color")?);
     Ok(json!({
         "light":light,"dark":dark,
         "theme":s.setting("theme")?.unwrap_or_else(|| "system".into()),
@@ -62,8 +63,9 @@ pub fn look(s: &Store) -> Result<Value> {
         "cardRows":cards,
         "appName":name.unwrap_or_else(|| "Malakt Mahoz".into()),
         "appNamed":s.setting("app.name_hidden")?.is_none(),
-        "appIcon":s.setting("app.icon")?,
-        "appTint":s.setting("app.icon_color")?.as_deref().and_then(palette::tint)
+        "appIcon":icon,
+        "homeIcon":icon.as_deref().and_then(|icon| glyph::home_icon(icon, tone.as_deref())),
+        "appTint":tone.as_deref().and_then(palette::tint)
     }))
 }
 

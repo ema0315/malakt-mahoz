@@ -547,7 +547,7 @@ private struct AppIcons: View {
                     Entry(find, hint: "アイコンを検索", tag: "icon-search", icon: "search", clear: true) { find = $0 }
                     Btn(icon: "image-plus", fill: .ghost, tip: "画像を追加", run: photo)
                 }
-                tiles(names)
+                tiles(names, Set(found.strings("home")))
             }
         }
     }
@@ -559,14 +559,19 @@ private struct AppIcons: View {
             .overlay(Frame(color: on ? C.foreground : .clear, corner: Round.md))
     }
 
-    private func tiles(_ names: [String]) -> some View {
-        let tint = drawn ? palette.first { $0.0 == color }?.1 ?? "" : ""
+    private func tiles(_ names: [String], _ home: Set<String>) -> some View {
+        let outside = ready.filter { home.contains($0) }
+        let inside = ready.filter { !home.contains($0) }
         return Scroll(fill: true) {
-            VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: s(2)) {
                 if names.isEmpty { Quiet("見つかりません。", size: Size.SM) }
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: u(52), maximum: u(52)), spacing: s(1), alignment: .leading)], alignment: .leading, spacing: s(1)) {
-                    if find.isEmpty { cell("", "標準", "") { put("", "") } }
-                    ForEach(ready, id: \.self) { name in cell(name, name, tint) { put(name, name.hasPrefix("custom") || !drawn ? "" : color) } }
+                if find.isEmpty || !outside.isEmpty {
+                    Quiet("ホーム画面とアプリの中", size: Size.SM)
+                    grid(outside, standard: find.isEmpty)
+                }
+                if !inside.isEmpty {
+                    Quiet("アプリの中だけ", size: Size.SM)
+                    grid(inside, standard: false)
                 }
             }
             .wide()
@@ -575,6 +580,14 @@ private struct AppIcons: View {
         .task(id: names) {
             await Art.fetch(names)
             if !Task.isCancelled { ready = names }
+        }
+    }
+
+    private func grid(_ names: [String], standard: Bool) -> some View {
+        let tint = drawn ? palette.first { $0.0 == color }?.1 ?? "" : ""
+        return LazyVGrid(columns: [GridItem(.adaptive(minimum: u(52), maximum: u(52)), spacing: s(1), alignment: .leading)], alignment: .leading, spacing: s(1)) {
+            if standard { cell("", "標準", "") { put("", "") } }
+            ForEach(names, id: \.self) { name in cell(name, name, tint) { put(name, name.hasPrefix("custom") || !drawn ? "" : color) } }
         }
     }
 

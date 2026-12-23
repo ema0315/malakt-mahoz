@@ -20,6 +20,7 @@ mkdir -p "$out/jniLibs/$abi" "$out/res/drawable" target/gh
     go build -trimpath -ldflags '-s -w -extldflags=-Wl,-z,max-page-size=16384,-soname,libgh.so' -buildmode=c-shared -o "../../../target/gh/$abi.so" .)
 cp "target/gh/$abi.so" "$out/jniLibs/$abi/libgh.so"
 cp crates/app/assets/icon/icon.png "$out/res/drawable/"
+cargo run --locked -p malakt-home-icons -- android "$out"
 "$bin/llvm-strip" -o "$out/jniLibs/$abi/libmalakt_mobile.so" "target/$rust/debug/libmalakt_mobile.so"
 gradle -p crates/mobile/android -Pabi="$abi" assembleDebug
 cp "$out/build/outputs/apk/debug/Malakt-debug.apk" "target/malakt-$abi-debug.apk"

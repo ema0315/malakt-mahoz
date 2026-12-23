@@ -87,6 +87,8 @@ until grep -Fsxq "Navigation test passed $SIMCTL_CHILD_MALAKT_NAVIGATION_RUN" "$
   fi
 done
 grep -Fx "Navigation test passed $SIMCTL_CHILD_MALAKT_NAVIGATION_RUN" "$result"
+sleep 3
+xcrun simctl io "$device" screenshot screen-home-icon.png
 for screen in home menu list detail detail-2 comments status date notices stats history chat chats checked bot artifacts artifact terminal browser \
     timer pomodoro sync scene tabs lock home-dark detail-dark chat-dark settings-appearance-dark \
     pc-add pc-digits settings-pcs pc-places pc-typing pc-terminal pc-locked pc-ask pc-steps \

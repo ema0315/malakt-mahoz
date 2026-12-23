@@ -217,6 +217,13 @@ private let earlierKeys: [String: String] = [
         stage?.windowScene?.title = locked || name.isEmpty ? nil : name
     }
 
+    private func wear() {
+        let app = UIApplication.shared
+        let name = Look.data.text("homeIcon")
+        guard !worker, app.applicationState == .active, app.supportsAlternateIcons, (app.alternateIconName ?? "") != name else { return }
+        run { try await app.setAlternateIconName(name.isEmpty ? nil : name) }
+    }
+
     func refresh() {
         run { [self] in
             _ = try await call(edit("sweep"), profile)
@@ -241,6 +248,7 @@ private let earlierKeys: [String: String] = [
             tell(done)
             then(done)
             try await load()
+            if request.text("act") == "app_icon" || request.text("key") == "AppIcon" { wear() }
             if hasAlerts { try await updateAlarms(true) }
         }
     }

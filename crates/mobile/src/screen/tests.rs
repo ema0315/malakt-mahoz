@@ -657,6 +657,18 @@ fn the_app_icon_and_the_people_left_out_of_done_notices_are_kept() {
     act(&mut s, json!({"act":"except_workspace","id":space}));
     let look = see(&mut s, json!({"view":"look"}));
     assert_eq!(look["appIcon"], "cat");
+    assert_eq!(look["homeIcon"], Value::Null);
+    act(
+        &mut s,
+        json!({"act":"app_icon","icon":"list-todo","color":"teal"}),
+    );
+    let look = see(&mut s, json!({"view":"look"}));
+    assert_eq!(look["homeIcon"], "home_list_todo_teal");
+    act(&mut s, json!({"act":"app_icon","icon":"star","color":null}));
+    let look = see(&mut s, json!({"view":"look"}));
+    assert_eq!(look["homeIcon"], "home_star_standard");
+    let glyphs = see(&mut s, json!({"view":"glyphs","q":"","limit":320}));
+    assert_eq!(glyphs["home"].as_array().unwrap().len(), 48);
     let notices = s.done_notices().unwrap();
     assert_eq!(notices.muted_people, std::slice::from_ref(&person));
     assert_eq!(notices.muted_workspaces, [space]);
