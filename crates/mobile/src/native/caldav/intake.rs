@@ -145,8 +145,12 @@ pub(super) fn import(s: &mut Store, v: &Values) -> Result<String> {
         )?
     } else {
         let token = get("token").trim();
-        ensure!(!token.is_empty(), "トークンを入力してください");
-        online(&mut Web(token), source, raw)?
+        if super::ties().is_some() && token.is_empty() {
+            online(&mut malakt_caldav::slack::cli(), source, raw)?
+        } else {
+            ensure!(!token.is_empty(), "トークンを入力してください");
+            online(&mut Web(token), source, raw)?
+        }
     };
     ensure!(lock::allows_outside(s, now_ms() / 1000)?, "ロック中です");
     let ws = get("workspace");

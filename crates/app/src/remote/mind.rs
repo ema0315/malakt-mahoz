@@ -12,15 +12,16 @@ use crate::ai_pick::{self, Entry, Kind};
 
 const LOOK: Duration = Duration::from_millis(100);
 const LONGEST: usize = 150;
+const ADD: &str = "add";
 const UNKNOWN: &str = "このサービスは PC にありません";
 
-struct Seat {
-    session: Entity<Session>,
+pub(super) struct Seat {
+    pub(super) session: Entity<Session>,
     lent: bool,
 }
 
 impl Seat {
-    fn leave(self, cx: &mut App) {
+    pub(super) fn leave(self, cx: &mut App) {
         if self.lent {
             ai::shared(cx).update(cx, |shared, cx| shared.release_guest(&self.session, cx));
         }
@@ -77,7 +78,9 @@ fn told(session: &Session) -> Value {
 
 fn choose(session: &mut Session, ask: &Value, cx: &mut Context<Session>) -> Result<(), String> {
     session.error = None;
-    if let Some(id) = ask["service"].as_str() {
+    if ask["service"] == ADD {
+        session.add_custom(cx);
+    } else if let Some(id) = ask["service"].as_str() {
         let provider = session.provider_named(id).ok_or(UNKNOWN)?;
         session.set_provider(provider, cx);
     }
@@ -100,7 +103,7 @@ pub(super) fn chooses(ask: &Value) -> bool {
 }
 
 impl Remote {
-    fn seat(&self, ask: &Value, cx: &mut Context<Self>) -> Result<Seat, String> {
+    pub(super) fn seat(&self, ask: &Value, cx: &mut Context<Self>) -> Result<Seat, String> {
         let chat = ask["chat"].as_str().unwrap_or_default();
         if let Some(talk) = self.talks.iter().find(|talk| talk.at(chat)) {
             return Ok(Seat {

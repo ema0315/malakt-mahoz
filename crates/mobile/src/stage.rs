@@ -3,6 +3,7 @@ use crate::link::knock::knock;
 use crate::link::serve::{self, Serve};
 use crate::link::{key_text, Key, Keys, PC_NEEDS_LOCK};
 use anyhow::{bail, Context, Result};
+use malakt_caldav::http::{Discovery, Found};
 use malakt_core::Store;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -55,6 +56,8 @@ struct Room {
     views: BTreeMap<u64, View>,
     next: u64,
     deep: bool,
+    kept: BTreeMap<String, String>,
+    listening: bool,
     model: usize,
 }
 
@@ -295,8 +298,51 @@ impl Room {
         })
     }
 
+    fn live(&self) -> Value {
+        let kept = |id: &str| self.kept.get(id).map_or("", String::as_str);
+        let menu = |id: &str| {
+            let choices = [("", "標準"), ("sh", "sh")];
+            let choices = choices.map(|(id, name)| json!({"id": id, "name": name}));
+            json!({"look": "chips", "value": kept(id), "choices": choices,
+                "standard": "", "changed": !kept(id).is_empty()})
+        };
+        let custom: Value = serde_json::from_str(kept("AiCustom")).unwrap_or_else(
+            |_| json!({"name": "n5c8vr", "url": "https://n5c8vr.example/v1", "shape": "openai"}),
+        );
+        json!({
+            "AiShell": menu("AiShell"), "AiUsageShell": menu("AiUsageShell"),
+            "AiAgentShell": menu("AiAgentShell"), "AiCoordinator": menu("AiCoordinator"),
+            "AiServer": {"look": "text", "value": kept("AiServer")},
+            "AiAccount": {"look": "account", "text": "@w8r3kd"},
+            "AiKey": {"text": if kept("AiKey").is_empty() { "" } else { "••••" }, "own": true},
+            "AiChatGpt": {"text": kept("AiChatGpt")},
+            "AiCustom": {"name": custom["name"], "url": custom["url"], "shape": custom["shape"],
+                "shapes": [{"id": "openai", "name": "OpenAI 互換"}, {"id": "acp", "name": "ACP"}]},
+        })
+    }
+
     fn ask(&mut self, line: &Line, ask: &Value) -> Result<Value, String> {
         let what = ask["do"].as_str().unwrap_or_default();
+        match what {
+            "live" => return Ok(self.live()),
+            "ties" => return Ok(json!({"states": {}})),
+            "mcp" => {
+                match ask["command"].as_str() {
+                    Some("start") => self.listening = true,
+                    Some("stop") => self.listening = false,
+                    _ => {}
+                }
+                let url = self.listening.then_some("http://127.0.0.1:47811/mcp");
+                return Ok(json!({"epoch": 0, "fixed": false, "port": 47811, "url": url}));
+            }
+            "call" => {
+                let text = |key: &str| ask["ask"][key].as_str().unwrap_or_default().to_owned();
+                self.kept.insert(text("key"), text("value"));
+                self.announce();
+                return Ok(json!({}));
+            }
+            _ => {}
+        }
         let count = |key: &str| ask[key].as_u64().unwrap_or_default() as usize;
         if what == "tool" {
             return Ok(json!({"code": 0, "output": ask["args"]["command"]}));
@@ -386,6 +432,31 @@ impl Room {
     }
 }
 
+struct Safe;
+
+impl serve::Ties for Safe {
+    fn discover(&self, url: &str, user: &str, _: &str) -> Result<Discovery, String> {
+        Ok(Discovery {
+            base: url.into(),
+            addresses: Vec::new(),
+            calendars: vec![Found {
+                href: "/k92cvb/".into(),
+                name: "k92cvb".into(),
+                read_only: false,
+            }],
+            user: Some(user.into()),
+        })
+    }
+
+    fn secret(&self, _: &str, _: &str) -> Result<String, String> {
+        Ok("t8mz4q".into())
+    }
+
+    fn keep(&self, _: &str, _: Option<&str>) -> Result<(), String> {
+        Ok(())
+    }
+}
+
 impl Practice {
     fn hello(&self) -> Value {
         json!({
@@ -399,7 +470,8 @@ impl Practice {
 
     fn serve(&self, line: &Line, ask: Value) {
         let mut serve = held(&self.serve);
-        let serve = serve.get_or_insert_with(|| Serve::open(self.path.clone(), tell_changed));
+        let serve = serve
+            .get_or_insert_with(|| Serve::open(self.path.clone(), Arc::new(Safe), tell_changed));
         serve.ask(line.clone(), ask, !self.views.load(Ordering::SeqCst));
     }
 }
@@ -438,6 +510,13 @@ impl Desk for Practice {
                 line.answer(&ask, Err(PC_NEEDS_LOCK.into()));
             }
             "hello" => line.answer(&ask, Ok(self.hello())),
+            "call"
+                if held(&self.room).live()[ask["ask"]["key"].as_str().unwrap_or("")]
+                    .is_object() =>
+            {
+                let answer = held(&self.room).ask(line, &ask);
+                line.answer(&ask, answer);
+            }
             what if serve::takes(what) => self.serve(line, ask),
             _ => {
                 let answer = held(&self.room).ask(line, &ask);

@@ -68,13 +68,14 @@ class Accounts(private val m: Mobile) {
     private fun find(told: JSONObject, id: String) = told.rows("accounts").firstOrNull { it.text("id") == id }
 
     private fun token(account: JSONObject): String {
+        if (m.mirrored) return ""
         val kept = m.connections.read(prefix + account.text("id"))
         check(kept != null && kept.endpoint == account.text("server") && kept.model == account.text("binding") && kept.token.isNotEmpty()) { "パスワードかトークンを入力し直してください" }
         return kept.token
     }
 
     private fun keep(account: JSONObject, token: String) =
-        m.connections.write(prefix + account.text("id"), Connection(account.text("server"), account.text("binding"), token))
+        if (m.mirrored) Unit else m.connections.write(prefix + account.text("id"), Connection(account.text("server"), account.text("binding"), token))
 
     private fun change(about: String, block: suspend () -> Unit) {
         m.run {
@@ -131,7 +132,7 @@ class Accounts(private val m: Mobile) {
         send("discover", "provider" to provider, "endpoint" to endpoint, "model" to user, "token" to token).obj("found")
 
     suspend fun add(found: JSONObject, chosen: List<String>, name: String, token: String) {
-        val reply = try { send("add", "found" to "$found", "chosen" to "${wrap(chosen)}", "name" to name) }
+        val reply = try { send("add", "found" to "$found", "chosen" to "${wrap(chosen)}", "name" to name, "token" to if (m.mirrored) token else "") }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) { error("アカウントを保存できませんでした。${failure.message.orEmpty()}") }
         val id = reply.text("added")
@@ -174,8 +175,9 @@ fun CalDav(m: Mobile) {
 private fun AccountRow(m: Mobile, accounts: Accounts, account: JSONObject) {
     val id = account.text("id")
     val name = account.text("name")
-    val runs = id in accounts.running
-    val fault = accounts.faults[id].takeIf { !runs }
+    val state = account.obj("state")
+    val runs = id in accounts.running || state.optBoolean("syncing")
+    val fault = (accounts.faults[id] ?: state.text("error").ifEmpty { null }).takeIf { !runs }
     val at = account.rows("calendars").filter { !it.isNull("synced") }.maxOfOrNull { it.optLong("synced") }
     Stack(Modifier.fillMaxWidth(), 0.dp) {
         Line(Modifier.fillMaxWidth().height(u(32))) {
@@ -362,7 +364,7 @@ private fun AccountForm(m: Mobile, layer: Layer, form: Adding, service: Service)
         if (!form.syncs && !service.slack) return if (form.file == null) "ファイルを選んでください" else ""
         if (service.slack && (form.syncs || form.listed) && form.host.isBlank()) return "Slack リストの URL を入れてください"
         val gaps = listOfNotNull(
-            "サーバー".takeIf { service.server && form.host.isBlank() }, "ユーザー名".takeIf { service.login && form.user.isBlank() }, service.secret.takeIf { form.secret.isBlank() },
+            "サーバー".takeIf { service.server && form.host.isBlank() }, "ユーザー名".takeIf { service.login && form.user.isBlank() }, service.secret.takeIf { form.secret.isBlank() && !(service.slack && m.mirrored) },
         )
         return if (gaps.isEmpty()) "" else gaps.joinToString("・") + "を入れてください"
     }
@@ -389,7 +391,7 @@ private fun AccountForm(m: Mobile, layer: Layer, form: Adding, service: Service)
         Plain(value, "chevron-down", tag = tag, tip = tip, enabled = !form.busy, wide = true) { at -> m.layers.menu(at, items) }
     @Composable fun Server(hint: String) = Labelled("サーバー") { Entry(form.host, { form.host = it }, Modifier.fillMaxWidth(), hint, "サーバー", "caldav-url", kind = KeyboardType.Uri) }
     @Composable fun Listed(tag: String) = Labelled("リスト") { Entry(form.host, { form.host = it }, Modifier.fillMaxWidth(), "https://example.slack.com/lists/…", "リスト", tag, kind = KeyboardType.Uri) }
-    @Composable fun Secret() = Labelled(service.secret) { Entry(form.secret, { form.secret = it }, Modifier.fillMaxWidth(), service.secretHint, service.secret, "caldav-password", secret = true) }
+    @Composable fun Secret() = if (service.slack && m.mirrored) Unit else Labelled(service.secret) { Entry(form.secret, { form.secret = it }, Modifier.fillMaxWidth(), service.secretHint, service.secret, "caldav-password", secret = true) }
     Stack(Modifier.fillMaxWidth()) {
         if (!service.login) Labelled("方法") {
             Pick(way(form.syncs), "intake-mode", "方法", listOf(false, true).map { on ->

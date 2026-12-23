@@ -300,6 +300,14 @@ fn fingerprint(input: &Input) -> u64 {
 }
 
 impl Syncer {
+    pub(crate) fn states(&self) -> &HashMap<Id, State> {
+        &self.states
+    }
+
+    pub(crate) fn busy(&self, account_id: &str) -> bool {
+        self.running.contains(account_id)
+    }
+
     pub fn state(&self, account_id: &str) -> State {
         self.states.get(account_id).cloned().unwrap_or_default()
     }

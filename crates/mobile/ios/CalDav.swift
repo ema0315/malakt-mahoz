@@ -79,6 +79,7 @@ private func syncedAt(_ value: Any?) -> String {
     }
 
     private func stored(_ account: Record, _ target: String) throws -> String {
+        if m.mirrored { return "" }
         let kept = try m.connections.read("caldav.\(target).\(account.selfID)")
         guard let kept, kept.endpoint == account.text("server"), kept.model == account.text("binding"), !kept.token.isEmpty else {
             throw Failure("パスワードかトークンを入力し直してください")
@@ -87,13 +88,13 @@ private func syncedAt(_ value: Any?) -> String {
     }
 
     private func keep(_ reply: Record, _ id: String, _ token: String, _ target: String) throws {
-        guard let row = reply.rows("accounts").first(where: { $0.selfID == id }) else { return }
+        guard !m.mirrored, let row = reply.rows("accounts").first(where: { $0.selfID == id }) else { return }
         try m.connections.write("caldav.\(target).\(id)", Connection(row.text("server"), row.text("binding"), token: token))
     }
 
     func add(_ found: Record, _ chosen: [String], _ name: String, _ token: String) async throws {
         let target = m.profile
-        let reply = try await ask("add", ["found": line(found), "chosen": line(chosen), "name": name], in: target)
+        let reply = try await ask("add", ["found": line(found), "chosen": line(chosen), "name": name, "token": m.mirrored ? token : ""], in: target)
         let id = reply.text("added")
         do { try keep(reply, id, token, target) } catch {
             let first = error.localizedDescription
@@ -213,15 +214,17 @@ struct CalDav: View {
 
     private func said(_ account: Record) -> String {
         let id = account.selfID
-        if accounts.syncing.contains(id) { return "同期中…" }
+        if accounts.syncing.contains(id) || account.obj("state").flag("syncing") { return "同期中…" }
         let at = account.rows("calendars").compactMap { $0["synced"] as? NSNumber }.max { $0.doubleValue < $1.doubleValue }
         return at == nil || accounts.faults[id] != nil ? "" : "\(syncedAt(at)) に同期"
     }
 
     private func header(_ account: Record) -> some View {
         let (id, name, said) = (account.selfID, account.text("name"), said(account))
-        let running = accounts.syncing.contains(id)
-        let fault = running ? nil : accounts.faults[id]
+        let state = account.obj("state")
+        let running = accounts.syncing.contains(id) || state.flag("syncing")
+        let kept = state.text("error").isEmpty ? nil : state.text("error")
+        let fault = running ? nil : accounts.faults[id] ?? kept
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: s(2)) {
                 Icon(Service.all.first { $0.name == account.text("service") }?.icon ?? "server", size: s(4), tint: C.mutedText)
@@ -453,8 +456,10 @@ private struct AccountForm: View {
         Labelled(name: "サーバー") { Entry(host, hint: hint, tip: "サーバー", tag: "caldav-url", kind: .URL) { host = $0 } }
     }
 
-    private var password: some View {
-        Labelled(name: service.secret) { Entry(secret, hint: service.secretHint, tip: service.secret, tag: "caldav-password", secret: true) { secret = $0 } }
+    @ViewBuilder private var password: some View {
+        if !(service.slack && m.mirrored) {
+            Labelled(name: service.secret) { Entry(secret, hint: service.secretHint, tip: service.secret, tag: "caldav-password", secret: true) { secret = $0 } }
+        }
     }
 
     @ViewBuilder private var source: some View {
@@ -485,7 +490,7 @@ private struct AccountForm: View {
         if !syncs, !service.slack { return file == nil ? "ファイルを選んでください" : "" }
         if service.slack, syncs || listed, blank(host) { return "Slack リストの URL を入れてください" }
         let gaps = [
-            service.server && blank(host) ? "サーバー" : "", service.login && blank(user) ? "ユーザー名" : "", blank(secret) ? service.secret : "",
+            service.server && blank(host) ? "サーバー" : "", service.login && blank(user) ? "ユーザー名" : "", blank(secret) && !(service.slack && m.mirrored) ? service.secret : "",
         ].filter { !$0.isEmpty }
         return gaps.isEmpty ? "" : gaps.joined(separator: "・") + "を入れてください"
     }

@@ -2,12 +2,32 @@ use super::{Store, Value, Values};
 use anyhow::{ensure, Context, Result};
 use malakt_caldav::{
     backlog, clickup,
-    http::Found,
+    http::{Discovery, Found},
     notion, redmine,
     service::{self, Kind},
     slack, sync, Input, Outcome,
 };
 mod intake;
+use std::cell::RefCell;
+use std::sync::Arc;
+
+pub trait Ties: Send + Sync {
+    fn discover(&self, url: &str, user: &str, password: &str) -> Result<Discovery, String>;
+    fn secret(&self, account: &str, url: &str) -> Result<String, String>;
+    fn keep(&self, account: &str, secret: Option<&str>) -> Result<(), String>;
+}
+
+thread_local! {
+    static TIES: RefCell<Option<Arc<dyn Ties>>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn tie_this_thread(ties: Arc<dyn Ties>) {
+    TIES.set(Some(ties));
+}
+
+fn ties() -> Option<Arc<dyn Ties>> {
+    TIES.with_borrow(Clone::clone)
+}
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashSet;
@@ -114,16 +134,23 @@ struct Login<'a> {
     url: String,
     kind: Kind,
     user: &'a str,
-    password: &'a str,
+    password: String,
 }
 
 impl<'a> Login<'a> {
     fn new(url: String, v: &'a Values) -> Result<Self> {
         let get = |name: &str| v.get(name).map_or("", String::as_str);
         let kind = validate_account(&url)?;
-        let (user, password) = (get("model").trim(), get("token"));
+        let (user, mut password) = (get("model").trim(), get("token").to_owned());
+        let open = match ties() {
+            Some(ties) if password.is_empty() && !get("id").is_empty() => {
+                password = ties.secret(get("id"), &url).map_err(anyhow::Error::msg)?;
+                kind == Kind::Slack
+            }
+            ties => ties.is_some() && kind == Kind::Slack,
+        };
         ensure!(
-            !password.is_empty() && (kind != Kind::CalDav || !user.is_empty()),
+            (open || !password.is_empty()) && (kind != Kind::CalDav || !user.is_empty()),
             "接続に必要な項目を入力してください"
         );
         Ok(Login {
@@ -135,10 +162,12 @@ impl<'a> Login<'a> {
     }
 
     fn discover(&self) -> Result<Account> {
-        let found = if self.kind == Kind::Slack {
-            slack::discover(&self.url, intake::Web(self.password))
-        } else {
-            service::discover(&self.url, self.user, self.password)
+        let found = match ties() {
+            Some(ties) => ties.discover(&self.url, self.user, &self.password),
+            None if self.kind == Kind::Slack => {
+                slack::discover(&self.url, intake::Web(&self.password))
+            }
+            None => service::discover(&self.url, self.user, &self.password),
         }
         .map_err(|_| {
             anyhow::anyhow!(
@@ -172,9 +201,9 @@ impl<'a> Login<'a> {
 
     fn sync(&self, input: &Input) -> Outcome {
         if self.kind == Kind::Slack {
-            sync(&mut slack::connect_with(intake::Web(self.password)), input)
+            sync(&mut slack::connect_with(intake::Web(&self.password)), input)
         } else {
-            let mut server = service::connect(&self.url, self.user, self.password);
+            let mut server = service::connect(&self.url, self.user, &self.password);
             sync(server.as_mut(), input)
         }
     }
@@ -215,6 +244,12 @@ pub(super) fn run(s: &mut Store, command: &str, v: Values) -> Result<Value> {
             let (name, places) = (get("name"), found.places());
             let account =
                 s.add_caldav_account(&found.base, &found.user, name, &found.addresses, &places)?;
+            if let Some(ties) = ties() {
+                if let Err(e) = ties.keep(&account.id, Some(get("token"))) {
+                    s.remove_caldav_account(&account.id)?;
+                    anyhow::bail!(e);
+                }
+            }
             s.place_caldav_calendars(&account, &chosen)?;
             added = account.id;
         }
@@ -232,7 +267,12 @@ pub(super) fn run(s: &mut Store, command: &str, v: Values) -> Result<Value> {
                 (own, _) => s.link_caldav_to_own(&account, &calendar, own == "again")?,
             }
         }
-        "remove" => s.remove_caldav_account(id)?,
+        "remove" => {
+            s.remove_caldav_account(id)?;
+            if let Some(ties) = ties() {
+                ties.keep(id, None).map_err(anyhow::Error::msg)?;
+            }
+        }
         "refresh" | "sync" => {
             let login = Login::new(get("endpoint").trim().to_owned(), &v)?;
             let account = s.caldav_account(id)?;
@@ -248,6 +288,10 @@ pub(super) fn run(s: &mut Store, command: &str, v: Values) -> Result<Value> {
                     "アカウントが変わりました。新しい接続として追加してください"
                 );
                 s.refresh_caldav_calendars(id, &found.addresses, &found.places())?;
+                if let Some(ties) = ties().filter(|_| !get("token").is_empty()) {
+                    ties.keep(id, Some(get("token")))
+                        .map_err(anyhow::Error::msg)?;
+                }
             } else {
                 let input = s.caldav_input(id)?;
                 let outcome = login.sync(&input);

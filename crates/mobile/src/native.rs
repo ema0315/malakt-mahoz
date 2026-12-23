@@ -21,6 +21,8 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 
 pub(crate) type Values = BTreeMap<String, String>;
+pub(crate) use caldav::tie_this_thread;
+pub use caldav::Ties;
 pub(crate) use chat::agents::set as set_agent;
 pub(crate) use chat::work::chosen as chosen_shell;
 pub(crate) use settings::{key as settings_key, mono_fonts, STOCK_MONO};

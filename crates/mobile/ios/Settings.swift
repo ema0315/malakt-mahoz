@@ -10,7 +10,7 @@ private let broad: Set<String> = [
     "keyless", "http", "devices", "calendar", "reminders", "caldav", "area", "pattern",
 ]
 private let gathered: Set<String> = ["AlertTimed", "AlertDate"]
-private let folded: Set<String> = ["DoneWhen", "AutoLock", "LockedNotices"]
+private let folded: Set<String> = ["DoneWhen", "AutoLock", "LockedNotices", "AiShell", "AiUsageShell", "AiAgentShell", "AiCoordinator"]
 private let roomed: Set<String> = [
     "Scene", "Clear", "Blur", "Font", "MonoFont", "Accent", "Light", "Dark", "TextZoom", "Density", "Feel", "Cards", "Float", "AppNameShown", "AppName", "AppIcon",
     "TaskStatus", "TaskPriority", "TaskAssignee", "TaskDue", "TaskWorkspace", "TaskRemember", "TaskAllDone", "DueFormat", "TimeBasis", "StatsPeriod", "StatsWeek",
@@ -31,6 +31,7 @@ extension Mobile {
         let look = row.text("look")
         if android.contains(look) { return false }
         switch look {
+        case "custom" where mirrored, "plan" where mirrored, "key" where mirrored: return true
         case "lock_now": return lockEnabled
         case "caught": return caught
         case "custom": return kind == "custom"
@@ -39,7 +40,7 @@ extension Mobile {
         case "key": return ["api", "custom", "local"].contains(kind)
         case "agent": return agents.contains(kind)
         case "effort": return served.row.flag("effort") || listed(served.own)?.efforts.isEmpty == false
-        case "coordinator": return !mirrored && !agents.contains(kind)
+        case "coordinator": return !agents.contains(kind)
         default: break
         }
         switch row.selfID {
@@ -707,6 +708,7 @@ private struct Editors: View {
         switch row.text("look") {
         case "service", "custom", "server", "plan", "key", "model", "effort", "coordinator", "agent": AiSetting(m: m, seat: seat, row: row)
         case "github", "watch": OnlineSetting(m: m, row: row)
+        case "account": AccountSetting(m: m, row: row)
         case "caught": Caught(m: m)
         case "bots": BotsEditor(m: m, about: about)
         case "people": PeopleEditor(m: m)
@@ -785,7 +787,7 @@ private struct TextSetting: View {
     var body: some View {
         let id = row.selfID
         Kept(m, row) {
-            Typed(row.text("value"), hint: id == "AppName" ? "Malakt Mahoz" : "sh -lc", tip: row.text("name"), tag: "text:\(id)", small: false) { m.put(row, $0) }
+            Typed(row.text("value"), hint: id == "AppName" ? "Malakt Mahoz" : id == "AiServer" ? "http://" : "sh -lc", tip: row.text("name"), tag: "text:\(id)", small: false) { m.put(row, $0) }
                 .frame(maxWidth: CONTROL)
         }
     }

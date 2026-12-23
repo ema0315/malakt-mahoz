@@ -706,6 +706,7 @@ fun ServicePick(m: Mobile, on: String, pick: (String) -> Unit) {
             for (row in list) PickRow("service:${row.text("id")}", m.called(row), row.text("id") == on, badge = row.text("badge")) { pick(row.text("id")) }
         }
         if (rows.isEmpty()) Quiet("見つかりません", Modifier.padding(s(2)), Size.SM)
+        if (m.mirrored) PickRow("service:add", "サービスを追加", false) { pick("add") }
     }
 }
 

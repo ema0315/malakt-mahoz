@@ -36,7 +36,7 @@ impl Cli for Missing {
     }
 }
 
-fn cli() -> Box<dyn Cli + Send> {
+pub fn cli() -> Box<dyn Cli + Send> {
     match CLI.get() {
         Some(make) => make(),
         None => Box::new(Missing),

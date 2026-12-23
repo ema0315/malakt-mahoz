@@ -996,6 +996,12 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     private func titles() async -> String { ((try? await m.send(screen("list", ["scope": "all"]))).map { line($0) }) ?? "" }
 
+    private func kept(_ id: String) async -> Record {
+        let shown = (try? await m.send(screen("settings", ["q": ""]))) ?? [:]
+        let rows = shown.rows("pages").flatMap { $0.rows("sections") }.flatMap { $0.rows("rows") }
+        return rows.first { $0.selfID == id } ?? [:]
+    }
+
     private func mirror() async throws {
         try await openPc()
         let far = m.profile
@@ -1023,6 +1029,18 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("effort:high")
         await wait("effort chosen on the phone") { m.minds[m.mindKey()]?.said.text("effort") == "high" }
         await capture("mirror-ai")
+        await enter("key", "h4q9xw")
+        await tap("key-save")
+        await seek("key-delete")
+        await capture("mirror-key")
+        await tap("key-delete")
+        await wait("key removed on the PC") { button("key-delete") == nil && field("key") != nil }
+        await enter("custom-name", "d6m2zt", done: true)
+        await wait("name of the service on the PC") { await kept("AiCustom").text("name") == "d6m2zt" }
+        await capture("mirror-services")
+        m.settings("AiGithub")
+        await tap("github-read")
+        await capture("mirror-github")
         await rest()
         m.window.go(Place("list", "all"))
         await wait("edit again") { m.edits && button("fab") != nil }

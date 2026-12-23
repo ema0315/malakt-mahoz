@@ -59,7 +59,8 @@ private val broad = setOf(
     "keyless", "http", "devices", "calendar", "caldav", "area", "pattern",
 )
 private val gathered = setOf("AlertTimed", "AlertDate")
-private val folded = setOf("DoneWhen", "AutoLock", "LockedNotices")
+private val folded = setOf("DoneWhen", "AutoLock", "LockedNotices", "AiShell", "AiUsageShell", "AiAgentShell", "AiCoordinator")
+private val fromPc = setOf("custom", "plan", "key")
 private val apple = setOf("reminders")
 
 fun Mobile.settings(section: String = "", about: String = "") {
@@ -132,6 +133,7 @@ private fun LazyListScope.put(slots: List<Slot>) {
 
 private fun Mobile.fits(row: JSONObject, served: Served, caught: Boolean): Boolean {
     val kind = served.kind
+    if (mirrored && row.text("look") in fromPc) return true
     return when (row.text("look")) {
         "lock_now" -> lockEnabled
         "caught" -> caught
@@ -141,7 +143,7 @@ private fun Mobile.fits(row: JSONObject, served: Served, caught: Boolean): Boole
         "key" -> kind in setOf("api", "custom", "local")
         "agent" -> kind in agents
         "effort" -> served.row.optBoolean("effort") || listed(served.own)?.efforts.orEmpty().isNotEmpty()
-        "coordinator" -> !mirrored && kind !in agents
+        "coordinator" -> kind !in agents
         in apple -> false
         else -> when (row.text("id")) {
             "AutoLock", "LockedNotices" -> lockEnabled
@@ -389,6 +391,7 @@ private fun Control(m: Mobile, seat: Seat, row: JSONObject, about: String, close
         "lock_now" -> Plain("ロック", "lock", tag = "lock-now") { m.lock() }
         "service", "custom", "server", "plan", "key", "agent", "model", "effort", "coordinator" -> AiSetting(m, seat, row)
         "github", "watch" -> OnlineSetting(m, row)
+        "account" -> AccountSetting(m, row)
         "caught" -> Caught(m)
         "bots" -> BotsEditor(m, about)
         "people" -> PeopleEditor(m)
@@ -439,6 +442,7 @@ private fun TextSetting(m: Mobile, row: JSONObject, modifier: Modifier) {
     var text by remember(value) { mutableStateOf(value) }
     val hint = when (row.text("id")) {
         "AppName" -> "Malakt Mahoz"
+        "AiServer" -> "http://"
         else -> "sh -lc"
     }
     val save = { if (text != value) m.put(row, text.trim()) }

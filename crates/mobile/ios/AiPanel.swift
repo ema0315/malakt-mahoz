@@ -29,10 +29,18 @@ struct AiSetting: View {
             }
         case "effort": Depths(m: m, seat: seat, served: served)
         case "coordinator": Coordinator(m: m, row: row, served: served)
+        case "custom" where m.mirrored: CustomOnPc(m: m, row: row).id("\(row.text("name")).\(row.text("url")).\(served.id)")
         case "custom": CustomSetting(m: m, served: served).id("\(served.id).\(m.profile)")
         case "server": ServerSetting(m: m, served: served, tip: row.text("name")).id("\(served.id).\(m.profile)")
-        case "plan": PlanSetting(m: m, plan: m.plan)
-        case "key": KeySetting(m: m, served: served, tip: row.text("name")).id("\(served.id).\(m.profile)")
+        case "plan": PlanSetting(m: m, plan: m.plan, kept: m.mirrored ? row.text("text") : nil)
+        case "key" where m.mirrored:
+            KeySetting(kept: row.text("text"), optional: !row.flag("needed"), own: row.flag("own"), tip: row.text("name"), drop: { m.put(row, "") }, keep: { m.put(row, $0) }).id("\(served.id).\(m.profile)")
+        case "key":
+            KeySetting(kept: served.own.token.isEmpty ? "" : masked(served.own.token), optional: served.kind != "api", own: true, tip: row.text("name"), drop: { m.dropKey(served) }, keep: { token in
+                var next = served.own
+                next.token = token
+                m.keep(served.row, next)
+            }).id("\(served.id).\(m.profile)")
         default: AgentSetting(m: m, served: served).id("\(served.id).\(m.profile)")
         }
     }
@@ -130,10 +138,12 @@ private struct CustomSetting: View {
     var body: some View {
         let _ = look
         if removing { asked } else {
-            HStack(spacing: s(1)) {
-                Entry(name, hint: "名前", tag: "custom-name", small: true, leave: save, done: save) { name = $0 }.frame(width: u(140))
+            VStack(alignment: .leading, spacing: s(2)) {
+                HStack(spacing: s(1)) {
+                    Entry(name, hint: "名前", tag: "custom-name", small: true, leave: save, done: save) { name = $0 }
+                    Btn(icon: "trash", fill: .ghost, size: .s, tip: "サービスを削除", tag: "custom-remove") { removing = true }
+                }
                 Entry(url, hint: "https://", tip: "接続先", tag: "custom-url", small: true, kind: .URL, leave: save, done: save) { url = $0 }
-                Btn(icon: "trash", fill: .ghost, size: .s, tip: "サービスを削除", tag: "custom-remove") { removing = true }
             }
         }
     }
@@ -161,6 +171,58 @@ private struct CustomSetting: View {
             next.token = ""
         }
         if next != served.own { m.keep(served.row, next) }
+    }
+}
+
+private struct CustomOnPc: View {
+    @ObservedObject var m: Mobile
+    let row: Record
+    @State private var name: String
+    @State private var url: String
+    @State private var removing = false
+    @Environment(\.look) private var look
+
+    init(m: Mobile, row: Record) {
+        self.m = m
+        self.row = row
+        _name = State(initialValue: row.text("name"))
+        _url = State(initialValue: row.text("url"))
+    }
+
+    var body: some View {
+        let _ = look
+        if removing { asked } else {
+            VStack(alignment: .leading, spacing: s(2)) {
+                Wrap(gap: s(1)) {
+                    ForEach(row.rows("shapes"), id: \.selfID) { shape in
+                        Ticked(shape.text("name"), shape.selfID == row.text("shape"), "custom-shape:\(shape.selfID)") { save(shape.selfID) }
+                    }
+                }
+                HStack(spacing: s(1)) {
+                    Entry(name, hint: "名前", tag: "custom-name", small: true, leave: leave, done: leave) { name = $0 }
+                    Btn(icon: "trash", fill: .ghost, size: .s, tip: "サービスを削除", tag: "custom-remove") { removing = true }
+                }
+                Entry(url, hint: row.text("hint"), tip: "接続先", tag: "custom-url", small: true, kind: .URL, leave: leave, done: leave) { url = $0 }
+            }
+        }
+    }
+
+    private var asked: some View {
+        Wrap(gap: s(2), end: true) {
+            Txt("「\(row.text("name"))」を本当に削除していいですか？")
+            Btn("いいえ", fill: .ghost, size: .s) { removing = false }
+            Btn("はい", fill: .danger, size: .s, tag: "custom-remove-yes") { m.put(row, "") }
+        }
+    }
+
+    private func tidy(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private func leave() {
+        if tidy(name) != row.text("name") || tidy(url) != row.text("url") { save(row.text("shape")) }
+    }
+
+    private func save(_ shape: String) {
+        m.put(row, line(["name": tidy(name), "url": tidy(url), "shape": shape] as Record))
     }
 }
 
@@ -197,6 +259,7 @@ private struct ServerSetting: View {
 private struct PlanSetting: View {
     @ObservedObject var m: Mobile
     @ObservedObject var plan: Plan
+    let kept: String?
     @Environment(\.look) private var look
 
     var body: some View {
@@ -206,7 +269,7 @@ private struct PlanSetting: View {
                 Btn("ブラウザでサインイン中", size: .s, tag: "plan-waiting", busy: true) {}
                 Btn(icon: "x", fill: .ghost, size: .s, tip: "キャンセル", tag: "plan-cancel") { plan.cancel() }
             }
-        } else if let account = plan.account {
+        } else if let account = kept ?? plan.account, !account.isEmpty {
             HStack(spacing: s(1)) {
                 Icon("circle-user-round", size: rem(1), tint: C.mutedText).padding(.trailing, s(1))
                 Txt(account, lines: 1).accessibilityIdentifier("plan-account")
@@ -222,31 +285,32 @@ private struct PlanSetting: View {
 func masked(_ key: String) -> String { key.count > 8 ? "••••" + key.suffix(4) : "••••" }
 
 private struct KeySetting: View {
-    @ObservedObject var m: Mobile
-    let served: Served
+    let kept: String
+    let optional: Bool
+    let own: Bool
     let tip: String
+    let drop: () -> Void
+    let keep: (String) -> Void
     @State private var text = ""
     @State private var editing = false
     @State private var focus = Focus()
     @Environment(\.look) private var look
-
-    private var kept: String { served.own.token }
 
     var body: some View {
         let _ = look
         if !kept.isEmpty && !editing {
             HStack(spacing: s(1)) {
                 Icon("key-round", size: rem(1), tint: C.mutedText).padding(.trailing, s(1))
-                Txt(masked(kept), lines: 1).accessibilityIdentifier("key-state")
+                Txt(kept, lines: 1).accessibilityIdentifier("key-state")
                 Btn(icon: "pen", fill: .ghost, size: .s, tip: "API キーを変更", tag: "key-edit") {
                     editing = true
                     focus.request()
                 }
-                Btn(icon: "trash", fill: .ghost, size: .s, tip: "API キーを削除", tag: "key-delete", run: remove)
+                if own { Btn(icon: "trash", fill: .ghost, size: .s, tip: "API キーを削除", tag: "key-delete", run: drop) }
             }
         } else {
             HStack(spacing: s(1)) {
-                Entry(text, hint: served.kind == "api" ? "" : "任意", tip: tip, tag: "key", small: true, secret: true, focus: focus, done: save) { text = $0 }
+                Entry(text, hint: optional ? "任意" : "", tip: tip, tag: "key", small: true, secret: true, focus: focus, done: save) { text = $0 }
                 Btn(icon: "check", fill: .primary, size: .s, tip: "API キーを保存", tag: "key-save") { if typed.isEmpty { focus.request() } else { save() } }
                 if editing {
                     Btn(icon: "x", fill: .ghost, size: .s, tip: "キャンセル", tag: "key-cancel") {
@@ -263,16 +327,10 @@ private struct KeySetting: View {
 
     private func save() {
         guard !typed.isEmpty else { return }
-        var next = served.own
-        next.token = typed
-        m.keep(served.row, next)
+        keep(typed)
         text = ""
         editing = false
         dismissKeyboard()
-    }
-
-    private func remove() {
-        m.dropKey(served)
     }
 }
 
