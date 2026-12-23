@@ -189,6 +189,7 @@ struct ArtifactPage: View {
     @ObservedObject var window: Window
     let id: String
     @StateObject private var page: Document
+    @State private var fault = ""
     @Environment(\.look) private var look
 
     init(m: Mobile, window: Window, id: String) {
@@ -206,6 +207,7 @@ struct ArtifactPage: View {
             paper
         }
         .task(id: "\(m.stamp)|\(m.profile)|\(id)") { await load() }
+        .onChange(of: window.place) { _ in tell() }
         .onDisappear { page.leave() }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("artifact-page")
@@ -218,19 +220,19 @@ struct ArtifactPage: View {
             window.entitle(Place("artifact", id), page.values["title"] ?? "")
         } catch {
             guard !Task.isCancelled, !(error is CancellationError) else { return }
-            m.fail(error.localizedDescription)
-            if page.form == nil { leave() }
+            fault = error.localizedDescription
+            tell()
         }
     }
 
-    private func leave() {
-        let own = Place("artifact", id)
-        guard window.place == own else {
-            window.forget(own)
-            return
-        }
-        if !window.move(true) { window.go(Place()) }
+    private func tell() {
+        guard !fault.isEmpty, window.place == Place("artifact", id) else { return }
+        m.fail(fault)
+        fault = ""
+        if page.form == nil { leave() }
     }
+
+    private func leave() { if !window.move(true) { window.go(Place()) } }
 
     private var tools: some View {
         HStack(spacing: s(0.5)) {

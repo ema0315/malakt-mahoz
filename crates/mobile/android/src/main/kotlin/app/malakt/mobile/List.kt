@@ -120,7 +120,7 @@ fun ListPage(m: Mobile, window: Window, scope: String) {
     val rows = list.rows("rows")
     val cards = Look.cards
     val add = { m.newTask(window, scope) }
-    LaunchedEffect(list) { window.picked.retainAll(list.strings("visible").toSet()) }
+    LaunchedEffect(list, window.place) { if (window.place == Place("list", scope)) window.picked.retainAll(list.strings("visible").toSet()) }
     LaunchedEffect(state.canScrollForward, rows.size) {
         if (!state.canScrollForward && list.optBoolean("more")) window.ask(scope, json("limit" to query.optInt("limit", 60) + 60))
     }

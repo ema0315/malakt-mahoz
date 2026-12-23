@@ -1420,7 +1420,14 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     }
 
     private func pulls() async throws {
+        m.window.go(Place("list", "m5zx82"))
         m.window.go(Place("list", "all"))
+        await wait("task to pick") { views(window).contains { ($0.accessibilityIdentifier ?? "").hasPrefix("task:") } }
+        let task = views(window).compactMap(\.accessibilityIdentifier).first { $0.hasPrefix("task:") }.map { String($0.dropFirst(5)) } ?? ""
+        m.window.picked = [task]
+        try await pull(.right, 40)
+        check(m.window.picked == [task], "picked task after a short pull")
+        m.window.picked = []
         m.window.go(Place("timer"))
         try await pull(.right, 40)
         check(m.window.place == Place("timer"), "page comes back after a short pull")

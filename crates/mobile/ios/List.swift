@@ -119,6 +119,7 @@ private struct ListBody: View {
         .accessibilityIdentifier("list")
         .onAppear { settle(list.strings("visible")) }
         .onChange(of: list.strings("visible")) { settle($0) }
+        .onChange(of: window.place) { _ in settle(list.strings("visible")) }
     }
 
     private func add() { m.newTask(window, scope) }
@@ -126,6 +127,7 @@ private struct ListBody: View {
     private func grow() { window.ask(scope, ["limit": window.query(scope).int("limit", 60) + 60]) }
 
     private func settle(_ visible: [String]) {
+        guard window.place == Place("list", scope) else { return }
         let kept = window.picked.filter { visible.contains($0) }
         if kept != window.picked { window.picked = kept }
     }

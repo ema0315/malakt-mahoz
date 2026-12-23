@@ -44,11 +44,6 @@ class Window(place: Place = Place()) {
         titles[place] = title
     }
 
-    fun forget(place: Place) {
-        back = back.filter { it != place }
-        ahead = ahead.filter { it != place }
-    }
-
     fun composing(task: String) = modes[task] ?: Compose()
 
     fun compose(task: String, mode: Compose, focus: Boolean = true) {
