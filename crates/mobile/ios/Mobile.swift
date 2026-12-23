@@ -172,9 +172,10 @@ private let earlierKeys: [String: String] = [
             return reply
         }
         let token: String = try await Mobile.renewal.pass {
-            guard !locked, profile == target, let saved = try connections.read("plan.\(target)") else { throw Failure("ChatGPT にサインインしていません") }
+            guard !locked, profile == target, let saved = try connections.plan(target) else { throw Failure("ChatGPT にサインインしていません") }
             let next = try await call(native("account", ["command": "token", "secret": saved.token]), target)
             try connections.savePlan(target, next)
+            guard next.text("signedOut").isEmpty else { throw Failure(next.text("signedOut")) }
             return next.text("token")
         }
         guard !locked, profile == target else { throw CancellationError() }

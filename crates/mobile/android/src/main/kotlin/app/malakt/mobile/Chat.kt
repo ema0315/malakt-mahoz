@@ -357,10 +357,15 @@ private fun Failed(text: String, close: () -> Unit) = Row(
 private fun History(m: Mobile, window: Window, talk: Talk, bot: JSONObject, modifier: Modifier) {
     val rows = talk.history
     val extra = (if (talk.sent.isNotEmpty()) 1 else 0) + (if (talk.running) 1 else 0) + (if (talk.pending != null) 1 else 0) +
-        (if (talk.steps.isNotEmpty()) 1 else 0) + (if (talk.asks != null) 1 else 0)
+        (if (talk.steps.isNotEmpty()) 1 else 0) + (if (talk.asks != null) 1 else 0) + (if (talk.writing.isNotEmpty()) 1 else 0)
     val scroll = rememberLazyListState()
     val key = Triple(talk.id, rows.size + extra, talk.steps.size)
     LaunchedEffect(key) { if (rows.size + extra > 0) scroll.scrollToItem(rows.size + extra - 1, Int.MAX_VALUE / 2) }
+    LaunchedEffect(talk.writing) {
+        val seen = scroll.layoutInfo
+        val ended = (seen.visibleItemsInfo.lastOrNull()?.index ?: 0) >= seen.totalItemsCount - 1
+        if (talk.writing.isNotEmpty() && ended) scroll.scrollToItem(rows.size + extra - 1, Int.MAX_VALUE / 2)
+    }
     if (talk.form != null && rows.isEmpty() && extra == 0) return Blank(m, talk, bot, modifier)
     val sides = talk.form?.optJSONObject("bubbles")?.obj(if (Look.dark) "dark" else "light")
     val mine = bubble(sides?.optJSONObject("me"), C.primary, C.primaryText)
@@ -379,6 +384,7 @@ private fun History(m: Mobile, window: Window, talk: Talk, bot: JSONObject, modi
         }
         if (talk.sent.isNotEmpty()) item { Said(m, json("text" to talk.sent), mine, true) }
         if (talk.steps.isNotEmpty()) item { Steps(talk.steps) }
+        if (talk.writing.isNotEmpty()) item(key = "writing") { Writing(m, talk.writing, theirs) }
         talk.asks?.let { asks -> item { PcAsk(talk, asks) } }
         if (talk.running) item {
             Line(Modifier.padding(horizontal = s(1), vertical = s(1)), s(3)) {
@@ -432,6 +438,16 @@ private fun Said(m: Mobile, row: JSONObject, look: Triple<Color, Color, Color?>,
             }
         }
     }
+}
+
+@Composable
+private fun Writing(m: Mobile, text: String, look: Triple<Color, Color, Color?>) {
+    var row by remember { mutableStateOf(json("text" to text)) }
+    LaunchedEffect(text) {
+        val shown = try { m.read(screen("prose", "text" to text)) } catch (_: IllegalStateException) { return@LaunchedEffect }
+        row = json("text" to text, "prose" to shown.optJSONArray("blocks"))
+    }
+    Said(m, row, look, false)
 }
 
 @Composable

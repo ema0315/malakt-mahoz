@@ -29,6 +29,7 @@ class Talk(private val m: Mobile, val bot: String) {
         private set
     var usage by mutableStateOf("")
         private set
+    var writing by mutableStateOf("")
     var steps by mutableStateOf(emptyList<JSONObject>())
         private set
     var asks by mutableStateOf<JSONObject?>(null)
@@ -161,6 +162,7 @@ class Talk(private val m: Mobile, val bot: String) {
         output = ""
         steps = emptyList()
         asks = null
+        writing = ""
         job = m.scope.launch {
             var done = false
             var watcher: Job? = null
@@ -175,8 +177,9 @@ class Talk(private val m: Mobile, val bot: String) {
                     fields(served, config) + listOf("tools", "expanded_read", "propose", "expanded_write", "gh", "include", "policy").associateWith { "true" }
                 }
                 val values = original.map("values") + own + ("message" to sent) + (if (pc.isEmpty()) emptyMap() else mapOf("pcSecret" to m.pcSecret()))
-                if (mirrored || pc.isNotEmpty()) watcher = m.scope.launch { watch(id) }
+                watcher = m.scope.launch { watch(id) }
                 val next = m.send(native("ask", "original" to original, "values" to values), target)
+                watcher.cancel()
                 done = true
                 if (target != m.profile) return@launch
                 routine = ""
@@ -184,6 +187,7 @@ class Talk(private val m: Mobile, val bot: String) {
                 settlePick()
                 usage = next.text("acpUsage")
                 sent = ""
+                writing = ""
                 val asked = pending
                 if (!mirrored && asked != null && (!asked.optBoolean("confirm") || asked.text("name") in always || m.base.obj("jobs").optBoolean("auto"))) settle(true)
                 m.load()
@@ -197,6 +201,7 @@ class Talk(private val m: Mobile, val bot: String) {
                 if (turn == round) {
                     steps = emptyList()
                     asks = null
+                    writing = ""
                     sent = ""
                     running = false
                 }
@@ -212,6 +217,7 @@ class Talk(private val m: Mobile, val bot: String) {
             if (!news.optBoolean("running")) continue
             steps = news.rows("steps")
             asks = news.optJSONObject("asks")
+            writing = news.text("text")
         }
     }
 
@@ -247,6 +253,7 @@ class Talk(private val m: Mobile, val bot: String) {
         m.scope.launch { runCatching { m.send(native("stop", "id" to chat)) } }
         running = false
         sent = ""
+        writing = ""
         if (m.drafts[draft].isEmpty()) m.drafts[draft] = asked
     }
 

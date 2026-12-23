@@ -554,7 +554,7 @@ private struct History: View {
     @State private var floor: CGFloat = 0
     @Environment(\.look) private var look
 
-    private var extra: Int { (talk.sent.isEmpty ? 0 : 1) + (talk.running ? 1 : 0) + (talk.pending == nil ? 0 : 1) + (talk.steps.isEmpty ? 0 : 1) + (talk.asks == nil ? 0 : 1) }
+    private var extra: Int { (talk.sent.isEmpty ? 0 : 1) + (talk.running ? 1 : 0) + (talk.pending == nil ? 0 : 1) + (talk.steps.isEmpty ? 0 : 1) + (talk.asks == nil ? 0 : 1) + (talk.writing.isEmpty ? 0 : 1) }
 
     private var ended: Bool { tail <= floor + s(6) }
 
@@ -580,6 +580,7 @@ private struct History: View {
                     ForEach(Array(rows.indices), id: \.self) { row(rows[$0], mine, theirs) }
                     if !talk.sent.isEmpty { Said(m: m, row: ["text": talk.sent], coat: mine, mine: true, wide: wide) }
                     if !talk.steps.isEmpty { Steps(steps: talk.steps) }
+                    if !talk.writing.isEmpty { Writing(m: m, text: talk.writing, coat: theirs, wide: wide) }
                     if let asks = talk.asks { PcAsk(talk: talk, asks: asks) }
                     if talk.running { working }
                     if let pending = talk.pending, !talk.running { Ask(talk: talk, pending: pending) }
@@ -590,6 +591,7 @@ private struct History: View {
             .accessibilityIdentifier("history")
             .onAppear { jump(reader) }
             .onChange(of: "\(talk.id).\(rows.count + extra).\(talk.steps.count)") { _ in jump(reader) }
+            .onChange(of: talk.writing) { _ in if ended { jump(reader) } }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in if ended { jump(reader, 0.3) } }
         }
     }
@@ -707,6 +709,23 @@ private struct Said: View {
             })
         }
         m.layers.menu(rect, items, .free)
+    }
+}
+
+private struct Writing: View {
+    @ObservedObject var m: Mobile
+    let text: String
+    let coat: Dress
+    let wide: CGFloat
+    @State private var row: Record = [:]
+
+    var body: some View {
+        Said(m: m, row: row.isEmpty ? ["text": text] : row, coat: coat, mine: false, wide: wide)
+            .task(id: text) {
+                let said = text
+                guard let shown = try? await m.read(screen("prose", ["text": said])), !Task.isCancelled else { return }
+                row = ["text": said, "prose": shown.rows("blocks")]
+            }
     }
 }
 

@@ -1,3 +1,4 @@
+pub use crate::reply::error_message;
 use serde_json::{json, Map, Value};
 
 use crate::files::{self, FilePart, Kind};
@@ -149,15 +150,6 @@ pub fn parse(wire: Wire, response: &Value) -> Result<Reply, String> {
         Wire::Ollama => ollama_parse(response),
         Wire::Gemini => gemini_parse(response),
     }
-}
-
-pub fn error_message(response: &Value) -> Option<String> {
-    let error = response.get("error")?;
-    error
-        .get("message")
-        .and_then(Value::as_str)
-        .or_else(|| error.as_str())
-        .map(str::to_owned)
 }
 
 fn text_of(value: &Value, key: &str) -> String {

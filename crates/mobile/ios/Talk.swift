@@ -16,6 +16,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
     @Published private(set) var usage = ""
     @Published private(set) var steps: [Record] = []
     @Published private(set) var asks: Record?
+    @Published var writing = ""
     @Published var about: [Record] = []
     @Published var opened: [Int] = []
     @Published private(set) var pick: Record
@@ -151,6 +152,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
         output = ""
         steps = []
         asks = nil
+        writing = ""
         job = Task {
             var done = false
             var watcher: Task<Void, Never>?
@@ -160,6 +162,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
                 if !Task.isCancelled {
                     steps = []
                     asks = nil
+                    writing = ""
                     sent = ""
                     running = false
                 }
@@ -176,12 +179,11 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
                     for name in ["tools", "expanded_read", "propose", "expanded_write", "gh", "include", "policy"] { values[name] = "true" }
                 }
                 values["message"] = sent
-                if m.mirrored || !pc.isEmpty {
-                    let chat = id
-                    values["pcSecret"] = m.pcSecret()
-                    watcher = Task { await watch(chat) }
-                }
+                if m.mirrored || !pc.isEmpty { values["pcSecret"] = m.pcSecret() }
+                let chat = id
+                watcher = Task { await watch(chat) }
                 let next = try await m.send(native("ask", ["original": original, "values": values]), target)
+                watcher?.cancel()
                 done = true
                 try Task.checkCancellation()
                 guard target == m.profile else { return }
@@ -190,6 +192,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
                 settlePick()
                 usage = next.text("acpUsage")
                 sent = ""
+                writing = ""
                 if !m.mirrored, let asked = pending, !asked.flag("confirm") || always.contains(asked.text("name")) || m.base.obj("jobs").flag("auto") { try await settle(true) }
                 try await m.load()
             } catch {
@@ -207,6 +210,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
             guard news.flag("running") else { continue }
             steps = news.rows("steps")
             asks = news.maybe("asks")
+            writing = news.text("text")
         }
     }
 
@@ -238,6 +242,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
         Task { _ = try? await m.send(native("stop", ["id": chat])) }
         running = false
         sent = ""
+        writing = ""
         if m.drafts[draft].isEmpty { m.drafts[draft] = asked }
     }
 

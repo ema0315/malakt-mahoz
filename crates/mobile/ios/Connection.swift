@@ -125,7 +125,7 @@ struct Connection: Equatable {
 
     func choose(_ profile: String, _ options: [Record], _ next: Connection?) throws {
         try next?.validate()
-        if next?.plan == true, try read("plan.\(profile)") == nil { throw Failure("ChatGPT アカウントでサインインしてください") }
+        if next?.plan == true, try plan(profile) == nil { throw Failure("ChatGPT アカウントでサインインしてください") }
         if let next, let old = try read(profile), old.selection(options) != next.selection(options) {
             try write("option.\(old.selection(options)).\(profile)", old)
         }

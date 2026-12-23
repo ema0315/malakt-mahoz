@@ -298,7 +298,7 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
             select_icon(
                 s,
                 id,
-                |body| complete(local.as_deref(), &agent, &v, body, &mut None),
+                |body| complete(local.as_deref(), &agent, &v, body, &mut None, None),
                 &model,
             )
         }
@@ -310,7 +310,7 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
             daily(s, &view::now(), v, |values, body| {
                 let local = values["endpoint"].starts_with(super::acp::LOCAL);
                 let folder = folder.as_deref().filter(|_| local);
-                complete(folder, &agent, values, body, &mut None)
+                complete(folder, &agent, values, body, &mut None, None)
             })
         }
         "routine" => {

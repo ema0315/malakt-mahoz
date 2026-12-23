@@ -911,6 +911,12 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             await wait("answer", 120) { !talk.running && talk.history.last?.text("text") == first }
         }
         await ask()
+        func answers() -> Int { views(window).filter { $0 is TouchView && $0.accessibilityIdentifier == "said-bot" }.count }
+        let earlier = answers()
+        talk.writing = "\(first)\(first)"
+        await wait("answer while it is written") { answers() > earlier }
+        await capture("writing")
+        talk.writing = ""
         let chat = talk.id
         talk.choose(["model": "xn3v7k"])
         check(m.ownChoices().map(bot)["model"] == "xn3v7k", "model for the jobs of the bot")
@@ -1792,6 +1798,9 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         try store.choose("q9st7b", services, account)
         check(try store.read("q9st7b") == account && store.read("plan.q9st7b")?.token == "d5jg7r", "chosen plan")
         check(try store.option("q9st7b", "openai", services) == api, "kept key of the other service")
+        check(try store.plan("q9st7b") != nil, "signed in to the plan")
+        try store.savePlan("q9st7b", ["secret": "{\"client_id\":\"k5w9rd\",\"refresh_token\":null}"])
+        check(try store.plan("q9st7b") == nil && store.read("plan.q9st7b") != nil, "signed out of the plan")
         for name in ["q9st7b", "plan.q9st7b", "option.openai.q9st7b"] { try store.write(name, nil) }
         try store.write(key, nil)
         m.settings("AiModel")

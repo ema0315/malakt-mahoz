@@ -903,6 +903,37 @@ open class NativeTest {
         ask(native("program", "command" to "remove", "name" to "k7d3xn", "path" to program.text("hash")))
     }
 
+    @Test fun anAnswerIsShownWhileItIsWritten() {
+        ready()
+        val bot = m.base.text("mainBotId")
+        on { openChat(bot) }
+        val talk = m.talk(bot)
+        until { talk.form != null }
+        for (text in listOf("名前は", "**名前は**まだ無い。")) {
+            on { talk.writing = text }
+            until { ui.onAllNodes(hasText(text.replace("*", "")) and hasAnyAncestor(hasTestTag("said-bot")), true).fetchSemanticsNodes().isNotEmpty() }
+        }
+        capture("writing")
+        on { talk.writing = "" }
+        until { !shown("said-bot") }
+    }
+
+    @Test fun anAccountThatWasSignedOutAsksToSignInAgain() {
+        ready()
+        val account = services().first { it.text("kind") == "plan" }
+        ui.runOnIdle {
+            val store = m.connections
+            val plan = Connection.make(account)
+            store.savePlan(m.profile, json("secret" to json("client_id" to "k5w9rd", "refresh_token" to "p7c4hn").toString()))
+            assertTrue(m.ready(account, plan))
+            assertEquals("ChatGPT", m.plan.account)
+            store.savePlan(m.profile, json("secret" to """{"client_id":"k5w9rd","refresh_token":null}"""))
+            assertFalse(m.ready(account, plan))
+            assertNull(m.plan.account)
+            store.write("plan.${m.profile}", null)
+        }
+    }
+
     @Test fun aChatShowsPartsToSelect() {
         val (program, local) = answering("c5m9tb", "acp.b64")
         val bot = m.base.text("mainBotId")
