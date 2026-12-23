@@ -1,5 +1,7 @@
 package app.malakt.mobile
 
+import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -20,10 +22,29 @@ import androidx.compose.ui.platform.LocalContext
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 private val clear get() = 1f - Look.data.optInt("clear", 40) / 100f
 
 fun glass(color: Color): Color = if (Look.scene.isEmpty()) color else color.copy(alpha = color.alpha * clear)
+
+private var ready: Pair<Triple<String, Boolean, Int>, ImageBitmap>? = null
+
+private suspend fun backdrop(context: Context, scene: String, dark: Boolean, blur: Int) = withContext(Dispatchers.IO) {
+    runCatching { readScene(context, scene, dark, 960)?.let { soft(it, blur * .12f).asImageBitmap() } }.getOrNull()
+}
+
+suspend fun prepareBackdrop(context: Context, look: JSONObject) {
+    val scene = look.text("scene")
+    if (scene.isEmpty()) return
+    val dark = when (look.text("theme")) {
+        "dark" -> true
+        "light" -> false
+        else -> context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+    }
+    val blur = look.optInt("blur", 30)
+    backdrop(context, scene, dark, blur)?.let { ready = Triple(scene, dark, blur) to it }
+}
 
 @Composable
 fun Backdrop() {
@@ -32,12 +53,11 @@ fun Backdrop() {
     val context = LocalContext.current
     val dark = Look.dark
     val blur = Look.data.optInt("blur", 30)
+    val kept = ready?.takeIf { it.first == Triple(scene, dark, blur) }?.second
     var picture by remember { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(scene, dark, blur) {
-        picture = withContext(Dispatchers.IO) { runCatching { readScene(context, scene, dark, 960)?.let { soft(it, blur * .12f).asImageBitmap() } }.getOrNull() }
-    }
+    LaunchedEffect(scene, dark, blur) { picture = kept ?: backdrop(context, scene, dark, blur) }
     Box(Modifier.fillMaxSize()) {
-        picture?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+        (kept ?: picture)?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
         Box(Modifier.fillMaxSize().background(C.background.copy(alpha = clear * .45f)))
     }
 }

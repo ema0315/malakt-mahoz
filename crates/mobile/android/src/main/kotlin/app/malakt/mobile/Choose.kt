@@ -220,7 +220,7 @@ fun Mobile.pickScene(row: JSONObject) = layers.dialog("背景の画像") { layer
             m.staged(uri) { file ->
                 val name = "scenes/${UUID.randomUUID()}/${file.nameWithoutExtension}.jpg"
                 withContext(Dispatchers.IO) { keepPhoto(file, File(context.filesDir, name)) }
-                put(OWN_SCENE + name)
+                put(OWN_SCENE + if (m.mirrored) File(context.filesDir, name).path else name)
             }
         }
     }

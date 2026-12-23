@@ -1080,6 +1080,13 @@ impl Synced {
         });
     }
 
+    fn copies(&self, cx: &mut TestAppContext, key: &str, value: &str) {
+        until(cx, "設定の写しが届く", |_| {
+            let copy = Store::open(&self.path).unwrap();
+            copy.setting(key).unwrap().as_deref() == Some(value)
+        });
+    }
+
     fn sees(&self, cx: &mut TestAppContext, text: &str) -> bool {
         self.ask(cx, list())
             .is_ok_and(|said| said.to_string().contains(text))
@@ -1162,6 +1169,146 @@ fn the_phone_works_on_the_profile_of_the_pc_and_reads_the_copy_while_it_is_cut(
     phone.open(cx, true);
     phone.ask(cx, add("薄暗い")).unwrap();
     assert!(titles(cx).contains(&"薄暗い".to_owned()));
+}
+
+fn look() -> Value {
+    json!({"op": "screen", "view": "look"})
+}
+
+fn set(key: &str, value: &str) -> Value {
+    json!({"op": "act", "act": "put", "kind": "settings", "id": "", "key": key, "value": value})
+}
+
+fn save_on_pc(cx: &mut TestAppContext, key: &str, value: Option<&str>) {
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store.set_setting(key, value).unwrap();
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+}
+
+fn picture(path: &std::path::Path, color: [u8; 3]) {
+    image::RgbImage::from_pixel(64, 48, image::Rgb(color))
+        .save(path)
+        .unwrap();
+}
+
+fn color_in(look: &Value) -> [u8; 3] {
+    let path = look["scene"].as_str().unwrap().strip_prefix("file:");
+    let shown = std::fs::read(path.unwrap()).unwrap();
+    let shown = image::load_from_memory(&shown).unwrap().into_rgb8();
+    shown.get_pixel(20, 20).0
+}
+
+fn near(a: [u8; 3], b: [u8; 3]) -> bool {
+    a.iter().zip(b).all(|(a, b)| a.abs_diff(b) < 8)
+}
+
+#[gpui_kit::test]
+fn each_profile_on_the_phone_has_its_own_look_and_a_synced_one_has_the_look_of_the_pc(
+    cx: &mut TestAppContext,
+) {
+    let _one = alone();
+    let _dir = start_on_disk(cx);
+    save_on_pc(cx, "theme", Some("dark"));
+    save_on_pc(cx, "color.accent", Some("#123456"));
+    let phone = Synced::joined(cx);
+    let own = std::path::Path::new(&phone.path).with_file_name("data.sqlite3");
+    let own_look = |ask: Value| {
+        let said = malakt_mobile::request(own.to_str().unwrap(), &ask.to_string());
+        serde_json::from_str::<Value>(&said).unwrap()
+    };
+    own_look(set("theme", "light"));
+    let shown = phone.ask(cx, look()).unwrap();
+    assert_eq!(shown["theme"], "dark");
+    assert_eq!(own_look(look())["theme"], "light");
+    assert_ne!(shown["light"], own_look(look())["light"]);
+
+    phone.ask(cx, set("theme", "light")).unwrap();
+    phone.ask(cx, set("Accent", "#654321")).unwrap();
+    phone.ask(cx, set("AppName", "q7xk2mvp")).unwrap();
+    until(
+        cx,
+        "PC の画面がスマホで選んだ見た目になる",
+        |cx| {
+            cx.update(|cx| {
+                theme::choice(cx) == Choice::Light
+                    && !gpui_kit::component::Theme::global(cx).mode.is_dark()
+                    && malakt_mahoz::app_look::current(cx).name() == "q7xk2mvp"
+            })
+        },
+    );
+    assert!(own_look(look())["appName"] != "q7xk2mvp");
+
+    phone.copies(cx, "app.name", "q7xk2mvp");
+    phone.cut(cx);
+    let cut = phone.ask(cx, look()).unwrap();
+    assert_eq!(cut["theme"], "light");
+    assert_eq!(cut["appName"], "q7xk2mvp");
+    assert!(phone.ask(cx, set("theme", "dark")).is_err());
+}
+
+#[gpui_kit::test]
+fn the_backdrop_picture_goes_both_ways_and_stays_while_the_phone_is_cut(cx: &mut TestAppContext) {
+    let _one = alone();
+    let dir = start_on_disk(cx);
+    let on_pc = dir.path().join("k92cvb.png");
+    picture(&on_pc, [200, 40, 40]);
+    save_on_pc(cx, "scene", Some(&format!("file:{}", on_pc.display())));
+    let phone = Synced::joined(cx);
+    let shown = phone.ask(cx, look()).unwrap();
+    assert!(near(color_in(&shown), [200, 40, 40]));
+    assert!(shown["scene"].as_str().unwrap().ends_with("k92cvb.png"));
+
+    let taken = dir.path().join("t8mz4q.jpg");
+    picture(&taken, [40, 40, 200]);
+    let chosen = format!("file:{}", taken.display());
+    phone.ask(cx, set("Scene", &chosen)).unwrap();
+    std::fs::remove_file(&taken).unwrap();
+    let saved = cx.update(|cx| db::shared(cx).read(cx).store.setting("scene").unwrap());
+    let saved = saved.unwrap();
+    assert_ne!(saved, chosen);
+    assert!(std::path::Path::new(saved.strip_prefix("file:").unwrap()).is_file());
+    until(cx, "PC の背景が変わる", |cx| {
+        cx.update(|cx| theme::scene(cx).label() == "t8mz4q.jpg")
+    });
+    let shown = phone.ask(cx, look()).unwrap();
+    assert!(near(color_in(&shown), [40, 40, 200]));
+
+    phone.copies(cx, "scene", &saved);
+    phone.cut(cx);
+    let cut = phone.ask(cx, look()).unwrap();
+    assert_eq!(cut["scene"], shown["scene"]);
+}
+
+#[gpui_kit::test]
+fn the_settings_of_a_synced_profile_show_the_look_of_the_pc_and_the_lock_of_the_phone(
+    cx: &mut TestAppContext,
+) {
+    let _one = alone();
+    let _dir = start_on_disk(cx);
+    save_on_pc(cx, "text.zoom", Some("125"));
+    let phone = Synced::joined(cx);
+    let ask = json!({"op": "screen", "view": "settings", "q": ""});
+    let said = phone.ask(cx, ask).unwrap();
+    let row = |id: &str| {
+        let pages = said["pages"].as_array().unwrap().iter();
+        pages
+            .flat_map(|page| page["sections"].as_array().unwrap())
+            .flat_map(|section| section["rows"].as_array().unwrap())
+            .find(|row| row["id"] == id)
+            .cloned()
+    };
+    assert_eq!(row("TextZoom").unwrap()["value"], "125");
+    assert!(row("LockOn").is_some());
+    let lock = row("AutoLock").unwrap()["field"].clone();
+    let before = cx.update(|cx| db::shared(cx).read(cx).store.total_changes());
+    let ask = set(lock.as_str().unwrap(), "60");
+    phone.ask(cx, ask).unwrap();
+    let after = cx.update(|cx| db::shared(cx).read(cx).store.total_changes());
+    assert_eq!(before, after);
 }
 
 #[gpui_kit::test]
@@ -2334,7 +2481,9 @@ fn every_setting_shown_on_the_phone_for_the_pc_changes_and_stays_changed(cx: &mu
     let _dir = start_on_disk(cx);
     let phone = Synced::joined(cx);
     let home = std::path::Path::new(&phone.path).with_file_name("data.sqlite3");
-    Store::open(&home).unwrap();
+    let own = Store::open(&home).unwrap();
+    let locks_after = malakt_core::lock::phone_auto_after(&own).unwrap();
+    drop(own);
     let before = settings(&phone, cx);
     let mut tried = Vec::new();
     for row in &before {
@@ -2380,11 +2529,13 @@ fn every_setting_shown_on_the_phone_for_the_pc_changes_and_stays_changed(cx: &mu
         assert!(!ai.arrange && !ai.track);
         assert_eq!(ai.watch.instruction, "吾輩は猫である");
         let store = &db::shared(cx).read(cx).store;
-        assert_eq!(store.setting("density").unwrap(), None);
+        assert!(store.setting("density").unwrap().is_some());
         assert!(store.workspace_prefs().unwrap().new_first);
     });
     let own = Store::open(&home).unwrap();
-    assert!(own.setting("density").unwrap().is_some());
+    assert_eq!(own.setting("density").unwrap(), None);
+    let after = malakt_core::lock::phone_auto_after(&own).unwrap();
+    assert_ne!(after, locks_after);
     assert_eq!(own.setting("ai.auto_run").unwrap(), None);
 }
 
@@ -2416,9 +2567,11 @@ fn the_phone_shows_the_settings_of_the_pc_with_the_defaults_of_the_pc(cx: &mut T
     phone.cut(cx);
     assert_eq!(setting(&phone, cx, "AiArrange")["value"], "true");
     assert!(put(&phone, cx, &row, "true").is_err());
-    let own = setting(&phone, cx, "Density");
-    put(&phone, cx, &own, "compact").unwrap();
-    assert_eq!(setting(&phone, cx, "Density")["value"], "compact");
+    let density = setting(&phone, cx, "Density");
+    assert!(put(&phone, cx, &density, "compact").is_err());
+    let own = setting(&phone, cx, "AutoLock");
+    put(&phone, cx, &own, "60").unwrap();
+    assert_eq!(setting(&phone, cx, "AutoLock")["value"], "60");
 }
 
 #[gpui_kit::test]
@@ -2449,10 +2602,13 @@ fn files_go_between_the_phone_and_the_pc_in_both_directions(cx: &mut TestAppCont
     assert_eq!(on_pc(cx), [name]);
     let ask = json!({"op": "act", "act": "app_icon", "icon": name, "color": null});
     phone.ask(cx, ask).unwrap();
-    let home = std::path::Path::new(&phone.path).with_file_name("data.sqlite3");
-    let own = Store::open(home).unwrap();
-    let icon = own.setting("app.icon").unwrap().unwrap();
-    assert!(own.custom_icon(&icon).unwrap().is_some());
+    let icon = cx.update(|cx| {
+        let store = &db::shared(cx).read(cx).store;
+        let icon = store.setting("app.icon").unwrap().unwrap();
+        assert!(store.custom_icon(&icon).unwrap().is_some());
+        icon
+    });
+    assert_eq!(phone.ask(cx, look()).unwrap()["appIcon"], json!(icon));
 }
 
 #[gpui_kit::test]
@@ -2465,10 +2621,13 @@ fn an_icon_added_on_the_pc_becomes_the_icon_of_the_app_on_the_phone(cx: &mut Tes
         cx.update(|cx| db::shared(cx).update(cx, |db, _| db.store.add_custom_icon(drawn).unwrap()));
     let ask = json!({"op": "act", "act": "app_icon", "icon": name, "color": null});
     phone.ask(cx, ask).unwrap();
-    let home = std::path::Path::new(&phone.path).with_file_name("data.sqlite3");
-    let own = Store::open(home).unwrap();
-    let icon = own.setting("app.icon").unwrap().unwrap();
-    assert!(own.custom_icon(&icon).unwrap().is_some());
+    let icon = cx.update(|cx| {
+        let store = &db::shared(cx).read(cx).store;
+        let icon = store.setting("app.icon").unwrap().unwrap();
+        assert!(store.custom_icon(&icon).unwrap().is_some());
+        icon
+    });
+    assert_eq!(phone.ask(cx, look()).unwrap()["appIcon"], json!(icon));
 }
 
 #[gpui_kit::test]

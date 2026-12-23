@@ -1668,6 +1668,7 @@ open class NativeTest {
         joinPc()
         val key = m.profile
         until { m.profiles.text(key) == "g6r1nxkd" }
+        until { Look.scene == "sky" }
         on { window.go(Place("list", "all")) }
         until { ui.onAllNodesWithText(CAT).fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText("k92cvb").assertDoesNotExist()
@@ -1758,9 +1759,9 @@ open class NativeTest {
         assertThrows(IllegalStateException::class.java) { ask(screen("list", "scope" to "all")) }
         capture("mirror-pc-needs-lock")
         on { selectProfile("data") }
-        until { m.profile == "data" }
+        until { m.profile == "data" && Look.scene.isEmpty() }
         on { selectProfile(key) }
-        until { m.profile == key && !m.locked && shown("pc-needs-lock") }
+        until { m.profile == key && !m.locked && shown("pc-needs-lock") && Look.scene == "sky" }
         ui.onNodeWithText(CAT).assertDoesNotExist()
         stage("on")
         until { m.edits && !shown("pc-needs-lock") }

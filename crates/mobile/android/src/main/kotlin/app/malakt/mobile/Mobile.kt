@@ -645,6 +645,8 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         if (proven) reach(key)
         layers.blur()
         if (proven || !mirrors(key)) call(screen("base"), key)
+        val look = runCatching { call(screen("look"), key) }.getOrNull()
+        look?.let { prepareBackdrop(getApplication(), it) }
         keep()
         nameProfile(key, name)
         prefs.edit().putString("current", key).apply()
@@ -676,7 +678,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         restoreWindows()
         base = JSONObject()
         shell = JSONObject()
-        Look.read(call(screen("look"), key))
+        look?.let(Look::read)
         if (!locked) {
             drafts.load(key)
             if (proven || !mirrored) load()

@@ -14,7 +14,7 @@ struct Backdrop: View {
         let blur = Look.data.num("blur", 30)
         ZStack {
             if scene.isEmpty { if !Look.solid { Glow() } } else {
-                if let picture { Filled(picture: picture) }
+                if let picture = Scenery.kept(scene, Look.dark, blur) ?? picture { Filled(picture: picture) }
                 C.background.opacity(clear * 0.45)
             }
         }
@@ -22,7 +22,7 @@ struct Backdrop: View {
         .accessibilityHidden(true)
         .task(id: "\(scene)|\(Look.dark)|\(blur)") {
             let dark = Look.dark
-            picture = scene.isEmpty ? nil : await Scenery.soft(scene, dark, blur * 0.12)
+            if let kept = Scenery.kept(scene, dark, blur) { picture = kept } else { picture = scene.isEmpty ? nil : await Scenery.soft(scene, dark, blur * 0.12) }
         }
     }
 }
@@ -42,7 +42,27 @@ struct Filled: View {
 enum Scenery {
     static let own = "file:"
 
-    static func file(_ scene: String) -> URL { Folder.support.appendingPathComponent(String(scene.dropFirst(own.count))) }
+    @MainActor private static var ready: (String, UIImage)?
+
+    static func file(_ scene: String) -> URL {
+        let path = String(scene.dropFirst(own.count))
+        return path.hasPrefix("/") ? URL(fileURLWithPath: path) : Folder.support.appendingPathComponent(path)
+    }
+
+    private static func key(_ scene: String, _ dark: Bool, _ blur: Double) -> String { "\(scene)|\(dark)|\(blur)" }
+
+    @MainActor static func kept(_ scene: String, _ dark: Bool, _ blur: Double) -> UIImage? {
+        ready?.0 == key(scene, dark, blur) ? ready?.1 : nil
+    }
+
+    @MainActor static func prepare(_ look: Record) async {
+        let scene = look.text("scene")
+        guard !scene.isEmpty else { return }
+        let theme = look.text("theme")
+        let dark = theme == "dark" || (theme != "light" && UIScreen.main.traitCollection.userInterfaceStyle == .dark)
+        let blur = look.num("blur", 30)
+        if let made = await soft(scene, dark, blur * 0.12) { ready = (key(scene, dark, blur), made) }
+    }
 
     static func read(_ scene: String, _ dark: Bool, _ most: CGFloat) -> UIImage? {
         let url = scene.hasPrefix(own) ? file(scene) : Bundle.main.url(forResource: "\(scene)-\(dark ? "dark" : "light")", withExtension: "jpg")

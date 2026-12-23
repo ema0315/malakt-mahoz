@@ -80,6 +80,13 @@ pub fn init(cx: &mut App) {
     let look = AppLook::read(&crate::db::shared(cx).read(cx).store).unwrap_or_default();
     cx.set_global(look);
     crate::ipc::on_note(CHANGED, |_, _, cx| follow(cx), cx);
+    cx.observe(&crate::db::shared(cx), |db, cx| {
+        let saved = AppLook::read(&db.read(cx).store);
+        if saved.is_ok_and(|saved| saved != *current(cx)) {
+            follow(cx);
+        }
+    })
+    .detach();
 }
 
 pub fn current(cx: &App) -> &AppLook {

@@ -3,12 +3,14 @@ use super::whose::{self, Whose};
 use super::{connect, held, Pc, LIVE};
 use crate::link::{Key, NEEDS_LOCK, PC_NEEDS_LOCK};
 use crate::native::{self, as_desktop, chat::work::Answer, console};
+use crate::screen::look::OWN_SCENE;
 use crate::Client;
 use anyhow::{bail, ensure, Context, Result};
 use base64::prelude::{Engine, BASE64_STANDARD};
-use malakt_core::{icon, new_id, now_ms, snapshot, Store};
+use malakt_core::{new_id, now_ms, snapshot, Store};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::{Read, Write};
@@ -24,6 +26,7 @@ const PIECE: usize = 4 * 1024 * 1024;
 const AWAY: &str = "PC につながっていないので、変更できません";
 const NOT_COPIED: &str = "PC につながると開けます";
 const VIEW_ONLY: &str = "このプロファイルは閲覧のみです";
+const SCENES: &str = ".scenes";
 const HOME: &str = "data.sqlite3";
 const NOT_HERE: &str = "PC のプロファイルでは使えません";
 
@@ -308,7 +311,10 @@ impl Command {
                         _ => {}
                     }
                 }
-                Ok(json!({}))
+                match fs::remove_dir_all(beside(path, SCENES)) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+                    _ => Ok(json!({})),
+                }
             }
         }
     }
@@ -423,12 +429,10 @@ fn ours(ask: &Value) -> bool {
     let is = |key: &str| ask[key].as_str().unwrap_or_default();
     match is("op") {
         "" => ask["tui"].is_string(),
-        "screen" => is("view") == "look",
-        "act" => match is("act") {
-            "theme" => true,
-            "put" => ask["kind"] == "settings" && whose::key(is("key")) == Whose::Phone,
-            _ => false,
-        },
+        "screen" => false,
+        "act" => {
+            is("act") == "put" && ask["kind"] == "settings" && whose::key(is("key")) == Whose::Phone
+        }
         _ => match is("action") {
             "models" | "acp" | "account" | "gh" | "shell" | "tui" => true,
             "job" => matches!(is("command"), "release" | "release_auto" | "github"),
@@ -444,6 +448,74 @@ fn at_home(path: &Path, input: &str) -> Result<Value> {
         Some(error) => bail!(error.to_owned()),
         None => Ok(said),
     }
+}
+
+fn look(path: &Path, far: Far, ask: Value, input: &str) -> Result<Value> {
+    let copied = far.at > 0;
+    let from = live(&far).filter(|live| live.link().open());
+    let said = match pass(path, far, ask, input) {
+        Ok(said) if said.get("error").is_none() => said,
+        _ if copied => serde_json::from_str(&Client::open(path)?.call(input))?,
+        _ => return at_home(path, input),
+    };
+    Ok(with_scene(path, from.as_deref(), said))
+}
+
+fn with_scene(path: &Path, live: Option<&Live>, mut look: Value) -> Value {
+    let stamp = look["sceneAt"].take();
+    let Some(scene) = look["scene"].as_str().map(str::to_owned) else {
+        return look;
+    };
+    let Some(file) = scene.strip_prefix(OWN_SCENE) else {
+        return look;
+    };
+    let folder = beside(path, SCENES);
+    let name = file.rsplit(['/', '\\']).next().unwrap_or("scene");
+    let start = format!("{:x}-", Sha256::digest(&scene));
+    let kept = match stamp.as_str() {
+        Some(stamp) => Some(folder.join(format!("{start}{stamp}"))),
+        None => scenes_in(&folder).find(|kept| {
+            kept.file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with(&start))
+        }),
+    };
+    look["scene"] = Value::Null;
+    if let Some(kept) = kept {
+        let photo = kept.join(name);
+        if !photo.exists() {
+            if let Some(live) = live.filter(|_| stamp.is_string()) {
+                if let Err(e) = keep_scene(live, &folder, &kept, name) {
+                    eprintln!("PC の背景の画像を取れませんでした: {e}");
+                }
+            }
+        }
+        if photo.exists() {
+            look["scene"] = json!(format!("{OWN_SCENE}{}", photo.display()));
+        }
+    }
+    look
+}
+
+fn scenes_in(folder: &Path) -> impl Iterator<Item = PathBuf> {
+    let all = fs::read_dir(folder).into_iter().flatten().flatten();
+    all.map(|entry| entry.path())
+}
+
+fn keep_scene(live: &Live, folder: &Path, kept: &Path, name: &str) -> Result<()> {
+    let said = live.long(json!({"do": "scene"}), LONG)?;
+    let size = said["size"].as_u64().unwrap_or_default() as usize;
+    let data = fetch(live, said["file"].as_str().unwrap_or_default(), size)?;
+    let next = folder.join(new_id());
+    fs::create_dir_all(&next)?;
+    fs::write(next.join(name), data)?;
+    let before: Vec<_> = scenes_in(folder).filter(|at| *at != next).collect();
+    for copy in before.iter().filter(|at| *at != kept) {
+        fs::remove_dir_all(copy)?;
+    }
+    if !kept.exists() {
+        fs::rename(&next, kept)?;
+    }
+    Ok(())
 }
 
 fn on_phone(path: &Path, mut base: Value) -> Result<Value> {
@@ -478,37 +550,9 @@ fn draw(path: &Path, far: Far, ask: Value, input: &str) -> Result<Value> {
         return Ok(own);
     };
     for (name, drawing) in theirs {
-        if own[&name]["image"].is_null() {
-            own[&name] = drawing;
-        }
+        own[&name] = drawing;
     }
     Ok(own)
-}
-
-fn add_icon(path: &Path, far: Far, ask: Value, input: &str) -> Result<Value> {
-    let own = at_home(path, input)?;
-    let far = follow(path, far)?;
-    let there = far.edit && live(&far).is_some_and(|live| live.link().open());
-    if there {
-        return pass(path, far, ask, input);
-    }
-    Ok(own)
-}
-
-fn app_icon(path: &Path, far: Far, mut ask: Value) -> Result<Value> {
-    let name = ask["icon"].as_str().unwrap_or_default().to_owned();
-    let home = path.with_file_name(HOME);
-    if icon::is_custom(&name) && Store::open(&home)?.custom_icon(&name)?.is_none() {
-        let drawing = json!({"op": "screen", "view": "draw", "names": [name]});
-        let input = drawing.to_string();
-        let said = pass(path, far, drawing, &input)?;
-        let image = said[&name]["image"]
-            .as_str()
-            .context("アイコンの画像を読めません")?;
-        let kept = Store::open(&home)?.add_custom_icon(&BASE64_STANDARD.decode(image)?)?;
-        ask["icon"] = json!(kept);
-    }
-    at_home(path, &ask.to_string())
 }
 
 fn typed(path: &Path, far: Far, ask: Value, input: &str) -> Result<Value> {
@@ -563,10 +607,9 @@ fn call(path: &Path, far: Far, ask: Value, input: &str) -> Result<Value> {
             let theirs = pass(path, far, ask, input)?;
             Ok(whose::merged(&own, &theirs, &live))
         }
+        "screen:look" => look(path, far, ask, input),
         "screen:draw" => draw(path, far, ask, input),
         "screen:base" => on_phone(path, pass(path, far, ask, input)?),
-        "act:add_icon" => add_icon(path, far, ask, input),
-        "act:app_icon" => app_icon(path, far, ask),
         "native:alerts" => told_here(path, pass(path, far, ask, input)?),
         "native:console" => typed(path, far, ask, input),
         "native:mcp" => tell(&far, http(ask)),
@@ -661,6 +704,14 @@ fn pass(path: &Path, far: Far, mut ask: Value, input: &str) -> Result<Value> {
         ask["file"] = put(&live, own)?;
     }
     drop(packed);
+    if ask["act"] == "put" && ask["key"] == "Scene" {
+        let photo = ask["value"]
+            .as_str()
+            .and_then(|scene| scene.strip_prefix(OWN_SCENE));
+        if let Some(photo) = photo.filter(|photo| Path::new(photo).is_file()) {
+            ask["file"] = put(&live, photo)?;
+        }
+    }
     let answer = live.send(json!({"do": "call", "ask": ask}));
     let answer = answer.and_then(|answer| Ok(answer.recv_timeout(LONG)?));
     let mut said = match answer {

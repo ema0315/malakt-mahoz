@@ -174,7 +174,7 @@ fn row(ctx: &Ctx<'_>, spec: &Value, values: &Values, fields: &[Value]) -> Result
         "Scene" => {
             let current = rows(&field["choices"]).iter().find(|c| c["id"] == value);
             line["text"] = match value.strip_prefix(super::look::OWN_SCENE) {
-                Some(path) => json!(path.rsplit('/').next()),
+                Some(path) => json!(path.rsplit(['/', '\\']).next()),
                 None => json!(current.map(|c| text(&c["name"]))),
             };
         }
