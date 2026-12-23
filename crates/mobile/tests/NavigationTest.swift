@@ -1060,7 +1060,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.selectProfile("data")
         await wait("another profile") { m.profile == "data" }
         m.selectProfile(far)
-        await wait("back while the PC has no lock") { m.profile == far && !m.locked && shows("pc-needs-lock") }
+        await wait("back while the PC has no lock") { m.profile == far && !m.locked && m.pcUnguarded && shows("profile") }
         _ = try await stage("on")
         await wait("lock of the PC again", 60) { !m.locked && m.edits }
         m.window.go(Place("list", "all"))
@@ -1676,6 +1676,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.clock = { now }
         m.verified(true)
         try await put("settings", "", "AutoLock", "5")
+        try await m.load()
         await wait("minutes until the lock") { m.base.text("autoLock") == "5" }
         m.resetTimer()
         m.background()
@@ -1703,6 +1704,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.prefs.removeObject(forKey: "lock.data")
         (m.owner, m.clock) = (owner, clock)
         try await put("settings", "", "AutoLock", "")
+        try await m.load()
         await wait("no minutes until the lock") { m.base.text("autoLock").isEmpty }
         m.verified(false)
     }
