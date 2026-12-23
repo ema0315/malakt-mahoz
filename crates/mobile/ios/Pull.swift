@@ -71,7 +71,7 @@ final class PullView: UIView, UIGestureRecognizerDelegate {
 
     private func way(_ speed: CGPoint) -> Way { pull?.down == true ? .down : speed.x > 0 ? .right : .left }
 
-    func gestureRecognizerShouldBegin(_ first: UIGestureRecognizer) -> Bool {
+    override func gestureRecognizerShouldBegin(_ first: UIGestureRecognizer) -> Bool {
         guard let pan, first === pan, let pull else { return false }
         let speed = pan.velocity(in: pan.view)
         if pull.down {
