@@ -1378,8 +1378,14 @@ open class NativeTest {
         ui.onNodeWithText("k92cvb").assertDoesNotExist()
         val before = System.currentTimeMillis()
         await("fab")
-        change("add_task", "scope" to "unfiled", "title" to "w8dk3r")
+        val list = ui.onNode(hasScrollToNodeAction() and hasAnyAncestor(hasTestTag("list")))
+        list.performScrollToNode(hasTestTag("quick-add"))
+        type("quick-add", "w8dk3r")
+        tap("quick-submit")
         until { "w8dk3r" in ask(screen("list", "scope" to "all")).toString() }
+        until { runCatching { list.performScrollToNode(hasText("w8dk3r")) }.isSuccess }
+        ui.onNodeWithText("w8dk3r").assertIsDisplayed()
+        list.performScrollToNode(hasText(CAT))
         assertFalse(shown("mirror-chip"))
         capture("mirror")
         stage("view")
