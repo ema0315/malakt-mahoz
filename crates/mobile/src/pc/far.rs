@@ -40,6 +40,10 @@ pub(crate) enum Carry {
 }
 
 pub(crate) fn carry(ask: &Value) -> Option<Carry> {
+    if ask["action"] == "caldav" && ask["command"] == "import" {
+        let chosen = ask["path"].is_string() || ask["file"].is_object();
+        return chosen.then_some(Carry::In);
+    }
     match (ask["action"].as_str(), ask["act"].as_str()) {
         (Some("attach" | "add_asset"), _) | (_, Some("import" | "add_icon")) => Some(Carry::In),
         (Some("copy_file" | "bundle" | "export"), _) | (_, Some("export")) => Some(Carry::Out),
@@ -58,7 +62,7 @@ pub fn kind(ask: &Value) -> Option<Kind> {
             }
             "incoming" => Some(writes(ask["command"] != "draft")),
             "ticket" => Some(writes(!ask["expected"].is_null())),
-            "access" => Some(writes(ask["command"] != "list")),
+            "access" | "caldav" | "plugin" => Some(writes(ask["command"] != "list")),
             "console" => console::reaches(ask["line"].as_str()?).map(writes),
             "clock" if ask["command"].is_null() => Some(Kind::Read),
             "clock" | "save" | "attach" | "detach" | "add_asset" | "restore" | "delete_chat" => {
@@ -546,11 +550,12 @@ fn call(path: &Path, far: Far, ask: Value, input: &str) -> Result<Value> {
     match (is("op") + ":" + &is("view") + &is("act") + &is("action")).as_str() {
         "screen:settings" => {
             let own = at_home(path, input)?;
-            let theirs = match far.edit {
-                true => pass(path, far, ask, input)?,
-                false => Value::Null,
-            };
-            Ok(whose::merged(&own, &theirs))
+            if !far.edit {
+                return Ok(whose::merged(&own, &Value::Null, &Value::Null));
+            }
+            let live = tell(&far, json!({"do": "live"})).unwrap_or_default();
+            let theirs = pass(path, far, ask, input)?;
+            Ok(whose::merged(&own, &theirs, &live))
         }
         "screen:draw" => draw(path, far, ask, input),
         "screen:base" => on_phone(path, pass(path, far, ask, input)?),
@@ -558,9 +563,38 @@ fn call(path: &Path, far: Far, ask: Value, input: &str) -> Result<Value> {
         "act:app_icon" => app_icon(path, far, ask),
         "native:alerts" => told_here(path, pass(path, far, ask, input)?),
         "native:console" => typed(path, far, ask, input),
+        "native:mcp" => tell(&far, http(ask)),
+        "native:caldav" => caldav(path, far, ask, input),
         "native:job" if ask["command"] == "watch" => tell(&far, json!({"do": "check"})),
         _ => pass(path, far, ask, input),
     }
+}
+
+fn http(mut ask: Value) -> Value {
+    ask["do"] = json!("mcp");
+    ask
+}
+
+fn caldav(path: &Path, far: Far, ask: Value, input: &str) -> Result<Value> {
+    let state = match ask["command"].as_str() {
+        Some("sync") => json!({"do": "ties", "sync": ask["values"]["id"]}),
+        Some("list") => json!({"do": "ties"}),
+        _ => return pass(path, far, ask, input),
+    };
+    let ties = tell(&far, state).ok();
+    let mut list = ask;
+    list["command"] = json!("list");
+    let input = list.to_string();
+    let mut said = pass(path, far, list, &input)?;
+    let Some(ties) = ties else {
+        return Ok(said);
+    };
+    said["fault"] = json!(ties["fault"].as_str().unwrap_or_default());
+    for account in said["accounts"].as_array_mut().into_iter().flatten() {
+        let id = account["id"].as_str().unwrap_or_default().to_owned();
+        account["state"] = ties["states"][id].clone();
+    }
+    Ok(said)
 }
 
 fn pass(path: &Path, far: Far, mut ask: Value, input: &str) -> Result<Value> {
@@ -582,6 +616,12 @@ fn pass(path: &Path, far: Far, mut ask: Value, input: &str) -> Result<Value> {
         _ => {}
     }
     let kind = kind(&ask).context(NOT_HERE)?;
+    if ask["action"] == "caldav" {
+        ask["path"] = ask["values"]["path"].take();
+        if let Some(values) = ask["values"].as_object_mut() {
+            values.remove("path");
+        }
+    }
     let carried = carry(&ask);
     let far = follow(path, far)?;
     let live = live(&far).filter(|live| live.link().open());
@@ -645,8 +685,8 @@ fn tell(far: &Far, ask: Value) -> Result<Value> {
     let live = live(far).context(AWAY)?;
     ensure!(live.link().open(), AWAY);
     ensure!(far.edit, VIEW_ONLY);
-    live.ask(ask)?;
-    Ok(json!({}))
+    let said = live.ask(ask)?;
+    Ok(if said.is_object() { said } else { json!({}) })
 }
 
 fn say(path: &Path, far: Far, ask: &Value) -> Result<Value> {

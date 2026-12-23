@@ -10,6 +10,19 @@ struct OnlineSetting: View {
     }
 }
 
+struct AccountSetting: View {
+    @ObservedObject var m: Mobile
+    let row: Record
+
+    var body: some View {
+        HStack(spacing: s(1)) {
+            Icon("github", size: s(4), tint: C.mutedText).padding(.trailing, s(1))
+            Txt(row.text("text"), lines: 1).accessibilityIdentifier("github-account")
+            Btn(icon: "refresh-cw", fill: .ghost, size: .s, tip: "gh から読み直す", tag: "github-read") { m.put(row, "") }
+        }
+    }
+}
+
 private struct GithubSetting: View {
     @ObservedObject var m: Mobile
     @ObservedObject var github: Github

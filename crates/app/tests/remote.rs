@@ -11,9 +11,12 @@ use std::time::Duration;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, Modifiers, MouseButton, TestAppContext, VisualTestContext};
 use malakt_ai::keys::{KeyStore, MemoryKeys};
+use malakt_caldav::http::{Discovery, Found};
+use malakt_caldav::service;
 use malakt_core::phones::Phone;
 use malakt_core::Store;
 use malakt_mahoz::ai::{self, ShellPlace};
+use malakt_mahoz::caldav::{CalDav, MemorySecrets, Secrets};
 use malakt_mahoz::passkey::Passkey;
 use malakt_mahoz::profiles::{self, Profiles};
 use malakt_mahoz::remote::{self, Door, Inbox, Peers, Reach, Remote};
@@ -2461,4 +2464,202 @@ fn a_phone_that_may_edit_reaches_every_setting_and_one_that_may_only_look_does_n
     phone.wait(cx, "閲覧のみになる", |info| info["can"] == false);
     assert!(!ids(settings(&phone, cx)).contains(&"AiBots".to_owned()));
     assert!(phone.ask(cx, access("issue", "", "")).is_err());
+}
+
+fn change(phone: &Synced, cx: &mut TestAppContext, id: &str, value: &str) -> Result<Value, String> {
+    let row = setting(phone, cx, id);
+    assert_eq!(row["id"], id);
+    put(phone, cx, &row, value)
+}
+
+fn choose_service(phone: &Synced, cx: &mut TestAppContext, id: &str) {
+    phone.ask(cx, mind("", "", json!({"service": id}))).unwrap();
+}
+
+fn signed_in() -> Arc<MemoryKeys> {
+    let keys = Arc::new(MemoryKeys::default());
+    keys.set(malakt_ai::Provider::Claude, "h3nd8wzrq7xk")
+        .unwrap();
+    keys
+}
+
+fn serving(cx: &mut TestAppContext) -> (tempfile::TempDir, Arc<MemoryKeys>, Synced) {
+    let dir = tempfile::tempdir().unwrap();
+    let keys = signed_in();
+    let store = Store::open(dir.path().join("e6r9tb")).unwrap();
+    start_with(cx, store, keys.clone());
+    turn_on(cx);
+    let phone = Synced::joined(cx);
+    (dir, keys, phone)
+}
+
+#[gpui_kit::test]
+fn a_key_is_shown_changed_and_deleted_from_the_phone(cx: &mut TestAppContext) {
+    let _one = alone();
+    let (_dir, keys, phone) = serving(cx);
+    let claude = malakt_ai::Provider::Claude;
+    choose_service(&phone, cx, "claude");
+    assert_eq!(setting(&phone, cx, "AiKey")["text"], "••••q7xk");
+    change(&phone, cx, "AiKey", "k92cvbt8mz4q").unwrap();
+    assert_eq!(keys.get(claude).unwrap().as_deref(), Some("k92cvbt8mz4q"));
+    assert_eq!(setting(&phone, cx, "AiKey")["text"], "••••mz4q");
+    change(&phone, cx, "AiKey", "").unwrap();
+    assert_eq!(keys.get(claude).unwrap(), None);
+    assert_eq!(setting(&phone, cx, "AiKey")["text"], "");
+}
+
+#[gpui_kit::test]
+fn a_sign_in_made_on_the_phone_is_used_by_the_pc(cx: &mut TestAppContext) {
+    let _one = alone();
+    let (_dir, keys, phone) = serving(cx);
+    choose_service(&phone, cx, "chatgpt");
+    assert!(!settings(&phone, cx).iter().any(|row| row["id"] == "AiKey"));
+    assert_eq!(setting(&phone, cx, "AiChatGpt")["text"], "");
+    assert!(change(&phone, cx, "AiChatGpt", "h3nd8wzr").is_err());
+    let account = malakt_ai::chatgpt::Account {
+        host_id: "n4rj9w".into(),
+        client_id: Some("w5hk8d".into()),
+        email: Some("q7xk2mvp@t8mz4q.example".into()),
+        refresh_token: Some("k92cvb".into()),
+    };
+    let made = MemoryKeys::default();
+    account.save(&made).unwrap();
+    let text = made.read("chatgpt-account", "").unwrap().unwrap();
+    change(&phone, cx, "AiChatGpt", &text).unwrap();
+    let kept = malakt_ai::chatgpt::Account::load(&*keys).unwrap();
+    assert_eq!(kept, Some(account));
+    let shown = setting(&phone, cx, "AiChatGpt");
+    assert_eq!(shown["text"], "q7xk2mvp@t8mz4q.example");
+    assert!(!shown.to_string().contains("k92cvb"));
+}
+
+#[gpui_kit::test]
+fn a_service_is_added_named_and_deleted_from_the_phone(cx: &mut TestAppContext) {
+    let _one = alone();
+    let (_dir, _keys, phone) = serving(cx);
+    choose_service(&phone, cx, "add");
+    let row = setting(&phone, cx, "AiCustom");
+    assert_eq!(row["shape"], "openai");
+    let next = json!({"name": "n5c8vr", "url": "https://n5c8vr.example/v1", "shape": "claude"});
+    change(&phone, cx, "AiCustom", &next.to_string()).unwrap();
+    let row = setting(&phone, cx, "AiCustom");
+    assert_eq!(row["name"], "n5c8vr");
+    assert_eq!(row["url"], "https://n5c8vr.example/v1");
+    assert_eq!(row["shape"], "claude");
+    let said = phone.ask(cx, mind("", "", json!({}))).unwrap();
+    assert_eq!(said["service"]["name"], "n5c8vr");
+    change(&phone, cx, "AiCustom", "").unwrap();
+    assert!(!settings(&phone, cx)
+        .iter()
+        .any(|row| row["id"] == "AiCustom"));
+}
+
+#[gpui_kit::test]
+fn the_shells_and_the_server_of_the_pc_are_chosen_from_the_phone(cx: &mut TestAppContext) {
+    let _one = alone();
+    let (_dir, _keys, phone) = serving(cx);
+    let row = setting(&phone, cx, "AiShell");
+    assert_eq!(row["value"], "");
+    assert_eq!(row["choices"].as_array().unwrap().len(), 3);
+    change(&phone, cx, "AiShell", "r8").unwrap();
+    assert_eq!(terms(cx, |t| t.ai_profile.clone()).as_deref(), Some("r8"));
+    assert_eq!(setting(&phone, cx, "AiShell")["value"], "r8");
+    change(&phone, cx, "AiShell", "").unwrap();
+    assert_eq!(terms(cx, |t| t.ai_profile.clone()), None);
+    choose_service(&phone, cx, "local");
+    change(&phone, cx, "AiServer", "http://w8r3kd.example:1234").unwrap();
+    let url = cx.update(|cx| malakt_mahoz::ai::shared(cx).read(cx).local_url.clone());
+    assert_eq!(url, "http://w8r3kd.example:1234");
+    assert_eq!(setting(&phone, cx, "AiServer")["value"], url);
+}
+
+fn caldav(command: &str, values: Value) -> Value {
+    json!({"op": "native", "action": "caldav", "command": command, "values": values})
+}
+
+fn with_calendars(cx: &mut TestAppContext) -> Arc<MemorySecrets> {
+    let secrets = Arc::new(MemorySecrets::default());
+    let kept = secrets.clone();
+    let found = |url: &str, user: &str, password: &str| {
+        if password != "t8mz4q" && password != "c6wj3n" {
+            return Err("認証できません".to_owned());
+        }
+        Ok(Discovery {
+            base: url.into(),
+            addresses: Vec::new(),
+            calendars: vec![Found {
+                href: "/k92cvb/".into(),
+                name: "k92cvb".into(),
+                read_only: false,
+            }],
+            user: Some(user.into()),
+        })
+    };
+    cx.update(|cx| {
+        let caldav = CalDav {
+            secrets: kept,
+            discover: Arc::new(found),
+            connect: Arc::new(|url, user, password| service::connect(url, user, password)),
+        };
+        malakt_mahoz::caldav::connect(caldav, cx);
+    });
+    secrets
+}
+
+#[gpui_kit::test]
+fn an_account_of_a_calendar_is_added_changed_and_removed_from_the_phone(cx: &mut TestAppContext) {
+    let _one = alone();
+    let (_dir, _bot, _) = start_with_bot(cx);
+    let secrets = with_calendars(cx);
+    turn_on(cx);
+    let phone = Synced::joined(cx);
+    let login = |token: &str| {
+        json!({"provider": "caldav", "endpoint": "https://n4rj9w.example/dav/",
+            "model": "w5hk8d", "token": token})
+    };
+    assert!(phone.ask(cx, caldav("discover", login("h3nd8w"))).is_err());
+    let said = phone.ask(cx, caldav("discover", login("t8mz4q"))).unwrap();
+    let values = json!({"found": said["found"].to_string(), "chosen": "[]", "name": "m2c7yd",
+        "token": "t8mz4q"});
+    let said = phone.ask(cx, caldav("add", values)).unwrap();
+    let id = said["added"].as_str().unwrap().to_owned();
+    assert_eq!(secrets.get(&id).unwrap().as_deref(), Some("t8mz4q"));
+    let list = phone.ask(cx, caldav("list", json!({}))).unwrap();
+    assert_eq!(list["accounts"][0]["id"], id.as_str());
+    assert!(!list.to_string().contains("t8mz4q"));
+    let account = |token: &str| {
+        json!({"id": id, "endpoint": "https://n4rj9w.example/dav/", "model": "w5hk8d",
+            "token": token})
+    };
+    phone.ask(cx, caldav("refresh", account(""))).unwrap();
+    phone.ask(cx, caldav("refresh", account("c6wj3n"))).unwrap();
+    assert_eq!(secrets.get(&id).unwrap().as_deref(), Some("c6wj3n"));
+    let said = phone.ask(cx, caldav("sync", account(""))).unwrap();
+    assert_eq!(said["fault"], "");
+    phone.ask(cx, caldav("remove", json!({"id": id}))).unwrap();
+    assert_eq!(secrets.get(&id).unwrap(), None);
+    let list = phone.ask(cx, caldav("list", json!({}))).unwrap();
+    assert_eq!(list["accounts"], json!([]));
+}
+
+#[gpui_kit::test]
+fn the_phone_starts_and_stops_the_http_door_of_the_pc(cx: &mut TestAppContext) {
+    let _one = alone();
+    let (_dir, _bot, _) = start_with_bot(cx);
+    turn_on(cx);
+    let phone = Synced::joined(cx);
+    let mcp = |command: &str, port: u16| {
+        json!({"op": "native", "action": "mcp", "command": command, "port": port,
+            "fixed": false, "epoch": 0})
+    };
+    let shown = phone.ask(cx, mcp("status", 0)).unwrap();
+    assert_eq!(shown["url"], Value::Null);
+    let port = shown["port"].as_u64().unwrap() as u16;
+    let shown = phone.ask(cx, mcp("start", port)).unwrap();
+    let open = cx.update(|cx| malakt_mahoz::mcp_http::port(cx)).unwrap();
+    assert_eq!(shown["port"], open);
+    assert!(shown["url"].as_str().unwrap().contains(&open.to_string()));
+    let shown = phone.ask(cx, mcp("stop", 0)).unwrap();
+    assert_eq!(shown["url"], Value::Null);
+    assert_eq!(cx.update(|cx| malakt_mahoz::mcp_http::port(cx)), None);
 }

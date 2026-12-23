@@ -1905,6 +1905,7 @@ pub struct Session {
     pub chatgpt_error: Option<SharedString>,
     github: GithubAccount,
     github_read: u64,
+    github_known: u64,
     pub listed: Vec<SharedString>,
     pub listed_fresh: bool,
     catalog_fresh: bool,
@@ -2540,6 +2541,10 @@ fn effort_key(provider: Provider, model: &str) -> String {
 }
 
 impl Session {
+    pub(crate) fn key_config(&self) -> (Arc<dyn KeyStore>, Arc<EnvFn>) {
+        (self.config.keys.clone(), self.config.env.clone())
+    }
+
     pub(crate) fn key_store(&self) -> Arc<dyn KeyStore> {
         self.config.keys.clone()
     }
@@ -2846,6 +2851,7 @@ impl Session {
             chatgpt_error: None,
             github: GithubAccount::Unknown,
             github_read: 0,
+            github_known: 0,
             listed: Vec::new(),
             listed_fresh: false,
             catalog_fresh: false,
@@ -9502,6 +9508,10 @@ impl Session {
         &self.github
     }
 
+    pub(crate) fn settling(&self) -> bool {
+        matches!(self.chatgpt, ChatGptSignIn::SigningOut) || self.github_known != self.github_read
+    }
+
     pub fn read_github(&mut self, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::ReadGithub) {
             return;
@@ -9518,6 +9528,7 @@ impl Session {
                 if this.github_read != read {
                     return;
                 }
+                this.github_known = read;
                 this.github = match login {
                     Some(login) => GithubAccount::Login(login.into()),
                     None => GithubAccount::Missing,

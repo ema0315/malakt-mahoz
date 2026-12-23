@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 pub(super) enum Whose {
     Phone,
     Pc,
-    Nowhere,
+    Live,
 }
 
 pub(super) fn row(id: &str) -> Option<Whose> {
@@ -14,9 +14,9 @@ pub(super) fn row(id: &str) -> Option<Whose> {
         | "Light" | "Dark" | "TextZoom" | "Density" | "Feel" | "Cards" | "Float"
         | "AppNameShown" | "AppName" | "AppIcon" | "Autostart" | "AutoUpdate" | "NewWindow"
         | "Pomodoro" | "Timer" | "Download0" | "Download1" | "Download2" | "BrowserData"
-        | "Import" | "AiShell" | "AiAccount" | "Reminders" | "BootAlerts" | "Calendar"
-        | "RemindersApp" | "LockOn" | "AutoLock" | "LockNow" | "LockedNotices" | "Keys"
-        | "Background" | "Resident" | "AiService" | "AiModel" | "AiEffort" => Whose::Phone,
+        | "Import" | "Reminders" | "BootAlerts" | "Calendar" | "RemindersApp" | "LockOn"
+        | "AutoLock" | "LockNow" | "LockedNotices" | "Keys" | "Background" | "Resident"
+        | "AiService" | "AiModel" | "AiEffort" | "Devices" | "Pcs" => Whose::Phone,
         "Export" | "TaskStatus" | "TaskPriority" | "TaskAssignee" | "TaskDue" | "TaskWorkspace"
         | "TaskRemember" | "TaskAllDone" | "DueFormat" | "TimeBasis" | "StatsPeriod"
         | "StatsWeek" | "WorkspaceFirst" | "WorkspaceAiIcon" | "WorkspaceSettings" | "AiBots"
@@ -24,13 +24,10 @@ pub(super) fn row(id: &str) -> Option<Whose> {
         | "AiRules" | "AiRoutines" | "AiSchedules" | "AiWatch" | "AiWatchMinutes"
         | "AiWatchInstruction" | "AiCatchOs" | "AiCatchBrowser" | "AiCatchRules"
         | "AiCatchRecent" | "AlertTimed" | "AlertDate" | "AlertHour" | "DoneOn" | "DoneWhen"
-        | "DoneRoles" | "DonePeople" | "DoneWorkspaces" | "People" | "McpKeys" | "McpKeyless" => {
-            Whose::Pc
-        }
-        "AiCustom" | "AiServer" | "AiChatGpt" | "AiKey" | "AiAgentShell" | "AiCoordinator" => {
-            Whose::Nowhere
-        }
-        "Devices" | "CalDav" | "Pcs" | "McpHttp" | "Plugins" => Whose::Nowhere,
+        | "DoneRoles" | "DonePeople" | "DoneWorkspaces" | "People" | "McpKeys" | "McpKeyless"
+        | "CalDav" | "McpHttp" | "Plugins" => Whose::Pc,
+        "AiCustom" | "AiServer" | "AiChatGpt" | "AiKey" | "AiAgentShell" | "AiCoordinator"
+        | "AiShell" | "AiAccount" | "AiUsageShell" => Whose::Live,
         _ => return None,
     })
 }
@@ -53,14 +50,21 @@ pub(super) fn key(key: &str) -> Whose {
         .unwrap_or(Whose::Phone)
 }
 
-pub(super) fn merged(phone: &Value, pc: &Value) -> Value {
+pub(super) fn merged(phone: &Value, pc: &Value, live: &Value) -> Value {
     let find = |id: &str| {
-        let from = match row(id) {
-            Some(Whose::Phone) => phone,
-            Some(Whose::Pc) => pc,
-            Some(Whose::Nowhere) | None => return None,
+        let whose = row(id)?;
+        let from = match whose {
+            Whose::Phone => phone,
+            Whose::Pc | Whose::Live => pc,
         };
         let mut found = rows(&from["pages"]).find(|line| line["id"] == id)?.clone();
+        if whose == Whose::Live {
+            found["field"] = json!(id);
+            found["put"] = json!({"kind": "settings", "id": ""});
+            for (name, value) in live[id].as_object()? {
+                found[name] = value.clone();
+            }
+        }
         if found["look"] == "catch_os" {
             found["look"] = json!("switch");
         }
@@ -92,7 +96,11 @@ mod tests {
     fn every_setting_says_whether_it_belongs_to_the_phone_or_the_pc() {
         for spec in rows(&crate::settings_catalog()) {
             let id = spec["id"].as_str().unwrap();
-            assert_eq!(row(id).is_none(), spec["phoneHidden"] == true, "{id}");
+            assert_eq!(
+                row(id).is_none(),
+                spec["phoneHidden"] == true && id != "AiUsageShell",
+                "{id}"
+            );
         }
     }
 

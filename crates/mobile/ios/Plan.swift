@@ -57,8 +57,10 @@ extension Connections {
                     try Task.checkCancellation()
                     guard target == m.profile else { return }
                     if !reply.text("secret").isEmpty {
-                        try m.connections.savePlan(target, reply)
-                        if let row { m.keep(row, m.connection(row)) }
+                        if m.mirrored { hand(reply.text("secret")) } else {
+                            try m.connections.savePlan(target, reply)
+                            if let row { m.keep(row, m.connection(row)) }
+                        }
                     }
                     waiting = reply.flag("pending")
                 }
@@ -86,7 +88,10 @@ extension Connections {
 
     func usage() { m.browse("https://chatgpt.com/settings/usage") }
 
+    private func hand(_ secret: String) { m.put(["id": "AiChatGpt", "put": ["kind": "settings", "id": ""] as Record], secret) }
+
     func signOut() {
+        if m.mirrored { return hand("") }
         m.run { [self] in
             let done = try await ask("logout")
             try m.connections.write("plan.\(m.profile)", nil)

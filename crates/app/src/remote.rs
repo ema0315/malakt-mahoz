@@ -1,8 +1,10 @@
+mod live;
 mod mind;
 mod near;
 mod screen;
 mod switches;
 mod talk;
+mod ties;
 mod tool;
 
 use std::collections::{HashMap, HashSet};
@@ -878,7 +880,8 @@ impl Remote {
                 return;
             };
             let notes = self.notes.clone();
-            let desk = Serve::open(path, move || notes.send_blocking(Note::Wrote).is_ok());
+            let ties = ties::ties(cx);
+            let desk = Serve::open(path, ties, move || notes.send_blocking(Note::Wrote).is_ok());
             self.desks.insert(line.device.clone(), desk);
         }
         if let Some(desk) = self.desks.get(&line.device) {
@@ -1053,9 +1056,15 @@ impl Remote {
                 let answer = switches::turn(&ask["ask"], cx);
                 line.answer(&ask, answer);
             }
+            "call" if live::takes(&ask["ask"]) && self.edits(&line) => {
+                self.turn(line, ask, cx);
+            }
             _ if serve::takes(what) => self.at_desk(line, ask, cx),
             "mind" if self.edits(&line) || !mind::chooses(&ask) => self.mind(line, ask, cx),
             _ if !self.edits(&line) => line.answer(&ask, Err(VIEW_ONLY.into())),
+            "live" => self.live(line, ask, cx),
+            "ties" => ties::answer(line, ask, cx),
+            "mcp" => self.http(line, ask, cx),
             "check" => {
                 let answer = switches::check(cx);
                 line.answer(&ask, answer);

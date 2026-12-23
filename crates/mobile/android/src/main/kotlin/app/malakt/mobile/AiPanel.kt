@@ -39,10 +39,11 @@ fun AiSetting(m: Mobile, seat: Seat, row: JSONObject) {
         "coordinator" -> Coordinator(m, row, served)
         else -> key(served.id, m.profile) {
             when (row.text("look")) {
-                "custom" -> CustomSetting(m, served)
+                "custom" -> if (m.mirrored) CustomOnPc(m, row) else CustomSetting(m, served)
                 "server" -> ServerSetting(m, served, name)
-                "plan" -> PlanSetting(m.plan)
-                "key" -> KeySetting(m, served, name)
+                "plan" -> PlanSetting(m.plan, if (m.mirrored) row.text("text").ifEmpty { null } else m.plan.account)
+                "key" -> if (m.mirrored) KeySetting(row.text("text"), !row.optBoolean("needed"), row.optBoolean("own"), name, { m.put(row, "") }) { m.put(row, it) }
+                else KeySetting(served.own.token.let { if (it.isEmpty()) "" else masked(it) }, served.kind != "api", true, name, { m.dropKey(served) }) { m.keep(served.row, served.own.copy(token = it)) }
                 else -> AgentSetting(m, served)
             }
         }
@@ -104,10 +105,36 @@ private fun CustomSetting(m: Mobile, served: Served) {
             removing = false
         }
     }
-    else Line(Modifier.fillMaxWidth(), s(1)) {
-        Entry(name, { name = it }, Modifier.width(u(140)), "名前", tag = "custom-name", small = true, leave = save, done = save)
-        Entry(url, { url = it }, Modifier.weight(1f), "https://", "接続先", "custom-url", small = true, kind = KeyboardType.Uri, leave = save, done = save)
-        Btn(icon = "trash", fill = Fill.Ghost, size = Big.S, tip = "サービスを削除", tag = "custom-remove") { removing = true }
+    else Stack(Modifier.fillMaxWidth()) {
+        Line(Modifier.fillMaxWidth(), s(1)) {
+            Entry(name, { name = it }, Modifier.weight(1f), "名前", tag = "custom-name", small = true, leave = save, done = save)
+            Btn(icon = "trash", fill = Fill.Ghost, size = Big.S, tip = "サービスを削除", tag = "custom-remove") { removing = true }
+        }
+        Entry(url, { url = it }, Modifier.fillMaxWidth(), "https://", "接続先", "custom-url", small = true, kind = KeyboardType.Uri, leave = save, done = save)
+    }
+}
+
+@Composable
+private fun CustomOnPc(m: Mobile, row: JSONObject) {
+    var name by remember(row.text("name")) { mutableStateOf(row.text("name")) }
+    var url by remember(row.text("url")) { mutableStateOf(row.text("url")) }
+    var removing by remember { mutableStateOf(false) }
+    val save = { shape: String -> m.put(row, json("name" to name.trim(), "url" to url.trim(), "shape" to shape).toString()) }
+    val leave = { if (name.trim() != row.text("name") || url.trim() != row.text("url")) save(row.text("shape")) }
+    if (removing) Wrap(Modifier.fillMaxWidth(), end = true) {
+        Txt("「${row.text("name")}」を本当に削除していいですか？")
+        Btn("いいえ", fill = Fill.Ghost, size = Big.S) { removing = false }
+        Btn("はい", fill = Fill.Danger, size = Big.S, tag = "custom-remove-yes") { m.put(row, "") }
+    }
+    else Stack(Modifier.fillMaxWidth()) {
+        Wrap(gap = s(1)) {
+            for (shape in row.rows("shapes")) Ticked(shape.text("name"), shape.text("id") == row.text("shape"), "custom-shape:${shape.text("id")}") { save(shape.text("id")) }
+        }
+        Line(Modifier.fillMaxWidth(), s(1)) {
+            Entry(name, { name = it }, Modifier.weight(1f), "名前", tag = "custom-name", small = true, leave = leave, done = leave)
+            Btn(icon = "trash", fill = Fill.Ghost, size = Big.S, tip = "サービスを削除", tag = "custom-remove") { removing = true }
+        }
+        Entry(url, { url = it }, Modifier.fillMaxWidth(), row.text("hint"), "接続先", "custom-url", small = true, kind = KeyboardType.Uri, leave = leave, done = leave)
     }
 }
 
@@ -122,8 +149,7 @@ private fun ServerSetting(m: Mobile, served: Served, tip: String) {
 }
 
 @Composable
-private fun PlanSetting(plan: Plan) {
-    val account = plan.account
+private fun PlanSetting(plan: Plan, account: String?) {
     Line(gap = s(1)) {
         if (plan.waiting) {
             Btn("ブラウザでサインイン中", size = Big.S, tag = "plan-waiting", busy = true) {}
@@ -140,26 +166,23 @@ private fun PlanSetting(plan: Plan) {
 fun masked(key: String) = if (key.length > 8) "••••" + key.takeLast(4) else "••••"
 
 @Composable
-private fun KeySetting(m: Mobile, served: Served, tip: String) {
+private fun KeySetting(kept: String, optional: Boolean, own: Boolean, tip: String, drop: () -> Unit, keep: (String) -> Unit) {
     var text by remember { mutableStateOf("") }
     var editing by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
     val blur = LocalFocusManager.current
-    val kept = served.own.token
     if (kept.isNotEmpty() && !editing) {
         Line(gap = s(1)) {
             Icon("key-round", Modifier.padding(end = s(1)), rem(1), C.mutedText)
-            Txt(masked(kept), Modifier.testTag("key-state"), lines = 1)
+            Txt(kept, Modifier.testTag("key-state"), lines = 1)
             Btn(icon = "pen", fill = Fill.Ghost, size = Big.S, tip = "API キーを変更", tag = "key-edit") { editing = true }
-            Btn(icon = "trash", fill = Fill.Ghost, size = Big.S, tip = "API キーを削除", tag = "key-delete") {
-                m.dropKey(served)
-            }
+            if (own) Btn(icon = "trash", fill = Fill.Ghost, size = Big.S, tip = "API キーを削除", tag = "key-delete", run = drop)
         }
         return
     }
     val save = {
         if (text.isNotBlank()) {
-            m.keep(served.row, served.own.copy(token = text.trim()))
+            keep(text.trim())
             text = ""
             editing = false
             blur.clearFocus()
@@ -167,7 +190,7 @@ private fun KeySetting(m: Mobile, served: Served, tip: String) {
     }
     LaunchedEffect(editing) { if (editing) focus.requestFocus() }
     Line(Modifier.widthIn(max = CONTROL), s(1)) {
-        Entry(text, { text = it }, Modifier.weight(1f), if (served.kind == "api") "" else "任意", tip, "key", small = true, secret = true, focus = focus, done = save)
+        Entry(text, { text = it }, Modifier.weight(1f), if (optional) "任意" else "", tip, "key", small = true, secret = true, focus = focus, done = save)
         Btn(icon = "check", fill = Fill.Primary, size = Big.S, tip = "API キーを保存", tag = "key-save") { if (text.isBlank()) focus.requestFocus() else save() }
         if (editing) Btn(icon = "x", fill = Fill.Ghost, size = Big.S, tip = "キャンセル", tag = "key-cancel") {
             text = ""

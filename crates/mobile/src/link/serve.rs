@@ -1,13 +1,14 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc};
 
 use base64::prelude::{Engine, BASE64_STANDARD};
 use malakt_core::{lock, snapshot::Sent, Store};
 use serde_json::{json, Value};
 
 use super::host::Line;
-use crate::native::as_desktop;
+pub use crate::native::Ties;
+use crate::native::{as_desktop, tie_this_thread};
 use crate::pc::far::{carry, kind, Carry, Kind};
 use crate::Client;
 
@@ -40,10 +41,15 @@ pub fn takes(what: &str) -> bool {
 }
 
 impl Serve {
-    pub fn open(path: PathBuf, wrote: impl Fn() -> bool + Send + 'static) -> Self {
+    pub fn open(
+        path: PathBuf,
+        ties: Arc<dyn Ties>,
+        wrote: impl Fn() -> bool + Send + 'static,
+    ) -> Self {
         let (jobs, waiting) = mpsc::channel::<Job>();
         std::thread::spawn(move || {
             lock::trust_this_thread(true);
+            tie_this_thread(ties);
             let mut worker = Worker {
                 path,
                 client: None,
@@ -151,6 +157,9 @@ impl Worker {
                 .join(plain(ask["file"]["name"].as_str().unwrap_or_default()));
             std::fs::write(&at, data).map_err(|e| format!("ファイルを置けませんでした: {e}"))?;
             ask["path"] = json!(at);
+            if ask["action"] == "caldav" {
+                ask["values"]["path"] = json!(at);
+            }
         } else if carried == Some(Carry::Out) {
             ask["path"] = json!(out);
         }

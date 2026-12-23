@@ -1198,6 +1198,7 @@ struct ServicePick: View {
                 }
             }
             if rows.isEmpty { Quiet("見つかりません", size: Size.SM).padding(s(2)) }
+            if m.mirrored { PickRow(tag: "service:add", label: "サービスを追加", on: false, badge: "") { pick("add") } }
         }
     }
 }

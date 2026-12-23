@@ -77,6 +77,13 @@ private fun GithubSetting(m: Mobile) {
 }
 
 @Composable
+fun AccountSetting(m: Mobile, row: JSONObject) = Line(gap = s(1)) {
+    Icon("github", Modifier.padding(end = s(1)), s(4), C.mutedText)
+    Txt(row.text("text"), Modifier.weight(1f, false).widthIn(max = CONTROL).testTag("github-account"), lines = 1)
+    Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.S, tip = "gh から読み直す", tag = "github-read") { m.put(row, "") }
+}
+
+@Composable
 private fun WatchSetting(m: Mobile, row: JSONObject) {
     val on = row.text("value") == "true"
     Line(gap = s(1)) {

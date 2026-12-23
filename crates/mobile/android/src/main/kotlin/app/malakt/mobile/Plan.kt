@@ -51,8 +51,11 @@ class Plan(private val m: Mobile) {
                     val reply = ask("poll")
                     if (target != m.profile) return@launch
                     if (reply.text("secret").isNotEmpty()) {
-                        m.connections.savePlan(target, reply)
-                        row()?.let { m.keep(it, m.connection(it)) }
+                        if (m.mirrored) hand(reply.text("secret"))
+                        else {
+                            m.connections.savePlan(target, reply)
+                            row()?.let { m.keep(it, m.connection(it)) }
+                        }
                     }
                     waiting = reply.optBoolean("pending")
                 }
@@ -74,7 +77,9 @@ class Plan(private val m: Mobile) {
 
     fun usage() = m.browse("https://chatgpt.com/settings/usage")
 
-    fun signOut() = m.run {
+    private fun hand(secret: String) = m.act("put", "kind" to "settings", "id" to "", "key" to "AiChatGpt", "value" to secret)
+
+    fun signOut() = if (m.mirrored) hand("") else m.run {
         val done = ask("logout")
         m.connections.write("plan.${m.profile}", null)
         row()?.let { m.lists.keys.removeAll { key -> key.startsWith("${m.profile}.${it.text("id")}.") } }

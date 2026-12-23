@@ -1524,6 +1524,32 @@ open class NativeTest {
         await("bot-name-input")
         capture("mirror-bot-settings")
         on { layers.clear() }
+        val live = { id: String -> ask(screen("settings", "q" to "")).rows("pages").flatMap { it.rows("sections") }.flatMap { it.rows("rows") }.first { it.text("id") == id } }
+        on { settings("AiModel") }
+        type("key", "h4q9xw")
+        tap("key-save")
+        until { live("AiKey").text("text") == "••••" }
+        capture("mirror-key")
+        tap("key-delete")
+        until { live("AiKey").text("text").isEmpty() }
+        type("custom-name", "d6m2zt")
+        reach("custom-name").performImeAction()
+        until { live("AiCustom").text("name") == "d6m2zt" }
+        capture("mirror-services")
+        on { layers.clear() }
+        on { settings("AiGithub") }
+        tap("github-read")
+        ui.onNodeWithText("@w8r3kd").assertIsDisplayed()
+        capture("mirror-github")
+        on { layers.clear() }
+        on { settings("McpConnection") }
+        await("setting:McpHttp")
+        capture("mirror-http")
+        on { layers.clear() }
+        on { settings("Sync") }
+        await("setting:CalDav")
+        capture("mirror-caldav")
+        on { layers.clear() }
         stage("view")
         await("mirror-chip")
         until { !shown("fab") && !shown("quick-add") }

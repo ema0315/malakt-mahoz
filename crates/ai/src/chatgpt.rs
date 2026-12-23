@@ -5,6 +5,15 @@ use crate::wire::Wire;
 
 include!("chatgpt_protocol.rs");
 
+pub fn adopt(store: &dyn KeyStore, text: &str) -> Result<(), String> {
+    serde_json::from_str(text)
+        .ok()
+        .and_then(|value| Account::from_json(&value))
+        .filter(Account::signed_in)
+        .ok_or("ChatGPT のサインインを確認できません")?
+        .save(store)
+}
+
 pub fn endpoint(access_token: &str) -> Endpoint {
     Endpoint {
         wire: Wire::Responses,
@@ -28,6 +37,22 @@ mod tests {
             "e30.{}.sig",
             URL_SAFE_NO_PAD.encode(claims.to_string().as_bytes())
         )
+    }
+
+    #[test]
+    fn a_sign_in_made_on_a_phone_is_kept_on_the_pc() {
+        let (phone, pc) = (MemoryKeys::default(), MemoryKeys::default());
+        let account = Account {
+            host_id: "n4rj9w".into(),
+            client_id: Some("w5hk8d".into()),
+            email: Some("q7xk2mvp@t8mz4q.example".into()),
+            refresh_token: Some("k92cvb".into()),
+        };
+        account.save(&phone).unwrap();
+        let text = phone.read(ENTRY, WHAT).unwrap().unwrap();
+        adopt(&pc, &text).unwrap();
+        assert_eq!(Account::load(&pc).unwrap(), Some(account));
+        assert!(adopt(&pc, "h3nd8wzr").is_err());
     }
 
     #[test]

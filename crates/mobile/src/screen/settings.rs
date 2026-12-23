@@ -89,7 +89,9 @@ fn standard(id: &str) -> Option<&'static str> {
 
 fn row(ctx: &Ctx<'_>, spec: &Value, values: &Values, fields: &[Value]) -> Result<Option<Value>> {
     let id = text(&spec["id"]);
-    if spec["phoneHidden"] == true || !shown(id, values) {
+    let desktop = native::on_desktop();
+    let hidden = spec["phoneHidden"] == true && !(desktop && id == "AiUsageShell");
+    if hidden || !shown(id, values) {
         return Ok(None);
     }
     let pick = |phone: &str, desktop: &str| match &spec[phone] {
@@ -138,7 +140,7 @@ fn row(ctx: &Ctx<'_>, spec: &Value, values: &Values, fields: &[Value]) -> Result
                 .map(|h| pair(&h.to_string(), &alert::hour_label(*h)))
                 .collect();
         }
-        "AiShell" => {
+        "AiShell" if !desktop => {
             let Some(chosen) = native::chosen_shell(ctx.s)? else {
                 return Ok(None);
             };
