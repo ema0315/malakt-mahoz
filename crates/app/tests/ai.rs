@@ -12480,9 +12480,11 @@ fn the_settings_of_the_models_of_an_agent_are_kept_across_a_restart(
             s.effort_label(),
             s.model_controls(),
             s.model_values("y9fz3wqd"),
+            s.agent_version().map(str::to_owned),
         )
     };
     let before = read(a, shown);
+    assert_eq!(before.6.as_deref(), Some("0.1.0"));
     assert_eq!((before.0.as_str(), before.3), ("Y9fz", "ultra"));
     let saved = store(a, |s| s.setting("ai.agent_models").unwrap());
     assert!(saved.is_some());
