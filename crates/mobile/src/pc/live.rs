@@ -1,5 +1,5 @@
 use super::{held, host_key, stops, Pc, STOPS};
-use crate::link::{neighbours, Guest, Keys, Said, UNKNOWN};
+use crate::link::{neighbours, Guest, Keys, Said, PC_NEEDS_LOCK, UNKNOWN};
 use anyhow::{ensure, Context, Result};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -24,6 +24,7 @@ pub(super) struct Link {
     pub revision: u64,
     pub changes: u64,
     pub state: &'static str,
+    pub bare: bool,
     pub why: String,
     pub edit: bool,
     pub profile: Value,
@@ -54,6 +55,7 @@ struct Seen {
     state: &'static str,
     error: String,
     refused: Option<Instant>,
+    bare: bool,
     hello: Value,
     terminals: Value,
     grids: BTreeMap<u64, Grid>,
@@ -84,6 +86,7 @@ impl Live {
                 state: "opening",
                 error: String::new(),
                 refused: None,
+                bare: false,
                 hello: Value::Null,
                 terminals: json!([]),
                 grids: BTreeMap::new(),
@@ -158,6 +161,7 @@ impl Live {
                     let error = e.to_string();
                     let refused = error == UNKNOWN;
                     self.change(|seen| {
+                        seen.bare |= error == PC_NEEDS_LOCK;
                         seen.error = error;
                         if refused && seen.wanted {
                             seen.state = "refused";
@@ -234,6 +238,7 @@ impl Live {
                 return;
             }
             seen.state = "open";
+            seen.bare = false;
             seen.error.clear();
             if hello["terminals"].is_array() {
                 seen.terminals = hello["terminals"].clone();
@@ -365,6 +370,7 @@ impl Live {
             revision: seen.revision,
             changes: seen.changes,
             state: seen.state,
+            bare: seen.bare,
             why: seen.error.clone(),
             edit: seen.hello["edit"] != false,
             profile: seen.hello["profile"].clone(),

@@ -1332,6 +1332,13 @@ open class NativeTest {
         capture("mirror-away")
         stage("on")
         until { m.edits && shown("fab") && !shown("mirror-chip") }
+        stage("bare")
+        await("pc-needs-lock")
+        ui.onNodeWithText(CAT).assertDoesNotExist()
+        assertThrows(IllegalStateException::class.java) { ask(screen("list", "scope" to "all")) }
+        capture("mirror-pc-needs-lock")
+        stage("on")
+        until { m.edits && shown("fab") && !shown("pc-needs-lock") }
         on { syncSheet(key) }
         until { ui.onAllNodesWithTag("mirror-pc").fetchSemanticsNodes().isNotEmpty() && ui.onNodeWithTag("mirror-name").fetchSemanticsNode().config[SemanticsProperties.EditableText].text == "g6r1nxkd" }
         tap("mirror-sync")

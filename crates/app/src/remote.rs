@@ -15,7 +15,7 @@ use malakt_core::phones::Phone;
 use malakt_mobile::link::host::{free_port, port_for, Config, Desk, Host, Joining, Line, OFFER};
 use malakt_mobile::link::knock::knock;
 use malakt_mobile::link::serve::{self, Serve};
-use malakt_mobile::link::{key_text, tailnet, Key, Keys};
+use malakt_mobile::link::{key_text, tailnet, Key, Keys, PC_NEEDS_LOCK};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
@@ -253,7 +253,10 @@ pub fn start_at_launch(cx: &mut App) {
 
 pub fn stop(cx: &mut App) {
     if let Some(remote) = cx.try_global::<SharedRemote>() {
-        remote.0.clone().update(cx, |remote, cx| remote.shut(cx));
+        remote.0.clone().update(cx, |remote, cx| {
+            remote.jobs.stop_all();
+            remote.shut(cx);
+        });
     }
 }
 
@@ -471,7 +474,7 @@ impl Remote {
         if self.asks_owner(cx, || Cmd::Ask { id: id.to_owned() }) {
             return;
         }
-        if db::locked(cx) || !self.door.outside {
+        if db::locked(cx) || !self.door.outside || self.door.needs_lock {
             return;
         }
         let near = self.door.near.iter().find(|near| near.id == id).cloned();
@@ -541,11 +544,12 @@ impl Remote {
     fn open(&mut self, cx: &mut Context<Self>) {
         self.door.on = true;
         self.door.needs_lock = !db::lock_enabled(cx);
-        if self.door.needs_lock {
+        if self.door.needs_lock && held(&self.known).is_empty() {
             cx.notify();
             return;
         }
         if self.host.is_some() || self.door.busy {
+            self.look_again(cx);
             cx.notify();
             return;
         }
@@ -611,6 +615,17 @@ impl Remote {
 
     fn shut(&mut self, cx: &mut Context<Self>) {
         self.turn += 1;
+        self.leave_phones(cx);
+        self.host = None;
+        self.shown = None;
+        self.door = Door {
+            outside: self.door.outside,
+            ..Door::default()
+        };
+        cx.notify();
+    }
+
+    fn leave_phones(&mut self, cx: &mut Context<Self>) {
         self.deny_join();
         self.call_off();
         let far: Vec<(u64, String)> = self
@@ -620,7 +635,9 @@ impl Remote {
             .map(|line| (line.id, line.device.clone()))
             .collect();
         for (id, _) in &far {
-            self.lines.remove(id);
+            if let Some(line) = self.lines.remove(id) {
+                line.close();
+            }
             self.drop_met(*id, cx);
         }
         let phones: Vec<String> = held(&self.known).iter().map(|p| p.id.clone()).collect();
@@ -628,13 +645,6 @@ impl Remote {
             self.jobs.forget_device(&device);
             self.desks.remove(&device);
         }
-        self.host = None;
-        self.shown = None;
-        self.door = Door {
-            outside: self.door.outside,
-            ..Door::default()
-        };
-        cx.notify();
     }
 
     fn look_again(&mut self, cx: &mut Context<Self>) {
@@ -666,7 +676,7 @@ impl Remote {
         {
             self.deny_join();
         }
-        if worn || self.offers {
+        if !self.door.needs_lock && (worn || self.offers) {
             self.offer(cx);
         }
         cx.notify();
@@ -690,7 +700,7 @@ impl Remote {
         }
         self.deny_join();
         self.call_off();
-        let Some(host) = &self.host else {
+        let Some(host) = self.host.as_ref().filter(|_| !self.door.needs_lock) else {
             self.offers = self.door.busy || self.door.needs_lock;
             return;
         };
@@ -895,9 +905,10 @@ impl Remote {
             return;
         }
         if needs_lock {
-            self.shut(cx);
-            self.door.on = true;
+            self.withdraw(cx);
+            self.leave_phones(cx);
             self.door.needs_lock = true;
+            self.door.near.clear();
             cx.notify();
         } else {
             self.open(cx);
@@ -925,6 +936,7 @@ impl Remote {
         for line in here {
             if self.locked {
                 self.drop_met(line.id, cx);
+                self.jobs.leave(line.id, LOCKED);
             }
             let event = if self.locked { "locked" } else { "unlocked" };
             line.say(&json!({"event": event}));
@@ -1013,6 +1025,10 @@ impl Remote {
                     line.answer(&ask, Err(PHONE_LOCK.into()));
                     return;
                 }
+                if !here && self.door.needs_lock {
+                    line.answer(&ask, Err(PC_NEEDS_LOCK.into()));
+                    return;
+                }
                 if !self.reaches(&line) {
                     line.answer(&ask, Err(NOT_OUTSIDE.into()));
                     return;
@@ -1031,6 +1047,10 @@ impl Remote {
                 line.answer(&ask, Ok(Value::Null));
             }
             _ if !self.met.contains(&line.id) => line.answer(&ask, Err(PHONE_LOCK.into())),
+            "call" if ask["ask"]["action"] == "delete_chat" && self.edits(&line) => {
+                let answer = self.delete_chat(&ask["ask"], cx);
+                line.answer(&ask, answer);
+            }
             _ if serve::takes(what) => self.at_desk(line, ask, cx),
             _ if !self.edits(&line) => line.answer(&ask, Err(VIEW_ONLY.into())),
             _ if talk::takes(what) => {

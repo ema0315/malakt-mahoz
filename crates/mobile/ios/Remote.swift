@@ -273,6 +273,20 @@ extension Mobile {
     func addPc() { layers.dialog("デバイス間同期") { layer in AddPc(m: self, layer: layer) } }
 }
 
+struct PcNeedsLock: View {
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        VStack(spacing: s(3)) {
+            Icon("lock", size: rem(2.5), tint: C.mutedText)
+            Txt("PC のアプリのロックをオンにする必要があります", align: .center)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("pc-needs-lock")
+    }
+}
+
 struct NeedsLock: View {
     @ObservedObject var m: Mobile
     @Environment(\.look) private var look

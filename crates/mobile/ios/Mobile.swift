@@ -134,10 +134,11 @@ private let earlierKeys: [String: String] = [
                     if news.text("state") == "closed" { news = try await self.send(distant("open", ["secret": self.pcSecret(), "lock": true]), target) }
                     guard !Task.isCancelled, target == self.profile, !self.locked else { return }
                     seen = news.int("revision")
+                    if news.flag("bare"), !self.pcUnguarded { self.layers.clear() }
                     if line(news) != line(self.far) { self.far = news }
                     if !news.text("name").isEmpty, news.text("name") != self.profiles[target] { self.nameProfile(target, news.text("name")) }
                     let next = "\(news.int("changes")).\(news.flag("open"))"
-                    if next != shown, news.flag("open") || news.int("at") > 0 {
+                    if next != shown, !self.pcUnguarded, news.flag("open") || news.int("at") > 0 {
                         try await self.load()
                         shown = next
                     }

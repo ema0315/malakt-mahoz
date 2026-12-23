@@ -24,6 +24,7 @@ pub const APPROVAL: Duration = Duration::from_secs(180);
 const SHAKE: Duration = Duration::from_secs(10);
 const WRITE: Duration = Duration::from_secs(20);
 pub const NEEDS_LOCK: &str = "スマホのアプリのロックをオンにする必要があります";
+pub const PC_NEEDS_LOCK: &str = "PC のアプリのロックをオンにする必要があります";
 const TEXT: usize = 32 * 1024 * 1024;
 
 pub type Key = [u8; 32];

@@ -2011,6 +2011,7 @@ pub struct Session {
     read_only: bool,
     routine: bool,
     from_phone: bool,
+    own_workspace: Option<Option<String>>,
     pub asked: HashMap<usize, SharedString>,
     ask_note: Option<String>,
     asked_user: Option<String>,
@@ -2964,6 +2965,7 @@ impl Session {
             read_only: false,
             routine: false,
             from_phone: false,
+            own_workspace: None,
             asked: HashMap::new(),
             ask_note: None,
             asked_user: None,
@@ -10553,6 +10555,7 @@ impl Session {
         &mut self,
         text: &str,
         place: String,
+        workspace: Option<String>,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         self.take_back(cx);
@@ -10561,16 +10564,29 @@ impl Session {
             true => Some("bot が返答しています"),
             false => self.send_blocked(text, cx),
         };
+        if refused.is_none() {
+            self.leave_phone();
+            self.own_workspace = Some(std::mem::replace(&mut self.workspace, workspace));
+        }
         let sent = refused.is_none() && self.send(text, place, cx);
         self.from_phone = false;
         if sent {
             return Ok(());
+        }
+        if refused.is_none() {
+            self.leave_phone();
         }
         let why = self.error.as_ref().map(ToString::to_string);
         Err(refused
             .map(str::to_owned)
             .or(why)
             .unwrap_or_else(|| "送れませんでした".into()))
+    }
+
+    pub(crate) fn leave_phone(&mut self) {
+        if let Some(own) = self.own_workspace.take() {
+            self.workspace = own;
+        }
     }
 
     fn refuses(&self, text: &str, cx: &App) -> Option<&'static str> {
@@ -10608,6 +10624,9 @@ impl Session {
                 text: text.to_owned(),
                 place,
             });
+        }
+        if !self.from_phone && !self.busy {
+            self.leave_phone();
         }
         self.send_shown(text, place, None, cx)
     }

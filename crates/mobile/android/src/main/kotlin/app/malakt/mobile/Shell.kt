@@ -54,7 +54,7 @@ fun App(m: Mobile) {
         BackHandler(m.layers.open || !m.locked && (m.window.menu || m.window.task.isNotEmpty() || m.window.back.isNotEmpty())) { m.back() }
         Box(Modifier.fillMaxSize().background(C.background)) {
             Backdrop()
-            if (m.locked) LockScreen(m)
+            if (m.locked || m.pcUnguarded) LockScreen(m)
             else Column(Modifier.fillMaxSize().testTag("shell")) {
                 HeaderBar(m)
                 Tabs(m)
@@ -84,7 +84,8 @@ fun LockScreen(m: Mobile) {
         Modifier.fillMaxSize().safeDrawingPadding(), Arrangement.spacedBy(s(3), Alignment.CenterVertically), Alignment.CenterHorizontally,
     ) {
         AppMark(Size.LG)
-        if (m.lockEnabled) {
+        if (!m.locked) PcNeedsLock()
+        else if (m.lockEnabled) {
             Txt("ロックされています", size = Size.XL)
             Btn("パスキーで解除", "fingerprint-pattern", fill = Fill.Primary, tag = "unlock") { activity.authenticate(null) }
         } else NeedsLock(m)

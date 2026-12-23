@@ -11,6 +11,7 @@ const EVERY: Duration = Duration::from_millis(120);
 const PHONE: &str = "スマホ";
 const TERMINAL: &str = "ターミナル";
 const GONE: &str = "確認は終わっています";
+const CHANGED: &str = "会話が変更されました。履歴を開き直してください";
 
 pub(super) struct Talking {
     line: Line,
@@ -131,9 +132,13 @@ impl Remote {
                 }
             })?,
         };
+        let workspace = ask["workspace"]
+            .as_str()
+            .filter(|id| !id.is_empty() && *id != "unfiled")
+            .map(str::to_owned);
         let place = if line.from.is_some() { PHONE } else { TERMINAL };
         let sent = session.update(cx, |session, cx| {
-            session.send_from_phone(text, place.into(), cx)
+            session.send_from_phone(text, place.into(), workspace, cx)
         });
         if let Err(why) = sent {
             if !front {
@@ -162,6 +167,26 @@ impl Remote {
         });
         self.tell_chat_later(chat, cx);
         Ok(Value::Null)
+    }
+
+    pub(super) fn delete_chat(
+        &mut self,
+        ask: &Value,
+        cx: &mut Context<Self>,
+    ) -> Result<Value, String> {
+        let id = ask["id"].as_str().unwrap_or_default();
+        ai::shared(cx).update(cx, |shared, cx| {
+            let same = shared
+                .chats
+                .iter()
+                .any(|chat| chat.id == id && ask["updated"] == chat.updated);
+            same.then_some(()).ok_or(CHANGED)?;
+            shared.delete_chat(id, cx);
+            match shared.chats.iter().any(|chat| chat.id == id) {
+                true => Err("会話を削除できませんでした".into()),
+                false => Ok(json!({})),
+            }
+        })
     }
 
     pub(super) fn leave_talks(&mut self, line: u64, cx: &mut Context<Self>) {
@@ -205,6 +230,7 @@ impl Remote {
         talk.told = shown;
         if done {
             let talk = self.talks.remove(at);
+            talk.session.update(cx, |session, _| session.leave_phone());
             if talk.guest {
                 ai::shared(cx).update(cx, |shared, cx| shared.release_guest(&talk.session, cx));
             }

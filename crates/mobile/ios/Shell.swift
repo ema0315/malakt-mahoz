@@ -48,11 +48,11 @@ private struct Shown: View {
             ZStack {
                 C.background.ignoresSafeArea()
                 Backdrop().ignoresSafeArea()
-                if m.locked { LockScreen(m: m).transition(.identity) } else { shell.transition(.identity) }
+                if m.locked || m.pcUnguarded { LockScreen(m: m).transition(.identity) } else { shell.transition(.identity) }
             }
             .environment(\.floor, 0)
         }
-        .environment(\.floor, m.locked ? 0 : ground)
+        .environment(\.floor, m.locked || m.pcUnguarded ? 0 : ground)
         .environment(\.colorScheme, C.deep ? .dark : .light)
     }
 
@@ -91,7 +91,7 @@ struct LockScreen: View {
     var body: some View {
         VStack(spacing: s(3)) {
             AppMark(size: Size.LG)
-            if m.lockEnabled {
+            if !m.locked { PcNeedsLock() } else if m.lockEnabled {
                 Txt("ロックされています", size: Size.XL)
                 Btn("パスキーで解除", "fingerprint-pattern", fill: .primary, tag: "unlock") { m.authenticate() }
             } else { NeedsLock(m: m) }

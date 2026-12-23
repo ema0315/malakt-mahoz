@@ -83,6 +83,18 @@ impl Jobs {
         }
     }
 
+    pub fn stop_all(&mut self) {
+        self.drop_where(|_, _| true, ENDED);
+    }
+
+    pub fn leave(&mut self, line: u64, why: &str) {
+        for job in self.all.values_mut() {
+            for (line, ask) in job.waiting.extract_if(.., |(at, _)| at.id == line) {
+                line.answer(&ask, Err(why.into()));
+            }
+        }
+    }
+
     pub fn forget_device(&mut self, device: &str) {
         self.apps.remove(device);
         self.drop_where(|of, _| of == device, ENDED);
