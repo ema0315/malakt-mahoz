@@ -305,7 +305,7 @@ private struct Sheetlike: View {
             .frame(width: wide - 2)
             .frame(height: layer.tall ? most - 2 : nil, alignment: .top)
             .background(Touch { _ in dismissKeyboard() })
-            .panel(C.background, C.border, corner)
+            .navigationGlass(C.background, radius: corner)
             .rise(.high, corner)
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(.isModal)

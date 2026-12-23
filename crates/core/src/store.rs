@@ -48,7 +48,24 @@ const COMMENTS_IMPORTED: &str = "comments.imported";
 
 impl Store {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        let conn = Connection::open(&path)?;
+        let start = std::time::Instant::now();
+        let mut delay = 5;
+        loop {
+            match Self::open_file(path.as_ref()) {
+                Err(Error::Db(e))
+                    if e.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy)
+                        && start.elapsed() < std::time::Duration::from_millis(500) =>
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(delay));
+                    delay = (delay * 2).min(50);
+                }
+                result => return result,
+            }
+        }
+    }
+
+    fn open_file(path: &Path) -> Result<Self> {
+        let conn = Connection::open(path)?;
         let auto_vacuum: i64 = conn.query_row("PRAGMA auto_vacuum", [], |r| r.get(0))?;
         if auto_vacuum != AUTO_VACUUM_INCREMENTAL {
             conn.pragma_update(None, "auto_vacuum", AUTO_VACUUM_INCREMENTAL)?;
@@ -59,7 +76,7 @@ impl Store {
         conn.pragma_update(None, "journal_size_limit", WAL_SIZE_LIMIT)?;
         conn.pragma_update(None, "temp_store", "MEMORY")?;
         let mut store = Self::init(conn)?;
-        store.path = Some(path.as_ref().to_owned());
+        store.path = Some(path.to_owned());
         Ok(store)
     }
 

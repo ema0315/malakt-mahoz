@@ -925,6 +925,22 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         check(m.window.place == Place("list", "all"), "key to go forward")
     }
 
+    private func swipeRight(_ across: CGFloat, speed: CGFloat = 0, cancel: Bool = false) async throws {
+        await rest()
+        let gestures = window.gestureRecognizers?.compactMap { $0 as? UIScreenEdgePanGestureRecognizer } ?? []
+        guard let pan = gestures.first(where: { $0.isEnabled && $0.edges == .left && $0.delegate is EdgeView }),
+              let edge = pan.delegate as? EdgeView else { throw Failure("left edge gesture") }
+        for step in 1...5 {
+            let x = across * CGFloat(step) / 5
+            pan.setTranslation(CGPoint(x: x, y: 0), in: window)
+            edge.drag(x)
+            try await Task.sleep(nanoseconds: 16_000_000)
+        }
+        edge.release(cancel ? 0 : across, cancel ? 0 : speed)
+        pan.setTranslation(.zero, in: window)
+        await rest()
+    }
+
     private func tabs() async throws {
         m.resume(true)
         m.window.terminal.console.input = "tasks"
@@ -943,13 +959,13 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("new tab") { m.windows.count == 2 && m.active == 1 && m.window.place == Place("list", "all") }
         check(m.window.terminal.console.input.isEmpty, "terminal of the new tab")
         await rest()
-        m.edgeBack(0, 0)
+        try await swipeRight(24, cancel: true)
         check(!m.window.menu, "cancelled the gesture")
-        m.edgeBack(95, 0)
+        try await swipeRight(95)
         check(m.window.menu, "open the menu at the start of history")
-        m.edgeBack(94, 0)
+        try await swipeRight(94)
         m.window.go(Place("timer"))
-        m.edgeBack(30, 600)
+        try await swipeRight(30, speed: 600)
         check(!m.window.menu && m.window.place == Place("list", "all"), "return to the previous page before opening the menu")
         for (typed, kept) in [("k92cvb", "k92cvb"), ("", ""), ("m5zx82", "m5zx82")] {
             m.naming = m.window.key

@@ -283,7 +283,7 @@ private struct PanePicker: View {
                         Txt(item.label, bold: true, lines: 1).wide().accessibilityIdentifier("pane-preview")
                         Quiet(item.kind, lines: 2)
                     }
-                }.padding(s(2)).panel(C.secondary, C.border, Round.lg)
+                }.padding(s(2)).navigationGlass(C.secondary, radius: Round.lg)
             }
             HStack(spacing: s(2)) {
                 Entry(query, hint: "カラムを検索", tag: "pane-search", icon: "search", clear: true) { query = $0 }

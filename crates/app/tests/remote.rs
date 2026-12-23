@@ -297,7 +297,7 @@ fn only_what_changed_is_read_again_and_the_history_scrolls(cx: &mut TestAppConte
             json!({"do": "type", "terminal": id, "text": "seq 100 140\n"}),
         )
         .unwrap();
-    phone.shows(cx, id, "140");
+    phone.shows(cx, id, "\n140\n$");
     let seen = phone.look(Some(id));
     let after = seen["revision"].as_u64().unwrap();
     assert!(seen["screen"]["history"].as_u64().unwrap() > 30);
