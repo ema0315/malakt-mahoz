@@ -11,7 +11,7 @@ use crossterm::event::{
 use malakt_core::bots::AiBot;
 use malakt_core::panes::{resize_step, Action, Dir, Keys, Layout, PaneId};
 use malakt_core::{
-    lock, view, Comment, Person, Scope, Status, Store, Task, TaskDraft, TaskFilter, Workspace,
+    home, lock, view, Comment, Person, Scope, Status, Store, Task, TaskDraft, TaskFilter, Workspace,
 };
 use malakt_term::Terminal;
 use ratatui::backend::CrosstermBackend;
@@ -92,6 +92,8 @@ pub struct Tab {
     pub name: String,
 }
 
+pub const BY_APP: &str = "アプリを開いている間は、アプリから送ってください";
+
 pub const SETTINGS: [(&str, &str); 5] = [
     ("tui.dots", "ドット絵"),
     ("panes.keys", "ペインのキー"),
@@ -105,6 +107,7 @@ pub struct App {
     db: PathBuf,
     out: Sender<Msg>,
     pub locked: bool,
+    pub app_open: bool,
     pub layout: Layout,
     pub panes: HashMap<PaneId, Pane>,
     pub chats: BTreeMap<String, Chat>,
@@ -141,6 +144,7 @@ impl App {
             db: db.to_owned(),
             out,
             locked: true,
+            app_open: false,
             layout: Layout::default(),
             panes: HashMap::new(),
             chats: BTreeMap::new(),
@@ -168,6 +172,9 @@ impl App {
         };
         app.panes
             .insert(0, Pane::Tasks(Box::new(TaskList::of(Place::All))));
+        for chat in Chat::left_waiting(&app.store)? {
+            app.chats.insert(malakt_core::new_id(), chat);
+        }
         app.refresh()?;
         Ok(app)
     }
@@ -194,6 +201,15 @@ impl App {
                 list.read(&self.store, me.as_deref())?;
             }
         }
+        self.app_open = home::held(&self.db);
+        for chat in self.chats.values_mut() {
+            if chat.waiting && !chat.busy() && !self.app_open {
+                if let Err(error) = chat.save(&mut self.store, &self.db) {
+                    self.notice = Some(format!("会話を保存できませんでした。{error}"));
+                }
+            }
+            chat.reread(&self.store)?;
+        }
         self.seen = self.store.data_version()?;
         Ok(())
     }
@@ -201,6 +217,13 @@ impl App {
     fn note(&mut self, done: malakt_core::Result<()>) {
         if let Err(error) = done.and_then(|()| self.refresh()) {
             self.notice = Some(error.to_string());
+        }
+    }
+
+    fn saved(&mut self, done: Result<(), String>) {
+        self.note(Ok(()));
+        if let Err(error) = done {
+            self.notice = Some(format!("会話を保存できませんでした。{error}"));
         }
     }
 
@@ -377,18 +400,34 @@ impl App {
             Action::Even => self.layout.even_all(),
             Action::Help => self.help = true,
             Action::Presets | Action::PopOut => {
-                self.notice = Some("この PoC にはありません".into());
+                self.notice = Some("ターミナル版にはありません".into());
             }
         }
     }
 
-    fn send(&mut self, id: &str, text: String) {
+    fn send(&mut self, id: &str, text: String) -> Option<String> {
         let Some(chat) = self.chats.get_mut(id) else {
-            return;
+            return Some(text);
         };
         let Some(bot) = self.bots.iter().find(|b| b.id == chat.bot) else {
-            return;
+            return Some(text);
         };
+        let closed = match home::while_app_closed(&self.db) {
+            Ok(closed) => closed,
+            Err(error) => {
+                self.notice = Some(format!("送れませんでした。{error}"));
+                return Some(text);
+            }
+        };
+        self.app_open = closed.is_none();
+        if self.app_open {
+            self.notice = Some(BY_APP.into());
+            return Some(text);
+        }
+        if let Err(error) = chat.reread(&self.store) {
+            self.notice = Some(format!("会話を読めませんでした。{error}"));
+            return Some(text);
+        }
         let now = malakt_core::now_ms();
         chat.push("items", json!({"k": "user", "t": text, "at": now}));
         let note = malakt_ai::tools::turn_note(&view::now_for_ai(), "", "");
@@ -401,9 +440,10 @@ impl App {
             bot: bot.clone(),
             saved: chat.saved.clone(),
         };
-        let saved = chat.save(&mut self.store);
+        let saved = chat.save(&mut self.store, &self.db);
         bot::start(work, self.out.clone());
-        self.note(saved);
+        self.saved(saved);
+        None
     }
 
     fn step(&mut self, id: &str, step: Step) {
@@ -421,8 +461,8 @@ impl App {
                 if let Some(turn) = turn {
                     chat.push("turns", turn);
                 }
-                let saved = chat.save(&mut self.store);
-                self.note(saved);
+                let saved = chat.save(&mut self.store, &self.db);
+                self.saved(saved);
             }
             Step::Ask { question, answer } => {
                 chat.state = State::Asking(question);
@@ -659,7 +699,9 @@ impl App {
                 }
                 *back = 0;
                 let text = editor.take();
-                self.send(&id.clone(), text);
+                if let Some(text) = self.send(id, text) {
+                    *editor = Editor::with(&text);
+                }
             }
             _ => edit(editor, key),
         }
@@ -1004,6 +1046,7 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
         if first.is_none() {
             app.tick += 1;
             let changed = app.store.data_version().is_ok_and(|v| v != app.seen);
+            let changed = changed || home::held(&app.db) != app.app_open;
             if changed || app.locked || app.tick.is_multiple_of(30) {
                 app.note(Ok(()));
             } else if !app.busy() {

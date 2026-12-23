@@ -5,6 +5,9 @@ version=$1
 name=$2
 binary=$3
 
+terminal="$(dirname "$binary")/malakt"
+case "$binary" in *.exe) terminal="$terminal.exe" ;; esac
+
 root=$(cd "$(dirname "$0")/.." && pwd)
 assets="$root/crates/app/assets"
 dir="malakt-mahoz-v$version-$name"
@@ -21,6 +24,7 @@ case "$name" in
     app="$out/Malakt Mahoz.app/Contents"
     mkdir -p "$app/MacOS" "$app/Resources"
     cp "$binary" "$app/MacOS/malakt-mahoz"
+    cp "$terminal" "$app/MacOS/malakt"
     cp "$assets/icon/icon.icns" "$app/Resources/icon.icns"
     sed "s/@VERSION@/$version/g" "$root/packaging/Info.plist" > "$app/Info.plist"
     if command -v codesign >/dev/null; then
@@ -30,14 +34,17 @@ case "$name" in
     ;;
   linux-*)
     cp "$binary" "$out/malakt-mahoz"
+    cp "$terminal" "$out/malakt"
     cp "$root/packaging/malakt-mahoz.desktop" "$out/malakt-mahoz.desktop"
     cp "$assets/icon/icon.png" "$out/io.github.ema0315.malakt-mahoz.png"
     cp "$root/packaging/install.sh" "$out/install.sh"
-    chmod +x "$out/install.sh" "$out/malakt-mahoz"
+    chmod +x "$out/install.sh" "$out/malakt-mahoz" "$out/malakt"
     tar -C "$root/dist" -czf "$root/dist/$dir.tar.gz" "$dir"
     ;;
   windows-*)
     cp "$binary" "$out/malakt-mahoz.exe"
+    cp "$terminal" "$out/malakt.exe"
+    printf '%s\n' '#!/bin/sh' 'exec "$(dirname "$(readlink -f "$0")")/malakt.exe" "$@"' > "$out/malakt"
     (cd "$root/dist" && 7z a "$dir.zip" "$dir" >/dev/null)
     ;;
   *)

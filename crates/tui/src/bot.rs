@@ -1,10 +1,10 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 
 use malakt_ai::{http, keys, local, provider, tools, wire, Provider, Turn, Wire};
 use malakt_core::actor::Actor;
 use malakt_core::bots::AiBot;
-use malakt_core::Store;
+use malakt_core::{home, Store};
 use serde_json::{json, Value};
 
 use crate::app::Msg;
@@ -37,6 +37,7 @@ pub struct Chat {
     pub writing: String,
     pub answer: Option<Sender<bool>>,
     pub since: i64,
+    pub waiting: bool,
 }
 
 impl Chat {
@@ -52,6 +53,7 @@ impl Chat {
             writing: String::new(),
             answer: None,
             since: 0,
+            waiting: false,
         }
     }
 
@@ -80,9 +82,53 @@ impl Chat {
             })
     }
 
-    pub fn save(&self, store: &mut Store) -> malakt_core::Result<()> {
-        let id = self.saved["id"].as_str().unwrap_or_default().to_owned();
-        store.set_setting(&format!("ai.chat.{id}"), Some(&self.saved.to_string()))?;
+    fn id(&self) -> &str {
+        self.saved["id"].as_str().unwrap_or_default()
+    }
+
+    pub fn left_waiting(store: &Store) -> malakt_core::Result<Vec<Self>> {
+        let mut out = Vec::new();
+        for key in store.setting_keys(&waiting_key("*"))? {
+            let saved = store.setting(&key)?;
+            if let Some(saved) = saved.and_then(|v| serde_json::from_str::<Value>(&v).ok()) {
+                let bot = saved["bot"].as_str().unwrap_or_default().to_owned();
+                out.push(Self {
+                    waiting: true,
+                    ..Self::load(&bot, saved)
+                });
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn save(&mut self, store: &mut Store, db: &Path) -> Result<(), String> {
+        let text = |e: malakt_core::Error| e.to_string();
+        let Some(_closed) = home::while_app_closed(db).map_err(|e| e.to_string())? else {
+            self.saved["bot"] = json!(self.bot);
+            self.waiting = true;
+            let key = waiting_key(self.id());
+            return store
+                .set_setting(&key, Some(&self.saved.to_string()))
+                .map_err(text);
+        };
+        self.write(store).map_err(text)
+    }
+
+    fn write(&mut self, store: &mut Store) -> malakt_core::Result<()> {
+        let waiting = waiting_key(self.id());
+        if let Some(mut now) = stored(store, self.id())? {
+            let list = |v: &Value| v["turns"].as_array().cloned().unwrap_or_default();
+            if list(&self.saved).starts_with(&list(&now)) {
+                for key in ["items", "turns"] {
+                    now[key] = self.saved[key].take();
+                }
+                self.saved = now;
+            } else {
+                self.saved["id"] = json!(malakt_core::new_id());
+            }
+        }
+        let id = self.id().to_owned();
+        store.set_setting(&chat_key(&id), Some(&self.saved.to_string()))?;
         let preview = self
             .items()
             .iter()
@@ -90,7 +136,7 @@ impl Chat {
             .find(|i| i["k"] == "assistant")
             .and_then(|i| i["t"].as_str())
             .unwrap_or_default();
-        let row = json!({
+        let new = json!({
             "id": id, "title": self.title(), "bot": self.bot,
             "updated": malakt_core::now_ms(),
             "preview": preview.chars().take(80).collect::<String>(),
@@ -100,11 +146,52 @@ impl Chat {
                 .and_then(|text| serde_json::from_str(&text).ok())
                 .unwrap_or_else(|| json!({"current": id, "chats": []}));
             let chats = index["chats"].as_array_mut()?;
-            chats.retain(|c| c["id"] != row["id"]);
+            let row = match chats.iter().position(|c| c["id"] == new["id"]) {
+                Some(at) => {
+                    let mut row = chats.remove(at);
+                    row["updated"] = new["updated"].clone();
+                    row["preview"] = new["preview"].clone();
+                    row
+                }
+                None => new,
+            };
             chats.insert(0, row);
             Some(index.to_string())
-        })
+        })?;
+        if self.waiting {
+            store.set_setting(&waiting, None)?;
+            self.waiting = false;
+        }
+        Ok(())
     }
+
+    pub fn reread(&mut self, store: &Store) -> malakt_core::Result<()> {
+        if self.busy() || self.waiting || self.items().is_empty() {
+            return Ok(());
+        }
+        match stored(store, self.id())? {
+            Some(saved) if saved != self.saved => {
+                self.saved = saved;
+                self.state = State::Idle;
+            }
+            Some(_) => {}
+            None => *self = Self::new(&malakt_core::new_id(), &self.bot),
+        }
+        Ok(())
+    }
+}
+
+fn chat_key(id: &str) -> String {
+    format!("ai.chat.{id}")
+}
+
+fn waiting_key(id: &str) -> String {
+    format!("tui.chat.{id}")
+}
+
+fn stored(store: &Store, id: &str) -> malakt_core::Result<Option<Value>> {
+    let saved = store.setting(&chat_key(id))?;
+    Ok(saved.and_then(|v| serde_json::from_str(&v).ok()))
 }
 
 fn turns_of(saved: &Value) -> Vec<Turn> {
@@ -290,5 +377,111 @@ fn think(work: &Work, tell: &dyn Fn(Step)) -> Result<(), String> {
                 is_error,
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Desk {
+        dir: tempfile::TempDir,
+        store: Store,
+    }
+
+    impl Desk {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::open(dir.path().join("q7.sqlite3")).unwrap();
+            Self { dir, store }
+        }
+
+        fn db(&self) -> PathBuf {
+            self.dir.path().join("q7.sqlite3")
+        }
+
+        fn open_app(&self) -> std::fs::File {
+            drop(home::while_app_closed(&self.db()).unwrap());
+            let app = std::fs::File::open(home::running_file(&self.db())).unwrap();
+            app.try_lock().unwrap();
+            app
+        }
+
+        fn say(&mut self, chat: &mut Chat, text: &str) {
+            chat.push("items", json!({"k": "user", "t": text}));
+            chat.push("turns", json!({"k": "user", "t": text}));
+            chat.save(&mut self.store, &self.dir.path().join("q7.sqlite3"))
+                .unwrap();
+        }
+
+        fn chats(&self) -> Vec<(String, usize)> {
+            let index = self.store.setting("ai.chats").unwrap().unwrap();
+            let index: Value = serde_json::from_str(&index).unwrap();
+            let rows = index["chats"].as_array().unwrap();
+            rows.iter()
+                .map(|row| {
+                    let id = row["id"].as_str().unwrap();
+                    let chat = stored(&self.store, id).unwrap().unwrap();
+                    (id.to_owned(), chat["turns"].as_array().unwrap().len())
+                })
+                .collect()
+        }
+    }
+
+    #[test]
+    fn an_answer_that_comes_while_the_app_is_open_joins_the_chat_after_it_closes() {
+        let mut desk = Desk::new();
+        let mut chat = Chat::new("c4", "b2");
+        desk.say(&mut chat, "k3");
+        let app = desk.open_app();
+        desk.say(&mut chat, "k5");
+        assert_eq!(desk.chats(), [("c4".to_owned(), 1)]);
+        assert!(chat.waiting);
+        drop(app);
+        let mut left = Chat::left_waiting(&desk.store).unwrap();
+        assert_eq!(left.len(), 1);
+        let db = desk.db();
+        left[0].save(&mut desk.store, &db).unwrap();
+        assert_eq!(desk.chats(), [("c4".to_owned(), 2)]);
+        assert!(Chat::left_waiting(&desk.store).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_chat_that_went_on_in_the_app_is_kept_and_the_answer_becomes_another_chat() {
+        let mut desk = Desk::new();
+        let mut chat = Chat::new("c4", "b2");
+        desk.say(&mut chat, "k3");
+        let app = desk.open_app();
+        desk.say(&mut chat, "k5");
+        let in_app = json!({"items": [], "turns": [
+            {"k": "user", "t": "k3"}, {"k": "user", "t": "m8"}, {"k": "user", "t": "m9"},
+        ]});
+        desk.store
+            .set_setting(&chat_key("c4"), Some(&in_app.to_string()))
+            .unwrap();
+        drop(app);
+        let db = desk.db();
+        chat.save(&mut desk.store, &db).unwrap();
+        let chats = desk.chats();
+        assert_eq!(chats.len(), 2);
+        assert_ne!(chats[0].0, "c4");
+        assert_eq!(chats[0].1, 2);
+        assert_eq!(chats[1], ("c4".to_owned(), 3));
+        assert_eq!(stored(&desk.store, "c4").unwrap(), Some(in_app));
+    }
+
+    #[test]
+    fn a_chat_follows_what_the_app_wrote() {
+        let mut desk = Desk::new();
+        let mut chat = Chat::new("c4", "b2");
+        desk.say(&mut chat, "k3");
+        let mut other = Chat::load("b2", chat.saved.clone());
+        desk.say(&mut other, "m8");
+        chat.reread(&desk.store).unwrap();
+        assert_eq!(chat.saved, other.saved);
+        desk.store.set_setting(&chat_key("c4"), None).unwrap();
+        chat.reread(&desk.store).unwrap();
+        assert!(chat.items().is_empty());
+        assert_ne!(chat.id(), "c4");
     }
 }

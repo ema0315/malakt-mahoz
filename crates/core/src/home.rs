@@ -1,0 +1,202 @@
+use std::fs::{File, OpenOptions, TryLockError};
+use std::path::{Path, PathBuf};
+
+pub const ENV: &str = "MALAKT_MAHOZ_PROFILE";
+pub const ENV_DATA: &str = "MALAKT_MAHOZ_DATA";
+pub const ENV_DB: &str = "MALAKT_MAHOZ_DB";
+pub const ARG: &str = "--profile";
+pub const DATA_FILE: &str = "data.sqlite3";
+
+const DATA_DIR: &str = "malakt-mahoz";
+const DIR: &str = "profiles";
+
+pub fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+}
+
+pub fn current_id() -> String {
+    std::env::var(ENV)
+        .ok()
+        .filter(|id| valid_id(id))
+        .unwrap_or_default()
+}
+
+pub fn take_arg(args: &mut Vec<String>) -> Result<Option<String>, String> {
+    let Some(at) = args.iter().position(|a| a == ARG) else {
+        return Ok(None);
+    };
+    if at + 1 >= args.len() {
+        return Err(format!("{ARG} のあとにプロファイルの ID がありません"));
+    }
+    let id = args.remove(at + 1);
+    args.remove(at);
+    if !id.is_empty() && !valid_id(&id) {
+        return Err(format!("プロファイルの ID「{id}」が正しくありません"));
+    }
+    Ok(Some(id))
+}
+
+pub fn base_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os(ENV_DATA).filter(|d| !d.is_empty()) {
+        return PathBuf::from(dir);
+    }
+    if let Some(db) = std::env::var_os(ENV_DB).filter(|d| !d.is_empty()) {
+        if let Some(parent) = Path::new(&db).parent() {
+            return parent.to_owned();
+        }
+    }
+    dirs::data_local_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(DATA_DIR)
+}
+
+pub fn dir_in(base: &Path, id: &str) -> PathBuf {
+    if id.is_empty() {
+        base.to_owned()
+    } else {
+        base.join(DIR).join(id)
+    }
+}
+
+pub fn database_in(base: &Path, id: &str) -> PathBuf {
+    dir_in(base, id).join(DATA_FILE)
+}
+
+pub fn key_service_of(id: &str) -> String {
+    if id.is_empty() {
+        "malakt-mahoz".to_owned()
+    } else {
+        format!("malakt-mahoz.{id}")
+    }
+}
+
+pub fn choose(args: &mut Vec<String>) -> Result<String, String> {
+    if let Some(id) = take_arg(args)? {
+        std::env::set_var(ENV_DATA, base_dir());
+        std::env::remove_var(ENV_DB);
+        std::env::set_var(ENV, id);
+    }
+    Ok(current_id())
+}
+
+pub fn database_path() -> PathBuf {
+    if let Some(path) = std::env::var_os(ENV_DB) {
+        return PathBuf::from(path);
+    }
+    let base = base_dir();
+    let id = current_id();
+    let dir = dir_in(&base, &id);
+    let _ = std::fs::create_dir_all(&dir);
+    let moved_here = id.is_empty() && std::env::var_os(ENV_DATA).is_none();
+    if let Some(old) = dirs::data_dir()
+        .map(|old| old.join(DATA_DIR))
+        .filter(|_| moved_here)
+    {
+        if let Err(error) = move_database(&old, &dir) {
+            eprintln!(
+                "データベースを {} から {} へ移せませんでした: {error}",
+                old.display(),
+                dir.display()
+            );
+            return old.join(DATA_FILE);
+        }
+    }
+    dir.join(DATA_FILE)
+}
+
+pub fn move_database(old: &Path, new: &Path) -> std::io::Result<()> {
+    if old == new || !old.join(DATA_FILE).exists() || new.join(DATA_FILE).exists() {
+        return Ok(());
+    }
+    let names = [
+        format!("{DATA_FILE}-wal"),
+        format!("{DATA_FILE}-shm"),
+        DATA_FILE.to_owned(),
+    ];
+    let mut moved: Vec<&String> = Vec::new();
+    for name in &names {
+        let from = old.join(name);
+        if !from.exists() {
+            continue;
+        }
+        let result = std::fs::rename(&from, new.join(name)).or_else(|_| {
+            std::fs::copy(&from, new.join(name)).and_then(|_| std::fs::remove_file(&from))
+        });
+        if let Err(error) = result {
+            for name in moved {
+                let _ = std::fs::rename(new.join(name), old.join(name));
+            }
+            let _ = std::fs::remove_file(new.join(name));
+            return Err(error);
+        }
+        moved.push(name);
+    }
+    Ok(())
+}
+
+pub fn running_file(db: &Path) -> PathBuf {
+    let mut name = db.file_name().unwrap_or_default().to_os_string();
+    name.push(".running");
+    db.with_file_name(name)
+}
+
+pub fn held(db: &Path) -> bool {
+    let Ok(file) = File::open(running_file(db)) else {
+        return false;
+    };
+    matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock))
+}
+
+pub struct AppClosed(#[allow(dead_code)] File);
+
+pub fn while_app_closed(db: &Path) -> std::io::Result<Option<AppClosed>> {
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(running_file(db))?;
+    match file.try_lock_shared() {
+        Ok(()) => Ok(Some(AppClosed(file))),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(error)) => Err(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_app_waits_to_start_while_someone_relies_on_it_being_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join(DATA_FILE);
+        let closed = while_app_closed(&db).unwrap();
+        assert!(closed.is_some());
+        assert!(!held(&db));
+        let app = File::open(running_file(&db)).unwrap();
+        assert!(app.try_lock().is_err());
+        drop(closed);
+        app.try_lock().unwrap();
+        assert!(held(&db));
+        assert!(while_app_closed(&db).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_profile_has_its_own_database_and_keys() {
+        let base = Path::new("base");
+        assert_eq!(database_in(base, ""), base.join(DATA_FILE));
+        assert_eq!(
+            database_in(base, "k9"),
+            base.join(DIR).join("k9").join(DATA_FILE)
+        );
+        assert_eq!(key_service_of("k9"), "malakt-mahoz.k9");
+        let mut args = vec!["add".to_owned(), ARG.to_owned(), "k9".to_owned()];
+        assert_eq!(take_arg(&mut args), Ok(Some("k9".to_owned())));
+        assert_eq!(args, ["add"]);
+    }
+}

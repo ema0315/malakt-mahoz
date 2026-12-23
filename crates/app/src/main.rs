@@ -8,20 +8,13 @@ fn main() {
     if let Some(code) = malakt_catch::run_helper(&args) {
         std::process::exit(code);
     }
-    match malakt_mahoz::profiles::take_arg(&mut args) {
-        Ok(Some(id)) => {
-            let base = malakt_mahoz::profiles::base_dir();
-            std::env::set_var(malakt_mahoz::profiles::ENV_DATA, base);
-            std::env::remove_var(malakt_mahoz::mcp::ENV_DB);
-            std::env::set_var(malakt_mahoz::profiles::ENV, id);
-        }
-        Ok(None) => {}
+    let profile = match malakt_core::home::choose(&mut args) {
+        Ok(id) => id,
         Err(error) => {
             eprintln!("{error}");
             std::process::exit(2);
         }
-    }
-    let profile = malakt_mahoz::profiles::current_id();
+    };
     malakt_ai::keys::set_service(malakt_mahoz::profiles::key_service_of(&profile));
     let path = malakt_mahoz::database_path();
     malakt_mahoz::autostart::use_system();
@@ -89,6 +82,9 @@ fn main() {
         .run(move |cx| {
             #[cfg(feature = "hangs")]
             malakt_mahoz::hangs::start(cx);
+            if let Err(error) = malakt_mahoz::mcp::hold_running(&malakt_mahoz::database_path()) {
+                eprintln!("アプリが動いている印を付けられませんでした: {error}");
+            }
             malakt_mahoz::db::clear_stale_opened();
             malakt_mahoz::init(store, cx);
             malakt_mahoz::ai::clear_staged(cx);
@@ -99,9 +95,6 @@ fn main() {
             }
             malakt_mahoz::child::serve(cx);
             malakt_mahoz::browser::use_system_browser(cx);
-            if let Err(error) = malakt_mahoz::mcp::hold_running(&malakt_mahoz::database_path()) {
-                eprintln!("アプリが動いている印を付けられませんでした: {error}");
-            }
             malakt_mahoz::term::shared(cx).update(cx, |terms, _| {
                 terms.register_mcp = true;
                 terms.cursor_home = dirs::home_dir();

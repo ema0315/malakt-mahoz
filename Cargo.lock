@@ -6288,6 +6288,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "criterion 0.5.1",
+ "dirs 5.0.1",
  "encoding_rs",
  "flate2",
  "jiff",
@@ -6476,6 +6477,7 @@ dependencies = [
  "ratatui",
  "serde",
  "serde_json",
+ "tempfile",
  "unicode-width",
 ]
 

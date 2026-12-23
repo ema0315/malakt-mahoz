@@ -8,6 +8,7 @@ use crate::{lock, newer, staged, write_ready, Error, Release, Source, Staged};
 
 const SUMS: &str = "SHA256SUMS";
 const MAX_ARCHIVE: u64 = 512 * 1024 * 1024;
+pub(crate) const COMPANIONS: [&str; 2] = ["malakt.exe", "malakt"];
 const PAYLOADS: [&str; 3] = ["Malakt Mahoz.app", "malakt-mahoz.exe", "malakt-mahoz"];
 
 fn agent(timeout: Duration) -> ureq::Agent {
@@ -255,6 +256,13 @@ fn stage_into(release: &Release, dir: &Path) -> Result<Staged, Error> {
         .to_owned();
     let payload = dir.join("payload").join(&name);
     std::fs::create_dir_all(dir.join("payload")).map_err(|e| disk("に置けませんでした", e))?;
+    for name in COMPANIONS {
+        let beside = found.with_file_name(name);
+        if beside.is_file() {
+            std::fs::rename(&beside, payload.with_file_name(name))
+                .map_err(|e| disk("に置けませんでした", e))?;
+        }
+    }
     std::fs::rename(&found, &payload).map_err(|e| disk("に置けませんでした", e))?;
     std::fs::remove_file(&archive).map_err(|e| disk("のアーカイブを消せませんでした", e))?;
     std::fs::remove_dir_all(&unpacked).map_err(|e| disk("を片付けられませんでした", e))?;
@@ -599,6 +607,11 @@ mod tests {
                 "malakt-mahoz-v0.2.0-windows-x86_64/malakt-mahoz.exe",
                 b"new exe",
             ),
+            (
+                "malakt-mahoz-v0.2.0-windows-x86_64/malakt.exe",
+                b"new terminal",
+            ),
+            ("malakt-mahoz-v0.2.0-windows-x86_64/malakt", b"new bridge"),
         ]);
         let source = release_server("0.2.0", name, data, None);
         let release = latest(&source, "0.1.0", "windows-x86_64").unwrap().unwrap();
@@ -606,6 +619,15 @@ mod tests {
         let got = stage(&release, &root.path().join("win")).unwrap();
         assert!(got.payload.ends_with("payload/malakt-mahoz.exe"));
         assert_eq!(std::fs::read(&got.payload).unwrap(), b"new exe");
+        for (name, body) in [
+            ("malakt.exe", &b"new terminal"[..]),
+            ("malakt", b"new bridge"),
+        ] {
+            assert_eq!(
+                std::fs::read(got.payload.with_file_name(name)).unwrap(),
+                body
+            );
+        }
 
         let name = "malakt-mahoz-v0.2.0-macos-aarch64.tar.gz";
         let top = "malakt-mahoz-v0.2.0-macos-aarch64/Malakt Mahoz.app/Contents";

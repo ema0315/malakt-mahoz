@@ -5,6 +5,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use crossterm::{cursor, event, execute, terminal};
+use malakt_core::home;
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]
@@ -72,11 +73,29 @@ fn connect(db: &Path) -> Option<(TcpStream, String)> {
     Some((stream, door.token))
 }
 
+fn serving_exe() -> std::io::Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    if !cfg!(windows) || !exe.components().any(|c| c.as_os_str() == "target") {
+        return Ok(exe);
+    }
+    let copy = exe.with_file_name("malakt-serve.exe");
+    match std::fs::copy(&exe, &copy) {
+        Err(error) if !copy.exists() => Err(error),
+        _ => Ok(copy),
+    }
+}
+
 fn start(db: &Path) -> Result<(TcpStream, String), String> {
-    let mut command = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+    let db = &std::path::absolute(db).map_err(|e| e.to_string())?;
+    let mut command = Command::new(serving_exe().map_err(|e| e.to_string())?);
+    if let Some(dir) = db.parent() {
+        command.current_dir(dir);
+    }
     let log = std::fs::File::create(db.with_extension("tui.log")).map_err(|e| e.to_string())?;
     command
         .arg("serve")
+        .env(home::ENV_DB, db)
+        .env("TERM", "xterm-256color")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(log);

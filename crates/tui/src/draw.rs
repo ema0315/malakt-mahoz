@@ -804,7 +804,12 @@ fn talk(
     let shown: Vec<Line> = lines[end.saturating_sub(room)..end].to_vec();
     frame.render_widget(Paragraph::new(shown), body);
     let typing = on && !matches!(chat.state, State::Asking(_));
-    field(frame, bottom, editor, "メッセージ", typing);
+    let hint = if app.app_open {
+        crate::app::BY_APP
+    } else {
+        "メッセージ"
+    };
+    field(frame, bottom, editor, hint, typing);
 }
 
 fn settings(

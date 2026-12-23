@@ -6,9 +6,9 @@ mod editor;
 mod shell;
 mod wire;
 
-use std::path::PathBuf;
+use std::path::Path;
 
-use malakt_core::{Store, TaskDraft};
+use malakt_core::{home, Store, TaskDraft};
 
 const USAGE: &str = "\
 使い方:
@@ -17,17 +17,10 @@ const USAGE: &str = "\
   malakt stop                             裏で動いている本体を終える
   malakt icons <名前[:色]>...                アイコンのドット絵を大きさごとに並べる
 
-データベースの場所は、環境変数 MALAKT_MAHOZ_DB で変えられます。
+どれも --profile <ID> でプロファイルを選べます。アプリと同じデータを使います。
 ";
 
-pub fn database() -> Result<PathBuf, String> {
-    if let Some(path) = std::env::var_os("MALAKT_MAHOZ_DB").filter(|p| !p.is_empty()) {
-        return Ok(path.into());
-    }
-    Err("MALAKT_MAHOZ_DB にデータベースの場所を入れてください".into())
-}
-
-fn add(words: &[String]) -> Result<(), String> {
+fn add(db: &Path, words: &[String]) -> Result<(), String> {
     let mut title = Vec::new();
     let mut place = None;
     let mut words = words.iter();
@@ -41,7 +34,7 @@ fn add(words: &[String]) -> Result<(), String> {
         return Err("タスクの題を書いてください".into());
     }
     let text = |e: malakt_core::Error| e.to_string();
-    let mut store = Store::open(database()?).map_err(text)?;
+    let mut store = Store::open(db).map_err(text)?;
     let place = match place {
         Some(name) => Some(
             store
@@ -63,14 +56,20 @@ fn add(words: &[String]) -> Result<(), String> {
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let profile = home::choose(&mut args).unwrap_or_else(|error| {
+        eprintln!("{error}");
+        std::process::exit(2);
+    });
+    malakt_ai::keys::set_service(home::key_service_of(&profile));
+    let db = home::database_path();
     let done = match args.first().map(String::as_str) {
-        None => database().and_then(|db| wire::attach(&db)),
-        Some("serve") => database().and_then(|db| app::serve(&db)),
-        Some("stop") => database().and_then(|db| wire::stop(&db)),
-        Some("add") => add(&args[1..]),
-        Some("icons") => database()
-            .and_then(|db| Store::open(db).map_err(|e| e.to_string()))
+        None => wire::attach(&db),
+        Some("serve") => app::serve(&db),
+        Some("stop") => wire::stop(&db),
+        Some("add") => add(&db, &args[1..]),
+        Some("icons") => Store::open(&db)
+            .map_err(|e| e.to_string())
             .map(|store| dots::compare(&store, &args[1..])),
         _ => {
             eprint!("{USAGE}");
