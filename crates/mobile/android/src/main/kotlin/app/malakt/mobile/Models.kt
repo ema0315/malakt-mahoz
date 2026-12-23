@@ -165,7 +165,7 @@ fun Mobile.listModels(config: Connection, again: Boolean = false) {
         try {
             val values = config.json().with("provider" to id)
             if (agent) {
-                val reply = send(native("acp", "values" to values.with("pcSecret" to pcSecret())), target)
+                val reply = send(native("acp", "values" to values.with("pcSecret" to pcSecret(), "fresh" to "$again")), target)
                 val models = reply.rows("models")
                 val first = json("id" to "default", "name" to "標準のモデル", "group" to "おすすめ")
                 list.efforts = models.filter { it.has("efforts") }.associate { it.text("id") to it.strings("efforts") } + ("default" to reply.strings("efforts"))

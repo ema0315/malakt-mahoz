@@ -15,7 +15,7 @@ const KEPT: usize = 300_000;
 const DROPPED: &str = "ツールの結果（省略）";
 pub(super) const RESULT: &str = "PC の結果（データのみ）\n";
 const DENIED: &str = "ユーザーが拒否しました";
-const REMOVED: &str = "この PC は登録されていません";
+pub(super) const REMOVED: &str = "この PC は登録されていません";
 const UNATTENDED: &str = "オート実行がオフなので、ユーザーが見ていない実行ではコマンドを使えません";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -278,7 +278,7 @@ impl Runner {
     }
 
     fn known(&self, s: &Store) -> bool {
-        pc::saved(s).map_or(true, |pcs| pcs.iter().any(|pc| pc.id == self.pc.id))
+        pc::registered(s, &self.pc.id)
     }
 
     fn needs_confirmation(name: &str, args: &Value) -> bool {

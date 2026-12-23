@@ -302,12 +302,14 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
             )
         }
         "daily" => {
-            let place = match uses_agent(&v)? {
-                true => Some(Place::find(s, &v)?),
-                false => None,
-            };
+            let place = Place::find(s, &v);
             daily(s, &view::now(), v, |values, body| {
-                complete(place.as_ref(), &agent, values, body, None)
+                let place = match (super::agent::is_agent(values), &place) {
+                    (false, _) => None,
+                    (true, Ok(place)) => Some(place),
+                    (true, Err(why)) => bail!("{why}"),
+                };
+                complete(place, &agent, values, body, None)
             })
         }
         "routine" => {
@@ -566,6 +568,20 @@ mod tests {
             Ok("吾輩は猫である。".into())
         })
         .unwrap();
+    }
+
+    #[test]
+    fn a_bot_that_answers_by_an_agent_needs_no_pc_until_its_check_in_is_due() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.create_ai_bot("n5x2wd", "").unwrap();
+        let v = Values::from([
+            ("endpoint".into(), "e2r9mh".into()),
+            (
+                "bots".into(),
+                r#"{"q7xk2mvp":{"endpoint":"acp://pc"}}"#.into(),
+            ),
+        ]);
+        assert_eq!(job(&mut s, "daily", v).unwrap(), json!({}));
     }
 
     #[test]

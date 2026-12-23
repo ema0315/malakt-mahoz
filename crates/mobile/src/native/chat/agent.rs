@@ -1,7 +1,8 @@
 use super::{work, Result, Store, Turn, Values};
 use crate::pc::{self, Caller, Pc};
-use anyhow::{ensure, Context};
+use anyhow::{bail, ensure, Context};
 use serde_json::{json, Value};
+use std::path::PathBuf;
 
 pub(super) const PC: &str = "acp://pc";
 const NEEDS_PC: &str = "設定の「シェル」で PC を選んでください";
@@ -11,6 +12,7 @@ pub(super) struct Place {
     pc: Pc,
     shell: String,
     secret: String,
+    profile: PathBuf,
 }
 
 pub(super) fn is_agent(v: &Values) -> bool {
@@ -37,7 +39,13 @@ impl Place {
         let (pc, shell) = chosen(s)?.context(NEEDS_PC)?;
         let secret = v.get("pcSecret").cloned().unwrap_or_default();
         ensure!(!secret.is_empty(), "PC を登録し直してください");
-        Ok(Self { pc, shell, secret })
+        let profile = s.path().context("プロファイルを開いてください")?;
+        Ok(Self {
+            pc,
+            shell,
+            secret,
+            profile: profile.to_owned(),
+        })
     }
 
     pub fn of(s: &Store, v: &Values) -> Result<Option<Self>> {
@@ -69,13 +77,22 @@ impl Place {
             bot: "",
             name: "",
         };
-        pc::done(&caller, ask, going, says)
+        let s = Store::open(&self.profile)?;
+        let known = || pc::registered(&s, &self.pc.id);
+        ensure!(known(), work::REMOVED);
+        let done = pc::done(&caller, ask, &|| going() && known(), says);
+        if !known() {
+            pc::close(&self.pc.id);
+            bail!(work::REMOVED);
+        }
+        done
     }
 }
 
 pub(in crate::native) fn models(s: &Store, v: &Values) -> Result<Value> {
     let model = v.get("model").map(String::as_str).unwrap_or_default();
-    Place::find(s, v)?.ask(v, model, Value::Null, &|| true, &|_| {})
+    let fresh = v.get("fresh").is_some_and(|fresh| fresh == "true");
+    Place::find(s, v)?.ask(v, model, json!({"fresh": fresh}), &|| true, &|_| {})
 }
 
 pub(super) fn reply(
@@ -177,6 +194,7 @@ mod tests {
         let listed = models(&room.s, &room.v).unwrap();
         assert_eq!(listed["models"][0]["id"], "y9fz3wqd");
         assert_eq!(room.far.ran()[0]["model"], "");
+        assert_eq!(room.far.ran()[0]["fresh"], false);
         room.v.insert("model".into(), "y9fz3wqd".into());
         room.v.insert("effort".into(), "ultra".into());
         let chat = open(&room.s, &room.bot, None, None, None).unwrap();
@@ -224,6 +242,47 @@ mod tests {
             [&after["running"], &after["text"]],
             [&json!(false), &json!("")]
         );
+        room.far.front.hold.store(false, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn asking_for_the_models_again_reads_them_anew_on_the_pc() {
+        let mut room = room();
+        room.v.insert("fresh".into(), "true".into());
+        models(&room.s, &room.v).unwrap();
+        assert_eq!(room.far.ran()[0]["fresh"], true);
+    }
+
+    #[test]
+    fn a_pc_removed_while_its_agent_answers_stops_the_agent_and_is_left() {
+        let mut room = room();
+        room.far.front.hold.store(true, Ordering::SeqCst);
+        let chat = open(&room.s, &room.bot, None, None, None).unwrap();
+        let id = chat["id"].as_str().unwrap().to_owned();
+        let path = room.dir.path().join("x6r82k");
+        let v = room.v.clone();
+        let saying = std::thread::spawn(move || {
+            let mut s = Store::open(path).unwrap();
+            let web = ureq::Agent::new_with_defaults();
+            say(&mut s, chat, v, &web).unwrap_err().to_string()
+        });
+        until("途中の文が出る", || {
+            work::watch(&id, 0)["text"] == "吾輩は"
+        });
+        let pc = room.far.id.clone();
+        pc::Command::Forget { id: pc.clone() }
+            .run(&mut room.s)
+            .unwrap();
+        assert_eq!(saying.join().unwrap(), work::REMOVED);
+        assert_eq!(room.far.front.stops.lock().unwrap().len(), 1);
+        let wait = pc::Now::Wait {
+            id: pc,
+            after: 0,
+            terminal: None,
+            shown: 0,
+        };
+        let left = wait.run().unwrap_err();
+        assert_eq!(left.to_string(), "PC につながっていません");
         room.far.front.hold.store(false, Ordering::SeqCst);
     }
 
