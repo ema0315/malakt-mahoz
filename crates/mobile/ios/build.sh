@@ -42,12 +42,13 @@ if [ "$sdk" = iphonesimulator ]; then
         set -- "$@" -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __ents_der -Xlinker "$entitlements.der"
     fi
 fi
+if [ -f "$(xcrun --sdk "$sdk" --show-sdk-path)/usr/lib/swift/libswiftWebKit.tbd" ]; then set -- "$@" -Xlinker -weak-lswiftWebKit; fi
 xcrun --sdk "$sdk" swiftc -parse-as-library -swift-version 5 -target "$triple" \
     -sdk "$(xcrun --sdk "$sdk" --show-sdk-path)" \
     -import-objc-header crates/mobile/ios/Bridge.h crates/mobile/ios/*.swift "$@" \
     "target/$rust/debug/libmalakt_mobile.a" "$gh" -framework AVFoundation -framework BackgroundTasks -framework UIKit -framework PhotosUI -framework ImageIO -framework SafariServices -framework SwiftUI -framework WebKit \
     -framework MediaPlayer -framework EventKit -framework LocalAuthentication -framework UserNotifications -framework Security -framework SystemConfiguration -framework CoreFoundation \
-    -Xlinker -weak-lswiftWebKit -liconv -lz -lc++ -lresolv -o "$out/Malakt"
+    -liconv -lz -lc++ -lresolv -o "$out/Malakt"
 if [ "$sdk" = iphonesimulator ]; then
     codesign --force --sign - "$out"
 fi

@@ -195,14 +195,16 @@ private struct HeaderBar: View {
         let _ = look
         HStack(spacing: 0) {
             title
-                .padding(.leading, s(1)).padding(.trailing, s(2))
+                .padding(.leading, Capped.buttons).padding(.trailing, Capped.words(BAR))
                 .frame(height: BAR)
                 .background(Touch(tag: "header", hold: { m.headerMenu($0) }) { _ in })
                 .pane(BAR / 2, thick: .menu, inset: false)
             Spacer(minLength: 6)
-            ViewThatFits(in: .horizontal) {
-                buttons
-                Side { buttons }
+            Limit(max: Look.wide * 0.52) {
+                ViewThatFits(in: .horizontal) {
+                    buttons
+                    Side { buttons }
+                }
             }
             .frame(height: BAR)
             .background(Touch { _ in })
@@ -214,7 +216,7 @@ private struct HeaderBar: View {
     }
 
     private var buttons: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 1) {
             Btn(icon: themes.first { $0.0 == theme }?.2 ?? "monitor", fill: .ghost, size: .s, tip: "配色", place: { rect in
                 m.layers.menu(rect, themes.map { id, name, icon in Choice(name, icon, theme == id) { m.act("theme", ["value": id]) } }, .topRight)
             })
@@ -225,13 +227,13 @@ private struct HeaderBar: View {
             Btn(icon: "user", fill: .ghost, size: .s, tip: "プロファイル", place: { m.profileMenu($0) })
             Btn(icon: "settings", fill: .ghost, size: .s, tip: "設定") { m.settings() }
         }
-        .padding(.horizontal, s(1))
+        .padding(.horizontal, Capped.buttons)
     }
 
     private var title: some View {
         let spot = m.spot(window)
         return HStack(spacing: s(2)) {
-            Btn(icon: "menu", fill: .ghost, size: .s, tip: "メニュー", on: window.menu) { window.menu.toggle() }
+            Btn(icon: "menu", fill: .ghost, size: .s, tip: "メニュー", on: window.menu) { window.menu.toggle() }.padding(.trailing, -s(1))
             MainStar()
             if spot.tint != nil || spot.face != nil { SpotIcon(spot, u(18)) }
             Txt(spot.title, size: Size.BASE, bold: true, lines: 1).accessibilityIdentifier("title").accessibilityAddTraits(.isHeader)

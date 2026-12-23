@@ -443,7 +443,7 @@ private struct Consoles: View {
             }
             Btn(icon: "ellipsis", fill: .ghost, size: .xs, tip: "操作", tag: "terminal-menu", place: { m.layers.menu($0, choices(terminal.pane), .topRight) })
         }
-        .padding(.horizontal, s(2))
+        .padding(.horizontal, Capped.buttons)
         .frame(height: 38)
         .pane(19, thick: .menu, inset: false)
     }

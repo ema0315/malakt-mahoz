@@ -378,7 +378,7 @@ sh crates/mobile/ios/build.sh device
 
 シミュレータでは起動した画面をライトとダークで確認します。画面の操作は `crates/mobile/tests/NavigationTest.swift`、指で触る動きは `crates/mobile/tests/FingerTest.swift` で、iOS 18・26・27 のシミュレータを使って確かめます。テスト用のコードは通常のビルドに含めません。
 
-iOS 26 以降の SDK でビルドすると、iOS 18 にない `libswiftWebKit.dylib` への参照が入り、そのままでは iOS 18 で起動しません。`build.sh` は、ない OS では読み飛ばす形（`-weak-lswiftWebKit`）でつなぎます。
+SDK に `libswiftWebKit` があると、iOS 18 にない `libswiftWebKit.dylib` への参照が入り、そのままでは iOS 18 で起動しません。`build.sh` は、ない OS では読み飛ばす形（`-weak-lswiftWebKit`）でつなぎます。
 
 Android の画面テストは起動済みの x86_64 エミュレータを使います。Rust のテストでは独立した 2 つの DB を用意し、オフラインの編集、照合と承認、競合の解決、再起動後の内容を確認します。
 

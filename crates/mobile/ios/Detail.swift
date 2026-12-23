@@ -50,7 +50,7 @@ private struct Sheeting: View {
             })
             Btn(icon: "x", size: .s, tip: "閉じる", tag: "detail-close") { window.task = "" }
         }
-        .padding(.leading, s(4)).padding(.trailing, s(2.5))
+        .padding(.leading, Capped.words(BAR)).padding(.trailing, Capped.buttons)
         .frame(height: BAR)
         .background(Touch { _ in })
         .pane(BAR / 2, thick: .menu, inset: false)
