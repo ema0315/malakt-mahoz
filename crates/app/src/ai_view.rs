@@ -673,7 +673,7 @@ pub struct AiPane {
     pub hosted: bool,
     dock_back: bool,
     face_edit: bool,
-    naming: bool,
+    naming: Option<(String, String)>,
     bot_name: Entity<InputState>,
     bot_edit_focus: FocusHandle,
     pub drops: std::rc::Rc<crate::drops::Surface>,
@@ -755,6 +755,15 @@ pub struct AiPane {
     md_paths: std::cell::Cell<Option<malakt_core::localpath::Kinds>>,
     tray_mark: u64,
     _subscriptions: Vec<Subscription>,
+}
+
+pub(crate) fn keep_dropped(pane: Entity<AiPane>, cx: &mut App) {
+    let window = pane.read(cx).settings.read(cx).window();
+    cx.defer(move |cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            pane.update(cx, |pane, cx| pane.keep_typed(window, cx))
+        });
+    });
 }
 
 pub const THREADS_TITLE: &str = "並列の会話";
@@ -1153,7 +1162,7 @@ impl AiPane {
             main,
             panes: None,
             face_edit: false,
-            naming: false,
+            naming: None,
             bot_name,
             bot_edit_focus: cx.focus_handle(),
             drops,
@@ -1485,7 +1494,21 @@ impl AiPane {
         }
     }
 
-    fn new_chat_here(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn keep_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_edit(window, cx);
+        self.save_bot_name(cx);
+        self.commit_group_edit(cx);
+        self.settings.update(cx, |s, cx| s.keep_typed(window, cx));
+        if let Some(branch) = self.branch.clone() {
+            branch.update(cx, |branch, cx| branch.keep_typed(window, cx));
+        }
+        if let Some(panes) = self.panes.clone() {
+            panes.update(cx, |panes, cx| panes.keep_typed(window, cx));
+        }
+    }
+
+    fn new_chat_here(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_edit(window, cx);
         if self.holds_own_chat(cx) {
             self.new_pane_chat(cx);
         } else {
@@ -1718,7 +1741,7 @@ impl AiPane {
         }
         if items > 0 {
             self.face_edit = false;
-            self.naming = false;
+            self.naming = None;
         }
         self.seen = items;
         self.follow_shell(cx);
@@ -2159,7 +2182,7 @@ impl AiPane {
         let Ok(bot) = self.session.read(cx).current_bot(cx) else {
             return;
         };
-        self.naming = true;
+        self.naming = Some((bot.id, bot.name.clone()));
         self.bot_name.update(cx, |s, cx| {
             s.set_value(bot.name, window, cx);
             s.focus(window, cx);
@@ -2169,27 +2192,24 @@ impl AiPane {
     }
 
     fn save_bot_name(&mut self, cx: &mut Context<Self>) {
-        if !std::mem::take(&mut self.naming) {
-            return;
-        }
-        cx.notify();
-        let name = self.bot_name.read(cx).value().trim().to_owned();
-        let Ok(bot) = self.session.read(cx).current_bot(cx) else {
+        let Some((bot, opened)) = self.naming.take() else {
             return;
         };
-        if name.is_empty() || name == bot.name {
+        cx.notify();
+        let name = self.bot_name.read(cx).value().trim().to_owned();
+        if name.is_empty() || name == opened {
             return;
         }
         self.settings
-            .update(cx, |s, cx| s.rename_bot(&bot.id, &name, cx));
+            .update(cx, |s, cx| s.rename_bot(&bot, &name, cx));
     }
 
     fn cancel_bot_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.naming && !self.face_edit {
+        if self.naming.is_none() && !self.face_edit {
             cx.propagate();
             return;
         }
-        self.naming = false;
+        self.naming = None;
         self.face_edit = false;
         self.focus_input(window, cx);
         cx.notify();
@@ -2222,7 +2242,8 @@ impl AiPane {
                 cx.listener(|this, _: &ClickEvent, window, cx| this.toggle_face_edit(window, cx)),
             )
             .test_support();
-        let shown: SharedString = if self.naming {
+        let naming = self.naming.is_some();
+        let shown: SharedString = if naming {
             self.bot_name.read(cx).value()
         } else {
             bot.name.clone().into()
@@ -2241,10 +2262,10 @@ impl AiPane {
                 .child(
                     div()
                         .truncate()
-                        .when(self.naming, |d| d.invisible().whitespace_nowrap())
+                        .when(naming, |d| d.invisible().whitespace_nowrap())
                         .child(shown),
                 )
-                .when(self.naming, |d| {
+                .when(naming, |d| {
                     d.child(
                         div()
                             .absolute()
@@ -2264,7 +2285,7 @@ impl AiPane {
                             ),
                     )
                 })
-                .when(!self.naming, |d| {
+                .when(!naming, |d| {
                     d.cursor_pointer()
                         .hover(|s| s.text_color(theme.muted_foreground))
                         .tooltip(|window, cx| {
@@ -2497,6 +2518,9 @@ impl AiPane {
     }
 
     fn commit_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.db.read(cx).unlocked {
+            return;
+        }
         let Some(ix) = self.editing.take() else {
             return;
         };
@@ -5888,7 +5912,7 @@ impl AiPane {
                                     "新しいチャット",
                                     cx,
                                 )
-                                .on_click(cx.listener(|this, _, _, cx| this.new_chat_here(cx))),
+                                .on_click(cx.listener(Self::new_chat_here)),
                             ))
                             .child(menu())
                             .children(close),
@@ -7748,7 +7772,7 @@ impl AiPane {
             let editing = self
                 .group_edit
                 .as_ref()
-                .filter(|edit| edit.filled && group.tabs.contains(&edit.tab))
+                .filter(|edit| edit.opened.is_some() && group.tabs.contains(&edit.tab))
                 .map(|edit| edit.input.clone());
             let chip = group_chip(
                 group,
@@ -8036,7 +8060,7 @@ fn background_tab_menu(menu: PopupMenu, id: u64) -> PopupMenu {
 struct GroupEdit {
     tab: u64,
     input: Entity<InputState>,
-    filled: bool,
+    opened: Option<String>,
     _events: Subscription,
 }
 
@@ -8278,14 +8302,14 @@ impl AiPane {
         self.group_edit = Some(GroupEdit {
             tab,
             input,
-            filled: false,
+            opened: None,
             _events: events,
         });
         cx.notify();
     }
 
     fn fill_group_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(edit) = self.group_edit.as_mut().filter(|edit| !edit.filled) else {
+        let Some(edit) = self.group_edit.as_mut().filter(|e| e.opened.is_none()) else {
             return;
         };
         let Some(name) = term::shared(cx)
@@ -8295,7 +8319,7 @@ impl AiPane {
         else {
             return;
         };
-        edit.filled = true;
+        edit.opened = Some(name.clone());
         edit.input.update(cx, |state, cx| {
             state.set_value(name, window, cx);
             state.select_all(window, cx);
@@ -8304,16 +8328,19 @@ impl AiPane {
     }
 
     fn commit_group_edit(&mut self, cx: &mut Context<Self>) {
-        let Some(edit) = self.group_edit.take_if(|edit| edit.filled) else {
+        let Some(edit) = self.group_edit.take_if(|e| e.opened.is_some()) else {
             return;
         };
+        cx.notify();
         let name = edit.input.read(cx).value().to_string();
+        if edit.opened.as_ref() == Some(&name) {
+            return;
+        }
         let shared = term::shared(cx);
         let group = shared.read(cx).group_of(edit.tab).map(|group| group.id);
         if let Some(group) = group {
             shared.update(cx, |terms, cx| terms.rename_group(group, name, cx));
         }
-        cx.notify();
     }
 
     pub fn cancel_group_edit(&mut self, cx: &mut Context<Self>) {

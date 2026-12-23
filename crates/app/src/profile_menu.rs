@@ -73,6 +73,7 @@ impl MainView {
     }
 
     pub fn toggle_profile_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_profile_name(window, cx);
         if self.profile_menu.take().is_none() {
             self.focus.focus(window, cx);
             let (list, error) = Self::profiles(cx).list();
@@ -123,6 +124,9 @@ impl MainView {
     }
 
     fn name_profile(&mut self, naming: Naming, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.kept_profile_name(window, cx) {
+            return;
+        }
         let Some(menu) = &mut self.profile_menu else {
             return;
         };
@@ -166,6 +170,17 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         self.name_profile(Naming::Rename(id), window, cx);
+    }
+
+    fn kept_profile_name(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let naming = |menu: &Option<ProfileMenu>| menu.as_ref().is_some_and(|m| m.naming.is_some());
+        if !naming(&self.profile_menu) {
+            return true;
+        }
+        self.save_profile_name(window, cx);
+        self.profile_menu
+            .as_ref()
+            .is_some_and(|m| m.error.is_none())
     }
 
     pub fn save_profile_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -454,8 +469,11 @@ impl MainView {
             .child(
                 action("profile-look", "palette", "アイコンを変更").on_click(cx.listener({
                     let id = profile.id.clone();
-                    move |this, _, _, cx| {
+                    move |this, _, window, cx| {
                         cx.stop_propagation();
+                        if !this.kept_profile_name(window, cx) {
+                            return;
+                        }
                         this.profile_menu = None;
                         this.modal = Modal::ProfileIcon(id.clone());
                         cx.notify();
@@ -466,8 +484,11 @@ impl MainView {
                 d.child(
                     action("profile-remove", "trash", "削除").on_click(cx.listener({
                         let id = profile.id.clone();
-                        move |this, _, _, cx| {
+                        move |this, _, window, cx| {
                             cx.stop_propagation();
+                            if !this.kept_profile_name(window, cx) {
+                                return;
+                            }
                             this.profile_menu = None;
                             this.ask_remove_profile(id.clone(), cx)
                         }

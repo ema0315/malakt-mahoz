@@ -1593,6 +1593,50 @@ every_shell_place!(
     a_group_is_named_colored_and_let_go_here
 );
 
+fn a_group_name_changed_elsewhere_stays_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    let (window, mut on) = shell_place(cx, spot);
+    let cx = &mut on;
+    click(cx, window, "term-new");
+    click(cx, window, "term-new");
+    wait_text(cx, "$");
+    pick_from_menu(cx, window, ("term-tab", 1usize), "新しいグループに追加");
+    wait(cx, "ニャーニャー泣いていた", |t| {
+        t.groups.len() == 1
+    });
+    press_keys(cx, window, &["escape"]);
+    let group = terms(cx, |t| t.groups[0].id);
+    let rename = |cx: &mut TestAppContext, name: &str| {
+        cx.update(|cx| {
+            term::shared(cx).update(cx, |t, cx| t.rename_group(group, name.to_owned(), cx))
+        })
+    };
+    for (n, typed) in [None, Some("w2rj6cyn")].into_iter().enumerate() {
+        pick_from_menu(cx, window, ("term-group", group as usize), "名前を変更");
+        if let Some(typed) = typed {
+            ui(cx, window, |window, cx| window.input(typed, cx));
+        }
+        let elsewhere = format!("h4vz9kbc{n}");
+        rename(cx, &elsewhere);
+        wait(cx, "どこで生れたか", |t| {
+            t.groups[0].name == elsewhere
+        });
+        press_keys(cx, window, &["enter"]);
+        let want = typed.unwrap_or(&elsewhere);
+        wait(cx, "とんと見当がつかぬ", |t| {
+            t.groups[0].name == want
+        });
+        for _ in 0..20 {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(terms(cx, |t| t.groups[0].name.clone()), want, "{spot:?}");
+    }
+}
+every_shell_place!(
+    every_shell_place_keeps_a_group_name_changed_elsewhere,
+    a_group_name_changed_elsewhere_stays_here
+);
+
 #[gpui_kit::test]
 fn the_background_list_groups_the_tabs_by_the_bot_that_opened_them(cx: &mut TestAppContext) {
     let (window, _view) = start(cx);

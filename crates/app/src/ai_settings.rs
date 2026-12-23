@@ -456,6 +456,16 @@ impl AiSettings {
         self.save_open_schedule(window, cx);
     }
 
+    pub(crate) fn keep_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_open(window, cx);
+        self.save_custom(cx);
+        self.save_local_url(cx);
+    }
+
+    pub(crate) fn window(&self) -> AnyWindowHandle {
+        self.window
+    }
+
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let session = ai::shared(cx);
         let optional = !session.read(cx).provider.needs_key();

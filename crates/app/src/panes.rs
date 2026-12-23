@@ -418,6 +418,7 @@ impl MainView {
         let pane = match self.bot_pane.clone().filter(|pane| pane.read(cx).is_term()) {
             Some(pane) => pane,
             None => {
+                self.drop_bot_pane(cx);
                 let pane = cx.new(|cx| AiPane::new(PaneMode::ShellPane, None, window, cx));
                 crate::part::observe_shown(&pane, AiPane::shown_outside, cx).detach();
                 self.bot_pane = Some(pane.clone());
@@ -438,7 +439,7 @@ impl MainView {
     }
 
     pub fn set_chats_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.bot_pane = None;
+        self.drop_bot_pane(cx);
         self.task_pane = false;
         if self.chats_pane.is_none() {
             let root = self.parent.clone().unwrap_or_else(|| cx.weak_entity());
@@ -464,7 +465,7 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.bot_pane = None;
+        self.drop_bot_pane(cx);
         self.chats_pane = None;
         self.go_here(nav, cx);
         self.open_panel(id, window, cx);
@@ -1009,6 +1010,10 @@ impl MainView {
         if self.pane_pick.as_ref().is_some_and(|(at, _)| *at == id) {
             self.pane_pick = None;
         }
+        match self.children.get(&id).cloned() {
+            Some(child) => child.update(cx, |child, cx| child.keep_own_typed(window, cx)),
+            None => self.keep_own_typed(window, cx),
+        }
         if id == self.primary {
             let Some(heir) = self.layout.panes().into_iter().find(|p| *p != id) else {
                 return;
@@ -1312,6 +1317,7 @@ impl MainView {
             cx.notify();
             return;
         };
+        self.keep_typed(window, cx);
         let old = self.layout.panes();
         let slots = target.panes();
         let states: Vec<WindowState> = old.iter().map(|id| self.pane_state(*id, cx)).collect();

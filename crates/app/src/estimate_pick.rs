@@ -186,7 +186,7 @@ impl MainView {
         text != pick.filled.map(|e| e.label()).unwrap_or_default()
     }
 
-    fn apply_estimate_text(
+    pub(crate) fn apply_estimate_text(
         &mut self,
         revert: bool,
         window: &mut Window,
@@ -240,6 +240,7 @@ impl MainView {
         let Some(target) = self.estimate_pick.as_ref().map(|p| p.target.clone()) else {
             return;
         };
+        self.apply_estimate_text(true, window, cx);
         let next = self
             .estimate_value(&target)
             .unwrap_or_default()
