@@ -9,7 +9,11 @@ use std::time::Instant;
 pub(super) const JOIN: &str = "Noise_XKpsk3_25519_ChaChaPoly_BLAKE2s";
 pub(super) const OPEN: &str = "Noise_IK_25519_ChaChaPoly_BLAKE2s";
 const JOIN_PROLOGUE: &[u8] = b"malakt.link.v1/join";
+const TYPED: &str = "Noise_XXpsk0_25519_ChaChaPoly_BLAKE2s";
+const TYPED_PROLOGUE: &[u8] = b"malakt.link.v1/typed";
 const OPEN_PROLOGUE: &[u8] = b"malakt.link.v1/open";
+const KNOCK: &str = "Noise_XX_25519_ChaChaPoly_BLAKE2s";
+const KNOCK_PROLOGUE: &[u8] = b"malakt.link.v1/knock";
 const OVER: &str = "登録の受け付けが終わっています。PC でコードを出し直してください";
 pub(crate) const UNKNOWN: &str = "この PC に登録されていません。登録し直してください";
 const PART: usize = 60_000;
@@ -20,6 +24,8 @@ const LINGER: std::time::Duration = std::time::Duration::from_secs(2);
 pub(super) enum Kind {
     Join,
     Open,
+    Typed,
+    Knock,
 }
 
 impl Kind {
@@ -27,6 +33,8 @@ impl Kind {
         match self {
             Self::Join => 1,
             Self::Open => 2,
+            Self::Typed => 3,
+            Self::Knock => 4,
         }
     }
 }
@@ -35,7 +43,6 @@ pub(super) struct Shaken {
     pub sender: Sender,
     pub receiver: Receiver,
     pub remote: Key,
-    pub digits: String,
 }
 
 pub(super) struct Sender {
@@ -85,15 +92,6 @@ fn put(stream: &mut TcpStream, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn digits(state: &HandshakeState) -> String {
-    let number = state
-        .get_handshake_hash()
-        .iter()
-        .take(8)
-        .fold(0u64, |all, byte| (all << 8) | u64::from(*byte));
-    format!("{:06}", number % 1_000_000)
-}
-
 fn shake(
     mut state: HandshakeState,
     mut stream: TcpStream,
@@ -120,7 +118,6 @@ fn shake(
             );
         }
     }
-    let digits = digits(&state);
     let remote = key(state
         .get_remote_static()
         .context("相手の鍵を確認できません")?)?;
@@ -139,7 +136,6 @@ fn shake(
             nonce: 0,
         },
         remote,
-        digits,
     })
 }
 
@@ -162,13 +158,17 @@ pub(super) fn begin(
     let (name, prologue, refused) = match kind {
         Kind::Join => (JOIN, JOIN_PROLOGUE, OVER),
         Kind::Open => (OPEN, OPEN_PROLOGUE, UNKNOWN),
+        Kind::Typed => (TYPED, TYPED_PROLOGUE, OVER),
+        Kind::Knock => (KNOCK, KNOCK_PROLOGUE, OVER),
     };
     let mut builder = Builder::new(name.parse()?)
         .prologue(prologue)?
-        .local_private_key(&keys.secret)?
-        .remote_public_key(host)?;
+        .local_private_key(&keys.secret)?;
+    if matches!(kind, Kind::Join | Kind::Open) {
+        builder = builder.remote_public_key(host)?;
+    }
     if let Some(once) = once {
-        builder = builder.psk(3, once)?;
+        builder = builder.psk(if kind == Kind::Typed { 0 } else { 3 }, once)?;
     }
     stream.write_all(&[kind.byte()])?;
     shake(builder.build_initiator()?, stream, refused)
@@ -197,7 +197,7 @@ pub(super) fn kind(stream: &TcpStream) -> Result<Kind> {
         at: Instant::now() + SHAKE,
     }
     .read_exact(&mut first)?;
-    [Kind::Join, Kind::Open]
+    [Kind::Join, Kind::Open, Kind::Typed, Kind::Knock]
         .into_iter()
         .find(|kind| kind.byte() == first[0])
         .context("接続の形が違います")
@@ -208,6 +208,23 @@ pub(super) fn accept_join(stream: TcpStream, keys: &Keys, once: &Key) -> Result<
         .prologue(JOIN_PROLOGUE)?
         .local_private_key(&keys.secret)?
         .psk(3, once)?;
+    shake(builder.build_responder()?, stream, OVER)
+}
+
+pub(super) fn accept_typed(stream: TcpStream, keys: &Keys, typed: &Key) -> Result<Shaken> {
+    let builder = Builder::new(TYPED.parse()?)
+        .prologue(TYPED_PROLOGUE)?
+        .local_private_key(&keys.secret)?
+        .psk(0, typed)?;
+    shake(builder.build_responder()?, stream, OVER)
+}
+
+pub(super) fn accept_knock(stream: TcpStream, keys: &Keys) -> Result<Shaken> {
+    ready(&stream)?;
+    ensure!(kind(&stream)? == Kind::Knock, "接続の形が違います");
+    let builder = Builder::new(KNOCK.parse()?)
+        .prologue(KNOCK_PROLOGUE)?
+        .local_private_key(&keys.secret)?;
     shake(builder.build_responder()?, stream, OVER)
 }
 

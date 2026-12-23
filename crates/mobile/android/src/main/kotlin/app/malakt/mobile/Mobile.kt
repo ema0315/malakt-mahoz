@@ -67,7 +67,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
         private set
     var lockEnabled by mutableStateOf(prefs.getBoolean("lock.$profile", false))
         private set
-    private val shut = mutableStateOf(lockEnabled)
+    private val shut = mutableStateOf(lockEnabled || mirrors(profile))
     var locked: Boolean
         get() = shut.value
         private set(on) {
@@ -93,6 +93,9 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
         private set
     var base by mutableStateOf(JSONObject())
         private set
+    var far by mutableStateOf(JSONObject())
+        private set
+    private var following: Job? = null
     val drafts = Drafts(app.noBackupFilesDir)
     val talks = mutableStateMapOf<String, Talk>()
     private val away = HashMap<String, Map<String, Talk>>()
@@ -142,7 +145,35 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
 
     private fun open() {
         try { drafts.load(profile) } catch (_: Exception) { fail("書きかけの文を開けませんでした") }
-        refresh()
+        if (mirrored) follow() else refresh()
+    }
+
+    private fun follow() {
+        following?.cancel()
+        far = JSONObject()
+        if (!mirrored || locked || worker) return
+        val target = profile
+        following = scope.launch {
+            var seen = 0L
+            var shown = ""
+            while (target == profile && !locked) {
+                try {
+                    var news = hear(far("wait", "after" to seen))
+                    if (news.text("state") == "closed") news = send(far("open", "secret" to pcSecret(), "lock" to true), target)
+                    if (target != profile || locked) return@launch
+                    seen = news.getLong("revision")
+                    if (news.toString() != far.toString()) far = news
+                    val name = news.text("name")
+                    if (name.isNotEmpty() && name != profiles.text(target)) nameProfile(target, name)
+                    val next = "${news.optLong("changes")}.${news.optBoolean("open")}"
+                    if (next != shown && (news.optBoolean("open") || news.optLong("at") > 0)) {
+                        load()
+                        shown = next
+                    }
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { delay(2000) }
+            }
+        }
     }
 
     fun fail(text: String) {
@@ -217,7 +248,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
         call(edit("sweep"), profile)
         load()
         if (hasAlerts) updateAlarms(true)
-        keepOldPhoto()
+        if (!mirrored) keepOldPhoto()
     }
 
     private suspend fun keepOldPhoto() {
@@ -324,6 +355,11 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
             lockEnabled = it
             BackgroundWork.schedule(getApplication())
         }
+        if (mirrored && !lockEnabled) {
+            run { send(far("open", "secret" to "", "lock" to false)) }
+            lock()
+            return
+        }
         val closed = locked
         locked = false
         layers.unveil()
@@ -352,6 +388,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
         windows.forEach { it.terminal.stopPrograms() }
         keep()
         timer?.cancel()
+        following?.cancel()
         layers.veil()
         locked = true
         awake = false
@@ -398,7 +435,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
     private suspend fun runJobs(manual: Boolean): Boolean {
         var success = true
         val target = profile
-        val jobs = base.optJSONObject("jobs") ?: return false
+        val jobs = base.optJSONObject("jobs")?.takeIf { !mirrored } ?: return false
         for ((command, minutes) in listOf("tick" to 1, "daily" to 1, "routine" to 1, "watch" to jobs.optInt("interval", 15), "release" to 1440)) {
             if (!currentCoroutineContext().isActive || locked || target != profile || sync.phase.isNotEmpty()) return false
             if (worker && !BackgroundWork.allowed(getApplication(), target)) return false
@@ -552,6 +589,17 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
         prefs.edit().putString("names", profiles.toString()).apply()
     }
 
+    fun forgetProfile(key: String) {
+        profiles = JSONObject(profiles.toString()).also { it.remove(key) }
+        prefs.edit().putString("names", profiles.toString()).remove("lock.$key").apply()
+    }
+
+    suspend fun joined(key: String, pc: JSONObject) {
+        send(far("joined", "pc" to pc), key)
+        prefs.edit().putBoolean("lock.$key", true).apply()
+        change(key, pc.text("name"), true)
+    }
+
     fun addProfile() {
         val names = profiles.keys().asSequence().map { profiles.text(it) }.toSet()
         val name = generateSequence(1) { it + 1 }.map { if (it == 1) "新しいプロファイル" else "新しいプロファイル $it" }.first { it !in names }
@@ -560,7 +608,8 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
 
     fun selectProfile(key: String, name: String = profiles.text(key)) = run { change(key, name) }
 
-    private suspend fun change(key: String, name: String) {
+    suspend fun change(key: String, name: String, proven: Boolean = false) {
+        if (proven) reach(key)
         layers.blur()
         call(screen("base"), key)
         keep()
@@ -575,11 +624,13 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
         github.cancel()
         Main.stopHttp()
         away[profile] = talks.filterValues { it.running }
+        following?.cancel()
+        far = JSONObject()
         profile = key
         Look.path = path
         Art.forget()
         lockEnabled = prefs.getBoolean("lock.$key", false)
-        locked = lockEnabled
+        locked = (lockEnabled || mirrored) && !proven
         awake = !locked
         hasAlerts = prefs.getBoolean("alerts.$key", false)
         talks.clear()
@@ -596,6 +647,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
         if (!locked) {
             drafts.load(key)
             load()
+            follow()
         }
         resetTimer()
     }

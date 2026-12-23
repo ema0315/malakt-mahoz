@@ -49,7 +49,7 @@ fun Comments(m: Mobile, window: Window, task: JSONObject) {
                 Box(Modifier.clip(RoundedCornerShape(u(4), u(14), u(14), u(14))).background(C.foreground.copy(alpha = .08f)).padding(horizontal = s(3), vertical = s(2))) { Shimmer("答えを書いています") }
             }
         }
-        ComposeBox(m, window, task)
+        if (m.edits) ComposeBox(m, window, task)
     }
 }
 

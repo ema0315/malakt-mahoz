@@ -1,7 +1,9 @@
 #[cfg(test)]
 pub(crate) mod desk;
+pub mod far;
 mod live;
 
+use crate::link::knock::Ear;
 use crate::link::{self, join, key_of, key_text, Code, Join, Keys};
 use crate::native::chat::work;
 use anyhow::{bail, ensure, Context, Result};
@@ -43,12 +45,19 @@ pub enum Command {
         name: String,
         #[serde(default)]
         secret: String,
+        #[serde(default)]
+        lock: bool,
     },
     Joined,
+    Typing {
+        text: String,
+    },
     Cancel,
     Open {
         id: String,
         secret: String,
+        #[serde(default)]
+        lock: bool,
     },
     Rename {
         id: String,
@@ -88,6 +97,14 @@ pub(crate) enum Now {
         #[serde(default)]
         now: bool,
     },
+    Nearby {
+        #[serde(default)]
+        shown: String,
+    },
+    Answer {
+        yes: bool,
+    },
+    Deaf,
     #[cfg(feature = "stage")]
     Stage {
         #[serde(rename = "do")]
@@ -102,6 +119,7 @@ struct Asked {
 
 static LIVE: Mutex<BTreeMap<String, Arc<Live>>> = Mutex::new(BTreeMap::new());
 static JOINING: Mutex<Option<Asked>> = Mutex::new(None);
+static EAR: Mutex<Option<Arc<Ear>>> = Mutex::new(None);
 static RESTING: AtomicBool = AtomicBool::new(false);
 static STOPS: Mutex<BTreeMap<String, BTreeSet<String>>> = Mutex::new(BTreeMap::new());
 
@@ -143,6 +161,23 @@ fn live(id: &str) -> Result<Arc<Live>> {
         .context("PC につながっていません")
 }
 
+fn joined() -> Result<Pc> {
+    let asked = held(&JOINING)
+        .as_mut()
+        .and_then(|asked| asked.join.take())
+        .context("登録を中止しました")?;
+    let code = asked.code.clone();
+    let joined = asked.wait();
+    held(&JOINING).take();
+    Ok(Pc {
+        id: key_text(&code.host),
+        name: joined?.name,
+        port: code.port,
+        addresses: code.addresses,
+        added: now_ms(),
+    })
+}
+
 fn cancel() {
     if let Some(asked) = held(&JOINING).take() {
         let _ = asked.socket.shutdown(Shutdown::Both);
@@ -153,6 +188,27 @@ fn found<'a>(pcs: &'a mut [Pc], id: &str) -> Result<&'a mut Pc> {
     pcs.iter_mut()
         .find(|pc| pc.id == id)
         .context("この PC は登録されていません")
+}
+
+fn follow_moves(s: &mut Store) -> Result<()> {
+    let moved = |pcs: &mut Vec<Pc>| {
+        let live = held(&LIVE);
+        let mut any = false;
+        for pc in pcs {
+            if let Some((port, addresses)) = live.get(&pc.id).and_then(|live| live.place()) {
+                any |= pc.port != port || pc.addresses != addresses;
+                (pc.port, pc.addresses) = (port, addresses);
+            }
+        }
+        any
+    };
+    if moved(&mut saved(s)?) && lock::allows_outside(s, now_ms() / 1000)? {
+        change(s, |pcs| {
+            moved(pcs);
+            Ok(())
+        })?;
+    }
+    Ok(())
 }
 
 fn list(s: &Store) -> Result<Value> {
@@ -170,19 +226,33 @@ fn list(s: &Store) -> Result<Value> {
 impl Command {
     pub fn run(self, s: &mut Store) -> Result<Value> {
         match self {
-            Self::List => list(s),
-            Self::Join { code, name, secret } => {
+            Self::List => {
+                follow_moves(s)?;
+                list(s)
+            }
+            Self::Join {
+                code,
+                name,
+                secret,
+                lock,
+            } => {
                 cancel();
-                let code = Code::parse(&code)?;
+                ensure!(lock, link::NEEDS_LOCK);
                 let keys = if secret.is_empty() {
                     Keys::generate()?
                 } else {
                     Keys::parse(&secret)?
                 };
-                let asked = join(code, &keys, &name)?;
+                let asked = if code.trim().starts_with(link::HEAD) {
+                    join(Code::parse(&code)?, &keys, &name)?
+                } else {
+                    let mut near = vec![IpAddr::from([127, 0, 0, 1])];
+                    near.extend(link::neighbours());
+                    link::join_typed(&code, &near, &keys, &name)?
+                };
                 let shown = json!({
-                    "digits": asked.digits,
                     "name": asked.code.name,
+                    "profile": far::profile_of(&asked.code.host),
                     "secret": keys.text(),
                 });
                 *held(&JOINING) = Some(Asked {
@@ -192,21 +262,8 @@ impl Command {
                 Ok(shown)
             }
             Self::Joined => {
-                let asked = held(&JOINING)
-                    .as_mut()
-                    .and_then(|asked| asked.join.take())
-                    .context("登録を中止しました")?;
-                let code = asked.code.clone();
-                let joined = asked.wait();
-                held(&JOINING).take();
-                let pc = Pc {
-                    id: key_text(&code.host),
-                    name: joined?.name,
-                    port: code.port,
-                    addresses: code.addresses,
-                    added: now_ms(),
-                };
-                let id = pc.id.clone();
+                let pc = joined()?;
+                let (id, shown) = (pc.id.clone(), json!(pc));
                 change(s, |pcs| {
                     match pcs.iter_mut().find(|old| old.id == pc.id) {
                         Some(old) => *old = pc,
@@ -215,13 +272,22 @@ impl Command {
                     Ok(())
                 })?;
                 close(&id);
-                Ok(json!({ "id": id }))
+                Ok(json!({ "id": id, "pc": shown }))
+            }
+            Self::Typing { text } => {
+                let shown = link::typed::spaced(&text);
+                let done = link::typed::read(&shown).is_ok();
+                Ok(json!({"text": shown, "done": done}))
             }
             Self::Cancel => {
                 cancel();
                 Ok(json!({}))
             }
-            Self::Open { id, secret } => {
+            Self::Open { id, secret, lock } => {
+                if !lock {
+                    close(&id);
+                    bail!(link::NEEDS_LOCK);
+                }
                 let mut pcs = saved(s)?;
                 let pc = found(&mut pcs, &id)?.clone();
                 RESTING.store(false, Ordering::SeqCst);
@@ -254,7 +320,7 @@ impl Command {
 fn connect(pc: Pc, secret: &str) -> Result<()> {
     let keys = Keys::parse(secret)?;
     let mut all = held(&LIVE);
-    match all.get(&pc.id).filter(|live| live.uses(&pc, &keys)) {
+    match all.get(&pc.id).filter(|live| live.uses(&keys)) {
         Some(live) => live.hurry(),
         None => {
             if let Some(old) = all.insert(pc.id.clone(), Live::start(pc, keys)) {
@@ -283,6 +349,35 @@ pub(crate) fn close(id: &str) {
     }
 }
 
+fn own_addresses() -> Vec<IpAddr> {
+    if cfg!(any(test, feature = "stage")) {
+        return vec![IpAddr::from([127, 0, 0, 1])];
+    }
+    let mut all = link::addresses(true);
+    all.retain(|ip| link::tailnet(*ip));
+    all
+}
+
+fn nearby(shown: &str) -> Result<Value> {
+    let ear = {
+        let mut kept = held(&EAR);
+        match kept.as_ref().filter(|ear| ear.listens()) {
+            Some(ear) => ear.clone(),
+            None => {
+                let ear = Arc::new(Ear::start(&own_addresses())?);
+                *kept = Some(ear.clone());
+                ear
+            }
+        }
+    };
+    let code = ear.wait(shown);
+    let listens = ear.listens();
+    Ok(match code {
+        Some(code) => json!({"listens": listens, "code": code.text(), "name": code.name}),
+        None => json!({"listens": listens, "code": "", "name": ""}),
+    })
+}
+
 impl Now {
     pub fn run(self) -> Result<Value> {
         match self {
@@ -305,6 +400,18 @@ impl Now {
             Self::Watch { chat, after } => Ok(work::watch(&chat, after)),
             Self::Decide { chat, ask, answer } => {
                 work::decide(&chat, ask, answer)?;
+                Ok(json!({}))
+            }
+            Self::Nearby { shown } => nearby(&shown),
+            Self::Answer { yes } => {
+                let ear = held(&EAR).clone().context("登録を中止しました")?;
+                ear.answer(yes)?;
+                Ok(json!({}))
+            }
+            Self::Deaf => {
+                if let Some(ear) = held(&EAR).take() {
+                    ear.stop();
+                }
                 Ok(json!({}))
             }
             #[cfg(feature = "stage")]

@@ -1,8 +1,9 @@
 use super::{held, host_key, stops, Pc, STOPS};
-use crate::link::{Guest, Keys, Said, UNKNOWN};
+use crate::link::{neighbours, Guest, Keys, Said, UNKNOWN};
 use anyhow::{ensure, Context, Result};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use std::net::IpAddr;
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
@@ -11,11 +12,27 @@ const ANSWER: Duration = Duration::from_secs(20);
 const POLL: Duration = Duration::from_secs(25);
 const FIRST: Duration = Duration::from_millis(500);
 const LAST: Duration = Duration::from_secs(8);
+const LOOK_EVERY: Duration = Duration::from_secs(30);
 const SETTLED: Duration = Duration::from_secs(5);
 
 fn app() -> &'static str {
     static APP: OnceLock<String> = OnceLock::new();
     APP.get_or_init(malakt_core::new_id)
+}
+
+pub(super) struct Link {
+    pub revision: u64,
+    pub changes: u64,
+    pub state: &'static str,
+    pub why: String,
+    pub edit: bool,
+    pub profile: Value,
+}
+
+impl Link {
+    pub fn open(&self) -> bool {
+        self.state == "open"
+    }
 }
 
 #[derive(Default)]
@@ -27,6 +44,11 @@ struct Grid {
     view: Value,
 }
 
+struct Chat {
+    revision: u64,
+    shown: Value,
+}
+
 struct Seen {
     revision: u64,
     state: &'static str,
@@ -34,8 +56,11 @@ struct Seen {
     refused: Option<Instant>,
     hello: Value,
     terminals: Value,
-    locked: bool,
     grids: BTreeMap<u64, Grid>,
+    changes: u64,
+    chats: BTreeMap<String, Chat>,
+    place: Option<(u16, Vec<IpAddr>)>,
+    looked: Option<Instant>,
     wanted: bool,
     hurry: bool,
 }
@@ -46,13 +71,6 @@ pub(super) struct Live {
     guest: Mutex<Option<Arc<Guest>>>,
     seen: Mutex<Seen>,
     news: Condvar,
-}
-
-impl Grid {
-    fn blank(&mut self) {
-        self.rows.clear();
-        self.at = 0;
-    }
 }
 
 impl Live {
@@ -68,8 +86,11 @@ impl Live {
                 refused: None,
                 hello: Value::Null,
                 terminals: json!([]),
-                locked: false,
                 grids: BTreeMap::new(),
+                changes: 0,
+                chats: BTreeMap::new(),
+                place: None,
+                looked: None,
                 wanted: true,
                 hurry: false,
             }),
@@ -80,10 +101,13 @@ impl Live {
         live
     }
 
-    pub fn uses(&self, pc: &Pc, keys: &Keys) -> bool {
-        let same = self.pc.port == pc.port && self.pc.addresses == pc.addresses;
+    pub fn uses(&self, keys: &Keys) -> bool {
         let refused = held(&self.seen).refused;
-        same && self.keys == *keys && refused.is_none_or(|at| at.elapsed() < SETTLED)
+        self.keys == *keys && refused.is_none_or(|at| at.elapsed() < SETTLED)
+    }
+
+    pub fn place(&self) -> Option<(u16, Vec<IpAddr>)> {
+        held(&self.seen).place.clone()
     }
 
     pub fn state(&self) -> &'static str {
@@ -171,11 +195,25 @@ impl Live {
 
     fn connect(self: &Arc<Self>, cut: mpsc::Sender<()>) -> Result<()> {
         let me: Weak<Self> = Arc::downgrade(self);
+        let (port, addresses) = self
+            .place()
+            .unwrap_or_else(|| (self.pc.port, self.pc.addresses.clone()));
+        let looks = {
+            let mut seen = held(&self.seen);
+            let failed = !seen.error.is_empty();
+            let due = seen.looked.is_none_or(|at| at.elapsed() >= LOOK_EVERY);
+            if failed && due {
+                seen.looked = Some(Instant::now());
+            }
+            failed && due
+        };
+        let near = if looks { neighbours() } else { Vec::new() };
         let guest = Guest::open(
             &self.keys,
             &host_key(&self.pc)?,
-            self.pc.port,
-            &self.pc.addresses,
+            port,
+            &addresses,
+            &near,
             move |said| match said {
                 Said::Event(event) => {
                     if let Some(me) = me.upgrade() {
@@ -187,7 +225,7 @@ impl Live {
                 }
             },
         )?;
-        let hello = guest.ask(json!({"do": "hello", "app": app()}), ANSWER)?;
+        let hello = guest.ask(json!({"do": "hello", "app": app(), "lock": true}), ANSWER)?;
         let guest = Arc::new(guest);
         *held(&self.guest) = Some(guest.clone());
         let mut views = Vec::new();
@@ -197,14 +235,15 @@ impl Live {
             }
             seen.state = "open";
             seen.error.clear();
-            seen.locked = hello["locked"] == true;
-            if seen.locked {
-                seen.grids.values_mut().for_each(Grid::blank);
-            }
             if hello["terminals"].is_array() {
                 seen.terminals = hello["terminals"].clone();
             }
+            let place = serde_json::from_value::<Vec<IpAddr>>(hello["addresses"].clone()).ok();
+            if let Some(addresses) = place.filter(|all| !all.is_empty()) {
+                seen.place = Some((port, addresses));
+            }
             seen.hello = hello;
+            seen.changes += 1;
             views = seen.grids.values().map(|grid| grid.view.clone()).collect();
         });
         if !held(&self.seen).wanted {
@@ -222,23 +261,28 @@ impl Live {
             Some("terminals") => {
                 self.change(|seen| seen.terminals = event["terminals"].clone());
             }
-            Some("locked") => {
-                let locked = event["locked"] == true;
-                let mut views = Vec::new();
-                self.change(|seen| {
-                    if seen.locked && !locked {
-                        views = seen.grids.values().map(|grid| grid.view.clone()).collect();
-                    }
-                    seen.locked = locked;
-                    if locked {
-                        seen.grids.values_mut().for_each(Grid::blank);
-                    }
-                });
-                for view in views {
-                    let _ = self.send(view);
-                }
-            }
             Some("screen") => self.draw(event),
+            Some("changed") => self.change(|seen| seen.changes += 1),
+            Some("addresses") => self.change(|seen| {
+                let place = serde_json::from_value::<Vec<IpAddr>>(event["addresses"].clone());
+                if let Some(addresses) = place.ok().filter(|all| !all.is_empty()) {
+                    seen.place = Some((
+                        seen.place.as_ref().map_or(self.pc.port, |at| at.0),
+                        addresses,
+                    ));
+                }
+            }),
+            Some("access") => self.change(|seen| seen.hello["edit"] = event["edit"].clone()),
+            Some("profile") => {
+                self.change(|seen| seen.hello["profile"] = event["profile"].clone());
+            }
+            Some("chat") => self.change(|seen| {
+                let revision = seen.revision;
+                if let Some(chat) = event["chat"].as_str().and_then(|id| seen.chats.get_mut(id)) {
+                    chat.revision = revision;
+                    chat.shown = event;
+                }
+            }),
             _ => {}
         }
     }
@@ -308,12 +352,58 @@ impl Live {
             "revision": seen.revision,
             "state": seen.state,
             "why": seen.error,
-            "locked": seen.locked,
             "shells": seen.hello["shells"],
             "shell": seen.hello["shell"],
             "terminals": seen.terminals,
             "screen": screen,
         })
+    }
+
+    pub fn link(&self) -> Link {
+        let seen = held(&self.seen);
+        Link {
+            revision: seen.revision,
+            changes: seen.changes,
+            state: seen.state,
+            why: seen.error.clone(),
+            edit: seen.hello["edit"] != false,
+            profile: seen.hello["profile"].clone(),
+        }
+    }
+
+    pub fn news(&self, after: u64, most: Duration) -> bool {
+        let until = Instant::now() + most;
+        let mut seen = held(&self.seen);
+        while seen.revision <= after && seen.wanted {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            let waited = self.news.wait_timeout(seen, left);
+            seen = waited.unwrap_or_else(|e| e.into_inner()).0;
+        }
+        seen.wanted
+    }
+
+    pub fn begin(&self, chat: &str) {
+        self.change(|seen| {
+            let revision = seen.revision;
+            let shown = json!({"running": true, "steps": [], "asks": null, "text": ""});
+            seen.chats.insert(chat.to_owned(), Chat { revision, shown });
+        });
+    }
+
+    pub fn end(&self, chat: &str) {
+        self.change(|seen| {
+            seen.chats.remove(chat);
+        });
+    }
+
+    pub fn chat(&self, chat: &str) -> (u64, Value) {
+        match held(&self.seen).chats.get(chat) {
+            Some(chat) => (chat.revision, chat.shown.clone()),
+            None => (0, json!({"running": false, "steps": [], "asks": null})),
+        }
     }
 
     pub fn tell_stops(&self) {
@@ -332,6 +422,11 @@ impl Live {
     pub fn send(&self, ask: Value) -> Result<mpsc::Receiver<Result<Value, String>>> {
         let guest = held(&self.guest).clone();
         guest.context("PC につながっていません")?.send(ask)
+    }
+
+    pub fn long(&self, ask: Value, wait: Duration) -> Result<Value> {
+        let guest = held(&self.guest).clone();
+        guest.context("PC につながっていません")?.ask(ask, wait)
     }
 
     pub fn ask(&self, ask: Value) -> Result<Value> {
@@ -376,22 +471,6 @@ mod tests {
         let pc: Pc = serde_json::from_value(far.row()).unwrap();
         connect(pc, &keys.text()).unwrap();
         live(&far.id).unwrap()
-    }
-
-    #[test]
-    fn a_locked_pc_does_not_take_the_terminals_off_the_list() {
-        let _one = alone();
-        let far = Far::start("p7a2b4");
-        let live = opens(&far, &Keys::generate().unwrap());
-        until("つながる", || live.state() == "open");
-        let seen = live.wait(0, None, 0);
-        assert_eq!(seen["terminals"], json!([{"id": 7}]));
-        far.front.locked.store(true, Ordering::SeqCst);
-        far.cuts();
-        until("つなぎ直す", || {
-            live.wait(0, None, 0)["locked"] == true
-        });
-        assert_eq!(live.wait(0, None, 0)["terminals"], json!([{"id": 7}]));
     }
 
     #[test]

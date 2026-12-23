@@ -232,7 +232,7 @@ class Far(private val m: Mobile, val pc: String, terminal: Long? = null, name: S
     private var opening = false
 
     override val icon get() = "monitor"
-    override val busy get() = !gone && fault.isEmpty() && (link.state != "refused" && link.state != "open" || !link.locked && terminal == null)
+    override val busy get() = !gone && fault.isEmpty() && (link.state != "refused" && link.state != "open" || terminal == null)
     override val title get() = row?.text("name") ?: called.ifEmpty { m.remote.name(pc) }
     val row get() = link.terminals?.firstOrNull { it.optLong("id") == terminal }
     val exited get() = row?.optBoolean("exited") == true
@@ -617,7 +617,6 @@ fun FarView(m: Mobile, pane: Far, menu: (Rect) -> Unit, lowest: Boolean, modifie
     val link = pane.link
     LaunchedEffect(pane, pane.terminal) { pane.follow() }
     LaunchedEffect(pane, link.terminals) { pane.check() }
-    LaunchedEffect(pane, link.locked) { if (link.locked) pane.sheet.wipe() }
     LaunchedEffect(pane, link.ready, pane.terminal) { if (link.ready && pane.terminal == null && !pane.gone && pane.fault.isEmpty()) pane.open() }
     GridPage(m, pane, menu, lowest, modifier)
 }
@@ -669,7 +668,7 @@ private fun BoxScope.Waiting(m: Mobile, pane: Far) {
     val link = pane.link
     val name = m.remote.name(pane.pc)
     val joined = link.state == "open"
-    if (joined && !link.locked && pane.terminal != null) return
+    if (joined && pane.terminal != null) return
     if (!joined && link.state != "refused" && !pane.sheet.empty) return Line(
         Modifier.align(Alignment.TopEnd).padding(s(2)).clip(RoundedCornerShape(Round.md)).background(BAR).padding(horizontal = s(2), vertical = s(1)).testTag("pc-waiting"), s(1),
     ) {
@@ -690,7 +689,6 @@ private fun BoxScope.Waiting(m: Mobile, pane: Far) {
                 Txt("$name に接続しています", color = INK, align = TextAlign.Center)
                 if (link.error.isNotEmpty()) Txt(link.error, size = Size.XS, color = DIM, align = TextAlign.Center)
             }
-            link.locked -> Said("lock", "$name はロック中")
             pane.gone -> {
                 Said("terminal", "終了しました")
                 Btn("新しいターミナル", "plus", tag = "pc-new") { pane.open() }

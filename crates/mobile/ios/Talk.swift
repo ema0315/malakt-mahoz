@@ -190,12 +190,15 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
                 try await read()
                 sent = message()
                 guard let original = form else { return }
-                let served = served()
-                guard let config = served.config else { throw Failure("\(served.name) の接続を設定してください") }
-                var values = original.map("values").merging(fields(served, config)) { _, next in next }
-                for (name, _) in allowances { values[name] = String(allowed(name)) }
+                var values = original.map("values")
+                if !m.mirrored {
+                    let served = served()
+                    guard let config = served.config else { throw Failure("\(served.name) の接続を設定してください") }
+                    values.merge(fields(served, config)) { _, next in next }
+                    for (name, _) in allowances { values[name] = String(allowed(name)) }
+                }
                 values["message"] = sent
-                if !pc.isEmpty {
+                if m.mirrored || !pc.isEmpty {
                     let chat = id
                     values["pcSecret"] = m.pcSecret()
                     watcher = Task { await watch(chat) }
@@ -209,7 +212,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
                 settlePick()
                 usage = next.text("acpUsage")
                 sent = ""
-                if let asked = pending, !asked.flag("confirm") || always.contains(asked.text("name")) || m.base.obj("jobs").flag("auto") { try await settle(true) }
+                if !m.mirrored, let asked = pending, !asked.flag("confirm") || always.contains(asked.text("name")) || m.base.obj("jobs").flag("auto") { try await settle(true) }
                 try await m.load()
             } catch {
                 if error is CancellationError || Task.isCancelled { return }
@@ -256,7 +259,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
         guard running else { return }
         let asked = sent
         let chat = id
-        if !steps.isEmpty {
+        if !steps.isEmpty || m.mirrored {
             m.run { [self] in _ = try await m.send(native("stop", ["id": chat])) }
             return
         }

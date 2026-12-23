@@ -313,7 +313,7 @@ private fun Conversation(m: Mobile, window: Window, talk: Talk, bot: JSONObject,
                 if (talk.fault.isNotEmpty()) Failed(talk.fault) { talk.fault = "" }
                 History(m, window, talk, bot, Modifier.weight(1f))
                 if (bot.optBoolean("main")) Checked(m)
-                Talkbox(m, talk, bot)
+                if (m.edits || talk.running) Talkbox(m, talk, bot)
             }
         }
     }
@@ -543,7 +543,7 @@ private fun Blank(m: Mobile, talk: Talk, bot: JSONObject, modifier: Modifier) = 
         }
     }
     val served = talk.served()
-    if (served.config == null) when (served.kind) {
+    if (!m.mirrored && served.config == null) when (served.kind) {
         "plan" -> if (m.plan.waiting) Btn("ChatGPT で続ける", size = Big.S, tag = "service-setup", busy = true) {} else Plain("ChatGPT で続ける", "log-in", tag = "service-setup") { m.plan.signIn() }
         "api" -> Plain("API キーを設定", "settings", tag = "service-setup") { talk.page = "settings" }
         "local", "custom" -> Plain("サーバーを設定", "server", tag = "service-setup") { talk.page = "settings" }
@@ -606,7 +606,7 @@ private fun Talkbox(m: Mobile, talk: Talk, bot: JSONObject) {
                     else Orb("arrow-up", "送信", C.primary, null, C.primaryText, ready && talk.pending == null && talk.form != null) { talk.send(field.text) }
                 }
             }
-            Pills(m, talk)
+            if (!m.mirrored) Pills(m, talk)
         }
     }
 }

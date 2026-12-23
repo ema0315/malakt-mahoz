@@ -406,7 +406,6 @@ pub enum SubModal {
     PluginSettings,
     AddAccount,
     RemoveAccount,
-    RemovePhone,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -544,7 +543,6 @@ pub struct Inputs {
     pub artifact_title: Entity<InputState>,
     pub artifact_body: Entity<gpui_kit::component::input::EditorState>,
     pub key_name: Entity<InputState>,
-    pub phone_name: Entity<InputState>,
     pub profile_name: Entity<InputState>,
     pub key_limit: Entity<InputState>,
     pub name: Entity<InputState>,
@@ -588,7 +586,6 @@ pub struct MainView {
     pub naming_task: Option<Id>,
     pub person_naming: Option<Id>,
     pub key_naming: Option<Id>,
-    pub phones: crate::phone_access::PhoneSettings,
     pub issued_access_key: Option<malakt_core::access::IssuedKey>,
     pub pending_key_unlock: Option<Id>,
     pub pending_key_rotate: Option<Id>,
@@ -873,7 +870,6 @@ impl MainView {
             }),
             name: input(window, cx, "名前"),
             key_name: input(window, cx, "名前"),
-            phone_name: input(window, cx, "名前"),
             profile_name: input(window, cx, "名前"),
             key_limit: input(window, cx, "12/31 18:00"),
             title: input(window, cx, "タイトル"),
@@ -1040,7 +1036,6 @@ impl MainView {
         on_enter!(quick_add, submit_quick_add);
         on_enter!(name, save_person_name);
         on_enter!(key_name, save_access_key_name);
-        on_enter!(phone_name, save_phone_name);
         on_enter!(key_limit, save_key_limit);
         subs.push(cx.subscribe_in(
             &inputs.key_limit,
@@ -1057,15 +1052,6 @@ impl MainView {
             |this, _, event: &InputEvent, window, cx| {
                 if matches!(event, InputEvent::Blur) && this.key_naming.is_some() {
                     this.save_access_key_name(window, cx);
-                }
-            },
-        ));
-        subs.push(cx.subscribe_in(
-            &inputs.phone_name,
-            window,
-            |this, _, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::Blur) {
-                    this.save_phone_name(window, cx);
                 }
             },
         ));
@@ -1337,7 +1323,6 @@ impl MainView {
             main_bot: None,
             person_naming: None,
             key_naming: None,
-            phones: Default::default(),
             issued_access_key: None,
             key_limits_open: None,
             key_hours_per_day: None,
@@ -2498,7 +2483,6 @@ impl MainView {
         self.save_person_name(window, cx);
         self.save_preset_name(window, cx);
         self.save_access_key_name(window, cx);
-        self.save_phone_name(window, cx);
         self.save_pane_preset_name(window, cx);
         self.keep_picked_texts(window, cx);
         self.leave_task_edits(cx);
@@ -4196,7 +4180,6 @@ impl MainView {
         crate::term::shared(cx).update(cx, |terms, cx| terms.load_profiles(cx));
         self.preset_naming = None;
         self.key_naming = None;
-        self.phones = Default::default();
         self.issued_access_key = None;
         self.key_limits_open = None;
         self.key_hours_per_day = None;
@@ -6693,7 +6676,6 @@ impl MainView {
         self.person_naming = None;
         self.preset_naming = None;
         self.key_naming = None;
-        self.phones = Default::default();
         self.key_limit_editing = None;
         self.modal = Modal::None;
         self.issued_ticket = None;
@@ -6748,7 +6730,6 @@ impl MainView {
             || self.key_naming.take().is_some()
             || self.key_limit_editing.take().is_some()
             || self.close_access_entry()
-            || self.close_phone()
         {
         } else if self.modal == Modal::ArtifactEdit {
             self.close_artifact_edit(cx);
@@ -6790,7 +6771,6 @@ impl MainView {
             || self.key_naming.take().is_some()
             || self.key_limit_editing.take().is_some()
             || self.close_access_entry()
-            || self.close_phone()
         {
         } else if self.modal != Modal::None {
             self.modal = Modal::None;

@@ -193,6 +193,7 @@ mod tests {
         ("downloads_ui.rs", include_str!("downloads_ui.rs")),
         ("date_pick.rs", include_str!("date_pick.rs")),
         ("cell_menu.rs", include_str!("cell_menu.rs")),
+        ("sync_window.rs", include_str!("sync_window.rs")),
         ("pomodoro.rs", include_str!("pomodoro.rs")),
         ("timing_view.rs", include_str!("timing_view.rs")),
         ("keys_help.rs", include_str!("keys_help.rs")),

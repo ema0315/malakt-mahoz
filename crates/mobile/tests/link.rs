@@ -1,9 +1,12 @@
 use malakt_mobile::link::host::{free_port, port_for, Config, Desk, Host, Joining, Line};
-use malakt_mobile::link::{join, Code, Guest, Join, Key, Keys, Said};
+use malakt_mobile::link::knock::{knock, Ear};
+use malakt_mobile::link::{join, join_typed, Code, Guest, Join, Key, Keys, Said};
 use serde_json::{json, Value};
 use std::net::IpAddr;
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
+use std::thread;
 use std::time::{Duration, Instant};
 
 const WAIT: Duration = Duration::from_secs(20);
@@ -112,6 +115,7 @@ impl Pc {
             &self.keys.public,
             self.host.port(),
             &loopback(),
+            &[],
             move |said| {
                 let _ = tx.send(said);
             },
@@ -135,13 +139,11 @@ fn a_phone_reads_the_code_is_allowed_on_the_pc_and_connects() {
     let phone = Keys::generate().unwrap();
     assert!(pc.open(&phone).is_err());
 
-    let code = Code::parse(&pc.host.offer().unwrap().text()).unwrap();
+    let code = Code::parse(&pc.host.offer().unwrap().0.text()).unwrap();
     assert_eq!(code.name, "q7xk2mvp");
     let asking = join(code.clone(), &phone, "w3hn9tzc").unwrap();
     let joining = pc.joining.recv_timeout(WAIT).unwrap();
     assert_eq!(joining.name, "w3hn9tzc");
-    assert_eq!(joining.digits, asking.digits);
-    assert_eq!(joining.digits.len(), 6);
     assert!(pc.open(&phone).is_err());
     pc.know(&phone, "d1");
     joining.answer.send(Some("d1".into())).unwrap();
@@ -164,9 +166,28 @@ fn a_phone_reads_the_code_is_allowed_on_the_pc_and_connects() {
 }
 
 #[test]
+fn letters_typed_on_the_phone_find_the_pc_and_let_in_one_phone() {
+    let pc = pc();
+    let phone = Keys::generate().unwrap();
+    let (_, typed) = pc.host.offer().unwrap();
+    let asking = join_typed(&typed.to_lowercase(), &loopback(), &phone, "w3hn9tzc").unwrap();
+    assert!(asking.code.host == pc.keys.public);
+    assert_eq!(asking.code.port, pc.host.port());
+    assert_eq!(asking.code.name, "q7xk2mvp");
+    let joining = pc.joining.recv_timeout(WAIT).unwrap();
+    assert_eq!(
+        (joining.name.as_str(), joining.key),
+        ("w3hn9tzc", phone.public)
+    );
+    joining.answer.send(Some("d1".into())).unwrap();
+    assert_eq!(asking.wait().unwrap().device, "d1");
+    assert!(join_typed(&typed, &loopback(), &phone, "a").is_err());
+}
+
+#[test]
 fn a_code_lets_in_one_phone_only() {
     let pc = pc();
-    let code = pc.host.offer().unwrap();
+    let code = pc.host.offer().unwrap().0;
     let (first, second) = (Keys::generate().unwrap(), Keys::generate().unwrap());
     let asking = join(code.clone(), &first, "a").unwrap();
     assert!(join(code.clone(), &second, "b")
@@ -176,7 +197,7 @@ fn a_code_lets_in_one_phone_only() {
     joining.answer.send(None).unwrap();
     assert!(asking.wait().is_err());
 
-    let shown = pc.host.offer().unwrap();
+    let shown = pc.host.offer().unwrap().0;
     assert!(join(code, &first, "a").and_then(Join::wait).is_err());
     pc.host.withdraw();
     assert!(join(shown, &first, "a").and_then(Join::wait).is_err());
@@ -186,7 +207,7 @@ fn a_code_lets_in_one_phone_only() {
 #[test]
 fn leaving_the_phone_screen_takes_the_question_back_from_the_pc() {
     let pc = pc();
-    let asking = join(pc.host.offer().unwrap(), &Keys::generate().unwrap(), "a").unwrap();
+    let asking = join(pc.host.offer().unwrap().0, &Keys::generate().unwrap(), "a").unwrap();
     let joining = pc.joining.recv_timeout(WAIT).unwrap();
     drop(asking);
     until("問い合わせの取り下げ", || {
@@ -280,4 +301,26 @@ fn stopping_the_pc_closes_the_door() {
     drop(pc.host);
     assert!(matches!(heard.recv_timeout(WAIT), Ok(Said::Closed)));
     assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
+}
+
+#[test]
+fn a_phone_answers_the_pc_that_chose_it_and_can_listen_again_at_once() {
+    let pc = pc();
+    let here = loopback();
+    let code = pc.host.invite().unwrap();
+    for yes in [false, true] {
+        let ear = Arc::new(Ear::start(&here).unwrap());
+        let waiting = {
+            let ear = ear.clone();
+            thread::spawn(move || ear.wait("").map(|code| code.text()))
+        };
+        let asked = {
+            let (here, code) = (here.clone(), code.clone());
+            thread::spawn(move || knock(&here, &code, &AtomicBool::new(false)).unwrap())
+        };
+        assert_eq!(waiting.join().unwrap(), Some(code.text()));
+        ear.answer(yes).unwrap();
+        assert_eq!(asked.join().unwrap(), Some(yes));
+        ear.stop();
+    }
 }

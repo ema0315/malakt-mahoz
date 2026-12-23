@@ -1,17 +1,21 @@
+mod near;
 mod screen;
+mod talk;
 mod tool;
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::net::IpAddr;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use gpui_kit::*;
 use malakt_core::phones::Phone;
 use malakt_mobile::link::host::{free_port, port_for, Config, Desk, Host, Joining, Line, OFFER};
-use malakt_mobile::link::{key_text, Key, Keys};
+use malakt_mobile::link::knock::knock;
+use malakt_mobile::link::serve::{self, Serve};
+use malakt_mobile::link::{key_text, tailnet, Key, Keys};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
@@ -19,20 +23,27 @@ use crate::db::{self, Db};
 use crate::term;
 use screen::Screen;
 
+pub use near::{Near, Peers};
+
 pub const KEY: &str = "remote";
 const ON: &str = "phones.on";
+const OUTSIDE: &str = "phones.outside";
 const PORT: &str = "phones.port";
 const SLOT: &str = "phones.key";
 const SECRET_WHAT: &str = "スマホの接続の鍵";
-const LOCKED: &str = "PC がロック中です";
+const VIEW_ONLY: &str = "このスマホは閲覧のみです";
+const PHONE_LOCK: &str = "スマホのアプリのロックをオンにする必要があります";
+const NOT_OUTSIDE: &str = "PC の「Tailscale で接続」がオフです";
 pub(crate) const CLOSED: &str = "このターミナルは閉じられました";
 const TELL: Duration = Duration::from_millis(200);
 
-pub type Find = Arc<dyn Fn() -> Vec<IpAddr> + Send + Sync>;
+pub type Find = Arc<dyn Fn(bool) -> Vec<IpAddr> + Send + Sync>;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Door {
     pub on: bool,
+    pub outside: bool,
+    pub needs_lock: bool,
     pub busy: bool,
     pub error: Option<String>,
     pub blocked: Option<String>,
@@ -41,20 +52,57 @@ pub struct Door {
     pub online: Vec<String>,
     pub code: Option<String>,
     pub until: Option<i64>,
-    pub joining: Option<(String, String)>,
+    pub edit: bool,
+    pub typed: Option<String>,
+    pub joining: Option<(String, u64)>,
+    pub near: Vec<Near>,
+    pub asking: Option<String>,
+}
+
+impl Default for Door {
+    fn default() -> Self {
+        Self {
+            on: false,
+            outside: false,
+            needs_lock: false,
+            busy: false,
+            error: None,
+            blocked: None,
+            addresses: Vec::new(),
+            port: None,
+            online: Vec::new(),
+            code: None,
+            typed: None,
+            until: None,
+            edit: true,
+            joining: None,
+            near: Vec::new(),
+            asking: None,
+        }
+    }
+}
+
+impl Door {
+    pub fn on_lan(&self) -> bool {
+        let near = |at: &String| at.parse().is_ok_and(|ip| !tailnet(ip));
+        self.addresses.iter().any(near)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Cmd {
     Turn { on: bool },
+    Outside { on: bool },
     Offer,
     Withdraw,
-    Allow { digits: String },
+    Edit { on: bool },
+    Allow { asked: u64 },
     Deny,
     Look,
-    Rename { id: String, name: String },
-    WhileLocked { id: String, on: bool },
+    Nearby,
+    Ask { id: String },
+    CanEdit { id: String, on: bool },
     Remove { id: String },
 }
 
@@ -64,6 +112,9 @@ enum Note {
     Asked(Line, Value),
     Closed(Line),
     Changed,
+    Wrote,
+    Near(Result<Vec<Near>, String>),
+    Answered(Key, Result<Option<bool>, String>),
 }
 
 type Known = Arc<Mutex<Vec<Phone>>>;
@@ -121,13 +172,20 @@ pub struct Remote {
     known: Known,
     host: Option<Host>,
     turn: u64,
-    join: Option<Joining>,
+    join: Option<(u64, Joining)>,
     offered: u64,
     shown: Option<Key>,
+    invited: Option<(Key, Arc<AtomicBool>)>,
     lines: HashMap<u64, Line>,
-    refused: HashSet<u64>,
+    met: HashSet<u64>,
+    wide: Arc<AtomicBool>,
+    offers: bool,
     screens: HashMap<(u64, u64), Screen>,
     jobs: tool::Jobs,
+    desks: HashMap<String, Serve>,
+    talks: Vec<talk::Talking>,
+    version: (i64, u64),
+    profile: Value,
     told: Option<Vec<Value>>,
     telling: bool,
     locked: bool,
@@ -160,10 +218,16 @@ pub fn shared(cx: &App) -> Entity<Remote> {
 
 pub fn start_at_launch(cx: &mut App) {
     shared(cx).update(cx, |remote, cx| {
-        let on = remote.db.read(cx).store.setting(ON);
-        match on {
-            Ok(on) if on.as_deref() == Some("1") => remote.open(cx),
-            Ok(_) => {}
+        match remote.db.read(cx).store.setting(OUTSIDE) {
+            Ok(outside) => {
+                remote.door.outside = outside.is_some();
+                remote.wide.store(outside.is_some(), Ordering::SeqCst);
+            }
+            Err(e) => remote.fail(format!("デバイス間同期の設定を読めませんでした: {e}"), cx),
+        }
+        match remote.wants_open(cx) {
+            Ok(true) => remote.open(cx),
+            Ok(false) => {}
             Err(e) => remote.fail(format!("スマホの接続の設定を読めませんでした: {e}"), cx),
         }
     });
@@ -172,6 +236,13 @@ pub fn start_at_launch(cx: &mut App) {
 pub fn stop(cx: &mut App) {
     if let Some(remote) = cx.try_global::<SharedRemote>() {
         remote.0.clone().update(cx, |remote, cx| remote.shut(cx));
+    }
+}
+
+pub(crate) fn profile_changed(cx: &mut App) {
+    if let Some(remote) = cx.try_global::<SharedRemote>() {
+        let remote = remote.0.clone();
+        cx.defer(move |cx| remote.update(cx, |remote, cx| remote.changed(cx)));
     }
 }
 
@@ -194,10 +265,17 @@ impl Remote {
             join: None,
             offered: 0,
             shown: None,
+            invited: None,
             lines: HashMap::new(),
-            refused: HashSet::new(),
+            met: HashSet::new(),
+            wide: Arc::default(),
+            offers: false,
             screens: HashMap::new(),
             jobs: Default::default(),
+            desks: HashMap::new(),
+            talks: Vec::new(),
+            version: (0, 0),
+            profile: Value::Null,
             told: None,
             telling: false,
             locked: db::locked(cx),
@@ -211,6 +289,7 @@ impl Remote {
         cx.observe(&db, |this, _, cx| {
             this.reload(cx);
             this.lock_changed(cx);
+            this.changed(cx);
         })
         .detach();
         cx.observe(&term::shared(cx), |this, _, cx| this.tell_later(cx))
@@ -238,6 +317,10 @@ impl Remote {
         cx.notify();
     }
 
+    pub fn has_outside(&self) -> bool {
+        (self.find)(true).into_iter().any(tailnet)
+    }
+
     pub fn phones(&self, cx: &App) -> Vec<Phone> {
         self.db.read(cx).store.phones().unwrap_or_default()
     }
@@ -255,9 +338,21 @@ impl Remote {
             .filter(|old| !phones.iter().any(|new| new.id == old.id))
             .map(|old| old.id.clone())
             .collect();
+        let access: Vec<(String, bool)> = held(&self.known)
+            .iter()
+            .filter_map(|old| {
+                let new = phones.iter().find(|new| new.id == old.id)?;
+                (new.can_edit != old.can_edit).then(|| (new.id.clone(), new.can_edit))
+            })
+            .collect();
         *held(&self.known) = phones;
+        for (id, edit) in access {
+            self.access_changed(&id, edit);
+            self.tell_later(cx);
+        }
         for id in gone {
             self.jobs.forget_device(&id);
+            self.desks.remove(&id);
             if let Some(host) = &self.host {
                 host.cut(&id);
             }
@@ -293,6 +388,9 @@ impl Remote {
         if self.asks_owner(cx, || Cmd::Turn { on }) {
             return;
         }
+        if db::locked(cx) {
+            return;
+        }
         let value = on.then_some("1");
         if !self.write("設定を保存でき", |s| s.set_setting(ON, value), cx) {
             return;
@@ -302,6 +400,109 @@ impl Remote {
         } else {
             self.shut(cx);
         }
+    }
+
+    fn wants_open(&self, cx: &App) -> malakt_core::Result<bool> {
+        Ok(self.db.read(cx).store.setting(ON)?.as_deref() == Some("1"))
+    }
+
+    pub fn set_outside(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.asks_owner(cx, || Cmd::Outside { on }) {
+            return;
+        }
+        if db::locked(cx) {
+            return;
+        }
+        let value = on.then_some("1");
+        if self.write("設定を保存でき", |s| s.set_setting(OUTSIDE, value), cx) {
+            self.door.outside = on;
+            self.wide.store(on, Ordering::SeqCst);
+            for line in self.lines.values().filter(|line| !self.reaches(line)) {
+                line.close();
+            }
+            if let Some(host) = &self.host {
+                host.look();
+            }
+            self.call_off();
+            self.nearby(cx);
+        }
+    }
+
+    pub fn nearby(&mut self, cx: &mut Context<Self>) {
+        if self.asks_owner(cx, || Cmd::Nearby) {
+            return;
+        }
+        if !self.door.outside || db::locked(cx) {
+            self.door.near.clear();
+            cx.notify();
+            return;
+        }
+        let status = cx.try_global::<Peers>().map(|peers| peers.0.clone());
+        let notes = self.notes.clone();
+        std::thread::spawn(move || {
+            let status = status.map_or_else(near::status, |status| status());
+            let _ = notes.send_blocking(Note::Near(status.map(|s| near::own_phones(&s))));
+        });
+    }
+
+    pub fn ask(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.asks_owner(cx, || Cmd::Ask { id: id.to_owned() }) {
+            return;
+        }
+        if db::locked(cx) || !self.door.outside {
+            return;
+        }
+        let near = self.door.near.iter().find(|near| near.id == id).cloned();
+        let Some((near, host)) = near.zip(self.host.as_ref()) else {
+            return;
+        };
+        let code = match host.invite() {
+            Ok(code) => code,
+            Err(e) => return self.fail(e.to_string(), cx),
+        };
+        self.offers = false;
+        self.deny_join();
+        self.drop_code();
+        let gone = Arc::new(AtomicBool::new(false));
+        self.invited = Some((code.once, gone.clone()));
+        self.door.asking = Some(near.name);
+        self.door.error = None;
+        let notes = self.notes.clone();
+        std::thread::spawn(move || {
+            let answer = knock(&near.addresses, &code, &gone).map_err(|e| e.to_string());
+            let _ = notes.send_blocking(Note::Answered(code.once, answer));
+        });
+        cx.notify();
+    }
+
+    fn call_off(&mut self) {
+        self.door.asking = None;
+        if let Some((_, gone)) = self.invited.take() {
+            gone.store(true, Ordering::SeqCst);
+        }
+    }
+
+    fn answered(
+        &mut self,
+        once: Key,
+        answer: Result<Option<bool>, String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.invited.as_ref().is_none_or(|(at, _)| *at != once) || answer == Ok(Some(true)) {
+            return;
+        }
+        self.call_off();
+        if let Some(host) = &self.host {
+            host.withdraw();
+        }
+        self.fail(
+            match answer {
+                Err(why) => why,
+                Ok(Some(_)) => "相手の端末で「いいえ」が選ばれました".into(),
+                Ok(None) => "相手の端末から返事がありませんでした".into(),
+            },
+            cx,
+        );
     }
 
     fn slot(&mut self, cx: &mut Context<Self>) -> malakt_core::Result<String> {
@@ -317,6 +518,11 @@ impl Remote {
 
     fn open(&mut self, cx: &mut Context<Self>) {
         self.door.on = true;
+        self.door.needs_lock = !db::lock_enabled(cx);
+        if self.door.needs_lock {
+            cx.notify();
+            return;
+        }
         if self.host.is_some() || self.door.busy {
             cx.notify();
             return;
@@ -343,11 +549,12 @@ impl Remote {
             known: self.known.clone(),
             notes: self.notes.clone(),
         });
-        let find = self.find.clone();
+        let (find, wide) = (self.find.clone(), self.wide.clone());
+        let find = move || find(wide.load(Ordering::SeqCst));
         term::shared(cx).update(cx, |terms, cx| terms.load_profiles(cx));
         let (tx, rx) = async_channel::bounded(1);
         std::thread::spawn(move || {
-            let opened = open_host(&*keys, &slot, (port, fixed), &find, desk);
+            let opened = open_host(&*keys, &slot, (port, fixed), find, desk);
             let _ = tx.send_blocking(opened);
         });
         cx.spawn(async move |this, cx| {
@@ -383,13 +590,19 @@ impl Remote {
     fn shut(&mut self, cx: &mut Context<Self>) {
         self.turn += 1;
         self.deny_join();
+        self.call_off();
         self.screens.clear();
         self.jobs.stop_all();
+        self.desks.clear();
+        self.talks.clear();
         self.lines.clear();
-        self.refused.clear();
+        self.met.clear();
         self.host = None;
         self.shown = None;
-        self.door = Door::default();
+        self.door = Door {
+            outside: self.door.outside,
+            ..Door::default()
+        };
         cx.notify();
     }
 
@@ -401,15 +614,29 @@ impl Remote {
         online.sort_unstable();
         online.dedup();
         self.door.online = online;
-        self.door.addresses = host.addresses().iter().map(ToString::to_string).collect();
+        let addresses: Vec<String> = host.addresses().iter().map(ToString::to_string).collect();
+        if self.door.addresses != addresses {
+            self.door.addresses = addresses;
+            for line in self
+                .lines
+                .values()
+                .filter(|line| self.met.contains(&line.id))
+            {
+                line.say(&json!({"event": "addresses", "addresses": self.door.addresses}));
+            }
+        }
         self.door.port = Some(host.port());
         self.door.blocked = host.trouble();
+        let worn = host.worn();
         if self
             .join
             .as_ref()
-            .is_some_and(|join| join.gone.load(Ordering::SeqCst))
+            .is_some_and(|(_, join)| join.gone.load(Ordering::SeqCst))
         {
             self.deny_join();
+        }
+        if worn || self.offers {
+            self.offer(cx);
         }
         cx.notify();
     }
@@ -427,12 +654,23 @@ impl Remote {
         if self.asks_owner(cx, || Cmd::Offer) {
             return;
         }
+        if db::locked(cx) {
+            return;
+        }
         self.deny_join();
+        self.call_off();
         let Some(host) = &self.host else {
+            self.offers = self.door.busy || self.door.needs_lock;
             return;
         };
+        if !host.addresses().iter().any(|ip| !tailnet(*ip)) {
+            self.offers = true;
+            return;
+        }
+        self.offers = false;
         match host.offer() {
-            Ok(code) => {
+            Ok((code, typed)) => {
+                self.door.typed = Some(typed);
                 self.shown = Some(code.once);
                 self.door.code = Some(code.text());
                 self.door.until = Some(malakt_core::now_ms() + OFFER.as_millis() as i64);
@@ -458,10 +696,12 @@ impl Remote {
         if self.asks_owner(cx, || Cmd::Withdraw) {
             return;
         }
+        self.offers = false;
         if let Some(host) = &self.host {
             host.withdraw();
         }
         self.deny_join();
+        self.call_off();
         self.drop_code();
         cx.notify();
     }
@@ -469,12 +709,13 @@ impl Remote {
     fn drop_code(&mut self) -> bool {
         self.shown = None;
         self.door.until = None;
+        self.door.typed = None;
         self.door.code.take().is_some()
     }
 
     fn deny_join(&mut self) {
         self.door.joining = None;
-        if let Some(join) = self.join.take() {
+        if let Some((_, join)) = self.join.take() {
             let _ = join.answer.try_send(None);
         }
     }
@@ -487,25 +728,35 @@ impl Remote {
         cx.notify();
     }
 
-    pub fn allow(&mut self, digits: &str, cx: &mut Context<Self>) {
-        if self.asks_owner(cx, || Cmd::Allow {
-            digits: digits.to_owned(),
-        }) {
+    pub fn set_edit(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.asks_owner(cx, || Cmd::Edit { on }) {
             return;
         }
         if db::locked(cx) {
             return;
         }
-        let Some(join) = self.join.take_if(|join| join.digits == digits) else {
+        self.door.edit = on;
+        cx.notify();
+    }
+
+    pub fn allow(&mut self, asked: u64, cx: &mut Context<Self>) {
+        if self.asks_owner(cx, || Cmd::Allow { asked }) {
+            return;
+        }
+        if db::locked(cx) {
+            return;
+        }
+        let Some((_, join)) = self.join.take_if(|(at, _)| *at == asked) else {
             return;
         };
         self.door.joining = None;
         let (name, key) = (join.name.clone(), key_text(&join.key));
+        let edit = self.door.edit;
         let mut id = None;
         self.write(
             "スマホを登録でき",
             |s| {
-                id = Some(s.add_phone(&name, &key)?.id);
+                id = Some(s.add_phone(&name, &key, edit)?.id);
                 Ok(())
             },
             cx,
@@ -514,96 +765,154 @@ impl Remote {
         cx.notify();
     }
 
-    pub fn rename(&mut self, id: &str, name: &str, cx: &mut Context<Self>) {
-        if self.asks_owner(cx, || Cmd::Rename {
-            id: id.to_owned(),
-            name: name.to_owned(),
-        }) {
-            return;
-        }
-        self.write("名前を保存でき", |s| s.rename_phone(id, name), cx);
-    }
-
-    pub fn while_locked(&mut self, id: &str, on: bool, cx: &mut Context<Self>) {
-        if self.asks_owner(cx, || Cmd::WhileLocked {
+    pub fn can_edit(&mut self, id: &str, on: bool, cx: &mut Context<Self>) {
+        if self.asks_owner(cx, || Cmd::CanEdit {
             id: id.to_owned(),
             on,
         }) {
             return;
         }
-        self.write("設定を保存でき", |s| s.set_phone_while_locked(id, on), cx);
+        if db::locked(cx) {
+            return;
+        }
+        self.write("設定を保存でき", |s| s.set_phone_can_edit(id, on), cx);
+    }
+
+    fn reaches(&self, line: &Line) -> bool {
+        self.door.outside || !tailnet(line.from)
+    }
+
+    fn access_changed(&mut self, device: &str, edit: bool) {
+        if !edit {
+            self.jobs.forget_device(device);
+        }
+        for line in self.lines.values().filter(|line| line.device == device) {
+            line.say(&json!({"event": "access", "edit": edit}));
+            if !edit {
+                self.screens.retain(|(at, _), _| *at != line.id);
+                line.say(&json!({"event": "terminals", "terminals": []}));
+            }
+        }
+        self.told = None;
+    }
+
+    fn edits(&self, line: &Line) -> bool {
+        held(&self.known)
+            .iter()
+            .any(|phone| phone.id == line.device && phone.can_edit)
+    }
+
+    pub(crate) fn changed(&mut self, cx: &mut Context<Self>) {
+        let store = &self.db.read(cx).store;
+        let version = (
+            store.data_version().unwrap_or_default(),
+            store.total_changes(),
+        );
+        let changed = self.version != version;
+        self.version = version;
+        if changed {
+            self.tell_all(&json!({"event": "changed"}));
+        }
+        let profile = shown_profile(cx);
+        if self.profile != profile {
+            self.tell_all(&json!({"event": "profile", "profile": profile}));
+            self.profile = profile;
+        }
+    }
+
+    fn tell_all(&self, event: &Value) {
+        for line in self
+            .lines
+            .values()
+            .filter(|line| self.met.contains(&line.id))
+        {
+            line.say(event);
+        }
+    }
+
+    fn at_desk(&mut self, line: Line, ask: Value, cx: &mut Context<Self>) {
+        let edit = self.edits(&line);
+        if !self.desks.contains_key(&line.device) {
+            let path = self.db.read(cx).store.path().map(ToOwned::to_owned);
+            let Some(path) = path else {
+                line.answer(&ask, Err("PC のデータベースを開けません".into()));
+                return;
+            };
+            let notes = self.notes.clone();
+            let desk = Serve::open(path, move || notes.send_blocking(Note::Wrote).is_ok());
+            self.desks.insert(line.device.clone(), desk);
+        }
+        if let Some(desk) = self.desks.get(&line.device) {
+            desk.ask(line, ask, edit);
+        }
     }
 
     pub fn remove(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.asks_owner(cx, || Cmd::Remove { id: id.to_owned() }) {
             return;
         }
+        if db::locked(cx) {
+            return;
+        }
         self.write("スマホの登録を取り消せ", |s| s.remove_phone(id), cx);
     }
 
-    fn may(&self, line: &Line) -> bool {
-        held(&self.known)
-            .iter()
-            .find(|phone| phone.id == line.device)
-            .is_some_and(|phone| !self.locked || phone.while_locked)
-    }
-
-    fn refuse_jobs(&mut self) {
-        let open: HashSet<String> = held(&self.known)
-            .iter()
-            .filter(|phone| !self.locked || phone.while_locked)
-            .map(|phone| phone.id.clone())
-            .collect();
-        self.jobs.refuse(|device| !open.contains(device), LOCKED);
+    fn lock_turned(&mut self, cx: &mut Context<Self>) {
+        let needs_lock = !db::lock_enabled(cx);
+        if !self.door.on || self.door.needs_lock == needs_lock {
+            return;
+        }
+        if needs_lock {
+            self.shut(cx);
+            self.door.on = true;
+            self.door.needs_lock = true;
+            cx.notify();
+        } else {
+            self.open(cx);
+        }
     }
 
     fn lock_changed(&mut self, cx: &mut Context<Self>) {
+        self.lock_turned(cx);
         let was = std::mem::replace(&mut self.locked, db::locked(cx));
         if self.locked && !was {
             self.withdraw(cx);
         }
-        self.refuse_jobs();
-        let refused: HashSet<u64> = self
-            .lines
-            .values()
-            .filter(|line| !self.may(line))
-            .map(|line| line.id)
-            .collect();
-        if refused == self.refused {
-            return;
-        }
-        self.screens.retain(|(line, _), _| !refused.contains(line));
-        let rows = self.rows(cx);
-        for (id, line) in &self.lines {
-            match (self.refused.contains(id), refused.contains(id)) {
-                (false, true) => line.say(&json!({"event": "locked", "locked": true})),
-                (true, false) => {
-                    line.say(&json!({"event": "terminals", "terminals": rows}));
-                    line.say(&json!({"event": "locked", "locked": false}));
-                }
-                _ => {}
-            }
-        }
-        self.refused = refused;
-        self.told = None;
     }
 
     fn hear(&mut self, note: Note, cx: &mut Context<Self>) {
         match note {
+            Note::Joining(join)
+                if self
+                    .invited
+                    .as_ref()
+                    .is_some_and(|(once, _)| *once == join.once) =>
+            {
+                self.call_off();
+                self.offered += 1;
+                self.join = Some((self.offered, join));
+                self.allow(self.offered, cx);
+            }
+            Note::Near(near) => {
+                match near {
+                    Ok(near) => self.door.near = near,
+                    Err(e) => return self.fail(e, cx),
+                }
+                cx.notify();
+            }
+            Note::Answered(once, answer) => self.answered(once, answer, cx),
             Note::Joining(join) if self.shown != Some(join.once) => {
                 let _ = join.answer.try_send(None);
             }
             Note::Joining(join) => {
                 self.drop_code();
-                self.door.joining = Some((join.name.clone(), join.digits.clone()));
-                self.join = Some(join);
+                self.offered += 1;
+                self.door.joining = Some((join.name.clone(), self.offered));
+                self.join = Some((self.offered, join));
                 cx.notify();
             }
             Note::Opened(line) => {
                 let device = line.device.clone();
-                if !self.may(&line) {
-                    self.refused.insert(line.id);
-                }
                 self.lines.insert(line.id, line);
                 self.write(
                     "使った日時を保存でき",
@@ -614,11 +923,17 @@ impl Remote {
             }
             Note::Closed(line) => {
                 self.lines.remove(&line.id);
-                self.refused.remove(&line.id);
+                self.met.remove(&line.id);
                 self.screens.retain(|(at, _), _| *at != line.id);
+                self.leave_talks(line.id, cx);
                 self.look_again(cx);
             }
             Note::Changed => self.look_again(cx),
+            Note::Wrote => self.db.update(cx, |db, cx| {
+                if db.changed_outside() {
+                    cx.notify();
+                }
+            }),
             Note::Asked(line, ask) => self.asked(line, ask, cx),
         }
     }
@@ -630,6 +945,15 @@ impl Remote {
         let what = ask["do"].as_str().unwrap_or_default();
         match what {
             "hello" => {
+                if ask["lock"] != true {
+                    line.answer(&ask, Err(PHONE_LOCK.into()));
+                    return;
+                }
+                if !self.reaches(&line) {
+                    line.answer(&ask, Err(NOT_OUTSIDE.into()));
+                    return;
+                }
+                self.met.insert(line.id);
                 self.jobs.met(&line.device, ask["app"].as_str());
                 let answer = self.hello(&line, cx);
                 line.answer(&ask, Ok(answer));
@@ -642,8 +966,13 @@ impl Remote {
                 self.took(&line, &ask);
                 line.answer(&ask, Ok(Value::Null));
             }
-            "tool" if ask["again"] == true => self.tool(&line, ask, cx),
-            _ if !self.may(&line) => line.answer(&ask, Err(LOCKED.into())),
+            _ if !self.met.contains(&line.id) => line.answer(&ask, Err(PHONE_LOCK.into())),
+            _ if serve::takes(what) => self.at_desk(line, ask, cx),
+            _ if !self.edits(&line) => line.answer(&ask, Err(VIEW_ONLY.into())),
+            _ if talk::takes(what) => {
+                let answer = self.talk(&line, what, &ask, cx);
+                line.answer(&ask, answer);
+            }
             "tool" => self.tool(&line, ask, cx),
             _ => {
                 let answer = self.terminal(&line, what, &ask, cx);
@@ -663,10 +992,15 @@ impl Remote {
     fn hello(&mut self, line: &Line, cx: &mut Context<Self>) -> Value {
         let terms = term::shared(cx);
         let mut answer = terms.read(cx).phone_shells();
-        let locked = !self.may(line);
-        answer["locked"] = json!(locked);
         answer["name"] = json!(pc_name());
-        if !locked {
+        let edit = self.edits(line);
+        answer["edit"] = json!(edit);
+        answer["addresses"] = json!(self.door.addresses);
+        self.profile = shown_profile(cx);
+        answer["profile"] = self.profile.clone();
+        if !edit {
+            answer["terminals"] = json!([]);
+        } else {
             answer["terminals"] = json!(self.rows(cx));
         }
         self.told = None;
@@ -818,11 +1152,31 @@ impl Remote {
         if self.told.as_ref() == Some(&rows) {
             return;
         }
-        for line in self.lines.values().filter(|line| self.may(line)) {
+        for line in self
+            .lines
+            .values()
+            .filter(|line| self.met.contains(&line.id) && self.edits(line))
+        {
             line.say(&json!({"event": "terminals", "terminals": rows}));
         }
         self.told = Some(rows);
     }
+}
+
+fn shown_profile(cx: &App) -> Value {
+    let Some(profiles) = cx.try_global::<crate::profiles::Profiles>() else {
+        return Value::Null;
+    };
+    let profile = &profiles.profile;
+    let icon = profile
+        .icon
+        .as_deref()
+        .unwrap_or(crate::profiles::DEFAULT_ICON);
+    json!({
+        "name": profile.label(),
+        "icon": icon,
+        "tint": profile.color.as_deref().and_then(malakt_core::palette::tint),
+    })
 }
 
 fn launch() -> u64 {
@@ -842,7 +1196,7 @@ fn open_host(
     store: &dyn malakt_ai::keys::KeyStore,
     slot: &str,
     (port, fixed): (Option<u16>, bool),
-    find: &Find,
+    find: impl Fn() -> Vec<IpAddr> + Send + Sync + 'static,
     desk: Arc<Front>,
 ) -> Result<Host, String> {
     let entry = format!("phone-link-{slot}");
@@ -856,16 +1210,15 @@ fn open_host(
     };
     let port = port
         .filter(|_| fixed)
-        .or_else(|| free_port(port.unwrap_or_else(|| port_for(slot)), || find()))
+        .or_else(|| free_port(port.unwrap_or_else(|| port_for(slot)), &find))
         .ok_or("スマホの接続に使えるポートがありません")?;
-    let find = find.clone();
     Host::start(
         Config {
             keys,
             name: pc_name(),
             port,
         },
-        move || find(),
+        find,
         desk,
     )
     .map_err(|e| format!("スマホの接続を始められませんでした: {e}"))
@@ -894,13 +1247,16 @@ impl crate::ipc::Shared for Remote {
     fn run(&mut self, cmd: Cmd, cx: &mut Context<Self>) {
         match cmd {
             Cmd::Turn { on } => self.turn(on, cx),
+            Cmd::Outside { on } => self.set_outside(on, cx),
             Cmd::Offer => self.offer(cx),
             Cmd::Withdraw => self.withdraw(cx),
-            Cmd::Allow { digits } => self.allow(&digits, cx),
+            Cmd::Edit { on } => self.set_edit(on, cx),
+            Cmd::Allow { asked } => self.allow(asked, cx),
             Cmd::Deny => self.deny(cx),
             Cmd::Look => self.look(cx),
-            Cmd::Rename { id, name } => self.rename(&id, &name, cx),
-            Cmd::WhileLocked { id, on } => self.while_locked(&id, on, cx),
+            Cmd::Nearby => self.nearby(cx),
+            Cmd::Ask { id } => self.ask(&id, cx),
+            Cmd::CanEdit { id, on } => self.can_edit(&id, on, cx),
             Cmd::Remove { id } => self.remove(&id, cx),
         }
     }

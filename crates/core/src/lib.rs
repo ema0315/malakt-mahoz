@@ -58,6 +58,7 @@ pub mod rules;
 pub mod schedule;
 mod schema;
 pub mod search;
+pub mod snapshot;
 pub mod store;
 pub mod tasklink;
 pub mod text;

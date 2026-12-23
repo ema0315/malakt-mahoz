@@ -51,6 +51,8 @@ private let earlierKeys: [String: String] = [
     @Published private(set) var stamp = 0
     @Published private(set) var shell = Record()
     @Published private(set) var base = Record()
+    @Published private(set) var far = Record()
+    private var following: Task<Void, Never>?
     var talks: [String: Talk] = [:]
     private var away: [String: [String: Talk]] = [:]
     @Published var arranging: [String: String] = [:]
@@ -81,7 +83,7 @@ private let earlierKeys: [String: String] = [
         profile = current
         hasAlerts = prefs.bool(forKey: "alerts.\(current)")
         lockEnabled = prefs.bool(forKey: "lock.\(current)")
-        locked = prefs.bool(forKey: "lock.\(current)")
+        locked = prefs.bool(forKey: "lock.\(current)") || Mobile.mirrors(current)
         wanted = prefs.string(forKey: "service.\(current)") ?? ""
         shortcuts = Mobile.keysKept(prefs.dictionary(forKey: "shortcuts") as? [String: String] ?? [:])
         connections.changed = { [weak self] in self?.objectWillChange.send() }
@@ -112,8 +114,36 @@ private let earlierKeys: [String: String] = [
 
     private func open() {
         do { try drafts.load(profile) } catch { fail("書きかけの文を開けませんでした") }
+        guard !mirrored else { return follow() }
         refresh()
         movePhoto()
+    }
+
+    private func follow() {
+        following?.cancel()
+        far = [:]
+        guard mirrored, !locked, !worker else { return }
+        let target = profile
+        following = Task { [weak self] in
+            var seen = 0
+            var shown = ""
+            while !Task.isCancelled {
+                guard let self, target == self.profile, !self.locked else { return }
+                do {
+                    var news = try await self.hear(distant("wait", ["after": seen]))
+                    if news.text("state") == "closed" { news = try await self.send(distant("open", ["secret": self.pcSecret(), "lock": true]), target) }
+                    guard !Task.isCancelled, target == self.profile, !self.locked else { return }
+                    seen = news.int("revision")
+                    if line(news) != line(self.far) { self.far = news }
+                    if !news.text("name").isEmpty, news.text("name") != self.profiles[target] { self.nameProfile(target, news.text("name")) }
+                    let next = "\(news.int("changes")).\(news.flag("open"))"
+                    if next != shown, news.flag("open") || news.int("at") > 0 {
+                        try await self.load()
+                        shown = next
+                    }
+                } catch { try? await Task.sleep(nanoseconds: 2_000_000_000) }
+            }
+        }
     }
 
     func fail(_ text: String) { if !worker { layers.say(text, danger: true) } }
@@ -282,6 +312,10 @@ private let earlierKeys: [String: String] = [
             lockEnabled = enable
             BackgroundWork.schedule()
         }
+        if mirrored && !lockEnabled {
+            run { [self] in _ = try await send(distant("open", ["secret": "", "lock": false])) }
+            return lock()
+        }
         let closed = locked
         locked = false
         layers.unveil()
@@ -308,6 +342,7 @@ private let earlierKeys: [String: String] = [
         windows.forEach { $0.terminal.stopPrograms() }
         keep()
         timer?.cancel()
+        following?.cancel()
         layers.veil()
         stage?.rootViewController?.presentedViewController?.dismiss(animated: false)
         locked = true
@@ -342,7 +377,7 @@ private let earlierKeys: [String: String] = [
     private func runJobs(_ manual: Bool, _ localOnly: Bool) async -> Bool {
         var success = true
         let target = profile
-        guard let jobs = base.maybe("jobs") else { return false }
+        guard !mirrored, let jobs = base.maybe("jobs") else { return false }
         for (command, minutes) in [("tick", 1), ("daily", 1), ("routine", 1), ("watch", jobs.int("interval", 15)), ("release", 1440)] {
             if Task.isCancelled || locked || target != profile || !sync.phase.isEmpty { return false }
             if worker && !BackgroundWork.allowed(target) { return false }
@@ -531,6 +566,12 @@ private let earlierKeys: [String: String] = [
         prefs.set(profiles, forKey: "profiles")
     }
 
+    func forgetProfile(_ key: String) {
+        profiles[key] = nil
+        prefs.set(profiles, forKey: "profiles")
+        prefs.removeObject(forKey: "lock.\(key)")
+    }
+
     var orderedProfiles: [String] {
         profiles.keys.sorted { a, b in
             if a == "data" || b == "data" { return a == "data" && b != "data" }
@@ -542,7 +583,8 @@ private let earlierKeys: [String: String] = [
         run { [self] in try await change(key, name ?? profiles[key] ?? "") }
     }
 
-    func change(_ key: String, _ name: String) async throws {
+    func change(_ key: String, _ name: String, proven: Bool = false) async throws {
+        if proven { try await reach(key) }
         _ = try await call(screen("base"), key)
         keep()
         nameProfile(key, name)
@@ -556,12 +598,14 @@ private let earlierKeys: [String: String] = [
         github.cancel()
         Rust.stopHttp()
         away[profile] = talks.filter { $0.value.running }
+        following?.cancel()
+        far = [:]
         profile = key
         Look.path = path
         Art.forget()
         Pictures.forget()
         lockEnabled = prefs.bool(forKey: "lock.\(key)")
-        locked = lockEnabled
+        locked = (lockEnabled || mirrored) && !proven
         awake = !locked
         hasAlerts = prefs.bool(forKey: "alerts.\(key)")
         talks = (away.removeValue(forKey: key) ?? [:]).filter { $0.value.held }
@@ -578,7 +622,7 @@ private let earlierKeys: [String: String] = [
         if !locked {
             try drafts.load(key)
             try await load()
-            movePhoto()
+            if mirrored { follow() } else { movePhoto() }
         }
         resetTimer()
     }

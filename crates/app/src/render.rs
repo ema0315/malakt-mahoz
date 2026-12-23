@@ -7944,7 +7944,6 @@ impl MainView {
                     || this.preset_naming.is_some()
                     || this.pane_preset_naming.is_some()
                     || this.key_naming.is_some()
-                    || this.phones.naming.is_some()
                     || this.key_limit_editing.is_some();
             }))
             .on_click(cx.listener(|this, _, window, cx| this.dismiss_outside(window, cx)))
@@ -8587,7 +8586,6 @@ impl MainView {
                     );
                 ("ブラウザのデータを消す", px(440.), body)
             }
-            Some(SubModal::RemovePhone) => ("登録を取り消す", px(440.), self.phone_removal(cx)),
             Some(SubModal::RemoveAccount) => {
                 let (title, question) = self.caldav_settings.read(cx).remove_question();
                 let body = col()
@@ -9213,7 +9211,7 @@ impl MainView {
             Setting::new(
                 Section::Remote,
                 SettingKey::PhoneAccess,
-                "スマホからの接続",
+                "デバイス間同期",
                 None,
                 list(&[
                     "リモート",
@@ -9446,7 +9444,7 @@ impl MainView {
             }
             SettingKey::PhoneAccess => {
                 return edge(div().py_3())
-                    .child(self.phone_editor(cx))
+                    .child(self.sync_entry(cx))
                     .into_any_element();
             }
             SettingKey::McpKeys => {

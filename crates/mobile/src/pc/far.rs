@@ -1,0 +1,612 @@
+use super::live::{Link, Live};
+use super::{connect, held, Pc, LIVE};
+use crate::link::{Key, NEEDS_LOCK};
+use crate::native::chat::work::Answer;
+use crate::Client;
+use anyhow::{bail, ensure, Context, Result};
+use base64::prelude::{Engine, BASE64_STANDARD};
+use malakt_core::{new_id, now_ms, snapshot, Store};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::BTreeSet;
+use std::fs;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+const POLL: Duration = Duration::from_secs(25);
+const STEP: Duration = Duration::from_millis(200);
+const COPY_EVERY: Duration = Duration::from_secs(10);
+const LONG: Duration = Duration::from_secs(120);
+const PIECE: usize = 4 * 1024 * 1024;
+const AWAY: &str = "PC につながっていないので、変更できません";
+const NOT_COPIED: &str = "PC につながると開けます";
+const VIEW_ONLY: &str = "このプロファイルは閲覧のみです";
+const HOME: &str = "data.sqlite3";
+const NOT_HERE: &str = "PC のプロファイルでは使えません";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Read,
+    Write,
+}
+
+pub fn kind(ask: &Value) -> Option<Kind> {
+    match ask["op"].as_str()? {
+        "screen" => Some(Kind::Read),
+        "act" => Some(Kind::Write),
+        "native" => match ask["action"].as_str()? {
+            "alerts" | "edit" | "preview" | "copy_file" | "bundle" => Some(Kind::Read),
+            "clock" if ask["command"].is_null() => Some(Kind::Read),
+            "clock" | "save" | "attach" | "detach" | "add_asset" | "restore" | "delete_chat" => {
+                Some(Kind::Write)
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+struct Shown {
+    name: String,
+    icon: Option<String>,
+    tint: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Far {
+    pc: Pc,
+    #[serde(default)]
+    shown: Shown,
+    #[serde(default)]
+    own: String,
+    #[serde(default = "yes")]
+    sync: bool,
+    #[serde(default = "yes")]
+    edit: bool,
+    #[serde(default)]
+    lock: bool,
+    #[serde(default)]
+    at: i64,
+    #[serde(default)]
+    token: String,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "far", rename_all = "snake_case")]
+enum Command {
+    Joined {
+        pc: Pc,
+    },
+    Open {
+        secret: String,
+        #[serde(default)]
+        lock: bool,
+    },
+    Info,
+    Wait {
+        #[serde(default)]
+        after: u64,
+    },
+    Name {
+        own: String,
+        sync: bool,
+    },
+    Forget,
+}
+
+static WRITING: Mutex<()> = Mutex::new(());
+static COPYING: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+pub fn profile_of(host: &Key) -> String {
+    let id: String = host[..16]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!("pc-{id}")
+}
+
+fn beside(path: &Path, end: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(end);
+    PathBuf::from(name)
+}
+
+fn saved(path: &Path) -> Result<Option<Far>> {
+    match fs::read(beside(path, ".pc")) {
+        Ok(text) => Ok(Some(
+            serde_json::from_slice(&text).context("PC のプロファイルの情報を読めません")?,
+        )),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e).context("PC のプロファイルの情報を読めません"),
+    }
+}
+
+fn save(path: &Path, far: &Far) -> Result<()> {
+    let at = beside(path, ".pc");
+    let next = beside(path, ".pc.new");
+    fs::write(&next, serde_json::to_vec(far)?)?;
+    fs::rename(&next, &at)?;
+    Ok(())
+}
+
+fn change(path: &Path, change: impl FnOnce(&mut Far)) -> Result<Far> {
+    let _one = held(&WRITING);
+    let mut far = saved(path)?.context("PC のプロファイルがありません")?;
+    let before = far.clone();
+    change(&mut far);
+    if far != before {
+        save(path, &far)?;
+    }
+    Ok(far)
+}
+
+fn live(far: &Far) -> Option<Arc<Live>> {
+    held(&LIVE).get(&far.pc.id).cloned()
+}
+
+fn follow(path: &Path, far: Far) -> Result<Far> {
+    let Some(live) = live(&far) else {
+        return Ok(far);
+    };
+    let mut next = far.clone();
+    if !take_link(&mut next, &live) || next == far {
+        return Ok(far);
+    }
+    change(path, |far| {
+        take_link(far, &live);
+    })
+}
+
+fn take_link(far: &mut Far, live: &Live) -> bool {
+    let link = live.link();
+    if link.state != "open" {
+        return false;
+    }
+    far.edit = link.edit;
+    if let Some((port, addresses)) = live.place() {
+        (far.pc.port, far.pc.addresses) = (port, addresses);
+    }
+    if let Ok(shown) = serde_json::from_value::<Shown>(link.profile) {
+        far.shown = shown;
+    }
+    true
+}
+
+fn info(path: &Path, far: Far) -> Result<Value> {
+    let far = follow(path, far)?;
+    let link = live(&far).map(|live| live.link());
+    let open = link.as_ref().is_some_and(Link::open);
+    Ok(json!({
+        "revision": link.as_ref().map_or(0, |link| link.revision),
+        "changes": link.as_ref().map_or(0, |link| link.changes),
+        "state": link.as_ref().map_or("closed", |link| link.state),
+        "why": link.as_ref().map_or("", |link| &link.why),
+        "open": open,
+        "edit": far.edit,
+        "can": open && far.edit,
+        "pc": far.pc.name,
+        "id": far.pc.id,
+        "name": if far.sync || far.own.is_empty() { &far.shown.name } else { &far.own },
+        "theirs": far.shown.name,
+        "own": far.own,
+        "sync": far.sync,
+        "lock": far.lock,
+        "icon": far.shown.icon,
+        "tint": far.shown.tint,
+        "at": far.at,
+        "when": (far.at > 0).then(|| malakt_core::view::format_chat_time(far.at, now_ms())),
+    }))
+}
+
+impl Command {
+    fn run(self, path: &Path) -> Result<Value> {
+        if let Self::Joined { pc } = self {
+            let _one = held(&WRITING);
+            let before = saved(path)?;
+            let far = match before {
+                Some(before) => Far { pc, ..before },
+                None => Far {
+                    shown: Shown {
+                        name: pc.name.clone(),
+                        ..Shown::default()
+                    },
+                    pc,
+                    own: String::new(),
+                    sync: true,
+                    edit: true,
+                    lock: true,
+                    at: 0,
+                    token: String::new(),
+                },
+            };
+            save(path, &far)?;
+            drop(_one);
+            super::close(&far.pc.id);
+            return info(path, far);
+        }
+        let far = saved(path)?.context("PC のプロファイルがありません")?;
+        match self {
+            Self::Joined { .. } | Self::Info => info(path, far),
+            Self::Open { secret, lock } => {
+                let far = change(path, |far| far.lock = lock)?;
+                if !lock {
+                    super::close(&far.pc.id);
+                    return info(path, far);
+                }
+                super::RESTING.store(false, std::sync::atomic::Ordering::SeqCst);
+                connect(far.pc.clone(), &secret)?;
+                keep_copying(path, &far);
+                info(path, far)
+            }
+            Self::Wait { after } => {
+                match live(&far) {
+                    Some(live) => drop(live.news(after, POLL)),
+                    None => std::thread::sleep(STEP),
+                }
+                info(path, far)
+            }
+            Self::Name { own, sync } => {
+                let own = own.trim().to_owned();
+                ensure!(
+                    sync || !own.is_empty(),
+                    "プロファイルの名前を入力してください"
+                );
+                info(path, change(path, |far| (far.own, far.sync) = (own, sync))?)
+            }
+            Self::Forget => {
+                super::close(&far.pc.id);
+                let _one = held(&WRITING);
+                for end in [".pc", "", "-wal", "-shm"] {
+                    match fs::remove_file(beside(path, end)) {
+                        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                        _ => {}
+                    }
+                }
+                Ok(json!({}))
+            }
+        }
+    }
+}
+
+fn keep_copying(path: &Path, far: &Far) {
+    let Some(live) = live(far) else {
+        return;
+    };
+    if !held(&COPYING).insert(path.to_owned()) {
+        return;
+    }
+    let path = path.to_owned();
+    std::thread::spawn(move || copy_while_wanted(&path, live));
+}
+
+fn next_live(path: &Path) -> Option<Arc<Live>> {
+    let mut copying = held(&COPYING);
+    let next = saved(path).ok().flatten().and_then(|far| live(&far));
+    if next.is_none() {
+        copying.remove(path);
+    }
+    next
+}
+
+fn copy_while_wanted(path: &Path, mut live: Arc<Live>) {
+    let mut done = 0;
+    let mut was_open = false;
+    loop {
+        let link = live.link();
+        if link.open() && link.changes > done {
+            match copy(path, &live) {
+                Ok(()) => done = link.changes,
+                Err(e) => eprintln!("PC の写しを取れませんでした: {e}"),
+            }
+            was_open = true;
+            std::thread::sleep(COPY_EVERY.min(Duration::from_millis(link.changes * 500)));
+        } else if was_open && !link.open() {
+            was_open = false;
+            if link.changes == done {
+                let _ = change(path, |far| far.at = now_ms());
+            }
+        }
+        if !live.news(link.revision, POLL) {
+            match next_live(path) {
+                Some(next) => (live, done) = (next, 0),
+                None => return,
+            }
+        }
+    }
+}
+
+fn fetch(live: &Live, file: &str, size: usize) -> Result<Vec<u8>> {
+    let mut data = Vec::with_capacity(size);
+    while data.len() < size {
+        let said = live.ask(json!({"do": "get", "file": file, "at": data.len()}))?;
+        let piece = said["data"].as_str().unwrap_or_default();
+        let piece = BASE64_STANDARD.decode(piece)?;
+        ensure!(!piece.is_empty(), "PC のファイルを読めませんでした");
+        data.extend(piece);
+    }
+    live.ask(json!({"do": "drop", "file": file}))?;
+    Ok(data)
+}
+
+fn copy(path: &Path, live: &Live) -> Result<()> {
+    let have = saved(path)?.map(|far| far.token).unwrap_or_default();
+    let said = live.long(json!({"do": "copy", "have": have}), LONG)?;
+    let size = said["size"].as_u64().unwrap_or_default() as usize;
+    let file = said["file"].as_str().context("PC の写しを読めません")?;
+    let packed = fetch(live, file, size)?;
+    if saved(path)?.is_none() {
+        return Ok(());
+    }
+    change(path, |far| far.token.clear())?;
+    snapshot::take(path, &packed)?;
+    let token = said["token"].as_str().unwrap_or_default().to_owned();
+    change(path, |far| (far.token, far.at) = (token, now_ms()))?;
+    Ok(())
+}
+
+fn put(live: &Live, path: &str) -> Result<Value> {
+    let name = Path::new(path)
+        .file_name()
+        .context("ファイルを開けません")?;
+    let file = new_id();
+    let mut from = fs::File::open(path)?;
+    let mut piece = vec![0; PIECE];
+    loop {
+        let mut filled = 0;
+        while filled < PIECE {
+            match from.read(&mut piece[filled..])? {
+                0 => break,
+                n => filled += n,
+            }
+        }
+        live.ask(json!({
+            "do": "put", "file": file, "data": BASE64_STANDARD.encode(&piece[..filled]),
+        }))?;
+        if filled < PIECE {
+            return Ok(json!({"id": file, "name": name.to_string_lossy()}));
+        }
+    }
+}
+
+fn ours(ask: &Value) -> bool {
+    match (
+        ask["op"].as_str(),
+        ask["view"].as_str(),
+        ask["act"].as_str(),
+    ) {
+        (Some("screen"), Some("look" | "settings"), _) => true,
+        (Some("act"), _, Some("theme")) => true,
+        (Some("act"), _, Some("put")) => ask["kind"] == "settings",
+        _ => false,
+    }
+}
+
+fn at_home(path: &Path, input: &str) -> Result<Value> {
+    let home = path.with_file_name(HOME);
+    let said = serde_json::from_str::<Value>(&Client::open(&home)?.call(input))?;
+    match said.get("error").and_then(Value::as_str) {
+        Some(error) => bail!(error.to_owned()),
+        None => Ok(said),
+    }
+}
+
+fn own_pages(mut said: Value) -> Value {
+    let kept = |page: &Value, section: &Value| {
+        let shown = [&page["id"], &section["id"]].map(|id| id.as_str().unwrap_or_default());
+        matches!(shown, ["Appearance" | "Keys", _] | ["Security", "Lock"])
+    };
+    if let Some(pages) = said["pages"].as_array_mut() {
+        for page in pages.iter_mut() {
+            let of = page.clone();
+            if let Some(sections) = page["sections"].as_array_mut() {
+                sections.retain(|section| kept(&of, section));
+            }
+        }
+        pages.retain(|page| {
+            page["sections"]
+                .as_array()
+                .is_some_and(|all| !all.is_empty())
+        });
+    }
+    said
+}
+
+fn on_phone(path: &Path, mut base: Value) -> Result<Value> {
+    let store = Store::open(path.with_file_name(HOME))?;
+    base["autoLock"] = json!(malakt_core::lock::auto_after(&store)?);
+    base["jobs"] = Value::Null;
+    base["arrange"] = json!(false);
+    base["track"] = json!(false);
+    Ok(base)
+}
+
+fn from_copy(path: &Path, far: &Far, input: &str) -> Result<Value> {
+    ensure!(far.at > 0, NOT_COPIED);
+    Ok(serde_json::from_str(&Client::open(path)?.call(input))?)
+}
+
+fn call(path: &Path, far: Far, ask: Value, input: &str) -> Result<Value> {
+    if ours(&ask) {
+        let settings = ask["view"] == "settings";
+        let said = at_home(path, input)?;
+        return Ok(if settings { own_pages(said) } else { said });
+    }
+    if ask["op"] == "screen" && ask["view"] == "draw" {
+        let mut own = at_home(path, input)?;
+        let Ok(Value::Object(theirs)) = pass(path, far, ask, input) else {
+            return Ok(own);
+        };
+        for (name, drawing) in theirs {
+            if own[&name]["image"].is_null() {
+                own[&name] = drawing;
+            }
+        }
+        return Ok(own);
+    }
+    let base = ask["op"] == "screen" && ask["view"] == "base";
+    let said = pass(path, far, ask, input)?;
+    match base {
+        true => on_phone(path, said),
+        false => Ok(said),
+    }
+}
+
+fn pass(path: &Path, far: Far, mut ask: Value, input: &str) -> Result<Value> {
+    if ask["op"] == "act" && ask["act"] == "sweep" {
+        return Ok(json!({}));
+    }
+    let action = ask["action"].as_str().unwrap_or_default().to_owned();
+    match action.as_str() {
+        "earlier" => return Ok(json!({"drafts": []})),
+        "pc" => {
+            return match ask["command"].as_str() {
+                Some("join" | "joined" | "typing" | "cancel") => at_home(path, input),
+                _ => command(far, &ask),
+            }
+        }
+        "ask" => return say(path, far, &ask),
+        "stop" => return tell(&far, json!({"do": "stop_chat", "chat": ask["id"]})),
+        _ => {}
+    }
+    let kind = kind(&ask).context(NOT_HERE)?;
+    let far = follow(path, far)?;
+    let live = live(&far).filter(|live| live.link().open());
+    let Some(live) = live else {
+        ensure!(kind == Kind::Read, AWAY);
+        ensure!(
+            !matches!(action.as_str(), "copy_file" | "bundle"),
+            NOT_COPIED
+        );
+        return from_copy(path, &far, input);
+    };
+    ensure!(kind == Kind::Read || far.edit, VIEW_ONLY);
+    let own = ask["path"].take();
+    match (action.as_str(), own.as_str()) {
+        ("attach" | "add_asset", Some(own)) => ask["file"] = put(&live, own)?,
+        ("preview", _) => ask["cache"] = Value::Null,
+        _ => {}
+    }
+    let answer = live.send(json!({"do": "call", "ask": ask}));
+    let answer = answer.and_then(|answer| Ok(answer.recv_timeout(LONG)?));
+    let mut said = match answer {
+        Ok(said) => said.map_err(anyhow::Error::msg)?,
+        Err(_) if kind == Kind::Read && own.is_null() => return from_copy(path, &far, input),
+        Err(_) => bail!("PC との接続が切れて、結果を確認できません"),
+    };
+    if let Some(own) = own.as_str().filter(|_| said["file"].is_string()) {
+        let size = said["size"].as_u64().unwrap_or_default() as usize;
+        let data = fetch(&live, said["file"].as_str().unwrap_or_default(), size)?;
+        fs::File::create_new(own)?.write_all(&data)?;
+        return Ok(said["said"].take());
+    }
+    if let Some(calls) = said.get_mut("calls") {
+        *calls = json!([]);
+    }
+    Ok(said)
+}
+
+fn command(far: Far, ask: &Value) -> Result<Value> {
+    let state = live(&far).map_or("closed", |live| live.state());
+    match ask["command"].as_str() {
+        Some("list") if far.edit => {
+            Ok(json!({"pcs": [{"id": far.pc.id, "name": far.pc.name, "state": state}]}))
+        }
+        Some("list") => Ok(json!({"pcs": []})),
+        Some("open") => {
+            connect(far.pc, ask["secret"].as_str().unwrap_or_default())?;
+            Ok(json!({}))
+        }
+        _ => bail!(NOT_HERE),
+    }
+}
+
+fn tell(far: &Far, ask: Value) -> Result<Value> {
+    let live = live(far).context(AWAY)?;
+    ensure!(live.link().open(), AWAY);
+    ensure!(far.edit, VIEW_ONLY);
+    live.ask(ask)?;
+    Ok(json!({}))
+}
+
+fn say(path: &Path, far: Far, ask: &Value) -> Result<Value> {
+    let far = follow(path, far)?;
+    let original = &ask["original"];
+    let id = original["id"].as_str().context("会話を開けません")?;
+    let live = live(&far).context(AWAY)?;
+    live.begin(id);
+    let said = tell(
+        &far,
+        json!({
+            "do": "say", "chat": id, "bot": original["bot"], "routine": original["routine"],
+            "workspace": original["workspace"], "text": ask["values"]["message"],
+        }),
+    );
+    if said.is_ok() {
+        loop {
+            let (revision, shown) = live.chat(id);
+            if shown["running"] != true || !live.link().open() {
+                break;
+            }
+            live.news(revision.max(live.link().revision), POLL);
+        }
+    }
+    live.end(id);
+    said
+}
+
+pub fn request(path: &Path, input: &str) -> Option<Result<Value>> {
+    if let Ok(command) = serde_json::from_str::<Command>(input) {
+        return Some(command.run(path));
+    }
+    let far = match saved(path) {
+        Ok(None) => return None,
+        Ok(Some(far)) => far,
+        Err(e) => return Some(Err(e)),
+    };
+    let ask: Value = match serde_json::from_str(input) {
+        Ok(ask) => ask,
+        Err(e) => return Some(Err(e.into())),
+    };
+    match ask["link"].as_str() {
+        _ if !far.lock => Some(Err(anyhow::anyhow!(NEEDS_LOCK))),
+        Some("watch") => Some(Ok(watch(&far, &ask))),
+        Some("decide") => Some(decide(&far, &ask)),
+        Some(_) => None,
+        None => Some(call(path, far, ask, input)),
+    }
+}
+
+fn watch(far: &Far, ask: &Value) -> Value {
+    let chat = ask["chat"].as_str().unwrap_or_default();
+    let after = ask["after"].as_u64().unwrap_or_default();
+    let until = std::time::Instant::now() + POLL;
+    loop {
+        let Some(live) = live(far) else {
+            std::thread::sleep(STEP);
+            return json!({"revision": 0, "running": false, "steps": [], "asks": null});
+        };
+        let link = live.link();
+        let (revision, mut shown) = live.chat(chat);
+        if revision > after || std::time::Instant::now() >= until {
+            shown["revision"] = json!(revision);
+            return shown;
+        }
+        live.news(link.revision, until - std::time::Instant::now());
+    }
+}
+
+fn decide(far: &Far, ask: &Value) -> Result<Value> {
+    serde_json::from_value::<Answer>(ask["answer"].clone())?;
+    tell(
+        far,
+        json!({"do": "decide", "chat": ask["chat"], "ask": ask["ask"], "answer": ask["answer"]}),
+    )
+}

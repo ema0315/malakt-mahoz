@@ -459,7 +459,7 @@ private struct Conversation<Top: View>: View {
             .bar(.bottom) {
                 VStack(spacing: 0) {
                     if bot.flag("main") { Checked(m: m) }
-                    Talkbox(m: m, talk: talk, drafts: m.drafts, bot: bot)
+                    if m.edits || talk.running { Talkbox(m: m, talk: talk, drafts: m.drafts, bot: bot) }
                 }
             }
         .ink(ink.isEmpty ? nil : hex(ink))
@@ -882,7 +882,7 @@ private struct Blank: View {
             Limit(max: 240) { Name(m, id, bot.text("name")) { m.act("rename_bot", ["id": id, "text": $0]) } }
                 .frame(height: u(28))
                 .press("bot-name", corner: Round.md) { m.naming = id }
-            setup(talk.served())
+            if !m.mirrored { setup(talk.served()) }
         }
         .frame(maxWidth: .infinity)
         .padding(.top, s(10)).padding(.horizontal, s(3))
@@ -954,7 +954,7 @@ private struct Talkbox: View {
             .pane(corner, thick: .menu)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("talkbox")
-            Pills(m: m, talk: talk)
+            if !m.mirrored { Pills(m: m, talk: talk) }
         }
         .ink(nil)
         .environment(\.halo, nil)

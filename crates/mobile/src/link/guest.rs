@@ -1,5 +1,5 @@
-use super::channel::{self, Kind, Receiver, Sender};
-use super::{Code, Key, Keys, APPROVAL, PING, SILENCE};
+use super::channel::{self, Kind, Receiver, Sender, Shaken, UNKNOWN};
+use super::{typed, Code, Key, Keys, APPROVAL, PING, SILENCE};
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -12,23 +12,99 @@ use std::time::Duration;
 
 const REACH: Duration = Duration::from_secs(6);
 const UNREACHED: &str =
-    "PC に届きません。PC の電源とスリープ、PC とスマホの Tailscale を確認してください";
+    "PC に届きません。PC の電源とスリープ、PC とスマホのネットワークを確認してください";
 const CUT: &str = "PC との接続が切れました";
 
-fn reach(addresses: &[IpAddr], port: u16) -> Result<TcpStream> {
+const GLANCE: Duration = Duration::from_millis(900);
+const AT_ONCE: usize = 64;
+
+pub(super) fn reach(addresses: &[IpAddr], port: u16, wait: Duration) -> mpsc::Receiver<TcpStream> {
     let (tx, rx) = mpsc::channel();
     for address in addresses {
         let (tx, at) = (tx.clone(), SocketAddr::new(*address, port));
         thread::spawn(move || {
-            let _ = tx.send(TcpStream::connect_timeout(&at, REACH).ok());
+            if let Ok(stream) = TcpStream::connect_timeout(&at, wait) {
+                let _ = tx.send(stream);
+            }
         });
     }
-    drop(tx);
-    rx.iter().flatten().next().context(UNREACHED)
+    rx
+}
+
+fn open_one(streams: mpsc::Receiver<TcpStream>, keys: &Keys, host: &Key) -> Result<Shaken> {
+    let mut last = anyhow::anyhow!(UNREACHED);
+    for stream in streams {
+        match channel::begin(stream, Kind::Open, keys, host, None) {
+            Ok(shaken) if shaken.remote == *host => return Ok(shaken),
+            Ok(_) => {}
+            Err(e) if e.to_string() == UNKNOWN => return Err(e),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
+
+fn look_around(near: &[IpAddr], port: u16, keys: &Keys, host: &Key) -> Result<Shaken> {
+    for some in near.chunks(AT_ONCE) {
+        match open_one(reach(some, port, GLANCE), keys, host) {
+            Ok(shaken) => return Ok(shaken),
+            Err(e) if e.to_string() == UNKNOWN => return Err(e),
+            Err(_) => {}
+        }
+    }
+    bail!(UNREACHED)
+}
+
+const TYPED_TRIES: usize = 3;
+const NOT_FOUND: &str =
+    "このコードの PC が見つかりません。コードと、PC とスマホのネットワークを確認してください";
+
+fn find_typed(
+    near: &[IpAddr],
+    port: u16,
+    keys: &Keys,
+    typed: &Key,
+) -> Option<(Shaken, Vec<IpAddr>)> {
+    near.chunks(AT_ONCE).find_map(|some| {
+        reach(some, port, GLANCE).iter().find_map(|stream| {
+            let at = stream.peer_addr().ok()?.ip();
+            let shaken = channel::begin(stream, Kind::Typed, keys, &[0; 32], Some(typed));
+            Some((shaken.ok()?, vec![at]))
+        })
+    })
+}
+
+pub fn join_typed(text: &str, near: &[IpAddr], keys: &Keys, name: &str) -> Result<Join> {
+    let text = typed::read(text)?;
+    let (port, once) = (typed::port(&text), typed::secret(&text));
+    let found = (0..TYPED_TRIES).find_map(|_| find_typed(near, port, keys, &once));
+    let (mut shaken, addresses) = found.context(NOT_FOUND)?;
+    let shown: Value = serde_json::from_slice(&shaken.receiver.receive_soon()?)?;
+    let port = shown["port"]
+        .as_u64()
+        .and_then(|port| u16::try_from(port).ok());
+    let code = Code {
+        host: shaken.remote,
+        once,
+        port: port.context("接続の形が違います")?,
+        addresses,
+        name: channel::named(&shown),
+    };
+    ask_in(code, shaken, name)
+}
+
+fn ask_in(code: Code, mut shaken: Shaken, name: &str) -> Result<Join> {
+    shaken
+        .sender
+        .send(json!({"name": name, "lock": true}).to_string().as_bytes())?;
+    Ok(Join {
+        code,
+        receiver: shaken.receiver,
+        sender: shaken.sender,
+    })
 }
 
 pub struct Join {
-    pub digits: String,
     pub code: Code,
     receiver: Receiver,
     sender: Sender,
@@ -40,18 +116,13 @@ pub struct Joined {
 }
 
 pub fn join(code: Code, keys: &Keys, name: &str) -> Result<Join> {
-    let stream = reach(&code.addresses, code.port)?;
-    let mut shaken = channel::begin(stream, Kind::Join, keys, &code.host, Some(&code.once))?;
+    let stream = reach(&code.addresses, code.port, REACH)
+        .recv()
+        .ok()
+        .context(UNREACHED)?;
+    let shaken = channel::begin(stream, Kind::Join, keys, &code.host, Some(&code.once))?;
     ensure!(shaken.remote == code.host, "PC を確認できません");
-    shaken
-        .sender
-        .send(json!({"name": name}).to_string().as_bytes())?;
-    Ok(Join {
-        digits: shaken.digits,
-        code,
-        receiver: shaken.receiver,
-        sender: shaken.sender,
-    })
+    ask_in(code, shaken, name)
 }
 
 impl Join {
@@ -65,7 +136,10 @@ impl Join {
         self.sender.close();
         let said: Value = serde_json::from_slice(&said.context("登録を中止しました")?)?;
         let Some(device) = said["device"].as_str() else {
-            bail!("PC で許可されませんでした")
+            bail!(said["why"]
+                .as_str()
+                .unwrap_or("PC で「いいえ」が選ばれました")
+                .to_owned())
         };
         Ok(Joined {
             device: device.to_owned(),
@@ -98,11 +172,15 @@ impl Guest {
         host: &Key,
         port: u16,
         addresses: &[IpAddr],
+        near: &[IpAddr],
         heard: impl Fn(Said) + Send + 'static,
     ) -> Result<Self> {
-        let stream = reach(addresses, port)?;
-        let shaken = channel::begin(stream, Kind::Open, keys, host, None)?;
-        ensure!(shaken.remote == *host, "PC を確認できません");
+        let shaken = match open_one(reach(addresses, port, REACH), keys, host) {
+            Err(e) if e.to_string() != UNKNOWN && !near.is_empty() => {
+                look_around(near, port, keys, host)?
+            }
+            opened => opened?,
+        };
         let (mut sender, mut receiver) = (shaken.sender, shaken.receiver);
         receiver.patience(SILENCE)?;
         let socket = receiver.socket()?;

@@ -1236,37 +1236,131 @@ open class NativeTest {
 
     private fun stage(what: String) = ask(link("stage", "do" to what))
 
-    private fun paste() {
-        awaitWindowFocus()
-        val code = stage("code").text("code")
-        on {
-            copy(code, "")
-            assertTrue(clipboard() == code)
+    private fun locks(on: Boolean) = ui.runOnUiThread {
+        m.authentication = m.profile to on
+        m.verified(true)
+    }
+
+    private fun unlock() {
+        ui.runOnUiThread {
+            m.authentication = m.profile to null
+            m.verified(true)
         }
-        tap("pc-paste")
-        await("pc-digits")
+        ready()
+    }
+
+    private fun join() {
+        val code = stage("code").text("typed")
+        type("pc-code", code.replace(" ", "").lowercase())
+        await("pc-joining")
+        await("pc-name")
+    }
+
+    private fun joinPc() {
+        runner.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.CAMERA)
+        tap("プロファイル")
+        capture("profile")
+        tap("profile-sync")
+        await("needs-lock")
+        assertFalse(shown("scanner"))
+        capture("pc-needs-lock")
+        locks(true)
+        await("scanner")
+        type("pc-code", "k7o2m")
+        until { ui.onNodeWithTag("pc-code").fetchSemanticsNode().config[SemanticsProperties.EditableText].text == "K702 M" }
+        capture("pc-code")
+        join()
+        capture("pc-joining")
+        tap("pc-stop")
+        await("pc-code")
+        stage("knock")
+        tap("pc-no")
+        await("pc-code")
+        stage("knock")
+        await("pc-yes")
+        capture("pc-asked")
+        tap("pc-yes")
+        until { m.mirrored && !m.locked && m.edits && m.stamp > 0 }
+        ready()
+        on { layers.clear() }
     }
 
     private fun addPc() {
-        runner.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.CAMERA)
+        joinPc()
+        on { selectProfile(mine) }
+        until { m.profile == mine && m.locked }
+        unlock()
         open("Remote", "pcs")
-        tap("pc-add")
-        await("scanner")
-        on { copy("", "") }
-        tap("pc-paste")
-        await("fault")
-        assertFalse(shown("pc-retry"))
-        paste()
-        capture("pc-digits")
-        tap("pc-stop")
-        await("pc-retry")
-        paste()
-        stage("allow")
         await("pc-state")
         until { ui.onAllNodesWithTag("pc-state", true).fetchSemanticsNodes().any { "接続中" in it.config[SemanticsProperties.Text].joinToString() } }
         assertEquals(listOf("t4hz9wqm"), m.remote.pcs.map { it.text("name") })
         assertFalse(prefs.all.values.any { m.connections.linkKey in it.toString() })
         on { layers.hush() }
+    }
+
+    @Test fun aProfileOfThePcOpensOnThePhone() {
+        write("k92cvb")
+        joinPc()
+        val key = m.profile
+        until { m.profiles.text(key) == "g6r1nxkd" }
+        on { window.go(Place("list", "all")) }
+        until { ui.onAllNodesWithText(CAT).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("k92cvb").assertDoesNotExist()
+        val before = System.currentTimeMillis()
+        type("quick-add", "w8dk3r")
+        tap("quick-submit")
+        until { ui.onAllNodesWithText("w8dk3r").fetchSemanticsNodes().isNotEmpty() }
+        assertFalse(shown("mirror-chip"))
+        capture("mirror")
+        stage("view")
+        await("mirror-chip")
+        until { !shown("fab") && !shown("quick-add") }
+        ui.onNodeWithText("閲覧のみ", useUnmergedTree = true).assertIsDisplayed()
+        capture("mirror-view")
+        on { openChat(base.text("mainBotId")) }
+        until { !shown("message") }
+        on { window.go(Place("list", "all")) }
+        stage("edit")
+        until { shown("fab") && !shown("mirror-chip") }
+        until { ask(far("info")).optLong("at") > before }
+        stage("off")
+        await("mirror-chip")
+        until { !m.edits && !shown("fab") }
+        assertTrue("w8dk3r" in ask(screen("list", "scope" to "all")).toString())
+        ui.onAllNodesWithText(CAT).onFirst().assertIsDisplayed()
+        until { ui.onAllNodesWithText("時点", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        capture("mirror-away")
+        stage("on")
+        until { m.edits && shown("fab") && !shown("mirror-chip") }
+        on { syncSheet(key) }
+        until { ui.onAllNodesWithTag("mirror-pc").fetchSemanticsNodes().isNotEmpty() && ui.onNodeWithTag("mirror-name").fetchSemanticsNode().config[SemanticsProperties.EditableText].text == "g6r1nxkd" }
+        tap("mirror-sync")
+        until { SemanticsProperties.Disabled !in ui.onNodeWithTag("mirror-name").fetchSemanticsNode().config }
+        type("mirror-name", "z6qp3n")
+        ui.onNodeWithTag("mirror-name").performImeAction()
+        until { m.profiles.text(key) == "z6qp3n" }
+        capture("mirror-name")
+        tap("mirror-sync")
+        until { m.profiles.text(key) == "g6r1nxkd" }
+        on { layers.clear() }
+        ui.runOnUiThread { m.lock() }
+        await("unlock")
+        ui.onNodeWithText(CAT).assertDoesNotExist()
+        unlock()
+        until { m.edits && shown("fab") }
+        locks(false)
+        await("needs-lock")
+        ui.onNodeWithText(CAT).assertDoesNotExist()
+        assertThrows(IllegalStateException::class.java) { ask(screen("list", "scope" to "all")) }
+        capture("mirror-needs-lock")
+        locks(true)
+        until { !m.locked && m.edits && shown("fab") }
+        on { syncSheet(key) }
+        tap("mirror-drop")
+        tap("confirm")
+        until { !m.profiles.has(key) }
+        assertEquals("data", m.profile)
+        assertFalse(File(app.filesDir, "$key.sqlite3").exists())
     }
 
     private fun screenOfPc(): View {
@@ -1350,11 +1444,6 @@ open class NativeTest {
         ui.runOnUiThread { pane.type("exit\n") }
         tap("pc-restart")
         until { !pane.exited }
-        stage("lock")
-        await("pc-waiting")
-        until { pane.sheet.text().isEmpty() }
-        stage("unlock")
-        until { !shown("pc-waiting") && "$" in pane.sheet.text() }
         on {
             addWindow(Place("terminal"))
             window.terminal.show(this, pane.pc, checkNotNull(pane.terminal), "")
@@ -1424,6 +1513,7 @@ open class NativeTest {
         on { addProfile() }
         assertTrue(m.talks.isEmpty())
         on { selectProfile(mine) }
+        unlock()
         on { openChat(bot) }
         await("pc-ask")
         assertSame(talk, m.talk(bot))

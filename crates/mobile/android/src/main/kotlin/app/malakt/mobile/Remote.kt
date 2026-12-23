@@ -12,6 +12,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -31,8 +33,6 @@ class Link(private val m: Mobile, val pc: String) {
         private set
     var error by mutableStateOf("")
         private set
-    var locked by mutableStateOf(false)
-        private set
     var shells by mutableStateOf(emptyList<JSONObject>())
         private set
     var shell by mutableStateOf("")
@@ -40,7 +40,7 @@ class Link(private val m: Mobile, val pc: String) {
     var terminals by mutableStateOf<List<JSONObject>?>(null)
         private set
 
-    val ready get() = state == "open" && !locked
+    val ready get() = state == "open"
 
     suspend fun follow(terminal: Long? = null, begin: suspend () -> Unit = {}, draw: (JSONObject) -> Unit = {}) = m.remote.using {
         while (true) {
@@ -57,7 +57,7 @@ class Link(private val m: Mobile, val pc: String) {
     }
 
     private suspend fun listen(terminal: Long?, begin: suspend () -> Unit, draw: (JSONObject) -> Unit) {
-        m.send(pc("open", "id" to pc, "secret" to m.connections.linkKey))
+        m.send(pc("open", "id" to pc, "secret" to m.connections.linkKey, "lock" to m.lockEnabled))
         begin()
         var seen = 0L
         while (m.awake) {
@@ -65,12 +65,11 @@ class Link(private val m: Mobile, val pc: String) {
             seen = news.getLong("revision")
             state = news.text("state")
             error = news.text("why")
-            locked = news.optBoolean("locked")
             if (state == "closed") return
             if (state == "open") {
                 shells = news.rows("shells")
                 shell = news.text("shell")
-                if (!locked) terminals = news.rows("terminals")
+                terminals = news.rows("terminals")
             }
             news.optJSONObject("screen")?.let(draw)
         }
@@ -191,7 +190,7 @@ fun Pcs(m: Mobile, label: @Composable () -> Unit) {
     Stack(Modifier.fillMaxWidth().testTag("pcs")) {
         label()
         for (row in m.remote.pcs) key(row.text("id")) { PcRow(m, row) }
-        Plain("PC を追加", "plus", tag = "pc-add") { m.addPc() }
+        Plain("デバイス間同期", "qr-code", tag = "pc-add") { m.addPc() }
     }
 }
 
@@ -202,7 +201,6 @@ fun Lamp(color: Color) = Box(Modifier.size(s(2)).clip(CircleShape).background(co
 fun PcState(link: Link) = Line(gap = s(1)) {
     val (word, color) = when {
         link.state == "refused" -> "登録なし" to C.danger
-        link.state == "open" && link.locked -> "ロック中" to C.warning
         link.state == "open" -> "接続中" to C.success
         link.state == "opening" && link.error.isEmpty() -> "接続待ち" to null
         else -> "未接続" to C.mutedText
@@ -236,7 +234,7 @@ private fun PcRow(m: Mobile, row: JSONObject) {
 
 fun Mobile.addPc() {
     val join = Joining(this)
-    layers.dialog("PC を追加") { layer -> AddPc(this@addPc, join) { layers.close(layer) } }
+    layers.dialog("デバイス間同期") { layer -> AddPc(this@addPc, join) { layers.close(layer) } }
 }
 
 private fun Mobile.deviceName() = Settings.Global.getString(getApplication<android.app.Application>().contentResolver, "device_name")?.takeIf { it.isNotBlank() } ?: Build.MODEL
@@ -245,18 +243,57 @@ private class Joining(private val m: Mobile) {
     var close: () -> Unit = {}
     var name by mutableStateOf("")
         private set
-    var digits by mutableStateOf("")
-        private set
     var fault by mutableStateOf("")
         private set
     var busy by mutableStateOf(false)
         private set
     var tried by mutableStateOf("")
         private set
+    var typed by mutableStateOf(TextFieldValue())
+        private set
+    var asked by mutableStateOf<JSONObject?>(null)
+        private set
     private var turn = 0
+    private var stroke = 0
+
+    suspend fun listen() {
+        while (true) {
+            val heard = m.hear(link("nearby", "shown" to asked?.text("code").orEmpty()))
+            asked = heard.takeIf { it.text("code").isNotEmpty() }
+            if (!heard.optBoolean("listens")) delay(5000)
+        }
+    }
+
+    fun answer(yes: Boolean) {
+        val code = asked?.text("code") ?: return
+        asked = null
+        m.run {
+            m.send(link("answer", "yes" to yes))
+            if (yes) start(code)
+        }
+    }
+
+    fun deaf() {
+        m.scope.launch { runCatching { m.send(link("deaf")) } }
+    }
 
     fun scan(code: String) {
         if (code != tried) start(code)
+    }
+
+    fun type(next: TextFieldValue) {
+        val same = next.text == typed.text
+        typed = next
+        if (same) return
+        val mine = ++stroke
+        val end = next.selection.end == next.text.length
+        m.run {
+            val shown = m.send(pc("typing", "text" to next.text))
+            if (mine != stroke) return@run
+            val text = shown.text("text")
+            if (text != typed.text) typed = TextFieldValue(text, if (end) TextRange(text.length) else typed.selection)
+            if (shown.optBoolean("done")) start(text)
+        }
     }
 
     fun start(code: String) {
@@ -265,38 +302,31 @@ private class Joining(private val m: Mobile) {
         tried = code
         busy = true
         fault = ""
+        name = ""
         m.scope.launch {
             try {
-                val kept = runCatching { m.connections.linkKey }.getOrDefault("")
-                val asked = m.send(pc("join", "code" to code, "name" to m.deviceName(), "secret" to kept))
+                val kept = m.pcSecret()
+                val asked = m.send(pc("join", "code" to code, "name" to m.deviceName(), "secret" to kept, "lock" to m.lockEnabled))
                 if (mine != turn) return@launch quit()
                 if (kept.isEmpty()) m.connections.linkKey = asked.text("secret")
                 name = asked.text("name")
-                digits = asked.text("digits")
-                m.send(pc("joined"))
-                m.remote.load()
+                val done = m.send(pc("joined"))
                 if (mine != turn) return@launch
-                m.say("$name を追加しました")
+                m.joined(asked.text("profile"), done.obj("pc"))
                 close()
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (failure: Exception) { if (mine == turn) fault = failure.message ?: "PC を追加できませんでした" }
-            finally {
-                if (mine == turn) {
-                    digits = ""
-                    busy = false
-                }
-            }
+            catch (failure: Exception) { if (mine == turn) fault = failure.message ?: "PC とつながりませんでした" }
+            finally { if (mine == turn) busy = false }
         }
     }
 
     private fun quit() {
-        m.scope.launch { m.send(pc("cancel")) }
+        m.scope.launch { runCatching { m.send(pc("cancel")) } }
     }
 
     fun stop() {
         if (!busy) return
         turn++
-        digits = ""
         busy = false
         quit()
     }
@@ -306,28 +336,46 @@ private class Joining(private val m: Mobile) {
 private fun AddPc(m: Mobile, join: Joining, close: () -> Unit) {
     val activity = LocalActivity.current
     join.close = close
-    DisposableEffect(join) { onDispose { if (activity?.isChangingConfigurations != true) join.stop() } }
-    if (join.busy) Column(
+    DisposableEffect(join) { onDispose {
+        if (activity?.isChangingConfigurations != true) join.stop()
+        join.deaf()
+    } }
+    if (m.lockEnabled && !join.busy) LaunchedEffect(join) {
+        try { join.listen() }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) { m.fail(failure.message ?: "PC からの登録を待てませんでした") }
+    }
+    val asked = join.asked
+    if (!m.lockEnabled) NeedsLock(m, Modifier.fillMaxWidth().padding(vertical = s(6)))
+    else if (join.busy) Column(
         Modifier.fillMaxWidth().padding(vertical = s(8)).testTag("pc-joining"), Arrangement.spacedBy(s(3)), Alignment.CenterHorizontally,
     ) {
         Icon("monitor", size = rem(3), tint = C.mutedText)
-        if (join.digits.isEmpty()) {
-            Line {
-                Spinner()
-                Txt("接続しています")
-            }
-        } else {
-            Txt(join.name, size = Size.LG, align = TextAlign.Center)
-            Txt(join.digits.chunked(3).joinToString(" "), Modifier.testTag("pc-digits"), 2.5f, mono = true, lines = 1)
-            Quiet("PC の数字と同じなら、PC で許可", size = Size.SM)
+        if (join.name.isNotEmpty()) Txt(join.name, Modifier.testTag("pc-name"), Size.LG, align = TextAlign.Center)
+        Line {
+            Spinner()
+            Txt(if (join.name.isEmpty()) "接続しています" else "PC で「はい」を押すと開きます")
         }
         Btn("中止", tag = "pc-stop") { join.stop() }
+    } else if (asked != null) Column(
+        Modifier.fillMaxWidth().padding(vertical = s(8)).testTag("pc-asked"), Arrangement.spacedBy(s(3)), Alignment.CenterHorizontally,
+    ) {
+        Icon("monitor", size = rem(3), tint = C.mutedText)
+        Txt(asked.text("name"), Modifier.testTag("pc-name"), Size.LG, align = TextAlign.Center)
+        Txt("同期しますか？")
+        Line {
+            Btn("いいえ", tag = "pc-no") { join.answer(false) }
+            Btn("はい", fill = Fill.Primary, tag = "pc-yes") { join.answer(true) }
+        }
     } else {
         Scanner(Modifier.fillMaxWidth().aspectRatio(1f)) { join.scan(it) }
-        if (join.tried.isNotEmpty() || join.fault.isNotEmpty()) Line(Modifier.fillMaxWidth()) {
+        if (join.fault.isNotEmpty()) Line(Modifier.fillMaxWidth()) {
             Txt(join.fault, Modifier.weight(1f).testTag("fault"), color = C.danger)
-            if (join.tried.isNotEmpty()) Btn("再試行", "refresh-cw", size = Big.S, tag = "pc-retry") { join.start(join.tried) }
+            Btn("再試行", "refresh-cw", size = Big.S, tag = "pc-retry") { join.start(join.tried) }
         }
-        Plain("コードを貼り付け", "clipboard-paste", tag = "pc-paste", wide = true, tall = true) { join.start(m.clipboard().trim()) }
+        Stack(Modifier.fillMaxWidth(), s(1)) {
+            Quiet("コード")
+            Field(join.typed, join::type, Modifier.fillMaxWidth(), "XXXX XXXX XXXX XXXX", tip = "コード", tag = "pc-code", mono = true, size = Size.LG)
+        }
     }
 }

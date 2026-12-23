@@ -224,6 +224,11 @@ fn lane(input: &str) -> Lane {
 }
 
 pub fn request(path: &str, input: &str) -> String {
+    if let Some(said) = pc::far::request(Path::new(path), input) {
+        return said
+            .unwrap_or_else(|e| json!({"error":e.to_string()}))
+            .to_string();
+    }
     if let Ok(step) = serde_json::from_str::<tui::Step>(input) {
         return step
             .run(Path::new(path))

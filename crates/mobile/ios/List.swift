@@ -110,7 +110,7 @@ private struct ListBody: View {
                     if rows.isEmpty { blank }
                     ForEach(rows, id: \.rowKey) { row in line(row) }
                     if list.flag("more") { Color.clear.wide().frame(height: 1).id("more:\(rows.count)").onAppear(perform: grow) }
-                    QuickAdd(m: m, drafts: m.drafts, window: window, scope: scope, list: list)
+                    if m.edits { QuickAdd(m: m, drafts: m.drafts, window: window, scope: scope, list: list) }
                 }
                 .pane(long: true)
             }
@@ -189,7 +189,7 @@ private struct Head: View {
                 }
                 Btn(icon: "chart-column", tip: "統計") { m.stats(scope) }
             }
-            Btn("新しいタスク", "plus", fill: .primary, run: add)
+            if m.edits { Btn("新しいタスク", "plus", fill: .primary, run: add) }
         }
         .wide()
     }

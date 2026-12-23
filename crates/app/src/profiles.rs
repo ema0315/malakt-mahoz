@@ -11,6 +11,7 @@ pub const DEFAULT_LABEL: &str = "デフォルト";
 
 const LIST: &str = "profiles.json";
 const FRONT: &str = "front";
+const SYNC: &str = "sync";
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Profile {
@@ -269,6 +270,18 @@ pub fn ask_front(base: &Path, id: &str) -> Result<(), String> {
             path.display()
         )
     })
+}
+
+pub fn ask_sync(profiles: &Profiles, id: &str) -> Result<(), String> {
+    let dir = dir_in(&profiles.base, id);
+    std::fs::create_dir_all(&dir)
+        .and_then(|()| std::fs::write(dir.join(SYNC), ""))
+        .map_err(|e| format!("デバイス間同期を開けませんでした: {e}"))?;
+    (profiles.launch)(&profiles.base, id)
+}
+
+pub fn take_sync(base: &Path, id: &str) -> bool {
+    std::fs::remove_file(dir_in(base, id).join(SYNC)).is_ok()
 }
 
 pub fn front_mark(base: &Path, id: &str) -> Option<std::time::SystemTime> {

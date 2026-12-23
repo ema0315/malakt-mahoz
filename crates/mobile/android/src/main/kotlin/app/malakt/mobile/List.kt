@@ -153,9 +153,9 @@ fun ListPage(m: Mobile, window: Window, scope: String) {
                     else TaskRow(m, window, row, cards)
                 }
             }
-            item("quick") { Box(Modifier.foot().slice(false, true)) { QuickAdd(m, window, scope, list) } }
+            if (m.edits) item("quick") { Box(Modifier.foot().slice(false, true)) { QuickAdd(m, window, scope, list) } }
         }
-        Box(Modifier.align(Alignment.BottomEnd).foot().padding(end = s(6), bottom = u(16))) {
+        if (m.edits) Box(Modifier.align(Alignment.BottomEnd).foot().padding(end = s(6), bottom = u(16))) {
             Box(Modifier.rise(Rise.High, 99.dp)) { Btn(icon = "plus", fill = Fill.Primary, size = Big.L, corner = 99.dp, tip = "新しいタスク", tag = "fab", run = add) }
         }
     }
@@ -192,7 +192,7 @@ private fun Head(m: Mobile, window: Window, scope: String, list: JSONObject, add
             }
             Btn(icon = "chart-column", tip = "統計") { m.stats(scope) }
         }
-        Btn("新しいタスク", "plus", fill = Fill.Primary, run = add)
+        if (m.edits) Btn("新しいタスク", "plus", fill = Fill.Primary, run = add)
     }
 }
 
