@@ -249,7 +249,7 @@ struct Press: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .background(Touch(tag: tag, enabled: enabled, on: on == true, anchor: anchor, hold: hold, change: { down = $0 }, run: run).accessibilityHidden(true))
+            .background(Touch(tag: tag, label: label, enabled: enabled, on: on == true, anchor: anchor, hold: hold, change: { down = $0 }, run: run).accessibilityHidden(true))
             .background(Pressed(down: down && active != .clear, base: base, active: active))
             .modifier(Rounded(corner: corner))
             .spoken(tag, label, enabled: enabled, on: on) { run(anchor.rect) }
@@ -271,6 +271,7 @@ final class Anchor {
 
 struct Touch: UIViewRepresentable {
     var tag = ""
+    var label = ""
     var enabled = true
     var on = false
     var anchor: Anchor? = nil
@@ -282,6 +283,7 @@ struct Touch: UIViewRepresentable {
 
     func updateUIView(_ view: TouchView, context: Context) {
         view.accessibilityIdentifier = tag
+        view.accessibilityLabel = label
         view.accessibilityTraits = on ? .selected : []
         view.enabled = enabled
         view.hold = hold

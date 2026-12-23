@@ -1250,7 +1250,8 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("停止")
         await wait("stopped answer", 60) { !talk.running }
         check(talk.history.contains { $0.text("kind") == "tools" }, "commands of the answer")
-        guard let pc = m.remote.pcs.first?.selfID else { throw Failure("PC") }
+        let pc = talk.pc
+        check(!pc.isEmpty, "PC of the stopped answer")
         m.settings("AiBehavior")
         for (tag, text, used) in [("shell:off", "使わない", ""), ("shell:\(pc):sh", "m2c7yd8r · sh", pc), ("shell:auto", "自動", pc), ("shell:off", "使わない", "")] {
             await tap("menu:AiShell")
