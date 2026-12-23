@@ -381,6 +381,7 @@ impl MainView {
         self.apply_date_text(false, true, window, cx);
         self.apply_date_text(true, true, window, cx);
         self.date_pick = None;
+        self.sync_workspace_settings(window, cx);
         self.focus.focus(window, cx);
         cx.notify();
     }
@@ -392,6 +393,7 @@ impl MainView {
     ) -> bool {
         let dropped = self.drop_date_pick(cx);
         if dropped {
+            self.sync_workspace_settings(window, cx);
             self.focus.focus(window, cx);
         }
         dropped

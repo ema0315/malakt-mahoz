@@ -13,6 +13,71 @@ struct QuickChoice {
     assignee_ids: Vec<Id>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WorkspaceSettings {
+    pub date: Option<String>,
+    pub defaults: TaskDefaults,
+}
+
+impl WorkspaceSettings {
+    fn rebased(&self, opened: &Self, now: &Self) -> Self {
+        let (new, old, cur) = (&self.defaults, &opened.defaults, &now.defaults);
+        let time = |d: &TaskDefaults| (d.due != DueRule::None).then(|| d.due_time.clone());
+        let due = if cur.due == DueRule::None && time(new) != time(old) {
+            new.due.clone()
+        } else {
+            chosen(&new.due, &old.due, &cur.due)
+        };
+        Self {
+            date: chosen(&self.date, &opened.date, &now.date),
+            defaults: TaskDefaults {
+                workspace_id: new.workspace_id.clone(),
+                assignee_ids: chosen_items(&new.assignee_ids, &old.assignee_ids, &cur.assignee_ids),
+                due,
+                due_time: chosen(&time(new), &time(old), &time(cur))
+                    .or(time(new))
+                    .unwrap_or_default(),
+                priority: chosen(&new.priority, &old.priority, &cur.priority),
+                categories: if cur.categories == old.categories {
+                    new.categories.clone()
+                } else {
+                    chosen_items(&new.categories, &old.categories, &cur.categories)
+                },
+                description: chosen(&new.description, &old.description, &cur.description),
+                link_workspace_ids: chosen_items(
+                    &new.link_workspace_ids,
+                    &old.link_workspace_ids,
+                    &cur.link_workspace_ids,
+                ),
+            },
+        }
+    }
+}
+
+fn chosen<T: Clone + PartialEq>(new: &T, opened: &T, now: &T) -> T {
+    if new == opened { now } else { new }.clone()
+}
+
+pub fn chosen_items(new: &[String], opened: &[String], now: &[String]) -> Vec<String> {
+    let kept = now
+        .iter()
+        .filter(|item| new.contains(item) || !opened.contains(item));
+    let added = new
+        .iter()
+        .filter(|item| !opened.contains(item) && !now.contains(item));
+    kept.chain(added).cloned().collect()
+}
+
+pub fn with_item<T: Clone + PartialEq>(list: &[T], item: &T, add: bool) -> Vec<T> {
+    let mut list = list.to_vec();
+    if !add {
+        list.retain(|x| x != item);
+    } else if !list.contains(item) {
+        list.push(item.clone());
+    }
+    list
+}
+
 fn quick_key(workspace_id: Option<&str>) -> String {
     format!("quick_choice:{}", workspace_id.unwrap_or(""))
 }
@@ -234,6 +299,35 @@ impl Store {
         self.task_defaults(&cleaned.workspace_id)
     }
 
+    pub fn workspace_settings(&self, id: &str) -> Result<WorkspaceSettings> {
+        Ok(WorkspaceSettings {
+            date: self.workspace(id)?.date,
+            defaults: self.task_defaults(id)?,
+        })
+    }
+
+    pub fn save_workspace_settings(
+        &mut self,
+        opened: &WorkspaceSettings,
+        input: &WorkspaceSettings,
+    ) -> Result<()> {
+        let input = WorkspaceSettings {
+            date: input.date.clone(),
+            defaults: clean(&input.defaults)?,
+        };
+        let id = &input.defaults.workspace_id;
+        let now = self.workspace_settings(id)?;
+        let next = input.rebased(opened, &now);
+        let defaults = clean(&next.defaults)?;
+        if next.date != now.date {
+            self.set_workspace_date(id, next.date.as_deref())?;
+        }
+        if defaults != now.defaults {
+            self.set_task_defaults(&defaults)?;
+        }
+        Ok(())
+    }
+
     pub fn draft_for(&self, workspace_id: Option<&str>, title: &str) -> Result<TaskDraft> {
         let mut draft = TaskDraft {
             title: title.to_owned(),
@@ -316,6 +410,7 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
+    use super::WorkspaceSettings;
     use crate::model::*;
     use crate::{Error, Store};
 
@@ -479,6 +574,130 @@ mod tests {
         assert_eq!(d.priority, Some(5));
         s.delete_workspace(&ws.id).unwrap();
         assert!(s.all_task_defaults().unwrap().is_empty());
+    }
+
+    fn filled(ws: &Workspace, people: &[Id], links: &[Id]) -> WorkspaceSettings {
+        WorkspaceSettings {
+            date: Some("2027-01-03".into()),
+            defaults: TaskDefaults {
+                workspace_id: ws.id.clone(),
+                assignee_ids: people.to_vec(),
+                due: DueRule::Relative { days: -7 },
+                due_time: "18:00".into(),
+                priority: Some(5),
+                categories: vec!["書生".into()],
+                description: "吾輩は猫である。".into(),
+                link_workspace_ids: links.to_vec(),
+            },
+        }
+    }
+
+    type Touch = fn(&mut WorkspaceSettings);
+
+    #[test]
+    fn only_the_touched_settings_replace_newer_ones() {
+        let touches: [(&str, Touch); 8] = [
+            ("date", |s| s.date = Some("2026-12-20".into())),
+            ("assignees", |s| s.defaults.assignee_ids.clear()),
+            ("due", |s| {
+                s.defaults.due = DueRule::Fixed {
+                    date: "2026-12-20".into(),
+                }
+            }),
+            ("time", |s| s.defaults.due_time = "09:30".into()),
+            ("priority", |s| s.defaults.priority = None),
+            ("labels", |s| s.defaults.categories = vec!["人間".into()]),
+            ("description", |s| {
+                s.defaults.description = "名前はまだ無い。".into()
+            }),
+            ("links", |s| s.defaults.link_workspace_ids.clear()),
+        ];
+        for (mine, touch) in &touches {
+            for (theirs, change) in touches.iter().filter(|(name, _)| name != mine) {
+                let (mut s, ws) = setup();
+                let person = s.create_person("zcqb7stw", false).unwrap().id;
+                let link = s.create_workspace(None, "q7xk2mvp").unwrap().id;
+                let opened = filled(&ws, &[person], &[link]);
+                s.save_workspace_settings(&s.workspace_settings(&ws.id).unwrap(), &opened)
+                    .unwrap();
+                assert_eq!(s.workspace_settings(&ws.id).unwrap(), opened);
+
+                let mut expected = opened.clone();
+                change(&mut expected);
+                s.save_workspace_settings(&opened, &expected).unwrap();
+                let mut input = opened.clone();
+                touch(&mut input);
+                s.save_workspace_settings(&opened, &input).unwrap();
+                touch(&mut expected);
+                assert_eq!(
+                    s.workspace_settings(&ws.id).unwrap(),
+                    expected,
+                    "{mine} の保存で {theirs} が戻る"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn people_labels_and_links_added_in_two_places_are_all_kept() {
+        let (mut s, ws) = setup();
+        let people: Vec<Id> = ["zcqb7stw", "n3vypxli", "h5rd8wkq"]
+            .iter()
+            .map(|name| s.create_person(name, false).unwrap().id)
+            .collect();
+        let links: Vec<Id> = ["q7xk2mvp", "b8kt5rwm", "g4xp9nzc"]
+            .iter()
+            .map(|name| s.create_workspace(None, name).unwrap().id)
+            .collect();
+        let empty = s.workspace_settings(&ws.id).unwrap();
+        let with = |at: &[usize]| {
+            let labels = ["書生", "人間", "種族"];
+            let mut settings = empty.clone();
+            settings.defaults.assignee_ids = at.iter().map(|&ix| people[ix].clone()).collect();
+            settings.defaults.link_workspace_ids = at.iter().map(|&ix| links[ix].clone()).collect();
+            settings.defaults.categories = at.iter().map(|&ix| labels[ix].to_owned()).collect();
+            settings
+        };
+        let (opened, theirs, mine) = (with(&[0]), with(&[0, 1]), with(&[2]));
+        s.save_workspace_settings(&empty, &opened).unwrap();
+        s.save_workspace_settings(&opened, &theirs).unwrap();
+        s.save_workspace_settings(&opened, &mine).unwrap();
+        assert_eq!(s.workspace_settings(&ws.id).unwrap(), with(&[1, 2]));
+    }
+
+    #[test]
+    fn a_due_or_time_chosen_here_is_kept_when_the_due_was_cleared_elsewhere() {
+        let (mut s, ws) = setup();
+        let opened = filled(&ws, &[], &[]);
+        let mut cleared = opened.clone();
+        cleared.defaults.due = DueRule::None;
+        let (mut days, mut time) = (opened.clone(), opened.clone());
+        days.defaults.due = DueRule::Relative { days: -3 };
+        time.defaults.due_time = "09:30".into();
+        for mine in [days, time] {
+            let now = s.workspace_settings(&ws.id).unwrap();
+            s.save_workspace_settings(&now, &opened).unwrap();
+            s.save_workspace_settings(&opened, &cleared).unwrap();
+            s.save_workspace_settings(&opened, &mine).unwrap();
+            assert_eq!(s.workspace_settings(&ws.id).unwrap(), mine);
+        }
+    }
+
+    #[test]
+    fn saving_untouched_settings_writes_nothing() {
+        let (mut s, ws) = setup();
+        let person = s.create_person("zcqb7stw", false).unwrap().id;
+        let empty = s.workspace_settings(&ws.id).unwrap();
+        let opened = filled(&ws, &[person], &[]);
+        s.save_workspace_settings(&empty, &opened).unwrap();
+        let before = s.workspace(&ws.id).unwrap();
+        let mut choice = s.quick_draft(Some(&ws.id)).unwrap();
+        choice.priority = 9;
+        s.remember_quick(Some(&ws.id), &choice).unwrap();
+        s.save_workspace_settings(&opened, &opened).unwrap();
+        assert_eq!(s.workspace(&ws.id).unwrap(), before);
+        assert_eq!(s.workspace_settings(&ws.id).unwrap(), opened);
+        assert_eq!(s.quick_draft(Some(&ws.id)).unwrap().priority, 9);
     }
 
     #[test]

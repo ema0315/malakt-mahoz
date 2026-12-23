@@ -11999,8 +11999,8 @@ impl MainView {
                         std::mem::discriminant(&draft.due) == std::mem::discriminant(&rule);
                     due = due.child(
                         chip(chip_id, text, active, cx)
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.set_default_due(rule.clone(), cx)
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                this.set_default_due(rule.clone(), window, cx)
                             }))
                             .test_support(),
                     );

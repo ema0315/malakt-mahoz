@@ -56,6 +56,15 @@ fn fold_mark(id: impl Into<ElementId>, open: bool, muted: Hsla) -> impl IntoElem
         .test_support()
 }
 
+fn newer(shown: &str, loaded: &mut String, now: String) -> Option<String> {
+    let same = shown.trim() == now.trim();
+    if !same && shown.trim() != loaded.trim() {
+        return None;
+    }
+    loaded.clone_from(&now);
+    (!same).then_some(now)
+}
+
 fn name_input(
     state: &Entity<InputState>,
     id: &'static str,
@@ -416,6 +425,7 @@ pub struct AiSettings {
     rules_error: Option<SharedString>,
     pub routines_scope: Option<String>,
     routine_open: Option<String>,
+    routine_loaded: (String, String),
     routine_name: Entity<InputState>,
     routine_prompt: Entity<TextareaState>,
     routines_error: Option<SharedString>,
@@ -424,6 +434,7 @@ pub struct AiSettings {
     catch_error: Option<SharedString>,
     pub schedules_scope: Option<String>,
     schedule_open: Option<String>,
+    schedule_loaded: schedules::ScheduleTexts,
     schedule_title: Entity<InputState>,
     schedule_ai: Entity<TextareaState>,
     schedule_inputs: schedules::TemplateInputs,
@@ -578,6 +589,8 @@ impl AiSettings {
             cx.observe_in(&crate::db::shared(cx), window, |this, _, window, cx| {
                 this.reload_open_bot(window, cx);
                 this.reload_open_rule(window, cx);
+                this.reload_open_routine(window, cx);
+                this.reload_open_schedule(window, cx);
                 cx.notify();
             }),
             cx.subscribe_in(&bot_name, window, |this, _, event: &InputEvent, _, cx| {
@@ -678,6 +691,7 @@ impl AiSettings {
             rules_error: None,
             routines_scope: None,
             routine_open: None,
+            routine_loaded: Default::default(),
             routine_name,
             routine_prompt,
             routines_error: None,
@@ -686,6 +700,7 @@ impl AiSettings {
             catch_error: None,
             schedules_scope: None,
             schedule_open: None,
+            schedule_loaded: Default::default(),
             schedule_title,
             schedule_ai,
             schedule_inputs,

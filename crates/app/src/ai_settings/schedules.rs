@@ -6,8 +6,9 @@ use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use malakt_core::defaults::with_item;
 use malakt_core::estimate::{self, Reading};
-use malakt_core::repeat::{self, Rule};
+use malakt_core::repeat;
 use malakt_core::schedule::{
     due_days_label, Schedule, SchedulePatch, Template, DUE_DAYS, DUE_HOURS,
 };
@@ -16,7 +17,7 @@ use malakt_core::view::Priority;
 use malakt_core::{alert, Person, Role, Roles, Status, Store, Task, Workspace};
 
 use super::rules::workspace_tree;
-use super::{col, delete_button, fold_mark, name_input, px, row, AiSettings, CONTROL_WIDTH};
+use super::{col, delete_button, fold_mark, name_input, newer, px, row, AiSettings, CONTROL_WIDTH};
 use crate::feel::{self, Lit};
 use crate::render::{app_icon, remove_x};
 use crate::repeat_view::{repeat_menu, Pick};
@@ -70,11 +71,33 @@ fn menu_face(icon: &'static str, text: SharedString, cx: &App) -> Div {
 fn on_patch(
     settings: WeakEntity<AiSettings>,
     id: String,
-    patch: SchedulePatch,
+    patch: impl Fn(&Schedule) -> SchedulePatch + 'static,
 ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
     move |_, _, cx| {
-        let patch = patch.clone();
-        let _ = settings.update(cx, |this, cx| this.patch_schedule(&id, patch, cx));
+        let _ = settings.update(cx, |this, cx| {
+            if let Some(s) = this.schedule(&id, cx) {
+                this.patch_schedule(&id, patch(&s), cx);
+            }
+        });
+    }
+}
+
+#[derive(Default)]
+pub(super) struct ScheduleTexts {
+    title: String,
+    ai: String,
+    description: String,
+    estimate: String,
+}
+
+impl ScheduleTexts {
+    fn of(s: &Schedule) -> Self {
+        Self {
+            title: s.title.clone(),
+            ai: s.ai.clone(),
+            description: s.task.description.clone().unwrap_or_default(),
+            estimate: s.task.estimate.map(|e| e.label()).unwrap_or_default(),
+        }
     }
 }
 
@@ -159,11 +182,10 @@ impl TemplateInputs {
         ]
     }
 
-    fn load(&self, s: &Schedule, window: &mut Window, cx: &mut App) {
-        let description = s.task.description.clone().unwrap_or_default();
+    fn load(&self, texts: &ScheduleTexts, window: &mut Window, cx: &mut App) {
+        let (description, estimate) = (texts.description.clone(), texts.estimate.clone());
         self.description
             .update(cx, |i, cx| i.set_value(description, window, cx));
-        let estimate = s.task.estimate.map(|e| e.label()).unwrap_or_default();
         self.estimate
             .update(cx, |i, cx| i.set_value(estimate, window, cx));
         for input in [&self.url, &self.category, &self.subtask] {
@@ -252,12 +274,13 @@ impl AiSettings {
 
     fn open_schedule_now(&mut self, s: &Schedule, window: &mut Window, cx: &mut Context<Self>) {
         self.schedule_open = Some(s.id.clone());
+        self.schedule_loaded = ScheduleTexts::of(s);
         let (title, ai) = (s.title.clone(), s.ai.clone());
         self.schedule_title
             .update(cx, |i, cx| i.set_value(title, window, cx));
         self.schedule_ai
             .update(cx, |i, cx| i.set_value(ai, window, cx));
-        self.schedule_inputs.load(s, window, cx);
+        self.schedule_inputs.load(&self.schedule_loaded, window, cx);
         cx.notify();
     }
 
@@ -292,11 +315,13 @@ impl AiSettings {
             .value()
             .trim()
             .to_owned();
-        let next = (!text.is_empty()).then_some(text);
-        if next == s.task.description {
+        let next = (!text.is_empty()).then_some(text.clone());
+        if next == s.task.description || text == self.schedule_loaded.description.trim() {
             return;
         }
-        self.edit_open_template(cx, |t| t.description = next);
+        if self.edit_open_template(cx, |t| t.description = next) {
+            self.schedule_loaded.description = text;
+        }
     }
 
     fn add_schedule_urls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -449,17 +474,16 @@ impl AiSettings {
             return;
         };
         let title = self.schedule_title.read(cx).value().trim().to_owned();
-        if title.is_empty() || title == s.title {
+        if title.is_empty() || title == s.title || title == self.schedule_loaded.title.trim() {
             return;
         }
-        self.patch_schedule(
-            &s.id,
-            SchedulePatch {
-                title: Some(title),
-                ..SchedulePatch::default()
-            },
-            cx,
-        );
+        let patch = SchedulePatch {
+            title: Some(title.clone()),
+            ..SchedulePatch::default()
+        };
+        if self.patch_schedule(&s.id, patch, cx) {
+            self.schedule_loaded.title = title;
+        }
     }
 
     fn save_schedule_estimate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -471,6 +495,9 @@ impl AiSettings {
             return;
         };
         let text = self.schedule_inputs.estimate.read(cx).value().to_string();
+        if text.trim() == self.schedule_loaded.estimate.trim() {
+            return;
+        }
         let value = match estimate::read(&text) {
             Reading::Empty => None,
             Reading::Value(e) => e.non_zero(),
@@ -484,11 +511,10 @@ impl AiSettings {
         let label = value.map(|e| e.label()).unwrap_or_default();
         self.schedule_inputs
             .estimate
-            .update(cx, |i, cx| i.set_value(label, window, cx));
-        if value == s.task.estimate {
-            return;
+            .update(cx, |i, cx| i.set_value(label.clone(), window, cx));
+        if value == s.task.estimate || self.patch_template(&s.id, cx, |t| t.estimate = value) {
+            self.schedule_loaded.estimate = label;
         }
-        self.patch_template(&s.id, cx, |t| t.estimate = value);
     }
 
     pub(super) fn save_schedule_ai(&mut self, cx: &mut Context<Self>) {
@@ -500,17 +526,46 @@ impl AiSettings {
             return;
         };
         let ai = self.schedule_ai.read(cx).value().to_string();
-        if ai.trim() == s.ai {
+        if ai.trim() == s.ai || ai.trim() == self.schedule_loaded.ai.trim() {
             return;
         }
-        self.patch_schedule(
-            &s.id,
-            SchedulePatch {
-                ai: Some(ai),
-                ..SchedulePatch::default()
-            },
-            cx,
+        let patch = SchedulePatch {
+            ai: Some(ai.clone()),
+            ..SchedulePatch::default()
+        };
+        if self.patch_schedule(&s.id, patch, cx) {
+            self.schedule_loaded.ai = ai;
+        }
+    }
+
+    pub(super) fn reload_open_schedule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = self.open_schedule(cx) else {
+            return;
+        };
+        let now = ScheduleTexts::of(&s);
+        let loaded = &mut self.schedule_loaded;
+        let shown = self.schedule_title.read(cx).value();
+        if let Some(title) = newer(&shown, &mut loaded.title, now.title) {
+            self.schedule_title
+                .update(cx, |i, cx| i.set_value(title, window, cx));
+        }
+        let shown = self.schedule_ai.read(cx).value();
+        if let Some(ai) = newer(&shown, &mut loaded.ai, now.ai) {
+            self.schedule_ai
+                .update(cx, |i, cx| i.set_value(ai, window, cx));
+        }
+        let (description, estimate) = (
+            &self.schedule_inputs.description,
+            &self.schedule_inputs.estimate,
         );
+        let shown = description.read(cx).value();
+        if let Some(text) = newer(&shown, &mut loaded.description, now.description) {
+            description.update(cx, |i, cx| i.set_value(text, window, cx));
+        }
+        let shown = estimate.read(cx).value();
+        if let Some(text) = newer(&shown, &mut loaded.estimate, now.estimate) {
+            estimate.update(cx, |i, cx| i.set_value(text, window, cx));
+        }
     }
 
     pub fn cancel_schedule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -520,7 +575,8 @@ impl AiSettings {
             return;
         };
         if let Some(s) = self.schedule(&id, cx) {
-            self.schedule_inputs.load(&s, window, cx);
+            self.schedule_inputs
+                .load(&ScheduleTexts::of(&s), window, cx);
             self.schedule_title
                 .update(cx, |i, cx| i.set_value(s.title, window, cx));
             self.schedule_ai
@@ -530,10 +586,11 @@ impl AiSettings {
         cx.notify();
     }
 
-    fn patch_schedule(&mut self, id: &str, patch: SchedulePatch, cx: &mut Context<Self>) {
+    fn patch_schedule(&mut self, id: &str, patch: SchedulePatch, cx: &mut Context<Self>) -> bool {
         let id = id.to_owned();
         let now = malakt_core::view::now();
-        self.write_schedules(cx, |s| s.update_schedule(&id, &patch, &now));
+        self.write_schedules(cx, |s| s.update_schedule(&id, &patch, &now))
+            .is_some()
     }
 
     fn delete_schedule(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -844,19 +901,15 @@ impl AiSettings {
 
         let pick: Pick = std::rc::Rc::new({
             let (settings, id) = (settings.clone(), id.clone());
-            move |rule: Option<Rule>, cx: &mut App| {
-                let Some(rule) = rule else {
-                    return;
-                };
+            move |change, cx| {
                 let _ = settings.update(cx, |this, cx| {
-                    this.patch_schedule(
-                        &id,
-                        SchedulePatch {
-                            rule: Some(rule),
-                            ..SchedulePatch::default()
-                        },
-                        cx,
-                    )
+                    let patch = this.schedule(&id, cx).map(|s| SchedulePatch {
+                        rule: change(&s.rule),
+                        ..SchedulePatch::default()
+                    });
+                    if let Some(patch) = patch {
+                        this.patch_schedule(&id, patch, cx);
+                    }
                 });
             }
         });
@@ -962,11 +1015,9 @@ impl AiSettings {
                         menu = menu.item(
                             PopupMenuItem::new(status.label())
                                 .checked(s.task.status == status)
-                                .on_click(on_patch(
-                                    settings.clone(),
-                                    s.id.clone(),
-                                    task_patch(&s, |t| t.status = status),
-                                )),
+                                .on_click(on_patch(settings.clone(), s.id.clone(), move |s| {
+                                    task_patch(s, |t| t.status = status)
+                                })),
                         );
                     }
                     menu
@@ -987,11 +1038,9 @@ impl AiSettings {
                 let (settings, s) = (settings.clone(), s.clone());
                 move |mut menu, _, _| {
                     let set = |p: Option<u8>| {
-                        on_patch(
-                            settings.clone(),
-                            s.id.clone(),
-                            task_patch(&s, |t| t.priority = p),
-                        )
+                        on_patch(settings.clone(), s.id.clone(), move |s| {
+                            task_patch(s, |t| t.priority = p)
+                        })
                     };
                     menu = menu
                         .item(
@@ -1038,23 +1087,16 @@ impl AiSettings {
                 move |mut menu, _, _| {
                     for person in &people {
                         let on = ids.contains(&person.id);
-                        let mut next = ids.clone();
-                        if on {
-                            next.retain(|p| p != &person.id);
-                        } else {
-                            next.push(person.id.clone());
-                        }
+                        let pid = person.id.clone();
                         menu = menu.item(
                             PopupMenuItem::new(person.name.clone())
                                 .checked(on)
-                                .on_click(on_patch(
-                                    settings.clone(),
-                                    id.clone(),
+                                .on_click(on_patch(settings.clone(), id.clone(), move |s| {
                                     SchedulePatch {
-                                        assignee_ids: Some(next),
+                                        assignee_ids: Some(with_item(&s.assignee_ids, &pid, !on)),
                                         ..SchedulePatch::default()
-                                    },
-                                )),
+                                    }
+                                })),
                         );
                     }
                     menu
@@ -1073,42 +1115,44 @@ impl AiSettings {
                 .xsmall()
                 .child(menu_face("users", code.into(), cx))
                 .pop_menu({
-                    let (settings, s) = (settings.clone(), s.clone());
+                    let (settings, id, pid) = (settings.clone(), id.clone(), pid.clone());
                     move |mut menu, _, _| {
                         for role in Role::ALL {
                             let on = roles.contains(role);
-                            let next = if on {
-                                roles.without(role)
-                            } else {
-                                roles.with(role)
-                            };
-                            let next = if next.is_empty() { roles } else { next };
-                            let patch = task_patch(&s, |t| {
-                                t.roles = s
-                                    .assignee_ids
-                                    .iter()
-                                    .enumerate()
-                                    .map(|(i, other)| {
-                                        let mine = s.roles_of(other).unwrap_or_default();
-                                        if i == ix {
-                                            next
-                                        } else if next.contains(Role::A) && !on {
-                                            let rest = mine.without(Role::A);
-                                            if rest.is_empty() {
-                                                Roles::R
-                                            } else {
-                                                rest
-                                            }
+                            let pid = pid.clone();
+                            let patch = move |s: &Schedule| {
+                                let Some(now) = s.roles_of(&pid) else {
+                                    return SchedulePatch::default();
+                                };
+                                let next = if on {
+                                    now.without(role)
+                                } else {
+                                    now.with(role)
+                                };
+                                let next = if next.is_empty() { now } else { next };
+                                let roles = |other: &String| {
+                                    let mine = s.roles_of(other).unwrap_or_default();
+                                    if *other == pid {
+                                        next
+                                    } else if next.contains(Role::A) && !on {
+                                        let rest = mine.without(Role::A);
+                                        if rest.is_empty() {
+                                            Roles::R
                                         } else {
-                                            mine
+                                            rest
                                         }
-                                    })
-                                    .collect();
-                            });
+                                    } else {
+                                        mine
+                                    }
+                                };
+                                task_patch(s, |t| {
+                                    t.roles = s.assignee_ids.iter().map(roles).collect()
+                                })
+                            };
                             menu = menu.item(
                                 PopupMenuItem::new(format!("{}（{}）", role.code(), role.label()))
                                     .checked(on)
-                                    .on_click(on_patch(settings.clone(), s.id.clone(), patch)),
+                                    .on_click(on_patch(settings.clone(), id.clone(), patch)),
                             );
                         }
                         menu
@@ -1156,17 +1200,22 @@ impl AiSettings {
                 .small()
                 .child(menu_face("bell", shown, cx))
                 .pop_menu({
-                    let (settings, s) = (settings.clone(), s.clone());
+                    let (settings, id) = (settings.clone(), id.clone());
                     move |mut menu, _, _| {
-                        let set = |values: Option<Vec<u32>>| {
-                            let patch = task_patch(&s, |t| {
-                                if timed {
-                                    t.alerts_timed = values
-                                } else {
-                                    t.alerts_date = values
-                                }
-                            });
-                            on_patch(settings.clone(), s.id.clone(), patch)
+                        let set = |change: Option<(u32, bool)>| {
+                            let base = base.clone();
+                            on_patch(settings.clone(), id.clone(), move |s| {
+                                task_patch(s, |t| {
+                                    let own = if timed {
+                                        &mut t.alerts_timed
+                                    } else {
+                                        &mut t.alerts_date
+                                    };
+                                    *own = change.map(|(value, add)| {
+                                        with_item(own.as_ref().unwrap_or(&base), &value, add)
+                                    });
+                                })
+                            })
                         };
                         menu = menu
                             .item(
@@ -1178,19 +1227,13 @@ impl AiSettings {
                                 .on_click(set(None)),
                             )
                             .separator();
-                        let chosen = own.clone().unwrap_or_else(|| base.clone());
+                        let chosen = own.as_ref().unwrap_or(&base);
                         for value in choices.iter().copied() {
                             let on = chosen.contains(&value);
-                            let mut next = chosen.clone();
-                            if on {
-                                next.retain(|v| *v != value);
-                            } else {
-                                next.push(value);
-                            }
                             menu = menu.item(
                                 PopupMenuItem::new(label(value))
                                     .checked(on)
-                                    .on_click(set(Some(next))),
+                                    .on_click(set(Some((value, !on)))),
                             );
                         }
                         menu
@@ -1210,11 +1253,9 @@ impl AiSettings {
                         menu = menu.item(
                             PopupMenuItem::new(format!("{value}%"))
                                 .checked(s.task.percent == value)
-                                .on_click(on_patch(
-                                    settings.clone(),
-                                    s.id.clone(),
-                                    task_patch(&s, |t| t.percent = value),
-                                )),
+                                .on_click(on_patch(settings.clone(), s.id.clone(), move |s| {
+                                    task_patch(s, |t| t.percent = value)
+                                })),
                         );
                     }
                     menu
@@ -1252,24 +1293,26 @@ impl AiSettings {
                 let (settings, s) = (settings.clone(), s.clone());
                 move |mut menu, _, _| {
                     let now = s.task.time_basis.unwrap_or(inherited);
-                    let set = |b: Option<Basis>| {
-                        on_patch(
-                            settings.clone(),
-                            s.id.clone(),
-                            task_patch(&s, |t| t.time_basis = b),
-                        )
+                    let set = |start: Option<StartBasis>, end: Option<EndBasis>| {
+                        on_patch(settings.clone(), s.id.clone(), move |s| {
+                            let now = s.task.time_basis.unwrap_or(inherited);
+                            let next =
+                                Basis::new(start.unwrap_or(now.start), end.unwrap_or(now.end));
+                            let own = start.is_some() || end.is_some();
+                            task_patch(s, |t| t.time_basis = own.then_some(next))
+                        })
                     };
                     menu = menu.item(
                         PopupMenuItem::new(inherited_text.clone())
                             .checked(s.task.time_basis.is_none())
-                            .on_click(set(None)),
+                            .on_click(set(None, None)),
                     );
                     menu = menu.separator().label("開始");
                     for start in StartBasis::ALL {
                         menu = menu.item(
                             PopupMenuItem::new(start.label())
                                 .checked(s.task.time_basis.is_some() && now.start == start)
-                                .on_click(set(Some(Basis::new(start, now.end)))),
+                                .on_click(set(Some(start), None)),
                         );
                     }
                     menu = menu.separator().label("完了");
@@ -1277,7 +1320,7 @@ impl AiSettings {
                         menu = menu.item(
                             PopupMenuItem::new(end.label())
                                 .checked(s.task.time_basis.is_some() && now.end == end)
-                                .on_click(set(Some(Basis::new(now.start, end)))),
+                                .on_click(set(None, Some(end))),
                         );
                     }
                     menu
@@ -1346,7 +1389,7 @@ impl AiSettings {
                         .on_click(cx.listener({
                             let id = id.clone();
                             move |this, _, _, cx| {
-                                this.patch_template(&id, cx, |t| t.categories = None)
+                                this.patch_template(&id, cx, |t| t.categories = None);
                             }
                         })),
                 ));
@@ -1378,11 +1421,9 @@ impl AiSettings {
                     menu = menu.item(
                         PopupMenuItem::new("なし")
                             .checked(s.task.parent_id.is_none())
-                            .on_click(on_patch(
-                                settings.clone(),
-                                s.id.clone(),
-                                task_patch(&s, |t| t.parent_id = None),
-                            )),
+                            .on_click(on_patch(settings.clone(), s.id.clone(), |s| {
+                                task_patch(s, |t| t.parent_id = None)
+                            })),
                     );
                     if !parents.is_empty() {
                         menu = menu.separator();
@@ -1392,11 +1433,9 @@ impl AiSettings {
                         menu = menu.item(
                             PopupMenuItem::new(p.title.clone())
                                 .checked(s.task.parent_id.as_deref() == Some(p.id.as_str()))
-                                .on_click(on_patch(
-                                    settings.clone(),
-                                    s.id.clone(),
-                                    task_patch(&s, |t| t.parent_id = Some(pid)),
-                                )),
+                                .on_click(on_patch(settings.clone(), s.id.clone(), move |s| {
+                                    task_patch(s, |t| t.parent_id = Some(pid.clone()))
+                                })),
                         );
                     }
                     menu
@@ -1438,34 +1477,23 @@ impl AiSettings {
                             .item(
                                 PopupMenuItem::new(label.clone())
                                     .checked(s.task.linked_workspace_ids.is_none())
-                                    .on_click(on_patch(
-                                        settings.clone(),
-                                        s.id.clone(),
-                                        task_patch(&s, |t| t.linked_workspace_ids = None),
-                                    )),
+                                    .on_click(on_patch(settings.clone(), s.id.clone(), |s| {
+                                        task_patch(s, |t| t.linked_workspace_ids = None)
+                                    })),
                             )
                             .separator();
-                        let current = s
-                            .task
-                            .linked_workspace_ids
-                            .clone()
-                            .unwrap_or_else(|| defaults.clone());
+                        let current = s.task.linked_workspace_ids.as_ref().unwrap_or(&defaults);
                         for (w, depth) in tree.iter().filter(|(w, _)| w.id != own) {
                             let on = current.contains(&w.id);
-                            let mut next = current.clone();
-                            if on {
-                                next.retain(|x| *x != w.id);
-                            } else {
-                                next.push(w.id.clone());
-                            }
+                            let (link, defaults) = (w.id.clone(), defaults.clone());
                             menu = menu.item(
                                 PopupMenuItem::new(format!("{}{}", "　".repeat(*depth), w.name))
                                     .checked(on)
-                                    .on_click(on_patch(
-                                        settings.clone(),
-                                        s.id.clone(),
-                                        task_patch(&s, |t| t.linked_workspace_ids = Some(next)),
-                                    )),
+                                    .on_click(on_patch(settings.clone(), s.id.clone(), move |s| {
+                                        let now = s.task.linked_workspace_ids.as_ref();
+                                        let next = with_item(now.unwrap_or(&defaults), &link, !on);
+                                        task_patch(s, |t| t.linked_workspace_ids = Some(next))
+                                    })),
                             );
                         }
                         menu
@@ -1696,43 +1724,48 @@ impl AiSettings {
                     .small()
                     .child(menu_face(icon, shown, cx))
                     .pop_menu({
-                        let s = s.clone();
+                        let id = s.id.clone();
                         move |mut menu, window, cx| {
-                            let set =
-                                |p: SchedulePatch| on_patch(settings.clone(), s.id.clone(), p);
+                            let set = |days: Option<i64>| {
+                                on_patch(settings.clone(), id.clone(), move |s| {
+                                    patch(s, Some(days), None)
+                                })
+                            };
                             menu = menu.item(
                                 PopupMenuItem::new(none_label)
                                     .checked(days.is_none())
-                                    .on_click(set(patch(&s, Some(None), None))),
+                                    .on_click(set(None)),
                             );
                             menu = menu.separator();
                             for n in DUE_DAYS {
                                 menu = menu.item(
                                     PopupMenuItem::new(due_days_label(n))
                                         .checked(days == Some(n))
-                                        .on_click(set(patch(&s, Some(Some(n)), None))),
+                                        .on_click(set(Some(n))),
                                 );
                             }
                             if days.is_none() {
                                 return menu;
                             }
-                            let (settings, s, time) = (settings.clone(), s.clone(), time.clone());
+                            let (settings, id, time) = (settings.clone(), id.clone(), time.clone());
                             menu.separator()
                                 .submenu("時刻", window, cx, move |mut menu, _, _| {
-                                    let set = |p: SchedulePatch| {
-                                        on_patch(settings.clone(), s.id.clone(), p)
+                                    let set = |time: Option<String>| {
+                                        on_patch(settings.clone(), id.clone(), move |s| {
+                                            patch(s, None, Some(time.clone()))
+                                        })
                                     };
                                     menu = menu.item(
                                         PopupMenuItem::new("なし")
                                             .checked(time.is_none())
-                                            .on_click(set(patch(&s, None, Some(None)))),
+                                            .on_click(set(None)),
                                     );
                                     for hour in DUE_HOURS {
                                         let value = format!("{hour:02}:00");
                                         menu = menu.item(
                                             PopupMenuItem::new(format!("{hour}:00"))
                                                 .checked(time.as_deref() == Some(value.as_str()))
-                                                .on_click(set(patch(&s, None, Some(Some(value))))),
+                                                .on_click(set(Some(value))),
                                         );
                                     }
                                     menu
@@ -1743,10 +1776,15 @@ impl AiSettings {
             .into_any_element()
     }
 
-    fn patch_template(&mut self, id: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut Template)) {
+    fn patch_template(
+        &mut self,
+        id: &str,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut Template),
+    ) -> bool {
         let Some(s) = self.schedule(id, cx) else {
-            return;
+            return false;
         };
-        self.patch_schedule(id, task_patch(&s, f), cx);
+        self.patch_schedule(id, task_patch(&s, f), cx)
     }
 }

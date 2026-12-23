@@ -12374,6 +12374,665 @@ every_task_place!(
     a_workspace_works_here
 );
 
+struct WorkspacesHere {
+    ws: String,
+    links: [String; 2],
+    people: [String; 2],
+}
+
+fn workspaces_with_people(cx: &mut TestAppContext) -> WorkspacesHere {
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            let s = &mut db.store;
+            let mut space = |name: &str| s.create_workspace(None, name).unwrap().id;
+            let (ws, links) = (space("b8kt5rwm"), [space("g4xp9nzc"), space("w3hj6ytd")]);
+            let mut person = |name: &str| s.create_person(name, false).unwrap().id;
+            WorkspacesHere {
+                ws,
+                links,
+                people: [person("zcqb7stw"), person("n3vypxli")],
+            }
+        })
+    })
+}
+
+fn open_settings_here(cx: &mut TestAppContext, here: &TaskHere, ws: &str) {
+    cx.update(|cx| {
+        here.view
+            .update(cx, |v, cx| v.go(Nav::Workspace(ws.to_owned()), cx))
+    });
+    ui(cx, here.window, |_, _| {});
+    click_task_here(cx, here, "ws-settings");
+}
+
+fn type_here(
+    cx: &mut TestAppContext,
+    here: &TaskHere,
+    id: impl Into<gpui_kit::ElementId>,
+    text: &str,
+) {
+    click_task_here(cx, here, id);
+    ui(cx, here.window, |window, cx| {
+        window.press("secondary-a", cx);
+        window.input(text, cx);
+    });
+}
+
+fn change_settings_elsewhere(
+    cx: &mut TestAppContext,
+    settings: &malakt_core::defaults::WorkspaceSettings,
+    folder: &str,
+) {
+    let key = malakt_mahoz::term::workspace_dir_key(&settings.defaults.workspace_id);
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let s = &mut db.store;
+            s.set_workspace_date(&settings.defaults.workspace_id, settings.date.as_deref())
+                .unwrap();
+            s.set_task_defaults(&settings.defaults).unwrap();
+            s.set_setting(&key, Some(folder)).unwrap();
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+}
+
+fn settings_changed_elsewhere_are_kept_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let mut elsewhere = cx.clone();
+    let all = workspaces_with_people(cx);
+    let here = task_place_sized(cx, spot, win(1280., 2400.));
+    let cx = &mut here.cx(cx);
+    open_settings_here(cx, &here, &all.ws);
+
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path().to_string_lossy().to_string();
+    let changed = malakt_core::defaults::WorkspaceSettings {
+        date: Some("2027-01-03".into()),
+        defaults: malakt_core::TaskDefaults {
+            workspace_id: all.ws.clone(),
+            assignee_ids: vec![all.people[0].clone()],
+            due: DueRule::Relative { days: -7 },
+            due_time: "18:00".into(),
+            priority: Some(5),
+            categories: vec!["書生".into()],
+            description: "吾輩は猫である。".into(),
+            link_workspace_ids: vec![all.links[0].clone()],
+        },
+    };
+    change_settings_elsewhere(&mut elsewhere, &changed, &folder);
+    ui(cx, here.window, |_, _| {});
+    cx.update(|cx| {
+        let v = here.view.read(cx);
+        let text = |input: &Entity<InputState>| input.read(cx).value().to_string();
+        assert_eq!(v.modal, Modal::WorkspaceSettings(all.ws.clone()));
+        assert_eq!(text(&v.inputs.ws_date), "2027-01-03");
+        assert_eq!(text(&v.inputs.def_days), "-7");
+        assert_eq!(text(&v.inputs.def_time), "18:00");
+        assert_eq!(text(&v.inputs.def_categories), "書生");
+        assert_eq!(text(&v.inputs.ws_term_dir), folder);
+        assert_eq!(
+            v.inputs.def_description.read(cx).value().as_ref(),
+            "吾輩は猫である。"
+        );
+        let (draft, now) = (&v.defaults_draft, &changed.defaults);
+        assert_eq!(draft.assignee_ids, now.assignee_ids);
+        assert_eq!(draft.link_workspace_ids, now.link_workspace_ids);
+        assert_eq!((&draft.due, draft.priority), (&now.due, now.priority));
+    });
+
+    click_task_here(cx, &here, ("def-prio", 1usize));
+    click_task_here(cx, &here, "ws-settings-save");
+    cx.update(|cx| {
+        let v = here.view.read(cx);
+        assert_eq!((v.modal.clone(), v.error.clone()), (Modal::None, None));
+    });
+    let mut expected = changed;
+    expected.defaults.priority = Some(1);
+    let key = malakt_mahoz::term::workspace_dir_key(&all.ws);
+    let (saved, saved_folder) = store(&mut elsewhere, |s| {
+        (
+            s.workspace_settings(&all.ws).unwrap(),
+            s.setting(&key).unwrap(),
+        )
+    });
+    assert_eq!(saved, expected);
+    assert_eq!(saved_folder, Some(folder));
+}
+every_task_place!(
+    every_task_place_keeps_workspace_settings_changed_elsewhere,
+    settings_changed_elsewhere_are_kept_here
+);
+
+fn settings_being_edited_here_stay(cx: &mut TestAppContext, spot: TaskSpot) {
+    let mut elsewhere = cx.clone();
+    let all = workspaces_with_people(cx);
+    let here = task_place_sized(cx, spot, win(1280., 2400.));
+    let cx = &mut here.cx(cx);
+    open_settings_here(cx, &here, &all.ws);
+    let (people, links) = chips_here(cx, &here, &all);
+    click_task_here(cx, &here, ("def-as", people[1]));
+    click_task_here(cx, &here, ("def-link", links[1]));
+    click_task_here(cx, &here, "def-due-relative");
+    type_here(cx, &here, "def-time", "09:30");
+    type_here(cx, &here, "def-categories", "人間、");
+    type_here(cx, &here, "def-days", "-");
+
+    change_settings_elsewhere(
+        &mut elsewhere,
+        &malakt_core::defaults::WorkspaceSettings {
+            date: Some("2027-01-03".into()),
+            defaults: malakt_core::TaskDefaults {
+                workspace_id: all.ws.clone(),
+                assignee_ids: vec![all.people[0].clone()],
+                due: DueRule::Fixed {
+                    date: "2026-12-20".into(),
+                },
+                due_time: "18:00".into(),
+                priority: Some(5),
+                categories: vec!["書生".into()],
+                description: "吾輩は猫である。".into(),
+                link_workspace_ids: vec![all.links[0].clone()],
+            },
+        },
+        "",
+    );
+    ui(cx, here.window, |_, _| {});
+    cx.update(|cx| {
+        let v = here.view.read(cx);
+        let text = |input: &Entity<InputState>| input.read(cx).value().to_string();
+        assert_eq!(text(&v.inputs.def_days), "-");
+        assert_eq!(text(&v.inputs.def_time), "09:30");
+        assert_eq!(text(&v.inputs.def_categories), "人間、");
+        assert_eq!(text(&v.inputs.ws_date), "2027-01-03");
+        assert_eq!(
+            v.inputs.def_description.read(cx).value().as_ref(),
+            "吾輩は猫である。"
+        );
+        assert_eq!(v.defaults_draft.assignee_ids, all.people);
+        assert_eq!(v.defaults_draft.link_workspace_ids, all.links);
+        assert_eq!(v.defaults_draft.priority, Some(5));
+    });
+
+    ui(cx, here.window, |window, cx| window.input("3", cx));
+    click_task_here(cx, &here, "ws-settings-save");
+    cx.update(|cx| {
+        let v = here.view.read(cx);
+        assert_eq!((v.modal.clone(), v.error.clone()), (Modal::None, None));
+    });
+    let saved = store(&mut elsewhere, |s| s.workspace_settings(&all.ws).unwrap());
+    assert_eq!(
+        saved,
+        malakt_core::defaults::WorkspaceSettings {
+            date: Some("2027-01-03".into()),
+            defaults: malakt_core::TaskDefaults {
+                workspace_id: all.ws.clone(),
+                assignee_ids: all.people.to_vec(),
+                due: DueRule::Relative { days: -3 },
+                due_time: "09:30".into(),
+                priority: Some(5),
+                categories: vec!["書生".into(), "人間".into()],
+                description: "吾輩は猫である。".into(),
+                link_workspace_ids: all.links.to_vec(),
+            },
+        }
+    );
+}
+every_task_place!(
+    every_task_place_keeps_workspace_settings_being_edited,
+    settings_being_edited_here_stay
+);
+
+fn chips_here(
+    cx: &mut TestAppContext,
+    here: &TaskHere,
+    all: &WorkspacesHere,
+) -> ([usize; 2], [usize; 2]) {
+    cx.update(|cx| {
+        here.view.update(cx, |v, _| {
+            let people = v.people_in(Some(&all.ws));
+            let person = |id: &String| people.iter().position(|p| &p.id == id).unwrap();
+            let link = |id: &String| v.workspaces.iter().position(|w| &w.id == id).unwrap();
+            (
+                all.people.each_ref().map(person),
+                all.links.each_ref().map(link),
+            )
+        })
+    })
+}
+
+fn change_defaults_elsewhere(
+    cx: &mut TestAppContext,
+    ws: &str,
+    change: impl FnOnce(&mut malakt_core::TaskDefaults),
+) {
+    let mut settings = store(cx, |s| s.workspace_settings(ws).unwrap());
+    change(&mut settings.defaults);
+    change_settings_elsewhere(cx, &settings, "");
+}
+
+fn due_shown_here(cx: &mut TestAppContext, here: &TaskHere) -> (DueRule, String) {
+    cx.update(|cx| {
+        let v = here.view.read(cx);
+        let text = |input: &Entity<InputState>| input.read(cx).value().to_string();
+        let due = match &v.defaults_draft.due {
+            DueRule::None => DueRule::None,
+            DueRule::Relative { .. } => DueRule::Relative {
+                days: text(&v.inputs.def_days).parse().unwrap(),
+            },
+            DueRule::Fixed { .. } => DueRule::Fixed {
+                date: text(&v.inputs.def_date),
+            },
+        };
+        (due, text(&v.inputs.def_time))
+    })
+}
+
+fn saves_the_due_it_shows_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let elsewhere = cx.clone();
+    let ws = workspaces_with_people(cx).ws;
+    let here = task_place_sized(cx, spot, win(1280., 2400.));
+    let cx = &mut here.cx(cx);
+    let days = |days| DueRule::Relative { days };
+    let fixed = |date: &str| DueRule::Fixed { date: date.into() };
+    let change = |due: DueRule, time: &str| {
+        change_defaults_elsewhere(&mut elsewhere.clone(), &ws, |d| {
+            (d.due, d.due_time) = (due, time.into());
+        })
+    };
+    let save = |cx: &mut TestAppContext, due: DueRule, time: &str| {
+        let wanted = (due, time.to_owned());
+        ui(cx, here.window, |_, _| {});
+        assert_eq!(due_shown_here(cx, &here), wanted);
+        click_task_here(cx, &here, "ws-settings-save");
+        let saved = store(&mut elsewhere.clone(), |s| s.task_defaults(&ws).unwrap());
+        assert_eq!((saved.due, saved.due_time), wanted);
+    };
+
+    change(days(-7), "18:00");
+    open_settings_here(cx, &here, &ws);
+    type_here(cx, &here, "def-time", "09:30");
+    change(days(-3), "18:00");
+    change(DueRule::None, "");
+    save(cx, days(-3), "09:30");
+
+    open_settings_here(cx, &here, &ws);
+    type_here(cx, &here, "def-days", "-5");
+    change(days(-3), "20:00");
+    change(DueRule::None, "");
+    save(cx, days(-5), "20:00");
+
+    open_settings_here(cx, &here, &ws);
+    click_task_here(cx, &here, "def-due-fixed");
+    click_task_here(cx, &here, "def-due-relative");
+    change(fixed("2027-01-03"), "18:00");
+    save(cx, fixed("2027-01-03"), "18:00");
+
+    open_settings_here(cx, &here, &ws);
+    click_task_here(cx, &here, "def-due-relative");
+    change(days(-2), "18:00");
+    click_task_here(cx, &here, "def-due-fixed");
+    save(cx, fixed("2027-01-03"), "18:00");
+
+    open_settings_here(cx, &here, &ws);
+    click_task_here(cx, &here, "def-date");
+    change(fixed("2027-02-05"), "");
+    ui(cx, here.window, |_, _| {});
+    assert_eq!(due_shown_here(cx, &here).0, fixed("2027-01-03"));
+    press(cx, here.window, "escape");
+    save(cx, fixed("2027-02-05"), "");
+}
+every_task_place!(
+    every_task_place_saves_the_due_it_shows,
+    saves_the_due_it_shows_here
+);
+
+fn a_priority_picked_again_here_is_saved(cx: &mut TestAppContext, spot: TaskSpot) {
+    let mut elsewhere = cx.clone();
+    let ws = workspaces_with_people(cx).ws;
+    let here = task_place_sized(cx, spot, win(1280., 2400.));
+    let cx = &mut here.cx(cx);
+    change_defaults_elsewhere(&mut elsewhere, &ws, |d| d.priority = Some(5));
+    open_settings_here(cx, &here, &ws);
+    click_task_here(cx, &here, ("def-prio", 1usize));
+    change_defaults_elsewhere(&mut elsewhere, &ws, |d| d.priority = Some(9));
+    click_task_here(cx, &here, ("def-prio", 2usize));
+    click_task_here(cx, &here, "ws-settings-save");
+    let saved = store(&mut elsewhere, |s| s.task_defaults(&ws).unwrap());
+    assert_eq!(saved.priority, Some(5));
+}
+every_task_place!(
+    every_task_place_saves_a_priority_picked_again,
+    a_priority_picked_again_here_is_saved
+);
+
+fn choices_deleted_elsewhere_leave_the_open_settings_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let mut elsewhere = cx.clone();
+    let all = workspaces_with_people(cx);
+    let here = task_place_sized(cx, spot, win(1280., 2400.));
+    let cx = &mut here.cx(cx);
+    open_settings_here(cx, &here, &all.ws);
+    let (people, links) = chips_here(cx, &here, &all);
+    for at in people {
+        click_task_here(cx, &here, ("def-as", at));
+    }
+    for at in links {
+        click_task_here(cx, &here, ("def-link", at));
+    }
+    elsewhere.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store.delete_person(&all.people[0]).unwrap();
+            db.store.delete_workspace(&all.links[0]).unwrap();
+            cx.notify();
+        })
+    });
+    elsewhere.run_until_parked();
+    click_task_here(cx, &here, "ws-settings-save");
+    cx.update(|cx| {
+        let v = here.view.read(cx);
+        assert_eq!((v.modal.clone(), v.error.clone()), (Modal::None, None));
+    });
+    let saved = store(&mut elsewhere, |s| s.task_defaults(&all.ws).unwrap());
+    assert_eq!(saved.assignee_ids, [all.people[1].clone()]);
+    assert_eq!(saved.link_workspace_ids, [all.links[1].clone()]);
+}
+every_task_place!(
+    every_task_place_drops_choices_deleted_elsewhere_from_open_settings,
+    choices_deleted_elsewhere_leave_the_open_settings_here
+);
+
+fn change_routine(cx: &mut TestAppContext, id: &str, patch: malakt_core::routine::RoutinePatch) {
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store
+                .update_routine(id, &patch, &malakt_core::view::now())
+                .unwrap();
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+}
+
+fn an_open_routine_changed_elsewhere_is_kept_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    use malakt_core::routine::RoutinePatch;
+    let elsewhere = cx.clone();
+    let ws = workspaces_with_people(cx).ws;
+    let id = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            db.store
+                .create_routine(Some(&ws), None, "r6tn2wqd", None, &malakt_core::view::now())
+                .unwrap()
+                .id
+        })
+    });
+    let here = task_place_sized(cx, spot, win(1280., 1600.));
+    let cx = &mut here.cx(cx);
+    open_settings_here(cx, &here, &ws);
+    click_task_here(cx, &here, "ws-routines");
+    click_task_here(cx, &here, ("routine-fold", 0usize));
+    let changed = |name: &str, prompt: &str| RoutinePatch {
+        name: Some(name.into()),
+        prompt: Some(prompt.into()),
+        ..Default::default()
+    };
+    let saved = || {
+        let r = store(&mut elsewhere.clone(), |s| s.routine(&id).unwrap());
+        (r.name, r.prompt)
+    };
+    change_routine(
+        &mut elsewhere.clone(),
+        &id,
+        changed("h4vz9kbc", "名前はまだ無い"),
+    );
+    click_task_here(cx, &here, "routine-prompt");
+    ui(cx, here.window, |window, cx| {
+        window.press("end", cx);
+        window.input("書生", cx);
+    });
+    click_task_here(cx, &here, ("routine-fold", 0usize));
+    assert_eq!(
+        saved(),
+        ("h4vz9kbc".into(), "名前はまだ無い書生".to_owned())
+    );
+
+    click_task_here(cx, &here, ("routine-fold", 0usize));
+    type_here(cx, &here, "routine-prompt", "吾輩は猫である");
+    change_routine(&mut elsewhere.clone(), &id, changed("p7ycm3xs", "書生"));
+    click_task_here(cx, &here, ("routine-fold", 0usize));
+    assert_eq!(saved(), ("p7ycm3xs".into(), "吾輩は猫である".to_owned()));
+
+    let set_rule = |rule: malakt_core::repeat::Rule| {
+        let patch = RoutinePatch {
+            rule: Some(rule),
+            ..Default::default()
+        };
+        change_routine(&mut elsewhere.clone(), &id, patch)
+    };
+    set_rule(weekly_on(&[0], None));
+    click_task_here(cx, &here, ("routine-fold", 0usize));
+    click_task_here(cx, &here, "routine-rule");
+    pick(cx, here.window, "曜日");
+    set_rule(weekly_on(&[0], Some("09:00")));
+    pick(cx, here.window, "金曜");
+    let rule = store(&mut elsewhere.clone(), |s| s.routine(&id).unwrap().rule);
+    assert_eq!(rule, weekly_on(&[0, 4], Some("09:00")));
+}
+every_task_place!(
+    every_task_place_keeps_an_open_routine_changed_elsewhere,
+    an_open_routine_changed_elsewhere_is_kept_here
+);
+
+fn an_open_schedule_changed_elsewhere_is_kept_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    use malakt_core::schedule::{Schedule, SchedulePatch};
+    let elsewhere = cx.clone();
+    let ws = workspaces_with_people(cx).ws;
+    let id = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            db.store
+                .create_schedule(Some(&ws), "r6tn2wqd", None, &malakt_core::view::now())
+                .unwrap()
+                .id
+        })
+    });
+    let here = task_place_sized(cx, spot, win(1280., 2400.));
+    let cx = &mut here.cx(cx);
+    open_settings_here(cx, &here, &ws);
+    click_task_here(cx, &here, "ws-schedules");
+    click_task_here(cx, &here, ("schedule-fold", 0usize));
+    let saved = || -> Schedule {
+        store(&mut elsewhere.clone(), |s| s.schedules(Some(&ws)).unwrap()).remove(0)
+    };
+    let change = |title: &str, ai: &str, description: &str, estimate: &str, percent: u8| {
+        let mut task = saved().task;
+        task.description = Some(description.into());
+        task.estimate = malakt_core::estimate::parse(estimate);
+        task.percent = percent;
+        let patch = SchedulePatch {
+            title: Some(title.into()),
+            ai: Some(ai.into()),
+            task: Some(task),
+            ..Default::default()
+        };
+        let cx = elsewhere.clone();
+        cx.update(|cx| {
+            db::shared(cx).update(cx, |db, cx| {
+                db.store
+                    .update_schedule(&id, &patch, &malakt_core::view::now())
+                    .unwrap();
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+    };
+    change("h4vz9kbc", "書生", "名前はまだ無い", "90分", 30);
+    for (field, more) in [
+        ("schedule-ai", "という"),
+        ("schedule-description", "吾輩"),
+        ("schedule-estimate", ""),
+    ] {
+        click_task_here(cx, &here, field);
+        ui(cx, here.window, |window, cx| {
+            window.press("end", cx);
+            window.input(more, cx);
+        });
+    }
+    click_task_here(cx, &here, ("schedule-fold", 0usize));
+    let now = saved();
+    assert_eq!(
+        (now.title.as_str(), now.ai.as_str()),
+        ("h4vz9kbc", "書生という")
+    );
+    assert_eq!(now.task.description.as_deref(), Some("名前はまだ無い吾輩"));
+    assert_eq!(now.task.estimate.unwrap().total_minutes(), 90);
+    assert_eq!(now.task.percent, 30);
+
+    click_task_here(cx, &here, ("schedule-fold", 0usize));
+    type_here(cx, &here, "schedule-description", "吾輩は猫である");
+    change("p7ycm3xs", "人間", "書生", "45分", 60);
+    click_task_here(cx, &here, "schedule-priority");
+    pick(cx, here.window, malakt_core::view::Priority::High.label());
+    click_task_here(cx, &here, ("schedule-fold", 0usize));
+    let now = saved();
+    assert_eq!((now.title.as_str(), now.ai.as_str()), ("p7ycm3xs", "人間"));
+    assert_eq!(now.task.description.as_deref(), Some("吾輩は猫である"));
+    assert_eq!(now.task.estimate.unwrap().total_minutes(), 45);
+    assert_eq!(now.task.percent, 60);
+    assert_eq!(now.task.priority, Some(1));
+}
+every_task_place!(
+    every_task_place_keeps_an_open_schedule_changed_elsewhere,
+    an_open_schedule_changed_elsewhere_is_kept_here
+);
+
+fn weekly_on(weekdays: &[u8], time: Option<&str>) -> malakt_core::repeat::Rule {
+    malakt_core::repeat::Rule {
+        weekdays: weekdays.to_vec(),
+        time: time.map(str::to_owned),
+        ..malakt_core::repeat::Rule::weekly("2027-01-04")
+    }
+}
+
+fn an_open_schedule_menu_keeps_what_was_added_elsewhere_here(
+    cx: &mut TestAppContext,
+    spot: TaskSpot,
+) {
+    use malakt_core::repeat::Rule;
+    use malakt_core::schedule::{Schedule, SchedulePatch, Template};
+    use malakt_core::timing::{Basis, EndBasis, StartBasis};
+    use malakt_core::{alert, Role, Roles};
+    let elsewhere = cx.clone();
+    let all = workspaces_with_people(cx);
+    let id = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            db.store
+                .create_schedule(Some(&all.ws), "r6tn2wqd", None, &malakt_core::view::now())
+                .unwrap()
+                .id
+        })
+    });
+    let here = task_place_sized(cx, spot, win(1280., 2400.));
+    let cx = &mut here.cx(cx);
+    let saved = || -> Schedule {
+        store(&mut elsewhere.clone(), |s| {
+            s.schedules(Some(&all.ws)).unwrap()
+        })
+        .remove(0)
+    };
+    let write = |patch: SchedulePatch| {
+        let cx = elsewhere.clone();
+        cx.update(|cx| {
+            db::shared(cx).update(cx, |db, cx| {
+                db.store
+                    .update_schedule(&id, &patch, &malakt_core::view::now())
+                    .unwrap();
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+    };
+    let change = |f: &dyn Fn(&mut Template)| {
+        let mut task = saved().task;
+        f(&mut task);
+        write(SchedulePatch {
+            task: Some(task),
+            ..Default::default()
+        })
+    };
+    let assign = |people: &[String]| {
+        write(SchedulePatch {
+            assignee_ids: Some(people.to_vec()),
+            due_days: Some(Some(3)),
+            ..Default::default()
+        })
+    };
+    assign(&[]);
+    open_settings_here(cx, &here, &all.ws);
+    click_task_here(cx, &here, "ws-schedules");
+    click_task_here(cx, &here, ("schedule-fold", 0usize));
+    let pick_here = |cx: &mut TestAppContext, label: &str| {
+        ui(cx, here.window, |window, cx| {
+            click_menu_item(window, label, cx)
+        })
+    };
+
+    let rule = weekly_on(&[0], None);
+    let set_rule = |rule: &Rule| {
+        write(SchedulePatch {
+            rule: Some(rule.clone()),
+            ..Default::default()
+        })
+    };
+    set_rule(&rule);
+    ui(cx, here.window, |_, _| {});
+    click_task_here(cx, &here, "schedule-rule");
+    pick(cx, here.window, "時刻");
+    set_rule(&weekly_on(&[4], None));
+    pick(cx, here.window, "9:00");
+    assert_eq!(saved().rule, weekly_on(&[4], Some("09:00")));
+
+    click_task_here(cx, &here, "schedule-assignees");
+    assign(&all.people[..1]);
+    pick_here(cx, "n3vypxli");
+    assert_eq!(saved().assignee_ids, all.people);
+
+    click_task_here(cx, &here, ("schedule-roles", 0usize));
+    change(&|t| t.roles = vec![Roles::R.with(Role::C), Roles::R]);
+    pick_here(cx, &format!("{}（{}）", Role::I.code(), Role::I.label()));
+    assert_eq!(
+        saved().task.roles,
+        [Roles::R.with(Role::C).with(Role::I), Roles::R]
+    );
+
+    click_task_here(cx, &here, "schedule-links");
+    change(&|t| t.linked_workspace_ids = Some(vec![all.links[0].clone()]));
+    pick_here(cx, "w3hj6ytd");
+    assert_eq!(saved().task.linked_workspace_ids, Some(all.links.to_vec()));
+
+    let [first, second] = [alert::DATE_CHOICES[0], alert::DATE_CHOICES[1]];
+    change(&|t| t.alerts_date = Some(vec![]));
+    ui(cx, here.window, |_, _| {});
+    click_task_here(cx, &here, "schedule-alerts");
+    change(&|t| t.alerts_date = Some(vec![first]));
+    pick_here(cx, &alert::date_label(second));
+    let mut alerts = saved().task.alerts_date.unwrap();
+    alerts.sort_unstable();
+    let mut wanted = vec![first, second];
+    wanted.sort_unstable();
+    assert_eq!(alerts, wanted);
+
+    click_task_here(cx, &here, "schedule-time-basis");
+    let end = EndBasis::PrMerged;
+    change(&|t| t.time_basis = Some(Basis::new(StartBasis::Created, end)));
+    pick_here(cx, StartBasis::InProcess.label());
+    assert_eq!(
+        saved().task.time_basis,
+        Some(Basis::new(StartBasis::InProcess, end))
+    );
+}
+every_task_place!(
+    every_task_place_keeps_what_was_added_to_an_open_schedule_menu,
+    an_open_schedule_menu_keeps_what_was_added_elsewhere_here
+);
+
 fn copies_and_edits_a_comment_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
     let cx = &mut here.cx(cx);

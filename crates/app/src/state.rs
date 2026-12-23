@@ -13,6 +13,7 @@ use gpui_kit::*;
 use malakt_core::alert;
 use malakt_core::attachment::Upload;
 use malakt_core::bulk::{self, BulkOp, ListMode};
+use malakt_core::defaults::{chosen_items, WorkspaceSettings};
 use malakt_core::notice::Notice;
 use malakt_core::text::split_list;
 use malakt_core::ticket::IssuedTicket;
@@ -687,6 +688,7 @@ pub struct MainView {
     notices_read_for: Option<Id>,
     pub unread_notices: u32,
     pub defaults_draft: TaskDefaults,
+    ws_settings_opened: WorkspaceForm,
     pub error: Option<SharedString>,
     pub notice: Option<SharedString>,
     pub notice_undo: Option<SharedString>,
@@ -1014,6 +1016,7 @@ impl MainView {
                 this.deliver_notices(window, cx)
             }),
             cx.observe_in(&db, window, |this, _, window, cx| {
+                this.sync_workspace_settings(window, cx);
                 this.sync_date_texts(window, cx);
                 this.sync_estimate_text(window, cx);
             }),
@@ -1432,6 +1435,7 @@ impl MainView {
             notices_read_for: None,
             unread_notices: 0,
             defaults_draft: TaskDefaults::default(),
+            ws_settings_opened: WorkspaceForm::default(),
             error: crate::update::take_failure(cx)
                 .or_else(|| crate::theme::take_failure(cx).map(Into::into)),
             notice: None,
@@ -5456,63 +5460,158 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let store = &self.db.read(cx).store;
-        let loaded = store
-            .workspace(id)
-            .and_then(|w| Ok((w, store.task_defaults(id)?)));
-        let loaded = loaded.and_then(|(w, d)| {
-            let dir = store.setting(&crate::term::workspace_dir_key(id))?;
-            Ok((w, d, dir.unwrap_or_default()))
-        });
-        let (workspace, defaults, term_dir) = match loaded {
-            Ok(loaded) => loaded,
+        let form = match WorkspaceForm::stored(&self.db.read(cx).store, id) {
+            Ok(form) => form,
             Err(error) => {
                 self.error = Some(error.to_string().into());
                 cx.notify();
                 return;
             }
         };
-        let (days, date) = match &defaults.due {
-            DueRule::Relative { days } => (days.to_string(), String::new()),
-            DueRule::Fixed { date } => (String::new(), date.clone()),
-            DueRule::None => (String::new(), String::new()),
-        };
-        let set = |input: &Entity<InputState>,
-                   value: String,
-                   window: &mut Window,
-                   cx: &mut Context<Self>| {
-            input.update(cx, |s, cx| s.set_value(value, window, cx));
-        };
+        let defaults = &form.settings.defaults;
+        let [days, due_date] = due_texts(&defaults.due);
         let inputs = &self.inputs;
-        set(
-            &inputs.ws_date.clone(),
-            workspace.date.unwrap_or_default(),
-            window,
-            cx,
-        );
-        set(&inputs.ws_term_dir.clone(), term_dir, window, cx);
-        set(&inputs.def_days.clone(), days, window, cx);
-        set(&inputs.def_date.clone(), date, window, cx);
-        set(
-            &inputs.def_time.clone(),
-            defaults.due_time.clone(),
-            window,
-            cx,
-        );
-        set(
-            &inputs.def_categories.clone(),
-            defaults.categories.join("、"),
-            window,
-            cx,
-        );
+        for (input, text) in [
+            (&inputs.ws_date, form.date_text()),
+            (&inputs.ws_term_dir, form.term_dir.clone()),
+            (&inputs.def_days, days),
+            (&inputs.def_date, due_date),
+            (&inputs.def_time, defaults.due_time.clone()),
+            (&inputs.def_categories, form.labels_text()),
+        ] {
+            input.update(cx, |s, cx| s.set_value(text, window, cx));
+        }
         let description = defaults.description.clone();
-        self.inputs
+        inputs
             .def_description
             .update(cx, |s, cx| s.set_value(description, window, cx));
-        self.defaults_draft = defaults;
+        self.defaults_draft = defaults.clone();
+        self.ws_settings_opened = form;
         self.sub_modal = None;
         self.modal = Modal::WorkspaceSettings(id.to_owned());
         self.error = None;
+        cx.notify();
+    }
+
+    fn stored_workspace_settings(&self, cx: &App) -> Option<WorkspaceForm> {
+        match &self.modal {
+            Modal::WorkspaceSettings(id) if self.unlocked(cx) => {
+                WorkspaceForm::stored(&self.db.read(cx).store, id).ok()
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn sync_workspace_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(now) = self.stored_workspace_settings(cx) else {
+            return;
+        };
+        let draft = &mut self.defaults_draft;
+        draft
+            .assignee_ids
+            .retain(|id| self.people.iter().any(|p| &p.id == id));
+        draft
+            .link_workspace_ids
+            .retain(|id| self.workspaces.iter().any(|w| &w.id == id));
+        let mut opened = self.ws_settings_opened.clone();
+        if now == opened {
+            return;
+        }
+        let inputs = &self.inputs;
+        let follow = |input: &Entity<InputState>,
+                      from: String,
+                      to: String,
+                      window: &mut Window,
+                      cx: &mut Context<Self>| {
+            let untouched = input.read(cx).value().as_ref() == from;
+            if untouched && from != to {
+                input.update(cx, |s, cx| s.set_value(to, window, cx));
+            }
+            untouched
+        };
+        if follow(
+            &inputs.ws_date,
+            opened.date_text(),
+            now.date_text(),
+            window,
+            cx,
+        ) {
+            opened.settings.date = now.settings.date.clone();
+        }
+        if follow(
+            &inputs.ws_term_dir,
+            opened.term_dir.clone(),
+            now.term_dir.clone(),
+            window,
+            cx,
+        ) {
+            opened.term_dir = now.term_dir.clone();
+        }
+        let labels = follow(
+            &inputs.def_categories,
+            opened.labels_text(),
+            now.labels_text(),
+            window,
+            cx,
+        );
+        let picking_due = self
+            .date_pick
+            .as_ref()
+            .is_some_and(|p| p.target == crate::date_pick::DateTarget::DefaultDue);
+        let (old, new) = (&mut opened.settings.defaults, now.settings.defaults);
+        if labels {
+            old.categories = new.categories;
+        }
+        let description = &inputs.def_description;
+        if description.read(cx).value().as_ref() == old.description {
+            if old.description != new.description {
+                description.update(cx, |s, cx| s.set_value(new.description.clone(), window, cx));
+            }
+            old.description = new.description;
+        }
+        if !picking_due {
+            let text = |input: &Entity<InputState>, cx: &App| input.read(cx).value().to_string();
+            let shown = match &draft.due {
+                DueRule::Relative { .. } => [text(&inputs.def_days, cx), String::new()],
+                DueRule::Fixed { .. } => [String::new(), text(&inputs.def_date, cx)],
+                DueRule::None => Default::default(),
+            };
+            let rule_untouched = same_kind(&draft.due, &old.due) && shown == due_texts(&old.due);
+            let time_untouched = (draft.due == DueRule::None && old.due == DueRule::None)
+                || text(&inputs.def_time, cx) == old.due_time;
+            let cleared = new.due == DueRule::None;
+            let follows = new.due != old.due && rule_untouched && (time_untouched || !cleared);
+            if follows {
+                let [days, date] = due_texts(&new.due);
+                for (input, text) in [(&inputs.def_days, days), (&inputs.def_date, date)] {
+                    input.update(cx, |s, cx| s.set_value(text, window, cx));
+                }
+                draft.due = new.due.clone();
+                old.due = new.due;
+            }
+            let retimed = follows || old.due_time != new.due_time;
+            if retimed && time_untouched && (draft.due == DueRule::None || !cleared) {
+                let time = new.due_time.clone();
+                inputs
+                    .def_time
+                    .update(cx, |s, cx| s.set_value(time, window, cx));
+                old.due_time = new.due_time;
+            }
+        }
+        if draft.priority == old.priority {
+            draft.priority = new.priority;
+            old.priority = new.priority;
+        }
+        draft.assignee_ids =
+            chosen_items(&draft.assignee_ids, &old.assignee_ids, &new.assignee_ids);
+        old.assignee_ids = new.assignee_ids;
+        draft.link_workspace_ids = chosen_items(
+            &draft.link_workspace_ids,
+            &old.link_workspace_ids,
+            &new.link_workspace_ids,
+        );
+        old.link_workspace_ids = new.link_workspace_ids;
+        self.ws_settings_opened = opened;
         cx.notify();
     }
 
@@ -5592,11 +5691,21 @@ impl MainView {
 
     pub fn set_default_priority(&mut self, priority: Option<u8>, cx: &mut Context<Self>) {
         self.defaults_draft.priority = priority;
+        if let Some(now) = self.stored_workspace_settings(cx) {
+            self.ws_settings_opened.settings.defaults.priority = now.settings.defaults.priority;
+        }
         cx.notify();
     }
 
-    pub fn set_default_due(&mut self, due: DueRule, cx: &mut Context<Self>) {
+    pub fn set_default_due(&mut self, due: DueRule, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(now) = self.stored_workspace_settings(cx) {
+            let now = now.settings.defaults.due;
+            if !same_kind(&now, &due) {
+                self.ws_settings_opened.settings.defaults.due = now;
+            }
+        }
         self.defaults_draft.due = due;
+        self.sync_workspace_settings(window, cx);
         cx.notify();
     }
 
@@ -5627,21 +5736,26 @@ impl MainView {
         defaults.categories = split_list(&read(&self.inputs.def_categories));
         defaults.description = self.inputs.def_description.read(cx).value().to_string();
         let date = when::resolve(&read(&self.inputs.ws_date), &view::now(), None);
-        let term_dir = read(&self.inputs.ws_term_dir).trim().to_owned();
-        if !term_dir.is_empty() && !crate::term::expand_dir(&term_dir).is_dir() {
-            self.error = Some(format!("フォルダーが見つかりません: {term_dir}").into());
-            cx.notify();
-            return;
+        let input = WorkspaceSettings {
+            date: (!date.is_empty()).then_some(date),
+            defaults,
+        };
+        let opened = self.ws_settings_opened.clone();
+        let term_dir = Some(read(&self.inputs.ws_term_dir)).filter(|dir| *dir != opened.term_dir);
+        if let Some(dir) = term_dir.as_deref().filter(|dir| !dir.is_empty()) {
+            if !crate::term::expand_dir(dir).is_dir() {
+                self.error = Some(format!("フォルダーが見つかりません: {dir}").into());
+                cx.notify();
+                return;
+            }
         }
         let dir_key = crate::term::workspace_dir_key(&id);
         let saved = self.write(cx, |s| {
-            malakt_core::defaults::clean(&defaults)?;
-            s.set_workspace_date(&id, Some(&date))?;
-            s.set_task_defaults(&defaults)?;
-            s.set_setting(
-                &dir_key,
-                (!term_dir.is_empty()).then_some(term_dir.as_str()),
-            )
+            s.save_workspace_settings(&opened.settings, &input)?;
+            match &term_dir {
+                Some(dir) => s.set_setting(&dir_key, (!dir.is_empty()).then_some(dir.as_str())),
+                None => Ok(()),
+            }
         });
         if saved.is_some() {
             self.modal = Modal::None;
@@ -6339,9 +6453,13 @@ impl MainView {
         let over = self.sub_modal.is_some()
             || self.pane_preset_naming.is_some()
             || self.modal == Modal::ArtifactEdit;
+        let child = self.focused_child();
         let picked = self.dismiss(cx);
         if let Some(focus) = picked {
             focus.focus(window, cx);
+            if let Some(child) = child {
+                child.update(cx, |c, cx| c.sync_workspace_settings(window, cx));
+            }
         } else if over {
             self.focus.focus(window, cx);
         }
@@ -6800,6 +6918,43 @@ fn parse_columns(saved: &str) -> Vec<TableColumn> {
         columns.insert(at, TableColumn::new(column));
     }
     columns
+}
+
+#[derive(Clone, Default, PartialEq)]
+struct WorkspaceForm {
+    settings: WorkspaceSettings,
+    term_dir: String,
+}
+
+impl WorkspaceForm {
+    fn stored(store: &Store, id: &str) -> malakt_core::Result<Self> {
+        Ok(Self {
+            settings: store.workspace_settings(id)?,
+            term_dir: store
+                .setting(&crate::term::workspace_dir_key(id))?
+                .unwrap_or_default(),
+        })
+    }
+
+    fn date_text(&self) -> String {
+        self.settings.date.clone().unwrap_or_default()
+    }
+
+    fn labels_text(&self) -> String {
+        self.settings.defaults.categories.join("、")
+    }
+}
+
+fn due_texts(rule: &DueRule) -> [String; 2] {
+    match rule {
+        DueRule::Relative { days } => [days.to_string(), String::new()],
+        DueRule::Fixed { date } => [String::new(), date.clone()],
+        DueRule::None => Default::default(),
+    }
+}
+
+fn same_kind(a: &DueRule, b: &DueRule) -> bool {
+    std::mem::discriminant(a) == std::mem::discriminant(b)
 }
 
 fn toggle(list: &mut Vec<Id>, id: &str) {
