@@ -1,6 +1,7 @@
 use super::{option, Values};
 use crate::gh;
 use anyhow::{ensure, Context, Result};
+use malakt_ai::reply;
 use malakt_core::{lock, new_id, now_ms, Store};
 use serde_json::{json, Value};
 use std::{
@@ -168,6 +169,7 @@ pub(super) fn arrange(s: &mut Store, id: &str, mut v: Values, comment: bool) -> 
             &v,
             body,
             &mut None,
+            None,
         )
     })
 }
@@ -363,12 +365,45 @@ fn assistant_text(reply: &Value, claude: bool) -> Result<String> {
     Ok(text)
 }
 
+const CONNECT: Duration = Duration::from_secs(30);
+const WHOLE: Duration = Duration::from_secs(60);
+const STREAM: Duration = Duration::from_secs(15 * 60);
+const LIMIT: u64 = 16 * 1024 * 1024;
+
+fn short(why: &str) -> anyhow::Error {
+    anyhow::Error::msg(malakt_ai::brief(why).to_owned())
+}
+
+fn unsent(error: ureq::Error) -> anyhow::Error {
+    anyhow::anyhow!(match error {
+        ureq::Error::Timeout(_) => "返事が時間内に届きませんでした。もう一度送ってください。",
+        ureq::Error::RedirectFailed | ureq::Error::TooManyRedirects =>
+            "サーバーの URL を確かめてください。",
+        _ => "サーバーに接続できませんでした。ネットワークを確かめてください。",
+    })
+}
+
+struct Heard<'a, R> {
+    body: R,
+    turn: Option<&'a Turn>,
+}
+
+impl<R: std::io::Read> std::io::Read for Heard<'_, R> {
+    fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+        if self.turn.is_some_and(|turn| !turn.going()) {
+            return Err(std::io::Error::other("止めました"));
+        }
+        self.body.read(into)
+    }
+}
+
 fn complete(
     local: Option<&std::path::Path>,
     agent: &ureq::Agent,
     v: &Values,
     payload: &Value,
     usage: &mut Option<String>,
+    turn: Option<&Turn>,
 ) -> Result<String> {
     let url = v["endpoint"].trim();
     if local.is_some() || url.starts_with("wss:") {
@@ -385,6 +420,7 @@ fn complete(
         },
         |d| d.wire,
     );
+    let plan = destination.is_none() && wire == Wire::Responses;
     let uri = url
         .parse::<ureq::http::Uri>()
         .context("HTTPS の URL を確認してください")?;
@@ -398,8 +434,10 @@ fn complete(
         .post(url)
         .config()
         .https_only(true)
+        .http_status_as_error(false)
         .max_redirects(0)
-        .timeout_global(Some(Duration::from_secs(60)))
+        .timeout_connect(Some(CONNECT))
+        .timeout_global(Some(if plan { STREAM } else { WHOLE }))
         .build();
     if let Some(dest) = &destination {
         for (name, value) in &dest.headers {
@@ -417,7 +455,7 @@ fn complete(
     let converted;
     let payload = match wire {
         Wire::Responses => {
-            converted = crate::account::request(payload);
+            converted = crate::account::request(payload, plan);
             &converted
         }
         Wire::Messages => {
@@ -430,16 +468,36 @@ fn complete(
         }
         _ => payload,
     };
-    let mut response = request.send_json(payload).map_err(|_| {
-        anyhow::anyhow!("API への送信に失敗しました。接続先と認証を確認してください")
-    })?;
-    ensure!(response.status().is_success(), "API への送信に失敗しました");
-    let reply: Value = response
-        .body_mut()
-        .with_config()
-        .limit(4 * 1024 * 1024)
-        .read_json()
-        .context("応答を読み取れません")?;
+    if let Some(turn) = turn {
+        work::write(turn, None);
+    }
+    let mut response = request.send_json(payload).map_err(unsent)?;
+    let status = response.status().as_u16();
+    if !response.status().is_success() {
+        let body = response.body_mut().with_config().limit(LIMIT);
+        let body = body.read_to_string().unwrap_or_default();
+        if plan && status == 401 {
+            crate::account::refused(v["token"].trim());
+        }
+        let why = if plan {
+            reply::describe_plan(status, &body)
+        } else {
+            reply::describe(status, &body)
+        };
+        return Err(short(&why));
+    }
+    let body = response.body_mut().with_config().limit(LIMIT).reader();
+    let reply: Value = if plan {
+        let body = std::io::BufReader::new(Heard { body, turn });
+        let told = |part: &str| {
+            if let Some(turn) = turn {
+                work::write(turn, Some(part));
+            }
+        };
+        reply::read_events(body, &told).map_err(|why| short(&why))?
+    } else {
+        serde_json::from_reader(body).map_err(|e| short(&reply::unreadable(e)))?
+    };
     match wire {
         Wire::Responses => crate::account::answer(&reply),
         Wire::Gemini => services::gemini_answer(&reply),
@@ -637,6 +695,14 @@ impl Turn {
         }
     }
 
+    fn now(chat: &str) -> Option<Self> {
+        let number = turns().get(chat).copied();
+        number.map(|number| Self {
+            chat: chat.to_owned(),
+            number,
+        })
+    }
+
     fn going(&self) -> bool {
         turns().get(&self.chat) == Some(&self.number)
     }
@@ -657,15 +723,24 @@ pub(super) fn answer(
     let local = acp::local(s, &v)?;
     let mut usage = None;
     answer::answer(s, comment, bot, &v, |values, payload| {
-        complete(local.as_deref(), agent, values, payload, &mut usage)
+        complete(local.as_deref(), agent, values, payload, &mut usage, None)
     })
 }
 
 pub(super) fn ask(s: &mut Store, original: Value, v: Values, agent: &ureq::Agent) -> Result<Value> {
     let local = acp::local(s, &v)?;
     let mut usage = None;
+    let id = original["id"].as_str().unwrap_or_default().to_owned();
     let mut chat = respond(s, original, v, |values, payload| {
-        complete(local.as_deref(), agent, values, payload, &mut usage)
+        let turn = Turn::now(&id);
+        complete(
+            local.as_deref(),
+            agent,
+            values,
+            payload,
+            &mut usage,
+            turn.as_ref(),
+        )
     })?;
     if let Some(text) = usage {
         chat["acpUsage"] = json!(text);
@@ -683,6 +758,7 @@ fn respond(
     let bot = original["bot"].as_str().context("bot を選択してください")?;
     ensure!(!work::steps_run(id), "前の返答が続いています");
     let turn = Turn::begin(id);
+    let _speaking = work::Speaking::begin(&turn);
     let mut send = |values: &Values, payload: &Value| {
         let reply = send(values, payload);
         turn.check()?;
@@ -1748,14 +1824,29 @@ mod tests {
         assert_eq!(open(&s, &bot.id, None, None, None).unwrap()["rules"], "");
     }
 
-    fn https_exchange(
-        proxied: bool,
-        answer: Value,
-    ) -> (
+    type Exchange = (
         std::net::SocketAddr,
         ureq::Agent,
         std::thread::JoinHandle<(Vec<String>, Value)>,
-    ) {
+    );
+
+    fn https_exchange(proxied: bool, answer: Value) -> Exchange {
+        https_reply(
+            proxied,
+            "200 OK",
+            "application/json",
+            vec![answer.to_string()],
+            None,
+        )
+    }
+
+    fn https_reply(
+        proxied: bool,
+        status: &'static str,
+        kind: &'static str,
+        parts: Vec<String>,
+        heard: Option<std::sync::mpsc::Receiver<()>>,
+    ) -> Exchange {
         use rustls::pki_types::{CertificateDer, PrivateKeyDer};
         use std::io::{BufRead, BufReader, Read, Write};
         let store = p12_keystore::KeyStore::from_pkcs12(
@@ -1823,10 +1914,16 @@ mod tests {
                 .unwrap();
             let mut request = vec![0; length];
             reader.read_exact(&mut request).unwrap();
-            let answer = answer.to_string();
+            let length: usize = parts.iter().map(String::len).sum();
             let wire = reader.get_mut();
-            write!(wire,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",answer.len()).unwrap();
-            wire.flush().unwrap();
+            write!(wire,"HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n").unwrap();
+            for (at, part) in parts.iter().enumerate() {
+                if let Some(heard) = heard.as_ref().filter(|_| at > 0) {
+                    heard.recv_timeout(Duration::from_secs(15)).unwrap();
+                }
+                wire.write_all(part.as_bytes()).unwrap();
+                wire.flush().unwrap();
+            }
             (headers, serde_json::from_slice::<Value>(&request).unwrap())
         });
         let tls = ureq::tls::TlsConfig::builder();
@@ -1851,6 +1948,14 @@ mod tests {
     }
 
     fn asked(agent: &ureq::Agent, extra: &[(&str, &str)]) -> Value {
+        tried(agent, extra, |_| {}).unwrap()
+    }
+
+    fn tried(
+        agent: &ureq::Agent,
+        extra: &[(&str, &str)],
+        begun: impl FnOnce(&str),
+    ) -> Result<Value> {
         let mut s = Store::open_in_memory().unwrap();
         let bot = s.create_ai_bot("q7xk2mvp", "").unwrap();
         let draft = open(&s, &bot.id, None, None, None).unwrap();
@@ -1861,26 +1966,142 @@ mod tests {
         for (key, value) in extra {
             values.insert((*key).into(), (*value).into());
         }
-        ask(&mut s, draft, values, agent).unwrap()
+        begun(draft["id"].as_str().unwrap());
+        ask(&mut s, draft, values, agent)
+    }
+
+    fn event(value: Value) -> String {
+        format!("data: {value}\n\n")
+    }
+
+    fn done(text: &str) -> String {
+        event(
+            json!({"type":"response.completed","response":{"status":"completed",
+            "output":[{"type":"message","content":[{"type":"output_text","text":text}]}]}}),
+        )
     }
 
     #[test]
-    fn a_chatgpt_plan_conversation_speaks_the_responses_form() {
-        let (_, agent, received) = https_exchange(
+    fn a_chatgpt_plan_answer_is_shown_while_it_is_written() {
+        let (go, heard) = std::sync::mpsc::channel();
+        let delta = |text: &str| event(json!({"type":"response.output_text.delta","delta":text}));
+        let (_, agent, received) = https_reply(
             true,
-            json!({"output":[{"type":"message","content":[{"type":"output_text","text":"名前はまだ無い。"}]}]}),
+            "200 OK",
+            "text/event-stream",
+            vec![
+                delta("名前は"),
+                delta("まだ無い。") + &done("名前はまだ無い。"),
+            ],
+            Some(heard),
         );
-        let answered = asked(&agent, &[("endpoint", crate::account::RESPONSES_URL)]);
+        let answered = tried(
+            &agent,
+            &[
+                ("endpoint", crate::account::RESPONSES_URL),
+                ("provider", "chatgpt"),
+                ("effort", "high"),
+            ],
+            |chat| {
+                let chat = chat.to_owned();
+                std::thread::spawn(move || {
+                    let mut after = 0;
+                    loop {
+                        let news = work::watch(&chat, after);
+                        after = news["revision"].as_u64().unwrap();
+                        if news["text"] == "名前は" {
+                            assert_eq!(news["running"], true);
+                            go.send(()).unwrap();
+                            break;
+                        }
+                    }
+                });
+            },
+        )
+        .unwrap();
         let (headers, payload) = received.join().unwrap();
         assert!(
             headers[0].starts_with("CONNECT api.openai.com:443"),
             "{headers:?}"
         );
+        assert!(headers.contains(&"POST /v1/responses HTTP/1.1".to_owned()));
         assert_eq!(
             payload,
-            json!({"model":"rsv9ct","input":[{"role":"user","content":"吾輩は猫である。"}],"store":false})
+            json!({"model":"rsv9ct","input":[{"role":"user","content":"吾輩は猫である。"}],
+                "store":false,"stream":true,"reasoning":{"effort":"high"}})
         );
         assert_eq!(answered["history"][1]["t"], "名前はまだ無い。");
+        let after = work::watch(answered["id"].as_str().unwrap(), 0);
+        assert_eq!(after["running"], false);
+        assert_eq!(after["text"], "");
+    }
+
+    #[test]
+    fn a_chatgpt_plan_gets_the_instructions_apart_from_the_conversation() {
+        let (_, agent, received) = https_reply(
+            true,
+            "200 OK",
+            "text/event-stream",
+            vec![done("名前はまだ無い。")],
+            None,
+        );
+        asked(
+            &agent,
+            &[
+                ("endpoint", crate::account::RESPONSES_URL),
+                ("tools", "true"),
+            ],
+        );
+        let (_, payload) = received.join().unwrap();
+        assert!(payload["instructions"].as_str().unwrap().contains("tool"));
+        assert_eq!(
+            payload["input"],
+            json!([{"role":"user","content":"吾輩は猫である。"}])
+        );
+    }
+
+    #[test]
+    fn a_chatgpt_plan_refusal_tells_its_own_reason() {
+        for (status, kind, body, said) in [
+            (
+                "429 Too Many Requests",
+                "application/json",
+                json!({"error":{"code":"subscription_sharing_usage_limit_exceeded"}}).to_string(),
+                "ChatGPT のプランの利用上限に達しました",
+            ),
+            (
+                "400 Bad Request",
+                "application/json",
+                json!({"error":{"code":"subscription_sharing_unsupported_capability","param":"model"}})
+                    .to_string(),
+                "このモデルは ChatGPT のプランでは使えません",
+            ),
+            (
+                "401 Unauthorized",
+                "application/json",
+                json!({"error":{"message":"q7xk2mvp"}}).to_string(),
+                "ChatGPT のサインインが通りませんでした",
+            ),
+            (
+                "200 OK",
+                "text/event-stream",
+                event(json!({"type":"response.failed","response":{"error":{"code":"subscription_sharing_usage_unavailable"}}})),
+                "ChatGPT のプランが一時的に使えません",
+            ),
+            (
+                "200 OK",
+                "text/event-stream",
+                event(json!({"type":"response.output_text.delta","delta":"名前は"})),
+                "返事が途中で切れました",
+            ),
+        ] {
+            let (_, agent, received) = https_reply(true, status, kind, vec![body], None);
+            let plan = [("endpoint", crate::account::RESPONSES_URL)];
+            let error = tried(&agent, &plan, |_| {}).unwrap_err().to_string();
+            received.join().unwrap();
+            assert!(error.starts_with(said), "{error}");
+            assert!(!error.contains("API") && !error.contains('\n'), "{error}");
+        }
     }
 
     #[test]

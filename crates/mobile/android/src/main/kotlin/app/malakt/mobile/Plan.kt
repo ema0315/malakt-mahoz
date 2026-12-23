@@ -17,6 +17,11 @@ fun Connections.savePlan(profile: String, result: JSONObject) {
     write("plan.$profile", Connection(planEndpoint, "ChatGPT", result.text("secret"), provider = "session"))
 }
 
+fun Connections.plan(profile: String): Connection? = read("plan.$profile")?.takeIf { kept ->
+    val secret = runCatching { JSONObject(kept.token) }.getOrNull()
+    secret == null || !secret.isNull("refresh_token")
+}
+
 class Plan(private val m: Mobile) {
     var waiting by mutableStateOf(false)
         private set
@@ -24,7 +29,7 @@ class Plan(private val m: Mobile) {
 
     private fun saved() = runCatching { m.connections.read("plan.${m.profile}") }.getOrNull()
 
-    val account get() = saved()?.let { plan -> runCatching { JSONObject(plan.token).text("email") }.getOrDefault("").ifEmpty { "ChatGPT" } }
+    val account get() = runCatching { m.connections.plan(m.profile) }.getOrNull()?.let { plan -> runCatching { JSONObject(plan.token).text("email") }.getOrDefault("").ifEmpty { "ChatGPT" } }
 
     private suspend fun ask(command: String) = m.send(native("account", "command" to command, "secret" to saved()?.token.orEmpty()))
 

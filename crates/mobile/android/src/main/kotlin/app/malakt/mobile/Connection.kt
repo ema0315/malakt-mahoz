@@ -129,7 +129,7 @@ class Connections(private val prefs: SharedPreferences, private val key: () -> S
 
     fun choose(profile: String, options: List<JSONObject>, next: Connection?) {
         next?.validate()
-        require(next?.plan != true || read("plan.$profile") != null) { "ChatGPT アカウントでサインインしてください" }
+        require(next?.plan != true || plan(profile) != null) { "ChatGPT アカウントでサインインしてください" }
         val old = read(profile)
         if (next != null && old != null && old.selection(options) != next.selection(options)) write("option.${old.selection(options)}.$profile", old)
         write(profile, next)

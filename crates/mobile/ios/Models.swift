@@ -102,7 +102,7 @@ extension Mobile {
         do {
             try config.validate()
             switch row.text("kind") {
-            case "plan": return try connections.read("plan.\(profile)") != nil
+            case "plan": return try connections.plan(profile) != nil
             case "api": return !config.token.isEmpty
             default: return true
             }
@@ -145,7 +145,7 @@ extension Mobile {
         guard let row = services().first(where: { $0.selfID == id }) else { return }
         let open: Bool
         switch row.text("kind") {
-        case "plan": open = ((try? connections.read("plan.\(profile)")) ?? nil) != nil
+        case "plan": open = ((try? connections.plan(profile)) ?? nil) != nil
         case "api": open = !config.token.isEmpty
         case "local", "custom": open = config.endpoint.hasPrefix("https://")
         default: open = ready(row, config)

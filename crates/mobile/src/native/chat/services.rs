@@ -1,6 +1,7 @@
 use super::{Result, Values};
 use anyhow::{bail, ensure, Context};
 use malakt_ai::provider::{self, Access, Effort, Endpoint, Provider, Wire};
+use malakt_ai::reply;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -100,10 +101,13 @@ fn options(provider: Option<Provider>, list: List) -> Vec<Value> {
     rows
 }
 
-fn get(url: &str, headers: &[(&'static str, String)]) -> Result<String, String> {
+type Refusal = fn(u16, &str) -> String;
+
+fn get(url: &str, headers: &[(&'static str, String)], refusal: Refusal) -> Result<String, String> {
     let mut request = ureq::get(url)
         .config()
         .https_only(true)
+        .http_status_as_error(false)
         .max_redirects(0)
         .timeout_global(Some(Duration::from_secs(18)))
         .build();
@@ -112,9 +116,12 @@ fn get(url: &str, headers: &[(&'static str, String)]) -> Result<String, String> 
     }
     let mut response = request
         .call()
-        .map_err(|_| "モデル一覧を取得できません。接続と認証を確認してください".to_owned())?;
+        .map_err(|_| "モデル一覧を取得できません。ネットワークを確かめてください。".to_owned())?;
     if !response.status().is_success() {
-        return Err("モデルの取得先を確認してください".to_owned());
+        let status = response.status().as_u16();
+        let body = response.body_mut().read_to_string().unwrap_or_default();
+        let why = refusal(status, &body);
+        return Err(malakt_ai::brief(&why).to_owned());
     }
     response
         .body_mut()
@@ -125,7 +132,7 @@ fn get(url: &str, headers: &[(&'static str, String)]) -> Result<String, String> 
 }
 
 fn fetch(url: &str, headers: &[(&'static str, String)]) -> Result<Value> {
-    let data = get(url, headers).map_err(anyhow::Error::msg)?;
+    let data = get(url, headers, reply::describe).map_err(anyhow::Error::msg)?;
     serde_json::from_str(&data).context("モデル一覧を読み取れません")
 }
 
@@ -220,7 +227,7 @@ fn list(v: &Values, get_plan: &crate::account::GetFn) -> Result<Value> {
 }
 
 pub(in crate::native) fn models(v: &Values) -> Result<Value> {
-    list(v, &get)
+    list(v, &|url, headers| get(url, headers, reply::describe_plan))
 }
 
 pub(super) fn destination(v: &Values, payload: &Value) -> Result<Option<Endpoint>> {

@@ -3,6 +3,12 @@ import SwiftUI
 import UIKit
 
 extension Connections {
+    func plan(_ profile: String) throws -> Connection? {
+        guard let kept = try read("plan.\(profile)") else { return nil }
+        guard let secret = try? parsed(kept.token) else { return kept }
+        return secret.text("refresh_token").isEmpty ? nil : kept
+    }
+
     func savePlan(_ profile: String, _ result: Record) throws {
         guard !result.text("secret").isEmpty else { throw Failure("認証情報を取得できません") }
         try write("plan.\(profile)", Connection(planEndpoint, "ChatGPT", token: result.text("secret"), provider: "session"))
@@ -20,7 +26,7 @@ extension Connections {
     private func saved() -> Connection? { (try? m.connections.read("plan.\(m.profile)")) ?? nil }
 
     var account: String? {
-        guard let plan = saved() else { return nil }
+        guard let plan = (try? m.connections.plan(m.profile)) ?? nil else { return nil }
         let email = (try? parsed(plan.token))?.text("email") ?? ""
         return email.isEmpty ? "ChatGPT" : email
     }

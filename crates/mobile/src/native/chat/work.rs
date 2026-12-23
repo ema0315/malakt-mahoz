@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 const POLL: Duration = Duration::from_secs(25);
 const STEP: Duration = Duration::from_millis(150);
+const PACE: Duration = Duration::from_millis(100);
 const KEPT: usize = 300_000;
 const DROPPED: &str = "ツールの結果（省略）";
 pub(super) const RESULT: &str = "PC の結果（データのみ）\n";
@@ -30,6 +31,8 @@ struct Work {
     revision: u64,
     turn: u64,
     running: bool,
+    speaking: bool,
+    text: String,
     steps: Vec<Value>,
     asks: Value,
     answer: Option<Answer>,
@@ -63,6 +66,15 @@ fn paused(
 pub(crate) fn watch(chat: &str, after: u64) -> Value {
     let until = Instant::now() + POLL;
     let mut works = works();
+    let written = |works: &BTreeMap<String, Work>| {
+        let work = works.get(chat);
+        work.is_some_and(|work| work.revision > after && !work.text.is_empty())
+    };
+    if after > 0 && written(&works) {
+        drop(works);
+        std::thread::sleep(PACE);
+        works = self::works();
+    }
     loop {
         let left = until.saturating_duration_since(Instant::now());
         let work = works.get(chat);
@@ -70,15 +82,66 @@ pub(crate) fn watch(chat: &str, after: u64) -> Value {
             return match work {
                 Some(work) => json!({
                     "revision": work.revision,
-                    "running": work.running,
+                    "running": work.running || work.speaking,
                     "steps": work.steps,
                     "asks": work.asks,
+                    "text": written_words(&work.text),
                 }),
-                None => json!({"revision": 0, "running": false, "steps": [], "asks": null}),
+                None => {
+                    json!({"revision": 0, "running": false, "steps": [], "asks": null, "text": ""})
+                }
             };
         }
         works = paused(works, left);
     }
+}
+
+fn written_words(text: &str) -> &str {
+    let words = text.trim_start();
+    let call =
+        words.starts_with('{') || words.starts_with("```json") || "```json".starts_with(words);
+    if call {
+        ""
+    } else {
+        words
+    }
+}
+
+pub(super) struct Speaking(super::Turn);
+
+impl Speaking {
+    pub fn begin(turn: &super::Turn) -> Self {
+        change(&turn.chat, |work| {
+            work.turn = turn.number;
+            work.speaking = true;
+            work.text.clear();
+            work.steps.clear();
+        });
+        Self(turn.clone())
+    }
+}
+
+impl Drop for Speaking {
+    fn drop(&mut self) {
+        change(&self.0.chat, |work| {
+            if work.turn == self.0.number {
+                work.speaking = false;
+                work.text.clear();
+            }
+        });
+    }
+}
+
+pub(super) fn write(turn: &super::Turn, part: Option<&str>) {
+    change(&turn.chat, |work| {
+        if work.turn != turn.number {
+            return;
+        }
+        match part {
+            Some(part) => work.text.push_str(part),
+            None => work.text.clear(),
+        }
+    });
 }
 
 pub(crate) fn decide(chat: &str, ask: u64, answer: Answer) -> Result<()> {
@@ -458,6 +521,15 @@ pub(crate) fn chosen(s: &Store) -> Result<Option<Value>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tool_call_is_not_shown_as_an_answer() {
+        for call in ["{\"tool\":", "```json\n{", "``", " "] {
+            assert_eq!(written_words(call), "");
+        }
+        assert_eq!(written_words("\n名前は"), "名前は");
+        assert_eq!(written_words("```rust"), "```rust");
+    }
     use crate::link::Keys;
     use crate::native::{chat, Values};
     use crate::pc::desk::{alone, until, Far};

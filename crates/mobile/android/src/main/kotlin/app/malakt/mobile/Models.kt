@@ -96,7 +96,7 @@ fun Mobile.depths(served: Served): List<Pair<String, String>> {
 fun Mobile.ready(row: JSONObject, config: Connection): Boolean = runCatching {
     config.validate()
     when (row.text("kind")) {
-        "plan" -> connections.read("plan.$profile") != null
+        "plan" -> connections.plan(profile) != null
         "api" -> config.token.isNotEmpty()
         else -> true
     }
@@ -135,7 +135,7 @@ fun Mobile.listModels(config: Connection, again: Boolean = false) {
     val id = config.selection(services())
     val row = services().firstOrNull { it.text("id") == id } ?: return
     val open = when (row.text("kind")) {
-        "plan" -> runCatching { connections.read("plan.$profile") }.getOrNull() != null
+        "plan" -> runCatching { connections.plan(profile) }.getOrNull() != null
         "api" -> config.token.isNotEmpty()
         "local", "custom" -> config.endpoint.startsWith("https://")
         else -> ready(row, config)

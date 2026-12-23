@@ -705,7 +705,7 @@ fn watch(far: &Far, ask: &Value) -> Value {
     loop {
         let Some(live) = live(far) else {
             std::thread::sleep(STEP);
-            return json!({"revision": 0, "running": false, "steps": [], "asks": null});
+            return json!({"revision": 0, "running": false, "steps": [], "asks": null, "text": ""});
         };
         let link = live.link();
         let (revision, mut shown) = live.chat(chat);

@@ -17,7 +17,6 @@ pub const DISCOVERY_URL: &str = "https://auth.openai.com/.well-known/openid-conf
 pub const RESOURCE: &str = "https://api.openai.com/v1";
 pub const RESPONSES_URL: &str = "https://api.openai.com/v1/responses";
 pub const MODELS_URL: &str = "https://api.openai.com/v1/models";
-pub const USAGE_URL: &str = "https://chatgpt.com/settings/usage";
 
 const REGISTER_CLIENT: &str = "dynamic_agent_client";
 const SCOPE: &str = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
@@ -121,9 +120,6 @@ impl Account {
 }
 
 pub const CANCELED: &str = "サインインをキャンセルしました";
-
-pub const SIGNED_OUT: &str =
-    "ChatGPT のサインインが切れました。設定の「ChatGPT アカウント」でもう一度サインインしてください。";
 
 fn now() -> u64 {
     SystemTime::now()
@@ -388,31 +384,6 @@ fn parse_models(value: &Value) -> Result<Vec<(String, Option<String>)>, String> 
             ))
         })
         .collect())
-}
-
-pub fn error_text(code: &str, param: Option<&str>) -> Option<String> {
-    Some(match code {
-        "subscription_sharing_usage_limit_exceeded" => {
-            format!("ChatGPT のプランの利用上限に達しました。使用量は {USAGE_URL} で確認できます。")
-        }
-        "subscription_sharing_user_not_eligible" => {
-            "この ChatGPT アカウントのプランでは、ほかのアプリから ChatGPT を使えません。".into()
-        }
-        "subscription_sharing_usage_unavailable" | "subscription_sharing_user_unavailable" => {
-            "ChatGPT のプランが一時的に使えません。少し待ってから送り直してください。".into()
-        }
-        "subscription_sharing_unsupported_capability" => fault(
-            "ChatGPT のプランでは使えない指定があります。「設定」のモデルと考える深さを確かめてください。",
-            param.unwrap_or_default(),
-        ),
-        "subscription_sharing_invalid_user" => SIGNED_OUT.into(),
-        "subscription_sharing_route_not_supported"
-        | "chatpass_v2_scope_not_authorized"
-        | "chatpass_v2_invalid_authorization_context" => {
-            fault("ChatGPT のプランでの呼び出しが受け付けられませんでした。", code)
-        }
-        _ => return None,
-    })
 }
 
 pub struct SignIn {

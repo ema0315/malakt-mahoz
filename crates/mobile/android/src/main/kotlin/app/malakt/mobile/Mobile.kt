@@ -215,9 +215,10 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
         if (!planned) return call(request, target).also { reply -> reply.optJSONObject("github")?.let { github.keep(it, target) } }
         val token = renewal.withLock {
             check(!locked && profile == target)
-            val saved = connections.read("plan.$target") ?: error("ChatGPT にサインインしていません")
+            val saved = connections.plan(target) ?: error("ChatGPT にサインインしていません")
             val next = call(native("account", "command" to "token", "secret" to saved.token), target)
             connections.savePlan(target, next)
+            check(next.text("signedOut").isEmpty()) { next.text("signedOut") }
             next.text("token")
         }
         check(!locked && profile == target)
