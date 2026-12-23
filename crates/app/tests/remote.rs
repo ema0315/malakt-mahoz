@@ -1293,6 +1293,7 @@ fn the_backdrop_picture_goes_both_ways_and_stays_while_the_phone_is_cut(cx: &mut
     let shown = phone.ask(cx, look()).unwrap();
     assert!(near(color_in(&shown), [200, 40, 40]));
     assert!(shown["scene"].as_str().unwrap().ends_with("k92cvb.png"));
+    let first = shown;
 
     let taken = dir.path().join("t8mz4q.jpg");
     picture(&taken, [40, 40, 200]);
@@ -1313,6 +1314,7 @@ fn the_backdrop_picture_goes_both_ways_and_stays_while_the_phone_is_cut(cx: &mut
     phone.cut(cx);
     let cut = phone.ask(cx, look()).unwrap();
     assert_eq!(cut["scene"], shown["scene"]);
+    assert!(near(color_in(&first), [200, 40, 40]));
 }
 
 #[gpui_kit::test]
