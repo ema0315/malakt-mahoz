@@ -100,10 +100,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { runner: macos-15, ios: 18, suffix: '-18', xcode: /Applications/Xcode_26.3.app }
           - { runner: macos-26, ios: 26, suffix: '-26' }
           - { runner: xcode-27, ios: 27, suffix: '' }
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 48
+    timeout-minutes: 62
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-go@v6
@@ -115,17 +116,33 @@ jobs:
         with:
           shared-key: mobile-simulator-${{ matrix.ios }}
           cache-on-failure: true
+      - if: matrix.xcode
+        run: echo "DEVELOPER_DIR=${{ matrix.xcode }}" >> "$GITHUB_ENV"
       - run: sh crates/mobile/ios/build.sh simulator
       - run: sh crates/mobile/ios/build.sh simulator-test
-      - name: シミュレータを起動してアプリをインストールする
-        timeout-minutes: 12
-        run: bash crates/mobile/ios/simulator-test.sh ${{ matrix.ios }} prepare
       - run: ditto -c -k --keepParent target/aarch64-apple-ios-sim/Malakt.app Malakt.zip
       - uses: actions/upload-artifact@v6
         with:
           name: ios-arm64-simulator${{ matrix.suffix }}
           path: Malakt.zip
+      - name: 指で画面を動かす
+        timeout-minutes: 14
+        run: bash crates/mobile/ios/finger-test.sh ${{ matrix.ios }}
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: ios-fingers${{ matrix.suffix }}
+          path: |
+            fingers.mp4
+            fingers.log
+      - name: シミュレータを起動してアプリをインストールする
+        id: simulator_setup
+        if: success() || failure()
+        timeout-minutes: 12
+        run: bash crates/mobile/ios/simulator-test.sh ${{ matrix.ios }} prepare
       - name: 通常起動と明暗の切り替えを確認する
+        id: simulator_launch
+        if: always() && !cancelled() && steps.simulator_setup.outcome == 'success'
         timeout-minutes: 12
         run: bash crates/mobile/ios/simulator-test.sh ${{ matrix.ios }} launch
       - uses: actions/upload-artifact@v6
@@ -136,6 +153,7 @@ jobs:
             launch.png
             dark.png
       - name: 画面操作をシミュレータで確認する
+        if: always() && !cancelled() && steps.simulator_launch.outcome == 'success'
         timeout-minutes: 32
         run: bash crates/mobile/ios/simulator-test.sh ${{ matrix.ios }} navigation
       - uses: actions/upload-artifact@v6

@@ -49,7 +49,6 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     lazy var web: WKWebView = {
         let made = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
         made.navigationDelegate = self
-        made.isOpaque = false
         made.accessibilityIdentifier = "browser-view"
         let change = { [weak self] in
             Task { @MainActor in self?.read() }
@@ -227,24 +226,32 @@ private struct Browser: View {
 
     var body: some View {
         let _ = look
-        VStack(spacing: 0) {
-            bar
-            GeometryReader { place in
-                Rectangle().fill(C.primary).frame(width: place.size.width * browsing.progress)
-                    .opacity(browsing.loading ? 1 : 0)
-                    .animation(quint(0.2), value: browsing.progress)
+        page
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .bar(.top) {
+                VStack(spacing: 6) {
+                    bar.overlay(alignment: .bottom) { reading }.background(Touch { _ in }).pane(BAR / 2, thick: .menu, inset: false)
+                    if let url = browsing.offer { strip(url).background(Touch { _ in }).pane(BAR / 2, thick: .menu, inset: false) }
+                    if browsing.finding { FindBar(browsing: browsing).background(Touch { _ in }).pane(BAR / 2, thick: .menu, inset: false) }
+                }
+                .padding(.horizontal, 6).padding(.bottom, 6)
             }
-            .frame(height: 2)
-            .accessibilityHidden(true)
-            if let url = browsing.offer { strip(url) }
-            if browsing.finding { FindBar(browsing: browsing) }
-            page
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .environment(\.floor, Ground.busy)
+            .preference(key: Ground.self, value: Ground.busy)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("browser-page")
         .onAppear { window.title = browsing.title }
         .onChange(of: browsing.title) { window.title = $0 }
+    }
+
+    private var reading: some View {
+        GeometryReader { place in
+            Rectangle().fill(C.primary).frame(width: place.size.width * browsing.progress)
+                .opacity(browsing.loading ? 1 : 0)
+                .animation(quint(0.2), value: browsing.progress)
+        }
+        .frame(height: 2)
+        .accessibilityHidden(true)
     }
 
     private var bar: some View {
@@ -271,7 +278,7 @@ private struct Browser: View {
             Btn(icon: "ellipsis", fill: .ghost, size: .s, tip: "操作", tag: "browser-menu", enabled: browsing.page != nil, place: { m.layers.menu($0, choices, .topRight) })
         }
         .padding(.horizontal, s(2))
-        .frame(height: s(9))
+        .frame(height: BAR)
     }
 
     private var choices: [Choice] {
@@ -321,17 +328,24 @@ private struct Browser: View {
             Btn("保存", fill: .primary, size: .s, tag: "download-save", busy: browsing.busy) { browsing.save(m) }
             RemoveX("閉じる", tag: "download-close") { browsing.offer = nil }
         }
-        .padding(.horizontal, s(3)).padding(.vertical, s(1))
-        .bottomLine()
+        .padding(.leading, s(4)).padding(.trailing, s(2))
+        .frame(minHeight: BAR)
+    }
+
+    private func surface(_ inset: UIEdgeInsets) -> some View {
+        Surface(web: browsing.web, inset: inset).frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
     }
 
     private var page: some View {
         let failed = !browsing.fault.isEmpty
         let blank = browsing.page == nil && !browsing.loading
         return ZStack {
-            Surface(web: browsing.web).frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
-                .ignoresSafeArea(.container, edges: .bottom)
-                .opacity(failed || blank ? 0 : 1)
+            GeometryReader { room in
+                if #available(iOS 26.0, *) {
+                    surface(spare(room.safeAreaInsets)).ignoresSafeArea(.container, edges: .vertical)
+                } else { surface(.zero) }
+            }
+            .opacity(failed || blank ? 0 : 1)
             if failed {
                 VStack(spacing: s(2)) {
                     Txt(browsing.fault, color: C.danger, align: .center)
@@ -368,14 +382,32 @@ private struct FindBar: View {
             }
         }
         .padding(.horizontal, s(2))
-        .frame(height: s(9) - 1)
-        .topLine()
+        .frame(height: BAR)
         .onAppear { focus.request() }
+    }
+}
+
+func spare(_ room: EdgeInsets) -> UIEdgeInsets {
+    UIEdgeInsets(top: room.top, left: 0, bottom: room.bottom > Look.foot + Dock.height + 40 ? 0 : room.bottom, right: 0)
+}
+
+extension WKWebView {
+    func keepClear(_ inset: UIEdgeInsets) {
+        scrollView.contentInsetAdjustmentBehavior = .never
+        scrollView.automaticallyAdjustsScrollIndicatorInsets = false
+        let old = scrollView.contentInset
+        guard old != inset else { return }
+        let top = scrollView.contentOffset.y <= 1 - old.top
+        scrollView.contentInset = inset
+        scrollView.verticalScrollIndicatorInsets = inset
+        if #available(iOS 26.0, *) { obscuredContentInsets = inset }
+        if top { scrollView.contentOffset.y = -inset.top }
     }
 }
 
 private struct Surface: UIViewRepresentable {
     let web: WKWebView
+    let inset: UIEdgeInsets
 
     func makeUIView(context: Context) -> UIView {
         let holder = UIView()
@@ -384,6 +416,7 @@ private struct Surface: UIViewRepresentable {
     }
 
     func updateUIView(_ holder: UIView, context: Context) {
+        web.keepClear(inset)
         guard web.superview !== holder else { return }
         web.removeFromSuperview()
         web.frame = holder.bounds

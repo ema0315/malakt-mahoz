@@ -2,9 +2,10 @@ import Combine
 import SwiftUI
 import UIKit
 
-private let barColor = hex("1b1e25")
-private let keyColor = hex("2c303a")
+private var barColor: Color { Look.solid ? hex("1b1e25") : Color.white.opacity(0.06) }
+private var keyColor: Color { Look.solid ? hex("2c303a") : Color.white.opacity(0.12) }
 private let keyDown = hex("414654")
+private let typedColor = hex("2c303a")
 private let paperTone = 0x0f1115
 private let inkTone = 0xd4d7dd
 private let bottomLine = -1
@@ -214,6 +215,11 @@ struct Pointer {
     }
 
     override var icon: String { "monitor" }
+    var covered: Bool {
+        if link.state == "open" { return link.locked || terminal == nil }
+        return link.state == "refused" || blank
+    }
+
     override var working: Bool { !gone && fault.isEmpty && (link.state != "refused" && link.state != "open" || !link.locked && terminal == nil) }
     override var title: String { row?.text("name") ?? (called.isEmpty ? m.remote.name(pc) : called) }
     override func more() -> Pane { Far(m, pc, shell: shell) }
@@ -435,9 +441,9 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
     init(_ pane: GridPane) {
         self.pane = pane
         super.init(frame: .zero)
-        isOpaque = true
+        isOpaque = false
         contentMode = .redraw
-        backgroundColor = UIColor(paperColor)
+        backgroundColor = .clear
         page.delegate = self
         page.backgroundColor = .clear
         page.contentInsetAdjustmentBehavior = .never
@@ -619,7 +625,7 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
         let width = typing.composing ? ceil(long(typing.text ?? "")) + 2 : cell
         let next = CGRect(x: min(at.x, max(pad, bounds.width - pad - width)), y: at.y, width: width, height: high)
         if typing.frame != next { typing.frame = next }
-        typing.backgroundColor = typing.composing ? UIColor(keyColor) : .clear
+        typing.backgroundColor = typing.composing ? UIColor(typedColor) : .clear
     }
 
     private func shade(_ rgb: Int) -> CGColor {
@@ -631,8 +637,6 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
 
     override func draw(_ rect: CGRect) {
         guard let pen = UIGraphicsGetCurrentContext() else { return }
-        pen.setFillColor(shade(paperTone))
-        pen.fill(bounds)
         guard tall > 0 else { return }
         let first = Int(floor(page.contentOffset.y / high))
         for at in first...(first + Int(ceil(tall / high))) {
@@ -705,6 +709,32 @@ private struct PcGridView: UIViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: PcGrid, context: Context) -> CGSize? { proposal.replacingUnspecifiedDimensions() }
 }
 
+private struct NightKey: View {
+    private let label: String
+    private let icon: String
+    private let tag: String
+    private let run: () -> Void
+    @Environment(\.look) private var look
+
+    init(_ label: String, _ icon: String = "", tag: String, run: @escaping () -> Void) {
+        self.label = label
+        self.icon = icon
+        self.tag = tag
+        self.run = run
+    }
+
+    var body: some View {
+        let _ = look
+        HStack(spacing: s(1.5)) {
+            if !icon.isEmpty { Icon(icon, size: rem(0.875), tint: inkColor) }
+            Txt(label, color: inkColor, lines: 1, leading: 1.25)
+        }
+        .padding(.horizontal, s(2.5))
+        .frame(minHeight: s(7))
+        .press(tag, label: label, base: keyColor, active: keyDown, corner: Round.md, run: run)
+    }
+}
+
 struct ProgramView: View {
     @ObservedObject var m: Mobile
     @ObservedObject var pane: LocalProgram
@@ -719,13 +749,11 @@ struct ProgramView: View {
             HStack(spacing: s(2)) {
                 Txt("端末内で実行中", size: Size.XS, color: inkColor).wide()
                 Btn("停止", fill: .ghost, tag: "terminal-stop", tint: inkColor) { pane.stopped = true }
-                Btn("Enter", tag: "key:enter") { pane.press("enter") }
+                NightKey("Enter", tag: "key:enter") { pane.press("enter") }
             }
             .padding(.horizontal, s(2)).background(barColor)
             FarKeys(m: m, pane: pane)
         }
-        .background(paperColor)
-        .environment(\.colorScheme, .dark)
         .task(id: pane.grid) {
             try? await Task.sleep(nanoseconds: 120_000_000)
             if !Task.isCancelled { pane.fit() }
@@ -744,12 +772,11 @@ struct FarView: View {
         VStack(spacing: 0) {
             PcGridView(pane: pane, font: Look.face(rem(shellSize), mono: true), side: u(12), menu: menu)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .opacity(pane.covered ? 0 : 1)
                 .overlay { FarWaiting(m: m, pane: pane) }
                 .clipped()
             if pane.exited { exited } else { FarKeys(m: m, pane: pane) }
         }
-        .background(paperColor)
-        .environment(\.colorScheme, .dark)
         .task(id: pane.terminal) { await pane.follow() }
         .task(id: pane.grid) {
             try? await Task.sleep(nanoseconds: 120_000_000)
@@ -760,7 +787,7 @@ struct FarView: View {
     private var exited: some View {
         HStack(spacing: s(2)) {
             Txt("終了しました", color: dimColor, lines: 1).wide()
-            Btn("再起動", "rotate-cw", size: .s, tag: "pc-restart") { pane.restart() }
+            NightKey("再起動", "rotate-cw", tag: "pc-restart") { pane.restart() }
         }
         .padding(.horizontal, s(3)).padding(.vertical, s(1.5))
         .background(barColor)
@@ -776,8 +803,8 @@ private struct FarWaiting: View {
     private var joined: Bool { pane.link.state == "open" }
 
     var body: some View {
-        if joined && !pane.link.locked && pane.terminal != nil { EmptyView() }
-        else if !joined && pane.link.state != "refused" && !pane.blank { again } else { whole }
+        if joined && !pane.covered { EmptyView() }
+        else if pane.covered { whole } else { again }
     }
 
     private var again: some View {
@@ -786,7 +813,7 @@ private struct FarWaiting: View {
             Txt("接続待ち", size: Size.XS, color: dimColor, lines: 1)
         }
         .padding(.horizontal, s(2)).padding(.vertical, s(1))
-        .background(RoundedRectangle(cornerRadius: Round.md, style: .circular).fill(barColor))
+        .pane(Round.md, tint: nightColor.opacity(Look.solid ? 1 : 0.85), line: Color.white.opacity(0.08), inset: false)
         .padding(s(2))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
         .allowsHitTesting(false)
@@ -798,7 +825,6 @@ private struct FarWaiting: View {
         VStack(spacing: s(3)) { told }
             .padding(s(5))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(paperColor)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("pc-waiting")
     }
@@ -814,10 +840,10 @@ private struct FarWaiting: View {
         } else if link.locked { said("lock", "\(name) はロック中") }
         else if pane.gone {
             said("terminal", "終了しました")
-            Btn("新しいターミナル", "plus", tag: "pc-new") { pane.open() }
+            NightKey("新しいターミナル", "plus", tag: "pc-new") { pane.open() }
         } else if !pane.fault.isEmpty {
             said("circle-alert", pane.fault)
-            Btn("再試行", "refresh-cw", tag: "pc-retry") { pane.open() }
+            NightKey("再試行", "refresh-cw", tag: "pc-retry") { pane.open() }
         } else { Spinner(rem(1.25), dimColor) }
     }
 
@@ -859,6 +885,6 @@ private struct FarKeys: View {
         return ZStack { if icon.isEmpty { Txt(tip, size: Size.XS, color: color, lines: 1) } else { Icon(icon, size: rem(0.875), tint: color) } }
             .frame(maxWidth: .infinity)
             .frame(height: u(30))
-            .press("key:\(tag)", label: tip, base: on ? C.primary : keyColor, active: keyDown, corner: Round.md, run: run)
+            .press("key:\(tag)", label: tip, base: on ? C.primaryFill : keyColor, active: keyDown, corner: Round.md, run: run)
     }
 }

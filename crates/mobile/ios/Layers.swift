@@ -242,7 +242,7 @@ struct Host<Content: View>: View {
         .environment(\.layers, layers)
     }
 
-    private var rising: AnyTransition { Look.still ? .opacity : .opacity.combined(with: .offset(y: 8)) }
+    private var rising: AnyTransition { Look.still ? .opacity : .move(edge: .bottom) }
 }
 
 private struct Show: View {
@@ -267,7 +267,7 @@ private struct Show: View {
     @ViewBuilder private var inside: some View {
         if let menu = layer as? MenuLayer {
             Hang(at: menu.at, corner: menu.corner, edge: menu.edge, high: menu.high) { menu.content(menu) }
-                .opacity(menu.shown ? 1 : 0)
+                .fades(menu.shown)
                 .offset(y: menu.shown || Look.still ? 0 : -4)
         } else if let dialog = layer as? DialogLayer {
             Sheetlike(layer: dialog, layers: layers)
@@ -287,14 +287,13 @@ private struct Sheetlike: View {
             let wide = min(layer.width, room.size.width * 0.94)
             card(wide, most)
                 .frame(width: room.size.width, height: room.size.height)
-                .opacity(layer.shown ? 1 : 0)
+                .fades(layer.shown)
                 .offset(y: layer.shown || Look.still ? 0 : 12)
         }
     }
 
     private func card(_ wide: CGFloat, _ most: CGFloat) -> some View {
-        let corner = Look.floating ? 20 : Round.lg
-        return Limit(high: most) {
+        Limit(high: most) {
             VStack(alignment: .leading, spacing: s(3)) {
                 head
                 if layer.bare { layer.content(layer).frame(maxHeight: layer.tall ? .infinity : nil, alignment: .top) } else {
@@ -305,8 +304,7 @@ private struct Sheetlike: View {
             .frame(width: wide - 2)
             .frame(height: layer.tall ? most - 2 : nil, alignment: .top)
             .background(Touch { _ in dismissKeyboard() })
-            .navigationGlass(C.background, radius: corner)
-            .rise(.high, corner)
+            .pane(Round.sheet, thick: .sheet)
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(.isModal)
         }
@@ -378,18 +376,14 @@ struct Popover<Content: View>: View {
     private let width: CGFloat?
     private let most: CGFloat?
     private let pad: CGFloat
-    private let corner: CGFloat
     private let gap: CGFloat
     private let content: Content
     @Environment(\.look) private var look
 
-    init(
-        width: CGFloat? = nil, most: CGFloat? = nil, pad: CGFloat = s(1), corner: CGFloat = Round.lg, gap: CGFloat = 0, @ViewBuilder content: () -> Content
-    ) {
+    init(width: CGFloat? = nil, most: CGFloat? = nil, pad: CGFloat = s(1), gap: CGFloat = 0, @ViewBuilder content: () -> Content) {
         self.width = width
         self.most = most
         self.pad = pad
-        self.corner = corner
         self.gap = gap
         self.content = content()
     }
@@ -400,8 +394,7 @@ struct Popover<Content: View>: View {
             .frame(width: width.map { $0 - 2 })
             .frame(maxWidth: most.map { $0 - 2 })
             .background(Touch { _ in })
-            .navigationGlass(C.popover, radius: corner)
-            .rise(.mid, corner)
+            .pane(Round.menu, thick: .menu)
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(.isModal)
     }
@@ -425,7 +418,7 @@ struct Choices: View {
     }
 
     var body: some View {
-        Popover(width: width, corner: Round.md, gap: s(0.5)) {
+        Popover(width: width, gap: s(0.5)) {
             ForEach(Array(items.indices), id: \.self) { index in row(items[index]) }
         }
     }
@@ -450,7 +443,7 @@ struct Choices: View {
         }
         .padding(.horizontal, s(2))
         .frame(minHeight: rem(1.625))
-        .press("menu:\(item.label)", label: item.label, enabled: !item.off, active: C.accent, corner: min(8, Round.md), on: item.checked, at: { rect in
+        .press("menu:\(item.label)", label: item.label, enabled: !item.off, active: C.accent, corner: Round.menu - s(1), on: item.checked, at: { rect in
             if let menu = item.menu { layers?.menu(rect, menu) } else {
                 layers?.closeMenus()
                 item.run()
@@ -475,8 +468,7 @@ private struct TipBubble: View {
         Hang(at: tip.at, corner: .free) {
             Txt(tip.text, size: Size.XS, color: C.popoverText, lines: 1)
                 .padding(.horizontal, s(2)).padding(.vertical, s(1))
-                .panel(C.popover, C.border, Round.md)
-                .rise(.low, Round.md)
+                .pane(Round.menu, thick: .menu)
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -490,7 +482,7 @@ private struct Toast: View {
 
     var body: some View {
         let _ = look
-        let fill = notice.danger ? C.danger : C.primary
+        let fill = notice.danger ? C.dangerFill : C.primaryFill
         let text = notice.danger ? C.dangerText : C.primaryText
         VStack {
             Spacer(minLength: 0)
@@ -506,10 +498,8 @@ private struct Toast: View {
             }
             .padding(.horizontal, s(3)).padding(.vertical, s(2))
             .background(Touch(tag: "toast") { _ in layers.hush() })
-            .background(fill)
-            .clipShape(RoundedRectangle(cornerRadius: Round.md, style: .circular))
-            .rise(.mid, Round.md)
-            .padding(s(4))
+            .pane(tint: fill, inset: false)
+            .padding(s(4)).padding(.bottom, Dock.height)
         }
         .frame(maxWidth: .infinity)
     }

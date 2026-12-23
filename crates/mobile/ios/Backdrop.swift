@@ -4,8 +4,6 @@ import UIKit
 
 private var clear: Double { 1 - Look.data.num("clear", 40) / 100 }
 
-func glass(_ color: Color) -> Color { Look.scene.isEmpty ? color : color.opacity(clear) }
-
 struct Backdrop: View {
     @Environment(\.look) private var look
     @State private var picture: UIImage?
@@ -15,7 +13,7 @@ struct Backdrop: View {
         let scene = Look.scene
         let blur = Look.data.num("blur", 30)
         ZStack {
-            if !scene.isEmpty {
+            if scene.isEmpty { if !Look.solid { Glow() } } else {
                 if let picture { Filled(picture: picture) }
                 C.background.opacity(clear * 0.45)
             }
@@ -135,28 +133,5 @@ final class EdgeView: UIView, UIGestureRecognizerDelegate {
 
     func gestureRecognizer(_ first: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
         other is UIPanGestureRecognizer
-    }
-}
-
-private struct NavigationGlass: ViewModifier {
-    let color: Color
-    let radius: CGFloat
-    @Environment(\.accessibilityReduceTransparency) private var solid
-
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        if solid {
-            content.background(color, in: shape).clipShape(shape)
-        } else if #available(iOS 26.0, *) {
-            content.clipShape(shape).glassEffect(.regular, in: shape)
-        } else {
-            content.background(.regularMaterial, in: shape).clipShape(shape)
-        }
-    }
-}
-
-extension View {
-    func navigationGlass(_ color: Color, radius: CGFloat) -> some View {
-        modifier(NavigationGlass(color: color, radius: radius))
     }
 }

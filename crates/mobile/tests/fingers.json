@@ -1,0 +1,116 @@
+{
+  "archiveVersion": "1",
+  "classes": {},
+  "objectVersion": "56",
+  "rootObject": "0F1A6E500000000000000000",
+  "objects": {
+    "0F1A6E500000000000000000": {
+      "isa": "PBXProject",
+      "buildConfigurationList": "0F1A6E500000000000000008",
+      "compatibilityVersion": "Xcode 14.0",
+      "developmentRegion": "ja",
+      "hasScannedForEncodings": "0",
+      "knownRegions": [
+        "ja",
+        "Base"
+      ],
+      "mainGroup": "0F1A6E500000000000000001",
+      "productRefGroup": "0F1A6E500000000000000002",
+      "projectDirPath": "",
+      "projectRoot": "",
+      "targets": [
+        "0F1A6E500000000000000007"
+      ]
+    },
+    "0F1A6E500000000000000001": {
+      "isa": "PBXGroup",
+      "children": [
+        "0F1A6E500000000000000003",
+        "0F1A6E500000000000000002"
+      ],
+      "sourceTree": "<group>"
+    },
+    "0F1A6E500000000000000002": {
+      "isa": "PBXGroup",
+      "children": [
+        "0F1A6E500000000000000004"
+      ],
+      "name": "Products",
+      "sourceTree": "<group>"
+    },
+    "0F1A6E500000000000000003": {
+      "isa": "PBXFileReference",
+      "lastKnownFileType": "sourcecode.swift",
+      "path": "../crates/mobile/tests/FingerTest.swift",
+      "sourceTree": "SOURCE_ROOT"
+    },
+    "0F1A6E500000000000000004": {
+      "isa": "PBXFileReference",
+      "explicitFileType": "wrapper.cfbundle",
+      "includeInIndex": "0",
+      "path": "Fingers.xctest",
+      "sourceTree": "BUILT_PRODUCTS_DIR"
+    },
+    "0F1A6E500000000000000005": {
+      "isa": "PBXBuildFile",
+      "fileRef": "0F1A6E500000000000000003"
+    },
+    "0F1A6E500000000000000006": {
+      "isa": "PBXSourcesBuildPhase",
+      "buildActionMask": "2147483647",
+      "files": [
+        "0F1A6E500000000000000005"
+      ],
+      "runOnlyForDeploymentPostprocessing": "0"
+    },
+    "0F1A6E500000000000000007": {
+      "isa": "PBXNativeTarget",
+      "buildConfigurationList": "0F1A6E50000000000000000A",
+      "buildPhases": [
+        "0F1A6E500000000000000006"
+      ],
+      "buildRules": [],
+      "dependencies": [],
+      "name": "Fingers",
+      "productName": "Fingers",
+      "productReference": "0F1A6E500000000000000004",
+      "productType": "com.apple.product-type.bundle.ui-testing"
+    },
+    "0F1A6E500000000000000008": {
+      "isa": "XCConfigurationList",
+      "buildConfigurations": [
+        "0F1A6E500000000000000009"
+      ],
+      "defaultConfigurationIsVisible": "0",
+      "defaultConfigurationName": "Debug"
+    },
+    "0F1A6E500000000000000009": {
+      "isa": "XCBuildConfiguration",
+      "name": "Debug",
+      "buildSettings": {
+        "SDKROOT": "iphoneos",
+        "IPHONEOS_DEPLOYMENT_TARGET": "16.0",
+        "ONLY_ACTIVE_ARCH": "YES"
+      }
+    },
+    "0F1A6E50000000000000000A": {
+      "isa": "XCConfigurationList",
+      "buildConfigurations": [
+        "0F1A6E50000000000000000B"
+      ],
+      "defaultConfigurationIsVisible": "0",
+      "defaultConfigurationName": "Debug"
+    },
+    "0F1A6E50000000000000000B": {
+      "isa": "XCBuildConfiguration",
+      "name": "Debug",
+      "buildSettings": {
+        "PRODUCT_NAME": "Fingers",
+        "PRODUCT_BUNDLE_IDENTIFIER": "app.malakt.mobile.fingers",
+        "GENERATE_INFOPLIST_FILE": "YES",
+        "SWIFT_VERSION": "5.0",
+        "TARGETED_DEVICE_FAMILY": "1"
+      }
+    }
+  }
+}

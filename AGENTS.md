@@ -112,4 +112,4 @@ bot の保存は `crates/core/tests/bots.rs`、bot の設定の画面と bot ご
 - 下のタブは iOS の Liquid Glass のタブを使う。ほかは iOS 標準の見た目に寄せず、アプリの部品と配置のまま面をガラスにする。
 - `List`・`Form` のグループ化した一覧、右端に「>」を並べた行、項目名を並べただけの説明、下に固定した「閉じる・保存」の帯を使わない。
 - 下が透けない面を使わない。カード・メニュー・設定・ダイアログのどれも、後ろの画面や背景がはっきり透けるガラスにし、文字は読める濃さを保つ。例外は、iOS の「透明度を下げる」がオンのときだけ。
-- スクロール・スワイプ・キーボードの動きは、`crates/mobile/tests/NavigationTest.swift` で実際に指を動かして確かめる。
+- スクロール・スワイプ・キーボードの動きは、`crates/mobile/tests/FingerTest.swift` で実際に指を動かして確かめる。画面の操作は `crates/mobile/tests/NavigationTest.swift` で確かめる。

@@ -11808,6 +11808,34 @@ every_place!(
     settings_typed_before_the_window_closes_are_saved_here
 );
 
+fn servers_typed_before_the_window_closes_are_saved_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let mut here = SettingsHere::open(cx, &world, spot, CustomizeSection::AiModel);
+    let window = here.window;
+    let kept = |here: &mut SettingsHere, field: &'static str, url: &str| {
+        here.retype(field, url);
+        here.on
+            .update_window(window, |_, window, cx| malakt_mahoz::keep_typed(window, cx))
+            .unwrap();
+        here.settle();
+    };
+    here.owner(|s, cx| s.set_provider(Provider::Local, cx));
+    kept(&mut here, "ai-local-url", "http://h4vz9kbc.example:1337");
+    assert_eq!(
+        here.setting("ai.local.url").as_deref(),
+        Some("http://h4vz9kbc.example:1337"),
+        "{spot:?}"
+    );
+    here.owner(|s, cx| s.add_custom(cx)).unwrap();
+    kept(&mut here, "ai-custom-url", "https://p7ycm3xs.example/v1");
+    let saved = here.setting("ai.custom").unwrap();
+    assert!(saved.contains("p7ycm3xs"), "{spot:?} {saved}");
+}
+every_place!(
+    every_place_saves_servers_typed_before_the_window_closes,
+    servers_typed_before_the_window_closes_are_saved_here
+);
+
 #[gpui_kit::test]
 fn a_message_edited_before_its_pane_goes_away_is_saved(cx: &mut TestAppContext) {
     type Leave = fn(&mut MainView, u32, &mut gpui_kit::Window, &mut gpui_kit::Context<MainView>);

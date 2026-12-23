@@ -863,7 +863,13 @@ impl AiSettings {
     }
 
     fn save_custom(&mut self, cx: &mut Context<Self>) {
-        if let Some(shown) = self.custom_shown {
+        let Some(shown) = self.custom_shown else {
+            return;
+        };
+        let name = self.custom_name.read(cx).value();
+        let url = normalize_target(&self.custom_url.read(cx).value(), shown.shape);
+        let (opened_name, opened_url) = &self.custom_loaded;
+        if name.trim() != opened_name.trim() || url != *opened_url {
             self.set_custom_shape(shown.shape, cx);
         }
     }
@@ -917,6 +923,9 @@ impl AiSettings {
 
     fn save_local_url(&mut self, cx: &mut Context<Self>) {
         let url = self.local_input.read(cx).value().to_string();
+        if malakt_ai::local::normalize(&url) == self.local_loaded {
+            return;
+        }
         self.session.update(cx, |s, cx| s.set_local_url(&url, cx));
     }
 
