@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::time::{Duration, Instant};
 
 use malakt_ai::acp;
 use malakt_ai::acp_options::is_switch;
@@ -9,14 +10,16 @@ use super::*;
 
 const MODELS_SETTING: &str = "ai.agent_models";
 
+const FRESH_FOR: Duration = Duration::from_secs(60 * 60);
+
 type Models = Arc<Vec<CatalogModel>>;
 
 #[derive(Default)]
 struct Known {
     read: Option<u64>,
     models: HashMap<String, Models>,
-    fresh: HashSet<String>,
-    asked: HashSet<(String, String)>,
+    fresh: HashMap<String, Instant>,
+    asked: HashMap<(String, String), Instant>,
     news: News,
 }
 
@@ -68,6 +71,12 @@ pub fn entry<'a>(models: &'a [CatalogModel], model: &str) -> Option<&'a CatalogM
             m.id == model
         }
     })
+}
+
+pub fn version(models: &[CatalogModel]) -> Option<&str> {
+    models
+        .iter()
+        .find_map(|m| m.agent.as_ref()?.version.as_deref())
 }
 
 pub fn default_label(models: &[CatalogModel]) -> SharedString {
@@ -166,7 +175,7 @@ pub fn models(session: &Session, target: &Target, cx: &App) -> Option<Models> {
 
 pub fn is_fresh(target: &Target, cx: &App) -> bool {
     cx.try_global::<Agents>()
-        .is_some_and(|agents| agents.0.borrow().fresh.contains(&target.key()))
+        .is_some_and(|agents| agents.0.borrow().fresh.contains_key(&target.key()))
 }
 
 pub fn news(cx: &App) -> News {
@@ -178,8 +187,8 @@ pub fn news(cx: &App) -> News {
 pub fn ask_again(target: &Target, cx: &mut App) {
     let key = target.key();
     let mut known = cx.default_global::<Agents>().0.borrow_mut();
-    if !known.fresh.contains(&key) {
-        known.asked.retain(|(asked, _)| *asked != key);
+    if !known.fresh.contains_key(&key) {
+        known.asked.retain(|(asked, _), _| *asked != key);
     }
 }
 
@@ -198,14 +207,16 @@ pub fn look_up(
     }
     let listed = models(session, &target, cx);
     let at = (target.key(), target.model.clone());
+    let now = cx.background_executor().now();
     {
         let mut known = cx.default_global::<Agents>().0.borrow_mut();
-        let told = known.fresh.contains(&at.0)
+        let recent = |when: Option<&Instant>| when.is_some_and(|when| now - *when < FRESH_FOR);
+        let told = recent(known.fresh.get(&at.0))
             && listed.is_some_and(|models| has_settings(&models, &target.model));
-        if known.news.asking.contains(&at) || (!again && (told || known.asked.contains(&at))) {
+        if known.news.asking.contains(&at) || (!again && (told || recent(known.asked.get(&at)))) {
             return;
         }
-        known.asked.insert(at.clone());
+        known.asked.insert(at.clone(), now);
         known.news.asking.push(at.clone());
     }
     let shell = crate::term::profile_shell(target.shell.as_deref(), cx);
@@ -254,15 +265,24 @@ pub fn learn(target: &Target, listed: Vec<CatalogModel>, cx: &mut App) {
     let key = target.key();
     let before = models(root.read(cx), target, cx);
     let merged = acp::with_known_settings(listed, before.as_deref().map_or(&[], Vec::as_slice));
+    let updated = before
+        .as_deref()
+        .is_some_and(|before| version(before) != version(&merged));
     let changed = before.is_none_or(|before| *before != merged);
     let named: Vec<(String, Option<String>)> = merged
         .iter()
         .filter(|m| !m.id.is_empty())
         .map(|m| (m.id.clone(), m.name.clone()))
         .collect();
+    let now = cx.background_executor().now();
     let (json, healed) = {
         let mut known = cx.default_global::<Agents>().0.borrow_mut();
-        known.fresh.insert(key.clone());
+        known.fresh.insert(key.clone(), now);
+        if updated {
+            known
+                .asked
+                .retain(|(asked, model), _| *asked != key || *model == target.model);
+        }
         let healed = known.news.faults.remove(&key);
         if changed {
             known.models.insert(key, Arc::new(merged));

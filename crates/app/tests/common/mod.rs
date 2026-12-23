@@ -395,7 +395,7 @@ pub fn fake_acp_agent(dir: &std::path::Path) -> String {
            head=${{line%%'\"params\"'*}}\n\
            id=$(printf '%s' \"$head\" | sed -n 's/.*\"id\":\\([0-9]*\\).*/\\1/p')\n\
            case \"$head\" in\n\
-             *'\"initialize\"'*) echo '{{\"jsonrpc\":\"2.0\",\"id\":'$id',\"result\":{{\"protocolVersion\":1}}}}' ;;\n\
+             *'\"initialize\"'*) echo '{{\"jsonrpc\":\"2.0\",\"id\":'$id',\"result\":{{\"protocolVersion\":1,\"agentInfo\":{{\"name\":\"q7xk2mvp\",\"version\":\"0.1.0\"}}}}}}' ;;\n\
              *'\"session/new\"'*) tell ;;\n\
              *'\"session/set_config_option\"'*)\n\
                case \"$(part configId)\" in\n\

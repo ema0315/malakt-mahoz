@@ -8796,6 +8796,13 @@ impl Session {
             .is_some_and(|target| self.agents_news.busy(&target))
     }
 
+    pub fn agent_version(&self) -> Option<&str> {
+        let (provider, models) = self.catalog.as_ref()?;
+        (*provider == self.provider)
+            .then(|| agents::version(models))
+            .flatten()
+    }
+
     pub fn models_fault(&self) -> Option<SharedString> {
         self.agents_news.fault(&self.agent_target()?)
     }

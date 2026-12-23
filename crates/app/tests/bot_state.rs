@@ -3791,6 +3791,78 @@ every_place!(
     tells_why_an_acp_list_failed_and_asks_again_here
 );
 
+#[cfg(unix)]
+fn takes_the_models_of_an_updated_acp_agent_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let command = common::fake_acp_agent(dir.path());
+    let agent = common::add_agent_command(cx, &command);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let talk = here
+        .cx(cx)
+        .update(|cx| here.chat.read(cx).session().clone());
+    here.cx(cx)
+        .update(|cx| talk.update(cx, |s, cx| s.set_provider(agent, cx)));
+    let until = |cx: &mut TestAppContext, what: &str, version: &str, model: &str| {
+        for _ in 0..1500 {
+            cx.run_until_parked();
+            here.cx(cx).run_until_parked();
+            let found = here.cx(cx).update(|cx| {
+                let s = talk.read(cx);
+                s.agent_version() == Some(version) && s.listed.iter().any(|m| m.as_ref() == model)
+            });
+            if found {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("{spot:?}: {what}");
+    };
+    click_here(cx, &here, "ai-menu");
+    pick_menu_item_here(cx, &here, "設定");
+    rest_here(cx, &here);
+    until(cx, "はじめの版", "0.1.0", "y9fz3wqd");
+    reveal_here(cx, &here, "ai-agent-version");
+    click_here(cx, &here, "ai-settings-toggle");
+    rest_here(cx, &here);
+
+    let script = std::fs::read_to_string(&command).unwrap();
+    let newer = script
+        .replace("0.1.0", "0.2.0")
+        .replace("y9fz3wqd", "t5hw9cjr");
+    std::fs::write(&command, newer).unwrap();
+    say_here(cx, &here, "吾輩は猫である");
+    wait_here(cx, &here, "ACP の返事");
+    until(cx, "新しい版", "0.2.0", "t5hw9cjr");
+
+    let script = std::fs::read_to_string(&command).unwrap();
+    let newest = script
+        .replace("0.2.0", "0.3.0")
+        .replace("t5hw9cjr", "m8dx4vqe");
+    std::fs::write(&command, newest).unwrap();
+    click_here(cx, &here, "ai-pick-model");
+    rest_here(cx, &here);
+    assert!(!here.cx(cx).update(|cx| talk.read(cx).models_busy()));
+    click_here(cx, &here, "ai-pick-model");
+    cx.executor().advance_clock(Duration::from_secs(60 * 60));
+    here.cx(cx).run_until_parked();
+    click_here(cx, &here, "ai-pick-model");
+    until(cx, "1 時間後に開いた一覧", "0.3.0", "m8dx4vqe");
+
+    let script = std::fs::read_to_string(&command).unwrap();
+    let pressed = script
+        .replace("0.3.0", "0.4.0")
+        .replace("m8dx4vqe", "b6rn2kwf");
+    std::fs::write(&command, pressed).unwrap();
+    click_here(cx, &here, "ai-pick-refresh");
+    until(cx, "更新ボタンで聞き直した一覧", "0.4.0", "b6rn2kwf");
+}
+#[cfg(unix)]
+every_place!(
+    every_place_takes_the_models_of_an_updated_acp_agent_here,
+    takes_the_models_of_an_updated_acp_agent_here
+);
+
 fn offers_the_newest_listed_models_in_the_service_search_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     world.config.keys.set(Provider::OpenAi, "sk-1").unwrap();

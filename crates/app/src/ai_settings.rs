@@ -1072,6 +1072,7 @@ impl AiSettings {
         };
         let provider = session.provider;
         let model = session.model().to_owned();
+        let version = session.agent_version().map(str::to_owned);
         match row_kind {
             AiRow::Service => {
                 let open = self.service_picker.read(cx).open().is_some();
@@ -1104,6 +1105,15 @@ impl AiSettings {
                                 .child(self.service_picker.clone()),
                         )
                     })
+                    .children(version.map(|version| {
+                        div()
+                            .id("ai-agent-version")
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .font_family(theme.mono_font_family.clone())
+                            .child(format!("v{version}"))
+                            .test_support()
+                    }))
                     .into_any_element()
             }
             AiRow::Custom => {

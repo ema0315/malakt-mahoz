@@ -50,6 +50,7 @@ pub struct Turn {
     options: Vec<Value>,
     legacy: Option<Value>,
     sign_in: Option<String>,
+    version: Option<String>,
     model_set: bool,
     effort_set: bool,
     settings_set: usize,
@@ -104,6 +105,7 @@ impl Turn {
             options: Vec::new(),
             legacy: None,
             sign_in: None,
+            version: None,
             model_set: false,
             effort_set: false,
             settings_set: 0,
@@ -347,6 +349,7 @@ impl Turn {
                     ));
                 }
                 self.sign_in = sign_in_already_done(&result);
+                self.version = result["agentInfo"]["version"].as_str().map(str::to_owned);
                 self.open_session();
             }
             Step::SignIn => {
@@ -498,6 +501,7 @@ impl Turn {
                 agent: Some(AgentModel {
                     current: id == now,
                     settings: None,
+                    version: self.version.clone(),
                 }),
                 id,
                 name: Some(name).filter(|n| !n.is_empty()),
@@ -551,8 +555,12 @@ pub fn with_known_settings(
         let Some(agent) = model.agent.as_mut().filter(|a| a.settings.is_none()) else {
             continue;
         };
-        if let Some(before) = known.iter().find(|k| k.id == model.id) {
-            agent.settings = before.agent.as_ref().and_then(|a| a.settings.clone());
+        let before = known.iter().find(|k| k.id == model.id);
+        let Some((before, known)) = before.and_then(|b| Some((b, b.agent.as_ref()?))) else {
+            continue;
+        };
+        if known.version == agent.version {
+            agent.settings = known.settings.clone();
             model.efforts = before.efforts.clone();
         }
     }
@@ -961,6 +969,33 @@ mod tests {
             both[1].agent.as_ref().unwrap().settings,
             turn.listed()[1].agent.as_ref().unwrap().settings
         );
+    }
+
+    #[test]
+    fn a_new_version_of_the_agent_forgets_the_settings_of_the_old_one() {
+        let listed = |version: &str| {
+            let mut turn = Turn::models("k3vn8rtc", &cwd(), "");
+            turn.line(&reply(
+                0,
+                json!({"protocolVersion": 1, "agentInfo": {"name": "q7xk2mvp", "version": version}}),
+            ));
+            turn.line(&reply(
+                1,
+                json!({"sessionId": "h3nd8wzr", "configOptions": options()}),
+            ));
+            turn.listed().to_vec()
+        };
+        let mut known = listed("0.1.0");
+        known[1].efforts = vec!["ultra".into()];
+        known[1].agent.as_mut().unwrap().settings = Some(Vec::new());
+        let same = with_known_settings(listed("0.1.0"), &known);
+        assert_eq!(same[1], known[1]);
+        let newer = with_known_settings(listed("0.2.0"), &known);
+        let agent = newer[1].agent.as_ref().unwrap();
+        assert_eq!(agent.version.as_deref(), Some("0.2.0"));
+        assert_eq!(agent.settings, None);
+        assert!(newer[1].efforts.is_empty());
+        assert_eq!(newer[0].efforts, ["low", "high"]);
     }
 
     #[test]
