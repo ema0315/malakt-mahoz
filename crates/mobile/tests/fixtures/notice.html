@@ -3,6 +3,7 @@
 <iframe sandbox="allow-scripts" srcdoc="<script>
 addEventListener('message', () => {
   const app = window.ipc || window.webkit.messageHandlers.ipc;
+  try { app.postMessage(new ArrayBuffer(1)); } catch (_) {}
   app.postMessage('notice:' + JSON.stringify({ title: 'k92cvb', body: '' }));
   parent.postMessage('', '*');
 });
