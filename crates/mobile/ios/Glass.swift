@@ -104,12 +104,23 @@ private struct Rim: View {
     }
 }
 
+private struct Trimmed: ViewModifier {
+    let corner: CGFloat
+    let scrolls: Bool
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
+        if scrolls { content.mask(shape) } else { content.clipShape(shape) }
+    }
+}
+
 private struct Paned: ViewModifier {
     let corner: CGFloat
     let tint: Color?
     let line: Color?
     let thick: Thick
     let long: Bool
+    let scrolls: Bool
     @Environment(\.glazed) private var inside
     @Environment(\.appeared) private var appeared
     @Environment(\.look) private var look
@@ -119,7 +130,7 @@ private struct Paned: ViewModifier {
         content
             .environment(\.glazed, true)
             .environment(\.appeared, true)
-            .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+            .modifier(Trimmed(corner: corner, scrolls: scrolls))
             .overlay(Rim(corner: corner, line: line, inside: inside))
             .opacity(appeared ? 1 : 0)
             .background(under)
@@ -141,8 +152,8 @@ private struct Paned: ViewModifier {
 }
 
 extension View {
-    func pane(_ corner: CGFloat = Round.pane, tint: Color? = nil, line: Color? = nil, thick: Thick = .card, long: Bool = false, inset: Bool = true) -> some View {
-        padding(inset ? 1 : 0).modifier(Paned(corner: corner, tint: tint, line: line, thick: thick, long: long))
+    func pane(_ corner: CGFloat = Round.pane, tint: Color? = nil, line: Color? = nil, thick: Thick = .card, long: Bool = false, scrolls: Bool = false, inset: Bool = true) -> some View {
+        padding(inset ? 1 : 0).modifier(Paned(corner: corner, tint: tint, line: line, thick: thick, long: long, scrolls: scrolls))
     }
 }
 

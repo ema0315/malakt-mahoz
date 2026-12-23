@@ -691,8 +691,11 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         let paper = page().map { $0.convert($0.bounds, to: nil) } ?? .zero
         say("Page \(paper)")
         check(abs(paper.maxY - window.bounds.maxY) < 1, "page down to the edge")
-        let found = try? await page()?.find(second, configuration: WKFindConfiguration())
-        check(found?.matchFound == true, "text of the preview")
+        let found = await withCheckedContinuation { (next: CheckedContinuation<Bool, Never>) in
+            guard let view = page() else { return next.resume(returning: false) }
+            view.__find(second, with: WKFindConfiguration()) { next.resume(returning: $0.matchFound) }
+        }
+        check(found, "text of the preview")
     }
 
     private func terminal() async throws {
