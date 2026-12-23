@@ -21,6 +21,7 @@ use std::collections::BTreeMap;
 
 pub(crate) type Values = BTreeMap<String, String>;
 pub(crate) use chat::agents::set as set_agent;
+pub(crate) use chat::work::chosen as chosen_shell;
 pub(crate) use settings::{key as settings_key, mono_fonts, STOCK_MONO};
 
 #[derive(Deserialize)]
@@ -56,10 +57,6 @@ pub enum Action {
     Pc {
         #[serde(flatten)]
         command: crate::pc::Command,
-    },
-    ChoosePc {
-        bot: String,
-        id: String,
     },
     Mcp {
         command: String,
@@ -243,10 +240,6 @@ impl Action {
                 input,
             } => crate::tui::start(s, id, &line, cols, rows, input)?,
             Self::Pc { command } => return command.run(s),
-            Self::ChoosePc { bot, id } => {
-                chat::work::choose(s, &bot, &id)?;
-                json!({})
-            }
             Self::Caldav { command, values } => caldav::run(s, &command, values)?,
             Self::Mcp {
                 command,

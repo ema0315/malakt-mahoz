@@ -175,11 +175,6 @@ private fun ChatBar(m: Mobile, window: Window, talk: Talk, bot: JSONObject, list
             layers.menu(at, listOf(
                 Choice("設定", "settings") { talk.page = "settings" },
                 Choice("シェルを開く", "terminal") { window.go(Place("terminal")) },
-                Choice("入力をコマンドに渡す", "file-input", menu = m.commands { line ->
-                    val text = m.drafts[talk.draft]
-                    window.go(Place("terminal"))
-                    window.terminal.hand(line, text)
-                }),
                 Choice("新しいタブで開く", "app-window") { m.addWindow(Place("bot", talk.bot, talk.id)) },
                 Choice("AI の実行履歴", "list-todo") { talk.page = "runs" },
             ), Corner.TopRight)
@@ -585,11 +580,6 @@ private fun Talkbox(m: Mobile, talk: Talk, bot: JSONObject) {
                 Modifier.fillMaxWidth().rise(Rise.Mid, u(21)).clip(shape).background(C.secondary).edge(1.dp, C.input, shape).padding(s(1)).testTag("talkbox"),
                 Arrangement.spacedBy(s(1)),
             ) {
-                if (talk.limited) Line(Modifier.fillMaxWidth().padding(horizontal = s(2)).padding(top = s(1)).testTag("allowed"), s(1)) {
-                    Icon("shield", size = s(3), tint = C.mutedText)
-                    val names = allowances.filter { talk.allowed(it.first) }.joinToString("、") { it.second }.ifEmpty { "許可なし" }
-                    Quiet(if (talk.once == null) names else "次の送信だけ: $names", Modifier.weight(1f), lines = 2)
-                }
                 if (talk.about.isNotEmpty()) Wrap(Modifier.padding(horizontal = s(1)).padding(top = s(1)), s(1)) {
                     for (task in talk.about.toList()) Line(Modifier.height(s(6)).clip(RoundedCornerShape(Round.md)).background(C.secondary).padding(start = s(2), end = s(.5f)), s(1)) {
                         Icon("list-todo", size = s(3))
@@ -606,7 +596,7 @@ private fun Talkbox(m: Mobile, talk: Talk, bot: JSONObject) {
                     else Orb("arrow-up", "送信", C.primary, null, C.primaryText, ready && talk.pending == null && talk.form != null) { talk.send(field.text) }
                 }
             }
-            if (!m.mirrored) Pills(m, talk)
+            Pills(m, talk)
         }
     }
 }
@@ -628,7 +618,7 @@ private fun Pills(m: Mobile, talk: Talk) = Wrap(Modifier.fillMaxWidth().padding(
     val served = talk.served()
     val layers = LocalLayers.current
     val usage = talk.usage.ifEmpty { served.config?.let(m::listed)?.usage.orEmpty() }
-    Caret((served.own.called ?: served.row.text("short")).ifEmpty { "サービス" }, "service", "サービス") { at ->
+    Caret((served.own.called ?: served.row.text("short")).ifEmpty { if (m.mirrored) served.name else "サービス" }, "service", "サービス") { at ->
         layers.popup(at, Corner.BottomLeft) { layer ->
             ServicePick(m, served.id) { id ->
                 layers.close(layer)
@@ -649,33 +639,6 @@ private fun Pills(m: Mobile, talk: Talk) = Wrap(Modifier.fillMaxWidth().padding(
     val depths = m.depths(served)
     if (depths.isNotEmpty()) Caret(depths.firstOrNull { it.first == served.effort }?.second ?: "標準", "effort", "考える深さ") { at ->
         layers.menu(at, depths.map { (id, label) -> Choice(label, checked = id == served.effort) { talk.seat.effort(id) } }, Corner.BottomLeft)
-    }
-    Caret("許可", "allow", "許可") { at ->
-        layers.popup(at, Corner.BottomLeft) {
-            Popover(Modifier.width(u(280)), corner = Round.md) {
-                for ((id, label) in allowances) {
-                    val on = talk.allowed(id)
-                    Row(
-                        Modifier.fillMaxWidth().press("allow:$id", active = C.accent, corner = Round.md) { talk.allow(id, !on) }.padding(horizontal = s(2), vertical = s(1)),
-                        Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
-                    ) {
-                        Tick(on)
-                        Txt(label, Modifier.weight(1f), lines = 1)
-                    }
-                }
-                Row(
-                    Modifier.fillMaxWidth().topLine().press("allow-once", active = C.accent, corner = Round.md) { talk.once(talk.once == null) }.padding(horizontal = s(2), vertical = s(1)),
-                    Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
-                ) {
-                    Tick(talk.once != null)
-                    Txt("次の送信だけ", Modifier.weight(1f), lines = 1)
-                }
-            }
-        }
-    }
-    if (talk.pcs.isNotEmpty()) Caret(talk.pcs.firstOrNull { it.text("id") == talk.pc }?.text("name") ?: "PC なし", "pc", "PC") { at ->
-        layers.menu(at, talk.pcs.map { row -> Choice(row.text("name"), checked = row.text("id") == talk.pc) { talk.choosePc(row.text("id")) } } +
-            Choice("使わない", checked = talk.pc.isEmpty()) { talk.choosePc("") }, Corner.BottomLeft)
     }
     if (usage.isNotEmpty()) Caret(usage.lineSequence().first(), "usage", "使用状況") { at ->
         layers.popup(at, Corner.BottomLeft) {
@@ -749,5 +712,43 @@ fun ModelPick(m: Mobile, config: Connection, on: String, pick: (String) -> Unit)
             }
         }
         if (rows.isEmpty()) Quiet(if (word.isEmpty()) "モデルはありません" else "見つかりません", Modifier.padding(s(2)), Size.SM)
+    }
+}
+
+@Composable
+fun ShellSetting(m: Mobile, row: JSONObject, modifier: Modifier) {
+    LoadPcs(m)
+    Central(row.text("text"), modifier, "menu:${row.text("id")}", row.text("name")) { at ->
+        m.layers.popup(at) { layer ->
+            ShellPick(m, row) {
+                m.layers.close(layer)
+                m.put(row, it)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShellPick(m: Mobile, row: JSONObject, pick: (String) -> Unit) = Popover(Modifier.width(u(280)), corner = Round.md) {
+    val value = row.text("value")
+    PickRow("shell:auto", "自動", value.isEmpty()) { pick("") }
+    for (pc in m.remote.pcs) key(pc.text("id")) {
+        PcShells(m, pc, row.text("shell").takeIf { pc.text("id") == row.text("pc") }, pick)
+    }
+    PickRow("shell:off", "使わない", value == "off") { pick("off") }
+}
+
+@Composable
+private fun PcShells(m: Mobile, row: JSONObject, on: String?, pick: (String) -> Unit) {
+    val pc = row.text("id")
+    val link = rememberLink(m, pc)
+    val choose = { shell: String, name: String -> pick(json("pc" to pc, "shell" to shell, "name" to name).toString()) }
+    Line(Modifier.fillMaxWidth(), s(1)) {
+        Box(Modifier.weight(1f)) { PickRow("shell:$pc", row.text("name"), on == "") { choose("", "") } }
+        if (!link.ready) Box(Modifier.padding(end = s(2))) { PcState(link) }
+    }
+    for (shell in link.shells) Box(Modifier.padding(start = s(4))) {
+        val id = shell.text("id")
+        PickRow("shell:$pc:$id", shell.text("name"), on == id) { choose(id, shell.text("name")) }
     }
 }

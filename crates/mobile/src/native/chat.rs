@@ -148,11 +148,11 @@ pub(super) fn open(
         Some(id) => agents::choices(s, "routine", Some(id))?,
         None => agents::choices(s, "chat", Some(&id))?,
     };
-    let (pcs, pc) = work::choice(s, bot)?;
+    let on = work::choice(s)?;
     Ok(
         json!({"id":id,"bot":bot,"look":layers::render(s,&actor),"instructions":actor.instructions,"botModel":s.setting(&format!("mobile.model.{bot}"))?,
-        "pending":pending(s,&id)?,"routine":routine,"due":due,"workspace":workspace,"rules":rules,"history":items,"pcs":pcs,
-        "values":{"pc":pc,"acpAgent":selected,"endpoint":"","model":"","token":"","tools":"false","expanded_read":"false","propose":"false","expanded_write":"false","style":"false","policy":"false","include":"false","message":message}}),
+        "pending":pending(s,&id)?,"routine":routine,"due":due,"workspace":workspace,"rules":rules,"history":items,
+        "values":{"pc":on.pc,"pcShell":on.shell,"acpAgent":selected,"endpoint":"","model":"","token":"","tools":"false","expanded_read":"false","propose":"false","expanded_write":"false","style":"false","policy":"false","include":"false","message":message}}),
     )
 }
 

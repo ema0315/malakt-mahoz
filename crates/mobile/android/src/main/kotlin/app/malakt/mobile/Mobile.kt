@@ -119,6 +119,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
     val github = Github(this)
     val lists = mutableStateMapOf<String, Listed>()
     val unsaved = mutableStateMapOf<String, Connection>()
+    val minds = mutableStateMapOf<String, Mindset>()
     private var asked by mutableStateOf(prefs.getString("service.$profile", "")!!)
     var wanted
         get() = asked
@@ -669,6 +670,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
         arranging.clear()
         answers.clear()
         unsaved.clear()
+        minds.clear()
         asked = prefs.getString("service.$key", "")!!
         layers.clear()
         restoreWindows()

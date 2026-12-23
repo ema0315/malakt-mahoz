@@ -10,12 +10,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
-val allowances = listOf(
-    "tools" to "タスクの読み取り", "expanded_read" to "予定・記録・設定の読み取り", "propose" to "変更",
-    "expanded_write" to "設定・削除の変更", "gh" to "GitHub", "style" to "会話の装飾", "include" to "bot の指示", "policy" to "AI のルール",
-)
-private val usual = setOf("tools", "expanded_read", "propose", "expanded_write", "gh", "include", "policy")
-
 val efforts = listOf("default" to "標準", "low" to "low", "medium" to "medium", "high" to "high", "xhigh" to "xhigh", "max" to "max")
 
 class Talk(private val m: Mobile, val bot: String) {
@@ -39,7 +33,6 @@ class Talk(private val m: Mobile, val bot: String) {
         private set
     var asks by mutableStateOf<JSONObject?>(null)
         private set
-    val pcs get() = form?.rows("pcs").orEmpty()
     val pc get() = form?.obj("values")?.text("pc").orEmpty()
     val about = mutableStateListOf<JSONObject>()
     val opened = mutableStateListOf<Int>()
@@ -86,21 +79,6 @@ class Talk(private val m: Mobile, val bot: String) {
         if (form == null && !running) read()
     }
 
-    var once by mutableStateOf<JSONObject?>(null)
-        private set
-    val limited get() = once != null || allowances.any { (name, _) -> allowed(name) != (name in usual) }
-
-    fun allowed(name: String) = (once ?: pick.obj("allow")).optBoolean(name, name in usual)
-
-    fun once(on: Boolean) {
-        once = if (on) JSONObject(pick.obj("allow").toString()) else null
-    }
-
-    fun allow(name: String, on: Boolean) {
-        val next = JSONObject((once ?: pick.obj("allow")).toString()).put(name, on)
-        if (once != null) once = next else choose("allow" to next)
-    }
-
     val seat = Seat(m, this)
     fun served() = seat.served()
 
@@ -139,6 +117,7 @@ class Talk(private val m: Mobile, val bot: String) {
         id = next.text("id")
         form = next
         if (!running) pick = picked()
+        m.askMind(m.mindKey(bot, id))
     }
 
     fun run(routine: String, workspace: String) {
@@ -193,7 +172,7 @@ class Talk(private val m: Mobile, val bot: String) {
                 val own = if (mirrored) emptyMap() else {
                     val served = served()
                     val config = served.config ?: error("${served.name} の接続を設定してください")
-                    fields(served, config) + allowances.associate { (name, _) -> name to allowed(name).toString() }
+                    fields(served, config) + listOf("tools", "expanded_read", "propose", "expanded_write", "gh", "include", "policy").associateWith { "true" }
                 }
                 val values = original.map("values") + own + ("message" to sent) + (if (pc.isEmpty()) emptyMap() else mapOf("pcSecret" to m.pcSecret()))
                 if (mirrored || pc.isNotEmpty()) watcher = m.scope.launch { watch(id) }
@@ -216,7 +195,6 @@ class Talk(private val m: Mobile, val bot: String) {
                 watcher?.cancel()
                 m.remote.ease()
                 if (turn == round) {
-                    if (done && pending == null) once = null
                     steps = emptyList()
                     asks = null
                     sent = ""
@@ -241,11 +219,6 @@ class Talk(private val m: Mobile, val bot: String) {
         val ask = asks?.getLong("id") ?: return
         asks = null
         m.run { m.send(link("decide", "chat" to id, "ask" to ask, "answer" to answer)) }
-    }
-
-    fun choosePc(pc: String) = m.run {
-        m.send(native("choose_pc", "bot" to bot, "id" to pc))
-        for (talk in m.talks.values) if (talk.bot == bot) talk.load()
     }
 
     fun fields(served: Served, config: Connection): Map<String, String> = buildMap {
@@ -289,7 +262,6 @@ class Talk(private val m: Mobile, val bot: String) {
             catch (failure: Exception) { fault = failure.message.orEmpty() }
             finally {
                 if (turn == round) {
-                    if (pending == null) once = null
                     running = false
                 }
             }

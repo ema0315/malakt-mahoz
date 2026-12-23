@@ -827,11 +827,8 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         let talk = m.talk(bot)
         let layers = talk.form?.obj("look").rows("layers") ?? []
         check(layers.map { $0.text("kind") } == ["fade", "sparkle"] && layers.last?.text("shape") == "backdrop/star", "background of the bot")
-        check(talk.allowed("propose") && !talk.allowed("style"), "usual permissions")
-        await tap("allow")
-        await tap("allow:expanded_write")
-        check(!talk.allowed("expanded_write") && !Talk(m, bot).allowed("expanded_write"), "changed permission")
-        await rest()
+        await seek("model")
+        check(!shows("allow") && !shows("pc"), "buttons below the message")
         await enter("message", second)
         await tap("送信")
         await wait("answer", 120) { !talk.running && talk.history.last?.text("text") == first }
@@ -913,15 +910,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             await tap("送信")
             await wait("answer", 120) { !talk.running && talk.history.last?.text("text") == first }
         }
-        let usual = talk.allowed("gh")
-        await tap("allow")
-        await tap("allow-once")
-        await tap("allow:gh")
-        await rest()
-        check(talk.limited && talk.once != nil && talk.allowed("gh") != usual, "permission of the next message")
-        await capture("allowed")
         await ask()
-        check(talk.once == nil && talk.allowed("gh") == usual, "permission after the message")
         let chat = talk.id
         talk.choose(["model": "xn3v7k"])
         check(m.ownChoices().map(bot)["model"] == "xn3v7k", "model for the jobs of the bot")
@@ -953,18 +942,6 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("menu:チャットに引用")
         await tap("menu:5bep7f")
         await wait("quoted in the chat that opens") { talk.id == other && typed("message")?.contains("引用（ターミナル）") == true }
-        try await put("settings", "", "AiShell", "help")
-        try await m.load()
-        await enter("message", first)
-        await tap("chat-menu")
-        await tap("menu:入力をコマンドに渡す")
-        await tap("menu:AI のコマンド")
-        let console = m.window.terminal.console
-        await wait("text handed to the command") { m.window.place == Place("terminal") && console.input == "help" && console.given == first }
-        m.drafts[talk.draft] = ""
-        console.given = ""
-        console.input = ""
-        m.window.go(Place("bot", bot))
         await tap("service")
         let groups = Dictionary(grouping: m.services()) { $0.text("group") }
         guard let group = groups.first(where: { entry in !entry.key.isEmpty && !entry.value.contains { m.called($0).contains(entry.key) } }) else { throw Failure("group") }
@@ -1028,8 +1005,19 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await capture("mirror-view")
         m.window.go(Place("bot", m.base.text("mainBotId")))
         await wait("bot without a message box") { field("message") == nil }
-        m.window.go(Place("list", "all"))
         _ = try await stage("edit")
+        await wait("model of the PC") { m.edits && button("model")?.accessibilityLabel?.contains("n3v8qd") == true }
+        await capture("mirror-bot")
+        await tap("model")
+        await tap("model:w5t2kr")
+        await wait("model chosen on the phone") { button("model")?.accessibilityLabel?.contains("w5t2kr") == true }
+        m.settings("AiModel")
+        await seek("service")
+        await tap("effort:high")
+        await wait("effort chosen on the phone") { m.minds[m.mindKey()]?.said.text("effort") == "high" }
+        await capture("mirror-ai")
+        await rest()
+        m.window.go(Place("list", "all"))
         await wait("edit again") { m.edits && button("fab") != nil }
         await wait("copy of the PC", 30) { ((try? await m.send(distant("info")))?.int("at") ?? 0) > before }
         _ = try await stage("off")
@@ -1166,7 +1154,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         let own = m.base.text("mainBotId")
         m.openChat(own)
         let talk = m.talk(own)
-        await wait("PC of the bot") { talk.pcs.first?.selfID == talk.pc && !talk.pc.isEmpty }
+        await wait("PC of the bot") { talk.pc == m.remote.pcs.first?.selfID && !talk.pc.isEmpty }
         await enter("message", second)
         await tap("送信")
         await seek("pc-allow", 120)
@@ -1205,9 +1193,16 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("停止")
         await wait("stopped answer", 60) { !talk.running }
         check(talk.history.contains { $0.text("kind") == "tools" }, "commands of the answer")
-        await tap("pc")
-        await tap("menu:使わない")
-        await wait("bot without a PC") { talk.pc.isEmpty }
+        guard let pc = m.remote.pcs.first?.selfID else { throw Failure("PC") }
+        m.settings("AiBehavior")
+        for (tag, text, used) in [("shell:off", "使わない", ""), ("shell:\(pc):sh", "m2c7yd8r · sh", pc), ("shell:auto", "自動", pc), ("shell:off", "使わない", "")] {
+            await tap("menu:AiShell")
+            await tap(tag)
+            await wait("shell \(text)") { (try? await setting("AiShell").text("text")) == text }
+            await wait("PC of the bot with \(text)") { talk.pc == used }
+        }
+        await capture("ai-shell")
+        await rest()
         try m.connections.choose(key, m.services(), nil)
         talk.send(first)
         m.lock()

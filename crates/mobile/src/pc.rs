@@ -154,6 +154,12 @@ fn change<T>(s: &mut Store, change: impl FnOnce(&mut Vec<Pc>) -> Result<T>) -> R
     }
 }
 
+pub(crate) fn reached(id: &str) -> bool {
+    held(&LIVE)
+        .get(id)
+        .is_some_and(|live| live.state() == "open")
+}
+
 fn live(id: &str) -> Result<Arc<Live>> {
     held(&LIVE)
         .get(id)
@@ -317,7 +323,7 @@ impl Command {
     }
 }
 
-fn connect(pc: Pc, secret: &str) -> Result<()> {
+pub(crate) fn connect(pc: Pc, secret: &str) -> Result<()> {
     let keys = Keys::parse(secret)?;
     let mut all = held(&LIVE);
     match all.get(&pc.id).filter(|live| live.uses(&keys)) {
@@ -431,6 +437,7 @@ pub(crate) fn tools() -> Vec<Value> {
 
 pub(crate) struct Caller<'a> {
     pub pc: &'a Pc,
+    pub shell: &'a str,
     pub secret: &'a str,
     pub bot: &'a str,
     pub name: &'a str,
@@ -493,6 +500,7 @@ pub(crate) fn tool(
         "call": call,
         "name": name,
         "args": args,
+        "shell": caller.shell,
         "bot": {"id": caller.bot, "name": caller.name},
     });
     connect(caller.pc.clone(), caller.secret)?;
