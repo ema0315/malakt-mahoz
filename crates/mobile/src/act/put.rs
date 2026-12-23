@@ -281,8 +281,10 @@ fn bot(s: &mut Store, id: &str, key: &str, value: Value) -> Result<()> {
         "bubbles" => patch.bubbles = Some(read(value)?),
         "checkIn" => {
             let time: Option<String> = read(value)?;
-            let key = native::bot_daily(id);
-            s.set_setting(&key, time.is_some().then_some("1"))?;
+            if !native::on_desktop() {
+                let key = native::bot_daily(id);
+                s.set_setting(&key, time.is_some().then_some("1"))?;
+            }
             patch.check_in = Some(time);
         }
         "model" => {

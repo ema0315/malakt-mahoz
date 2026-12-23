@@ -35,9 +35,7 @@ const WATCH_LAST_SETTING: &str = "ai.watch.last";
 
 const BROWSER_LINKS_SETTING: &str = "ai.links.browser";
 const SLACK_BROWSER_SETTING: &str = "ai.links.slack_browser";
-pub const DEFAULT_WATCH_INSTRUCTION: &str = "issue とプルリクエストの進展を、関連するタスクにコメントで要約してください。\
-誰が何をしたか（自分のレビューやコメントと、ほかの人の返信・レビュー・コミット）、決まったこと、次にすることを短く書いてください。\
-未完了のタスクで、issue がクローズされていたりプルリクエストがマージされていたりしたら、タスクを完了にしてください。";
+pub use malakt_core::prefs::WATCH_INSTRUCTION as DEFAULT_WATCH_INSTRUCTION;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Watch {

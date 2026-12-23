@@ -1,11 +1,12 @@
 use super::live::{Link, Live};
+use super::whose::{self, Whose};
 use super::{connect, held, Pc, LIVE};
 use crate::link::{Key, NEEDS_LOCK, PC_NEEDS_LOCK};
-use crate::native::chat::work::Answer;
+use crate::native::{self, as_desktop, chat::work::Answer, console};
 use crate::Client;
 use anyhow::{bail, ensure, Context, Result};
 use base64::prelude::{Engine, BASE64_STANDARD};
-use malakt_core::{new_id, now_ms, snapshot, Store};
+use malakt_core::{icon, new_id, now_ms, snapshot, Store};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -32,12 +33,33 @@ pub enum Kind {
     Write,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Carry {
+    In,
+    Out,
+}
+
+pub(crate) fn carry(ask: &Value) -> Option<Carry> {
+    match (ask["action"].as_str(), ask["act"].as_str()) {
+        (Some("attach" | "add_asset"), _) | (_, Some("import" | "add_icon")) => Some(Carry::In),
+        (Some("copy_file" | "bundle" | "export"), _) | (_, Some("export")) => Some(Carry::Out),
+        _ => None,
+    }
+}
+
 pub fn kind(ask: &Value) -> Option<Kind> {
+    let writes = |yes: bool| if yes { Kind::Write } else { Kind::Read };
     match ask["op"].as_str()? {
         "screen" => Some(Kind::Read),
-        "act" => Some(Kind::Write),
+        "act" => Some(writes(ask["act"] != "export")),
         "native" => match ask["action"].as_str()? {
-            "alerts" | "edit" | "preview" | "copy_file" | "bundle" => Some(Kind::Read),
+            "alerts" | "edit" | "preview" | "copy_file" | "bundle" | "home" | "export" => {
+                Some(Kind::Read)
+            }
+            "incoming" => Some(writes(ask["command"] != "draft")),
+            "ticket" => Some(writes(!ask["expected"].is_null())),
+            "access" => Some(writes(ask["command"] != "list")),
+            "console" => console::reaches(ask["line"].as_str()?).map(writes),
             "clock" if ask["command"].is_null() => Some(Kind::Read),
             "clock" | "save" | "attach" | "detach" | "add_asset" | "restore" | "delete_chat" => {
                 Some(Kind::Write)
@@ -388,86 +410,156 @@ fn put(live: &Live, path: &str) -> Result<Value> {
 }
 
 fn ours(ask: &Value) -> bool {
-    match (
-        ask["op"].as_str(),
-        ask["view"].as_str(),
-        ask["act"].as_str(),
-    ) {
-        (Some("screen"), Some("look" | "settings"), _) => true,
-        (Some("act"), _, Some("theme")) => true,
-        (Some("act"), _, Some("put")) => ask["kind"] == "settings",
-        _ => false,
+    let is = |key: &str| ask[key].as_str().unwrap_or_default();
+    match is("op") {
+        "" => ask["tui"].is_string(),
+        "screen" => is("view") == "look",
+        "act" => match is("act") {
+            "theme" => true,
+            "put" => ask["kind"] == "settings" && whose::key(is("key")) == Whose::Phone,
+            _ => false,
+        },
+        _ => match is("action") {
+            "models" | "acp" | "account" | "gh" | "program" | "shell" | "tui" => true,
+            "job" => matches!(is("command"), "release" | "release_auto" | "github"),
+            _ => false,
+        },
     }
 }
 
 fn at_home(path: &Path, input: &str) -> Result<Value> {
     let home = path.with_file_name(HOME);
-    let said = serde_json::from_str::<Value>(&Client::open(&home)?.call(input))?;
+    let said = serde_json::from_str::<Value>(&crate::request(&home.to_string_lossy(), input))?;
     match said.get("error").and_then(Value::as_str) {
         Some(error) => bail!(error.to_owned()),
         None => Ok(said),
     }
 }
 
-fn own_pages(mut said: Value) -> Value {
-    let kept = |page: &Value, section: &Value| {
-        let shown = [&page["id"], &section["id"]].map(|id| id.as_str().unwrap_or_default());
-        matches!(shown, ["Appearance" | "Keys", _] | ["Security", "Lock"])
-    };
-    if let Some(pages) = said["pages"].as_array_mut() {
-        for page in pages.iter_mut() {
-            let of = page.clone();
-            if let Some(sections) = page["sections"].as_array_mut() {
-                sections.retain(|section| kept(&of, section));
-            }
-        }
-        pages.retain(|page| {
-            page["sections"]
-                .as_array()
-                .is_some_and(|all| !all.is_empty())
-        });
-    }
-    said
-}
-
 fn on_phone(path: &Path, mut base: Value) -> Result<Value> {
     let store = Store::open(path.with_file_name(HOME))?;
-    base["autoLock"] = json!(malakt_core::lock::auto_after(&store)?);
-    base["jobs"] = Value::Null;
+    let own = native::base(&store)?;
+    base["autoLock"] = own["autoLock"].clone();
+    let theirs = std::mem::replace(&mut base["jobs"], own["jobs"].clone());
+    for name in ["auto", "watch", "interval"] {
+        base["jobs"][name] = theirs[name].clone();
+    }
+    for name in ["icon", "os", "browser", "links", "slack"] {
+        base["jobs"][name] = json!(false);
+    }
     base["arrange"] = json!(false);
     base["track"] = json!(false);
     Ok(base)
 }
 
+fn told_here(path: &Path, mut said: Value) -> Result<Value> {
+    let store = Store::open(path.with_file_name(HOME))?;
+    if native::hides_titles(&store)? {
+        for alert in said["alerts"].as_array_mut().into_iter().flatten() {
+            alert["title"] = json!(native::HIDDEN_ALERT);
+        }
+    }
+    Ok(said)
+}
+
+fn draw(path: &Path, far: Far, ask: Value, input: &str) -> Result<Value> {
+    let mut own = at_home(path, input)?;
+    let Ok(Value::Object(theirs)) = pass(path, far, ask, input) else {
+        return Ok(own);
+    };
+    for (name, drawing) in theirs {
+        if own[&name]["image"].is_null() {
+            own[&name] = drawing;
+        }
+    }
+    Ok(own)
+}
+
+fn add_icon(path: &Path, far: Far, ask: Value, input: &str) -> Result<Value> {
+    let own = at_home(path, input)?;
+    let far = follow(path, far)?;
+    let there = far.edit && live(&far).is_some_and(|live| live.link().open());
+    if there {
+        return pass(path, far, ask, input);
+    }
+    Ok(own)
+}
+
+fn app_icon(path: &Path, far: Far, mut ask: Value) -> Result<Value> {
+    let name = ask["icon"].as_str().unwrap_or_default().to_owned();
+    let home = path.with_file_name(HOME);
+    if icon::is_custom(&name) && Store::open(&home)?.custom_icon(&name)?.is_none() {
+        let drawing = json!({"op": "screen", "view": "draw", "names": [name]});
+        let input = drawing.to_string();
+        let said = pass(path, far, drawing, &input)?;
+        let image = said[&name]["image"]
+            .as_str()
+            .context("アイコンの画像を読めません")?;
+        let kept = Store::open(&home)?.add_custom_icon(&BASE64_STANDARD.decode(image)?)?;
+        ask["icon"] = json!(kept);
+    }
+    at_home(path, &ask.to_string())
+}
+
+fn typed(path: &Path, far: Far, ask: Value, input: &str) -> Result<Value> {
+    let line = ask["line"].as_str().unwrap_or_default();
+    let Some((first, rest)) = console::split(line) else {
+        return pass(path, far, ask, input);
+    };
+    let mut here = ask.clone();
+    here["line"] = json!(rest);
+    if !first.is_empty() {
+        ensure!(
+            console::reaches(&first) == Some(false),
+            "変更するコマンドは単独で実行してください"
+        );
+        let mut there = ask;
+        there["line"] = json!(first);
+        let input = there.to_string();
+        here["input"] = pass(path, far, there, &input)?["output"].take();
+        here["line"] = json!(format!("stdin | {rest}"));
+    }
+    at_home(path, &here.to_string())
+}
+
 fn from_copy(path: &Path, far: &Far, input: &str) -> Result<Value> {
     ensure!(!far.bare, PC_NEEDS_LOCK);
     ensure!(far.at > 0, NOT_COPIED);
-    Ok(serde_json::from_str(&Client::open(path)?.call(input))?)
+    let said: Value =
+        as_desktop(|| anyhow::Ok(serde_json::from_str(&Client::open(path)?.call(input))?))?;
+    match said.get("error").and_then(Value::as_str) {
+        Some(error) => bail!(error.to_owned()),
+        None => Ok(said),
+    }
 }
 
 fn call(path: &Path, far: Far, ask: Value, input: &str) -> Result<Value> {
     if ours(&ask) {
-        let settings = ask["view"] == "settings";
-        let said = at_home(path, input)?;
-        return Ok(if settings { own_pages(said) } else { said });
-    }
-    if ask["op"] == "screen" && ask["view"] == "draw" {
-        let mut own = at_home(path, input)?;
-        let Ok(Value::Object(theirs)) = pass(path, far, ask, input) else {
-            return Ok(own);
-        };
-        for (name, drawing) in theirs {
-            if own[&name]["image"].is_null() {
-                own[&name] = drawing;
-            }
+        if ask["action"] == "shell" {
+            let mut ask = ask;
+            ask["task"] = Value::Null;
+            return at_home(path, &ask.to_string());
         }
-        return Ok(own);
+        return at_home(path, input);
     }
-    let base = ask["op"] == "screen" && ask["view"] == "base";
-    let said = pass(path, far, ask, input)?;
-    match base {
-        true => on_phone(path, said),
-        false => Ok(said),
+    let is = |key: &str| ask[key].as_str().unwrap_or_default().to_owned();
+    match (is("op") + ":" + &is("view") + &is("act") + &is("action")).as_str() {
+        "screen:settings" => {
+            let own = at_home(path, input)?;
+            let theirs = match far.edit {
+                true => pass(path, far, ask, input)?,
+                false => Value::Null,
+            };
+            Ok(whose::merged(&own, &theirs))
+        }
+        "screen:draw" => draw(path, far, ask, input),
+        "screen:base" => on_phone(path, pass(path, far, ask, input)?),
+        "act:add_icon" => add_icon(path, far, ask, input),
+        "act:app_icon" => app_icon(path, far, ask),
+        "native:alerts" => told_here(path, pass(path, far, ask, input)?),
+        "native:console" => typed(path, far, ask, input),
+        "native:job" if ask["command"] == "watch" => tell(&far, json!({"do": "check"})),
+        _ => pass(path, far, ask, input),
     }
 }
 
@@ -489,22 +581,18 @@ fn pass(path: &Path, far: Far, mut ask: Value, input: &str) -> Result<Value> {
         _ => {}
     }
     let kind = kind(&ask).context(NOT_HERE)?;
+    let carried = carry(&ask);
     let far = follow(path, far)?;
     let live = live(&far).filter(|live| live.link().open());
     let Some(live) = live else {
         ensure!(kind == Kind::Read, AWAY);
-        ensure!(
-            !matches!(action.as_str(), "copy_file" | "bundle"),
-            NOT_COPIED
-        );
+        ensure!(carried.is_none(), NOT_COPIED);
         return from_copy(path, &far, input);
     };
     ensure!(kind == Kind::Read || far.edit, VIEW_ONLY);
     let own = ask["path"].take();
-    match (action.as_str(), own.as_str()) {
-        ("attach" | "add_asset", Some(own)) => ask["file"] = put(&live, own)?,
-        ("preview", _) => ask["cache"] = Value::Null,
-        _ => {}
+    if let (Some(Carry::In), Some(own)) = (carried, own.as_str()) {
+        ask["file"] = put(&live, own)?;
     }
     let answer = live.send(json!({"do": "call", "ask": ask}));
     let answer = answer.and_then(|answer| Ok(answer.recv_timeout(LONG)?));

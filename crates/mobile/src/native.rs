@@ -3,7 +3,7 @@ mod appearance;
 mod automation;
 mod caldav;
 pub(crate) mod chat;
-mod console;
+pub(crate) mod console;
 mod documents;
 mod earlier;
 mod incoming;
@@ -17,6 +17,7 @@ use malakt_core::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::cell::Cell;
 use std::collections::BTreeMap;
 
 pub(crate) type Values = BTreeMap<String, String>;
@@ -224,6 +225,27 @@ pub enum Kind {
     Focus,
 }
 
+pub(crate) const HIDDEN_ALERT: &str = "タスクの期限";
+
+pub(crate) fn hides_titles(s: &Store) -> Result<bool> {
+    Ok(lock::locked_notices(s)? == lock::LockedNotices::Hidden)
+}
+
+thread_local! {
+    static DESKTOP: Cell<bool> = const { Cell::new(false) };
+}
+
+pub(crate) fn as_desktop<T>(run: impl FnOnce() -> T) -> T {
+    let was = DESKTOP.replace(true);
+    let made = run();
+    DESKTOP.set(was);
+    made
+}
+
+pub(crate) fn on_desktop() -> bool {
+    DESKTOP.get()
+}
+
 fn invalid(message: &str) -> Error {
     Error::Invalid(message.into())
 }
@@ -316,17 +338,13 @@ impl Action {
             Self::Incoming { command, values } => incoming::run(s, &command, &values)?,
             Self::Alerts => {
                 let now = now_ms() / 1000;
-                let hidden = lock::locked_notices(s)? == lock::LockedNotices::Hidden;
+                let hidden = !on_desktop() && hides_titles(s)?;
                 let mut upcoming = Vec::new();
                 for task in s.tasks(Scope::All, &TaskFilter::default())? {
                     if task.status.is_open() {
                         for at in s.task_fire_times(&task.id, task.due.as_deref())? {
                             if at > now {
-                                let title = if hidden {
-                                    "タスクの期限"
-                                } else {
-                                    &task.title
-                                };
+                                let title = if hidden { HIDDEN_ALERT } else { &task.title };
                                 upcoming.push(
                                     json!({"id":format!("{}-{at}",task.id),"title":title,"at":at}),
                                 );
@@ -339,8 +357,10 @@ impl Action {
             }
             Self::Home => {
                 let now = view::now();
-                s.sweep_repeats(&now)?;
-                s.sweep_schedules(&now)?;
+                if !on_desktop() {
+                    s.sweep_repeats(&now)?;
+                    s.sweep_schedules(&now)?;
+                }
                 let tasks: Vec<_> = s
                     .tasks(Scope::All, &TaskFilter::default())?
                     .iter()

@@ -1,5 +1,6 @@
 mod near;
 mod screen;
+mod switches;
 mod talk;
 mod tool;
 
@@ -1047,8 +1048,16 @@ impl Remote {
                 let answer = self.delete_chat(&ask["ask"], cx);
                 line.answer(&ask, answer);
             }
+            "call" if switches::takes(&ask["ask"]) && self.edits(&line) => {
+                let answer = switches::turn(&ask["ask"], cx);
+                line.answer(&ask, answer);
+            }
             _ if serve::takes(what) => self.at_desk(line, ask, cx),
             _ if !self.edits(&line) => line.answer(&ask, Err(VIEW_ONLY.into())),
+            "check" => {
+                let answer = switches::check(cx);
+                line.answer(&ask, answer);
+            }
             _ if talk::takes(what) => {
                 let answer = self.talk(&line, what, &ask, cx);
                 line.answer(&ask, answer);

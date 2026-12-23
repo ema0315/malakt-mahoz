@@ -47,6 +47,10 @@ fn enabled(s: &Store, key: &str) -> Result<bool> {
 pub(in crate::native) fn jobs(s: &Store) -> malakt_core::Result<Value> {
     let yes =
         |key: &str| -> malakt_core::Result<bool> { Ok(s.setting(key)?.as_deref() == Some("1")) };
+    let watched = match s.setting("ai.watch.enabled")? {
+        Some(on) => on == "1",
+        None => crate::native::on_desktop(),
+    };
     let interval =
         crate::native::watch_minutes(s).map_err(|e| malakt_core::Error::Invalid(e.to_string()))?;
     Ok(
@@ -55,7 +59,7 @@ pub(in crate::native) fn jobs(s: &Store) -> malakt_core::Result<Value> {
         "links":yes("ai.browser_links")?,"slack":yes("ai.slack_browser")?,
         "ask":s.setting("mobile.download.ask")?.as_deref()!=Some("0"),
         "folder":dated(s)?,
-        "watch":yes("ai.watch.enabled")?,"interval":interval,"shell":s.setting("mobile.ai.shell")?,
+        "watch":watched,"interval":interval,"shell":s.setting("mobile.ai.shell")?,
         "usage":s.setting("mobile.ai.usage_shell")?,"refresh":yes("mobile.update")?,
         "version":env!("CARGO_PKG_VERSION"),
         "releases":format!("{}/releases",env!("CARGO_PKG_REPOSITORY"))}),

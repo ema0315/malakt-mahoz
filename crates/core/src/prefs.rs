@@ -164,6 +164,10 @@ pub enum StatsPref {
 
 pub const NEW_STATUSES: [Status; 2] = [Status::NeedsAction, Status::InProcess];
 
+pub const WATCH_INSTRUCTION: &str = "issue とプルリクエストの進展を、関連するタスクにコメントで要約してください。\
+誰が何をしたか（自分のレビューやコメントと、ほかの人の返信・レビュー・コミット）、決まったこと、次にすることを短く書いてください。\
+未完了のタスクで、issue がクローズされていたりプルリクエストがマージされていたりしたら、タスクを完了にしてください。";
+
 pub const WATCH_MINUTES: [u32; 5] = [60, 180, 360, 720, 1440];
 
 pub fn watch_label(minutes: u32) -> String {

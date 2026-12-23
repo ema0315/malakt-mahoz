@@ -1058,7 +1058,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await pause(0.5)
         await enter("mirror-name", "z6qp3n", done: true)
         await wait("own name") { m.profiles[far] == "z6qp3n" }
-        await wait("saved mark") { shows("mirror-saved") }
+        await wait("closed keyboard") { field("mirror-name")?.isFirstResponder == false }
         await capture("mirror-name")
         await tap("mirror-sync")
         await wait("name of the PC again") { m.profiles[far] == "g6r1nxkd" }

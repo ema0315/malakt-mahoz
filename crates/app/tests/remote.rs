@@ -2089,3 +2089,295 @@ fn a_terminal_hears_the_confirmation_and_the_text_while_the_bot_answers(cx: &mut
     let done = here.hears(cx, "返答が終わる", |said| said["running"] == false);
     assert_eq!(done["text"], "名前はまだ無い");
 }
+
+fn settings(phone: &Synced, cx: &mut TestAppContext) -> Vec<Value> {
+    let shown = phone
+        .ask(cx, json!({"op": "screen", "view": "settings", "q": ""}))
+        .unwrap();
+    let mut rows = Vec::new();
+    for page in shown["pages"].as_array().unwrap() {
+        for section in page["sections"].as_array().unwrap() {
+            rows.extend(section["rows"].as_array().unwrap().iter().cloned());
+        }
+    }
+    rows
+}
+
+fn setting(phone: &Synced, cx: &mut TestAppContext, id: &str) -> Value {
+    let rows = settings(phone, cx);
+    rows.into_iter()
+        .find(|row| row["id"] == id)
+        .unwrap_or_else(|| panic!("{id} が出ていません"))
+}
+
+fn put(phone: &Synced, cx: &mut TestAppContext, row: &Value, value: &str) -> Result<Value, String> {
+    let ask = json!({"op": "act", "act": "put", "kind": "settings", "id": "",
+        "key": row["field"], "value": value});
+    phone.ask(cx, ask)
+}
+
+fn another(row: &Value) -> Option<String> {
+    let now = row["value"].as_str()?;
+    if ["switch", "watch"].contains(&row["look"].as_str()?) {
+        return Some((now != "true").to_string());
+    }
+    if row["look"] == "area" {
+        return Some("吾輩は猫である".into());
+    }
+    if row["multi"] == true || row["look"] != "chips" {
+        return None;
+    }
+    let ids = row["choices"].as_array()?.iter();
+    ids.filter_map(|choice| choice["id"].as_str())
+        .find(|id| *id != now)
+        .map(str::to_owned)
+}
+
+#[gpui_kit::test]
+fn every_setting_shown_on_the_phone_for_the_pc_changes_and_stays_changed(cx: &mut TestAppContext) {
+    let _one = alone();
+    let _dir = start_on_disk(cx);
+    let phone = Synced::joined(cx);
+    let home = std::path::Path::new(&phone.path).with_file_name("data.sqlite3");
+    Store::open(&home).unwrap();
+    let before = settings(&phone, cx);
+    let mut tried = Vec::new();
+    for row in &before {
+        let id = row["id"].as_str().unwrap();
+        let shown = setting(&phone, cx, id);
+        let Some(next) = another(&shown).filter(|_| id != "AiCatchOs" && id != "DoneOn") else {
+            continue;
+        };
+        put(&phone, cx, &shown, &next).unwrap_or_else(|e| panic!("{id}: {e}"));
+        let after = settings(&phone, cx);
+        if let Some(after) = after.iter().find(|row| row["id"] == id) {
+            assert_eq!(after["value"], json!(next), "{id}");
+        }
+        if ["AppNameShown", "AiWatch"].contains(&id) {
+            put(&phone, cx, &shown, shown["value"].as_str().unwrap()).unwrap();
+        }
+        tried.push(id.to_owned());
+    }
+    for id in [
+        "TaskStatus",
+        "TaskDue",
+        "DueFormat",
+        "WorkspaceFirst",
+        "WorkspaceAiIcon",
+        "AiAutoRun",
+        "AiArrange",
+        "AiTrack",
+        "AiBrowserLinks",
+        "AiSlackBrowser",
+        "AiWatch",
+        "AiWatchMinutes",
+        "AiWatchInstruction",
+        "AiCatchBrowser",
+        "Density",
+        "AutoLock",
+    ] {
+        assert!(tried.contains(&id.to_owned()), "{id} を試していません");
+    }
+    cx.update(|cx| {
+        let shared = ai::shared(cx);
+        let ai = shared.read(cx);
+        assert!(ai.auto_run && ai.browser_links && ai.slack_browser);
+        assert!(!ai.arrange && !ai.track);
+        assert_eq!(ai.watch.instruction, "吾輩は猫である");
+        let store = &db::shared(cx).read(cx).store;
+        assert_eq!(store.setting("density").unwrap(), None);
+        assert!(store.workspace_prefs().unwrap().new_first);
+    });
+    let own = Store::open(&home).unwrap();
+    assert!(own.setting("density").unwrap().is_some());
+    assert_eq!(own.setting("ai.auto_run").unwrap(), None);
+}
+
+#[gpui_kit::test]
+fn the_phone_shows_the_settings_of_the_pc_with_the_defaults_of_the_pc(cx: &mut TestAppContext) {
+    let _one = alone();
+    let _dir = start_on_disk(cx);
+    let phone = Synced::joined(cx);
+    let (on, words) = cx.update(|cx| {
+        let shared = ai::shared(cx);
+        let ai = shared.read(cx);
+        (
+            [ai.arrange, ai.track, ai.watch.enabled, ai.auto_run],
+            ai.watch.instruction.clone(),
+        )
+    });
+    for (id, on) in ["AiArrange", "AiTrack", "AiWatch", "AiAutoRun"]
+        .iter()
+        .zip(on)
+    {
+        assert_eq!(setting(&phone, cx, id)["value"], on.to_string(), "{id}");
+    }
+    let shown = setting(&phone, cx, "AiWatchInstruction");
+    assert_eq!(shown["value"], json!(words));
+    let row = setting(&phone, cx, "AiAutoRun");
+    phone.wait(cx, "写しが届く", |info| {
+        info["at"].as_i64().unwrap() > 0
+    });
+    phone.cut(cx);
+    assert_eq!(setting(&phone, cx, "AiArrange")["value"], "true");
+    assert!(put(&phone, cx, &row, "true").is_err());
+    let own = setting(&phone, cx, "Density");
+    put(&phone, cx, &own, "compact").unwrap();
+    assert_eq!(setting(&phone, cx, "Density")["value"], "compact");
+}
+
+#[gpui_kit::test]
+fn files_go_between_the_phone_and_the_pc_in_both_directions(cx: &mut TestAppContext) {
+    let _one = alone();
+    let _dir = start_on_disk(cx);
+    make_task(cx, "吾輩は猫である");
+    let phone = Synced::joined(cx);
+    let files = tempfile::tempdir().unwrap();
+    let at = |name: &str| files.path().join(name).to_string_lossy().into_owned();
+    let act =
+        |act: &str, path: &str| json!({"op": "act", "act": act, "scope": "all", "path": path});
+    let whole = json!({"op": "native", "action": "export", "path": at("w5hk8d.zip")});
+    phone.ask(cx, whole).unwrap();
+    assert!(std::fs::metadata(at("w5hk8d.zip")).unwrap().len() > 0);
+    let told = phone.ask(cx, act("export", &at("n4rj9w.zip"))).unwrap();
+    assert_eq!(told["notice"], "1 件のタスクを書き出しました。");
+    std::fs::write(at("k92cvb.csv"), "title\n名前はまだ無い\n").unwrap();
+    phone.ask(cx, act("import", &at("k92cvb.csv"))).unwrap();
+    assert!(titles(cx).contains(&"名前はまだ無い".to_owned()));
+    let drawn = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2"><path d="M0 0h2v2H0z"/></svg>"#;
+    std::fs::write(at("t8mz4q.svg"), drawn).unwrap();
+    let made = phone.ask(cx, act("add_icon", &at("t8mz4q.svg"))).unwrap();
+    let name = made["name"].as_str().unwrap();
+    let on_pc = |cx: &mut TestAppContext| {
+        cx.update(|cx| db::shared(cx).read(cx).store.custom_icons().unwrap())
+    };
+    assert_eq!(on_pc(cx), [name]);
+    let ask = json!({"op": "act", "act": "app_icon", "icon": name, "color": null});
+    phone.ask(cx, ask).unwrap();
+    let home = std::path::Path::new(&phone.path).with_file_name("data.sqlite3");
+    let own = Store::open(home).unwrap();
+    let icon = own.setting("app.icon").unwrap().unwrap();
+    assert!(own.custom_icon(&icon).unwrap().is_some());
+}
+
+#[gpui_kit::test]
+fn an_icon_added_on_the_pc_becomes_the_icon_of_the_app_on_the_phone(cx: &mut TestAppContext) {
+    let _one = alone();
+    let _dir = start_on_disk(cx);
+    let phone = Synced::joined(cx);
+    let drawn = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2"><path d="M0 0h2v2H0z"/></svg>"#;
+    let name =
+        cx.update(|cx| db::shared(cx).update(cx, |db, _| db.store.add_custom_icon(drawn).unwrap()));
+    let ask = json!({"op": "act", "act": "app_icon", "icon": name, "color": null});
+    phone.ask(cx, ask).unwrap();
+    let home = std::path::Path::new(&phone.path).with_file_name("data.sqlite3");
+    let own = Store::open(home).unwrap();
+    let icon = own.setting("app.icon").unwrap().unwrap();
+    assert!(own.custom_icon(&icon).unwrap().is_some());
+}
+
+#[gpui_kit::test]
+fn the_terminal_the_tickets_and_the_notices_of_the_phone_reach_the_pc(cx: &mut TestAppContext) {
+    let _one = alone();
+    let _dir = start_on_disk(cx);
+    make_task(cx, "吾輩は猫である");
+    let phone = Synced::joined(cx);
+    let native = |action: &str, mut more: Value| {
+        more["op"] = json!("native");
+        more["action"] = json!(action);
+        more
+    };
+    let line = |line: &str| native("console", json!({"line": line, "input": ""}));
+    let tasks = phone.ask(cx, line("tasks")).unwrap();
+    assert!(tasks["output"].as_str().unwrap().contains("吾輩は猫である"));
+    let made = phone.ask(cx, line("add 名前はまだ無い")).unwrap();
+    assert_eq!(made["changed"], true);
+    assert!(titles(cx).contains(&"名前はまだ無い".to_owned()));
+    assert_eq!(phone.ask(cx, line("programs")).unwrap()["output"], "");
+    let home = phone.ask(cx, native("home", json!({}))).unwrap();
+    assert_eq!(home["tasks"].as_array().unwrap().len(), 2);
+    let id = made["created"].as_str().unwrap();
+    let issue = json!({"op": "act", "act": "issue_ticket", "id": id, "person": null});
+    let secret = phone.ask(cx, issue).unwrap()["secret"].clone();
+    let seen = phone
+        .ask(cx, native("ticket", json!({"secret": secret})))
+        .unwrap();
+    assert_eq!(seen["title"], "名前はまだ無い");
+    let told = json!({"secret": secret, "expected": seen["stamp"], "body": "どこで生れた"});
+    phone.ask(cx, native("ticket", told)).unwrap();
+    let done = cx.update(|cx| db::shared(cx).read(cx).store.task(id).unwrap().status);
+    assert_eq!(done, malakt_core::Status::Completed);
+    let due = json!({"op": "act", "act": "date", "id": home["tasks"][0]["id"], "field": "due",
+        "value": "2099-04-02 09:30"});
+    phone.ask(cx, due).unwrap();
+    let alerts = phone.ask(cx, native("alerts", json!({}))).unwrap();
+    assert!(alerts["alerts"][0]["title"].is_string());
+    let base = phone
+        .ask(cx, json!({"op": "screen", "view": "base"}))
+        .unwrap();
+    assert!(base["jobs"]["version"].is_string());
+    assert_eq!(base["jobs"]["auto"], false);
+    let update = native(
+        "job",
+        json!({"command": "release_auto", "values": {"enabled": "true"}}),
+    );
+    phone.ask(cx, update).unwrap();
+    let base = phone
+        .ask(cx, json!({"op": "screen", "view": "base"}))
+        .unwrap();
+    assert_eq!(base["jobs"]["refresh"], true);
+}
+
+#[gpui_kit::test]
+fn the_check_of_github_asked_on_the_phone_runs_on_the_pc(cx: &mut TestAppContext) {
+    let _one = alone();
+    let _dir = start_on_disk(cx);
+    let phone = Synced::joined(cx);
+    let read = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let store = &db::shared(cx).read(cx).store;
+            store.setting("ai.watch.last").unwrap()
+        })
+    };
+    let before = read(cx);
+    let ask = json!({"op": "native", "action": "job", "command": "watch", "values": {}});
+    phone.ask(cx, ask).unwrap();
+    until(cx, "PC が確認する", |cx| read(cx) != before);
+}
+
+#[gpui_kit::test]
+fn a_phone_that_may_edit_reaches_every_setting_and_one_that_may_only_look_does_not(
+    cx: &mut TestAppContext,
+) {
+    let _one = alone();
+    let _dir = start_on_disk(cx);
+    let phone = Synced::joined(cx);
+    let ids = |rows: Vec<Value>| -> Vec<String> {
+        rows.iter()
+            .map(|row| row["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let shown = ids(settings(&phone, cx));
+    for id in ["AiBots", "AiRoutines", "People", "WorkspaceSettings"] {
+        assert!(shown.contains(&id.to_owned()), "{id}");
+    }
+    let access = |command: &str, id: &str, value: &str| {
+        json!({"op": "native", "action": "access", "command": command, "id": id,
+            "values": {"value": value}})
+    };
+    let made = phone.ask(cx, access("issue", "", "")).unwrap();
+    let key = made["made"].as_str().unwrap();
+    phone.ask(cx, access("name", key, "t8mz4q")).unwrap();
+    let on_pc = |cx: &mut TestAppContext| {
+        cx.update(|cx| db::shared(cx).read(cx).store.access_keys().unwrap())
+    };
+    assert_eq!(on_pc(cx)[0].name, "t8mz4q");
+    phone.ask(cx, access("revoke", key, "")).unwrap();
+    assert!(on_pc(cx).is_empty());
+
+    let id = phones(cx)[0].id.clone();
+    with(cx, |remote, cx| remote.can_edit(&id, false, cx));
+    phone.wait(cx, "閲覧のみになる", |info| info["can"] == false);
+    assert!(!ids(settings(&phone, cx)).contains(&"AiBots".to_owned()));
+    assert!(phone.ask(cx, access("issue", "", "")).is_err());
+}
