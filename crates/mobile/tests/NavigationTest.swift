@@ -200,10 +200,25 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await pause(0.3)
     }
 
+    private func holders(_ view: UIView) -> [UIView] { view.superview.map { [$0] + holders($0) } ?? [] }
+
+    private func ends(_ name: String) {
+        let floor = window.bounds.maxY - Dock.height - 30
+        for page in views(window).compactMap({ $0 as? UIScrollView }) where !(page is UITextView) && page.contentSize.height > page.bounds.height {
+            if holders(page).contains(where: { $0 is UIScrollView || $0 is WKWebView }) { continue }
+            let inset = page.adjustedContentInset.bottom
+            let last = page.convert(page.bounds, to: nil).maxY - inset
+            let tag = page.accessibilityIdentifier ?? ""
+            if m.layers.stack.isEmpty && !m.locked && m.window.place.kind != "terminal" && last > floor + 1 { flaw("end of \(tag) in \(name) at \(last), not \(floor)") }
+            if #available(iOS 26.0, *), inset < 1, !page.bottomEdgeEffect.isHidden { flaw("blurred end of \(tag) in \(name)") }
+        }
+    }
+
     private func capture(_ name: String) async {
         dismissKeyboard()
         m.layers.hush()
         await pause(0.9)
+        ends(name)
         let folder = FileManager.default.temporaryDirectory
         let made = folder.appendingPathComponent("screen-\(name).png")
         do { try Data().write(to: folder.appendingPathComponent("want-\(name)")) } catch { return flaw("picture \(name)") }
@@ -448,6 +463,9 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("メニュー")
         await tap("ホーム")
         await wait("home") { m.window.place == Place() }
+        await seek("card:" + space)
+        let card = button("card:" + space).map { $0.convert($0.bounds, to: window) } ?? .zero
+        check(card.width > 0 && abs(card.minX - (window.bounds.width - card.maxX)) < 1.5, "room beside the card \(card)")
         await capture("home")
         await seek("due:" + task)
         await tap("card:" + space)

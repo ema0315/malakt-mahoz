@@ -443,6 +443,7 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
         page.delegate = self
         page.backgroundColor = .clear
         page.contentInsetAdjustmentBehavior = .never
+        page.keepWhole()
         page.isDirectionalLockEnabled = true
         page.indicatorStyle = .white
         page.scrollsToTop = false

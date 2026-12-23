@@ -1126,8 +1126,13 @@ struct Scroll<Content: View>: View {
 
 struct Resting: ViewModifier {
     var free = false
+    @Environment(\.glazed) private var inside
 
     func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) { quiet(content).scrollEdgeEffectStyle(.soft, for: .all).scrollEdgeEffectHidden(inside, for: .all) } else { quiet(content) }
+    }
+
+    @ViewBuilder private func quiet(_ content: Content) -> some View {
         if #available(iOS 16.4, *) { content.scrollBounceBehavior(free ? .always : .basedOnSize).scrollDismissesKeyboard(.interactively) }
         else { content.scrollDismissesKeyboard(.interactively) }
     }

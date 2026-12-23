@@ -89,7 +89,6 @@ private struct SpaceCard: View {
             .wide()
         }
         .padding(.leading, s(2) + 1).padding(.vertical, s(2) + 1).padding(.trailing, s(3) + 1)
-        .frame(width: u(248))
         .press("card:\(space.selfID)", corner: Round.pane, run: run)
         .pane(inset: false)
     }

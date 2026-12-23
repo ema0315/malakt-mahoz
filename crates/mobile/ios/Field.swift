@@ -288,6 +288,13 @@ final class InputKeeper: NSObject, UITextFieldDelegate, UITextViewDelegate {
     }
 }
 
+extension UIScrollView {
+    func keepWhole() {
+        guard #available(iOS 26.0, *) else { return }
+        for effect in [topEdgeEffect, leftEdgeEffect, bottomEdgeEffect, rightEdgeEffect] { effect.isHidden = true }
+    }
+}
+
 @MainActor func reveal(_ view: UIView) {
     var above = view.superview
     while let next = above {
@@ -431,6 +438,7 @@ private struct AreaInput: UIViewRepresentable {
         view.smartInsertDeleteType = .no
         view.autocapitalizationType = .none
         view.showsHorizontalScrollIndicator = false
+        view.keepWhole()
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.focus = focus
         focus.view = view
