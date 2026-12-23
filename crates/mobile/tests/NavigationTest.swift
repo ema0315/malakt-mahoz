@@ -1559,7 +1559,25 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         return CGPoint(x: area.midX, y: area.maxY + 5)
     }
 
+    private func starred() async {
+        guard let chief = m.shell.rows("bots").first(where: { $0.flag("main") })?.selfID else { return flaw("main bot") }
+        m.window.go(Place("bot", chief))
+        await wait("bot page") { m.window.place == Place("bot", chief) }
+        await tap("新しいチャット")
+        await seek("bot-face")
+        await wait("whole star of the main bot") {
+            guard let face = button("bot-face") else { return false }
+            let at = face.convert(face.bounds, to: window)
+            return stride(from: 0.7, through: 0.95, by: 0.03).contains { part in
+                let ink = colour(CGPoint(x: at.maxX + at.width * 0.02, y: at.minY + at.height * part))
+                return ink.count == 3 && ink[0] > 200 && ink[2] < 110
+            }
+        }
+        await capture("main-bot")
+    }
+
     private func dark() async throws {
+        await starred()
         m.window.go(Place("list", space))
         await wait("icons in front of the glass") { inked("fab") && inked("設定") }
         if let menu = button("メニュー"), let end = button("設定") {

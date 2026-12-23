@@ -387,7 +387,7 @@ fun Face(face: JSONObject, size: Dp, modifier: Modifier = Modifier, busy: Boolea
         at
     } else 0f
     Box(modifier.size(size).offset(y = size * .12f * sway)) {
-        if (icon.startsWith("custom")) Icon(icon, size = size, round = round)
+        if (icon.startsWith("custom")) Icon(icon, size = size, round = true)
         else Box(Modifier.size(size).clip(CircleShape).background(if (round) ground else Color.Transparent), contentAlignment = Alignment.Center) {
             Icon(icon, size = if (round) size * .6f else size, tint = color)
         }

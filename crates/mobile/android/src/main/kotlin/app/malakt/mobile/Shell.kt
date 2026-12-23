@@ -151,7 +151,7 @@ private fun HeaderBar(m: Mobile) {
         Row(Modifier.weight(1f), Arrangement.spacedBy(s(2)), Alignment.CenterVertically) {
             Btn(icon = "menu", fill = Fill.Ghost, size = Big.S, tip = "メニュー", on = window.menu) { window.menu = !window.menu }
             MainStar()
-            if (spot.tint != null || spot.face != null) SpotIcon(spot, u(18))
+            if (spot.face != null) Face(spot.face, u(18)) else if (spot.tint != null) SpotIcon(spot, u(18))
             Txt(spot.title, Modifier.weight(1f).testTag("title"), Size.BASE, bold = true, lines = 1)
         }
         val theme = Look.data.text("theme")
