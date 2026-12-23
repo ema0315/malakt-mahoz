@@ -216,8 +216,28 @@ final class InputKeeper: NSObject, UITextFieldDelegate, UITextViewDelegate {
     var change: (Draft) -> Void = { _ in }
     var leave: (() -> Void)?
     var done: (() -> Void)?
+    static var atOnce = false
     private var begun = false
     private var quiet = false
+    private weak var view: UIView?
+
+    override init() {
+        super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(hidden), name: UIResponder.keyboardWillHideNotification, object: nil)
+    }
+
+    private func moving(_ view: UIView) -> Bool {
+        if let scroll = view as? UIScrollView, scroll.isTracking || scroll.isDragging || scroll.isDecelerating { return true }
+        return view.subviews.contains(where: moving)
+    }
+
+    @objc private func hidden() {
+        guard let window = view?.window, moving(window) else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let view = self?.view, view.isFirstResponder else { return }
+            view.resignFirstResponder()
+        }
+    }
 
     func silently(_ change: () -> Void) {
         quiet = true
@@ -227,6 +247,7 @@ final class InputKeeper: NSObject, UITextFieldDelegate, UITextViewDelegate {
 
     private func start(_ view: UIView) {
         begun = true
+        self.view = view
         DispatchQueue.main.async { [weak self, weak view] in
             guard let self, let view else { return }
             self.lit(true)
@@ -246,10 +267,11 @@ final class InputKeeper: NSObject, UITextFieldDelegate, UITextViewDelegate {
         begun = false
         let lit = lit
         let leave = leave
-        DispatchQueue.main.async {
+        let end = {
             lit(false)
             leave?()
         }
+        if InputKeeper.atOnce { end() } else { DispatchQueue.main.async(execute: end) }
     }
 
     func send() {

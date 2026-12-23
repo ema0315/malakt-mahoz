@@ -618,6 +618,15 @@ open class NativeTest {
         until { m.window.terminal.console.empty && !shown("terminal-menu") }
     }
 
+    @Test fun closingATaskKeepsTheTitleBeingWritten() {
+        val task = write(CAT)
+        on { window.task = task }
+        tap("detail-title")
+        type("title-input", NAMELESS)
+        tap("detail-close")
+        until { ask(screen("task", "id" to task)).text("title") == NAMELESS }
+    }
+
     @Test fun aWideScreenShowsTheListAndTheTaskSideBySide() {
         val task = write(CAT)
         open("Layout", "setting:Layouts")

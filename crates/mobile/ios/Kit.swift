@@ -1238,6 +1238,8 @@ func measure(_ text: String, _ size: CGFloat, bold: Bool = false, mono: Bool = f
 }
 
 @MainActor func dismissKeyboard() {
+    InputKeeper.atOnce = true
+    defer { InputKeeper.atOnce = false }
     for scene in UIApplication.shared.connectedScenes {
         guard let scene = scene as? UIWindowScene else { continue }
         for window in scene.windows { window.endEditing(true) }
