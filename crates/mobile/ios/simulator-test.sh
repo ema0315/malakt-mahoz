@@ -19,6 +19,12 @@ finish() {
   code=$?
   if [ "$code" != 0 ] && kill -0 "${pid:-}" 2>/dev/null; then sample "$pid" 2 -mayDie 2>/dev/null | grep -A70 'com.apple.main-thread' || true; fi
   test -z "$data" || cp "$data"/tmp/screen-*.png . || true
+  if [ "$code" != 0 ]; then
+    for report in $(find ~/Library/Logs/DiagnosticReports -name 'Malakt*.ips' -mmin -15 2>/dev/null | tail -1); do head -c 9000 "$report"; echo; done
+    if [ "$phase" = launch ]; then
+      xcrun simctl spawn "$device" log show --last 2m --style compact --predicate 'process == "Malakt" OR eventMessage CONTAINS "app.malakt.mobile"' 2>/dev/null | grep -iE 'terminat|exit|kill|crash|fatal|watchdog|cycle' | tail -40 | cut -c1-400 || true
+    fi
+  fi
   stage "Shutdown"
   xcrun simctl shutdown "$device" || true
   if [ -f navigation.log ]; then tail -100 navigation.log; fi

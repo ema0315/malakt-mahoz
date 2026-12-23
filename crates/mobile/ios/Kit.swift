@@ -243,7 +243,7 @@ struct Press: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .background(Touch(tag: tag, enabled: enabled, on: on == true, anchor: anchor, hold: hold, change: { down = $0 }, run: run))
+            .background(Touch(tag: tag, enabled: enabled, on: on == true, anchor: anchor, hold: hold, change: { down = $0 }, run: run).accessibilityHidden(true))
             .background(Pressed(down: down && active != .clear, base: base, active: active))
             .clipShape(RoundedRectangle(cornerRadius: corner, style: .circular))
             .spoken(tag, label, enabled: enabled, on: on) { run(anchor.rect) }
@@ -1209,7 +1209,7 @@ struct NavLink: View {
             Count(count)
         }
         .padding(.horizontal, s(3)).padding(.vertical, s(2))
-        .press(tag, base: on ? C.accent : .clear, active: C.sidebarAccent, corner: Round.md, on: on, hold: hold, run: run)
+        .press(tag, label: count > 0 ? "\(label) \(count)" : label, base: on ? C.accent : .clear, active: C.sidebarAccent, corner: Round.md, on: on, hold: hold, run: run)
     }
 }
 

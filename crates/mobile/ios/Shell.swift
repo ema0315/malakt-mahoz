@@ -48,7 +48,7 @@ private struct Shown: View {
             ZStack {
                 C.background.ignoresSafeArea()
                 Backdrop().ignoresSafeArea()
-                if m.locked { LockScreen(m: m) } else { shell }
+                if m.locked { LockScreen(m: m).transition(.identity) } else { shell.transition(.identity) }
             }
             .environment(\.floor, 0)
         }
