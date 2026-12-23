@@ -1857,6 +1857,22 @@ fn a_message_from_the_phone_follows_the_rules_of_its_workspace(cx: &mut TestAppC
         let body = said.lock().unwrap().last().unwrap().clone();
         assert_eq!(body.contains("w5hk8d"), follows, "{body}");
     }
+    let front = cx.update(|cx| {
+        malakt_mahoz::ai::shared(cx).update(cx, |session, _| {
+            session.workspace = Some(space.clone());
+            session.chat_id().to_owned()
+        })
+    });
+    let say = json!({"do": "say", "bot": bot, "chat": front, "text": "吾輩は猫である",
+        "workspace": "unfiled"});
+    assert_eq!(here.ask(cx, say).get("error"), None);
+    here.hears(cx, "返答が終わる", |said| {
+        said["event"] == "chat" && said["running"] == false
+    });
+    let body = said.lock().unwrap().last().unwrap().clone();
+    assert!(!body.contains("w5hk8d"), "{body}");
+    let kept = cx.update(|cx| malakt_mahoz::ai::shared(cx).read(cx).workspace.clone());
+    assert_eq!(kept, Some(space));
 }
 
 #[gpui_kit::test]
@@ -1890,7 +1906,10 @@ fn a_chat_deleted_on_the_phone_does_not_come_back_on_the_pc(cx: &mut TestAppCont
             "updated": updated})
     };
     assert!(phone.ask(cx, delete(updated - 1)).is_err());
+    let mut here = Here::opened(cx);
+    here.lists(cx);
     phone.ask(cx, delete(updated)).unwrap();
+    here.hears(cx, "変化の知らせ", |said| said["event"] == "changed");
     phone.ask(cx, ask(&chats[1])).unwrap();
     assert!(known(cx).iter().all(|(id, _)| *id != chats[0]));
     let saved = cx.update(|cx| db::shared(cx).read(cx).store.setting("ai.chats").unwrap());

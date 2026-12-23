@@ -586,7 +586,7 @@ private let earlierKeys: [String: String] = [
 
     func change(_ key: String, _ name: String, proven: Bool = false) async throws {
         if proven { try await reach(key) }
-        _ = try await call(screen("base"), key)
+        if proven || !Mobile.mirrors(key) { _ = try await call(screen("base"), key) }
         keep()
         nameProfile(key, name)
         prefs.set(key, forKey: "current")

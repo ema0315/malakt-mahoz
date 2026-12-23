@@ -1413,8 +1413,17 @@ open class NativeTest {
         ui.onNodeWithText(CAT).assertDoesNotExist()
         assertThrows(IllegalStateException::class.java) { ask(screen("list", "scope" to "all")) }
         capture("mirror-pc-needs-lock")
+        on { selectProfile("data") }
+        until { m.profile == "data" }
+        on { selectProfile(key) }
+        until { m.profile == key && m.locked }
+        ui.onNodeWithText(CAT).assertDoesNotExist()
         stage("on")
-        until { m.edits && shown("fab") && !shown("pc-needs-lock") }
+        unlock()
+        until { m.edits && !shown("pc-needs-lock") }
+        on { window.go(Place("list", "all")) }
+        await("fab")
+        until { ui.onAllNodesWithText(CAT).fetchSemanticsNodes().isNotEmpty() }
         on { syncSheet(key) }
         until { ui.onAllNodesWithTag("mirror-pc").fetchSemanticsNodes().isNotEmpty() && ui.onNodeWithTag("mirror-name").fetchSemanticsNode().config[SemanticsProperties.EditableText].text == "g6r1nxkd" }
         tap("mirror-sync")

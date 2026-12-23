@@ -612,7 +612,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
     suspend fun change(key: String, name: String, proven: Boolean = false) {
         if (proven) reach(key)
         layers.blur()
-        call(screen("base"), key)
+        if (proven || !mirrors(key)) call(screen("base"), key)
         keep()
         nameProfile(key, name)
         prefs.edit().putString("current", key).apply()
