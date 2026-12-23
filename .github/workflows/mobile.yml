@@ -22,6 +22,10 @@ permissions:
 
 jobs:
   android:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -42,6 +46,7 @@ jobs:
         working-directory: crates/mobile/gh
       - run: sh crates/mobile/android/build.sh
       - uses: actions/upload-artifact@v6
+        if: matrix.part == 0
         with:
           name: android-arm64-debug
           path: target/malakt-debug.apk
@@ -62,18 +67,18 @@ jobs:
             timeout 120 adb shell am wait-for-broadcast-idle
             adb shell am start -W -a android.settings.SETTINGS
             adb shell am force-stop com.android.launcher3
-            adb shell am instrument -w app.malakt.mobile.test/androidx.test.runner.AndroidJUnitRunner | tee android-test.log
+            adb shell am instrument -w -e numShards 4 -e shardIndex ${{ matrix.part }} app.malakt.mobile.test/androidx.test.runner.AndroidJUnitRunner | tee android-test.log
             for f in $(adb exec-out run-as app.malakt.mobile ls files | tr -d '\r' | grep '^screen-.*png$'); do adb exec-out run-as app.malakt.mobile cat files/$f > android-${f#screen-}; done
             grep -Eq '^OK .[1-9][0-9]* tests?.' android-test.log
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: android-screens
+          name: android-screens-${{ matrix.part }}
           path: android-*.png
       - uses: actions/upload-artifact@v6
         if: failure()
         with:
-          name: android-report
+          name: android-report-${{ matrix.part }}
           path: android-test.log
   ios-device:
     if: github.event_name != 'push'
