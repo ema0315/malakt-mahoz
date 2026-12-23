@@ -556,6 +556,7 @@ fun Mobile.unfinished() = layers.dialog("書きかけ", bare = true) { layer ->
     val m = this@unfinished
     val left = m.drafts.left.toList()
     var shown by remember { mutableStateOf(emptyList<JSONObject>()) }
+    var going by remember { mutableStateOf(false) }
     LaunchedEffect(left) {
         if (left.isEmpty()) return@LaunchedEffect layers.close(layer)
         try { shown = m.read(native("earlier", "drafts" to left)).rows("drafts") } catch (failure: Exception) { m.fail(failure.message.orEmpty()) }
@@ -574,21 +575,24 @@ fun Mobile.unfinished() = layers.dialog("書きかけ", bare = true) { layer ->
                 }
                 Line {
                     Push()
-                    Btn("破棄", size = Big.S, tag = "draft-drop:$index") { m.attempt { m.drafts.drop(draft) } }
-                    Btn("続ける", fill = Fill.Primary, size = Big.S, tag = "draft-go:$index") {
+                    Btn("破棄", size = Big.S, tag = "draft-drop:$index", enabled = !going) { m.attempt { m.drafts.drop(draft) } }
+                    Btn("続ける", fill = Fill.Primary, size = Big.S, tag = "draft-go:$index", enabled = !going) {
+                        going = true
                         m.run {
-                            val made = m.send(native("resume", "draft" to draft))
-                            m.drafts.drop(draft)
-                            m.load()
-                            val id = made.text("id")
-                            layers.close(layer)
-                            when (made.text("kind")) {
-                                "task" -> { m.window.menu = false; m.window.task = id }
-                                "workspace" -> m.window.go(Place("list", id))
-                                "bot" -> m.window.go(Place("bot", id))
-                                "artifact" -> m.window.go(Place("artifact", id))
-                                else -> m.say("「${about.text("title")}」を保存しました。")
-                            }
+                            try {
+                                val made = m.send(native("resume", "draft" to draft))
+                                m.drafts.drop(draft)
+                                m.load()
+                                val id = made.text("id")
+                                layers.close(layer)
+                                when (made.text("kind")) {
+                                    "task" -> { m.window.menu = false; m.window.task = id }
+                                    "workspace" -> m.window.go(Place("list", id))
+                                    "bot" -> m.window.go(Place("bot", id))
+                                    "artifact" -> m.window.go(Place("artifact", id))
+                                    else -> m.say("「${about.text("title")}」を保存しました。")
+                                }
+                            } finally { going = false }
                         }
                     }
                 }

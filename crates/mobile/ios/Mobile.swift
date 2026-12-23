@@ -424,7 +424,10 @@ private let earlierKeys: [String: String] = [
 
     func pcSecret() -> String { (try? connections.linkKey()) ?? "" }
 
-    func loadJobs() async throws { base = try await send(screen("base")) }
+    func loadJobs() async throws {
+        shell = try await send(screen("shell"))
+        base = try await send(screen("base"))
+    }
 
     func arrange(_ id: String, comment: Bool) {
         guard base.flag(comment ? "track" : "arrange"), arranging[id] != "" else { return }

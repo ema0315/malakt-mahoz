@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 
 use super::{
     automation, bot_daily, bot_model, form, invalid, optional, save, save_settings, set_agent,
-    settings_form, Kind, Values,
+    settings_form, Form, Kind, Values,
 };
 
 #[derive(Deserialize)]
@@ -80,6 +80,13 @@ impl Draft {
             .collect()
     }
 
+    fn filled(&self) -> Values {
+        let changed = self.changed();
+        let mut values = self.values.clone();
+        values.retain(|key, value| !value.is_empty() || changed.contains_key(key));
+        values
+    }
+
     pub(super) fn shown(&self) -> Value {
         let rows = self.changed().into_iter().filter_map(|(key, value)| {
             let field = self.source.fields.iter().find(|f| f.id == key)?;
@@ -99,9 +106,14 @@ impl Draft {
     }
 
     pub(super) fn resume(self, s: &mut Store) -> Result<Value> {
-        let changed = self.changed();
         let id = self.source.id.as_deref();
         let kind = self.source.kind.as_str();
+        let edits = id.is_some() || matches!(kind, "settings" | "focus");
+        let changed = match (edits, kind) {
+            (true, _) => self.changed(),
+            (false, "task" | "artifact") => self.values.clone(),
+            (false, _) => self.filled(),
+        };
         let made = match kind {
             "task" | "artifact" => {
                 let kind = match kind {
@@ -120,7 +132,7 @@ impl Draft {
             "workspace" => workspace(s, id, &changed)?,
             "bot" => bot(s, id, &changed)?,
             "person" => person(s, id, &changed)?,
-            "rule" | "routine" | "schedule" | "catch" => auto(s, kind, id, &self.values, &changed)?,
+            "rule" | "routine" | "schedule" | "catch" => auto(s, kind, id, &changed)?,
             _ => return Err(invalid("項目を確認してください")),
         };
         Ok(json!({"kind":kind,"id":made}))
@@ -237,14 +249,24 @@ fn person(s: &mut Store, id: Option<&str>, v: &Values) -> Result<String> {
     Ok(before.id)
 }
 
-fn auto(s: &mut Store, kind: &str, id: Option<&str>, all: &Values, v: &Values) -> Result<String> {
+fn auto(s: &mut Store, kind: &str, id: Option<&str>, v: &Values) -> Result<String> {
     let now = view::now();
     let get = |key: &str| v.get(key).cloned();
     let enabled = v.get("enabled").map(|on| flag(on)).transpose()?;
     let space = get("workspace").and_then(|id| optional(&id));
     let rhythm = ["repeat", "every", "from", "at", "weekdays"];
-    let rule = match rhythm.iter().any(|key| v.contains_key(*key)) {
-        true => Some(automation::rule(all)?),
+    let current = match (id, kind) {
+        (Some(id), "routine") => Some(s.routine(id)?.rule),
+        (Some(id), "schedule") => Some(s.schedule(id)?.rule),
+        _ => None,
+    };
+    let mut form = Form::default();
+    form.repeat(current.as_ref());
+    let merged = overlay(form.values, v);
+    let turned = rhythm.iter().any(|key| v.contains_key(*key));
+    let named = v.contains_key("repeat") || !merged["repeat"].is_empty();
+    let rule = match turned && named {
+        true => Some(automation::rule(&merged)?),
         false => None,
     };
     let id = match (id, kind) {

@@ -991,6 +991,7 @@ private struct Unfinished: View {
     @ObservedObject var m: Mobile
     @ObservedObject var drafts: Drafts
     let layer: DialogLayer
+    @State private var going = false
     @Environment(\.look) private var look
 
     var body: some View {
@@ -1021,18 +1022,25 @@ private struct Unfinished: View {
             }
             HStack(spacing: s(2)) {
                 Spacer(minLength: 0)
-                Btn("破棄", size: .s, tag: "draft-drop:\(index)") { m.attempt { try drafts.drop(index) } }
+                Btn("破棄", size: .s, tag: "draft-drop:\(index)") { drop(index) }
                 Btn("続ける", fill: .primary, size: .s, tag: "draft-go:\(index)") { go(index, about.text("title")) }
             }
         }
     }
 
+    private func drop(_ index: Int) {
+        guard !going, drafts.left.indices.contains(index) else { return }
+        m.attempt { try drafts.drop(drafts.left[index]) }
+    }
+
     private func go(_ index: Int, _ title: String) {
-        guard drafts.left.indices.contains(index) else { return }
+        guard !going, drafts.left.indices.contains(index) else { return }
         let draft = drafts.left[index]
+        going = true
         m.run {
+            defer { going = false }
             let made = try await m.send(native("resume", ["draft": draft]))
-            try drafts.drop(index)
+            try drafts.drop(draft)
             try await m.load()
             m.layers.close(layer)
             let id = made.selfID

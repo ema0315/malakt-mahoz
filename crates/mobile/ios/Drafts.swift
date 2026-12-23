@@ -58,9 +58,10 @@ import SwiftUI
         return entry.with(["values": values])
     }
 
-    func drop(_ index: Int) throws {
+    func drop(_ entry: Record) throws {
         try save()
         var next = left
+        guard let index = next.firstIndex(where: { line($0) == line(entry) }) else { return }
         next.remove(at: index)
         let data = try JSONSerialization.data(withJSONObject: next, options: [.sortedKeys])
         try data.write(to: Drafts.oldFile(profile), options: [.atomic, .completeFileProtection])
