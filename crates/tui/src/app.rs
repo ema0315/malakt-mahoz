@@ -13,6 +13,7 @@ use malakt_core::panes::{resize_step, Action, Dir, Keys, Layout, PaneId};
 use malakt_core::{
     home, lock, view, Comment, Person, Scope, Status, Store, Task, TaskDraft, TaskFilter, Workspace,
 };
+use malakt_term::keys::{Action as Press, Button};
 use malakt_term::Terminal;
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::Rect;
@@ -22,6 +23,7 @@ use serde_json::{json, Value};
 use crate::bot::{self, Chat, State, Step, Work};
 use crate::dots::{Album, Grain};
 use crate::editor::Editor;
+use crate::head::{self, Head};
 use crate::wire::{self, Sent};
 use crate::{draw, shell};
 
@@ -48,6 +50,14 @@ pub enum Go {
     Shell(u32),
     NewShell,
     Settings,
+}
+
+#[derive(Clone)]
+pub enum Spot {
+    Go(Go),
+    Row(PaneId, usize),
+    Tab(PaneId),
+    Head,
 }
 
 #[derive(PartialEq)]
@@ -103,8 +113,10 @@ pub struct Tab {
 
 pub const BY_APP: &str = "アプリを開いている間は、アプリから送ってください";
 
-pub const SETTINGS: [(&str, &str); 5] = [
+pub const OWN_SETTINGS: usize = 2;
+pub const SETTINGS: [(&str, &str); 6] = [
     ("tui.dots", "ドット絵"),
+    (head::SETTING, "プレフィックスキー"),
     ("panes.keys", "ペインのキー"),
     ("ai.provider", "AI のサービス"),
     ("ai.model", "モデル"),
@@ -130,12 +142,14 @@ pub struct App {
     pub tall: f32,
     pub people: Vec<Person>,
     pub keys: Keys,
+    pub head: Head,
+    pub choosing_head: bool,
     pub prefix: bool,
     pub resizing: bool,
     pub help: bool,
     pub sidebar: bool,
     pub notice: Option<String>,
-    pub spots: Vec<(Rect, Go)>,
+    pub spots: Vec<(Rect, Spot)>,
     pub area: Rect,
     pub inner: HashMap<PaneId, Rect>,
     dragged: Option<Vec<bool>>,
@@ -167,6 +181,8 @@ impl App {
             tall: 2.,
             people: Vec::new(),
             keys,
+            head: Head::default(),
+            choosing_head: false,
             prefix: false,
             resizing: false,
             help: false,
@@ -203,6 +219,7 @@ impl App {
         self.album.load(&self.store, &self.bots);
         self.grain = Grain::of(&self.store.setting("tui.dots")?.unwrap_or_default());
         self.people = self.store.people()?;
+        self.head = Head::from_setting(self.store.setting(head::SETTING)?);
         self.keys = Keys::from_code(&self.store.setting("panes.keys")?.unwrap_or_default());
         let me = self.me();
         for pane in self.panes.values_mut() {
@@ -483,6 +500,13 @@ impl App {
 
     fn key(&mut self, key: KeyEvent) -> bool {
         self.notice = None;
+        if self.choosing_head {
+            self.choose_head(key);
+            return true;
+        }
+        if head::closes(key) {
+            return false;
+        }
         if self.help {
             self.help = false;
             return true;
@@ -500,16 +524,18 @@ impl App {
             }
             return true;
         }
-        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         if self.prefix {
             self.prefix = false;
+            if self.head.is(key) {
+                self.inside(key);
+                return true;
+            }
             match key.code {
                 KeyCode::Char('q') => return false,
                 KeyCode::Char('s') => self.sidebar = !self.sidebar,
                 KeyCode::Char(' ') => {
                     self.panes.insert(self.layout.focus(), Pane::pick());
                 }
-                KeyCode::Char('b') if ctrl => self.inside(key),
                 code => {
                     let shift = code == KeyCode::BackTab;
                     if let Some(action) = arrow(code).and_then(|k| self.keys.action(&k, shift)) {
@@ -519,12 +545,27 @@ impl App {
             }
             return true;
         }
-        if ctrl && key.code == KeyCode::Char('b') {
+        if self.head.is(key) {
             self.prefix = true;
             return true;
         }
         self.inside(key);
         true
+    }
+
+    fn choose_head(&mut self, key: KeyEvent) {
+        if key.code == KeyCode::Esc {
+            self.choosing_head = false;
+            return;
+        }
+        match Head::of(key) {
+            Ok(head) => {
+                self.choosing_head = false;
+                let done = self.write(|s| s.set_setting(head::SETTING, Some(&head.code())));
+                self.note(done);
+            }
+            Err(error) => self.notice = Some(error),
+        }
     }
 
     fn inside(&mut self, key: KeyEvent) {
@@ -623,11 +664,7 @@ impl App {
             }
             _ => {}
         }
-        if let (Some((open, _)), Some(task)) = (&mut list.open, list.tasks.get(list.at)) {
-            if open.id != task.id {
-                *open = task.clone();
-            }
-        }
+        list.open_chosen();
         let me = self.me();
         if let Err(error) = list.read(&self.store, me.as_deref()) {
             self.notice = Some(error.to_string());
@@ -711,6 +748,8 @@ impl App {
     pub fn setting(&self, key: &str) -> String {
         let (provider, model) = bot::service(&self.store);
         match key {
+            head::SETTING if self.choosing_head => "キーを押す".into(),
+            head::SETTING => self.head.label(),
             "panes.keys" => self.keys.label().to_owned(),
             "tui.dots" => self.grain.map_or("なし", Grain::label).to_owned(),
             "ai.provider" => provider.label().to_owned(),
@@ -745,6 +784,10 @@ impl App {
             KeyCode::Down | KeyCode::Char('j') => *at = (*at + 1).min(SETTINGS.len() - 1),
             KeyCode::Enter | KeyCode::Char(' ') => {
                 use malakt_ai::Provider::{Claude, Local, OpenAi};
+                if name == head::SETTING {
+                    self.choosing_head = true;
+                    return;
+                }
                 let next = match (name, provider) {
                     ("tui.dots", _) => match self.grain {
                         None => Grain::Sixth.code(),
@@ -783,16 +826,32 @@ impl App {
                     .iter()
                     .find(|(r, _)| r.contains(at))
                     .map(|s| s.1.clone());
-                if let Some(go) = spot {
-                    return self.go(go);
+                self.notice = None;
+                self.choosing_head = false;
+                self.help = false;
+                match spot {
+                    Some(Spot::Go(go)) => return self.go(go),
+                    Some(Spot::Row(id, ix)) => return self.click_row(id, ix),
+                    Some(Spot::Tab(id)) => return self.layout.set_focus(id),
+                    Some(Spot::Head) => {
+                        self.prefix = !self.prefix;
+                        return;
+                    }
+                    None => {}
                 }
                 match under {
-                    Some(id) => self.layout.set_focus(id),
+                    Some(id) => {
+                        self.layout.set_focus(id);
+                        self.mouse_in_shell(id, Button::Left, Press::Press, mouse);
+                    }
                     None => self.dragged = self.border_at(mouse.column, mouse.row),
                 }
             }
             MouseEventKind::Drag(MouseButton::Left) => {
                 let Some(path) = &self.dragged else {
+                    if let Some(id) = under {
+                        self.mouse_in_shell(id, Button::Left, Press::Move, mouse);
+                    }
                     return;
                 };
                 let found = self.layout.borders().into_iter().find(|(p, ..)| p == path);
@@ -806,26 +865,94 @@ impl App {
                     self.layout.set_ratio(&path, ratio);
                 }
             }
-            MouseEventKind::Up(_) => self.dragged = None,
+            MouseEventKind::Up(_) => {
+                if let (None, Some(id)) = (self.dragged.take(), under) {
+                    self.mouse_in_shell(id, Button::Left, Press::Release, mouse);
+                }
+            }
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
                 let up = mouse.kind == MouseEventKind::ScrollUp;
                 match under.and_then(|id| self.panes.get_mut(&id)) {
                     Some(Pane::Bot { back, .. }) if up => *back += 3,
                     Some(Pane::Bot { back, .. }) => *back = back.saturating_sub(3),
-                    Some(Pane::Tasks(list)) if up => list.at = list.at.saturating_sub(1),
                     Some(Pane::Tasks(list)) => {
-                        list.at = (list.at + 1).min(list.tasks.len().saturating_sub(1));
+                        let last = list.tasks.len().saturating_sub(1);
+                        list.at = if up {
+                            list.at.saturating_sub(1)
+                        } else {
+                            (list.at + 1).min(last)
+                        };
+                        list.open_chosen();
+                        self.note(Ok(()));
+                    }
+                    Some(Pane::Pick { at, .. } | Pane::Settings { at, editor: None }) if up => {
+                        *at = at.saturating_sub(1);
+                    }
+                    Some(Pane::Pick { query, at }) => {
+                        let query = query.text();
+                        let at = *at + 1;
+                        let last = self.choices(&query).len().saturating_sub(1);
+                        if let Some(Pane::Pick { at: held, .. }) =
+                            under.and_then(|id| self.panes.get_mut(&id))
+                        {
+                            *held = at.min(last);
+                        }
+                    }
+                    Some(Pane::Settings { at, editor: None }) => {
+                        *at = (*at + 1).min(SETTINGS.len() - 1);
                     }
                     Some(Pane::Shell(id)) => {
-                        if let Some(tab) = self.shells.get(id) {
+                        if let (Some(tab), Some(pane)) = (self.shells.get(id), under) {
+                            let at = self.place_in(pane, mouse);
                             let key = malakt_term::Key::default();
-                            tab.terminal.wheel(if up { 3 } else { -3 }, (0, 0), &key);
+                            tab.terminal.wheel(if up { 3 } else { -3 }, at, &key);
                         }
                     }
                     _ => {}
                 }
             }
             _ => {}
+        }
+    }
+
+    fn place_in(&self, id: PaneId, mouse: MouseEvent) -> (usize, usize) {
+        let area = self.inner.get(&id).copied().unwrap_or_default();
+        (
+            mouse.column.saturating_sub(area.x) as usize,
+            mouse.row.saturating_sub(area.y) as usize,
+        )
+    }
+
+    fn mouse_in_shell(&self, id: PaneId, button: Button, press: Press, mouse: MouseEvent) {
+        if let Some(Pane::Shell(shell)) = self.panes.get(&id) {
+            if let Some(tab) = self.shells.get(shell) {
+                let at = self.place_in(id, mouse);
+                let key = malakt_term::Key::default();
+                tab.terminal.mouse(button, press, at, &key);
+            }
+        }
+    }
+
+    fn click_row(&mut self, id: PaneId, ix: usize) {
+        self.layout.set_focus(id);
+        let enter = match self.panes.get_mut(&id) {
+            Some(Pane::Pick { at, .. }) => {
+                *at = ix;
+                true
+            }
+            Some(Pane::Settings { at, editor }) => {
+                *at = ix;
+                *editor = None;
+                true
+            }
+            Some(Pane::Tasks(list)) => {
+                let again = std::mem::replace(&mut list.at, ix) == ix;
+                list.typing == Typing::None && (again || list.open.is_some())
+            }
+            _ => false,
+        };
+        if enter {
+            self.inside(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         }
     }
 
@@ -856,6 +983,7 @@ impl App {
     }
 
     fn paste(&mut self, text: &str) {
+        let text = &text.replace("\r\n", "\n").replace('\r', "\n");
         let focus = self.layout.focus();
         match self.panes.get_mut(&focus) {
             Some(Pane::Shell(id)) => {
@@ -911,6 +1039,14 @@ impl TaskList {
             typing: Typing::None,
             editor: Editor::default(),
             open: None,
+        }
+    }
+
+    fn open_chosen(&mut self) {
+        if let (Some((open, _)), Some(task)) = (&mut self.open, self.tasks.get(self.at)) {
+            if open.id != task.id {
+                *open = task.clone();
+            }
         }
     }
 
@@ -1077,7 +1213,7 @@ fn run(app: &mut App, inbox: &Receiver<Msg>) {
                         Event::Key(key) if key.kind != KeyEventKind::Release && !app.locked => {
                             app.key(key)
                         }
-                        Event::Key(key) if app.locked => key.code != KeyCode::Char('q'),
+                        Event::Key(key) if app.locked => !head::closes(key),
                         Event::Mouse(mouse) if !app.locked => {
                             app.mouse(mouse);
                             true

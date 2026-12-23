@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use crossterm::{cursor, event, execute, terminal};
+use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
+use crossterm::{cursor, event, execute, style, terminal};
 use malakt_core::home;
 use serde::{Deserialize, Serialize};
 
@@ -129,6 +130,9 @@ fn cell_tall() -> f32 {
     }
 }
 
+const MOUSE_ON: &str = "\x1b[?1003l\x1b[?1015l\x1b[?1000h\x1b[?1002h\x1b[?1006h";
+const MOUSE_OFF: &str = "\x1b[?1006l\x1b[?1002l\x1b[?1000l";
+
 struct Screen;
 
 impl Screen {
@@ -138,7 +142,8 @@ impl Screen {
             std::io::stdout(),
             terminal::EnterAlternateScreen,
             event::EnableMouseCapture,
-            event::EnableBracketedPaste
+            event::EnableBracketedPaste,
+            style::Print(MOUSE_ON)
         )?;
         Ok(Self)
     }
@@ -148,6 +153,7 @@ impl Drop for Screen {
     fn drop(&mut self) {
         let _ = execute!(
             std::io::stdout(),
+            style::Print(MOUSE_OFF),
             event::DisableBracketedPaste,
             event::DisableMouseCapture,
             terminal::LeaveAlternateScreen,
@@ -155,6 +161,39 @@ impl Drop for Screen {
         );
         let _ = terminal::disable_raw_mode();
     }
+}
+
+fn typed(event: &Event) -> Option<char> {
+    let Event::Key(key) = event else {
+        return None;
+    };
+    let plain = !key
+        .modifiers
+        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+    match key.code {
+        KeyCode::Char(c) if plain => Some(c),
+        KeyCode::Enter if plain => Some('\n'),
+        KeyCode::Char('j') if key.modifiers == KeyModifiers::CONTROL => Some('\n'),
+        KeyCode::Tab => Some('\t'),
+        _ => None,
+    }
+}
+
+fn pasted(inputs: Vec<Event>) -> Vec<Event> {
+    let inputs: Vec<Event> = inputs
+        .into_iter()
+        .filter(|i| !matches!(i, Event::Key(key) if key.kind == KeyEventKind::Release))
+        .collect();
+    let mut out = Vec::new();
+    for run in inputs.chunk_by(|a, b| typed(a).is_some() && typed(b).is_some()) {
+        let text: String = run.iter().filter_map(typed).collect();
+        if text.chars().count() > 2 && text.contains('\n') {
+            out.push(Event::Paste(text));
+        } else {
+            out.extend(run.iter().cloned());
+        }
+    }
+    out
 }
 
 pub fn attach(db: &Path) -> Result<(), String> {
@@ -191,12 +230,52 @@ pub fn attach(db: &Path) -> Result<(), String> {
     });
     while !ended.is_finished() {
         if event::poll(Duration::from_millis(100)).map_err(text)? {
-            let input = event::read().map_err(text)?;
-            if send(&mut stream, &Sent::Input(input)).is_err() {
+            let mut inputs = vec![event::read().map_err(text)?];
+            while cfg!(windows) && event::poll(Duration::from_millis(2)).map_err(text)? {
+                inputs.push(event::read().map_err(text)?);
+            }
+            let inputs = if cfg!(windows) {
+                pasted(inputs)
+            } else {
+                inputs
+            };
+            let sent = inputs
+                .into_iter()
+                .try_for_each(|input| send(&mut stream, &Sent::Input(input)));
+            if sent.is_err() {
                 break;
             }
         }
     }
     drop(screen);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::KeyEvent;
+
+    fn keys(text: &str) -> Vec<Event> {
+        let key = |c, kind| {
+            let code = match c {
+                '\n' => KeyCode::Enter,
+                c => KeyCode::Char(c),
+            };
+            Event::Key(KeyEvent::new_with_kind(code, KeyModifiers::NONE, kind))
+        };
+        text.chars()
+            .flat_map(|c| [key(c, KeyEventKind::Press), key(c, KeyEventKind::Release)])
+            .collect()
+    }
+
+    #[test]
+    fn lines_that_arrive_at_once_as_keys_are_one_paste() {
+        assert_eq!(
+            pasted(keys("吾輩は\n猫である")),
+            [Event::Paste("吾輩は\n猫である".into())]
+        );
+        let typed: Vec<Event> = keys("猫").into_iter().take(1).collect();
+        assert_eq!(pasted(keys("猫")), typed);
+    }
 }
