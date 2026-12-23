@@ -1017,7 +1017,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         _ = try await stage("on")
         await wait("back on the PC", 60) { m.edits && button("fab") != nil }
         _ = try await stage("bare")
-        await wait("no lock on the PC", 30) { shows("pc-needs-lock") && button("fab") == nil }
+        await wait("no lock on the PC", 30) { m.pcUnguarded && shows("profile") && button("fab") == nil }
         check(await titles().isEmpty, "copy without the lock of the PC")
         await capture("mirror-pc-needs-lock")
         m.selectProfile("data")
@@ -1412,7 +1412,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     }
 
     private func pull(_ way: Way, _ far: CGFloat, speed: CGFloat = 0, edge: Bool = false, held: (() async throws -> Void)? = nil) async throws {
-        await rest()
+        if way != .down { await rest() }
         let views = window.gestureRecognizers?.compactMap { ($0 as? UIPanGestureRecognizer)?.delegate as? PullView } ?? []
         guard let pull = views.last(where: { $0.pull?.down == (way == .down) })?.pull else { throw Failure("pull \(way)") }
         guard pull.ready(way, edge) else { throw Failure("nothing to pull \(way)") }
@@ -1424,7 +1424,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         try await held?()
         pull.release(far, speed)
         try await Task.sleep(nanoseconds: 260_000_000)
-        await rest()
+        if way != .down { await rest() }
     }
 
     private func pulls() async throws {
@@ -1451,7 +1451,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         check(m.window.place == Place("timer"), "flick back cancels the pull")
 
         m.settings()
-        await wait("settings") { shows("dialog-title") }
+        await wait("settings") { shows("dialog-close") }
         try await pull(.down, 40)
         check(!m.layers.quiet, "dialog comes back after a short pull")
         try await pull(.down, 200) { [self] in await capture("pull-down") }
@@ -1465,7 +1465,8 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.window.name = "k92cvb"
         m.window.menu = true
         await rest()
-        check(shows("window:\(first)") && m.whereabouts(m.window) == "すべてのタスク · 吾輩", "window with its place and words")
+        await wait("window in the menu") { shows("window:\(first)") }
+        check(m.whereabouts(m.window) == "すべてのタスク · 吾輩", "window with its place and words")
         await capture("menu-windows")
         await tap("window:0")
         await wait("another window") { m.active == 0 && !m.window.menu }
