@@ -27,6 +27,7 @@ use malakt_core::{
 use crate::ai::{self, KeyState, Session, ShellPlace};
 use crate::ai_view::{AiPane, PaneMode};
 use crate::db::{self, Db};
+use crate::edits::newer;
 use crate::passkey::{self, Passkey};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -649,6 +650,7 @@ pub struct MainView {
     pub expanded_threads: HashSet<Id>,
     pub comment_focus: Option<CommentFocus>,
     pub editing_comment: Option<Id>,
+    pub(crate) opened: crate::edits::Opened,
     pub comment_text_heights: Rc<std::cell::RefCell<HashMap<Id, Pixels>>>,
     pub comment_edit_floor: Option<Pixels>,
     pub detail_scroll: ScrollHandle,
@@ -1019,6 +1021,7 @@ impl MainView {
                 this.sync_workspace_settings(window, cx);
                 this.sync_date_texts(window, cx);
                 this.sync_estimate_text(window, cx);
+                this.sync_editing(window, cx);
             }),
         ];
         macro_rules! on_enter {
@@ -1391,6 +1394,7 @@ impl MainView {
             expanded_threads: HashSet::new(),
             comment_focus: None,
             editing_comment: None,
+            opened: Default::default(),
             comment_text_heights: Rc::default(),
             comment_edit_floor: None,
             detail_scroll: ScrollHandle::new(),
@@ -2305,11 +2309,7 @@ impl MainView {
     }
 
     pub fn edit_task(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut TaskDraft)) {
-        let Some(detail) = &self.detail else { return };
-        let id = detail.task.id.clone();
-        let mut draft = TaskDraft::from(&detail.task);
-        f(&mut draft);
-        self.write(cx, |s| s.update_task(&id, &draft));
+        self.change_open_task(cx, f);
     }
 
     pub fn edit_task_by_id(
@@ -2318,11 +2318,28 @@ impl MainView {
         cx: &mut Context<Self>,
         f: impl FnOnce(&mut TaskDraft),
     ) {
+        self.change_task(id, cx, f);
+    }
+
+    fn change_open_task(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut TaskDraft)) -> bool {
+        let Some(id) = self.detail.as_ref().map(|d| d.task.id.clone()) else {
+            return false;
+        };
+        self.change_task(&id, cx, f)
+    }
+
+    fn change_task(
+        &mut self,
+        id: &str,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut TaskDraft),
+    ) -> bool {
         self.write(cx, |s| {
             let mut draft = TaskDraft::from(&s.task(id)?);
             f(&mut draft);
             s.update_task(id, &draft)
-        });
+        })
+        .is_some()
     }
 
     pub fn start_editing(&mut self, what: Editing, window: &mut Window, cx: &mut Context<Self>) {
@@ -2330,6 +2347,7 @@ impl MainView {
         match what {
             Editing::Title => {
                 let title = detail.task.title.clone();
+                self.opened.title.clone_from(&title);
                 self.inputs.title.update(cx, |s, cx| {
                     s.set_value(title, window, cx);
                     s.focus(window, cx);
@@ -2341,6 +2359,7 @@ impl MainView {
                     self.wide_compose = None;
                 }
                 let description = detail.task.description.clone();
+                self.opened.description.clone_from(&description);
                 self.inputs.description.update(cx, |s, cx| {
                     s.set_value(description, window, cx);
                     s.focus(window, cx);
@@ -2358,6 +2377,7 @@ impl MainView {
                     .as_ref()
                     .map(|r| r.ai.clone())
                     .unwrap_or_default();
+                self.opened.repeat_ai.clone_from(&text);
                 self.inputs.repeat_ai.update(cx, |s, cx| {
                     s.set_value(text, window, cx);
                     s.focus(window, cx);
@@ -2368,12 +2388,58 @@ impl MainView {
         cx.notify();
     }
 
+    pub(crate) fn sync_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(detail) = &self.detail else { return };
+        let (inputs, opened) = (&self.inputs, &mut self.opened);
+        match self.editing {
+            Some(Editing::Title) => {
+                let shown = inputs.title.read(cx).value();
+                if let Some(text) = newer(&shown, &mut opened.title, detail.task.title.clone()) {
+                    inputs
+                        .title
+                        .update(cx, |s, cx| s.set_value(text, window, cx));
+                }
+            }
+            Some(Editing::Description) => {
+                let shown = inputs.description.read(cx).value();
+                let now = detail.task.description.clone();
+                if let Some(text) = newer(&shown, &mut opened.description, now) {
+                    inputs
+                        .description
+                        .update(cx, |s, cx| s.set_value(text, window, cx));
+                }
+            }
+            Some(Editing::RepeatAi) => {
+                let shown = inputs.repeat_ai.read(cx).value();
+                let now = detail.repeat.as_ref().map(|r| r.ai.clone());
+                if let Some(text) = newer(&shown, &mut opened.repeat_ai, now.unwrap_or_default()) {
+                    inputs
+                        .repeat_ai
+                        .update(cx, |s, cx| s.set_value(text, window, cx));
+                }
+            }
+            Some(Editing::Url) | None => {}
+        }
+        let comment = self
+            .editing_comment
+            .as_ref()
+            .and_then(|id| detail.comments.iter().find(|c| &c.id == id));
+        if let Some(comment) = comment {
+            let shown = inputs.comment_edit.read(cx).value();
+            if let Some(text) = newer(&shown, &mut opened.comment, comment.body.clone()) {
+                inputs
+                    .comment_edit
+                    .update(cx, |s, cx| s.set_value(text, window, cx));
+            }
+        }
+    }
+
     pub fn save_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let title = self.inputs.title.read(cx).value().to_string();
-        self.edit_task(cx, |d| d.title = title);
-        if self.error.is_none() {
+        if title == self.opened.title || self.change_open_task(cx, |d| d.title = title) {
             self.editing = None;
             self.leave_input(&self.inputs.title.clone(), window, cx);
+            cx.notify();
         }
     }
 
@@ -2389,10 +2455,10 @@ impl MainView {
     }
 
     pub fn save_description(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        let description = self.inputs.description.read(cx).value().to_string();
-        self.edit_task(cx, |d| d.description = description);
-        if self.error.is_none() {
+        let text = self.inputs.description.read(cx).value().to_string();
+        if text == self.opened.description || self.change_open_task(cx, |d| d.description = text) {
             self.editing = None;
+            cx.notify();
         }
     }
 
@@ -2446,11 +2512,8 @@ impl MainView {
             .into_iter()
             .map(str::to_owned)
             .collect();
-        if !urls.is_empty() {
-            self.edit_task(cx, |d| d.urls.extend(urls));
-            if self.error.is_some() {
-                return;
-            }
+        if !urls.is_empty() && !self.change_open_task(cx, |d| d.urls.extend(urls)) {
+            return;
         }
         self.editing = None;
         Self::take(&self.inputs.url.clone(), window, cx);
@@ -2481,9 +2544,10 @@ impl MainView {
         }
         let Some(id) = self.panel.clone() else { return };
         let text = self.inputs.repeat_ai.read(cx).value().to_string();
-        if self
-            .write(cx, |s| s.set_repeat_ai(&id, &text, &view::now()))
-            .is_none()
+        if text != self.opened.repeat_ai
+            && self
+                .write(cx, |s| s.set_repeat_ai(&id, &text, &view::now()))
+                .is_none()
         {
             return;
         }
@@ -2868,6 +2932,7 @@ impl MainView {
             return;
         };
         self.editing_comment = Some(id.to_owned());
+        self.opened.comment.clone_from(&body);
         self.previewing.remove(&Compose::Edit);
         if self.wide_compose == Some(Compose::Edit) {
             self.wide_compose = None;
@@ -2906,12 +2971,8 @@ impl MainView {
         if body.trim().is_empty() {
             return;
         }
-        let unchanged = self
-            .detail
-            .as_ref()
-            .and_then(|d| d.comments.iter().find(|c| c.id == id))
-            .is_some_and(|c| c.body == body);
-        if unchanged || self.write(cx, |s| s.update_comment(&id, &body)).is_some() {
+        if body == self.opened.comment || self.write(cx, |s| s.update_comment(&id, &body)).is_some()
+        {
             self.editing_comment = None;
             Self::take_area(&self.inputs.comment_edit.clone(), window, cx);
             cx.notify();
@@ -3752,6 +3813,7 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         let name = self.workspace_name(Some(&id));
+        self.opened.workspace = name.to_string();
         self.inputs
             .workspace_name
             .update(cx, |s, cx| s.set_value(name, window, cx));
@@ -3780,8 +3842,7 @@ impl MainView {
             .value()
             .trim()
             .to_owned();
-        let current = self.workspace_name(Some(&naming.id));
-        if !name.is_empty() && name != current {
+        if !name.is_empty() && name != self.opened.workspace.trim() {
             if self
                 .write(cx, |s| s.rename_workspace(&naming.id, &name))
                 .is_none()
@@ -3837,6 +3898,7 @@ impl MainView {
         else {
             return;
         };
+        self.opened.bot.clone_from(&name);
         self.inputs
             .bot_name
             .update(cx, |s, cx| s.set_value(name, window, cx));
@@ -3860,12 +3922,7 @@ impl MainView {
             return;
         };
         let name = self.inputs.bot_name.read(cx).value().trim().to_owned();
-        let current = self
-            .bots
-            .iter()
-            .find(|b| b.id == id)
-            .map(|b| b.name.clone());
-        if !name.is_empty() && current.as_deref() != Some(name.as_str()) {
+        if !name.is_empty() && name != self.opened.bot.trim() {
             let patch = malakt_core::bots::BotPatch {
                 name: Some(name),
                 ..Default::default()
@@ -3999,6 +4056,7 @@ impl MainView {
         else {
             return;
         };
+        self.opened.person.clone_from(&name);
         self.inputs.name.update(cx, |s, cx| {
             s.set_value(name, window, cx);
             s.focus(window, cx);
@@ -4013,12 +4071,13 @@ impl MainView {
             return;
         };
         let name = self.inputs.name.read(cx).value().trim().to_owned();
-        let current = self.people.iter().find(|p| p.id == id).cloned();
-        if let Some(person) = current.filter(|p| !name.is_empty() && p.name != name) {
-            if self
-                .write(cx, |s| s.update_person(&id, &name, &person.note))
-                .is_none()
-            {
+        if !name.is_empty() && name != self.opened.person.trim() {
+            let renamed = self.write(cx, |s| {
+                let people = s.people()?;
+                let note = people.iter().find(|p| p.id == id).map(|p| p.note.as_str());
+                s.update_person(&id, &name, note.unwrap_or_default())
+            });
+            if renamed.is_none() {
                 return;
             }
         }
@@ -4255,14 +4314,15 @@ impl MainView {
     }
 
     pub fn save_preset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let taken = |name: &str| self.own_presets.iter().any(|p| p.name == name);
-        let name = (1..)
-            .map(|n| format!("{NEW_PRESET_NAME} {n}"))
-            .find(|name| !taken(name))
-            .expect("使っていない番号がある");
-        let mut presets = self.own_presets.clone();
-        presets.push(crate::theme::current(&name, cx));
-        if self.store_presets(presets, cx) {
+        let mut made = crate::theme::current("", cx);
+        let saved = self.change_presets(cx, |presets| {
+            made.name = (1..)
+                .map(|n| format!("{NEW_PRESET_NAME} {n}"))
+                .find(|name| presets.iter().all(|p| &p.name != name))
+                .expect("使っていない番号がある");
+            presets.push(made);
+        });
+        if saved {
             self.rename_preset(self.own_presets.len() - 1, window, cx);
         }
     }
@@ -4286,13 +4346,14 @@ impl MainView {
             return;
         };
         let name = self.inputs.preset_name.read(cx).value().trim().to_owned();
-        let mut presets = self.own_presets.clone();
-        if let Some(preset) = presets
-            .get_mut(ix)
-            .filter(|p| !name.is_empty() && p.name != name)
-        {
-            preset.name = name;
-            if !self.store_presets(presets, cx) {
+        let preset = self.own_presets.get(ix).cloned();
+        if let Some(preset) = preset.filter(|p| !name.is_empty() && p.name != name) {
+            let saved = self.change_presets(cx, |presets| {
+                if let Some(found) = presets.iter_mut().find(|p| **p == preset) {
+                    found.name = name;
+                }
+            });
+            if !saved {
                 return;
             }
         }
@@ -4302,20 +4363,31 @@ impl MainView {
     }
 
     pub fn delete_preset(&mut self, ix: usize, cx: &mut Context<Self>) {
-        if ix >= self.own_presets.len() {
+        let Some(preset) = self.own_presets.get(ix).cloned() else {
             return;
-        }
-        let mut presets = self.own_presets.clone();
-        presets.remove(ix);
+        };
         self.preset_naming = None;
-        self.store_presets(presets, cx);
+        self.change_presets(cx, |presets| {
+            if let Some(ix) = presets.iter().position(|p| *p == preset) {
+                presets.remove(ix);
+            }
+        });
     }
 
-    fn store_presets(
+    fn change_presets(
         &mut self,
-        presets: Vec<crate::theme::Preset>,
         cx: &mut Context<Self>,
+        change: impl FnOnce(&mut Vec<crate::theme::Preset>),
     ) -> bool {
+        let mut presets = match crate::theme::own_presets(cx) {
+            Ok(presets) => presets,
+            Err(error) => {
+                self.error = Some(error.into());
+                cx.notify();
+                return false;
+            }
+        };
+        change(&mut presets);
         let saved = crate::theme::set_own_presets(&presets, cx);
         cx.notify();
         match saved {
@@ -4689,10 +4761,40 @@ impl MainView {
         }
     }
 
-    pub(crate) fn save_columns(&mut self, cx: &mut Context<Self>) {
-        let saved = format_columns(&self.columns);
+    pub(crate) fn change_columns(
+        &mut self,
+        cx: &mut Context<Self>,
+        change: impl Fn(&mut Vec<TableColumn>) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let mut shown = self.columns.clone();
+        change(&mut shown)?;
+        let saved = self.db.read(cx).store.setting(COLUMNS_SETTING);
+        let mut saved = parse_columns(&saved.map_err(|e| e.to_string())?.unwrap_or_default());
+        change(&mut saved)?;
+        self.columns = shown;
+        let saved = format_columns(&saved);
         self.write(cx, |s| s.set_setting(COLUMNS_SETTING, Some(&saved)));
         cx.notify();
+        Ok(())
+    }
+
+    fn change_column(
+        &mut self,
+        column: Column,
+        cx: &mut Context<Self>,
+        change: impl Fn(&mut TableColumn),
+    ) {
+        let changed = self.change_columns(cx, |columns| {
+            columns
+                .iter_mut()
+                .filter(|c| c.column == column)
+                .for_each(&change);
+            Ok(())
+        });
+        if let Err(error) = changed {
+            self.error = Some(error.into());
+            cx.notify();
+        }
     }
 
     pub fn column_width(&self, column: Column) -> f32 {
@@ -4750,35 +4852,39 @@ impl MainView {
     }
 
     pub fn finish_column_resize(&mut self, cx: &mut Context<Self>) {
-        if self.column_resize.take().is_some() {
-            self.save_columns(cx);
+        if let Some((column, ..)) = self.column_resize.take() {
+            let width = self.column_width(column);
+            self.change_column(column, cx, |c| c.width = width);
         }
     }
 
     pub fn reset_column_width(&mut self, column: Column, cx: &mut Context<Self>) {
         self.column_resize = None;
-        if let Some(c) = self.columns.iter_mut().find(|c| c.column == column) {
-            c.width = column.default_width();
-        }
-        self.save_columns(cx);
+        self.change_column(column, cx, |c| c.width = column.default_width());
     }
 
     pub fn toggle_column(&mut self, column: Column, cx: &mut Context<Self>) {
-        if let Some(c) = self.columns.iter_mut().find(|c| c.column == column) {
-            c.hidden = !c.hidden;
-        }
-        self.save_columns(cx);
+        let shown = self.columns.iter().find(|c| c.column == column);
+        let hidden = shown.is_some_and(|c| !c.hidden);
+        self.change_column(column, cx, |c| c.hidden = hidden);
     }
 
     pub fn move_column(&mut self, column: Column, target: Column, cx: &mut Context<Self>) {
-        let from = self.columns.iter().position(|c| c.column == column);
-        let to = self.columns.iter().position(|c| c.column == target);
-        if let (Some(from), Some(to)) = (from, to) {
-            if from != to {
-                let moved = self.columns.remove(from);
-                self.columns.insert(to, moved);
-                self.save_columns(cx);
+        if column == target {
+            return;
+        }
+        let moved = self.change_columns(cx, |columns| {
+            let from = columns.iter().position(|c| c.column == column);
+            let to = columns.iter().position(|c| c.column == target);
+            if let (Some(from), Some(to)) = (from, to) {
+                let moved = columns.remove(from);
+                columns.insert(to, moved);
             }
+            Ok(())
+        });
+        if let Err(error) = moved {
+            self.error = Some(error.into());
+            cx.notify();
         }
     }
 
@@ -6144,7 +6250,7 @@ impl MainView {
         } else if let Some(pane) = self.ai_pane.clone() {
             pane.update(cx, |pane, cx| {
                 pane.side = None;
-                pane.close_settings(cx);
+                pane.close_settings(window, cx);
                 pane.focus_input(window, cx)
             });
         }

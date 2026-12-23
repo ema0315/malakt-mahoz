@@ -414,8 +414,16 @@ impl MainView {
     }
 
     pub fn disable_plugin(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
-        let mut approved = get(cx).approved.clone();
+        let mut approved = match read_settings(&self.db.read(cx).store) {
+            Ok(settings) => settings.approved,
+            Err(error) => {
+                self.error = Some(error.into());
+                cx.notify();
+                return false;
+            }
+        };
         if approved.remove(id).is_none() {
+            self.plugins_changed(cx);
             return true;
         }
         let saved = self.write(cx, |s| save_approved(s, &approved)).is_some();

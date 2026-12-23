@@ -1748,3 +1748,23 @@ fn the_ai_turns_notifications_from_the_browser_on_and_off(cx: &mut TestAppContex
     assert_eq!(changed["catch_browser"], false);
     assert!(!cx.update(|cx| catcher.read(cx).browser));
 }
+
+#[gpui_kit::test]
+fn the_ai_changes_only_the_asked_columns_of_the_saved_table(cx: &mut TestAppContext) {
+    start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = open(cx);
+    let (_, other) = open(cx);
+    let args = json!({"columns": [{"column": "due", "width": 200}]});
+    tool(cx, window, &view, "set_columns", args).unwrap();
+    cx.update(|cx| other.update(cx, |v, cx| v.toggle_column(Column::Assignee, cx)));
+    let args = json!({"order": ["updated"]});
+    tool(cx, window, &view, "set_columns", args).unwrap();
+    let saved = cx.update(|cx| {
+        let store = &malakt_mahoz::db::shared(cx).read(cx).store;
+        store.setting("table.columns").unwrap().unwrap()
+    });
+    assert!(saved.starts_with("updated:"), "{saved}");
+    for kept in [",due:200,", ",-assignee:"] {
+        assert!(saved.contains(kept), "{kept}: {saved}");
+    }
+}

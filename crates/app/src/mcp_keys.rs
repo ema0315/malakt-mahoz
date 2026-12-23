@@ -229,6 +229,7 @@ impl MainView {
         let Some(key) = self.access_keys(cx).into_iter().find(|k| k.id == id) else {
             return;
         };
+        self.opened.key.clone_from(&key.name);
         self.inputs.key_name.update(cx, |s, cx| {
             s.set_value(key.name, window, cx);
             s.focus(window, cx);
@@ -243,8 +244,7 @@ impl MainView {
             return;
         };
         let name = self.inputs.key_name.read(cx).value().trim().to_owned();
-        let current = self.access_keys(cx).into_iter().find(|k| k.id == id);
-        if current.is_some_and(|k| !name.is_empty() && k.name != name) {
+        if !name.is_empty() && name != self.opened.key.trim() {
             let patch = KeyPatch {
                 name: Some(name.clone()),
                 ..Default::default()

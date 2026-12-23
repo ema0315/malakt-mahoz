@@ -7830,3 +7830,22 @@ every_shell_place!(
     every_shell_place_keeps_the_reload_button_while_an_artifact_is_read_again,
     an_artifact_read_again_after_an_edit_keeps_the_reload_button_here
 );
+
+#[gpui_kit::test]
+fn a_folder_pattern_changed_in_another_window_is_kept(cx: &mut TestAppContext) {
+    let _world = start(cx, Store::open_in_memory().unwrap());
+    let (first, view) = open(cx);
+    open_browser_settings(cx, first, &view);
+    let (second, other) = open(cx);
+    open_browser_settings(cx, second, &other);
+    click(cx, second, "download-subfolder");
+    ui(cx, second, |window, cx| {
+        window.click("download-pattern", cx);
+        window.press(key("ctrl-a", "cmd-a"), cx);
+        window.input("yyyy/mm", cx);
+    });
+    for expected in [None, Some("yyyy/mm")] {
+        click(cx, first, "download-subfolder");
+        assert_eq!(rules(cx).subfolder.as_deref(), expected);
+    }
+}
