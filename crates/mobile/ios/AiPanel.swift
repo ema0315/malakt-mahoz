@@ -40,6 +40,7 @@ struct AiSetting: View {
 
 extension Mobile {
     func steps(_ served: Served) -> [(String, String)] {
+        if let told = told(served.own) { return told }
         let told = listed(served.own)?.efforts ?? []
         if !told.isEmpty { return efforts.filter { $0.0 == "default" || told.contains($0.0) } }
         return served.row.flag("effort") ? efforts : []

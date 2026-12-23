@@ -1,11 +1,5 @@
 import SwiftUI
 
-let allowances: [(String, String)] = [
-    ("tools", "タスクの読み取り"), ("expanded_read", "予定・記録・設定の読み取り"), ("propose", "変更"),
-    ("expanded_write", "設定・削除の変更"), ("gh", "GitHub"), ("style", "会話の装飾"), ("include", "bot の指示"), ("policy", "AI のルール"),
-]
-private let usual: Set<String> = ["tools", "expanded_read", "propose", "expanded_write", "gh", "include", "policy"]
-
 let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medium", "medium"), ("high", "high"), ("xhigh", "xhigh"), ("max", "max")]
 
 @MainActor final class Talk: ObservableObject {
@@ -45,7 +39,6 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
     var draft: String { Talk.draftKey(bot, form?.rows("history").isEmpty ?? true ? "" : id) }
     var history: [Record] { form?.rows("rows") ?? [] }
     var pending: Record? { form?.maybe("pending") }
-    var pcs: [Record] { form?.rows("pcs") ?? [] }
     var pc: String { form?.obj("values").text("pc") ?? "" }
 
     private static func kept(_ m: Mobile, _ name: String) -> Record { (m.prefs.string(forKey: name).flatMap { try? parsed($0) }) ?? [:] }
@@ -73,21 +66,6 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
 
     func ready() async throws {
         if form == nil && !running { try await read() }
-    }
-
-    @Published private(set) var once: Record?
-    var limited: Bool { once != nil || allowances.contains { allowed($0.0) != usual.contains($0.0) } }
-
-    func once(_ on: Bool) { once = on ? pick.obj("allow") : nil }
-
-    func allow(_ name: String, _ on: Bool) {
-        let next = (once ?? pick.obj("allow")).with([name: on])
-        if once != nil { once = next } else { choose(["allow": next]) }
-    }
-
-    func allowed(_ name: String) -> Bool {
-        let set = once ?? pick.obj("allow")
-        return set.has(name) ? set.flag(name) : usual.contains(name)
     }
 
     var seat: Seat { Seat(m: m, talk: self) }
@@ -130,6 +108,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
         id = next.selfID
         form = next
         if !running { pick = picked() }
+        m.askMind(m.mindKey(bot, id))
     }
 
     func run(_ routine: String, _ workspace: String) {
@@ -179,7 +158,6 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
                 watcher?.cancel()
                 m.remote.ease()
                 if !Task.isCancelled {
-                    if done && pending == nil { once = nil }
                     steps = []
                     asks = nil
                     sent = ""
@@ -195,7 +173,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
                     let served = served()
                     guard let config = served.config else { throw Failure("\(served.name) の接続を設定してください") }
                     values.merge(fields(served, config)) { _, next in next }
-                    for (name, _) in allowances { values[name] = String(allowed(name)) }
+                    for name in ["tools", "expanded_read", "propose", "expanded_write", "gh", "include", "policy"] { values[name] = "true" }
                 }
                 values["message"] = sent
                 if m.mirrored || !pc.isEmpty {
@@ -238,13 +216,6 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
         m.run { [self] in _ = try await m.send(linked("decide", ["chat": id, "ask": ask, "answer": answer])) }
     }
 
-    func choosePc(_ pc: String) {
-        m.run { [self] in
-            _ = try await m.send(native("choose_pc", ["bot": bot, "id": pc]))
-            for talk in m.talks.values where talk.bot == bot { talk.load() }
-        }
-    }
-
     func fields(_ served: Served, _ config: Connection) -> [String: String] {
         var made = ["endpoint": config.endpoint, "model": served.model, "token": config.plan ? "" : config.token, "effort": served.effort]
         made["provider"] = config.plan ? "chatgpt" : config.provider
@@ -278,7 +249,6 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
         job = Task {
             defer {
                 if !Task.isCancelled {
-                    if pending == nil { once = nil }
                     running = false
                 }
             }

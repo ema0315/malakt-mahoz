@@ -1,5 +1,7 @@
 package app.malakt.mobile
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -26,7 +28,56 @@ class Listed {
     var usage by mutableStateOf("")
 }
 
-fun Mobile.services() = base.rows("services")
+data class Mindset(val said: JSONObject = JSONObject(), val fault: String = "", val busy: Boolean = false, val turn: Int = 0) {
+    val known get() = said.length() > 0
+}
+
+private const val ON_PC = "pc:"
+
+@Composable
+fun KnowMind(m: Mobile, key: String) = LaunchedEffect(key, m.stamp) { m.askMind(key) }
+
+fun Mobile.mindKey(bot: String = "", chat: String = "") = "$bot/$chat"
+
+fun Mobile.askMind(key: String, vararg entries: Pair<String, Any?>) {
+    if (!mirrored) return
+    val asked = entries.toMap()
+    val ask = native("mind", *entries).with("bot" to key.substringBefore('/'), "chat" to key.substringAfter('/'))
+    val lists = "models" in asked
+    val chooses = !lists && asked.isNotEmpty()
+    val now = minds[key] ?: Mindset()
+    if (lists && now.busy) return
+    val turn = if (chooses) now.turn + 1 else now.turn
+    minds[key] = now.copy(busy = lists, turn = turn)
+    val target = profile
+    scope.launch {
+        val said = try { if (lists) hear(ask) else send(ask, target) }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) {
+            val mind = minds[key]?.takeIf { target == profile && it.turn == turn } ?: return@launch
+            minds[key] = mind.copy(busy = !lists && mind.busy, fault = if (chooses) mind.fault else failure.message.orEmpty())
+            if (chooses) fail(failure.message.orEmpty())
+            return@launch
+        }
+        val mind = minds[key]?.takeIf { target == profile && it.turn == turn } ?: return@launch
+        minds[key] = mind.copy(said = said, fault = said.text("fault"), busy = !lists && mind.busy)
+        if (chooses && "service" in asked) askMind(key, "models" to true)
+    }
+}
+
+private fun Mobile.mind(config: Connection): Mindset? =
+    if (config.endpoint.startsWith(ON_PC)) minds[config.endpoint.removePrefix(ON_PC)] ?: Mindset() else null
+
+private fun Mobile.servedByPc(key: String): Served {
+    val mind = minds[key] ?: Mindset()
+    val row = if (mind.known) mind.said.obj("service") else json("id" to "", "kind" to "pc", "name" to if (mind.fault.isEmpty()) "読み込み中" else "読めません")
+    val model = mind.said.text("model")
+    return Served(row, Connection(ON_PC + key, model, provider = row.text("id")), mind.known, model, mind.said.text("effort"))
+}
+
+fun Mobile.told(config: Connection): List<Pair<String, String>>? = mind(config)?.said?.rows("efforts")?.map { it.text("id") to it.text("name") }
+
+fun Mobile.services() = if (mirrored) minds.values.firstOrNull { it.known }?.said?.rows("services").orEmpty() else base.rows("services")
 
 fun Mobile.connection(row: JSONObject): Connection {
     val id = row.text("id")
@@ -37,6 +88,7 @@ fun Mobile.called(row: JSONObject): String = (if (row.text("kind") == "custom") 
 
 fun Mobile.depths(served: Served): List<Pair<String, String>> {
     val config = served.config ?: return emptyList()
+    told(config)?.let { return it }
     val told = listed(config)?.efforts.orEmpty()
     return if (told.isNotEmpty()) efforts.filter { it.first == "default" || it.first in told } else if (served.row.optBoolean("effort")) efforts else emptyList()
 }
@@ -52,20 +104,34 @@ fun Mobile.ready(row: JSONObject, config: Connection): Boolean = runCatching {
 
 private fun Mobile.listKey(config: Connection) = "$profile.${config.selection(services())}.${config.endpoint}"
 
-fun Mobile.listed(config: Connection): Listed? = lists[listKey(config)]
+fun Mobile.listed(config: Connection): Listed? {
+    val mind = mind(config) ?: return lists[listKey(config)]
+    return Listed().apply {
+        rows = mind.said.rows("models")
+        efforts = mind.said.rows("efforts").map { it.text("id") }
+        busy = mind.busy
+        fault = mind.fault
+    }
+}
 
 fun Mobile.models(config: Connection): List<JSONObject> {
     val row = services().firstOrNull { it.text("id") == config.selection(services()) }
     return listed(config)?.rows.orEmpty().ifEmpty { row?.rows("models").orEmpty() }
 }
 
-fun Mobile.modelName(config: Connection, model: String): String = when (model) {
-    "" -> "未選択"
-    "default" -> listed(config)?.current?.takeIf { it.isNotEmpty() && it != "default" } ?: "標準のモデル"
-    else -> models(config).firstOrNull { it.text("id") == model }?.text("name") ?: model
+fun Mobile.modelName(config: Connection, model: String): String {
+    val mind = mind(config)
+    if (mind != null && !mind.known) return if (mind.fault.isEmpty()) "読み込み中" else "読めません"
+    if (mind != null && mind.said.text("model") == model) return mind.said.text("modelName")
+    return when (model) {
+        "" -> "未選択"
+        "default" -> listed(config)?.current?.takeIf { it.isNotEmpty() && it != "default" } ?: "標準のモデル"
+        else -> models(config).firstOrNull { it.text("id") == model }?.text("name") ?: model
+    }
 }
 
 fun Mobile.listModels(config: Connection, again: Boolean = false) {
+    if (mind(config) != null) return askMind(config.endpoint.removePrefix(ON_PC), "models" to true, "again" to again)
     val id = config.selection(services())
     val row = services().firstOrNull { it.text("id") == id } ?: return
     val open = when (row.text("kind")) {
@@ -145,8 +211,11 @@ fun Mobile.ownChoices() = JSONObject().also { own ->
     }
 }
 
-class Seat(private val m: Mobile, private val talk: Talk? = null, private val kept: String = "") {
+class Seat(private val m: Mobile, private val talk: Talk? = null, private val kept: String = "", private val mind: String? = null) {
+    private val place get() = mind ?: talk?.let { m.mindKey(it.bot, it.id) } ?: m.mindKey()
+
     fun served(): Served {
+        if (m.mirrored) return m.servedByPc(place)
         val services = m.services()
         val saved = runCatching { m.connections.read(m.profile) }.getOrNull()
         val chosen = talk?.pick?.text("service").orEmpty()
@@ -162,6 +231,7 @@ class Seat(private val m: Mobile, private val talk: Talk? = null, private val ke
     }
 
     fun service(id: String) {
+        if (m.mirrored) return m.askMind(place, "service" to id)
         val row = m.services().firstOrNull { it.text("id") == id } ?: return
         if (talk != null) talk.choose("service" to id, "model" to null, "effort" to null)
         else {
@@ -172,12 +242,14 @@ class Seat(private val m: Mobile, private val talk: Talk? = null, private val ke
     }
 
     fun model(id: String) {
+        if (m.mirrored) return m.askMind(place, "model" to id)
         val served = served()
         if (talk != null) talk.choose("model" to id)
         if (talk == null || served.own.model.isEmpty()) m.keep(served.row, served.own.copy(model = id))
     }
 
     fun effort(id: String) {
+        if (m.mirrored) return m.askMind(place, "effort" to id)
         if (talk != null) talk.choose("effort" to id)
         else m.act("put", "kind" to "settings", "id" to "", "key" to "AiEffort", "value" to id.takeUnless { it == "default" }.orEmpty())
     }

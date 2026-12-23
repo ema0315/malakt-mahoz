@@ -350,15 +350,6 @@ struct ShortcutCommand {
         if let kept { index = kept } else { add(Far(m, pc, terminal, name: name)) }
     }
 
-    func hand(_ line: String, _ text: String) {
-        if !(pane is Console) {
-            if let kept = panes.firstIndex(where: { $0 is Console }) { index = kept } else { add(Console()) }
-        }
-        guard let console = pane as? Console else { return }
-        console.given = text
-        console.fill(line)
-    }
-
     func stopPrograms() {
         for case let pane as Console in panes { pane.program?.stopped = true }
     }
@@ -502,10 +493,7 @@ private struct Consoles: View {
 
 extension Mobile {
     func commands(_ fill: @escaping (String) -> Void) -> [Choice] {
-        let jobs = base.obj("jobs")
         var made: [Choice] = []
-        if !jobs.text("shell").isEmpty { made.append(Choice("AI のコマンド", "sparkles") { fill(jobs.text("shell")) }) }
-        if !jobs.text("usage").isEmpty { made.append(Choice("使用量のコマンド", "gauge") { fill(jobs.text("usage")) }) }
         made.append(Choice("対話実行", "terminal") { [self] in programs("対話実行") { fill("tui \($0.selfID) ") } })
         made.append(Choice("外部コマンド", "package") { [self] in programs("外部コマンド") { fill("run \($0.selfID) ") } })
         return made

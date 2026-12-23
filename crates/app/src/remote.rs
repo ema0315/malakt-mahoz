@@ -1,3 +1,4 @@
+mod mind;
 mod near;
 mod screen;
 mod switches;
@@ -1053,6 +1054,7 @@ impl Remote {
                 line.answer(&ask, answer);
             }
             _ if serve::takes(what) => self.at_desk(line, ask, cx),
+            "mind" if self.edits(&line) || !mind::chooses(&ask) => self.mind(line, ask, cx),
             _ if !self.edits(&line) => line.answer(&ask, Err(VIEW_ONLY.into())),
             "check" => {
                 let answer = switches::check(cx);

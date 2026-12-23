@@ -77,6 +77,7 @@ private fun ColumnScope.SettingsFrame(m: Mobile, section: String, about: String,
     val all = view(m, screen("settings", "q" to "")) ?: return
     val shown = view(m, screen("settings", "q" to find.trim())) ?: return
     val seat = remember { Seat(m) }
+    KnowMind(m, m.mindKey())
     val scroll = rememberLazyListState()
     val caught = view(m, screen("caught"))?.rows("rows").orEmpty().isNotEmpty()
     val pages = m.pagesOf(shown, seat, caught)
@@ -140,11 +141,10 @@ private fun Mobile.fits(row: JSONObject, served: Served, caught: Boolean): Boole
         "key" -> kind in setOf("api", "custom", "local")
         "agent" -> kind in agents
         "effort" -> served.row.optBoolean("effort") || listed(served.own)?.efforts.orEmpty().isNotEmpty()
-        "coordinator" -> kind !in agents
+        "coordinator" -> !mirrored && kind !in agents
         in apple -> false
         else -> when (row.text("id")) {
             "AutoLock", "LockedNotices" -> lockEnabled
-            "AiUsageShell" -> kind == "plan"
             "BootAlerts" -> hasAlerts
             "Resident" -> prefs.getBoolean("background.$profile", false)
             else -> true
@@ -351,6 +351,7 @@ private fun Control(m: Mobile, seat: Seat, row: JSONObject, about: String, close
         "color" -> Kept(reset) { ColorWell(row.text("shown"), row.rows("choices").map { it.text("name") }, row.text("name"), "color:$id") { m.put(row, it) } }
         "text" -> Kept(reset) { TextSetting(m, row, Modifier.weight(1f, false)) }
         "area" -> AreaSetting(m, row)
+        "shell" -> Kept(reset) { ShellSetting(m, row, Modifier.weight(1f, false).widthIn(max = CONTROL)) }
         "app_icon" -> Kept(reset) {
             Opener(row.text("text"), "", "app-icon", Modifier.weight(1f, false).widthIn(max = CONTROL), { AppFace(value, row.text("tint")) }) { m.pickAppIcon(row) }
         }

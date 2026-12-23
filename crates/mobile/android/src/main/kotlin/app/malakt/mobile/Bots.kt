@@ -97,7 +97,7 @@ private fun BotBody(m: Mobile, id: String) {
             Shades(m, bot.grid("shadows"))
         }
         Titled("吹き出し") { for (side in bot.rows("bubbles")) Balloons(m, side) }
-        Titled("AI") { Mind(m, m.talk(id), bot.text("model"), bot.optJSONObject("agent")) }
+        Titled("AI") { Mind(m, m.talk(id), bot.text("model"), bot.optJSONObject("agent").takeUnless { m.mirrored }) }
         Titled("毎日の声かけ") {
             val row = bot.obj("checkIn")
             Central(row.text("text"), tag = "bot-check-in", tip = "${row.text("name")}: ${row.text("text")}") { m.setMenu(it, row.rows("menu")) {} }
@@ -237,12 +237,13 @@ private fun Balloon(row: JSONObject, me: Boolean) {
 
 @Composable
 private fun Mind(m: Mobile, talk: Talk, kept: String, agent: JSONObject?) {
-    val seat = Seat(m, talk, kept)
+    val seat = Seat(m, talk, kept, m.mindKey(talk.bot))
     val served = seat.served()
     val list = m.listed(served.own)
     val rows = m.steps(served)
     val agentic = served.kind in agents
-    LaunchedEffect(served.id) { m.listModels(served.own) }
+    LaunchedEffect(served.id) { if (!m.mirrored) m.listModels(served.own) }
+    KnowMind(m, m.mindKey(talk.bot))
     Stack(Modifier.fillMaxWidth(), s(1)) {
         Wrap {
             Plain(served.name, tag = "bot-service", tip = "サービス: ${served.name}", more = true) { at ->
@@ -264,9 +265,9 @@ private fun Mind(m: Mobile, talk: Talk, kept: String, agent: JSONObject?) {
             if (rows.isNotEmpty()) Plain(rows.firstOrNull { it.first == served.effort }?.second ?: "標準", tag = "bot-effort", tip = "考える深さ", more = true) { at ->
                 m.layers.menu(at, rows.map { (id, label) -> Choice(label, checked = id == served.effort) { seat.effort(id) } })
             }
-            if (agentic) Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.S, tip = "モデル一覧を更新", tag = "bot-models", busy = list?.busy == true) { m.listModels(served.own, true) }
+            if (agentic || m.mirrored) Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.S, tip = "モデル一覧を更新", tag = "bot-models", busy = list?.busy == true) { m.listModels(served.own, true) }
         }
-        if (agentic && !list?.fault.isNullOrEmpty()) Txt(list!!.fault, size = Size.XS, color = C.danger)
+        if ((agentic || m.mirrored) && !list?.fault.isNullOrEmpty()) Txt(list!!.fault, size = Size.XS, color = C.danger)
         if (agent != null) Box(Modifier.padding(top = s(1))) { AutoField(m, agent, "bot-agent") }
     }
 }

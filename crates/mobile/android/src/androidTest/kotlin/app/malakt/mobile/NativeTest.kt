@@ -45,6 +45,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.ExternalResource
@@ -70,6 +71,15 @@ open class NativeTest {
     private val ui = createAndroidComposeRule<Main>()
     @get:Rule val rules: RuleChain = RuleChain.outerRule(fresh).around(ui)
     private val m get() = ui.activity.client
+
+    private var asked = 0
+
+    @Before fun answerForTheOwner() = ui.runOnUiThread {
+        ui.activity.owner = {
+            asked += 1
+            true
+        }
+    }
 
     private fun awaitWindowFocus() = ui.waitUntil(WAIT) {
         ui.runOnUiThread { ui.activity.hasWindowFocus() }
@@ -579,7 +589,7 @@ open class NativeTest {
             authentication = mine to true
             verified(true)
         }
-        on { background() }
+        on { lock() }
         ui.onNodeWithTag("unlock").assertIsDisplayed()
         ui.onNode(hasText(CAT)).assertDoesNotExist()
         ui.onNodeWithTag("app-mark", true).assertExists()
@@ -881,32 +891,19 @@ open class NativeTest {
         ui.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)).assertExists()
     }
 
-    @Test fun permissionsForTheNextMessageEndWithIt() {
+    @Test fun onlyTheServiceTheModelAndTheEffortAreBelowTheMessage() {
         val (program, _) = answering("k7d3xn", "acp.b64")
         val bot = m.base.text("mainBotId")
         on { openChat(bot) }
-        ui.onNodeWithTag("allowed", true).assertDoesNotExist()
-        tap("allow")
-        tap("allow-once")
-        tap("allow:gh")
-        on { layers.clear() }
-        ui.onNodeWithTag("allowed", true).assertExists()
-        ui.onNode(hasText("次の送信だけ", substring = true) and !hasText("GitHub", substring = true), true).assertExists()
-        assertFalse(m.talk(bot).allowed("gh"))
-        capture("allowed")
+        ui.onNodeWithTag("service").assertIsDisplayed()
+        ui.onNodeWithTag("model").assertIsDisplayed()
+        ui.onNodeWithTag("allow").assertDoesNotExist()
+        ui.onNodeWithTag("pc").assertDoesNotExist()
         say(bot, NAMELESS)
-        assertTrue(m.talk(bot).allowed("gh"))
-        ui.onNodeWithTag("allowed", true).assertDoesNotExist()
-        tap("allow")
-        tap("allow:gh")
-        on { layers.clear() }
-        say(bot, NAMELESS)
-        assertFalse(m.talk(bot).allowed("gh"))
-        ui.onNodeWithTag("allowed", true).assertExists()
         ask(native("program", "command" to "remove", "name" to "k7d3xn", "path" to program.text("hash")))
     }
 
-    @Test fun aChatHandsItsTextToACommandAndShowsPartsToSelect() {
+    @Test fun aChatShowsPartsToSelect() {
         val (program, local) = answering("c5m9tb", "acp.b64")
         val bot = m.base.text("mainBotId")
         on { openChat(bot) }
@@ -922,14 +919,6 @@ open class NativeTest {
         ui.onNode(hasText(CAT) and hasAnyAncestor(hasTestTag("selectable")), true).assertIsDisplayed()
         capture("select")
         on { layers.clear() }
-        change("put", "kind" to "settings", "id" to "", "key" to "AiShell", "value" to "help")
-        type("message", CAT)
-        tap("chat-menu")
-        tap("menu:入力をコマンドに渡す")
-        tap("menu:AI のコマンド")
-        assertEquals("terminal", m.window.place.kind)
-        assertEquals(listOf("help", CAT), m.window.terminal.console.let { listOf(it.input.text, it.given) })
-        capture("handed")
         ask(native("program", "command" to "remove", "name" to "c5m9tb", "path" to program.text("hash")))
     }
 
@@ -1213,7 +1202,7 @@ open class NativeTest {
         }
         assertTrue(m.lockEnabled)
         ui.onAllNodesWithText(CAT).onFirst().assertExists()
-        on { background() }
+        on { lock() }
         ui.onNodeWithTag("unlock").assertIsDisplayed()
         ui.onNodeWithText(CAT).assertDoesNotExist()
         on {
@@ -1236,6 +1225,66 @@ open class NativeTest {
         }
         assertFalse(m.lockEnabled)
         ui.onNodeWithTag("unlock").assertDoesNotExist()
+    }
+
+    @Test fun theLockWaitsForItsMinutesAndOpensForTheOwnerByItself() {
+        write(CAT)
+        var now = 0L
+        on {
+            clock = { now }
+            authentication = mine to true
+            verified(true)
+        }
+        change("put", "kind" to "settings", "id" to "", "key" to "AutoLock", "value" to "5")
+        on { refresh() }
+        until { m.base.text("autoLock") == "5" }
+        on {
+            resetTimer()
+            background()
+        }
+        now = 299_000
+        on { resumed() }
+        assertFalse(m.locked)
+        on { background() }
+        now = 300_000
+        on { resumed() }
+        assertTrue(m.locked)
+        until { asked == 1 }
+        on { verified(false) }
+        ui.onNodeWithTag("unlock").assertIsDisplayed()
+        assertEquals(1, asked)
+        on { background() }
+        until { asked == 2 }
+        on { resumed() }
+        on { verified(true) }
+        ui.onNodeWithTag("unlock").assertDoesNotExist()
+        on { lock() }
+        ui.onNodeWithTag("unlock").assertIsDisplayed()
+        assertEquals(2, asked)
+        unlock()
+    }
+
+    @Test fun oneUnlockOpensEveryProfile() {
+        on { addProfile() }
+        val other = m.profile
+        locks(true)
+        on { selectProfile(mine) }
+        until { m.profile == mine }
+        locks(true)
+        on { selectProfile(other) }
+        until { m.profile == other }
+        assertTrue(m.lockEnabled && !m.locked)
+        assertEquals(0, asked)
+        on { lock() }
+        on { selectProfile(mine) }
+        until { m.profile == mine && asked == 1 }
+        assertTrue(m.locked)
+        on { verified(true) }
+        assertFalse(m.locked)
+        on { selectProfile(other) }
+        until { m.profile == other }
+        assertFalse(m.locked)
+        assertEquals(1, asked)
     }
 
     @Test fun dueTasksHaveAlarmsWhileTheyAreOn() {
@@ -1401,8 +1450,8 @@ open class NativeTest {
     private fun addPc() {
         joinPc()
         on { selectProfile(mine) }
-        until { m.profile == mine && m.locked }
-        unlock()
+        until { m.profile == mine && !m.locked }
+        ready()
         open("Remote", "pcs")
         await("pc-state")
         until { ui.onAllNodesWithTag("pc-state", true).fetchSemanticsNodes().any { "接続中" in it.config[SemanticsProperties.Text].joinToString() } }
@@ -1410,6 +1459,26 @@ open class NativeTest {
         assertFalse(prefs.all.values.any { m.connections.linkKey in it.toString() })
         on { layers.hush() }
     }
+
+    @Test fun theModelOfThePcIsShownAndChosenOnThePhone() {
+        joinPc()
+        val bot = m.base.text("mainBotId")
+        on { openChat(bot) }
+        until { ui.onAllNodesWithText("n3v8qd").fetchSemanticsNodes().isNotEmpty() }
+        capture("mirror-bot")
+        tap("model")
+        tap("model:w5t2kr")
+        until { ui.onAllNodesWithText("w5t2kr").fetchSemanticsNodes().isNotEmpty() }
+        on { settings("AiModel") }
+        await("service")
+        await("model")
+        tap("effort:high")
+        until { minds() == "high" }
+        capture("mirror-ai")
+        on { layers.clear() }
+    }
+
+    private fun minds() = m.minds[m.mindKey()]?.said?.text("effort")
 
     @Test fun aProfileOfThePcOpensOnThePhone() {
         write("k92cvb")
@@ -1467,10 +1536,9 @@ open class NativeTest {
         on { selectProfile("data") }
         until { m.profile == "data" }
         on { selectProfile(key) }
-        until { m.profile == key && m.locked }
+        until { m.profile == key && !m.locked && shown("pc-needs-lock") }
         ui.onNodeWithText(CAT).assertDoesNotExist()
         stage("on")
-        unlock()
         until { m.edits && !shown("pc-needs-lock") }
         on { window.go(Place("list", "all")) }
         await("fab")
@@ -1627,7 +1695,8 @@ open class NativeTest {
             openChat(bot)
         }
         val talk = m.talk(bot)
-        assertEquals("t4hz9wqm", talk.pcs.single().text("name"))
+        val pc = m.remote.pcs.single().text("id")
+        until { talk.pc == pc }
         type("message", NAMELESS)
         tap("送信")
         await("pc-ask")
@@ -1668,11 +1737,15 @@ open class NativeTest {
         tap("停止")
         until { !talk.running }
         assertTrue(talk.history.any { it.text("kind") == "tools" })
-        tap("pc")
-        tap("menu:使わない")
-        until { talk.pc.isEmpty() }
-        on { talk.choosePc(talk.pcs.single().text("id")) }
-        until { talk.pc.isNotEmpty() }
+        on { settings("AiBehavior") }
+        for ((tag, text, used) in listOf(Triple("shell:off", "使わない", ""), Triple("shell:$pc:sh", "t4hz9wqm · sh", pc), Triple("shell:auto", "自動", pc))) {
+            tap("menu:AiShell")
+            await(tag)
+            if (tag == "shell:$pc:sh") capture("ai-shell")
+            tap(tag)
+            until { ui.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() && talk.pc == used }
+        }
+        on { layers.clear() }
         on {
             connections.choose(mine, services(), null)
             talk.send(CAT)

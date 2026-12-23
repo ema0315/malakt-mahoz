@@ -8790,6 +8790,10 @@ impl Session {
         self.catalog_fresh = self.listed_fresh;
     }
 
+    pub fn models_loading(&self) -> bool {
+        self.models_busy() || self.models_fetching.is_some() || self.local_searching
+    }
+
     pub fn models_busy(&self) -> bool {
         self.agent_target()
             .is_some_and(|target| self.agents_news.busy(&target))

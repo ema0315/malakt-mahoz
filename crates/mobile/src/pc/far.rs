@@ -439,7 +439,7 @@ fn at_home(path: &Path, input: &str) -> Result<Value> {
 fn on_phone(path: &Path, mut base: Value) -> Result<Value> {
     let store = Store::open(path.with_file_name(HOME))?;
     let own = native::base(&store)?;
-    base["autoLock"] = own["autoLock"].clone();
+    base["autoLock"] = json!(malakt_core::lock::phone_auto_after(&store)?);
     let theirs = std::mem::replace(&mut base["jobs"], own["jobs"].clone());
     for name in ["auto", "watch", "interval"] {
         base["jobs"][name] = theirs[name].clone();
@@ -577,6 +577,7 @@ fn pass(path: &Path, far: Far, mut ask: Value, input: &str) -> Result<Value> {
             }
         }
         "ask" => return say(path, far, &ask),
+        "mind" => return mind(path, far, ask),
         "stop" => return tell(&far, json!({"do": "stop_chat", "chat": ask["id"]})),
         _ => {}
     }
@@ -626,6 +627,18 @@ fn command(far: Far, ask: &Value) -> Result<Value> {
         }
         _ => bail!(NOT_HERE),
     }
+}
+
+fn mind(path: &Path, far: Far, mut ask: Value) -> Result<Value> {
+    let far = follow(path, far)?;
+    let live = live(&far).context(AWAY)?;
+    ensure!(live.link().open(), AWAY);
+    let chooses = ["service", "model", "effort"]
+        .iter()
+        .any(|key| ask[*key].is_string());
+    ensure!(!chooses || far.edit, VIEW_ONLY);
+    ask["do"] = json!("mind");
+    live.long(ask, LONG)
 }
 
 fn tell(far: &Far, ask: Value) -> Result<Value> {

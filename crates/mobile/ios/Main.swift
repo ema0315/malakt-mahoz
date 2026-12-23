@@ -40,7 +40,6 @@ final class WorkScreen: UIWindow {
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
     private let m = Mobile()
-    private let shield = UIView()
     private var pulse: Task<Void, Never>?
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
@@ -58,7 +57,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func sceneDidBecomeActive(_ scene: UIScene) {
         BackgroundWork.cancel()
-        shield.removeFromSuperview()
         m.resumed()
         pulse?.cancel()
         pulse = Task { [m] in
@@ -73,12 +71,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func sceneWillResignActive(_ scene: UIScene) {
         pulse?.cancel()
-        guard let window else { return }
-        shield.backgroundColor = Look.ready ? UIColor(C.background) : .systemBackground
-        shield.frame = window.bounds
-        shield.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        window.addSubview(shield)
     }
+
+    func sceneWillEnterForeground(_ scene: UIScene) { m.lockIfIdle() }
 
     func sceneDidEnterBackground(_ scene: UIScene) {
         m.background()

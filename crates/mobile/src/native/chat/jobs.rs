@@ -59,8 +59,7 @@ pub(in crate::native) fn jobs(s: &Store) -> malakt_core::Result<Value> {
         "links":yes("ai.browser_links")?,"slack":yes("ai.slack_browser")?,
         "ask":s.setting("mobile.download.ask")?.as_deref()!=Some("0"),
         "folder":dated(s)?,
-        "watch":watched,"interval":interval,"shell":s.setting("mobile.ai.shell")?,
-        "usage":s.setting("mobile.ai.usage_shell")?,"refresh":yes("mobile.update")?,
+         "watch":watched,"interval":interval,"refresh":yes("mobile.update")?,
         "version":env!("CARGO_PKG_VERSION"),
         "releases":format!("{}/releases",env!("CARGO_PKG_REPOSITORY"))}),
     )
@@ -269,8 +268,10 @@ fn daily(
 }
 
 fn routine_values(draft: &Value, v: &mut Values, prompt: String) {
-    let pc = draft["values"]["pc"].as_str().unwrap_or_default();
-    v.insert("pc".into(), pc.into());
+    for key in ["pc", "pcShell"] {
+        let kept = draft["values"][key].as_str().unwrap_or_default();
+        v.insert(key.into(), kept.into());
+    }
     v.insert("message".into(), prompt);
     v.insert("include".into(), "true".into());
     v.insert("policy".into(), "true".into());
@@ -636,9 +637,11 @@ mod tests {
     #[test]
     fn a_routine_runs_on_the_pc_of_its_bot() {
         let mut v = Values::from([("pcSecret".into(), "k3vn8rtc".into())]);
-        let draft = json!({"values": {"pc": "q7xk2mvp", "message": "h3nd8wzr"}});
+        let draft =
+            json!({"values": {"pc": "q7xk2mvp", "pcShell": "w8r3kd", "message": "h3nd8wzr"}});
         routine_values(&draft, &mut v, "吾輩は猫である。".into());
         assert_eq!(v["pc"], "q7xk2mvp");
+        assert_eq!(v["pcShell"], "w8r3kd");
         assert_eq!(v["pcSecret"], "k3vn8rtc");
         assert_eq!(v["message"], "吾輩は猫である。");
         assert_eq!(

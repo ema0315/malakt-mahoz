@@ -42,6 +42,14 @@ fn step(item: &Item) -> Option<Value> {
 }
 
 impl Talking {
+    pub(super) fn at(&self, chat: &str) -> bool {
+        self.chat == chat
+    }
+
+    pub(super) fn session(&self) -> Entity<Session> {
+        self.session.clone()
+    }
+
     fn shown(&mut self, cx: &App) -> Value {
         let session = self.session.read(cx);
         let asked = session.pending.as_ref().map(|p| p.text.to_string());

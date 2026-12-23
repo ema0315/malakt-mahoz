@@ -43,6 +43,8 @@ struct View {
     top: Option<usize>,
 }
 
+const MODELS: [&str; 2] = ["n3v8qd", "w5t2kr"];
+
 #[derive(Default)]
 struct Room {
     known: Vec<Key>,
@@ -52,6 +54,8 @@ struct Room {
     tabs: BTreeMap<u64, Tab>,
     views: BTreeMap<u64, View>,
     next: u64,
+    deep: bool,
+    model: usize,
 }
 
 #[derive(Default)]
@@ -277,11 +281,34 @@ impl Room {
         }
     }
 
+    fn mind(&self) -> Value {
+        let models = MODELS.map(|id| json!({"id": id, "name": id, "group": ""}));
+        let efforts = ["low", "high"].map(|id| json!({"id": id, "name": id}));
+        let service = json!({"id": "claude", "name": "Claude Code", "short": "Claude",
+            "group": "ACP", "badge": "", "kind": "pc"});
+        json!({
+            "service": service, "services": [service],
+            "model": MODELS[self.model], "modelName": MODELS[self.model],
+            "models": models,
+            "effort": if self.deep { "high" } else { "low" },
+            "efforts": efforts,
+        })
+    }
+
     fn ask(&mut self, line: &Line, ask: &Value) -> Result<Value, String> {
         let what = ask["do"].as_str().unwrap_or_default();
         let count = |key: &str| ask[key].as_u64().unwrap_or_default() as usize;
         if what == "tool" {
             return Ok(json!({"code": 0, "output": ask["args"]["command"]}));
+        }
+        if what == "mind" {
+            if let Some(model) = ask["model"].as_str() {
+                self.model = MODELS.iter().position(|id| *id == model).unwrap_or(0);
+            }
+            if let Some(effort) = ask["effort"].as_str() {
+                self.deep = effort == "high";
+            }
+            return Ok(self.mind());
         }
         if what == "open" {
             self.next += 1;

@@ -16,7 +16,7 @@ pub(super) fn row(id: &str) -> Option<Whose> {
         | "Pomodoro" | "Timer" | "Download0" | "Download1" | "Download2" | "BrowserData"
         | "Import" | "AiShell" | "AiAccount" | "Reminders" | "BootAlerts" | "Calendar"
         | "RemindersApp" | "LockOn" | "AutoLock" | "LockNow" | "LockedNotices" | "Keys"
-        | "Background" | "Resident" => Whose::Phone,
+        | "Background" | "Resident" | "AiService" | "AiModel" | "AiEffort" => Whose::Phone,
         "Export" | "TaskStatus" | "TaskPriority" | "TaskAssignee" | "TaskDue" | "TaskWorkspace"
         | "TaskRemember" | "TaskAllDone" | "DueFormat" | "TimeBasis" | "StatsPeriod"
         | "StatsWeek" | "WorkspaceFirst" | "WorkspaceAiIcon" | "WorkspaceSettings" | "AiBots"
@@ -27,8 +27,9 @@ pub(super) fn row(id: &str) -> Option<Whose> {
         | "DoneRoles" | "DonePeople" | "DoneWorkspaces" | "People" | "McpKeys" | "McpKeyless" => {
             Whose::Pc
         }
-        "AiService" | "AiCustom" | "AiServer" | "AiChatGpt" | "AiUsageShell" | "AiKey"
-        | "AiModel" | "AiEffort" | "AiAgentShell" | "AiCoordinator" => Whose::Nowhere,
+        "AiCustom" | "AiServer" | "AiChatGpt" | "AiKey" | "AiAgentShell" | "AiCoordinator" => {
+            Whose::Nowhere
+        }
         "Devices" | "CalDav" | "Pcs" | "McpHttp" | "Plugins" => Whose::Nowhere,
         _ => return None,
     })

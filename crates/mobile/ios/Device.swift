@@ -6,7 +6,7 @@ import UIKit
 import UniformTypeIdentifiers
 
 @MainActor enum Owner {
-    static func confirm(_ reason: String = "プロファイルのロック", _ fail: (String) -> Void) async -> Bool {
+    static func confirm(_ reason: String, _ fail: (String) -> Void) async -> Bool {
         let context = LAContext()
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else {
             fail("端末に画面ロックが設定されていません")

@@ -6,6 +6,7 @@ import WebKit
 @MainActor
 enum NavigationTest {
     static func run(window: UIWindow, m: Mobile) async {
+        m.owner = { _ in false }
         let hand = Hand(window, m)
         for (name, step) in hand.steps {
             hand.say("Step \(name)")
@@ -49,7 +50,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             ("pcs", pcs), ("pc-bot", pcBot),
             ("settings", settings), ("look", look), ("fonts", fonts), ("access", access), ("sync", sync), ("calendar", calendar),
             ("calendars", calendars), ("keys", keys), ("tabs", tabs), ("pulls", pulls), ("listed", listed), ("dark", dark),
-            ("lock", lock), ("form", form), ("bare", bare), ("jobs", jobs), ("profiles", profiles), ("accounts", accounts), ("tools", tools), ("tickets", tickets), ("background", background),
+            ("lock", lock), ("form", form), ("leaving", leaving), ("bare", bare), ("jobs", jobs), ("profiles", profiles), ("accounts", accounts), ("tools", tools), ("tickets", tickets), ("background", background),
         ]
     }
 
@@ -826,11 +827,8 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         let talk = m.talk(bot)
         let layers = talk.form?.obj("look").rows("layers") ?? []
         check(layers.map { $0.text("kind") } == ["fade", "sparkle"] && layers.last?.text("shape") == "backdrop/star", "background of the bot")
-        check(talk.allowed("propose") && !talk.allowed("style"), "usual permissions")
-        await tap("allow")
-        await tap("allow:expanded_write")
-        check(!talk.allowed("expanded_write") && !Talk(m, bot).allowed("expanded_write"), "changed permission")
-        await rest()
+        await seek("model")
+        check(!shows("allow") && !shows("pc"), "buttons below the message")
         await enter("message", second)
         await tap("送信")
         await wait("answer", 120) { !talk.running && talk.history.last?.text("text") == first }
@@ -912,15 +910,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             await tap("送信")
             await wait("answer", 120) { !talk.running && talk.history.last?.text("text") == first }
         }
-        let usual = talk.allowed("gh")
-        await tap("allow")
-        await tap("allow-once")
-        await tap("allow:gh")
-        await rest()
-        check(talk.limited && talk.once != nil && talk.allowed("gh") != usual, "permission of the next message")
-        await capture("allowed")
         await ask()
-        check(talk.once == nil && talk.allowed("gh") == usual, "permission after the message")
         let chat = talk.id
         talk.choose(["model": "xn3v7k"])
         check(m.ownChoices().map(bot)["model"] == "xn3v7k", "model for the jobs of the bot")
@@ -952,18 +942,6 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("menu:チャットに引用")
         await tap("menu:5bep7f")
         await wait("quoted in the chat that opens") { talk.id == other && typed("message")?.contains("引用（ターミナル）") == true }
-        try await put("settings", "", "AiShell", "help")
-        try await m.load()
-        await enter("message", first)
-        await tap("chat-menu")
-        await tap("menu:入力をコマンドに渡す")
-        await tap("menu:AI のコマンド")
-        let console = m.window.terminal.console
-        await wait("text handed to the command") { m.window.place == Place("terminal") && console.input == "help" && console.given == first }
-        m.drafts[talk.draft] = ""
-        console.given = ""
-        console.input = ""
-        m.window.go(Place("bot", bot))
         await tap("service")
         let groups = Dictionary(grouping: m.services()) { $0.text("group") }
         guard let group = groups.first(where: { entry in !entry.key.isEmpty && !entry.value.contains { m.called($0).contains(entry.key) } }) else { throw Failure("group") }
@@ -1027,8 +1005,19 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await capture("mirror-view")
         m.window.go(Place("bot", m.base.text("mainBotId")))
         await wait("bot without a message box") { field("message") == nil }
-        m.window.go(Place("list", "all"))
         _ = try await stage("edit")
+        await wait("model of the PC") { m.edits && button("model")?.accessibilityLabel?.contains("n3v8qd") == true }
+        await capture("mirror-bot")
+        await tap("model")
+        await tap("model:w5t2kr")
+        await wait("model chosen on the phone") { button("model")?.accessibilityLabel?.contains("w5t2kr") == true }
+        m.settings("AiModel")
+        await seek("service")
+        await tap("effort:high")
+        await wait("effort chosen on the phone") { m.minds[m.mindKey()]?.said.text("effort") == "high" }
+        await capture("mirror-ai")
+        await rest()
+        m.window.go(Place("list", "all"))
         await wait("edit again") { m.edits && button("fab") != nil }
         await wait("copy of the PC", 30) { ((try? await m.send(distant("info")))?.int("at") ?? 0) > before }
         _ = try await stage("off")
@@ -1046,9 +1035,8 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.selectProfile("data")
         await wait("another profile") { m.profile == "data" }
         m.selectProfile(far)
-        await wait("back while the PC has no lock") { m.profile == far && m.locked }
+        await wait("back while the PC has no lock") { m.profile == far && !m.locked && shows("pc-needs-lock") }
         _ = try await stage("on")
-        m.verified()
         await wait("lock of the PC again", 60) { !m.locked && m.edits }
         m.window.go(Place("list", "all"))
         await seek("fab")
@@ -1166,7 +1154,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         let own = m.base.text("mainBotId")
         m.openChat(own)
         let talk = m.talk(own)
-        await wait("PC of the bot") { talk.pcs.first?.selfID == talk.pc && !talk.pc.isEmpty }
+        await wait("PC of the bot") { talk.pc == m.remote.pcs.first?.selfID && !talk.pc.isEmpty }
         await enter("message", second)
         await tap("送信")
         await seek("pc-allow", 120)
@@ -1205,9 +1193,16 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("停止")
         await wait("stopped answer", 60) { !talk.running }
         check(talk.history.contains { $0.text("kind") == "tools" }, "commands of the answer")
-        await tap("pc")
-        await tap("menu:使わない")
-        await wait("bot without a PC") { talk.pc.isEmpty }
+        guard let pc = m.remote.pcs.first?.selfID else { throw Failure("PC") }
+        m.settings("AiBehavior")
+        for (tag, text, used) in [("shell:off", "使わない", ""), ("shell:\(pc):sh", "m2c7yd8r · sh", pc), ("shell:auto", "自動", pc), ("shell:off", "使わない", "")] {
+            await tap("menu:AiShell")
+            await tap(tag)
+            await wait("shell \(text)") { (try? await setting("AiShell").text("text")) == text }
+            await wait("PC of the bot with \(text)") { talk.pc == used }
+        }
+        await capture("ai-shell")
+        await rest()
         try m.connections.choose(key, m.services(), nil)
         talk.send(first)
         m.lock()
@@ -1559,7 +1554,25 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         return CGPoint(x: area.midX, y: area.maxY + 5)
     }
 
+    private func starred() async {
+        guard let chief = m.shell.rows("bots").first(where: { $0.flag("main") })?.selfID else { return flaw("main bot") }
+        m.window.go(Place("bot", chief))
+        await wait("bot page") { m.window.place == Place("bot", chief) }
+        await tap("新しいチャット")
+        await seek("bot-face")
+        await wait("whole star of the main bot") {
+            guard let face = button("bot-face") else { return false }
+            let at = face.convert(face.bounds, to: window)
+            return stride(from: 0.7, through: 0.95, by: 0.03).contains { part in
+                let ink = colour(CGPoint(x: at.maxX + at.width * 0.02, y: at.minY + at.height * part))
+                return ink.count == 3 && ink[0] > 200 && ink[2] < 110
+            }
+        }
+        await capture("main-bot")
+    }
+
     private func dark() async throws {
+        await starred()
         m.window.go(Place("list", space))
         await wait("icons in front of the glass") { inked("fab") && inked("設定") }
         if let menu = button("メニュー"), let end = button("設定") {
@@ -1625,6 +1638,47 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.verified()
         await wait("form after the lock") { !m.locked && typed("説明の雛形") == first }
         await rest()
+        m.verified(false)
+    }
+
+    private func leaving() async throws {
+        var (asked, now) = (0, 0.0)
+        let (owner, clock) = (m.owner, m.clock)
+        m.owner = { _ in
+            asked += 1
+            return true
+        }
+        m.clock = { now }
+        m.verified(true)
+        try await put("settings", "", "AutoLock", "5")
+        await wait("minutes until the lock") { m.base.text("autoLock") == "5" }
+        m.resetTimer()
+        m.background()
+        now = 299
+        m.lockIfIdle()
+        m.resumed()
+        check(!m.locked && asked == 0, "open after a short time in another app")
+        m.background()
+        now = 300
+        m.lockIfIdle()
+        check(m.locked, "locked after the minutes in another app")
+        m.resumed()
+        await wait("owner asked without a button") { !m.locked && asked == 1 }
+        m.lock()
+        m.resumed()
+        await pause(1)
+        check(m.locked && asked == 1, "locked by hand")
+        m.verified()
+        m.prefs.set(true, forKey: "lock.data")
+        m.selectProfile("data")
+        await wait("another profile without asking") { m.profile == "data" && m.lockEnabled && !m.locked && asked == 1 }
+        m.lock()
+        m.selectProfile(key)
+        await wait("owner asked for the chosen profile") { m.profile == key && !m.locked && asked == 2 }
+        m.prefs.removeObject(forKey: "lock.data")
+        (m.owner, m.clock) = (owner, clock)
+        try await put("settings", "", "AutoLock", "")
+        await wait("no minutes until the lock") { m.base.text("autoLock").isEmpty }
         m.verified(false)
     }
 

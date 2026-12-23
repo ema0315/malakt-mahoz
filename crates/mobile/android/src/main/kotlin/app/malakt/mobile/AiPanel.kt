@@ -50,6 +50,7 @@ fun AiSetting(m: Mobile, seat: Seat, row: JSONObject) {
 }
 
 fun Mobile.steps(served: Served): List<Pair<String, String>> {
+    told(served.own)?.let { return it }
     val told = listed(served.own)?.efforts.orEmpty()
     return if (told.isNotEmpty()) efforts.filter { it.first == "default" || it.first in told } else if (served.row.optBoolean("effort")) efforts else emptyList()
 }

@@ -1269,6 +1269,87 @@ fn a_message_from_the_phone_is_answered_by_the_bot_of_the_pc(cx: &mut TestAppCon
     assert!(shown.to_string().contains("名前はまだ無い"));
 }
 
+fn mind(bot: &str, chat: &str, more: Value) -> Value {
+    let mut ask = json!({"op": "native", "action": "mind", "bot": bot, "chat": chat});
+    for (key, value) in more.as_object().unwrap() {
+        ask[key] = value.clone();
+    }
+    ask
+}
+
+#[gpui_kit::test]
+fn the_phone_shows_and_chooses_the_model_of_a_bot_of_the_pc(cx: &mut TestAppContext) {
+    let _one = alone();
+    let used = Arc::new(Mutex::new(Vec::new()));
+    let log = used.clone();
+    let answers = move |body: &Value, on_text: &dyn Fn(&str)| {
+        log.lock().unwrap().push(body["model"].clone());
+        on_text("名前はまだ無い");
+        ended("名前はまだ無い")
+    };
+    let (_dir, bot) = start_answering(cx, Arc::new(answers));
+    turn_on(cx);
+    let phone = Synced::joined(cx);
+    let shown = phone.ask(cx, mind(&bot, "", json!({}))).unwrap();
+    assert_eq!(shown["service"]["id"], "claude");
+    assert_eq!(shown["service"]["kind"], "pc");
+    assert_ne!(shown["modelName"], "");
+    let services = shown["services"].as_array().unwrap();
+    assert!(services.iter().any(|row| row["id"] == "claude"));
+    let models = shown["models"].as_array().unwrap();
+    let other = models.iter().find(|row| row["id"] != shown["model"]);
+    let other = other.unwrap()["id"].clone();
+    let said = phone
+        .ask(cx, mind(&bot, "", json!({"model": other})))
+        .unwrap();
+    assert_eq!(said["model"], other);
+    let shown = phone.ask(cx, mind(&bot, "", json!({}))).unwrap();
+    assert_eq!(shown["model"], other);
+    let chat = malakt_core::new_id();
+    let ask = json!({"op": "native", "action": "ask",
+        "original": {"id": chat, "bot": bot}, "values": {"message": "吾輩は猫である"}});
+    phone.ask(cx, ask).unwrap();
+    assert_eq!(used.lock().unwrap().last(), Some(&other));
+    let shown = phone.ask(cx, mind(&bot, &chat, json!({}))).unwrap();
+    assert_eq!(shown["model"], other);
+}
+
+#[gpui_kit::test]
+fn a_phone_that_only_looks_sees_the_model_and_leaves_it(cx: &mut TestAppContext) {
+    let _one = alone();
+    let (_dir, bot, _) = start_with_bot(cx);
+    turn_on(cx);
+    let phone = Synced::joined(cx);
+    let id = phones(cx)[0].id.clone();
+    with(cx, |remote, cx| remote.can_edit(&id, false, cx));
+    phone.wait(cx, "閲覧のみになる", |info| info["can"] == false);
+    let before = phone.ask(cx, mind(&bot, "", json!({}))).unwrap();
+    let models = before["models"].as_array().unwrap();
+    let other = models.iter().find(|row| row["id"] != before["model"]);
+    let other = other.unwrap()["id"].clone();
+    assert!(phone
+        .ask(cx, mind(&bot, "", json!({"model": other})))
+        .is_err());
+    let after = phone.ask(cx, mind(&bot, "", json!({}))).unwrap();
+    assert_eq!(after["model"], before["model"]);
+}
+
+#[gpui_kit::test]
+fn reading_the_model_does_not_tell_the_phone_to_read_again(cx: &mut TestAppContext) {
+    let _one = alone();
+    let (_dir, bot, _) = start_with_bot(cx);
+    turn_on(cx);
+    let phone = Synced::joined(cx);
+    phone.ask(cx, mind(&bot, "", json!({}))).unwrap();
+    phone.copied(cx);
+    let before = phone.info()["changes"].clone();
+    for _ in 0..3 {
+        phone.ask(cx, mind(&bot, "", json!({}))).unwrap();
+        cx.run_until_parked();
+    }
+    assert_eq!(phone.info()["changes"], before);
+}
+
 fn tailscale() -> IpAddr {
     IpAddr::from([100, 101, 7, 4])
 }

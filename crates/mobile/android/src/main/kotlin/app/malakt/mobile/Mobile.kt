@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -77,6 +78,12 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
     var sensitive by mutableStateOf(false)
     var authentication: Pair<String, Boolean?>? = null
     var proven: (() -> Unit)? = null
+    var asks by mutableStateOf(shut.value)
+    var opened = false
+        private set
+    var clock: () -> Long = SystemClock::elapsedRealtime
+    private var used = 0L
+    private var shown = false
     private var timer: Job? = null
 
     var stamp by mutableIntStateOf(0)
@@ -112,6 +119,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
     val github = Github(this)
     val lists = mutableStateMapOf<String, Listed>()
     val unsaved = mutableStateMapOf<String, Connection>()
+    val minds = mutableStateMapOf<String, Mindset>()
     private var asked by mutableStateOf(prefs.getString("service.$profile", "")!!)
     var wanted
         get() = asked
@@ -148,9 +156,9 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
         if (mirrored) follow() else refresh()
     }
 
-    private fun follow() {
+    private fun follow(fresh: Boolean = true) {
         following?.cancel()
-        far = JSONObject()
+        if (fresh) far = JSONObject()
         if (!mirrored || locked || worker) return
         val target = profile
         following = scope.launch {
@@ -342,7 +350,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
     fun verified(ok: Boolean) {
         proven?.let { then ->
             proven = null
-            if (ok) then() else background()
+            if (ok && !locked) then()
             return
         }
         val request = authentication ?: return
@@ -359,10 +367,13 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
         if (mirrored && !lockEnabled) {
             run { send(far("open", "secret" to "", "lock" to false)) }
             lock()
+            opened = true
             return
         }
         val closed = locked
         locked = false
+        asks = false
+        opened = true
         layers.unveil()
         awake = true
         resetTimer()
@@ -370,19 +381,25 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
     }
 
     fun resumed() {
+        lockIfIdle()
+        shown = true
         if (locked) return
         awake = true
+        if (mirrored && following == null) follow(false)
         if (!Look.ready) return
         refresh()
         if (base.obj("jobs").optBoolean("os") && NotificationReader.ready) run { if (readNotices() > 0) load() }
     }
 
     fun background() {
+        shown = false
         keep()
         awake = false
         remote.rest(false)
         Main.stopHttp()
-        if (lockEnabled && proven == null) lock()
+        following?.cancel()
+        following = null
+        asks = locked && authentication == null
     }
 
     fun lock() {
@@ -392,6 +409,8 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
         following?.cancel()
         layers.veil()
         locked = true
+        opened = false
+        asks = !shown && authentication == null
         awake = false
         remote.rest(false)
         sync.cancel()
@@ -420,11 +439,22 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
 
     fun resetTimer() {
         timer?.cancel()
-        val minutes = base.text("autoLock").toLongOrNull() ?: return
-        if (lockEnabled && !locked && minutes > 0) timer = scope.launch {
-            delay(minutes * 60_000L)
-            lock()
+        used = clock()
+        val limit = idleLimit
+        if (opened && limit > 0) timer = scope.launch {
+            delay(limit)
+            expire()
         }
+    }
+
+    private val idleLimit get() = (base.text("autoLock").toLongOrNull() ?: 0) * 60_000L
+
+    private fun expire() {
+        if (lockEnabled) lock() else opened = false
+    }
+
+    fun lockIfIdle() {
+        if (opened && idleLimit > 0 && clock() - used >= idleLimit) expire()
     }
 
     suspend fun pulse(manual: Boolean = false): Boolean {
@@ -631,7 +661,8 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
         Look.path = path
         Art.forget()
         lockEnabled = prefs.getBoolean("lock.$key", false)
-        locked = (lockEnabled || mirrored) && !proven
+        locked = !proven && if (lockEnabled) !opened else mirrored
+        asks = false
         awake = !locked
         hasAlerts = prefs.getBoolean("alerts.$key", false)
         talks.clear()
@@ -639,6 +670,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
         arranging.clear()
         answers.clear()
         unsaved.clear()
+        minds.clear()
         asked = prefs.getString("service.$key", "")!!
         layers.clear()
         restoreWindows()
@@ -647,10 +679,11 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
         Look.read(call(screen("look"), key))
         if (!locked) {
             drafts.load(key)
-            load()
+            if (proven || !mirrored) load()
             follow()
         }
         resetTimer()
+        asks = locked
     }
 
     suspend fun <T> staged(uri: Uri, use: suspend (File) -> T): T {

@@ -39,12 +39,11 @@ extension Mobile {
         case "key": return ["api", "custom", "local"].contains(kind)
         case "agent": return agents.contains(kind)
         case "effort": return served.row.flag("effort") || listed(served.own)?.efforts.isEmpty == false
-        case "coordinator": return !agents.contains(kind)
+        case "coordinator": return !mirrored && !agents.contains(kind)
         default: break
         }
         switch row.selfID {
         case "AutoLock", "LockedNotices": return lockEnabled
-        case "AiUsageShell": return kind == "plan"
         default: return true
         }
     }
@@ -130,6 +129,7 @@ private struct SettingsFrame: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .environmentObject(access)
+        .knowsMind(m, m.mindKey())
     }
 }
 
@@ -599,6 +599,7 @@ private struct Control: View {
         case "color": color
         case "text": TextSetting(m: m, row: row)
         case "area": AreaSetting(m: m, row: row)
+        case "shell": ShellSetting(m: m, row: row)
         case "themes": Themes(m: m, row: row)
         case "layouts": Layouts(m: m, row: row)
         case "menu":

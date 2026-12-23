@@ -35,15 +35,21 @@ class Main : ComponentActivity() {
 
     fun confirm(what: String, then: () -> Unit) = prove(what) { client.proven = then }
 
+    var owner: (String) -> Boolean = ::prompt
+
     private fun prove(what: String, ready: () -> Unit) {
+        if (owner(what)) ready()
+    }
+
+    private fun prompt(what: String): Boolean {
         val manager = getSystemService(KeyguardManager::class.java)
         val request = manager.createConfirmDeviceCredentialIntent("Malakt Mahoz", what)
         if (request == null || !manager.isDeviceSecure) {
             client.fail("端末に画面ロックが設定されていません")
-            return
+            return false
         }
-        ready()
         verify.launch(request)
+        return true
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
@@ -64,7 +70,7 @@ class Main : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            val protect = client.lockEnabled || client.locked || client.sensitive
+            val protect = client.sensitive
             val dark = Look.dark
             SideEffect {
                 val flag = WindowManager.LayoutParams.FLAG_SECURE
