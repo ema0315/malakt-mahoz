@@ -123,6 +123,9 @@ fn main() {
                 })
                 .expect("開いたばかりのウィンドウがありません");
             malakt_mahoz::remote::start_at_launch(cx);
+            if let Err(error) = malakt_mahoz::here::start(&malakt_mahoz::database_path(), cx) {
+                eprintln!("ターミナル版の受け口を開けませんでした: {error}");
+            }
             if malakt_mahoz::profile_icon::changed(cx) {
                 malakt_mahoz::profile_icon::apply_all(cx);
             }

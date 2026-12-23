@@ -341,3 +341,27 @@ fn a_typed_name_is_kept_by_every_button_of_the_menu(cx: &mut TestAppContext) {
         assert_eq!(names(&base)[1], name, "{id}");
     }
 }
+
+#[gpui_kit::test]
+fn what_the_terminal_asks_for_opens_once_the_app_is_unlocked(cx: &mut TestAppContext) {
+    let (_dir, base) = tmp();
+    start(cx, &base, "");
+    let (_, view) = open(cx);
+    let task = cx.update(|cx| {
+        malakt_mahoz::db::shared(cx).update(cx, |db, _| {
+            db.unlocked = false;
+            let draft = malakt_core::TaskDraft::titled("k3v8x1");
+            db.store.create_task(None, &draft).unwrap().id
+        })
+    });
+    let shown = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).panel.clone());
+    malakt_core::home::ask_open(&base, &malakt_core::tasklink::url(&task)).unwrap();
+    cx.update(malakt_mahoz::profile_menu::tick);
+    cx.run_until_parked();
+    assert_eq!(shown(cx), None);
+    cx.update(|cx| malakt_mahoz::db::shared(cx).update(cx, |db, _| db.unlocked = true));
+    cx.update(malakt_mahoz::profile_menu::tick);
+    cx.run_until_parked();
+    assert_eq!(shown(cx), Some(task));
+    assert!(malakt_core::home::take_opens(&base).is_empty());
+}

@@ -14,6 +14,7 @@ path = "src/main.rs"
 malakt-core.workspace = true
 malakt-ai.workspace = true
 malakt-term.workspace = true
+malakt-passkey.workspace = true
 crossterm = { version = "0.29", features = ["serde"] }
 dirs = "5"
 getrandom = "0.3"

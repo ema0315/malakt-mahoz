@@ -760,6 +760,8 @@ pub fn tick(cx: &mut App) {
         cx.set_global(next);
         come_to_front(cx);
     }
+    let dir = malakt_core::home::dir_in(&profiles.base, &profiles.current);
+    crate::outside_links::open_asked(&dir, cx);
 }
 
 pub(crate) fn come_to_front(cx: &mut App) {

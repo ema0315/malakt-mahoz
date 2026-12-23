@@ -1,4 +1,5 @@
 use std::fs::{File, OpenOptions, TryLockError};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 pub const ENV: &str = "MALAKT_MAHOZ_PROFILE";
@@ -6,9 +7,12 @@ pub const ENV_DATA: &str = "MALAKT_MAHOZ_DATA";
 pub const ENV_DB: &str = "MALAKT_MAHOZ_DB";
 pub const ARG: &str = "--profile";
 pub const DATA_FILE: &str = "data.sqlite3";
+pub const FRONT: &str = "front";
 
 const DATA_DIR: &str = "malakt-mahoz";
 const DIR: &str = "profiles";
+const OPEN: &str = "open";
+const OPENING: &str = "opening";
 
 pub fn valid_id(id: &str) -> bool {
     !id.is_empty()
@@ -40,18 +44,51 @@ pub fn take_arg(args: &mut Vec<String>) -> Result<Option<String>, String> {
     Ok(Some(id))
 }
 
-pub fn base_dir() -> PathBuf {
+fn usual_base() -> PathBuf {
     if let Some(dir) = std::env::var_os(ENV_DATA).filter(|d| !d.is_empty()) {
         return PathBuf::from(dir);
+    }
+    dirs::data_local_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(DATA_DIR)
+}
+
+pub fn usual_database() -> PathBuf {
+    database_in(&usual_base(), &current_id())
+}
+
+pub fn base_dir() -> PathBuf {
+    if std::env::var_os(ENV_DATA).is_some_and(|d| !d.is_empty()) {
+        return usual_base();
     }
     if let Some(db) = std::env::var_os(ENV_DB).filter(|d| !d.is_empty()) {
         if let Some(parent) = Path::new(&db).parent() {
             return parent.to_owned();
         }
     }
-    dirs::data_local_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join(DATA_DIR)
+    usual_base()
+}
+
+pub fn ask_open(dir: &Path, url: &str) -> std::io::Result<()> {
+    let mut asked = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join(OPEN))?;
+    asked.write_all(format!("{url}\n").as_bytes())?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    std::fs::write(dir.join(FRONT), now.to_string())
+}
+
+pub fn take_opens(dir: &Path) -> Vec<String> {
+    let taken = dir.join(OPENING);
+    if std::fs::rename(dir.join(OPEN), &taken).is_err() {
+        return Vec::new();
+    }
+    let asked = std::fs::read_to_string(&taken).unwrap_or_default();
+    let _ = std::fs::remove_file(taken);
+    asked.lines().map(str::to_owned).collect()
 }
 
 pub fn dir_in(base: &Path, id: &str) -> PathBuf {
@@ -170,6 +207,21 @@ pub fn while_app_closed(db: &Path) -> std::io::Result<Option<AppClosed>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_was_asked_to_open_is_handed_over_once() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(take_opens(dir.path()).is_empty());
+        for url in ["malakt-mahoz://task/w4n8", "malakt-mahoz://pomodoro"] {
+            ask_open(dir.path(), url).unwrap();
+        }
+        assert!(dir.path().join(FRONT).exists());
+        assert_eq!(
+            take_opens(dir.path()),
+            ["malakt-mahoz://task/w4n8", "malakt-mahoz://pomodoro"]
+        );
+        assert!(take_opens(dir.path()).is_empty());
+    }
 
     #[test]
     fn the_app_waits_to_start_while_someone_relies_on_it_being_closed() {

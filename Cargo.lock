@@ -6473,6 +6473,7 @@ dependencies = [
  "image",
  "malakt-ai",
  "malakt-core",
+ "malakt-passkey",
  "malakt-term",
  "ratatui",
  "serde",

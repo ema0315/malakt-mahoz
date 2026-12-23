@@ -38,6 +38,13 @@ pub struct Chat {
     pub answer: Option<Sender<bool>>,
     pub since: i64,
     pub waiting: bool,
+    far: Option<Far>,
+}
+
+struct Far {
+    before: Value,
+    said: usize,
+    ask: Value,
 }
 
 impl Chat {
@@ -54,11 +61,80 @@ impl Chat {
             answer: None,
             since: 0,
             waiting: false,
+            far: None,
         }
+    }
+
+    fn said_links(&self) -> impl DoubleEndedIterator<Item = String> + '_ {
+        let said = self.items().iter().filter(|i| i["k"] == "assistant");
+        said.flat_map(|i| crate::link::read(i["t"].as_str().unwrap_or_default()).1)
+            .map(|link| link.url)
+    }
+
+    pub fn links(&self) -> usize {
+        self.said_links().count()
+    }
+
+    pub fn link(&self, ix: usize) -> Option<String> {
+        self.said_links().nth(ix)
     }
 
     pub fn items(&self) -> &[Value] {
         self.saved["items"].as_array().map_or(&[], Vec::as_slice)
+    }
+
+    pub fn say_in_app(&mut self, text: &str) {
+        let before = self.saved.clone();
+        let now = malakt_core::now_ms();
+        self.push("items", json!({"k": "user", "t": text, "at": now}));
+        self.far = Some(Far {
+            before,
+            said: self.items().len(),
+            ask: Value::Null,
+        });
+        self.writing.clear();
+        self.state = State::Thinking;
+        self.since = now;
+    }
+
+    pub fn refused_by_app(&mut self) {
+        if let Some(far) = self.far.take() {
+            self.saved = far.before;
+            self.state = State::Idle;
+        }
+    }
+
+    pub fn told_by_app(&mut self, told: &Value) {
+        let Some(far) = &mut self.far else {
+            return;
+        };
+        if let Some(items) = self.saved["items"].as_array_mut() {
+            items.truncate(far.said);
+            items.extend(told["steps"].as_array().cloned().unwrap_or_default());
+        }
+        far.ask = told["asks"]["id"].clone();
+        self.writing = told["text"].as_str().unwrap_or_default().to_owned();
+        self.state = match told["asks"]["text"].as_str() {
+            Some(question) => State::Asking(question.to_owned()),
+            None => State::Thinking,
+        };
+        if told["running"] == false {
+            self.far = None;
+            self.state = State::Idle;
+        }
+    }
+
+    pub fn left_by_app(&mut self) {
+        if self.far.take().is_some() {
+            self.writing.clear();
+            self.state = State::Failed("アプリが閉じたので、返事が途中で終わりました".into());
+        }
+    }
+
+    pub fn app_answer(&mut self, allow: bool) -> Option<Value> {
+        let ask = std::mem::take(&mut self.far.as_mut()?.ask);
+        let answer = if allow { "allow" } else { "deny" };
+        Some(json!({"do": "decide", "chat": self.id(), "ask": ask, "answer": answer}))
     }
 
     pub fn busy(&self) -> bool {
@@ -171,8 +247,15 @@ impl Chat {
         }
         match stored(store, self.id())? {
             Some(saved) if saved != self.saved => {
+                let grown = saved["items"].as_array().map_or(0, Vec::len) > self.items().len();
+                if !self.writing.is_empty() && !grown {
+                    return Ok(());
+                }
                 self.saved = saved;
-                self.state = State::Idle;
+                self.writing.clear();
+                if !matches!(self.state, State::Failed(_)) {
+                    self.state = State::Idle;
+                }
             }
             Some(_) => {}
             None => *self = Self::new(&malakt_core::new_id(), &self.bot),
@@ -343,13 +426,9 @@ fn think(work: &Work, tell: &dyn Fn(Step)) -> Result<(), String> {
                         run: None,
                     }),
                 };
-                malakt_core::lock::write_while_unlocked(&mut store, |_| Ok(()))
-                    .map_err(core)
-                    .and_then(|()| {
-                        store.acting(actor, |store| {
-                            tools::execute(store, None, &call.name, &call.args)
-                        })
-                    })
+                store.acting(actor, |store| {
+                    tools::execute(store, None, &call.name, &call.args)
+                })
             } else {
                 Err("ユーザーが拒否しました".into())
             };

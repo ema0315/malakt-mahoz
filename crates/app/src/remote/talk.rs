@@ -5,7 +5,7 @@ use malakt_mobile::link::host::Line;
 use serde_json::{json, Value};
 
 use super::Remote;
-use crate::ai::{self, Decision, Item, Session, ToolState};
+use crate::ai::{self, Decision, Item, Session, TextChanged, ToolState};
 
 const EVERY: Duration = Duration::from_millis(120);
 const PHONE: &str = "スマホ";
@@ -23,7 +23,7 @@ pub(super) struct Talking {
     asks: u64,
     told: Value,
     telling: bool,
-    _watch: Subscription,
+    _watch: [Subscription; 2],
 }
 
 pub(super) fn takes(what: &str) -> bool {
@@ -152,7 +152,15 @@ impl Remote {
             .rposition(|item| matches!(item, Item::User { .. }))
             .map_or(items.len(), |at| at + 1);
         let at = chat.to_owned();
-        let watch = cx.observe(&session, move |this, _, cx| this.tell_chat_later(&at, cx));
+        let watch = [
+            cx.observe(&session, {
+                let at = at.clone();
+                move |this, _, cx| this.tell_chat_later(&at, cx)
+            }),
+            cx.subscribe(&session, move |this, _, _: &TextChanged, cx| {
+                this.tell_chat_later(&at, cx)
+            }),
+        ];
         self.talks.push(Talking {
             line: line.clone(),
             chat: chat.to_owned(),

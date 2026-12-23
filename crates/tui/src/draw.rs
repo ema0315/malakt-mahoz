@@ -11,10 +11,12 @@ use ratatui::Frame;
 use serde_json::Value;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::app::{App, Go, Pane, Place, Spot, TaskList, Typing, OWN_SETTINGS, SETTINGS};
+use crate::app::{App, Go, Pane, Place, Spot, TaskList, Typing, Unlock, OWN_SETTINGS, SETTINGS};
 use crate::bot::{Chat, State};
 use crate::dots;
 use crate::editor::Editor;
+use crate::link::{self, Link};
+use crate::wire::Refusal;
 
 const PAGE: Color = Color::Rgb(0x09, 0x09, 0x0b);
 const CARD: Color = Color::Rgb(0x1b, 0x1a, 0x1d);
@@ -84,13 +86,23 @@ pub fn all(app: &mut App, frame: &mut Frame) {
     if app.locked {
         let [_, middle, _] = Split::vertical([
             Constraint::Fill(1),
-            Constraint::Length(2),
+            Constraint::Length(3),
             Constraint::Fill(1),
         ])
         .areas(whole);
+        let state = match &app.unlock {
+            Unlock::Asking => Line::styled("パスキーを確認中", ink(INK)),
+            Unlock::Closed(Some(Refusal::NoPasskey)) => Line::styled(
+                "この端末にはパスキーがありません。アプリで解除してください",
+                ink(RED),
+            ),
+            Unlock::Closed(Some(Refusal::Other(why))) => Line::styled(why.clone(), ink(RED)),
+            _ => Line::styled("何かキーを押すとパスキーで解除", ink(INK)),
+        };
         let lines = vec![
             Line::styled("ロック中", ink(GOLD)),
-            Line::styled("アプリで解除すると開きます   Ctrl+Q で閉じる", ink(MUTED)),
+            state,
+            Line::styled("Ctrl+Q で閉じる", ink(MUTED)),
         ];
         frame.render_widget(Paragraph::new(lines).alignment(Alignment::Center), middle);
         return;
@@ -407,12 +419,19 @@ fn pane(app: &mut App, frame: &mut Frame, id: PaneId, area: Rect) {
         return;
     }
     let mut rows = Vec::new();
+    let mut spots = Vec::new();
     match app.panes.get(&id) {
         Some(Pane::Pick { query, at }) => rows = pick(app, frame, padded, query, *at, on),
         Some(Pane::Tasks(list)) => rows = tasks(app, frame, padded, list, on),
-        Some(Pane::Bot { chat, editor, back }) => {
+        Some(Pane::Bot {
+            chat,
+            editor,
+            back,
+            link,
+        }) => {
             if let Some(chat) = app.chats.get(chat) {
-                talk(app, frame, padded, chat, editor, *back, on);
+                let links = talk(app, frame, padded, chat, editor, (*back, *link), on);
+                spots.extend(links.into_iter().map(|(r, url)| (r, Spot::Link(url))));
             }
         }
         Some(Pane::Shell(shell)) => {
@@ -427,6 +446,7 @@ fn pane(app: &mut App, frame: &mut Frame, id: PaneId, area: Rect) {
     }
     let rows = rows.into_iter().map(|(r, ix)| (r, Spot::Row(id, ix)));
     app.spots.extend(rows);
+    app.spots.extend(spots);
 }
 
 fn field(frame: &mut Frame, area: Rect, editor: &Editor, hint: &str, on: bool) {
@@ -663,23 +683,58 @@ fn detail(
     frame.render_widget(Paragraph::new(lines), inner);
 }
 
-fn unlinked(text: &str) -> String {
-    let mut out = String::new();
-    let mut rest = text;
-    while let Some(at) = rest.find("](malakt-mahoz://") {
-        let Some(end) = rest[at..].find(')') else {
-            break;
-        };
-        match rest[..at].rfind('[') {
-            Some(open) => {
-                out.push_str(&rest[..open]);
-                out.push_str(&rest[open + 1..at]);
-            }
-            None => out.push_str(&rest[..at + end + 1]),
+struct Row {
+    line: Line<'static>,
+    links: Vec<(u16, u16, usize)>,
+}
+
+impl From<Line<'static>> for Row {
+    fn from(line: Line<'static>) -> Self {
+        Self {
+            line,
+            links: Vec::new(),
         }
-        rest = &rest[at + end + 1..];
     }
-    out + rest
+}
+
+fn linked(text: &str, width: usize, first: usize, chosen: Option<usize>) -> (Vec<Row>, Vec<Link>) {
+    let (text, links) = link::read(text);
+    let mut rows = Vec::new();
+    let mut at = 0;
+    for line in text.split('\n') {
+        for row in Editor::with(line).rows(width).0 {
+            let mut spans: Vec<Span> = Vec::new();
+            let mut places: Vec<(u16, u16, usize)> = Vec::new();
+            let mut x = 0;
+            for c in row.chars() {
+                let on = links.iter().position(|l| (l.from..l.to).contains(&at));
+                at += 1;
+                let style = match on.map(|ix| ix + first) {
+                    Some(ix) if chosen == Some(ix) => Style::new().bg(GOLD).fg(PAGE),
+                    Some(_) => ink(BLUE).add_modifier(Modifier::UNDERLINED),
+                    None => Style::new(),
+                };
+                let wide = c.width().unwrap_or(0) as u16;
+                if let Some(ix) = on.map(|ix| ix + first) {
+                    match places.last_mut().filter(|p| p.2 == ix) {
+                        Some(place) => place.1 += wide,
+                        None => places.push((x, wide, ix)),
+                    }
+                }
+                x += wide;
+                match spans.last_mut().filter(|s| s.style == style) {
+                    Some(span) => span.content.to_mut().push(c),
+                    None => spans.push(Span::styled(c.to_string(), style)),
+                }
+            }
+            rows.push(Row {
+                line: Line::from(spans),
+                links: places,
+            });
+        }
+        at += 1;
+    }
+    (rows, links)
 }
 
 fn said(item: &Value, width: usize) -> Vec<Line<'static>> {
@@ -697,10 +752,6 @@ fn said(item: &Value, width: usize) -> Vec<Line<'static>> {
                 })
                 .collect()
         }
-        "assistant" => wrap(&unlinked(text), width)
-            .into_iter()
-            .map(Line::raw)
-            .collect(),
         "tool" => {
             let (mark, color) = match item["s"].as_str() {
                 Some("done") => ("✓", GREEN),
@@ -748,9 +799,9 @@ fn talk(
     area: Rect,
     chat: &Chat,
     editor: &Editor,
-    back: usize,
+    (back, chosen): (usize, Option<usize>),
     on: bool,
-) {
+) -> Vec<(Rect, String)> {
     let rows = editor.rows(area.width.saturating_sub(4) as usize).0.len() as u16;
     let [body, bottom] = Split::vertical([
         Constraint::Fill(1),
@@ -786,58 +837,87 @@ fn talk(
         }
     }
     let width = body.width as usize;
-    let mut lines: Vec<Line> = Vec::new();
+    let mut lines: Vec<Row> = Vec::new();
+    let mut links = Vec::new();
     let mut before = "";
     for item in chat.items() {
         let kind = item["k"].as_str().unwrap_or_default();
         if !lines.is_empty() && !(before == "tool" && kind == "tool") {
-            lines.push(Line::default());
+            lines.push(Line::default().into());
         }
-        lines.extend(said(item, width));
+        if kind == "assistant" {
+            let text = item["t"].as_str().unwrap_or_default();
+            let (rows, found) = linked(text, width, links.len(), chosen);
+            lines.extend(rows);
+            links.extend(found);
+        } else {
+            lines.extend(said(item, width).into_iter().map(Row::from));
+        }
         before = kind;
     }
     if !chat.writing.is_empty() {
-        lines.push(Line::default());
-        lines.extend(wrap(&chat.writing, width).into_iter().map(Line::raw));
+        lines.push(Line::default().into());
+        lines.extend(linked(&chat.writing, width, usize::MAX / 2, None).0);
     }
     match &chat.state {
         State::Idle => {}
         State::Thinking => {
             let past = view::chat_elapsed_label(malakt_core::now_ms() - chat.since);
-            lines.push(Line::default());
-            lines.push(Line::from(vec![
-                mark(app, Some(chat)),
-                Span::styled(format!(" 考え中 {}", past.unwrap_or_default()), ink(BLUE)),
-            ]));
+            lines.push(Line::default().into());
+            lines.push(
+                Line::from(vec![
+                    mark(app, Some(chat)),
+                    Span::styled(format!(" 考え中 {}", past.unwrap_or_default()), ink(BLUE)),
+                ])
+                .into(),
+            );
         }
         State::Asking(question) => {
-            lines.push(Line::default());
+            lines.push(Line::default().into());
             let rows = wrap(question, width.saturating_sub(2));
-            lines.extend(rows.into_iter().map(|r| Line::styled(r, ink(ORANGE))));
-            lines.push(Line::from(vec![
-                Span::styled(" y ", Style::new().bg(GOLD).fg(PAGE)),
-                Span::raw(" 許可   "),
-                Span::styled(" n ", Style::new().bg(RAISED).fg(INK)),
-                Span::raw(" 拒否"),
-            ]));
+            lines.extend(
+                rows.into_iter()
+                    .map(|r| Line::styled(r, ink(ORANGE)).into()),
+            );
+            lines.push(
+                Line::from(vec![
+                    Span::styled(" y ", Style::new().bg(GOLD).fg(PAGE)),
+                    Span::raw(" 許可   "),
+                    Span::styled(" n ", Style::new().bg(RAISED).fg(INK)),
+                    Span::raw(" 拒否"),
+                ])
+                .into(),
+            );
         }
         State::Failed(error) => {
-            lines.push(Line::default());
+            lines.push(Line::default().into());
             let rows = wrap(error, width);
-            lines.extend(rows.into_iter().map(|r| Line::styled(r, ink(RED))));
+            lines.extend(rows.into_iter().map(|r| Line::styled(r, ink(RED)).into()));
         }
     }
     let room = body.height.saturating_sub(1) as usize;
+    let has = |row: &Row| row.links.iter().any(|l| Some(l.2) == chosen);
+    let back = match lines.iter().position(has) {
+        Some(at) => (lines.len() - at).saturating_sub(room.max(1)),
+        None => back,
+    };
     let end = lines.len().saturating_sub(back).max(room.min(lines.len()));
-    let shown: Vec<Line> = lines[end.saturating_sub(room)..end].to_vec();
+    let mut spots = Vec::new();
+    let mut shown = Vec::new();
+    for (y, line) in (0u16..).zip(lines.drain(end.saturating_sub(room)..end)) {
+        for (x, width, ix) in line.links {
+            if let Some(link) = links.get(ix) {
+                let spot = Rect::new(body.x + x, body.y + y, width, 1);
+                spots.push((spot.intersection(body), link.url.clone()));
+            }
+        }
+        shown.push(line.line);
+    }
     frame.render_widget(Paragraph::new(shown), body);
     let typing = on && !matches!(chat.state, State::Asking(_));
-    let hint = if app.app_open {
-        crate::app::BY_APP
-    } else {
-        "メッセージ"
-    };
+    let hint = "メッセージ";
     field(frame, bottom, editor, hint, typing);
+    spots
 }
 
 fn settings(
@@ -959,13 +1039,20 @@ fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
                 ("s", "進行中"),
                 ("Enter", "詳細"),
                 ("/", "検索"),
+                ("o", "アプリで開く"),
                 ("Tab", "未完了・完了"),
+            ],
+            Some(Pane::Bot { link: Some(_), .. }) => &[
+                ("Enter", "リンクを開く"),
+                ("Tab", "前のリンク"),
+                ("Esc", "やめる"),
             ],
             Some(Pane::Bot { .. }) => &[
                 ("Enter", "送信"),
                 ("Alt+Enter", "改行"),
                 ("Ctrl+N", "新しいチャット"),
                 ("PageUp", "さかのぼる"),
+                ("Tab", "リンク"),
             ],
             Some(Pane::Settings { .. }) => &[("Enter", "変更")],
             Some(Pane::Pick { .. }) => &[("↑↓", "選ぶ"), ("Enter", "開く")],
@@ -998,6 +1085,7 @@ fn help(app: &App, frame: &mut Frame, whole: Rect) {
     }
     keys.push(("Space".into(), "中身を変える"));
     keys.push(("s".into(), "左のメニュー"));
+    keys.push(("Ctrl+L".into(), "ロック"));
     keys.push(("q / Ctrl+Q".into(), "画面を閉じる"));
     let (w, h) = (
         64.min(whole.width),
@@ -1062,20 +1150,13 @@ mod tests {
                 chat: "c4".into(),
                 editor: Editor::default(),
                 back: 0,
+                link: None,
             },
         );
         app.sidebar = false;
         let text = shown(&mut app);
         assert_eq!(text.matches("v8rk3t").count(), 1);
         assert_eq!(text.matches("考え中").count(), 1);
-    }
-
-    #[test]
-    fn links_into_the_app_show_only_their_names() {
-        assert_eq!(
-            unlinked("[q7xk2mvp](malakt-mahoz://task/w4n8) と [吾輩](malakt-mahoz://task/z3) を"),
-            "q7xk2mvp と 吾輩 を"
-        );
     }
 
     #[test]
