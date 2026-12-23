@@ -13,6 +13,7 @@ pub enum Open {
     Bots,
     Threads(String),
     Shell,
+    Sync,
     Main(Option<Box<WindowState>>),
     Behind(Box<WindowState>),
 }
@@ -23,6 +24,7 @@ impl Open {
             Open::Bots => "bots".to_owned(),
             Open::Threads(chat) => format!("threads:{chat}"),
             Open::Shell => "shell".to_owned(),
+            Open::Sync => "sync".to_owned(),
             Open::Main(None) => "main".to_owned(),
             Open::Main(Some(state)) => state_arg("main", state),
             Open::Behind(state) => state_arg("behind", state),
@@ -33,6 +35,7 @@ impl Open {
         match arg {
             "bots" => Some(Open::Bots),
             "shell" => Some(Open::Shell),
+            "sync" => Some(Open::Sync),
             "main" => Some(Open::Main(None)),
             _ => {
                 if let Some(json) = arg.strip_prefix("main:") {
@@ -110,6 +113,10 @@ pub fn serve(cx: &mut App) {
                 eprintln!("別のウィンドウから、知らないウィンドウを頼まれました: {what}");
                 return;
             };
+            if open == Open::Sync {
+                crate::sync_window::open_anywhere(cx);
+                return;
+            }
             if let Err(error) = open_elsewhere(&open, cx) {
                 crate::ai::shared(cx)
                     .update(cx, |s, cx| s.set_error(Some(error.to_string().into()), cx));
@@ -184,6 +191,9 @@ pub fn open_here(open: &Open, cx: &mut App) -> Result<()> {
             });
             handle.update(cx, |_, window, _| window.activate_window())?;
         }
+        Open::Sync => {
+            crate::sync_window::open(cx)?;
+        }
         Open::Main(state) => {
             let (handle, _) = crate::open_window_with(state.as_deref().cloned(), cx)?;
             handle.update(cx, |_, window, _| window.activate_window())?;
@@ -214,6 +224,7 @@ mod tests {
             Open::Bots,
             Open::Threads("q7zt3wkp".into()),
             Open::Shell,
+            Open::Sync,
             Open::Main(None),
             Open::Main(Some(Box::new(state.clone()))),
             Open::Behind(Box::new(state)),

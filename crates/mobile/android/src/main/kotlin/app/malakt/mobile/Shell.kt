@@ -58,6 +58,7 @@ fun App(m: Mobile) {
             else Column(Modifier.fillMaxSize().testTag("shell")) {
                 HeaderBar(m)
                 Tabs(m)
+                MirrorChip(m)
                 Box(
                     Modifier.weight(1f).fillMaxWidth().clipToBounds()
                         .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
@@ -83,8 +84,10 @@ fun LockScreen(m: Mobile) {
         Modifier.fillMaxSize().safeDrawingPadding(), Arrangement.spacedBy(s(3), Alignment.CenterVertically), Alignment.CenterHorizontally,
     ) {
         AppMark(Size.LG)
-        Txt("ロックされています", size = Size.XL)
-        Btn("パスキーで解除", "fingerprint-pattern", fill = Fill.Primary, tag = "unlock") { activity.authenticate(null) }
+        if (m.lockEnabled) {
+            Txt("ロックされています", size = Size.XL)
+            Btn("パスキーで解除", "fingerprint-pattern", fill = Fill.Primary, tag = "unlock") { activity.authenticate(null) }
+        } else NeedsLock(m)
         val names = m.profiles.keys().asSequence().toList()
         if (names.size > 1) Btn(m.profiles.text(m.profile), "user", fill = Fill.Ghost, more = true, tag = "profile", modifier = Modifier.widthIn(max = 260.dp), place = {
             m.layers.menu(it, names.map { key -> Choice(m.profiles.text(key), checked = key == m.profile) { m.selectProfile(key) } })

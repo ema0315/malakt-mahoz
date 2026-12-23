@@ -22,7 +22,13 @@ private struct ProfilePanel: View {
                 ForEach(m.orderedProfiles, id: \.self) { key in if naming == key { field("user") } else { row(key) } }
             }
             Rule().padding(.horizontal, s(1)).padding(.vertical, s(1))
-            if naming == "" { field("plus") } else { add }
+            if naming == "" { field("plus") } else {
+                add
+                link("profile-sync", "qr-code", "デバイス間同期") {
+                    m.layers.close(layer)
+                    m.addPc()
+                }
+            }
         }
     }
 
@@ -30,10 +36,15 @@ private struct ProfilePanel: View {
         let here = key == m.profile
         let name = m.profiles[key] ?? ""
         return HStack(spacing: s(2)) {
-            Icon("user", size: rem(1))
+            Icon(Mobile.mirrors(key) ? "monitor" : "user", size: rem(1))
             Txt(name, lines: 1).wide()
             if here { Icon("check", size: rem(0.875), tint: C.mutedText) }
-            Btn(icon: "pencil", fill: .ghost, size: .xs, tip: "名前を変更", tag: "profile-rename:\(key)") { rename(key, name) }
+            if Mobile.mirrors(key) {
+                Btn(icon: "ellipsis", fill: .ghost, size: .xs, tip: "デバイス間同期", tag: "profile-more:\(key)") {
+                    m.layers.close(layer)
+                    m.syncSheet(key)
+                }
+            } else { Btn(icon: "pencil", fill: .ghost, size: .xs, tip: "名前を変更", tag: "profile-rename:\(key)") { rename(key, name) } }
         }
         .padding(.leading, s(2)).padding(.trailing, s(1))
         .frame(minHeight: rem(2))
@@ -43,14 +54,16 @@ private struct ProfilePanel: View {
         }
     }
 
-    private var add: some View {
+    private var add: some View { link("profile-add", "plus", "プロファイルを追加") { rename("", "") } }
+
+    private func link(_ tag: String, _ icon: String, _ name: String, _ run: @escaping () -> Void) -> some View {
         HStack(spacing: s(2)) {
-            Icon("plus", size: rem(1), tint: C.mutedText)
-            Txt("プロファイルを追加", lines: 1).wide()
+            Icon(icon, size: rem(1), tint: C.mutedText)
+            Txt(name, lines: 1).wide()
         }
         .padding(.horizontal, s(2))
         .frame(minHeight: rem(2))
-        .press("profile-add", label: "プロファイルを追加", active: C.secondaryHover, corner: Round.md) { rename("", "") }
+        .press(tag, label: name, active: C.secondaryHover, corner: Round.md, run: run)
     }
 
     private func field(_ icon: String) -> some View {

@@ -676,6 +676,10 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         used_at INTEGER
     ) STRICT, WITHOUT ROWID;
     "#,
+    r#"
+    ALTER TABLE phones ADD COLUMN can_edit INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE phones DROP COLUMN while_locked;
+    "#,
 ];
 
 pub(crate) fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {

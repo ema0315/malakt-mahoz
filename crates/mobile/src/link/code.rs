@@ -1,9 +1,9 @@
-use super::{key, tailnet, Key};
+use super::{key, near, tailnet, Key};
 use anyhow::{ensure, Context, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use std::net::IpAddr;
 
-const HEAD: &str = "malakt-link:";
+pub(crate) const HEAD: &str = "malakt-link:";
 const VERSION: u8 = 1;
 const NAME: usize = 64;
 
@@ -93,14 +93,14 @@ impl Code {
                 _ => anyhow::bail!("コードを読めません"),
             };
             ensure!(
-                tailnet(ip) || ip.is_loopback(),
-                "Tailscale のアドレスではありません"
+                near(ip) || tailnet(ip) || ip.is_loopback(),
+                "同じネットワークのアドレスではありません"
             );
             addresses.push(ip);
         }
         ensure!(
             port != 0 && !addresses.is_empty(),
-            "PC のアドレスがありません。PC の Tailscale を確認してください"
+            "PC のアドレスがありません。PC のネットワークを確認してください"
         );
         let name = std::str::from_utf8(bytes.0)
             .ok()
@@ -131,7 +131,7 @@ mod tests {
 
     #[test]
     fn a_code_carries_everything_the_phone_needs() {
-        let code = code(&["100.101.7.4", "fd7a:115c:a1e0::9f2:1"]);
+        let code = code(&["192.168.20.7", "100.101.7.4"]);
         let text = code.text();
         assert!(text.len() < 220, "{}", text.len());
         assert!(Code::parse(&text).unwrap() == code);
@@ -141,7 +141,7 @@ mod tests {
 
     #[test]
     fn a_code_for_another_network_is_not_read() {
-        for address in ["192.168.20.7", "203.0.113.5"] {
+        for address in ["198.51.100.9", "203.0.113.5"] {
             assert!(Code::parse(&code(&[address]).text()).is_err(), "{address}");
         }
         assert!(Code::parse("https://q7xk2mvp.example").is_err());

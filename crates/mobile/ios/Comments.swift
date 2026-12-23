@@ -54,7 +54,7 @@ struct Comments: View {
                     }
                 }
             }
-            ComposeBox(m: m, drafts: m.drafts, window: window, task: task)
+            if m.edits { ComposeBox(m: m, drafts: m.drafts, window: window, task: task) }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("comments")

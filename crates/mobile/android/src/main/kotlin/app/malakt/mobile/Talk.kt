@@ -189,12 +189,14 @@ class Talk(private val m: Mobile, val bot: String) {
                 read()
                 sent = message()
                 val original = checkNotNull(form)
-                val served = served()
-                val config = served.config ?: error("${served.name} の接続を設定してください")
-                val values = original.map("values") + fields(served, config) +
-                    allowances.associate { (name, _) -> name to allowed(name).toString() } + ("message" to sent) +
-                    (if (pc.isEmpty()) emptyMap() else mapOf("pcSecret" to m.pcSecret()))
-                if (pc.isNotEmpty()) watcher = m.scope.launch { watch(id) }
+                val mirrored = m.mirrored
+                val own = if (mirrored) emptyMap() else {
+                    val served = served()
+                    val config = served.config ?: error("${served.name} の接続を設定してください")
+                    fields(served, config) + allowances.associate { (name, _) -> name to allowed(name).toString() }
+                }
+                val values = original.map("values") + own + ("message" to sent) + (if (pc.isEmpty()) emptyMap() else mapOf("pcSecret" to m.pcSecret()))
+                if (mirrored || pc.isNotEmpty()) watcher = m.scope.launch { watch(id) }
                 val next = m.send(native("ask", "original" to original, "values" to values), target)
                 done = true
                 if (target != m.profile) return@launch
@@ -204,7 +206,7 @@ class Talk(private val m: Mobile, val bot: String) {
                 usage = next.text("acpUsage")
                 sent = ""
                 val asked = pending
-                if (asked != null && (!asked.optBoolean("confirm") || asked.text("name") in always || m.base.obj("jobs").optBoolean("auto"))) settle(true)
+                if (!mirrored && asked != null && (!asked.optBoolean("confirm") || asked.text("name") in always || m.base.obj("jobs").optBoolean("auto"))) settle(true)
                 m.load()
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) {
@@ -263,7 +265,7 @@ class Talk(private val m: Mobile, val bot: String) {
         if (!running) return
         val asked = sent
         val chat = id
-        if (steps.isNotEmpty()) {
+        if (steps.isNotEmpty() || m.mirrored) {
             m.run { m.send(native("stop", "id" to chat)) }
             return
         }

@@ -161,7 +161,7 @@
       {"id": "CalDav", "name": "連携", "look": "caldav", "words": "同期 連携 取り込み インポート Notion Redmine Backlog ClickUp Slack CSV CalDAV サーバー カレンダー Fastmail Nextcloud リマインダー アカウント"}
     ]},
     {"id": "Remote", "name": "リモート接続", "icon": "smartphone", "rows": [
-      {"id": "PhoneAccess", "name": "スマホからの接続", "look": "phones", "phoneHidden": true},
+      {"id": "PhoneAccess", "name": "デバイス間同期", "look": "phones", "phoneHidden": true},
       {"id": "Pcs", "name": "PC", "look": "pcs", "words": "リモート Tailscale QR 登録 ターミナル bot パソコン"}
     ]}
   ]},

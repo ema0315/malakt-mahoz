@@ -42,21 +42,32 @@ private fun ProfilePanel(m: Mobile, layer: MenuLayer) {
                         if (here) m.layers.close(layer) else m.selectProfile(key)
                     }.heightIn(min = rem(2)).padding(start = s(2), end = s(1)),
                 ) {
-                    Icon("user", size = rem(1))
+                    Icon(if (mirrors(key)) "monitor" else "user", size = rem(1))
                     Txt(name, Modifier.weight(1f), lines = 1)
                     if (here) Icon("check", size = rem(.875f), tint = C.mutedText)
-                    Btn(icon = "pencil", fill = Fill.Ghost, size = Big.XS, tip = "名前を変更", tag = "profile-rename:$key") { rename(key, name) }
+                    if (mirrors(key)) Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.XS, tip = "デバイス間同期", tag = "profile-more:$key") {
+                        m.layers.close(layer)
+                        m.syncSheet(key)
+                    } else Btn(icon = "pencil", fill = Fill.Ghost, size = Big.XS, tip = "名前を変更", tag = "profile-rename:$key") { rename(key, name) }
                 }
             }
         }
         Box(Modifier.fillMaxWidth().padding(s(1)).height(1.dp).background(C.border))
         if (naming == "") NameField("plus", text, { text = it }, save)
-        else Line(Modifier.fillMaxWidth().press("profile-add", active = C.secondaryHover, corner = Round.md) { rename("", "") }.heightIn(min = rem(2)).padding(horizontal = s(2))) {
-            Icon("plus", size = rem(1), tint = C.mutedText)
-            Txt("プロファイルを追加", Modifier.weight(1f), lines = 1)
+        else PanelLink("profile-add", "plus", "プロファイルを追加") { rename("", "") }
+        PanelLink("profile-sync", "qr-code", "デバイス間同期") {
+            m.layers.close(layer)
+            m.addPc()
         }
     }
 }
+
+@Composable
+private fun PanelLink(tag: String, icon: String, name: String, run: () -> Unit) =
+    Line(Modifier.fillMaxWidth().press(tag, active = C.secondaryHover, corner = Round.md, run = run).heightIn(min = rem(2)).padding(horizontal = s(2))) {
+        Icon(icon, size = rem(1), tint = C.mutedText)
+        Txt(name, Modifier.weight(1f), lines = 1)
+    }
 
 @Composable
 private fun NameField(icon: String, text: String, change: (String) -> Unit, save: () -> Unit) {

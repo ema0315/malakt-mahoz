@@ -1,0 +1,214 @@
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+
+use base64::prelude::{Engine, BASE64_STANDARD};
+use malakt_core::{lock, snapshot::Sent, Store};
+use serde_json::{json, Value};
+
+use super::host::Line;
+use crate::pc::far::{kind, Kind};
+use crate::Client;
+
+const PIECE: usize = 4 * 1024 * 1024;
+const VIEW_ONLY: &str = "このプロファイルは閲覧のみです";
+const NOT_HERE: &str = "この操作は PC にありません";
+const LOST: &str = "ファイルをもう一度選んでください";
+
+pub struct Serve {
+    jobs: mpsc::Sender<Job>,
+}
+
+struct Job {
+    line: Line,
+    ask: Value,
+    edit: bool,
+}
+
+struct Worker {
+    path: PathBuf,
+    client: Option<Client>,
+    sent: Sent,
+    token: String,
+    files: HashMap<String, Vec<u8>>,
+    line: u64,
+}
+
+pub fn takes(what: &str) -> bool {
+    matches!(what, "call" | "copy" | "put" | "get" | "drop")
+}
+
+impl Serve {
+    pub fn open(path: PathBuf, wrote: impl Fn() -> bool + Send + 'static) -> Self {
+        let (jobs, waiting) = mpsc::channel::<Job>();
+        std::thread::spawn(move || {
+            lock::trust_this_thread(true);
+            let mut worker = Worker {
+                path,
+                client: None,
+                sent: Sent::default(),
+                token: String::new(),
+                files: HashMap::new(),
+                line: 0,
+            };
+            for job in waiting {
+                if worker.line != job.line.id {
+                    worker.line = job.line.id;
+                    worker.files.clear();
+                }
+                let wrote_something =
+                    job.ask["do"] == "call" && kind(&job.ask["ask"]) == Some(Kind::Write);
+                let answer = worker.run(&job.ask, job.edit);
+                job.line.answer(&job.ask, answer);
+                if wrote_something && !wrote() {
+                    return;
+                }
+            }
+        });
+        Self { jobs }
+    }
+
+    pub fn ask(&self, line: Line, ask: Value, edit: bool) {
+        if let Err(mpsc::SendError(job)) = self.jobs.send(Job { line, ask, edit }) {
+            job.line
+                .answer(&job.ask, Err("PC で開けませんでした".into()));
+        }
+    }
+}
+
+fn plain(name: &str) -> &str {
+    let name = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    match name {
+        "" | "." | ".." => "file",
+        name => name,
+    }
+}
+
+impl Worker {
+    fn run(&mut self, ask: &Value, edit: bool) -> Result<Value, String> {
+        let file = ask["file"].as_str().unwrap_or_default();
+        match ask["do"].as_str() {
+            Some("call") => self.call(ask["ask"].clone(), edit),
+            Some("copy") => self.copy(ask["have"].as_str().unwrap_or_default()),
+            Some("put") if !edit => Err(VIEW_ONLY.into()),
+            Some("put") => {
+                let data = ask["data"].as_str().unwrap_or_default();
+                let data = BASE64_STANDARD.decode(data).map_err(|_| LOST.to_owned())?;
+                self.files.entry(file.to_owned()).or_default().extend(data);
+                Ok(json!({}))
+            }
+            Some("get") => {
+                let held = self.files.get(file).ok_or(LOST)?;
+                let from = (ask["at"].as_u64().unwrap_or_default() as usize).min(held.len());
+                let to = (from + PIECE).min(held.len());
+                Ok(json!({"data": BASE64_STANDARD.encode(&held[from..to])}))
+            }
+            Some("drop") => {
+                self.files.remove(file);
+                Ok(json!({}))
+            }
+            _ => Err(NOT_HERE.into()),
+        }
+    }
+
+    fn hold(&mut self, data: Vec<u8>) -> Value {
+        let file = malakt_core::new_id();
+        let size = data.len();
+        self.files.insert(file.clone(), data);
+        json!({"file": file, "size": size})
+    }
+
+    fn copy(&mut self, have: &str) -> Result<Value, String> {
+        if have.is_empty() || have != self.token {
+            self.sent = Sent::default();
+        }
+        self.token.clear();
+        let store = Store::open(&self.path).map_err(|e| e.to_string())?;
+        let packed = store
+            .snapshot(&mut self.sent)
+            .map_err(|e| format!("PC の写しを作れませんでした: {e}"))?;
+        let mut said = self.hold(packed);
+        self.token = malakt_core::new_id();
+        said["token"] = json!(self.token);
+        Ok(said)
+    }
+
+    fn call(&mut self, mut ask: Value, edit: bool) -> Result<Value, String> {
+        let does = kind(&ask).ok_or(NOT_HERE)?;
+        if does == Kind::Write && !edit {
+            return Err(VIEW_ONLY.into());
+        }
+        let action = ask["action"].as_str().unwrap_or_default().to_owned();
+        let dir = Scratch::new()?;
+        let gives = matches!(action.as_str(), "copy_file" | "bundle");
+        let out = dir.0.join("out");
+        if matches!(action.as_str(), "attach" | "add_asset") {
+            let id = ask["file"]["id"].as_str().unwrap_or_default();
+            let data = self.files.remove(id).ok_or(LOST)?;
+            let at = dir
+                .0
+                .join(plain(ask["file"]["name"].as_str().unwrap_or_default()));
+            std::fs::write(&at, data).map_err(|e| format!("ファイルを置けませんでした: {e}"))?;
+            ask["path"] = json!(at);
+        } else if gives {
+            ask["path"] = json!(out);
+        }
+        ask["cache"] = Value::Null;
+        let client = match &mut self.client {
+            Some(client) => client,
+            None => {
+                let opened = Client::open(&self.path).map_err(|e| e.to_string())?;
+                self.client.insert(opened)
+            }
+        };
+        let said: Value =
+            serde_json::from_str(&client.call(&ask.to_string())).map_err(|e| e.to_string())?;
+        if let Some(error) = said["error"]
+            .as_str()
+            .filter(|_| said.get("error").is_some())
+        {
+            return Err(error.to_owned());
+        }
+        if gives {
+            let data = read(&out)?;
+            let mut held = self.hold(data);
+            held["said"] = said;
+            return Ok(held);
+        }
+        Ok(said)
+    }
+}
+
+fn read(path: &Path) -> Result<Vec<u8>, String> {
+    std::fs::read(path).map_err(|e| format!("ファイルを読めませんでした: {e}"))
+}
+
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Result<Self, String> {
+        let dir = std::env::temp_dir().join(format!("malakt-sync-{}", malakt_core::new_id()));
+        std::fs::create_dir(&dir)
+            .map_err(|e| format!("{} を作れませんでした: {e}", dir.display()))?;
+        Ok(Self(dir))
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plain;
+
+    #[test]
+    fn a_file_keeps_only_its_own_name() {
+        assert_eq!(plain("k92cvb.png"), "k92cvb.png");
+        assert_eq!(plain("../../t8mz4q.png"), "t8mz4q.png");
+        assert_eq!(plain("C:\\w5hk8d\\n4rj9w.txt"), "n4rj9w.txt");
+        assert_eq!(plain(".."), "file");
+    }
+}

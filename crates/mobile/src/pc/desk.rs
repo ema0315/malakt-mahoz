@@ -11,7 +11,6 @@ const DEVICE: &str = "h3n07f";
 #[derive(Default)]
 pub(crate) struct Front {
     pub removed: AtomicBool,
-    pub locked: AtomicBool,
     pub hold: AtomicBool,
     pub ran: Mutex<Vec<Value>>,
     pub stops: Mutex<Vec<Value>>,
@@ -30,8 +29,7 @@ impl Desk for Front {
 
     fn asked(&self, line: &Line, ask: Value) {
         let answer = match ask["do"].as_str() {
-            Some("hello") if self.locked.load(Ordering::SeqCst) => json!({"locked": true}),
-            Some("hello") => json!({"terminals": [{"id": 7}], "shells": [], "locked": false}),
+            Some("hello") => json!({"terminals": [{"id": 7}], "shells": []}),
             Some("tool") => {
                 self.ran.lock().unwrap().push(ask.clone());
                 if self.hold.load(Ordering::SeqCst) {

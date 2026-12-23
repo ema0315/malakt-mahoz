@@ -3,14 +3,19 @@ mod code;
 mod guest;
 #[cfg(any(feature = "stage", not(any(target_os = "ios", target_os = "android"))))]
 pub mod host;
+pub mod knock;
+#[cfg(any(feature = "stage", not(any(target_os = "ios", target_os = "android"))))]
+pub mod serve;
+pub mod typed;
 
 pub(crate) use channel::UNKNOWN;
 pub use code::Code;
-pub use guest::{join, Guest, Join, Joined, Said};
+pub(crate) use code::HEAD;
+pub use guest::{join, join_typed, Guest, Join, Joined, Said};
 
 use anyhow::{Context, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::time::Duration;
 
 pub const PING: Duration = Duration::from_secs(15);
@@ -18,6 +23,7 @@ pub const SILENCE: Duration = Duration::from_secs(40);
 pub const APPROVAL: Duration = Duration::from_secs(180);
 const SHAKE: Duration = Duration::from_secs(10);
 const WRITE: Duration = Duration::from_secs(20);
+pub const NEEDS_LOCK: &str = "スマホのアプリのロックをオンにする必要があります";
 const TEXT: usize = 32 * 1024 * 1024;
 
 pub type Key = [u8; 32];
@@ -79,6 +85,59 @@ pub fn tailnet(ip: IpAddr) -> bool {
     }
 }
 
+pub fn near(ip: IpAddr) -> bool {
+    matches!(ip, IpAddr::V4(ip) if ip.is_private())
+}
+
+const ELSEWHERE: [&str; 13] = [
+    "docker",
+    "br-",
+    "veth",
+    "virbr",
+    "vethernet",
+    "vmnet",
+    "vboxnet",
+    "virtualbox",
+    "vmware",
+    "utun",
+    "tun",
+    "tap",
+    "wg",
+];
+
+fn near_of(found: &[(String, IpAddr)]) -> Vec<IpAddr> {
+    let mut out: Vec<IpAddr> = found
+        .iter()
+        .filter(|(name, ip)| {
+            let name = name.to_ascii_lowercase();
+            near(*ip) && !ELSEWHERE.iter().any(|other| name.starts_with(other))
+        })
+        .map(|(_, ip)| *ip)
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+pub(crate) fn neighbours() -> Vec<IpAddr> {
+    around(&near_of(&interfaces()))
+}
+
+fn around(own: &[IpAddr]) -> Vec<IpAddr> {
+    let mut nets: Vec<[u8; 3]> = own
+        .iter()
+        .filter_map(|ip| match ip {
+            IpAddr::V4(ip) => ip.octets().first_chunk::<3>().copied(),
+            IpAddr::V6(_) => None,
+        })
+        .collect();
+    nets.dedup();
+    nets.iter()
+        .flat_map(|[a, b, c]| (1..255).map(|d| IpAddr::V4(Ipv4Addr::new(*a, *b, *c, d))))
+        .filter(|ip| !own.contains(ip))
+        .collect()
+}
+
 fn tailnet_of(found: &[(String, IpAddr)]) -> Vec<IpAddr> {
     let named = |name: &str| name.to_ascii_lowercase().contains("tailscale");
     let marked = |name: &str| {
@@ -96,13 +155,21 @@ fn tailnet_of(found: &[(String, IpAddr)]) -> Vec<IpAddr> {
     out
 }
 
-pub fn addresses() -> Vec<IpAddr> {
-    let found: Vec<(String, IpAddr)> = if_addrs::get_if_addrs()
+pub fn addresses(outside: bool) -> Vec<IpAddr> {
+    let found = interfaces();
+    let mut all = near_of(&found);
+    if outside {
+        all.extend(tailnet_of(&found));
+    }
+    all
+}
+
+fn interfaces() -> Vec<(String, IpAddr)> {
+    if_addrs::get_if_addrs()
         .unwrap_or_default()
         .into_iter()
         .map(|one| (one.name.clone(), one.ip()))
-        .collect();
-    tailnet_of(&found)
+        .collect()
 }
 
 #[cfg(test)]
@@ -140,6 +207,30 @@ mod tests {
                 "fd7a:115c:a1e0::9f2:1",
             ]
         );
+    }
+
+    #[test]
+    fn only_the_addresses_of_the_local_network_are_used() {
+        let found = [
+            at("lo", "127.0.0.1"),
+            at("docker0", "172.17.0.1"),
+            at("vEthernet (WSL)", "172.29.16.1"),
+            at("en0", "192.168.20.7"),
+            at("eth0", "10.4.0.9"),
+            at("utun4", "10.8.0.2"),
+            at("tailscale0", "100.101.7.4"),
+            at("en1", "203.0.113.5"),
+        ];
+        let used: Vec<String> = near_of(&found).iter().map(ToString::to_string).collect();
+        assert_eq!(used, ["10.4.0.9", "192.168.20.7"]);
+    }
+
+    #[test]
+    fn a_moved_pc_is_looked_for_in_the_same_network() {
+        let all = around(&["192.168.20.7".parse().unwrap()]);
+        assert_eq!(all.len(), 253);
+        assert!(all.contains(&"192.168.20.254".parse().unwrap()));
+        assert!(!all.contains(&"192.168.20.7".parse().unwrap()));
     }
 
     #[test]

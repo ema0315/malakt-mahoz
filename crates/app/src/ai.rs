@@ -2010,6 +2010,7 @@ pub struct Session {
     custom_added: bool,
     read_only: bool,
     routine: bool,
+    from_phone: bool,
     pub asked: HashMap<usize, SharedString>,
     ask_note: Option<String>,
     asked_user: Option<String>,
@@ -2962,6 +2963,7 @@ impl Session {
             custom_added: false,
             read_only: false,
             routine: false,
+            from_phone: false,
             asked: HashMap::new(),
             ask_note: None,
             asked_user: None,
@@ -3891,6 +3893,12 @@ impl Session {
         }
         let guest = self.new_worker(Some(bot.to_owned()), cx);
         self.add_guest(guest, cx)
+    }
+
+    pub fn name_chat(&mut self, chat: &str) {
+        if self.items.is_empty() {
+            self.conversation = chat.to_owned();
+        }
     }
 
     pub fn chat_known(&self, chat: &str, cx: &App) -> bool {
@@ -10541,8 +10549,35 @@ impl Session {
         Ok((extra, refs))
     }
 
+    pub(crate) fn send_from_phone(
+        &mut self,
+        text: &str,
+        place: String,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        self.take_back(cx);
+        self.from_phone = true;
+        let refused = match self.busy {
+            true => Some("bot が返答しています"),
+            false => self.send_blocked(text, cx),
+        };
+        let sent = refused.is_none() && self.send(text, place, cx);
+        self.from_phone = false;
+        if sent {
+            return Ok(());
+        }
+        let why = self.error.as_ref().map(ToString::to_string);
+        Err(refused
+            .map(str::to_owned)
+            .or(why)
+            .unwrap_or_else(|| "送れませんでした".into()))
+    }
+
     fn refuses(&self, text: &str, cx: &App) -> Option<&'static str> {
-        let locked = !self.db.read(cx).unlocked && !self.routine && self.ask_note.is_none();
+        let locked = !self.db.read(cx).unlocked
+            && !self.routine
+            && !self.from_phone
+            && self.ask_note.is_none();
         if text.trim().is_empty() && self.files.is_empty() {
             Some(UNSENT_EMPTY)
         } else if locked {

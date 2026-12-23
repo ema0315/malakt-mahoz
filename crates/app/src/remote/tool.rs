@@ -75,10 +75,6 @@ impl Jobs {
         });
     }
 
-    pub fn refuse(&mut self, refused: impl Fn(&str) -> bool, why: &str) {
-        self.drop_where(|device, job| job.done.is_none() && refused(device), why);
-    }
-
     pub fn met(&mut self, device: &str, app: Option<&str>) {
         let app = app.unwrap_or_default().to_owned();
         let before = self.apps.insert(device.to_owned(), app.clone());

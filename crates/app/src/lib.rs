@@ -76,7 +76,6 @@ pub mod panes;
 pub mod part;
 pub mod passkey;
 pub mod path_chip;
-pub mod phone_access;
 pub mod plugin_views;
 pub mod plugins;
 pub mod pomodoro;
@@ -102,6 +101,7 @@ pub mod shimmer;
 pub mod shortcuts;
 pub mod state;
 mod stats_chart;
+pub mod sync_window;
 mod task_chip;
 pub mod term;
 pub mod theme;
@@ -223,6 +223,7 @@ pub fn init_with(store: malakt_core::Store, ai: AiConfig, cx: &mut App) {
     now_playing::init(cx);
     pomodoro::init(cx);
     timer::init(cx);
+    sync_window::init(cx);
     theme::init(cx);
     md_copy::init(cx);
     cx.bind_keys([

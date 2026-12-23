@@ -1,9 +1,11 @@
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{ActiveTheme, Icon, Selectable, Sizable};
 use gpui_kit::prelude::FluentBuilder;
@@ -13,6 +15,7 @@ use crate::feel::{self, Lit};
 use crate::press::button;
 use crate::profiles::{self, Profile, Profiles};
 use crate::render::{app_icon, col, px, row};
+use crate::scroll::Menus;
 use crate::state::{MainView, Modal};
 
 const PANEL_WIDTH: f32 = 280.;
@@ -27,6 +30,7 @@ pub struct ProfileMenu {
     pub list: Vec<Profile>,
     pub naming: Option<Naming>,
     pub error: Option<String>,
+    phones: HashMap<String, usize>,
     anchor: Rc<Cell<Bounds<Pixels>>>,
 }
 
@@ -77,14 +81,98 @@ impl MainView {
         if self.profile_menu.take().is_none() {
             self.focus.focus(window, cx);
             let (list, error) = Self::profiles(cx).list();
+            let phones = Self::phones_of(&list, cx);
             self.profile_menu = Some(ProfileMenu {
                 list,
                 naming: None,
                 error,
+                phones,
                 anchor: Rc::new(Cell::new(Bounds::default())),
             });
         }
         cx.notify();
+    }
+
+    fn phones_of(list: &[Profile], cx: &App) -> HashMap<String, usize> {
+        let profiles = profiles::global(cx);
+        list.iter()
+            .map(|profile| {
+                let count = if profile.id == profiles.current {
+                    crate::remote::shared(cx).read(cx).phones(cx).len()
+                } else {
+                    let database = profiles::database_in(&profiles.base, &profile.id);
+                    malakt_core::phones::count_in(&database).unwrap_or_default()
+                };
+                (profile.id.clone(), count)
+            })
+            .collect()
+    }
+
+    pub fn open_profile_sync(&mut self, id: &str, cx: &mut Context<Self>) {
+        let profiles = Self::profiles(cx);
+        let asked = if id == profiles.current {
+            cx.defer(crate::sync_window::open_anywhere);
+            Ok(())
+        } else {
+            profiles::ask_sync(&profiles, id)
+        };
+        match asked {
+            Ok(()) => {
+                self.profile_menu = None;
+                cx.notify();
+            }
+            Err(error) => self.profile_failed(error, cx),
+        }
+    }
+
+    fn profile_context(
+        view: &Entity<Self>,
+        id: &str,
+        removable: bool,
+        menu: PopupMenu,
+    ) -> PopupMenu {
+        let item =
+            |label: &'static str,
+             icon: &'static str,
+             act: fn(&mut Self, String, &mut Window, &mut Context<Self>)| {
+                let (view, id) = (view.clone(), id.to_owned());
+                PopupMenuItem::new(label)
+                    .icon(app_icon(icon))
+                    .on_click(move |_, window, cx| {
+                        view.update(cx, |this, cx| act(this, id.clone(), window, cx))
+                    })
+            };
+        let menu = menu
+            .item(item(
+                crate::sync_window::TITLE,
+                "refresh-cw",
+                |this, id, _, cx| this.open_profile_sync(&id, cx),
+            ))
+            .separator()
+            .item(item("名前を変更", "pencil", Self::start_rename_profile))
+            .item(item("アイコンを変更", "palette", Self::start_profile_look));
+        if !removable {
+            return menu;
+        }
+        menu.separator()
+            .item(item("削除", "trash", Self::start_remove_profile))
+    }
+
+    fn start_profile_look(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.kept_profile_name(window, cx) {
+            return;
+        }
+        self.profile_menu = None;
+        self.modal = Modal::ProfileIcon(id);
+        cx.notify();
+    }
+
+    fn start_remove_profile(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.kept_profile_name(window, cx) {
+            return;
+        }
+        self.profile_menu = None;
+        self.ask_remove_profile(id, cx)
     }
 
     fn reload_profiles(&mut self, cx: &mut Context<Self>) {
@@ -446,6 +534,12 @@ impl MainView {
         let id = profile.id.clone();
         let group: SharedString = format!("profile-row-{ix}").into();
         let removable = !profile.is_default() && !here;
+        let (view, shown, synced) = (cx.entity(), id.clone(), id.clone());
+        let phones = self
+            .profile_menu
+            .as_ref()
+            .and_then(|menu| menu.phones.get(&id).copied())
+            .unwrap_or_default();
         let action = |name: &'static str, icon: &'static str, tip: &'static str| {
             button((name, ix))
                 .icon(app_icon(icon))
@@ -471,12 +565,7 @@ impl MainView {
                     let id = profile.id.clone();
                     move |this, _, window, cx| {
                         cx.stop_propagation();
-                        if !this.kept_profile_name(window, cx) {
-                            return;
-                        }
-                        this.profile_menu = None;
-                        this.modal = Modal::ProfileIcon(id.clone());
-                        cx.notify();
+                        this.start_profile_look(id.clone(), window, cx)
                     }
                 })),
             )
@@ -486,11 +575,7 @@ impl MainView {
                         let id = profile.id.clone();
                         move |this, _, window, cx| {
                             cx.stop_propagation();
-                            if !this.kept_profile_name(window, cx) {
-                                return;
-                            }
-                            this.profile_menu = None;
-                            this.ask_remove_profile(id.clone(), cx)
+                            this.start_remove_profile(id.clone(), window, cx)
                         }
                     })),
                 )
@@ -519,8 +604,21 @@ impl MainView {
                 d.child(app_icon("check").small().text_color(theme.muted_foreground))
             })
             .child(actions)
+            .child(
+                button(("profile-sync", ix))
+                    .icon(app_icon("smartphone"))
+                    .when(phones > 0, |b| b.label(phones.to_string()))
+                    .ghost()
+                    .xsmall()
+                    .tooltip(crate::sync_window::TITLE)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.open_profile_sync(&synced, cx)
+                    })),
+            )
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open_profile(&id, cx)))
             .test_support()
+            .right_menu(move |menu, _, _| Self::profile_context(&view, &shown, removable, menu))
             .into_any_element()
     }
 
@@ -642,11 +740,15 @@ pub fn refresh(cx: &mut App) {
     if changed {
         cx.defer(crate::profile_icon::apply_all);
     }
+    crate::remote::profile_changed(cx);
     cx.refresh_windows();
 }
 
 pub fn tick(cx: &mut App) {
     let profiles = profiles::global(cx).clone();
+    if profiles::take_sync(&profiles.base, &profiles.current) {
+        crate::sync_window::open_anywhere(cx);
+    }
     let list = profiles::list_mark(&profiles.base);
     if list != profiles.seen.0 {
         refresh(cx);
@@ -660,7 +762,7 @@ pub fn tick(cx: &mut App) {
     }
 }
 
-fn come_to_front(cx: &mut App) {
+pub(crate) fn come_to_front(cx: &mut App) {
     cx.activate(true);
     if let Some(window) = crate::recent_windows(cx).into_iter().next() {
         let _ = window.update(cx, |_, window, _| window.activate_window());

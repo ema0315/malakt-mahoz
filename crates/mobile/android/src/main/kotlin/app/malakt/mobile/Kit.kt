@@ -590,6 +590,7 @@ fun Field(
             enabled,
             textStyle = text,
             keyboardOptions = KeyboardOptions(
+                autoCorrectEnabled = if (mono) false else null,
                 keyboardType = if (secret) KeyboardType.Password else kind,
                 imeAction = if (single) action else ImeAction.Default,
             ),

@@ -1,11 +1,18 @@
 use crate::link::host::{free_port, port_for, Config, Desk, Host, Joining, Line};
+use crate::link::knock::knock;
+use crate::link::serve::{self, Serve};
 use crate::link::{key_text, Key, Keys};
 use anyhow::{bail, Context, Result};
+use malakt_core::Store;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::net::IpAddr;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+const PC: &str = "t4hz9wqm";
+const PROFILE: &str = "g6r1nxkd";
 const PAPER: u32 = 0x0f1115;
 const INK: u32 = 0xd4d7dd;
 const PROMPT: u32 = 0x7ee787;
@@ -39,18 +46,30 @@ struct View {
 #[derive(Default)]
 struct Room {
     known: Vec<Key>,
+    invited: Option<Key>,
     joining: Option<Joining>,
     lines: Vec<Line>,
     tabs: BTreeMap<u64, Tab>,
     views: BTreeMap<u64, View>,
     next: u64,
-    locked: bool,
 }
 
 #[derive(Default)]
-struct Practice(Mutex<Room>);
+struct Practice {
+    room: Mutex<Room>,
+    path: PathBuf,
+    serve: Mutex<Option<Serve>>,
+    views: AtomicBool,
+}
 
-static OPEN: Mutex<Option<(Host, Arc<Practice>)>> = Mutex::new(None);
+struct Open {
+    host: Option<Host>,
+    desk: Arc<Practice>,
+    keys: String,
+    port: u16,
+}
+
+static OPEN: Mutex<Option<Open>> = Mutex::new(None);
 
 fn held<T>(it: &Mutex<T>) -> MutexGuard<'_, T> {
     it.lock().unwrap_or_else(PoisonError::into_inner)
@@ -60,21 +79,80 @@ fn loopback() -> Vec<IpAddr> {
     vec![IpAddr::from([127, 0, 0, 1])]
 }
 
+impl Open {
+    fn new() -> Result<Self> {
+        let dir = std::env::temp_dir().join(format!("malakt-stage-{}", malakt_core::new_id()));
+        std::fs::create_dir(&dir)?;
+        let desk = Practice {
+            path: dir.join("data.sqlite3"),
+            ..Practice::default()
+        };
+        fill(&mut Store::open(&desk.path)?)?;
+        let mut open = Self {
+            host: None,
+            desk: Arc::new(desk),
+            keys: Keys::generate()?.text(),
+            port: free_port(port_for(""), loopback).context("ポートがありません")?,
+        };
+        open.start()?;
+        Ok(open)
+    }
+
+    fn start(&mut self) -> Result<()> {
+        let config = Config {
+            keys: Keys::parse(&self.keys)?,
+            name: PC.into(),
+            port: self.port,
+        };
+        self.host = Some(Host::start(config, loopback, self.desk.clone())?);
+        Ok(())
+    }
+}
+
+fn fill(s: &mut Store) -> Result<()> {
+    for title in ["吾輩は猫である。", "名前はまだ無い。"] {
+        s.add_task_in(None, title)?;
+    }
+    Ok(())
+}
+
 pub fn run(what: &str) -> Result<Value> {
     let mut open = held(&OPEN);
     if open.is_none() {
-        let desk = Arc::new(Practice::default());
-        let config = Config {
-            keys: Keys::generate()?,
-            name: "t4hz9wqm".into(),
-            port: free_port(port_for(""), loopback).context("ポートがありません")?,
-        };
-        *open = Some((Host::start(config, loopback, desk.clone())?, desk));
+        *open = Some(Open::new()?);
     }
-    let (host, desk) = open.as_ref().context("PC がありません")?;
-    let mut room = held(&desk.0);
+    let open = open.as_mut().context("PC がありません")?;
     match what {
-        "code" => return Ok(json!({"code": host.offer()?.text()})),
+        "off" => {
+            open.host = None;
+            return Ok(json!({}));
+        }
+        "on" => {
+            open.start()?;
+            return Ok(json!({}));
+        }
+        _ => {}
+    }
+    let desk = open.desk.clone();
+    let host = open.host.as_ref().context("PC がありません")?;
+    if matches!(what, "view" | "edit") {
+        desk.views.store(what == "view", Ordering::SeqCst);
+        host.tell(&json!({"event": "access", "edit": what == "edit"}));
+        return Ok(json!({}));
+    }
+    let mut room = held(&desk.room);
+    match what {
+        "code" => {
+            let (code, typed) = host.offer()?;
+            return Ok(json!({"code": code.text(), "typed": typed}));
+        }
+        "knock" => {
+            let code = host.invite()?;
+            room.invited = Some(code.once);
+            std::thread::spawn(move || {
+                let _ = knock(&loopback(), &code, &AtomicBool::new(false));
+            });
+        }
         "allow" | "deny" => {
             let joining = room.joining.take().context("登録の途中ではありません")?;
             let device = (what == "allow").then(|| key_text(&joining.key));
@@ -82,10 +160,6 @@ pub fn run(what: &str) -> Result<Value> {
                 room.known.push(joining.key);
             }
             let _ = joining.answer.send(device);
-        }
-        "lock" | "unlock" => {
-            room.locked = what == "lock";
-            host.tell(&json!({"event": "locked", "locked": room.locked}));
         }
         "print" => room.print(),
         "cut" => room.known.iter().for_each(|key| host.cut(&key_text(key))),
@@ -203,14 +277,6 @@ impl Room {
     fn ask(&mut self, line: &Line, ask: &Value) -> Result<Value, String> {
         let what = ask["do"].as_str().unwrap_or_default();
         let count = |key: &str| ask[key].as_u64().unwrap_or_default() as usize;
-        if what == "hello" {
-            return Ok(
-                json!({"locked": self.locked, "name": "t4hz9wqm", "terminals": self.rows(), "shells": [{"id": "sh", "name": "sh"}], "shell": "sh"}),
-            );
-        }
-        if self.locked {
-            return Err("PC はロック中です".into());
-        }
         if what == "tool" {
             return Ok(json!({"code": 0, "output": ask["args"]["command"]}));
         }
@@ -290,26 +356,65 @@ impl Room {
     }
 }
 
+impl Practice {
+    fn hello(&self) -> Value {
+        json!({
+            "name": PC, "terminals": held(&self.room).rows(),
+            "shells": [{"id": "sh", "name": "sh"}], "shell": "sh",
+            "edit": !self.views.load(Ordering::SeqCst),
+            "addresses": loopback(),
+            "profile": {"name": PROFILE, "icon": "briefcase", "tint": null},
+        })
+    }
+
+    fn serve(&self, line: &Line, ask: Value) {
+        let mut serve = held(&self.serve);
+        let serve = serve.get_or_insert_with(|| Serve::open(self.path.clone(), tell_changed));
+        serve.ask(line.clone(), ask, !self.views.load(Ordering::SeqCst));
+    }
+}
+
+fn tell_changed() -> bool {
+    std::thread::spawn(|| {
+        if let Some(host) = held(&OPEN).as_ref().and_then(|open| open.host.as_ref()) {
+            host.tell(&json!({"event": "changed"}));
+        }
+    });
+    true
+}
+
 impl Desk for Practice {
     fn device(&self, key: &Key) -> Option<String> {
-        held(&self.0).known.contains(key).then(|| key_text(key))
+        held(&self.room).known.contains(key).then(|| key_text(key))
     }
 
     fn joining(&self, joining: Joining) {
-        held(&self.0).joining = Some(joining);
+        let mut room = held(&self.room);
+        if room.invited.take_if(|once| *once == joining.once).is_some() {
+            room.known.push(joining.key);
+            let _ = joining.answer.send(Some(key_text(&joining.key)));
+            return;
+        }
+        room.joining = Some(joining);
     }
 
     fn opened(&self, line: &Line) {
-        held(&self.0).lines.push(line.clone());
+        held(&self.room).lines.push(line.clone());
     }
 
     fn asked(&self, line: &Line, ask: Value) {
-        let answer = held(&self.0).ask(line, &ask);
-        line.answer(&ask, answer);
+        match ask["do"].as_str().unwrap_or_default() {
+            "hello" => line.answer(&ask, Ok(self.hello())),
+            what if serve::takes(what) => self.serve(line, ask),
+            _ => {
+                let answer = held(&self.room).ask(line, &ask);
+                line.answer(&ask, answer);
+            }
+        }
     }
 
     fn closed(&self, line: &Line) {
-        held(&self.0).lines.retain(|one| one.id != line.id);
+        held(&self.room).lines.retain(|one| one.id != line.id);
     }
 
     fn changed(&self) {}

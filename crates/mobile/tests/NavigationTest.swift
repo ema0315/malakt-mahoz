@@ -950,29 +950,103 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     private func stage(_ what: String) async throws -> Record { try await m.send(linked("stage", ["do": what])) }
 
-    private func pcs() async throws {
-        m.settings("Remote")
-        await tap("pc-add")
-        await capture("pc-add")
-        UIPasteboard.general.string = ""
-        await tap("pc-paste")
-        await pause(0.5)
-        check(button("pc-stop") == nil && button("pc-retry") == nil, "empty code")
-        await capture("pc-empty")
-        UIPasteboard.general.string = try await stage("code").text("code")
-        await tap("pc-paste")
+    private func joinPc() async throws {
+        await enter("pc-code", try await stage("code").text("typed").replacingOccurrences(of: " ", with: "").lowercased())
         await seek("pc-stop")
         await pause(1.5)
-        await capture("pc-digits")
+    }
+
+    private func openPc() async throws {
+        await tap("プロファイル")
+        await capture("profile")
+        await tap("profile-sync")
+        await seek("lock-turn-on")
+        check(field("pc-code") == nil, "code without the lock")
+        await capture("pc-needs-lock")
+        m.verified(true)
+        await wait("code after the lock") { field("pc-code") != nil }
+        await enter("pc-code", "k7o2m")
+        await wait("letters of the code") { typed("pc-code") == "K702 M" }
+        await capture("pc-code")
+        try await joinPc()
+        await capture("pc-joining")
         await tap("pc-stop")
-        await seek("pc-retry")
-        UIPasteboard.general.string = try await stage("code").text("code")
-        await tap("pc-paste")
-        await seek("pc-stop")
-        await pause(1.5)
-        await wait("approval on the PC") { (try? await stage("allow")) != nil }
-        await wait("added PC") { m.remote.pcs.map { $0.text("name") } == ["t4hz9wqm"] && button("pc-stop") == nil }
+        await wait("code again") { field("pc-code") != nil }
+        _ = try await stage("knock")
+        await tap("pc-no")
+        await wait("code after no") { field("pc-code") != nil }
+        _ = try await stage("knock")
+        await seek("pc-yes")
+        await capture("pc-asked")
+        await tap("pc-yes")
+        await wait("profile of the PC", 30) { m.mirrored && !m.locked && m.edits && m.layers.stack.isEmpty }
         check(try !m.connections.linkKey().isEmpty, "saved key")
+    }
+
+    private func titles() async -> String { ((try? await m.send(screen("list", ["scope": "all"]))).map { line($0) }) ?? "" }
+
+    private func mirror() async throws {
+        try await openPc()
+        let far = m.profile
+        await wait("name from the PC") { m.profiles[far] == "g6r1nxkd" }
+        m.window.go(Place("list", "all"))
+        await wait("tasks of the PC") { await titles().contains(first) }
+        let before = Int(Date().timeIntervalSince1970 * 1000)
+        await seek("fab")
+        m.act("add_task", ["scope": "unfiled", "title": "w8dk3r"])
+        await wait("task written on the PC") { await titles().contains("w8dk3r") }
+        await capture("mirror")
+        _ = try await stage("view")
+        await wait("view only") { !m.edits && button("fab") == nil }
+        await capture("mirror-view")
+        m.window.go(Place("bot", m.base.text("mainBotId")))
+        await wait("bot without a message box") { field("message") == nil }
+        m.window.go(Place("list", "all"))
+        _ = try await stage("edit")
+        await wait("edit again") { m.edits && button("fab") != nil }
+        await wait("copy of the PC", 30) { ((try? await m.send(distant("info")))?.int("at") ?? 0) > before }
+        _ = try await stage("off")
+        await wait("away from the PC", 30) { !m.edits && button("fab") == nil }
+        check(await titles().contains("w8dk3r"), "copy while away")
+        await wait("time of the copy") { !m.far.flag("open") && !m.far.text("when").isEmpty }
+        await pause(1)
+        await capture("mirror-away")
+        _ = try await stage("on")
+        await wait("back on the PC", 60) { m.edits && button("fab") != nil }
+        await tap("dock:sync")
+        await wait("name of the PC") { typed("mirror-name") == "g6r1nxkd" }
+        await tap("mirror-sync")
+        await pause(0.5)
+        await enter("mirror-name", "z6qp3n", done: true)
+        await wait("own name") { m.profiles[far] == "z6qp3n" }
+        await capture("mirror-name")
+        await tap("mirror-sync")
+        await wait("name of the PC again") { m.profiles[far] == "g6r1nxkd" }
+        await rest()
+        m.lock()
+        await wait("locked") { m.locked && shows("unlock") && button("fab") == nil }
+        m.verified()
+        await wait("unlocked", 30) { m.edits && button("fab") != nil }
+        m.verified(false)
+        await wait("no lock") { m.locked && shows("lock-turn-on") && button("fab") == nil }
+        check(await titles().isEmpty, "copy without the lock")
+        await capture("mirror-needs-lock")
+        m.verified(true)
+        await wait("lock again", 30) { !m.locked && m.edits && button("fab") != nil }
+        m.syncSheet(far)
+        await tap("mirror-drop")
+        await tap("confirm")
+        await wait("removed profile") { m.profile == "data" && m.profiles[far] == nil }
+        check(!FileManager.default.fileExists(atPath: Folder.documents.appendingPathComponent(far + ".sqlite3").path), "files of the removed profile")
+        try await m.change(key, m.profiles[key] ?? "")
+        m.verified()
+        await wait("own profile", 30) { m.profile == key && !m.locked && m.shell.rows("workspaces").first?.selfID == space }
+    }
+
+    private func pcs() async throws {
+        try await mirror()
+        m.settings("Remote")
+        await wait("added PC") { m.remote.pcs.map { $0.text("name") } == ["t4hz9wqm"] }
         await tap("pc-menu")
         await tap("menu:名前を変更")
         await enter("name", "m2c7yd8r", done: true)
@@ -1025,12 +1099,6 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         pane.type("exit\n")
         await tap("pc-restart")
         await wait("restarted terminal") { !pane.exited && rows() == ["$"] }
-        _ = try await stage("lock")
-        await wait("locked PC") { pane.link.locked }
-        await wait("lines of the locked PC") { pane.sheet.text().isEmpty }
-        await capture("pc-locked")
-        _ = try await stage("unlock")
-        await wait("unlocked PC") { pane.link.ready && rows() == ["$"] }
         guard let id = pane.terminal else { throw Failure("terminal of the PC") }
         m.addWindow(Place("terminal"))
         m.window.terminal.show(m, pane.pc, id, "")
@@ -1087,6 +1155,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         try await m.change("w6jt3p", "r5mt28")
         check(m.talks.isEmpty, "answers of another profile")
         try await m.change(key, m.profiles[key] ?? "")
+        m.verified()
         m.openChat(own)
         check(m.talk(own) === talk, "answer in a profile that was left")
         await seek("pc-allow")
@@ -1113,6 +1182,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("menu:登録を取り消す")
         await tap("confirm")
         await wait("removed PC") { m.remote.pcs.isEmpty }
+        m.verified(false)
     }
 
     private func checks() async throws {

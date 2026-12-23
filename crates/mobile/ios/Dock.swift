@@ -25,7 +25,7 @@ extension Mobile {
         switch next {
         case .tasks: visit(window, ["home", "list"], Place(), Place("list", "all"))
         case .bots: visit(window, ["bot"], nil, Place("bot", base.text("mainBotId")))
-        case .sync: settings("Sync")
+        case .sync: if mirrored { syncSheet(profile) } else { settings("Sync") }
         case .more:
             dismissKeyboard()
             window.menu.toggle()
@@ -54,7 +54,7 @@ struct Dock: View {
     @Environment(\.look) private var look
 
     private var shown: Bool { !typing && window.place.kind != "terminal" }
-    private var adds: Bool { !window.menu && window.task.isEmpty && ["home", "list", "bot"].contains(window.place.kind) }
+    private var adds: Bool { m.edits && !window.menu && window.task.isEmpty && ["home", "list", "bot"].contains(window.place.kind) }
 
     var body: some View {
         let _ = look

@@ -64,6 +64,7 @@ private struct Shown: View {
                 VStack(spacing: 0) {
                     HeaderBar(m: m, window: m.window)
                     Tabs(m: m)
+                    MirrorChip(m: m)
                 }
                 .environment(\.floor, ground)
             }
@@ -90,8 +91,10 @@ struct LockScreen: View {
     var body: some View {
         VStack(spacing: s(3)) {
             AppMark(size: Size.LG)
-            Txt("ロックされています", size: Size.XL)
-            Btn("パスキーで解除", "fingerprint-pattern", fill: .primary, tag: "unlock") { m.authenticate() }
+            if m.lockEnabled {
+                Txt("ロックされています", size: Size.XL)
+                Btn("パスキーで解除", "fingerprint-pattern", fill: .primary, tag: "unlock") { m.authenticate() }
+            } else { NeedsLock(m: m) }
             if m.profiles.count > 1 {
                 Limit(max: 260) {
                     Btn(m.profiles[m.profile] ?? "", "user", fill: .ghost, tag: "profile", more: true, place: { rect in

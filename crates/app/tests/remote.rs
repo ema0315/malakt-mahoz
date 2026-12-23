@@ -8,17 +8,21 @@ use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use gpui_kit::test::TestQueryExt;
-use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
+use gpui_kit::test::{TestQueryExt, TestWindowExt};
+use gpui_kit::{AnyWindowHandle, Modifiers, MouseButton, TestAppContext, VisualTestContext};
 use malakt_ai::keys::{KeyStore, MemoryKeys};
 use malakt_core::phones::Phone;
 use malakt_core::Store;
 use malakt_mahoz::ai::{self, ShellPlace};
-use malakt_mahoz::remote::{self, Door, Reach, Remote};
+use malakt_mahoz::passkey::Passkey;
+use malakt_mahoz::profiles::{self, Profiles};
+use malakt_mahoz::remote::{self, Door, Peers, Reach, Remote};
 use malakt_mahoz::state::CustomizeSection;
+use malakt_mahoz::sync_window;
 use malakt_mahoz::term::{self, Terms};
 use malakt_mahoz::theme::{self, Choice};
-use malakt_mahoz::{db, AiConfig, MainView};
+use malakt_mahoz::{db, AiConfig};
+use malakt_mobile::link::knock::Ear;
 use malakt_mobile::link::{join, key_of, Code, Guest, Keys, Said};
 use serde_json::{json, Value};
 
@@ -36,11 +40,18 @@ fn start(cx: &mut TestAppContext) -> Arc<MemoryKeys> {
 }
 
 fn start_with(cx: &mut TestAppContext, store: Store, keys: Arc<dyn KeyStore>) {
-    let reach = Reach(Arc::new(|| vec![IpAddr::from([127, 0, 0, 1])]));
+    let reach = Reach(Arc::new(|_| vec![IpAddr::from([127, 0, 0, 1])]));
     start_on(cx, store, keys, reach);
 }
 
-fn start_on(cx: &mut TestAppContext, store: Store, keys: Arc<dyn KeyStore>, reach: Reach) {
+fn start_on(cx: &mut TestAppContext, mut store: Store, keys: Arc<dyn KeyStore>, reach: Reach) {
+    malakt_core::lock::enable(&mut store).unwrap();
+    start_unlocked(cx, store, keys, reach);
+    cx.update(db::unlock);
+    cx.run_until_parked();
+}
+
+fn start_unlocked(cx: &mut TestAppContext, store: Store, keys: Arc<dyn KeyStore>, reach: Reach) {
     cx.executor().allow_parking();
     std::env::set_var("PS1", "$ ");
     std::env::set_var("ENV", "");
@@ -156,18 +167,17 @@ impl Handset {
         let code = code(cx);
         let shown = during(cx, || {
             phone
-                .native("join", json!({"code": code, "name": "h3n07f"}))
+                .native(
+                    "join",
+                    json!({"code": code, "name": "h3n07f", "lock": true}),
+                )
                 .unwrap()
         });
         until(cx, "PC に確認が出る", |cx| door(cx).joining.is_some());
-        let digits = shown["digits"].as_str().unwrap().to_owned();
-        assert_eq!(digits.len(), 6);
-        assert_eq!(
-            door(cx).joining,
-            Some(("h3n07f".to_owned(), digits.clone()))
-        );
+        let (name, asked) = door(cx).joining.unwrap();
+        assert_eq!(name, "h3n07f");
         assert_eq!(door(cx).code, None);
-        with(cx, |remote, cx| remote.allow(&digits, cx));
+        with(cx, |remote, cx| remote.allow(asked, cx));
         let joined = during(cx, || phone.native("joined", json!({})).unwrap());
         phone.secret = shown["secret"].as_str().unwrap().to_owned();
         phone.pc = joined["id"].as_str().unwrap().to_owned();
@@ -175,8 +185,11 @@ impl Handset {
     }
 
     fn open(&self, cx: &mut TestAppContext) {
-        self.native("open", json!({"id": self.pc, "secret": self.secret}))
-            .unwrap();
+        self.native(
+            "open",
+            json!({"id": self.pc, "secret": self.secret, "lock": true}),
+        )
+        .unwrap();
         self.wait(cx, "つながる", |seen| seen["state"] == "open");
     }
 
@@ -225,14 +238,13 @@ fn shown(seen: &Value) -> String {
 }
 
 #[gpui_kit::test]
-fn a_phone_joins_after_the_digits_are_allowed_and_types_in_a_terminal(cx: &mut TestAppContext) {
+fn a_phone_joins_after_yes_on_the_pc_and_types_in_a_terminal(cx: &mut TestAppContext) {
     let _one = alone();
     start(cx);
     assert_eq!(door(cx), Door::default());
     turn_on(cx);
     let phone = Handset::joined(cx);
     assert_eq!(phones(cx)[0].name, "h3n07f");
-    assert!(!phones(cx)[0].while_locked);
     let listed = phone.native("list", json!({})).unwrap();
     assert_eq!(listed["pcs"][0]["id"], phone.pc.as_str());
     assert_eq!(listed["pcs"][0]["state"], "closed");
@@ -242,7 +254,6 @@ fn a_phone_joins_after_the_digits_are_allowed_and_types_in_a_terminal(cx: &mut T
     });
     let seen = phone.look(None);
     assert_eq!(seen["shells"].as_array().unwrap().len(), 2);
-    assert_eq!(seen["locked"], false);
     let made = phone
         .does(cx, json!({"do": "open", "cols": 42, "rows": 9}))
         .unwrap();
@@ -341,41 +352,6 @@ fn only_what_changed_is_read_again_and_the_history_scrolls(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
-fn a_locked_pc_refuses_the_phone_until_it_is_allowed_while_locked(cx: &mut TestAppContext) {
-    let _one = alone();
-    start(cx);
-    turn_on(cx);
-    let phone = Handset::joined(cx);
-    phone.open(cx);
-    let made = phone.does(cx, json!({"do": "open"})).unwrap();
-    let id = made["terminal"].as_u64().unwrap();
-    phone
-        .does(cx, json!({"do": "view", "terminal": id}))
-        .unwrap();
-    phone.shows(cx, id, "$");
-    lock(cx);
-    phone.wait(cx, "ロックがスマホに伝わる", |seen| {
-        seen["locked"] == true
-    });
-    let refused = phone.does(cx, json!({"do": "open"}));
-    assert_eq!(refused, Err("PC がロック中です".to_owned()));
-    let device = phones(cx)[0].id.clone();
-    with(cx, |remote, cx| remote.while_locked(&device, true, cx));
-    phone.wait(cx, "許可すると使える", |seen| {
-        seen["locked"] == false && seen["terminals"][0]["id"] == id
-    });
-    phone
-        .does(
-            cx,
-            json!({"do": "type", "terminal": id, "text": "echo n6-$((3+4))\n"}),
-        )
-        .unwrap();
-    phone.shows(cx, id, "n6-7");
-    let made = phone.does(cx, json!({"do": "open"})).unwrap();
-    assert!(made["terminal"].as_u64().unwrap() > id);
-}
-
-#[gpui_kit::test]
 fn a_removed_phone_is_cut_and_cannot_come_back(cx: &mut TestAppContext) {
     let _one = alone();
     start(cx);
@@ -383,8 +359,6 @@ fn a_removed_phone_is_cut_and_cannot_come_back(cx: &mut TestAppContext) {
     let phone = Handset::joined(cx);
     phone.open(cx);
     let device = phones(cx)[0].id.clone();
-    with(cx, |remote, cx| remote.rename(&device, "t84svl", cx));
-    assert_eq!(phones(cx)[0].name, "t84svl");
     with(cx, |remote, cx| remote.remove(&device, cx));
     assert!(phones(cx).is_empty());
     let seen = phone.wait(cx, "登録がないと断られる", |seen| {
@@ -408,7 +382,10 @@ fn a_denied_phone_is_not_saved(cx: &mut TestAppContext) {
     let code = code(cx);
     during(cx, || {
         phone
-            .native("join", json!({"code": code, "name": "h3n07f"}))
+            .native(
+                "join",
+                json!({"code": code, "name": "h3n07f", "lock": true}),
+            )
             .unwrap()
     });
     until(cx, "PC に確認が出る", |cx| door(cx).joining.is_some());
@@ -421,22 +398,16 @@ fn a_denied_phone_is_not_saved(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn only_the_phone_whose_digits_were_shown_is_allowed(cx: &mut TestAppContext) {
+fn yes_lets_in_only_the_phone_whose_name_was_shown(cx: &mut TestAppContext) {
     let _one = alone();
     start(cx);
     turn_on(cx);
     let text = code(cx);
     let asked = asks_to_join(cx, &text, "h3n07f");
-    let other = if asked.digits == "000000" {
-        "000001"
-    } else {
-        "000000"
-    };
-    with(cx, |remote, cx| remote.allow(other, cx));
-    assert!(phones(cx).is_empty());
     let shown = door(cx).joining.unwrap().1;
-    assert_eq!(shown, asked.digits);
-    with(cx, |remote, cx| remote.allow(&shown, cx));
+    with(cx, |remote, cx| remote.allow(shown + 1, cx));
+    assert!(phones(cx).is_empty());
+    with(cx, |remote, cx| remote.allow(shown, cx));
     during(cx, || asked.wait().unwrap());
     assert_eq!(phones(cx).len(), 1);
 }
@@ -585,7 +556,7 @@ fn a_port_used_by_something_else_is_shown_and_tried_again(
     let taken = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
     start_with(again, Store::open(&path).unwrap(), keys);
     again.update(remote::start_at_launch);
-    let (window, _) = settings(again);
+    let window = sync(again);
     until(again, "理由が出る", |cx| door(cx).blocked.is_some());
     assert!(says(
         again,
@@ -655,7 +626,8 @@ impl Bot {
         let code = Code::parse(&text).unwrap();
         let asked = during(cx, || join(code.clone(), &keys, "r1b3ze").unwrap());
         until(cx, "PC に確認が出る", |cx| door(cx).joining.is_some());
-        with(cx, |remote, cx| remote.allow(&asked.digits, cx));
+        let shown = door(cx).joining.unwrap().1;
+        with(cx, |remote, cx| remote.allow(shown, cx));
         during(cx, || asked.wait().unwrap());
         assert_eq!(key_of(&phones(cx)[0].public_key).unwrap(), keys.public);
         let guest = Self::guest(cx, &keys, &code, "a1");
@@ -663,10 +635,21 @@ impl Bot {
     }
 
     fn guest(cx: &mut TestAppContext, keys: &Keys, code: &Code, app: &str) -> Guest {
-        let open = || Guest::open(keys, &code.host, code.port, &code.addresses, |_: Said| {});
+        let open = || {
+            Guest::open(
+                keys,
+                &code.host,
+                code.port,
+                &code.addresses,
+                &[],
+                |_: Said| {},
+            )
+        };
         during(cx, || {
             let guest = open().unwrap();
-            guest.ask(json!({"do": "hello", "app": app}), WAIT).unwrap();
+            guest
+                .ask(json!({"do": "hello", "app": app, "lock": true}), WAIT)
+                .unwrap();
             guest
         })
     }
@@ -726,12 +709,8 @@ fn said<T>(cx: &mut TestAppContext, what: &str, answer: &Receiver<T>) -> T {
 }
 
 fn lock(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        db::shared(cx).update(cx, |db, _| {
-            malakt_core::lock::enable(&mut db.store).unwrap()
-        });
-        db::lock_now(cx);
-    });
+    cx.update(db::lock_now);
+    cx.run_until_parked();
 }
 
 fn tool(call: &str, name: &str, args: Value) -> Value {
@@ -776,43 +755,6 @@ fn a_stopped_command_ends(cx: &mut TestAppContext) {
     assert!(answer.try_recv().is_err());
     let _ = bot.guest.send(json!({"do": "stop", "call": "c2"}));
     assert_ne!(said(cx, "止まる", &answer).unwrap()["code"], 0);
-}
-
-#[gpui_kit::test]
-fn locking_the_pc_ends_the_command_a_phone_started(cx: &mut TestAppContext) {
-    let _one = alone();
-    start(cx);
-    turn_on(cx);
-    let bot = Bot::joined(cx);
-    let (pid, answer) = bot.starts_a_long_command(cx, "c4");
-    lock(cx);
-    assert_eq!(
-        said(cx, "断られる", &answer),
-        Err("PC がロック中です".to_owned())
-    );
-    until(cx, "コマンドが終わる", |_| !runs(&pid));
-    let stopped = json!({"do": "stop", "call": "c4"});
-    assert!(during(cx, || bot.guest.ask(stopped, WAIT)).is_ok());
-}
-
-#[gpui_kit::test]
-fn a_phone_allowed_while_locked_keeps_its_command_and_can_stop_it(cx: &mut TestAppContext) {
-    let _one = alone();
-    start(cx);
-    turn_on(cx);
-    let bot = Bot::joined(cx);
-    let device = phones(cx)[0].id.clone();
-    with(cx, |remote, cx| remote.while_locked(&device, true, cx));
-    let (pid, answer) = bot.starts_a_long_command(cx, "c5");
-    lock(cx);
-    for _ in 0..40 {
-        step(cx);
-    }
-    assert!(answer.try_recv().is_err());
-    assert!(runs(&pid));
-    let _ = bot.guest.send(json!({"do": "stop", "call": "c5"}));
-    said(cx, "止まる", &answer).unwrap();
-    assert!(!runs(&pid));
 }
 
 #[gpui_kit::test]
@@ -871,29 +813,6 @@ fn a_stopped_terminal_command_is_not_entered(cx: &mut TestAppContext) {
     let sent = sent.as_str().unwrap();
     assert!(sent.contains("h-4"), "{sent}");
     assert!(!sent.contains("b-3"), "{sent}");
-}
-
-#[gpui_kit::test]
-fn a_command_that_ended_before_the_lock_is_told_to_a_phone_that_connects_again(
-    cx: &mut TestAppContext,
-) {
-    let _one = alone();
-    start(cx);
-    turn_on(cx);
-    let mut bot = Bot::joined(cx);
-    let args = json!({"command": "echo n8; exit 3"});
-    let done = bot.calls(cx, "c8", "run_shell", args.clone()).unwrap();
-    lock(cx);
-    bot.connects_again(cx, "a1");
-    let mut ask = tool("c8", "run_shell", args.clone());
-    ask["again"] = json!(true);
-    let told = during(cx, || bot.guest.ask(ask, WAIT)).unwrap();
-    assert_eq!(told, done);
-    assert_eq!(told["output"], "n8\n");
-    assert_eq!(
-        bot.calls(cx, "c9", "run_shell", args),
-        Err("PC がロック中です".to_owned())
-    );
 }
 
 #[gpui_kit::test]
@@ -963,11 +882,9 @@ fn another_process_window_shows_and_works_the_same_door(
     });
     until(cx, "PC に確認が出る", |cx| door(cx).joining.is_some());
     pump(cx, child);
-    assert_eq!(
-        door(child).joining,
-        Some(("r1b3ze".to_owned(), asked.digits.clone()))
-    );
-    with(child, |remote, cx| remote.allow(&asked.digits, cx));
+    let (name, shown) = door(child).joining.unwrap();
+    assert_eq!(name, "r1b3ze");
+    with(child, |remote, cx| remote.allow(shown, cx));
     pump(cx, child);
     during(cx, || asked.wait().unwrap());
     assert_eq!(phones(cx).len(), 1);
@@ -976,10 +893,10 @@ fn another_process_window_shows_and_works_the_same_door(
     assert_eq!(door(child), Door::default());
 }
 
-fn settings(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MainView>) {
-    let (window, view) = open(cx, wide());
-    open_section(cx, window, &view, CustomizeSection::Remote);
-    (window, view)
+fn sync(cx: &mut TestAppContext) -> AnyWindowHandle {
+    let opened = cx.update(sync_window::open).unwrap().unwrap();
+    cx.run_until_parked();
+    opened
 }
 
 fn asks_to_join(cx: &mut TestAppContext, text: &str, name: &str) -> malakt_mobile::link::Join {
@@ -988,6 +905,347 @@ fn asks_to_join(cx: &mut TestAppContext, text: &str, name: &str) -> malakt_mobil
         join(Code::parse(text).unwrap(), &keys, name).unwrap()
     });
     until(cx, "PC に確認が出る", |cx| door(cx).joining.is_some());
+    asked
+}
+
+struct Synced {
+    phone: Handset,
+    path: String,
+    secret: String,
+}
+
+impl Synced {
+    fn joined(cx: &mut TestAppContext) -> Self {
+        let phone = Handset::joined(cx);
+        let listed = std::path::Path::new(&phone.path);
+        let path = listed.with_file_name("pc-m2c7yd.sqlite3");
+        let store = Store::open(listed).unwrap();
+        let pcs: Value =
+            serde_json::from_str(&store.setting("mobile.pcs").unwrap().unwrap()).unwrap();
+        let this = Self {
+            path: path.to_string_lossy().into_owned(),
+            secret: phone.secret.clone(),
+            phone,
+        };
+        this.ask(cx, json!({"far": "joined", "pc": pcs[0]}))
+            .unwrap();
+        this.open(cx, true);
+        this
+    }
+
+    fn now(&self, input: Value) -> Result<Value, String> {
+        let said = malakt_mobile::request(&self.path, &input.to_string());
+        let said: Value = serde_json::from_str(&said).unwrap();
+        match said.get("error") {
+            Some(error) => Err(error.as_str().unwrap().to_owned()),
+            None => Ok(said),
+        }
+    }
+
+    fn ask(&self, cx: &mut TestAppContext, input: Value) -> Result<Value, String> {
+        during(cx, || self.now(input))
+    }
+
+    fn open(&self, cx: &mut TestAppContext, lock: bool) {
+        let ask = json!({"far": "open", "secret": self.secret, "lock": lock});
+        self.ask(cx, ask).unwrap();
+        if lock {
+            self.wait(cx, "つながる", |info| info["open"] == true);
+        }
+    }
+
+    fn info(&self) -> Value {
+        self.now(json!({"far": "info"})).unwrap()
+    }
+
+    fn wait(&self, cx: &mut TestAppContext, what: &str, f: impl Fn(&Value) -> bool) {
+        until(cx, what, |_| f(&self.info()));
+    }
+
+    fn copied(&self, cx: &mut TestAppContext) {
+        let before = self.info()["at"].as_i64().unwrap();
+        self.wait(cx, "写しが届く", |info| {
+            info["at"].as_i64().unwrap() > before
+        });
+    }
+
+    fn sees(&self, cx: &mut TestAppContext, text: &str) -> bool {
+        self.ask(cx, list())
+            .is_ok_and(|said| said.to_string().contains(text))
+    }
+
+    fn cut(&self, cx: &mut TestAppContext) {
+        self.phone
+            .ask(json!({"link": "rest", "now": true}))
+            .unwrap();
+        self.wait(cx, "切れる", |info| info["open"] == false);
+    }
+}
+
+fn list() -> Value {
+    json!({"op": "screen", "view": "list", "scope": "all"})
+}
+
+fn add(title: &str) -> Value {
+    json!({"op": "act", "act": "add_task", "scope": "all", "title": title})
+}
+
+fn titles(cx: &mut TestAppContext) -> Vec<String> {
+    cx.update(|cx| {
+        let filter = malakt_core::TaskFilter::default();
+        let store = &db::shared(cx).read(cx).store;
+        let tasks = store.tasks(malakt_core::Scope::All, &filter).unwrap();
+        tasks.into_iter().map(|task| task.title).collect()
+    })
+}
+
+fn start_on_disk(cx: &mut TestAppContext) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("e6r9tb")).unwrap();
+    start_with(cx, store, Arc::new(MemoryKeys::default()));
+    turn_on(cx);
+    dir
+}
+
+fn make_task(cx: &mut TestAppContext, title: &str) {
+    let draft = malakt_core::TaskDraft {
+        title: title.into(),
+        ..Default::default()
+    };
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store.create_task(None, &draft).unwrap();
+            cx.notify();
+        })
+    });
+}
+
+#[gpui_kit::test]
+fn the_phone_works_on_the_profile_of_the_pc_and_reads_the_copy_while_it_is_cut(
+    cx: &mut TestAppContext,
+) {
+    let _one = alone();
+    let _dir = start_on_disk(cx);
+    make_task(cx, "吾輩は猫である");
+    let phone = Synced::joined(cx);
+    assert!(phone.sees(cx, "吾輩は猫である"));
+    phone.ask(cx, add("名前はまだ無い")).unwrap();
+    assert!(titles(cx).contains(&"名前はまだ無い".to_owned()));
+    phone.wait(cx, "写しが届く", |info| {
+        info["at"].as_i64().unwrap() > 0
+    });
+    phone.copied(cx);
+    make_task(cx, "どこで生れた");
+    until(cx, "PC で足したものが出る", |cx| {
+        phone.sees(cx, "どこで生れた")
+    });
+    phone.copied(cx);
+    phone.cut(cx);
+    let info = phone.info();
+    assert_eq!(info["can"], false);
+    assert!(info["when"].is_string());
+    for title in ["吾輩は猫である", "名前はまだ無い", "どこで生れた"] {
+        assert!(phone.sees(cx, title), "{title}");
+    }
+    assert!(phone.ask(cx, add("薄暗い")).is_err());
+    phone.open(cx, true);
+    phone.ask(cx, add("薄暗い")).unwrap();
+    assert!(titles(cx).contains(&"薄暗い".to_owned()));
+}
+
+#[gpui_kit::test]
+fn a_view_only_phone_reads_but_the_pc_refuses_its_changes(cx: &mut TestAppContext) {
+    let _one = alone();
+    let _dir = start_on_disk(cx);
+    make_task(cx, "吾輩は猫である");
+    with(cx, |remote, cx| remote.set_edit(false, cx));
+    let phone = Synced::joined(cx);
+    let id = phones(cx)[0].id.clone();
+    assert!(!phones(cx)[0].can_edit);
+    assert_eq!(phone.info()["can"], false);
+    assert!(phone.sees(cx, "吾輩は猫である"));
+    assert!(phone.ask(cx, add("名前はまだ無い")).is_err());
+    let call = json!({"do": "call", "ask": add("名前はまだ無い")});
+    assert_eq!(
+        phone.phone.does(cx, json!({"do": "open"})),
+        Err("このスマホは閲覧のみです".to_owned())
+    );
+    let at = Code {
+        host: key_of(&phone.phone.pc).unwrap(),
+        once: [0; 32],
+        port: door(cx).port.unwrap(),
+        addresses: vec![IpAddr::from([127, 0, 0, 1])],
+        name: String::new(),
+    };
+    let guest = Bot::guest(cx, &Keys::parse(&phone.secret).unwrap(), &at, "a1");
+    let refused = during(cx, || guest.ask(call, WAIT));
+    assert_eq!(
+        refused.unwrap_err().to_string(),
+        "このプロファイルは閲覧のみです"
+    );
+    assert_eq!(titles(cx), ["吾輩は猫である"]);
+    with(cx, |remote, cx| remote.can_edit(&id, true, cx));
+    phone.wait(cx, "編集に変わる", |info| info["can"] == true);
+    phone.ask(cx, add("名前はまだ無い")).unwrap();
+    assert_eq!(titles(cx).len(), 2);
+}
+
+#[gpui_kit::test]
+fn a_phone_without_its_lock_sees_neither_the_pc_nor_the_copy(cx: &mut TestAppContext) {
+    let _one = alone();
+    let _dir = start_on_disk(cx);
+    make_task(cx, "吾輩は猫である");
+    let unlocked = Handset::new();
+    let text = code(cx);
+    let refused = unlocked.native("join", json!({"code": text, "name": "h3n07f"}));
+    assert_eq!(refused, Err(malakt_mobile::link::NEEDS_LOCK.to_owned()));
+    let phone = Synced::joined(cx);
+    phone.wait(cx, "写しが届く", |info| {
+        info["at"].as_i64().unwrap() > 0
+    });
+    phone.open(cx, false);
+    assert_eq!(phone.info()["open"], false);
+    let refused = phone.ask(cx, list());
+    assert_eq!(refused, Err(malakt_mobile::link::NEEDS_LOCK.to_owned()));
+    phone.open(cx, true);
+    assert!(phone.sees(cx, "吾輩は猫である"));
+}
+
+#[gpui_kit::test]
+fn turning_the_lock_of_the_pc_off_stops_the_sync_and_on_starts_it_again(cx: &mut TestAppContext) {
+    let _one = alone();
+    let _dir = start_on_disk(cx);
+    let phone = Synced::joined(cx);
+    let port = door(cx).port;
+    let set = |cx: &mut TestAppContext, on: bool| {
+        cx.update(|cx| {
+            db::shared(cx).update(cx, |db, cx| {
+                match on {
+                    true => malakt_core::lock::enable(&mut db.store).unwrap(),
+                    false => malakt_core::lock::disable(&mut db.store).unwrap(),
+                }
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+    };
+    set(cx, false);
+    assert!(door(cx).on && door(cx).needs_lock);
+    assert_eq!(door(cx).port, None);
+    phone.wait(cx, "切れる", |info| info["open"] == false);
+    assert_eq!(phones(cx).len(), 1);
+    set(cx, true);
+    until(cx, "また待ち受ける", |cx| {
+        !door(cx).addresses.is_empty()
+    });
+    assert_eq!(door(cx).port, port);
+    phone.wait(cx, "つなぎ直す", |info| info["open"] == true);
+}
+
+#[gpui_kit::test]
+fn a_profile_has_a_name_on_the_phone_that_can_follow_the_pc(cx: &mut TestAppContext) {
+    let _one = alone();
+    let _dir = start_on_disk(cx);
+    let base = tempfile::tempdir().unwrap();
+    let rename = |cx: &mut TestAppContext, name: &str| {
+        profiles::rename(base.path(), "", name).unwrap();
+        cx.update(|cx| {
+            let launch: profiles::Launch = Arc::new(|_, _| Ok(()));
+            let shown = Profiles::at(base.path().to_owned(), String::new(), launch);
+            cx.set_global(shown);
+        });
+        with(cx, |_, cx| cx.notify());
+        cx.update(|cx| db::shared(cx).update(cx, |_, cx| cx.notify()));
+        cx.run_until_parked();
+    };
+    rename(cx, "w5hk8d");
+    let phone = Synced::joined(cx);
+    phone.wait(cx, "PC の名前になる", |info| info["name"] == "w5hk8d");
+    phone
+        .ask(cx, json!({"far": "name", "own": "n4rj9w", "sync": false}))
+        .unwrap();
+    rename(cx, "k92cvb");
+    phone.wait(cx, "PC の名前も届く", |info| {
+        info["theirs"] == "k92cvb"
+    });
+    assert_eq!(phone.info()["name"], "n4rj9w");
+    phone
+        .ask(cx, json!({"far": "name", "own": "n4rj9w", "sync": true}))
+        .unwrap();
+    assert_eq!(phone.info()["name"], "k92cvb");
+}
+
+#[gpui_kit::test]
+fn a_message_from_the_phone_is_answered_by_the_bot_of_the_pc(cx: &mut TestAppContext) {
+    let _one = alone();
+    let dir = tempfile::tempdir().unwrap();
+    let keys = Arc::new(MemoryKeys::default());
+    keys.set(malakt_ai::Provider::Claude, "q7xk2mvp").unwrap();
+    let said = Arc::new(Mutex::new(Vec::new()));
+    let heard = said.clone();
+    let mut store = Store::open(dir.path().join("e6r9tb")).unwrap();
+    malakt_core::lock::enable(&mut store).unwrap();
+    let bot = store.create_ai_bot("m2c7yd", "").unwrap().id;
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        cx.set_global(Reach(Arc::new(|_| vec![IpAddr::from([127, 0, 0, 1])])));
+        let config = AiConfig {
+            keys,
+            env: Arc::new(|_| None),
+            post: Arc::new(move |_, _, body, on_text| {
+                heard.lock().unwrap().push(body["messages"].to_string());
+                on_text("名前はまだ無い");
+                Ok(json!({"stop_reason": "end_turn", "content": [
+                    {"type": "text", "text": "名前はまだ無い"}]}))
+            }),
+            ..AiConfig::default()
+        };
+        malakt_mahoz::init_with(store, config, cx);
+        db::unlock(cx);
+    });
+    turn_on(cx);
+    let phone = Synced::joined(cx);
+    let chat = malakt_core::new_id();
+    let ask = json!({"op": "native", "action": "ask",
+        "original": {"id": chat, "bot": bot}, "values": {"message": "吾輩は猫である"}});
+    phone.ask(cx, ask.clone()).unwrap();
+    assert!(said.lock().unwrap()[0].contains("吾輩は猫である"));
+    lock(cx);
+    phone.ask(cx, ask).unwrap();
+    assert!(said.lock().unwrap()[1].contains("名前はまだ無い"));
+    assert!(cx.update(|cx| db::locked(cx)));
+    let shown = phone
+        .ask(
+            cx,
+            json!({"op": "screen", "view": "talk", "bot": bot, "id": chat}),
+        )
+        .unwrap();
+    assert!(shown.to_string().contains("名前はまだ無い"));
+}
+
+fn tailscale() -> IpAddr {
+    IpAddr::from([100, 101, 7, 4])
+}
+
+fn with_tailscale(cx: &mut TestAppContext) {
+    let here = IpAddr::from([127, 0, 0, 1]);
+    let reach = Reach(Arc::new(move |outside| match outside {
+        true => vec![here, tailscale()],
+        false => vec![here],
+    }));
+    let store = Store::open_in_memory().unwrap();
+    start_on(cx, store, Arc::new(MemoryKeys::default()), reach);
+}
+
+fn passkey(cx: &mut TestAppContext) -> Arc<Mutex<Vec<String>>> {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let log = asked.clone();
+    cx.update(|cx| {
+        cx.set_global(Passkey(Arc::new(move |request| {
+            log.lock().unwrap().push(request.action);
+            Ok(())
+        })))
+    });
     asked
 }
 
@@ -1002,110 +1260,122 @@ fn says(cx: &mut TestAppContext, window: AnyWindowHandle, text: &str) -> bool {
 }
 
 #[gpui_kit::test]
-fn the_settings_add_name_and_remove_a_phone(cx: &mut TestAppContext) {
+fn the_window_adds_names_and_removes_a_phone(cx: &mut TestAppContext) {
     let _one = alone();
     start(cx);
-    let (window, _) = settings(cx);
-    assert!(!found(cx, window, "phone-state"));
-    assert!(!found(cx, window, "phone-add"));
-
-    click(cx, window, "phone-access");
-    until(cx, "待ち受けが始まる", |cx| {
-        !door(cx).addresses.is_empty()
-    });
-    let port = door(cx).port.unwrap();
-    assert!(says(cx, window, "受付中"));
-    assert!(says(cx, window, &format!("127.0.0.1:{port}")));
-    assert!(visible(cx, window, "phone-none"));
-
-    click(cx, window, "phone-add");
-    assert!(visible(cx, window, "phone-code"));
-    assert!(!found(cx, window, "phone-add"));
+    passkey(cx);
+    let window = sync(cx);
+    assert!(!found(cx, window, "sync-code"));
+    click(cx, window, "sync-on");
+    until(cx, "QR が出る", |cx| door(cx).code.is_some());
+    assert!(visible(cx, window, "sync-code"));
     let text = door(cx).code.unwrap();
-    click(cx, window, "phone-code-copy");
+    click(cx, window, "sync-code-turn");
+    assert!(!found(cx, window, "sync-code"));
+    click(cx, window, "sync-typed");
     let copied = cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
-    assert_eq!(copied, Some(text));
-    click(cx, window, "phone-code-stop");
-    assert!(!found(cx, window, "phone-code"));
-    assert_eq!(door(cx).code, None);
+    assert_eq!(copied, door(cx).typed);
+    click(cx, window, "sync-code-turn");
+    assert!(visible(cx, window, "sync-code"));
+    click(cx, window, ("sync-new-access", 1usize));
 
-    click(cx, window, "phone-add");
-    let text = door(cx).code.unwrap();
     let asked = asks_to_join(cx, &text, "h3n07f");
-    assert!(!found(cx, window, "phone-code"));
+    assert!(!found(cx, window, "sync-code"));
     assert!(says(cx, window, "h3n07f"));
-    let digits = format!("{} {}", &asked.digits[..3], &asked.digits[3..]);
-    assert!(says(cx, window, &digits));
-    click(cx, window, "phone-allow");
+    click(cx, window, "sync-yes");
     during(cx, || asked.wait().unwrap());
-    assert_eq!(phones(cx).len(), 1);
-    assert!(!found(cx, window, "phone-digits"));
+    assert!(!phones(cx)[0].can_edit);
+    assert!(visible(cx, window, ("sync-device", 0usize)));
+    click(cx, window, ("sync-access", 0usize));
+    assert!(phones(cx)[0].can_edit);
 
-    click(cx, window, ("phone", 0usize));
-    assert!(!found(cx, window, "phone-access"));
-    click(cx, window, "phone-name");
-    input_and_press(cx, window, "r1b3ze", "enter");
-    assert_eq!(phones(cx)[0].name, "r1b3ze");
-    click(cx, window, "phone-name");
-    press(cx, window, "escape");
-    assert!(found(cx, window, "phone-name"));
-    press(cx, window, "escape");
-    assert!(found(cx, window, "phone-access"));
-    assert!(says(cx, window, "r1b3ze"));
-
-    click(cx, window, ("phone", 0usize));
-    click(cx, window, ("phone-locked", 0usize));
-    assert!(phones(cx)[0].while_locked);
-    click(cx, window, ("phone-locked", 1usize));
-    assert!(!phones(cx)[0].while_locked);
-    click(cx, window, "phone-remove");
-    click(cx, window, "phone-remove-no");
+    click(cx, window, ("sync-remove", 0usize));
+    click(cx, window, "sync-remove-no");
     assert_eq!(phones(cx).len(), 1);
-    click(cx, window, "phone-remove");
-    click(cx, window, "phone-remove-yes");
+    click(cx, window, ("sync-remove", 0usize));
+    click(cx, window, "sync-remove-yes");
     assert!(phones(cx).is_empty());
-    assert!(visible(cx, window, "phone-none"));
 
-    click(cx, window, "phone-access");
+    click(cx, window, "sync-on");
     assert_eq!(door(cx), Door::default());
-    assert!(!found(cx, window, "phone-state"));
+    assert!(!found(cx, window, "sync-add"));
 }
 
 #[gpui_kit::test]
-fn a_name_left_as_it_was_does_not_undo_a_change_made_elsewhere(cx: &mut TestAppContext) {
+fn no_keeps_the_phone_out_and_closing_the_window_takes_back_the_code(cx: &mut TestAppContext) {
     let _one = alone();
     start(cx);
     turn_on(cx);
-    let _phone = Handset::joined(cx);
-    let device = phones(cx)[0].id.clone();
-    let (window, _) = settings(cx);
-    click(cx, window, ("phone", 0usize));
-    click(cx, window, "phone-name");
-    with(cx, |remote, cx| remote.rename(&device, "t84svl", cx));
-    press(cx, window, "enter");
-    assert_eq!(phones(cx)[0].name, "t84svl");
-    click(cx, window, "phone-name");
-    input_and_press(cx, window, "r1b3ze", "enter");
-    assert_eq!(phones(cx)[0].name, "r1b3ze");
-}
-
-#[gpui_kit::test]
-fn a_phone_denied_in_the_settings_is_not_listed(cx: &mut TestAppContext) {
-    let _one = alone();
-    start(cx);
-    turn_on(cx);
-    let (window, _) = settings(cx);
-    click(cx, window, "phone-add");
+    let window = sync(cx);
     let text = door(cx).code.unwrap();
     let asked = asks_to_join(cx, &text, "h3n07f");
-    click(cx, window, "phone-deny");
+    click(cx, window, "sync-no");
     assert!(during(cx, || asked.wait().is_err()));
-    assert!(visible(cx, window, "phone-none"));
-    assert!(visible(cx, window, "phone-add"));
+    assert!(phones(cx).is_empty());
+    click(cx, window, "sync-add");
+    let text = door(cx).code.unwrap();
+    let asked = asks_to_join(cx, &text, "h3n07f");
+    window
+        .update(cx, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    assert!(during(cx, || asked.wait().is_err()));
+    assert_eq!(door(cx).code, None);
+    assert!(phones(cx).is_empty());
 }
 
 #[gpui_kit::test]
-fn the_settings_say_when_tailscale_is_not_there(cx: &mut TestAppContext) {
+fn a_pc_without_the_lock_turns_it_on_first_and_goes_on_to_the_code(cx: &mut TestAppContext) {
+    let _one = alone();
+    let reach = Reach(Arc::new(|_| vec![IpAddr::from([127, 0, 0, 1])]));
+    start_unlocked(
+        cx,
+        Store::open_in_memory().unwrap(),
+        Arc::new(MemoryKeys::default()),
+        reach,
+    );
+    let asked = passkey(cx);
+    let window = sync(cx);
+    assert!(!found(cx, window, "sync-on"));
+    click(cx, window, "sync-lock");
+    until(cx, "QR が出る", |cx| door(cx).code.is_some());
+    assert!(cx.update(|cx| db::lock_enabled(cx)));
+    assert!(visible(cx, window, "sync-code"));
+    assert_eq!(asked.lock().unwrap().len(), 1);
+}
+
+#[gpui_kit::test]
+fn a_locked_pc_neither_opens_the_window_nor_says_yes(cx: &mut TestAppContext) {
+    let _one = alone();
+    start(cx);
+    passkey(cx);
+    turn_on(cx);
+    let window = sync(cx);
+    let text = door(cx).code.unwrap();
+    let asked = asks_to_join(cx, &text, "h3n07f");
+    let shown = door(cx).joining.unwrap().1;
+    lock(cx);
+    assert_eq!(door(cx).joining, None);
+    with(cx, |remote, cx| remote.allow(shown, cx));
+    assert!(during(cx, || asked.wait().is_err()));
+    assert!(phones(cx).is_empty());
+    for id in ["sync-yes", "sync-code", "sync-on", "sync-add"] {
+        assert!(!found(cx, window, id), "{id}");
+    }
+    assert!(visible(cx, window, "sync-unlock"));
+    window
+        .update(cx, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    assert!(cx.update(sync_window::open).unwrap().is_none());
+    assert!(cx.update(|cx| sync_window::window(cx)).is_none());
+    cx.update(db::unlock);
+    let window = sync(cx);
+    assert!(visible(cx, window, "sync-code"));
+}
+
+#[gpui_kit::test]
+fn the_window_says_when_there_is_no_network_and_looks_again(cx: &mut TestAppContext) {
     let _one = alone();
     let here = Arc::new(Mutex::new(Vec::<IpAddr>::new()));
     let seen = here.clone();
@@ -1113,26 +1383,19 @@ fn the_settings_say_when_tailscale_is_not_there(cx: &mut TestAppContext) {
         cx,
         Store::open_in_memory().unwrap(),
         Arc::new(MemoryKeys::default()),
-        Reach(Arc::new(move || seen.lock().unwrap().clone())),
+        Reach(Arc::new(move |_| seen.lock().unwrap().clone())),
     );
-    let (window, _) = settings(cx);
-    click(cx, window, "phone-access");
+    let window = sync(cx);
+    click(cx, window, "sync-on");
     until(cx, "調べ終わる", |cx| {
         let door = door(cx);
         door.on && !door.busy
     });
-    assert!(says(cx, window, "Tailscale 未接続"));
-    assert!(!found(cx, window, "phone-add"));
-    click(cx, window, "phone-tailscale");
-    assert_eq!(
-        cx.opened_url().as_deref(),
-        Some("https://tailscale.com/download")
-    );
+    assert!(!found(cx, window, "sync-code"));
     *here.lock().unwrap() = vec![IpAddr::from([127, 0, 0, 1])];
-    click(cx, window, "phone-look");
-    until(cx, "つながる", |cx| !door(cx).addresses.is_empty());
-    assert!(says(cx, window, "受付中"));
-    assert!(visible(cx, window, "phone-add"));
+    click(cx, window, "sync-look");
+    until(cx, "QR が出る", |cx| door(cx).code.is_some());
+    assert!(visible(cx, window, "sync-code"));
 }
 
 struct ClosedKeys;
@@ -1152,53 +1415,202 @@ impl KeyStore for ClosedKeys {
 }
 
 #[gpui_kit::test]
-fn the_settings_say_in_one_line_why_the_phone_cannot_connect(cx: &mut TestAppContext) {
+fn the_window_says_in_one_line_why_the_phone_cannot_connect(cx: &mut TestAppContext) {
     let _one = alone();
-    let reach = Reach(Arc::new(|| vec![IpAddr::from([127, 0, 0, 1])]));
-    start_on(
-        cx,
-        Store::open_in_memory().unwrap(),
-        Arc::new(ClosedKeys),
-        reach,
-    );
-    let (window, _) = settings(cx);
-    click(cx, window, "phone-access");
+    let reach = Reach(Arc::new(|_| vec![IpAddr::from([127, 0, 0, 1])]));
+    let store = Store::open_in_memory().unwrap();
+    start_on(cx, store, Arc::new(ClosedKeys), reach);
+    let window = sync(cx);
+    click(cx, window, "sync-on");
     until(cx, "理由が出る", |cx| door(cx).error.is_some());
     assert!(says(cx, window, "名前はまだ無い。"));
-    assert!(visible(cx, window, "phone-error"));
-    assert!(!found(cx, window, "phone-none"));
-    assert!(!found(cx, window, "phone-add"));
+    assert!(visible(cx, window, "sync-problem"));
+    assert!(!found(cx, window, "sync-add"));
 }
 
 #[gpui_kit::test]
-fn a_locked_pc_takes_back_the_code(cx: &mut TestAppContext) {
+fn tailscale_is_not_shown_where_it_is_not_there(cx: &mut TestAppContext) {
     let _one = alone();
     start(cx);
-    cx.update(|cx| {
-        db::shared(cx).update(cx, |db, _| {
-            malakt_core::lock::enable(&mut db.store).unwrap();
-            db.unlocked = true;
-        })
+    turn_on(cx);
+    let window = sync(cx);
+    assert!(!found(cx, window, "sync-outside"));
+}
+
+#[gpui_kit::test]
+fn tailscale_starts_off_and_one_switch_tells_its_address_to_every_phone(cx: &mut TestAppContext) {
+    let _one = alone();
+    with_tailscale(cx);
+    turn_on(cx);
+    let window = sync(cx);
+    let bot = Bot::joined(cx);
+    let here = IpAddr::from([127, 0, 0, 1]);
+    let told = |cx: &mut TestAppContext| {
+        let hello = json!({"do": "hello", "app": "a1", "lock": true});
+        during(cx, || bot.guest.ask(hello, WAIT)).unwrap()["addresses"].clone()
+    };
+    assert!(!door(cx).outside);
+    assert_eq!(told(cx), json!([here]));
+    lock(cx);
+    with(cx, |remote, cx| remote.set_outside(true, cx));
+    assert!(!door(cx).outside);
+    cx.update(db::unlock);
+    cx.run_until_parked();
+    click(cx, window, "sync-outside");
+    assert!(door(cx).outside);
+    click(cx, window, "sync-outside");
+    assert!(!door(cx).outside);
+}
+
+#[gpui_kit::test]
+fn a_locked_pc_goes_on_working_for_the_phones_and_stays_locked(cx: &mut TestAppContext) {
+    let _one = alone();
+    let _dir = start_on_disk(cx);
+    make_task(cx, "吾輩は猫である");
+    let phone = Synced::joined(cx);
+    let id = phones(cx)[0].id.clone();
+    lock(cx);
+    assert!(phone.sees(cx, "吾輩は猫である"));
+    phone.ask(cx, add("名前はまだ無い")).unwrap();
+    assert_eq!(titles(cx).len(), 2);
+    let made = phone.phone.does(cx, json!({"do": "open"})).unwrap();
+    assert!(made["terminal"].is_u64());
+    phone
+        .phone
+        .ask(json!({"link": "rest", "now": true}))
+        .unwrap();
+    phone.open(cx, true);
+    assert_eq!(phone.info()["can"], true);
+    assert!(cx.update(|cx| db::locked(cx)));
+    with(cx, |remote, cx| {
+        remote.can_edit(&id, false, cx);
+        remote.remove(&id, cx);
+        remote.offer(cx);
     });
+    assert!(phones(cx)[0].can_edit);
+    assert_eq!(door(cx).code, None);
+}
+
+#[gpui_kit::test]
+fn a_command_of_the_phone_goes_on_while_the_pc_is_locked(cx: &mut TestAppContext) {
+    let _one = alone();
+    start(cx);
+    turn_on(cx);
+    let bot = Bot::joined(cx);
+    let (pid, answer) = bot.starts_a_long_command(cx, "c5");
+    lock(cx);
+    for _ in 0..40 {
+        step(cx);
+    }
+    assert!(answer.try_recv().is_err());
+    assert!(runs(&pid));
+    let _ = bot.guest.send(json!({"do": "stop", "call": "c5"}));
+    said(cx, "止まる", &answer).unwrap();
+    assert!(!runs(&pid));
+}
+
+#[gpui_kit::test]
+fn a_phone_joins_with_the_sixteen_letters_typed_in(cx: &mut TestAppContext) {
+    let _one = alone();
+    start(cx);
     turn_on(cx);
     code(cx);
-    cx.update(|cx| {
-        db::shared(cx).update(cx, |db, cx| {
-            db.unlocked = false;
-            cx.notify();
-        })
-    });
-    cx.run_until_parked();
-    assert_eq!(door(cx).code, None);
-    assert_eq!(door(cx).until, None);
+    let typed = door(cx).typed.unwrap();
+    let phone = Handset::new();
+    let shown = phone
+        .native(
+            "typing",
+            json!({"text": typed.to_lowercase().replace(' ', "")}),
+        )
+        .unwrap();
+    assert_eq!(shown, json!({"text": typed, "done": true}));
+    let ask = json!({"code": typed.to_lowercase(), "name": "h3n07f", "lock": true});
+    during(cx, || phone.native("join", ask).unwrap());
+    until(cx, "PC に確認が出る", |cx| door(cx).joining.is_some());
+    assert_eq!(door(cx).typed, None);
+    let asked = door(cx).joining.unwrap().1;
+    with(cx, |remote, cx| remote.allow(asked, cx));
+    let joined = during(cx, || phone.native("joined", json!({})).unwrap());
+    assert_eq!(joined["pc"]["port"], door(cx).port.unwrap());
+    assert_eq!(phones(cx).len(), 1);
 }
 
 #[gpui_kit::test]
-fn the_phone_settings_stay_inside_their_round_corners(cx: &mut TestAppContext) {
+fn wrong_letters_typed_again_and_again_make_a_new_code(cx: &mut TestAppContext) {
     let _one = alone();
     start(cx);
     turn_on(cx);
-    let (window, _) = settings(cx);
+    code(cx);
+    let before = door(cx).typed.unwrap();
+    let port = malakt_mobile::link::typed::port(&before);
+    let guesses = || {
+        for _ in 0..5 {
+            use std::io::{Read, Write};
+            let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            stream.write_all(&[3, 0, 48]).unwrap();
+            stream.write_all(&[7; 48]).unwrap();
+            let _ = stream.read(&mut [0; 8]);
+        }
+    };
+    during(cx, guesses);
+    until(cx, "コードが変わる", |cx| {
+        door(cx).typed.is_some_and(|typed| typed != before)
+    });
+}
+
+#[gpui_kit::test]
+fn the_window_opens_from_the_settings_and_from_a_profile(cx: &mut TestAppContext) {
+    let _one = alone();
+    start(cx);
+    let base = tempfile::tempdir().unwrap();
+    let work = profiles::add(base.path(), "w5hk8d").unwrap();
+    let opened = Arc::new(Mutex::new(Vec::new()));
+    let log = opened.clone();
+    let launch: profiles::Launch = Arc::new(move |_, id| {
+        log.lock().unwrap().push(id.to_owned());
+        Ok(())
+    });
+    cx.update(|cx| cx.set_global(Profiles::at(base.path().to_owned(), String::new(), launch)));
+    let (window, view) = open(cx, wide());
+    let closes = |cx: &mut TestAppContext| {
+        let shown = cx.update(|cx| sync_window::window(cx)).expect("開く");
+        shown
+            .update(cx, |_, window, _| window.remove_window())
+            .unwrap();
+        cx.run_until_parked();
+    };
+    open_section(cx, window, &view, CustomizeSection::Remote);
+    click(cx, window, "open-sync");
+    closes(cx);
+    press(cx, window, "escape");
+    click(cx, window, "profile-menu");
+    click(cx, window, ("profile-sync", 0usize));
+    closes(cx);
+
+    click(cx, window, "profile-menu");
+    let mut at = None;
+    ui(cx, window, |window, _| {
+        at = Some(window.find(("profile-row", 1usize)).bounds().center())
+    });
+    let mut v = VisualTestContext::from_window(window, cx);
+    v.simulate_mouse_down(at.unwrap(), MouseButton::Right, Modifiers::default());
+    v.simulate_mouse_up(at.unwrap(), MouseButton::Right, Modifiers::default());
+    v.run_until_parked();
+    ui(cx, window, |window, cx| {
+        click_menu_item(window, sync_window::TITLE, cx)
+    });
+    assert!(cx.update(|cx| sync_window::window(cx)).is_none());
+    assert_eq!(*opened.lock().unwrap(), std::slice::from_ref(&work.id));
+    assert!(profiles::take_sync(base.path(), &work.id));
+    assert!(!profiles::take_sync(base.path(), &work.id));
+}
+
+#[gpui_kit::test]
+fn the_sync_window_stays_inside_its_round_corners(cx: &mut TestAppContext) {
+    let _one = alone();
+    start(cx);
+    turn_on(cx);
+    let window = sync(cx);
     let look = |cx: &mut TestAppContext, at: &str| {
         for choice in [Choice::Light, Choice::Dark] {
             ui(cx, window, |window, cx| {
@@ -1207,16 +1619,88 @@ fn the_phone_settings_stay_inside_their_round_corners(cx: &mut TestAppContext) {
             round_corners_show_what_is_around(cx, window, &format!("{at} {choice:?}"));
         }
     };
-    click(cx, window, "phone-add");
     look(cx, "QR");
     let text = door(cx).code.unwrap();
     let asked = asks_to_join(cx, &text, "h3n07f");
     look(cx, "確認");
-    click(cx, window, "phone-allow");
+    click(cx, window, "sync-yes");
     during(cx, || asked.wait().unwrap());
     look(cx, "一覧");
-    click(cx, window, ("phone", 0usize));
-    look(cx, "詳細");
-    click(cx, window, "phone-remove");
+    click(cx, window, ("sync-remove", 0usize));
     look(cx, "取り消し");
+}
+
+fn own_phone(cx: &mut TestAppContext) {
+    let peer = |name: &str, user: u64, os: &str, online: bool| {
+        json!({"DNSName": format!("{name}.q7xk2mvp.example."), "UserID": user, "OS": os,
+            "Online": online, "TailscaleIPs": ["127.0.0.1"]})
+    };
+    let status = json!({"Self": {"UserID": 7}, "Peer": {
+        "a": peer("r8vd2k", 7, "iOS", false),
+        "b": peer("k3zt9w", 7, "android", true),
+        "c": peer("w5hq1n", 8, "iOS", true),
+        "d": peer("n2jf6x", 7, "linux", true),
+    }});
+    cx.update(|cx| cx.set_global(Peers(Arc::new(move || Ok(status.clone())))));
+}
+
+fn asked_on_the_phone(cx: &mut TestAppContext, ear: &Ear) -> Code {
+    let mut heard = None;
+    until(cx, "スマホに確認が出る", |_| {
+        heard = ear.wait("q7xk2mvp");
+        heard.is_some()
+    });
+    heard.unwrap()
+}
+
+#[gpui_kit::test]
+fn a_phone_chosen_from_the_list_of_tailscale_joins_after_yes_on_the_phone(cx: &mut TestAppContext) {
+    let _one = alone();
+    with_tailscale(cx);
+    own_phone(cx);
+    turn_on(cx);
+    let window = sync(cx);
+    assert!(!found(cx, window, ("sync-near", 0usize)));
+    click(cx, window, "sync-outside");
+    until(cx, "端末の一覧が出る", |cx| {
+        !door(cx).near.is_empty()
+    });
+    let names: Vec<String> = door(cx).near.into_iter().map(|near| near.name).collect();
+    assert_eq!(names, ["k3zt9w", "r8vd2k"]);
+    assert!(found(cx, window, ("sync-ask", 0usize)));
+    assert!(!found(cx, window, ("sync-ask", 1usize)));
+
+    click(cx, window, ("sync-ask", 0usize));
+    until(cx, "開いていない", |cx| door(cx).error.is_some());
+    assert!(visible(cx, window, "sync-problem"));
+    assert!(visible(cx, window, "sync-add"));
+    assert_eq!(door(cx).asking, None);
+
+    let ear = Ear::start(&[IpAddr::from([127, 0, 0, 1])]).unwrap();
+    click(cx, window, ("sync-ask", 0usize));
+    assert!(found(cx, window, "sync-asking"));
+    asked_on_the_phone(cx, &ear);
+    ear.answer(false).unwrap();
+    until(cx, "いいえが届く", |cx| door(cx).asking.is_none());
+    assert!(phones(cx).is_empty());
+
+    click(cx, window, ("sync-ask", 0usize));
+    asked_on_the_phone(cx, &ear);
+    lock(cx);
+    until(cx, "ロックでやめる", |cx| door(cx).asking.is_none());
+    until(cx, "スマホの確認も消える", |_| {
+        ear.wait("q7xk2mvp").is_none()
+    });
+    cx.update(db::unlock);
+    cx.run_until_parked();
+
+    click(cx, window, ("sync-ask", 0usize));
+    let code = asked_on_the_phone(cx, &ear);
+    ear.answer(true).unwrap();
+    let keys = Keys::generate().unwrap();
+    during(cx, || {
+        join(code, &keys, "h3n07f").unwrap().wait().unwrap();
+    });
+    assert_eq!(phones(cx)[0].name, "h3n07f");
+    assert_eq!(door(cx).asking, None);
 }

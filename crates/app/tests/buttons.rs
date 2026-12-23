@@ -124,11 +124,7 @@ const MUST: &[&str] = &[
     "access-key-add",
     "access-key-copy",
     "access-key-hide",
-    "phone-access",
-    "phone-back",
-    "phone-name",
-    "phone-locked",
-    "phone-remove",
+    "open-sync",
     "alert-timed",
     "alert-date",
     "alert-hour",
@@ -946,19 +942,6 @@ fn screens() -> Vec<(&'static str, Size<Pixels>, Setup)> {
                 v.show_appearance_section(CustomizeSection::Remote, window, cx);
             })
         }),
-        (
-            "設定のリモート接続（どこで生れた）",
-            wide,
-            |cx, w| {
-                with_view(cx, w, |v, window, cx| {
-                    v.write(cx, |s| s.add_phone("h3n07f", "q7xk2mvp"));
-                    let phones = db::shared(cx).read(cx).store.phones().unwrap();
-                    v.open_appearance(window, cx);
-                    v.show_appearance_section(CustomizeSection::Remote, window, cx);
-                    v.phones.open = Some(phones[0].id.clone());
-                })
-            },
-        ),
         ("設定のデータ", wide, |cx, w| {
             with_view(cx, w, |v, window, cx| {
                 v.open_appearance(window, cx);
@@ -1199,8 +1182,9 @@ fn current_choice(cx: &mut TestAppContext, world: &World, id: &ElementId) -> boo
             | "task-status" | "task-priority" | "task-assignee" | "task-due" | "task-all-done"
             | "workspace-first" | "stats-period" | "stats-week" | "app-name-shown"
             | "app-icon-standard" | "access-entry-write" | "access-entry-read"
-            | "access-entry-lock" | "access-entry-hours" | "mcp-http-port-mode"
-            | "phone-locked" => element.selected() == Some(true),
+            | "access-entry-lock" | "access-entry-hours" | "mcp-http-port-mode" => {
+                element.selected() == Some(true)
+            }
             "date-today" => element.checked() == Some(true),
             "routine" | "schedule" => element.expanded() == Some(true),
             _ => false,
@@ -1267,17 +1251,6 @@ fn more_buttons(cx: &mut TestAppContext, _: &()) -> BTreeSet<String> {
         press(cx, &w, "browser-clear");
         press(cx, &w, name);
     }
-    for name in ["phone-remove-no", "phone-remove-yes"] {
-        let w = fresh(cx, wide);
-        with_view(cx, &w, |v, window, cx| {
-            let phone = v.write(cx, |s| s.add_phone("h3n07f", "q7xk2mvp")).unwrap();
-            v.open_appearance(window, cx);
-            v.show_appearance_section(CustomizeSection::Remote, window, cx);
-            v.phones.open = Some(phone.id);
-        });
-        press(cx, &w, "phone-remove");
-        press(cx, &w, name);
-    }
     for name in ["account-remove-no", "account-remove-yes"] {
         let w = fresh(cx, wide);
         with_view(cx, &w, |v, window, cx| {
@@ -1328,7 +1301,7 @@ fn more_buttons(cx: &mut TestAppContext, _: &()) -> BTreeSet<String> {
 
 #[test]
 fn further_dialogs_and_panes_respond() {
-    assert_eq!(pool(&[()], more_buttons)[0].len(), 16);
+    assert_eq!(pool(&[()], more_buttons)[0].len(), 13);
 }
 
 fn press_first(

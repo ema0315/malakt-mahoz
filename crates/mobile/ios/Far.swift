@@ -216,11 +216,11 @@ struct Pointer {
 
     override var icon: String { "monitor" }
     var covered: Bool {
-        if link.state == "open" { return link.locked || terminal == nil }
+        if link.state == "open" { return terminal == nil }
         return link.state == "refused" || blank
     }
 
-    override var working: Bool { !gone && fault.isEmpty && (link.state != "refused" && link.state != "open" || !link.locked && terminal == nil) }
+    override var working: Bool { !gone && fault.isEmpty && (link.state != "refused" && link.state != "open" || terminal == nil) }
     override var title: String { row?.text("name") ?? (called.isEmpty ? m.remote.name(pc) : called) }
     override func more() -> Pane { Far(m, pc, shell: shell) }
 
@@ -245,10 +245,6 @@ struct Pointer {
     }
 
     private func check() {
-        if link.locked, !sheet.empty {
-            sheet.wipe()
-            blank = true
-        }
         guard let rows = link.terminals else { return }
         guard let id = terminal else {
             if !gone && fault.isEmpty { open() }
@@ -837,8 +833,7 @@ private struct FarWaiting: View {
             Spinner(rem(1.25), dimColor)
             Txt("\(name) に接続しています", color: inkColor, align: .center)
             if !link.error.isEmpty { Txt(link.error, size: Size.XS, color: dimColor, align: .center) }
-        } else if link.locked { said("lock", "\(name) はロック中") }
-        else if pane.gone {
+        } else if pane.gone {
             said("terminal", "終了しました")
             NightKey("新しいターミナル", "plus", tag: "pc-new") { pane.open() }
         } else if !pane.fault.isEmpty {
