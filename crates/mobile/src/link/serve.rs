@@ -7,7 +7,8 @@ use malakt_core::{lock, snapshot::Sent, Store};
 use serde_json::{json, Value};
 
 use super::host::Line;
-use crate::pc::far::{kind, Kind};
+use crate::native::as_desktop;
+use crate::pc::far::{carry, kind, Carry, Kind};
 use crate::Client;
 
 const PIECE: usize = 4 * 1024 * 1024;
@@ -138,11 +139,11 @@ impl Worker {
         if does == Kind::Write && !edit {
             return Err(VIEW_ONLY.into());
         }
-        let action = ask["action"].as_str().unwrap_or_default().to_owned();
+        let carried = carry(&ask);
         let dir = Scratch::new()?;
-        let gives = matches!(action.as_str(), "copy_file" | "bundle");
         let out = dir.0.join("out");
-        if matches!(action.as_str(), "attach" | "add_asset") {
+        ask["path"] = Value::Null;
+        if carried == Some(Carry::In) {
             let id = ask["file"]["id"].as_str().unwrap_or_default();
             let data = self.files.remove(id).ok_or(LOST)?;
             let at = dir
@@ -150,7 +151,7 @@ impl Worker {
                 .join(plain(ask["file"]["name"].as_str().unwrap_or_default()));
             std::fs::write(&at, data).map_err(|e| format!("ファイルを置けませんでした: {e}"))?;
             ask["path"] = json!(at);
-        } else if gives {
+        } else if carried == Some(Carry::Out) {
             ask["path"] = json!(out);
         }
         ask["cache"] = Value::Null;
@@ -161,15 +162,15 @@ impl Worker {
                 self.client.insert(opened)
             }
         };
-        let said: Value =
-            serde_json::from_str(&client.call(&ask.to_string())).map_err(|e| e.to_string())?;
+        let said: Value = serde_json::from_str(&as_desktop(|| client.call(&ask.to_string())))
+            .map_err(|e| e.to_string())?;
         if let Some(error) = said["error"]
             .as_str()
             .filter(|_| said.get("error").is_some())
         {
             return Err(error.to_owned());
         }
-        if gives {
+        if carried == Some(Carry::Out) {
             let data = read(&out)?;
             let mut held = self.hold(data);
             held["said"] = said;

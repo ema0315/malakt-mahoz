@@ -34,6 +34,46 @@ fn pipeline(line: &str) -> Vec<&str> {
     commands
 }
 
+fn word(command: &str) -> &str {
+    command.split(' ').next().unwrap_or_default()
+}
+
+fn on_this_device(command: &str) -> bool {
+    matches!(word(command), "gh" | "run" | "programs")
+}
+
+fn only_reads(tool: &str) -> bool {
+    tool.starts_with("get_")
+        || tool.starts_with("list_")
+        || matches!(
+            tool,
+            "" | "help"
+                | "echo"
+                | "stdin"
+                | "tasks"
+                | "ls"
+                | "spaces"
+                | "people"
+                | "files"
+                | "cat"
+                | "show"
+                | "usage"
+                | "tools"
+        )
+}
+
+pub(crate) fn reaches(line: &str) -> Option<bool> {
+    let parts = pipeline(line.trim());
+    let here = parts.iter().any(|part| on_this_device(part));
+    (!here).then(|| !only_reads(word(parts[0])))
+}
+
+pub(crate) fn split(line: &str) -> Option<(String, String)> {
+    let parts = pipeline(line.trim());
+    let at = parts.iter().position(|part| on_this_device(part))?;
+    Some((parts[..at].join(" | "), parts[at..].join(" | ")))
+}
+
 fn argument(input: &str) -> &str {
     for q in ['"', '\''] {
         if let Some(v) = input.strip_prefix(q).and_then(|v| v.strip_suffix(q)) {
@@ -139,7 +179,7 @@ pub(super) fn run(s: &mut Store, line: &str, input: &str, values: &Values) -> Re
                     },
                 ),
             };
-            changed = !(tool.starts_with("get_") || tool.starts_with("list_") || tool == "help");
+            changed = !only_reads(tool);
             ensure!(
                 !changed || parts.clone().next().is_none(),
                 "変更するコマンドは単独で実行してください"

@@ -3,7 +3,7 @@ use malakt_core::{
     appearance::{fonts_text, parse_fonts, tidy_fonts, STOCK_FONT},
     done_notice::{DoneNotices, When},
     download, lock,
-    prefs::{NewAssignee, NewDue, StatsPref, TaskPref, WorkspacePref},
+    prefs::{NewAssignee, NewDue, StatsPref, TaskPref, WorkspacePref, WATCH_INSTRUCTION},
     timing::{Basis, Period, WeekStart},
     view, Role, Roles, Status,
 };
@@ -40,6 +40,16 @@ pub(crate) fn mono_fonts(s: &Store) -> Result<Vec<String>> {
     })
 }
 
+fn flag(id: &str, key: &'static str, default: bool) -> (&'static str, bool) {
+    match id {
+        _ if !super::on_desktop() => (key, default),
+        "AiArrange" | "AiTrack" | "AiWatch" => (key, true),
+        "AiBrowserLinks" => ("ai.links.browser", default),
+        "AiSlackBrowser" => ("ai.links.slack_browser", default),
+        _ => (key, default),
+    }
+}
+
 pub(super) fn fields(s: &Store, f: &mut Form) -> Result<()> {
     for (id, fonts, stock) in [
         ("Font", s.fonts()?, STOCK_FONT),
@@ -53,6 +63,7 @@ pub(super) fn fields(s: &Store, f: &mut Form) -> Result<()> {
         );
     }
     for &(id, key, default) in FLAGS {
+        let (key, default) = flag(id, key, default);
         f.flag(id, s.setting(key)?.map_or(default, |v| v == "1"));
     }
     for &(id, key) in TEXT {
@@ -62,7 +73,11 @@ pub(super) fn fields(s: &Store, f: &mut Form) -> Result<()> {
             "AppIcon" => "icon",
             _ => "text",
         };
-        f.add(id, s.setting(key)?.unwrap_or_default(), input, vec![]);
+        let mut value = s.setting(key)?.unwrap_or_default();
+        if id == "AiWatchInstruction" && super::on_desktop() && value.trim().is_empty() {
+            value = WATCH_INSTRUCTION.to_owned();
+        }
+        f.add(id, value, input, vec![]);
     }
     f.flag(
         "AppNameShown",
@@ -71,7 +86,8 @@ pub(super) fn fields(s: &Store, f: &mut Form) -> Result<()> {
     f.flag("TaskRemember", s.task_prefs()?.remember_quick);
     f.flag(
         "WorkspaceAiIcon",
-        s.workspace_prefs()?.ai_icon && s.setting("mobile.icon.enabled")?.as_deref() == Some("1"),
+        s.workspace_prefs()?.ai_icon
+            && (super::on_desktop() || s.setting("mobile.icon.enabled")?.as_deref() == Some("1")),
     );
     f.choice(
         "DueFormat",
@@ -177,8 +193,9 @@ pub(super) fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
             .parse::<bool>()
             .map_err(|_| invalid("選択を確認してください"))
     };
-    for &(id, key, _) in FLAGS {
+    for &(id, key, default) in FLAGS {
         if changed(id) {
+            let (key, _) = flag(id, key, default);
             s.set_setting(
                 key,
                 if on(id)? {
@@ -228,7 +245,9 @@ pub(super) fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
     }
     if changed("WorkspaceAiIcon") {
         s.set_workspace_pref(WorkspacePref::AiIcon(on("WorkspaceAiIcon")?))?;
-        s.set_setting("mobile.icon.enabled", on("WorkspaceAiIcon")?.then_some("1"))?;
+        if !super::on_desktop() {
+            s.set_setting("mobile.icon.enabled", on("WorkspaceAiIcon")?.then_some("1"))?;
+        }
     }
     if changed("AiEffort") {
         s.set_setting(

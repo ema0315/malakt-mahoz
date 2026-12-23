@@ -483,7 +483,7 @@ private let earlierKeys: [String: String] = [
             values["id"] = id
             if command == "icon" && !values.has("endpoint") { return false }
             if command == "routine" { values["pcSecret"] = pcSecret() }
-            if command == "watch" {
+            if command == "watch", !mirrored {
                 let account = try github.values(target)
                 guard !account.isEmpty else { throw Failure("GitHub に接続していません") }
                 values.merge(account) { _, next in next }

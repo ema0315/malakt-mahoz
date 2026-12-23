@@ -1516,6 +1516,14 @@ open class NativeTest {
         list.performScrollToNode(hasText(CAT))
         assertFalse(shown("mirror-chip"))
         capture("mirror")
+        val rows = { shown: JSONObject -> shown.rows("pages").flatMap { it.rows("sections") }.flatMap { it.rows("rows") }.map { it.text("id") } }
+        val pages = rows(ask(screen("settings", "q" to "")))
+        assertTrue(pages.containsAll(listOf("TaskStatus", "WorkspaceSettings", "AiBots", "AiAutoRun", "AiRoutines", "AlertTimed", "People", "McpKeys", "LockOn")))
+        on { settings("AiBots", base.text("mainBotId")) }
+        await("setting:AiBots")
+        await("bot-name-input")
+        capture("mirror-bot-settings")
+        on { layers.clear() }
         stage("view")
         await("mirror-chip")
         until { !shown("fab") && !shown("quick-add") }
