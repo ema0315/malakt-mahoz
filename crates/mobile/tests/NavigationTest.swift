@@ -372,10 +372,11 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     private func conditions() async throws {
         m.window.go(Place("list", "all"))
         await enter("list-search", "吾輩")
+        await wait("search kept by the list") { m.window.query("all").text("q") == "吾輩" }
         m.window.ask("all", ["sort": 2, "tab": "closed", "limit": 120])
         await tap("メニュー")
         await tap("space:" + space)
-        await wait("search in the next workspace") { typed("list-search") == "吾輩" }
+        if !(await wait("search in the next workspace") { typed("list-search") == "吾輩" }) { say("Lists \(m.window.lists) at \(m.window.place)") }
         let query = m.window.query(space)
         check(query.int("sort") == 2 && query.text("tab") == "closed" && query["limit"] == nil, "conditions in the next workspace")
         m.window.lists = [:]
@@ -690,7 +691,8 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await capture("artifact")
         let paper = page().map { $0.convert($0.bounds, to: nil) } ?? .zero
         say("Page \(paper)")
-        check(abs(paper.maxY - window.bounds.maxY) < 1, "page down to the edge")
+        if #available(iOS 26.0, *) { check(abs(paper.maxY - window.bounds.maxY) < 1, "page down to the edge") }
+        else { check(abs(paper.maxY - (button("dock:tasks").map { $0.convert($0.bounds, to: nil).minY } ?? 0) + 12) < 1, "page down to the dock") }
         let found = await withCheckedContinuation { (next: CheckedContinuation<Bool, Never>) in
             guard let view = page() else { return next.resume(returning: false) }
             view.__find(second, with: WKFindConfiguration()) { next.resume(returning: $0.matchFound) }
@@ -727,7 +729,8 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await pause(0.4)
         await tap("メニュー")
         await wait("closed menu over the program") { !m.window.menu }
-        check(live.grid == room, "size of the running program")
+        await wait("size of the running program") { live.grid == room }
+        say("Program \(room) \(live.grid)")
         await tap("key:down")
         await wait("repainted menu") { live.sheet.text() == "n4" }
         await capture("tui")
@@ -907,7 +910,9 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         try await worker.loadJobs()
         check(worker.ownChoices().map(bot)["model"] == "xn3v7k", "model for the work in the background")
         await tap("新しいチャット")
-        await wait("another chat") { talk.form != nil && talk.history.isEmpty }
+        if !(await wait("another chat") { talk.form != nil && talk.history.isEmpty }) {
+            say("Chat \(talk.id) after \(chat), running \(talk.running), kept \(m.talk(bot) === talk), history \(talk.history.count), fault \(talk.fault)")
+        }
         talk.choose(["model": "default"])
         await ask()
         let other = talk.id

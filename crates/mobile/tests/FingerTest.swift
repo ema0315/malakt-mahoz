@@ -3,7 +3,7 @@ import XCTest
 final class FingerTest: XCTestCase {
     @MainActor private var app: XCUIApplication { XCUIApplication(bundleIdentifier: "app.malakt.mobile") }
 
-    @MainActor private func thing(_ tag: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: tag).firstMatch }
+    @MainActor private func thing(_ tag: String) -> XCUIElement { app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@", tag)).firstMatch }
 
     @MainActor private var tasks: XCUIElementQuery { app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'task:'")) }
 
