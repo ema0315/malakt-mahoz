@@ -8,7 +8,6 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
-import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -115,7 +114,6 @@ private class Document(private val m: Mobile, private val id: String) {
     var form by mutableStateOf<JSONObject?>(null)
     var values by mutableStateOf(emptyMap<String, String>())
     var shown by mutableStateOf<JSONObject?>(null)
-    var scripts by mutableStateOf(false)
     var fault by mutableStateOf("")
     private var folder: File? = null
 
@@ -131,7 +129,6 @@ private class Document(private val m: Mobile, private val id: String) {
     fun forget() {
         m.drafts[key] = ""
     }
-    val parts get() = values["parts"].orEmpty().split(",").filter { it.isNotEmpty() }
 
     suspend fun read(kept: String = "") {
         val next = m.send(native("edit", "kind" to "artifact", "id" to id))
@@ -186,15 +183,6 @@ fun ArtifactPage(m: Mobile, window: Window, id: String) {
             fault = failure.message ?: "読み込めませんでした"
         }
     }
-    val pick = rememberLauncherForActivityResult(OpenMultipleDocuments()) { uris ->
-        m.run {
-            for (uri in uris) {
-                val stamp = m.send(native("edit", "kind" to "artifact", "id" to id)).obj("values").text("stamp")
-                m.staged(uri) { m.send(native("add_asset", "id" to id, "path" to it.absolutePath, "stamp" to stamp)) }
-            }
-            m.load()
-        }
-    }
     LaunchedEffect(m.stamp, page) { load() }
     LaunchedEffect(fault, window.place) {
         if (fault.isEmpty() || window.place != Place("artifact", id)) return@LaunchedEffect
@@ -219,8 +207,6 @@ fun ArtifactPage(m: Mobile, window: Window, id: String) {
                     Choice(row.text("name").takeIf { row.text("id").isNotEmpty() } ?: "今の版", checked = row.text("id") == page.values["version"]) { choose(row.text("id")) }
                 })
             }) {}
-            Btn(icon = "paperclip", fill = Fill.Ghost, size = Big.S, tip = "ファイルを追加") { pick.launch(arrayOf("*/*")) }
-            Btn(icon = "play", fill = Fill.Ghost, size = Big.S, tip = "スクリプトを実行", on = page.scripts) { page.scripts = !page.scripts }
             Btn(icon = "file-down", fill = Fill.Ghost, size = Big.S, tip = "ダウンロード") { download(id) }
             Btn(icon = "trash", fill = Fill.Ghost, size = Big.S, tip = "削除") { m.deleteArtifact(id, page.values["title"].orEmpty()) { leave() } }
         }
@@ -234,7 +220,7 @@ fun ArtifactPage(m: Mobile, window: Window, id: String) {
             }
             RemoveX("今の版を表示") { choose("") }
         }
-        page.shown?.let { Paper(it, page.scripts, Modifier.fillMaxWidth().weight(1f)) }
+        page.shown?.let { Paper(it, Modifier.fillMaxWidth().weight(1f)) }
     }
 }
 
@@ -275,25 +261,7 @@ private fun Editor(m: Mobile, id: String, fresh: Boolean, close: (Place?) -> Uni
         page.values["body"].orEmpty(), { page.write("body", it) }, Modifier.fillMaxWidth().height(u(440)), tip = "本文", tag = "artifact-body", mono = true,
         lines = 2, size = Size.XS,
     )
-    if (page.values["format"] == "composed") Wrap(gap = s(1)) {
-        for (part in page.parts) Line(Modifier.panel(C.background, C.border, Round.md).padding(start = s(2)), s(1)) {
-            Txt(page.choices("parts").firstOrNull { it.text("id") == part }?.text("name") ?: part, size = Size.XS, lines = 1)
-            RemoveX("部品を外す", "part:$part") { page.write("parts", (page.parts - part).joinToString(",")) }
-        }
-        Btn("部品", "plus", fill = Fill.Ghost, size = Big.S, tag = "add-part", place = { at ->
-            m.layers.menu(at, page.choices("parts").filter { it.text("id") !in page.parts }.map { row ->
-                Choice(row.text("name")) { page.write("parts", (page.parts + row.text("id")).joinToString(",")) }
-            })
-        }) {}
-    }
     Wrap(Modifier.fillMaxWidth()) {
-        Select(
-            if (page.values["task"].isNullOrEmpty()) "タスクなし" else page.name("task"), tag = "artifact-task", tip = "関連タスク", icon = "list-todo", small = true,
-        ) { at ->
-            m.layers.menu(at, page.choices("task").map { row ->
-                Choice(row.text("name"), checked = row.text("id") == page.values["task"]) { page.write("task", row.text("id")) }
-            })
-        }
         for (file in page.form?.rows("files").orEmpty()) Line(gap = s(1)) {
             Icon("file", size = rem(.875f), tint = C.mutedText)
             Quiet(file.text("name"), lines = 1)
@@ -339,7 +307,7 @@ private class LocalFiles(document: JSONObject) : WebViewClient() {
 }
 
 @Composable
-private fun Paper(document: JSONObject, scripts: Boolean, modifier: Modifier) = key(document, scripts, Look.dark) {
+private fun Paper(document: JSONObject, modifier: Modifier) = key(document, Look.dark) {
     AndroidView(
         modifier = modifier.clipToBounds().testTag("artifact-view"),
         factory = { context ->
@@ -350,7 +318,7 @@ private fun Paper(document: JSONObject, scripts: Boolean, modifier: Modifier) = 
                 settings.allowContentAccess = false
                 settings.blockNetworkLoads = true
                 settings.domStorageEnabled = false
-                settings.javaScriptEnabled = scripts
+                settings.javaScriptEnabled = true
                 settings.setSupportMultipleWindows(false)
                 webViewClient = LocalFiles(document)
                 val head = """<meta http-equiv="Content-Security-Policy" content="$POLICY"><meta name="viewport" content="width=device-width,initial-scale=1">"""

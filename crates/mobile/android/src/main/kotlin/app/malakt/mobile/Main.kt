@@ -90,7 +90,6 @@ class Main : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        BackgroundWork.visible = true
         client.resumed()
         pulse?.cancel()
         pulse = CoroutineScope(Dispatchers.Main).launch {
@@ -104,7 +103,6 @@ class Main : ComponentActivity() {
 
     override fun onPause() {
         pulse?.cancel()
-        BackgroundWork.visible = false
         super.onPause()
     }
 

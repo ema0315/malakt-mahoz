@@ -247,7 +247,6 @@ extension Mobile {
         var items: [Choice] = []
         if lockEnabled { items.append(Choice("ロックする", "lock") { [self] in lock() }) }
         items.append(Choice("元に戻す", "undo-2") { [self] in undo() })
-        if !window.ahead.isEmpty { items.append(Choice("進む", "arrow-right") { [self] in window.move(false) }) }
         items.append(Choice("新しいウィンドウ", "app-window") { [self] in pickPane() })
         items.append(Choice("設定", "settings") { [self] in settings() })
         items.append(Choice("キー操作", "keyboard") { [self] in keys() })

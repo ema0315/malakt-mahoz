@@ -7166,7 +7166,7 @@ fn catch_browser(cx: &mut TestAppContext, on: bool) {
 }
 
 fn page_evals(fake: &Fake, on: bool) -> usize {
-    let script = format!("eval {}", malakt_mahoz::catch::page_script(on));
+    let script = format!("eval {}", malakt_core::catch::page_script(on));
     fake.calls.borrow().iter().filter(|c| **c == script).count()
 }
 
@@ -7219,20 +7219,20 @@ fn page_notifications_go_to_the_rules_while_the_browser_is_caught(cx: &mut TestA
 
 #[test]
 fn the_page_reports_its_notifications_as_a_message() {
-    let script = malakt_mahoz::catch::page_script(true);
+    let script = malakt_core::catch::page_script(true);
     assert!(script.contains("const ON = true;"));
     assert!(script.contains("window.ipc.postMessage(\"notice:\""));
-    assert!(malakt_mahoz::catch::page_script(false).contains("const ON = false;"));
+    assert!(malakt_core::catch::page_script(false).contains("const ON = false;"));
     assert_eq!(
-        malakt_mahoz::catch::page_notice(r#"notice:{"title":"w8dz","body":"c6ni"}"#),
-        Some(malakt_mahoz::catch::PageNotice {
+        malakt_core::catch::page_notice(r#"notice:{"title":"w8dz","body":"c6ni"}"#),
+        Some(malakt_core::catch::PageNotice {
             title: "w8dz".into(),
             body: "c6ni".into(),
         })
     );
-    assert_eq!(malakt_mahoz::catch::page_notice("w8dz"), None);
+    assert_eq!(malakt_core::catch::page_notice("w8dz"), None);
     assert_eq!(
-        malakt_mahoz::catch::host_of("https://q7xk2mvp@Q7XK2MVP.example:8080/r4tn?a#b"),
+        malakt_core::catch::host_of("https://q7xk2mvp@Q7XK2MVP.example:8080/r4tn?a#b"),
         "q7xk2mvp.example:8080"
     );
 }

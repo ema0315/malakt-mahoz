@@ -229,12 +229,6 @@ pub fn request(path: &str, input: &str) -> String {
             .unwrap_or_else(|e| json!({"error":e.to_string()}))
             .to_string();
     }
-    if let Ok(step) = serde_json::from_str::<tui::Step>(input) {
-        return step
-            .run(Path::new(path))
-            .unwrap_or_else(|e| json!({"error":e.to_string()}))
-            .to_string();
-    }
     if let Ok(now) = serde_json::from_str::<pc::Now>(input) {
         return match now.run() {
             Ok(value) => value.to_string(),

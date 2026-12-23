@@ -16,8 +16,6 @@ private let roomed: Set<String> = [
     "TaskStatus", "TaskPriority", "TaskAssignee", "TaskDue", "TaskWorkspace", "TaskRemember", "TaskAllDone", "DueFormat", "TimeBasis", "StatsPeriod", "StatsWeek",
     "WorkspaceFirst", "WorkspaceAiIcon", "WorkspaceSettings", "AlertHour", "DoneRoles", "DonePeople", "DoneWorkspaces",
 ]
-private let android: Set<String> = ["resident", "boot_alerts"]
-private let owned = ["AiCatchOs": "ほかのアプリの通知を貼り付けて取り込む"]
 
 extension Mobile {
     func settings(_ section: String = "", _ about: String = "") {
@@ -29,9 +27,9 @@ extension Mobile {
     fileprivate func fits(_ row: Record, _ served: Served, _ caught: Bool) -> Bool {
         let kind = served.kind
         let look = row.text("look")
-        if android.contains(look) { return false }
         switch look {
         case "custom" where mirrored, "plan" where mirrored, "key" where mirrored: return true
+        case "catch_os": return false
         case "lock_now": return lockEnabled
         case "caught": return caught
         case "custom": return kind == "custom"
@@ -45,6 +43,7 @@ extension Mobile {
         }
         switch row.selfID {
         case "AutoLock", "LockedNotices": return lockEnabled
+        case "AiBrowserLinks", "AiSlackBrowser": return mirrored
         default: return true
         }
     }
@@ -373,7 +372,7 @@ private struct SettingRow: View {
     }
 
     private var label: some View {
-        let note = owned[row.selfID] ?? row.text("note")
+        let note = row.text("note")
         return VStack(alignment: .leading, spacing: s(0.5)) {
             Txt(row.text("name"))
             if !note.isEmpty { Quiet(note) }
@@ -594,7 +593,7 @@ private struct Control: View {
         switch row.text("look") {
         case "chips": if folded.contains(id) { choice } else { Picks(m: m, row: row, end: !gathered.contains(id) && id != "AlertHour", kept: !gathered.contains(id)) }
         case "switch", "catch_os":
-            if id == "AiCatchOs" { CatchOs(m: m, row: row) } else { Kept(m, row) { OnOff(value == "true", tip: row.text("name"), tag: "switch:\(id)") { m.put(row, $0) } } }
+            Kept(m, row) { OnOff(value == "true", tip: row.text("name"), tag: "switch:\(id)") { m.put(row, $0) } }
         case "slider": slider
         case "zoom": Zoom(m: m, row: row)
         case "color": color
@@ -682,8 +681,6 @@ private struct Devicely: View {
 
     var body: some View {
         switch row.text("look") {
-        case "restore": OnOff(m.resumes, tip: row.text("name"), tag: "switch:\(row.selfID)") { m.resume($0) }
-        case "background": BackgroundSetting(m: m, row: row).id(m.profile)
         case "alerts": OnOff(m.hasAlerts, tip: row.text("name"), tag: "switch:\(row.selfID)") { m.schedule($0) }
         case "update": UpdateSetting(m: m, row: row)
         case "folder": FolderSetting(m: m)
@@ -805,94 +802,19 @@ private struct AreaSetting: View {
     }
 }
 
-private struct BackgroundSetting: View {
-    @ObservedObject var m: Mobile
-    let row: Record
-    @State private var on: Bool
-    @State private var checking = false
-    @State private var runs: [(name: String, ok: Bool, at: Date)]
-    @Environment(\.look) private var look
-
-    init(m: Mobile, row: Record) {
-        self.m = m
-        self.row = row
-        _on = State(initialValue: BackgroundWork.enabled(m.profile))
-        _runs = State(initialValue: BackgroundWork.history(m.profile))
-    }
-
-    var body: some View {
-        let _ = look
-        VStack(alignment: .trailing, spacing: s(1)) {
-            HStack(spacing: s(1)) {
-                if on && !m.lockEnabled { Btn(icon: "play", fill: .ghost, size: .s, tip: "今すぐ実行", tag: "background-now", busy: checking, run: check) }
-                OnOff(on, tip: row.text("name"), tag: "switch:\(row.selfID)", change: turn)
-            }
-            if on && m.lockEnabled { Quiet("ロックの設定中は休止") } else if on { told }
-        }
-    }
-
-    @ViewBuilder private var told: some View {
-        ForEach(runs, id: \.name) { run in
-            HStack(spacing: s(1)) {
-                Icon(run.ok ? "circle-check" : "circle-x", size: s(3), tint: run.ok ? C.success : C.danger)
-                Quiet("\(run.name) \(clockText(run.at)) \(run.ok ? "成功" : "失敗")", lines: 1).accessibilityIdentifier("ran:\(run.name)")
-            }
-        }
-    }
-
-    private func check() {
-        checking = true
-        m.run {
-            defer { checking = false }
-            _ = await BackgroundWork.perform(manual: true)
-            runs = BackgroundWork.history(m.profile)
-            try await m.load()
-        }
-    }
-
-    private func turn(_ next: Bool) {
-        on = next
-        m.prefs.set(next, forKey: "background.\(m.profile)")
-        if !BackgroundWork.schedule() && next { m.fail("バックグラウンドの実行を予約できませんでした") }
-        m.refresh()
-    }
-}
-
-func clockText(_ date: Date) -> String {
-    let maker = DateFormatter()
-    maker.locale = Locale(identifier: "ja_JP")
-    maker.dateFormat = Calendar.current.isDateInToday(date) ? "H:mm" : "M/d H:mm"
-    return maker.string(from: date)
-}
-
 private struct UpdateSetting: View {
     @ObservedObject var m: Mobile
     let row: Record
-    @State private var busy = false
 
     var body: some View {
         HStack(spacing: s(1)) {
             Quiet(m.base.obj("jobs").text("version"), lines: 1).accessibilityIdentifier("app-version")
-            Btn(icon: "external-link", fill: .ghost, size: .s, tip: "配布ページを開く", tag: "releases") { m.browse(m.base.obj("jobs").text("releases")) }
-            Btn(icon: "refresh-cw", fill: .ghost, size: .s, tip: "今すぐ確認", tag: "update-now", busy: busy, run: check)
             OnOff(m.base.obj("jobs").flag("refresh"), tip: row.text("name"), tag: "switch:\(row.selfID)") { on in
                 m.run {
                     _ = try await m.send(native("job", ["command": "release_auto", "values": ["enabled": String(on)] as Record]))
                     try await m.load()
                 }
             }
-        }
-    }
-
-    private func check() {
-        busy = true
-        m.run {
-            defer { busy = false }
-            let done = try await m.send(native("job", ["command": "release", "values": Record()]))
-            let first = done.rows("rows").first
-            let url = first?.text("url") ?? ""
-            if done.flag("changed") || first != nil { m.browse(url.isEmpty ? m.base.obj("jobs").text("releases") : url) }
-            m.say(done.text("message"))
         }
     }
 }

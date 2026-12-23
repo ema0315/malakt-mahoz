@@ -46,7 +46,7 @@ pub(super) fn execute(s: &mut Store, name: &str, args: &Value) -> Result<Value> 
     let out = tools::execute(s, author.as_deref(), name, args).map_err(anyhow::Error::msg)?;
     let mut result: Value = serde_json::from_str(&out)?;
     if name == "issue_ticket" {
-        result["usage"] = json!("発行した端末の同じプロファイルで「ターミナル → 完了チケット」を開き、チケットと完了報告を入力してください");
+        result["usage"] = json!("発行した端末の同じプロファイルのターミナルで「redeem チケット --message 完了報告」を実行してください");
     }
     Ok(result)
 }

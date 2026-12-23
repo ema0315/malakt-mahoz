@@ -107,8 +107,6 @@ private fun SpanStyle.apply(codes: List<Int>): SpanStyle {
     return style
 }
 
-private fun chatKey(bot: String) = "chat:$bot"
-
 fun printed(text: String): List<AnnotatedString> {
     val whole = text.replace("\r\n", "\n").replace('\r', '\n')
     var pen = SpanStyle()
@@ -152,13 +150,9 @@ class Console(val task: String = "", override val title: String = "") : Pane() {
     override val icon get() = "terminal"
     val focus = FocusRequester()
     private val lines = mutableStateListOf<Printout>()
-    private val runs = mutableListOf<Int>()
     val past = mutableStateListOf<String>()
     var input by mutableStateOf(TextFieldValue())
-    var given by mutableStateOf("")
     override var busy by mutableStateOf(false)
-        private set
-    var program by mutableStateOf<LocalProgram?>(null)
         private set
     var running by mutableStateOf("")
         private set
@@ -169,13 +163,9 @@ class Console(val task: String = "", override val title: String = "") : Pane() {
     override fun more() = Console()
 
     val empty get() = lines.isEmpty()
-    val output get() = quoted(0)
-    val latest get() = quoted(runs.lastOrNull() ?: 0)
-
-    private fun quoted(from: Int) = lines.drop(from).joinToString("\n") { (if (it.kind == Kind.Prompt) "$ " else "") + it.text.text }
+    val output get() = lines.joinToString("\n") { (if (it.kind == Kind.Prompt) "$ " else "") + it.text.text }
 
     private fun put(kind: Kind, text: String) {
-        if (kind == Kind.Prompt) runs += lines.size
         lines += printed(text).map { Printout(kind, it) }
     }
 
@@ -187,7 +177,6 @@ class Console(val task: String = "", override val title: String = "") : Pane() {
     fun wipe() {
         mark = 0
         lines.clear()
-        runs.clear()
     }
 
     fun fill(text: String) {
@@ -215,14 +204,10 @@ class Console(val task: String = "", override val title: String = "") : Pane() {
         step = 0
         if (line == "clear") return wipe()
         val target = m.profile
-        val request = if (shell) native("shell", "line" to line.removePrefix("sh "), "input" to given, "task" to task.ifEmpty { null }) else native("console", "line" to line, "input" to given)
-        val local = if (line.startsWith("tui ")) LocalProgram() else null
-        val initial = given
-        program = local
-        val github = local == null && (line.startsWith("gh ") || " | gh " in line)
+        val request = if (shell) native("shell", "line" to line.removePrefix("sh "), "task" to task.ifEmpty { null }) else native("console", "line" to line)
+        val github = line.startsWith("gh ") || " | gh " in line
         put(Kind.Prompt, line)
         mark = lines.size
-        given = ""
         busy = true
         if (github) running = UUID.randomUUID().toString()
         m.scope.launch {
@@ -234,11 +219,6 @@ class Console(val task: String = "", override val title: String = "") : Pane() {
                 }
             } else null
             try {
-                if (local != null) {
-                    val text = local.execute(m, target, line.removePrefix("tui "), initial)
-                    if (!m.locked && m.profile == target) show(text)
-                    return@launch
-                }
                 val reply = m.send(if (github) request.with("values" to m.github.values() + mapOf("id" to running, "columns" to columns.toString())) else request, target)
                 follower?.cancel()
                 if (m.locked || m.profile != target) return@launch
@@ -250,7 +230,6 @@ class Console(val task: String = "", override val title: String = "") : Pane() {
             catch (failure: Exception) { if (m.profile == target) put(Kind.Fault, failure.message ?: "実行できませんでした") }
             finally {
                 follower?.cancel()
-                program = null
                 busy = false
                 running = ""
             }
@@ -309,15 +288,10 @@ class Terminal {
         if (at < 0) add(Far(m, pc, terminal, name)) else index = at
     }
 
-    fun stopPrograms() {
-        for (pane in panes) (pane as? Console)?.program?.stopped = true
-    }
-
     fun close(at: Int) {
         if (panes.size < 2 || at !in panes.indices) return
         val next = if (index > at || index == panes.lastIndex) index - 1 else index
         index = next.coerceAtLeast(0)
-        (panes[at] as? Console)?.program?.stopped = true
         panes.removeAt(at)
         if (panes.size == 1) split = false
     }
@@ -349,7 +323,7 @@ fun TerminalPage(m: Mobile, window: Window) {
                 }
             }
             if (terminal.panes.size > 1) Btn(icon = "rows-2", fill = Fill.Ghost, size = Big.XS, tip = "分割", tag = "pane-split", on = terminal.split) { terminal.split = !terminal.split }
-            Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.XS, tip = "操作", tag = "terminal-menu", place = { at -> m.layers.menu(at, choices(m, window, terminal.pane), Corner.TopRight) }) {}
+            if (choices(m, terminal.pane).isNotEmpty()) Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.XS, tip = "操作", tag = "terminal-menu", place = { at -> m.layers.menu(at, choices(m, terminal.pane), Corner.TopRight) }) {}
         }
         val shown = if (terminal.split) terminal.panes.indices.toList() else listOf(terminal.index)
         for (index in shown) {
@@ -365,7 +339,7 @@ fun TerminalPage(m: Mobile, window: Window) {
                     }
                 when (pane) {
                     is Console -> ConsoleView(m, pane, lowest, modifier)
-                    is Far -> FarView(m, pane, { at -> m.layers.menu(at, choices(m, window, pane), Corner.Free) }, lowest, modifier)
+                    is Far -> FarView(m, pane, { at -> m.layers.menu(at, choices(m, pane), Corner.Free) }, lowest, modifier)
                 }
             }
         }
@@ -414,56 +388,26 @@ private fun PlaceLine(icon: String, text: String, tag: String, more: Boolean = f
     }
 }
 
-private fun choices(m: Mobile, window: Window, pane: Pane) = when (pane) {
-    is Console -> choices(m, window, pane)
-    is Far -> choices(m, window, pane)
+private fun choices(m: Mobile, pane: Pane) = when (pane) {
+    is Console -> choices(m, pane)
+    is Far -> choices(m, pane)
     else -> emptyList()
 }
 
-private fun Mobile.quoting(text: () -> String) = Choice("チャットに引用", "text-quote", menu = shell.rows("bots").map { bot ->
-    Choice(bot.text("name"), face = bot) { quote(bot.text("id"), "引用（ターミナル）\n```\n${text()}\n```") }
-})
-
-private fun choices(m: Mobile, window: Window, pane: Far): List<Choice> = buildList {
+private fun choices(m: Mobile, pane: Far): List<Choice> = buildList {
     if (pane.terminal == null) return@buildList
     add(Choice("貼り付け", "clipboard-paste") { pane.paste(m.clipboard()) })
-    if (!pane.sheet.empty) {
-        add(Choice("画面をコピー", "copy") { m.copy(pane.sheet.text(), "コピーしました") })
-        add(m.quoting { pane.sheet.text() })
-    }
+    if (!pane.sheet.empty) add(Choice("画面をコピー", "copy") { m.copy(pane.sheet.text(), "コピーしました") })
     add(Choice(kind = "line"))
     add(Choice("ターミナルを終了", "power", danger = true) {
         m.layers.confirm("ターミナルを終了", "PC の「${pane.title}」を終了します。動いているコマンドも止まります。", "終了する") { pane.end() }
     })
 }
 
-fun Mobile.commands(fill: (String) -> Unit): List<Choice> = buildList {
-    add(Choice("対話実行", "terminal") { programs("対話実行") { fill("tui ${it.text("id")} ") } })
-    add(Choice("外部コマンド", "package") { programs("外部コマンド") { fill("run ${it.text("id")} ") } })
-}
-
-private fun choices(m: Mobile, window: Window, pane: Console): List<Choice> {
-    val bots = m.shell.rows("bots")
-    val key = { bot: JSONObject -> bot.text("id").let { m.talks[it]?.draft ?: chatKey(it) } }
-    val drafts = bots.filter { m.drafts[key(it)].isNotEmpty() }
-    return buildList {
-        add(Choice("コマンド", "terminal", menu = listOf("help", "tasks", "spaces", "people", "files", "usage", "tools").map { line -> Choice(line) { pane.run(m, line) } }))
-        add(Choice("シェル", "square-terminal") { pane.fill("sh ") })
-        add(Choice("GitHub", "github") { pane.fill("gh ") })
-        addAll(m.commands(pane::fill))
-        if (drafts.isNotEmpty()) add(Choice("下書きを入力に渡す", "file-input", menu = drafts.map { bot ->
-            Choice(bot.text("name"), face = bot) { pane.given = m.drafts[key(bot)] }
-        }))
-        add(Choice(kind = "line"))
-        add(Choice("完了チケット", "ticket-check") { m.ticket() })
-        if (m.remote.pcs.isEmpty()) add(Choice("PC を追加", "monitor") { m.addPc() })
-        if (pane.empty) return@buildList
-        add(Choice(kind = "line"))
-        add(m.quoting { pane.latest })
-        add(Choice("出力をコピー", "copy") { m.copy(pane.output, "コピーしました") })
-        add(Choice("画面を消す", "eraser") { pane.wipe() })
-    }
-}
+private fun choices(m: Mobile, pane: Console): List<Choice> = if (pane.empty) emptyList() else listOf(
+    Choice("出力をコピー", "copy") { m.copy(pane.output, "コピーしました") },
+    Choice("画面を消す", "eraser") { pane.wipe() },
+)
 
 @Composable
 private fun PaneTab(terminal: Terminal, pane: Pane, index: Int) {
@@ -489,20 +433,8 @@ private fun PaneTab(terminal: Terminal, pane: Pane, index: Int) {
 
 @Composable
 private fun ConsoleView(m: Mobile, pane: Console, lowest: Boolean, modifier: Modifier) {
-    val program = pane.program
-    if (program != null) {
-        GridPage(m, program, { at ->
-            m.layers.menu(at, listOf(Choice("出力をコピー", "copy") { m.copy(program.sheet.text(), "コピーしました") }), Corner.Free)
-        }, lowest, modifier)
-        return
-    }
     Column(modifier.background(PAPER).then(if (lowest) Modifier.foot() else Modifier)) {
         pane.Paper(Modifier.fillMaxWidth().weight(1f))
-        if (pane.given.isNotEmpty()) Line(Modifier.fillMaxWidth().padding(horizontal = u(12)), s(1)) {
-            Icon("file-input", size = rem(.875f), tint = DIM)
-            Txt(pane.given, Modifier.weight(1f), Size.XS, DIM, lines = 1)
-            Btn(icon = "x", fill = Fill.Ghost, size = Big.XS, tip = "入力を外す", tag = "drop-input", tint = DIM) { pane.given = "" }
-        }
         Line(Modifier.fillMaxWidth().heightIn(min = u(36)).padding(start = u(12), end = s(1)), s(2)) {
             Txt("$", size = SHELL, color = if (pane.busy) DIM else PROMPT, mono = true)
             BasicTextField(
@@ -533,14 +465,10 @@ private fun ConsoleView(m: Mobile, pane: Console, lowest: Boolean, modifier: Mod
 
 suspend fun Mobile.programRows() = send(native("program", "command" to "list", "name" to "", "path" to "")).rows("items")
 
-fun Mobile.programs(pick: ((JSONObject) -> Unit)? = null) = programs(if (pick == null) "外部コマンド" else "ACP エージェント", pick)
-
-fun Mobile.programs(title: String, pick: ((JSONObject) -> Unit)?) = layers.dialog(title) { layer -> Programs(this@programs, layer, pick) }
-
-fun Mobile.ticket() = layers.dialog("完了チケット") { layer -> Ticket(this@ticket, layer) }
+fun Mobile.programs(pick: (JSONObject) -> Unit) = layers.dialog("ACP エージェント") { layer -> Programs(this@programs, layer, pick) }
 
 @Composable
-private fun Programs(m: Mobile, layer: Layer, pick: ((JSONObject) -> Unit)?) {
+private fun Programs(m: Mobile, layer: Layer, pick: (JSONObject) -> Unit) {
     val scope = rememberCoroutineScope()
     var rows by remember { mutableStateOf<List<JSONObject>?>(null) }
     var name by remember { mutableStateOf("") }
@@ -573,8 +501,8 @@ private fun Programs(m: Mobile, layer: Layer, pick: ((JSONObject) -> Unit)?) {
                     val id = row.text("id")
                     Line(Modifier.fillMaxWidth(), s(1)) {
                         Line(
-                            Modifier.weight(1f).press("program:$id", id, enabled = pick != null, corner = Round.md) {
-                                pick?.invoke(row)
+                            Modifier.weight(1f).press("program:$id", id, corner = Round.md) {
+                                pick(row)
                                 m.layers.close(layer)
                             }.padding(s(2)),
                         ) {
@@ -593,71 +521,5 @@ private fun Programs(m: Mobile, layer: Layer, pick: ((JSONObject) -> Unit)?) {
             Btn("Wasm を追加", "package-plus", tag = "program-add", enabled = name.isNotEmpty(), busy = busy) { add.launch(arrayOf("*/*")) }
         }
         if (fault.isNotEmpty()) Txt(fault, Modifier.testTag("fault"), color = C.danger)
-    }
-}
-
-@Composable
-private fun Ticket(m: Mobile, layer: Layer) {
-    val profile = remember { m.profile }
-    val scope = rememberCoroutineScope()
-    var secret by remember { mutableStateOf("") }
-    var stamp by remember { mutableStateOf("") }
-    var title by remember { mutableStateOf("") }
-    var place by remember { mutableStateOf("") }
-    var report by remember { mutableStateOf("") }
-    var fault by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    DisposableEffect(m) {
-        m.sensitive = true
-        onDispose { m.sensitive = false }
-    }
-    LaunchedEffect(m.locked, m.profile) { if (m.locked || m.profile != profile) m.layers.close(layer) }
-    fun submit() {
-        if (busy || m.locked || profile != m.profile || secret.isEmpty()) return
-        val last = stamp.isNotEmpty()
-        val request = if (last) native("ticket", "secret" to secret, "expected" to stamp, "body" to report) else native("ticket", "secret" to secret)
-        busy = true
-        fault = ""
-        scope.launch {
-            try {
-                val reply = m.send(request, profile)
-                if (m.locked || profile != m.profile) return@launch
-                if (last) {
-                    m.layers.close(layer)
-                    m.say("完了を報告しました")
-                    m.run { m.load() }
-                } else {
-                    title = reply.text("title")
-                    place = reply.text("scope")
-                    stamp = reply.text("stamp")
-                }
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (failure: Exception) {
-                stamp = ""
-                fault = failure.message ?: "確認できませんでした"
-            } finally { busy = false }
-        }
-    }
-    Stack(Modifier.fillMaxWidth(), s(3)) {
-        if (stamp.isEmpty()) Entry(secret, { secret = it }, Modifier.fillMaxWidth(), "チケット", tag = "ticket-secret", secret = true, enabled = !busy, action = ImeAction.Go, done = ::submit)
-        else {
-            Stack(Modifier.fillMaxWidth(), s(.5f)) {
-                Txt(title)
-                if (place.isNotEmpty()) Quiet(place)
-            }
-            Entry(report, { report = it }, Modifier.fillMaxWidth(), "完了報告", tag = "ticket-report", enabled = !busy, lines = 4)
-        }
-        if (fault.isNotEmpty()) Txt(fault, Modifier.testTag("fault"), color = C.danger)
-        Foot {
-            if (stamp.isEmpty()) Btn("対象を確認", fill = Fill.Primary, tag = "ticket-check", enabled = secret.isNotEmpty(), busy = busy) { submit() }
-            else {
-                Btn("チケットを変更", fill = Fill.Ghost, tag = "ticket-change", enabled = !busy) {
-                    stamp = ""
-                    secret = ""
-                    report = ""
-                }
-                Btn("完了を報告", fill = Fill.Primary, tag = "ticket-send", enabled = report.isNotBlank(), busy = busy) { submit() }
-            }
-        }
     }
 }

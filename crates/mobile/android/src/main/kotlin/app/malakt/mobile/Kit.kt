@@ -302,6 +302,7 @@ fun Btn(
     val edge = if (fill == Fill.Framed || fill == Fill.DangerFramed) 1.dp else 0.dp
     Box(
         modifier.alpha(if (busy) .8f else 1f)
+            .then(if (on) Modifier.semantics { selected = true } else Modifier)
             .onGloballyPositioned { bounds = it.boundsInRoot() }
             .then(if (raised && Look.scene.isEmpty()) Modifier.rise(Rise.Low, corner) else Modifier)
             .heightIn(min = high)

@@ -3,7 +3,6 @@ import UIKit
 import WebKit
 
 private let search = "https://www.google.com/search?q="
-private let words = "(window.getSelection().toString() || document.body.innerText).slice(0,4000)"
 
 func webURL(_ text: String) -> URL? {
     guard let url = URL(string: text), url.scheme?.lowercased() == "https", url.host?.isEmpty == false, url.user == nil, url.password == nil else { return nil }
@@ -30,6 +29,16 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     ) { completionHandler(nil) }
 }
 
+private final class Ears: NSObject, WKScriptMessageHandler {
+    private weak var browsing: Browsing?
+
+    init(_ browsing: Browsing) { self.browsing = browsing }
+
+    func userContentController(_ scripts: WKUserContentController, didReceive message: WKScriptMessage) {
+        if let said = message.body as? String { browsing?.hear(said) }
+    }
+}
+
 @MainActor final class Browsing: NSObject, ObservableObject, WKNavigationDelegate {
     @Published private(set) var page: URL?
     @Published private(set) var title = ""
@@ -45,9 +54,12 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     @Published var finding = false
     private var asked: URL?
     private var seen: [NSKeyValueObservation] = []
+    private var notices = ""
+    var heard: ((String, String) -> Void)?
 
     lazy var web: WKWebView = {
         let made = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        made.configuration.userContentController.add(Ears(self), name: "ipc")
         made.navigationDelegate = self
         made.allowsBackForwardNavigationGestures = true
         made.accessibilityIdentifier = "browser-view"
@@ -109,11 +121,17 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         web.__find(text, with: how) { [weak self] result in self?.missing = !result.matchFound }
     }
 
-    func quoted() async throws -> String {
-        guard let from = page else { return "" }
-        let text = try await web.evaluateJavaScript(words) as? String ?? ""
-        return page == from ? text : ""
+    func watch(_ script: String) {
+        guard !script.isEmpty, script != notices else { return }
+        notices = script
+        let whole = "window.ipc = window.ipc || { postMessage: (said) => window.webkit.messageHandlers.ipc.postMessage(said) };\n" + script
+        let scripts = web.configuration.userContentController
+        scripts.removeAllUserScripts()
+        scripts.addUserScript(WKUserScript(source: whole, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        web.evaluateJavaScript(whole) { _, _ in }
     }
+
+    fileprivate func hear(_ said: String) { heard?(host, said) }
 
     func save(_ m: Mobile) {
         guard let url = offer, !busy else { return }
@@ -241,9 +259,16 @@ private struct Browser: View {
             .preference(key: Ground.self, value: Ground.busy)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("browser-page")
-        .onAppear { window.entitle(Place("browser"), browsing.title) }
+        .onAppear {
+            window.entitle(Place("browser"), browsing.title)
+            browsing.heard = { [weak m] host, said in m?.hear(host, said) }
+            browsing.watch(notices)
+        }
+        .onChange(of: notices) { browsing.watch($0) }
         .onChange(of: browsing.title) { window.entitle(Place("browser"), $0) }
     }
+
+    private var notices: String { m.base.obj("jobs").text("notices") }
 
     private var reading: some View {
         GeometryReader { place in
@@ -283,39 +308,11 @@ private struct Browser: View {
     }
 
     private var choices: [Choice] {
-        let jobs = m.base.obj("jobs")
-        let host = browsing.host
-        var made = [
+        [
             Choice("ページ内を検索", "search") { browsing.finding = true },
             Choice("URL をコピー", "copy") { m.copy(browsing.page?.absoluteString ?? "", "コピーしました") },
             Choice("保存", "file-down") { browsing.hold(browsing.page) },
         ]
-        if jobs.flag(host == "slack.com" || host.hasSuffix(".slack.com") ? "slack" : "links") {
-            made.append(Choice("チャットに引用", "text-quote", menu: m.shell.rows("bots").map { bot in Choice(bot.text("name"), "", face: bot) { quote(bot.selfID) } }))
-        }
-        if jobs.flag("browser") { made.append(Choice("通知に取り込む", "bell-ring") { capture() }) }
-        return made
-    }
-
-    private func quote(_ bot: String) {
-        let host = browsing.host
-        m.run {
-            let text = try await browsing.quoted()
-            guard !text.isEmpty else { return }
-            m.quote(bot, "引用（\(host)）\n\(text)")
-        }
-    }
-
-    private func capture() {
-        let host = browsing.host
-        let title = browsing.title
-        m.run {
-            let text = try await browsing.quoted()
-            guard !text.isEmpty else { return }
-            let kept = try await m.capture("browser", host, title, text)
-            m.say(kept ? "通知に追加しました" : "一致するルールはありません")
-            if kept { try await m.load() }
-        }
     }
 
     private func strip(_ url: URL) -> some View {

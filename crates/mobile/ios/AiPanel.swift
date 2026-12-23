@@ -240,9 +240,16 @@ private struct ServerSetting: View {
     }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: s(1)) {
+            place
+            if let fault = m.listed(served.own)?.fault, !fault.isEmpty { Txt(fault, size: Size.XS, color: C.danger).accessibilityIdentifier("server-fault") }
+        }
+    }
+
+    private var place: some View {
         HStack(spacing: s(1)) {
             Entry(url, hint: "https://", tip: tip, tag: "server-url", small: true, kind: .URL, leave: save, done: save) { url = $0 }
-            Btn(icon: "refresh-cw", fill: .ghost, size: .s, tip: "モデル一覧を更新", tag: "server-models", busy: m.listed(served.own)?.busy == true) { m.listModels(served.own, again: true) }
+            Btn(icon: "refresh-cw", fill: .ghost, size: .s, tip: "モデル一覧を更新", tag: "server-models", enabled: m.lists(served.own), busy: m.listed(served.own)?.busy == true) { m.listModels(served.own, again: true) }
         }
     }
 

@@ -144,8 +144,9 @@ private fun ServerSetting(m: Mobile, served: Served, tip: String) {
     val save = { if (url.trim() != served.own.endpoint) m.keep(served.row, served.own.copy(endpoint = url.trim(), token = "")) }
     Line(Modifier.fillMaxWidth(), s(1)) {
         Entry(url, { url = it }, Modifier.weight(1f), "https://", tip, "server-url", small = true, kind = KeyboardType.Uri, leave = save, done = save)
-        Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.S, tip = "モデル一覧を更新", tag = "server-models", busy = m.listed(served.own)?.busy == true) { m.listModels(served.own, true) }
+        Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.S, tip = "モデル一覧を更新", tag = "server-models", enabled = m.lists(served.own), busy = m.listed(served.own)?.busy == true) { m.listModels(served.own, true) }
     }
+    m.listed(served.own)?.fault?.takeIf { it.isNotEmpty() }?.let { Txt(it, Modifier.testTag("server-fault"), Size.XS, C.danger) }
 }
 
 @Composable

@@ -57,9 +57,8 @@ class RestartAlarms : BroadcastReceiver() {
         val settings = context.getSharedPreferences("profiles", 0)
         val alerts = context.getSharedPreferences("alerts", 0)
         val now = System.currentTimeMillis() / 1000
-        for (key in settings.all.keys.filter { it.startsWith("restart.") && settings.getBoolean(it, false) }) {
-            val profile = key.removePrefix("restart.")
-            if (!settings.getBoolean("alerts.$profile", false)) continue
+        for (key in settings.all.keys.filter { it.startsWith("alerts.") && settings.getBoolean(it, false) }) {
+            val profile = key.removePrefix("alerts.")
             val times = JSONObject(alerts.getString("times.$profile", "{}")!!)
             val rows = times.keys().asSequence().filter { times.getLong(it) > now }.map { json("id" to it, "at" to times.getLong(it), "title" to "タスクの期限") }
             Alerts.apply(context, profile, rows.toList())

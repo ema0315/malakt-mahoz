@@ -460,5 +460,80 @@ impl Store {
     }
 }
 
+pub const PAGE_SCRIPT: &str = r#"(() => {
+  const ON = __ON__;
+  if (window.__malaktNotice) { window.__malaktNotice.set(ON); return; }
+  const Original = window.Notification;
+  const post = (title, options) => {
+    try {
+      const body = options && typeof options.body === "string" ? options.body : "";
+      window.ipc.postMessage("notice:" + JSON.stringify({ title: String(title || ""), body }));
+    } catch (_) {}
+  };
+  const state = { on: false };
+  class Notice extends EventTarget {
+    constructor(title, options) {
+      super();
+      this.title = String(title || "");
+      this.body = options && typeof options.body === "string" ? options.body : "";
+      this.onclick = null;
+      this.onclose = null;
+      this.onerror = null;
+      this.onshow = null;
+      post(title, options);
+    }
+    close() {}
+    static get permission() { return "granted"; }
+    static requestPermission(done) {
+      const answer = Promise.resolve("granted");
+      if (typeof done === "function") answer.then(done);
+      return answer;
+    }
+  }
+  state.set = (on) => {
+    state.on = on;
+    try {
+      if (on) window.Notification = Notice;
+      else if (Original) window.Notification = Original;
+      else delete window.Notification;
+    } catch (_) {}
+  };
+  window.__malaktNotice = state;
+  const proto = window.ServiceWorkerRegistration && window.ServiceWorkerRegistration.prototype;
+  if (proto && typeof proto.showNotification === "function") {
+    const show = proto.showNotification;
+    proto.showNotification = function (title, options) {
+      if (!state.on) return show.call(this, title, options);
+      post(title, options);
+      return Promise.resolve();
+    };
+  }
+  state.set(ON);
+})();"#;
+
+pub fn page_script(on: bool) -> String {
+    PAGE_SCRIPT.replace("__ON__", if on { "true" } else { "false" })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct PageNotice {
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub body: String,
+}
+
+pub fn page_notice(body: &str) -> Option<PageNotice> {
+    serde_json::from_str(body.strip_prefix("notice:")?).ok()
+}
+
+pub fn host_of(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    host.rsplit_once('@')
+        .map_or(host, |(_, h)| h)
+        .to_ascii_lowercase()
+}
+
 #[cfg(test)]
 mod tests;

@@ -117,7 +117,6 @@ extension Mobile {
     @Published var form: Record?
     @Published var values: [String: String] = [:]
     @Published var shown: Record?
-    @Published var scripts = false
     @Published var fault = ""
     @Published var turn = 0
     private let m: Mobile
@@ -132,7 +131,6 @@ extension Mobile {
 
     func choices(_ key: String) -> [Record] { form?.rows("fields").first { $0.selfID == key }?.rows("choices") ?? [] }
     func name(_ key: String) -> String { choices(key).first { $0.selfID == values[key] ?? "" }?.text("name") ?? "" }
-    var parts: [String] { (values["parts"] ?? "").split(separator: ",").map(String.init) }
 
     func set(_ name: String, _ value: String) { values[name] = value }
 
@@ -242,8 +240,6 @@ struct ArtifactPage: View {
             Spacer(minLength: 0)
             Btn(icon: "pencil", fill: .ghost, size: .s, tip: "編集", tag: "edit-artifact") { m.editArtifact(id) }
             Btn(icon: "history", fill: .ghost, size: .s, tip: "版の履歴", place: versions)
-            Btn(icon: "paperclip", fill: .ghost, size: .s, tip: "ファイルを追加", run: add)
-            Btn(icon: "play", fill: .ghost, size: .s, tip: "スクリプトを実行", on: page.scripts) { page.scripts.toggle() }
             Btn(icon: "file-down", fill: .ghost, size: .s, tip: "ダウンロード") { m.downloadArtifact(id) }
             Btn(icon: "trash", fill: .ghost, size: .s, tip: "削除") { m.deleteArtifact(id, page.values["title"] ?? "", then: leave) }
         }
@@ -263,8 +259,8 @@ struct ArtifactPage: View {
     }
 
     private func leaf(_ shown: Record, _ clear: Bool, _ inset: UIEdgeInsets) -> some View {
-        Paper(document: shown, scripts: page.scripts, clear: clear, inset: inset, fault: { page.fault = $0 })
-            .id("\(page.turn).\(page.scripts).\(clear)")
+        Paper(document: shown, clear: clear, inset: inset, fault: { page.fault = $0 })
+            .id("\(page.turn).\(clear)")
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(clear ? C.veil.opacity(Ground.busy) : .clear)
     }
@@ -302,17 +298,6 @@ struct ArtifactPage: View {
         }
     }
 
-    private func add() {
-        Picker.files(m, many: true) { urls in
-            m.run {
-                for url in urls {
-                    let stamp = try await m.send(native("edit", ["kind": "artifact", "id": id])).obj("values").text("stamp")
-                    _ = try await m.staged(url) { try await m.send(native("add_asset", ["id": id, "path": $0.path, "stamp": stamp])) }
-                }
-                try await m.load()
-            }
-        }
-    }
 }
 
 private struct Editor: View {
@@ -346,12 +331,7 @@ private struct Editor: View {
             }
             Entry(page.values["body"] ?? "", tip: "本文", tag: "artifact-body", mono: true, lines: 2, high: u(440), size: Size.XS) { page.write("body", $0) }
                 .frame(height: u(440))
-            if page.values["format"] == "composed" { parts }
             Wrap(gap: s(2)) {
-                Select(
-                    page.name("task").isEmpty || page.values["task"] == "" ? "タスクなし" : page.name("task"), tag: "artifact-task", tip: "関連タスク",
-                    icon: "list-todo", small: true, open: { pick($0, "task") }
-                )
                 ForEach(page.form?.rows("files") ?? [], id: \.selfID) { file in
                     HStack(spacing: s(1)) {
                         Icon("file", size: rem(0.875), tint: C.mutedText)
@@ -377,29 +357,6 @@ private struct Editor: View {
                 if fresh { focus.request() }
             } catch { if !Task.isCancelled { page.fault = error.localizedDescription } }
         }
-    }
-
-    private var parts: some View {
-        Wrap(gap: s(1)) {
-            ForEach(page.parts, id: \.self) { part in
-                HStack(spacing: s(1)) {
-                    Txt(page.choices("parts").first { $0.selfID == part }?.text("name") ?? part, size: Size.XS, lines: 1)
-                    RemoveX("部品を外す", tag: "part:\(part)") { page.write("parts", page.parts.filter { $0 != part }.joined(separator: ",")) }
-                }
-                .padding(.leading, s(2)).panel(C.raised, C.border, Round.md)
-            }
-            Btn("部品", "plus", fill: .ghost, size: .s, tag: "add-part", place: { at in
-                m.layers.menu(at, page.choices("parts").filter { !page.parts.contains($0.selfID) }.map { part in
-                    Choice(part.text("name")) { page.write("parts", (page.parts + [part.selfID]).joined(separator: ",")) }
-                })
-            })
-        }
-    }
-
-    private func pick(_ at: CGRect, _ key: String) {
-        m.layers.menu(at, page.choices(key).map { row in
-            Choice(row.text("name"), "", row.selfID == page.values[key]) { page.write(key, row.selfID) }
-        })
     }
 
     private func save(_ place: Place?) {
@@ -468,7 +425,6 @@ private let artifactBodyStyle = "body{margin:0;background:var(--bg);"
 
 private struct Paper: UIViewRepresentable {
     let document: Record
-    let scripts: Bool
     let clear: Bool
     let inset: UIEdgeInsets
     let fault: (String) -> Void
@@ -482,7 +438,7 @@ private struct Paper: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
-        config.defaultWebpagePreferences.allowsContentJavaScript = scripts
+        config.defaultWebpagePreferences.allowsContentJavaScript = true
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         config.setURLSchemeHandler(context.coordinator, forURLScheme: "malakt-document")
         let view = WKWebView(frame: .zero, configuration: config)

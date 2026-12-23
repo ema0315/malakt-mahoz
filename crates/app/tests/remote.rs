@@ -2377,18 +2377,16 @@ fn the_terminal_the_tickets_and_the_notices_of_the_phone_reach_the_pc(cx: &mut T
     let made = phone.ask(cx, line("add 名前はまだ無い")).unwrap();
     assert_eq!(made["changed"], true);
     assert!(titles(cx).contains(&"名前はまだ無い".to_owned()));
-    assert_eq!(phone.ask(cx, line("programs")).unwrap()["output"], "");
     let home = phone.ask(cx, native("home", json!({}))).unwrap();
     assert_eq!(home["tasks"].as_array().unwrap().len(), 2);
     let id = made["created"].as_str().unwrap();
     let issue = json!({"op": "act", "act": "issue_ticket", "id": id, "person": null});
     let secret = phone.ask(cx, issue).unwrap()["secret"].clone();
-    let seen = phone
-        .ask(cx, native("ticket", json!({"secret": secret})))
-        .unwrap();
-    assert_eq!(seen["title"], "名前はまだ無い");
-    let told = json!({"secret": secret, "expected": seen["stamp"], "body": "どこで生れた"});
-    phone.ask(cx, native("ticket", told)).unwrap();
+    let secret = secret.as_str().unwrap();
+    let seen = phone.ask(cx, line(&format!("ticket {secret}"))).unwrap();
+    assert!(seen["output"].as_str().unwrap().contains("名前はまだ無い"));
+    let redeem = format!("redeem {secret} --message どこで生れた");
+    phone.ask(cx, line(&redeem)).unwrap();
     let done = cx.update(|cx| db::shared(cx).read(cx).store.task(id).unwrap().status);
     assert_eq!(done, malakt_core::Status::Completed);
     let due = json!({"op": "act", "act": "date", "id": home["tasks"][0]["id"], "field": "due",

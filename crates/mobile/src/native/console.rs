@@ -1,9 +1,10 @@
 use super::{chat, documents, Scope, Store, TaskFilter, Value, Values};
 use crate::gh;
 use anyhow::{ensure, Context, Result};
+use malakt_core::lock;
 use serde_json::json;
 
-const HELP:&str="gh 引数　GitHub を操作\nprograms　登録した外部コマンド\nrun 名前 引数　WASI を実行（パイプ入力可）\ntui 名前 引数　端末内で対話実行\ntasks　タスク一覧\nshow ID　タスクの詳細\nadd タイトル　タスクを追加\nspaces　ワークスペース\npeople　担当者\nfiles　アーティファクト\ncat ID　本文を表示\nusage　端末内の会話数と返信数\ntools　利用できるツール\nツール名 JSON　任意のツールの実行\nclear　画面を消去\necho 文字列　文字列を出力\nstdin　入力を出力\n出力の絞り込み　| grep [-i] 検索語　| head 件数　| tail 件数　| sort [-r]　| uniq　| count　| wc -l";
+const HELP:&str="gh 引数　GitHub を操作\ntasks　タスク一覧\nshow ID　タスクの詳細\nadd タイトル　タスクを追加\nticket チケット　完了チケットのタスクを表示\nredeem チケット --message 本文　完了報告を書く\nspaces　ワークスペース\npeople　担当者\nfiles　アーティファクト\ncat ID　本文を表示\nusage　端末内の会話数と返信数\ntools　利用できるツール\nツール名 JSON　任意のツールの実行\nclear　画面を消去\necho 文字列　文字列を出力\n出力の絞り込み　| grep [-i] 検索語　| head 件数　| tail 件数　| sort [-r]　| uniq　| count　| wc -l";
 
 fn pipeline(line: &str) -> Vec<&str> {
     let mut start = 0;
@@ -39,7 +40,7 @@ fn word(command: &str) -> &str {
 }
 
 fn on_this_device(command: &str) -> bool {
-    matches!(word(command), "gh" | "run" | "programs")
+    word(command) == "gh"
 }
 
 fn only_reads(tool: &str) -> bool {
@@ -49,7 +50,7 @@ fn only_reads(tool: &str) -> bool {
             tool,
             "" | "help"
                 | "echo"
-                | "stdin"
+                | "ticket"
                 | "tasks"
                 | "ls"
                 | "spaces"
@@ -83,7 +84,7 @@ fn argument(input: &str) -> &str {
     input
 }
 
-pub(super) fn run(s: &mut Store, line: &str, input: &str, values: &Values) -> Result<Value> {
+pub(super) fn run(s: &mut Store, line: &str, values: &Values) -> Result<Value> {
     ensure!(line.len() <= 16384, "コマンドが長すぎます");
     let mut parts = pipeline(line.trim()).into_iter();
     let command = parts.next().unwrap_or_default();
@@ -107,16 +108,7 @@ pub(super) fn run(s: &mut Store, line: &str, input: &str, values: &Values) -> Re
     let mut text = match name {
         "help" | "" => HELP.to_owned(),
         "echo" => argument(rest).to_owned(),
-        "stdin" => input.to_owned(),
-        "gh" => github(s, rest, input, parts.len() == 0)?,
-        "programs" => crate::programs::manage(s, "list", "", "")?["items"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|v| v["id"].as_str())
-            .collect::<Vec<_>>()
-            .join("\n"),
-        "run" => crate::programs::run(s, rest, input)?,
+        "gh" => github(s, rest, "", parts.len() == 0)?,
         "tasks" | "ls" => s
             .tasks(Scope::All, &TaskFilter::default())?
             .iter()
@@ -147,6 +139,25 @@ pub(super) fn run(s: &mut Store, line: &str, input: &str, values: &Values) -> Re
             .collect::<Vec<_>>()
             .join("\n"),
         "cat" => s.artifact(rest)?.body,
+        "ticket" => serde_json::to_string_pretty(&s.ticket_task(rest)?)?,
+        "redeem" => {
+            let words = shlex::split(rest).context("引用符を閉じてください")?;
+            let [ticket, flag, message @ ..] = words.as_slice() else {
+                anyhow::bail!("完了チケットを指定してください");
+            };
+            ensure!(
+                flag == "--message" && !message.is_empty(),
+                "完了報告の本文を --message で指定してください"
+            );
+            ensure!(
+                parts.clone().next().is_none(),
+                "変更するコマンドは単独で実行してください"
+            );
+            let report =
+                lock::write_while_unlocked(s, |s| s.redeem_ticket(ticket, &message.join(" ")))?;
+            changed = true;
+            serde_json::to_string_pretty(&report)?
+        }
         "show" => serde_json::to_string_pretty(&s.task(rest)?)?,
         "usage" => {
             let chats = chat::list(s)?;
@@ -204,7 +215,6 @@ pub(super) fn run(s: &mut Store, line: &str, input: &str, values: &Values) -> Re
         let (op, arg) = part.split_once(' ').unwrap_or((part, ""));
         text = match op {
             "gh" => github(s, arg, &text, parts.len() == 0)?,
-            "run" => crate::programs::run(s, arg, &text)?,
             "count" => text.lines().count().to_string(),
             "wc" if arg == "-l" => text.lines().count().to_string(),
             "sort" if arg.is_empty() || arg == "-r" => {
@@ -243,7 +253,7 @@ pub(super) fn run(s: &mut Store, line: &str, input: &str, values: &Values) -> Re
                 .collect::<Vec<_>>()
                 .join("\n"),
             _ => anyhow::bail!(
-                "絞り込みは grep、head、tail、sort、uniq、count、wc -l、run、gh が使えます"
+                "絞り込みは grep、head、tail、sort、uniq、count、wc -l、gh が使えます"
             ),
         };
     }
@@ -256,34 +266,56 @@ mod tests {
     use super::*;
     #[test]
     fn console_shares_the_profile_and_rejects_unknown_programs() {
-        let run =
-            |s: &mut Store, line: &str, input: &str| super::run(s, line, input, &Values::new());
+        let run = |s: &mut Store, line: &str| super::run(s, line, &Values::new());
         let mut s = Store::open_in_memory().unwrap();
-        let reply = run(&mut s, "add 9x7ztq", "").unwrap();
+        let reply = run(&mut s, "add 9x7ztq").unwrap();
         assert_eq!(
             s.task(reply["created"].as_str().unwrap()).unwrap().title,
             "9x7ztq"
         );
         assert_eq!(
-            run(&mut s, "tasks | grep 9x7ztq | count", "").unwrap()["output"],
+            run(&mut s, "tasks | grep 9x7ztq | count").unwrap()["output"],
             "1"
         );
         assert_eq!(
-            run(&mut s, r#"echo "g8w | ph4" | grep -i "W | P""#, "").unwrap()["output"],
+            run(&mut s, r#"echo "g8w | ph4" | grep -i "W | P""#).unwrap()["output"],
             "g8w | ph4"
         );
         assert_eq!(
-            run(&mut s, "stdin | sort | uniq | tail 2", "う\nい\nあ\nう").unwrap()["output"],
+            run(&mut s, "echo \"う\nい\nあ\nう\" | sort | uniq | tail 2").unwrap()["output"],
             "い\nう"
         );
         assert_eq!(
-            run(&mut s, "stdin | sort -r | head 2 | wc -l", "a\nb\nc").unwrap()["output"],
+            run(&mut s, "echo \"a\nb\nc\" | sort -r | head 2 | wc -l").unwrap()["output"],
             "2"
         );
         assert_eq!(pipeline(r#"create_task {"title":"g8w | ph4"}"#).len(), 1);
-        assert!(run(&mut s, "add f6vv89 | k68vr2", "").is_err());
-        assert!(run(&mut s, "e7ub42", "").is_err());
+        assert!(run(&mut s, "add f6vv89 | k68vr2").is_err());
+        assert!(run(&mut s, "e7ub42").is_err());
         assert_eq!(s.all_tasks().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_ticket_is_read_then_redeemed_with_a_report() {
+        let run = |s: &mut Store, line: &str| super::run(s, line, &Values::new());
+        let mut s = Store::open_in_memory().unwrap();
+        let task = s.add_task_in(None, "9x7ztq").unwrap().id;
+        let secret = s.issue_ticket(&task, None).unwrap().secret;
+        let read = run(&mut s, &format!("ticket {secret}")).unwrap();
+        assert!(read["output"].as_str().unwrap().contains("9x7ztq"));
+        assert_eq!(read["changed"], false);
+        assert_eq!(s.active_ticket_count(&task).unwrap(), 1);
+        let done = run(
+            &mut s,
+            &format!("redeem {secret} --message '吾輩は 猫である。'"),
+        )
+        .unwrap();
+        assert_eq!(done["changed"], true);
+        assert_eq!(
+            s.task(&task).unwrap().status,
+            malakt_core::Status::Completed
+        );
+        assert_eq!(s.comments(&task).unwrap()[0].body, "吾輩は 猫である。");
     }
 
     #[test]
@@ -298,15 +330,15 @@ mod tests {
         });
         let values = Values::from([("columns".into(), "44".into())]);
         let list = "gh issue list '吾輩は 猫である。'";
-        let wide = run(&mut s, list, "", &values).unwrap();
+        let wide = run(&mut s, list, &values).unwrap();
         assert_eq!(wide["output"], "44 \"吾輩は 猫である。\"\n\"\"");
         assert_eq!(wide["links"], json!(["https://github.com/h3nd8wzr"]));
         assert_eq!(wide["github"], Value::Null);
-        let piped = run(&mut s, &format!("{list} | head 1"), "", &values).unwrap();
+        let piped = run(&mut s, &format!("{list} | head 1"), &values).unwrap();
         assert_eq!(piped["output"], "0 \"吾輩は 猫である。\"");
-        let given = run(&mut s, "echo 名前 | gh issue create -", "", &values).unwrap();
+        let given = run(&mut s, "echo 名前 | gh issue create -", &values).unwrap();
         assert_eq!(given["output"], "44 \"-\"\n\"名前\"");
-        let signed = run(&mut s, "gh auth login", "", &values).unwrap();
+        let signed = run(&mut s, "gh auth login", &values).unwrap();
         assert_eq!(
             signed["github"],
             json!({"account":"q7xk2mvp","secret":"z4w9tn6c"})

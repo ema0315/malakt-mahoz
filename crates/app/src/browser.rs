@@ -2415,7 +2415,7 @@ impl Terms {
         };
         let caught = malakt_core::catch::Caught {
             source: malakt_core::catch::Source::Browser,
-            app: crate::catch::host_of(&page.url),
+            app: malakt_core::catch::host_of(&page.url),
             title,
             body,
         };
@@ -2423,7 +2423,7 @@ impl Terms {
     }
 
     pub fn set_catching(&mut self, on: bool, cx: &mut Context<Self>) {
-        let script = crate::catch::page_script(on);
+        let script = malakt_core::catch::page_script(on);
         let mut failed = Vec::new();
         for page in &self.pages {
             if let Some(engine) = &page.engine {
@@ -2470,7 +2470,7 @@ impl Terms {
                 }
                 if done && catching {
                     if let Some(engine) = &page.engine {
-                        let script = crate::catch::page_script(true);
+                        let script = malakt_core::catch::page_script(true);
                         if let Err(e) = engine.eval(&script, Box::new(|_| {})) {
                             script_failed = Some(format!(
                                 "「{}」のページの通知を受け取れませんでした: {e}",

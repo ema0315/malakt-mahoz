@@ -494,7 +494,7 @@ private struct Checked: View {
 
     var body: some View {
         let _ = look
-        let why = BackgroundWork.fault(m.profile, "watch")
+        let why = Checks.fault(m.profile, "watch")
         if m.checking || !why.isEmpty {
             ZStack {
                 if m.checking { busy } else { failed(why) }
@@ -697,17 +697,12 @@ private struct Said: View {
 
     private func tools(_ rect: CGRect) {
         let body = row.text("text")
-        var items = [
+        let items = [
             Choice(mine ? "発言をコピー" : "回答をコピー", "copy") { m.copy(body, "コピーしました") },
             Choice("一部を選択", "text-cursor") {
                 m.layers.dialog("本文") { _ in Printed(printed(body, UIColor(C.foreground))).frame(maxWidth: .infinity).accessibilityIdentifier("selectable") }
             },
         ]
-        if !mine {
-            items.append(Choice("アーティファクトを作る", "file-plus") {
-                m.act("new_artifact", ["task": nil, "kind": "markdown", "body": body]) { m.window.go(Place("artifact", $0.selfID)) }
-            })
-        }
         m.layers.menu(rect, items, .free)
     }
 }
@@ -1238,7 +1233,7 @@ struct ModelPick: View {
     var body: some View {
         let list = m.listed(config)
         PickList($find, more: {
-            Btn(icon: "refresh-cw", fill: .ghost, size: .s, tip: "モデル一覧を更新", busy: list?.busy ?? false) { m.listModels(config, again: true) }
+            Btn(icon: "refresh-cw", fill: .ghost, size: .s, tip: "モデル一覧を更新", enabled: m.lists(config), busy: list?.busy ?? false) { m.listModels(config, again: true) }
         }) {
             if let fault = list?.fault, !fault.isEmpty { Txt(fault, size: Size.XS, color: C.danger).padding(.horizontal, s(3)).padding(.vertical, s(2)) }
             ForEach(Family.of(rows)) { family in

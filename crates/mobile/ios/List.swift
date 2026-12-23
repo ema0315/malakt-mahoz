@@ -653,7 +653,7 @@ private struct QuickAdd: View {
         VStack(alignment: .leading, spacing: s(2)) {
             HStack(spacing: s(2)) {
                 Entry(drafts[key], hint: "タスクを追加…", tag: "quick-add", icon: "plus", focus: focus, done: add) { drafts[key] = $0 }
-                Btn("追加", fill: .primary, tag: "quick-submit", run: add)
+                Btn("追加", fill: .primary, tag: "quick-submit", enabled: !drafts[key].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, run: add)
             }
             Wrap(gap: s(1)) {
                 Cell("quick-status", { m.setMenu($0, quick.rows("statusMenu"), set) }) { StatusBadge(quick.obj("status")) }

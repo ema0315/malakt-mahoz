@@ -7,9 +7,9 @@ use rustix::{
 use serde_json::{json, Value};
 use std::{
     fs,
-    io::{self, Read, Write},
+    io::{self, Read},
     os::unix::process::CommandExt,
-    process::Command,
+    process::{Command, Stdio},
     thread,
     time::{Duration, Instant},
 };
@@ -29,7 +29,7 @@ fn about(s: &Store, task: Option<&str>) -> Result<Vec<(&'static str, String)>> {
     ])
 }
 
-pub(crate) fn run(s: &Store, line: &str, input: &str, task: Option<&str>) -> Result<Value> {
+pub(crate) fn run(s: &Store, line: &str, task: Option<&str>) -> Result<Value> {
     ensure!(
         !line.trim().is_empty() && line.len() <= 16384,
         "コマンドの長さを確認してください"
@@ -46,14 +46,6 @@ pub(crate) fn run(s: &Store, line: &str, input: &str, task: Option<&str>) -> Res
     } else {
         ("/bin/sh", "/usr/bin:/bin")
     };
-    ensure!(
-        input.len() <= 1024 * 1024,
-        "シェルへの入力は 1 MiB までです"
-    );
-    let (stdin, sender) = io::pipe()?;
-    fcntl_setfl(&sender, OFlags::NONBLOCK)?;
-    let mut sender = Some(sender);
-    let mut remaining = input.as_bytes();
     let mut child = Command::new(sh)
         .args(["-c", line])
         .env_clear()
@@ -63,7 +55,7 @@ pub(crate) fn run(s: &Store, line: &str, input: &str, task: Option<&str>) -> Res
         .envs(about(s, task)?)
         .current_dir(dir)
         .process_group(0)
-        .stdin(stdin)
+        .stdin(Stdio::null())
         .stdout(write.try_clone()?)
         .stderr(write)
         .spawn()?;
@@ -74,28 +66,6 @@ pub(crate) fn run(s: &Store, line: &str, input: &str, task: Option<&str>) -> Res
         let mut bytes = [0; 8192];
         loop {
             ensure!(Instant::now() < deadline, "実行時間が15秒を超えました");
-            if let Some(pipe) = &mut sender {
-                if remaining.is_empty() {
-                    sender = None;
-                } else {
-                    match pipe.write(remaining) {
-                        Ok(0) => sender = None,
-                        Ok(n) => {
-                            remaining = &remaining[n..];
-                            if remaining.is_empty() {
-                                sender = None;
-                            }
-                        }
-                        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => sender = None,
-                        Err(e)
-                            if matches!(
-                                e.kind(),
-                                io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-                            ) => {}
-                        Err(e) => return Err(e.into()),
-                    }
-                }
-            }
             match read.read(&mut bytes) {
                 Ok(0) => {
                     if let Some(status) = child.try_wait()? {
@@ -132,27 +102,20 @@ mod tests {
     fn system_commands_pipe_files_under_the_open_profile() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path().join("h2mc47.sqlite3")).unwrap();
-        let run = |store: &Store, line: &str, input: &str| run(store, line, input, None);
-        run(&store, "printf 'v9hyr2' > k94wzx", "").unwrap();
+        let run = |store: &Store, line: &str| run(store, line, None);
+        run(&store, "printf 'v9hyr2' > k94wzx").unwrap();
         assert_eq!(
-            run(&store, "cat k94wzx | tr a-z A-Z", "").unwrap()["output"],
+            run(&store, "cat k94wzx | tr a-z A-Z").unwrap()["output"],
             "V9HYR2"
         );
         assert_eq!(
-            run(&store, "tr a-z A-Z", "btp5an").unwrap()["output"],
+            run(&store, "printf btp5an | tr a-z A-Z").unwrap()["output"],
             "BTP5AN"
         );
         assert!(dir.path().join("h2mc47.shell/k94wzx").exists());
         let large = "f8jm2y".repeat(100_000);
-        assert_eq!(run(&store, "cat", &large).unwrap()["output"], large);
-        assert_eq!(
-            run(&store, "wc -c", &"p".repeat(1024 * 1024)).unwrap()["output"]
-                .as_str()
-                .unwrap()
-                .trim(),
-            "1048576"
-        );
-        assert!(run(&store, "cat", &"a".repeat(1024 * 1024 + 1)).is_err());
+        std::fs::write(dir.path().join("h2mc47.shell/q7xk2m"), &large).unwrap();
+        assert_eq!(run(&store, "cat q7xk2m").unwrap()["output"], large);
     }
 
     #[test]
@@ -164,9 +127,9 @@ mod tests {
         let task = store.create_task(Some(&space.id), &draft).unwrap();
         let line = r#"printf "$MALAKT_TASK_ID|$MALAKT_TASK_TITLE|$MALAKT_WORKSPACE""#;
         assert_eq!(
-            run(&store, line, "", Some(&task.id)).unwrap()["output"],
+            run(&store, line, Some(&task.id)).unwrap()["output"],
             format!("{}|吾輩は猫である。|t4hz9w", task.id)
         );
-        assert_eq!(run(&store, line, "", None).unwrap()["output"], "||");
+        assert_eq!(run(&store, line, None).unwrap()["output"], "||");
     }
 }

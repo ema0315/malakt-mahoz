@@ -129,78 +129,6 @@ struct Printed: UIViewRepresentable {
     }
 }
 
-struct ShortcutCommand {
-    let id = UUID().uuidString.lowercased()
-    let name: String
-    let input: String
-    let profile: String
-
-    init?(_ line: String, _ input: String, _ profile: String) {
-        guard line.hasPrefix("shortcut ") else { return nil }
-        name = String(line.dropFirst(9)).trimmingCharacters(in: .whitespacesAndNewlines)
-        self.input = input
-        self.profile = profile
-    }
-
-    func link() throws -> URL {
-        guard !name.isEmpty else { throw Failure("ショートカットの名前を入力してください") }
-        guard input.utf8.count <= 4096 else { throw Failure("ショートカットに渡せる入力は 4 KB までです") }
-        var parts = URLComponents()
-        parts.scheme = "shortcuts"
-        parts.host = "x-callback-url"
-        parts.path = "/run-shortcut"
-        var items = [URLQueryItem(name: "name", value: name)]
-        if !input.isEmpty { items += [URLQueryItem(name: "input", value: "text"), URLQueryItem(name: "text", value: input)] }
-        for end in ["success", "cancel", "error"] { items.append(URLQueryItem(name: "x-" + end, value: "malakt-mahoz-result://shortcut/\(id)/\(end)")) }
-        parts.queryItems = items
-        parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-        guard let link = parts.url else { throw Failure("ショートカットを開けませんでした") }
-        return link
-    }
-
-    func result(_ url: URL) -> Result<String, Error>? {
-        guard url.scheme == "malakt-mahoz-result", url.host == "shortcut", let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
-        switch parts.path {
-        case "/\(id)/success": return .success(parts.queryItems?.first { $0.name == "result" }?.value ?? "")
-        case "/\(id)/cancel": return .failure(Failure("キャンセルしました"))
-        case "/\(id)/error": return .failure(Failure(parts.queryItems?.first { $0.name == "errorMessage" }?.value ?? "ショートカットを実行できませんでした"))
-        default: return nil
-        }
-    }
-}
-
-@MainActor final class ShortcutSession {
-    private var pending: (ShortcutCommand, CheckedContinuation<String, Error>)?
-
-    func run(_ command: ShortcutCommand) async throws -> String {
-        guard pending == nil else { throw Failure("ほかのショートカットを実行しています") }
-        let link = try command.link()
-        return try await withCheckedThrowingContinuation { waiting in
-            pending = (command, waiting)
-            UIApplication.shared.open(link) { [weak self] ok in
-                if !ok { self?.finish(command.id, .failure(Failure("ショートカットを開けませんでした"))) }
-            }
-        }
-    }
-
-    @discardableResult
-    func receive(_ url: URL, profile: String, locked: Bool) -> Bool {
-        guard let command = pending?.0, let result = command.result(url) else { return false }
-        finish(command.id, command.profile == profile && !locked ? result : .failure(CancellationError()))
-        return true
-    }
-
-    func stop() {
-        if let command = pending?.0 { finish(command.id, .failure(Failure("待つのをやめました"))) }
-    }
-
-    private func finish(_ id: String, _ result: Result<String, Error>) {
-        guard let (command, waiting) = pending, command.id == id else { return }
-        pending = nil
-        waiting.resume(with: result)
-    }
-}
-
 @MainActor class Pane: ObservableObject, Identifiable {
     nonisolated let id = UUID().uuidString
     let focus = Focus()
@@ -209,6 +137,7 @@ struct ShortcutCommand {
     var icon: String { "terminal" }
     var title: String { "" }
     var working: Bool { busy }
+    var operable: Bool { false }
     func more() -> Pane { Console() }
 }
 
@@ -222,11 +151,9 @@ struct ShortcutCommand {
     let task: String
     private let name: String
     @Published var input = ""
-    @Published var given = ""
     @Published private(set) var past: [String] = []
     @Published private(set) var parts: [Part] = []
     @Published private(set) var waiting = false
-    @Published private(set) var program: LocalProgram?
     private(set) var wiped = 0
     private(set) var asking = ""
     private var mark = 0
@@ -239,20 +166,17 @@ struct ShortcutCommand {
     }
 
     override var title: String { name }
+    override var operable: Bool { !parts.isEmpty }
 
     var unused: Bool { task.isEmpty && parts.isEmpty && !busy && input.isEmpty }
     var output: String { parts.map { ($0.kind == .prompt ? "$ " : "") + plainText($0.text) }.joined(separator: "\n") }
-    var latest: String { parts.suffix(from: parts.lastIndex { $0.kind == .prompt } ?? 0).map { ($0.kind == .prompt ? "$ " : "") + plainText($0.text) }.joined(separator: "\n") }
-
     private func show(_ text: String) {
         wiped += 1
         parts.removeSubrange(min(mark, parts.count)...)
         if !text.isEmpty { parts.append(Part(kind: .plain, text: text)) }
     }
 
-    func stop(_ m: Mobile) {
-        if asking.isEmpty { m.shortcutSession.stop() } else { m.github.stop(asking) }
-    }
+    func stop(_ m: Mobile) { m.github.stop(asking) }
 
     func wipe() {
         mark = 0
@@ -265,28 +189,19 @@ struct ShortcutCommand {
         focus.request()
     }
 
-    func run(_ m: Mobile, _ command: String, approved: Bool = false) {
+    func run(_ m: Mobile, _ command: String) {
         let line = command.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !busy, !m.locked, !line.isEmpty else { return }
         let target = m.profile
-        let shortcut = ShortcutCommand(line, given, target)
-        if let shortcut, !approved {
-            m.layers.confirm("ショートカットを実行", shortcut.name, "今回だけ実行", danger: false) { [weak self] in self?.run(m, line, approved: true) }
-            return
-        }
         if input.trimmingCharacters(in: .whitespacesAndNewlines) == line { input = "" }
         if past.last != line { past.append(line) }
         if line == "clear" { return wipe() }
-        var request = native("console", ["line": line, "input": given])
-        let local = line.hasPrefix("tui ") ? LocalProgram() : nil
-        let initial = given
-        program = local
-        let github = local == nil && (line.hasPrefix("gh ") || line.contains(" | gh "))
+        var request = native("console", ["line": line])
+        let github = line.hasPrefix("gh ") || line.contains(" | gh ")
         parts.append(Part(kind: .prompt, text: line))
         mark = parts.count
-        given = ""
         busy = true
-        waiting = shortcut != nil || github
+        waiting = github
         asking = github ? UUID().uuidString : ""
         Task {
             var seen = ""
@@ -297,27 +212,20 @@ struct ShortcutCommand {
             defer {
                 follower?.cancel()
                 if github { m.github.leave() }
-                program = nil
                 busy = false
                 waiting = false
                 asking = ""
             }
             do {
                 if github { request = request.with(["values": try m.github.values().merging(["id": asking, "columns": String(columns())]) { _, next in next }]) }
-                var text = ""
-                if let local {
-                    text = try await local.execute(m, target, String(line.dropFirst(4)), initial)
-                    guard m.profile == target, !m.locked else { return }
-                } else if let shortcut { text = try await m.shortcutSession.run(shortcut) } else {
-                    let reply = try await m.send(request, target)
-                    follower?.cancel()
-                    text = reply.text("output")
-                    if github { show("") }
-                    if m.profile == target, !m.locked {
-                        if reply.flag("changed") { try await m.load() }
-                        if !reply.text("created").isEmpty { m.arrange(reply.text("created"), comment: false) }
-                        for link in reply.strings("links") { m.browse(link) }
-                    }
+                let reply = try await m.send(request, target)
+                follower?.cancel()
+                let text = reply.text("output")
+                if github { show("") }
+                if m.profile == target, !m.locked {
+                    if reply.flag("changed") { try await m.load() }
+                    if !reply.text("created").isEmpty { m.arrange(reply.text("created"), comment: false) }
+                    for link in reply.strings("links") { m.browse(link) }
                 }
                 if m.profile == target, !text.isEmpty { parts.append(Part(kind: .plain, text: text)) }
             } catch is CancellationError {
@@ -350,13 +258,8 @@ struct ShortcutCommand {
         if let kept { index = kept } else { add(Far(m, pc, terminal, name: name)) }
     }
 
-    func stopPrograms() {
-        for case let pane as Console in panes { pane.program?.stopped = true }
-    }
-
     func close(_ at: Int) {
         guard panes.count > 1, panes.indices.contains(at) else { return }
-        (panes[at] as? Console)?.program?.stopped = true
         panes.remove(at: at)
         if index > at || index == panes.count { index -= 1 }
         if panes.count == 1 { split = false }
@@ -432,7 +335,7 @@ private struct Consoles: View {
             if terminal.panes.count > 1 {
                 Btn(icon: "rows-2", fill: .ghost, size: .xs, tip: "分割", tag: "pane-split", on: terminal.split) { terminal.split.toggle() }
             }
-            Btn(icon: "ellipsis", fill: .ghost, size: .xs, tip: "操作", tag: "terminal-menu", place: { m.layers.menu($0, choices(terminal.pane), .topRight) })
+            Operations(pane: terminal.pane) { m.layers.menu($0, choices(terminal.pane), .topRight) }
         }
         .padding(.horizontal, Capped.buttons)
         .frame(height: 38)
@@ -449,54 +352,27 @@ private struct Consoles: View {
         var made = [Choice("貼り付け", "clipboard-paste") { pane.paste(m.clipboard()) }]
         if !pane.blank {
             made.append(Choice("画面をコピー", "copy") { m.copy(pane.sheet.text(), "コピーしました") })
-            made.append(quoting { pane.sheet.text() })
         }
         return made + [Choice.line, Choice("ターミナルを終了", "power", danger: true) {
             m.layers.confirm("ターミナルを終了", "PC の「\(pane.title)」を終了します。動いているコマンドも止まります。", "終了する") { pane.end() }
         }]
     }
 
-    private func quoting(_ text: @escaping () -> String) -> Choice {
-        Choice("チャットに引用", "text-quote", menu: m.shell.rows("bots").map { bot in Choice(bot.text("name"), "", face: bot) { quote(text(), bot.selfID) } })
-    }
-
     private func choices(_ pane: Console) -> [Choice] {
-        let bots = m.shell.rows("bots")
-        let key = { (bot: Record) in m.talks["\(window.key).\(bot.selfID)"]?.draft ?? Talk.draftKey(bot.selfID, "") }
-        let drafts = bots.filter { !m.drafts[key($0)].isEmpty }
-        var made = [
-            Choice("コマンド", "terminal", menu: ["help", "tasks", "spaces", "people", "files", "usage", "tools"].map { line in Choice(line, "") { pane.run(m, line) } }),
-        ]
-        made.append(Choice("ショートカット", "zap") { pane.fill("shortcut ") })
-        made.append(Choice("GitHub", "github") { pane.fill("gh ") })
-        made += m.commands { pane.fill($0) }
-        if !drafts.isEmpty {
-            made.append(Choice("下書きを入力に渡す", "file-input", menu: drafts.map { bot in
-                Choice(bot.text("name"), "", face: bot) { pane.given = m.drafts[key(bot)] }
-            }))
-        }
-        made += [Choice.line, Choice("完了チケット", "ticket-check") { m.ticket() }]
-        if m.remote.pcs.isEmpty { made.append(Choice("PC を追加", "monitor") { m.addPc() }) }
-        guard !pane.parts.isEmpty else { return made }
-        return made + [
-            Choice.line,
-            quoting { pane.latest },
+        guard !pane.parts.isEmpty else { return [] }
+        return [
             Choice("出力をコピー", "copy") { m.copy(pane.output, "コピーしました") },
             Choice("画面を消す", "eraser") { pane.wipe() },
         ]
     }
-
-    private func quote(_ text: String, _ bot: String) {
-        m.quote(bot, "引用（ターミナル）\n```\n\(text)\n```")
-    }
 }
 
-extension Mobile {
-    func commands(_ fill: @escaping (String) -> Void) -> [Choice] {
-        var made: [Choice] = []
-        made.append(Choice("対話実行", "terminal") { [self] in programs("対話実行") { fill("tui \($0.selfID) ") } })
-        made.append(Choice("外部コマンド", "package") { [self] in programs("外部コマンド") { fill("run \($0.selfID) ") } })
-        return made
+private struct Operations: View {
+    @ObservedObject var pane: Pane
+    let open: (CGRect) -> Void
+
+    var body: some View {
+        if pane.operable { Btn(icon: "ellipsis", fill: .ghost, size: .xs, tip: "操作", tag: "terminal-menu", place: open) }
     }
 }
 
@@ -620,21 +496,8 @@ private struct ConsoleView: View {
     @ObservedObject var pane: Console
 
     var body: some View {
-        if let program = pane.program { ProgramView(m: m, pane: program) }
-        else { console }
-    }
-
-    private var console: some View {
         VStack(spacing: 0) {
             Paper(pane: pane, count: pane.parts.count, wiped: pane.wiped, size: rem(shellSize)).frame(maxWidth: .infinity, maxHeight: .infinity)
-            if !pane.given.isEmpty {
-                HStack(spacing: s(1)) {
-                    Icon("file-input", size: rem(0.875), tint: dimColor)
-                    Txt(pane.given, size: Size.XS, color: dimColor, lines: 1).frame(maxWidth: .infinity, alignment: .leading)
-                    Btn(icon: "x", fill: .ghost, size: .xs, tip: "入力を外す", tag: "drop-input", tint: dimColor) { pane.given = "" }
-                }
-                .padding(.horizontal, u(12))
-            }
             HStack(spacing: s(2)) {
                 Txt("$", size: shellSize, color: pane.busy ? dimColor : promptColor, mono: true).accessibilityHidden(true)
                 Entry(
@@ -730,21 +593,15 @@ private struct Paper: UIViewRepresentable {
 extension Mobile {
     func programRows() async throws -> [Record] { try await send(native("program", ["command": "list", "name": "", "path": ""])).rows("items") }
 
-    func programs(_ pick: ((Record) -> Void)? = nil) { programs(pick == nil ? "外部コマンド" : "ACP エージェント", pick) }
-
-    func programs(_ title: String, _ pick: ((Record) -> Void)?) {
-        layers.dialog(title) { layer in Programs(m: self, layer: layer, pick: pick) }
-    }
-
-    func ticket() {
-        layers.dialog("完了チケット") { layer in Ticket(m: self, layer: layer, profile: self.profile) }
+    func programs(_ pick: @escaping (Record) -> Void) {
+        layers.dialog("ACP エージェント") { layer in Programs(m: self, layer: layer, pick: pick) }
     }
 }
 
 private struct Programs: View {
     @ObservedObject var m: Mobile
     let layer: DialogLayer
-    let pick: ((Record) -> Void)?
+    let pick: (Record) -> Void
     @State private var rows: [Record]?
     @State private var name = ""
     @State private var fault = ""
@@ -779,8 +636,8 @@ private struct Programs: View {
                 Spacer(minLength: 0)
             }
             .padding(s(2))
-            .press("program:\(row.selfID)", label: row.selfID, enabled: pick != nil, corner: Round.md) {
-                pick?(row)
+            .press("program:\(row.selfID)", label: row.selfID, corner: Round.md) {
+                pick(row)
                 m.layers.close(layer)
             }
             Btn(icon: "trash", fill: .ghost, size: .s, tip: "\(row.selfID) を削除", tag: "program-remove:\(row.selfID)") {
@@ -810,74 +667,5 @@ private struct Programs: View {
         fault = ""
         defer { busy = false }
         do { try await block() } catch is CancellationError {} catch { fault = error.localizedDescription }
-    }
-}
-
-private struct Ticket: View {
-    @ObservedObject var m: Mobile
-    let layer: DialogLayer
-    let profile: String
-    @State private var secret = ""
-    @State private var stamp = ""
-    @State private var title = ""
-    @State private var scope = ""
-    @State private var report = ""
-    @State private var fault = ""
-    @State private var busy = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: s(3)) {
-            if stamp.isEmpty {
-                Entry(secret, hint: "チケット", tag: "ticket-secret", secret: true, enabled: !busy, action: .go, done: submit) { secret = $0 }
-            } else {
-                VStack(alignment: .leading, spacing: s(0.5)) {
-                    Txt(title)
-                    if !scope.isEmpty { Quiet(scope) }
-                }
-                Entry(report, hint: "完了報告", tag: "ticket-report", enabled: !busy, lines: 4) { report = $0 }
-            }
-            if !fault.isEmpty { Txt(fault, color: C.danger).accessibilityIdentifier("fault") }
-            Foot {
-                if stamp.isEmpty {
-                    Btn("対象を確認", fill: .primary, tag: "ticket-check", enabled: !secret.isEmpty, busy: busy) { submit() }
-                } else {
-                    Btn("チケットを変更", fill: .ghost, tag: "ticket-change", enabled: !busy) {
-                        stamp = ""
-                        secret = ""
-                        report = ""
-                    }
-                    Btn("完了を報告", fill: .primary, tag: "ticket-send", enabled: !report.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, busy: busy) { submit() }
-                }
-            }
-        }
-        .onChange(of: m.locked) { if $0 { m.layers.close(layer) } }
-        .onChange(of: m.profile) { if $0 != profile { m.layers.close(layer) } }
-    }
-
-    private func submit() {
-        guard !busy, !m.locked, m.profile == profile, !secret.isEmpty else { return }
-        let last = !stamp.isEmpty
-        let request = last ? native("ticket", ["secret": secret, "expected": stamp, "body": report]) : native("ticket", ["secret": secret])
-        busy = true
-        fault = ""
-        Task {
-            defer { busy = false }
-            do {
-                let reply = try await m.send(request, profile)
-                guard !m.locked, m.profile == profile else { return }
-                if last {
-                    m.layers.close(layer)
-                    m.say("完了を報告しました")
-                    try await m.load()
-                } else {
-                    title = reply.text("title")
-                    scope = reply.text("scope")
-                    stamp = reply.text("stamp")
-                }
-            } catch {
-                stamp = ""
-                fault = error.localizedDescription
-            }
-        }
     }
 }

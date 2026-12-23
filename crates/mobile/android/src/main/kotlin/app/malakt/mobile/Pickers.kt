@@ -695,7 +695,7 @@ fun Mobile.stats(scope: String) = layers.dialog(when (scope) {
     Stack(Modifier.fillMaxWidth().padding(bottom = s(1)), s(4)) {
         Wrap(gap = s(2)) {
             Wrap(gap = s(1)) { for (choice in stats.rows("periods")) Chip(choice.text("name"), choice.optBoolean("on")) { period = choice.obj("set") } }
-            Select(stats.text("basis"), tag = "stats-basis", icon = "timer", small = true) { m.layers.menu(it, m.choices(stats.rows("basisMenu"))) }
+            Select(stats.text("basis"), tag = "stats-basis", icon = "timer", small = true) { at -> stats.obj("basisMenu").let { menu -> m.menuOf(at, menu.text("of"), "id" to menu.text("id")) } }
         }
         Stack(Modifier.fillMaxWidth().padding(end = s(3)), s(4)) {
             Stack(Modifier.fillMaxWidth()) {

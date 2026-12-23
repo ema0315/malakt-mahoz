@@ -8,6 +8,7 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
 import android.webkit.URLUtil
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -39,14 +40,10 @@ import androidx.compose.ui.viewinterop.AndroidView
 import java.net.URL
 import java.util.WeakHashMap
 import javax.net.ssl.HttpsURLConnection
-import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import org.json.JSONTokener
 
 private const val SEARCH = "https://www.google.com/search?q="
-private const val WORDS = "(window.getSelection().toString() || document.body.innerText).slice(0,4000)"
 
 fun webURL(text: String): Uri? =
     Uri.parse(text).takeIf { it.scheme.equals("https", true) && !it.host.isNullOrEmpty() && it.userInfo == null }
@@ -99,6 +96,8 @@ class Browsing(app: Context) {
     var busy by mutableStateOf(false)
     var finding by mutableStateOf(false)
     private var asked = ""
+    private var notices = ""
+    var heard: (String, String) -> Unit = { _, _ -> }
 
     val host get() = page?.let { Uri.parse(it).host }.orEmpty().lowercase()
 
@@ -112,6 +111,7 @@ class Browsing(app: Context) {
         settings.loadWithOverviewMode = true
         settings.builtInZoomControls = true
         settings.displayZoomControls = false
+        addJavascriptInterface(this@Browsing, "ipc")
         webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
                 webURL(request.url.toString()) == null && (request.isForMainFrame || request.url.scheme != "about")
@@ -120,6 +120,7 @@ class Browsing(app: Context) {
                 loading = true
                 fault = ""
                 read(url)
+                view.evaluateJavascript(notices, null)
             }
 
             override fun doUpdateVisitedHistory(view: WebView, url: String, again: Boolean) = read(url)
@@ -193,11 +194,14 @@ class Browsing(app: Context) {
         } else web.findAllAsync(text)
     }
 
-    suspend fun quoted(): String {
-        val from = page ?: return ""
-        val raw = suspendCancellableCoroutine { done -> web.evaluateJavascript(WORDS) { done.resume(it) } }
-        return if (page == from) JSONTokener(raw).nextValue() as? String ?: "" else ""
+    fun watch(script: String) {
+        if (script.isEmpty() || script == notices) return
+        notices = script
+        web.evaluateJavascript(script, null)
     }
+
+    @JavascriptInterface
+    fun postMessage(said: String) { web.post { heard(host, said) } }
 
     suspend fun save(place: suspend (String, String) -> Uri): String {
         val url = offer ?: return ""
@@ -242,6 +246,11 @@ fun BrowserPage(m: Mobile, window: Window) {
     val manager = LocalFocusManager.current
     var typing by remember(window) { mutableStateOf<String?>(null) }
     LaunchedEffect(browsing.title) { window.entitle(Place("browser"), browsing.title) }
+    val notices = m.base.obj("jobs").text("notices")
+    LaunchedEffect(browsing, notices) {
+        browsing.heard = m::hear
+        browsing.watch(notices)
+    }
     val pick = rememberLauncherForActivityResult(CreateDocument("application/octet-stream")) { uri ->
         if (uri != null) m.run { m.say("${browsing.save { _, _ -> uri }} を保存しました") }
     }
@@ -271,7 +280,7 @@ fun BrowserPage(m: Mobile, window: Window) {
                 manager.clearFocus()
             }
             Btn(icon = "external-link", fill = Fill.Ghost, size = Big.S, tip = "ブラウザで開く", tag = "browser-external", enabled = browsing.page != null) { browsing.page?.let(m::browse) }
-            Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.S, tip = "操作", tag = "browser-menu", enabled = browsing.page != null, place = { m.layers.menu(it, choices(m, window, browsing), Corner.TopRight) }) {}
+            Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.S, tip = "操作", tag = "browser-menu", enabled = browsing.page != null, place = { m.layers.menu(it, choices(m, browsing), Corner.TopRight) }) {}
         }
         val progress by animateFloatAsState(if (browsing.loading) browsing.progress else 0f, if (Look.still || !browsing.loading) snap() else tween(200), label = "progress")
         Box(Modifier.fillMaxWidth().height(2.dp)) { Box(Modifier.fillMaxWidth(progress).fillMaxHeight().background(C.primary)) }
@@ -307,34 +316,11 @@ fun BrowserPage(m: Mobile, window: Window) {
     }
 }
 
-private fun choices(m: Mobile, window: Window, browsing: Browsing): List<Choice> {
-    val jobs = m.base.obj("jobs")
-    val host = browsing.host
-    return buildList {
-        add(Choice("ページ内を検索", "search") { browsing.finding = true })
-        add(Choice("URL をコピー", "copy") { m.copy(browsing.page.orEmpty(), "コピーしました") })
-        add(Choice("保存", "file-down") { browsing.offer(browsing.page) })
-        if (jobs.optBoolean(if (host == "slack.com" || host.endsWith(".slack.com")) "slack" else "links")) add(Choice("チャットに引用", "text-quote", menu = m.shell.rows("bots").map { bot ->
-            Choice(bot.text("name"), face = bot) {
-                m.run {
-                    val text = browsing.quoted()
-                    if (text.isEmpty()) return@run
-                    m.quote(bot.text("id"), "引用（$host）\n$text")
-                }
-            }
-        }))
-        if (jobs.optBoolean("browser")) add(Choice("通知に取り込む", "bell-ring") {
-            val title = browsing.title
-            m.run {
-                val text = browsing.quoted()
-                if (text.isEmpty()) return@run
-                val done = m.capture(json("source" to "browser", "app" to host, "title" to title, "body" to text))
-                m.say(if (done) "通知に追加しました" else "一致するルールはありません")
-                if (done) m.load()
-            }
-        })
-    }
-}
+private fun choices(m: Mobile, browsing: Browsing) = listOf(
+    Choice("ページ内を検索", "search") { browsing.finding = true },
+    Choice("URL をコピー", "copy") { m.copy(browsing.page.orEmpty(), "コピーしました") },
+    Choice("保存", "file-down") { browsing.offer(browsing.page) },
+)
 
 @Composable
 private fun FindBar(browsing: Browsing) {
