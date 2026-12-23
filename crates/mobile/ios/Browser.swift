@@ -278,7 +278,7 @@ private struct Browser: View {
             }
             Btn(icon: "ellipsis", fill: .ghost, size: .s, tip: "操作", tag: "browser-menu", enabled: browsing.page != nil, place: { m.layers.menu($0, choices, .topRight) })
         }
-        .padding(.horizontal, s(2))
+        .padding(.horizontal, Capped.buttons)
         .frame(height: BAR)
     }
 
@@ -327,7 +327,7 @@ private struct Browser: View {
             Btn("保存", fill: .primary, size: .s, tag: "download-save", busy: browsing.busy) { browsing.save(m) }
             RemoveX("閉じる", tag: "download-close") { browsing.offer = nil }
         }
-        .padding(.leading, s(4)).padding(.trailing, s(2))
+        .padding(.leading, Capped.words(BAR)).padding(.trailing, Capped.buttons)
         .frame(minHeight: BAR)
     }
 
@@ -380,7 +380,7 @@ private struct FindBar: View {
                 browsing.finding = false
             }
         }
-        .padding(.horizontal, s(2))
+        .padding(.horizontal, Capped.buttons)
         .frame(height: BAR)
         .onAppear { focus.request() }
     }

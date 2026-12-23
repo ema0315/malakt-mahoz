@@ -1466,6 +1466,10 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     private func dark() async throws {
         m.window.go(Place("list", space))
         await wait("icons in front of the glass") { inked("fab") && inked("設定") }
+        if let menu = button("メニュー"), let end = button("設定") {
+            let (left, right) = (menu.convert(menu.bounds, to: window), end.convert(end.bounds, to: window))
+            check(left.minX >= 16 && window.bounds.maxX - right.maxX >= 16, "room at the ends of the header")
+        }
         await wait("light glass on the open page") { colour(glassy).reduce(0, +) > 600 }
         await tap("配色")
         await tap("menu:ダーク")

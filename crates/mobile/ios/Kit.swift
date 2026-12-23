@@ -3,6 +3,12 @@ import UIKit
 
 var BAR: CGFloat { max(44, rem(1.5) + 10) }
 var HEADER: CGFloat { BAR + 12 }
+
+enum Capped {
+    static let buttons: CGFloat = 10
+
+    static func words(_ height: CGFloat) -> CGFloat { height * 0.41 }
+}
 var ROW: CGFloat { u(60) * Look.rows }
 let Star: Color = hex("#f5a623")
 

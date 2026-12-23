@@ -223,7 +223,7 @@ private struct ChatBar: View {
                 Txt(bot.text("name"), color: C.secondaryText, lines: 1)
                 Icon("chevron-down", size: rem(0.75), tint: C.mutedText)
             }
-            .padding(.leading, u(4)).padding(.trailing, u(10))
+            .padding(.leading, u(4)).padding(.trailing, Capped.words(ORB))
             .frame(height: ORB)
         }
         .press("bot-pill", active: C.pressed, corner: ORB / 2, at: { m.layers.menu($0, m.botMenu(window, bot), .topCenter) })
@@ -1021,7 +1021,7 @@ private struct Caret: View {
                 Txt(label, color: C.secondaryText, lines: 1, leading: 1.25)
                 if busy { Spinner(rem(0.875)) } else { Icon("chevron-down", size: rem(0.875), tint: C.secondaryText.opacity(0.75)) }
             }
-            .padding(.horizontal, s(2.5))
+            .padding(.horizontal, Capped.words(u(28)))
             .frame(height: u(28))
         }
         .press(tag, label: tip == label ? label : "\(tip): \(label)", active: C.pressed, corner: u(14), at: place)
