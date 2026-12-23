@@ -594,6 +594,25 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         return (greens.max() ?? 0) - (greens.min() ?? 0) > 60
     }
 
+    private func ticked(above tag: String) -> Bool {
+        guard let view = field(tag) else { return false }
+        let at = view.convert(view.bounds, to: window)
+        let image = shot()
+        let area = CGRect(x: at.midX * image.scale, y: (at.minY - 40) * image.scale, width: at.width / 2 * image.scale, height: 40 * image.scale).integral
+        guard let part = image.cgImage?.cropping(to: area) else { return false }
+        let (wide, tall) = (part.width, part.height)
+        var bytes = [UInt8](repeating: 0, count: 4 * wide * tall)
+        bytes.withUnsafeMutableBytes { raw in
+            let paper = CGContext(data: raw.baseAddress, width: wide, height: tall, bitsPerComponent: 8, bytesPerRow: 4 * wide, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            paper?.draw(part, in: CGRect(x: 0, y: 0, width: wide, height: tall))
+        }
+        var (red, green, blue, alpha): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
+        UIColor(C.success).getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        let ink = [red, green, blue].map { Int($0 * 255) }
+        let inked = (0..<(wide * tall)).filter { spot in (0..<3).allSatisfy { abs(Int(bytes[4 * spot + $0]) - ink[$0]) < 40 } }
+        return inked.count >= 8
+    }
+
     private func glass() async throws {
         let part = onScreen(-500, 3000, 800)
         check(part.top == 440 && part.height == 920, "glass only around the screen")
@@ -1057,8 +1076,10 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("name of the PC") { typed("mirror-name") == "g6r1nxkd" }
         await tap("mirror-sync")
         await pause(0.5)
+        check(!ticked(above: "mirror-name"), "no saved mark before the name changes")
         await enter("mirror-name", "z6qp3n", done: true)
         await wait("own name") { m.profiles[far] == "z6qp3n" }
+        await wait("saved mark") { ticked(above: "mirror-name") }
         await wait("closed keyboard") { field("mirror-name")?.isFirstResponder == false }
         await capture("mirror-name")
         await tap("mirror-sync")
