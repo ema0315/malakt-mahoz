@@ -47,7 +47,7 @@ xcrun --sdk "$sdk" swiftc -parse-as-library -swift-version 5 -target "$triple" \
     -import-objc-header crates/mobile/ios/Bridge.h crates/mobile/ios/*.swift "$@" \
     "target/$rust/debug/libmalakt_mobile.a" "$gh" -framework AVFoundation -framework BackgroundTasks -framework UIKit -framework PhotosUI -framework ImageIO -framework SafariServices -framework SwiftUI -framework WebKit \
     -framework MediaPlayer -framework EventKit -framework LocalAuthentication -framework UserNotifications -framework Security -framework SystemConfiguration -framework CoreFoundation \
-    -liconv -lz -lc++ -lresolv -o "$out/Malakt"
+    -Xlinker -weak-lswiftWebKit -liconv -lz -lc++ -lresolv -o "$out/Malakt"
 if [ "$sdk" = iphonesimulator ]; then
     codesign --force --sign - "$out"
 fi
