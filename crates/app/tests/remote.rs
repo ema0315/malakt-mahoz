@@ -116,7 +116,7 @@ fn terms<R>(cx: &mut TestAppContext, f: impl FnOnce(&Terms) -> R) -> R {
 }
 
 fn turn_on(cx: &mut TestAppContext) {
-    with(cx, |remote, cx| remote.turn(true, cx));
+    with(cx, |remote, cx| remote.watch(true, cx));
     until(cx, "待ち受けが始まる", |cx| {
         !door(cx).addresses.is_empty()
     });
@@ -610,7 +610,8 @@ fn the_door_opens_again_with_the_same_key_and_port_after_a_restart(
         assert_eq!(refused, Err("このターミナルは閉じられました".to_owned()));
     }
     assert_eq!(terms(again, |t| t.tabs.len()), 1);
-    with(again, |remote, cx| remote.turn(false, cx));
+    let id = phones(again)[0].id.clone();
+    with(again, |remote, cx| remote.remove(&id, cx));
     assert_eq!(door(again), Door::default());
 }
 
@@ -709,6 +710,19 @@ fn said<T>(cx: &mut TestAppContext, what: &str, answer: &Receiver<T>) -> T {
     done.unwrap()
 }
 
+fn set_lock(cx: &mut TestAppContext, on: bool) {
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            match on {
+                true => malakt_core::lock::enable(&mut db.store).unwrap(),
+                false => malakt_core::lock::disable(&mut db.store).unwrap(),
+            }
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+}
+
 fn lock(cx: &mut TestAppContext) {
     cx.update(db::lock_now);
     cx.run_until_parked();
@@ -780,9 +794,12 @@ fn a_command_asked_again_is_not_started_by_a_pc_that_does_not_know_it(cx: &mut T
     turn_on(cx);
     let mut bot = Bot::joined(cx);
     let (pid, _) = bot.starts_a_long_command(cx, "c7");
-    with(cx, |remote, cx| remote.turn(false, cx));
+    set_lock(cx, false);
     until(cx, "コマンドが終わる", |_| !runs(&pid));
-    turn_on(cx);
+    set_lock(cx, true);
+    until(cx, "また待ち受ける", |cx| {
+        !door(cx).addresses.is_empty()
+    });
     bot.connects_again(cx, "a1");
     let mut ask = tool("c7", "run_shell", json!({"command": "echo n8"}));
     ask["again"] = json!(true);
@@ -867,7 +884,7 @@ fn another_process_window_shows_and_works_the_same_door(
     child.update(|cx| malakt_mahoz::ipc::attach_parent(to_parent, child_in, me, |_| {}, cx));
     start_with(child, Store::open(&path).unwrap(), keys);
     pump(cx, child);
-    with(child, |remote, cx| remote.turn(true, cx));
+    with(child, |remote, cx| remote.watch(true, cx));
     until(cx, "別のウィンドウから入れられる", |cx| {
         !door(cx).addresses.is_empty()
     });
@@ -889,7 +906,11 @@ fn another_process_window_shows_and_works_the_same_door(
     pump(cx, child);
     during(cx, || asked.wait().unwrap());
     assert_eq!(phones(cx).len(), 1);
-    with(child, |remote, cx| remote.turn(false, cx));
+    with(child, |remote, cx| remote.watch(false, cx));
+    pump(cx, child);
+    assert!(door(child).on);
+    let id = phones(cx)[0].id.clone();
+    with(child, |remote, cx| remote.remove(&id, cx));
     pump(cx, child);
     assert_eq!(door(child), Door::default());
 }
@@ -1128,19 +1149,7 @@ fn turning_the_lock_of_the_pc_off_stops_the_sync_and_on_starts_it_again(cx: &mut
         info["at"].as_i64().unwrap() > 0
     });
     let port = door(cx).port;
-    let set = |cx: &mut TestAppContext, on: bool| {
-        cx.update(|cx| {
-            db::shared(cx).update(cx, |db, cx| {
-                match on {
-                    true => malakt_core::lock::enable(&mut db.store).unwrap(),
-                    false => malakt_core::lock::disable(&mut db.store).unwrap(),
-                }
-                cx.notify();
-            })
-        });
-        cx.run_until_parked();
-    };
-    set(cx, false);
+    set_lock(cx, false);
     assert!(door(cx).on && door(cx).needs_lock);
     phone.wait(cx, "PC のロックがオフだと分かる", |info| {
         info["open"] == false && info["bare"] == true
@@ -1152,7 +1161,7 @@ fn turning_the_lock_of_the_pc_off_stops_the_sync_and_on_starts_it_again(cx: &mut
     phone.cut(cx);
     assert!(!phone.sees(cx, "吾輩は猫である"));
     assert_eq!(phones(cx).len(), 1);
-    set(cx, true);
+    set_lock(cx, true);
     until(cx, "また待ち受ける", |cx| {
         !door(cx).addresses.is_empty()
     });
@@ -1302,8 +1311,6 @@ fn the_window_adds_names_and_removes_a_phone(cx: &mut TestAppContext) {
     start(cx);
     passkey(cx);
     let window = sync(cx);
-    assert!(!found(cx, window, "sync-code"));
-    click(cx, window, "sync-on");
     until(cx, "QR が出る", |cx| door(cx).code.is_some());
     assert!(visible(cx, window, "sync-code"));
     let text = door(cx).code.unwrap();
@@ -1324,6 +1331,7 @@ fn the_window_adds_names_and_removes_a_phone(cx: &mut TestAppContext) {
     assert!(!phones(cx)[0].can_edit);
     assert!(visible(cx, window, ("sync-device", 0usize)));
     click(cx, window, ("sync-access", 0usize));
+    ui(cx, window, |window, cx| click_menu_item(window, "編集", cx));
     assert!(phones(cx)[0].can_edit);
 
     click(cx, window, ("sync-remove", 0usize));
@@ -1333,9 +1341,45 @@ fn the_window_adds_names_and_removes_a_phone(cx: &mut TestAppContext) {
     click(cx, window, "sync-remove-yes");
     assert!(phones(cx).is_empty());
 
-    click(cx, window, "sync-on");
+    assert!(visible(cx, window, "sync-add"));
+    window
+        .update(cx, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
     assert_eq!(door(cx), Door::default());
-    assert!(!found(cx, window, "sync-add"));
+}
+
+#[gpui_kit::test]
+fn the_door_stays_open_without_the_window_while_a_phone_is_registered(cx: &mut TestAppContext) {
+    let _one = alone();
+    start(cx);
+    passkey(cx);
+    assert!(!door(cx).on);
+    let window = sync(cx);
+    until(cx, "QR が出る", |cx| door(cx).code.is_some());
+    let phone = Handset::joined(cx);
+    window
+        .update(cx, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    assert!(door(cx).on);
+    phone.open(cx);
+
+    let window = sync(cx);
+    assert!(visible(cx, window, ("sync-device", 0usize)));
+    assert!(!found(cx, window, "sync-code"));
+    click(cx, window, "sync-add");
+    assert!(visible(cx, window, "sync-code"));
+    click(cx, window, "sync-code-stop");
+    assert!(!found(cx, window, "sync-code"));
+    assert_eq!(door(cx).code, None);
+    window
+        .update(cx, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    let id = phones(cx)[0].id.clone();
+    with(cx, |remote, cx| remote.remove(&id, cx));
+    assert_eq!(door(cx), Door::default());
 }
 
 #[gpui_kit::test]
@@ -1373,7 +1417,7 @@ fn a_pc_without_the_lock_turns_it_on_first_and_goes_on_to_the_code(cx: &mut Test
     );
     let asked = passkey(cx);
     let window = sync(cx);
-    assert!(!found(cx, window, "sync-on"));
+    assert!(!found(cx, window, "sync-outside"));
     click(cx, window, "sync-lock");
     until(cx, "QR が出る", |cx| door(cx).code.is_some());
     assert!(cx.update(|cx| db::lock_enabled(cx)));
@@ -1396,7 +1440,7 @@ fn a_locked_pc_neither_opens_the_window_nor_says_yes(cx: &mut TestAppContext) {
     with(cx, |remote, cx| remote.allow(shown, cx));
     assert!(during(cx, || asked.wait().is_err()));
     assert!(phones(cx).is_empty());
-    for id in ["sync-yes", "sync-code", "sync-on", "sync-add"] {
+    for id in ["sync-yes", "sync-code", "sync-add"] {
         assert!(!found(cx, window, id), "{id}");
     }
     assert!(visible(cx, window, "sync-unlock"));
@@ -1423,7 +1467,6 @@ fn the_window_says_when_there_is_no_network_and_looks_again(cx: &mut TestAppCont
         Reach(Arc::new(move |_| seen.lock().unwrap().clone())),
     );
     let window = sync(cx);
-    click(cx, window, "sync-on");
     until(cx, "調べ終わる", |cx| {
         let door = door(cx);
         door.on && !door.busy
@@ -1458,7 +1501,6 @@ fn the_window_says_in_one_line_why_the_phone_cannot_connect(cx: &mut TestAppCont
     let store = Store::open_in_memory().unwrap();
     start_on(cx, store, Arc::new(ClosedKeys), reach);
     let window = sync(cx);
-    click(cx, window, "sync-on");
     until(cx, "理由が出る", |cx| door(cx).error.is_some());
     assert!(says(cx, window, "名前はまだ無い。"));
     assert!(visible(cx, window, "sync-problem"));
@@ -1621,7 +1663,7 @@ fn the_window_opens_from_the_settings_and_from_a_profile(cx: &mut TestAppContext
     closes(cx);
     press(cx, window, "escape");
     click(cx, window, "profile-menu");
-    click(cx, window, ("profile-sync", 0usize));
+    click(cx, window, "profile-sync");
     closes(cx);
 
     click(cx, window, "profile-menu");
@@ -1794,7 +1836,7 @@ fn a_terminal_on_the_same_pc_works_without_the_door_and_follows_the_lock(cx: &mu
     let _dir = start_on_disk(cx);
     make_task(cx, "吾輩は猫である。");
     let mut here = Here::opened(cx);
-    with(cx, |remote, cx| remote.turn(false, cx));
+    with(cx, |remote, cx| remote.watch(false, cx));
     assert_eq!(door(cx), Door::default());
     assert!(here.lists(cx).to_string().contains("吾輩は猫である。"));
     let added = here.ask(cx, json!({"do": "call", "ask": add("名前はまだ無い。")}));

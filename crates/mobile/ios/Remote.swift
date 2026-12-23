@@ -192,7 +192,7 @@ struct Pcs<Label: View>: View {
         VStack(alignment: .leading, spacing: s(2)) {
             label()
             ForEach(remote.pcs, id: \.selfID) { row in PcRow(m: m, id: row.selfID, name: row.text("name")) }
-            Plain("デバイス間同期", "qr-code", tag: "pc-add") { _ in m.addPc() }
+            Plain("デバイス間同期", "refresh-cw", tag: "pc-add") { _ in m.addPc() }
         }
         .loadsPcs(m)
         .accessibilityElement(children: .contain)

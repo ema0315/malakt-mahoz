@@ -1,5 +1,5 @@
 use crate::{new_id, now_ms, Error, Result, Store};
-use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Row};
+use rusqlite::{params, OptionalExtension, Row};
 
 const COLUMNS: &str = "id, name, public_key, created_at, used_at, can_edit";
 
@@ -82,12 +82,6 @@ impl Store {
     }
 }
 
-pub fn count_in(database: &std::path::Path) -> Option<usize> {
-    let conn = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
-    conn.query_row("SELECT COUNT(*) FROM phones", [], |row| row.get(0))
-        .ok()
-}
-
 fn found(id: &str, rows: usize) -> Result<()> {
     if rows == 0 {
         return Err(Error::NotFound(format!("スマホ {id}")));
@@ -123,7 +117,6 @@ mod tests {
         let kept = s.phone_of_key("key1").unwrap().unwrap();
         assert_eq!(kept.name, "w3hn9tzc");
         assert!(!kept.can_edit);
-        assert_eq!(count_in(&path), Some(2));
         assert!(second.can_edit);
         assert_eq!(kept.used_at, Some(700));
         assert_eq!(s.phones().unwrap(), [kept, second.clone()]);

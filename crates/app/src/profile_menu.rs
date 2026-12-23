@@ -1,5 +1,4 @@
 use std::cell::Cell;
-use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_kit::base::TestSupportExt;
@@ -30,7 +29,6 @@ pub struct ProfileMenu {
     pub list: Vec<Profile>,
     pub naming: Option<Naming>,
     pub error: Option<String>,
-    phones: HashMap<String, usize>,
     anchor: Rc<Cell<Bounds<Pixels>>>,
 }
 
@@ -81,31 +79,14 @@ impl MainView {
         if self.profile_menu.take().is_none() {
             self.focus.focus(window, cx);
             let (list, error) = Self::profiles(cx).list();
-            let phones = Self::phones_of(&list, cx);
             self.profile_menu = Some(ProfileMenu {
                 list,
                 naming: None,
                 error,
-                phones,
                 anchor: Rc::new(Cell::new(Bounds::default())),
             });
         }
         cx.notify();
-    }
-
-    fn phones_of(list: &[Profile], cx: &App) -> HashMap<String, usize> {
-        let profiles = profiles::global(cx);
-        list.iter()
-            .map(|profile| {
-                let count = if profile.id == profiles.current {
-                    crate::remote::shared(cx).read(cx).phones(cx).len()
-                } else {
-                    let database = profiles::database_in(&profiles.base, &profile.id);
-                    malakt_core::phones::count_in(&database).unwrap_or_default()
-                };
-                (profile.id.clone(), count)
-            })
-            .collect()
     }
 
     pub fn open_profile_sync(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -445,6 +426,31 @@ impl MainView {
                 .test_support()
                 .into_any_element()
         };
+        let phones = crate::remote::shared(cx).read(cx).phones(cx).len();
+        let sync = row()
+            .id("profile-sync")
+            .h_8()
+            .px_2()
+            .gap_2()
+            .rounded(feel::md())
+            .cursor_pointer()
+            .text_sm()
+            .lit(theme.secondary_hover, cx)
+            .child(app_icon("refresh-cw").text_color(theme.muted_foreground))
+            .child(div().flex_1().child(crate::sync_window::TITLE))
+            .when(phones > 0, |d| {
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(format!("{phones} 台")),
+                )
+            })
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                let id = profiles::global(cx).current.clone();
+                this.open_profile_sync(&id, cx)
+            }))
+            .test_support();
         col()
             .id("profile-panel")
             .occlude()
@@ -476,6 +482,7 @@ impl MainView {
             .child(rows)
             .child(div().h(px(1.)).mx_1().bg(theme.border))
             .child(add)
+            .child(sync)
             .when_some(menu.error.clone(), |d, error| {
                 d.child(
                     div()
@@ -534,12 +541,7 @@ impl MainView {
         let id = profile.id.clone();
         let group: SharedString = format!("profile-row-{ix}").into();
         let removable = !profile.is_default() && !here;
-        let (view, shown, synced) = (cx.entity(), id.clone(), id.clone());
-        let phones = self
-            .profile_menu
-            .as_ref()
-            .and_then(|menu| menu.phones.get(&id).copied())
-            .unwrap_or_default();
+        let (view, shown) = (cx.entity(), id.clone());
         let action = |name: &'static str, icon: &'static str, tip: &'static str| {
             button((name, ix))
                 .icon(app_icon(icon))
@@ -600,22 +602,15 @@ impl MainView {
                     .truncate()
                     .child(profile.label().to_owned()),
             )
-            .when(here, |d| {
-                d.child(app_icon("check").small().text_color(theme.muted_foreground))
-            })
-            .child(actions)
-            .child(
-                button(("profile-sync", ix))
-                    .icon(app_icon("smartphone"))
-                    .when(phones > 0, |b| b.label(phones.to_string()))
-                    .ghost()
-                    .xsmall()
-                    .tooltip(crate::sync_window::TITLE)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.open_profile_sync(&synced, cx)
-                    })),
-            )
+            .child(actions.when(here, |d| {
+                d.child(
+                    row()
+                        .flex_none()
+                        .size_5()
+                        .justify_center()
+                        .child(app_icon("check").small().text_color(theme.muted_foreground)),
+                )
+            }))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open_profile(&id, cx)))
             .test_support()
             .right_menu(move |menu, _, _| Self::profile_context(&view, &shown, removable, menu))

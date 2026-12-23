@@ -26,7 +26,6 @@ use screen::Screen;
 pub use near::{Near, Peers};
 
 pub const KEY: &str = "remote";
-const ON: &str = "phones.on";
 const OUTSIDE: &str = "phones.outside";
 const PORT: &str = "phones.port";
 const SLOT: &str = "phones.key";
@@ -93,7 +92,7 @@ impl Door {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Cmd {
-    Turn { on: bool },
+    Watch { on: bool },
     Outside { on: bool },
     Offer,
     Withdraw,
@@ -198,6 +197,7 @@ pub struct Remote {
     met: HashSet<u64>,
     wide: Arc<AtomicBool>,
     offers: bool,
+    watched: bool,
     screens: HashMap<(u64, u64), Screen>,
     jobs: tool::Jobs,
     desks: HashMap<String, Serve>,
@@ -243,11 +243,7 @@ pub fn start_at_launch(cx: &mut App) {
             }
             Err(e) => remote.fail(format!("デバイス間同期の設定を読めませんでした: {e}"), cx),
         }
-        match remote.wants_open(cx) {
-            Ok(true) => remote.open(cx),
-            Ok(false) => {}
-            Err(e) => remote.fail(format!("スマホの接続の設定を読めませんでした: {e}"), cx),
-        }
+        remote.follow_phones(cx);
     });
 }
 
@@ -291,6 +287,7 @@ impl Remote {
             met: HashSet::new(),
             wide: Arc::default(),
             offers: false,
+            watched: false,
             screens: HashMap::new(),
             jobs: Default::default(),
             desks: HashMap::new(),
@@ -409,26 +406,24 @@ impl Remote {
         }
     }
 
-    pub fn turn(&mut self, on: bool, cx: &mut Context<Self>) {
-        if self.asks_owner(cx, || Cmd::Turn { on }) {
+    pub fn watch(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.asks_owner(cx, || Cmd::Watch { on }) {
             return;
         }
-        if db::locked(cx) {
+        self.watched = on;
+        self.follow_phones(cx);
+    }
+
+    fn follow_phones(&mut self, cx: &mut Context<Self>) {
+        let wanted = self.watched || !held(&self.known).is_empty();
+        if wanted == self.door.on {
             return;
         }
-        let value = on.then_some("1");
-        if !self.write("設定を保存でき", |s| s.set_setting(ON, value), cx) {
-            return;
-        }
-        if on {
+        if wanted {
             self.open(cx);
         } else {
             self.shut(cx);
         }
-    }
-
-    fn wants_open(&self, cx: &App) -> malakt_core::Result<bool> {
-        Ok(self.db.read(cx).store.setting(ON)?.as_deref() == Some("1"))
     }
 
     pub fn set_outside(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -897,6 +892,7 @@ impl Remote {
             return;
         }
         self.write("スマホの登録を取り消せ", |s| s.remove_phone(id), cx);
+        self.follow_phones(cx);
     }
 
     fn lock_turned(&mut self, cx: &mut Context<Self>) {
@@ -1330,7 +1326,7 @@ impl crate::ipc::Shared for Remote {
 
     fn run(&mut self, cmd: Cmd, cx: &mut Context<Self>) {
         match cmd {
-            Cmd::Turn { on } => self.turn(on, cx),
+            Cmd::Watch { on } => self.watch(on, cx),
             Cmd::Outside { on } => self.set_outside(on, cx),
             Cmd::Offer => self.offer(cx),
             Cmd::Withdraw => self.withdraw(cx),
