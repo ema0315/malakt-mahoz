@@ -129,7 +129,7 @@ mod tests {
             let id = spec["id"].as_str().unwrap();
             assert_eq!(
                 row(id).is_none(),
-                ["PhoneAccess", "PluginFolders"].contains(&id),
+                ["Autostart", "PhoneAccess", "PluginFolders"].contains(&id),
                 "{id}"
             );
         }
@@ -158,20 +158,12 @@ mod tests {
             "AppIcon",
         ];
         let lock = ["LockOn", "AutoLock", "LockNow", "LockedNotices"];
-        let phone_only = [
-            "Background",
-            "Resident",
-            "BootAlerts",
-            "Calendar",
-            "RemindersApp",
-            "Devices",
-            "Pcs",
-        ];
+        let phone_only = ["Calendar", "RemindersApp", "Devices", "Pcs"];
         let done_on_the_spot = ["NewWindow", "Pomodoro", "Timer", "Import", "Keys"];
         let through_mind = ["AiService", "AiModel", "AiEffort"];
         for spec in rows(&crate::settings_catalog()) {
             let id = spec["id"].as_str().unwrap();
-            let twin = TWINS.iter().any(|(phone, _)| *phone == id);
+            let twin = id != "Autostart" && TWINS.iter().any(|(phone, _)| *phone == id);
             let known = look.contains(&id)
                 || lock.contains(&id)
                 || phone_only.contains(&id)
