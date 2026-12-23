@@ -99,6 +99,7 @@ fun Plugins(m: Mobile) {
                 if (shown.rows("packages").isEmpty()) Quiet("プラグインはありません。", Modifier.padding(horizontal = s(2)), Size.SM)
             }
         }
+        catalog?.strings("problems").orEmpty().forEach { Txt(it, color = C.danger) }
         if (fault.isNotEmpty()) Txt(fault, Modifier.testTag("fault"), color = C.danger)
         Wrap {
             Btn("読み直す", "refresh-cw", tag = "plugins-reload", busy = busy) {
@@ -114,6 +115,32 @@ fun Plugins(m: Mobile) {
                 ))
             }) {}
         }
+        val folders = catalog?.rows("folders").orEmpty()
+        if (folders.isNotEmpty()) PluginFolders(folders, busy) { command, values -> run { change(command, *values) } }
+    }
+}
+
+@Composable
+private fun PluginFolders(folders: List<JSONObject>, busy: Boolean, change: (String, Array<Pair<String, Any?>>) -> Unit) = Stack(Modifier.fillMaxWidth().testTag("plugin-folders"), s(1)) {
+    var path by remember(folders.size) { mutableStateOf("") }
+    val add = { if (path.isNotBlank()) change("add_folder", arrayOf("path" to path.trim())) }
+    FieldLabel("PC のフォルダー")
+    for (folder in folders) key(folder.text("path")) {
+        val at = folder.text("path")
+        val standard = folder.text("from") == "default"
+        val on = folder.optBoolean("on")
+        Line(Modifier.fillMaxWidth().heightIn(min = s(8)), s(2)) {
+            Txt(at, Modifier.weight(1f), color = if (on) C.foreground else C.mutedText, mono = true, lines = 1)
+            if (standard) Quiet("標準", size = Size.XS, lines = 1)
+            if (standard && !on) Btn(icon = "plus", fill = Fill.Ghost, size = Big.XS, tip = "追加", tag = "plugin-default-add", enabled = !busy) { change("default_folder", arrayOf("on" to "true")) }
+            else if (folder.text("from") != "env") Btn(icon = "x", fill = Fill.Ghost, size = Big.XS, tip = "外す", tag = "plugin-folder-remove:$at", enabled = !busy) {
+                if (standard) change("default_folder", arrayOf("on" to "false")) else change("remove_folder", arrayOf("path" to at))
+            }
+        }
+    }
+    Line(Modifier.fillMaxWidth(), s(1)) {
+        Entry(path, { path = it }, Modifier.weight(1f), "~/", "フォルダーを追加", "plugin-folder-path", mono = true, small = true, done = add)
+        Btn(icon = "plus", fill = Fill.Ghost, size = Big.S, tip = "フォルダーを追加", tag = "plugin-folder-add", enabled = path.isNotBlank() && !busy, run = add)
     }
 }
 

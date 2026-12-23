@@ -40,6 +40,9 @@ pub(crate) enum Carry {
 }
 
 pub(crate) fn carry(ask: &Value) -> Option<Carry> {
+    if ask["action"] == "plugin" {
+        return (ask["command"] == "install").then_some(Carry::In);
+    }
     if ask["action"] == "caldav" && ask["command"] == "import" {
         let chosen = ask["path"].is_string() || ask["file"].is_object();
         return chosen.then_some(Carry::In);
@@ -145,6 +148,10 @@ fn beside(path: &Path, end: &str) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(end);
     PathBuf::from(name)
+}
+
+pub(crate) fn is_far(path: &Path) -> bool {
+    beside(path, ".pc").exists()
 }
 
 fn saved(path: &Path) -> Result<Option<Far>> {
@@ -597,6 +604,14 @@ fn caldav(path: &Path, far: Far, ask: Value, input: &str) -> Result<Value> {
     Ok(said)
 }
 
+struct Packed(PathBuf);
+
+impl Drop for Packed {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
 fn pass(path: &Path, far: Far, mut ask: Value, input: &str) -> Result<Value> {
     if ask["op"] == "act" && ask["act"] == "sweep" {
         return Ok(json!({}));
@@ -610,16 +625,27 @@ fn pass(path: &Path, far: Far, mut ask: Value, input: &str) -> Result<Value> {
                 _ => command(far, &ask),
             }
         }
+        "plugin" if ask["command"] == "module_path" => return at_home(path, input),
         "ask" => return say(path, far, &ask),
         "mind" => return mind(path, far, ask),
         "stop" => return tell(&far, json!({"do": "stop_chat", "chat": ask["id"]})),
         _ => {}
     }
     let kind = kind(&ask).context(NOT_HERE)?;
-    if ask["action"] == "caldav" {
+    let mut packed = None;
+    if ask["action"] == "caldav" || ask["command"] == "install" {
         ask["path"] = ask["values"]["path"].take();
         if let Some(values) = ask["values"].as_object_mut() {
             values.remove("path");
+        }
+    }
+    if ask["action"] == "plugin" {
+        let root = ask["path"].as_str().map(Path::new).filter(|p| p.is_dir());
+        if let Some(root) = root {
+            let zip = Packed(beside(path, &format!(".{}.zip", malakt_core::new_id())));
+            fs::write(&zip.0, crate::plugins::from_folder(root)?)?;
+            ask["path"] = json!(zip.0);
+            packed = Some(zip);
         }
     }
     let carried = carry(&ask);
@@ -635,6 +661,7 @@ fn pass(path: &Path, far: Far, mut ask: Value, input: &str) -> Result<Value> {
     if let (Some(Carry::In), Some(own)) = (carried, own.as_str()) {
         ask["file"] = put(&live, own)?;
     }
+    drop(packed);
     let answer = live.send(json!({"do": "call", "ask": ask}));
     let answer = answer.and_then(|answer| Ok(answer.recv_timeout(LONG)?));
     let mut said = match answer {
@@ -763,4 +790,47 @@ fn decide(far: &Far, ask: &Value) -> Result<Value> {
         far,
         json!({"do": "decide", "chat": ask["chat"], "ask": ask["ask"], "answer": ask["answer"]}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    fn asked_by_the_screens() -> BTreeSet<String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let folders = ["android/src/main/kotlin/app/malakt/mobile", "ios"];
+        let mut found = BTreeSet::new();
+        for folder in folders {
+            for file in fs::read_dir(root.join(folder)).unwrap() {
+                let Ok(text) = fs::read_to_string(file.unwrap().path()) else {
+                    continue;
+                };
+                for part in text.split("native(\"").skip(1) {
+                    found.insert(part.split('"').next().unwrap().to_owned());
+                }
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn every_operation_of_the_screens_works_on_a_profile_of_the_pc() {
+        let answered_apart = ["ask", "earlier", "mcp", "mind", "pc", "stop"];
+        let done_by_the_pc_itself = ["answer", "arrange", "review_proposal"];
+        let on_another_profile = ["import"];
+        let drafts_of_an_old_version = ["resume"];
+        let asked = asked_by_the_screens();
+        assert!(asked.len() > 30, "{asked:?}");
+        for action in asked {
+            let ask = json!({"op": "native", "action": action, "command": "github", "line": "ls"});
+            let known = kind(&ask).is_some()
+                || ours(&ask)
+                || answered_apart.contains(&action.as_str())
+                || done_by_the_pc_itself.contains(&action.as_str())
+                || on_another_profile.contains(&action.as_str())
+                || drafts_of_an_old_version.contains(&action.as_str());
+            assert!(known, "{action}");
+        }
+    }
 }

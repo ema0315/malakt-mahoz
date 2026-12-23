@@ -385,6 +385,7 @@ private fun Control(m: Mobile, seat: Seat, row: JSONObject, about: String, close
         "folder" -> FolderSetting(m)
         "pattern" -> PatternSetting(m, row)
         "erase" -> EraseSetting(m)
+        "wipe" -> WipeSetting(m, row)
         "export" -> ExportSetting(m)
         "import" -> ImportSetting(m)
         "lock" -> LockSetting(m)
@@ -443,7 +444,7 @@ private fun TextSetting(m: Mobile, row: JSONObject, modifier: Modifier) {
     val hint = when (row.text("id")) {
         "AppName" -> "Malakt Mahoz"
         "AiServer" -> "http://"
-        else -> "sh -lc"
+        else -> row.text("hint").ifEmpty { "sh -lc" }
     }
     val save = { if (text != value) m.put(row, text.trim()) }
     Entry(text, { text = it }, modifier.widthIn(max = CONTROL).fillMaxWidth(), hint, row.text("name"), "text:${row.text("id")}", leave = save, done = save)
@@ -613,6 +614,16 @@ private fun EraseSetting(m: Mobile) {
             }
             CookieManager.getInstance().apply { removeAllCookies { flush() } }
             m.say("ブラウザのデータを消しました")
+        }
+    }
+}
+
+@Composable
+private fun WipeSetting(m: Mobile, row: JSONObject) = Line(gap = s(2)) {
+    Quiet(row.text("text"), size = Size.SM, lines = 1)
+    Plain("消す", tag = "wipe:${row.text("id")}") {
+        m.layers.confirm("PC のブラウザのデータを消す", "PC のアプリ内ブラウザのログインの情報とキャッシュを消します。元に戻せません。", "消す") {
+            m.put(row, "") { m.say("ブラウザのデータを消しました") }
         }
     }
 }

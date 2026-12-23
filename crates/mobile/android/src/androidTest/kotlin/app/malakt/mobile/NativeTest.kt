@@ -1581,6 +1581,21 @@ open class NativeTest {
         await("setting:CalDav")
         capture("mirror-caldav")
         on { layers.clear() }
+        on { settings("Pc") }
+        await("setting:PcDownload0")
+        tap("switch:PcDownload1")
+        until { live("PcDownload1").text("value") == "true" }
+        await("wipe:PcBrowserData")
+        capture("mirror-pc")
+        on { layers.clear() }
+        on { settings("Plugins") }
+        tap("plugin-switch:k92cvb")
+        tap("plugin-approve")
+        await("plugin-folders")
+        ui.onNodeWithTag("plugin-folder-remove:/n4rj9w/t8mz4q").assertExists()
+        capture("mirror-plugins")
+        on { layers.clear() }
+        until { ask(native("plugin", "command" to "list")).rows("packages").first().optBoolean("enabled") }
         stage("view")
         await("mirror-chip")
         until { !shown("fab") && !shown("quick-add") }

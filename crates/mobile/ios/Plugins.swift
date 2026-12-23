@@ -17,6 +17,7 @@ struct Plugins: View {
                     if catalog.rows("packages").isEmpty { Quiet("プラグインはありません。", size: Size.SM).padding(.horizontal, s(2)) }
                 }
             }
+            ForEach(catalog?.strings("problems") ?? [], id: \.self) { Txt($0, color: C.danger) }
             if !fault.isEmpty { Txt(fault, color: C.danger).accessibilityIdentifier("fault") }
             Wrap {
                 Btn("読み直す", "refresh-cw", tag: "plugins-reload", busy: busy) { work("list", then: { m.say("プラグインを読み直しました") }) }
@@ -24,6 +25,8 @@ struct Plugins: View {
                     m.layers.menu(rect, [Choice("フォルダー", "folder-open") { pick(folder: true) }, Choice("ZIP", "file-archive") { pick(folder: false) }])
                 })
             }
+            let folders = catalog?.rows("folders") ?? []
+            if !folders.isEmpty { PluginFolders(folders: folders, busy: busy) { work($0, $1) }.id(folders.count) }
         }
         .task(id: m.profile) { work("list") }
     }
@@ -136,6 +139,48 @@ struct Plugins: View {
     }
 }
 
+private struct PluginFolders: View {
+    let folders: [Record]
+    let busy: Bool
+    let change: (String, Record) -> Void
+    @State private var path = ""
+
+    private var typed: String { path.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: s(1)) {
+            FieldLabel("PC のフォルダー")
+            ForEach(folders, id: \.pluginPath) { folder in line(folder) }
+            HStack(spacing: s(1)) {
+                Entry(path, hint: "~/", tip: "フォルダーを追加", tag: "plugin-folder-path", small: true, mono: true, done: add) { path = $0 }
+                Btn(icon: "plus", fill: .ghost, size: .s, tip: "フォルダーを追加", tag: "plugin-folder-add", enabled: !typed.isEmpty && !busy, run: add)
+            }
+        }
+    }
+
+    private func line(_ folder: Record) -> some View {
+        let at = folder.pluginPath
+        let standard = folder.text("from") == "default"
+        let on = folder.flag("on")
+        return HStack(spacing: s(2)) {
+            Txt(at, color: on ? C.foreground : C.mutedText, mono: true, lines: 1).wide()
+            if standard { Quiet("標準", size: Size.XS, lines: 1).fixedSize() }
+            if standard && !on {
+                Btn(icon: "plus", fill: .ghost, size: .xs, tip: "追加", tag: "plugin-default-add", enabled: !busy) { change("default_folder", ["on": "true"]) }
+            } else if folder.text("from") != "env" {
+                Btn(icon: "x", fill: .ghost, size: .xs, tip: "外す", tag: "plugin-folder-remove:\(at)", enabled: !busy) {
+                    if standard { change("default_folder", ["on": "false"]) } else { change("remove_folder", ["path": at]) }
+                }
+            }
+        }
+        .frame(minHeight: s(8))
+    }
+
+    private func add() {
+        if !typed.isEmpty { change("add_folder", ["path": typed]) }
+    }
+}
+
 private struct PluginLine: View {
     let icon: String
     let text: String
@@ -179,6 +224,7 @@ private struct PluginLines: View {
 
 private extension Dictionary where Key == String, Value == Any {
     var pluginKey: String { text("key") }
+    var pluginPath: String { text("path") }
 }
 
 private struct PluginSettings: View {

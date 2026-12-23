@@ -1636,6 +1636,7 @@ impl MainView {
         }
         self.forgotten = false;
         self.today = view::today();
+        self.load_pane_keys(cx);
         if !self.quick_touched || self.quick_nav.as_ref() != Some(&self.nav) {
             self.reset_quick(cx);
         }

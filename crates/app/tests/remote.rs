@@ -2472,6 +2472,15 @@ fn change(phone: &Synced, cx: &mut TestAppContext, id: &str, value: &str) -> Res
     put(phone, cx, &row, value)
 }
 
+fn turn(phone: &Synced, cx: &mut TestAppContext, id: &str, on: bool) {
+    let row = setting(phone, cx, id);
+    let put = json!({
+        "op": "act", "act": "put", "kind": row["put"]["kind"], "id": row["put"]["id"],
+        "key": row["field"], "value": on,
+    });
+    phone.ask(cx, put).unwrap();
+}
+
 fn choose_service(phone: &Synced, cx: &mut TestAppContext, id: &str) {
     phone.ask(cx, mind("", "", json!({"service": id}))).unwrap();
 }
@@ -2571,6 +2580,186 @@ fn the_shells_and_the_server_of_the_pc_are_chosen_from_the_phone(cx: &mut TestAp
     let url = cx.update(|cx| malakt_mahoz::ai::shared(cx).read(cx).local_url.clone());
     assert_eq!(url, "http://w8r3kd.example:1234");
     assert_eq!(setting(&phone, cx, "AiServer")["value"], url);
+}
+
+#[gpui_kit::test]
+fn the_settings_of_the_app_on_the_pc_are_changed_from_the_phone(cx: &mut TestAppContext) {
+    let _one = alone();
+    let (dir, _keys, phone) = serving(cx);
+    let rules = |cx: &mut TestAppContext| {
+        cx.update(|cx| malakt_mahoz::downloads::shared(cx).read(cx).rules.clone())
+    };
+    let folder = dir.path().join("w8r3kd");
+    std::fs::create_dir(&folder).unwrap();
+    let folder = folder.to_string_lossy().into_owned();
+    change(&phone, cx, "PcDownload0", &folder).unwrap();
+    turn(&phone, cx, "PcDownload1", true);
+    change(&phone, cx, "PcDownload2", "yyyy/mm").unwrap();
+    let now = rules(cx);
+    assert_eq!(now.folder.as_deref(), Some(std::path::Path::new(&folder)));
+    assert!(now.ask);
+    assert_eq!(now.subfolder.as_deref(), Some("yyyy/mm"));
+    assert_eq!(setting(&phone, cx, "PcDownload0")["value"], folder);
+    assert_eq!(setting(&phone, cx, "PcDownload1")["value"], "true");
+    assert!(change(&phone, cx, "PcDownload2", "../k92cvb").is_err());
+    change(&phone, cx, "PcDownload0", "").unwrap();
+    change(&phone, cx, "PcDownload2", "").unwrap();
+    assert_eq!((rules(cx).folder, rules(cx).subfolder), (None, None));
+
+    change(&phone, cx, "PaneKeys", "tmux").unwrap();
+    assert_eq!(setting(&phone, cx, "PaneKeys")["value"], "tmux");
+    turn(&phone, cx, "PcReminders", true);
+    assert_eq!(setting(&phone, cx, "PcReminders")["value"], "true");
+    turn(&phone, cx, "PcAutoUpdate", false);
+    assert_eq!(setting(&phone, cx, "PcAutoUpdate")["value"], "false");
+    assert!(cx.update(|cx| !malakt_mahoz::update::enabled(cx)));
+    assert_eq!(setting(&phone, cx, "PcBrowserData")["look"], "wipe");
+}
+
+#[gpui_kit::test]
+fn a_synced_profile_shows_every_setting_a_profile_of_the_phone_shows(cx: &mut TestAppContext) {
+    let _one = alone();
+    let (_dir, _keys, phone) = serving(cx);
+    let ids = |rows: Vec<Value>| {
+        let ids = rows.iter().filter_map(|row| row["id"].as_str());
+        ids.map(str::to_owned).collect::<Vec<_>>()
+    };
+    let own = Handset::new();
+    let shown = own
+        .ask(json!({"op": "screen", "view": "settings", "q": ""}))
+        .unwrap();
+    let pages = shown["pages"].as_array().unwrap().iter();
+    let sections = pages.flat_map(|page| page["sections"].as_array().unwrap());
+    let own = ids(sections
+        .flat_map(|section| section["rows"].as_array().unwrap().clone())
+        .collect());
+    let by_service = [
+        "AiCustom",
+        "AiServer",
+        "AiChatGpt",
+        "AiKey",
+        "AiAgentShell",
+        "AiCoordinator",
+    ];
+    let synced = ids(settings(&phone, cx));
+    for id in own {
+        let known = synced.contains(&id) || by_service.contains(&id.as_str());
+        assert!(known, "{id} {synced:?}");
+    }
+}
+
+fn plugin(command: &str, values: Value) -> Value {
+    json!({"op": "native", "action": "plugin", "command": command, "values": values})
+}
+
+#[gpui_kit::test]
+fn the_plugins_of_the_pc_are_used_and_managed_from_the_phone(cx: &mut TestAppContext) {
+    let _one = alone();
+    let dir = tempfile::tempdir().unwrap();
+    let shelf = dir.path().join("w8r3kd");
+    let other = dir.path().join("k92cvb");
+    for folder in [&shelf, &other] {
+        std::fs::create_dir(folder).unwrap();
+    }
+    let mut store = Store::open(dir.path().join("e6r9tb")).unwrap();
+    store.set_setting("plugins.default", Some("off")).unwrap();
+    let task = store.add_task_in(None, "吾輩は猫である").unwrap();
+    let draft = malakt_core::TaskDraft {
+        parent_id: Some(task.id.clone()),
+        ..malakt_core::TaskDraft::titled("名前はまだ無い")
+    };
+    store.create_task(None, &draft).unwrap();
+    start_with(cx, store, signed_in());
+    turn_on(cx);
+    let phone = Synced::joined(cx);
+    let on = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let place = malakt_plugins::Place::Task;
+            malakt_mahoz::plugins::get(cx).commands(place).len()
+        })
+    };
+    let example = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/plugins/task-markdown"
+    );
+    let add = plugin("install", json!({"path": example}));
+    assert_eq!(
+        phone.ask(cx, plugin("list", json!({}))).unwrap()["packages"],
+        json!([])
+    );
+    assert!(phone.ask(cx, add.clone()).is_err());
+    let missing = json!({"path": dir.path().join("t8mz4q")});
+    assert!(phone.ask(cx, plugin("add_folder", missing)).is_err());
+    for folder in [&shelf, &other] {
+        let said = phone
+            .ask(cx, plugin("add_folder", json!({"path": folder})))
+            .unwrap();
+        let folders = said["folders"].as_array().unwrap();
+        assert!(folders
+            .iter()
+            .any(|f| f["path"] == json!(folder) && f["from"] == "setting"));
+    }
+    let said = phone
+        .ask(cx, plugin("remove_folder", json!({"path": other})))
+        .unwrap();
+    assert!(!said["folders"].to_string().contains("k92cvb"));
+    let said = phone.ask(cx, add.clone()).unwrap();
+    assert!(phone.ask(cx, add).is_err());
+    let row = said["packages"][0].clone();
+    assert_eq!(row["enabled"], false);
+    assert!(shelf.join("task-markdown/plugin.toml").is_file());
+    assert!(shelf.join("task-markdown/plugin.wasm").is_file());
+    assert_eq!(on(cx), 0);
+
+    let id = json!({"id": row["id"]});
+    let said = phone.ask(cx, plugin("enable", id.clone())).unwrap();
+    assert_eq!(said["packages"][0]["enabled"], true);
+    assert!(on(cx) > 0);
+    let sheet = json!({"op": "screen", "view": "task", "id": task.id});
+    let shown = phone.ask(cx, sheet.clone()).unwrap();
+    let shown = shown["plugins"][0].clone();
+    assert!(
+        shown["fields"][0]["markdown"]
+            .as_str()
+            .unwrap()
+            .contains("0 / 1"),
+        "{shown}"
+    );
+    let command = &shown["actions"][0]["id"];
+    let run = json!({"id": row["id"], "command": command, "export": "command", "target": task.id});
+    let said = phone.ask(cx, plugin("run", run)).unwrap();
+    assert!(said["copy"].as_str().unwrap().contains("吾輩は猫である"));
+    let list = json!({"op": "screen", "view": "list", "scope": "all"});
+    let listed = phone.ask(cx, list).unwrap();
+    assert!(listed.to_string().contains("サブタスク"), "{listed}");
+
+    let toggle = row["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["toggle"] == true)
+        .unwrap();
+    let mut next = row["settings"].clone();
+    let key = toggle["id"].as_str().unwrap();
+    next[key] = json!(toggle["value"] != true);
+    let save = json!({
+        "id": row["id"], "settings": next.to_string(), "original": row["settings"].to_string(),
+    });
+    let said = phone.ask(cx, plugin("save", save.clone())).unwrap();
+    assert_eq!(said["packages"][0]["settings"], next);
+    assert!(phone.ask(cx, plugin("save", save)).is_err());
+
+    let said = phone.ask(cx, plugin("disable", id.clone())).unwrap();
+    assert_eq!(said["packages"][0]["enabled"], false);
+    assert_eq!(on(cx), 0);
+    let shown = phone.ask(cx, sheet).unwrap();
+    assert_eq!(shown["plugins"], json!([]));
+    std::fs::write(shelf.join("task-markdown/c6wj3n"), "k92cvb").unwrap();
+    let said = phone.ask(cx, plugin("remove", id)).unwrap();
+    assert_eq!(said["packages"], json!([]));
+    assert!(!shelf.join("task-markdown/plugin.toml").exists());
+    assert!(shelf.join("task-markdown/c6wj3n").is_file());
 }
 
 fn caldav(command: &str, values: Value) -> Value {

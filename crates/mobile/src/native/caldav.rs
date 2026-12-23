@@ -1,4 +1,5 @@
 use super::{Store, Value, Values};
+use crate::plugins::{Shelf, ShelfChange};
 use anyhow::{ensure, Context, Result};
 use malakt_caldav::{
     backlog, clickup,
@@ -15,6 +16,15 @@ pub trait Ties: Send + Sync {
     fn discover(&self, url: &str, user: &str, password: &str) -> Result<Discovery, String>;
     fn secret(&self, account: &str, url: &str) -> Result<String, String>;
     fn keep(&self, account: &str, secret: Option<&str>) -> Result<(), String>;
+    fn shelf(&self, store: &Store) -> Result<Shelf, String>;
+    fn change_shelf(&self, store: &mut Store, change: ShelfChange) -> Result<(), String>;
+    fn run_plugin(
+        &self,
+        store: &mut Store,
+        hash: &str,
+        export: &str,
+        input: &Value,
+    ) -> Result<String, String>;
 }
 
 thread_local! {
@@ -25,7 +35,7 @@ pub(crate) fn tie_this_thread(ties: Arc<dyn Ties>) {
     TIES.set(Some(ties));
 }
 
-fn ties() -> Option<Arc<dyn Ties>> {
+pub(crate) fn ties() -> Option<Arc<dyn Ties>> {
     TIES.with_borrow(Clone::clone)
 }
 use serde::{Deserialize, Serialize};

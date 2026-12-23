@@ -1041,6 +1041,17 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.settings("AiGithub")
         await tap("github-read")
         await capture("mirror-github")
+        m.settings("Pc")
+        await tap("switch:PcDownload1")
+        await wait("setting of the app on the PC") { await kept("PcDownload1").text("value") == "true" }
+        await capture("mirror-pc")
+        m.settings("Plugins")
+        await tap("plugin-switch:k92cvb")
+        await tap("plugin-approve")
+        await wait("plugin enabled on the PC") {
+            ((try? await m.send(native("plugin", ["command": "list"])))?.rows("packages").first?.flag("enabled")) == true
+        }
+        await capture("mirror-plugins")
         await rest()
         m.window.go(Place("list", "all"))
         await wait("edit again") { m.edits && button("fab") != nil }

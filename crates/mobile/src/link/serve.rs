@@ -157,7 +157,7 @@ impl Worker {
                 .join(plain(ask["file"]["name"].as_str().unwrap_or_default()));
             std::fs::write(&at, data).map_err(|e| format!("ファイルを置けませんでした: {e}"))?;
             ask["path"] = json!(at);
-            if ask["action"] == "caldav" {
+            if matches!(ask["action"].as_str(), Some("caldav" | "plugin")) {
                 ask["values"]["path"] = json!(at);
             }
         } else if carried == Some(Carry::Out) {
