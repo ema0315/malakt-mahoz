@@ -16,12 +16,13 @@ use malakt_core::Store;
 use malakt_mahoz::ai::{self, ShellPlace};
 use malakt_mahoz::passkey::Passkey;
 use malakt_mahoz::profiles::{self, Profiles};
-use malakt_mahoz::remote::{self, Door, Peers, Reach, Remote};
+use malakt_mahoz::remote::{self, Door, Inbox, Peers, Reach, Remote};
 use malakt_mahoz::state::CustomizeSection;
 use malakt_mahoz::sync_window;
 use malakt_mahoz::term::{self, Terms};
 use malakt_mahoz::theme::{self, Choice};
 use malakt_mahoz::{db, AiConfig};
+use malakt_mobile::link::host::Line;
 use malakt_mobile::link::knock::Ear;
 use malakt_mobile::link::{join, key_of, Code, Guest, Keys, Said};
 use serde_json::{json, Value};
@@ -1175,9 +1176,7 @@ fn a_profile_has_a_name_on_the_phone_that_can_follow_the_pc(cx: &mut TestAppCont
     assert_eq!(phone.info()["name"], "k92cvb");
 }
 
-#[gpui_kit::test]
-fn a_message_from_the_phone_is_answered_by_the_bot_of_the_pc(cx: &mut TestAppContext) {
-    let _one = alone();
+fn start_with_bot(cx: &mut TestAppContext) -> (tempfile::TempDir, String, Arc<Mutex<Vec<String>>>) {
     let dir = tempfile::tempdir().unwrap();
     let keys = Arc::new(MemoryKeys::default());
     keys.set(malakt_ai::Provider::Claude, "q7xk2mvp").unwrap();
@@ -1203,6 +1202,13 @@ fn a_message_from_the_phone_is_answered_by_the_bot_of_the_pc(cx: &mut TestAppCon
         malakt_mahoz::init_with(store, config, cx);
         db::unlock(cx);
     });
+    (dir, bot, said)
+}
+
+#[gpui_kit::test]
+fn a_message_from_the_phone_is_answered_by_the_bot_of_the_pc(cx: &mut TestAppContext) {
+    let _one = alone();
+    let (_dir, bot, said) = start_with_bot(cx);
     turn_on(cx);
     let phone = Synced::joined(cx);
     let chat = malakt_core::new_id();
@@ -1703,4 +1709,94 @@ fn a_phone_chosen_from_the_list_of_tailscale_joins_after_yes_on_the_phone(cx: &m
     });
     assert_eq!(phones(cx)[0].name, "h3n07f");
     assert_eq!(door(cx).asking, None);
+}
+
+struct Here {
+    inbox: Inbox,
+    line: Line,
+    said: Receiver<Value>,
+    next: u64,
+}
+
+impl Here {
+    fn opened(cx: &mut TestAppContext) -> Self {
+        let inbox = with(cx, |remote, _| remote.inbox());
+        let (tx, said) = std::sync::mpsc::channel::<Value>();
+        let send = move |data: &[u8]| tx.send(serde_json::from_slice(data).unwrap()).is_ok();
+        let line = Line::here("q7xk2mvp", send, || {});
+        inbox.opened(&line);
+        let mut here = Self {
+            inbox,
+            line,
+            said,
+            next: 0,
+        };
+        assert_eq!(here.ask(cx, json!({"do": "hello"}))["ok"]["edit"], true);
+        here
+    }
+
+    fn hears(&self, cx: &mut TestAppContext, what: &str, f: impl Fn(&Value) -> bool) -> Value {
+        let mut heard = None;
+        until(cx, what, |_| {
+            heard = self.said.try_iter().find(&f);
+            heard.is_some()
+        });
+        heard.unwrap()
+    }
+
+    fn ask(&mut self, cx: &mut TestAppContext, mut ask: Value) -> Value {
+        self.next += 1;
+        let id = self.next;
+        ask["id"] = json!(id);
+        self.inbox.asked(&self.line, ask);
+        self.hears(cx, "返事が届く", |said| said["id"] == id)
+    }
+
+    fn lists(&mut self, cx: &mut TestAppContext) -> Value {
+        self.ask(cx, json!({"do": "call", "ask": list()}))
+    }
+}
+
+#[gpui_kit::test]
+fn a_terminal_on_the_same_pc_works_without_the_door_and_follows_the_lock(cx: &mut TestAppContext) {
+    let _one = alone();
+    let _dir = start_on_disk(cx);
+    make_task(cx, "吾輩は猫である。");
+    let mut here = Here::opened(cx);
+    with(cx, |remote, cx| remote.turn(false, cx));
+    assert_eq!(door(cx), Door::default());
+    assert!(here.lists(cx).to_string().contains("吾輩は猫である。"));
+    let added = here.ask(cx, json!({"do": "call", "ask": add("名前はまだ無い。")}));
+    assert!(added["ok"].is_object(), "{added}");
+    here.hears(cx, "変化の知らせ", |said| said["event"] == "changed");
+    assert!(titles(cx).contains(&"名前はまだ無い。".to_owned()));
+
+    lock(cx);
+    here.hears(cx, "ロックの知らせ", |said| {
+        said["event"] == "locked"
+    });
+    assert_eq!(here.lists(cx)["error"], "PC がロックされています");
+    cx.update(db::unlock);
+    here.hears(cx, "解除の知らせ", |said| said["event"] == "unlocked");
+    assert!(here.ask(cx, json!({"do": "hello"}))["ok"].is_object());
+    assert!(here.lists(cx)["ok"].is_object());
+    here.inbox.closed(&here.line);
+}
+
+#[gpui_kit::test]
+fn a_message_from_a_terminal_on_the_same_pc_is_answered_by_the_bot(cx: &mut TestAppContext) {
+    let _one = alone();
+    let (_dir, bot, said) = start_with_bot(cx);
+    let mut here = Here::opened(cx);
+    let chat = malakt_core::new_id();
+    let say = json!({"do": "say", "bot": bot, "chat": chat, "text": "吾輩は猫である"});
+    assert_eq!(here.ask(cx, say).get("error"), None);
+    let done = here.hears(cx, "返答が終わる", |said| {
+        said["event"] == "chat" && said["running"] == false
+    });
+    assert_eq!(
+        (&done["chat"], &done["text"]),
+        (&json!(chat), &json!("名前はまだ無い"))
+    );
+    assert!(said.lock().unwrap()[0].contains("吾輩は猫である"));
 }

@@ -35,6 +35,7 @@ const VIEW_ONLY: &str = "このスマホは閲覧のみです";
 const PHONE_LOCK: &str = "スマホのアプリのロックをオンにする必要があります";
 const NOT_OUTSIDE: &str = "PC の「Tailscale で接続」がオフです";
 pub(crate) const CLOSED: &str = "このターミナルは閉じられました";
+const LOCKED: &str = "PC がロックされています";
 const TELL: Duration = Duration::from_millis(200);
 
 pub type Find = Arc<dyn Fn(bool) -> Vec<IpAddr> + Send + Sync>;
@@ -115,6 +116,23 @@ enum Note {
     Wrote,
     Near(Result<Vec<Near>, String>),
     Answered(Key, Result<Option<bool>, String>),
+}
+
+#[derive(Clone)]
+pub struct Inbox(async_channel::Sender<Note>);
+
+impl Inbox {
+    pub fn opened(&self, line: &Line) {
+        let _ = self.0.send_blocking(Note::Opened(line.clone()));
+    }
+
+    pub fn asked(&self, line: &Line, ask: Value) {
+        let _ = self.0.send_blocking(Note::Asked(line.clone(), ask));
+    }
+
+    pub fn closed(&self, line: &Line) {
+        let _ = self.0.send_blocking(Note::Closed(line.clone()));
+    }
 }
 
 type Known = Arc<Mutex<Vec<Phone>>>;
@@ -315,6 +333,10 @@ impl Remote {
     fn fail(&mut self, text: String, cx: &mut Context<Self>) {
         self.door.error = Some(text);
         cx.notify();
+    }
+
+    pub fn inbox(&self) -> Inbox {
+        Inbox(self.notes.clone())
     }
 
     pub fn has_outside(&self) -> bool {
@@ -591,12 +613,21 @@ impl Remote {
         self.turn += 1;
         self.deny_join();
         self.call_off();
-        self.screens.clear();
-        self.jobs.stop_all();
-        self.desks.clear();
-        self.talks.clear();
-        self.lines.clear();
-        self.met.clear();
+        let far: Vec<(u64, String)> = self
+            .lines
+            .values()
+            .filter(|line| line.from.is_some())
+            .map(|line| (line.id, line.device.clone()))
+            .collect();
+        for (id, _) in &far {
+            self.lines.remove(id);
+            self.drop_met(*id, cx);
+        }
+        let phones: Vec<String> = held(&self.known).iter().map(|p| p.id.clone()).collect();
+        for device in far.into_iter().map(|(_, device)| device).chain(phones) {
+            self.jobs.forget_device(&device);
+            self.desks.remove(&device);
+        }
         self.host = None;
         self.shown = None;
         self.door = Door {
@@ -779,7 +810,7 @@ impl Remote {
     }
 
     fn reaches(&self, line: &Line) -> bool {
-        self.door.outside || !tailnet(line.from)
+        self.door.outside || line.from.is_none_or(|from| !tailnet(from))
     }
 
     fn access_changed(&mut self, device: &str, edit: bool) {
@@ -797,9 +828,10 @@ impl Remote {
     }
 
     fn edits(&self, line: &Line) -> bool {
-        held(&self.known)
-            .iter()
-            .any(|phone| phone.id == line.device && phone.can_edit)
+        line.from.is_none()
+            || held(&self.known)
+                .iter()
+                .any(|phone| phone.id == line.device && phone.can_edit)
     }
 
     pub(crate) fn changed(&mut self, cx: &mut Context<Self>) {
@@ -878,6 +910,31 @@ impl Remote {
         if self.locked && !was {
             self.withdraw(cx);
         }
+        if self.locked != was {
+            self.lock_here(cx);
+        }
+    }
+
+    fn lock_here(&mut self, cx: &mut Context<Self>) {
+        let here: Vec<Line> = self
+            .lines
+            .values()
+            .filter(|line| line.from.is_none())
+            .cloned()
+            .collect();
+        for line in here {
+            if self.locked {
+                self.drop_met(line.id, cx);
+            }
+            let event = if self.locked { "locked" } else { "unlocked" };
+            line.say(&json!({"event": event}));
+        }
+    }
+
+    fn drop_met(&mut self, line: u64, cx: &mut Context<Self>) {
+        self.met.remove(&line);
+        self.screens.retain(|(at, _), _| *at != line);
+        self.leave_talks(line, cx);
     }
 
     fn hear(&mut self, note: Note, cx: &mut Context<Self>) {
@@ -913,7 +970,11 @@ impl Remote {
             }
             Note::Opened(line) => {
                 let device = line.device.clone();
+                let here = line.from.is_none();
                 self.lines.insert(line.id, line);
+                if here {
+                    return;
+                }
                 self.write(
                     "使った日時を保存でき",
                     |s| s.phone_used(&device, malakt_core::now_ms()),
@@ -923,9 +984,7 @@ impl Remote {
             }
             Note::Closed(line) => {
                 self.lines.remove(&line.id);
-                self.met.remove(&line.id);
-                self.screens.retain(|(at, _), _| *at != line.id);
-                self.leave_talks(line.id, cx);
+                self.drop_met(line.id, cx);
                 self.look_again(cx);
             }
             Note::Changed => self.look_again(cx),
@@ -943,9 +1002,14 @@ impl Remote {
             return;
         }
         let what = ask["do"].as_str().unwrap_or_default();
+        let here = line.from.is_none();
+        if here && db::locked(cx) {
+            line.answer(&ask, Err(LOCKED.into()));
+            return;
+        }
         match what {
             "hello" => {
-                if ask["lock"] != true {
+                if !here && ask["lock"] != true {
                     line.answer(&ask, Err(PHONE_LOCK.into()));
                     return;
                 }
