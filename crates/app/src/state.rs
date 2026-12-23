@@ -27,7 +27,7 @@ use malakt_core::{
 use crate::ai::{self, KeyState, Session, ShellPlace};
 use crate::ai_view::{AiPane, PaneMode};
 use crate::db::{self, Db};
-use crate::edits::newer;
+use crate::edits::{newer, newer_with_spaces};
 use crate::passkey::{self, Passkey};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2075,7 +2075,7 @@ impl MainView {
         if let Some(child) = self.focused_child() {
             self.sidebar_open = false;
             child.update(cx, |c, cx| {
-                c.bot_pane = None;
+                c.drop_bot_pane(cx);
                 c.chats_pane = None;
                 c.task_pane = false;
                 c.go_here(nav, cx)
@@ -2083,7 +2083,7 @@ impl MainView {
             cx.notify();
             return;
         }
-        self.bot_pane = None;
+        self.drop_bot_pane(cx);
         self.chats_pane = None;
         self.task_pane = false;
         self.go_here(nav, cx);
@@ -2093,11 +2093,11 @@ impl MainView {
         self.sidebar_open = false;
         let moved = self.nav != nav;
         if moved {
+            self.leave_task_edits(cx);
             self.nav = nav;
             self.selected.clear();
             self.cursor = None;
             self.panel = None;
-            self.editing = None;
             self.notice = None;
         }
         self.reload(cx);
@@ -2262,18 +2262,18 @@ impl MainView {
     }
 
     pub fn open_panel(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep_picked_texts(window, cx);
+        self.leave_task_edits(cx);
         if self.panel.as_deref() != Some(id) {
             self.leave_report(window, cx);
             self.comment_mode = CommentMode::New;
             self.pending_anchor = None;
             self.expanded_threads.clear();
             self.comment_focus = None;
-            self.editing_comment = None;
             self.detail_scroll.set_offset(Point::default());
         }
         self.panel = Some(id.to_owned());
         self.cursor = Some(id.to_owned());
-        self.editing = None;
         self.assignee_picker = false;
         self.date_pick = None;
         self.estimate_pick = None;
@@ -2295,13 +2295,12 @@ impl MainView {
     }
 
     pub fn close_panel(&mut self, cx: &mut Context<Self>) {
+        self.leave_task_edits(cx);
         self.notices_read_for = None;
         self.task_pane = false;
         self.comment_focus = None;
-        self.editing_comment = None;
         self.panel = None;
         self.set_detail(None, cx);
-        self.editing = None;
         self.assignee_picker = false;
         self.comment_mode = CommentMode::New;
         self.pending_anchor = None;
@@ -2403,7 +2402,7 @@ impl MainView {
             Some(Editing::Description) => {
                 let shown = inputs.description.read(cx).value();
                 let now = detail.task.description.clone();
-                if let Some(text) = newer(&shown, &mut opened.description, now) {
+                if let Some(text) = newer_with_spaces(&shown, &mut opened.description, now) {
                     inputs
                         .description
                         .update(cx, |s, cx| s.set_value(text, window, cx));
@@ -2434,9 +2433,103 @@ impl MainView {
         }
     }
 
-    pub fn save_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn store_title(&mut self, cx: &mut Context<Self>) -> bool {
         let title = self.inputs.title.read(cx).value().to_string();
-        if title == self.opened.title || self.change_open_task(cx, |d| d.title = title) {
+        title == self.opened.title || self.change_open_task(cx, |d| d.title = title)
+    }
+
+    fn store_description(&mut self, cx: &mut Context<Self>) -> bool {
+        let text = self.inputs.description.read(cx).value().to_string();
+        text == self.opened.description || self.change_open_task(cx, |d| d.description = text)
+    }
+
+    fn store_url(&mut self, cx: &mut Context<Self>) -> bool {
+        let text = self.inputs.url.read(cx).value().to_string();
+        let urls: Vec<String> = malakt_core::weblink::split(&text)
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        urls.is_empty() || self.change_open_task(cx, |d| d.urls.extend(urls))
+    }
+
+    fn store_repeat_ai(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(id) = self.panel.clone() else {
+            return false;
+        };
+        let text = self.inputs.repeat_ai.read(cx).value().to_string();
+        text == self.opened.repeat_ai
+            || self
+                .write(cx, |s| s.set_repeat_ai(&id, &text, &view::now()))
+                .is_some()
+    }
+
+    fn store_comment_edit(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(id) = self.editing_comment.clone() else {
+            return false;
+        };
+        let body = self.inputs.comment_edit.read(cx).value().to_string();
+        !body.trim().is_empty()
+            && (body == self.opened.comment
+                || self.write(cx, |s| s.update_comment(&id, &body)).is_some())
+    }
+
+    pub(crate) fn leave_task_edits(&mut self, cx: &mut Context<Self>) {
+        let open = self
+            .detail
+            .as_ref()
+            .is_some_and(|d| self.db.read(cx).store.task(&d.task.id).is_ok());
+        if open {
+            match self.editing {
+                Some(Editing::Title) => self.store_title(cx),
+                Some(Editing::Description) => self.store_description(cx),
+                Some(Editing::Url) => self.store_url(cx),
+                Some(Editing::RepeatAi) => self.store_repeat_ai(cx),
+                None => true,
+            };
+            self.store_comment_edit(cx);
+        }
+        self.editing = None;
+        self.editing_comment = None;
+    }
+
+    pub(crate) fn keep_own_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_workspace_name(window, cx);
+        self.save_bot_name(window, cx);
+        self.save_person_name(window, cx);
+        self.save_preset_name(window, cx);
+        self.save_access_key_name(window, cx);
+        self.save_phone_name(window, cx);
+        self.save_pane_preset_name(window, cx);
+        self.keep_picked_texts(window, cx);
+        self.leave_task_edits(cx);
+        self.ai_settings
+            .update(cx, |s, cx| s.keep_typed(window, cx));
+        if let Some(pane) = self.bot_pane.clone() {
+            pane.update(cx, |pane, cx| pane.keep_typed(window, cx));
+        }
+    }
+
+    pub(crate) fn keep_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep_own_typed(window, cx);
+        for pane in [self.ai_pane.clone(), self.hosted.clone()]
+            .into_iter()
+            .flatten()
+        {
+            pane.update(cx, |pane, cx| pane.keep_typed(window, cx));
+        }
+        for child in self.children.values().cloned().collect::<Vec<_>>() {
+            child.update(cx, |child, cx| child.keep_own_typed(window, cx));
+        }
+    }
+
+    pub(crate) fn drop_bot_pane(&mut self, cx: &mut Context<Self>) {
+        if let Some(pane) = self.bot_pane.take() {
+            crate::ai_view::keep_dropped(pane, cx);
+        }
+    }
+
+    pub fn save_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.store_title(cx) {
             self.editing = None;
             self.leave_input(&self.inputs.title.clone(), window, cx);
             cx.notify();
@@ -2455,8 +2548,7 @@ impl MainView {
     }
 
     pub fn save_description(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        let text = self.inputs.description.read(cx).value().to_string();
-        if text == self.opened.description || self.change_open_task(cx, |d| d.description = text) {
+        if self.store_description(cx) {
             self.editing = None;
             cx.notify();
         }
@@ -2507,12 +2599,7 @@ impl MainView {
         if self.editing != Some(Editing::Url) {
             return;
         }
-        let text = self.inputs.url.read(cx).value().to_string();
-        let urls: Vec<String> = malakt_core::weblink::split(&text)
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-        if !urls.is_empty() && !self.change_open_task(cx, |d| d.urls.extend(urls)) {
+        if !self.store_url(cx) {
             return;
         }
         self.editing = None;
@@ -2542,13 +2629,7 @@ impl MainView {
         if self.editing != Some(Editing::RepeatAi) {
             return;
         }
-        let Some(id) = self.panel.clone() else { return };
-        let text = self.inputs.repeat_ai.read(cx).value().to_string();
-        if text != self.opened.repeat_ai
-            && self
-                .write(cx, |s| s.set_repeat_ai(&id, &text, &view::now()))
-                .is_none()
-        {
+        if !self.store_repeat_ai(cx) {
             return;
         }
         self.editing = None;
@@ -2964,15 +3045,7 @@ impl MainView {
     }
 
     pub fn save_comment_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.editing_comment.clone() else {
-            return;
-        };
-        let body = self.inputs.comment_edit.read(cx).value().to_string();
-        if body.trim().is_empty() {
-            return;
-        }
-        if body == self.opened.comment || self.write(cx, |s| s.update_comment(&id, &body)).is_some()
-        {
+        if self.store_comment_edit(cx) {
             self.editing_comment = None;
             Self::take_area(&self.inputs.comment_edit.clone(), window, cx);
             cx.notify();
@@ -3664,11 +3737,16 @@ impl MainView {
         cx.notify();
     }
 
-    pub fn submit_bulk_due(&mut self, clear: bool, cx: &mut Context<Self>) {
+    pub fn submit_bulk_due(&mut self, clear: bool, window: &mut Window, cx: &mut Context<Self>) {
         let due = if clear {
             None
         } else {
+            let read = self.apply_date_texts(window, cx);
             match self.bulk_due.clone() {
+                Some(_) if !read => {
+                    cx.notify();
+                    return;
+                }
                 Some(value) => Some(value),
                 None => {
                     self.error = Some("期限を選んでください。".into());
@@ -6556,6 +6634,10 @@ impl MainView {
             self.focus.focus(window, cx);
             return;
         }
+        self.dismiss_dialog(window, cx);
+    }
+
+    fn dismiss_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let over = self.sub_modal.is_some()
             || self.pane_preset_naming.is_some()
             || self.modal == Modal::ArtifactEdit;
@@ -6592,7 +6674,11 @@ impl MainView {
 
     pub fn close_top_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.sub_modal.is_some() {
-            self.dismiss_in(window, cx);
+            if self.dismiss_dialog_pick(window, cx) {
+                return;
+            }
+            self.ai_settings.update(cx, |s, cx| s.save_open(window, cx));
+            self.dismiss_dialog(window, cx);
             return;
         }
         if self.pane_overlay.take().is_some() {

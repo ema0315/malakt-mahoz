@@ -327,8 +327,10 @@ pub fn install_and_restart(cx: &mut App) -> Result<(), String> {
     match install(cx) {
         Some(Err(text)) => Err(text),
         Some(Ok(())) => {
-            crate::session::quitting(cx);
-            cx.restart();
+            cx.defer(|cx| {
+                crate::session::quitting(cx);
+                cx.restart();
+            });
             Ok(())
         }
         None => Ok(()),

@@ -2006,7 +2006,8 @@ pub struct Session {
     unsaved: bool,
     picked: bool,
     chat_ai: Option<Choice>,
-    cursor_picked: bool,
+    cursor_picked: HashMap<String, String>,
+    custom_added: bool,
     read_only: bool,
     routine: bool,
     pub asked: HashMap<usize, SharedString>,
@@ -2028,7 +2029,7 @@ pub struct Session {
     edits: Vec<Edit>,
     reaction_wait: Option<Task<()>>,
     check_in_timer: Option<Task<()>>,
-    coordinators: HashMap<Provider, String>,
+    pub(crate) coordinators: HashMap<Provider, String>,
     customs: Vec<Provider>,
     pub routing: Vec<SharedString>,
     rerouted: Vec<(SharedString, Moved)>,
@@ -2957,7 +2958,8 @@ impl Session {
             unsaved: false,
             picked: false,
             chat_ai: None,
-            cursor_picked: false,
+            cursor_picked: HashMap::new(),
+            custom_added: false,
             read_only: false,
             routine: false,
             asked: HashMap::new(),
@@ -3304,13 +3306,22 @@ impl Session {
         }) {
             return;
         }
-        let key = coordinator_key(self.provider);
+        self.keep_coordinator(self.provider, model, cx);
+    }
+
+    pub(crate) fn keep_coordinator(
+        &mut self,
+        provider: Provider,
+        model: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        let key = coordinator_key(provider);
         if !self.save_setting(&key, model.unwrap_or_default(), cx) {
             return;
         }
         match model {
-            Some(model) => self.coordinators.insert(self.provider, model.to_owned()),
-            None => self.coordinators.remove(&self.provider),
+            Some(model) => self.coordinators.insert(provider, model.to_owned()),
+            None => self.coordinators.remove(&provider),
         };
         cx.notify();
     }
@@ -4202,9 +4213,13 @@ impl Session {
         });
         let customs = self.customs.clone();
         let cursor_params = self.cursor_params.clone();
+        let coordinators = self.coordinators.clone();
+        let links = (self.browser_links, self.slack_browser);
         session.update(cx, |g, _| {
             g.customs = customs;
             g.cursor_params = cursor_params;
+            g.coordinators = coordinators;
+            (g.browser_links, g.slack_browser) = links;
         });
         if let Some(choice) = want {
             session.update(cx, |g, cx| g.apply(&choice, cx));
@@ -4233,6 +4248,9 @@ impl Session {
                         || (g.provider == self.provider && g.key != self.key)
                         || g.customs != self.customs
                         || g.cursor_params != self.cursor_params
+                        || g.coordinators != self.coordinators
+                        || g.browser_links != self.browser_links
+                        || g.slack_browser != self.slack_browser
                         || g.local_server != self.local_server
                         || g.auto_run != self.auto_run)
             })
@@ -4244,6 +4262,10 @@ impl Session {
     }
 
     fn take_picks(&mut self, session: &Entity<Session>, cx: &mut Context<Self>) {
+        if session.update(cx, |g, _| std::mem::take(&mut g.custom_added)) {
+            self.reread_customs(cx);
+            cx.notify();
+        }
         if session.read(cx).picked {
             let choice = session.update(cx, |g, _| {
                 g.picked = false;
@@ -4254,11 +4276,10 @@ impl Session {
                 self.set_bot_choice(&bot.id, choice, cx);
             }
         }
-        if session.read(cx).cursor_picked {
-            let params = session.update(cx, |g, _| {
-                g.cursor_picked = false;
-                g.cursor_params.clone()
-            });
+        let picked = session.update(cx, |g, _| std::mem::take(&mut g.cursor_picked));
+        if !picked.is_empty() {
+            let mut params = self.cursor_params.clone();
+            params.extend(picked);
             self.keep_cursor_params(params, cx);
         }
     }
@@ -8572,10 +8593,20 @@ impl Session {
         self.save_setting(CUSTOM_SETTING, &customs_json(customs), cx)
     }
 
+    fn reread_customs(&mut self, cx: &App) {
+        let saved = self.db.read(cx).store.setting(CUSTOM_SETTING);
+        if let Some(saved) = saved.ok().flatten() {
+            if saved != customs_json(&self.customs) {
+                self.customs = customs_from(&saved).unwrap_or_else(|_| self.customs.clone());
+            }
+        }
+    }
+
     pub fn add_custom(&mut self, cx: &mut Context<Self>) -> Option<Provider> {
         if self.ask_owner(cx, || Cmd::AddCustom) {
             return None;
         }
+        self.reread_customs(cx);
         let number = self
             .customs
             .iter()
@@ -8594,6 +8625,7 @@ impl Session {
             return None;
         }
         self.customs = customs;
+        self.custom_added = self.worker;
         self.set_provider(added, cx);
         cx.notify();
         Some(added)
@@ -9235,14 +9267,14 @@ impl Session {
         if self.cursor_params.get(&at) == Some(&chosen) {
             return;
         }
-        let mut params = self.cursor_params.clone();
-        params.insert(at, chosen);
         if self.worker {
-            self.cursor_params = params;
-            self.cursor_picked = true;
+            self.cursor_params.insert(at.clone(), chosen.clone());
+            self.cursor_picked.insert(at, chosen);
             cx.notify();
             return;
         }
+        let mut params = self.cursor_params.clone();
+        params.insert(at, chosen);
         self.keep_cursor_params(params, cx);
     }
 
@@ -9699,6 +9731,13 @@ impl Session {
         }
         if !changed {
             return;
+        }
+        let saved = self.db.read(cx).store.setting(MODEL_NAMES_SETTING);
+        let saved = saved.ok().flatten();
+        let saved: Option<HashMap<String, String>> =
+            saved.and_then(|json| serde_json::from_str(&json).ok());
+        for (id, name) in saved.unwrap_or_default() {
+            self.model_names.entry(id).or_insert(name);
         }
         if self.model_names.len() > MAX_MODEL_NAMES {
             let keep: std::collections::HashSet<&str> = self

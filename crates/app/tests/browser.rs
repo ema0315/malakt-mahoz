@@ -7561,6 +7561,68 @@ fn an_extension_page_typed_in_the_url_bar_opens_as_it_is() {
 }
 
 #[gpui_kit::test]
+fn a_group_name_typed_before_the_app_ends_is_saved(cx: &mut TestAppContext) {
+    use malakt_mahoz::update::{Staged, Updater};
+    type End = fn(&mut TestAppContext, AnyWindowHandle, &Entity<MainView>);
+    let ways: [End; 3] = [
+        |cx, window, _| cx.dispatch_action(window, malakt_mahoz::Quit),
+        |cx, _, _| cx.update(malakt_mahoz::quit_app),
+        |cx, window, view| {
+            cx.update(|cx| {
+                cx.set_global(Updater {
+                    available: true,
+                    check: Arc::new(|_| {
+                        let dir = std::env::temp_dir().join("x9rt4kzd");
+                        Ok(Some(Staged {
+                            version: "9.9.9".into(),
+                            payload: dir.join("p2hw7ncv"),
+                            dir,
+                        }))
+                    }),
+                    install: Arc::new(|_| Ok(())),
+                });
+                malakt_mahoz::update::check_now(cx);
+            });
+            cx.run_until_parked();
+            ui(cx, window, |_, cx| {
+                view.update(cx, |_, cx| {
+                    malakt_mahoz::update::install_and_restart(cx).unwrap()
+                })
+            });
+        },
+    ];
+    for (n, end) in ways.into_iter().enumerate() {
+        let cx = &mut cx.new_app();
+        let mut store = Store::open_in_memory().unwrap();
+        for (key, value) in [
+            ("browser.tabs", r#"["https://q7xk2mvp.example/a"]"#),
+            (
+                "browser.tab_groups",
+                r#"{"groups":[{"name":"m3vd8wpa","color":"teal","collapsed":false}],"of":[0]}"#,
+            ),
+        ] {
+            store.set_setting(key, Some(value)).unwrap();
+        }
+        let _world = start(cx, store);
+        let (window, view) = open(cx);
+        ui(cx, window, |window, cx| {
+            view.update(cx, |view, cx| view.reveal_shell(window, cx))
+        });
+        let group = terms(cx, |t| t.groups[0].id);
+        ui(cx, window, |window, cx| {
+            window.right_click(("term-group", group as usize), cx)
+        });
+        pick(cx, window, "名前を変更");
+        ui(cx, window, |window, cx| window.input("w2rj6cyn", cx));
+        end(cx, window, &view);
+        cx.run_until_parked();
+        assert!(cx.update(malakt_mahoz::session::is_quitting));
+        let saved = setting(cx, "browser.tab_groups").unwrap();
+        assert!(saved.contains("w2rj6cyn"), "{n}: {saved}");
+    }
+}
+
+#[gpui_kit::test]
 fn the_ai_gathers_the_tabs_of_a_topic_and_closes_the_group(cx: &mut TestAppContext) {
     let (world, window, view, pane) = start_chat(cx);
     for (url, group) in [

@@ -6,7 +6,7 @@ use malakt_core::{archive, Status};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
-use crate::ai::{Session, Watch, WATCH_MINUTES};
+use crate::ai::{Session, WATCH_MINUTES};
 use crate::state::{Column, MainView, Modal, Nav, TableColumn};
 use crate::theme::{self, Choice, Density, Feel, Layout, Preset, Scene, Slot};
 
@@ -1879,7 +1879,7 @@ impl Session {
             }
             other => return Err(format!("{other} というツールはありません")),
         }
-        let mut settings = self.settings_json();
+        let mut settings = self.settings_json(cx);
         let catcher = crate::catch::shared(cx).read(cx);
         settings["catch_os"] = json!(catcher.os);
         settings["catch_browser"] = json!(catcher.browser);
@@ -1891,7 +1891,9 @@ impl Session {
         Ok(settings.to_string())
     }
 
-    fn settings_json(&self) -> Value {
+    fn settings_json(&self, cx: &App) -> Value {
+        let shared = crate::ai::shared(cx);
+        let app = if self.worker { shared.read(cx) } else { self };
         json!({
             "provider": self.provider.as_str(),
             "providers": self.providers().iter().map(|p| json!({"id": p.as_str(), "name": p.label()})).collect::<Vec<_>>(),
@@ -1900,15 +1902,35 @@ impl Session {
             "effort": self.effort.as_str(),
             "efforts": self.effort_choices().iter().filter(|(_, allowed)| *allowed).map(|(e, _)| e.as_str()).collect::<Vec<_>>(),
             "routing_model": if self.coordinator_set() { self.coordinator_model() } else { String::new() },
-            "arrange": self.arrange,
-            "track": self.track,
-            "browser_links": self.browser_links,
-            "slack_browser": self.slack_browser,
-            "watch_enabled": self.watch.enabled,
-            "watch_minutes": self.watch.minutes,
-            "watch_instruction": self.watch.instruction,
+            "arrange": app.arrange,
+            "track": app.track,
+            "browser_links": app.browser_links,
+            "slack_browser": app.slack_browser,
+            "watch_enabled": app.watch.enabled,
+            "watch_minutes": app.watch.minutes,
+            "watch_instruction": app.watch.instruction,
             "auto_run": self.auto_run,
         })
+    }
+
+    fn in_app_settings(
+        &mut self,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut Self, &mut Context<Self>),
+    ) {
+        if !self.worker {
+            change(self, cx);
+            return;
+        }
+        let error = crate::ai::shared(cx).update(cx, |app, cx| {
+            app.error = None;
+            change(app, cx);
+            self.coordinators = app.coordinators.clone();
+            self.browser_links = app.browser_links;
+            self.slack_browser = app.slack_browser;
+            app.error.clone()
+        });
+        self.error = error.or(self.error.take());
     }
 
     fn ai_set_settings(&mut self, args: &Value, cx: &mut Context<Self>) -> Result<(), String> {
@@ -1954,7 +1976,10 @@ impl Session {
         let auto_run = bool_arg(args, "auto_run")?;
         let catch_os = bool_arg(args, "catch_os")?;
         let catch_browser = bool_arg(args, "catch_browser")?;
-        let mut watch = self.watch.clone();
+        let mut watch = match self.worker {
+            true => crate::ai::shared(cx).read(cx).watch.clone(),
+            false => self.watch.clone(),
+        };
         if let Some(on) = bool_arg(args, "watch_enabled")? {
             watch.enabled = on;
         }
@@ -1984,24 +2009,27 @@ impl Session {
         if let Some(effort) = effort {
             self.set_effort(effort, cx);
         }
-        if let Some(routing) = routing {
-            self.set_coordinator((!routing.is_empty()).then_some(routing), cx);
-        }
-        if let Some(on) = arrange {
-            self.set_arrange(on, cx);
-        }
-        if let Some(on) = track {
-            self.set_track(on, cx);
-        }
-        if let Some(on) = browser_links {
-            self.set_browser_links(on, cx);
-        }
-        if let Some(on) = slack_browser {
-            self.set_slack_browser(on, cx);
-        }
-        if watch != self.watch {
-            self.set_watch(Watch { ..watch }, cx);
-        }
+        let provider = self.provider;
+        self.in_app_settings(cx, |app, cx| {
+            if let Some(routing) = routing {
+                app.keep_coordinator(provider, (!routing.is_empty()).then_some(routing), cx);
+            }
+            if let Some(on) = arrange {
+                app.set_arrange(on, cx);
+            }
+            if let Some(on) = track {
+                app.set_track(on, cx);
+            }
+            if let Some(on) = browser_links {
+                app.set_browser_links(on, cx);
+            }
+            if let Some(on) = slack_browser {
+                app.set_slack_browser(on, cx);
+            }
+            if watch != app.watch {
+                app.set_watch(watch, cx);
+            }
+        });
         if let Some(on) = auto_run {
             self.set_auto_run(on, cx);
         }

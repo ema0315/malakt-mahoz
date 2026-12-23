@@ -20169,6 +20169,37 @@ every_task_place!(
     an_opened_task_text_changed_elsewhere_is_kept_here
 );
 
+fn spaces_typed_in_a_description_stay_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let mut elsewhere = cx.clone();
+    let id = write_store(cx, |s| {
+        let draft = malakt_core::TaskDraft {
+            title: "r6tn2wqd".into(),
+            description: "名前はまだ無い".into(),
+            ..Default::default()
+        };
+        Ok(s.create_task(None, &draft)?.id)
+    });
+    let here = task_place_sized(cx, spot, win(1280., 2400.));
+    let cx = &mut here.cx(cx);
+    click_task_here(cx, &here, ("title", 0usize));
+    click_task_here(cx, &here, "desc-edit");
+    ui(cx, here.window, |window, cx| {
+        window.press("secondary-a", cx);
+        window.input("    名前はまだ無い", cx);
+    });
+    change_task(&mut elsewhere, &id, |d| d.description = "h4vz9kbc".into());
+    press(cx, here.window, "secondary-enter");
+    assert_eq!(
+        store(&mut elsewhere, |s| s.task(&id).unwrap().description),
+        "    名前はまだ無い",
+        "{spot:?}"
+    );
+}
+every_task_place!(
+    every_task_place_keeps_spaces_typed_in_a_description_changed_elsewhere,
+    spaces_typed_in_a_description_stay_here
+);
+
 fn write_store<R>(
     cx: &mut TestAppContext,
     f: impl FnOnce(&mut Store) -> malakt_core::Result<R>,
@@ -20499,4 +20530,322 @@ fn a_plugin_enabled_elsewhere_stays_enabled_when_another_is_disabled(cx: &mut Te
     let left = store(cx, |s| s.setting(SETTING_APPROVED).unwrap()).unwrap();
     assert!(!left.contains("h4vz9kbc"), "{left}");
     assert!(left.contains("p7ycm3xs"), "{left}");
+}
+
+fn a_task_text_typed_before_leaving_is_saved_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let mut elsewhere = cx.clone();
+    let (id, other) = write_store(cx, |s| {
+        let draft = malakt_core::TaskDraft {
+            title: "r6tn2wqd".into(),
+            description: "名前はまだ無い".into(),
+            ..Default::default()
+        };
+        let id = s.create_task(None, &draft)?.id;
+        let now = malakt_core::view::now();
+        s.set_repeat(&id, Some(&weekly_on(&[0], None)), &now)?;
+        s.set_repeat_ai(&id, "書生", &now)?;
+        s.add_comment(&id, None, "人間")?;
+        Ok((id, s.add_task_in(None, "g4xp9nzc")?.id))
+    });
+    let here = task_place_sized(cx, spot, win(1280., 2400.));
+    let cx = &mut here.cx(cx);
+    let show = |cx: &mut TestAppContext, here: &TaskHere, id: &str| {
+        ui(cx, here.window, |window, cx| {
+            here.view.update(cx, |v, cx| v.open_panel(id, window, cx))
+        });
+    };
+    let fields: [gpui_kit::ElementId; 5] = [
+        "detail-title".into(),
+        "desc-edit".into(),
+        "url-add".into(),
+        "repeat-ai-text".into(),
+        ("edit-comment", 0usize).into(),
+    ];
+    let written = [
+        "h4vz9kbc",
+        "吾輩は猫である",
+        "https://p7ycm3xs.example/",
+        "どこで生れたか",
+        "とんと見当がつかぬ",
+    ];
+    for way in 0..4 {
+        for (n, field) in fields.iter().enumerate() {
+            show(cx, &here, &id);
+            click_task_here(cx, &here, field.clone());
+            let text = format!("{}{way}", written[n]);
+            press(cx, here.window, "secondary-a");
+            input(cx, here.window, &text);
+            match way {
+                0 => show(cx, &here, &other),
+                1 => press(cx, here.window, "secondary-n"),
+                2 => click_task_here(cx, &here, "close-panel"),
+                _ => cx.update(|cx| {
+                    here.view.update(cx, |v, cx| {
+                        let to = if v.nav == Nav::Home {
+                            Nav::All
+                        } else {
+                            Nav::Home
+                        };
+                        v.go_here(to, cx)
+                    })
+                }),
+            }
+            ui(cx, here.window, |_, _| {});
+            assert_ne!(
+                cx.update(|cx| here.view.read(cx).panel.clone()).as_ref(),
+                Some(&id)
+            );
+            let saved = store(&mut elsewhere, |s| {
+                let task = s.task(&id).unwrap();
+                [
+                    task.title,
+                    task.description,
+                    task.urls.last().cloned().unwrap_or_default(),
+                    s.repeat(&id).unwrap().unwrap().ai,
+                    s.comments(&id).unwrap().remove(0).body,
+                ]
+            });
+            assert_eq!(saved[n], text, "{spot:?} {n} {way}");
+        }
+    }
+}
+every_task_place!(
+    every_task_place_saves_a_task_text_typed_before_leaving,
+    a_task_text_typed_before_leaving_is_saved_here
+);
+
+fn found_in(cx: &mut TestAppContext, here: &TaskHere, id: &'static str) -> bool {
+    let mut found = false;
+    ui(cx, here.window, |window, _| {
+        found = !window.find_all(id).is_empty()
+    });
+    found
+}
+
+fn close_the_top_dialog_here(cx: &mut TestAppContext, here: &TaskHere, by_button: bool) {
+    ui(cx, here.window, |window, cx| {
+        let id = ["dialog", "dialog-close"][usize::from(by_button)];
+        let bounds = window.find_all(id).last().unwrap().bounds();
+        let at = match by_button {
+            true => bounds.center(),
+            false => bounds.origin - gpui_kit::point(px(8.), px(8.)),
+        };
+        window.pointer_move(at, None, cx);
+        window.pointer_down(at, MouseButton::Left, cx);
+        window.pointer_up(at, MouseButton::Left, cx);
+    });
+}
+
+fn a_dialog_closed_with_the_mouse_saves_the_typed_text_here(
+    cx: &mut TestAppContext,
+    spot: TaskSpot,
+) {
+    type Saved = fn(&Store, &str) -> [String; 2];
+    let mut elsewhere = cx.clone();
+    let ws = workspaces_with_people(cx).ws;
+    write_store(cx, |s| {
+        let now = malakt_core::view::now();
+        s.create_ai_rule(Some(&ws), "r6tn2wqd", "")?;
+        s.create_routine(Some(&ws), None, "r6tn2wqd", None, &now)?;
+        s.create_schedule(Some(&ws), "r6tn2wqd", None, &now)
+    });
+    let here = task_place_sized(cx, spot, win(1280., 2400.));
+    let cx = &mut here.cx(cx);
+    open_settings_here(cx, &here, &ws);
+    let cases: [(&str, &str, [&str; 2], Saved); 3] = [
+        (
+            "ws-rules",
+            "ai-rule-fold",
+            ["ai-rule-name", "ai-rule-body"],
+            |s, ws| {
+                let r = s.ai_rules(Some(ws)).unwrap().remove(0);
+                [r.name, r.body]
+            },
+        ),
+        (
+            "ws-routines",
+            "routine-fold",
+            ["routine-name", "routine-prompt"],
+            |s, ws| {
+                let r = s.routines(Some(ws)).unwrap().remove(0);
+                [r.name, r.prompt]
+            },
+        ),
+        (
+            "ws-schedules",
+            "schedule-fold",
+            ["schedule-title", "schedule-ai"],
+            |s, ws| {
+                let r = s.schedules(Some(ws)).unwrap().remove(0);
+                [r.title, r.ai]
+            },
+        ),
+    ];
+    for (open, fold, fields, saved) in cases {
+        for (n, by_button) in [(0, true), (1, true), (0, false), (1, false)] {
+            let field = fields[n];
+            let text = format!("h4vz9kbc{by_button}");
+            click_task_here(cx, &here, open);
+            if !found_in(cx, &here, field) {
+                click_task_here(cx, &here, (fold, 0usize));
+            }
+            type_here(cx, &here, field, &text);
+            close_the_top_dialog_here(cx, &here, by_button);
+            assert!(!found_in(cx, &here, field), "{spot:?} {field}");
+            assert!(found_in(cx, &here, open), "{spot:?} {field}");
+            let now = store(&mut elsewhere, |s| saved(s, &ws));
+            assert_eq!(now[n], text, "{spot:?} {field}");
+        }
+    }
+}
+every_task_place!(
+    every_task_place_saves_the_text_of_a_dialog_closed_with_the_mouse,
+    a_dialog_closed_with_the_mouse_saves_the_typed_text_here
+);
+
+fn a_typed_date_and_estimate_are_kept_by_the_buttons_beside_them_here(
+    cx: &mut TestAppContext,
+    spot: TaskSpot,
+) {
+    let mut elsewhere = cx.clone();
+    let id = write_store(cx, |s| {
+        let draft = malakt_core::TaskDraft {
+            title: "r6tn2wqd".into(),
+            due: Some("2027-01-05 21:00".into()),
+            ..Default::default()
+        };
+        Ok(s.create_task(None, &draft)?.id)
+    });
+    let here = task_place_sized(cx, spot, win(1280., 2400.));
+    let cx = &mut here.cx(cx);
+    click_task_here(cx, &here, ("title", 0usize));
+    let mut saved = || store(&mut elsewhere, |s| s.task(&id).unwrap());
+
+    click_task_here(cx, &here, "due-value");
+    type_here(cx, &here, "pick-date-input", "2027/2/3");
+    click_task_here(cx, &here, ("time-chip", 0usize));
+    assert_eq!(saved().due.as_deref(), Some("2027-02-03 09:00"), "{spot:?}");
+    type_here(cx, &here, "pick-time-input", "17時");
+    click_task_here(cx, &here, ("date-chip", 1usize));
+    let tomorrow = malakt_core::view::add_days(&malakt_core::view::today(), 1);
+    assert_eq!(saved().due, Some(format!("{tomorrow} 17:00")), "{spot:?}");
+    press(cx, here.window, "escape");
+
+    click_task_here(cx, &here, "estimate-value");
+    type_here(cx, &here, "estimate-input", "3時間");
+    click_task_here(cx, &here, "estimate-hours-plus");
+    assert_eq!(
+        saved().estimate,
+        malakt_core::estimate::parse("4時間"),
+        "{spot:?}"
+    );
+}
+every_task_place!(
+    every_task_place_keeps_a_typed_date_and_estimate_beside_the_buttons,
+    a_typed_date_and_estimate_are_kept_by_the_buttons_beside_them_here
+);
+
+#[gpui_kit::test]
+fn the_button_of_the_bulk_due_dialog_uses_the_typed_date(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    quick_add(cx, window, "r6tn2wqd");
+    quick_add(cx, window, "h4vz9kbc");
+    click(cx, window, "nav-all");
+    click(cx, window, "select-all");
+    click(cx, window, "bulk-due");
+    click(cx, window, "pick-date-input");
+    input(cx, window, "2027/2/3 17時");
+    click(cx, window, "bulk-due-submit");
+    cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
+    for task in all_tasks(cx) {
+        assert_eq!(task.due.as_deref(), Some("2027-02-03 17:00"));
+    }
+}
+
+fn typed_texts_stay_over_the_app_lock_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    use malakt_mahoz::state::CustomizeSection;
+    let mut elsewhere = cx.clone();
+    let (id, person) = write_store(cx, |s| {
+        malakt_core::lock::enable(s)?;
+        Ok((
+            s.add_task_in(None, "r6tn2wqd")?.id,
+            s.create_person("r6tn2wqd", false)?.id,
+        ))
+    });
+    let here = task_place_sized(cx, spot, win(1280., 1600.));
+    let cx = &mut here.cx(cx);
+    ui(cx, here.window, |window, _| window.activate_window());
+    let lock_and_unlock = |cx: &mut TestAppContext| {
+        cx.update(db::lock_now);
+        ui(cx, here.window, |_, _| {});
+        cx.update(db::unlock);
+        ui(cx, here.window, |_, _| {});
+    };
+    click_task_here(cx, &here, ("title", 0usize));
+    click_task_here(cx, &here, "detail-title");
+    press(cx, here.window, "secondary-a");
+    input(cx, here.window, "h4vz9kbc");
+    lock_and_unlock(cx);
+    click_task_here(cx, &here, "title-input");
+    press(cx, here.window, "enter");
+    let title = store(&mut elsewhere, |s| s.task(&id).unwrap().title);
+    assert_eq!(title, "h4vz9kbc", "{spot:?}");
+
+    ui(cx, here.window, |window, cx| {
+        here.root.update(cx, |v, cx| {
+            v.open_appearance(window, cx);
+            v.show_appearance_section(CustomizeSection::People, window, cx);
+            v.rename_person(person.clone(), window, cx)
+        })
+    });
+    ui(cx, here.window, |_, _| {});
+    input(cx, here.window, "p7ycm3xs");
+    lock_and_unlock(cx);
+    let people = store(&mut elsewhere, |s| s.people().unwrap());
+    let person = people.into_iter().find(|p| p.id == person).unwrap();
+    assert_eq!(person.name, "p7ycm3xs", "{spot:?}");
+}
+every_task_place!(
+    every_task_place_keeps_typed_texts_over_the_app_lock,
+    typed_texts_stay_over_the_app_lock_here
+);
+
+#[gpui_kit::test]
+fn a_text_typed_before_a_window_or_the_app_closes_is_saved(cx: &mut TestAppContext) {
+    type Close = fn(&mut TestAppContext, AnyWindowHandle);
+    let ways: [Close; 4] = [
+        |cx, window| assert!(os_close(cx, window)),
+        |cx, window| {
+            let at = header_spot(cx, window);
+            close_from_the_window_menu(cx, window, at)
+        },
+        |cx, window| {
+            let at = header_spot(cx, window);
+            quit_from_the_window_menu(cx, window, at)
+        },
+        |cx, _| cx.update(|cx| cx.shutdown()),
+    ];
+    for (n, close) in ways.into_iter().enumerate() {
+        let cx = &mut cx.new_app();
+        start(cx);
+        cx.update(malakt_mahoz::quit_when_main_closes);
+        let id = write_store(cx, |s| Ok(s.add_task_in(None, "r6tn2wqd")?.id));
+        cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+        let (window, view) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+        cx.run_until_parked();
+        ui(cx, window, |window, cx| {
+            view.update(cx, |v, cx| v.open_panel(&id, window, cx))
+        });
+        ui(cx, window, |window, cx| {
+            view.update(cx, |v, cx| {
+                v.start_editing(malakt_mahoz::state::Editing::Description, window, cx)
+            })
+        });
+        input(cx, window, "吾輩は猫である");
+        close(cx, window);
+        cx.run_until_parked();
+        let saved = store(cx, |s| s.task(&id).unwrap().description);
+        assert_eq!(saved, "吾輩は猫である", "{n}");
+    }
 }

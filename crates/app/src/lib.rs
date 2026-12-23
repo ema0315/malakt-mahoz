@@ -274,6 +274,11 @@ pub fn init_with(store: malakt_core::Store, ai: AiConfig, cx: &mut App) {
     mcp_http::init(cx);
     remote::init(cx);
     autostart::init(cx);
+    cx.on_app_quit(|cx| {
+        keep_typed_everywhere(cx);
+        async {}
+    })
+    .detach();
     now_playing::init(cx);
     pomodoro::init(cx);
     timer::init(cx);
@@ -335,10 +340,11 @@ pub fn init_with(store: malakt_core::Store, ai: AiConfig, cx: &mut App) {
         }
     });
     cx.on_action(|_: &Quit, cx| {
-        if ask_parent_to_quit(cx) {
-            return;
-        }
-        quit_app(cx)
+        cx.defer(|cx| {
+            if !ask_parent_to_quit(cx) {
+                quit_app(cx)
+            }
+        })
     });
     cx.on_action(|_: &LockNow, cx| lock_now_or_settings(cx));
     cx.on_action(|_: &shell_keys::ShowDownloads, cx| show_downloads(cx));
@@ -564,6 +570,7 @@ fn ask_parent_to_quit(cx: &mut App) -> bool {
     if !ipc::is_child(cx) {
         return false;
     }
+    keep_typed_everywhere(cx);
     if !ipc::tell_parent(serde_json::json!({ "quit": true }), cx) {
         cx.quit();
     }
@@ -574,8 +581,25 @@ pub(crate) fn close_window(window: &mut Window, cx: &mut App) {
     if close_all_when_locked(cx) {
         return;
     }
+    keep_typed(window, cx);
     browser::window_closing(window, cx);
     window.remove_window();
+}
+
+pub fn keep_typed(window: &mut Window, cx: &mut App) {
+    let main = window
+        .root::<gpui_kit::base::Root>()
+        .flatten()
+        .and_then(|root| root.read(cx).view().clone().downcast::<MainView>().ok());
+    if let Some(main) = main {
+        main.update(cx, |main, cx| main.keep_typed(window, cx));
+    }
+}
+
+pub(crate) fn keep_typed_everywhere(cx: &mut App) {
+    for window in cx.windows() {
+        let _ = window.update(cx, |_, window, cx| keep_typed(window, cx));
+    }
 }
 
 pub(crate) fn close_all_when_locked(cx: &mut App) -> bool {
@@ -603,7 +627,13 @@ pub(crate) fn closing_ends_app(window: &Window, cx: &App) -> bool {
 
 pub(crate) fn guard_close(handle: AnyWindowHandle, cx: &mut App) {
     let guarded = handle.update(cx, |_, window, cx| {
-        window.on_window_should_close(cx, |_, cx| !close_all_when_locked(cx))
+        window.on_window_should_close(cx, |window, cx| {
+            let closes = !close_all_when_locked(cx);
+            if closes {
+                keep_typed(window, cx);
+            }
+            closes
+        })
     });
     if let Err(error) = guarded {
         eprintln!("ロック中に閉じたときの動きを、ウィンドウに付けられませんでした: {error}");

@@ -262,7 +262,7 @@ struct ArtifactPage: View {
 
     @ViewBuilder private var paper: some View {
         if let shown = page.shown {
-            let clear = !Look.solid && shown.text("html").contains(sheet)
+            let clear = !Look.solid && shown.text("html").contains(artifactBodyStyle)
             GeometryReader { room in
                 if #available(iOS 26.0, *) {
                     leaf(shown, clear, spare(EdgeInsets(top: 0, leading: 0, bottom: room.safeAreaInsets.bottom, trailing: 0)))
@@ -455,7 +455,7 @@ private final class LocalFiles: NSObject, WKURLSchemeHandler, WKNavigationDelega
     }
 }
 
-private let sheet = "body{margin:0;background:var(--bg);"
+private let artifactBodyStyle = "body{margin:0;background:var(--bg);"
 
 private struct Paper: UIViewRepresentable {
     let document: Record
@@ -465,7 +465,7 @@ private struct Paper: UIViewRepresentable {
     let fault: (String) -> Void
 
     private var shown: Record {
-        clear ? document.with(["html": document.text("html").replacingOccurrences(of: sheet, with: "body{margin:0;")]) : document
+        clear ? document.with(["html": document.text("html").replacingOccurrences(of: artifactBodyStyle, with: "body{margin:0;")]) : document
     }
 
     func makeCoordinator() -> LocalFiles { LocalFiles(shown) { text in DispatchQueue.main.async { fault(text) } } }
