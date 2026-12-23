@@ -431,6 +431,22 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         return bytes.prefix(3).map { Int($0) }
     }
 
+    private func inked(_ tag: String) -> Bool {
+        guard let view = button(tag) else { return false }
+        let at = view.convert(view.bounds, to: window)
+        let image = shot()
+        let wide = Int(at.width / 2)
+        let strip = CGRect(x: (at.midX - at.width / 4) * image.scale, y: at.midY * image.scale, width: at.width / 2 * image.scale, height: 1)
+        guard wide > 0, let part = image.cgImage?.cropping(to: strip) else { return false }
+        var bytes = [UInt8](repeating: 0, count: 4 * wide)
+        bytes.withUnsafeMutableBytes { raw in
+            let paper = CGContext(data: raw.baseAddress, width: wide, height: 1, bitsPerComponent: 8, bytesPerRow: 4 * wide, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            paper?.draw(part, in: CGRect(x: 0, y: 0, width: wide, height: 1))
+        }
+        let greens = (0..<wide).map { Int(bytes[4 * $0 + 1]) }
+        return (greens.max() ?? 0) - (greens.min() ?? 0) > 60
+    }
+
     private func glass() async throws {
         let part = onScreen(-500, 3000, 800)
         check(part.top == 440 && part.height == 920, "glass only around the screen")
@@ -579,6 +595,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("page", 90) { web.host == "a7k4bv.invalid" && web.title == "m5zx82" && !web.loading }
         await capture("browser")
         let top = views(window).first { $0.accessibilityIdentifier == "browser-reload" }.map { $0.convert($0.bounds, to: window).maxY } ?? 0
+        check(Look.foot == window.safeAreaInsets.bottom, "dock measured from the bottom of the screen")
         let paper = web.web.convert(web.web.bounds, to: window)
         if #available(iOS 26.0, *) {
             check(top > 0 && web.web.scrollView.contentInset.top >= top && web.web.scrollView.contentOffset.y <= -top, "page below the floating bars")
@@ -1104,6 +1121,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     private func dark() async throws {
         m.window.go(Place("list", space))
+        await wait("icons in front of the glass") { inked("fab") && inked("設定") }
         await wait("light glass on the open page") { colour(glassy).reduce(0, +) > 600 }
         await tap("配色")
         await tap("menu:ダーク")

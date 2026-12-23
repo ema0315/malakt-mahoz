@@ -34,7 +34,6 @@ struct App: View {
         Look.solid = solid
         let room = m.stage?.bounds.size ?? UIScreen.main.bounds.size
         (Look.wide, Look.tall) = (room.width, max(room.width, room.height))
-        Look.foot = m.stage?.safeAreaInsets.bottom ?? Look.foot
     }
 }
 
