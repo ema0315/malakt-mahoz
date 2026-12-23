@@ -178,7 +178,7 @@ private struct Fade: View {
 
 extension View {
     @ViewBuilder func bar<Bar: View>(_ edge: VerticalEdge, @ViewBuilder _ content: () -> Bar) -> some View {
-        if #available(iOS 26.0, *) { safeAreaBar(edge: edge, spacing: 0) { GlassEffectContainer(spacing: 0) { content() } } } else {
+        if #available(iOS 26.0, *) { safeAreaBar(edge: edge, spacing: 0) { content() } } else {
             safeAreaInset(edge: edge, spacing: 0) { content().background(Fade(top: edge == .top)) }
         }
     }

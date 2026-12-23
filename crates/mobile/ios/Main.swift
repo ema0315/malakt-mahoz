@@ -11,6 +11,15 @@ final class Launch: UIResponder, UIApplicationDelegate {
 
 final class Stage: UIHostingController<App> {
     override var preferredStatusBarStyle: UIStatusBarStyle { Look.ready ? (C.deep ? .lightContent : .darkContent) : .default }
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let foot = self.view.window?.safeAreaInsets.bottom, foot != Look.foot else { return }
+            Look.foot = foot
+            self.rootView.m.objectWillChange.send()
+        }
+    }
 }
 
 final class WorkScreen: UIWindow {
