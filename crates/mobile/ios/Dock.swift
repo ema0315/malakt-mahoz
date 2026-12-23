@@ -58,23 +58,22 @@ struct Dock: View {
 
     var body: some View {
         let _ = look
-        ZStack {
-            if shown {
-                HStack(spacing: 10) {
-                    stops.frame(height: Dock.height)
-                    if adds {
-                        let tip = window.place.kind == "bot" ? "bot を追加" : "新しいタスク"
-                        Icon("plus", size: rem(1.4), tint: C.primaryText).frame(width: Dock.height, height: Dock.height)
-                            .press("fab", label: tip, active: C.primaryPressed, corner: Dock.height / 2, hold: { m.layers.tip(tip, $0) }) { m.add(window) }
-                            .pane(Dock.height / 2, tint: C.primaryFill, inset: false)
-                            .transition(.scale(scale: 0.6).combined(with: .emerge))
-                    }
-                }
-                .animation(quint(0.2), value: adds)
-                .padding(.horizontal, 21).padding(.top, 8).padding(.bottom, 22 - max(10, Look.foot))
-                .transition(Look.still ? .opacity : .offset(y: 120))
+        HStack(spacing: 10) {
+            stops.frame(height: Dock.height)
+            if adds {
+                let tip = window.place.kind == "bot" ? "bot を追加" : "新しいタスク"
+                Icon("plus", size: rem(1.4), tint: C.primaryText).frame(width: Dock.height, height: Dock.height)
+                    .press("fab", label: tip, active: C.primaryPressed, corner: Dock.height / 2, hold: { m.layers.tip(tip, $0) }) { m.add(window) }
+                    .pane(Dock.height / 2, tint: C.primaryFill, inset: false)
+                    .transition(.scale(scale: 0.6).combined(with: .emerge))
             }
         }
+        .animation(quint(0.2), value: adds)
+        .padding(.horizontal, 21).padding(.top, 8)
+        .offset(y: shown ? 0 : 420)
+        .frame(height: shown ? Dock.height + 30 - max(10, Look.foot) : 0, alignment: .top)
+        .allowsHitTesting(shown)
+        .accessibilityHidden(!shown)
         .frame(maxWidth: .infinity)
         .animation(Look.still ? nil : quint(0.2), value: window.place.kind == "terminal")
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { type(true, $0) }

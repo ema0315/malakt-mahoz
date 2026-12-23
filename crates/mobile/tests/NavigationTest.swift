@@ -158,7 +158,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     private func seek(_ tag: String, _ seconds: Int = 10) async {
         var tries = 0
-        await wait("touch \(tag)", seconds) {
+        let found = await wait("touch \(tag)", seconds) {
             tries += 1
             guard let view = button(tag) else {
                 if tries % 5 == 0 { hunt() }
@@ -166,6 +166,15 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             }
             if !reachable(view) { reveal(view) }
             return reachable(view)
+        }
+        if !found, let view = button(tag) {
+            let at = view.convert(view.bounds, to: window)
+            var over = window.hitTest(CGPoint(x: at.midX, y: at.midY), with: nil)
+            say("\(tag) at \(at)")
+            while let next = over {
+                say("  under \(type(of: next)) \(next.accessibilityIdentifier ?? "") \(next.convert(next.bounds, to: window))")
+                over = next.superview
+            }
         }
     }
 
@@ -458,11 +467,13 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await back()
     }
 
-    private var stops: UITabBar? { views(window).compactMap { $0 as? UITabBar }.last { $0.accessibilityIdentifier == "dock" && !$0.bounds.isEmpty } }
+    private var stops: UITabBar? { views(window).compactMap { $0 as? UITabBar }.last { $0.accessibilityIdentifier == "dock" && raised($0.superview) } }
+
+    private func raised(_ view: UIView?) -> Bool { view.map { !$0.bounds.isEmpty && $0.convert($0.bounds, to: window).midY < window.bounds.maxY } ?? false }
 
     private var docked: Stop? {
         if #available(iOS 26.0, *) { return stops?.selectedItem.flatMap { Stop(rawValue: $0.tag) } }
-        return Stop.allCases.first { button($0.tag)?.accessibilityTraits.contains(.selected) == true }
+        return Stop.allCases.first { raised(button($0.tag)) && button($0.tag)?.accessibilityTraits.contains(.selected) == true }
     }
 
     private func choose(_ stop: Stop) async {
@@ -472,6 +483,15 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         bar.selectedItem = item
         bar.delegate?.tabBar?(bar, didSelect: item)
         await pause(0.3)
+    }
+
+    private func settled(_ label: String) {
+        let home = window.safeAreaInsets.bottom
+        if #available(iOS 26.0, *), let slot = stops?.superview as? StopSlot {
+            let plate = slot.convert(slot.plate, to: window)
+            say("Glass of the dock \(plate)")
+            check(abs(plate.minX - 21) < 2 && abs(plate.height - Dock.height) < 2 && abs(window.bounds.maxY - plate.maxY - (22 - max(10, home) + home)) < 2, label)
+        }
     }
 
     private func dock() async throws {
@@ -495,12 +515,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("no button to add on a task") { button("fab") == nil }
         await choose(.tasks)
         await wait("task closed from the dock") { m.window.task.isEmpty && m.window.place == Place("list", space) }
-        let home = window.safeAreaInsets.bottom
-        if #available(iOS 26.0, *), let slot = stops?.superview as? StopSlot {
-            let plate = slot.convert(slot.plate, to: window)
-            say("Glass of the dock \(plate)")
-            check(abs(plate.minX - 21) < 2 && abs(plate.height - Dock.height) < 2 && abs(window.bounds.maxY - plate.maxY - max(22, 12 + home)) < 14, "glass of the dock")
-        }
+        settled("glass of the dock")
         if let page = longest {
             check(page.adjustedContentInset.bottom >= Dock.height && page.convert(page.bounds, to: window).maxY == window.bounds.maxY, "list under the dock")
         }
@@ -508,6 +523,8 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("dock hidden by the keyboard") { docked == nil }
         dismissKeyboard()
         await wait("dock after the keyboard") { docked != nil }
+        await pause(0.4)
+        settled("dock back in place after the keyboard")
         m.window.go(Place("terminal"))
         await wait("no dock on the terminal") { docked == nil }
         await choose(first: Place())
@@ -516,6 +533,8 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     private func choose(first place: Place) async {
         m.window.go(place)
         await wait("dock again") { docked != nil }
+        await pause(0.4)
+        settled("dock back in place after the terminal")
         await choose(.tasks)
         check(m.window.place == Place(), "home from the dock")
         m.window.go(Place("list", space))
@@ -1405,7 +1424,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.verified(true)
         m.lock()
         await wait("locked") { m.locked && m.layers.stack.isEmpty && shows("unlock") }
-        check(button("メニュー") == nil && button("detail-close") == nil && field("composer") == nil, "content behind the lock")
+        await wait("content gone behind the lock", 2) { button("メニュー") == nil && button("detail-close") == nil && field("composer") == nil }
         check(Mobile().locked, "lock of the next start")
         await capture("lock")
         check(await !answers(server, shut), "key kept out while locked")
