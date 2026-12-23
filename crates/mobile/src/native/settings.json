@@ -33,9 +33,7 @@
   ]},
   {"id": "General", "name": "一般", "icon": "settings", "sections": [
     {"id": "Startup", "name": "スタートアップ", "icon": "power", "rows": [
-      {"id": "Autostart", "name": "ログインしたときに起動", "look": "restore", "words": "スタートアップ 自動起動 起動 ログイン", "phone": "前のタブを開く"},
-      {"id": "Background", "name": "バックグラウンドで実行", "look": "background"},
-      {"id": "Resident", "name": "常駐", "look": "resident", "nested": true}
+      {"id": "Autostart", "name": "ログインしたときに起動", "look": "switch", "phoneHidden": true}
     ]},
     {"id": "Update", "name": "アップデート", "icon": "refresh-cw", "rows": [
       {"id": "AutoUpdate", "name": "自動アップデート", "look": "update", "words": "更新 バージョン アップデート", "note": "ウィンドウを閉じたときに新しい版にする", "phone": "新しい版の確認", "phoneNote": ""}
@@ -137,8 +135,7 @@
       {"id": "AlertTimed", "name": "時刻つきの期限", "look": "chips", "words": "期限 通知 リマインダー 分前 時間前"},
       {"id": "AlertDate", "name": "日付だけの期限", "look": "chips", "words": "期限 通知 リマインダー 当日 前日"},
       {"id": "AlertHour", "name": "日付だけの期限の時刻", "look": "chips", "words": "期限 通知 時刻"},
-      {"id": "Reminders", "name": "期限の通知を予約", "look": "alerts", "words": "リマインダー 期限 通知"},
-      {"id": "BootAlerts", "name": "再起動後の通知", "look": "boot_alerts", "nested": true}
+      {"id": "Reminders", "name": "期限の通知を予約", "look": "alerts", "words": "リマインダー 期限 通知"}
     ]},
     {"id": "DoneNotices", "name": "ほかの人の完了", "icon": "check-check", "rows": [
       {"id": "DoneOn", "name": "完了を知らせる", "look": "switch", "words": "完了 通知 担当者 完了チケット"},

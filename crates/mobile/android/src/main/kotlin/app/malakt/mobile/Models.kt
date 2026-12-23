@@ -130,19 +130,26 @@ fun Mobile.modelName(config: Connection, model: String): String {
     }
 }
 
+private fun Mobile.lists(row: JSONObject, config: Connection) = when (row.text("kind")) {
+    "plan" -> runCatching { connections.plan(profile) }.getOrNull() != null
+    "api" -> config.token.isNotEmpty()
+    "local", "custom" -> config.endpoint.startsWith("https://")
+    else -> ready(row, config)
+}
+
+fun Mobile.lists(config: Connection): Boolean {
+    if (mind(config) != null) return true
+    val id = config.selection(services())
+    return services().firstOrNull { it.text("id") == id }?.let { lists(it, config) } == true
+}
+
 fun Mobile.listModels(config: Connection, again: Boolean = false) {
     if (mind(config) != null) return askMind(config.endpoint.removePrefix(ON_PC), "models" to true, "again" to again)
     val id = config.selection(services())
     val row = services().firstOrNull { it.text("id") == id } ?: return
-    val open = when (row.text("kind")) {
-        "plan" -> runCatching { connections.plan(profile) }.getOrNull() != null
-        "api" -> config.token.isNotEmpty()
-        "local", "custom" -> config.endpoint.startsWith("https://")
-        else -> ready(row, config)
-    }
     val key = listKey(config)
     val list = lists.getOrPut(key) { Listed() }
-    if (!open || list.busy || (!again && (list.rows.isNotEmpty() || list.fault.isNotEmpty()))) return
+    if (!lists(row, config) || list.busy || (!again && (list.rows.isNotEmpty() || list.fault.isNotEmpty()))) return
     val target = profile
     list.busy = true
     list.fault = ""

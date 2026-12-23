@@ -50,8 +50,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             ("pcs", pcs), ("pc-bot", pcBot),
             ("settings", settings), ("look", look), ("fonts", fonts), ("access", access), ("sync", sync), ("calendar", calendar),
             ("calendars", calendars), ("keys", keys), ("tabs", tabs), ("pulls", pulls), ("listed", listed), ("dark", dark),
-            ("lock", lock), ("form", form), ("leaving", leaving), ("bare", bare), ("jobs", jobs), ("profiles", profiles), ("accounts", accounts), ("tools", tools), ("tickets", tickets), ("background", background),
-            ("home-icon", homeIcon),
+            ("lock", lock), ("form", form), ("leaving", leaving), ("bare", bare), ("jobs", jobs), ("profiles", profiles), ("accounts", accounts), ("tools", tools), ("tickets", tickets), ("home-icon", homeIcon), ("answers", answers),
         ]
     }
 
@@ -407,8 +406,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.window.go(Place("timer"))
         m.back()
         await wait("page before") { m.window.place == Place() }
-        m.headerMenu(.zero)
-        await tap("menu:進む")
+        m.shortcut("進む")
         await wait("page after") { m.window.place == Place("timer") }
         check(window.accessibilityPerformEscape() && m.window.place == Place(), "gesture of the screen reader to go back")
         check(m.window.browser.web.allowsBackForwardNavigationGestures, "swipes of the browser")
@@ -738,29 +736,9 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         check(shell.panes.map { ($0 as? Console)?.input } == ["", "k92cvb"], "input of each pane")
         await capture("terminal")
         shell.close(1)
-        let hash = try await program("menu", "v5ft4z")
-        await enter("terminal-input", "tui v5ft4z", done: true)
-        await wait("menu drawn by the local program") { shell.console.program?.sheet.text() == "k7" }
-        guard let live = shell.console.program else { throw Failure("interactive terminal") }
-        check(live.sheet.cursor == nil && live.sheet.inputAt?.x == 0 && live.sheet.cursorWidth == 1, "composition anchor without a cursor")
-        let room = live.grid
-        await tap("メニュー")
-        await wait("menu over the program") { m.window.menu }
-        await pause(0.4)
-        await tap("メニュー")
-        await wait("closed menu over the program") { !m.window.menu }
-        await wait("size of the running program") { live.grid == room }
-        say("Program \(room) \(live.grid)")
-        await tap("key:down")
-        await wait("repainted menu") { live.sheet.text() == "n4" }
-        await capture("tui")
-        await tap("key:enter")
-        await wait("chosen item") { !shell.pane.busy && shell.console.parts.last?.text == "x8" }
-        await enter("terminal-input", "tui v5ft4z", done: true)
-        await wait("menu running again") { shell.console.program?.sheet.text() == "k7" }
-        await tap("terminal-stop")
-        await wait("stopped waiting for input") { shell.console.program == nil && !shell.pane.busy }
-        _ = try await m.send(native("program", ["command": "remove", "name": "v5ft4z", "path": hash]))
+        await tap("terminal-menu")
+        await tap("menu:画面を消す")
+        await wait("cleared terminal") { shell.console.parts.isEmpty && button("terminal-menu") == nil }
     }
 
     private func browser() async throws {
@@ -921,9 +899,6 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         let chat = talk.id
         talk.choose(["model": "xn3v7k"])
         check(m.ownChoices().map(bot)["model"] == "xn3v7k", "model for the jobs of the bot")
-        let worker = Mobile(worker: true)
-        try await worker.loadJobs()
-        check(worker.ownChoices().map(bot)["model"] == "xn3v7k", "model for the work in the background")
         await tap("新しいチャット")
         if !(await wait("another chat") { talk.form != nil && talk.history.isEmpty }) {
             say("Chat \(talk.id) after \(chat), running \(talk.running), kept \(m.talk(bot) === talk), history \(talk.history.count), fault \(talk.fault)")
@@ -942,13 +917,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("words to select") { selectable() > shown }
         await capture("select")
         await rest()
-        m.window.go(Place("terminal"))
-        await enter("terminal-input", "help", done: true)
-        await wait("words of the terminal") { !m.window.terminal.pane.busy && !m.window.terminal.console.output.isEmpty }
-        await tap("terminal-menu")
-        await tap("menu:チャットに引用")
-        await tap("menu:5bep7f")
-        await wait("quoted in the chat that opens") { talk.id == other && typed("message")?.contains("引用（ターミナル）") == true }
+        m.window.go(Place("bot", bot))
         await tap("service")
         let groups = Dictionary(grouping: m.services()) { $0.text("group") }
         guard let group = groups.first(where: { entry in !entry.key.isEmpty && !entry.value.contains { m.called($0).contains(entry.key) } }) else { throw Failure("group") }
@@ -1259,32 +1228,90 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     private func checks() async throws {
         m.window.go(Place("bot", m.base.text("mainBotId")))
         m.check()
-        await wait("failed check") { !m.checking && !BackgroundWork.fault(key, "watch").isEmpty }
+        await wait("failed check") { !m.checking && !Checks.fault(key, "watch").isEmpty }
         await tap("checked-why")
         await capture("checked")
         await tap("check-close")
-        await wait("closed reason") { BackgroundWork.fault(key, "watch").isEmpty && button("check-again") == nil }
+        await wait("closed reason") { Checks.fault(key, "watch").isEmpty && button("check-again") == nil }
     }
 
     private func incoming() async throws {
         let rule = try await act("make", ["kind": "catch", "workspace": nil]).selfID
         try await put("catch", rule, "name", "p2syj7")
-        try await put("catch", rule, "app", "q7xk2mvp")
+        try await put("catch", rule, "app", "q7xk2mvp.example")
         try await put("catch", rule, "enabled", true)
-        try await put("settings", "", "AiCatchOs", "true")
-        try await m.load()
+        let said = "notice:{\"title\":\"\(first)\",\"body\":\"\(second)\"}"
+        m.hear("q7xk2mvp.example", said)
+        await rest()
+        check(try await m.read(screen("caught")).rows("rows").isEmpty, "notice while the setting is off")
         m.settings("AiCatch")
-        await tap("catch-paste")
-        await enter("notice-app", "q7xk2mvp")
-        await enter("notice-title", first)
-        await enter("notice-body", second)
-        await tap("notice-capture")
+        await tap("switch:AiCatchBrowser")
+        await wait("setting for notices of pages") { m.base.obj("jobs").text("notices").contains("const ON = true;") }
+        check(button("switch:AiCatchOs") == nil, "notices of other apps")
+        m.hear("q7xk2mvp.example", said)
         await wait("caught notice") { (try? await m.read(screen("caught")).rows("rows").first?.text("title")) == first }
         guard let caught = try await m.read(screen("caught")).rows("rows").first?.selfID else { throw Failure("caught") }
         await tap("caught:" + caught)
         let draft = Talk.draftKey(m.base.text("mainBotId"), "")
         await wait("answer to the notice") { m.window.place.kind == "bot" && m.drafts[draft].contains(first) }
         m.drafts[draft] = ""
+    }
+
+    private func controls() -> [TouchView] {
+        views(window).compactMap { $0 as? TouchView }.filter { $0.enabled && !$0.accessibilityTraits.contains(.selected) && !($0.accessibilityIdentifier ?? "").isEmpty }
+    }
+
+    private func sort(_ tag: String) -> String {
+        tag.lowercased().replacingOccurrences(of: "[0-9a-hjkmnp-tv-z]{26}|[0-9a-f-]{36}|[0-9]+", with: "#", options: .regularExpression)
+    }
+
+    private func sight() async -> [String] {
+        let all = views(window)
+        let marks = all.compactMap { $0 as? TouchView }.map { "\($0.accessibilityIdentifier ?? "")|\($0.enabled)|\($0.accessibilityTraits.contains(.selected))|\(Int($0.bounds.width))" }
+        let words = all.compactMap { ($0 as? UITextField)?.text ?? ($0 as? UITextView)?.text }
+        let kept = (try? await m.read(screen("settings", ["q": ""])))?.rows("pages").map { "\($0.rows("sections"))" } ?? []
+        let state = ["\(m.layers.stack.count)", "\(m.layers.notice != nil)", "\(m.window.place)", "\(m.window.menu)", "\(window.rootViewController?.presentedViewController != nil)", "\(all.contains { $0.isFirstResponder })"]
+        return marks + words + kept + state
+    }
+
+    private func answers() async throws {
+        let leaving: Set<String> = ["lock-now", "lock:on"]
+        var known: Set<String> = []
+        for page in try await m.read(screen("settings", ["q": ""])).rows("pages") {
+            for section in page.rows("sections") {
+                await rest()
+                let below = Set(controls().compactMap(\.accessibilityIdentifier))
+                m.settings(section.selfID)
+                await pause(0.8)
+                let here = controls().compactMap(\.accessibilityIdentifier).filter { !$0.hasPrefix("page-nav:") && !below.contains($0) && !leaving.contains($0) }
+                for tag in here where known.insert(sort(tag)).inserted {
+                    if m.layers.stack.count != 1 {
+                        await rest()
+                        m.settings(section.selfID)
+                        await pause(0.6)
+                    }
+                    m.layers.hush()
+                    guard let view = controls().last(where: { $0.accessibilityIdentifier == tag }) else { continue }
+                    let before = await sight()
+                    view.fire()
+                    var changed = false
+                    for _ in 0..<20 where !changed {
+                        try? await Task.sleep(nanoseconds: 100_000_000)
+                        changed = await sight() != before
+                    }
+                    check(changed, "answer of \(tag) in \(section.selfID)")
+                    if let shown = window.rootViewController?.presentedViewController {
+                        shown.dismiss(animated: false)
+                        await pause(0.3)
+                    }
+                }
+            }
+        }
+        check(known.count > 60, "settings to press, \(known.count)")
+        await rest()
+        m.stats("all")
+        await tap("stats-basis")
+        await wait("menu of the basis") { m.layers.stack.count == 2 }
     }
 
     private func settings() async throws {
@@ -1537,7 +1564,6 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     }
 
     private func tabs() async throws {
-        m.resume(true)
         m.window.terminal.console.input = "tasks"
         m.shortcut("新しいタブ")
         await enter("pane-search", "タイマー")
@@ -1581,7 +1607,6 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         while m.windows.count > 1 { m.closeWindow(m.active == 0 ? 1 : 0) }
         check(Mobile().windows.count == 1, "closed tabs")
         m.window.terminal.console.input = ""
-        m.resume(false)
     }
 
     private var glassy: CGPoint {
@@ -1734,24 +1759,18 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     }
 
     private func jobs() async throws {
-        let on = "background.\(key)"
-        let before = m.prefs.bool(forKey: on)
-        m.prefs.set(true, forKey: on)
-        BackgroundWork.record(key, "tick", true)
-        BackgroundWork.record(key, "watch", false, second)
         check(!m.base.obj("jobs").text("version").isEmpty, "version of the app")
         m.settings("Update")
-        await seek("releases")
+        await tap("switch:AutoUpdate")
+        await wait("automatic update") { m.base.obj("jobs").flag("refresh") }
         await capture("version")
         await rest()
-        m.settings("Startup")
-        await seek("switch:Background")
-        let runs = BackgroundWork.history(key)
-        check(runs.contains { $0.name == "定時・繰り返し" && $0.ok } && runs.contains { $0.name == "GitHub の通知" && !$0.ok }, "last run of each job")
-        await capture("jobs")
-        await rest()
-        m.prefs.set(before, forKey: on)
-        BackgroundWork.dismiss(key, "watch")
+        m.prefs.removeObject(forKey: "last.\(key).tick")
+        check(Checks.begin(key), "free profile")
+        check(await !m.pulse(), "one run at a time")
+        Checks.finish(key)
+        check(await m.pulse(), "work while the app is open")
+        check(m.prefs.double(forKey: "last.\(key).tick") > 0, "time of the work")
     }
 
     private func issue(_ held: Bool) async throws -> Record {
@@ -1869,15 +1888,6 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         check(rows.first { $0.selfID == task }?.rows("columns").contains { $0.text("value").contains("0/1") } == true, "column of the plugin")
         _ = try await m.send(native("plugin", ["command": "disable", "values": own]))
         try await broken()
-        let hash = try await program("pipe", "r7a5s4")
-        let piped = try await m.send(native("console", ["line": "tasks | grep 見当 | run r7a5s4 k92cvb"])).text("output")
-        check(piped.hasPrefix("k92cvb") && piped.contains(third), "piped program")
-        _ = try await m.send(native("program", ["command": "remove", "name": "r7a5s4", "path": hash]))
-        guard let shortcut = ShortcutCommand("shortcut 吾輩", "m8hq+v5&6d", key) else { throw Failure("shortcut") }
-        let asked = URLComponents(url: try shortcut.link(), resolvingAgainstBaseURL: false)?.queryItems ?? []
-        check(asked.first { $0.name == "text" }?.value == "m8hq+v5&6d", "text of the shortcut")
-        let reply = asked.first { $0.name == "x-success" }?.value.flatMap { URL(string: $0 + "?result=p2x9n4") }
-        check((try? reply.flatMap { shortcut.result($0) }?.get()) == "p2x9n4", "answer of the shortcut")
     }
 
     private func broken() async throws {
@@ -1919,9 +1929,9 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     private func tickets() async throws {
         let made = try await act("add_task", ["scope": space, "title": "どこで生れたか"]).selfID
         let secret = try await act("issue_ticket", ["id": made, "person": nil]).text("secret")
-        let seen = try await m.send(native("ticket", ["secret": secret]))
-        check(seen.text("title") == "どこで生れたか" && !seen.text("stamp").isEmpty, "read ticket")
-        _ = try await m.send(native("ticket", ["secret": secret, "expected": seen.text("stamp"), "body": second]))
+        let seen = try await m.send(native("console", ["line": "ticket \(secret)"])).text("output")
+        check(seen.contains("どこで生れたか"), "read ticket")
+        _ = try await m.send(native("console", ["line": "redeem \(secret) --message \(second)"]))
         check(await sheet(made).obj("status").selfID == "completed", "used ticket")
     }
 
@@ -1934,25 +1944,5 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("app-icon:star")
         await wait("icon on the home screen", 20) { UIApplication.shared.alternateIconName == "home_star_teal" }
         await pause(2)
-    }
-
-    private func background() async throws {
-        check(BackgroundWork.registered.count == 2, "registered work")
-        let tick = "last.\(key).tick"
-        let daily = "last.\(key).daily"
-        let on = "background.\(key)"
-        m.prefs.set(true, forKey: on)
-        m.prefs.removeObject(forKey: tick)
-        let before = m.prefs.double(forKey: daily)
-        await wait("short work") { await BackgroundWork.perform(localOnly: true) }
-        check(m.prefs.double(forKey: tick) > 0 && m.prefs.double(forKey: daily) == before, "short work runs the ticks only")
-        m.prefs.removeObject(forKey: tick)
-        await wait("long work") { await BackgroundWork.perform() }
-        check(BackgroundWork.history(key).contains { $0.name == "定時・繰り返し" && $0.ok }, "record of the work")
-        await wait("idle work") { BackgroundWork.begin(key) }
-        check(await !BackgroundWork.perform(manual: true), "one work at a time")
-        BackgroundWork.finish(key)
-        m.prefs.set(false, forKey: on)
-        check(!BackgroundWork.allowed(key), "work turned off")
     }
 }

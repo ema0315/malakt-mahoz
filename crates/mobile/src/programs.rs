@@ -8,10 +8,7 @@ use std::{
     path::Path,
 };
 use wasmi::{Config, Engine, Linker, Module, StoreLimits, StoreLimitsBuilder};
-use wasmi_wasi::{
-    wasi_common::pipe::{ReadPipe, WritePipe},
-    WasiCtx, WasiCtxBuilder,
-};
+use wasmi_wasi::WasiCtx;
 
 const SIZE: u64 = 12 * 1024 * 1024;
 
@@ -48,29 +45,6 @@ pub(crate) fn limits() -> StoreLimits {
         .tables(2)
         .table_elements(65536)
         .build()
-}
-
-fn execute(module: &Module, args: &[String], input: &str) -> Result<String> {
-    let output = WritePipe::new(Vec::new());
-    let wasi = WasiCtxBuilder::new()
-        .args(args)?
-        .stdin(Box::new(ReadPipe::from(input)))
-        .stdout(Box::new(output.clone()))
-        .stderr(Box::new(output.clone()))
-        .build();
-    let ended = invoke(module, wasi);
-    let printed = output
-        .try_into_inner()
-        .ok()
-        .context("出力を読み取れません")?;
-    let mut text = String::from_utf8_lossy(&printed).into_owned();
-    match ended {
-        Ok(0) => {}
-        Ok(code) => text.push_str(&format!("\n終了コード {code}")),
-        Err(e) if text.is_empty() => return Err(e),
-        Err(e) => text.push_str(&format!("\n{e}")),
-    }
-    Ok(text)
 }
 
 pub(crate) fn invoke(module: &Module, wasi: WasiCtx) -> Result<i32> {
@@ -186,24 +160,4 @@ pub(crate) fn manage(s: &Store, command: &str, name: &str, path: &str) -> Result
 
 fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
-}
-
-pub(crate) fn load(s: &Store, command: &str, input: &str) -> Result<(Vec<String>, Vec<u8>)> {
-    ensure!(command.len() <= 16384, "コマンドが長すぎます");
-    let args = shlex::split(command).context("引用符を閉じてください")?;
-    let name = args
-        .first()
-        .filter(|name| valid(name))
-        .context("run のあとにコマンド名を入力してください")?;
-    ensure!(input.len() <= 2_000_000, "入力は 2 MB までです");
-    let bytes = read(&directory(s)?.join(format!("{name}.wasm")))
-        .context("外部コマンドを追加してください")?;
-    Ok((args, bytes))
-}
-
-pub(crate) fn run(s: &Store, command: &str, input: &str) -> Result<String> {
-    let (args, bytes) = load(s, command, input)?;
-    let engine = engine();
-    let module = Module::new(&engine, &bytes)?;
-    execute(&module, &args, input)
 }

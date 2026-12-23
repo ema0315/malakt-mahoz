@@ -159,14 +159,14 @@ private fun PluginRow(m: Mobile, catalog: JSONObject, row: JSONObject, busy: Boo
             }
             Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.XS, tip = "$name の操作", tag = "plugin-menu:$id", place = { at ->
                 m.layers.menu(at, buildList {
-                    for (command in row.rows("commands")) add(Choice(command.text("name"), lineIcon(command)) {
+                    for (command in row.rows("commands").filter { it.text("export") == "command" && it.text("on") == "workspace" }) add(Choice(command.text("name"), lineIcon(command)) {
                         m.layers.dialog(command.text("name")) { layer -> PluginRun(m, layer, catalog, row, command) }
                     })
                     add(Choice("詳細", "info") {
                         m.layers.dialog("$name ${row.text("version")}") { Stack(Modifier.fillMaxWidth().testTag("plugin-about"), s(4)) { PluginAbout(row) } }
                     })
                     if (id == "bundled") return@buildList
-                    if (isNotEmpty()) add(Choice(kind = "line"))
+                    add(Choice(kind = "line"))
                     add(Choice("削除", "trash", danger = true) {
                         m.layers.confirm("プラグインを削除", "「$name」と設定を削除します。元に戻せません。", "削除する") { change("remove") }
                     })
@@ -271,20 +271,16 @@ private fun PluginSettings(m: Mobile, plugin: JSONObject, save: suspend (JSONObj
 private fun PluginRun(m: Mobile, layer: Layer, catalog: JSONObject, plugin: JSONObject, command: JSONObject) {
     val scope = rememberCoroutineScope()
     var target by remember { mutableStateOf("") }
-    var args by remember { mutableStateOf("") }
     var output by remember { mutableStateOf("") }
     var fault by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    val space = command.text("on") == "workspace"
-    val tool = command.text("export") == "tool"
-    val rows = catalog.rows(command.text("on"))
+    val rows = catalog.rows("workspace")
     Stack(Modifier.fillMaxWidth(), s(3)) {
         PluginLines(plugin, false)
         Select(
             rows.firstOrNull { it.text("id") == target }?.text("name") ?: "未選択", Modifier.fillMaxWidth(), "plugin-target",
-            if (space) "ワークスペース" else "タスク", if (space) "folder" else "list-todo",
+            "ワークスペース", "folder",
         ) { at -> m.layers.menu(at, rows.map { row -> Choice(row.text("name"), checked = row.text("id") == target) { target = row.text("id") } }) }
-        if (tool) Entry(args, { args = it }, Modifier.fillMaxWidth(), command.text("input"), "引数", "plugin-args", mono = true, lines = 3)
         if (output.isNotEmpty()) {
             val scroll = rememberScrollState()
             Box(Modifier.fillMaxWidth().heightIn(max = 220.dp).clip(RoundedCornerShape(Round.md)).background(C.muted).fadingBar(scroll).verticalScroll(scroll).padding(s(2))) {
@@ -294,13 +290,13 @@ private fun PluginRun(m: Mobile, layer: Layer, catalog: JSONObject, plugin: JSON
         if (fault.isNotEmpty()) Txt(fault, Modifier.testTag("fault"), color = C.danger)
         Foot {
             if (output.isNotEmpty()) Btn("コピー", "copy", fill = Fill.Ghost, tag = "plugin-copy") { m.copy(output, "コピーしました") }
-            Btn("今回だけ実行", "play", fill = Fill.Primary, tag = "plugin-run", enabled = target.isNotEmpty() || tool && args.isNotBlank(), busy = busy) {
+            Btn("実行", "play", fill = Fill.Primary, tag = "plugin-run", enabled = target.isNotEmpty(), busy = busy) {
                 busy = true
                 fault = ""
                 output = ""
                 scope.launch {
                     try {
-                        val values = json("id" to plugin.text("id"), "command" to command.text("id"), "export" to command.text("export"), "target" to target, "args" to args)
+                        val values = json("id" to plugin.text("id"), "command" to command.text("id"), "export" to command.text("export"), "target" to target)
                         output = m.send(native("plugin", "command" to "run", "values" to values)).text("output")
                         if (output.isEmpty()) m.say("実行しました")
                         m.load()

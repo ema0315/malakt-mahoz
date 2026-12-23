@@ -22,11 +22,12 @@ pub(super) fn row(id: &str) -> Option<Whose> {
     Some(match id {
         "Themes" | "Layouts" | "Scene" | "Clear" | "Blur" | "Font" | "MonoFont" | "Accent"
         | "Light" | "Dark" | "TextZoom" | "Density" | "Feel" | "Cards" | "Float"
-        | "AppNameShown" | "AppName" | "AppIcon" | "Autostart" | "AutoUpdate" | "NewWindow"
-        | "Pomodoro" | "Timer" | "Download0" | "Download1" | "Download2" | "BrowserData"
-        | "Import" | "Reminders" | "BootAlerts" | "Calendar" | "RemindersApp" | "LockOn"
-        | "AutoLock" | "LockNow" | "LockedNotices" | "Keys" | "Background" | "Resident"
-        | "AiService" | "AiModel" | "AiEffort" | "Devices" | "Pcs" => Whose::Phone,
+        | "AppNameShown" | "AppName" | "AppIcon" | "AutoUpdate" | "NewWindow" | "Pomodoro"
+        | "Timer" | "Download0" | "Download1" | "Download2" | "BrowserData" | "Import"
+        | "Reminders" | "Calendar" | "RemindersApp" | "LockOn" | "AutoLock" | "LockNow"
+        | "LockedNotices" | "Keys" | "AiService" | "AiModel" | "AiEffort" | "Devices" | "Pcs" => {
+            Whose::Phone
+        }
         "Export" | "TaskStatus" | "TaskPriority" | "TaskAssignee" | "TaskDue" | "TaskWorkspace"
         | "TaskRemember" | "TaskAllDone" | "DueFormat" | "TimeBasis" | "StatsPeriod"
         | "StatsWeek" | "WorkspaceFirst" | "WorkspaceAiIcon" | "WorkspaceSettings" | "AiBots"

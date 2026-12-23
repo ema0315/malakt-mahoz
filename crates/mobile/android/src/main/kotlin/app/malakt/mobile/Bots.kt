@@ -265,7 +265,7 @@ private fun Mind(m: Mobile, talk: Talk, kept: String, agent: JSONObject?) {
             if (rows.isNotEmpty()) Plain(rows.firstOrNull { it.first == served.effort }?.second ?: "標準", tag = "bot-effort", tip = "考える深さ", more = true) { at ->
                 m.layers.menu(at, rows.map { (id, label) -> Choice(label, checked = id == served.effort) { seat.effort(id) } })
             }
-            if (agentic || m.mirrored) Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.S, tip = "モデル一覧を更新", tag = "bot-models", busy = list?.busy == true) { m.listModels(served.own, true) }
+            if (agentic || m.mirrored) Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.S, tip = "モデル一覧を更新", tag = "bot-models", enabled = m.lists(served.own), busy = list?.busy == true) { m.listModels(served.own, true) }
         }
         if ((agentic || m.mirrored) && !list?.fault.isNullOrEmpty()) Txt(list!!.fault, size = Size.XS, color = C.danger)
         if (agent != null) Box(Modifier.padding(top = s(1))) { AutoField(m, agent, "bot-agent") }

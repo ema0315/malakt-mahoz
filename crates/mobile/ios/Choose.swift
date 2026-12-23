@@ -247,7 +247,7 @@ extension Mobile {
     func movePhoto() {
         let target = profile
         let old = Folder.support.appendingPathComponent("wallpaper-\(target).jpg")
-        guard !worker, FileManager.default.fileExists(atPath: old.path) else { return }
+        guard FileManager.default.fileExists(atPath: old.path) else { return }
         run { [self] in
             let path = "scenes/\(UUID().uuidString)/wallpaper.jpg"
             let next = Folder.support.appendingPathComponent(path)
@@ -858,6 +858,7 @@ private struct ColorPicker: View {
     let change: (String) -> Void
     @State private var code: String
     @State private var paint: Paint
+    @State private var kept: String
     @Environment(\.look) private var look
 
     init(_ first: String, _ featured: [String], change: @escaping (String) -> Void) {
@@ -865,6 +866,7 @@ private struct ColorPicker: View {
         self.change = change
         _code = State(initialValue: String(first.prefix(7)))
         _paint = State(initialValue: Paint(String(first.prefix(7))))
+        _kept = State(initialValue: first.prefix(7).lowercased())
     }
 
     var body: some View {
@@ -882,7 +884,7 @@ private struct ColorPicker: View {
                 HStack(spacing: s(2)) {
                     Color.clear.frame(width: s(6), height: s(6)).panel(paint.color, C.border, Round.md, inset: false)
                     Entry(code, hint: "#rrggbb", tip: "色のコード", tag: "color-code", small: true, mono: true, done: typed) { code = $0 }
-                    Btn(icon: "check", fill: .primary, size: .s, tip: "決定", tag: "color-done", run: typed)
+                    Btn(icon: "check", fill: .primary, size: .s, tip: "決定", tag: "color-done", enabled: fresh != nil, run: typed)
                 }
             }
         }
@@ -923,12 +925,16 @@ private struct ColorPicker: View {
     private func set(_ shade: String) {
         paint = Paint(shade)
         code = shade
+        kept = shade.lowercased()
         change(shade)
     }
 
-    private func typed() {
+    private var fresh: String? {
         let text = code.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard text.range(of: "^#?[0-9a-f]{6}$", options: .regularExpression) != nil else { return }
-        set(text.hasPrefix("#") ? text : "#\(text)")
+        guard text.range(of: "^#?[0-9a-f]{6}$", options: .regularExpression) != nil else { return nil }
+        let shade = text.hasPrefix("#") ? text : "#\(text)"
+        return shade == kept ? nil : shade
     }
+
+    private func typed() { if let fresh { set(fresh) } }
 }

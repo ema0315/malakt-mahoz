@@ -36,6 +36,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -110,7 +112,7 @@ private fun ColumnScope.SettingsFrame(m: Mobile, section: String, about: String,
                     val on = pages.getOrNull(page)?.text("id") == id
                     if (wide) NavLink(row.text("name"), row.text("icon"), on, modifier = Modifier.alpha(if (hit) 1f else .4f), tag = "page-nav:$id") { jump(id) }
                     else Box(
-                        Modifier.alpha(if (hit) 1f else .4f).size(u(36))
+                        Modifier.alpha(if (hit) 1f else .4f).size(u(36)).semantics { selected = on }
                             .press("page-nav:$id", row.text("name"), hit, if (on) C.accent else Color.Transparent, C.accent, Round.md) { jump(id) },
                         contentAlignment = Alignment.Center,
                     ) { Icon(row.text("icon"), size = u(14), tint = if (on) C.accentText else C.foreground) }
@@ -147,8 +149,7 @@ private fun Mobile.fits(row: JSONObject, served: Served, caught: Boolean): Boole
         in apple -> false
         else -> when (row.text("id")) {
             "AutoLock", "LockedNotices" -> lockEnabled
-            "BootAlerts" -> hasAlerts
-            "Resident" -> prefs.getBoolean("background.$profile", false)
+            "AiBrowserLinks", "AiSlackBrowser" -> mirrored
             else -> true
         }
     }
@@ -376,10 +377,6 @@ private fun Control(m: Mobile, seat: Seat, row: JSONObject, about: String, close
             }
         }
         "shortcuts" -> Plain("開く", "keyboard", tag = "open:$id") { m.keys() }
-        "restore" -> Held("resume.${m.profile}", row) { m.resume(it) }
-        "background" -> BackgroundSetting(m, row)
-        "resident" -> Resident(m, row)
-        "boot_alerts" -> Held("restart.${m.profile}", row) { m.prefs.edit().putBoolean("restart.${m.profile}", it).apply() }
         "alerts" -> AlertSetting(m, row)
         "update" -> UpdateSetting(m, row)
         "folder" -> FolderSetting(m)
@@ -466,61 +463,6 @@ private fun AreaSetting(m: Mobile, row: JSONObject) {
 }
 
 @Composable
-private fun Held(key: String, row: JSONObject, change: (Boolean) -> Unit) {
-    val prefs = LocalContext.current.getSharedPreferences("profiles", 0)
-    var on by remember(key) { mutableStateOf(prefs.getBoolean(key, false)) }
-    OnOff(on, row.text("name"), "switch:${row.text("id")}") {
-        on = it
-        change(it)
-    }
-}
-
-@Composable
-private fun BackgroundSetting(m: Mobile, row: JSONObject) {
-    val context = LocalContext.current
-    val target = m.profile
-    var on by remember(target) { mutableStateOf(m.prefs.getBoolean("background.$target", false)) }
-    var checking by remember { mutableStateOf(false) }
-    var runs by remember(target) { mutableStateOf(BackgroundWork.history(context, target)) }
-    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(s(1))) {
-        Line(gap = s(1)) {
-            if (on && !m.lockEnabled) Btn(icon = "play", fill = Fill.Ghost, size = Big.S, tip = "今すぐ実行", tag = "background-now", busy = checking) {
-                checking = true
-                m.scope.launch {
-                    try {
-                        BackgroundWork.perform(m.getApplication(), true)
-                        runs = BackgroundWork.history(context, target)
-                        m.load()
-                    } finally { checking = false }
-                }
-            }
-            OnOff(on, row.text("name"), "switch:${row.text("id")}") {
-                on = it
-                m.prefs.edit().putBoolean("background.$target", it).apply()
-                if (!BackgroundWork.schedule(context)) m.fail("バックグラウンドの実行を予約できませんでした")
-                m.refresh()
-            }
-        }
-        if (on && m.lockEnabled) Quiet("ロックの設定中は休止")
-        else if (on) {
-            for (run in runs) Line(Modifier.testTag("ran:${run.name}"), s(1)) {
-                Icon(if (run.ok) "circle-check" else "circle-x", size = s(3), tint = if (run.ok) C.success else C.danger)
-                Quiet("${run.name} ${run.time} ${if (run.ok) "成功" else "失敗"}", lines = 1)
-            }
-        }
-    }
-}
-
-@Composable
-private fun Resident(m: Mobile, row: JSONObject) {
-    val context = LocalContext.current
-    OnOff(BackgroundWork.active, row.text("name"), "switch:${row.text("id")}") {
-        if (BackgroundWork.active) BackgroundWork.stop(context)
-        else runCatching { context.startForegroundService(Intent(context, ActiveWork::class.java)) }.onFailure { m.fail("常駐を始められませんでした") }
-    }
-}
-
-@Composable
 private fun AlertSetting(m: Mobile, row: JSONObject) {
     val context = LocalContext.current
     val ask = rememberLauncherForActivityResult(RequestPermission()) { if (it) m.schedule(true) else m.fail("通知が許可されていません") }
@@ -533,21 +475,8 @@ private fun AlertSetting(m: Mobile, row: JSONObject) {
 @Composable
 private fun UpdateSetting(m: Mobile, row: JSONObject) {
     val jobs = m.base.obj("jobs")
-    var busy by remember { mutableStateOf(false) }
     Line(gap = s(1)) {
         Quiet(jobs.text("version"), Modifier.testTag("app-version"), lines = 1)
-        Btn(icon = "external-link", fill = Fill.Ghost, size = Big.S, tip = "配布ページを開く", tag = "releases") { m.browse(jobs.text("releases")) }
-        Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.S, tip = "今すぐ確認", tag = "update-now", busy = busy) {
-            busy = true
-            m.run {
-                try {
-                    val done = m.send(native("job", "command" to "release", "values" to JSONObject()))
-                    val url = done.rows("rows").firstOrNull()?.text("url").orEmpty().ifEmpty { jobs.text("releases") }
-                    if (done.optBoolean("changed") || done.rows("rows").isNotEmpty()) m.browse(url)
-                    m.say(done.text("message"))
-                } finally { busy = false }
-            }
-        }
         OnOff(jobs.optBoolean("refresh"), row.text("name"), "switch:${row.text("id")}") { on ->
             m.run {
                 m.send(native("job", "command" to "release_auto", "values" to json("enabled" to on.toString())))

@@ -28,6 +28,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -241,7 +243,7 @@ private fun TabStrip(window: Window, scope: String, list: JSONObject) = Row(
 fun TabLook(name: String, icon: String, on: Boolean, count: Int? = null, tag: String = name, run: () -> Unit) {
     val mark = C.primary
     Row(
-        Modifier.press(tag, base = if (on) C.accent else Color.Transparent, active = C.pressed, corner = Round.md, run = run)
+        Modifier.semantics { selected = on }.press(tag, base = if (on) C.accent else Color.Transparent, active = C.pressed, corner = Round.md, run = run)
             .drawBehind {
                 if (on) drawRoundRect(mark, Offset(u(6).toPx(), size.height - u(2.5f).toPx()), Extent(size.width - u(12).toPx(), u(2.5f).toPx()), CornerRadius(u(2).toPx()))
             }.heightIn(min = 36.dp).padding(horizontal = s(3), vertical = s(1.5f)),
@@ -467,7 +469,7 @@ private fun QuickAdd(m: Mobile, window: Window, scope: String, list: JSONObject)
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(s(2)), verticalAlignment = Alignment.CenterVertically) {
             Entry(text, { m.drafts[key] = it }, Modifier.weight(1f), "タスクを追加…", tag = "quick-add", icon = "plus", done = add)
-            Btn("追加", fill = Fill.Primary, tag = "quick-submit", run = add)
+            Btn("追加", fill = Fill.Primary, tag = "quick-submit", enabled = text.isNotBlank(), run = add)
         }
         Wrap(gap = s(1)) {
             Cell("quick-status", { m.setMenu(it, quick.rows("statusMenu"), set) }) { StatusBadge(quick.obj("status")) }

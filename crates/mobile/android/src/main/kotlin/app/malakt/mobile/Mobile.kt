@@ -52,7 +52,7 @@ private val earlierKeys = mapOf(
 
 fun boundKeys(saved: JSONObject): JSONObject = JSONObject().also { for (name in saved.keys()) it.put(earlierKeys[name] ?: name, saved.text(name)) }
 
-class Mobile @JvmOverloads constructor(app: Application, private val worker: Boolean = false) : AndroidViewModel(app) {
+class Mobile(app: Application) : AndroidViewModel(app) {
     companion object { private val renewal = Mutex() }
 
     val prefs = app.getSharedPreferences("profiles", 0)
@@ -112,7 +112,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
     val answers = mutableStateListOf<Answer>()
     val sync = Sync(this)
     val remote = Remote(this)
-    var awake by mutableStateOf(!worker)
+    var awake by mutableStateOf(true)
         private set
     private val told = HashMap<String, String>()
     private val linked = mutableMapOf<String, Accounts>()
@@ -144,13 +144,12 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
     private fun path(profile: String) = File(files, "$profile.sqlite3").absolutePath
 
     init {
-        if (!worker) {
-            Main.holdHttp(locked)
-            File(cache, "open").deleteRecursively()
-            restoreWindows()
-            Look.path = path
-            if (locked) scope.launch { runCatching { Look.read(call(screen("look"), profile)) } } else open()
-        }
+        Main.holdHttp(locked)
+        File(cache, "open").deleteRecursively()
+        restoreWindows()
+        Look.path = path
+        NotificationReader.heard = { items -> scope.launch { if (base.obj("jobs").optBoolean("os")) hear(items) } }
+        if (locked) scope.launch { runCatching { Look.read(call(screen("look"), profile)) } } else open()
     }
 
     private fun open() {
@@ -161,7 +160,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
     private fun follow(fresh: Boolean = true) {
         following?.cancel()
         if (fresh) far = JSONObject()
-        if (!mirrored || locked || worker) return
+        if (!mirrored || locked) return
         val target = profile
         following = scope.launch {
             var seen = 0L
@@ -188,11 +187,11 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
     }
 
     fun fail(text: String) {
-        if (!worker) layers.say(text, true)
+        layers.say(text, true)
     }
 
     fun say(text: String, undo: (() -> Unit)? = null) {
-        if (!worker) layers.say(text, false, undo)
+        layers.say(text, false, undo)
     }
 
     private fun reply(request: JSONObject, target: String): JSONObject {
@@ -257,7 +256,6 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
     }
 
     private fun wear() {
-        if (worker) return
         val app = getApplication<Application>()
         val doors = app.packageManager
         val front = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(app.packageName)
@@ -380,7 +378,6 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
                 return
             }
             lockEnabled = it
-            BackgroundWork.schedule(getApplication())
         }
         if (mirrored && !lockEnabled) {
             run { send(far("open", "secret" to "", "lock" to false)) }
@@ -406,7 +403,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
         if (mirrored && following == null) follow(false)
         if (!Look.ready) return
         refresh()
-        if (base.obj("jobs").optBoolean("os") && NotificationReader.ready) run { if (readNotices() > 0) load() }
+        if (base.obj("jobs").optBoolean("os")) hear(NotificationReader.present())
     }
 
     fun background() {
@@ -421,7 +418,6 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
     }
 
     fun lock() {
-        windows.forEach { it.terminal.stopPrograms() }
         keep()
         timer?.cancel()
         following?.cancel()
@@ -440,10 +436,9 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
     }
 
     override fun onCleared() {
-        if (!worker) {
-            keep()
-            halt()
-        }
+        NotificationReader.heard = null
+        keep()
+        halt()
         super.onCleared()
     }
 
@@ -475,29 +470,28 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
         if (opened && idleLimit > 0 && clock() - used >= idleLimit) expire()
     }
 
-    suspend fun pulse(manual: Boolean = false): Boolean {
+    suspend fun pulse(): Boolean {
         val target = profile
-        if (!BackgroundWork.begin(target)) return false
-        return try { runJobs(manual) } finally { BackgroundWork.finish(target) }
+        if (!Checks.begin(target)) return false
+        return try { runJobs() } finally { Checks.finish(target) }
     }
 
-    private suspend fun runJobs(manual: Boolean): Boolean {
+    private suspend fun runJobs(): Boolean {
         var success = true
         val target = profile
         val jobs = base.optJSONObject("jobs")?.takeIf { !mirrored } ?: return false
         for ((command, minutes) in listOf("tick" to 1, "daily" to 1, "routine" to 1, "watch" to jobs.optInt("interval", 15), "release" to 1440)) {
             if (!currentCoroutineContext().isActive || locked || target != profile || sync.phase.isNotEmpty()) return false
-            if (worker && !BackgroundWork.allowed(getApplication(), target)) return false
             if (command == "watch" && !jobs.optBoolean("watch")) continue
             if (command == "release" && !jobs.optBoolean("refresh")) continue
             val key = "last.$target.$command"
             val now = System.currentTimeMillis()
-            if (!(manual && command == "tick") && now - prefs.getLong(key, 0) < minutes * 60_000L) continue
+            if (now - prefs.getLong(key, 0) < minutes * 60_000L) continue
             prefs.edit().putLong(key, now).apply()
             val ok = job(command, target)
             currentCoroutineContext().ensureActive()
-            if (locked || target != profile || (worker && !BackgroundWork.allowed(getApplication(), target))) return false
-            BackgroundWork.record(getApplication(), target, command, ok, why)
+            if (locked || target != profile) return false
+            Checks.record(prefs, target, command, ok, why)
             if (!ok) {
                 prefs.edit().putLong(key, now - minutes * 60_000L + 60_000L).apply()
                 success = false
@@ -509,11 +503,11 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
     fun check(loud: Boolean = false) {
         val target = profile
         if (checking) return
-        BackgroundWork.dismiss(getApplication(), target, "watch")
+        Checks.dismiss(prefs, target, "watch")
         scope.launch {
             val ok = job("watch", target)
             if (target != profile || locked) return@launch
-            BackgroundWork.record(getApplication(), target, "watch", ok, why)
+            Checks.record(prefs, target, "watch", ok, why)
             if (loud && !ok) fail(why)
         }
     }
@@ -532,7 +526,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
             val result = send(native("job", "command" to command, "values" to values), target)
             if (locked || profile != target) return false
             if (result.text("message").isNotBlank() && (command != "release" || result.optBoolean("changed"))) say(result.text("message"))
-            if (!worker && result.optBoolean("changed")) load()
+            if (result.optBoolean("changed")) load()
             told.remove(command)
             return true
         } catch (cancelled: CancellationException) { throw cancelled }
@@ -596,7 +590,6 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
 
     fun closeWindow(index: Int) {
         if (index !in windows.indices || windows.size < 2) return
-        windows[index].terminal.stopPrograms()
         windows.removeAt(index)
         if (index < active || active > windows.lastIndex) active--
         saveWindows()
@@ -611,25 +604,16 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
     }
 
     fun saveWindows() {
-        if (worker || !prefs.getBoolean("resume.$profile", false)) return
         val record = json("active" to active, "windows" to windows.map { it.record() })
         prefs.edit().putString("windows.$profile", record.toString()).apply()
     }
 
     private fun restoreWindows() {
-        val saved = if (prefs.getBoolean("resume.$profile", false)) JSONObject(prefs.getString("windows.$profile", "{}")!!) else JSONObject()
+        val saved = JSONObject(prefs.getString("windows.$profile", "{}")!!)
         val restored = saved.rows("windows").map { Window().restore(it) }.ifEmpty { listOf(Window()) }
-        windows.forEach { it.terminal.stopPrograms() }
         windows.clear()
         windows.addAll(restored)
         active = saved.optInt("active").coerceIn(windows.indices)
-    }
-
-    fun resume(on: Boolean) {
-        val change = prefs.edit().putBoolean("resume.$profile", on)
-        if (!on) change.remove("windows.$profile")
-        change.apply()
-        if (on) saveWindows()
     }
 
     fun nameProfile(key: String, name: String) {
@@ -664,8 +648,6 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
         keep()
         nameProfile(key, name)
         prefs.edit().putString("current", key).apply()
-        BackgroundWork.stop(getApplication())
-        BackgroundWork.schedule(getApplication())
         sync.cancel()
         remote.rest(true)
         remote.forget()
