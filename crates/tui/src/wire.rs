@@ -119,7 +119,7 @@ pub fn stop(db: &Path) -> Result<(), String> {
     send(&mut stream, &Sent::Stop { token }).map_err(|e| e.to_string())
 }
 
-pub fn cell_tall() -> f32 {
+fn cell_tall() -> f32 {
     match terminal::window_size() {
         Ok(size) if size.width > 0 && size.height > 0 && size.columns > 0 && size.rows > 0 => {
             (f32::from(size.height) / f32::from(size.rows))

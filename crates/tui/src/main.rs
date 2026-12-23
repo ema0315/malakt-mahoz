@@ -12,12 +12,11 @@ use malakt_core::{home, Store, TaskDraft};
 
 const USAGE: &str = "\
 使い方:
-  malakt                                  画面を開く（閉じても bot とシェルは裏で動く）
+  malakt                                  画面を開く
   malakt add <題> [--workspace <名前か ID>]   タスクを追加
-  malakt stop                             裏で動いている本体を終える
-  malakt icons <名前[:色]>...                アイコンのドット絵を大きさごとに並べる
+  malakt stop                             裏で動く bot とシェルも終える
 
-どれも --profile <ID> でプロファイルを選べます。アプリと同じデータを使います。
+  --profile <ID>                          プロファイルを選ぶ
 ";
 
 fn add(db: &Path, words: &[String]) -> Result<(), String> {
@@ -68,9 +67,6 @@ fn main() {
         Some("serve") => app::serve(&db),
         Some("stop") => wire::stop(&db),
         Some("add") => add(&db, &args[1..]),
-        Some("icons") => Store::open(&db)
-            .map_err(|e| e.to_string())
-            .map(|store| dots::compare(&store, &args[1..])),
         _ => {
             eprint!("{USAGE}");
             std::process::exit(2);
