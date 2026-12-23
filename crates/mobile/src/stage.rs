@@ -1,7 +1,7 @@
 use crate::link::host::{free_port, port_for, Config, Desk, Host, Joining, Line};
 use crate::link::knock::knock;
 use crate::link::serve::{self, Serve};
-use crate::link::{key_text, Key, Keys};
+use crate::link::{key_text, Key, Keys, PC_NEEDS_LOCK};
 use anyhow::{bail, Context, Result};
 use malakt_core::Store;
 use serde_json::{json, Value};
@@ -60,6 +60,7 @@ struct Practice {
     path: PathBuf,
     serve: Mutex<Option<Serve>>,
     views: AtomicBool,
+    bare: AtomicBool,
 }
 
 struct Open {
@@ -127,7 +128,9 @@ pub fn run(what: &str) -> Result<Value> {
             open.host = None;
             return Ok(json!({}));
         }
-        "on" => {
+        "on" | "bare" => {
+            open.host = None;
+            open.desk.bare.store(what == "bare", Ordering::SeqCst);
             open.start()?;
             return Ok(json!({}));
         }
@@ -404,6 +407,9 @@ impl Desk for Practice {
 
     fn asked(&self, line: &Line, ask: Value) {
         match ask["do"].as_str().unwrap_or_default() {
+            "hello" if self.bare.load(Ordering::SeqCst) => {
+                line.answer(&ask, Err(PC_NEEDS_LOCK.into()));
+            }
             "hello" => line.answer(&ask, Ok(self.hello())),
             what if serve::takes(what) => self.serve(line, ask),
             _ => {

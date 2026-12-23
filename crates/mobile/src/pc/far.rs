@@ -1,6 +1,6 @@
 use super::live::{Link, Live};
 use super::{connect, held, Pc, LIVE};
-use crate::link::{Key, NEEDS_LOCK};
+use crate::link::{Key, NEEDS_LOCK, PC_NEEDS_LOCK};
 use crate::native::chat::work::Answer;
 use crate::Client;
 use anyhow::{bail, ensure, Context, Result};
@@ -69,6 +69,8 @@ struct Far {
     edit: bool,
     #[serde(default)]
     lock: bool,
+    #[serde(default)]
+    bare: bool,
     #[serde(default)]
     at: i64,
     #[serde(default)]
@@ -168,8 +170,10 @@ fn follow(path: &Path, far: Far) -> Result<Far> {
 fn take_link(far: &mut Far, live: &Live) -> bool {
     let link = live.link();
     if link.state != "open" {
-        return false;
+        far.bare |= link.bare;
+        return link.bare;
     }
+    far.bare = false;
     far.edit = link.edit;
     if let Some((port, addresses)) = live.place() {
         (far.pc.port, far.pc.addresses) = (port, addresses);
@@ -199,6 +203,7 @@ fn info(path: &Path, far: Far) -> Result<Value> {
         "own": far.own,
         "sync": far.sync,
         "lock": far.lock,
+        "bare": far.bare,
         "icon": far.shown.icon,
         "tint": far.shown.tint,
         "at": far.at,
@@ -223,6 +228,7 @@ impl Command {
                     sync: true,
                     edit: true,
                     lock: true,
+                    bare: false,
                     at: 0,
                     token: String::new(),
                 },
@@ -301,6 +307,11 @@ fn copy_while_wanted(path: &Path, mut live: Arc<Live>) {
     let mut was_open = false;
     loop {
         let link = live.link();
+        if link.open() || link.bare {
+            let _ = change(path, |far| {
+                take_link(far, &live);
+            });
+        }
         if link.open() && link.changes > done {
             match copy(path, &live) {
                 Ok(()) => done = link.changes,
@@ -429,6 +440,7 @@ fn on_phone(path: &Path, mut base: Value) -> Result<Value> {
 }
 
 fn from_copy(path: &Path, far: &Far, input: &str) -> Result<Value> {
+    ensure!(!far.bare, PC_NEEDS_LOCK);
     ensure!(far.at > 0, NOT_COPIED);
     Ok(serde_json::from_str(&Client::open(path)?.call(input))?)
 }
@@ -576,6 +588,7 @@ pub fn request(path: &Path, input: &str) -> Option<Result<Value>> {
         Err(e) => return Some(Err(e.into())),
     };
     match ask["link"].as_str() {
+        Some("rest" | "deaf") => None,
         _ if !far.lock => Some(Err(anyhow::anyhow!(NEEDS_LOCK))),
         Some("watch") => Some(Ok(watch(&far, &ask))),
         Some("decide") => Some(decide(&far, &ask)),

@@ -7,12 +7,13 @@ extension Mobile {
     static func mirrors(_ key: String) -> Bool { key.hasPrefix("pc-") }
 
     var mirrored: Bool { Mobile.mirrors(profile) }
+    var pcUnguarded: Bool { mirrored && far.flag("bare") }
     var edits: Bool { !mirrored || far.flag("can") }
 
     func reach(_ key: String) async throws {
         var news = try await send(distant("open", ["secret": pcSecret(), "lock": true]), key)
         let until = Date().addingTimeInterval(15)
-        while !news.flag("open"), news.int("at") == 0, news.text("state") != "refused", Date() < until {
+        while !news.flag("open"), news.flag("bare") ? news.text("why").isEmpty : news.int("at") == 0, news.text("state") != "refused", Date() < until {
             try await Task.sleep(nanoseconds: 200_000_000)
             news = try await send(distant("info"), key)
         }

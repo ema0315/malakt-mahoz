@@ -22,12 +22,14 @@ fun far(what: String, vararg entries: Pair<String, Any?>) = json("far" to what, 
 fun mirrors(key: String) = key.startsWith("pc-")
 
 val Mobile.mirrored get() = mirrors(profile)
+val Mobile.pcUnguarded get() = mirrored && far.optBoolean("bare")
 val Mobile.edits get() = !mirrored || far.optBoolean("can")
 
 suspend fun Mobile.reach(key: String) {
     var news = send(far("open", "secret" to pcSecret(), "lock" to true), key)
     var left = 75
-    while (!news.optBoolean("open") && news.optLong("at") == 0L && news.text("state") != "refused" && left-- > 0) {
+    fun waits() = if (news.optBoolean("bare")) news.text("why").isEmpty() else news.optLong("at") == 0L
+    while (!news.optBoolean("open") && waits() && news.text("state") != "refused" && left-- > 0) {
         delay(200)
         news = send(far("info"), key)
     }
@@ -82,6 +84,14 @@ fun NeedsLock(m: Mobile, modifier: Modifier = Modifier) {
         Icon("lock", size = rem(2.5f), tint = C.mutedText)
         Txt("アプリのロックをオンにする必要があります", align = TextAlign.Center)
         Btn("ロックをオンにする", "fingerprint-pattern", fill = Fill.Primary, tag = "lock-turn-on") { activity.authenticate(true) }
+    }
+}
+
+@Composable
+fun PcNeedsLock() {
+    Column(Modifier.testTag("pc-needs-lock"), Arrangement.spacedBy(s(3)), Alignment.CenterHorizontally) {
+        Icon("lock", size = rem(2.5f), tint = C.mutedText)
+        Txt("PC のアプリのロックをオンにする必要があります", align = TextAlign.Center)
     }
 }
 

@@ -162,11 +162,12 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
                     if (news.text("state") == "closed") news = send(far("open", "secret" to pcSecret(), "lock" to true), target)
                     if (target != profile || locked) return@launch
                     seen = news.getLong("revision")
+                    if (news.optBoolean("bare") && !pcUnguarded) layers.clear()
                     if (news.toString() != far.toString()) far = news
                     val name = news.text("name")
                     if (name.isNotEmpty() && name != profiles.text(target)) nameProfile(target, name)
                     val next = "${news.optLong("changes")}.${news.optBoolean("open")}"
-                    if (next != shown && (news.optBoolean("open") || news.optLong("at") > 0)) {
+                    if (next != shown && !pcUnguarded && (news.optBoolean("open") || news.optLong("at") > 0)) {
                         load()
                         shown = next
                     }

@@ -1108,6 +1108,12 @@ fn a_phone_without_its_lock_sees_neither_the_pc_nor_the_copy(cx: &mut TestAppCon
     assert_eq!(phone.info()["open"], false);
     let refused = phone.ask(cx, list());
     assert_eq!(refused, Err(malakt_mobile::link::NEEDS_LOCK.to_owned()));
+    for ask in [
+        json!({"link": "rest", "now": false}),
+        json!({"link": "deaf"}),
+    ] {
+        assert_eq!(phone.ask(cx, ask), Ok(json!({})));
+    }
     phone.open(cx, true);
     assert!(phone.sees(cx, "吾輩は猫である"));
 }
@@ -1116,7 +1122,11 @@ fn a_phone_without_its_lock_sees_neither_the_pc_nor_the_copy(cx: &mut TestAppCon
 fn turning_the_lock_of_the_pc_off_stops_the_sync_and_on_starts_it_again(cx: &mut TestAppContext) {
     let _one = alone();
     let _dir = start_on_disk(cx);
+    make_task(cx, "吾輩は猫である");
     let phone = Synced::joined(cx);
+    phone.wait(cx, "写しが届く", |info| {
+        info["at"].as_i64().unwrap() > 0
+    });
     let port = door(cx).port;
     let set = |cx: &mut TestAppContext, on: bool| {
         cx.update(|cx| {
@@ -1132,15 +1142,24 @@ fn turning_the_lock_of_the_pc_off_stops_the_sync_and_on_starts_it_again(cx: &mut
     };
     set(cx, false);
     assert!(door(cx).on && door(cx).needs_lock);
-    assert_eq!(door(cx).port, None);
-    phone.wait(cx, "切れる", |info| info["open"] == false);
+    phone.wait(cx, "PC のロックがオフだと分かる", |info| {
+        info["open"] == false && info["bare"] == true
+    });
+    let refused = phone.ask(cx, list());
+    assert_eq!(refused, Err(malakt_mobile::link::PC_NEEDS_LOCK.to_owned()));
+    with(cx, |remote, cx| remote.offer(cx));
+    assert_eq!(door(cx).code, None);
+    phone.cut(cx);
+    assert!(!phone.sees(cx, "吾輩は猫である"));
     assert_eq!(phones(cx).len(), 1);
     set(cx, true);
     until(cx, "また待ち受ける", |cx| {
         !door(cx).addresses.is_empty()
     });
     assert_eq!(door(cx).port, port);
-    phone.wait(cx, "つなぎ直す", |info| info["open"] == true);
+    phone.open(cx, true);
+    assert_eq!(phone.info()["bare"], false);
+    assert!(phone.sees(cx, "吾輩は猫である"));
 }
 
 #[gpui_kit::test]
@@ -1192,7 +1211,8 @@ fn start_with_bot(cx: &mut TestAppContext) -> (tempfile::TempDir, String, Arc<Mu
             keys,
             env: Arc::new(|_| None),
             post: Arc::new(move |_, _, body, on_text| {
-                heard.lock().unwrap().push(body["messages"].to_string());
+                let asked = format!("{}{}", body["messages"], body["system"]);
+                heard.lock().unwrap().push(asked);
                 on_text("名前はまだ無い");
                 Ok(json!({"stop_reason": "end_turn", "content": [
                     {"type": "text", "text": "名前はまだ無い"}]}))
@@ -1799,4 +1819,121 @@ fn a_message_from_a_terminal_on_the_same_pc_is_answered_by_the_bot(cx: &mut Test
         (&json!(chat), &json!("名前はまだ無い"))
     );
     assert!(said.lock().unwrap()[0].contains("吾輩は猫である"));
+}
+
+#[gpui_kit::test]
+fn a_message_from_the_phone_follows_the_rules_of_its_workspace(cx: &mut TestAppContext) {
+    let _one = alone();
+    let (_dir, bot, said) = start_with_bot(cx);
+    let space = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            let space = db.store.create_workspace(None, "k92cvb").unwrap().id;
+            db.store
+                .create_ai_rule(Some(&space), "w5hk8d", "名前はまだ無い")
+                .unwrap();
+            space
+        })
+    });
+    let mut here = Here::opened(cx);
+    for (workspace, follows) in [(space.as_str(), true), ("unfiled", false)] {
+        let chat = malakt_core::new_id();
+        let say = json!({"do": "say", "bot": bot, "chat": chat, "text": "吾輩は猫である",
+            "workspace": workspace});
+        assert_eq!(here.ask(cx, say).get("error"), None);
+        here.hears(cx, "返答が終わる", |said| {
+            said["event"] == "chat" && said["running"] == false
+        });
+        let body = said.lock().unwrap().last().unwrap().clone();
+        assert_eq!(body.contains("w5hk8d"), follows, "{body}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_chat_deleted_on_the_phone_does_not_come_back_on_the_pc(cx: &mut TestAppContext) {
+    let _one = alone();
+    let (_dir, bot, _said) = start_with_bot(cx);
+    turn_on(cx);
+    let phone = Synced::joined(cx);
+    let chats = [malakt_core::new_id(), malakt_core::new_id()];
+    let ask = |chat: &str| {
+        json!({"op": "native", "action": "ask",
+            "original": {"id": chat, "bot": bot}, "values": {"message": "吾輩は猫である"}})
+    };
+    let known = |cx: &mut TestAppContext| -> Vec<(String, i64)> {
+        cx.update(|cx| {
+            let session = malakt_mahoz::ai::shared(cx).read(cx);
+            let chats = session.chats.iter();
+            chats.map(|chat| (chat.id.clone(), chat.updated)).collect()
+        })
+    };
+    for chat in &chats {
+        phone.ask(cx, ask(chat)).unwrap();
+    }
+    let updated = known(cx)
+        .into_iter()
+        .find(|(id, _)| *id == chats[0])
+        .unwrap()
+        .1;
+    let delete = |updated: i64| {
+        json!({"op": "native", "action": "delete_chat", "id": chats[0], "bot": bot,
+            "updated": updated})
+    };
+    assert!(phone.ask(cx, delete(updated - 1)).is_err());
+    phone.ask(cx, delete(updated)).unwrap();
+    phone.ask(cx, ask(&chats[1])).unwrap();
+    assert!(known(cx).iter().all(|(id, _)| *id != chats[0]));
+    let saved = cx.update(|cx| db::shared(cx).read(cx).store.setting("ai.chats").unwrap());
+    let saved = saved.unwrap();
+    assert!(!saved.contains(&chats[0]) && saved.contains(&chats[1]));
+}
+
+#[gpui_kit::test]
+fn a_locked_pc_keeps_the_result_of_a_command_from_a_terminal_until_it_is_unlocked(
+    cx: &mut TestAppContext,
+) {
+    let _one = alone();
+    let dir = start_on_disk(cx);
+    let go = dir.path().join("n4rj9w");
+    let mut here = Here::opened(cx);
+    let command = format!(
+        "until [ -e '{}' ]; do sleep 0.05; done; echo t8mz4q",
+        go.display()
+    );
+    let mut run = tool("c5", "run_shell", json!({"command": command}));
+    run["id"] = json!(100);
+    here.inbox.asked(&here.line, run.clone());
+    cx.run_until_parked();
+    lock(cx);
+    let told = here.hears(cx, "断られる", |said| said["id"] == 100);
+    assert_eq!(told["error"], "PC がロックされています");
+    std::fs::write(&go, "").unwrap();
+    for _ in 0..40 {
+        step(cx);
+    }
+    assert!(here
+        .said
+        .try_iter()
+        .all(|said| !said.to_string().contains("t8mz4q")));
+    cx.update(db::unlock);
+    here.ask(cx, json!({"do": "hello"}));
+    run["again"] = json!(true);
+    let done = here.ask(cx, run);
+    assert!(
+        done["ok"]["output"].to_string().contains("t8mz4q"),
+        "{done}"
+    );
+}
+
+#[gpui_kit::test]
+fn closing_the_app_ends_the_commands_of_a_terminal(cx: &mut TestAppContext) {
+    let _one = alone();
+    let _dir = start_on_disk(cx);
+    let here = Here::opened(cx);
+    let mut run = tool("c5", "run_shell", json!({"command": "sleep 60"}));
+    run["id"] = json!(100);
+    here.inbox.asked(&here.line, run);
+    cx.run_until_parked();
+    cx.update(malakt_mahoz::remote::stop);
+    let told = here.hears(cx, "止まる", |said| said["id"] == 100);
+    assert_eq!(told["error"], "PC で止められました");
 }
