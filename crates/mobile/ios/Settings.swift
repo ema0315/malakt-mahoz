@@ -829,9 +829,12 @@ private struct BackgroundSetting: View {
     }
 
     @ViewBuilder private var told: some View {
-        let failed = runs.filter { !$0.ok }.map(\.name)
-        if !failed.isEmpty { Txt("失敗: " + failed.joined(separator: "・"), size: Size.XS, color: C.danger) }
-        if let last = runs.map(\.at).max() { Quiet("前回 \(clockText(last))") }
+        ForEach(runs, id: \.name) { run in
+            HStack(spacing: s(1)) {
+                Icon(run.ok ? "circle-check" : "circle-x", size: s(3), tint: run.ok ? C.success : C.danger)
+                Quiet("\(run.name) \(clockText(run.at)) \(run.ok ? "成功" : "失敗")", lines: 1).accessibilityIdentifier("ran:\(run.name)")
+            }
+        }
     }
 
     private func check() {
@@ -866,6 +869,8 @@ private struct UpdateSetting: View {
 
     var body: some View {
         HStack(spacing: s(1)) {
+            Quiet(m.base.obj("jobs").text("version"), lines: 1).accessibilityIdentifier("app-version")
+            Btn(icon: "external-link", fill: .ghost, size: .s, tip: "配布ページを開く", tag: "releases") { m.browse(m.base.obj("jobs").text("releases")) }
             Btn(icon: "refresh-cw", fill: .ghost, size: .s, tip: "今すぐ確認", tag: "update-now", busy: busy, run: check)
             OnOff(m.base.obj("jobs").flag("refresh"), tip: row.text("name"), tag: "switch:\(row.selfID)") { on in
                 m.run {

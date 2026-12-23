@@ -5,6 +5,7 @@ import android.app.Application
 import android.app.job.JobScheduler
 import android.content.ContentValues
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.provider.CalendarContract
 import android.provider.CalendarContract.Calendars
@@ -80,6 +81,10 @@ open class NativeTest {
         }
         drawn.await(5, TimeUnit.SECONDS)
         return runner.uiAutomation.takeScreenshot()
+    }
+
+    protected open fun turn() {
+        ui.runOnUiThread { ui.activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
     }
 
     private fun until(done: () -> Boolean) = ui.waitUntil(WAIT) {
@@ -451,6 +456,14 @@ open class NativeTest {
         val made = ask(native("plugin", "command" to "install", "values" to json("path" to folder.path))).rows("packages").first { it.text("name") == "t4hz9w" }
         ask(native("plugin", "command" to "enable", "values" to json("id" to made.text("id"))))
         on { renew() }
+        open("Plugins", "plugin-menu:${made.text("id")}")
+        tap("plugin-menu:${made.text("id")}")
+        tap("menu:詳細")
+        await("plugin-about")
+        ui.onNode(hasText(NAMELESS) and hasAnyAncestor(hasTestTag("plugin-about")), true).assertExists()
+        ui.onNode(hasText(made.text("folder")) and hasAnyAncestor(hasTestTag("plugin-about")), true).assertExists()
+        capture("plugin-about")
+        on { layers.clear() }
         on { window.go(Place("list", "all")) }
         await("list-faults")
         ui.onNode(hasText("「w8dk3r」を作れませんでした", substring = true), true).assertExists()
@@ -530,6 +543,296 @@ open class NativeTest {
         until { talk.pending == null }
         assertTrue(m.shell.rows("bots").any { it.text("id") == other })
         ask(native("program", "command" to "remove", "name" to "w5nk8t", "path" to program.text("hash")))
+    }
+
+    private fun answering(name: String, wasm: String): Pair<JSONObject, Connection> {
+        val program = install(name, wasm)
+        val service = m.services().first { it.text("kind") == "agent" }
+        val local = Connection("${localAgent}$name/${program.text("hash")}", "default", provider = service.text("id"))
+        on {
+            wanted = service.text("id")
+            keep(service, local)
+        }
+        return program to local
+    }
+
+    private fun say(bot: String, text: String) {
+        type("message", text)
+        tap("送信")
+        until { !m.talk(bot).running }
+        assertEquals("", m.talk(bot).fault)
+    }
+
+    @Test fun whatIsBeingWrittenIsStillThereAfterTheLock() {
+        val space = change("new_workspace").text("id")
+        on { spaceSettings(space) }
+        type("説明の雛形", CAT)
+        on {
+            authentication = mine to true
+            verified(true)
+        }
+        on { background() }
+        ui.onNodeWithTag("unlock").assertIsDisplayed()
+        ui.onNode(hasText(CAT)).assertDoesNotExist()
+        ui.onNodeWithTag("app-mark", true).assertExists()
+        capture("lock-mark")
+        on {
+            authentication = mine to null
+            verified(true)
+        }
+        ui.onNodeWithTag("説明の雛形").assertTextContains(CAT)
+        tap("保存")
+        until { m.layers.stack.isEmpty() }
+        assertEquals(CAT, ask(screen("space", "id" to space)).text("description"))
+    }
+
+    @Test fun aModelIsChosenForOneChatAndGoesToTheJobsOfItsBot() {
+        val (program, _) = answering("n6t3wd", "acp.b64")
+        val bot = m.base.text("mainBotId")
+        on { openChat(bot) }
+        say(bot, NAMELESS)
+        val first = m.talk(bot).id
+        assertTrue(bot !in m.ownChoices().keys().asSequence())
+        on { talk(bot).choose("model" to "xn3v7k") }
+        assertEquals("xn3v7k", m.ownChoices().map(bot)["model"])
+        tap("新しいチャット")
+        say(bot, NAMELESS)
+        val second = m.talk(bot).id
+        assertNotEquals(first, second)
+        on { talk(bot).choose("model" to "default") }
+        on { talk(bot).open(first) }
+        until { m.talk(bot).history.isNotEmpty() }
+        assertEquals("xn3v7k", m.talk(bot).served().model)
+        on { talk(bot).open(second) }
+        until { m.talk(bot).id == second && m.talk(bot).history.isNotEmpty() }
+        assertEquals("default", m.talk(bot).served().model)
+        ask(native("program", "command" to "remove", "name" to "n6t3wd", "path" to program.text("hash")))
+    }
+
+    @Test fun theTerminalIsQuotedInTheChatThatOpens() {
+        val (program, _) = answering("r2k8vh", "acp.b64")
+        val bot = m.base.text("mainBotId")
+        on { openChat(bot) }
+        say(bot, NAMELESS)
+        val chat = m.talk(bot).id
+        on {
+            window.go(Place("terminal"))
+            window.terminal.console.run(this, "help")
+        }
+        until { !m.window.terminal.console.empty && m.window.terminal.console.running.isEmpty() }
+        tap("terminal-menu")
+        tap("menu:チャットに引用")
+        tap("menu:${m.shell.rows("bots").single { it.text("id") == bot }.text("name")}")
+        await("message")
+        assertEquals(chat, m.talk(bot).id)
+        until { "引用（ターミナル）" in m.drafts["chat:$chat"] }
+        ui.onNodeWithTag("message").assertTextContains("引用（ターミナル）", substring = true)
+        capture("quoted")
+        ask(native("program", "command" to "remove", "name" to "r2k8vh", "path" to program.text("hash")))
+    }
+
+    @Test fun aWideScreenShowsTheListAndTheTaskSideBySide() {
+        val task = write(CAT)
+        open("Layout", "setting:Layouts")
+        tap("layout:three")
+        on { layers.clear() }
+        turn()
+        ready()
+        on {
+            window.go(Place("list", "all"))
+            window.task = task
+        }
+        for (column in listOf("column-menu", "column-list", "column-task")) ui.onNodeWithTag(column).assertIsDisplayed()
+        capture("columns")
+        tap("detail-close")
+        ui.onNodeWithTag("column-task").assertDoesNotExist()
+    }
+
+    @Test fun removingAKeyLeavesTheServiceAndItsModel() {
+        val service = m.services().first { it.text("id") == "openai" }
+        on { keep(service, Connection.make(service).copy(model = "z8c5rt", token = "z42jq6")) }
+        open("Ai", "key-delete")
+        tap("key-delete")
+        until { runCatching { m.connections.read(mine) }.getOrNull()?.token == "" }
+        assertEquals("z8c5rt", m.connections.read(mine)?.model)
+        ui.activityRule.scenario.recreate()
+        ready()
+        assertEquals(listOf("openai", "z8c5rt"), Seat(m).served().let { listOf(it.id, it.model) })
+    }
+
+    @Test fun whatWasBeingWrittenInAnEarlierVersionGoesOn() {
+        fun draft(kind: String, name: String) = json(
+            "source" to json("kind" to kind, "id" to null, "title" to "を追加", "values" to json(name to "", "description" to ""), "fields" to listOf(json("id" to name, "name" to "名前", "choices" to emptyList<Any>()))),
+            "values" to json(name to CAT, "description" to NAMELESS),
+        )
+        File(app.noBackupFilesDir, "drafts-$mine.json").writeText(listOf(draft("task", "title"), draft("workspace", "name"), draft("bot", "name")).toString())
+        on { drafts.load(mine) }
+        tap("メニュー")
+        tap("書きかけ")
+        await("draft-go:2")
+        capture("unfinished")
+        tap("draft-drop:2")
+        tap("draft-go:0")
+        until { m.window.task.isNotEmpty() }
+        val task = ask(screen("task", "id" to m.window.task))
+        assertEquals(listOf(CAT, NAMELESS), listOf(task.text("title"), task.text("description")))
+        tap("detail-close")
+        tap("メニュー")
+        tap("書きかけ")
+        tap("draft-go:0")
+        until { m.window.place.kind == "list" }
+        assertEquals(CAT, m.space(m.window.place.id)?.text("name"))
+        assertTrue(m.drafts.left.isEmpty())
+        on { drafts.load(mine) }
+        assertTrue(m.drafts.left.isEmpty())
+    }
+
+    @Test fun aPaneOpensInTheWindowInUse() {
+        on { pickPane() }
+        type("pane-search", "ブラウザ")
+        tap("pane-here")
+        assertEquals("browser", m.window.place.kind)
+        on { pickPane() }
+        type("pane-search", "会話の一覧")
+        tap("pane-open")
+        assertEquals(listOf("browser", "chats"), m.windows.map { it.place.kind })
+        await("chats")
+        capture("chats-pane")
+    }
+
+    @Test fun theNameOfTheAppIsShownInTheMenu() {
+        change("put", "kind" to "settings", "id" to "", "key" to "AppName", "value" to "j4f9qs")
+        tap("メニュー")
+        ui.onNodeWithText("j4f9qs").assertIsDisplayed()
+    }
+
+    @Test fun conditionsOfTheListStayInTheNextWorkspace() {
+        val space = change("new_workspace").text("id")
+        on { window.go(Place("list", "all")) }
+        type("list-search", "吾輩")
+        on { window.ask("all", json("sort" to 2, "tab" to "closed", "limit" to 120)) }
+        tap("メニュー")
+        tap("space:$space")
+        ui.onNodeWithTag("list-search").assertTextContains("吾輩")
+        assertEquals(listOf("吾輩", 2, "closed"), m.window.query(space).let { listOf(it.text("q"), it.optInt("sort"), it.text("tab")) })
+        assertFalse(m.window.query(space).has("limit"))
+        type("list-search", CAT)
+        on { back() }
+        ui.onNodeWithTag("list-search").assertTextContains(CAT)
+    }
+
+    @Test fun searchAndOrderOfAnEarlierVersionAreKept() {
+        val old = json("current" to json("tab" to "tasks"), "workspace" to "unfiled", "query" to "吾輩", "filter" to "finished", "order" to "new", "back" to emptyList<Any>(), "ahead" to emptyList<Any>())
+        val window = Window().restore(old)
+        assertEquals(Place("list", "unfiled"), window.place)
+        assertEquals(listOf("吾輩", "closed", 2), window.query("unfiled").let { listOf(it.text("q"), it.text("tab"), it.optInt("sort")) })
+    }
+
+    @Test fun swipesOpenTheMenuAndGoForward() {
+        on { window.go(Place("timer")) }
+        on { back() }
+        assertEquals("home", m.window.place.kind)
+        ui.onNodeWithTag("home").performTouchInput { swipeLeft() }
+        until { m.window.place.kind == "timer" }
+        on { back() }
+        ui.onNodeWithTag("home").performTouchInput { swipeRight() }
+        until { m.window.menu }
+        await("menu-page")
+        ready()
+        ui.onNodeWithTag("menu-page").performTouchInput { swipeLeft() }
+        until { !m.window.menu }
+        on { window.go(Place("timer")) }
+        on { back() }
+        ui.onNodeWithTag("title", true).performTouchInput { longClick() }
+        tap("menu:進む")
+        assertEquals("timer", m.window.place.kind)
+    }
+
+    @Test fun theTabInUseIsReadAloud() {
+        on { addWindow(Place("timer")) }
+        ui.onNodeWithTag("tab:1").assertIsSelected()
+        ui.onNodeWithTag("tab:0").assertIsNotSelected()
+        tap("メニュー")
+        ui.onNodeWithTag("ホーム").assertIsNotSelected()
+        on { fail(NAMELESS) }
+        ui.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)).assertExists()
+    }
+
+    @Test fun permissionsForTheNextMessageEndWithIt() {
+        val (program, _) = answering("k7d3xn", "acp.b64")
+        val bot = m.base.text("mainBotId")
+        on { openChat(bot) }
+        ui.onNodeWithTag("allowed", true).assertDoesNotExist()
+        tap("allow")
+        tap("allow-once")
+        tap("allow:gh")
+        on { layers.clear() }
+        ui.onNodeWithTag("allowed", true).assertExists()
+        ui.onNode(hasText("次の送信だけ", substring = true) and !hasText("GitHub", substring = true), true).assertExists()
+        assertFalse(m.talk(bot).allowed("gh"))
+        capture("allowed")
+        say(bot, NAMELESS)
+        assertTrue(m.talk(bot).allowed("gh"))
+        ui.onNodeWithTag("allowed", true).assertDoesNotExist()
+        tap("allow")
+        tap("allow:gh")
+        on { layers.clear() }
+        say(bot, NAMELESS)
+        assertFalse(m.talk(bot).allowed("gh"))
+        ui.onNodeWithTag("allowed", true).assertExists()
+        ask(native("program", "command" to "remove", "name" to "k7d3xn", "path" to program.text("hash")))
+    }
+
+    @Test fun aChatHandsItsTextToACommandAndShowsPartsToSelect() {
+        val (program, local) = answering("c5m9tb", "acp.b64")
+        val bot = m.base.text("mainBotId")
+        on { openChat(bot) }
+        on { listModels(local, true) }
+        until { m.listed(local)?.busy == false }
+        ui.onNodeWithTag("usage", true).assertDoesNotExist()
+        on { listed(local)?.usage = NAMELESS }
+        ui.onNodeWithTag("usage", true).assertIsDisplayed()
+        say(bot, NAMELESS)
+        ui.onAllNodesWithTag("said-bot").onFirst().performTouchInput { longClick(centerLeft + Offset(8f, 0f)) }
+        tap("menu:一部を選択")
+        await("selectable")
+        ui.onNode(hasText(CAT) and hasAnyAncestor(hasTestTag("selectable")), true).assertIsDisplayed()
+        capture("select")
+        on { layers.clear() }
+        change("put", "kind" to "settings", "id" to "", "key" to "AiShell", "value" to "help")
+        type("message", CAT)
+        tap("chat-menu")
+        tap("menu:入力をコマンドに渡す")
+        tap("menu:AI のコマンド")
+        assertEquals("terminal", m.window.place.kind)
+        assertEquals(listOf("help", CAT), m.window.terminal.console.let { listOf(it.input.text, it.given) })
+        capture("handed")
+        ask(native("program", "command" to "remove", "name" to "c5m9tb", "path" to program.text("hash")))
+    }
+
+    @Test fun servicesAreFoundByTheirGroup() {
+        val bot = m.base.text("mainBotId")
+        on { openChat(bot) }
+        tap("service")
+        val (group, rows) = m.services().groupBy { it.text("group") }.entries.first { (name, rows) -> rows.none { name in it.text("name") } }
+        type("pick-search", group)
+        for (row in rows) ui.onNodeWithTag("service:${row.text("id")}").assertExists()
+        capture("service-group")
+    }
+
+    @Test fun updatesShowTheVersionAndTheLastRunOfEachJob() {
+        on { prefs.edit().putBoolean("background.$mine", true).apply() }
+        BackgroundWork.record(app, mine, "tick", true)
+        BackgroundWork.record(app, mine, "watch", false, NAMELESS)
+        open("Update", "app-version")
+        ui.onNodeWithTag("app-version", true).assertTextEquals(m.base.obj("jobs").text("version"))
+        ui.onNodeWithTag("releases").assertIsEnabled()
+        on { layers.clear() }
+        open("Startup", "switch:Background")
+        await("ran:GitHub の通知")
+        ui.onNode(hasText("定時・繰り返し", substring = true) and hasText("成功", substring = true), true).assertExists()
+        ui.onNode(hasText("GitHub の通知", substring = true) and hasText("失敗", substring = true), true).assertExists()
+        capture("jobs")
     }
 
     @Test fun servicesAndKeysStaySealedPerProfile() {

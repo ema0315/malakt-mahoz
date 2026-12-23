@@ -97,8 +97,19 @@ struct Choice {
     @Published private(set) var tip: Tip?
     private var clock: Task<Void, Never>?
     private var hint: Task<Void, Never>?
+    @Published private var kept: Set<ObjectIdentifier> = []
 
-    var quiet: Bool { stack.allSatisfy(\.leaving) }
+    var quiet: Bool { stack.allSatisfy { $0.leaving || veiled($0) } }
+
+    func veiled(_ layer: Layer) -> Bool { kept.contains(ObjectIdentifier(layer)) }
+
+    func veil() {
+        closeMenus()
+        hush()
+        kept = Set(stack.filter { !$0.leaving }.map { ObjectIdentifier($0) })
+    }
+
+    func unveil() { kept = [] }
 
     private func open(_ layer: Layer) {
         tip = nil
@@ -154,7 +165,7 @@ struct Choice {
 
     @discardableResult
     func back() -> Bool {
-        guard let top = stack.last(where: { !$0.leaving }) else { return false }
+        guard let top = stack.last(where: { !$0.leaving && !veiled($0) }) else { return false }
         leave(top)
         return true
     }
@@ -239,7 +250,10 @@ struct Host<Content: View>: View {
     var body: some View {
         ZStack {
             content.accessibilityHidden(!layers.quiet)
-            ForEach(layers.stack) { layer in Show(layer: layer, layers: layers) }
+            ForEach(layers.stack) { layer in
+                let veiled = layers.veiled(layer)
+                Show(layer: layer, layers: layers).opacity(veiled ? 0 : 1).allowsHitTesting(!veiled).accessibilityHidden(veiled)
+            }
             if let tip = layers.tip { TipBubble(tip: tip).id(tip.id) }
             if let notice = layers.notice { Toast(notice: notice, layers: layers).transition(rising) }
         }

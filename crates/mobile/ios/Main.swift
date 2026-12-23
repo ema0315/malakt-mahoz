@@ -29,6 +29,11 @@ final class WorkScreen: UIWindow {
         super.sendEvent(event)
         if event.type == .presses || event.allTouches?.contains(where: { $0.phase == .began }) == true { m?.resetTimer() }
     }
+
+    override func accessibilityPerformEscape() -> Bool {
+        m?.back()
+        return m != nil
+    }
 }
 
 @objc(MalaktSceneDelegate)

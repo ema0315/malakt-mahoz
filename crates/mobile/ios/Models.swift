@@ -21,6 +21,8 @@ struct Listed {
     var efforts: [String] = []
     var busy = false
     var fault = ""
+    var current = ""
+    var usage = ""
 }
 
 extension Mobile {
@@ -61,7 +63,9 @@ extension Mobile {
     func modelName(_ config: Connection, _ model: String) -> String {
         switch model {
         case "": return "未選択"
-        case "default": return "標準のモデル"
+        case "default":
+            let current = listed(config)?.current ?? ""
+            return current.isEmpty || current == "default" ? "標準のモデル" : current
         default: return models(config).first { $0.selfID == model }?.text("name") ?? model
         }
     }
@@ -80,7 +84,7 @@ extension Mobile {
         let list = lists[key] ?? Listed()
         guard open, !list.busy, again || (list.rows.isEmpty && list.fault.isEmpty) else { return }
         let target = profile
-        lists[key] = Listed(rows: list.rows, efforts: list.efforts, busy: true)
+        lists[key] = Listed(rows: list.rows, efforts: list.efforts, busy: true, current: list.current, usage: list.usage)
         Task {
             let next = await fetched(row, config, list, target)
             lists[key] = next
@@ -92,12 +96,14 @@ extension Mobile {
     }
 
     private func fetched(_ row: Record, _ config: Connection, _ list: Listed, _ target: String) async -> Listed {
-        var next = Listed(rows: list.rows, efforts: list.efforts)
+        var next = Listed(rows: list.rows, efforts: list.efforts, current: list.current, usage: list.usage)
         do {
             let values = config.json.with(["provider": row.selfID])
             if agents.contains(row.text("kind")) {
                 let reply = try await send(native("acp", ["values": values]), target)
                 next.efforts = reply.strings("efforts")
+                next.current = reply.text("current")
+                next.usage = reply.text("acpUsage")
                 var rows: [Record] = [["id": "default", "name": "標準のモデル", "group": "おすすめ"]]
                 for name in reply.strings("models") where name != "default" { rows.append(["id": name, "name": name, "group": "利用可能なモデル"]) }
                 next.rows = rows
@@ -134,6 +140,32 @@ extension Mobile {
             if let current = try? connections.read(profile), current.selection(services()) == id { try connections.write(profile, nil) }
             unsaved["\(id).\(profile)"] = nil
         }
+    }
+
+    func dropKey(_ served: Served) {
+        var bare = served.own
+        bare.token = ""
+        guard served.kind == "api" else { return keep(served.row, bare) }
+        attempt {
+            if let current = try? connections.read(profile), current.selection(services()) == served.id { try connections.write(profile, bare) }
+            try connections.write("option.\(served.id).\(profile)", bare)
+            unsaved["\(served.id).\(profile)"] = nil
+        }
+    }
+
+    func usable(_ config: Connection) -> Bool {
+        services().first { $0.selfID == config.selection(services()) }.map { ready($0, config) } ?? true
+    }
+
+    func ownChoices() -> Record {
+        var own: Record = [:]
+        for bot in shell.rows("bots") {
+            let talk = Talk(self, bot.selfID)
+            let served = talk.served()
+            let picked = talk.pick.text("service") + talk.pick.text("model") + talk.pick.text("effort")
+            if !picked.isEmpty, let config = served.config { own[bot.selfID] = talk.fields(served, config) }
+        }
+        return own
     }
 }
 

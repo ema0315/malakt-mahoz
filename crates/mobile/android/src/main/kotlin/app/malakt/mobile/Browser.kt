@@ -319,9 +319,7 @@ private fun choices(m: Mobile, window: Window, browsing: Browsing): List<Choice>
                 m.run {
                     val text = browsing.quoted()
                     if (text.isEmpty()) return@run
-                    val key = "chat:${bot.text("id")}"
-                    m.drafts[key] = listOf(m.drafts[key], "引用（$host）\n$text").filter { it.isNotEmpty() }.joinToString("\n") + "\n"
-                    window.go(Place("bot", bot.text("id")))
+                    m.quote(bot.text("id"), "引用（$host）\n$text")
                 }
             }
         }))

@@ -27,6 +27,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -49,7 +51,7 @@ fun App(m: Mobile) {
         return
     }
     Host(m.layers) {
-        BackHandler(m.layers.stack.isNotEmpty() || m.window.menu || m.window.task.isNotEmpty() || m.window.back.isNotEmpty()) { m.back() }
+        BackHandler(m.layers.open || !m.locked && (m.window.menu || m.window.task.isNotEmpty() || m.window.back.isNotEmpty())) { m.back() }
         Box(Modifier.fillMaxSize().background(C.background)) {
             Backdrop()
             if (m.locked) LockScreen(m)
@@ -66,7 +68,7 @@ fun App(m: Mobile) {
 }
 
 fun Mobile.back() {
-    if (layers.back()) return
+    if (layers.back() || locked) return
     when {
         window.menu -> window.menu = false
         window.task.isNotEmpty() -> window.task = ""
@@ -80,12 +82,24 @@ fun LockScreen(m: Mobile) {
     Column(
         Modifier.fillMaxSize().safeDrawingPadding(), Arrangement.spacedBy(s(3), Alignment.CenterVertically), Alignment.CenterHorizontally,
     ) {
+        AppMark(Size.LG)
         Txt("ロックされています", size = Size.XL)
         Btn("パスキーで解除", "fingerprint-pattern", fill = Fill.Primary, tag = "unlock") { activity.authenticate(null) }
         val names = m.profiles.keys().asSequence().toList()
         if (names.size > 1) Btn(m.profiles.text(m.profile), "user", fill = Fill.Ghost, more = true, tag = "profile", modifier = Modifier.widthIn(max = 260.dp), place = {
             m.layers.menu(it, names.map { key -> Choice(m.profiles.text(key), checked = key == m.profile) { m.selectProfile(key) } })
         }) {}
+    }
+}
+
+@Composable
+private fun AppMark(size: Float) {
+    val icon = Look.data.text("appIcon")
+    val name = Look.data.text("appName").takeIf { Look.data.optBoolean("appNamed") }.orEmpty()
+    if (icon.isEmpty() && name.isEmpty()) return
+    Line(Modifier.testTag("app-mark")) {
+        if (icon.isNotEmpty()) Icon(icon, size = rem(1.25f), tint = tint(Look.data.text("appTint"), C.foreground))
+        if (name.isNotEmpty()) Txt(name, size = size, lines = 1)
     }
 }
 
@@ -159,6 +173,7 @@ private fun HeaderBar(m: Mobile) {
 fun Mobile.headerMenu(at: Rect) = layers.menu(at, listOfNotNull(
     if (lockEnabled) Choice("ロックする", "lock") { lock() } else null,
     Choice("元に戻す", "undo-2") { undo() },
+    if (window.ahead.isNotEmpty()) Choice("進む", "arrow-right") { window.move(false) } else null,
     Choice("新しいウィンドウ", "app-window") { pickPane() },
     Choice("設定", "settings") { settings() },
     Choice("キー操作", "keyboard") { keys() },
@@ -174,10 +189,11 @@ fun Mobile.toggleBot() {
 fun Mobile.pickPane() {
     val items = panes()
     layers.dialog("新しいウィンドウ", tall = true, bare = true) { layer ->
-        PanePicker(items) { chosen ->
+        PanePicker(items.keys.toList()) { chosen, here ->
             layers.close(layer)
             window.menu = false
-            chosen.run()
+            val place = items.getValue(chosen)
+            if (here) window.go(place) else addWindow(place)
         }
     }
 }
@@ -187,13 +203,14 @@ private val Place.preview get() = when (kind) {
     "bot" -> "bot との会話・履歴"
     "terminal" -> "端末内のコマンド・PC 接続"
     "browser" -> "Web ページ・ダウンロード"
+    "chats" -> "会話を探して開く"
     "timer" -> "カウントダウン・ストップウォッチ"
     "pomodoro" -> "集中と休憩の繰り返し"
     else -> "期限が近いタスク・ワークスペース"
 }
 
 @Composable
-private fun PanePicker(items: List<Choice>, open: (Choice) -> Unit) {
+private fun PanePicker(items: List<Choice>, open: (Choice, Boolean) -> Unit) {
     var query by remember { mutableStateOf("") }
     var selection by remember { mutableStateOf<Choice?>(null) }
     val rows = items.filter { (it.label + it.kind).contains(query.trim(), true) }
@@ -231,14 +248,15 @@ private fun PanePicker(items: List<Choice>, open: (Choice) -> Unit) {
         }
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(2)), Alignment.CenterVertically) {
             Entry(query, { query = it }, Modifier.weight(1f), "カラムを検索", tag = "pane-search", icon = "search", clear = true)
-            Btn("開く", fill = Fill.Primary, tag = "pane-open", enabled = current != null) { current?.let(open) }
+            Btn(icon = "replace", tip = "今のウィンドウで開く", tag = "pane-here", enabled = current != null) { current?.let { open(it, true) } }
+            Btn("開く", fill = Fill.Primary, tag = "pane-open", enabled = current != null) { current?.let { open(it, false) } }
         }
     }
 }
 
-private fun Mobile.panes(): List<Choice> {
+private fun Mobile.panes(): Map<Choice, Place> {
     fun open(name: String, icon: String, place: Place, color: Color? = null, face: JSONObject? = null) =
-        Choice(name, icon, kind = place.preview, tint = color, face = face) { addWindow(place) }
+        Choice(name, icon, kind = place.preview, tint = color, face = face) to place
     val items = mutableListOf(
         open("ホーム", "house", Place()),
         open("すべてのタスク", "list-todo", Place("list", "all")),
@@ -248,9 +266,10 @@ private fun Mobile.panes(): List<Choice> {
     for (row in shell.rows("bots")) items += open(row.text("name"), "", Place("bot", row.text("id")), face = row)
     items += open("ターミナル", "square-terminal", Place("terminal"))
     items += open("ブラウザ", "globe", Place("browser"))
+    items += open("会話の一覧", "history", Place("chats"))
     items += open("タイマー", "alarm-clock", Place("timer"))
     items += open("ポモドーロ", "timer", Place("pomodoro"))
-    return items
+    return items.toMap()
 }
 
 @Composable
@@ -270,7 +289,7 @@ private fun Tabs(m: Mobile) {
                 var bounds by remember { mutableStateOf(Rect.Zero) }
                 val color = if (on) C.accentText else C.mutedText
                 Row(
-                    Modifier.keep { bounds = it }.press(
+                    Modifier.keep { bounds = it }.semantics { selected = on }.press(
                         "tab:$index", base = if (on) C.accent else Color.Transparent, active = C.accent,
                         hold = {
                             layers.menu(bounds, listOfNotNull(
@@ -302,10 +321,31 @@ private fun Tabs(m: Mobile) {
 
 @Composable
 private fun Page(m: Mobile, window: Window) {
+    val swiped = Modifier.swipes(
+        right = { if (window.back.isEmpty() && window.task.isEmpty()) window.menu = true },
+        left = { if (window.menu) window.menu = false else if (window.task.isEmpty()) window.move(false) },
+    )
+    BoxWithConstraints(Modifier.fillMaxSize().then(swiped)) {
+        val beside = Look.beside && window.place.kind == "list" && maxWidth >= 700.dp
+        if (!beside) {
+            Inside(m, window, Modifier.covered(window.task.isNotEmpty()))
+            Sheet(window.task, { window.task = "" }) { id -> TaskSheet(m, window, id) }
+            return@BoxWithConstraints
+        }
+        Row(Modifier.fillMaxSize()) {
+            if (Look.columns == 3) Box(Modifier.width(rem(15)).testTag("column-menu")) { MenuPage(m, window) }
+            Box(Modifier.weight(1f).leftLine().testTag("column-list")) { Inside(m, window, Modifier) }
+            if (window.task.isNotEmpty()) Box(Modifier.weight(1f).leftLine().testTag("column-task")) { key(window.task) { TaskSheet(m, window, window.task) } }
+        }
+    }
+}
+
+@Composable
+private fun Inside(m: Mobile, window: Window, modifier: Modifier) {
     val place = window.place
     AnimatedContent(
         if (window.menu) Place("menu") else place,
-        Modifier.covered(window.task.isNotEmpty()),
+        modifier,
         transitionSpec = {
             (fadeIn(tween(160, easing = Quint)) + slideInVertically(tween(160, easing = Quint)) { 16 }) togetherWith fadeOut(tween(60))
         },
@@ -321,10 +361,10 @@ private fun Page(m: Mobile, window: Window) {
             "browser" -> BrowserPage(m, window)
             "timer" -> TimerPage(m)
             "pomodoro" -> PomodoroPage(m)
+            "chats" -> ChatsPage(m, window)
             else -> HomePage(m, window)
         }
     }
-    Sheet(window.task, { window.task = "" }) { id -> TaskSheet(m, window, id) }
 }
 
 @Composable
@@ -365,10 +405,12 @@ private fun MenuPage(m: Mobile, window: Window) {
         Modifier.fillMaxSize().background(glass(C.sidebar)).clearOfKeys().verticalScroll(rememberScrollState()).foot().padding(s(3)).testTag("menu-page"),
         Arrangement.spacedBy(s(1)),
     ) {
+        Box(Modifier.padding(horizontal = s(3), vertical = s(1))) { AppMark(Size.BASE) }
         val go = { next: Place -> { window.go(next) } }
         NavLink("ホーム", "house", place.kind == "home", run = go(Place()))
         NavLink("通知", "bell", count = shell.optInt("unread")) { m.notices() }
         NavLink("アーティファクト", "panels-top-left") { m.artifacts() }
+        if (m.drafts.left.isNotEmpty()) NavLink("書きかけ", "pen", count = m.drafts.left.size) { m.unfinished() }
         NavLink("すべてのタスク", "list-todo", place == Place("list", "all"), run = go(Place("list", "all")))
         NavLink("未所属", "inbox", place == Place("list", "unfiled"), run = go(Place("list", "unfiled")))
         Group("ワークスペース", "layers", "ワークスペースを追加") { m.act("new_workspace") { m.naming = it.text("id") } }

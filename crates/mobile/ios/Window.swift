@@ -27,6 +27,8 @@ struct Place: Hashable {
     @Published var menu = false
     @Published var title = ""
     @Published var name = ""
+    private static let local: Set<String> = ["open", "limit", "quick"]
+    private var seen = ""
     @Published var lists: [String: Record] = [:]
     @Published var picked: [String] = []
     @Published var folded: [String] = []
@@ -69,7 +71,15 @@ struct Place: Hashable {
         return true
     }
 
+    private func carry(_ next: Place) {
+        if place.kind == "list" { seen = place.id }
+        guard next.kind == "list", !seen.isEmpty, seen != next.id else { return }
+        let from = query(seen).filter { !Window.local.contains($0.key) }
+        lists[next.id] = query(next.id).filter { Window.local.contains($0.key) }.merged(from)
+    }
+
     private func shift(_ next: Place) {
+        carry(next)
         place = next
         title = ""
         picked = []
@@ -106,6 +116,12 @@ struct Place: Hashable {
         name = record.text("name")
         back = record.rows("back").map { Window.moved($0, record) }
         ahead = record.rows("forward").map { Window.moved($0, record) }
+        var kept: Record = [:]
+        if !record.text("query").isEmpty { kept["q"] = record.text("query") }
+        if let tab = ["open": "open", "home": "open", "finished": "closed"][record.text("filter")] { kept["tab"] = tab }
+        if let sort = ["priority": 1, "new": 2][record.text("order")] { kept["sort"] = sort }
+        let space = record.text("workspace")
+        if !kept.isEmpty { lists[space.isEmpty ? "all" : space] = kept }
         return self
     }
 

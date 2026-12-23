@@ -5,6 +5,7 @@ mod caldav;
 pub(crate) mod chat;
 mod console;
 mod documents;
+mod earlier;
 mod incoming;
 mod settings;
 use malakt_core::{
@@ -111,6 +112,12 @@ pub enum Action {
         values: Values,
     },
     Home,
+    Earlier {
+        drafts: Vec<earlier::Draft>,
+    },
+    Resume {
+        draft: earlier::Draft,
+    },
     Edit {
         kind: Kind,
         id: Option<String>,
@@ -341,6 +348,11 @@ impl Action {
                     .collect();
                 json!({ "tasks": tasks })
             }
+            Self::Earlier { drafts } => {
+                let shown: Vec<Value> = drafts.iter().map(earlier::Draft::shown).collect();
+                json!({"drafts":shown})
+            }
+            Self::Resume { draft } => lock::write_while_unlocked(s, |s| draft.resume(s))?,
             Self::Edit { kind, id } => {
                 let f = form(s, kind, id.as_deref(), true)?;
                 let mut data = serde_json::to_value(&f)?;

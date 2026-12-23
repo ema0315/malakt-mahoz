@@ -1,6 +1,7 @@
 package app.malakt.mobile
 
 import android.util.AtomicFile
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import java.io.File
 import org.json.JSONArray
@@ -8,6 +9,7 @@ import org.json.JSONObject
 
 class Drafts(private val folder: File) {
     private val kept = mutableStateMapOf<String, String>()
+    val left = mutableStateListOf<JSONObject>()
     private var profile = ""
     private var written = "{}"
 
@@ -22,18 +24,43 @@ class Drafts(private val folder: File) {
     fun load(profile: String) {
         this.profile = profile
         kept.clear()
+        left.clear()
         written = "{}"
+        val old = old(profile)
+        left += old.mapNotNull(::unfinished)
         val file = file(profile)
-        if (!file.baseFile.exists()) return earlier(AtomicFile(File(folder, "drafts-$profile.json")))
+        if (!file.baseFile.exists()) return earlier(old)
         written = file.readFully().toString(Charsets.UTF_8)
         val saved = JSONObject(written)
         for (key in saved.keys()) kept[key] = saved.text(key)
     }
 
-    private fun earlier(file: AtomicFile) {
-        if (!file.baseFile.exists()) return
+    private fun oldFile(profile: String) = AtomicFile(File(folder, "drafts-$profile.json"))
+
+    private fun old(profile: String): List<JSONObject> {
+        val file = oldFile(profile)
+        if (!file.baseFile.exists()) return emptyList()
         val entries = JSONArray(file.readFully().toString(Charsets.UTF_8))
-        for (entry in List(entries.length(), entries::getJSONObject).reversed()) {
+        return List(entries.length(), entries::getJSONObject)
+    }
+
+    private fun unfinished(entry: JSONObject): JSONObject? {
+        val source = entry.obj("source")
+        val before = source.map("values")
+        val moved = if (source.text("id").isEmpty()) emptySet() else setOf("comment")
+        val values = entry.map("values").filterKeys { it !in moved }
+        if (source.text("kind") == "chat" || values.all { (key, value) -> before[key] == value }) return null
+        return entry.with("values" to values)
+    }
+
+    fun drop(entry: JSONObject) {
+        save()
+        write(oldFile(profile), JSONArray(left.filter { it !== entry }).toString())
+        left.remove(entry)
+    }
+
+    private fun earlier(entries: List<JSONObject>) {
+        for (entry in entries.reversed()) {
             val source = entry.obj("source")
             val values = entry.obj("values")
             val id = source.text("id")
@@ -56,12 +83,15 @@ class Drafts(private val folder: File) {
         if (profile.isEmpty()) return
         val next = JSONObject(kept.toSortedMap() as Map<*, *>).toString()
         if (next == written) return
-        val file = file(profile)
+        write(file(profile), next)
+        written = next
+    }
+
+    private fun write(file: AtomicFile, text: String) {
         val output = file.startWrite()
         try {
-            output.write(next.toByteArray())
+            output.write(text.toByteArray())
             file.finishWrite(output)
-            written = next
         } catch (failure: Exception) {
             file.failWrite(output)
             throw failure

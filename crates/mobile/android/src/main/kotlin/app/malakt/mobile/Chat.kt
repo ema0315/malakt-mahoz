@@ -25,6 +25,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -174,6 +175,11 @@ private fun ChatBar(m: Mobile, window: Window, talk: Talk, bot: JSONObject, list
             layers.menu(at, listOf(
                 Choice("設定", "settings") { talk.page = "settings" },
                 Choice("シェルを開く", "terminal") { window.go(Place("terminal")) },
+                Choice("入力をコマンドに渡す", "file-input", menu = m.commands { line ->
+                    val text = m.drafts[talk.draft]
+                    window.go(Place("terminal"))
+                    window.terminal.hand(line, text)
+                }),
                 Choice("新しいタブで開く", "app-window") { m.addWindow(Place("bot", talk.bot, talk.id)) },
                 Choice("AI の実行履歴", "list-todo") { talk.page = "runs" },
             ), Corner.TopRight)
@@ -197,11 +203,14 @@ private fun Mobile.botMenu(window: Window, bot: JSONObject): List<Choice> = shel
 )
 
 @Composable
+fun ChatsPage(m: Mobile, window: Window) = Box(Modifier.fillMaxSize().background(glass(C.background))) { Chats(m, window) { } }
+
+@Composable
 private fun Chats(m: Mobile, window: Window, close: () -> Unit) {
     var find by remember { mutableStateOf("") }
     val shown = view(m, screen("chats", "q" to find)) ?: return
     val here = window.place
-    val own = m.bot(here.id)?.text("id")
+    val own = if (here.kind == "bot") m.bot(here.id)?.text("id") else null
     val talk = own?.let { m.talk(it, window) }
     Column(Modifier.fillMaxSize().clearOfKeys().testTag("chats")) {
         Line(Modifier.padding(horizontal = s(2)).padding(top = s(2)), s(1)) {
@@ -397,6 +406,10 @@ private fun Muted(text: String, modifier: Modifier = Modifier, mono: Boolean = f
     )
 }
 
+private fun Mobile.selectable(text: String) = layers.dialog("本文") {
+    SelectionContainer(Modifier.fillMaxWidth().testTag("selectable")) { Txt(text) }
+}
+
 @Composable
 private fun Said(m: Mobile, row: JSONObject, look: Triple<Color, Color, Color?>, mine: Boolean) {
     val (fill, text, line) = look
@@ -411,6 +424,7 @@ private fun Said(m: Mobile, row: JSONObject, look: Triple<Color, Color, Color?>,
                 .tap(tag = if (mine) "said-me" else "said-bot", hold = {
                     layers.menu(bounds, listOfNotNull(
                         Choice(if (mine) "発言をコピー" else "回答をコピー", "copy") { m.copy(body, "コピーしました") },
+                        Choice("一部を選択", "text-cursor") { m.selectable(body) },
                         if (mine) null else Choice("アーティファクトを作る", "file-plus") {
                             m.act("new_artifact", "task" to null, "kind" to "markdown", "body" to body) { m.window.go(Place("artifact", it.text("id"))) }
                         },
@@ -571,6 +585,11 @@ private fun Talkbox(m: Mobile, talk: Talk, bot: JSONObject) {
                 Modifier.fillMaxWidth().rise(Rise.Mid, u(21)).clip(shape).background(C.secondary).edge(1.dp, C.input, shape).padding(s(1)).testTag("talkbox"),
                 Arrangement.spacedBy(s(1)),
             ) {
+                if (talk.limited) Line(Modifier.fillMaxWidth().padding(horizontal = s(2)).padding(top = s(1)).testTag("allowed"), s(1)) {
+                    Icon("shield", size = s(3), tint = C.mutedText)
+                    val names = allowances.filter { talk.allowed(it.first) }.joinToString("、") { it.second }.ifEmpty { "許可なし" }
+                    Quiet(if (talk.once == null) names else "次の送信だけ: $names", Modifier.weight(1f), lines = 2)
+                }
                 if (talk.about.isNotEmpty()) Wrap(Modifier.padding(horizontal = s(1)).padding(top = s(1)), s(1)) {
                     for (task in talk.about.toList()) Line(Modifier.height(s(6)).clip(RoundedCornerShape(Round.md)).background(C.secondary).padding(start = s(2), end = s(.5f)), s(1)) {
                         Icon("list-todo", size = s(3))
@@ -608,7 +627,7 @@ private fun Caret(label: String, tag: String, tip: String, busy: Boolean = false
 private fun Pills(m: Mobile, talk: Talk) = Wrap(Modifier.fillMaxWidth().padding(top = s(2.5f)), s(.5f)) {
     val served = talk.served()
     val layers = LocalLayers.current
-    val usage = talk.usage
+    val usage = talk.usage.ifEmpty { served.config?.let(m::listed)?.usage.orEmpty() }
     Caret((served.own.called ?: served.row.text("short")).ifEmpty { "サービス" }, "service", "サービス") { at ->
         layers.popup(at, Corner.BottomLeft) { layer ->
             ServicePick(m, served.id) { id ->
@@ -637,14 +656,19 @@ private fun Pills(m: Mobile, talk: Talk) = Wrap(Modifier.fillMaxWidth().padding(
                 for ((id, label) in allowances) {
                     val on = talk.allowed(id)
                     Row(
-                        Modifier.fillMaxWidth().press("allow:$id", active = C.accent, corner = Round.md) {
-                            talk.choose("allow" to JSONObject(talk.pick.obj("allow").toString()).put(id, !on))
-                        }.padding(horizontal = s(2), vertical = s(1)),
+                        Modifier.fillMaxWidth().press("allow:$id", active = C.accent, corner = Round.md) { talk.allow(id, !on) }.padding(horizontal = s(2), vertical = s(1)),
                         Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
                     ) {
                         Tick(on)
                         Txt(label, Modifier.weight(1f), lines = 1)
                     }
+                }
+                Row(
+                    Modifier.fillMaxWidth().topLine().press("allow-once", active = C.accent, corner = Round.md) { talk.once(talk.once == null) }.padding(horizontal = s(2), vertical = s(1)),
+                    Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
+                ) {
+                    Tick(talk.once != null)
+                    Txt("次の送信だけ", Modifier.weight(1f), lines = 1)
                 }
             }
         }
@@ -696,7 +720,7 @@ private fun Heading(text: String) = Box(Modifier.fillMaxWidth().height(rem(Size.
 @Composable
 fun ServicePick(m: Mobile, on: String, pick: (String) -> Unit) {
     var find by remember { mutableStateOf("") }
-    val rows = m.services().filter { m.called(it).contains(find.trim(), true) }
+    val rows = m.services().filter { m.called(it).contains(find.trim(), true) || it.text("group").contains(find.trim(), true) }
     Picker(find, { find = it }) {
         for ((group, list) in rows.groupBy { it.text("group") }) {
             Heading(group)

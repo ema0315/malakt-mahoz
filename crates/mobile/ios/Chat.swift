@@ -234,6 +234,11 @@ private struct ChatBar: View {
         [
             Choice("設定", "settings") { talk.page = "settings" },
             Choice("シェルを開く", "terminal") { window.go(Place("terminal")) },
+            Choice("入力をコマンドに渡す", "file-input", menu: m.commands { line in
+                let text = m.drafts[talk.draft]
+                window.go(Place("terminal"))
+                window.terminal.hand(line, text)
+            }),
             Choice("新しいタブで開く", "app-window") { m.addWindow(Place("bot", talk.bot, talk.id)) },
             Choice("AI の実行履歴", "list-todo") { talk.page = "runs" },
         ]
@@ -261,6 +266,13 @@ extension Mobile {
             window.go(Place("bot", $0.selfID))
         }
     }
+}
+
+struct ChatsPage: View {
+    @ObservedObject var m: Mobile
+    @ObservedObject var window: Window
+
+    var body: some View { Chats(m: m, window: window) {} }
 }
 
 private struct Chats: View {
@@ -688,7 +700,12 @@ private struct Said: View {
 
     private func tools(_ rect: CGRect) {
         let body = row.text("text")
-        var items = [Choice(mine ? "発言をコピー" : "回答をコピー", "copy") { m.copy(body, "コピーしました") }]
+        var items = [
+            Choice(mine ? "発言をコピー" : "回答をコピー", "copy") { m.copy(body, "コピーしました") },
+            Choice("一部を選択", "text-cursor") {
+                m.layers.dialog("本文") { _ in Printed(printed(body, UIColor(C.foreground))).frame(maxWidth: .infinity).accessibilityIdentifier("selectable") }
+            },
+        ]
         if !mine {
             items.append(Choice("アーティファクトを作る", "file-plus") {
                 m.act("new_artifact", ["task": nil, "kind": "markdown", "body": body]) { m.window.go(Place("artifact", $0.selfID)) }
@@ -913,6 +930,15 @@ private struct Talkbox: View {
         let corner = u(21)
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: s(1)) {
+                if talk.limited {
+                    let names = allowances.filter { talk.allowed($0.0) }.map(\.1).joined(separator: "、")
+                    let shown = names.isEmpty ? "許可なし" : names
+                    HStack(spacing: s(1)) {
+                        Icon("shield", size: s(3), tint: C.mutedText)
+                        Quiet(talk.once == nil ? shown : "次の送信だけ: \(shown)", lines: 2).wide().accessibilityIdentifier("allowed")
+                    }
+                    .padding(.horizontal, s(2)).padding(.top, s(1))
+                }
                 if !talk.about.isEmpty { chips }
                 HStack(alignment: .bottom, spacing: s(1)) {
                     Orb("plus", "ファイルを添付", plain: true, run: attach)
@@ -1020,7 +1046,7 @@ private struct Pills: View {
     var body: some View {
         let _ = look
         let served = talk.served()
-        let usage = talk.usage
+        let usage = talk.usage.isEmpty ? served.config.flatMap { m.listed($0) }?.usage ?? "" : talk.usage
         Wrap(gap: s(1.5)) {
             service(served)
             if let config = served.config { model(served, config) }
@@ -1086,8 +1112,15 @@ private struct Allowances: View {
                     Txt(row.1, lines: 1).wide()
                 }
                 .padding(.horizontal, s(2)).padding(.vertical, s(1))
-                .press("allow:\(row.0)", label: row.1, corner: Round.md, on: on) { talk.choose(["allow": talk.pick.obj("allow").with([row.0: !on])]) }
+                .press("allow:\(row.0)", label: row.1, corner: Round.md, on: on) { talk.allow(row.0, !on) }
             }
+            HStack(spacing: s(2)) {
+                Tick(talk.once != nil)
+                Txt("次の送信だけ", lines: 1).wide()
+            }
+            .padding(.horizontal, s(2)).padding(.vertical, s(1))
+            .press("allow-once", label: "次の送信だけ", corner: Round.md, on: talk.once != nil) { talk.once(talk.once == nil) }
+            .topLine()
         }
     }
 }
@@ -1199,7 +1232,7 @@ struct ServicePick: View {
 
     private var rows: [Record] {
         let word = find.trimmingCharacters(in: .whitespacesAndNewlines)
-        return m.services().filter { word.isEmpty || m.called($0).localizedCaseInsensitiveContains(word) }
+        return m.services().filter { word.isEmpty || m.called($0).localizedCaseInsensitiveContains(word) || $0.text("group").localizedCaseInsensitiveContains(word) }
     }
 
     var body: some View {

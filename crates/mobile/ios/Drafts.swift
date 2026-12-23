@@ -2,6 +2,7 @@ import SwiftUI
 
 @MainActor final class Drafts: ObservableObject {
     @Published private var kept: [String: String] = [:]
+    @Published private(set) var left: [Record] = []
     private var profile = ""
     private var written: [String: String] = [:]
 
@@ -28,21 +29,45 @@ import SwiftUI
         self.profile = ""
         kept = [:]
         written = [:]
+        let old = try Drafts.old(profile)
+        left = old.compactMap(Drafts.unfinished)
         let file = try Drafts.file(profile)
         if FileManager.default.fileExists(atPath: file.path) {
             let saved = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: String] ?? [:]
             kept = saved
             written = saved
         } else {
-            kept = try Drafts.earlier(profile)
+            kept = Drafts.earlier(old)
         }
         self.profile = profile
     }
 
-    private static func earlier(_ profile: String) throws -> [String: String] {
-        let file = try folder().appendingPathComponent("\(profile).json")
-        guard FileManager.default.fileExists(atPath: file.path) else { return [:] }
-        let entries = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [Record] ?? []
+    private static func oldFile(_ profile: String) throws -> URL { try folder().appendingPathComponent("\(profile).json") }
+
+    private static func old(_ profile: String) throws -> [Record] {
+        let file = try oldFile(profile)
+        guard FileManager.default.fileExists(atPath: file.path) else { return [] }
+        return try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [Record] ?? []
+    }
+
+    private static func unfinished(_ entry: Record) -> Record? {
+        let source = entry.obj("source")
+        let before = source.map("values")
+        let values = entry.map("values").filter { source.selfID.isEmpty || $0.key != "comment" }
+        if source.text("kind") == "chat" || values.allSatisfy({ before[$0.key] == $0.value }) { return nil }
+        return entry.with(["values": values])
+    }
+
+    func drop(_ index: Int) throws {
+        try save()
+        var next = left
+        next.remove(at: index)
+        let data = try JSONSerialization.data(withJSONObject: next, options: [.sortedKeys])
+        try data.write(to: Drafts.oldFile(profile), options: [.atomic, .completeFileProtection])
+        left = next
+    }
+
+    private static func earlier(_ entries: [Record]) -> [String: String] {
         var made: [String: String] = [:]
         for entry in entries.reversed() {
             let source = entry.obj("source")

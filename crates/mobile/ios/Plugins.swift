@@ -42,9 +42,7 @@ struct Plugins: View {
                 if !row.rows("fields").isEmpty {
                     Btn(icon: "sliders-horizontal", fill: .ghost, size: .xs, tip: "\(name) の設定", tag: "plugin-settings:\(row.selfID)") { settings(row) }
                 }
-                if !row.rows("commands").isEmpty || row.selfID != "bundled" {
-                    Btn(icon: "ellipsis", fill: .ghost, size: .xs, tip: "\(name) の操作", tag: "plugin-menu:\(row.selfID)", place: { m.layers.menu($0, choices(row)) })
-                }
+                Btn(icon: "ellipsis", fill: .ghost, size: .xs, tip: "\(name) の操作", tag: "plugin-menu:\(row.selfID)", place: { m.layers.menu($0, choices(row)) })
             }
             OnOff(row.flag("enabled"), tip: name, tag: "plugin-switch:\(row.selfID)", enabled: !busy) { on in
                 if on { approve(row) } else { work("disable", ["id": row.selfID]) }
@@ -60,8 +58,13 @@ struct Plugins: View {
                 m.layers.dialog(command.text("name")) { layer in PluginRun(m: m, layer: layer, catalog: catalog, plugin: row, command: command) }
             }
         }
+        made.append(Choice("詳細", "info") {
+            m.layers.dialog("\(row.text("name")) \(row.text("version"))") { _ in
+                VStack(alignment: .leading, spacing: s(4)) { PluginAbout(row: row) }.wide().accessibilityElement(children: .contain).accessibilityIdentifier("plugin-about")
+            }
+        })
         if row.selfID != "bundled" {
-            if !made.isEmpty { made.append(Choice.line) }
+            made.append(Choice.line)
             made.append(Choice("削除", "trash", danger: true) {
                 m.layers.confirm("プラグインを削除", "「\(row.text("name"))」と設定を削除します。元に戻せません。", "削除する") { work("remove", ["id": row.selfID]) }
             })
@@ -72,9 +75,7 @@ struct Plugins: View {
     private func approve(_ row: Record) {
         m.layers.dialog("\(row.text("name")) \(row.text("version"))") { layer in
             VStack(alignment: .leading, spacing: s(4)) {
-                if !row.text("description").isEmpty { Txt(row.text("description")) }
-                PluginLines(plugin: row)
-                Txt(row.text("folder"), size: Size.XS, color: C.mutedText, mono: true)
+                PluginAbout(row: row)
                 Foot {
                     Btn("キャンセル", fill: .ghost, tag: "plugin-approve-cancel") { m.layers.close(layer) }
                     Btn("有効にする", "puzzle", fill: .primary, tag: "plugin-approve") {
@@ -345,5 +346,15 @@ struct Tucked<Head: View, Tail: View>: View {
             HStack(spacing: s(2)) { tail() }
         }
         .frame(minHeight: u(36))
+    }
+}
+
+private struct PluginAbout: View {
+    let row: Record
+
+    var body: some View {
+        if !row.text("description").isEmpty { Txt(row.text("description")) }
+        PluginLines(plugin: row)
+        if !row.text("folder").isEmpty { Txt(row.text("folder"), size: Size.XS, color: C.mutedText, mono: true) }
     }
 }

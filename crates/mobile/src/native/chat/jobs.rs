@@ -2,7 +2,7 @@ use super::{ask, complete, effort, open, Result, Store, Values};
 use anyhow::{bail, ensure, Context};
 use malakt_core::{download, lock, now_ms, view};
 use serde_json::{json, Value};
-use std::time::Duration;
+use std::{collections::BTreeMap, time::Duration};
 
 const ICONS: &[(&str, &str)] = &[
     ("folder", "📁"),
@@ -57,6 +57,7 @@ pub(in crate::native) fn jobs(s: &Store) -> malakt_core::Result<Value> {
         "folder":dated(s)?,
         "watch":yes("ai.watch.enabled")?,"interval":interval,"shell":s.setting("mobile.ai.shell")?,
         "usage":s.setting("mobile.ai.usage_shell")?,"refresh":yes("mobile.update")?,
+        "version":env!("CARGO_PKG_VERSION"),
         "releases":format!("{}/releases",env!("CARGO_PKG_REPOSITORY"))}),
     )
 }
@@ -143,6 +144,30 @@ fn select_icon(
     Ok(json!({"changed":true,"message":format!("{} アイコンを設定しました",badge(Some(icon)))}))
 }
 
+const CONNECTION: [&str; 9] = [
+    "endpoint",
+    "model",
+    "token",
+    "provider",
+    "cwd",
+    "profileModel",
+    "acpAgent",
+    "selectedModel",
+    "effort",
+];
+
+fn as_bot(v: &mut Values, bot: &str) -> Result<()> {
+    let Some(raw) = v.remove("bots") else {
+        return Ok(());
+    };
+    let mut bots: BTreeMap<String, Values> = serde_json::from_str(&raw)?;
+    if let Some(own) = bots.remove(bot) {
+        v.retain(|key, _| !CONNECTION.contains(&key.as_str()));
+        v.extend(own);
+    }
+    Ok(())
+}
+
 const CLAIM_MS: i64 = 15 * 60 * 1000;
 
 fn in_flight(s: &Store, claim: &str) -> malakt_core::Result<bool> {
@@ -166,6 +191,7 @@ fn daily(
         {
             continue;
         }
+        as_bot(&mut v, &bot.id)?;
         validate(&v)?;
         let tomorrow = view::add_days(day, 1);
         let mut tasks = s
@@ -264,13 +290,17 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
             )
         }
         "daily" => {
-            let local = super::acp::local(s, &v)?;
+            let folder = match v.values().any(|text| text.contains(super::acp::LOCAL)) {
+                true => Some(crate::programs::directory(s)?),
+                false => None,
+            };
             daily(s, &view::now(), v, |values, body| {
-                complete(local.as_deref(), &agent, values, body, &mut None)
+                let local = values["endpoint"].starts_with(super::acp::LOCAL);
+                let folder = folder.as_deref().filter(|_| local);
+                complete(folder, &agent, values, body, &mut None)
             })
         }
         "routine" => {
-            ensure!(enabled(s, "ai.auto_run")?, "オート実行は無効です");
             let now = view::now();
             let next = s
                 .all_routines()?
@@ -278,6 +308,7 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
                 .filter(|r| r.enabled && r.next_at <= now && !r.prompt.trim().is_empty())
                 .min_by_key(|r| r.next_at.clone());
             let Some(r) = next else { return Ok(json!({})) };
+            as_bot(&mut v, &r.bot_id)?;
             validate(&v)?;
             let draft = open(s, &r.bot_id, None, None, Some(&r.id))?;
             routine_values(&draft, &mut v, r.prompt);
@@ -497,10 +528,44 @@ mod tests {
     }
 
     #[test]
-    fn an_auto_routine_runs_only_when_one_with_instructions_is_due() {
+    fn each_bot_is_asked_with_the_model_chosen_for_it() {
+        use malakt_core::bots::BotPatch;
+        let mut s = Store::open_in_memory().unwrap();
+        let bot = s.create_ai_bot("n5x2wd", "").unwrap();
+        s.update_ai_bot(
+            &bot.id,
+            &BotPatch {
+                check_in: Some(Some("09:00".into())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        s.set_setting(&format!("mobile.daily.{}", bot.id), Some("1"))
+            .unwrap();
+        let bots = json!({
+            &bot.id: {"endpoint":"g4t8zp","model":"u7k3bn","token":"","selectedModel":"true"}
+        });
+        let v = Values::from([
+            ("token".into(), "c44vwx".into()),
+            ("endpoint".into(), "e2r9mh".into()),
+            ("model".into(), "j62uaz".into()),
+            ("cwd".into(), "s6d1vq".into()),
+            ("bots".into(), bots.to_string()),
+        ]);
+        daily(&mut s, "2026-07-11 09:00", v, |values, payload| {
+            assert_eq!(payload["model"], "u7k3bn");
+            assert_eq!(values["endpoint"], "g4t8zp");
+            assert_eq!(values["token"], "");
+            assert!(!values.contains_key("cwd") && !values.contains_key("bots"));
+            Ok("吾輩は猫である。".into())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_due_routine_with_instructions_runs_with_the_connection_of_its_bot() {
         use malakt_core::routine::RoutinePatch;
         let mut s = Store::open_in_memory().unwrap();
-        s.set_setting("ai.auto_run", Some("1")).unwrap();
         let ws = s.create_workspace(None, "q7xk2mvp").unwrap();
         let rule = malakt_core::repeat::Rule {
             time: Some("00:00".into()),
@@ -526,6 +591,15 @@ mod tests {
         )
         .unwrap();
         let asked = job(&mut s, "routine", Values::new()).unwrap_err();
+        assert!(asked.to_string().contains("接続先を登録"), "{asked}");
+        let bots = json!({&routine.bot_id: {"endpoint":"g4t8zp","model":"","token":""}});
+        let own = Values::from([
+            ("endpoint".into(), "e2r9mh".into()),
+            ("model".into(), "j62uaz".into()),
+            ("token".into(), "".into()),
+            ("bots".into(), bots.to_string()),
+        ]);
+        let asked = job(&mut s, "routine", own).unwrap_err();
         assert!(asked.to_string().contains("接続先を登録"), "{asked}");
     }
 

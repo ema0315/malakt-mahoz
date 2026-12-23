@@ -26,6 +26,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
@@ -34,7 +35,9 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
@@ -95,6 +98,21 @@ class Layers(private val scope: CoroutineScope) {
     private var clock: Job? = null
     private var hint: Job? = null
     var blur: () -> Unit = {}
+    private var veiled by mutableStateOf(emptySet<Layer>())
+    val open get() = stack.any { it !in veiled }
+
+    fun veiled(layer: Layer) = layer in veiled
+
+    fun veil() {
+        closeMenus()
+        hush()
+        blur()
+        veiled = stack.filterNot { it.leaving }.toSet()
+    }
+
+    fun unveil() {
+        veiled = emptySet()
+    }
 
     private fun open(layer: Layer, time: Int) {
         tip = null
@@ -133,7 +151,7 @@ class Layers(private val scope: CoroutineScope) {
     fun clear() = stack.toList().forEach(::close)
 
     fun back(): Boolean {
-        val top = stack.lastOrNull { !it.leaving } ?: return false
+        val top = stack.lastOrNull { !it.leaving && it !in veiled } ?: return false
         if (top !is DialogLayer || top.leave()) close(top)
         return true
     }
@@ -186,6 +204,11 @@ fun Foot(content: @Composable RowScope.() -> Unit) = Row(
 
 fun Modifier.covered(on: Boolean) = if (on) clearAndSetSemantics { } else this
 
+private fun Modifier.unplaced() = layout { inside, limits ->
+    val size = inside.measure(limits)
+    layout(size.width, size.height) { }
+}
+
 private fun Modifier.numb() = pointerInput(Unit) {
     awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } }
 }
@@ -195,7 +218,7 @@ fun Host(layers: Layers, content: @Composable () -> Unit) = CompositionLocalProv
     val focus = LocalFocusManager.current
     SideEffect { layers.blur = { focus.clearFocus() } }
     Box(Modifier.fillMaxSize()) {
-        val top = layers.stack.indexOfLast { it !is MenuLayer && !it.leaving }
+        val top = layers.stack.indexOfLast { it !is MenuLayer && !it.leaving && !layers.veiled(it) }
         Box(Modifier.fillMaxSize().covered(top >= 0)) { content() }
         layers.stack.forEachIndexed { index, layer -> key(layer) { Show(layer, layers, index < top) } }
         layers.tip?.let { Bubble(it) }
@@ -208,7 +231,7 @@ private fun Show(layer: Layer, layers: Layers, covered: Boolean) {
     val at = layer.shown.value
     val focus = LocalFocusManager.current
     Box(
-        Modifier.fillMaxSize().covered(covered).then(if (layer.leaving) Modifier.numb() else Modifier).imePadding()
+        Modifier.fillMaxSize().then(if (layers.veiled(layer)) Modifier.unplaced() else Modifier).covered(covered || layers.veiled(layer)).then(if (layer.leaving) Modifier.numb() else Modifier).imePadding()
             .then(if (layer.scrim > 0f) Modifier.background(C.overlay.copy(alpha = C.overlay.alpha * at)) else Modifier)
             .semantics { paneTitle = (layer as? DialogLayer)?.title.orEmpty() }
             .pointerInput(layer) {
@@ -357,6 +380,7 @@ private fun BoxScope.Toast(notice: Notice, layers: Layers) {
         Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(horizontal = s(4), vertical = s(4))
             .rise(Rise.Mid, Round.md).clip(RoundedCornerShape(Round.md)).background(fill)
             .pointerInput(notice) { detectTapGestures { layers.hush() } }
+            .semantics(mergeDescendants = false) { liveRegion = if (notice.danger) LiveRegionMode.Assertive else LiveRegionMode.Polite }
             .testTag("toast").padding(horizontal = s(3), vertical = s(2)),
         Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
     ) {

@@ -2151,3 +2151,182 @@ fn a_workspace_icon_is_chosen_with_the_coordinator_model() {
         Some("book")
     );
 }
+
+#[test]
+fn what_was_being_written_in_an_earlier_version_goes_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut client = Client::open(dir.path().join("w6p2xt.sqlite3")).unwrap();
+    let ws = space(&mut client, "q7xk2mvp", None);
+    let blank = json!({"title":"","workspace":"","description":"","labels":"","people":""});
+    let task = json!({
+        "source":{"kind":"task","id":null,"title":"タスクを追加","values":blank,"fields":[
+            {"id":"title","name":"タイトル","input":"text","choices":[]},
+            {"id":"workspace","name":"ワークスペース","input":"choice","choices":[{"id":ws,"name":"q7xk2mvp"}]}
+        ]},
+        "values":{"title":"t4hz9w","workspace":ws,"description":"吾輩は猫である。","labels":"k3vn8rtc","people":""}
+    });
+    let shown = send(&mut client, json!({"action":"earlier","drafts":[task]}));
+    assert_eq!(
+        shown["drafts"][0],
+        json!({"title":"タスクを追加","rows":[
+            {"name":"タイトル","text":"t4hz9w"},{"name":"ワークスペース","text":"q7xk2mvp"}
+        ]})
+    );
+    let made = send(&mut client, json!({"action":"resume","draft":task}));
+    let store = Store::open(dir.path().join("w6p2xt.sqlite3")).unwrap();
+    let kept = store.task(made["id"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        (kept.title.as_str(), kept.description.as_str()),
+        ("t4hz9w", "吾輩は猫である。")
+    );
+    assert_eq!(kept.workspace_id.as_deref(), Some(ws.as_str()));
+    assert_eq!(kept.categories, ["k3vn8rtc"]);
+
+    let mut resume = |kind: &str, id: Option<&str>, before: Value, values: Value| -> String {
+        let source = json!({"kind":kind,"id":id,"title":"","values":before,"fields":[]});
+        let draft = json!({"source":source,"values":values});
+        let made = send(&mut client, json!({"action":"resume","draft":draft}));
+        made["id"].as_str().unwrap().to_owned()
+    };
+    let made = resume(
+        "task",
+        Some(&kept.id),
+        json!({"title":"b7jr0r","description":""}),
+        json!({"title":"b7jr0r","description":"名前はまだ無い。"}),
+    );
+    let kept = store.task(&made).unwrap();
+    assert_eq!(
+        (kept.title.as_str(), kept.description.as_str()),
+        ("t4hz9w", "名前はまだ無い。")
+    );
+    let bot = resume(
+        "bot",
+        None,
+        json!({"name":"","instructions":""}),
+        json!({"name":"m2v8cz","instructions":"吾輩は猫である。"}),
+    );
+    let bot = store.ai_bot(&bot).unwrap();
+    assert_eq!(
+        (bot.name.as_str(), bot.instructions.as_str()),
+        ("m2v8cz", "吾輩は猫である。")
+    );
+    let bot = resume(
+        "bot",
+        Some(&bot.id),
+        json!({"memory":"","checkIn":"","daily":"false","botModel":""}),
+        json!({"memory":"名前はまだ無い。","checkIn":"09:00","daily":"true","botModel":"f7w2gj"}),
+    );
+    let kept = store.ai_bot(&bot).unwrap();
+    assert_eq!(
+        (kept.memory.as_str(), kept.check_in.as_deref()),
+        ("名前はまだ無い。", Some("09:00"))
+    );
+    assert_eq!(kept.name, "m2v8cz");
+    let model = store.setting(&format!("mobile.model.{bot}")).unwrap();
+    assert_eq!(model.as_deref(), Some("f7w2gj"));
+    let inner = resume(
+        "workspace",
+        None,
+        json!({"name":"","parent":""}),
+        json!({"name":"h3nd8wzr","parent":ws}),
+    );
+    assert_eq!(
+        store.workspace(&inner).unwrap().parent_id.as_deref(),
+        Some(ws.as_str())
+    );
+    resume(
+        "workspace",
+        Some(&inner),
+        json!({"name":"h3nd8wzr","due":"","time":"","priority":"","labels":"","description":""}),
+        json!({"name":"d5g1qk","due":"3","time":"18:00","priority":"1","labels":"r8n4sj","description":"吾輩は猫である。"}),
+    );
+    let defaults = store.task_defaults(&inner).unwrap();
+    assert_eq!(store.workspace(&inner).unwrap().name, "d5g1qk");
+    assert_eq!(defaults.priority, Some(1));
+    assert_eq!(defaults.categories, ["r8n4sj"]);
+    assert_eq!(
+        (defaults.due_time.as_str(), defaults.description.as_str()),
+        ("18:00", "吾輩は猫である。")
+    );
+    let person = resume(
+        "person",
+        None,
+        json!({"name":"","note":""}),
+        json!({"name":"y9c3lf","note":"x1b7tp"}),
+    );
+    let people = store.people().unwrap();
+    let person = people.iter().find(|p| p.id == person).unwrap();
+    assert_eq!(
+        (person.name.as_str(), person.note.as_str()),
+        ("y9c3lf", "x1b7tp")
+    );
+    let page = resume(
+        "artifact",
+        None,
+        json!({"title":"","body":""}),
+        json!({"title":"p6s2vn","body":"吾輩は猫である。"}),
+    );
+    assert_eq!(store.artifact(&page).unwrap().title, "p6s2vn");
+    let rhythm = json!({"repeat":"day","every":"1","from":"2026-07-11","at":"09:00","weekdays":""});
+    let mut before = rhythm.clone();
+    before["at"] = json!("08:00");
+    let with = |mut base: Value, more: Value| {
+        for (key, value) in more.as_object().unwrap() {
+            base[key] = value.clone();
+        }
+        base
+    };
+    let rule = resume(
+        "rule",
+        None,
+        json!({"name":"","body":""}),
+        json!({"name":"z4k8rm","body":"名前はまだ無い。"}),
+    );
+    assert_eq!(store.ai_rule(&rule).unwrap().body, "名前はまだ無い。");
+    let routine = resume(
+        "routine",
+        None,
+        with(before.clone(), json!({"name":"","prompt":""})),
+        with(
+            rhythm.clone(),
+            json!({"name":"e1j6wq","prompt":"吾輩は猫である。"}),
+        ),
+    );
+    let routine = store.routine(&routine).unwrap();
+    assert_eq!(routine.prompt, "吾輩は猫である。");
+    assert_eq!(routine.rule.time.as_deref(), Some("09:00"));
+    let schedule = resume(
+        "schedule",
+        None,
+        with(
+            before,
+            json!({"title":"","description":"","subtasks":"","due_days":""}),
+        ),
+        with(
+            rhythm,
+            json!({"title":"a8v5hd","description":"吾輩は猫である。","subtasks":"u3n7yb\no2f9kx","due_days":"2"}),
+        ),
+    );
+    let schedule = store.schedule(&schedule).unwrap();
+    assert_eq!(
+        (schedule.title.as_str(), schedule.due_days),
+        ("a8v5hd", Some(2))
+    );
+    assert_eq!(schedule.task.subtasks, ["u3n7yb", "o2f9kx"]);
+    let catch = resume(
+        "catch",
+        None,
+        json!({"name":"","text":""}),
+        json!({"name":"i7m4zc","text":"l5r1gt"}),
+    );
+    assert_eq!(store.catch_rule(&catch).unwrap().text, "l5r1gt");
+    resume(
+        "settings",
+        None,
+        json!({"theme":"system"}),
+        json!({"theme":"dark"}),
+    );
+    assert_eq!(store.setting("theme").unwrap().as_deref(), Some("dark"));
+    resume("focus", None, json!({"work":"25"}), json!({"work":"40"}));
+    assert_eq!(store.pomodoro_settings().unwrap().work, 40);
+}

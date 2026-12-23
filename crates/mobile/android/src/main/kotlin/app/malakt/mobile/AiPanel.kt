@@ -151,10 +151,7 @@ private fun KeySetting(m: Mobile, served: Served, tip: String) {
             Txt(masked(kept), Modifier.testTag("key-state"), lines = 1)
             Btn(icon = "pen", fill = Fill.Ghost, size = Big.S, tip = "API キーを変更", tag = "key-edit") { editing = true }
             Btn(icon = "trash", fill = Fill.Ghost, size = Big.S, tip = "API キーを削除", tag = "key-delete") {
-                if (served.kind == "api") {
-                    m.forget(served.row)
-                    m.wanted = served.id
-                } else m.keep(served.row, served.own.copy(token = ""))
+                m.dropKey(served)
             }
         }
         return

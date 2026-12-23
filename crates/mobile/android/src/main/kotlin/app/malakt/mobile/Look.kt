@@ -142,6 +142,8 @@ object Look {
     val mono by derivedStateOf { Fonts.family(data.strings("monos")) ?: stockMono }
     val floating get() = data.optBoolean("floating")
     val cards get() = data.optBoolean("cards")
+    val beside get() = data.optBoolean("beside")
+    val columns get() = data.optInt("columns")
     val scene get() = data.text("scene")
     val feel get() = data.text("feel")
     val rows get() = data.optDouble("rows", 1.0).toFloat()

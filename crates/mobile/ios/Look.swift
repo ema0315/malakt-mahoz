@@ -195,6 +195,8 @@ enum Look {
     static var rem: CGFloat { 17.6 * CGFloat(data.num("zoom", 100)) / 100 * system }
     static var floating: Bool { data.flag("floating") }
     static var cards: Bool { data.flag("cards") }
+    static var beside: Bool { data.flag("beside") }
+    static var columns: Int { data.int("columns") }
     static var scene: String { data.text("scene") }
     static var feel: String { data.text("feel") }
     static var rows: CGFloat { CGFloat(data.num("rows", 1)) }

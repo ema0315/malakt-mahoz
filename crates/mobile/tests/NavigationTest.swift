@@ -44,13 +44,19 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     var steps: [(String, @MainActor () async throws -> Void)] {
         [
-            ("profile", begin), ("tasks", fill), ("drafts", drafts), ("pages", pages), ("dock", dock), ("glass", glass), ("detail", detail), ("quote", quote), ("undo", undo), ("notices", notices),
-            ("artifacts", artifacts), ("terminal", terminal), ("browser", browser), ("clocks", clocks), ("chat", chat), ("consent", consent), ("checks", checks), ("incoming", incoming),
+            ("profile", begin), ("tasks", fill), ("drafts", drafts), ("earlier", earlier), ("pages", pages), ("conditions", conditions), ("forward", forward), ("columns", columns), ("panes", panes), ("dock", dock), ("glass", glass), ("detail", detail), ("quote", quote), ("undo", undo), ("notices", notices),
+            ("artifacts", artifacts), ("terminal", terminal), ("browser", browser), ("clocks", clocks), ("chat", chat), ("consent", consent), ("asking", asking), ("checks", checks), ("incoming", incoming),
             ("pcs", pcs), ("pc-bot", pcBot),
             ("settings", settings), ("look", look), ("fonts", fonts), ("access", access), ("sync", sync), ("calendar", calendar),
             ("calendars", calendars), ("keys", keys), ("tabs", tabs), ("dark", dark),
-            ("lock", lock), ("profiles", profiles), ("accounts", accounts), ("tools", tools), ("tickets", tickets), ("background", background),
+            ("lock", lock), ("form", form), ("bare", bare), ("jobs", jobs), ("profiles", profiles), ("accounts", accounts), ("tools", tools), ("tickets", tickets), ("background", background),
         ]
+    }
+
+    private func hold(_ tag: String) async {
+        await seek(tag)
+        button(tag)?.fireHold()
+        await pause(0.3)
     }
 
     func say(_ text: String) {
@@ -322,6 +328,103 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         check(saved["comment:" + task].isEmpty, "comment of another profile")
         await enter("composer", "")
         await tap("detail-close")
+    }
+
+    private func earlier() async throws {
+        func draft(_ kind: String, _ name: String) -> Record {
+            let fields: [Record] = [["id": name, "name": "名前", "choices": [Any]()]]
+            let source: Record = ["kind": kind, "id": NSNull(), "title": "を追加", "values": [name: "", "description": ""], "fields": fields]
+            return ["source": source, "values": [name: first, "description": second]]
+        }
+        let made = [draft("task", "title"), draft("workspace", "name"), draft("bot", "name")]
+        try JSONSerialization.data(withJSONObject: made).write(to: Drafts.folder().appendingPathComponent("\(key).json"))
+        try m.drafts.save()
+        try m.drafts.load(key)
+        check(m.drafts.left.count == 3, "texts of an earlier version")
+        await tap("メニュー")
+        await tap("書きかけ")
+        await tap("draft-drop:2")
+        await tap("draft-go:0")
+        await wait("task that goes on") { !m.window.task.isEmpty }
+        let going = await sheet(m.window.task)
+        check(going.text("title") == first && going.text("description") == second, "words of the task that goes on")
+        try await act("delete_tasks", ["ids": [going.selfID]])
+        await tap("detail-close")
+        await tap("メニュー")
+        await tap("書きかけ")
+        await tap("draft-go:0")
+        await wait("workspace that goes on") { m.shell.rows("workspaces").contains { $0.text("name") == first } }
+        try m.drafts.load(key)
+        check(m.drafts.left.isEmpty, "nothing left to go on with")
+        if let made = m.shell.rows("workspaces").first(where: { $0.text("name") == first }) { try await act("delete_workspace", ["id": made.selfID]) }
+        try await m.load()
+    }
+
+    private func conditions() async throws {
+        m.window.go(Place("list", "all"))
+        await enter("list-search", "吾輩")
+        m.window.ask("all", ["sort": 2, "tab": "closed", "limit": 120])
+        await tap("メニュー")
+        await tap("space:" + space)
+        await wait("search in the next workspace") { typed("list-search") == "吾輩" }
+        let query = m.window.query(space)
+        check(query.int("sort") == 2 && query.text("tab") == "closed" && query["limit"] == nil, "conditions in the next workspace")
+        m.window.lists = [:]
+        let window = Window().restore([
+            "current": ["tab": "tasks"], "workspace": "unfiled", "query": "吾輩", "filter": "finished", "order": "new", "back": [Any](), "ahead": [Any](),
+        ])
+        let kept = window.query("unfiled")
+        check(window.place == Place("list", "unfiled") && kept.text("q") == "吾輩" && kept.text("tab") == "closed" && kept.int("sort") == 2, "conditions of an earlier version")
+    }
+
+    private func forward() async throws {
+        m.window.go(Place())
+        m.window.go(Place("timer"))
+        m.back()
+        await wait("page before") { m.window.place == Place() }
+        m.headerMenu(.zero)
+        await tap("menu:進む")
+        await wait("page after") { m.window.place == Place("timer") }
+        check(window.accessibilityPerformEscape() && m.window.place == Place(), "gesture of the screen reader to go back")
+        check(m.window.browser.web.allowsBackForwardNavigationGestures, "swipes of the browser")
+    }
+
+    private func columns() async throws {
+        let before = Look.data.flag("cards") ? "cards" : Look.data.flag("floating") ? "float" : "overlay"
+        m.settings("Layout")
+        await tap("layout:three")
+        await wait("three columns") { Look.beside && Look.columns == 3 }
+        await rest()
+        let frame = window.frame
+        window.frame.size.width = 1000
+        await wait("wide screen") { Look.wide >= 700 }
+        m.window.go(Place("list", space))
+        await seek("task:" + task)
+        m.window.task = task
+        await wait("menu, list and task side by side") { shows("space:" + space) && shows("task:" + task) && shows("detail-close") }
+        await tap("detail-close")
+        await wait("closed column") { m.window.task.isEmpty && !shows("detail-close") && shows("task:" + task) }
+        window.frame = frame
+        await wait("narrow screen") { Look.wide < 700 }
+        m.settings("Layout")
+        await tap("layout:" + before)
+        await wait("layout before") { !Look.beside }
+        await rest()
+    }
+
+    private func panes() async throws {
+        m.window.go(Place())
+        m.pickPane()
+        await enter("pane-search", "タイマー")
+        await tap("pane-here")
+        await wait("pane in this window") { m.windows.count == 1 && m.window.place == Place("timer") }
+        await rest()
+        m.pickPane()
+        await enter("pane-search", "会話の一覧")
+        await capture("pane-chats")
+        await tap("pane-here")
+        await wait("pane of the chats") { m.window.place == Place("chats") }
+        await capture("chats-pane")
     }
 
     private func pages() async throws {
@@ -746,6 +849,79 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         check(m.shell.rows("bots").contains { $0.selfID == other }, "bot kept after the refusal")
         try await act("delete_bot", ["id": other])
         _ = try await m.send(native("program", ["command": "remove", "name": "w5nk8t", "path": hash]))
+        try m.connections.choose(key, m.services(), before)
+    }
+
+    private func asking() async throws {
+        let before = try m.connections.read(key)
+        let hash = try await program("acp", "c5m9tb")
+        let local = Connection(localAgent + "c5m9tb/" + hash, "default")
+        try m.connections.choose(key, m.services(), local)
+        try await m.load()
+        m.window.go(Place("bot", bot))
+        let talk = m.talk(bot)
+        await wait("bot page") { talk.form != nil }
+        await tap("新しいチャット")
+        await wait("new chat") { talk.form != nil && talk.history.isEmpty }
+        func ask() async {
+            await enter("message", second)
+            await tap("送信")
+            await wait("answer", 120) { !talk.running && talk.history.last?.text("text") == first }
+        }
+        let usual = talk.allowed("gh")
+        await tap("allow")
+        await tap("allow-once")
+        await tap("allow:gh")
+        await rest()
+        check(talk.limited && talk.once != nil && talk.allowed("gh") != usual, "permission of the next message")
+        await capture("allowed")
+        await ask()
+        check(talk.once == nil && talk.allowed("gh") == usual, "permission after the message")
+        let chat = talk.id
+        talk.choose(["model": "xn3v7k"])
+        check(m.ownChoices().map(bot)["model"] == "xn3v7k", "model for the jobs of the bot")
+        await tap("新しいチャット")
+        await wait("another chat") { talk.form != nil && talk.history.isEmpty }
+        talk.choose(["model": "default"])
+        await ask()
+        let other = talk.id
+        talk.open(chat)
+        await wait("model of the first chat") { talk.id == chat && talk.served().model == "xn3v7k" }
+        talk.open(other)
+        await wait("model of the other chat") { talk.id == other && !talk.history.isEmpty && talk.served().model == "default" }
+        func selectable() -> Int { views(window).compactMap { $0 as? UITextView }.filter { !$0.isEditable && $0.isSelectable && $0.text.contains(first) }.count }
+        let shown = selectable()
+        await hold("said-bot")
+        await tap("menu:一部を選択")
+        await wait("words to select") { selectable() > shown }
+        await capture("select")
+        await rest()
+        m.window.go(Place("terminal"))
+        await enter("terminal-input", "help", done: true)
+        await wait("words of the terminal") { !m.window.terminal.pane.busy && !m.window.terminal.console.output.isEmpty }
+        await tap("terminal-menu")
+        await tap("menu:チャットに引用")
+        await tap("menu:5bep7f")
+        await wait("quoted in the chat that opens") { talk.id == other && typed("message")?.contains("引用（ターミナル）") == true }
+        try await put("settings", "", "AiShell", "help")
+        try await m.load()
+        await enter("message", first)
+        await tap("chat-menu")
+        await tap("menu:入力をコマンドに渡す")
+        await tap("menu:AI のコマンド")
+        let console = m.window.terminal.console
+        await wait("text handed to the command") { m.window.place == Place("terminal") && console.input == "help" && console.given == first }
+        m.drafts[talk.draft] = ""
+        console.given = ""
+        console.input = ""
+        m.window.go(Place("bot", bot))
+        await tap("service")
+        let groups = Dictionary(grouping: m.services()) { $0.text("group") }
+        guard let group = groups.first(where: { entry in !entry.key.isEmpty && !entry.value.contains { m.called($0).contains(entry.key) } }) else { throw Failure("group") }
+        await enter("pick-search", group.key)
+        for row in group.value { await seek("service:" + row.selfID) }
+        await rest()
+        _ = try await m.send(native("program", ["command": "remove", "name": "c5m9tb", "path": hash]))
         try m.connections.choose(key, m.services(), before)
     }
 
@@ -1243,6 +1419,54 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         for key in [shut, open] { _ = try await m.send(native("access", ["command": "revoke", "id": key.selfID])) }
         await enter("composer", "")
         await tap("detail-close")
+    }
+
+    private func form() async throws {
+        m.verified(true)
+        m.spaceSettings(space)
+        await enter("説明の雛形", first)
+        m.lock()
+        await wait("form behind the lock") { m.locked && shows("unlock") && !shows("保存") }
+        await capture("lock-mark")
+        m.verified()
+        await wait("form after the lock") { !m.locked && typed("説明の雛形") == first }
+        await rest()
+        m.verified(false)
+    }
+
+    private func bare() async throws {
+        let before = try m.connections.read(key)
+        guard let service = m.services().first(where: { $0.selfID == "openai" }) else { throw Failure("service") }
+        var config = Connection.make(service)
+        (config.model, config.token) = ("z8c5rt", "z42jq6")
+        m.keep(service, config)
+        m.settings("Ai")
+        await tap("key-delete")
+        await wait("deleted key") { (try? m.connections.read(key))?.token == "" }
+        check(try m.connections.read(key)?.model == "z8c5rt", "model kept without its key")
+        await rest()
+        try m.connections.choose(key, m.services(), before)
+    }
+
+    private func jobs() async throws {
+        let on = "background.\(key)"
+        let before = m.prefs.bool(forKey: on)
+        m.prefs.set(true, forKey: on)
+        BackgroundWork.record(key, "tick", true)
+        BackgroundWork.record(key, "watch", false, second)
+        check(!m.base.obj("jobs").text("version").isEmpty, "version of the app")
+        m.settings("Update")
+        await seek("releases")
+        await capture("version")
+        await rest()
+        m.settings("Startup")
+        await seek("switch:Background")
+        let runs = BackgroundWork.history(key)
+        check(runs.contains { $0.name == "定時・繰り返し" && $0.ok } && runs.contains { $0.name == "GitHub の通知" && !$0.ok }, "last run of each job")
+        await capture("jobs")
+        await rest()
+        m.prefs.set(before, forKey: on)
+        BackgroundWork.dismiss(key, "watch")
     }
 
     private func issue(_ held: Bool) async throws -> Record {

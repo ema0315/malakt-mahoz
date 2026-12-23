@@ -497,9 +497,10 @@ private fun BackgroundSetting(m: Mobile, row: JSONObject) {
         }
         if (on && m.lockEnabled) Quiet("ロックの設定中は休止")
         else if (on) {
-            val failed = runs.filter { !it.ok }
-            if (failed.isNotEmpty()) Txt("失敗: " + failed.joinToString("・") { it.name }, size = Size.XS, color = C.danger)
-            runs.maxByOrNull { it.at }?.let { Quiet("前回 ${it.time}") }
+            for (run in runs) Line(Modifier.testTag("ran:${run.name}"), s(1)) {
+                Icon(if (run.ok) "circle-check" else "circle-x", size = s(3), tint = if (run.ok) C.success else C.danger)
+                Quiet("${run.name} ${run.time} ${if (run.ok) "成功" else "失敗"}", lines = 1)
+            }
         }
     }
 }
@@ -528,6 +529,8 @@ private fun UpdateSetting(m: Mobile, row: JSONObject) {
     val jobs = m.base.obj("jobs")
     var busy by remember { mutableStateOf(false) }
     Line(gap = s(1)) {
+        Quiet(jobs.text("version"), Modifier.testTag("app-version"), lines = 1)
+        Btn(icon = "external-link", fill = Fill.Ghost, size = Big.S, tip = "配布ページを開く", tag = "releases") { m.browse(jobs.text("releases")) }
         Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.S, tip = "今すぐ確認", tag = "update-now", busy = busy) {
             busy = true
             m.run {

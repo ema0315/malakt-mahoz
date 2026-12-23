@@ -49,6 +49,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     lazy var web: WKWebView = {
         let made = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
         made.navigationDelegate = self
+        made.allowsBackForwardNavigationGestures = true
         made.accessibilityIdentifier = "browser-view"
         let change = { [weak self] in
             Task { @MainActor in self?.read() }
@@ -301,9 +302,7 @@ private struct Browser: View {
         m.run {
             let text = try await browsing.quoted()
             guard !text.isEmpty else { return }
-            let key = Talk.draftKey(bot, "")
-            m.drafts[key] = [m.drafts[key], "引用（\(host)）\n\(text)"].filter { !$0.isEmpty }.joined(separator: "\n") + "\n"
-            window.go(Place("bot", bot))
+            m.quote(bot, "引用（\(host)）\n\(text)")
         }
     }
 

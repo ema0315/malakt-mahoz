@@ -15,6 +15,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -90,6 +91,26 @@ private fun spread(pixels: IntArray, wide: Int, high: Int, radius: Int, across: 
             red += (next shr 16 and 255) - (gone shr 16 and 255)
             green += (next shr 8 and 255) - (gone shr 8 and 255)
             blue += (next and 255) - (gone and 255)
+        }
+    }
+}
+
+fun Modifier.swipes(right: () -> Unit, left: () -> Unit): Modifier = composed {
+    val go by rememberUpdatedState(right to left)
+    pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            var far = 0f
+            val start = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over ->
+                far = over
+                change.consume()
+            } ?: return@awaitEachGesture
+            val whole = horizontalDrag(start.id) { change ->
+                far += change.positionChange().x
+                change.consume()
+            }
+            if (!whole) return@awaitEachGesture
+            if (far > 72.dp.toPx()) go.first() else if (far < -72.dp.toPx()) go.second()
         }
     }
 }
