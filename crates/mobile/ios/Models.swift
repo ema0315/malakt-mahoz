@@ -173,7 +173,7 @@ extension Mobile {
         list.fault = ""
         lists[key] = list
         Task { [list] in
-            var next = await fetched(row, config, list, target)
+            var next = await fetched(row, config, list, target, again)
             let later = lists[key]?.next
             next.next = nil
             lists[key] = next
@@ -185,13 +185,13 @@ extension Mobile {
         }
     }
 
-    private func fetched(_ row: Record, _ config: Connection, _ list: Listed, _ target: String) async -> Listed {
+    private func fetched(_ row: Record, _ config: Connection, _ list: Listed, _ target: String, _ again: Bool) async -> Listed {
         var next = list
         next.busy = false
         do {
             let values = config.json.with(["provider": row.selfID])
             if row.text("kind") == "agent" {
-                let reply = try await send(native("acp", ["values": values.with(["pcSecret": pcSecret()])]), target)
+                let reply = try await send(native("acp", ["values": values.with(["pcSecret": pcSecret(), "fresh": "\(again)"])]), target)
                 let models = reply.rows("models")
                 next.efforts = ["default": reply.strings("efforts")]
                 for model in models where model.has("efforts") && model.selfID != "default" { next.efforts[model.selfID] = model.strings("efforts") }

@@ -3,7 +3,7 @@ use std::time::Duration;
 use gpui_kit::*;
 use malakt_ai::provider::{CatalogModel, Compat};
 use malakt_ai::shell::{self, Follow};
-use malakt_ai::{acp, Effort, Provider};
+use malakt_ai::{acp, keys, Effort, Provider};
 use malakt_mobile::link::host::Line;
 use serde_json::{json, Value};
 
@@ -12,6 +12,7 @@ use super::Remote;
 use crate::ai::{self, agents};
 
 const EVERY: Duration = Duration::from_millis(120);
+const CURSOR: &str = "acp-cursor";
 const NO_SUCH: &str = "このサービスは PC にありません";
 
 pub(super) fn added(cx: &App) -> Vec<Value> {
@@ -26,6 +27,28 @@ pub(super) fn added(cx: &App) -> Vec<Value> {
 fn command(provider: Provider) -> Option<(Provider, &'static Compat)> {
     let compat = provider.compat()?;
     (compat.is_agent() && !compat.base.is_empty()).then_some((provider, compat))
+}
+
+fn answering(id: &str, cx: &App) -> Option<(Provider, &'static Compat)> {
+    let id = if id == Provider::Cursor.as_str() {
+        CURSOR
+    } else {
+        id
+    };
+    let providers = ai::shared(cx).read(cx).providers();
+    let mut agents = providers.into_iter().filter_map(command);
+    agents.find(|(provider, _)| provider.as_str() == id)
+}
+
+fn start(
+    compat: &Compat,
+    shell: &shell::Shell,
+    cursor_key: Option<String>,
+) -> Result<acp::Launch, String> {
+    let mut launch = acp::launch(compat.name, compat.base, &ai::acp_dir()?, shell)?;
+    let name = Provider::Cursor.env_var().to_owned();
+    launch.spec.env.extend(cursor_key.map(|key| (name, key)));
+    Ok(launch)
 }
 
 fn listed(models: &[CatalogModel]) -> Value {
@@ -54,10 +77,8 @@ impl Remote {
             return;
         };
         let text = |name: &str| ask[name].as_str().unwrap_or_default().to_owned();
-        let providers = ai::shared(cx).read(cx).providers();
-        let found = providers.into_iter().filter_map(command);
         let wanted = text("agent");
-        let Some((provider, compat)) = found.into_iter().find(|(p, _)| p.as_str() == wanted) else {
+        let Some((provider, compat)) = answering(&wanted, cx) else {
             self.finish(&key, Err(NO_SUCH.into()));
             return;
         };
@@ -68,18 +89,59 @@ impl Remote {
                 .or_else(|| ai::shared(cx).read(cx).agent_profile.clone()),
             model: text("model"),
         };
-        let done = match ask["prompt"].as_str() {
+        if wanted != Provider::Cursor.as_str() {
+            return self.answers(&key, target, compat, &ask, None, cx);
+        }
+        let (keys, env) = ai::shared(cx).read(cx).key_config();
+        let finding = cx
+            .background_executor()
+            .spawn(async move { keys::lookup(&*keys, Provider::Cursor, |name| env(name)) });
+        let at = key.clone();
+        let task = cx.spawn(async move |this, cx| {
+            let found = finding.await;
+            let _ = this.update(cx, |this, cx| match found {
+                Ok(found) => {
+                    let cursor_key = found.map(|(key, _)| key);
+                    this.answers(&at, target, compat, &ask, cursor_key, cx);
+                }
+                Err(why) => this.finish(&at, Err(why)),
+            });
+        });
+        self.waits_for(&key, task);
+    }
+
+    fn answers(
+        &mut self,
+        key: &Key,
+        target: agents::Target,
+        compat: &'static Compat,
+        ask: &Value,
+        cursor_key: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let shell = crate::term::profile_shell(target.shell.as_deref(), cx);
+        let launch = start(compat, &shell, cursor_key);
+        let done = launch.and_then(|launch| match ask["prompt"].as_str() {
             Some(prompt) => {
-                let effort = Effort::read(&text("effort"));
-                self.replies(&key, target, compat, prompt.to_owned(), effort, cx)
+                let effort = Effort::read(ask["effort"].as_str().unwrap_or_default());
+                let turn = acp::Turn::reply(
+                    compat.name,
+                    &launch.dir,
+                    prompt.to_owned(),
+                    &target.model,
+                    effort.wire(),
+                    Vec::new(),
+                );
+                self.replies(key, target, compat, launch.spec, turn, cx)
             }
             None => {
-                self.lists(key.clone(), target, compat, cx);
+                let fresh = ask["fresh"] == true;
+                self.lists(key.clone(), target, compat, launch, fresh, cx);
                 Ok(())
             }
-        };
+        });
         if let Err(why) = done {
-            self.finish(&key, Err(why));
+            self.finish(key, Err(why));
         }
     }
 
@@ -88,21 +150,21 @@ impl Remote {
         key: Key,
         target: agents::Target,
         compat: &'static Compat,
+        launch: acp::Launch,
+        fresh: bool,
         cx: &mut Context<Self>,
     ) {
         let known = agents::models(ai::shared(cx).read(cx), &target, cx);
         if let Some(models) = known.filter(|models| {
-            agents::is_fresh(&target, cx) && agents::has_settings(models, &target.model)
+            !fresh && agents::is_fresh(&target, cx) && agents::has_settings(models, &target.model)
         }) {
             self.finish(&key, Ok(listed(&models)));
             return;
         }
-        let shell = crate::term::profile_shell(target.shell.as_deref(), cx);
         let model = target.model.clone();
-        let asking = cx.background_executor().spawn(async move {
-            let launch = acp::launch(compat.name, compat.base, &ai::acp_dir()?, &shell)?;
-            acp::list_models(compat.name, &launch, &model, acp::MODELS_WAIT)
-        });
+        let asking = cx
+            .background_executor()
+            .spawn(async move { acp::list_models(compat.name, &launch, &model, acp::MODELS_WAIT) });
         let at = key.clone();
         let task = cx.spawn(async move |this, cx| {
             let models = asking.await;
@@ -121,16 +183,10 @@ impl Remote {
         key: &Key,
         target: agents::Target,
         compat: &'static Compat,
-        prompt: String,
-        effort: Effort,
+        mut spec: shell::Spec,
+        mut turn: acp::Turn,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let shell = crate::term::profile_shell(target.shell.as_deref(), cx);
-        let launch = acp::launch(compat.name, compat.base, &ai::acp_dir()?, &shell)?;
-        let model = target.model.as_str();
-        let wire = effort.wire();
-        let mut turn = acp::Turn::reply(compat.name, &launch.dir, prompt, model, wire, Vec::new());
-        let mut spec = launch.spec;
         spec.stdin = Some(turn.opening());
         let (tx, rx) = async_channel::bounded::<Vec<shell::Event>>(1);
         let handle = shell::spawn_paced(&spec, move |batch| tx.send_blocking(batch).is_ok())
@@ -194,5 +250,22 @@ impl Remote {
         })
         .detach();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{shell, start, Provider, CURSOR};
+
+    #[test]
+    fn the_cursor_command_starts_with_the_key_kept_on_the_pc() {
+        let compat = Provider::parse(CURSOR).and_then(Provider::compat).unwrap();
+        let shell = shell::Shell::standard();
+        let launch = start(compat, &shell, Some("h3nd8wzr".into())).unwrap();
+        assert_eq!(launch.spec.program, "cursor-agent");
+        assert_eq!(launch.spec.args, ["acp"]);
+        let kept = ("CURSOR_API_KEY".to_owned(), "h3nd8wzr".to_owned());
+        assert_eq!(launch.spec.env, [kept]);
+        assert!(start(compat, &shell, None).unwrap().spec.env.is_empty());
     }
 }

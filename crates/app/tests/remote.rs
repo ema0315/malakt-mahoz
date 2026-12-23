@@ -873,6 +873,17 @@ fn a_phone_uses_the_acp_agents_of_the_pc(cx: &mut TestAppContext) {
     assert_eq!(listed["models"][0]["id"], "default");
     let chosen = json!({"id": "y9fz3wqd", "name": "Y9fz", "efforts": ["high", "ultra"]});
     assert_eq!(listed["models"][1], chosen);
+    let asked = || {
+        let said = std::fs::read_to_string(dir.path().join("said.jsonl")).unwrap();
+        said.matches("session/new").count()
+    };
+    let first = asked();
+    for (call, fresh, starts) in [("c4", false, 0), ("c5", true, 1)] {
+        let ask = json!({"model": "y9fz3wqd", "fresh": fresh});
+        let again = agent(call, provider, ask);
+        assert_eq!(during(cx, || bot.guest.ask(again, WAIT).unwrap()), listed);
+        assert_eq!(asked(), first + starts);
+    }
     let ask = json!({"model": "y9fz3wqd", "effort": "ultra", "prompt": "吾輩は猫である"});
     let ask = agent("c2", provider, ask);
     let answer = during(cx, || bot.guest.ask(ask, WAIT).unwrap());
@@ -887,6 +898,27 @@ fn a_phone_uses_the_acp_agents_of_the_pc(cx: &mut TestAppContext) {
     let ask = agent("c3", provider, json!({"prompt": "吾輩は猫である"}));
     let refused = during(cx, || bot.guest.ask(ask, WAIT));
     assert_eq!(refused.unwrap_err().to_string(), "このスマホは閲覧のみです");
+}
+
+#[gpui_kit::test]
+fn a_phone_that_chose_cursor_is_answered_by_the_cursor_of_the_pc(cx: &mut TestAppContext) {
+    let _one = alone();
+    start(cx);
+    turn_on(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let program = fake_acp_agent(dir.path());
+    std::os::unix::fs::symlink(program, dir.path().join("cursor-agent")).unwrap();
+    let path = std::env::var("PATH").unwrap();
+    std::env::set_var("PATH", format!("{}:{path}", dir.path().display()));
+    let bot = Bot::joined(cx);
+    let cursor = malakt_ai::Provider::Cursor;
+    let ask = agent("c1", cursor, json!({}));
+    let listed = during(cx, || bot.guest.ask(ask, WAIT).unwrap());
+    assert_eq!(listed["models"][1]["id"], "y9fz3wqd");
+    let ask = agent("c2", cursor, json!({"prompt": "吾輩は猫である"}));
+    let answer = during(cx, || bot.guest.ask(ask, WAIT).unwrap());
+    assert_eq!(answer, json!({"text": "名前はまだ無い。"}));
+    std::env::set_var("PATH", path);
 }
 
 #[gpui_kit::test]

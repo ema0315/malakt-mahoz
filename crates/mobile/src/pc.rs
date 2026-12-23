@@ -143,6 +143,10 @@ pub(crate) fn saved(s: &Store) -> Result<Vec<Pc>> {
     })
 }
 
+pub(crate) fn registered(s: &Store, id: &str) -> bool {
+    saved(s).map_or(true, |pcs| pcs.iter().any(|pc| pc.id == id))
+}
+
 fn change<T>(s: &mut Store, change: impl FnOnce(&mut Vec<Pc>) -> Result<T>) -> Result<T> {
     let mut failed = None;
     let done = lock::write_while_unlocked(s, |s| {
