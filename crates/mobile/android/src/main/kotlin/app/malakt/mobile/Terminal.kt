@@ -157,6 +157,8 @@ class Console(val task: String = "", override val title: String = "") : Pane() {
     var given by mutableStateOf("")
     override var busy by mutableStateOf(false)
         private set
+    var program by mutableStateOf<LocalProgram?>(null)
+        private set
     var running by mutableStateOf("")
         private set
     var columns = 0
@@ -213,7 +215,10 @@ class Console(val task: String = "", override val title: String = "") : Pane() {
         if (line == "clear") return wipe()
         val target = m.profile
         val request = if (shell) native("shell", "line" to line.removePrefix("sh "), "input" to given, "task" to task.ifEmpty { null }) else native("console", "line" to line, "input" to given)
-        val github = line.startsWith("gh ") || " | gh " in line
+        val local = if (line.startsWith("tui ")) LocalProgram() else null
+        val initial = given
+        program = local
+        val github = local == null && (line.startsWith("gh ") || " | gh " in line)
         put(Kind.Prompt, line)
         mark = lines.size
         given = ""
@@ -228,6 +233,11 @@ class Console(val task: String = "", override val title: String = "") : Pane() {
                 }
             } else null
             try {
+                if (local != null) {
+                    val text = local.execute(m, target, line.removePrefix("tui "), initial)
+                    if (!m.locked && m.profile == target) show(text)
+                    return@launch
+                }
                 val reply = m.send(if (github) request.with("values" to m.github.values() + mapOf("id" to running, "columns" to columns.toString())) else request, target)
                 follower?.cancel()
                 if (m.locked || m.profile != target) return@launch
@@ -239,6 +249,7 @@ class Console(val task: String = "", override val title: String = "") : Pane() {
             catch (failure: Exception) { if (m.profile == target) put(Kind.Fault, failure.message ?: "実行できませんでした") }
             finally {
                 follower?.cancel()
+                program = null
                 busy = false
                 running = ""
             }
@@ -297,10 +308,15 @@ class Terminal {
         if (at < 0) add(Far(m, pc, terminal, name)) else index = at
     }
 
+    fun stopPrograms() {
+        for (pane in panes) (pane as? Console)?.program?.stopped = true
+    }
+
     fun close(at: Int) {
         if (panes.size < 2 || at !in panes.indices) return
         val next = if (index > at || index == panes.lastIndex) index - 1 else index
         index = next.coerceAtLeast(0)
+        (panes[at] as? Console)?.program?.stopped = true
         panes.removeAt(at)
         if (panes.size == 1) split = false
     }
@@ -434,6 +450,7 @@ private fun choices(m: Mobile, window: Window, pane: Console): List<Choice> {
         if (jobs.text("usage").isNotEmpty()) add(Choice("使用量のコマンド", "gauge") { pane.fill(jobs.text("usage")) })
         add(Choice("シェル", "square-terminal") { pane.fill("sh ") })
         add(Choice("GitHub", "github") { pane.fill("gh ") })
+        add(Choice("対話実行", "terminal") { m.programs("対話実行") { pane.fill("tui ${it.text("id")} ") } })
         add(Choice("外部コマンド", "package") { m.programs("外部コマンド") { pane.fill("run ${it.text("id")} ") } })
         if (drafts.isNotEmpty()) add(Choice("下書きを入力に渡す", "file-input", menu = drafts.map { bot ->
             Choice(bot.text("name"), face = bot) { pane.given = m.drafts[chatKey(bot.text("id"))] }
@@ -473,6 +490,13 @@ private fun PaneTab(terminal: Terminal, pane: Pane, index: Int) {
 
 @Composable
 private fun ConsoleView(m: Mobile, pane: Console, lowest: Boolean, modifier: Modifier) {
+    val program = pane.program
+    if (program != null) {
+        GridPage(m, program, { at ->
+            m.layers.menu(at, listOf(Choice("出力をコピー", "copy") { m.copy(program.sheet.text(), "コピーしました") }), Corner.Free)
+        }, lowest, modifier)
+        return
+    }
     Column(modifier.background(PAPER).then(if (lowest) Modifier.foot() else Modifier)) {
         pane.Paper(Modifier.fillMaxWidth().weight(1f))
         if (pane.given.isNotEmpty()) Line(Modifier.fillMaxWidth().padding(horizontal = u(12)), s(1)) {

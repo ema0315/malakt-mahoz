@@ -56,11 +56,16 @@ private struct Shown: View {
 }
 
 extension Mobile {
-    func back() {
+    func edgeBack(_ across: CGFloat, _ speed: CGFloat) {
+        guard across > 80 || (across > 0 && speed > 500) else { return }
+        back(revealMenu: true)
+    }
+
+    func back(revealMenu: Bool = false) {
         if layers.back() { return }
         if window.menu { window.menu = false }
         else if !window.task.isEmpty { window.task = "" }
-        else { window.move(true) }
+        else if !window.move(true) && revealMenu { window.menu = true }
     }
 }
 
@@ -158,7 +163,7 @@ private struct HeaderBar: View {
                 Btn(icon: themes.first { $0.0 == theme }?.2 ?? "monitor", fill: .ghost, size: .s, tip: "配色", place: { rect in
                     m.layers.menu(rect, themes.map { id, name, icon in Choice(name, icon, theme == id) { m.act("theme", ["value": id]) } }, .topRight)
                 })
-                Btn(icon: "columns-2", fill: .ghost, size: .s, tip: "タブを追加", place: { m.pickPane($0) })
+                Btn(icon: "columns-2", fill: .ghost, size: .s, tip: "タブを追加", run: { m.pickPane() })
                 Btn(icon: "bot", fill: .ghost, size: .s, tip: "bots", busy: busy) { m.toggleBot() }
                 Btn(icon: "bell", fill: .ghost, size: .s, tip: "通知") { m.notices() }
                     .overlay(alignment: .topTrailing) { Count(m.shell.int("unread"), small: true).offset(x: 5, y: -5) }
@@ -194,7 +199,7 @@ extension Mobile {
     func headerMenu(_ rect: CGRect) {
         var items: [Choice] = []
         if lockEnabled { items.append(Choice("ロックする", "lock") { [self] in lock() }) }
-        items.append(Choice("新しいタブ", "app-window", menu: panes()))
+        items.append(Choice("新しいウィンドウ", "app-window") { [self] in pickPane() })
         items.append(Choice("設定", "settings") { [self] in settings() })
         items.append(Choice("キー操作", "keyboard") { [self] in keys() })
         layers.menu(rect, items)
@@ -207,11 +212,20 @@ extension Mobile {
         } else { window.go(Place("bot", base.text("mainBotId"))) }
     }
 
-    func pickPane(_ rect: CGRect) { layers.menu(rect, panes()) }
+    func pickPane() {
+        let items = panes()
+        layers.dialog("新しいウィンドウ", tall: true, bare: true) { [self] layer in
+            PanePicker(items: items) { item in
+                self.layers.close(layer)
+                self.window.menu = false
+                item.run()
+            }
+        }
+    }
 
     private func panes() -> [Choice] {
         func open(_ name: String, _ icon: String, _ place: Place, tint: Color? = nil, face: Record? = nil) -> Choice {
-            Choice(name, icon, tint: tint, face: face) { [self] in addWindow(place) }
+            Choice(name, icon, kind: place.preview, tint: tint, face: face) { [self] in addWindow(place) }
         }
         var items = [
             open("ホーム", "house", Place()), open("すべてのタスク", "list-todo", Place("list", "all")), open("未所属", "inbox", Place("list", "unfiled")),
@@ -228,6 +242,75 @@ extension Mobile {
     }
 }
 
+private extension Place {
+    var preview: String {
+        switch kind {
+        case "list": return "タスク一覧・検索・絞り込み"
+        case "bot": return "bot との会話・履歴"
+        case "terminal": return "端末内のコマンド・PC 接続"
+        case "browser": return "Web ページ・ダウンロード"
+        case "timer": return "カウントダウン・ストップウォッチ"
+        case "pomodoro": return "集中と休憩の繰り返し"
+        default: return "期限が近いタスク・ワークスペース"
+        }
+    }
+}
+
+private struct PanePicker: View {
+    let items: [Choice]
+    let open: (Choice) -> Void
+    @State private var query = ""
+    @State private var selection: Int?
+
+    var body: some View {
+        let word = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rows = items.indices.filter { word.isEmpty || (items[$0].label + items[$0].kind).localizedCaseInsensitiveContains(word) }
+        let current = selection.flatMap { rows.contains($0) ? $0 : nil } ?? rows.first
+        VStack(spacing: s(2)) {
+            Scroll(fill: true) {
+                VStack(spacing: s(1)) {
+                    ForEach(rows, id: \.self) { index in
+                        row(index, current == index)
+                    }
+                    if rows.isEmpty { Quiet("一致する候補がありません") }
+                }.wide()
+            }
+            if let current {
+                let item = items[current]
+                HStack(spacing: s(2)) {
+                    icon(item, rem(1.6))
+                    VStack(alignment: .leading, spacing: s(1)) {
+                        Txt(item.label, bold: true, lines: 1).wide().accessibilityIdentifier("pane-preview")
+                        Quiet(item.kind, lines: 2)
+                    }
+                }.padding(s(2)).panel(C.secondary, C.border, Round.lg)
+            }
+            HStack(spacing: s(2)) {
+                Entry(query, hint: "カラムを検索", tag: "pane-search", icon: "search", clear: true) { query = $0 }
+                Btn("開く", fill: .primary, tag: "pane-open", enabled: current != nil) {
+                    if let current { open(items[current]) }
+                }
+            }
+        }.padding(.horizontal, s(4))
+    }
+
+    private func row(_ index: Int, _ on: Bool) -> some View {
+        let item = items[index]
+        return HStack(spacing: s(2)) {
+            icon(item, rem(1.1))
+            Txt(item.label, lines: 1).wide()
+            if on { Icon("check", size: rem(1), tint: C.primary) }
+        }
+        .padding(.horizontal, s(2)).frame(minHeight: 44)
+        .press("menu:" + item.label, label: item.label, base: on ? C.accent : .clear, active: C.pressed, corner: Round.md, on: on) { selection = index }
+    }
+
+    @ViewBuilder private func icon(_ item: Choice, _ size: CGFloat) -> some View {
+        if let face = item.face { Face(face, size) }
+        else { Icon(item.icon, size: size, tint: item.tint ?? C.foreground) }
+    }
+}
+
 private struct Tabs: View {
     @ObservedObject var m: Mobile
 
@@ -236,7 +319,7 @@ private struct Tabs: View {
             Side {
                 HStack(spacing: 0) {
                     ForEach(Array(m.windows.enumerated()), id: \.element.key) { index, window in TabLabel(m: m, window: window, index: index) }
-                    Btn(icon: "plus", fill: .ghost, size: .s, tip: "タブを追加", tag: "tab-add", place: { m.pickPane($0) }).padding(.horizontal, s(1))
+                    Btn(icon: "plus", fill: .ghost, size: .s, tip: "タブを追加", tag: "tab-add", run: { m.pickPane() }).padding(.horizontal, s(1))
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -290,22 +373,48 @@ private struct Page: View {
 
     var body: some View {
         let _ = look
-        let place = window.menu ? Place("menu") : window.place
+        let place = window.place
         ZStack {
             ZStack {
                 inside(place).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).id(place).transition(entering)
             }
-            .accessibilityHidden(!window.task.isEmpty)
+            .accessibilityHidden(!window.task.isEmpty || window.menu)
+            .allowsHitTesting(!window.menu && window.task.isEmpty)
             .animation(quint(0.16), value: place)
             if !window.task.isEmpty {
                 sheet(window.task).offset(x: slide).opacity(1 - Double(slide) / 700).transition(sliding)
             }
+            if window.menu || (slide > 0 && canReveal) {
+                drawer
+            }
         }
+        .animation(Look.still ? nil : quint(0.2), value: window.menu)
         .animation(quint(window.task.isEmpty ? 0.15 : 0.2), value: window.task.isEmpty)
         .background(EdgePan(edge: .left, drag: drag, release: release))
         .background(EdgePan(edge: .right) { across, speed in
             if m.layers.quiet && window.task.isEmpty && !window.menu && (across < -80 || speed < -500) { window.move(false) }
         })
+    }
+
+    private var canReveal: Bool { window.task.isEmpty && window.back.isEmpty && !window.menu && m.layers.quiet }
+
+    private var drawer: some View {
+        GeometryReader { room in
+            let width = min(rem(21), room.size.width * 0.87)
+            let offset = window.menu ? 0 : min(0, slide - width - s(2))
+            ZStack(alignment: .leading) {
+                C.overlay.opacity(window.menu ? 1 : min(1, slide / max(width, 1)))
+                    .contentShape(Rectangle()).onTapGesture { window.menu = false }
+                MenuPage(m: m, window: window)
+                    .frame(width: width)
+                    .navigationGlass(C.sidebar, radius: 24)
+                    .padding(s(2))
+                    .offset(x: offset)
+                    .transition(Look.still ? .opacity : .move(edge: .leading))
+            }
+        }
+        .clipped()
+        .transition(.opacity)
     }
 
     private var entering: AnyTransition {
@@ -327,18 +436,18 @@ private struct Page: View {
     }
 
     private func drag(_ across: CGFloat) {
-        if m.layers.quiet && !window.task.isEmpty { slide = max(0, across) }
+        if m.layers.quiet && (!window.task.isEmpty || (canReveal && !Look.still)) { slide = max(0, across) }
     }
 
     private func release(_ across: CGFloat, _ speed: CGFloat) {
-        let far = across > 80 || (across > 0 && speed > 500)
-        if far { m.back() }
-        withAnimation(quint(0.15)) { slide = 0 }
+        withAnimation(Look.still ? nil : quint(0.2)) {
+            m.edgeBack(across, speed)
+            slide = 0
+        }
     }
 
     @ViewBuilder private func inside(_ place: Place) -> some View {
         switch place.kind {
-        case "menu": MenuPage(m: m, window: window)
         case "list": ListPage(m: m, window: window, scope: place.id)
         case "bot": BotPage(m: m, window: window, place: place)
         case "artifact": ArtifactPage(m: m, window: window, id: place.id)
@@ -386,7 +495,6 @@ private struct MenuPage: View {
             .wide()
             .padding(s(3))
         }
-        .background(glass(C.sidebar))
         .accessibilityIdentifier("menu-page")
     }
 

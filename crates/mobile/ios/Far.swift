@@ -42,6 +42,13 @@ struct Pointer {
     private(set) var history = 0
     private(set) var lost = 0
     private(set) var cursor: Pointer?
+    private(set) var inputAt: Pointer?
+    private var width = 0
+    var cursorWidth: Int {
+        if width == 1 || width == 2 { return width }
+        guard let at = cursor, let piece = line(first + at.y)?.first(where: { $0.x == at.x }) else { return 1 }
+        return piece.width == 2 && !piece.text.utf8.allSatisfy { $0 < 128 } ? 2 : 1
+    }
     private var lines: [[Piece]] = []
     private var passed: [Int: [Piece]] = [:]
     var drawn: () -> Void = {}
@@ -54,6 +61,8 @@ struct Pointer {
         lines = []
         passed = [:]
         cursor = nil
+        inputAt = nil
+        width = 0
         back = 0
         history = 0
         lost = 0
@@ -74,6 +83,10 @@ struct Pointer {
             guard at.count > 2, let x = at[0] as? NSNumber, let y = at[1] as? NSNumber else { return nil }
             return Pointer(x: x.intValue, y: y.intValue, shape: at[2] as? String ?? "")
         }
+        width = news.int("cursorWidth")
+        if let pos = news["inputAt"] as? [NSNumber], pos.count == 2 {
+            inputAt = Pointer(x: pos[0].intValue, y: pos[1].intValue, shape: "")
+        } else { inputAt = cursor }
         var next = (0..<rows + news.int("more")).map { lines.indices.contains($0) ? lines[$0] : [] }
         for line in news["lines"] as? [Any] ?? [] {
             guard let line = line as? [Any], line.count > 1, let y = (line[0] as? NSNumber)?.intValue, next.indices.contains(y) else { continue }
@@ -103,25 +116,86 @@ struct Pointer {
     func text() -> String { trimmed(lines.prefix(rows).map(words).joined(separator: "\n")) }
 }
 
-@MainActor final class Far: Pane {
+@MainActor class GridPane: Pane {
     struct Extent: Equatable {
         let cols: Int
         let rows: Int
     }
 
+    let sheet = Sheet()
+    @Published var ctrl = false
+    @Published var grid: Extent?
+    var bottom: () -> Void = {}
+    var events: [Record] = []
+
+    func push(_ what: String, _ entries: [String: Any?] = [:]) {
+        events.append(json(entries).with(["do": what]))
+    }
+
+    func type(_ text: String) {
+        guard !text.isEmpty else { return }
+        bottom()
+        if ctrl, text.unicodeScalars.count == 1, let one = text.unicodeScalars.first, (32...126).contains(one.value) { return press(text == " " ? "space" : text.lowercased()) }
+        push("type", ["text": text])
+    }
+
+    func press(_ key: String) {
+        bottom()
+        push("press", ["keys": [ctrl ? "ctrl+\(key)" : key]])
+        ctrl = false
+    }
+
+    func paste(_ text: String) {
+        guard !text.isEmpty else { return }
+        bottom()
+        push("paste", ["text": text])
+    }
+
+    func scroll(_ line: Int) { push("scroll", ["line": line < 0 ? nil : line]) }
+
+    func fit() { if let grid { push("fit", ["cols": grid.cols, "rows": grid.rows]) } }
+
+}
+
+@MainActor final class LocalProgram: GridPane {
+    var stopped = false
+
+    func execute(_ m: Mobile, _ target: String, _ command: String, _ initial: String) async throws -> String {
+        for _ in 0..<25 {
+            if stopped || grid != nil { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        guard !stopped, !m.locked, target == m.profile else { return "" }
+        let size = grid ?? Extent(cols: 80, rows: 24)
+        _ = try await m.send(native("tui", [
+            "id": id, "line": command, "input": initial, "rows": size.rows, "cols": size.cols,
+        ]), target)
+        defer {
+            let key = id
+            Task { _ = try? await m.send(["tui": key, "close": true], target) }
+        }
+        while !stopped && !m.locked && target == m.profile {
+            let step: Record = ["tui": id, "events": events]
+            events = []
+            let reply = try await m.send(step, target)
+            if reply.flag("done") { return reply.text("output") }
+            if let next = reply["screen"] as? Record { sheet.take(next) }
+            try await Task.sleep(nanoseconds: 40_000_000)
+        }
+        return ""
+    }
+}
+
+@MainActor final class Far: GridPane {
     private unowned let m: Mobile
     let pc: String
     let link: PcLink
-    let sheet = Sheet()
     private let shell: String
     @Published private(set) var terminal: Int?
     @Published private(set) var gone = false
     @Published private(set) var fault = ""
     @Published private(set) var blank = true
     @Published private var called: String
-    @Published var ctrl = false
-    @Published var grid: Extent?
-    var bottom: () -> Void = {}
     private var known: Bool
     private var opening = false
     private var ear: AnyCancellable?
@@ -203,33 +277,10 @@ struct Pointer {
         }
     }
 
-    private func push(_ what: String, _ entries: [String: Any?] = [:]) {
+    override func push(_ what: String, _ entries: [String: Any?] = [:]) {
         guard let terminal else { return }
         m.remote.push(pc, what, entries.merging(["terminal": terminal]) { _, next in next })
     }
-
-    func type(_ text: String) {
-        guard !text.isEmpty else { return }
-        bottom()
-        if ctrl, text.unicodeScalars.count == 1, let one = text.unicodeScalars.first, (32...126).contains(one.value) { return press(text == " " ? "space" : text.lowercased()) }
-        push("type", ["text": text])
-    }
-
-    func press(_ key: String) {
-        bottom()
-        push("press", ["keys": [ctrl ? "ctrl+\(key)" : key]])
-        ctrl = false
-    }
-
-    func paste(_ text: String) {
-        guard !text.isEmpty else { return }
-        bottom()
-        push("paste", ["text": text])
-    }
-
-    func scroll(_ line: Int) { push("scroll", ["line": line < 0 ? nil : line]) }
-
-    func fit() { if let grid { push("fit", ["cols": grid.cols, "rows": grid.rows]) } }
 
     func restart() { push("restart") }
 
@@ -237,7 +288,7 @@ struct Pointer {
 }
 
 final class PcTyping: UITextView, UITextViewDelegate {
-    weak var pane: Far?
+    weak var pane: GridPane?
     var moved: () -> Void = {}
 
     init() {
@@ -364,7 +415,7 @@ final class PcTyping: UITextView, UITextViewDelegate {
 }
 
 final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
-    private let pane: Far
+    private let pane: GridPane
     private let typing = PcTyping()
     private let page = UIScrollView()
     private var font = UIFont.monospacedSystemFont(ofSize: 13, weight: .regular)
@@ -381,7 +432,7 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
     private var inks: [Int: CGColor] = [:]
     var menu: (CGRect) -> Void = { _ in }
 
-    init(_ pane: Far) {
+    init(_ pane: GridPane) {
         self.pane = pane
         super.init(frame: .zero)
         isOpaque = true
@@ -470,7 +521,7 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
         super.layoutSubviews()
         page.frame = bounds
         if bounds.width > 2 * pad, bounds.height > pad {
-            let next = Far.Extent(cols: max(2, Int(wide / cell)), rows: max(1, Int(tall / high)))
+            let next = GridPane.Extent(cols: max(2, Int(wide / cell)), rows: max(1, Int(tall / high)))
             DispatchQueue.main.async { [pane] in if pane.grid != next { pane.grid = next } }
         }
         renew()
@@ -498,8 +549,8 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
 
     private func settle() {
         let over = max(0, CGFloat(sheet.rows) * high - tall)
-        let seen = sunk ? over : sheet.cursor.map { min(max(CGFloat($0.y + 1) * high - tall, 0), over) } ?? over
-        let x = CGFloat(sheet.cursor?.x ?? 0) * cell
+        let seen = sunk ? over : sheet.inputAt.map { min(max(CGFloat($0.y + 1) * high - tall, 0), over) } ?? over
+        let x = CGFloat(sheet.inputAt?.x ?? 0) * cell
         let left = min(max(page.contentOffset.x, min(widest, max(0, x + 2 * cell - wide))), min(widest, x))
         put(panned ? page.contentOffset.x : left, CGFloat(sheet.history) * high + seen)
         request()
@@ -564,7 +615,7 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
     }
 
     private func place() {
-        let at = sheet.cursor.map(spot) ?? CGPoint(x: pad, y: bounds.height - high)
+        let at = sheet.inputAt.map(spot) ?? CGPoint(x: pad, y: bounds.height - high)
         let width = typing.composing ? ceil(long(typing.text ?? "")) + 2 : cell
         let next = CGRect(x: min(at.x, max(pad, bounds.width - pad - width)), y: at.y, width: width, height: high)
         if typing.frame != next { typing.frame = next }
@@ -617,8 +668,7 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
 
     private func draw(_ at: Pointer, _ spot: CGPoint, _ pen: CGContext) {
         let under = sheet.line(sheet.first + at.y)?.first { at.x >= $0.x && at.x < $0.x + $0.width }
-        let broad = under.map { $0.width == 2 && $0.text.utf16.count < 3 } ?? false
-        let area = CGRect(origin: spot, size: CGSize(width: broad ? 2 * cell : cell, height: high))
+        let area = CGRect(origin: spot, size: CGSize(width: CGFloat(sheet.cursorWidth) * cell, height: high))
         pen.setFillColor(shade(inkTone))
         guard typing.isFirstResponder else {
             let thick = max(1, high / 16)
@@ -640,7 +690,7 @@ final class PcGrid: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
 }
 
 private struct PcGridView: UIViewRepresentable {
-    let pane: Far
+    let pane: GridPane
     let font: UIFont
     let side: CGFloat
     let menu: (CGRect) -> Void
@@ -653,6 +703,34 @@ private struct PcGridView: UIViewRepresentable {
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: PcGrid, context: Context) -> CGSize? { proposal.replacingUnspecifiedDimensions() }
+}
+
+struct ProgramView: View {
+    @ObservedObject var m: Mobile
+    @ObservedObject var pane: LocalProgram
+
+    var body: some View {
+        VStack(spacing: 0) {
+            PcGridView(pane: pane, font: Look.face(rem(shellSize), mono: true), side: u(12)) { at in
+                m.layers.menu(at, [Choice("出力をコピー", "copy") { m.copy(pane.sheet.text(), "コピーしました") }], .free)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
+            HStack(spacing: s(2)) {
+                Txt("端末内で実行中", size: Size.XS, color: inkColor).wide()
+                Btn("停止", fill: .ghost, tag: "terminal-stop", tint: inkColor) { pane.stopped = true }
+                Btn("Enter", tag: "key:enter") { pane.press("enter") }
+            }
+            .padding(.horizontal, s(2)).background(barColor)
+            FarKeys(m: m, pane: pane)
+        }
+        .background(paperColor)
+        .environment(\.colorScheme, .dark)
+        .task(id: pane.grid) {
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            if !Task.isCancelled { pane.fit() }
+        }
+    }
 }
 
 struct FarView: View {
@@ -751,7 +829,7 @@ private struct FarWaiting: View {
 
 private struct FarKeys: View {
     @ObservedObject var m: Mobile
-    @ObservedObject var pane: Far
+    @ObservedObject var pane: GridPane
     @Environment(\.look) private var look
 
     var body: some View {

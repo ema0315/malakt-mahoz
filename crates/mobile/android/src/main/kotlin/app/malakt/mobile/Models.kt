@@ -54,9 +54,7 @@ fun Mobile.listed(config: Connection): Listed? = lists[listKey(config)]
 
 fun Mobile.models(config: Connection): List<JSONObject> {
     val row = services().firstOrNull { it.text("id") == config.selection(services()) }
-    val found = listed(config)?.rows.orEmpty().ifEmpty { row?.rows("models").orEmpty() }
-    val kept = config.model.isEmpty() || config.model == "default" || found.any { it.text("id") == config.model }
-    return if (kept) found else found + json("id" to config.model, "name" to config.model, "group" to "今のモデル")
+    return listed(config)?.rows.orEmpty().ifEmpty { row?.rows("models").orEmpty() }
 }
 
 fun Mobile.modelName(config: Connection, model: String): String = when (model) {

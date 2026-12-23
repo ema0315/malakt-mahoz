@@ -18,6 +18,7 @@ url = "2"
 wasmi = {version = "0.46",default-features = false,features = ["std"]}
 wasmi_wasi = "0.46"
 shlex = "2"
+vt100 = "0.18.1"
 toml = { version = "0.8", default-features = false, features = ["parse"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 sha2 = "0.10"

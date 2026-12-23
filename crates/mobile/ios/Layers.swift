@@ -400,7 +400,7 @@ struct Popover<Content: View>: View {
             .frame(width: width.map { $0 - 2 })
             .frame(maxWidth: most.map { $0 - 2 })
             .background(Touch { _ in })
-            .panel(C.popover, C.border, corner)
+            .navigationGlass(C.popover, radius: corner)
             .rise(.mid, corner)
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(.isModal)

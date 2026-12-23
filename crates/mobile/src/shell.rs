@@ -103,7 +103,7 @@ pub(crate) fn run(s: &Store, line: &str, input: &str, task: Option<&str>) -> Res
                         if !status.success() {
                             output.push_str(&format!("\n{status}"));
                         }
-                        return Ok(json!({"output":output}));
+                        return Ok(json!({"output":crate::tui::render(output)}));
                     }
                 }
                 Ok(n) => {

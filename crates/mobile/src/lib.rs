@@ -16,8 +16,13 @@ mod screen;
 mod shell;
 #[cfg(feature = "stage")]
 mod stage;
+#[path = "../../term/src/keys.rs"]
+pub mod terminal_keys;
+#[path = "../../term/src/palette.rs"]
+pub mod terminal_palette;
 #[path = "../../core/src/mcp_transport.rs"]
 pub mod transport;
+mod tui;
 
 use anyhow::{bail, ensure, Context, Result};
 use malakt_core::{
@@ -214,6 +219,12 @@ fn lane(input: &str) -> Lane {
 }
 
 pub fn request(path: &str, input: &str) -> String {
+    if let Ok(step) = serde_json::from_str::<tui::Step>(input) {
+        return step
+            .run(Path::new(path))
+            .unwrap_or_else(|e| json!({"error":e.to_string()}))
+            .to_string();
+    }
     if let Ok(now) = serde_json::from_str::<pc::Now>(input) {
         return match now.run() {
             Ok(value) => value.to_string(),

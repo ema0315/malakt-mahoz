@@ -452,6 +452,21 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         check(shell.panes.map { ($0 as? Console)?.input } == ["", "k92cvb"], "input of each pane")
         await capture("terminal")
         shell.close(1)
+        let hash = try await program("menu", "v5ft4z")
+        await enter("terminal-input", "tui v5ft4z", done: true)
+        await wait("menu drawn by the local program") { shell.console.program?.sheet.text() == "k7" }
+        guard let live = shell.console.program else { throw Failure("interactive terminal") }
+        check(live.sheet.cursor == nil && live.sheet.inputAt?.x == 0 && live.sheet.cursorWidth == 1, "composition anchor without a cursor")
+        await tap("key:down")
+        await wait("repainted menu") { live.sheet.text() == "n4" }
+        await capture("tui")
+        await tap("key:enter")
+        await wait("chosen item") { !shell.pane.busy && shell.console.parts.last?.text == "x8" }
+        await enter("terminal-input", "tui v5ft4z", done: true)
+        await wait("menu running again") { shell.console.program?.sheet.text() == "k7" }
+        await tap("terminal-stop")
+        await wait("stopped waiting for input") { shell.console.program == nil && !shell.pane.busy }
+        _ = try await m.send(native("program", ["command": "remove", "name": "v5ft4z", "path": hash]))
     }
 
     private func browser() async throws {
@@ -913,10 +928,29 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     private func tabs() async throws {
         m.resume(true)
         m.window.terminal.console.input = "tasks"
+        m.shortcut("新しいタブ")
+        await enter("pane-search", "タイマー")
+        await tap("menu:タイマー")
+        check(m.windows.count == 1, "selection only previews the pane")
+        await tap("dialog-close")
+        await rest()
+        check(m.windows.count == 1 && m.window.terminal.console.input == "tasks", "cancelled the preview without changing the tab")
         await tap("タブを追加")
+        await enter("pane-search", "すべてのタスク")
         await tap("menu:すべてのタスク")
+        await capture("pane-preview")
+        await tap("pane-open")
         await wait("new tab") { m.windows.count == 2 && m.active == 1 && m.window.place == Place("list", "all") }
         check(m.window.terminal.console.input.isEmpty, "terminal of the new tab")
+        await rest()
+        m.edgeBack(0, 0)
+        check(!m.window.menu, "cancelled the gesture")
+        m.edgeBack(95, 0)
+        check(m.window.menu, "open the menu at the start of history")
+        m.edgeBack(94, 0)
+        m.window.go(Place("timer"))
+        m.edgeBack(30, 600)
+        check(!m.window.menu && m.window.place == Place("list", "all"), "return to the previous page before opening the menu")
         for (typed, kept) in [("k92cvb", "k92cvb"), ("", ""), ("m5zx82", "m5zx82")] {
             m.naming = m.window.key
             await enter("name", typed, done: true)
@@ -1064,6 +1098,11 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("service")
         await tap("service:openai")
         check(Seat(m: m).served().id == "openai", "chosen service")
+        let before = Seat(m: m).served().model
+        await tap("model")
+        await enter("pick-search", "q8y3pv")
+        check(button("model:typed") == nil && Seat(m: m).served().model == before, "a search is not a model ID")
+        await back()
         await rest()
         let login = try await m.send(native("account", ["command": "begin"]))
         check(URL(string: login.text("url"))?.host == "auth.openai.com", "page to sign in")

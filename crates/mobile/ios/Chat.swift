@@ -1206,19 +1206,8 @@ struct ModelPick: View {
                     PickRow(tag: "model:\(id)", label: row.text("name"), on: id == on, hint: row.text("name") == id ? "" : id) { pick(id) }
                 }
             }
-            if !word.isEmpty && !rows.contains(where: { $0.selfID == word }) { typed }
-            else if rows.isEmpty { Quiet("モデルはありません", size: Size.SM).padding(s(2)) }
+            if rows.isEmpty { Quiet(word.isEmpty ? "モデルはありません" : "見つかりません", size: Size.SM).padding(s(2)) }
         }
         .onAppear { m.listModels(config) }
-    }
-
-    private var typed: some View {
-        HStack(spacing: s(2)) {
-            Icon("pen", size: rem(1), tint: C.mutedText)
-            Txt(word, lines: 1).wide()
-            Quiet("この ID を使う", lines: 1).layoutPriority(1)
-        }
-        .padding(.horizontal, s(2)).padding(.vertical, s(1))
-        .press("model:typed", active: C.pressed, corner: Round.md) { pick(word) }
     }
 }

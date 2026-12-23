@@ -213,6 +213,10 @@ impl Sent {
             "rows": shown.rows,
             "more": seen.under.len(),
             "cursor": shown.cursor.map(|(x, y, shape)| json!([x, y, caret(shape)])),
+            "inputAt": shown.input_at,
+            "cursorWidth": shown.cursor.map(|(x,y,_)| {
+                if shown.cells[y * shown.cols + x].style & style::WIDE != 0 { 2 } else { 1 }
+            }),
             "back": shown.offset,
             "history": shown.history,
             "lost": seen.lost,
@@ -432,6 +436,21 @@ mod tests {
             ]
         );
         assert_eq!(runs(&shown, 1), json!([]));
+    }
+
+    #[test]
+    fn input_survives_hidden_cursors_and_width_belongs_to_one_cell() {
+        let mut sent = Sent::default();
+        let row = sent.next(&drawn("k7猫\r"), (7, 0)).unwrap();
+        assert_eq!(row["cursorWidth"], 1);
+        assert_eq!(row["inputAt"], json!([0, 0]));
+        let wide = sent.next(&drawn("k7猫\r\x1b[2C"), (7, 0)).unwrap();
+        assert_eq!(wide["cursorWidth"], 2);
+        assert_eq!(wide["lines"], json!([]));
+        let hidden = sent.next(&drawn("k7猫\r\x1b[?25l\x1b[C"), (7, 0)).unwrap();
+        assert!(hidden["cursor"].is_null());
+        assert_eq!(hidden["inputAt"], json!([1, 0]));
+        assert_eq!(hidden["lines"], json!([]));
     }
 
     #[test]

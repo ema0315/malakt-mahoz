@@ -55,9 +55,7 @@ extension Mobile {
     func models(_ config: Connection) -> [Record] {
         let row = services().first { $0.selfID == config.selection(services()) }
         let fetched = listed(config)?.rows ?? []
-        let found = fetched.isEmpty ? row?.rows("models") ?? [] : fetched
-        let kept = config.model.isEmpty || config.model == "default" || found.contains { $0.selfID == config.model }
-        return kept ? found : found + [["id": config.model, "name": config.model, "group": "今のモデル"]]
+        return fetched.isEmpty ? row?.rows("models") ?? [] : fetched
     }
 
     func modelName(_ config: Connection, _ model: String) -> String {
