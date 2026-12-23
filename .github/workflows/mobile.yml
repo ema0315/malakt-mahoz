@@ -4,6 +4,7 @@ on:
     paths:
       - crates/mobile/**
       - crates/core/**
+      - crates/home-icons/**
       - Cargo.lock
       - .github/workflows/mobile.yml
   push:
@@ -11,6 +12,7 @@ on:
     paths:
       - crates/mobile/**
       - crates/core/**
+      - crates/home-icons/**
       - Cargo.lock
       - .github/workflows/mobile.yml
   workflow_dispatch:
