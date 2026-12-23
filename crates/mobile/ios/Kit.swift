@@ -251,8 +251,16 @@ struct Press: ViewModifier {
         content
             .background(Touch(tag: tag, enabled: enabled, on: on == true, anchor: anchor, hold: hold, change: { down = $0 }, run: run).accessibilityHidden(true))
             .background(Pressed(down: down && active != .clear, base: base, active: active))
-            .clipShape(RoundedRectangle(cornerRadius: corner, style: .circular))
+            .modifier(Rounded(corner: corner))
             .spoken(tag, label, enabled: enabled, on: on) { run(anchor.rect) }
+    }
+}
+
+private struct Rounded: ViewModifier {
+    let corner: CGFloat
+
+    func body(content: Content) -> some View {
+        if corner > 0 { content.clipShape(RoundedRectangle(cornerRadius: corner, style: .circular)) } else { content }
     }
 }
 
@@ -718,7 +726,7 @@ struct Face: View {
 
     @ViewBuilder private var picture: some View {
         let icon = face.text("icon")
-        if icon.hasPrefix("custom") { Icon(icon, size: size, round: round) }
+        if icon.hasPrefix("custom") { Icon(icon, size: size, round: true) }
         else {
             let color = hue(face.text("tint"), C.foreground)
             if round { Circle().fill(face.text("tint").isEmpty ? C.muted : color.opacity(0.16)) }

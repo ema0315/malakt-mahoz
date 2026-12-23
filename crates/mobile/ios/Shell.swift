@@ -230,7 +230,7 @@ private struct HeaderBar: View {
         return HStack(spacing: s(2)) {
             Btn(icon: "menu", fill: .ghost, size: .s, tip: "メニュー", on: window.menu) { window.menu.toggle() }.padding(.trailing, -s(1))
             MainStar()
-            if spot.tint != nil || spot.face != nil { SpotIcon(spot, u(18)) }
+            if let face = spot.face { Face(face, u(18)) } else if spot.tint != nil { SpotIcon(spot, u(18)) }
             Txt(spot.title, size: Size.BASE, bold: true, lines: 1).accessibilityIdentifier("title").accessibilityAddTraits(.isHeader)
         }
     }
