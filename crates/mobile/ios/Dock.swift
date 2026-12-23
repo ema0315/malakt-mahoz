@@ -78,11 +78,21 @@ struct Dock: View {
         .animation(Look.still ? nil : quint(0.2), value: window.place.kind == "terminal")
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { type(true, $0) }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { type(false, $0) }
+        .onChange(of: window.place) { _ in settle(0.4) }
+        .onChange(of: window.task) { _ in settle(0.4) }
     }
 
     private func type(_ on: Bool, _ note: Notification) {
         let time = note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
         withAnimation(Look.still ? nil : .easeOut(duration: time)) { typing = on }
+        if on { settle(time + 0.4) }
+    }
+
+    private func settle(_ after: Double) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + after) {
+            guard typing, UIResponder.writing == nil else { return }
+            withAnimation(Look.still ? nil : .easeOut(duration: 0.25)) { typing = false }
+        }
     }
 
     @ViewBuilder private var stops: some View {

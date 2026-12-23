@@ -520,7 +520,13 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     private func dock() async throws {
         m.window.go(Place("list", space))
-        await wait("stop of the list") { docked == .tasks }
+        if await !wait("stop of the list", 10, { docked == .tasks }) { say("Dock \(views(window).filter { $0.accessibilityIdentifier == "dock" }.map { $0.convert($0.bounds, to: window) }), writing \(String(describing: UIResponder.writing))") }
+        let gone = CGRect(x: 0, y: window.bounds.maxY, width: window.bounds.width, height: 0)
+        NotificationCenter.default.post(name: UIResponder.keyboardWillShowNotification, object: nil, userInfo: [
+            UIResponder.keyboardAnimationDurationUserInfoKey: 0.1, UIResponder.keyboardFrameEndUserInfoKey: NSValue(cgRect: gone),
+        ])
+        await pause(1.5)
+        await wait("dock back when nothing is being typed") { docked == .tasks }
         if #available(iOS 26.0, *) { check(stops?.items?.map(\.title) == ["タスク", "bot", "同期", "その他"], "names of the stops") }
         await choose(.bots)
         await wait("bot from the dock") { m.window.place.kind == "bot" && docked == .bots }

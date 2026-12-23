@@ -30,7 +30,7 @@ final class Focus {
     var wanted = false
 
     @MainActor func request() {
-        if let view, view.window != nil { view.becomeFirstResponder() } else { wanted = true }
+        if let view, view.window != nil { Presses.open(view) } else { wanted = true }
     }
 
     @MainActor func leave() { view?.resignFirstResponder() }
@@ -219,25 +219,6 @@ final class InputKeeper: NSObject, UITextFieldDelegate, UITextViewDelegate {
     static var atOnce = false
     private var begun = false
     private var quiet = false
-    private weak var view: UIView?
-
-    override init() {
-        super.init()
-        NotificationCenter.default.addObserver(self, selector: #selector(hidden), name: UIResponder.keyboardWillHideNotification, object: nil)
-    }
-
-    private func moving(_ view: UIView) -> Bool {
-        if let scroll = view as? UIScrollView, scroll.isTracking || scroll.isDragging || scroll.isDecelerating { return true }
-        return view.subviews.contains(where: moving)
-    }
-
-    @objc private func hidden() {
-        guard let window = view?.window, moving(window) else { return }
-        DispatchQueue.main.async { [weak self] in
-            guard let view = self?.view, view.isFirstResponder else { return }
-            view.resignFirstResponder()
-        }
-    }
 
     func silently(_ change: () -> Void) {
         quiet = true
@@ -247,7 +228,6 @@ final class InputKeeper: NSObject, UITextFieldDelegate, UITextViewDelegate {
 
     private func start(_ view: UIView) {
         begun = true
-        self.view = view
         DispatchQueue.main.async { [weak self, weak view] in
             guard let self, let view else { return }
             self.lit(true)
@@ -334,6 +314,42 @@ extension UIScrollView {
     }
 }
 
+final class Presses: NSObject, UIGestureRecognizerDelegate {
+    private static let shared = Presses()
+    private static var away = false
+
+    static func watch(_ view: UIView) {
+        let press = UITapGestureRecognizer(target: shared, action: #selector(pressed))
+        press.cancelsTouchesInView = false
+        press.delegate = shared
+        view.addGestureRecognizer(press)
+    }
+
+    private override init() {
+        super.init()
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(shown), name: UIResponder.keyboardWillShowNotification, object: nil)
+        center.addObserver(self, selector: #selector(hidden), name: UIResponder.keyboardWillHideNotification, object: nil)
+    }
+
+    @objc private func shown() { Presses.away = false }
+    @objc private func hidden() { Presses.away = true }
+
+    @MainActor static func open(_ view: UIView) {
+        if view.isFirstResponder {
+            guard away else { return }
+            view.resignFirstResponder()
+        }
+        view.becomeFirstResponder()
+    }
+
+    @MainActor @objc private func pressed(_ press: UITapGestureRecognizer) {
+        if let view = press.view { Presses.open(view) }
+    }
+
+    func gestureRecognizer(_ first: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+}
+
 final class FocusField: UITextField {
     var focus: Focus?
 
@@ -377,6 +393,7 @@ private struct LineInput: UIViewRepresentable {
     func makeUIView(context: Context) -> FocusField {
         let view = FocusField()
         view.delegate = context.coordinator
+        Presses.watch(view)
         view.borderStyle = .none
         view.smartQuotesType = .no
         view.smartDashesType = .no
@@ -453,6 +470,7 @@ private struct AreaInput: UIViewRepresentable {
     func makeUIView(context: Context) -> FocusArea {
         let view = FocusArea()
         view.delegate = context.coordinator
+        Presses.watch(view)
         view.backgroundColor = .clear
         view.textContainer.lineFragmentPadding = 0
         view.smartQuotesType = .no
