@@ -253,13 +253,23 @@ struct ArtifactPage: View {
         .bottomLine()
     }
 
+    private func leaf(_ shown: Record, _ clear: Bool, _ inset: UIEdgeInsets) -> some View {
+        Paper(document: shown, scripts: page.scripts, clear: clear, inset: inset, fault: { page.fault = $0 })
+            .id("\(page.turn).\(page.scripts).\(clear)")
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(clear ? C.veil.opacity(Ground.busy) : .clear)
+    }
+
     @ViewBuilder private var paper: some View {
         if let shown = page.shown {
-            Paper(document: shown, scripts: page.scripts, fault: { page.fault = $0 })
-                .id("\(page.turn).\(page.scripts)")
-                .overlay { if !page.fault.isEmpty { Txt(page.fault, color: C.danger, align: .center).padding(s(4)) } }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .ignoresSafeArea(.container, edges: .bottom)
+            let clear = !Look.solid && shown.text("html").contains(artifactBodyStyle)
+            GeometryReader { room in
+                if #available(iOS 26.0, *) {
+                    leaf(shown, clear, spare(EdgeInsets(top: 0, leading: 0, bottom: room.safeAreaInsets.bottom, trailing: 0)))
+                        .ignoresSafeArea(.container, edges: .bottom)
+                } else { leaf(shown, clear, .zero) }
+            }
+            .overlay { if !page.fault.isEmpty { Txt(page.fault, color: C.danger, align: .center).padding(s(4)) } }
         } else {
             Spacer(minLength: 0)
         }
@@ -367,7 +377,7 @@ private struct Editor: View {
                     Txt(page.choices("parts").first { $0.selfID == part }?.text("name") ?? part, size: Size.XS, lines: 1)
                     RemoveX("部品を外す", tag: "part:\(part)") { page.write("parts", page.parts.filter { $0 != part }.joined(separator: ",")) }
                 }
-                .padding(.leading, s(2)).panel(C.background, C.border, Round.md)
+                .padding(.leading, s(2)).panel(C.raised, C.border, Round.md)
             }
             Btn("部品", "plus", fill: .ghost, size: .s, tag: "add-part", place: { at in
                 m.layers.menu(at, page.choices("parts").filter { !page.parts.contains($0.selfID) }.map { part in
@@ -445,12 +455,20 @@ private final class LocalFiles: NSObject, WKURLSchemeHandler, WKNavigationDelega
     }
 }
 
+private let artifactBodyStyle = "body{margin:0;background:var(--bg);"
+
 private struct Paper: UIViewRepresentable {
     let document: Record
     let scripts: Bool
+    let clear: Bool
+    let inset: UIEdgeInsets
     let fault: (String) -> Void
 
-    func makeCoordinator() -> LocalFiles { LocalFiles(document) { text in DispatchQueue.main.async { fault(text) } } }
+    private var shown: Record {
+        clear ? document.with(["html": document.text("html").replacingOccurrences(of: artifactBodyStyle, with: "body{margin:0;")]) : document
+    }
+
+    func makeCoordinator() -> LocalFiles { LocalFiles(shown) { text in DispatchQueue.main.async { fault(text) } } }
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
@@ -462,6 +480,11 @@ private struct Paper: UIViewRepresentable {
         view.navigationDelegate = context.coordinator
         view.allowsLinkPreview = false
         view.accessibilityIdentifier = "artifact-view"
+        if clear {
+            view.isOpaque = false
+            view.backgroundColor = .clear
+            view.scrollView.backgroundColor = .clear
+        }
         let blocks = ["^http", "^ws", "^ftp", "^file"].map { ["trigger": ["url-filter": $0], "action": ["type": "block"]] }
         let rules = String(decoding: (try? JSONSerialization.data(withJSONObject: blocks)) ?? Data(), as: UTF8.self)
         let fault = fault
@@ -477,7 +500,10 @@ private struct Paper: UIViewRepresentable {
         return view
     }
 
-    func updateUIView(_ view: WKWebView, context: Context) {}
+    func updateUIView(_ view: WKWebView, context: Context) {
+        if clear { view.overrideUserInterfaceStyle = C.deep ? .dark : .light }
+        view.keepClear(inset)
+    }
 
     static func dismantleUIView(_ view: WKWebView, coordinator: LocalFiles) {
         view.navigationDelegate = nil

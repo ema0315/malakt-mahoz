@@ -287,8 +287,7 @@ struct Bubble: View {
             }
             .padding(s(0.5))
             .background(Touch { _ in })
-            .panel(C.popover, C.border, 8)
-            .rise(.mid, 8)
+            .pane(Round.menu, thick: .menu)
         }
     }
 
@@ -320,7 +319,7 @@ struct TaskCard: View {
             }
         }
         .padding(.horizontal, s(2)).padding(.vertical, s(1.5)).padding(1)
-        .press("card:\(card.selfID)", enabled: known, base: C.popover, corner: Round.md) { window.task = card.selfID }
+        .press("card:\(card.selfID)", enabled: known, base: C.raised, corner: Round.md) { window.task = card.selfID }
         .overlay(Frame(color: C.border, corner: Round.md))
     }
 }

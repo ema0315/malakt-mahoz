@@ -1,27 +1,29 @@
 #!/bin/bash
 set -euo pipefail
-app=app.malakt.mobile
-version=$1
+. crates/mobile/ios/simulator.sh
 phase=${2:-all}
 case "$phase" in all|prepare|launch|navigation) ;; *) exit 2 ;; esac
-device=${MALAKT_TEST_DEVICE:-}
-if [[ -z "$device" ]]; then
-  device=$(xcrun simctl list devices available -j | jq -er --argjson version "$version" '
-    [.devices | to_entries[] | select(.key | contains(".iOS-"))
-      | select((.key | split(".iOS-")[1] | split("-")[0] | tonumber) == $version)
-      | .value[] | select(.name | startswith("iPhone"))]
-      | sort_by(if .name | test(" [0-9]+e$") then 0 elif .name | test("Pro|Max|Plus|Air") then 2 else 1 end)
-      | .[0].udid')
-fi
-stage() {
-  echo "$(date -u '+%T')  $*"
-}
+device=${MALAKT_TEST_DEVICE:-$device}
 data=
+picture() {
+  for want in "$data"/tmp/want-*; do
+    test -e "$want" || continue
+    name=$(basename "$want" | cut -c6-)
+    xcrun simctl io "$device" screenshot "$PWD/part.png" 2>picture-errors.log || continue
+    sips -Z 1748 part.png >/dev/null || continue
+    mv part.png "$data/tmp/screen-$name.png"
+    rm "$want"
+  done
+}
 finish() {
+  code=$?
+  if [ "$code" != 0 ] && kill -0 "${pid:-}" 2>/dev/null; then sample "$pid" 2 -mayDie 2>/dev/null | grep -A70 'com.apple.main-thread' || true; fi
   test -z "$data" || cp "$data"/tmp/screen-*.png . || true
   stage "Shutdown"
   xcrun simctl shutdown "$device" || true
   if [ -f navigation.log ]; then tail -100 navigation.log; fi
+  if [ -f navigation-errors.log ]; then grep -v LaunchServicesMigrator navigation-errors.log | tail -20 || true; fi
+  if [ -f picture-errors.log ]; then tail -5 picture-errors.log; fi
 }
 trap finish EXIT
 if [[ "$phase" == prepare || "$phase" == all ]]; then
@@ -29,6 +31,7 @@ if [[ "$phase" == prepare || "$phase" == all ]]; then
   xcrun simctl bootstatus "$device" -b
   stage "Install"
   xcrun simctl ui "$device" appearance light
+  xcrun simctl status_bar "$device" override --time 9:41
   xcrun simctl install "$device" target/aarch64-apple-ios-sim/Malakt.app
   if [[ "$phase" == prepare ]]; then
     printf 'MALAKT_TEST_DEVICE=%s\n' "$device" >> "$GITHUB_ENV"
@@ -70,8 +73,12 @@ pid=$(xcrun simctl launch --stdout="$PWD/navigation.log" --stderr="$PWD/navigati
 [[ "$pid" =~ ^[0-9]+$ ]]
 until grep -Fsxq "Navigation test passed $SIMCTL_CHILD_MALAKT_NAVIGATION_RUN" "$result"; do
   if ! kill -0 "$pid" 2>/dev/null; then break; fi
-  sleep 5
-  tail -2 navigation.log || true
+  sleep 0.3
+  picture
+  if [ $((SECONDS / 5)) != "${told:-}" ]; then
+    told=$((SECONDS / 5))
+    tail -2 navigation.log || true
+  fi
 done
 grep -Fx "Navigation test passed $SIMCTL_CHILD_MALAKT_NAVIGATION_RUN" "$result"
 for screen in home menu list detail detail-2 comments status date notices stats history chat chats checked bot artifacts artifact terminal browser \

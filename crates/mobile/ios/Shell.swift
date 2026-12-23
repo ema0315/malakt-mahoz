@@ -6,6 +6,7 @@ struct App: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var letters
     @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.accessibilityReduceTransparency) private var solid
 
     var body: some View {
         let _ = prepare()
@@ -14,9 +15,12 @@ struct App: View {
             if Look.ready { Shown(m: m) } else { hex(scheme == .dark ? "#09090b" : "#f4f3f4").ignoresSafeArea() }
         }
         .environment(\.look, Look.signature)
+        .onChange(of: Look.signature) { _ in m.stage?.rootViewController?.setNeedsStatusBarAppearanceUpdate() }
         .onChange(of: scheme) { _ in m.objectWillChange.send() }
         .onChange(of: letters) { _ in m.objectWillChange.send() }
         .onChange(of: still) { _ in m.objectWillChange.send() }
+        .onChange(of: solid) { _ in m.objectWillChange.send() }
+        .background(GeometryReader { room in Color.clear.onChange(of: room.size) { _ in m.objectWillChange.send() } }.ignoresSafeArea())
     }
 
     private func prepare() {
@@ -27,12 +31,16 @@ struct App: View {
         }
         Look.system = UIFontMetrics.default.scaledValue(for: 17) / 17
         Look.still = still
-        Look.wide = m.stage?.bounds.width ?? UIScreen.main.bounds.width
+        Look.solid = solid
+        let room = m.stage?.bounds.size ?? UIScreen.main.bounds.size
+        (Look.wide, Look.tall) = (room.width, max(room.width, room.height))
+        Look.foot = m.stage?.safeAreaInsets.bottom ?? Look.foot
     }
 }
 
 private struct Shown: View {
     @ObservedObject var m: Mobile
+    @State private var ground: Double = 0
     @Environment(\.look) private var look
 
     var body: some View {
@@ -43,15 +51,23 @@ private struct Shown: View {
                 Backdrop().ignoresSafeArea()
                 if m.locked { LockScreen(m: m) } else { shell }
             }
+            .environment(\.floor, 0)
         }
+        .environment(\.floor, m.locked ? 0 : ground)
+        .environment(\.colorScheme, C.deep ? .dark : .light)
     }
 
     private var shell: some View {
-        VStack(spacing: 0) {
-            HeaderBar(m: m, window: m.window)
-            Tabs(m: m)
-            Page(m: m, window: m.window).id(m.window.key).frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
+        Page(m: m, window: m.window, ground: ground).id(m.window.key).frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onPreferenceChange(Ground.self) { ground = $0 }
+            .bar(.bottom) { Dock(m: m, window: m.window) }
+            .bar(.top) {
+                VStack(spacing: 0) {
+                    HeaderBar(m: m, window: m.window)
+                    Tabs(m: m)
+                }
+                .environment(\.floor, ground)
+            }
     }
 }
 
@@ -159,23 +175,37 @@ private struct HeaderBar: View {
         let _ = look
         HStack(spacing: 0) {
             title
-            HStack(spacing: s(1)) {
-                Btn(icon: themes.first { $0.0 == theme }?.2 ?? "monitor", fill: .ghost, size: .s, tip: "配色", place: { rect in
-                    m.layers.menu(rect, themes.map { id, name, icon in Choice(name, icon, theme == id) { m.act("theme", ["value": id]) } }, .topRight)
-                })
-                Btn(icon: "columns-2", fill: .ghost, size: .s, tip: "タブを追加", run: { m.pickPane() })
-                Btn(icon: "bot", fill: .ghost, size: .s, tip: "bots", busy: busy) { m.toggleBot() }
-                Btn(icon: "bell", fill: .ghost, size: .s, tip: "通知") { m.notices() }
-                    .overlay(alignment: .topTrailing) { Count(m.shell.int("unread"), small: true).offset(x: 5, y: -5) }
-                Btn(icon: "user", fill: .ghost, size: .s, tip: "プロファイル", place: { m.profileMenu($0) })
-                Btn(icon: "settings", fill: .ghost, size: .s, tip: "設定") { m.settings() }
+                .padding(.leading, s(1)).padding(.trailing, s(2))
+                .frame(height: BAR)
+                .background(Touch(tag: "header", hold: { m.headerMenu($0) }) { _ in })
+                .pane(BAR / 2, thick: .menu, inset: false)
+            Spacer(minLength: 6)
+            ViewThatFits(in: .horizontal) {
+                buttons
+                Side { buttons }
             }
+            .frame(height: BAR)
+            .background(Touch { _ in })
+            .pane(BAR / 2, thick: .menu, inset: false)
+            .layoutPriority(1)
         }
-        .padding(.horizontal, s(2))
-        .frame(height: HEADER - 1)
-        .background(Touch(tag: "header", hold: { m.headerMenu($0) }) { _ in })
-        .bottomLine()
-        .background(glass(C.background).ignoresSafeArea(edges: .top))
+        .padding(.horizontal, 6)
+        .frame(height: HEADER)
+    }
+
+    private var buttons: some View {
+        HStack(spacing: 2) {
+            Btn(icon: themes.first { $0.0 == theme }?.2 ?? "monitor", fill: .ghost, size: .s, tip: "配色", place: { rect in
+                m.layers.menu(rect, themes.map { id, name, icon in Choice(name, icon, theme == id) { m.act("theme", ["value": id]) } }, .topRight)
+            })
+            Btn(icon: "columns-2", fill: .ghost, size: .s, tip: "タブを追加", run: { m.pickPane() })
+            Btn(icon: "bot", fill: .ghost, size: .s, tip: "bots", busy: busy) { m.toggleBot() }
+            Btn(icon: "bell", fill: .ghost, size: .s, tip: "通知") { m.notices() }
+                .overlay(alignment: .topTrailing) { Count(m.shell.int("unread"), small: true).offset(x: 5, y: -5) }
+            Btn(icon: "user", fill: .ghost, size: .s, tip: "プロファイル", place: { m.profileMenu($0) })
+            Btn(icon: "settings", fill: .ghost, size: .s, tip: "設定") { m.settings() }
+        }
+        .padding(.horizontal, s(1))
     }
 
     private var title: some View {
@@ -184,7 +214,7 @@ private struct HeaderBar: View {
             Btn(icon: "menu", fill: .ghost, size: .s, tip: "メニュー", on: window.menu) { window.menu.toggle() }
             MainStar()
             if spot.tint != nil || spot.face != nil { SpotIcon(spot, u(18)) }
-            Txt(spot.title, size: Size.BASE, bold: true, lines: 1).wide().accessibilityIdentifier("title").accessibilityAddTraits(.isHeader)
+            Txt(spot.title, size: Size.BASE, bold: true, lines: 1).accessibilityIdentifier("title").accessibilityAddTraits(.isHeader)
         }
     }
 
@@ -283,7 +313,7 @@ private struct PanePicker: View {
                         Txt(item.label, bold: true, lines: 1).wide().accessibilityIdentifier("pane-preview")
                         Quiet(item.kind, lines: 2)
                     }
-                }.padding(s(2)).navigationGlass(C.secondary, radius: Round.lg)
+                }.padding(s(2)).pane()
             }
             HStack(spacing: s(2)) {
                 Entry(query, hint: "カラムを検索", tag: "pane-search", icon: "search", clear: true) { query = $0 }
@@ -312,6 +342,8 @@ private struct PanePicker: View {
 }
 
 private struct Tabs: View {
+    static var height: CGFloat { max(32, rem(1.8)) }
+
     @ObservedObject var m: Mobile
 
     var body: some View {
@@ -321,10 +353,12 @@ private struct Tabs: View {
                     ForEach(Array(m.windows.enumerated()), id: \.element.key) { index, window in TabLabel(m: m, window: window, index: index) }
                     Btn(icon: "plus", fill: .ghost, size: .s, tip: "タブを追加", tag: "tab-add", run: { m.pickPane() }).padding(.horizontal, s(1))
                 }
+                .padding(4)
             }
-            .fixedSize(horizontal: false, vertical: true)
-            .bottomLine()
-            .background(glass(C.sidebar))
+            .frame(height: Tabs.height + 8)
+            .background(Touch { _ in })
+            .pane(Tabs.height / 2 + 4, thick: .menu, inset: false)
+            .padding(.horizontal, 6).padding(.bottom, 6)
         }
     }
 }
@@ -350,8 +384,8 @@ private struct TabLabel: View {
         }
         .ink(on ? C.accentText : C.mutedText)
         .padding(.leading, s(3)).padding(.trailing, s(1))
-        .frame(height: rem(2.2))
-        .press("tab:\(index)", base: on ? C.accent : .clear, active: C.accent, on: on, hold: { m.layers.menu($0, menu(), .free) }) { m.select(index) }
+        .frame(height: Tabs.height)
+        .press("tab:\(index)", base: on ? C.accent : .clear, active: C.accent, corner: Tabs.height / 2, on: on, hold: { m.layers.menu($0, menu(), .free) }) { m.select(index) }
     }
 
     private func menu() -> [Choice] {
@@ -368,6 +402,7 @@ private struct TabLabel: View {
 private struct Page: View {
     @ObservedObject var m: Mobile
     @ObservedObject var window: Window
+    let ground: Double
     @State private var slide: CGFloat = 0
     @Environment(\.look) private var look
 
@@ -382,10 +417,11 @@ private struct Page: View {
             .allowsHitTesting(!window.menu && window.task.isEmpty)
             .animation(quint(0.16), value: place)
             if !window.task.isEmpty {
-                sheet(window.task).offset(x: slide).opacity(1 - Double(slide) / 700).transition(sliding)
+                sheet(window.task).offset(x: slide).transition(sliding)
             }
             if window.menu || (slide > 0 && canReveal) {
-                drawer
+                shade
+                drawer.environment(\.floor, ground)
             }
         }
         .animation(Look.still ? nil : quint(0.2), value: window.menu)
@@ -398,30 +434,33 @@ private struct Page: View {
 
     private var canReveal: Bool { window.task.isEmpty && window.back.isEmpty && !window.menu && m.layers.quiet }
 
+    private func drawn(_ wide: CGFloat) -> CGFloat { min(rem(21), wide * 0.87) }
+
+    private var shade: some View {
+        C.overlay.opacity(window.menu ? 1 : min(1, slide / max(drawn(Look.wide), 1)))
+            .contentShape(Rectangle()).onTapGesture { window.menu = false }
+            .ignoresSafeArea()
+            .transition(.opacity)
+    }
+
     private var drawer: some View {
         GeometryReader { room in
-            let width = min(rem(21), room.size.width * 0.87)
-            let offset = window.menu ? 0 : min(0, slide - width - s(2))
-            ZStack(alignment: .leading) {
-                C.overlay.opacity(window.menu ? 1 : min(1, slide / max(width, 1)))
-                    .contentShape(Rectangle()).onTapGesture { window.menu = false }
-                MenuPage(m: m, window: window)
-                    .frame(width: width)
-                    .navigationGlass(C.sidebar, radius: 24)
-                    .padding(s(2))
-                    .offset(x: offset)
-                    .transition(Look.still ? .opacity : .move(edge: .leading))
-            }
+            let width = drawn(room.size.width)
+            MenuPage(m: m, window: window)
+                .frame(width: width)
+                .background(Touch { _ in })
+                .pane(Round.sheet, thick: .menu, inset: false)
+                .padding(s(2))
+                .offset(x: window.menu ? 0 : min(0, slide - width - s(4)))
         }
-        .clipped()
-        .transition(.opacity)
+        .transition(Look.still ? .opacity : .move(edge: .leading))
     }
 
     private var entering: AnyTransition {
-        .asymmetric(insertion: .opacity.combined(with: .offset(y: 8)), removal: .opacity.animation(.linear(duration: 0.06)))
+        .asymmetric(insertion: Look.still ? .opacity : .offset(y: 8), removal: .opacity.animation(.linear(duration: 0.06)))
     }
 
-    private var sliding: AnyTransition { .opacity.combined(with: .offset(x: 48)) }
+    private var sliding: AnyTransition { Look.still ? .opacity : .move(edge: .trailing) }
 
     private func sheet(_ id: String) -> some View {
         ZStack {
@@ -429,8 +468,13 @@ private struct Page: View {
             TaskSheet(m: m, window: window, id: id).id(id)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { if !Look.scene.isEmpty { Backdrop() } }
-        .background(C.background)
+        .background {
+            ZStack {
+                C.background
+                Backdrop()
+            }
+            .ignoresSafeArea()
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("sheet")
     }

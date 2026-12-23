@@ -83,7 +83,7 @@ struct Ticked: View {
         }
         .padding(.horizontal, s(2.5) + 1)
         .frame(minHeight: s(7))
-        .press(tag, base: on ? C.primary : C.background, active: on ? C.primaryPressed : C.pressed, corner: Round.md, on: on, run: run)
+        .press(tag, base: on ? C.primaryFill : C.raised, active: on ? C.primaryPressed : C.pressed, corner: Round.md, on: on, run: run)
         .overlay(Frame(color: on ? C.primary : C.input, corner: Round.md))
     }
 }

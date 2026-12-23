@@ -12,7 +12,7 @@ struct CodeScanner: View {
 
     var body: some View {
         let _ = look
-        Rectangle().fill(hex("1b1d22")).aspectRatio(1, contentMode: .fit)
+        Rectangle().fill(Look.solid ? hex("1b1d22") : C.inner).aspectRatio(1, contentMode: .fit)
             .overlay { inside }
             .clipShape(RoundedRectangle(cornerRadius: Round.lg, style: .circular))
             .accessibilityElement(children: .contain)
@@ -32,7 +32,7 @@ struct CodeScanner: View {
     }
 
     @ViewBuilder private var inside: some View {
-        if !fault.isEmpty { Txt(fault, color: .white).padding(s(4)) }
+        if !fault.isEmpty { Txt(fault, color: Look.solid ? .white : C.foreground).padding(s(4)) }
         else if allowed {
             Camera(found: found) { fault = "カメラを使えません" }
             GeometryReader { room in

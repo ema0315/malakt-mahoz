@@ -14,13 +14,14 @@ struct Orb: View {
     private let line: Color?
     private let tint: Color?
     private let enabled: Bool
+    private let plain: Bool
     private let tag: String
     private let place: (CGRect) -> Void
     @Environment(\.layers) private var layers
     @Environment(\.look) private var look
 
     init(
-        _ icon: String, _ tip: String, fill: Color? = nil, line: Color? = nil, tint: Color? = nil, enabled: Bool = true, tag: String? = nil,
+        _ icon: String, _ tip: String, fill: Color? = nil, line: Color? = nil, tint: Color? = nil, enabled: Bool = true, plain: Bool = false, tag: String? = nil,
         place: @escaping (CGRect) -> Void
     ) {
         self.icon = icon
@@ -29,27 +30,34 @@ struct Orb: View {
         self.line = line
         self.tint = tint
         self.enabled = enabled
+        self.plain = plain
         self.tag = tag ?? tip
         self.place = place
     }
 
     init(
-        _ icon: String, _ tip: String, fill: Color? = nil, line: Color? = nil, tint: Color? = nil, enabled: Bool = true, tag: String? = nil,
+        _ icon: String, _ tip: String, fill: Color? = nil, line: Color? = nil, tint: Color? = nil, enabled: Bool = true, plain: Bool = false, tag: String? = nil,
         run: @escaping () -> Void
     ) {
-        self.init(icon, tip, fill: fill, line: line, tint: tint, enabled: enabled, tag: tag, place: { _ in run() })
+        self.init(icon, tip, fill: fill, line: line, tint: tint, enabled: enabled, plain: plain, tag: tag, place: { _ in run() })
     }
 
     var body: some View {
         let _ = look
-        let back = fill ?? C.secondary
         Icon(icon, size: rem(0.875), tint: enabled ? tint ?? C.secondaryText : C.faint)
             .frame(width: ORB, height: ORB)
-            .press(
-                tag, label: tip, enabled: enabled, base: enabled ? back : back.opacity(0.15), active: C.pressed, corner: ORB / 2,
-                hold: { layers?.tip(tip, $0) }, at: place
-            )
-            .overlay(Circle().strokeBorder(line ?? C.border, lineWidth: 1).allowsHitTesting(false))
+            .press(tag, label: tip, enabled: enabled, active: C.pressed, corner: ORB / 2, hold: { layers?.tip(tip, $0) }, at: place)
+            .modifier(Rounded(plain: plain, fill: fill.map { $0.opacity(enabled ? 1 : 0.3) }, line: line))
+    }
+}
+
+private struct Rounded: ViewModifier {
+    let plain: Bool
+    let fill: Color?
+    let line: Color?
+
+    func body(content: Content) -> some View {
+        if plain { content } else { content.pane(ORB / 2, tint: fill, line: line, thick: .menu, inset: false) }
     }
 }
 
@@ -116,18 +124,16 @@ private struct BotRoom: View {
         VStack(spacing: 0) {
             switch talk.page {
             case "settings":
-                SideBar(title: "AI の設定") { talk.page = "" }
                 SettingsPanel(m: m, page: "Ai", seat: talk.seat).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .bar(.top) { SideBar(title: "AI の設定") { talk.page = "" } }
             case "runs":
-                SideBar(title: "AI の実行履歴") { talk.page = "" }
                 Runs(m: m, talk: talk).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .bar(.top) { SideBar(title: "AI の実行履歴") { talk.page = "" } }
             default:
-                ChatBar(m: m, window: window, talk: talk, bot: bot) { listing.toggle() }
-                Conversation(m: m, talk: talk, bot: bot)
-                    .overlay(Listing(open: listing, close: { listing = false }) { Chats(m: m, window: window) { listing = false } })
+                Conversation(m: m, talk: talk, bot: bot) { ChatBar(m: m, window: window, talk: talk, bot: bot) { listing.toggle() } }
+                    .overlay(Listing(open: listing, close: { listing = false }) { Chats(m: m, window: window) { listing = false } }.environment(\.floor, talk.form?.maybe("look") == nil ? 0 : Ground.busy))
             }
         }
-        .background(glass(C.background).ignoresSafeArea(edges: .bottom))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("bot-page")
         .task(id: "\(ObjectIdentifier(talk)).\(m.stamp)") {
@@ -145,23 +151,18 @@ private struct Listing<Content: View>: View {
     var body: some View {
         let _ = look
         GeometryReader { room in
-            let foot = room.safeAreaInsets.bottom
-            let high = room.size.height + foot
             ZStack(alignment: .topLeading) {
                 if open {
-                    Color.black.opacity(0.3).tap("chats-shade", label: "閉じる", run: close).transition(.opacity)
+                    C.overlay.tap("chats-shade", label: "閉じる", run: close).ignoresSafeArea().transition(.opacity)
                     content()
-                        .padding(.trailing, 1)
-                        .padding(.bottom, foot)
-                        .frame(width: min(u(260), room.size.width * 0.86), height: high, alignment: .top)
-                        .background(C.background)
-                        .overlay(alignment: .trailing) { C.border.frame(width: 1).allowsHitTesting(false) }
-                        .rise(.high, 0)
-                        .transition(.move(edge: .leading))
+                        .frame(width: min(u(260), room.size.width * 0.86), height: room.size.height - s(4), alignment: .top)
+                        .background(Touch { _ in dismissKeyboard() })
+                        .pane(Round.sheet, thick: .sheet, inset: false)
+                        .padding(s(2))
+                        .transition(Look.still ? .opacity : .move(edge: .leading))
                 }
             }
-            .frame(width: room.size.width, height: high, alignment: .topLeading)
-            .clipped()
+            .frame(width: room.size.width, height: room.size.height, alignment: .topLeading)
             .animation(quint(0.2), value: open)
         }
         .allowsHitTesting(open)
@@ -180,9 +181,11 @@ private struct SideBar: View {
             Txt(title, lines: 1).padding(.leading, s(1)).wide()
             Orb("x", "閉じる", tag: "side-close", run: back)
         }
-        .padding(.horizontal, s(2))
-        .frame(height: u(48))
-        .bottomLine()
+        .padding(.horizontal, s(3))
+        .frame(height: BAR)
+        .background(Touch { _ in })
+        .pane(BAR / 2, thick: .menu, inset: false)
+        .padding(.horizontal, 6).padding(.bottom, 6)
     }
 }
 
@@ -209,9 +212,8 @@ private struct ChatBar: View {
             }
             pill(warned ? u(136) : u(176))
         }
-        .padding(.horizontal, s(2))
-        .frame(height: u(48))
-        .bottomLine()
+        .padding(.horizontal, 10)
+        .frame(height: u(44))
     }
 
     private func pill(_ most: CGFloat) -> some View {
@@ -224,8 +226,8 @@ private struct ChatBar: View {
             .padding(.leading, u(4)).padding(.trailing, u(10))
             .frame(height: ORB)
         }
-        .press("bot-pill", base: C.secondary, active: C.pressed, corner: ORB / 2, at: { m.layers.menu($0, m.botMenu(window, bot), .topCenter) })
-        .overlay(Capsule(style: .circular).strokeBorder(C.border, lineWidth: 1).allowsHitTesting(false))
+        .press("bot-pill", active: C.pressed, corner: ORB / 2, at: { m.layers.menu($0, m.botMenu(window, bot), .topCenter) })
+        .pane(ORB / 2, thick: .menu, inset: false)
     }
 
     private func menu() -> [Choice] {
@@ -238,8 +240,8 @@ private struct ChatBar: View {
     }
 }
 
-private extension Mobile {
-    func botMenu(_ window: Window, _ bot: Record) -> [Choice] {
+extension Mobile {
+    fileprivate func botMenu(_ window: Window, _ bot: Record) -> [Choice] {
         let own = bot.selfID
         let rows = shell.rows("bots").map { row in
             Choice(row.text("name"), "", row.selfID == own, kind: row.flag("main") ? "main" : "", face: row.with(["main": false])) {
@@ -376,6 +378,8 @@ private struct Runs: View {
                     ForEach(rows, id: \.selfID) { run($0) }
                 }
                 .padding(s(2))
+                .pane(long: true)
+                .padding(s(2))
             }
         }
     }
@@ -397,13 +401,14 @@ private struct Runs: View {
 }
 
 private struct Dress {
-    let fill: Color
+    let fill: Color?
     let text: Color
     let line: Color?
 
-    init(_ look: Record?, _ fill: Color, _ text: Color) {
+    init(_ look: Record?, _ fill: Color?, _ text: Color) {
         if let look {
-            self.fill = hex(look.text("fill"))
+            let own = channels(look.text("fill"))
+            self.fill = Color(.sRGB, red: own[0], green: own[1], blue: own[2], opacity: Look.solid ? own[3] : min(own[3], 0.88))
             self.text = hex(look.text("text"))
             line = look.text("border").isEmpty ? nil : hex(look.text("border"))
         } else {
@@ -414,10 +419,11 @@ private struct Dress {
     }
 }
 
-private struct Conversation: View {
+private struct Conversation<Top: View>: View {
     @ObservedObject var m: Mobile
     @ObservedObject var talk: Talk
     let bot: Record
+    @ViewBuilder let top: () -> Top
     @Environment(\.look) private var look
 
     private var halo: Halo? {
@@ -429,15 +435,26 @@ private struct Conversation: View {
         let _ = look
         let scene = talk.form?.maybe("look")
         let ink = scene?.text("ink") ?? ""
-        VStack(spacing: 0) {
-            if !talk.fault.isEmpty { Failed(text: talk.fault) { talk.fault = "" } }
-            History(m: m, talk: talk, bot: bot)
-            if bot.flag("main") { Checked(m: m) }
-            Talkbox(m: m, talk: talk, drafts: m.drafts, bot: bot)
-        }
+        History(m: m, talk: talk, bot: bot)
+            .bar(.top) {
+                VStack(spacing: 0) {
+                    top()
+                    if !talk.fault.isEmpty { Failed(text: talk.fault) { talk.fault = "" } }
+                }
+                .ink(nil)
+                .environment(\.halo, nil)
+            }
+            .bar(.bottom) {
+                VStack(spacing: 0) {
+                    if bot.flag("main") { Checked(m: m) }
+                    Talkbox(m: m, talk: talk, drafts: m.drafts, bot: bot)
+                }
+            }
         .ink(ink.isEmpty ? nil : hex(ink))
         .environment(\.halo, halo)
-        .background { if let scene { Scene(scene).ignoresSafeArea(edges: .bottom) } }
+        .environment(\.floor, scene == nil ? 0 : Ground.busy)
+        .preference(key: Ground.self, value: scene == nil ? 0 : Ground.busy)
+        .background { if let scene { Scene(scene).ignoresSafeArea() } }
     }
 }
 
@@ -454,7 +471,9 @@ private struct Failed: View {
                 .press("fault-close", label: "閉じる", active: C.dangerPressed, corner: Round.md, run: close)
         }
         .padding(.leading, s(3)).padding(.trailing, s(1)).padding(.vertical, s(1))
-        .background(C.danger)
+        .background(Touch { _ in })
+        .pane(tint: C.dangerFill, inset: false)
+        .padding(.horizontal, 10).padding(.bottom, 6)
         .environment(\.halo, nil)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("fault")
@@ -487,7 +506,8 @@ private struct Checked: View {
         .wide()
         .padding(.horizontal, s(2))
         .frame(height: s(7))
-        .background(RoundedRectangle(cornerRadius: Round.md, style: .circular).fill(C.muted))
+        .background(Touch { _ in })
+        .pane(s(3.5), thick: .menu, inset: false)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("checking")
     }
@@ -511,7 +531,8 @@ private struct Checked: View {
             .padding(.horizontal, s(2)).padding(.vertical, s(1))
             if open { Txt(why, size: Size.XS, color: C.danger).wide().padding(.horizontal, s(3)).padding(.bottom, s(2)) }
         }
-        .background(RoundedRectangle(cornerRadius: Round.md, style: .circular).fill(C.danger.opacity(0.12)))
+        .background(Touch { _ in })
+        .pane(line: C.danger.opacity(0.5), thick: .menu, inset: false)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("checked")
     }
@@ -522,28 +543,32 @@ private struct History: View {
     @ObservedObject var talk: Talk
     let bot: Record
     @State private var wide: CGFloat = 0
-    @State private var ended = true
+    @State private var tail: CGFloat = 0
+    @State private var floor: CGFloat = 0
     @Environment(\.look) private var look
 
     private var extra: Int { (talk.sent.isEmpty ? 0 : 1) + (talk.running ? 1 : 0) + (talk.pending == nil ? 0 : 1) + (talk.steps.isEmpty ? 0 : 1) + (talk.asks == nil ? 0 : 1) }
+
+    private var ended: Bool { tail <= floor + s(6) }
 
     var body: some View {
         let _ = look
         let rows = talk.history
         ZStack(alignment: .top) {
             Color.clear.allowsHitTesting(false)
-            if talk.form != nil && rows.isEmpty && extra == 0 { Scroll(fill: true) { Blank(m: m, plan: m.plan, talk: talk, bot: bot) } } else { list(rows) }
+            if talk.form != nil && rows.isEmpty && extra == 0 { Scroll(fill: true, free: true) { Blank(m: m, plan: m.plan, talk: talk, bot: bot) } } else { list(rows) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .room { wide = $0 - s(6) }
+        .background { Brink(bottom: true) { floor = $0 } }
     }
 
     private func list(_ rows: [Record]) -> some View {
         let sides = talk.form?.obj("bubbles").obj(Look.dark ? "dark" : "light")
-        let mine = Dress(sides?.maybe("me"), C.primary, C.primaryText)
-        let theirs = Dress(sides?.maybe("bot"), glass(C.secondary), C.foreground)
+        let mine = Dress(sides?.maybe("me"), C.primaryFill, C.primaryText)
+        let theirs = Dress(sides?.maybe("bot"), nil, C.foreground)
         return ScrollViewReader { reader in
-            Scroll(fill: true) {
+            Scroll(fill: true, free: true) {
                 LazyVStack(alignment: .leading, spacing: s(2)) {
                     ForEach(Array(rows.indices), id: \.self) { row(rows[$0], mine, theirs) }
                     if !talk.sent.isEmpty { Said(m: m, row: ["text": talk.sent], coat: mine, mine: true, wide: wide) }
@@ -551,7 +576,7 @@ private struct History: View {
                     if let asks = talk.asks { PcAsk(talk: talk, asks: asks) }
                     if talk.running { working }
                     if let pending = talk.pending, !talk.running { Ask(talk: talk, pending: pending) }
-                    Color.clear.frame(height: 1).id("end").onAppear { ended = true }.onDisappear { ended = false }
+                    Color.clear.frame(height: 1).id("end").background { Brink { tail = $0 } }.onDisappear { tail = .infinity }
                 }
                 .padding(s(3))
             }
@@ -587,6 +612,20 @@ private struct History: View {
     }
 }
 
+private struct Brink: View {
+    var bottom = false
+    let tell: (CGFloat) -> Void
+
+    var body: some View {
+        GeometryReader { room in
+            let area = room.frame(in: .global)
+            let edge = bottom ? area.maxY : area.minY
+            Color.clear.onAppear { tell(edge) }.onChange(of: edge) { tell($0) }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
 private struct Dim: View {
     let text: String
     @Environment(\.ink) private var ink
@@ -608,7 +647,7 @@ private struct Noted: View {
         let _ = look
         Quiet(text)
             .padding(.horizontal, s(3)).padding(.vertical, s(1))
-            .panel(glass(C.background), C.border, Round.lg)
+            .pane(Round.menu)
             .environment(\.halo, nil)
             .padding(.horizontal, s(4))
             .frame(maxWidth: .infinity)
@@ -644,7 +683,7 @@ private struct Said: View {
         .padding(.horizontal, s(4)).padding(.vertical, s(mine ? 2 : 3))
         .background(Pin(anchor: anchor))
         .tap(mine ? "said-me" : "said-bot", hold: tools, run: {})
-        .panel(coat.fill, coat.line, corner, inset: false)
+        .pane(corner, tint: coat.fill, line: coat.line, long: true, inset: false)
     }
 
     private func tools(_ rect: CGRect) {
@@ -681,8 +720,7 @@ private struct Tools: View {
             .press("tools:\(at)") { if open { talk.opened.removeAll { $0 == at } } else { talk.opened.append(at) } }
             if open { inside(rows) }
         }
-        .panel(C.background, C.border, Round.md)
-        .rise(.low, Round.md)
+        .pane(Round.menu)
         .ink(nil)
         .environment(\.halo, nil)
     }
@@ -728,8 +766,7 @@ private struct Steps: View {
         VStack(alignment: .leading, spacing: s(1)) { ForEach(Array(steps.indices), id: \.self) { row(steps[$0]) } }
             .wide()
             .padding(.horizontal, s(2)).padding(.vertical, s(1.5))
-            .panel(C.background, C.border, Round.md)
-            .rise(.low, Round.md)
+            .pane(Round.menu)
             .ink(nil)
             .environment(\.halo, nil)
             .accessibilityElement(children: .contain)
@@ -778,8 +815,7 @@ private struct PcAsk: View {
         }
         .wide()
         .padding(s(3))
-        .panel(C.background, C.primary, Round.md)
-        .rise(.mid, Round.md)
+        .pane(line: C.primary, thick: .menu)
         .ink(nil)
         .environment(\.halo, nil)
         .accessibilityElement(children: .contain)
@@ -806,8 +842,7 @@ private struct Ask: View {
         }
         .wide()
         .padding(s(3))
-        .panel(C.background, C.primary, Round.md)
-        .rise(.mid, Round.md)
+        .pane(line: C.primary, thick: .menu)
         .ink(nil)
         .environment(\.halo, nil)
         .accessibilityElement(children: .contain)
@@ -880,24 +915,24 @@ private struct Talkbox: View {
             VStack(alignment: .leading, spacing: s(1)) {
                 if !talk.about.isEmpty { chips }
                 HStack(alignment: .bottom, spacing: s(1)) {
-                    Orb("plus", "ファイルを添付", fill: .clear, line: .clear, run: attach)
+                    Orb("plus", "ファイルを添付", plain: true, run: attach)
                     Field(now, hint: "\(bot.text("name")) に聞く", tag: "message", most: rows, bare: true, done: send, change: put)
                         .padding(.horizontal, s(2.5))
                         .frame(minHeight: ORB)
-                    if talk.running { Orb("square", "停止", fill: C.background, line: C.danger.opacity(0.4), tint: C.danger) { talk.stop() } }
-                    else { Orb("arrow-up", "送信", fill: C.primary, line: .clear, tint: C.primaryText, enabled: ready, run: send) }
+                    if talk.running { Orb("square", "停止", fill: C.raised, line: C.danger.opacity(0.4), tint: C.danger) { talk.stop() } }
+                    else { Orb("arrow-up", "送信", fill: C.primaryFill, line: .clear, tint: C.primaryText, enabled: ready, run: send) }
                 }
             }
             .padding(s(1))
-            .panel(C.secondary, C.input, corner)
-            .rise(.mid, corner)
+            .background(Touch { _ in })
+            .pane(corner, thick: .menu)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("talkbox")
             Pills(m: m, talk: talk)
         }
         .ink(nil)
         .environment(\.halo, nil)
-        .padding(.horizontal, s(3)).padding(.top, s(1)).padding(.bottom, s(3))
+        .padding(.horizontal, s(3)).padding(.top, s(1)).padding(.bottom, s(1))
     }
 
     private var rows: Int { max(2, Int(180 / (rem(Size.SM) * 1.618))) }
@@ -960,10 +995,11 @@ private struct Caret: View {
                 Txt(label, color: C.secondaryText, lines: 1, leading: 1.25)
                 if busy { Spinner(rem(0.875)) } else { Icon("chevron-down", size: rem(0.875), tint: C.secondaryText.opacity(0.75)) }
             }
-            .padding(.horizontal, s(1.5))
+            .padding(.horizontal, s(2.5))
             .frame(height: u(28))
         }
-        .press(tag, label: tip == label ? label : "\(tip): \(label)", active: C.pressed, corner: Round.md, at: place)
+        .press(tag, label: tip == label ? label : "\(tip): \(label)", active: C.pressed, corner: u(14), at: place)
+        .pane(u(14), thick: .menu, inset: false)
     }
 }
 
@@ -985,7 +1021,7 @@ private struct Pills: View {
         let _ = look
         let served = talk.served()
         let usage = talk.usage
-        Wrap(gap: s(0.5)) {
+        Wrap(gap: s(1.5)) {
             service(served)
             if let config = served.config { model(served, config) }
             effort(served)
@@ -997,7 +1033,7 @@ private struct Pills: View {
                 }
             }
             if let line = usage.split(separator: "\n").first {
-                Caret(String(line), "usage", "使用状況") { m.layers.popup($0, .bottomLeft, high: u(320)) { _ in Popover(width: u(280), corner: Round.md) { Txt(usage).padding(s(2)) } } }
+                Caret(String(line), "usage", "使用状況") { m.layers.popup($0, .bottomLeft, high: u(320)) { _ in Popover(width: u(280)) { Txt(usage).padding(s(2)) } } }
             }
         }
         .wide()
@@ -1041,7 +1077,7 @@ private struct Allowances: View {
     @ObservedObject var talk: Talk
 
     var body: some View {
-        Popover(width: u(280), corner: Round.md) {
+        Popover(width: u(280)) {
             ForEach(Array(allowances.indices), id: \.self) { index in
                 let row = allowances[index]
                 let on = talk.allowed(row.0)
@@ -1103,8 +1139,7 @@ private struct PickList<More: View, Content: View>: View {
         }
         .frame(width: u(280) - 2)
         .background(Touch { _ in })
-        .panel(C.popover, C.border, Round.md)
-        .rise(.mid, Round.md)
+        .pane(Round.menu, thick: .menu)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
     }

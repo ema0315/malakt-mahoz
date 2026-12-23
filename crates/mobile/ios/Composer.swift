@@ -186,7 +186,7 @@ struct Composer<First: View>: View {
         }
         .padding(.horizontal, s(3)).padding(.vertical, s(2))
         .frame(maxWidth: .infinity, minHeight: (seen > 0 ? seen : u(88)) - 2, alignment: .topLeading)
-        .panel(C.background, strong, Round.md)
+        .panel(C.raised, strong, Round.md)
     }
 
     private func attach() {
@@ -274,7 +274,7 @@ struct Dot: View {
         let _ = look
         ZStack { if on { Icon("check", size: s(3.5), tint: C.successText) } }
             .frame(width: s(5), height: s(5))
-            .press(tag, label: tip, base: on ? C.success : C.background, active: C.success.opacity(0.3), corner: 99, on: on, run: run)
+            .press(tag, label: tip, base: on ? C.success : C.raised, active: C.success.opacity(0.3), corner: 99, on: on, run: run)
             .overlay(Circle().strokeBorder(on ? C.success : C.mutedText.opacity(0.6), lineWidth: 1).allowsHitTesting(false))
     }
 }

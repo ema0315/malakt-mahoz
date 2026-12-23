@@ -22,17 +22,15 @@ private struct Sheeting: View {
 
     var body: some View {
         let _ = look
-        VStack(alignment: .leading, spacing: 0) {
-            bar
-            ScrollViewReader { reader in
-                Scroll(fill: true) { page.padding(s(4)) }
-                    .environment(\.jump, { target in
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                            withAnimation(quint(0.2)) { reader.scrollTo(target, anchor: target == "compose" ? .bottom : .center) }
-                        }
-                    })
-            }
+        ScrollViewReader { reader in
+            Scroll(fill: true) { page.padding(s(4)) }
+                .environment(\.jump, { target in
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                        withAnimation(quint(0.2)) { reader.scrollTo(target, anchor: target == "compose" ? .bottom : .center) }
+                    }
+                })
         }
+        .bar(.top) { bar }
     }
 
     private var bar: some View {
@@ -52,10 +50,11 @@ private struct Sheeting: View {
             })
             Btn(icon: "x", size: .s, tip: "閉じる", tag: "detail-close") { window.task = "" }
         }
-        .padding(.horizontal, s(4))
-        .frame(height: s(12) - 1)
-        .bottomLine()
-        .background(glass(C.popover))
+        .padding(.leading, s(4)).padding(.trailing, s(2.5))
+        .frame(height: BAR)
+        .background(Touch { _ in })
+        .pane(BAR / 2, thick: .menu, inset: false)
+        .padding(.horizontal, 6).padding(.bottom, 6)
     }
 
     private var page: some View {
@@ -481,7 +480,7 @@ private struct Assignees: View {
             }
         }
         .wide()
-        .panel(C.background, C.border, Round.md)
+        .panel(C.raised, C.border, Round.md)
     }
 
     private func choice(_ person: Record) -> some View {
@@ -527,7 +526,7 @@ private struct RoleChip: View {
             Txt(role.text("label"), size: Size.XS, color: color, lines: 1)
         }
         .padding(.horizontal, s(2) + 1).padding(.vertical, s(1) + 1)
-        .press(tag, base: lit ? C.primary : C.background, active: lit ? C.primaryPressed : C.accent, corner: Round.md, on: lit, run: run)
+        .press(tag, base: lit ? C.primaryFill : C.raised, active: lit ? C.primaryPressed : C.accent, corner: Round.md, on: lit, run: run)
         .overlay(Frame(color: lit ? C.primary : C.border, corner: Round.md))
     }
 }
@@ -707,8 +706,7 @@ private struct Pinned: View {
             }
             .wide()
             .padding(s(2))
-            .background(C.secondary)
-            .clipShape(RoundedRectangle(cornerRadius: Round.md, style: .circular))
+            .pane()
         }
     }
 }

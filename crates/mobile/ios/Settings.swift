@@ -298,8 +298,7 @@ private struct SlotView: View {
                     SettingRow(m: m, seat: seat, row: row, first: at == 0, about: about, close: close)
                 }
             }
-            .padding(.horizontal, s(4))
-            .panel(glass(C.popover), C.border.opacity(0.6), Round.lg)
+            .padding(.horizontal, s(1))
             .padding(.bottom, s(8))
         }
     }
@@ -319,6 +318,8 @@ struct SettingsPanel: View {
                             SlotView(m: m, seat: seat, slot: slot, about: "", close: {})
                         }
                     }
+                    .padding(EdgeInsets(top: s(3), leading: s(3), bottom: 0, trailing: s(3)))
+                    .pane(long: true)
                     .padding(s(3))
                 }
                 .accessibilityIdentifier("settings")
@@ -497,7 +498,7 @@ struct Plain: View {
         }
         .padding(.horizontal, s(tall ? 2.5 : 2) + 1)
         .frame(maxWidth: wide ? .infinity : nil, minHeight: s(tall ? 8 : 6))
-        .press(tag, label: tip.isEmpty ? "" : "\(tip) \(label)", enabled: enabled, base: C.background, active: C.pressed, corner: Round.md, at: open)
+        .press(tag, label: tip.isEmpty ? "" : "\(tip) \(label)", enabled: enabled, base: C.raised, active: C.pressed, corner: Round.md, at: open)
         .overlay(Frame(color: C.input, corner: Round.md))
         .opacity(enabled ? 1 : 0.5)
     }
@@ -527,7 +528,7 @@ struct Central: View {
         }
         .padding(.horizontal, s(2.5) + 1)
         .frame(maxWidth: wide ? CONTROL : nil, minHeight: s(8))
-        .press(tag, label: "\(tip) \(label)", base: C.background, active: C.pressed, corner: Round.md, at: open)
+        .press(tag, label: "\(tip) \(label)", base: C.raised, active: C.pressed, corner: Round.md, at: open)
         .overlay(Frame(color: C.input, corner: Round.md))
     }
 }

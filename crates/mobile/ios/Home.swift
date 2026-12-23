@@ -24,7 +24,7 @@ struct HomePage: View {
                         SpaceCard(space: space) { window.go(Place("list", space.selfID)) }
                     }
                 }
-                .padding(s(6))
+                .padding(EdgeInsets(top: s(3), leading: s(6), bottom: s(6), trailing: s(6)))
             }
             .accessibilityIdentifier("home")
         }
@@ -33,13 +33,13 @@ struct HomePage: View {
     @ViewBuilder private func due(_ home: Record) -> some View {
         let rows = home.rows("due")
         if rows.isEmpty {
-            Quiet(home.text("empty"), size: Size.SM).wide().padding(s(4)).dashed(C.border, Round.lg)
+            Quiet(home.text("empty"), size: Size.SM).wide().padding(s(4)).pane()
         } else {
             let list = VStack(spacing: 0) {
                 ForEach(rows, id: \.selfID) { task in DueRow(window: window, task: task, line: task.selfID != rows.last?.selfID) }
             }
             Group { if rows.count > 8 { Scroll(fill: true) { list }.frame(height: ROW * 8) } else { list } }
-                .panel(glass(C.popover), C.border, Round.lg)
+                .pane()
         }
     }
 }
@@ -87,12 +87,10 @@ private struct SpaceCard: View {
                 if !space.text("date").isEmpty { Quiet(space.text("date"), size: Size.SM, lines: 1) }
             }
             .wide()
-            Icon("chevron-right", size: rem(0.875), tint: C.mutedText)
         }
         .padding(.leading, s(2) + 1).padding(.vertical, s(2) + 1).padding(.trailing, s(3) + 1)
         .frame(width: u(248))
-        .press("card:\(space.selfID)", base: glass(C.popover), corner: Round.lg, run: run)
-        .overlay(Frame(color: C.border, corner: Round.lg))
-        .rise(.low, Round.lg, Look.scene.isEmpty)
+        .press("card:\(space.selfID)", corner: Round.pane, run: run)
+        .pane(inset: false)
     }
 }

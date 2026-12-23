@@ -676,7 +676,6 @@ struct ClockFace: View {
             if flash > 0 { Flash(color: r.color, round: true).id(flash) }
         }
         .frame(width: side, height: side)
-        .rise(.high, side / 2)
     }
 
     private func panel(_ r: Moment) -> some View {
@@ -686,7 +685,7 @@ struct ClockFace: View {
             Track(share: r.share, color: r.lamp, back: r.lamp.opacity(0.14))
         }
         .padding(u(14))
-        .panel(PANEL, Color.white.opacity(0.08), u(14))
+        .pane(u(14), tint: PANEL.opacity(Look.solid ? 1 : 0.8), line: Color.white.opacity(0.08))
     }
 
     private func state(_ color: Color) -> some View { Txt(status, size: Size.SM, color: color, lines: 1).accessibilityIdentifier("clock-status") }

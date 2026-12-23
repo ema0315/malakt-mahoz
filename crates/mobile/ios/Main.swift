@@ -9,6 +9,10 @@ final class Launch: UIResponder, UIApplicationDelegate {
     }
 }
 
+final class Stage: UIHostingController<App> {
+    override var preferredStatusBarStyle: UIStatusBarStyle { Look.ready ? (C.deep ? .lightContent : .darkContent) : .default }
+}
+
 final class WorkScreen: UIWindow {
     weak var m: Mobile?
 
@@ -29,7 +33,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let scene = scene as? UIWindowScene else { return }
         let window = WorkScreen(windowScene: scene)
         window.m = m
-        window.rootViewController = UIHostingController(rootView: App(m: m))
+        window.rootViewController = Stage(rootView: App(m: m))
         self.window = window
         m.stage = window
         window.makeKeyAndVisible()
