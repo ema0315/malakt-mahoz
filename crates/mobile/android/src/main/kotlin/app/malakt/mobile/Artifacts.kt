@@ -173,13 +173,15 @@ fun ArtifactPage(m: Mobile, window: Window, id: String) {
     val page = remember(id, m.profile) { Document(m, id) }
     val download = downloads(m)
     fun leave() {
-        if (!window.move(true)) window.go(Place())
+        val own = Place("artifact", id)
+        if (window.place != own) window.forget(own)
+        else if (!window.move(true)) window.go(Place())
     }
     suspend fun load() {
         try {
             page.read()
             page.draw()
-            window.title = page.values["title"].orEmpty()
+            window.entitle(Place("artifact", id), page.values["title"].orEmpty())
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) {
             m.fail(failure.message ?: "読み込めませんでした")

@@ -29,7 +29,8 @@ class Window(place: Place = Place()) {
     var task by mutableStateOf("")
     var comment by mutableStateOf("")
     var menu by mutableStateOf(false)
-    var title by mutableStateOf("")
+    private val titles = mutableStateMapOf<Place, String>()
+    val title get() = titles[place].orEmpty()
     var name by mutableStateOf("")
     private var seen = ""
     val lists = mutableStateMapOf<String, JSONObject>()
@@ -38,6 +39,15 @@ class Window(place: Place = Place()) {
     val terminal = Terminal()
     private val modes = mutableStateMapOf<String, Compose>()
     var focused by mutableStateOf("")
+
+    fun entitle(place: Place, title: String) {
+        titles[place] = title
+    }
+
+    fun forget(place: Place) {
+        back = back.filter { it != place }
+        ahead = ahead.filter { it != place }
+    }
 
     fun composing(task: String) = modes[task] ?: Compose()
 
@@ -86,7 +96,6 @@ class Window(place: Place = Place()) {
     private fun shift(next: Place) {
         carry(next)
         place = next
-        title = ""
         picked.clear()
     }
 

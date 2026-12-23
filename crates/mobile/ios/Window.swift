@@ -25,7 +25,7 @@ struct Place: Hashable {
     @Published var task = ""
     @Published var comment = ""
     @Published var menu = false
-    @Published var title = ""
+    @Published private var titles: [Place: String] = [:]
     @Published var name = ""
     private static let local: Set<String> = ["open", "limit", "quick"]
     private var seen = ""
@@ -38,6 +38,15 @@ struct Place: Hashable {
     lazy var browser = Browsing()
 
     init(_ place: Place = Place()) { self.place = place }
+
+    var title: String { titles[place] ?? "" }
+
+    func entitle(_ place: Place, _ title: String) { titles[place] = title }
+
+    func forget(_ place: Place) {
+        back.removeAll { $0 == place }
+        ahead.removeAll { $0 == place }
+    }
 
     func composing(_ task: String) -> Compose { modes[task] ?? Compose() }
 
@@ -81,7 +90,6 @@ struct Place: Hashable {
     private func shift(_ next: Place) {
         carry(next)
         place = next
-        title = ""
         picked = []
     }
 

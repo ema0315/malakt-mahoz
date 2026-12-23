@@ -72,16 +72,11 @@ private struct Shown: View {
 }
 
 extension Mobile {
-    func edgeBack(_ across: CGFloat, _ speed: CGFloat) {
-        guard across > 80 || (across > 0 && speed > 500) else { return }
-        back(revealMenu: true)
-    }
-
-    func back(revealMenu: Bool = false) {
+    func back() {
         if layers.back() || locked { return }
         if window.menu { window.menu = false }
         else if !window.task.isEmpty { window.task = "" }
-        else if !window.move(true) && revealMenu { window.menu = true }
+        else { window.move(true) }
     }
 }
 
@@ -259,6 +254,11 @@ extension Mobile {
         layers.menu(rect, items)
     }
 
+    func whereabouts(_ window: Window) -> String {
+        let query = window.place.kind == "list" ? window.query(window.place.id).text("q") : ""
+        return [window.name.isEmpty ? "" : spot(window).title, query].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
     func toggleBot() {
         window.menu = false
         if window.place.kind == "bot" {
@@ -428,22 +428,31 @@ private struct TabLabel: View {
     }
 }
 
+private enum Pulled { case none, layer, task, back, ahead, menu, close }
+
 private struct Page: View {
     @ObservedObject var m: Mobile
     @ObservedObject var window: Window
     let ground: Double
     @State private var slide: CGFloat = 0
+    @State private var pulled = Pulled.none
+    @State private var beyond: Place?
+    @State private var settling = false
     @Environment(\.look) private var look
 
     var body: some View {
         let _ = look
         let place = window.place
-        let beside = Look.beside && place.kind == "list" && Look.wide >= 700
         ZStack {
             HStack(spacing: 0) {
                 if beside && Look.columns == 3 { MenuPage(m: m, window: window).frame(width: rem(15)) }
                 ZStack {
-                    inside(place).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).id(place).transition(entering)
+                    ForEach([place] + (beyond.map { $0 == place ? [] : [$0] } ?? []), id: \.self) { shown in
+                        inside(shown).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                            .offset(x: shown == place ? across : across + (pulled == .ahead ? Look.wide : -Look.wide))
+                            .allowsHitTesting(shown == place).accessibilityHidden(shown != place)
+                            .transition(entering)
+                    }
                 }
                 if beside && !window.task.isEmpty {
                     TaskSheet(m: m, window: window, id: window.task).id(window.task)
@@ -455,32 +464,105 @@ private struct Page: View {
             .allowsHitTesting(!window.menu && (beside || window.task.isEmpty))
             .animation(quint(0.16), value: place)
             if !beside && !window.task.isEmpty {
-                sheet(window.task).offset(x: slide).transition(sliding)
+                sheet(window.task).offset(x: pulled == .task ? slide : 0).transition(sliding)
             }
-            if window.menu || (slide > 0 && canReveal) {
+            if window.menu || pulled == .menu {
                 shade
                 drawer.environment(\.floor, ground)
             }
         }
         .animation(Look.still ? nil : quint(0.2), value: window.menu)
         .animation(quint(window.task.isEmpty ? 0.15 : 0.2), value: window.task.isEmpty)
-        .background(EdgePan(edge: .left, drag: drag, release: release))
-        .background(EdgePan(edge: .right) { across, speed in
-            if m.layers.quiet && window.task.isEmpty && !window.menu && !turning(false) && (across < -80 || speed < -500) { window.move(false) }
-        })
+        .background(Pull(ready: { pulling($0, $1) != .none }, start: start, drag: drag, release: release))
     }
 
-    private func turning(_ backward: Bool) -> Bool { window.place.kind == "browser" && (backward ? window.browser.back : window.browser.forward) }
+    private var beside: Bool { Look.beside && window.place.kind == "list" && Look.wide >= 700 }
 
-    private var canReveal: Bool { window.task.isEmpty && window.back.isEmpty && !window.menu && m.layers.quiet }
+    private var across: CGFloat { pulled == .back || pulled == .ahead ? slide : 0 }
+
+    private func pulling(_ way: Way, _ edge: Bool) -> Pulled {
+        if settling { return .none }
+        if !m.layers.quiet { return way == .right && edge ? .layer : .none }
+        if window.menu { return way == .left ? .close : .none }
+        if !window.task.isEmpty { return way == .right ? .task : .none }
+        if way == .right {
+            if window.place.kind == "browser" && window.browser.back { return .none }
+            return window.back.isEmpty ? .menu : .back
+        }
+        if window.place.kind == "browser" && window.browser.forward { return .none }
+        return window.ahead.isEmpty ? .none : .ahead
+    }
+
+    private func start(_ way: Way, _ edge: Bool) {
+        pulled = pulling(way, edge)
+        guard pulled == .back || pulled == .ahead else { return }
+        dismissKeyboard()
+        beyond = beside ? nil : pulled == .back ? window.back.last : window.ahead.last
+    }
+
+    private func drag(_ far: CGFloat) {
+        switch pulled {
+        case .none, .layer: break
+        case .task: if !beside { slide = max(0, far) }
+        case .back, .menu: if !beside || pulled == .menu { slide = max(0, far) }
+        case .ahead: if !beside { slide = min(0, far) }
+        case .close: slide = min(0, far)
+        }
+    }
+
+    private func release(_ far: CGFloat, _ speed: CGFloat) {
+        let onward = pulled == .ahead || pulled == .close
+        let opens = Fling.opens(onward ? -far : far, onward ? -speed : speed)
+        if pulled == .back || pulled == .ahead { return turn(opens) }
+        withAnimation(Look.still ? nil : quint(0.2)) {
+            if opens {
+                switch pulled {
+                case .layer: m.back()
+                case .task: window.task = ""
+                case .menu: window.menu = true
+                case .close: window.menu = false
+                default: break
+                }
+            }
+            slide = 0
+            pulled = .none
+        }
+    }
+
+    private func turn(_ opens: Bool) {
+        let backward = pulled == .back
+        let from = window.place
+        let target = backward ? window.back.last : window.ahead.last
+        let time = Look.still || beyond == nil ? 0 : 0.2
+        settling = true
+        withAnimation(time == 0 ? nil : quint(time)) { slide = opens && beyond != nil ? (backward ? Look.wide : -Look.wide) : 0 }
+        Task {
+            try? await Task.sleep(nanoseconds: UInt64(time * 1_000_000_000))
+            var still = Transaction()
+            still.disablesAnimations = true
+            withTransaction(still) {
+                if opens, window.place == from, (backward ? window.back.last : window.ahead.last) == target { window.move(backward) }
+                slide = 0
+                pulled = .none
+                beyond = nil
+                settling = false
+            }
+        }
+    }
 
     private func drawn(_ wide: CGFloat) -> CGFloat { min(rem(21), wide * 0.87) }
 
     private var shade: some View {
-        C.overlay.opacity(window.menu ? 1 : min(1, slide / max(drawn(Look.wide), 1)))
+        C.overlay.opacity(Double(min(1, max(0, 1 + tucked / drawn(Look.wide)))))
             .contentShape(Rectangle()).onTapGesture { window.menu = false }
             .ignoresSafeArea()
             .transition(.opacity)
+    }
+
+    private var tucked: CGFloat {
+        let shut: CGFloat = window.menu ? 0 : -drawn(Look.wide) - s(4)
+        let moved: CGFloat = pulled == .menu || pulled == .close ? slide : 0
+        return min(0, shut + moved)
     }
 
     private var drawer: some View {
@@ -490,7 +572,7 @@ private struct Page: View {
             .background(Touch { _ in }.accessibilityHidden(true))
             .pane(Round.sheet, thick: .menu, scrolls: true, inset: false)
             .padding(s(2))
-            .offset(x: window.menu ? 0 : min(0, slide - width - s(4)))
+            .offset(x: tucked)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .transition(Look.still ? .opacity : .offset(x: -width - s(4)))
     }
@@ -516,19 +598,6 @@ private struct Page: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("sheet")
-    }
-
-    private func drag(_ across: CGFloat) {
-        if turning(true) && window.task.isEmpty && !window.menu && m.layers.quiet { return }
-        if m.layers.quiet && (!window.task.isEmpty || (canReveal && !Look.still)) { slide = max(0, across) }
-    }
-
-    private func release(_ across: CGFloat, _ speed: CGFloat) {
-        if turning(true) && window.task.isEmpty && !window.menu && m.layers.quiet { return }
-        withAnimation(Look.still ? nil : quint(0.2)) {
-            m.edgeBack(across, speed)
-            slide = 0
-        }
     }
 
     @ViewBuilder private func inside(_ place: Place) -> some View {
@@ -557,6 +626,10 @@ private struct MenuPage: View {
         Scroll(fill: true) {
             VStack(alignment: .leading, spacing: s(1)) {
                 AppMark(size: Size.BASE).padding(.horizontal, s(3)).padding(.vertical, s(1))
+                Heading(name: "ウィンドウ", icon: "app-window")
+                ForEach(Array(m.windows.enumerated()), id: \.element.key) { index, item in WindowRow(m: m, window: item, index: index) }
+                NavLink("新しいウィンドウ", "plus", tag: "window-new") { m.pickPane() }
+                Rectangle().fill(C.border).frame(height: 1).padding(.horizontal, s(3)).padding(.vertical, s(1))
                 NavLink("ホーム", "house", place.kind == "home") { window.go(Place()) }
                 NavLink("通知", "bell", count: m.shell.int("unread")) { m.notices() }
                 NavLink("アーティファクト", "panels-top-left") { m.artifacts() }
@@ -604,16 +677,16 @@ private struct MenuPage: View {
 private struct Heading: View {
     let name: String
     let icon: String
-    let add: String
+    var add = ""
     var fold: (() -> Void)? = nil
-    let run: () -> Void
+    var run: () -> Void = {}
     @Environment(\.look) private var look
 
     var body: some View {
         let _ = look
         HStack(spacing: s(2)) {
             if let fold { label.press("group:\(name)", run: fold) } else { label }
-            Btn(icon: "plus", fill: .ghost, size: .s, tip: add, run: run)
+            if !add.isEmpty { Btn(icon: "plus", fill: .ghost, size: .s, tip: add, run: run) }
         }
         .padding(.horizontal, s(3)).padding(.top, s(3))
     }
@@ -651,6 +724,63 @@ private struct TreeRow<Inside: View>: View {
             .overlay(alignment: .trailing) {
                 if !naming { Btn(icon: "ellipsis", fill: .ghost, size: .s, tip: "メニュー", tag: more, place: menu).padding(.trailing, u(4)) }
             }
+    }
+}
+
+private struct WindowRow: View {
+    @ObservedObject var m: Mobile
+    @ObservedObject var window: Window
+    let index: Int
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        let on = index == m.active
+        let spot = m.spot(window)
+        let title = window.name.isEmpty ? spot.title : window.name
+        let under = m.whereabouts(window)
+        let closes = m.windows.count > 1
+        HStack(spacing: s(2)) {
+            SpotIcon(spot, u(18))
+            VStack(alignment: .leading, spacing: 0) {
+                Name(m, "row:" + window.key, title, blank: true) {
+                    window.name = $0 == spot.title ? "" : $0
+                    m.saveWindows()
+                }
+                if !under.isEmpty { Quiet(under, lines: 1) }
+            }
+            .wide()
+        }
+        .ink(on ? C.accentText : C.foreground)
+        .padding(.leading, s(3)).padding(.trailing, closes ? u(36) : s(3)).padding(.vertical, s(1))
+        .frame(minHeight: 44)
+        .press("window:\(index)", base: on ? C.accent : .clear, active: C.sidebarAccent, corner: Round.md, on: on, hold: { m.layers.menu($0, menu(closes), .free) }) {
+            m.window.menu = false
+            m.select(index)
+        }
+        .overlay(alignment: .trailing) {
+            if closes { RemoveX("\(title) を閉じる", tag: "window-close:\(index)", run: close).padding(.trailing, u(6)) }
+        }
+    }
+
+    private func close() {
+        let open = m.window.menu
+        m.closeWindow(index)
+        m.window.menu = open
+    }
+
+    private func menu(_ closes: Bool) -> [Choice] {
+        var items = [
+            Choice("複製", "copy") {
+                m.window.menu = false
+                m.copyWindow(index)
+            },
+            Choice("名前を変更", "pencil") { m.naming = "row:" + window.key },
+        ]
+        if index > 0 { items.append(Choice("上へ移動", "arrow-up") { m.moveWindow(index, index - 1) }) }
+        if index < m.windows.count - 1 { items.append(Choice("下へ移動", "arrow-down") { m.moveWindow(index, index + 1) }) }
+        if closes { items += [.line, Choice("閉じる", "x", run: close)] }
+        return items
     }
 }
 

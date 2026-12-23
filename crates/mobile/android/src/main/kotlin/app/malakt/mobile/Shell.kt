@@ -1,13 +1,9 @@
 package app.malakt.mobile
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -27,11 +23,14 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -323,51 +322,114 @@ private fun Tabs(m: Mobile) {
     }
 }
 
+private val MENU = Place("menu")
+
+private class Turning(private val m: Mobile, private val window: Window, private val scope: CoroutineScope) {
+    val shown get() = if (window.menu) MENU else window.place
+    var beyond by mutableStateOf<Place?>(null)
+        private set
+    var onward = false
+        private set
+    private var wide = 1f
+    var far by mutableFloatStateOf(0f)
+        private set
+    val aside get() = far + if (onward) wide else -wide
+
+    private fun next(right: Boolean): Place? = when {
+        window.task.isNotEmpty() -> null
+        window.menu -> if (right) null else window.place
+        right -> window.back.lastOrNull() ?: MENU
+        else -> window.ahead.lastOrNull()
+    }
+
+    fun start(right: Boolean, width: Float): Boolean {
+        val target = next(right)
+        if (beyond != null || target == null) return false
+        m.layers.blur()
+        wide = width
+        onward = !right
+        beyond = target
+        return true
+    }
+
+    fun drag(by: Float) {
+        if (beyond != shown) far = if (onward) by.coerceIn(-wide, 0f) else by.coerceIn(0f, wide)
+    }
+
+    fun release(opens: Boolean) {
+        val target = beyond ?: return
+        val from = shown
+        scope.launch {
+            val end = if (!opens || target == from) 0f else if (onward) -wide else wide
+            animate(far, end, animationSpec = tween(200, easing = Quint)) { value, _ -> far = value }
+            if (opens && shown == from && next(!onward) == target) when {
+                target == MENU -> window.menu = true
+                from == MENU -> window.menu = false
+                else -> window.move(!onward)
+            }
+            beyond = null
+            far = 0f
+        }
+    }
+}
+
 @Composable
 private fun Page(m: Mobile, window: Window) {
-    val swiped = Modifier.swipes(
-        right = { if (window.back.isEmpty() && window.task.isEmpty()) window.menu = true },
-        left = { if (window.menu) window.menu = false else if (window.task.isEmpty()) window.move(false) },
-    )
-    BoxWithConstraints(Modifier.fillMaxSize().then(swiped)) {
+    val scope = rememberCoroutineScope()
+    val turning = remember { Turning(m, window, scope) }
+    val density = LocalDensity.current
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wide = constraints.maxWidth.toFloat()
         val beside = Look.beside && window.place.kind == "list" && maxWidth >= 700.dp
+        val pulled = Modifier.pulls(
+            { turning.start(it, wide) }, turning::drag,
+            { far, speed -> turning.release(density.run { if (turning.onward) flung(-far, -speed) else flung(far, speed) }) },
+        )
         if (!beside) {
-            Inside(m, window, Modifier.covered(window.task.isNotEmpty()))
+            Inside(m, window, turning, pulled.covered(window.task.isNotEmpty()))
             Sheet(window.task, { window.task = "" }) { id -> TaskSheet(m, window, id) }
             return@BoxWithConstraints
         }
-        Row(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxSize().then(pulled)) {
             if (Look.columns == 3) Box(Modifier.width(rem(15)).testTag("column-menu")) { MenuPage(m, window) }
-            Box(Modifier.weight(1f).leftLine().testTag("column-list")) { Inside(m, window, Modifier) }
+            Box(Modifier.weight(1f).leftLine().testTag("column-list")) { Inside(m, window, turning, Modifier) }
             if (window.task.isNotEmpty()) Box(Modifier.weight(1f).leftLine().testTag("column-task")) { key(window.task) { TaskSheet(m, window, window.task) } }
         }
     }
 }
 
 @Composable
-private fun Inside(m: Mobile, window: Window, modifier: Modifier) {
-    val place = window.place
-    AnimatedContent(
-        if (window.menu) Place("menu") else place,
-        modifier,
-        transitionSpec = {
-            (fadeIn(tween(160, easing = Quint)) + slideInVertically(tween(160, easing = Quint)) { 16 }) togetherWith fadeOut(tween(60))
-        },
-        label = "",
-    ) { shown ->
-        when (shown.kind) {
-            "menu" -> MenuPage(m, window)
-            "home" -> HomePage(m, window)
-            "list" -> ListPage(m, window, shown.id)
-            "bot" -> BotPage(m, window, shown)
-            "artifact" -> ArtifactPage(m, window, shown.id)
-            "terminal" -> TerminalPage(m, window)
-            "browser" -> BrowserPage(m, window)
-            "timer" -> TimerPage(m)
-            "pomodoro" -> PomodoroPage(m)
-            "chats" -> ChatsPage(m, window)
-            else -> HomePage(m, window)
+private fun Inside(m: Mobile, window: Window, turning: Turning, modifier: Modifier) {
+    val shown = turning.shown
+    Box(modifier.fillMaxSize().clipToBounds()) {
+        for (place in listOfNotNull(shown, turning.beyond).distinct()) key(place) {
+            val come = remember { Animatable(if (place == shown) 0f else 1f) }
+            LaunchedEffect(Unit) { come.animateTo(1f, tween(160, easing = Quint)) }
+            Box(
+                Modifier.fillMaxSize().graphicsLayer {
+                    alpha = come.value
+                    translationX = if (place == turning.shown) turning.far else turning.aside
+                    translationY = (1f - come.value) * 16
+                }.then(if (place == shown) Modifier else Modifier.clearAndSetSemantics { testTag = "beside" }),
+            ) { Shown(m, window, place) }
         }
+    }
+}
+
+@Composable
+private fun Shown(m: Mobile, window: Window, place: Place) {
+    when (place.kind) {
+        "menu" -> MenuPage(m, window)
+        "home" -> HomePage(m, window)
+        "list" -> ListPage(m, window, place.id)
+        "bot" -> BotPage(m, window, place)
+        "artifact" -> ArtifactPage(m, window, place.id)
+        "terminal" -> TerminalPage(m, window)
+        "browser" -> BrowserPage(m, window)
+        "timer" -> TimerPage(m)
+        "pomodoro" -> PomodoroPage(m)
+        "chats" -> ChatsPage(m, window)
+        else -> HomePage(m, window)
     }
 }
 
@@ -375,14 +437,18 @@ private fun Inside(m: Mobile, window: Window, modifier: Modifier) {
 private fun Sheet(id: String, leave: () -> Unit, content: @Composable (String) -> Unit) {
     val shown = remember { Animatable(if (id.isEmpty()) 0f else 1f) }
     var last by remember { mutableStateOf(id) }
+    var pulled by remember { mutableFloatStateOf(0f) }
     val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
     LaunchedEffect(id) {
         if (id.isNotEmpty()) {
             last = id
+            pulled = 0f
             shown.animateTo(1f, tween(200, easing = Quint))
         } else if (last.isNotEmpty()) {
             shown.animateTo(0f, tween(150, easing = Quint))
             last = ""
+            pulled = 0f
         }
     }
     val at = id.ifEmpty { last }
@@ -390,13 +456,71 @@ private fun Sheet(id: String, leave: () -> Unit, content: @Composable (String) -
     Box(
         Modifier.fillMaxSize().graphicsLayer {
             alpha = shown.value
-            translationX = (1f - shown.value) * 48.dp.toPx()
-        }.background(C.background).pointerInput(Unit) { detectTapGestures { } }.edgeBack({ delta ->
-            scope.launch { shown.snapTo((shown.value - delta / 700f).coerceIn(0f, 1f)) }
-        }) { if (shown.value < .7f) leave() else scope.launch { shown.animateTo(1f, tween(150, easing = Quint)) } },
+            translationX = (1f - shown.value) * 48.dp.toPx() + pulled
+        }.background(C.background).pointerInput(Unit) { detectTapGestures { } }.pulls({ it && id.isNotEmpty() }, { pulled = maxOf(0f, it) }) { far, speed ->
+            if (density.flung(far, speed)) leave()
+            else scope.launch { animate(pulled, 0f, animationSpec = tween(200, easing = Quint)) { value, _ -> pulled = value } }
+        },
     ) {
         if (Look.scene.isNotEmpty()) Backdrop()
         key(at) { content(at) }
+    }
+}
+
+fun Mobile.whereabouts(window: Window): String {
+    val query = if (window.place.kind == "list") window.query(window.place.id).text("q") else ""
+    return listOf(if (window.name.isEmpty()) "" else spot(window).title, query).filter { it.isNotEmpty() }.joinToString(" · ")
+}
+
+@Composable
+private fun WindowRow(m: Mobile, window: Window, index: Int) {
+    val on = index == m.active
+    val spot = m.spot(window)
+    val title = window.name.ifEmpty { spot.title }
+    val under = m.whereabouts(window)
+    val naming = "row:${window.key}"
+    val closes = m.windows.size > 1
+    var bounds by remember { mutableStateOf(Rect.Zero) }
+    val close = {
+        val open = m.window.menu
+        m.closeWindow(index)
+        m.window.menu = open
+    }
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+        Row(
+            Modifier.fillMaxWidth().keep { bounds = it }.semantics { selected = on }.press(
+                "window:$index", base = if (on) C.accent else Color.Transparent, active = C.sidebarAccent, corner = Round.md,
+                hold = {
+                    m.layers.menu(bounds, listOfNotNull(
+                        Choice("複製", "copy") {
+                            m.window.menu = false
+                            m.copyWindow(index)
+                        },
+                        Choice("名前を変更", "pencil") { m.naming = naming },
+                        if (index > 0) Choice("上へ移動", "arrow-up") { m.moveWindow(index, index - 1) } else null,
+                        if (index < m.windows.lastIndex) Choice("下へ移動", "arrow-down") { m.moveWindow(index, index + 1) } else null,
+                        if (closes) Choice(kind = "line") else null,
+                        if (closes) Choice("閉じる", "x", run = close) else null,
+                    ), Corner.Free)
+                },
+            ) {
+                m.window.menu = false
+                m.select(index)
+            }.heightIn(min = 48.dp).padding(start = s(3), end = if (closes) u(36) else s(3)).padding(vertical = s(1)),
+            Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
+        ) {
+            Ink(if (on) C.accentText else C.foreground) {
+                SpotIcon(spot, u(18))
+                Column(Modifier.weight(1f)) {
+                    Name(m, naming, title, blank = true) {
+                        window.name = if (it == spot.title) "" else it
+                        m.saveWindows()
+                    }
+                    if (under.isNotEmpty()) Quiet(under, Modifier.testTag("window-place:$index"), lines = 1)
+                }
+            }
+        }
+        if (closes) Box(Modifier.padding(end = u(6))) { RemoveX("$title を閉じる", "window-close:$index", close) }
     }
 }
 
@@ -411,6 +535,10 @@ private fun MenuPage(m: Mobile, window: Window) {
     ) {
         Box(Modifier.padding(horizontal = s(3), vertical = s(1))) { AppMark(Size.BASE) }
         val go = { next: Place -> { window.go(next) } }
+        Group("ウィンドウ", "app-window")
+        m.windows.forEachIndexed { index, item -> key(item.key) { WindowRow(m, item, index) } }
+        NavLink("新しいウィンドウ", "plus", tag = "window-new") { m.pickPane() }
+        Box(Modifier.fillMaxWidth().padding(horizontal = s(3), vertical = s(1)).height(1.dp).background(C.border))
         NavLink("ホーム", "house", place.kind == "home", run = go(Place()))
         NavLink("通知", "bell", count = shell.optInt("unread")) { m.notices() }
         NavLink("アーティファクト", "panels-top-left") { m.artifacts() }
@@ -452,7 +580,7 @@ private fun MenuPage(m: Mobile, window: Window) {
 }
 
 @Composable
-private fun Group(name: String, icon: String, add: String, fold: (() -> Unit)? = null, run: () -> Unit) = Row(
+private fun Group(name: String, icon: String, add: String = "", fold: (() -> Unit)? = null, run: () -> Unit = {}) = Row(
     Modifier.fillMaxWidth().padding(start = s(3), end = s(3), top = s(3)), Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
 ) {
     Row(
@@ -462,7 +590,7 @@ private fun Group(name: String, icon: String, add: String, fold: (() -> Unit)? =
         Icon(icon, size = rem(.75f), tint = C.mutedText)
         Quiet(name, Modifier.weight(1f), lines = 1)
     }
-    Btn(icon = "plus", fill = Fill.Ghost, size = Big.S, tip = add, run = run)
+    if (add.isNotEmpty()) Btn(icon = "plus", fill = Fill.Ghost, size = Big.S, tip = add, run = run)
 }
 
 @Composable

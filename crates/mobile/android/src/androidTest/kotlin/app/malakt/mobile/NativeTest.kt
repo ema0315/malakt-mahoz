@@ -19,6 +19,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inspector.WindowInspector
 import android.webkit.WebView
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.SemanticsActions
@@ -736,6 +737,75 @@ open class NativeTest {
         val window = Window().restore(old)
         assertEquals(Place("list", "unfiled"), window.place)
         assertEquals(listOf("吾輩", "closed", 2), window.query("unfiled").let { listOf(it.text("q"), it.text("tab"), it.optInt("sort")) })
+    }
+
+    @Test fun pagesAndDialogsFollowTheFinger() {
+        on { window.go(Place("timer")) }
+        val page = ui.onNodeWithTag("title", true)
+        ui.onNodeWithTag("shell").performTouchInput {
+            down(center)
+            repeat(5) { moveBy(Offset(width * .1f, 0f)) }
+        }
+        ui.waitForIdle()
+        assertEquals("timer", m.window.place.kind)
+        val room = ui.onNodeWithTag("shell").fetchSemanticsNode().boundsInRoot
+        val before = ui.onNodeWithTag("beside", true).fetchSemanticsNode().boundsInRoot
+        assertTrue("$before beside the finger in $room", before.right > room.width * .4f && before.right < room.width * .6f)
+        capture("pull-back")
+        ui.onNodeWithTag("shell").performTouchInput {
+            repeat(4) { moveBy(Offset(width * -.1f, 0f), 100) }
+            advanceEventTime(300)
+            up()
+        }
+        ready()
+        assertEquals("timer", m.window.place.kind)
+        page.assertTextContains("タイマー")
+        ui.onNodeWithTag("shell").performTouchInput { swipe(center, center + Offset(width * .4f, 0f), 600) }
+        until { m.window.place == Place() }
+        on { settings() }
+        await("dialog-title")
+        ui.onNodeWithTag("dialog-title").performTouchInput { swipe(center, center + Offset(0f, 40.dp.toPx()), 1500) }
+        ready()
+        assertEquals(1, m.layers.stack.size)
+        ui.onNodeWithTag("dialog-title").performTouchInput {
+            down(center)
+            repeat(5) { moveBy(Offset(0f, 40.dp.toPx()), 60) }
+        }
+        capture("pull-down")
+        ui.onNodeWithTag("dialog-title").performTouchInput { up() }
+        until { m.layers.stack.isEmpty() }
+    }
+
+    @Test fun menuListsTheWindows() {
+        on {
+            addWindow(Place("list", "all"))
+            window.name = "k92cvb"
+            window.ask("all", json("q" to "吾輩"))
+            window.menu = true
+        }
+        ui.onNodeWithTag("window-place:1", true).assertTextContains("すべてのタスク · 吾輩")
+        capture("menu-windows")
+        tap("window:0")
+        until { m.active == 0 && !m.window.menu }
+        on { window.menu = true }
+        ui.onNodeWithTag("window:0").performTouchInput { longClick() }
+        tap("menu:下へ移動")
+        assertEquals(listOf("list", "home"), m.windows.map { it.place.kind })
+        assertEquals(1, m.active)
+        ui.onNodeWithTag("window:0").performTouchInput { longClick() }
+        tap("menu:複製")
+        until { m.windows.size == 3 && m.active == 1 && !m.window.menu }
+        assertEquals("吾輩", m.window.query("all").text("q"))
+        on { window.menu = true }
+        tap("window-close:1")
+        until { m.windows.size == 2 && m.window.menu }
+        tap("window-close:0")
+        until { m.windows.size == 1 && m.window.menu }
+        ui.onNodeWithTag("window-close:0").assertDoesNotExist()
+        tap("window-new")
+        tap("menu:タイマー")
+        tap("pane-open")
+        until { m.windows.size == 2 && m.window.place.kind == "timer" }
     }
 
     @Test fun swipesOpenTheMenuAndGoForward() {

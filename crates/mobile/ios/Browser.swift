@@ -241,8 +241,8 @@ private struct Browser: View {
             .preference(key: Ground.self, value: Ground.busy)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("browser-page")
-        .onAppear { window.title = browsing.title }
-        .onChange(of: browsing.title) { window.title = $0 }
+        .onAppear { window.entitle(Place("browser"), browsing.title) }
+        .onChange(of: browsing.title) { window.entitle(Place("browser"), $0) }
     }
 
     private var reading: some View {

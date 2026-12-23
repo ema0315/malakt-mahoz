@@ -101,6 +101,8 @@ struct Choice {
 
     var quiet: Bool { stack.allSatisfy { $0.leaving || veiled($0) } }
 
+    func top(_ layer: Layer) -> Bool { stack.last { !$0.leaving && !veiled($0) } === layer }
+
     func veiled(_ layer: Layer) -> Bool { kept.contains(ObjectIdentifier(layer)) }
 
     func veil() {
@@ -296,6 +298,7 @@ private struct Show: View {
 private struct Sheetlike: View {
     @ObservedObject var layer: DialogLayer
     let layers: Layers
+    @State private var pulled: CGFloat = 0
     @Environment(\.look) private var look
 
     var body: some View {
@@ -306,8 +309,13 @@ private struct Sheetlike: View {
             card(wide, most)
                 .frame(width: room.size.width, height: room.size.height)
                 .fades(layer.shown)
-                .offset(y: layer.shown || Look.still ? 0 : 12)
+                .offset(y: pulled + (layer.shown || Look.still ? 0 : 12))
         }
+    }
+
+    private func release(_ far: CGFloat, _ speed: CGFloat) {
+        if Fling.opens(far, speed) { layers.leave(layer) }
+        withAnimation(Look.still ? nil : quint(0.2)) { pulled = layer.leaving ? pulled + 160 : 0 }
     }
 
     private func card(_ wide: CGFloat, _ most: CGFloat) -> some View {
@@ -322,6 +330,7 @@ private struct Sheetlike: View {
             .frame(width: wide - 2)
             .frame(height: layer.tall ? most - 2 : nil, alignment: .top)
             .background(Touch { _ in dismissKeyboard() })
+            .background(Pull(down: true, ready: { _, _ in layers.top(layer) }, start: { _, _ in }, drag: { pulled = max(0, $0) }, release: release))
             .pane(Round.sheet, thick: .sheet)
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(.isModal)
