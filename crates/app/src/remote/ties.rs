@@ -6,7 +6,10 @@ use malakt_caldav::http::Discovery;
 use malakt_mobile::link::{host::Line, serve::Ties};
 use serde_json::{json, Value};
 
-use super::Remote;
+use malakt_core::Store;
+use malakt_mobile::plugins::{Shelf, ShelfChange};
+
+use super::{shelf, Note, Remote};
 use crate::caldav::{self, CalDav, Discover, Secrets};
 use crate::mcp_http::{self, PortMode};
 
@@ -15,11 +18,14 @@ const LONGEST: usize = 1100;
 const NONE: &str = "この環境ではサーバーに接続できません";
 const NO_PLACE: &str = "データベースの場所が分からないので、MCP を HTTP で起動できません。";
 
-struct Tied(Option<(Arc<dyn Secrets>, Discover)>);
+struct Tied {
+    here: Option<(Arc<dyn Secrets>, Discover)>,
+    notes: async_channel::Sender<Note>,
+}
 
 impl Tied {
     fn here(&self) -> Result<&(Arc<dyn Secrets>, Discover), String> {
-        self.0.as_ref().ok_or_else(|| NONE.into())
+        self.here.as_ref().ok_or_else(|| NONE.into())
     }
 }
 
@@ -40,13 +46,36 @@ impl Ties for Tied {
             None => secrets.delete(account),
         }
     }
+
+    fn shelf(&self, store: &Store) -> Result<Shelf, String> {
+        shelf::shelf(store)
+    }
+
+    fn change_shelf(&self, store: &mut Store, change: ShelfChange) -> Result<(), String> {
+        let changed = shelf::change(store, change);
+        self.notes
+            .send_blocking(Note::Shelved)
+            .map_err(|_| "PC のアプリが閉じられました".to_owned())?;
+        changed
+    }
+
+    fn run_plugin(
+        &self,
+        store: &mut Store,
+        hash: &str,
+        export: &str,
+        input: &Value,
+    ) -> Result<String, String> {
+        shelf::run(store, hash, export, input)
+    }
 }
 
-pub(super) fn ties(cx: &App) -> Arc<dyn Ties> {
+pub(super) fn ties(notes: async_channel::Sender<Note>, cx: &App) -> Arc<dyn Ties> {
     let caldav = cx.try_global::<CalDav>();
-    Arc::new(Tied(
-        caldav.map(|c| (c.secrets.clone(), c.discover.clone())),
-    ))
+    Arc::new(Tied {
+        here: caldav.map(|c| (c.secrets.clone(), c.discover.clone())),
+        notes,
+    })
 }
 
 pub(super) fn answer(line: Line, ask: Value, cx: &mut App) {

@@ -8,7 +8,7 @@ use malakt_ai::Provider;
 use malakt_mobile::link::host::Line;
 use serde_json::{json, Map, Value};
 
-use super::Remote;
+use super::{own, Remote};
 use crate::ai::{self, GithubAccount, Session};
 use crate::ai_settings::AiRow;
 use crate::term;
@@ -31,7 +31,9 @@ const LONGEST: usize = 600;
 
 pub(super) fn takes(ask: &Value) -> bool {
     let key = ask["key"].as_str().unwrap_or_default();
-    ask["act"] == "put" && ask["kind"] == "settings" && ROWS.iter().any(|(id, _)| *id == key)
+    ask["act"] == "put"
+        && ask["kind"] == "settings"
+        && (ROWS.iter().any(|(id, _)| *id == key) || own::ROWS.contains(&key))
 }
 
 fn choice(id: &str, name: &str) -> Value {
@@ -147,6 +149,11 @@ impl Remote {
                 rows.insert(id.to_owned(), drawn(id, session, cx));
             }
         }
+        for id in own::ROWS {
+            if let Some(row) = own::drawn(id, cx) {
+                rows.insert(id.to_owned(), row);
+            }
+        }
         let provider = session.provider;
         let config = session.key_config();
         seat.leave(cx);
@@ -188,9 +195,15 @@ impl Remote {
     }
 
     fn change(&mut self, ask: &Value, cx: &mut Context<Self>) -> Result<(), String> {
-        let value = ask["value"].as_str().unwrap_or_default().trim().to_owned();
+        let value = match &ask["value"] {
+            Value::Bool(on) => on.to_string(),
+            value => value.as_str().unwrap_or_default().trim().to_owned(),
+        };
         let picked = (!value.is_empty()).then_some(value.as_str());
         let key = ask["key"].as_str().unwrap_or_default();
+        if own::ROWS.contains(&key) {
+            return self.set_own(key, &value, cx);
+        }
         let root = ai::shared(cx);
         root.update(cx, |s, _| s.error = None);
         match key {

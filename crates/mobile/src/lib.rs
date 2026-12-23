@@ -9,7 +9,7 @@ mod mcp;
 mod native;
 pub mod pair;
 mod pc;
-mod plugins;
+pub mod plugins;
 mod programs;
 mod screen;
 #[cfg(any(target_os = "android", all(test, unix)))]

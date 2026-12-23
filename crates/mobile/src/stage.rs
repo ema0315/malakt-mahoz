@@ -2,6 +2,7 @@ use crate::link::host::{free_port, port_for, Config, Desk, Host, Joining, Line};
 use crate::link::knock::knock;
 use crate::link::serve::{self, Serve};
 use crate::link::{key_text, Key, Keys, PC_NEEDS_LOCK};
+use crate::plugins::{Shelf, ShelfChange, Shelved};
 use anyhow::{bail, Context, Result};
 use malakt_caldav::http::{Discovery, Found};
 use malakt_core::Store;
@@ -309,7 +310,13 @@ impl Room {
         let custom: Value = serde_json::from_str(kept("AiCustom")).unwrap_or_else(
             |_| json!({"name": "n5c8vr", "url": "https://n5c8vr.example/v1", "shape": "openai"}),
         );
+        let switch =
+            |id: &str| json!({"look": "switch", "value": (kept(id) == "true").to_string()});
         json!({
+            "PcAutostart": switch("PcAutostart"), "PcDownload1": switch("PcDownload1"),
+            "PcDownload0": {"look": "text", "value": "/n4rj9w/w5hk8d", "hint": "~/"},
+            "PcBrowserData": {"look": "wipe", "text": "8 MB"},
+            "PaneKeys": menu("PaneKeys"),
             "AiShell": menu("AiShell"), "AiUsageShell": menu("AiUsageShell"),
             "AiAgentShell": menu("AiAgentShell"), "AiCoordinator": menu("AiCoordinator"),
             "AiServer": {"look": "text", "value": kept("AiServer")},
@@ -337,7 +344,11 @@ impl Room {
             }
             "call" => {
                 let text = |key: &str| ask["ask"][key].as_str().unwrap_or_default().to_owned();
-                self.kept.insert(text("key"), text("value"));
+                let value = match &ask["ask"]["value"] {
+                    Value::Bool(on) => on.to_string(),
+                    _ => text("value"),
+                };
+                self.kept.insert(text("key"), value);
                 self.announce();
                 return Ok(json!({}));
             }
@@ -432,7 +443,8 @@ impl Room {
     }
 }
 
-struct Safe;
+#[derive(Default)]
+struct Safe(AtomicBool);
 
 impl serve::Ties for Safe {
     fn discover(&self, url: &str, user: &str, _: &str) -> Result<Discovery, String> {
@@ -455,6 +467,47 @@ impl serve::Ties for Safe {
     fn keep(&self, _: &str, _: Option<&str>) -> Result<(), String> {
         Ok(())
     }
+
+    fn shelf(&self, _: &Store) -> Result<Shelf, String> {
+        let toml = include_str!("../../../examples/plugins/task-markdown/plugin.toml");
+        Ok(Shelf {
+            plugins: vec![Shelved {
+                hash: "k92cvb".into(),
+                toml: toml.into(),
+                enabled: self.0.load(Ordering::SeqCst),
+                settings: Value::Null,
+            }],
+            folders: json!([
+                {"path": "/n4rj9w/plugins", "from": "default", "on": true},
+                {"path": "/n4rj9w/t8mz4q", "from": "setting", "on": true},
+            ]),
+            problems: Vec::new(),
+        })
+    }
+
+    fn change_shelf(&self, _: &mut Store, change: ShelfChange) -> Result<(), String> {
+        match change {
+            ShelfChange::Enable { .. } => self.0.store(true, Ordering::SeqCst),
+            ShelfChange::Disable { .. } => self.0.store(false, Ordering::SeqCst),
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn run_plugin(
+        &self,
+        _: &mut Store,
+        _: &str,
+        export: &str,
+        _: &Value,
+    ) -> Result<String, String> {
+        Ok(match export {
+            "field" => json!({"markdown": "c6wj3n"}),
+            "command" => json!({"copy": "c6wj3n"}),
+            _ => json!({}),
+        }
+        .to_string())
+    }
 }
 
 impl Practice {
@@ -470,8 +523,9 @@ impl Practice {
 
     fn serve(&self, line: &Line, ask: Value) {
         let mut serve = held(&self.serve);
-        let serve = serve
-            .get_or_insert_with(|| Serve::open(self.path.clone(), Arc::new(Safe), tell_changed));
+        let serve = serve.get_or_insert_with(|| {
+            Serve::open(self.path.clone(), Arc::new(Safe::default()), tell_changed)
+        });
         serve.ask(line.clone(), ask, !self.views.load(Ordering::SeqCst));
     }
 }

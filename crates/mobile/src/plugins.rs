@@ -1,9 +1,12 @@
 mod runtime;
+mod shelf;
 use crate::manifest::{Manifest, Permission, Place, SettingKind, FILE};
+use crate::native::ties;
 use anyhow::{bail, ensure, Context, Result};
 use malakt_core::{Scope, Store, TaskFilter};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+pub use shelf::{Shelf, ShelfChange, Shelved};
 use std::{
     collections::BTreeMap,
     fs,
@@ -17,6 +20,16 @@ struct Package {
     manifest: Manifest,
     wasm: Vec<u8>,
     hash: String,
+    shelved: Option<Shelved>,
+}
+
+impl Package {
+    fn run(&self, s: &mut Store, export: &str, input: Value, chat: bool) -> Result<Value> {
+        match ties().filter(|_| self.shelved.is_some()) {
+            Some(ties) => shelf::run(&*ties, s, &self.hash, export, &input),
+            None => runtime::run(s, &self.manifest, &self.wasm, export, input, chat),
+        }
+    }
 }
 
 fn read(mut file: impl Read, max: u64) -> Result<Vec<u8>> {
@@ -50,7 +63,7 @@ fn selected_file(root: &Path, name: &str, limit: u64) -> Result<Vec<u8>> {
     read(fs::File::open(file)?, limit)
 }
 
-fn from_folder(root: &Path) -> Result<Vec<u8>> {
+pub(crate) fn from_folder(root: &Path) -> Result<Vec<u8>> {
     use std::io::Write;
     let raw = selected_file(root, FILE, 128 * 1024)?;
     let manifest = parse(&raw)?;
@@ -86,7 +99,32 @@ fn package(data: &[u8]) -> Result<Package> {
         manifest,
         wasm,
         hash: format!("{:x}", Sha256::digest(data)),
+        shelved: None,
     })
+}
+
+fn shelved(shelf: Shelf) -> Result<Vec<Package>> {
+    let plugins = shelf.plugins.into_iter().map(|held| {
+        Ok(Package {
+            manifest: parse(held.toml.as_bytes())?,
+            wasm: Vec::new(),
+            hash: held.hash.clone(),
+            shelved: Some(held),
+        })
+    });
+    plugins.collect()
+}
+
+fn of_a_pc(s: &Store) -> bool {
+    s.path().is_some_and(crate::pc::far::is_far)
+}
+
+fn all(s: &Store) -> Result<Vec<Package>> {
+    match shelf::shelf(s)? {
+        Some(shelf) => shelved(shelf),
+        None if of_a_pc(s) => Ok(Vec::new()),
+        None => installed(&folder(s)?),
+    }
 }
 
 fn installed(dir: &Path) -> Result<Vec<Package>> {
@@ -96,6 +134,7 @@ fn installed(dir: &Path) -> Result<Vec<Package>> {
         ))?,
         wasm: include_bytes!("../../../examples/plugins/task-markdown/plugin.wasm").to_vec(),
         hash: "bundled".to_owned(),
+        shelved: None,
     }];
     if dir.is_dir() {
         for entry in fs::read_dir(dir)? {
@@ -121,10 +160,13 @@ fn installed(dir: &Path) -> Result<Vec<Package>> {
 
 fn describe(s: &Store, pkg: &Package) -> Result<Value> {
     let m = &pkg.manifest;
-    let settings = s
-        .setting(&format!("mobile.plugin.{}", pkg.hash))?
-        .and_then(|v| serde_json::from_str(&v).ok())
-        .unwrap_or(Value::Null);
+    let settings = match &pkg.shelved {
+        Some(held) => held.settings.clone(),
+        None => s
+            .setting(&format!("mobile.plugin.{}", pkg.hash))?
+            .and_then(|v| serde_json::from_str(&v).ok())
+            .unwrap_or(Value::Null),
+    };
     let values = m.values(&settings);
     let mut commands = Vec::new();
     for c in &m.commands {
@@ -146,12 +188,40 @@ fn describe(s: &Store, pkg: &Package) -> Result<Value> {
     )
 }
 
+fn checked(s: &Store, pkg: &Package, v: &Values) -> Result<Value> {
+    let raw: Value = serde_json::from_str(v.get("settings").map_or("", String::as_str))?;
+    if let Some(old) = v.get("original") {
+        ensure!(
+            describe(s, pkg)?["settings"] == serde_json::from_str::<Value>(old)?,
+            "設定が変わりました。開き直してください"
+        );
+    }
+    for f in &pkg.manifest.settings {
+        f.check(&raw[&f.id]).map_err(anyhow::Error::msg)?;
+    }
+    Ok(pkg.manifest.values(&raw))
+}
+
+fn unpacked(data: &[u8], pkg: &Package) -> Result<Vec<(String, Vec<u8>)>> {
+    let mut zip = zip::ZipArchive::new(Cursor::new(data))?;
+    let entry = zip
+        .file_names()
+        .find(|name| *name == FILE || name.ends_with("/plugin.toml"))
+        .context("plugin.toml がありません")?
+        .to_owned();
+    let toml = read(zip.by_name(&entry)?, 128 * 1024)?;
+    let wasm = pkg.manifest.wasm.trim_start_matches("./").to_owned();
+    ensure!(
+        !wasm.contains(['\\', ':']) && wasm.split('/').all(|p| !matches!(p, "" | "." | "..")),
+        "フォルダー内のファイルを指定してください"
+    );
+    Ok(vec![(FILE.to_owned(), toml), (wasm, pkg.wasm.clone())])
+}
+
 pub(super) fn manage(s: &mut Store, command: &str, v: Values) -> Result<Value> {
-    let dir = s
-        .path()
-        .context("プロファイルを開いてください")?
-        .with_extension("plugins");
-    let mut all = installed(&dir)?;
+    let dir = folder(s)?;
+    let mut all = all(s)?;
+    let shelved = ties();
     let mut result = Value::Null;
     let get = |key: &str| v.get(key).map_or("", String::as_str);
     match command {
@@ -178,11 +248,31 @@ pub(super) fn manage(s: &mut Store, command: &str, v: Values) -> Result<Value> {
                 !all.iter().any(|p| p.manifest.id == pkg.manifest.id),
                 "同じ ID のプラグインが登録されています"
             );
+            if let Some(ties) = &shelved {
+                let files = unpacked(&data, &pkg)?;
+                let id = pkg.manifest.id.clone();
+                ties.change_shelf(s, ShelfChange::Add { id, files })
+                    .map_err(anyhow::Error::msg)?;
+                return manage(s, "list", v);
+            }
             fs::create_dir_all(&dir)?;
             let dest = dir.join(format!("{}.zip", pkg.hash));
             fs::write(dest.with_extension("tmp"), data)?;
             fs::rename(dest.with_extension("tmp"), dest)?;
             all.push(pkg);
+        }
+        "add_folder" | "remove_folder" | "default_folder" => {
+            let ties = shelved.context("不明な操作です")?;
+            let path = get("path").to_owned();
+            let change = match command {
+                "add_folder" => ShelfChange::AddFolder { path },
+                "remove_folder" => ShelfChange::RemoveFolder { path },
+                _ => ShelfChange::DefaultFolder {
+                    on: get("on") == "true",
+                },
+            };
+            ties.change_shelf(s, change).map_err(anyhow::Error::msg)?;
+            return manage(s, "list", v);
         }
         "enable" | "disable" | "remove" | "save" | "run" => {
             let pkg = all
@@ -192,6 +282,21 @@ pub(super) fn manage(s: &mut Store, command: &str, v: Values) -> Result<Value> {
             let m = &pkg.manifest;
             let key = format!("mobile.plugin.{}", pkg.hash);
             let grant = dir.join(format!("{}.enabled", pkg.hash));
+            let hash = pkg.hash.clone();
+            let change = match command {
+                "enable" => Some(ShelfChange::Enable { hash }),
+                "disable" => Some(ShelfChange::Disable { hash }),
+                "remove" => Some(ShelfChange::Remove { hash }),
+                "save" => Some(ShelfChange::Save {
+                    settings: checked(s, pkg, &v)?,
+                    hash,
+                }),
+                _ => None,
+            };
+            if let Some((ties, change)) = shelved.zip(change) {
+                ties.change_shelf(s, change).map_err(anyhow::Error::msg)?;
+                return manage(s, "list", v);
+            }
             if command == "enable" {
                 fs::create_dir_all(&dir)?;
                 fs::write(grant, [])?;
@@ -208,17 +313,8 @@ pub(super) fn manage(s: &mut Store, command: &str, v: Values) -> Result<Value> {
                 s.set_setting(&key, None)?;
                 all.retain(|p| p.hash != get("id"));
             } else if command == "save" {
-                let raw: Value = serde_json::from_str(get("settings"))?;
-                if let Some(old) = v.get("original") {
-                    ensure!(
-                        describe(s, pkg)?["settings"] == serde_json::from_str::<Value>(old)?,
-                        "設定が変わりました。開き直してください"
-                    );
-                }
-                for f in &m.settings {
-                    f.check(&raw[&f.id]).map_err(anyhow::Error::msg)?;
-                }
-                s.set_setting(&key, Some(&m.values(&raw).to_string()))?;
+                let settings = checked(s, pkg, &v)?;
+                s.set_setting(&key, Some(&settings.to_string()))?;
             } else {
                 let details = describe(s, pkg)?;
                 let export = get("export");
@@ -247,7 +343,7 @@ pub(super) fn manage(s: &mut Store, command: &str, v: Values) -> Result<Value> {
                         serde_json::from_str(get("args"))?
                     };
                 }
-                let run = |s: &mut Store| runtime::run(s, m, &pkg.wasm, export, input, false);
+                let run = |s: &mut Store| pkg.run(s, export, input, false);
                 result = if m.allows(Permission::Write) && matches!(export, "command" | "tool") {
                     run(s)?
                 } else {
@@ -257,6 +353,10 @@ pub(super) fn manage(s: &mut Store, command: &str, v: Values) -> Result<Value> {
         }
         _ => bail!("不明な操作です"),
     }
+    let (folders, problems) = match shelf::shelf(s)? {
+        Some(shelf) => (shelf.folders, shelf.problems),
+        None => (json!([]), Vec::new()),
+    };
     let packages = all
         .iter()
         .map(|p| describe(s, p))
@@ -285,7 +385,7 @@ pub(super) fn manage(s: &mut Store, command: &str, v: Values) -> Result<Value> {
             }
         });
     Ok(
-        json!({"packages":packages,"task":tasks,"workspace":spaces,"output":output,"notice":result["notice"],"copy":result["copy"]}),
+        json!({"packages":packages,"task":tasks,"workspace":spaces,"output":output,"folders":folders,"problems":problems,"notice":result["notice"],"copy":result["copy"]}),
     )
 }
 
@@ -296,10 +396,17 @@ fn folder(s: &Store) -> Result<std::path::PathBuf> {
 }
 
 fn enabled(s: &Store, pkg: &Package) -> bool {
+    if let Some(held) = &pkg.shelved {
+        return held.enabled;
+    }
     folder(s).is_ok_and(|dir| dir.join(format!("{}.enabled", pkg.hash)).is_file())
 }
 
 fn active(s: &Store) -> Result<Vec<Package>> {
+    if let Some(shelf) = shelf::shelf(s)? {
+        let on = shelved(shelf)?;
+        return Ok(on.into_iter().filter(|pkg| enabled(s, pkg)).collect());
+    }
     let Ok(dir) = folder(s) else {
         return Ok(vec![]);
     };
@@ -356,8 +463,7 @@ fn cells(
     let mut cells = BTreeMap::new();
     for batch in ids.chunks(48) {
         let input = json!({"column":column,"task_ids":batch,"settings":settings});
-        let out =
-            s.read_only(|s| runtime::run(s, &pkg.manifest, &pkg.wasm, "column", input, false))??;
+        let out = s.read_only(|s| pkg.run(s, "column", input, false))??;
         for id in batch.iter().filter_map(Value::as_str) {
             if let Some(cell) = out["values"][id].as_str().filter(|c| !c.is_empty()) {
                 ensure!(
@@ -373,8 +479,7 @@ fn cells(
 
 fn field(s: &mut Store, pkg: &Package, field: &str, id: &str, settings: &Value) -> Result<String> {
     let input = json!({"field":field,"task_id":id,"settings":settings});
-    let out =
-        s.read_only(|s| runtime::run(s, &pkg.manifest, &pkg.wasm, "field", input, false))??;
+    let out = s.read_only(|s| pkg.run(s, "field", input, false))??;
     let markdown = out["markdown"].as_str().unwrap_or_default();
     ensure!(
         markdown.chars().count() <= 100_000,
@@ -449,7 +554,7 @@ pub(super) fn invoke(s: &mut Store, name: &str, args: &Value, read_only: bool) -
     let write = m.allows(Permission::Write);
     ensure!(!read_only || !write, "読み取り専用です");
     let input = json!({"tool":name,"args":args,"settings":describe(s,&pkg)?["settings"]});
-    let run = |s: &mut Store| runtime::run(s, m, &pkg.wasm, "tool", input, read_only);
+    let run = |s: &mut Store| pkg.run(s, "tool", input, read_only);
     if write {
         run(s)
     } else {

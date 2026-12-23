@@ -103,13 +103,13 @@ pub fn get(cx: &App) -> &Plugins {
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
-struct Settings {
+pub(crate) struct Settings {
     use_default: bool,
-    dirs: Vec<PathBuf>,
+    pub(crate) dirs: Vec<PathBuf>,
     approved: BTreeMap<String, Approval>,
 }
 
-fn read_settings(store: &Store) -> Result<Settings, String> {
+pub(crate) fn read_settings(store: &Store) -> Result<Settings, String> {
     let use_default = store
         .setting(SETTING_DEFAULT)
         .map_err(|e| e.to_string())?
@@ -221,33 +221,8 @@ pub fn mcp_call(
     };
     let input = json!({"tool": tool, "args": args, "settings": settings});
     let run = |store: &mut Store| {
-        let author = store
-            .people()
-            .map_err(|e| e.to_string())?
-            .into_iter()
-            .find(|p| p.is_self)
-            .map(|p| p.id);
-        let actor = Actor::plugin(&plugin_name);
-        let text = malakt_plugins::run_here(
-            found,
-            &approved,
-            malakt_plugins::EXPORT_TOOL,
-            &input,
-            |tool, args| {
-                allowed_call(tool, args, &permissions)?;
-                let write = tools::writes(tool);
-                if write {
-                    store.undo_mark().map_err(|e| e.to_string())?;
-                }
-                let result = store.acting(actor.clone(), |store| {
-                    tools::execute(store, author.as_deref(), tool, args)
-                });
-                if write {
-                    store.undo_mark().map_err(|e| e.to_string())?;
-                }
-                result
-            },
-        )?;
+        let tool = malakt_plugins::EXPORT_TOOL;
+        let text = run_in(store, found, &approved, tool, &input, &permissions)?;
         malakt_plugins::tool_result(&text)
     };
     let result = if read_only {
@@ -261,14 +236,41 @@ pub fn mcp_call(
     Some(result.map_err(McpRefused::Failed))
 }
 
-fn save_dirs(store: &mut Store, dirs: &[PathBuf]) -> malakt_core::Result<()> {
+pub(crate) fn run_in(
+    store: &mut Store,
+    found: &Found,
+    approved: &str,
+    export: &'static str,
+    input: &Value,
+    permissions: &[Permission],
+) -> Result<String, String> {
+    let people = store.people().map_err(|e| e.to_string())?;
+    let author = people.into_iter().find(|p| p.is_self).map(|p| p.id);
+    let actor = Actor::plugin(&found.manifest.name);
+    malakt_plugins::run_here(found, approved, export, input, |tool, args| {
+        allowed_call(tool, args, permissions)?;
+        let write = tools::writes(tool);
+        if write {
+            store.undo_mark().map_err(|e| e.to_string())?;
+        }
+        let result = store.acting(actor.clone(), |store| {
+            tools::execute(store, author.as_deref(), tool, args)
+        });
+        if write {
+            store.undo_mark().map_err(|e| e.to_string())?;
+        }
+        result
+    })
+}
+
+pub(crate) fn save_dirs(store: &mut Store, dirs: &[PathBuf]) -> malakt_core::Result<()> {
     let list: Vec<String> = dirs.iter().map(|d| d.display().to_string()).collect();
     let text =
         serde_json::to_string(&list).map_err(|e| malakt_core::Error::Invalid(e.to_string()))?;
     store.set_setting(SETTING_DIRS, (!list.is_empty()).then_some(text.as_str()))
 }
 
-fn save_approved(
+pub(crate) fn save_approved(
     store: &mut Store,
     approved: &BTreeMap<String, Approval>,
 ) -> malakt_core::Result<()> {
@@ -309,6 +311,14 @@ pub fn allowed(tool: &str, permissions: &[Permission]) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+pub(crate) fn approval(plugin: &Found) -> Approval {
+    let permissions = plugin.manifest.permissions.iter();
+    Approval {
+        hash: plugin.hash.clone(),
+        permissions: permissions.map(|p| p.code().to_owned()).collect(),
+    }
 }
 
 const POLL: std::time::Duration = std::time::Duration::from_millis(5);
@@ -387,18 +397,7 @@ impl MainView {
         }
         let name = plugin.manifest.name.clone();
         let mut approved = plugins.approved.clone();
-        approved.insert(
-            id,
-            Approval {
-                hash,
-                permissions: plugin
-                    .manifest
-                    .permissions
-                    .iter()
-                    .map(|p| p.code().to_owned())
-                    .collect(),
-            },
-        );
+        approved.insert(id, approval(plugin));
         if self.write(cx, |s| save_approved(s, &approved)).is_some() {
             self.plugin_approving = None;
             self.sub_modal = None;
@@ -1293,7 +1292,7 @@ impl MainView {
     }
 }
 
-fn source_code(from: Source) -> &'static str {
+pub(crate) fn source_code(from: Source) -> &'static str {
     match from {
         Source::Default => "default",
         Source::Setting => "setting",

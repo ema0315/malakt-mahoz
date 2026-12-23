@@ -686,6 +686,7 @@ private struct Devicely: View {
         case "folder": FolderSetting(m: m)
         case "pattern": PatternSetting(m: m, row: row)
         case "erase": EraseSetting(m: m)
+        case "wipe": WipeSetting(m: m, row: row)
         case "export": Plain("エクスポート", tag: "export") { _ in m.export("malakt-mahoz-\(today()).zip", native("export")) }
         case "import": Plain("インポート", tag: "import") { _ in Picker.files(m) { urls in if let url = urls.first { m.importProfile(url) } } }
         case "lock": LockSetting(m: m)
@@ -784,7 +785,7 @@ private struct TextSetting: View {
     var body: some View {
         let id = row.selfID
         Kept(m, row) {
-            Typed(row.text("value"), hint: id == "AppName" ? "Malakt Mahoz" : id == "AiServer" ? "http://" : "sh -lc", tip: row.text("name"), tag: "text:\(id)", small: false) { m.put(row, $0) }
+            Typed(row.text("value"), hint: id == "AppName" ? "Malakt Mahoz" : id == "AiServer" ? "http://" : row.text("hint").isEmpty ? "sh -lc" : row.text("hint"), tip: row.text("name"), tag: "text:\(id)", small: false) { m.put(row, $0) }
                 .frame(maxWidth: CONTROL)
         }
     }
@@ -890,6 +891,22 @@ private struct Dated: View {
         let _ = look
         Reading(m, screen("dated", ["text": text])) { shown in
             if shown.isNull("fault") { Quiet(shown.text("text")) } else { Txt(shown.text("fault"), size: Size.XS, color: C.danger) }
+        }
+    }
+}
+
+private struct WipeSetting: View {
+    @ObservedObject var m: Mobile
+    let row: Record
+
+    var body: some View {
+        HStack(spacing: s(2)) {
+            Quiet(row.text("text"), size: Size.SM, lines: 1)
+            Plain("消す", tag: "wipe:\(row.selfID)") { _ in
+                m.layers.confirm("PC のブラウザのデータを消す", "PC のアプリ内ブラウザのログインの情報とキャッシュを消します。元に戻せません。", "消す") {
+                    m.put(row, "") { _ in m.say("ブラウザのデータを消しました") }
+                }
+            }
         }
     }
 }

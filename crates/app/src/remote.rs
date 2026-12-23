@@ -1,7 +1,9 @@
 mod live;
 mod mind;
 mod near;
+mod own;
 mod screen;
+mod shelf;
 mod switches;
 mod talk;
 mod ties;
@@ -117,6 +119,7 @@ enum Note {
     Closed(Line),
     Changed,
     Wrote,
+    Shelved,
     Near(Result<Vec<Near>, String>),
     Answered(Key, Result<Option<bool>, String>),
 }
@@ -880,7 +883,7 @@ impl Remote {
                 return;
             };
             let notes = self.notes.clone();
-            let ties = ties::ties(cx);
+            let ties = ties::ties(self.notes.clone(), cx);
             let desk = Serve::open(path, ties, move || notes.send_blocking(Note::Wrote).is_ok());
             self.desks.insert(line.device.clone(), desk);
         }
@@ -1006,6 +1009,7 @@ impl Remote {
                     cx.notify();
                 }
             }),
+            Note::Shelved => crate::plugins::refresh(cx),
             Note::Asked(line, ask) => self.asked(line, ask, cx),
         }
     }

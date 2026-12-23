@@ -18,7 +18,7 @@ use crate::state::{MainView, Nav};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::menu::PopupMenuItem;
 
-const KEYS_SETTING: &str = "panes.keys";
+pub(crate) const KEYS_SETTING: &str = "panes.keys";
 const PRESETS_SETTING: &str = "panes.presets";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
