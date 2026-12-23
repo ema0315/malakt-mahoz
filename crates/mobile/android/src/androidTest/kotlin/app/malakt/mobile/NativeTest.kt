@@ -1436,6 +1436,11 @@ open class NativeTest {
         }
     }
 
+    private fun gated(block: () -> Unit) {
+        runner.addMonitor(gate)
+        try { block() } finally { runner.removeMonitor(gate) }
+    }
+
     protected open fun departures() = left
 
     private fun roots() = ui.onAllNodes(isRoot(), true).fetchSemanticsNodes()
@@ -1500,14 +1505,13 @@ open class NativeTest {
                 else if (one !in OTHERS && path.size + 1 < deep && m.layers.stack.size > layers) look(path + one, under)
             }
         }
-        runner.addMonitor(gate)
-        try { look(emptyList(), emptySet()) } finally { runner.removeMonitor(gate) }
+        gated { look(emptyList(), emptySet()) }
         val writes = roots().flatMap(::everyNode).any { it.config.getOrNull(SemanticsProperties.TestTag) == within && everyNode(it).any { one -> SemanticsActions.SetText in one.config || SemanticsActions.SetProgress in one.config } }
         assertTrue("$within has nothing to press", known.isNotEmpty() || writes)
         assertEquals("$within ${known.size}", emptyList<String>(), silent)
     }
 
-    private fun settingsAnswer(page: String, before: () -> Unit = {}, asks: (String) -> Boolean = { true }) {
+    private fun settingsAnswer(page: String, before: () -> Unit = {}, asks: (String) -> Boolean = { true }) = gated {
         val faults = mutableListOf<String>()
         for (section in ask(screen("settings", "q" to "")).rows("pages").first { it.text("id") == page }.rows("sections").filter { asks(it.text("id")) }) {
             val rows = section.rows("rows")
@@ -1556,7 +1560,7 @@ open class NativeTest {
 
     @Test fun everyControlOfThePeopleAnswers() = settingsAnswer("People")
 
-    @Test fun everyControlOfTheConnectionsAnswers() = settingsAnswer("Sync")
+    @Test fun everyControlOfTheConnectionsAnswers() = withCalendar { settingsAnswer("Sync") }
 
     @Test fun everyControlOfTheSecurityAnswers() = settingsAnswer("Security")
 
@@ -2085,7 +2089,7 @@ open class NativeTest {
         assertTrue(prefs.getLong("last.$mine.tick", 0) > 0)
     }
 
-    @Test fun calendarEventsAreWrittenReadAndChanged() {
+    private fun withCalendar(block: (String) -> Unit) {
         val resolver = app.contentResolver
         val account = UUID.randomUUID().toString()
         val uri = Calendars.CONTENT_URI.buildUpon()
@@ -2105,37 +2109,40 @@ open class NativeTest {
             put(Calendars.VISIBLE, 1)
             put(Calendars.SYNC_EVENTS, 1)
         })!!.lastPathSegment!!
-        try {
-            val day = LocalDate.now().plusDays(33).toString()
-            val task = json("id" to "p6u4l1", "title" to CAT, "due" to day, "description" to NAMELESS)
-            val event = writeEvent(resolver, calendar, task, null, true)
-            assertTrue(events(resolver, calendar, days = 30).isEmpty())
-            val row = events(resolver, calendar, days = 90, alerts = true).single()
-            assertEquals(event, row.text("id"))
-            assertEquals(day, row.text("due"))
-            assertFalse(CalendarChange(row, task, false, false).open)
-            val timed = task.with("due" to "$day 13:25")
-            assertEquals("期限", CalendarChange(timed, row, false, true).diff)
-            assertEquals(event, writeEvent(resolver, calendar, timed, row, true))
-            val updated = events(resolver, calendar, days = 365, alerts = true).single()
-            assertEquals("$day 13:25", updated.text("due"))
-            assertEquals(3_600_000L, updated.getLong("duration"))
-            resolver.insert(Events.CONTENT_URI, ContentValues().apply {
-                put(Events.CALENDAR_ID, calendar.toLong())
-                put(Events.TITLE, "vu75bp")
-                put(Events.DTSTART, updated.getLong("start"))
-                put(Events.EVENT_TIMEZONE, ZoneId.systemDefault().id)
-                put(Events.DURATION, "PT1H")
-                put(Events.RRULE, "FREQ=DAILY;COUNT=2")
-            })!!
-            assertEquals(1, events(resolver, calendar).size)
-            val turns = events(resolver, calendar, recurring = true).filter { it.text("id").startsWith("occurrence.") }
-            assertEquals(2, turns.size)
-            assertEquals(turns.first().toString(), events(resolver, calendar, turns.first().text("id"), recurring = true).single().toString())
-            val reminders = CalendarContract.Reminders.CONTENT_URI
-            assertEquals(1, resolver.query(reminders, arrayOf(CalendarContract.Reminders._ID), "event_id=?", arrayOf(event), null)!!.use { it.count })
-        } finally {
+        try { block(calendar) } finally {
             resolver.delete(uri, "_id=? AND account_name=?", arrayOf(calendar, account))
         }
+    }
+
+    @Test fun calendarEventsAreWrittenReadAndChanged() = withCalendar { calendar ->
+        val resolver = app.contentResolver
+        val day = LocalDate.now().plusDays(33).toString()
+        val task = json("id" to "p6u4l1", "title" to CAT, "due" to day, "description" to NAMELESS)
+        val event = writeEvent(resolver, calendar, task, null, true)
+        assertTrue(events(resolver, calendar, days = 30).isEmpty())
+        val row = events(resolver, calendar, days = 90, alerts = true).single()
+        assertEquals(event, row.text("id"))
+        assertEquals(day, row.text("due"))
+        assertFalse(CalendarChange(row, task, false, false).open)
+        val timed = task.with("due" to "$day 13:25")
+        assertEquals("期限", CalendarChange(timed, row, false, true).diff)
+        assertEquals(event, writeEvent(resolver, calendar, timed, row, true))
+        val updated = events(resolver, calendar, days = 365, alerts = true).single()
+        assertEquals("$day 13:25", updated.text("due"))
+        assertEquals(3_600_000L, updated.getLong("duration"))
+        resolver.insert(Events.CONTENT_URI, ContentValues().apply {
+            put(Events.CALENDAR_ID, calendar.toLong())
+            put(Events.TITLE, "vu75bp")
+            put(Events.DTSTART, updated.getLong("start"))
+            put(Events.EVENT_TIMEZONE, ZoneId.systemDefault().id)
+            put(Events.DURATION, "PT1H")
+            put(Events.RRULE, "FREQ=DAILY;COUNT=2")
+        })!!
+        assertEquals(1, events(resolver, calendar).size)
+        val turns = events(resolver, calendar, recurring = true).filter { it.text("id").startsWith("occurrence.") }
+        assertEquals(2, turns.size)
+        assertEquals(turns.first().toString(), events(resolver, calendar, turns.first().text("id"), recurring = true).single().toString())
+        val reminders = CalendarContract.Reminders.CONTENT_URI
+        assertEquals(1, resolver.query(reminders, arrayOf(CalendarContract.Reminders._ID), "event_id=?", arrayOf(event), null)!!.use { it.count })
     }
 }
