@@ -163,7 +163,7 @@ pub(super) fn fields(s: &Store, f: &mut Form) -> Result<()> {
     );
     f.choice(
         "AutoLock",
-        lock::auto_after(s)?
+        lock::phone_auto_after(s)?
             .map(|v| v.to_string())
             .unwrap_or_default(),
         timeout,
@@ -238,7 +238,7 @@ pub(super) fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
         )?;
     }
     if changed("AutoLock") {
-        lock::set_auto_after(
+        lock::set_phone_auto_after(
             s,
             if v["AutoLock"].is_empty() {
                 None

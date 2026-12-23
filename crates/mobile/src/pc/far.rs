@@ -432,7 +432,7 @@ fn own_pages(mut said: Value) -> Value {
 
 fn on_phone(path: &Path, mut base: Value) -> Result<Value> {
     let store = Store::open(path.with_file_name(HOME))?;
-    base["autoLock"] = json!(malakt_core::lock::auto_after(&store)?);
+    base["autoLock"] = json!(malakt_core::lock::phone_auto_after(&store)?);
     base["jobs"] = Value::Null;
     base["arrange"] = json!(false);
     base["track"] = json!(false);

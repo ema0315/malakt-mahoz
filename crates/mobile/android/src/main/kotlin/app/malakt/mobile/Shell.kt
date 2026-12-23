@@ -30,6 +30,7 @@ import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -79,6 +80,13 @@ fun Mobile.back() {
 @Composable
 fun LockScreen(m: Mobile) {
     val activity = LocalContext.current as Main
+    LifecycleResumeEffect(m.asks) {
+        if (m.asks && m.locked && m.lockEnabled) {
+            m.asks = false
+            activity.authenticate(null)
+        }
+        onPauseOrDispose {}
+    }
     Column(
         Modifier.fillMaxSize().safeDrawingPadding(), Arrangement.spacedBy(s(3), Alignment.CenterVertically), Alignment.CenterHorizontally,
     ) {

@@ -729,7 +729,17 @@ fn settings_pages_themes_and_bot_styles_follow_the_open_profile() {
     );
     let mut second = Client::open(dir.path().join("p4k1vm")).unwrap();
     assert_eq!(chosen(&mut second), "standard");
-    assert_eq!(view(&mut second, json!({"view":"base"}))["arrange"], false);
+    let base = view(&mut second, json!({"view":"base"}));
+    assert_eq!(base["arrange"], false);
+    assert_eq!(base["autoLock"], 30);
+    put(&mut second, "settings", "", json!({"AutoLock":""}));
+    drop(second);
+    let mut second = Client::open(dir.path().join("p4k1vm")).unwrap();
+    assert_eq!(
+        view(&mut second, json!({"view":"base"}))["autoLock"],
+        Value::Null
+    );
+    assert_eq!(setting(&mut second, "AutoLock")["value"], "");
 }
 
 #[test]
