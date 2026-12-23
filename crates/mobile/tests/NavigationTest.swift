@@ -1175,6 +1175,11 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     private func pcAgent(_ own: String) async throws {
         guard let service = m.services().first(where: { $0.text("kind") == "agent" })?.selfID else { throw Failure("agent") }
+        m.settings("AiBehavior")
+        await tap("menu:AiShell")
+        await tap("shell:auto")
+        await wait("PC chosen for the agent") { (try? await setting("AiShell").text("text")) == "自動" }
+        await rest()
         m.settings("AiModel")
         await tap("service")
         await wait("agents added on the PC") { m.services().contains { $0.text("name") == "c8j3yp" } }
