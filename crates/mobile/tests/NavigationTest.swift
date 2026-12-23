@@ -168,6 +168,10 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             if !reachable(view) { reveal(view) }
             return reachable(view)
         }
+        if !found, button(tag) == nil {
+            let near = views(window).compactMap { ($0 as? TouchView)?.accessibilityIdentifier }.suffix(12)
+            say("no \(tag), \(m.layers.stack.count) layers, locked \(m.locked), \(m.layers.notice.map { "\($0)" } ?? "no notice"), \(near)")
+        }
         if !found, let view = button(tag) {
             let at = view.convert(view.bounds, to: window)
             var over = window.hitTest(CGPoint(x: at.midX, y: at.midY), with: nil)
@@ -1342,17 +1346,28 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         return marks + words + kept + state
     }
 
+    private func uncover() async {
+        for _ in 0..<10 {
+            guard let shown = window.rootViewController?.presentedViewController else { return }
+            shown.dismiss(animated: false)
+            await pause(0.3)
+        }
+    }
+
     private func answers() async throws {
         let leaving: Set<String> = ["lock-now", "lock:on"]
         var known: Set<String> = []
         for page in try await m.read(screen("settings", ["q": ""])).rows("pages") {
             for section in page.rows("sections") {
                 await rest()
+                await uncover()
                 let below = Set(controls().compactMap(\.accessibilityIdentifier))
                 m.settings(section.selfID)
                 await pause(0.8)
-                let here = controls().compactMap(\.accessibilityIdentifier).filter { !$0.hasPrefix("page-nav:") && !below.contains($0) && !leaving.contains($0) }
-                for tag in here where known.insert(sort(tag)).inserted {
+                let here = controls().compactMap(\.accessibilityIdentifier).filter { !$0.hasPrefix("page-nav:") && !below.contains($0) }
+                check(!here.isEmpty || section.selfID == "Keys", "nothing to press in \(section.selfID)")
+                for tag in here where !leaving.contains(tag) && known.insert(sort(tag)).inserted {
+                    await uncover()
                     if m.layers.stack.count != 1 {
                         await rest()
                         m.settings(section.selfID)
@@ -1368,15 +1383,13 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
                         changed = await sight() != before
                     }
                     check(changed, "answer of \(tag) in \(section.selfID)")
-                    if let shown = window.rootViewController?.presentedViewController {
-                        shown.dismiss(animated: false)
-                        await pause(0.3)
-                    }
+                    await uncover()
                 }
             }
         }
         check(known.count > 60, "settings to press, \(known.count)")
         await rest()
+        await uncover()
         m.stats("all")
         await tap("stats-basis")
         await wait("menu of the basis") { m.layers.stack.count == 2 }
