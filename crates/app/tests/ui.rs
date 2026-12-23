@@ -20072,3 +20072,431 @@ every_task_place!(
     every_task_place_keeps_the_wheel_in_the_list_under_it,
     the_wheel_moves_only_the_task_list_under_it_here
 );
+
+fn change_store(cx: &mut TestAppContext, f: impl FnOnce(&mut Store) -> malakt_core::Result<()>) {
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            f(&mut db.store).unwrap();
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+}
+
+fn change_task(cx: &mut TestAppContext, id: &str, f: impl FnOnce(&mut malakt_core::TaskDraft)) {
+    change_store(cx, |s| {
+        let mut draft = malakt_core::TaskDraft::from(&s.task(id)?);
+        f(&mut draft);
+        s.update_task(id, &draft).map(|_| ())
+    });
+}
+
+fn an_opened_task_text_changed_elsewhere_is_kept_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let mut elsewhere = cx.clone();
+    let (id, comment) = write_store(cx, |s| {
+        let draft = malakt_core::TaskDraft {
+            title: "r6tn2wqd".into(),
+            description: "名前はまだ無い".into(),
+            ..Default::default()
+        };
+        let id = s.create_task(None, &draft)?.id;
+        let now = malakt_core::view::now();
+        let rule = weekly_on(&[0], None);
+        s.set_repeat(&id, Some(&rule), &now)?;
+        s.set_repeat_ai(&id, "書生", &now)?;
+        let comment = s.add_comment(&id, None, "人間")?.id;
+        Ok((id, comment))
+    });
+    let here = task_place_sized(cx, spot, win(1280., 2400.));
+    let cx = &mut here.cx(cx);
+    click_task_here(cx, &here, ("title", 0usize));
+    let saved = |cx: &mut TestAppContext| {
+        store(cx, |s| {
+            let task = s.task(&id).unwrap();
+            let comment = s.comments(&id).unwrap().remove(0);
+            let ai = s.repeat(&id).unwrap().unwrap().ai;
+            [task.title, task.description, ai, comment.body]
+        })
+    };
+    let change = |cx: &mut TestAppContext, texts: &[String; 4]| {
+        let [title, description, ai, body] = texts.clone();
+        change_task(cx, &id, |d| (d.title, d.description) = (title, description));
+        change_store(cx, |s| {
+            s.set_repeat_ai(&id, &ai, &malakt_core::view::now())?;
+            s.update_comment(&comment, &body).map(|_| ())
+        });
+    };
+    type Open = fn(&mut TestAppContext, &TaskHere);
+    let fields: [(Open, &str); 4] = [
+        (
+            |cx, here| click_task_here(cx, here, "detail-title"),
+            "enter",
+        ),
+        (
+            |cx, here| click_task_here(cx, here, "desc-edit"),
+            "secondary-enter",
+        ),
+        (
+            |cx, here| click_task_here(cx, here, "repeat-ai-text"),
+            "enter",
+        ),
+        (
+            |cx, here| click_task_here(cx, here, ("edit-comment", 0usize)),
+            "secondary-enter",
+        ),
+    ];
+    for (n, (open, save)) in fields.into_iter().enumerate() {
+        open(cx, &here);
+        let written = ["h4vz9kbc", "p7ycm3xs", "w5jz8nqe", "k3vn8rtc"].map(|t| format!("{t}{n}"));
+        change(&mut elsewhere, &written);
+        press(cx, here.window, save);
+        assert_eq!(saved(&mut elsewhere), written, "{spot:?} {n}");
+
+        open(cx, &here);
+        ui(cx, here.window, |window, cx| {
+            window.press("secondary-a", cx);
+            window.input("吾輩は猫である", cx);
+        });
+        let mut later = ["b8kt5rwm", "g4xp9nzc", "w3hj6ytd", "z6qm4vfb"].map(|t| format!("{t}{n}"));
+        change(&mut elsewhere, &later);
+        press(cx, here.window, save);
+        later[n] = "吾輩は猫である".into();
+        assert_eq!(saved(&mut elsewhere), later, "{spot:?} {n}");
+    }
+}
+every_task_place!(
+    every_task_place_keeps_an_opened_task_text_changed_elsewhere,
+    an_opened_task_text_changed_elsewhere_is_kept_here
+);
+
+fn write_store<R>(
+    cx: &mut TestAppContext,
+    f: impl FnOnce(&mut Store) -> malakt_core::Result<R>,
+) -> R {
+    cx.update(|cx| db::shared(cx).update(cx, |db, _| f(&mut db.store).unwrap()))
+}
+
+fn a_name_changed_elsewhere_is_kept_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    use malakt_mahoz::state::CustomizeSection;
+    type View<'a> = gpui_kit::Context<'a, MainView>;
+    type Open = fn(&mut MainView, String, &mut gpui_kit::Window, &mut View);
+    type Rename = fn(&mut Store, &str, &str) -> malakt_core::Result<()>;
+    type Name = fn(&Store, &str) -> String;
+    let mut elsewhere = cx.clone();
+    let [ws, person, key, bot] = write_store(cx, |s| {
+        Ok([
+            s.create_workspace(None, "r6tn2wqd")?.id,
+            s.create_person("r6tn2wqd", false)?.id,
+            s.issue_access_key("r6tn2wqd", false, false)?.key.id,
+            s.create_ai_bot("r6tn2wqd", "")?.id,
+        ])
+    });
+    let here = task_place_sized(cx, spot, win(1280., 1600.));
+    let cx = &mut here.cx(cx);
+    let cases: [(String, Open, Rename, Name); 4] = [
+        (
+            ws,
+            |v, id, window, cx| {
+                v.sidebar_open = true;
+                v.rename_workspace(id, window, cx)
+            },
+            |s, id, name| s.rename_workspace(id, name).map(|_| ()),
+            |s, id| s.workspace(id).unwrap().name,
+        ),
+        (
+            bot,
+            |v, id, window, cx| {
+                v.sidebar_open = true;
+                v.rename_bot(id, window, cx)
+            },
+            |s, id, name| {
+                let name = Some(name.to_owned());
+                let patch = malakt_core::bots::BotPatch {
+                    name,
+                    ..Default::default()
+                };
+                s.update_ai_bot(id, &patch).map(|_| ())
+            },
+            |s, id| s.ai_bot(id).unwrap().name,
+        ),
+        (
+            person,
+            |v, id, window, cx| {
+                v.open_appearance(window, cx);
+                v.show_appearance_section(CustomizeSection::People, window, cx);
+                v.rename_person(id, window, cx)
+            },
+            |s, id, name| s.update_person(id, name, "").map(|_| ()),
+            |s, id| {
+                let all = s.people().unwrap();
+                all.into_iter().find(|p| p.id == id).unwrap().name
+            },
+        ),
+        (
+            key,
+            |v, id, window, cx| {
+                v.open_appearance(window, cx);
+                v.show_appearance_section(CustomizeSection::AccessKeys, window, cx);
+                v.open_access_entry(&id, cx);
+                v.rename_access_key(id, window, cx)
+            },
+            |s, id, name| {
+                let patch = malakt_core::access::KeyPatch {
+                    name: Some(name.to_owned()),
+                    ..Default::default()
+                };
+                s.update_access_key(id, &patch).map(|_| ())
+            },
+            |s, id| {
+                let all = s.access_keys().unwrap();
+                all.into_iter().find(|k| k.id == id).unwrap().name
+            },
+        ),
+    ];
+    for (n, (id, open, rename, name)) in cases.into_iter().enumerate() {
+        let start = |cx: &mut TestAppContext| {
+            ui(cx, here.window, |window, cx| {
+                here.root
+                    .update(cx, |v, cx| open(v, id.clone(), window, cx))
+            });
+            ui(cx, here.window, |_, _| {});
+        };
+        start(cx);
+        change_store(&mut elsewhere, |s| rename(s, &id, "h4vz9kbc"));
+        press(cx, here.window, "enter");
+        assert_eq!(store(&mut elsewhere, |s| name(s, &id)), "h4vz9kbc", "{n}");
+
+        start(cx);
+        change_store(&mut elsewhere, |s| rename(s, &id, "p7ycm3xs"));
+        input_and_press(cx, here.window, "w5jz8nqe", "enter");
+        assert_eq!(store(&mut elsewhere, |s| name(s, &id)), "w5jz8nqe", "{n}");
+    }
+}
+every_task_place!(
+    every_task_place_keeps_a_name_changed_elsewhere,
+    a_name_changed_elsewhere_is_kept_here
+);
+
+fn schedule_texts_typed_without_enter_are_saved_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let mut elsewhere = cx.clone();
+    let ws = workspaces_with_people(cx).ws;
+    write_store(cx, |s| {
+        let now = malakt_core::view::now();
+        s.create_schedule(Some(&ws), "r6tn2wqd", None, &now)?;
+        s.create_schedule(Some(&ws), "h4vz9kbc", None, &now)
+    });
+    let here = task_place_sized(cx, spot, win(1280., 2400.));
+    let cx = &mut here.cx(cx);
+    open_settings_here(cx, &here, &ws);
+    click_task_here(cx, &here, "ws-schedules");
+    let ways: [gpui_kit::ElementId; 3] = [
+        ("schedule-fold", 0usize).into(),
+        ("schedule-fold", 1usize).into(),
+        "schedule-add".into(),
+    ];
+    for (n, leave) in ways.into_iter().enumerate() {
+        click_task_here(cx, &here, ("schedule-fold", 0usize));
+        type_here(cx, &here, "schedule-estimate", &format!("{}分", 90 + n));
+        click_task_here(cx, &here, leave.clone());
+        click_task_here(cx, &here, ("schedule-fold", 0usize));
+        let url = format!("https://p7ycm3xs.example/{n}");
+        type_here(cx, &here, "schedule-url-input", &url);
+        click_task_here(cx, &here, leave);
+        let saved = store(&mut elsewhere, |s| s.schedules(Some(&ws)).unwrap()).remove(0);
+        let minutes = saved.task.estimate.map(|e| e.total_minutes());
+        assert_eq!(minutes, Some(90 + n as i64), "{spot:?} {n}");
+        assert_eq!(saved.task.urls.last(), Some(&url), "{spot:?} {n}");
+    }
+}
+every_task_place!(
+    every_task_place_saves_schedule_texts_typed_without_enter,
+    schedule_texts_typed_without_enter_are_saved_here
+);
+
+fn written_here(cx: &mut TestAppContext, here: &TaskHere, id: &'static str) -> String {
+    click_task_here(cx, here, id);
+    press(cx, here.window, "secondary-a");
+    press(cx, here.window, "secondary-c");
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    copied.unwrap_or_default()
+}
+
+fn a_text_that_cannot_be_saved_stays_in_its_row_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    type Saved = fn(&Store, &str) -> Vec<String>;
+    let mut elsewhere = cx.clone();
+    let ws = workspaces_with_people(cx).ws;
+    write_store(cx, |s| {
+        let now = malakt_core::view::now();
+        for name in ["r6tn2wqd", "h4vz9kbc"] {
+            s.create_ai_rule(Some(&ws), name, "")?;
+            s.create_routine(Some(&ws), None, name, None, &now)?;
+            s.create_schedule(Some(&ws), name, None, &now)?;
+        }
+        Ok(())
+    });
+    let here = task_place_sized(cx, spot, win(1280., 2400.));
+    let cx = &mut here.cx(cx);
+    open_settings_here(cx, &here, &ws);
+    let rules: Saved = |s, ws| {
+        let all = s.ai_rules(Some(ws)).unwrap();
+        all.into_iter().flat_map(|r| [r.name, r.body]).collect()
+    };
+    let routines: Saved = |s, ws| {
+        let all = s.routines(Some(ws)).unwrap();
+        all.into_iter().flat_map(|r| [r.name, r.prompt]).collect()
+    };
+    let schedules: Saved = |s, ws| {
+        let all = s.schedules(Some(ws)).unwrap();
+        let texts = |s: malakt_core::schedule::Schedule| {
+            let estimate = s.task.estimate.map(|e| e.label());
+            [s.title, estimate.unwrap_or_default()]
+        };
+        all.into_iter().flat_map(texts).collect()
+    };
+    let long = |chars: usize| "吾輩".repeat(chars / 2 + 1);
+    let cases = [
+        (
+            "ws-rules",
+            "ai-rule-fold",
+            ["ai-rule-name", "ai-rule-body"],
+            [long(100), long(4000)],
+            rules,
+        ),
+        (
+            "ws-routines",
+            "routine-fold",
+            ["routine-name", "routine-prompt"],
+            [long(100), long(4000)],
+            routines,
+        ),
+        (
+            "ws-schedules",
+            "schedule-fold",
+            ["schedule-title", "schedule-estimate"],
+            [long(200), "名前はまだ無い".into()],
+            schedules,
+        ),
+    ];
+    for (open, fold, fields, refused, saved) in cases {
+        click_task_here(cx, &here, open);
+        for (n, (field, refused)) in fields.into_iter().zip(refused).enumerate() {
+            let other = fields[1 - n];
+            click_task_here(cx, &here, (fold, 0usize));
+            click_task_here(cx, &here, field);
+            press(cx, here.window, "secondary-a");
+            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(refused.clone()));
+            press(cx, here.window, "secondary-v");
+            let before = store(&mut elsewhere, |s| saved(s, &ws));
+            for leave in [0usize, 1] {
+                if n == 0 {
+                    click_task_here(cx, &here, other);
+                }
+                click_task_here(cx, &here, (fold, leave));
+                assert_eq!(written_here(cx, &here, field), refused, "{spot:?} {field}");
+            }
+            assert_eq!(store(&mut elsewhere, |s| saved(s, &ws)), before);
+            type_here(cx, &here, field, "90分");
+            if n == 0 {
+                click_task_here(cx, &here, other);
+            }
+            click_task_here(cx, &here, (fold, 0usize));
+            let mut after = before;
+            after[n] = "90分".into();
+            if field == "schedule-estimate" {
+                after[n] = malakt_core::estimate::parse("90分").unwrap().label();
+            }
+            assert_eq!(store(&mut elsewhere, |s| saved(s, &ws)), after, "{field}");
+        }
+        press(cx, here.window, "escape");
+    }
+}
+every_task_place!(
+    every_task_place_keeps_a_text_that_cannot_be_saved,
+    a_text_that_cannot_be_saved_stays_in_its_row_here
+);
+
+#[gpui_kit::test]
+fn themes_changed_in_another_window_are_kept(cx: &mut TestAppContext) {
+    use malakt_mahoz::state::CustomizeSection;
+    use malakt_mahoz::theme;
+    start(cx);
+    let (first, view) = open(cx, wide());
+    let (second, other) = open(cx, wide());
+    let names = |cx: &mut TestAppContext| -> Vec<String> {
+        let own = cx.update(|cx| theme::own_presets(cx).unwrap());
+        own.into_iter().map(|p| p.name).collect()
+    };
+    let add = |cx: &mut TestAppContext, window, name: &str| {
+        click(cx, window, "preset-save");
+        input_and_press(cx, window, name, "enter");
+    };
+    open_section(cx, first, &view, CustomizeSection::Theme);
+    add(cx, first, "r6tn2wqd");
+    add(cx, first, "h4vz9kbc");
+    open_section(cx, second, &other, CustomizeSection::Theme);
+    add(cx, second, "p7ycm3xs");
+    click(cx, second, ("own-preset-delete", 0usize));
+    assert_eq!(names(cx), ["h4vz9kbc", "p7ycm3xs"]);
+
+    click(cx, first, ("own-preset-name", 1usize));
+    input_and_press(cx, first, "w5jz8nqe", "enter");
+    assert_eq!(names(cx), ["w5jz8nqe", "p7ycm3xs"]);
+    add(cx, first, "k3vn8rtc");
+    assert_eq!(names(cx), ["w5jz8nqe", "p7ycm3xs", "k3vn8rtc"]);
+    click(cx, first, ("own-preset-delete", 0usize));
+    assert_eq!(names(cx), ["p7ycm3xs", "k3vn8rtc"]);
+}
+
+#[gpui_kit::test]
+fn table_columns_changed_in_another_window_are_kept(cx: &mut TestAppContext) {
+    use malakt_mahoz::state::Column;
+    start(cx);
+    let (_, view) = open(cx, win(1600., 800.));
+    let (_, other) = open(cx, win(1600., 800.));
+    let saved = |cx: &mut TestAppContext| store(cx, |s| s.setting("table.columns").unwrap());
+    cx.update(|cx| view.update(cx, |v, cx| v.toggle_column(Column::Assignee, cx)));
+    cx.update(|cx| {
+        other.update(cx, |v, cx| {
+            v.start_column_resize(Column::Due, 500., cx);
+            v.drag_column(500. - 40. * malakt_mahoz::UI_SCALE, cx);
+            v.finish_column_resize(cx);
+        })
+    });
+    cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.move_column(Column::Updated, Column::Status, cx)
+        })
+    });
+    cx.update(|cx| other.update(cx, |v, cx| v.toggle_column(Column::Comments, cx)));
+    let columns = saved(cx).unwrap();
+    assert!(columns.starts_with("updated:"), "{columns}");
+    for kept in ["-assignee:160", ",due:190,", "-comments:84"] {
+        assert!(columns.contains(kept), "{kept}: {columns}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_plugin_enabled_elsewhere_stays_enabled_when_another_is_disabled(cx: &mut TestAppContext) {
+    use malakt_mahoz::plugins::{Approval, SETTING_APPROVED};
+    start(cx);
+    let (_, view) = open(cx, wide());
+    let approve = |cx: &mut TestAppContext, ids: &[&str]| {
+        let approval = |id: &&str| {
+            let approval = Approval {
+                hash: "k3vn8rtc".into(),
+                permissions: Vec::new(),
+            };
+            (id.to_string(), approval)
+        };
+        let approved: std::collections::BTreeMap<_, _> = ids.iter().map(approval).collect();
+        let text = serde_json::to_string(&approved).unwrap();
+        change_store(cx, |s| s.set_setting(SETTING_APPROVED, Some(&text)));
+    };
+    approve(cx, &["h4vz9kbc"]);
+    cx.update(malakt_mahoz::plugins::refresh);
+    approve(cx, &["h4vz9kbc", "p7ycm3xs"]);
+    assert!(cx.update(|cx| view.update(cx, |v, cx| v.disable_plugin("h4vz9kbc", cx))));
+    let left = store(cx, |s| s.setting(SETTING_APPROVED).unwrap()).unwrap();
+    assert!(!left.contains("h4vz9kbc"), "{left}");
+    assert!(left.contains("p7ycm3xs"), "{left}");
+}

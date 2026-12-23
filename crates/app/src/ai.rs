@@ -8560,6 +8560,10 @@ impl Session {
             .collect()
     }
 
+    pub fn custom(&self, provider: Provider) -> Option<Provider> {
+        self.customs.iter().copied().find(|p| *p == provider)
+    }
+
     fn save_pick(&mut self, key: &str, value: &str, cx: &mut Context<Self>) -> bool {
         self.worker || self.save_setting(key, value, cx)
     }
