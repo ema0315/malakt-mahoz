@@ -1022,7 +1022,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await capture("mirror-pc-needs-lock")
         _ = try await stage("on")
         await wait("lock of the PC again", 60) { m.edits && button("fab") != nil }
-        await tap("dock:sync")
+        m.stop(.sync, m.window)
         await wait("name of the PC") { typed("mirror-name") == "g6r1nxkd" }
         await tap("mirror-sync")
         await pause(0.5)
