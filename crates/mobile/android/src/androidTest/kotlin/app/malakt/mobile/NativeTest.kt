@@ -968,7 +968,7 @@ open class NativeTest {
             }
             found?.also { web = it } != null
         }
-        ui.runOnUiThread { web.loadDataWithBaseURL("https://$host/", html, "text/html", "utf-8", null) }
+        ui.runOnUiThread { web.loadDataWithBaseURL("https://$host/", html, "text/html", "utf-8", "https://$host/") }
         until { ui.runOnUiThread<Boolean> { web.title == "m5zx82" && web.progress == 100 && Uri.parse(web.url).host == host } }
         ui.runOnUiThread { web.evaluateJavascript("ring()", null) }
         until { ui.runOnUiThread<Boolean> { web.title == "q5m38g" } }
