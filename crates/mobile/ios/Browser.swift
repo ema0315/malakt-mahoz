@@ -35,7 +35,9 @@ private final class Ears: NSObject, WKScriptMessageHandler {
     init(_ browsing: Browsing) { self.browsing = browsing }
 
     func userContentController(_ scripts: WKUserContentController, didReceive message: WKScriptMessage) {
-        if let said = message.body as? String { browsing?.hear(said) }
+        let site = message.frameInfo.securityOrigin
+        guard message.frameInfo.isMainFrame, site.protocol == "https", let said = message.body as? String else { return }
+        browsing?.heard?(site.host.lowercased(), said)
     }
 }
 
@@ -130,8 +132,6 @@ private final class Ears: NSObject, WKScriptMessageHandler {
         scripts.addUserScript(WKUserScript(source: whole, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         web.evaluateJavaScript(whole) { _, _ in }
     }
-
-    fileprivate func hear(_ said: String) { heard?(host, said) }
 
     func save(_ m: Mobile) {
         guard let url = offer, !busy else { return }

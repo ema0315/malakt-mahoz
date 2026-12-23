@@ -8,7 +8,6 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import android.view.ViewGroup
 import android.webkit.CookieManager
-import android.webkit.JavascriptInterface
 import android.webkit.URLUtil
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -37,11 +36,16 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.webkit.ScriptHandler
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import java.net.URL
 import java.util.WeakHashMap
 import javax.net.ssl.HttpsURLConnection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+private val HEARS by lazy { listOf(WebViewFeature.WEB_MESSAGE_LISTENER, WebViewFeature.DOCUMENT_START_SCRIPT).all(WebViewFeature::isFeatureSupported) }
 
 private const val SEARCH = "https://www.google.com/search?q="
 
@@ -68,8 +72,10 @@ private val kept = WeakHashMap<Window, Browsing>()
 @Composable
 private fun browsing(window: Window): Browsing {
     val context = LocalContext.current
-    return remember(window) { kept.getOrPut(window) { Browsing(context.applicationContext) } }
+    return remember(window) { browsing(context, window) }
 }
+
+fun browsing(context: Context, window: Window) = kept.getOrPut(window) { Browsing(context.applicationContext) }
 
 @SuppressLint("SetJavaScriptEnabled")
 class Browsing(app: Context) {
@@ -96,10 +102,10 @@ class Browsing(app: Context) {
     var busy by mutableStateOf(false)
     var finding by mutableStateOf(false)
     private var asked = ""
-    private var notices = ""
+    var watched = ""
+        private set
+    private var script: ScriptHandler? = null
     var heard: (String, String) -> Unit = { _, _ -> }
-
-    val host get() = page?.let { Uri.parse(it).host }.orEmpty().lowercase()
 
     val web = WebView(context).apply {
         settings.allowFileAccess = false
@@ -111,7 +117,11 @@ class Browsing(app: Context) {
         settings.loadWithOverviewMode = true
         settings.builtInZoomControls = true
         settings.displayZoomControls = false
-        addJavascriptInterface(this@Browsing, "ipc")
+        if (HEARS) WebViewCompat.addWebMessageListener(this, "ipc", setOf("*")) { _, message, from, top, _ ->
+            val site = webURL(from.toString())?.host?.lowercase()
+            val said = message.data
+            if (top && site != null && said != null) heard(site, said)
+        }
         webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
                 webURL(request.url.toString()) == null && (request.isForMainFrame || request.url.scheme != "about")
@@ -120,7 +130,6 @@ class Browsing(app: Context) {
                 loading = true
                 fault = ""
                 read(url)
-                view.evaluateJavascript(notices, null)
             }
 
             override fun doUpdateVisitedHistory(view: WebView, url: String, again: Boolean) = read(url)
@@ -195,13 +204,13 @@ class Browsing(app: Context) {
     }
 
     fun watch(script: String) {
-        if (script.isEmpty() || script == notices) return
-        notices = script
+        if (script.isEmpty() || script == watched) return
+        watched = script
+        if (!HEARS) return
+        this.script?.remove()
+        this.script = WebViewCompat.addDocumentStartJavaScript(web, "if (window === window.top) { $script }", setOf("*"))
         web.evaluateJavascript(script, null)
     }
-
-    @JavascriptInterface
-    fun postMessage(said: String) { web.post { heard(host, said) } }
 
     suspend fun save(place: suspend (String, String) -> Uri): String {
         val url = offer ?: return ""
