@@ -46,6 +46,7 @@ pub mod downloads;
 pub mod downloads_ui;
 pub mod drag_ghost;
 pub mod drops;
+pub mod edits;
 pub mod estimate_pick;
 pub mod extensions;
 pub mod faces;

@@ -11328,3 +11328,356 @@ fn a_bot_in_a_pane_of_the_task_screen_shows_a_page_without_opening_the_ai_panel(
         Some(page)
     );
 }
+
+struct SettingsHere {
+    host: TestAppContext,
+    on: TestAppContext,
+    window: AnyWindowHandle,
+}
+
+impl SettingsHere {
+    fn open(
+        cx: &mut TestAppContext,
+        world: &World,
+        spot: Spot,
+        section: CustomizeSection,
+    ) -> SettingsHere {
+        let (here, mut on, view) = settings_here(cx, world, spot);
+        ui(&mut on, here.window, |window, cx| {
+            view.update(cx, |v, cx| v.show_appearance_section(section, window, cx))
+        });
+        settle_settings(&mut on, here.window);
+        SettingsHere {
+            host: cx.clone(),
+            on,
+            window: here.window,
+        }
+    }
+
+    fn settle(&mut self) {
+        pump(&mut self.host, &mut self.on);
+        ui(&mut self.on, self.window, |_, _| {});
+    }
+
+    fn click(&mut self, id: impl Into<gpui_kit::ElementId>) {
+        click(&mut self.on, self.window, id);
+        self.settle();
+    }
+
+    fn retype(&mut self, id: &'static str, text: &str) {
+        retype(&mut self.on, self.window, id, text);
+        self.settle();
+    }
+
+    fn press(&mut self, key: &str) {
+        press(&mut self.on, self.window, key);
+        self.settle();
+    }
+
+    fn owner<R>(
+        &mut self,
+        f: impl FnOnce(&mut Session, &mut gpui_kit::Context<Session>) -> R,
+    ) -> R {
+        let owner = session(&mut self.host);
+        let result = self.host.update(|cx| owner.update(cx, f));
+        self.settle();
+        result
+    }
+
+    fn setting(&mut self, key: &str) -> Option<String> {
+        store(&mut self.host, |s| s.setting(key).unwrap())
+    }
+}
+
+fn a_catch_rule_changed_elsewhere_is_kept_here(cx: &mut TestAppContext, spot: Spot) {
+    use malakt_core::catch::CatchPatch;
+    let world = start(cx);
+    let id = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            db.store.create_catch_rule("r6tn2wqd").unwrap().id
+        })
+    });
+    let mut here = SettingsHere::open(cx, &world, spot, CustomizeSection::AiCatch);
+    let change = |here: &mut SettingsHere, texts: &[String; 5]| {
+        let [name, app, text, skip, prompt] = texts.clone().map(Some);
+        let patch = CatchPatch {
+            name,
+            app,
+            text,
+            skip,
+            prompt,
+            ..CatchPatch::default()
+        };
+        here.host.update(|cx| {
+            db::shared(cx).update(cx, |db, cx| {
+                db.store.update_catch_rule(&id, &patch).unwrap();
+                cx.notify();
+            })
+        });
+        here.settle();
+    };
+    let saved = |here: &mut SettingsHere| {
+        let r = store(&mut here.host, |s| s.catch_rule(&id).unwrap());
+        [r.name, r.app, r.text, r.skip, r.prompt]
+    };
+    let fold = |here: &mut SettingsHere| {
+        here.click("catch-app");
+        here.click(("catch-fold", 0usize));
+    };
+    let fields = [
+        "catch-name",
+        "catch-app",
+        "catch-text",
+        "catch-skip",
+        "catch-prompt",
+    ];
+    for (n, field) in fields.into_iter().enumerate() {
+        here.click(("catch-fold", 0usize));
+        let written = ["h4vz", "p7yc", "w5jz", "k3vn", "b8kt"].map(|t| format!("{t}{n}"));
+        change(&mut here, &written);
+        here.click(field);
+        fold(&mut here);
+        assert_eq!(saved(&mut here), written, "{spot:?} {field}");
+
+        here.click(("catch-fold", 0usize));
+        here.retype(field, "吾輩は猫である");
+        let mut later = ["g4xp", "w3hj", "y9fz", "n3vy", "z6qm"].map(|t| format!("{t}{n}"));
+        change(&mut here, &later);
+        fold(&mut here);
+        later[n] = "吾輩は猫である".into();
+        assert_eq!(saved(&mut here), later, "{spot:?} {field}");
+    }
+}
+every_place!(
+    every_place_keeps_an_open_catch_rule_changed_elsewhere,
+    a_catch_rule_changed_elsewhere_is_kept_here
+);
+
+fn the_watch_instruction_changed_elsewhere_is_kept_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let mut here = SettingsHere::open(cx, &world, spot, CustomizeSection::AiGithub);
+    let set = |here: &mut SettingsHere, instruction: &str| {
+        let instruction = instruction.to_owned();
+        here.owner(|s, cx| {
+            let watch = ai::Watch {
+                instruction,
+                ..s.watch.clone()
+            };
+            s.set_watch(watch, cx)
+        })
+    };
+    let saved = |here: &mut SettingsHere| here.setting("ai.watch.instruction").unwrap();
+    let minutes = |ix: usize| ("ai-watch-minutes", ai::WATCH_MINUTES[ix] as usize);
+
+    set(&mut here, "名前はまだ無い");
+    here.click(minutes(0));
+    assert_eq!(saved(&mut here), "名前はまだ無い", "{spot:?}");
+    here.click("ai-watch-save");
+    assert_eq!(saved(&mut here), "名前はまだ無い", "{spot:?}");
+
+    here.retype("ai-watch-instruction", "吾輩は猫である");
+    set(&mut here, "書生");
+    here.click("ai-watch-save");
+    assert_eq!(saved(&mut here), "吾輩は猫である", "{spot:?}");
+
+    set(&mut here, "人間");
+    here.click("ai-watch");
+    assert_eq!(saved(&mut here), "人間", "{spot:?}");
+    assert_eq!(here.setting("ai.watch.enabled").as_deref(), Some("0"));
+    let first = ai::WATCH_MINUTES[0].to_string();
+    assert_eq!(here.setting("ai.watch.minutes"), Some(first));
+}
+every_place!(
+    every_place_keeps_the_watch_instruction_changed_elsewhere,
+    the_watch_instruction_changed_elsewhere_is_kept_here
+);
+
+fn a_local_server_changed_elsewhere_is_kept_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let mut here = SettingsHere::open(cx, &world, spot, CustomizeSection::AiModel);
+    here.owner(|s, cx| s.set_provider(Provider::Local, cx));
+    let set = |here: &mut SettingsHere, url: &str| {
+        let url = url.to_owned();
+        here.owner(|s, cx| s.set_local_url(&url, cx))
+    };
+    let saved = |here: &mut SettingsHere| here.setting("ai.local.url").unwrap_or_default();
+
+    set(&mut here, "http://h4vz9kbc.example:1337");
+    here.click("ai-local-url");
+    here.press("enter");
+    assert_eq!(saved(&mut here), "http://h4vz9kbc.example:1337", "{spot:?}");
+
+    here.retype("ai-local-url", "http://p7ycm3xs.example:1337");
+    set(&mut here, "http://w5jz8nqe.example:1337");
+    here.press("enter");
+    assert_eq!(saved(&mut here), "http://p7ycm3xs.example:1337", "{spot:?}");
+}
+every_place!(
+    every_place_keeps_a_local_server_changed_elsewhere,
+    a_local_server_changed_elsewhere_is_kept_here
+);
+
+fn an_own_service_changed_elsewhere_is_kept_here(cx: &mut TestAppContext, spot: Spot) {
+    use malakt_ai::provider::Shape;
+    let world = start(cx);
+    let mut here = SettingsHere::open(cx, &world, spot, CustomizeSection::AiModel);
+    let own = here.owner(|s, cx| s.add_custom(cx)).unwrap();
+    let edit = |here: &mut SettingsHere, name: &str, url: &str| {
+        let (name, url) = (name.to_owned(), url.to_owned());
+        here.owner(|s, cx| s.edit_custom(own, &name, &url, Shape::OpenAi, cx))
+    };
+    let saved = |here: &mut SettingsHere| {
+        let saved: Value = serde_json::from_str(&here.setting("ai.custom").unwrap()).unwrap();
+        let text = |key: &str| saved[0][key].as_str().unwrap().to_owned();
+        (text("name"), text("url"))
+    };
+
+    edit(&mut here, "h4vz9kbc", "https://h4vz9kbc.example/v1");
+    here.click("ai-custom-name");
+    here.click("ai-custom-url");
+    here.press("enter");
+    let kept = ("h4vz9kbc".into(), "https://h4vz9kbc.example/v1".into());
+    assert_eq!(saved(&mut here), kept, "{spot:?}");
+
+    here.retype("ai-custom-name", "p7ycm3xs");
+    edit(&mut here, "h4vz9kbc", "https://w5jz8nqe.example/v1");
+    here.press("enter");
+    let kept = ("p7ycm3xs".into(), "https://w5jz8nqe.example/v1".into());
+    assert_eq!(saved(&mut here), kept, "{spot:?}");
+
+    here.retype("ai-custom-url", "https://k3vn8rtc.example/v1");
+    edit(&mut here, "b8kt5rwm", "https://w5jz8nqe.example/v1");
+    here.click(("ai-custom-shape", 0usize));
+    let kept = ("b8kt5rwm".into(), "https://k3vn8rtc.example/v1".into());
+    assert_eq!(saved(&mut here), kept, "{spot:?}");
+}
+every_place!(
+    every_place_keeps_an_own_service_changed_elsewhere,
+    an_own_service_changed_elsewhere_is_kept_here
+);
+
+fn the_chat_settings_show_the_own_service_of_the_chat_here(cx: &mut TestAppContext, spot: Spot) {
+    use malakt_ai::provider::Shape;
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.first.id.clone());
+    let on = &mut here.cx(cx);
+    let owner = session(cx);
+    let own = ["h4vz9kbc", "p7ycm3xs"].map(|name| {
+        cx.update(|cx| {
+            owner.update(cx, |s, cx| {
+                let own = s.add_custom(cx).unwrap();
+                let url = format!("https://{name}.example/v1");
+                s.edit_custom(own, name, &url, Shape::OpenAi, cx);
+                own
+            })
+        })
+    });
+    let saved = |cx: &mut TestAppContext| store(cx, |s| s.setting("ai.custom").unwrap());
+    let before = saved(cx);
+    pump(cx, on);
+    click_here(cx, &here, "ai-menu");
+    pick_menu_item_here(cx, &here, "設定");
+    for (own, name) in own.into_iter().zip(["h4vz9kbc", "p7ycm3xs"]) {
+        let chat = here.chat.clone();
+        ui(on, here.window, |_, cx| {
+            let session = chat.read(cx).session().clone();
+            session.update(cx, |s, cx| s.set_provider(own, cx));
+        });
+        pump(cx, on);
+        for (field, text) in [
+            ("ai-custom-name", name.to_owned()),
+            ("ai-custom-url", format!("https://{name}.example/v1")),
+        ] {
+            click_here(cx, &here, field);
+            press(on, here.window, "secondary-a");
+            press(on, here.window, "secondary-c");
+            let shown = on.read_from_clipboard().and_then(|item| item.text());
+            assert_eq!(shown, Some(text), "{spot:?}");
+        }
+        press(on, here.window, "enter");
+        pump(cx, on);
+        assert_eq!(saved(cx), before, "{spot:?}");
+    }
+}
+every_place!(
+    every_place_shows_the_own_service_of_the_chat_in_its_settings,
+    the_chat_settings_show_the_own_service_of_the_chat_here
+);
+
+fn a_text_that_cannot_be_saved_stays_in_its_row_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            db.store.create_catch_rule("h4vz9kbc").unwrap();
+            db.store.create_catch_rule("r6tn2wqd").unwrap();
+        })
+    });
+    let shown = |here: &mut SettingsHere, id: &'static str| {
+        here.click(id);
+        here.press("secondary-a");
+        here.press("secondary-c");
+        let copied = here.on.read_from_clipboard().and_then(|item| item.text());
+        copied.unwrap_or_default()
+    };
+    let long = |chars: usize| "吾輩".repeat(chars / 2 + 1);
+
+    let mut here = SettingsHere::open(cx, &world, spot, CustomizeSection::AiBots);
+    let before = bots(cx);
+    for (n, (field, other, refused)) in [
+        ("ai-bot-name", "ai-bot-text", long(40)),
+        ("ai-bot-text", "ai-bot-name", long(8000)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        here.click(("ai-bot-fold", 1usize));
+        here.click(field);
+        here.press("secondary-a");
+        let long = gpui_kit::ClipboardItem::new_string(refused.clone());
+        here.on.write_to_clipboard(long);
+        here.press("secondary-v");
+        for leave in [1usize, 0] {
+            if n == 0 {
+                here.click(other);
+            }
+            here.click(("ai-bot-fold", leave));
+            assert_eq!(shown(&mut here, field), refused, "{spot:?} {field}");
+        }
+        assert_eq!(bot(cx, &world.a.id).instructions, before[1].instructions);
+        let kept = format!("書生{n}");
+        here.retype(field, &kept);
+        if n == 0 {
+            here.click(other);
+        }
+        here.click(("ai-bot-fold", 1usize));
+        let saved = bot(cx, &world.a.id);
+        assert_eq!([saved.name, saved.instructions][n], kept, "{spot:?}");
+    }
+
+    let window = here.window;
+    ui(&mut here.on, window, |window, cx| {
+        let root = window.root::<gpui_kit::base::Root>().flatten().unwrap();
+        let view = root.read(cx).view().clone().downcast::<MainView>().unwrap();
+        view.update(cx, |v, cx| {
+            v.show_appearance_section(CustomizeSection::AiCatch, window, cx)
+        });
+    });
+    settle_settings(&mut here.on, window);
+    here.click(("catch-fold", 0usize));
+    here.retype("catch-text", "(");
+    here.retype("catch-prompt", "吾輩は猫である");
+    for leave in [0usize, 1] {
+        here.click(("catch-fold", leave));
+        assert_eq!(shown(&mut here, "catch-text"), "(", "{spot:?}");
+        assert_eq!(shown(&mut here, "catch-prompt"), "吾輩は猫である");
+    }
+    here.retype("catch-text", "人間");
+    here.click(("catch-fold", 0usize));
+    let saved = store(cx, |s| s.catch_rules().unwrap());
+    let saved = saved.into_iter().find(|r| r.text == "人間").unwrap();
+    assert_eq!(saved.prompt, "吾輩は猫である");
+}
+every_place!(
+    every_place_keeps_a_text_that_cannot_be_saved,
+    a_text_that_cannot_be_saved_stays_in_its_row_here
+);

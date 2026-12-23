@@ -85,7 +85,9 @@ impl AiSettings {
     }
 
     pub fn add_routine(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.save_open_routine(cx);
+        if !self.save_open_routine(cx) {
+            return;
+        }
         let scope = self.routines_scope.clone();
         let bot = self.session.read(cx).bot.clone();
         let now = malakt_core::view::now();
@@ -127,7 +129,9 @@ impl AiSettings {
 
     pub fn toggle_routine(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let same = self.routine_open.as_deref() == Some(id);
-        self.save_open_routine(cx);
+        if !self.save_open_routine(cx) {
+            return;
+        }
         if same {
             self.routine_open = None;
             cx.notify();
@@ -138,51 +142,54 @@ impl AiSettings {
         }
     }
 
-    pub(super) fn save_open_routine(&mut self, cx: &mut Context<Self>) {
-        self.save_routine_name(cx);
-        self.save_routine_prompt(cx);
+    pub(super) fn save_open_routine(&mut self, cx: &mut Context<Self>) -> bool {
+        self.save_routine_name(cx) && self.save_routine_prompt(cx)
     }
 
-    pub(super) fn save_routine_name(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn save_routine_name(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(r) = self
             .routine_open
             .clone()
             .and_then(|id| self.routine(&id, cx))
         else {
-            return;
+            return true;
         };
         let name = self.routine_name.read(cx).value().trim().to_owned();
         if name.is_empty() || name == r.name || name == self.routine_loaded.0.trim() {
-            return;
+            return true;
         }
         let patch = RoutinePatch {
             name: Some(name.clone()),
             ..RoutinePatch::default()
         };
-        if self.patch_routine(&r.id, patch, cx) {
+        let saved = self.patch_routine(&r.id, patch, cx);
+        if saved {
             self.routine_loaded.0 = name;
         }
+        saved
     }
 
-    pub(super) fn save_routine_prompt(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn save_routine_prompt(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(r) = self
             .routine_open
             .clone()
             .and_then(|id| self.routine(&id, cx))
         else {
-            return;
+            return true;
         };
         let prompt = self.routine_prompt.read(cx).value().to_string();
         if prompt.trim() == r.prompt || prompt.trim() == self.routine_loaded.1.trim() {
-            return;
+            return true;
         }
         let patch = RoutinePatch {
             prompt: Some(prompt.clone()),
             ..RoutinePatch::default()
         };
-        if self.patch_routine(&r.id, patch, cx) {
+        let saved = self.patch_routine(&r.id, patch, cx);
+        if saved {
             self.routine_loaded.1 = prompt;
         }
+        saved
     }
 
     pub(super) fn reload_open_routine(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -237,11 +244,8 @@ impl AiSettings {
     }
 
     pub fn run_routine_now(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self.routine_open.as_deref() == Some(id) {
-            self.save_open_routine(cx);
-            if self.routines_error.is_some() {
-                return;
-            }
+        if self.routine_open.as_deref() == Some(id) && !self.save_open_routine(cx) {
+            return;
         }
         let result = self.session.update(cx, |s, cx| s.run_routine_now(id, cx));
         self.routines_error = result.err().map(SharedString::from);
@@ -307,8 +311,9 @@ impl AiSettings {
                         menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
                             move |_, _, cx| {
                                 let _ = settings.update(cx, |this, cx| {
-                                    this.save_open_routine(cx);
-                                    this.show_routines(id.clone(), cx)
+                                    if this.save_open_routine(cx) {
+                                        this.show_routines(id.clone(), cx)
+                                    }
                                 });
                             },
                         ));

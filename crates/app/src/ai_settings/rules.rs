@@ -10,7 +10,8 @@ use malakt_core::rules::{AiRule, Apply, Preset, RulePatch};
 use malakt_core::{Store, Workspace};
 
 use super::{
-    col, delete_button, fold_mark, name_input, name_label, px, row, AiSettings, CONTROL_WIDTH,
+    col, delete_button, fold_mark, name_input, name_label, newer, px, row, AiSettings,
+    CONTROL_WIDTH,
 };
 use crate::feel::{self, Lit};
 use crate::render::app_icon;
@@ -77,7 +78,9 @@ impl AiSettings {
     }
 
     pub fn add_rule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.save_open_rule(cx);
+        if !self.save_open_rule(cx) {
+            return;
+        }
         let scope = self.rules_scope.clone();
         let Some(rule) = self.write_rules(cx, |s| s.create_ai_rule(scope.as_deref(), "", ""))
         else {
@@ -97,8 +100,9 @@ impl AiSettings {
     }
 
     pub fn restore_default_rule(&mut self, key: &'static str, cx: &mut Context<Self>) {
-        self.save_open_rule(cx);
-        self.write_rules(cx, |s| s.restore_default_ai_rule(key));
+        if self.save_open_rule(cx) {
+            self.write_rules(cx, |s| s.restore_default_ai_rule(key));
+        }
     }
 
     fn open_rule_now(&mut self, rule: &AiRule, window: &mut Window, cx: &mut Context<Self>) {
@@ -114,7 +118,9 @@ impl AiSettings {
 
     pub fn toggle_rule(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let same = self.rule_open.as_deref() == Some(id);
-        self.save_open_rule(cx);
+        if !self.save_open_rule(cx) {
+            return;
+        }
         if same {
             self.rule_open = None;
             cx.notify();
@@ -125,74 +131,61 @@ impl AiSettings {
         }
     }
 
-    pub(super) fn save_open_rule(&mut self, cx: &mut Context<Self>) {
-        self.save_rule_name(cx);
-        self.save_rule_body(cx);
+    pub(super) fn save_open_rule(&mut self, cx: &mut Context<Self>) -> bool {
+        self.save_rule_name(cx) && self.save_rule_body(cx)
     }
 
-    pub(super) fn save_rule_name(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.rule_open.clone() else {
-            return;
-        };
-        let Some(rule) = self.rule(&id, cx) else {
-            return;
+    pub(super) fn save_rule_name(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(rule) = self.rule_open.clone().and_then(|id| self.rule(&id, cx)) else {
+            return true;
         };
         let name = self.rule_name.read(cx).value().trim().to_owned();
         if name.is_empty() || name == rule.name || name == self.rule_loaded.0.trim() {
-            return;
+            return true;
         }
-        self.rule_loaded.0 = name.clone();
-        self.write_rules(cx, |s| {
-            s.update_ai_rule(
-                &id,
-                &RulePatch {
-                    name: Some(name),
-                    ..RulePatch::default()
-                },
-            )
-        });
+        let patch = RulePatch {
+            name: Some(name.clone()),
+            ..RulePatch::default()
+        };
+        let saved = self.set_rule(&rule.id, patch, cx);
+        if saved {
+            self.rule_loaded.0 = name;
+        }
+        saved
     }
 
-    pub(super) fn save_rule_body(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.rule_open.clone() else {
-            return;
-        };
-        let Some(rule) = self.rule(&id, cx) else {
-            return;
+    pub(super) fn save_rule_body(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(rule) = self.rule_open.clone().and_then(|id| self.rule(&id, cx)) else {
+            return true;
         };
         let body = self.rule_body.read(cx).value().to_string();
         if body.trim() == rule.body || body.trim() == self.rule_loaded.1.trim() {
-            return;
+            return true;
         }
-        self.rule_loaded.1 = body.clone();
-        self.write_rules(cx, |s| {
-            s.update_ai_rule(
-                &id,
-                &RulePatch {
-                    body: Some(body),
-                    ..RulePatch::default()
-                },
-            )
-        });
+        let patch = RulePatch {
+            body: Some(body.clone()),
+            ..RulePatch::default()
+        };
+        let saved = self.set_rule(&rule.id, patch, cx);
+        if saved {
+            self.rule_loaded.1 = body;
+        }
+        saved
     }
 
     pub(super) fn reload_open_rule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(rule) = self.rule_open.clone().and_then(|id| self.rule(&id, cx)) else {
             return;
         };
-        if self.rule_name.read(cx).value().trim() == self.rule_loaded.0.trim()
-            && rule.name != self.rule_loaded.0.trim()
-        {
-            self.rule_loaded.0 = rule.name.clone();
+        let shown = self.rule_name.read(cx).value();
+        if let Some(name) = newer(&shown, &mut self.rule_loaded.0, rule.name) {
             self.rule_name
-                .update(cx, |s, cx| s.set_value(rule.name, window, cx));
+                .update(cx, |s, cx| s.set_value(name, window, cx));
         }
-        if self.rule_body.read(cx).value().trim() == self.rule_loaded.1.trim()
-            && rule.body != self.rule_loaded.1.trim()
-        {
-            self.rule_loaded.1 = rule.body.clone();
+        let shown = self.rule_body.read(cx).value();
+        if let Some(body) = newer(&shown, &mut self.rule_loaded.1, rule.body) {
             self.rule_body
-                .update(cx, |s, cx| s.set_value(rule.body, window, cx));
+                .update(cx, |s, cx| s.set_value(body, window, cx));
         }
     }
 
@@ -212,9 +205,10 @@ impl AiSettings {
         cx.notify();
     }
 
-    fn set_rule(&mut self, id: &str, patch: RulePatch, cx: &mut Context<Self>) {
+    fn set_rule(&mut self, id: &str, patch: RulePatch, cx: &mut Context<Self>) -> bool {
         let id = id.to_owned();
-        self.write_rules(cx, |s| s.update_ai_rule(&id, &patch));
+        self.write_rules(cx, |s| s.update_ai_rule(&id, &patch))
+            .is_some()
     }
 
     fn delete_rule(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -288,8 +282,9 @@ impl AiSettings {
                         menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
                             move |_, _, cx| {
                                 let _ = settings.update(cx, |this, cx| {
-                                    this.save_open_rule(cx);
-                                    this.show_rules(id.clone(), cx)
+                                    if this.save_open_rule(cx) {
+                                        this.show_rules(id.clone(), cx)
+                                    }
                                 });
                             },
                         ));

@@ -251,7 +251,9 @@ impl AiSettings {
     }
 
     pub fn add_schedule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.save_open_schedule(cx);
+        if !self.save_open_schedule(window, cx) {
+            return;
+        }
         let scope = self.schedules_scope.clone();
         let now = malakt_core::view::now();
         let Some(made) =
@@ -304,9 +306,9 @@ impl AiSettings {
             .is_some()
     }
 
-    pub(super) fn save_schedule_description(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn save_schedule_description(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(s) = self.open_schedule(cx) else {
-            return;
+            return true;
         };
         let text = self
             .schedule_inputs
@@ -317,26 +319,30 @@ impl AiSettings {
             .to_owned();
         let next = (!text.is_empty()).then_some(text.clone());
         if next == s.task.description || text == self.schedule_loaded.description.trim() {
-            return;
+            return true;
         }
-        if self.edit_open_template(cx, |t| t.description = next) {
+        let saved = self.edit_open_template(cx, |t| t.description = next);
+        if saved {
             self.schedule_loaded.description = text;
         }
+        saved
     }
 
-    fn add_schedule_urls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn add_schedule_urls(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let input = self.schedule_inputs.url.clone();
         let text = input.read(cx).value().to_string();
         let urls: Vec<String> = malakt_core::weblink::split(&text)
             .into_iter()
             .map(str::to_owned)
             .collect();
-        if urls.is_empty() {
-            return;
+        if urls.is_empty() || self.schedule_open.is_none() {
+            return true;
         }
-        if self.edit_open_template(cx, |t| t.urls.extend(urls)) {
+        let saved = self.edit_open_template(cx, |t| t.urls.extend(urls));
+        if saved {
             input.update(cx, |i, cx| i.set_value("", window, cx));
         }
+        saved
     }
 
     fn drop_schedule_urls(&mut self, text: &str, cx: &mut Context<Self>) {
@@ -448,7 +454,9 @@ impl AiSettings {
 
     pub fn toggle_schedule(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let same = self.schedule_open.as_deref() == Some(id);
-        self.save_open_schedule(cx);
+        if !self.save_open_schedule(window, cx) {
+            return;
+        }
         if same {
             self.schedule_open = None;
             cx.notify();
@@ -459,44 +467,44 @@ impl AiSettings {
         }
     }
 
-    pub(super) fn save_open_schedule(&mut self, cx: &mut Context<Self>) {
-        self.save_schedule_title(cx);
-        self.save_schedule_ai(cx);
-        self.save_schedule_description(cx);
+    pub(super) fn save_open_schedule(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.save_schedule_title(cx)
+            && self.save_schedule_ai(cx)
+            && self.save_schedule_description(cx)
+            && self.save_schedule_estimate(window, cx)
+            && self.add_schedule_urls(window, cx)
     }
 
-    pub(super) fn save_schedule_title(&mut self, cx: &mut Context<Self>) {
-        let Some(s) = self
-            .schedule_open
-            .clone()
-            .and_then(|id| self.schedule(&id, cx))
-        else {
-            return;
+    pub(super) fn save_schedule_title(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(s) = self.open_schedule(cx) else {
+            return true;
         };
         let title = self.schedule_title.read(cx).value().trim().to_owned();
         if title.is_empty() || title == s.title || title == self.schedule_loaded.title.trim() {
-            return;
+            return true;
         }
         let patch = SchedulePatch {
             title: Some(title.clone()),
             ..SchedulePatch::default()
         };
-        if self.patch_schedule(&s.id, patch, cx) {
+        let saved = self.patch_schedule(&s.id, patch, cx);
+        if saved {
             self.schedule_loaded.title = title;
         }
+        saved
     }
 
-    fn save_schedule_estimate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(s) = self
-            .schedule_open
-            .clone()
-            .and_then(|id| self.schedule(&id, cx))
-        else {
-            return;
+    fn save_schedule_estimate(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(s) = self.open_schedule(cx) else {
+            return true;
         };
         let text = self.schedule_inputs.estimate.read(cx).value().to_string();
         if text.trim() == self.schedule_loaded.estimate.trim() {
-            return;
+            return true;
         }
         let value = match estimate::read(&text) {
             Reading::Empty => None,
@@ -505,37 +513,38 @@ impl AiSettings {
                 self.schedules_error =
                     Some(format!("予想工数「{}」を読めませんでした", text.trim()).into());
                 cx.notify();
-                return;
+                return false;
             }
         };
         let label = value.map(|e| e.label()).unwrap_or_default();
         self.schedule_inputs
             .estimate
             .update(cx, |i, cx| i.set_value(label.clone(), window, cx));
-        if value == s.task.estimate || self.patch_template(&s.id, cx, |t| t.estimate = value) {
+        let saved =
+            value == s.task.estimate || self.patch_template(&s.id, cx, |t| t.estimate = value);
+        if saved {
             self.schedule_loaded.estimate = label;
         }
+        saved
     }
 
-    pub(super) fn save_schedule_ai(&mut self, cx: &mut Context<Self>) {
-        let Some(s) = self
-            .schedule_open
-            .clone()
-            .and_then(|id| self.schedule(&id, cx))
-        else {
-            return;
+    pub(super) fn save_schedule_ai(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(s) = self.open_schedule(cx) else {
+            return true;
         };
         let ai = self.schedule_ai.read(cx).value().to_string();
         if ai.trim() == s.ai || ai.trim() == self.schedule_loaded.ai.trim() {
-            return;
+            return true;
         }
         let patch = SchedulePatch {
             ai: Some(ai.clone()),
             ..SchedulePatch::default()
         };
-        if self.patch_schedule(&s.id, patch, cx) {
+        let saved = self.patch_schedule(&s.id, patch, cx);
+        if saved {
             self.schedule_loaded.ai = ai;
         }
+        saved
     }
 
     pub(super) fn reload_open_schedule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -659,10 +668,11 @@ impl AiSettings {
                         let checked = id == scope;
                         let label = format!("{}{name}", "　".repeat(depth));
                         menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
-                            move |_, _, cx| {
+                            move |_, window, cx| {
                                 let _ = settings.update(cx, |this, cx| {
-                                    this.save_open_schedule(cx);
-                                    this.show_schedules(id.clone(), cx)
+                                    if this.save_open_schedule(window, cx) {
+                                        this.show_schedules(id.clone(), cx)
+                                    }
                                 });
                             },
                         ));

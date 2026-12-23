@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 
 use crate::ai::{Session, Watch, WATCH_MINUTES};
-use crate::state::{Column, MainView, Modal, Nav};
+use crate::state::{Column, MainView, Modal, Nav, TableColumn};
 use crate::theme::{self, Choice, Density, Feel, Layout, Preset, Scene, Slot};
 
 fn mark(name: &str, pick: fn(&api::Tool) -> bool) -> bool {
@@ -278,6 +278,54 @@ fn width_arg(args: &Value, key: &str, min: f32, max: f32) -> Result<Option<Optio
             Ok(Some(Some(n.round())))
         }
     }
+}
+
+fn arrange_columns(columns: &mut [TableColumn], args: &Value) -> Result<(), String> {
+    if let Some(list) = args.get("columns") {
+        let list = list.as_array().ok_or("columns が正しくありません")?;
+        for item in list {
+            let key = item
+                .get("column")
+                .and_then(Value::as_str)
+                .ok_or("column が必要です")?;
+            let column = parse_in(&COLUMNS, key, "column")?;
+            let width = width_arg(
+                item,
+                "width",
+                crate::state::COLUMN_MIN,
+                crate::state::COLUMN_MAX,
+            )?;
+            let shown = bool_arg(item, "shown")?;
+            let c = columns
+                .iter_mut()
+                .find(|c| c.column == column)
+                .ok_or_else(|| format!("列がありません: {key}"))?;
+            if let Some(shown) = shown {
+                c.hidden = !shown;
+            }
+            if let Some(width) = width {
+                c.width = width.unwrap_or_else(|| column.default_width());
+            }
+        }
+    }
+    if let Some(order) = args.get("order") {
+        let order = order.as_array().ok_or("order が正しくありません")?;
+        let mut wanted = Vec::new();
+        for key in order {
+            let key = key.as_str().ok_or("order が正しくありません")?;
+            let column = parse_in(&COLUMNS, key, "order")?;
+            if !wanted.contains(&column) {
+                wanted.push(column);
+            }
+        }
+        columns.sort_by_key(|c| {
+            wanted
+                .iter()
+                .position(|w| *w == c.column)
+                .unwrap_or(wanted.len())
+        });
+    }
+    Ok(())
 }
 
 fn required<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
@@ -1114,54 +1162,7 @@ impl MainView {
     }
 
     fn ai_set_columns(&mut self, args: &Value, cx: &mut Context<Self>) -> Result<(), String> {
-        let mut columns = self.columns.clone();
-        if let Some(list) = args.get("columns") {
-            let list = list.as_array().ok_or("columns が正しくありません")?;
-            for item in list {
-                let key = item
-                    .get("column")
-                    .and_then(Value::as_str)
-                    .ok_or("column が必要です")?;
-                let column = parse_in(&COLUMNS, key, "column")?;
-                let width = width_arg(
-                    item,
-                    "width",
-                    crate::state::COLUMN_MIN,
-                    crate::state::COLUMN_MAX,
-                )?;
-                let shown = bool_arg(item, "shown")?;
-                let c = columns
-                    .iter_mut()
-                    .find(|c| c.column == column)
-                    .ok_or_else(|| format!("列がありません: {key}"))?;
-                if let Some(shown) = shown {
-                    c.hidden = !shown;
-                }
-                if let Some(width) = width {
-                    c.width = width.unwrap_or_else(|| column.default_width());
-                }
-            }
-        }
-        if let Some(order) = args.get("order") {
-            let order = order.as_array().ok_or("order が正しくありません")?;
-            let mut wanted = Vec::new();
-            for key in order {
-                let key = key.as_str().ok_or("order が正しくありません")?;
-                let column = parse_in(&COLUMNS, key, "order")?;
-                if !wanted.contains(&column) {
-                    wanted.push(column);
-                }
-            }
-            columns.sort_by_key(|c| {
-                wanted
-                    .iter()
-                    .position(|w| *w == c.column)
-                    .unwrap_or(wanted.len())
-            });
-        }
-        self.columns = columns;
-        self.save_columns(cx);
-        Ok(())
+        self.change_columns(cx, |columns| arrange_columns(columns, args))
     }
 
     fn ai_set_panels(

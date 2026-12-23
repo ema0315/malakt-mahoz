@@ -2335,7 +2335,7 @@ impl AiPane {
                 self.focus.focus(window, cx);
                 return true;
             }
-            self.close_settings(cx);
+            self.close_settings(window, cx);
         } else if self.side.take().is_none() {
             if self.close_branch(window, cx) {
                 return true;
@@ -2351,9 +2351,9 @@ impl AiPane {
         true
     }
 
-    pub fn close_settings(&mut self, cx: &mut Context<Self>) {
+    pub fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.settings_open {
-            self.settings.update(cx, |s, cx| s.save_open(cx));
+            self.settings.update(cx, |s, cx| s.save_open(window, cx));
         }
         self.settings_open = false;
         cx.notify();
@@ -2395,7 +2395,7 @@ impl AiPane {
 
     pub fn reveal_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.side = None;
-        self.close_settings(cx);
+        self.close_settings(window, cx);
         self.focus_input(window, cx);
     }
 
@@ -5735,8 +5735,8 @@ impl AiPane {
         let sub_close = || {
             feel::gloss(
                 round_button("ai-sub-close", "x", "閉じる", cx).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.close_settings(cx);
+                    |this, _, window, cx| {
+                        this.close_settings(window, cx);
                         this.side = None;
                         cx.notify();
                     },
@@ -5792,8 +5792,9 @@ impl AiPane {
                 bar()
                     .pl_2()
                     .child(feel::gloss(
-                        icon_button("ai-settings-toggle", "arrow-left", "チャットに戻る")
-                            .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))),
+                        icon_button("ai-settings-toggle", "arrow-left", "チャットに戻る").on_click(
+                            cx.listener(|this, _, window, cx| this.close_settings(window, cx)),
+                        ),
                     ))
                     .child(div().flex_1().min_w_0().pl_1().text_sm().child("AI の設定"))
                     .children(badge)
