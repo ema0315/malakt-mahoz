@@ -241,7 +241,7 @@ fun BrowserPage(m: Mobile, window: Window) {
     val focus = remember { FocusRequester() }
     val manager = LocalFocusManager.current
     var typing by remember(window) { mutableStateOf<String?>(null) }
-    LaunchedEffect(browsing.title) { window.title = browsing.title }
+    LaunchedEffect(browsing.title) { window.entitle(Place("browser"), browsing.title) }
     val pick = rememberLauncherForActivityResult(CreateDocument("application/octet-stream")) { uri ->
         if (uri != null) m.run { m.say("${browsing.save { _, _ -> uri }} を保存しました") }
     }

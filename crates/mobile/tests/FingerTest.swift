@@ -56,6 +56,10 @@ final class FingerTest: XCTestCase {
 
     @MainActor private func fromTheEdge() { drag(CGVector(dx: 0.004, dy: 0.5), CGVector(dx: 0.8, dy: 0.5)) }
 
+    @MainActor private func pullRight() { drag(CGVector(dx: 0.3, dy: 0.5), CGVector(dx: 0.9, dy: 0.52)) }
+
+    @MainActor private func pullLeft() { drag(CGVector(dx: 0.7, dy: 0.5), CGVector(dx: 0.1, dy: 0.52)) }
+
     @MainActor private func write(_ tag: String, _ text: String) {
         touch(tag)
         wait("keyboard for \(tag)") { keyboard.exists }
@@ -115,12 +119,31 @@ final class FingerTest: XCTestCase {
         down()
         fromTheEdge()
         wait("task closed from the edge") { !thing("detail-close").exists }
-        fromTheEdge()
+        drag(CGVector(dx: 0.3, dy: 0.5), CGVector(dx: 0.38, dy: 0.5), .slow)
+        wait("list back after a short pull") { thing("list-search").exists && thing("list-search").isHittable }
+        pullRight()
         wait("page before the list") { !thing("list-search").exists }
+        pullLeft()
+        wait("list again") { thing("list-search").exists && thing("list-search").isHittable }
+        fromTheEdge()
+        wait("page before the list from the edge") { !thing("list-search").exists }
         fromTheEdge()
         wait("menu from the edge") { thing("ホーム").exists && thing("ホーム").isHittable }
+        pullLeft()
+        wait("menu pulled back") { !thing("window-new").exists }
+        pullRight()
+        wait("menu from the middle") { thing("window:0").exists && thing("window:0").isHittable }
         up()
         down()
+        touch("window-new")
+        touch("pane-open")
+        wait("second window") { thing("tab:1").exists }
+        touch("メニュー")
+        touch("window:0")
+        wait("menu closed by the choice") { !thing("window-new").exists }
+        touch("メニュー")
+        touch("window-close:1")
+        wait("one window") { !thing("tab:1").exists }
         touch("ホーム")
 
         choose("bot")
@@ -144,6 +167,11 @@ final class FingerTest: XCTestCase {
         up()
         down()
         touch("dialog-close")
+        wait("closed settings by the button") { !thing("dialog-title").exists }
+        choose("同期")
+        wait("settings again") { thing("dialog-title").exists }
+        let title = thing("dialog-title").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        title.press(forDuration: 0.02, thenDragTo: title.withOffset(CGVector(dx: 0, dy: 320)), withVelocity: .default, thenHoldForDuration: 0)
         wait("closed settings") { !thing("dialog-title").exists && dock.isHittable }
     }
 }

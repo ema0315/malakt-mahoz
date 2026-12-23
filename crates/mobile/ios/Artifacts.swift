@@ -215,7 +215,7 @@ struct ArtifactPage: View {
         do {
             try await page.read()
             try await page.draw()
-            window.title = page.values["title"] ?? ""
+            window.entitle(Place("artifact", id), page.values["title"] ?? "")
         } catch {
             guard !Task.isCancelled, !(error is CancellationError) else { return }
             m.fail(error.localizedDescription)
@@ -223,7 +223,14 @@ struct ArtifactPage: View {
         }
     }
 
-    private func leave() { if !window.move(true) { window.go(Place()) } }
+    private func leave() {
+        let own = Place("artifact", id)
+        guard window.place == own else {
+            window.forget(own)
+            return
+        }
+        if !window.move(true) { window.go(Place()) }
+    }
 
     private var tools: some View {
         HStack(spacing: s(0.5)) {

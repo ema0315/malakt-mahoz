@@ -48,7 +48,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             ("artifacts", artifacts), ("terminal", terminal), ("browser", browser), ("clocks", clocks), ("chat", chat), ("consent", consent), ("asking", asking), ("checks", checks), ("incoming", incoming),
             ("pcs", pcs), ("pc-bot", pcBot),
             ("settings", settings), ("look", look), ("fonts", fonts), ("access", access), ("sync", sync), ("calendar", calendar),
-            ("calendars", calendars), ("keys", keys), ("tabs", tabs), ("dark", dark),
+            ("calendars", calendars), ("keys", keys), ("tabs", tabs), ("pulls", pulls), ("listed", listed), ("dark", dark),
             ("lock", lock), ("form", form), ("bare", bare), ("jobs", jobs), ("profiles", profiles), ("accounts", accounts), ("tools", tools), ("tickets", tickets), ("background", background),
         ]
     }
@@ -1397,19 +1397,66 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         check(m.window.place == Place("list", "all"), "key to go forward")
     }
 
-    private func swipeRight(_ across: CGFloat, speed: CGFloat = 0, cancel: Bool = false) async throws {
+    private func pull(_ way: Way, _ far: CGFloat, speed: CGFloat = 0, edge: Bool = false, held: (() async throws -> Void)? = nil) async throws {
         await rest()
-        let gestures = window.gestureRecognizers?.compactMap { $0 as? UIScreenEdgePanGestureRecognizer } ?? []
-        guard let pan = gestures.first(where: { $0.isEnabled && $0.edges == .left && $0.delegate is EdgeView }),
-              let edge = pan.delegate as? EdgeView else { throw Failure("left edge gesture") }
+        let views = window.gestureRecognizers?.compactMap { ($0 as? UIPanGestureRecognizer)?.delegate as? PullView } ?? []
+        guard let pull = views.last(where: { $0.pull?.down == (way == .down) })?.pull else { throw Failure("pull \(way)") }
+        guard pull.ready(way, edge) else { throw Failure("nothing to pull \(way)") }
+        pull.start(way, edge)
         for step in 1...5 {
-            let x = across * CGFloat(step) / 5
-            pan.setTranslation(CGPoint(x: x, y: 0), in: window)
-            edge.drag(x)
+            pull.drag(far * CGFloat(step) / 5)
             try await Task.sleep(nanoseconds: 16_000_000)
         }
-        edge.release(cancel ? 0 : across, cancel ? 0 : speed)
-        pan.setTranslation(.zero, in: window)
+        try await held?()
+        pull.release(far, speed)
+        try await Task.sleep(nanoseconds: 260_000_000)
+        await rest()
+    }
+
+    private func pulls() async throws {
+        m.window.go(Place("list", "all"))
+        m.window.go(Place("timer"))
+        try await pull(.right, 40)
+        check(m.window.place == Place("timer"), "page comes back after a short pull")
+        try await pull(.right, 200) { [self] in
+            check(m.window.place == Place("timer"), "page stays until the finger leaves")
+            await wait("previous page beside the finger") { field("list-search") != nil }
+            await capture("pull-back")
+        }
+        check(m.window.place == Place("list", "all"), "previous page after the pull")
+        try await pull(.left, -30, speed: -900)
+        check(m.window.place == Place("timer"), "next page after a flick")
+        try await pull(.right, 200, speed: -900)
+        check(m.window.place == Place("timer"), "flick back cancels the pull")
+
+        m.settings()
+        await wait("settings") { shows("dialog-title") }
+        try await pull(.down, 40)
+        check(!m.layers.quiet, "dialog comes back after a short pull")
+        try await pull(.down, 200) { [self] in await capture("pull-down") }
+        await wait("dialog closed by the pull") { m.layers.quiet && m.layers.stack.isEmpty }
+    }
+
+    private func listed() async throws {
+        let first = m.windows.count
+        m.addWindow(Place("list", "all"))
+        m.window.ask("all", ["q": "吾輩"])
+        m.window.name = "k92cvb"
+        m.window.menu = true
+        await rest()
+        check(shows("window:\(first)") && m.whereabouts(m.window) == "すべてのタスク · 吾輩", "window with its place and words")
+        await capture("menu-windows")
+        await tap("window:0")
+        await wait("another window") { m.active == 0 && !m.window.menu }
+        m.window.menu = true
+        await tap("window-close:\(first)")
+        await wait("closed window") { m.windows.count == first && m.window.menu }
+        await tap("window-new")
+        await enter("pane-search", "タイマー")
+        await tap("pane-open")
+        await wait("window from the menu") { m.windows.count == first + 1 && m.window.place == Place("timer") }
+        m.closeWindow(first)
+        m.window.menu = false
         await rest()
     }
 
@@ -1431,13 +1478,14 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("new tab") { m.windows.count == 2 && m.active == 1 && m.window.place == Place("list", "all") }
         check(m.window.terminal.console.input.isEmpty, "terminal of the new tab")
         await rest()
-        try await swipeRight(24, cancel: true)
+        try await pull(.right, 24)
         check(!m.window.menu, "cancelled the gesture")
-        try await swipeRight(95)
+        try await pull(.right, 95)
         check(m.window.menu, "open the menu at the start of history")
-        try await swipeRight(94)
+        try await pull(.left, -95)
+        check(!m.window.menu, "close the menu by pulling it back")
         m.window.go(Place("timer"))
-        try await swipeRight(30, speed: 600)
+        try await pull(.right, 30, speed: 600)
         check(!m.window.menu && m.window.place == Place("list", "all"), "return to the previous page before opening the menu")
         for (typed, kept) in [("k92cvb", "k92cvb"), ("", ""), ("m5zx82", "m5zx82")] {
             m.naming = m.window.key

@@ -3,30 +3,20 @@ package app.malakt.mobile
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
-import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -91,41 +81,6 @@ private fun spread(pixels: IntArray, wide: Int, high: Int, radius: Int, across: 
             red += (next shr 16 and 255) - (gone shr 16 and 255)
             green += (next shr 8 and 255) - (gone shr 8 and 255)
             blue += (next and 255) - (gone and 255)
-        }
-    }
-}
-
-fun Modifier.swipes(right: () -> Unit, left: () -> Unit): Modifier = composed {
-    val go by rememberUpdatedState(right to left)
-    pointerInput(Unit) {
-        awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false)
-            var far = 0f
-            val start = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over ->
-                far = over
-                change.consume()
-            } ?: return@awaitEachGesture
-            val whole = horizontalDrag(start.id) { change ->
-                far += change.positionChange().x
-                change.consume()
-            }
-            if (!whole) return@awaitEachGesture
-            if (far > 72.dp.toPx()) go.first() else if (far < -72.dp.toPx()) go.second()
-        }
-    }
-}
-
-fun Modifier.edgeBack(drag: (Float) -> Unit, release: () -> Unit): Modifier = composed {
-    pointerInput(Unit) {
-        awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false)
-            if (down.position.x > 28.dp.toPx()) return@awaitEachGesture
-            val start = awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ -> change.consume() } ?: return@awaitEachGesture
-            horizontalDrag(start.id) { change ->
-                drag(change.positionChange().x)
-                change.consume()
-            }
-            release()
         }
     }
 }

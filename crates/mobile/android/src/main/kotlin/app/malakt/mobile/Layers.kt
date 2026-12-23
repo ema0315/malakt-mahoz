@@ -257,6 +257,7 @@ private fun BoxScope.Frame(layer: DialogLayer, at: Float, close: () -> Unit) {
         val most = maxHeight * .9f
         Column(
             Modifier.graphicsLayer { alpha = at; translationY = (1f - at) * 12.dp.toPx() }
+                .pullsDown { layer.leave().also { if (it) close() } }
                 .width(minOf(layer.width, maxWidth * .94f)).then(if (layer.tall) Modifier.height(most) else Modifier.heightIn(max = most))
                 .rise(Rise.High, corner).panel(C.background, C.border, corner)
                 .pointerInput(Unit) { detectTapGestures { } }.padding(vertical = s(4)),
