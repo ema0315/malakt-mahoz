@@ -9,7 +9,7 @@ mod incoming;
 mod settings;
 use malakt_core::{
     alert, estimate, lock, now_ms, pomodoro,
-    prefs::{NewAssignee, NewDue, WATCH_MINUTES},
+    prefs::{NewAssignee, NewDue},
     timer,
     timing::{Basis, EndBasis, Period, StartBasis, WeekStart},
     view, when, Error, Result, Roles, Scope, Status, Store, TaskDraft, TaskFilter,
@@ -397,16 +397,23 @@ impl Action {
                 parent,
                 schedule,
             } => {
-                lock::write_while_unlocked(s, |s| {
-                    if schedule && s.schedule_files(&parent)?.iter().any(|f| f.id == id) {
-                        s.delete_schedule_file(&id)
-                    } else if !schedule && s.attachments(&parent)?.iter().any(|f| f.id == id) {
-                        s.delete_attachment(&id)
+                let name = lock::write_while_unlocked(s, |s| {
+                    let kept = if schedule {
+                        let mut files = s.schedule_files(&parent)?.into_iter();
+                        files.find(|f| f.id == id).map(|f| f.name)
                     } else {
-                        Err(Error::Invalid("添付を確認してください".into()))
+                        let mut files = s.attachments(&parent)?.into_iter();
+                        files.find(|f| f.id == id).map(|f| f.name)
+                    };
+                    let name = kept.ok_or_else(|| invalid("添付を確認してください"))?;
+                    if schedule {
+                        s.delete_schedule_file(&id)?;
+                    } else {
+                        s.delete_attachment(&id)?;
                     }
+                    Ok(name)
                 })?;
-                json!({})
+                json!({"notice":format!("「{name}」を削除しました。"),"undo":true})
             }
             Self::CopyFile { id, path, schedule } => {
                 use std::io::Write;
@@ -483,9 +490,7 @@ pub(crate) fn watch_minutes(s: &Store) -> Result<u32> {
     let chosen = s
         .setting("ai.watch.minutes")?
         .and_then(|minutes| minutes.parse().ok());
-    Ok(chosen
-        .filter(|minutes| WATCH_MINUTES.contains(minutes))
-        .unwrap_or(1440))
+    Ok(chosen.filter(|minutes| *minutes > 0).unwrap_or(1440))
 }
 
 pub(crate) fn bot_model(id: &str) -> String {

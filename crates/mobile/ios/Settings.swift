@@ -765,11 +765,14 @@ private struct Zoom: View {
 
     var body: some View {
         let choices = row.rows("choices")
-        let at = choices.firstIndex { $0.selfID == row.text("value") } ?? -1
+        let zoom = Int(row.text("value")) ?? 100
+        let at = choices.first { $0.selfID == String(zoom) }
+        let less = choices.last { (Int($0.selfID) ?? 0) < zoom }
+        let more = choices.first { (Int($0.selfID) ?? 0) > zoom }
         Kept(m, row) {
-            Btn(icon: "minus", size: .s, tip: "縮小", enabled: at > 0) { m.put(row, choices[at - 1].selfID) }
-            Txt(at < 0 ? "\(row.text("value"))%" : choices[at].text("name"), mono: true, lines: 1, align: .center).frame(minWidth: u(52))
-            Btn(icon: "plus", size: .s, tip: "拡大", enabled: at >= 0 && at < choices.count - 1) { m.put(row, choices[at + 1].selfID) }
+            Btn(icon: "minus", size: .s, tip: "縮小", enabled: less != nil) { if let less { m.put(row, less.selfID) } }
+            Txt(at?.text("name") ?? "\(zoom)%", mono: true, lines: 1, align: .center).frame(minWidth: u(52))
+            Btn(icon: "plus", size: .s, tip: "拡大", enabled: more != nil) { if let more { m.put(row, more.selfID) } }
         }
     }
 }

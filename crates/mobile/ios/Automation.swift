@@ -14,7 +14,7 @@ extension Mobile {
 
     func drop(_ kind: String, _ id: String, _ name: String) {
         act("drop", ["kind": kind, "id": id]) { [self] done in
-            if done.text("notice").isEmpty { say("「\(name)」を削除しました。", undo: { [weak self] in self?.act(edit("undo")) }) }
+            if done.text("notice").isEmpty { say("「\(name)」を削除しました。", undo: { [weak self] in self?.undo() }) }
         }
     }
 }

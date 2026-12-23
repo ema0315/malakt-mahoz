@@ -46,7 +46,7 @@ class Talk(private val m: Mobile, val bot: String) {
     private var workspace = ""
     var routine = ""
         private set
-    private var always = false
+    private var always = emptySet<String>()
     private var fresh = false
     private var job: Job? = null
     private var round = 0
@@ -78,7 +78,7 @@ class Talk(private val m: Mobile, val bot: String) {
         workspace = space
         routine = ""
         fresh = chat.isEmpty()
-        always = false
+        always = emptySet()
         fault = ""
         output = ""
         usage = ""
@@ -111,7 +111,7 @@ class Talk(private val m: Mobile, val bot: String) {
         id = ""
         this.workspace = workspace
         this.routine = routine
-        always = false
+        always = emptySet()
         fault = ""
         usage = ""
         form = null
@@ -167,7 +167,7 @@ class Talk(private val m: Mobile, val bot: String) {
                 usage = next.text("acpUsage")
                 sent = ""
                 val asked = pending
-                if (asked != null && (!asked.optBoolean("confirm") || always || m.base.obj("jobs").optBoolean("auto"))) settle(true)
+                if (asked != null && (!asked.optBoolean("confirm") || asked.text("name") in always || m.base.obj("jobs").optBoolean("auto"))) settle(true)
                 m.load()
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) {
@@ -239,7 +239,7 @@ class Talk(private val m: Mobile, val bot: String) {
 
     fun answer(approve: Boolean, keep: Boolean = false) {
         if (running) return
-        if (keep) always = true
+        if (keep) pending?.let { always = always + it.text("name") }
         val turn = ++round
         running = true
         since = System.currentTimeMillis()

@@ -139,11 +139,16 @@ fn row(ctx: &Ctx<'_>, spec: &Value, values: &Values, fields: &[Value]) -> Result
                 .collect();
         }
         "AiWatchMinutes" => {
-            line["choices"] = WATCH_MINUTES
+            let chosen = native::watch_minutes(ctx.s)?;
+            let mut minutes = WATCH_MINUTES.to_vec();
+            minutes.push(chosen);
+            minutes.sort_unstable();
+            minutes.dedup();
+            line["choices"] = minutes
                 .iter()
                 .map(|m| pair(&m.to_string(), &watch_label(*m)))
                 .collect();
-            line["value"] = json!(native::watch_minutes(ctx.s)?.to_string());
+            line["value"] = json!(chosen.to_string());
         }
         "DoneRoles" => {
             line["choices"] = rows(&field["choices"])

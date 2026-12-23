@@ -1131,9 +1131,10 @@ fn enabled_plugin_follows_the_profile_and_shows_its_own_columns_fields_commands_
         .as_str()
         .unwrap()
         .contains("0 / 1"));
-    assert!(json!(listed(&mut client, "all"))
-        .to_string()
-        .contains("0/1"));
+    let rows = listed(&mut client, "all");
+    let row = rows.iter().find(|row| row["id"] == task.id).unwrap();
+    assert_eq!(row["columns"][0]["name"], "サブタスク");
+    assert!(row["columns"][0]["value"].as_str().unwrap().contains("0/1"));
     let tools = send(&mut client, json!({"action":"console","line":"tools"}));
     assert!(tools["output"]
         .as_str()
@@ -1386,6 +1387,144 @@ fn the_screen_tests_have_an_agent_that_asks_for_a_command() {
         base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &bytes),
         include_str!("fixtures/shell.b64").trim()
     );
+}
+
+fn echo_fixture() -> Vec<u8> {
+    let around = json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"x3b6rn","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"@"}}}}).to_string();
+    let (before, after) = around.split_once('@').unwrap();
+    let parts = [
+        json!({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{}}}).to_string() + "\n",
+        json!({"jsonrpc":"2.0","id":2,"result":{"sessionId":"x3b6rn","models":{"currentModelId":"xn3v7k","availableModels":[{"modelId":"xn3v7k","name":"xn3v7k"}]}}}).to_string() + "\n",
+        before.to_owned(),
+        format!("{after}\n"),
+        json!({"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}).to_string() + "\n",
+        "名前はまだ無い。\"".to_owned(),
+        r#"{\"tool"#.to_owned(),
+    ];
+    let mut data = String::new();
+    let mut say = vec![];
+    for (i, part) in parts.iter().enumerate() {
+        let start = 128 + i * 512;
+        let escaped: String = part.bytes().map(|b| format!("\\{b:02x}")).collect();
+        data.push_str(&format!(r#"(data (i32.const {start}) "{escaped}")"#));
+        say.push(format!(
+            "(call $send (i32.const {start})(i32.const {}))",
+            part.len()
+        ));
+    }
+    let mark = 128 + 6 * 512;
+    let fallback = 128 + 5 * 512;
+    let [hello, session, before, after, done, ..] = say.as_slice() else {
+        unreachable!()
+    };
+    wat::parse_str(format!(r#"(module
+        (import "wasi_snapshot_preview1" "fd_read" (func $read (param i32 i32 i32 i32)(result i32)))
+        (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32)(result i32)))
+        (memory (export "memory") 32)
+        {data}
+        (func $consume (result i32) (local $end i32)
+            (local.set $end (i32.const 8192))
+            (loop $more
+                (i32.store (i32.const 0) (local.get $end))
+                (i32.store (i32.const 4) (i32.const 65536))
+                (drop (call $read (i32.const 0)(i32.const 0)(i32.const 1)(i32.const 16)))
+                (local.set $end (i32.add (local.get $end) (i32.load (i32.const 16))))
+                (br_if $more (if (result i32) (i32.load (i32.const 16))
+                    (then (i32.ne (i32.load8_u (i32.sub (local.get $end) (i32.const 1))) (i32.const 10)))
+                    (else (i32.const 0)))))
+            (local.get $end))
+        (func $send (param i32 i32)
+            (i32.store (i32.const 0) (local.get 0))
+            (i32.store (i32.const 4) (local.get 1))
+            (drop (call $write (i32.const 1)(i32.const 0)(i32.const 1)(i32.const 16))))
+        (func (export "_start") (local $at i32) (local $end i32) (local $from i32)
+            (if (i32.eq (call $consume) (i32.const 8192)) (then return))
+            {hello}
+            (if (i32.eq (call $consume) (i32.const 8192)) (then return))
+            {session}
+            (local.set $end (call $consume))
+            (if (i32.eq (local.get $end) (i32.const 8192)) (then return))
+            (local.set $from (i32.const {fallback}))
+            (local.set $at (i32.const 8192))
+            (loop $next
+                (if (i64.eq (i64.and (i64.load (local.get $at)) (i64.const 0xffffffffffffff)) (i64.load (i32.const {mark})))
+                    (then (local.set $from (local.get $at))))
+                (local.set $at (i32.add (local.get $at) (i32.const 1)))
+                (br_if $next (i32.lt_u (local.get $at) (local.get $end))))
+            (local.set $at (local.get $from))
+            (loop $next
+                (local.set $at (i32.add (local.get $at) (i32.const 1)))
+                (br_if $next (i32.or
+                    (i32.ne (i32.load8_u (local.get $at)) (i32.const 34))
+                    (i32.eq (i32.load8_u (i32.sub (local.get $at) (i32.const 1))) (i32.const 92)))))
+            {before}
+            (call $send (local.get $from) (i32.sub (local.get $at) (local.get $from)))
+            {after}
+            {done}))"#)).unwrap()
+}
+
+#[test]
+fn the_screen_tests_have_an_agent_that_asks_for_the_change_it_was_told() {
+    let bytes = echo_fixture();
+    assert_eq!(
+        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &bytes),
+        include_str!("fixtures/echo.b64").trim()
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("w5nk8t.wasm");
+    std::fs::write(&path, bytes).unwrap();
+    let mut client = Client::open(dir.path().join("c7jx3p.sqlite3")).unwrap();
+    let list = send(
+        &mut client,
+        json!({"action":"program","command":"install","name":"w5nk8t","path":path}),
+    );
+    let hash = list["items"][0]["hash"].as_str().unwrap();
+    let task = act(
+        &mut client,
+        json!({"act":"add_task","title":"吾輩は猫である。"}),
+    )["id"]
+        .clone();
+    let bot = make(&mut client, "bot", None, json!({"name":"q7xk2m"}));
+    let chat = view(&mut client, json!({"view":"talk","bot":bot}));
+    let asked = json!({"tool":"delete_task","args":{"id":task}}).to_string();
+    let v = json!({"endpoint":format!("acp://local/w5nk8t/{hash}"),"model":"default","token":"","include":"true","expanded_write":"true","message":asked});
+    let answer = send(
+        &mut client,
+        json!({"action":"ask","original":chat,"values":v}),
+    );
+    assert_eq!(answer["pending"]["name"], "delete_task");
+    assert_eq!(answer["pending"]["confirm"], true);
+    assert_eq!(answer["pending"]["target"], "吾輩は猫である。");
+}
+
+#[test]
+fn a_removed_attachment_comes_back_with_undo() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("g3k4v.txt");
+    std::fs::write(&source, "吾輩は猫である。").unwrap();
+    let mut client = Client::open(dir.path().join("p8wd4z")).unwrap();
+    let task = act(&mut client, json!({"act":"add_task","title":"q7xk2m"}))["id"].clone();
+    let schedule = make(&mut client, "schedule", None, json!({"name":"t4hz9w"}));
+    for (schedule, parent) in [(false, task), (true, json!(schedule))] {
+        let file = send(
+            &mut client,
+            json!({"action":"attach","id":parent,"path":source,"schedule":schedule}),
+        );
+        let out = dir.path().join(file["id"].as_str().unwrap());
+        let copy = json!({"op":"native","action":"copy_file","id":file["id"],"schedule":schedule,"path":out});
+        let gone = send(
+            &mut client,
+            json!({"action":"detach","parent":parent,"id":file["id"],"schedule":schedule}),
+        );
+        assert_eq!(
+            gone,
+            json!({"notice":"「g3k4v.txt」を削除しました。","undo":true})
+        );
+        assert!(client.call(&copy.to_string()).contains("error"));
+        assert_eq!(act(&mut client, json!({"act":"undo"}))["undone"], true);
+        send(&mut client, copy);
+        assert_eq!(std::fs::read(out).unwrap(), std::fs::read(&source).unwrap());
+    }
 }
 
 #[test]

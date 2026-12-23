@@ -137,6 +137,10 @@ fun ListPage(m: Mobile, window: Window, scope: String) {
                 }
             }
             if (window.picked.isNotEmpty()) item("bulk") { Box(Modifier.slice(false, false).padding(s(2))) { BulkBar(m, window, list) } }
+            val faults = list.strings("faults")
+            if (faults.isNotEmpty()) item("faults") {
+                Column(Modifier.fillMaxWidth().slice(false, false).padding(s(2)).testTag("list-faults")) { for (fault in faults) Txt(fault, color = C.danger) }
+            }
             if (rows.isEmpty()) item("empty") {
                 Column(Modifier.fillMaxWidth().slice(false, false).bottomLine().padding(vertical = s(8)), Arrangement.spacedBy(s(2)), Alignment.CenterHorizontally) {
                     Quiet(list.text("empty"), size = Size.SM)
@@ -411,7 +415,8 @@ private fun Marks(window: Window, row: JSONObject) {
     val labels = row.strings("labels")
     val percent = row.optInt("percent")
     val linked = row.optInt("linked")
-    if (home == null && labels.isEmpty() && percent == 0 && linked == 0) return
+    val columns = row.rows("columns")
+    if (home == null && labels.isEmpty() && percent == 0 && linked == 0 && columns.isEmpty()) return
     Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(s(1)), Alignment.CenterVertically) {
         if (home != null) Row(
             Modifier.widthIn(max = rem(16)).press("home:${row.text("id")}", corner = Round.md) { window.go(Place("list", home.text("id"))) }.padding(horizontal = s(1.5f)),
@@ -429,7 +434,7 @@ private fun Marks(window: Window, row: JSONObject) {
             Icon("link", size = rem(.75f), tint = C.mutedText)
             Quiet("同期 $linked", lines = 1)
         }
-        for (column in row.rows("columns")) Quiet("${column.text("name")} ${column.text("value")}", lines = 1)
+        for (column in columns) Quiet("${column.text("name")} ${column.text("value")}", lines = 1)
     }
 }
 

@@ -39,7 +39,7 @@ fun Mobile.automation(kind: String, workspace: String) {
 }
 
 fun Mobile.drop(kind: String, id: String, name: String) = act("drop", "kind" to kind, "id" to id) { done ->
-    if (done.text("notice").isEmpty()) say("「$name」を削除しました。") { act(edit("undo")) }
+    if (done.text("notice").isEmpty()) say("「$name」を削除しました。") { undo() }
 }
 
 @Composable

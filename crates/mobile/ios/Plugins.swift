@@ -307,7 +307,8 @@ struct PluginFields: View {
             ForEach(plugin.rows("fields"), id: \.selfID) { field in
                 VStack(alignment: .leading, spacing: s(1)) {
                     FieldLabel(field.text("name"))
-                    Reading(m, screen("prose", ["text": field.text("markdown")])) { shown in Prose(m, shown.rows("blocks")) }
+                    if !field.text("fault").isEmpty { Txt(field.text("fault"), color: C.danger) }
+                    else { Reading(m, screen("prose", ["text": field.text("markdown")])) { shown in Prose(m, shown.rows("blocks")) } }
                 }
             }
             if !plugin.rows("actions").isEmpty {

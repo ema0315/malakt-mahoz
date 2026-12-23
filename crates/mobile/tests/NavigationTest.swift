@@ -44,8 +44,8 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     var steps: [(String, @MainActor () async throws -> Void)] {
         [
-            ("profile", begin), ("tasks", fill), ("drafts", drafts), ("pages", pages), ("dock", dock), ("glass", glass), ("detail", detail), ("quote", quote), ("notices", notices),
-            ("artifacts", artifacts), ("terminal", terminal), ("browser", browser), ("clocks", clocks), ("chat", chat), ("checks", checks), ("incoming", incoming),
+            ("profile", begin), ("tasks", fill), ("drafts", drafts), ("pages", pages), ("dock", dock), ("glass", glass), ("detail", detail), ("quote", quote), ("undo", undo), ("notices", notices),
+            ("artifacts", artifacts), ("terminal", terminal), ("browser", browser), ("clocks", clocks), ("chat", chat), ("consent", consent), ("checks", checks), ("incoming", incoming),
             ("pcs", pcs), ("pc-bot", pcBot),
             ("settings", settings), ("look", look), ("fonts", fonts), ("access", access), ("sync", sync), ("calendar", calendar),
             ("calendars", calendars), ("keys", keys), ("tabs", tabs), ("dark", dark),
@@ -505,6 +505,36 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("detail-close")
     }
 
+    private func undo() async throws {
+        let bot = try await act("new_bot").selfID
+        try await act("rename_bot", ["id": bot, "text": "h6zm9r"])
+        try await m.load()
+        func kept() -> Bool { m.shell.rows("bots").contains { $0.selfID == bot } }
+        m.act("delete_bot", ["id": bot])
+        await wait("deleted bot") { !kept() && m.layers.notice?.undo != nil }
+        await tap("undo")
+        await wait("bot that came back") { kept() }
+        try await act("delete_bot", ["id": bot])
+        let note = FileManager.default.temporaryDirectory.appendingPathComponent("g3k4v.txt")
+        try second.write(to: note, atomically: true, encoding: .utf8)
+        let file = try await m.send(native("attach", ["id": late, "path": note.path, "schedule": false])).selfID
+        try await m.load()
+        m.window.task = late
+        await tap("file-delete:g3k4v.txt")
+        await wait("deleted file") { await sheet(late).rows("files").isEmpty }
+        await tap("undo")
+        await wait("file that came back") { await sheet(late).rows("files").map(\.selfID) == [file] }
+        let before = await sheet(late).obj("status").selfID
+        for again in [{ [m] in m.headerMenu(.zero) }, { [m] in m.shortcut("元に戻す") }] as [() -> Void] {
+            m.act("status", ["id": late, "status": "in_process"])
+            await wait("changed status") { await sheet(late).obj("status").selfID == "in_process" && m.layers.notice?.undo != nil }
+            again()
+            if !m.layers.stack.isEmpty { await tap("menu:元に戻す") }
+            await wait("status that came back") { await sheet(late).obj("status").selfID == before }
+        }
+        await tap("detail-close")
+    }
+
     private func notices() async throws {
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")
@@ -681,6 +711,42 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("answer to the routine", 120) { !talk.running && talk.id != kept && talk.history.last?.text("text") == first }
         check(talk.fault.isEmpty, "routine: \(talk.fault)")
         _ = try await m.send(native("program", ["command": "remove", "name": "f8te4v", "path": hash]))
+    }
+
+    private func consent() async throws {
+        let before = try m.connections.read(key)
+        let hash = try await program("echo", "w5nk8t")
+        try m.connections.choose(key, m.services(), Connection(localAgent + "w5nk8t/" + hash, "default"))
+        let own = m.base.text("mainBotId")
+        let other = try await act("new_bot").selfID
+        var made: [String] = []
+        for title in [first, second] { made.append(try await act("add_task", ["scope": "unfiled", "title": title]).selfID) }
+        try await m.load()
+        m.window.go(Place("bot", own))
+        await wait("bot page") { m.talk(own).form != nil }
+        let talk = m.talk(own)
+        func propose(_ tool: String, _ id: String) async {
+            await enter("message", line(["tool": tool, "args": ["id": id]]))
+            await tap("送信")
+            await wait("proposal", 120) { !talk.running }
+        }
+        func left(_ id: String) async -> Bool { (try? await m.read(screen("list", ["scope": "all"])).rows("rows").contains { $0.selfID == id }) == true }
+        await propose("delete_task", made[0])
+        check(await left(made[0]), "task kept until it is allowed")
+        await tap("このチャットでは常に許可")
+        await wait("task deleted after it was allowed") { let kept = await left(made[0]); return !talk.running && !kept }
+        await propose("delete_task", made[1])
+        await wait("task deleted without asking again") { await !left(made[1]) }
+        await propose("delete_ai_bot", other)
+        await seek("このチャットでは常に許可")
+        await capture("confirm")
+        check(m.shell.rows("bots").contains { $0.selfID == other }, "another kind is asked again")
+        await tap("拒否")
+        await wait("refused") { !talk.running && talk.pending == nil }
+        check(m.shell.rows("bots").contains { $0.selfID == other }, "bot kept after the refusal")
+        try await act("delete_bot", ["id": other])
+        _ = try await m.send(native("program", ["command": "remove", "name": "w5nk8t", "path": hash]))
+        try m.connections.choose(key, m.services(), before)
     }
 
     private func stage(_ what: String) async throws -> Record { try await m.send(linked("stage", ["do": what])) }
@@ -921,6 +987,14 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         try await put("settings", "", "TextZoom", "120")
         try await m.load()
         check(abs(Look.rem / size - 1.2) < 0.01, "text zoom")
+        for (button, size) in [("縮小", "110"), ("拡大", "125")] {
+            try await put("settings", "", "TextZoom", "115")
+            try await m.load()
+            m.settings("Theme")
+            await tap(button)
+            await wait("text zoom from between the steps") { (try? await setting("TextZoom").text("value")) == size }
+            await rest()
+        }
         try await put("settings", "", "TextZoom", "100")
         try await m.load()
     }
@@ -1280,8 +1354,9 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         check(await sheet(task).rows("plugins").first?.rows("actions").first?.selfID == command.selfID, "plugin of the task")
         check(try await m.send(native("console", ["line": "tools"])).text("output").contains("task-markdown__checklist"), "tool of the plugin")
         let rows = try await m.read(screen("list", ["scope": space])).rows("rows")
-        check(rows.first { $0.selfID == task }?.strings("columns").joined().contains("0/1") == true, "column of the plugin")
+        check(rows.first { $0.selfID == task }?.rows("columns").contains { $0.text("value").contains("0/1") } == true, "column of the plugin")
         _ = try await m.send(native("plugin", ["command": "disable", "values": own]))
+        try await broken()
         let hash = try await program("pipe", "r7a5s4")
         let piped = try await m.send(native("console", ["line": "tasks | grep 見当 | run r7a5s4 k92cvb"])).text("output")
         check(piped.hasPrefix("k92cvb") && piped.contains(third), "piped program")
@@ -1291,6 +1366,42 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         check(asked.first { $0.name == "text" }?.value == "m8hq+v5&6d", "text of the shortcut")
         let reply = asked.first { $0.name == "x-success" }?.value.flatMap { URL(string: $0 + "?result=p2x9n4") }
         check((try? reply.flatMap { shortcut.result($0) }?.get()) == "p2x9n4", "answer of the shortcut")
+    }
+
+    private func broken() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("q7xk2mvp")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let about = """
+        id = "q7xk2mvp"
+        name = "t4hz9w"
+        version = "1.0.0"
+        api = 1
+        description = "\(second)"
+        permissions = ["read"]
+        [[fields]]
+        id = "x9d3"
+        title = "k7vq2m"
+        [[columns]]
+        id = "p4yn"
+        title = "w8dk3r"
+        """
+        try about.write(to: folder.appendingPathComponent("plugin.toml"), atomically: true, encoding: .utf8)
+        try Data(base64Encoded: "AGFzbQEAAAABBQFgAAF/AwIBAAcSAgZjb2x1bW4AAAVmaWVsZAAACgUBAwAACw==")?.write(to: folder.appendingPathComponent("plugin.wasm"))
+        let kept = try await m.send(native("plugin", ["command": "install", "values": ["path": folder.path]]))
+        guard let made = kept.rows("packages").first(where: { $0.text("name") == "t4hz9w" })?.selfID else { throw Failure("broken plugin") }
+        _ = try await m.send(native("plugin", ["command": "enable", "values": ["id": made]]))
+        try await m.load()
+        m.window.go(Place("list", space))
+        await seek("task:" + task)
+        await capture("fault-list")
+        let list = try await m.read(screen("list", ["scope": space]))
+        check(list.strings("faults").first?.contains("w8dk3r") == true && !list.rows("rows").isEmpty, "list beside a broken plugin")
+        await tap("task:" + task)
+        await seek("detail-close")
+        check(await sheet(task).rows("plugins").first?.rows("fields").first?.text("fault").contains("t4hz9w") == true, "field of a broken plugin")
+        await tap("detail-close")
+        _ = try await m.send(native("plugin", ["command": "disable", "values": ["id": made]]))
+        try await m.load()
     }
 
     private func tickets() async throws {

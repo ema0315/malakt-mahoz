@@ -113,7 +113,7 @@ impl View {
             View::List(query) => {
                 let mut list = list::list(&Ctx::new(s)?, query)?;
                 if let Some(rows) = list["rows"].as_array_mut() {
-                    crate::plugins::columns(s, rows)?;
+                    list["faults"] = json!(crate::plugins::columns(s, rows)?);
                 }
                 list
             }

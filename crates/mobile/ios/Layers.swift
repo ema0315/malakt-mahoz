@@ -169,11 +169,15 @@ struct Choice {
         clock?.cancel()
         withAnimation(quint(0.16)) { notice = Notice(text: text, danger: danger, undo: undo) }
         UIAccessibility.post(notification: .announcement, argument: text)
-        let time: UInt64 = danger || undo != nil ? 6_000 : 2_600
+        let time: UInt64 = danger || undo != nil ? 60_000 : 10_000
         clock = Task { [weak self] in
             try? await Task.sleep(nanoseconds: time * 1_000_000)
             if !Task.isCancelled { self?.hush() }
         }
+    }
+
+    func settle() {
+        if notice?.undo != nil { hush() }
     }
 
     func hush() {

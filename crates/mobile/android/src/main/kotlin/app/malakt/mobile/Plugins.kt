@@ -285,7 +285,9 @@ fun PluginFields(m: Mobile, id: String, plugin: JSONObject) {
         for (field in plugin.rows("fields")) key(field.text("id")) {
             Stack(Modifier.fillMaxWidth(), s(1)) {
                 FieldLabel(field.text("name"))
-                view(m, screen("prose", "text" to field.text("markdown")))?.let { Prose(m, it.rows("blocks"), Modifier.fillMaxWidth()) }
+                val fault = field.text("fault")
+                if (fault.isNotEmpty()) Txt(fault, Modifier.testTag("field-fault"), color = C.danger)
+                else view(m, screen("prose", "text" to field.text("markdown")))?.let { Prose(m, it.rows("blocks"), Modifier.fillMaxWidth()) }
             }
         }
         if (plugin.rows("actions").isNotEmpty()) Wrap {

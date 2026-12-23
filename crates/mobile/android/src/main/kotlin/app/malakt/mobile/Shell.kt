@@ -158,6 +158,7 @@ private fun HeaderBar(m: Mobile) {
 
 fun Mobile.headerMenu(at: Rect) = layers.menu(at, listOfNotNull(
     if (lockEnabled) Choice("ロックする", "lock") { lock() } else null,
+    Choice("元に戻す", "undo-2") { undo() },
     Choice("新しいウィンドウ", "app-window") { pickPane() },
     Choice("設定", "settings") { settings() },
     Choice("キー操作", "keyboard") { keys() },

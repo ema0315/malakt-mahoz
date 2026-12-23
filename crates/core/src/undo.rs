@@ -129,7 +129,7 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn undo_skip(&mut self) -> Result<()> {
+    pub fn undo_skip(&mut self) -> Result<()> {
         if let Some(step) = self.undo_tail()? {
             self.undo_forget(&[step])?;
             self.history.marked = step.last;
