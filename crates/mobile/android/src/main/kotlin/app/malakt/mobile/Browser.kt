@@ -37,6 +37,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.webkit.ScriptHandler
+import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.net.URL
@@ -119,8 +120,7 @@ class Browsing(app: Context) {
         settings.displayZoomControls = false
         if (HEARS) WebViewCompat.addWebMessageListener(this, "ipc", setOf("*")) { _, message, from, top, _ ->
             val site = webURL(from.toString())?.host?.lowercase()
-            val said = message.data
-            if (top && site != null && said != null) heard(site, said)
+            if (top && site != null && message.type == WebMessageCompat.TYPE_STRING) message.data?.let { heard(site, it) }
         }
         webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
