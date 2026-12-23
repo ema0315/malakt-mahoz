@@ -15,7 +15,7 @@ pub enum Grain {
 }
 
 impl Grain {
-    pub const ALL: [Grain; 3] = [Grain::Half, Grain::Quarter, Grain::Sixth];
+    const ALL: [Grain; 3] = [Grain::Half, Grain::Quarter, Grain::Sixth];
 
     pub fn split(self) -> (usize, usize) {
         match self {
@@ -27,9 +27,9 @@ impl Grain {
 
     pub fn label(self) -> &'static str {
         match self {
-            Grain::Half => "1 文字に 1x2",
-            Grain::Quarter => "1 文字に 2x2",
-            Grain::Sixth => "1 文字に 2x3",
+            Grain::Half => "粗い",
+            Grain::Quarter => "ふつう",
+            Grain::Sixth => "細かい",
         }
     }
 
@@ -242,53 +242,6 @@ impl Album {
         self.0
             .get(&(bot.icon_name().to_owned(), tint(bot)))?
             .as_ref()
-    }
-}
-
-pub fn compare(store: &Store, names: &[String]) {
-    let ground = Color::Rgb(0x1b, 0x1a, 0x1d);
-    let tall = crate::wire::cell_tall();
-    let sizes = [(4, 2), (6, 3), (8, 4), (12, 6)];
-    let show = |line: &Line| {
-        for span in &line.spans {
-            if let (Some(Color::Rgb(r, g, b)), Some(Color::Rgb(x, y, z))) =
-                (span.style.fg, span.style.bg)
-            {
-                print!("\x1b[38;2;{r};{g};{b};48;2;{x};{y};{z}m{}", span.content);
-            }
-        }
-        print!("\x1b[0m");
-    };
-    for (cols, rows) in sizes {
-        let wide = names.len() * (cols + 2);
-        for grain in Grain::ALL {
-            let head = format!("{cols}x{rows}  {}", grain.label());
-            let used = Line::raw(head.as_str()).width();
-            print!(" {head}{}", " ".repeat((wide + 4).saturating_sub(used)));
-        }
-        println!();
-        let drawn = Grain::ALL.map(|grain| {
-            names
-                .iter()
-                .filter_map(|name| {
-                    let (name, tint) = name.split_once(':').unwrap_or((name, ""));
-                    let tint = palette::tint(tint).unwrap_or("#efc25c");
-                    Some(Picture::of(store, name, tint)?.lines(cols, rows, grain, ground, tall))
-                })
-                .collect::<Vec<_>>()
-        });
-        for row in 0..rows {
-            for pictures in &drawn {
-                print!(" ");
-                for lines in pictures {
-                    show(&lines[row]);
-                    print!("  ");
-                }
-                print!("    ");
-            }
-            println!();
-        }
-        println!();
     }
 }
 

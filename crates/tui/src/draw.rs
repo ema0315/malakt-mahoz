@@ -1,5 +1,5 @@
 use malakt_core::bots::AiBot;
-use malakt_core::panes::PaneId;
+use malakt_core::panes::{Action, PaneId};
 use malakt_core::view::{self, DueFormat, DueTone, Priority};
 use malakt_core::{Status, Task};
 use malakt_term::{style, BACKGROUND};
@@ -128,9 +128,9 @@ fn tint(bot: &AiBot) -> Color {
     dots::tint(bot).parse().unwrap_or(GOLD)
 }
 
-fn portrait(app: &App, frame: &mut Frame, area: Rect, bot: &AiBot, ground: Color) -> bool {
+fn portrait(app: &App, frame: &mut Frame, area: Rect, bot: &AiBot, ground: Color) {
     let (Some(grain), Some(picture)) = (app.grain, app.album.get(bot)) else {
-        return false;
+        return;
     };
     let lines = picture.lines(
         area.width as usize,
@@ -140,7 +140,6 @@ fn portrait(app: &App, frame: &mut Frame, area: Rect, bot: &AiBot, ground: Color
         app.tall,
     );
     frame.render_widget(Paragraph::new(lines), area);
-    true
 }
 
 fn word(chat: Option<&Chat>) -> &'static str {
@@ -169,7 +168,7 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
         .border_type(BorderType::Rounded)
         .border_style(ink(LINE))
         .style(Style::new().bg(SIDE))
-        .title(Line::styled(" MALAKT MAHOZ ", ink(INK)));
+        .title(Line::styled(" Malakt Mahoz ", ink(INK)));
     let inner = block.inner(area).inner(Margin::new(1, 0));
     frame.render_widget(block, area);
     let focused = app.panes.get(&app.layout.focus());
@@ -195,12 +194,12 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
         ));
     };
     rows.push((
-        "≡ すべてのタスク".into(),
+        "すべてのタスク".into(),
         String::new(),
         Some(Go::Tasks(Place::All)),
     ));
     rows.push((
-        "□ 未所属".into(),
+        "未所属".into(),
         String::new(),
         Some(Go::Tasks(Place::Unfiled)),
     ));
@@ -208,10 +207,10 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
     let mut tree = Vec::new();
     branch(app, None, 0, &mut tree);
     for (depth, id, name) in tree {
-        let name = cut(&name, width.saturating_sub(depth * 2 + 6));
+        let name = cut(&name, width.saturating_sub(depth * 2 + 4));
         let count = app.counts.get(&id).copied().unwrap_or(0);
         rows.push((
-            format!("{}▸ {name}", "  ".repeat(depth)).into(),
+            format!("{}{name}", "  ".repeat(depth)).into(),
             if count > 0 {
                 count.to_string()
             } else {
@@ -245,7 +244,7 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
             .values()
             .any(|p| matches!(p, Pane::Shell(held) if held == id));
         rows.push((
-            format!("$ {} {id}", tab.name).into(),
+            format!("{} {id}", tab.name).into(),
             if seen { String::new() } else { "裏".into() },
             Some(Go::Shell(*id)),
         ));
@@ -263,7 +262,7 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
         .take(last.saturating_sub(1) as usize)
         .enumerate()
         .map(|(y, row)| (y as u16, row))
-        .chain([(last, ("* 設定".into(), String::new(), Some(Go::Settings)))])
+        .chain([(last, ("設定".into(), String::new(), Some(Go::Settings)))])
         .map(|(y, (line, note, go))| {
             let area = row(inner, y);
             let on = go.as_ref().is_some_and(&shown);
@@ -469,6 +468,9 @@ fn status_mark(status: Status) -> Span<'static> {
 }
 
 fn due(task: &Task) -> Span<'static> {
+    if task.due.is_none() {
+        return Span::raw("");
+    }
     let (text, tone) = view::due_look(task, &view::now(), DueFormat::default());
     let color = match tone {
         DueTone::Normal => INK,
@@ -495,7 +497,6 @@ fn tasks(app: &App, frame: &mut Frame, area: Rect, list: &TaskList, on: bool) {
         tab("未完了", !list.closed),
         Span::raw("  "),
         tab("完了", list.closed),
-        Span::styled(format!("  {} 件", list.tasks.len()), ink(MUTED)),
     ];
     if !list.query.is_empty() {
         line.push(Span::styled(format!("  検索: {}", list.query), ink(GOLD)));
@@ -520,7 +521,7 @@ fn tasks(app: &App, frame: &mut Frame, area: Rect, list: &TaskList, on: bool) {
         }
     }
     if list.tasks.is_empty() {
-        put(frame, row(body, 1), Line::styled("a で追加", ink(MUTED)));
+        put(frame, row(body, 1), Line::styled("タスクなし", ink(MUTED)));
     }
     let roomy = body.width >= 60;
     let due_width = list.tasks.iter().map(|t| due(t).width()).max().unwrap_or(0);
@@ -691,7 +692,7 @@ fn said(item: &Value, width: usize) -> Vec<Line<'static>> {
                 "agent" | "agents" | "talk" => "エージェント",
                 "thread" => "スレッド",
                 "choices" => "選択肢",
-                _ => "",
+                _ => return vec![Line::styled(cut(text, width), ink(MUTED))],
             };
             vec![Line::styled(
                 format!("[{kind}] {}", cut(text, width)),
@@ -732,9 +733,6 @@ fn talk(
                 6,
             );
             portrait(app, frame, face.intersection(body), bot, CARD);
-            let name = row(body, 8);
-            let text = Line::raw(bot.name.clone()).alignment(Alignment::Center);
-            put(frame, name, text);
         } else {
             let face = Rect::new(body.x, body.y, 6, 3);
             portrait(app, frame, face.intersection(body), bot, CARD);
@@ -743,16 +741,11 @@ fn talk(
                 width: body.width.saturating_sub(8),
                 ..body
             };
-            put(frame, row(beside, 0), Line::raw(bot.name.clone()));
-            let state = if word(Some(chat)).is_empty() {
-                Line::styled(provider_of(app), ink(MUTED))
-            } else {
-                Line::from(vec![
-                    mark(app, Some(chat)),
-                    Span::styled(format!(" {}", word(Some(chat))), ink(MUTED)),
-                ])
-            };
-            put(frame, row(beside, 1), state);
+            put(
+                frame,
+                row(beside, 1),
+                Line::styled(provider_of(app), ink(MUTED)),
+            );
             body.y += 4;
             body.height -= 4;
         }
@@ -894,7 +887,7 @@ fn foot(app: &App, frame: &mut Frame, area: Rect) {
             ("z", "拡大"),
             ("x", "閉じる"),
             ("r", "リサイズ"),
-            ("q", "裏に回して閉じる"),
+            ("q", "画面を閉じる"),
             ("?", "一覧"),
         ]
     } else if app.resizing {
@@ -916,7 +909,7 @@ fn foot(app: &App, frame: &mut Frame, area: Rect) {
                 ("s", "進行中"),
                 ("Enter", "詳細"),
                 ("/", "検索"),
-                ("Tab", "未完了 / 完了"),
+                ("Tab", "未完了・完了"),
             ],
             Some(Pane::Bot { .. }) => &[
                 ("Enter", "送信"),
@@ -943,9 +936,16 @@ fn foot(app: &App, frame: &mut Frame, area: Rect) {
 
 fn help(app: &App, frame: &mut Frame, whole: Rect) {
     let mut keys = app.keys.help();
+    keys.retain(|(key, _)| {
+        let action = app.keys.action(key, false);
+        !matches!(action, Some(Action::Presets | Action::PopOut))
+    });
+    for (_, about) in &mut keys {
+        *about = about.split('（').next().unwrap_or(about);
+    }
     keys.push(("Space".into(), "中身を変える"));
     keys.push(("s".into(), "左のメニュー"));
-    keys.push(("q".into(), "裏に回して閉じる"));
+    keys.push(("q".into(), "画面を閉じる"));
     let (w, h) = (
         64.min(whole.width),
         (keys.len() as u16 + 2).min(whole.height),
@@ -965,13 +965,57 @@ fn help(app: &App, frame: &mut Frame, whole: Rect) {
         .border_type(BorderType::Rounded)
         .border_style(ink(GOLD))
         .style(Style::new().bg(CARD).fg(INK))
-        .title(format!(" キー（{}） ", app.keys.label()));
+        .title(" キー ");
     frame.render_widget(Paragraph::new(lines).block(block), area);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn help_lists_only_the_keys_that_work_here() {
+        let dir = tempfile::tempdir().unwrap();
+        let (out, _inbox) = std::sync::mpsc::channel();
+        let mut app = App::new(&dir.path().join("q7.sqlite3"), out).unwrap();
+        app.help = true;
+        let text = shown(&mut app);
+        assert!(text.contains("右に分割") && text.contains("画面を閉じる"));
+        assert!(!text.contains("プリセット") && !text.contains("別ウィンドウ"));
+    }
+
+    fn shown(app: &mut App) -> String {
+        let backend = ratatui::backend::TestBackend::new(100, 40);
+        let mut screen = ratatui::Terminal::new(backend).unwrap();
+        screen.draw(|frame| all(app, frame)).unwrap();
+        let cells = screen.backend().buffer().content();
+        let text: String = cells.iter().map(|c| c.symbol()).collect();
+        text.replace(' ', "")
+    }
+
+    #[test]
+    fn a_bot_pane_says_its_name_and_state_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let (out, _inbox) = std::sync::mpsc::channel();
+        let mut app = App::new(&dir.path().join("q7.sqlite3"), out).unwrap();
+        app.bots[0].name = "v8rk3t".into();
+        let mut chat = Chat::new("c4", &app.bots[0].id);
+        chat.push("items", serde_json::json!({"k": "user", "t": "k3"}));
+        chat.state = State::Thinking;
+        app.chats.insert("c4".into(), chat);
+        app.panes.insert(
+            0,
+            Pane::Bot {
+                chat: "c4".into(),
+                editor: Editor::default(),
+                back: 0,
+            },
+        );
+        app.sidebar = false;
+        let text = shown(&mut app);
+        assert_eq!(text.matches("v8rk3t").count(), 1);
+        assert_eq!(text.matches("考え中").count(), 1);
+    }
 
     #[test]
     fn links_into_the_app_show_only_their_names() {

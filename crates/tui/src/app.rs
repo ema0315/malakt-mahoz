@@ -87,6 +87,15 @@ pub enum Pane {
     },
 }
 
+impl Pane {
+    fn pick() -> Self {
+        Self::Pick {
+            query: Editor::default(),
+            at: 0,
+        }
+    }
+}
+
 pub struct Tab {
     pub terminal: Terminal,
     pub name: String,
@@ -135,7 +144,7 @@ pub struct App {
 }
 
 impl App {
-    fn new(db: &Path, out: Sender<Msg>) -> malakt_core::Result<Self> {
+    pub fn new(db: &Path, out: Sender<Msg>) -> malakt_core::Result<Self> {
         let mut store = Store::open(db)?;
         store.ensure_self()?;
         let keys = Keys::from_code(&store.setting("panes.keys")?.unwrap_or_default());
@@ -353,18 +362,14 @@ impl App {
 
     fn act(&mut self, action: Action) {
         let focus = self.layout.focus();
-        let pick = || Pane::Pick {
-            query: Editor::default(),
-            at: 0,
-        };
         match action {
             Action::Split(dir) => {
                 let id = self.layout.split(dir);
-                self.panes.insert(id, pick());
+                self.panes.insert(id, Pane::pick());
             }
             Action::Tab => {
                 let id = self.layout.add_tab();
-                self.panes.insert(id, pick());
+                self.panes.insert(id, Pane::pick());
             }
             Action::Duplicate => {
                 let go = match self.panes.get(&focus) {
@@ -377,7 +382,7 @@ impl App {
                     _ => None,
                 };
                 let id = self.layout.split(Dir::Right);
-                self.panes.insert(id, pick());
+                self.panes.insert(id, Pane::pick());
                 if let Some(go) = go {
                     self.go(go);
                 }
@@ -386,7 +391,7 @@ impl App {
                 if self.layout.close(focus) {
                     self.panes.remove(&focus);
                 } else {
-                    self.panes.insert(focus, pick());
+                    self.panes.insert(focus, Pane::pick());
                 }
             }
             Action::Focus(dir) => self.layout.focus_dir(dir),
@@ -502,11 +507,7 @@ impl App {
                 KeyCode::Char('q') => return false,
                 KeyCode::Char('s') => self.sidebar = !self.sidebar,
                 KeyCode::Char(' ') => {
-                    let pick = Pane::Pick {
-                        query: Editor::default(),
-                        at: 0,
-                    };
-                    self.panes.insert(self.layout.focus(), pick);
+                    self.panes.insert(self.layout.focus(), Pane::pick());
                 }
                 KeyCode::Char('b') if ctrl => self.inside(key),
                 code => {
