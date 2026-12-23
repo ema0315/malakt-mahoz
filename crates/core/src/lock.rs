@@ -14,6 +14,27 @@ pub fn mark_closed(store: &mut Store) -> Result<()> {
     store.set_setting(OPEN_KEY, None)
 }
 
+const HANDED_KEY: &str = "lock.handed_at";
+const HANDED_FOR: i64 = 60;
+
+pub fn hand_over(store: &mut Store, now: i64) -> Result<()> {
+    if is_enabled(store)? {
+        store.set_setting(HANDED_KEY, Some(&now.to_string()))?;
+        mark_open(store, now)?;
+    }
+    Ok(())
+}
+
+pub fn take_over(store: &mut Store, now: i64) -> Result<bool> {
+    let Some(at) = store.setting(HANDED_KEY)? else {
+        return Ok(false);
+    };
+    store.set_setting(HANDED_KEY, None)?;
+    Ok(at
+        .parse::<i64>()
+        .is_ok_and(|at| (now - at).abs() <= HANDED_FOR))
+}
+
 const CLOSED_KEY: &str = "lock.closed_at";
 const USED_KEY: &str = "lock.used_at";
 pub const MARK_EVERY: i64 = 60;
@@ -337,6 +358,20 @@ mod tests {
         set_phone_auto_after(&mut s, None).unwrap();
         assert_eq!(phone_auto_after(&s).unwrap(), None);
         assert_eq!(auto_after(&s).unwrap(), None);
+    }
+
+    #[test]
+    fn an_unlock_handed_to_another_profile_is_taken_once() {
+        let mut s = Store::open_in_memory().unwrap();
+        hand_over(&mut s, 1_000).unwrap();
+        assert!(!take_over(&mut s, 1_000).unwrap());
+        enable(&mut s).unwrap();
+        hand_over(&mut s, 1_000).unwrap();
+        assert!(allows_outside(&s, 1_000).unwrap());
+        assert!(take_over(&mut s, 1_010).unwrap());
+        assert!(!take_over(&mut s, 1_010).unwrap());
+        hand_over(&mut s, 1_000).unwrap();
+        assert!(!take_over(&mut s, 1_001 + HANDED_FOR).unwrap());
     }
 
     #[test]

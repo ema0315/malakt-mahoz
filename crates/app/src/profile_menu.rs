@@ -95,7 +95,8 @@ impl MainView {
             cx.defer(crate::sync_window::open_anywhere);
             Ok(())
         } else {
-            profiles::ask_sync(&profiles, id)
+            self.hand_unlock(&profiles, id, cx)
+                .and_then(|()| profiles::ask_sync(&profiles, id))
         };
         match asked {
             Ok(()) => {
@@ -176,6 +177,13 @@ impl MainView {
         cx.notify();
     }
 
+    fn hand_unlock(&self, profiles: &Profiles, id: &str, cx: &App) -> Result<(), String> {
+        if !self.lock_enabled(cx) || !self.unlocked(cx) {
+            return Ok(());
+        }
+        profiles::hand_unlock(&profiles.base, id)
+    }
+
     pub fn open_profile(&mut self, id: &str, cx: &mut Context<Self>) {
         let profiles = Self::profiles(cx);
         if id == profiles.current {
@@ -183,7 +191,10 @@ impl MainView {
             cx.notify();
             return;
         }
-        match (profiles.launch)(&profiles.base, id) {
+        let launched = self
+            .hand_unlock(&profiles, id, cx)
+            .and_then(|()| (profiles.launch)(&profiles.base, id));
+        match launched {
             Ok(()) => {
                 self.profile_menu = None;
                 cx.notify();

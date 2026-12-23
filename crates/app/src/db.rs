@@ -253,8 +253,12 @@ impl Db {
             return None;
         }
         let turned = self.gate.turned(&self.store, self.unlocked, now).ok()?;
-        if turned == Some(false) {
-            self.marked = Some(false);
+        match turned {
+            Some(false) => self.marked = Some(false),
+            Some(true) => {
+                lock::take_over(&mut self.store, now).ok()?;
+            }
+            None => {}
         }
         if self.unlocked && lock::auto_after(&self.store).ok().flatten().is_some() {
             if let Ok(last) = self.gate.share_use(&mut self.store, self.last_input) {
@@ -351,8 +355,9 @@ pub fn mark_read(
 
 pub fn init(mut store: Store, cx: &mut App) {
     let _ = store.ensure_self();
-    let unlocked = !lock::is_enabled(&store).unwrap_or(false);
     let remote = crate::ipc::is_child(cx);
+    let unlocked = !lock::is_enabled(&store).unwrap_or(false)
+        || !remote && lock::take_over(&mut store, unix_now()).unwrap_or(false);
     let db = cx.new(|_| {
         let mut db = Db::new(store, unlocked);
         db.remote = remote;
