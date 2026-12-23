@@ -139,14 +139,19 @@ impl Remote {
             return;
         }
         let mut args = ask["args"].clone();
+        let shell = ask["shell"].as_str().filter(|id| !id.is_empty());
+        let shell = shell.map(str::to_owned);
         match ask["name"].as_str() {
             Some(malakt_ai::tools::RUN_SHELL) => {
                 self.jobs.all.insert(key.clone(), Job::default());
                 self.wait(&key, line, ask);
-                self.run_shell(key, &args, cx);
+                self.run_shell(key, &args, shell.as_deref(), cx);
             }
             Some(bot::TOOL) => {
                 let tag = self.launch;
+                if args["action"] == "open" && args["shell"].is_null() {
+                    args["shell"] = json!(shell);
+                }
                 if let Some(asked) = args["id"].as_u64().filter(|_| bot::uses_tab(&args)) {
                     let id = asked ^ tag;
                     if id > u64::from(u32::MAX) {
@@ -213,12 +218,18 @@ impl Remote {
         }
     }
 
-    fn run_shell(&mut self, key: (String, String), args: &Value, cx: &mut Context<Self>) {
+    fn run_shell(
+        &mut self,
+        key: (String, String),
+        args: &Value,
+        shell: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(command) = args["command"].as_str().filter(|c| !c.trim().is_empty()) else {
             self.finish(&key, Err("command が必要です".into()));
             return;
         };
-        let shell = crate::term::ai_shell(cx);
+        let shell = crate::term::profile_shell(shell, cx);
         let wanted = args["dir"].as_str().map(str::trim).unwrap_or_default();
         let inside = Some(wanted)
             .filter(|dir| shell.is_wsl() && dir.starts_with(['/', '~']))

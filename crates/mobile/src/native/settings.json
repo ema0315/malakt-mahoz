@@ -95,7 +95,7 @@
       {"id": "AiCustom", "name": "名前と接続先", "look": "custom", "words": "AI サービス 接続先 ベース URL OpenAI 互換 ACP エージェント コマンド 追加 削除"},
       {"id": "AiServer", "name": "サーバー", "look": "server", "words": "AI ローカル Ollama LM Studio llama.cpp vLLM LocalAI Jan URL ポート localhost"},
       {"id": "AiChatGpt", "name": "ChatGPT アカウント", "look": "plan", "words": "AI ChatGPT OpenAI サインイン ログイン プラン SSO"},
-      {"id": "AiUsageShell", "name": "使用量のシェル", "look": "text", "words": "AI ChatGPT codex 使用量 ターミナル シェル WSL", "note": "使用量を読む codex を動かすシェル"},
+      {"id": "AiUsageShell", "name": "使用量のシェル", "look": "text", "phoneHidden": true, "words": "AI ChatGPT codex 使用量 ターミナル シェル WSL", "note": "使用量を読む codex を動かすシェル"},
       {"id": "AiKey", "name": "API キー", "look": "key", "words": "AI キー 鍵"},
       {"id": "AiModel", "name": "モデル", "look": "model"},
       {"id": "AiEffort", "name": "考える深さ", "look": "effort", "words": "AI 考える"},
@@ -108,7 +108,7 @@
       {"id": "AiTrack", "name": "コメントから進捗を更新する", "look": "switch", "note": "タスクにコメントを書くと、AI が進捗・状態・期限を更新する"},
       {"id": "AiBrowserLinks", "name": "リンクのブラウザ取得", "look": "switch", "words": "AI GitHub Slack gh slack-cli CLI リンク ブラウザ ログイン 取得", "note": "gh・Slack CLI で読めない GitHub と Slack のリンクを、アプリ内ブラウザのログインで読む"},
       {"id": "AiSlackBrowser", "name": "Slack をブラウザで読む", "look": "switch", "words": "AI Slack slack-cli CLI リンク ブラウザ ログイン 取得 Web", "note": "Slack のリンクを、Slack CLI を使わずにアプリ内ブラウザのログインで読む"},
-      {"id": "AiShell", "name": "AI のタブのシェル", "look": "text", "words": "ターミナル シェル", "note": "AI のコマンドを動かすシェル"}
+      {"id": "AiShell", "name": "AI のタブのシェル", "look": "shell", "words": "ターミナル シェル PC パソコン リモート", "note": "AI のコマンドを動かすシェル", "phone": "シェル"}
     ]},
     {"id": "AiRules", "name": "ルール", "icon": "scroll-text", "rows": [
       {"id": "AiRules", "name": "ルール", "look": "rule", "words": "AI ルール 指示 前提 プロンプト ワークスペース", "note": "AI がいつも従う指示"}

@@ -65,6 +65,7 @@ private let earlierKeys: [String: String] = [
     @Published var answers: [Answer] = []
     @Published var lists: [String: Listed] = [:]
     @Published var unsaved: [String: Connection] = [:]
+    @Published var minds: [String: Mindset] = [:]
     @Published var wanted: String { didSet { prefs.set(wanted, forKey: "service.\(profile)") } }
 
     @Published private(set) var windows = [Window()]
@@ -651,6 +652,7 @@ private let earlierKeys: [String: String] = [
         arranging = [:]
         answers = []
         unsaved = [:]
+        minds = [:]
         wanted = prefs.string(forKey: "service.\(key)") ?? ""
         layers.clear()
         restoreWindows()

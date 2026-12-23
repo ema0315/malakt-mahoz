@@ -412,7 +412,10 @@ fn at_home(path: &Path, input: &str) -> Result<Value> {
 fn own_pages(mut said: Value) -> Value {
     let kept = |page: &Value, section: &Value| {
         let shown = [&page["id"], &section["id"]].map(|id| id.as_str().unwrap_or_default());
-        matches!(shown, ["Appearance" | "Keys", _] | ["Security", "Lock"])
+        matches!(
+            shown,
+            ["Appearance" | "Keys", _] | ["Security", "Lock"] | ["Ai", "AiModel"]
+        )
     };
     if let Some(pages) = said["pages"].as_array_mut() {
         for page in pages.iter_mut() {
@@ -485,6 +488,7 @@ fn pass(path: &Path, far: Far, mut ask: Value, input: &str) -> Result<Value> {
             }
         }
         "ask" => return say(path, far, &ask),
+        "mind" => return mind(path, far, ask),
         "stop" => return tell(&far, json!({"do": "stop_chat", "chat": ask["id"]})),
         _ => {}
     }
@@ -538,6 +542,18 @@ fn command(far: Far, ask: &Value) -> Result<Value> {
         }
         _ => bail!(NOT_HERE),
     }
+}
+
+fn mind(path: &Path, far: Far, mut ask: Value) -> Result<Value> {
+    let far = follow(path, far)?;
+    let live = live(&far).context(AWAY)?;
+    ensure!(live.link().open(), AWAY);
+    let chooses = ["service", "model", "effort"]
+        .iter()
+        .any(|key| ask[*key].is_string());
+    ensure!(!chooses || far.edit, VIEW_ONLY);
+    ask["do"] = json!("mind");
+    live.long(ask, LONG)
 }
 
 fn tell(far: &Far, ask: Value) -> Result<Value> {

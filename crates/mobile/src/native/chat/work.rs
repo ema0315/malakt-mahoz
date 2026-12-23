@@ -1,5 +1,5 @@
 use crate::pc;
-use anyhow::{ensure, Context, Result};
+use anyhow::{ensure, Result};
 use malakt_ai::tools::{RUN_SHELL, TERMINAL};
 use malakt_core::{bots::AiBot, lock, now_ms, view, Store};
 use serde::Deserialize;
@@ -105,6 +105,7 @@ pub(super) fn steps_run(chat: &str) -> bool {
 pub(super) struct Runner {
     turn: super::Turn,
     pc: pc::Pc,
+    shell: String,
     secret: String,
     bot: (String, String),
     auto: bool,
@@ -138,6 +139,7 @@ impl Runner {
         Ok(Some(Self {
             turn: turn.clone(),
             pc,
+            shell: text("pcShell").to_owned(),
             secret: secret.to_owned(),
             bot: (bot.id.clone(), bot.name.clone()),
             auto: s.setting("ai.auto_run")?.as_deref() == Some("1"),
@@ -247,6 +249,7 @@ impl Runner {
                 self.claim(s)?;
                 let caller = pc::Caller {
                     pc: &self.pc,
+                    shell: &self.shell,
                     secret: &self.secret,
                     bot: &self.bot.0,
                     name: &self.bot.1,
@@ -400,35 +403,56 @@ pub(super) fn make_room(messages: &mut [Value]) {
     }
 }
 
-pub(super) fn choice(s: &Store, bot: &str) -> Result<(Vec<Value>, String)> {
-    let pcs = pc::saved(s)?;
-    let kept = s.setting(&slot(bot))?;
-    let chosen = match kept {
-        Some(id) => pcs.iter().find(|pc| pc.id == id),
-        None => pcs.first(),
-    };
-    let chosen = chosen.map(|pc| pc.id.clone()).unwrap_or_default();
-    let rows = pcs.iter().map(|pc| json!({"id": pc.id, "name": pc.name}));
-    Ok((rows.collect(), chosen))
-}
-
+pub(crate) const SHELL: &str = "mobile.pc.shell";
 const OFF: &str = "off";
 
-fn slot(bot: &str) -> String {
-    format!("mobile.pc.bot.{bot}")
+#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub(crate) struct Shell {
+    pub pc: String,
+    pub shell: String,
+    pub name: String,
 }
 
-pub(crate) fn choose(s: &mut Store, bot: &str, id: &str) -> Result<()> {
-    let known = id.is_empty() || pc::saved(s)?.iter().any(|pc| pc.id == id);
-    known
-        .then_some(())
-        .context("この PC は登録されていません")?;
-    let id = if id.is_empty() { OFF } else { id };
-    lock::write_while_unlocked(s, |s| {
-        s.ai_bot(bot)?;
-        s.set_setting(&slot(bot), Some(id))
-    })?;
-    Ok(())
+fn picked(s: &Store, pcs: &[pc::Pc]) -> Result<Option<Shell>> {
+    let kept = s.setting(SHELL)?.unwrap_or_default();
+    if kept == OFF {
+        return Ok(Some(Shell::default()));
+    }
+    let kept: Option<Shell> = serde_json::from_str(&kept).ok();
+    Ok(kept.filter(|kept| pcs.iter().any(|pc| pc.id == kept.pc)))
+}
+
+pub(crate) fn choice(s: &Store) -> Result<Shell> {
+    let pcs = pc::saved(s)?;
+    if let Some(picked) = picked(s, &pcs)? {
+        return Ok(picked);
+    }
+    let usual = pcs.iter().max_by_key(|pc| (pc::reached(&pc.id), pc.added));
+    Ok(Shell {
+        pc: usual.map(|pc| pc.id.clone()).unwrap_or_default(),
+        ..Shell::default()
+    })
+}
+
+pub(crate) fn chosen(s: &Store) -> Result<Option<Value>> {
+    let pcs = pc::saved(s)?;
+    if pcs.is_empty() {
+        return Ok(None);
+    }
+    let picked = picked(s, &pcs)?;
+    let text = match &picked {
+        None => "自動".to_owned(),
+        Some(shell) => match pcs.iter().find(|pc| pc.id == shell.pc) {
+            None => "使わない".to_owned(),
+            Some(pc) if shell.name.is_empty() => pc.name.clone(),
+            Some(pc) => format!("{} · {}", pc.name, shell.name),
+        },
+    };
+    let (pc, shell) = picked.map_or((Value::Null, Value::Null), |on| {
+        (json!(on.pc), json!(on.shell))
+    });
+    Ok(Some(json!({"text": text, "pc": pc, "shell": shell})))
 }
 
 #[cfg(test)]
@@ -526,7 +550,7 @@ mod tests {
     fn a_bot_runs_commands_on_the_pc_one_after_another_once_they_are_allowed() {
         let mut room = room();
         let original = chat::open(&room.s, &room.bot, None, None, None).unwrap();
-        assert_eq!(original["values"]["pc"], original["pcs"][0]["id"]);
+        assert_eq!(original["values"]["pc"], room.far.id.as_str());
         let id = original["id"].as_str().unwrap().to_owned();
         let user = std::thread::spawn({
             let id = id.clone();
@@ -673,14 +697,13 @@ mod tests {
     fn a_command_always_allowed_on_one_pc_is_asked_on_another() {
         let mut room = room();
         let other = Far::start("n5c8vr");
-        let both = json!([room.far.row(), other.row()]).to_string();
-        room.s.set_setting("mobile.pcs", Some(&both)).unwrap();
         let mut original = chat::open(&room.s, &room.bot, None, None, None).unwrap();
         let id = original["id"].as_str().unwrap().to_owned();
-        for far in [&room.far.id.clone(), &other.id] {
-            choose(&mut room.s, &room.bot, far).unwrap();
+        for far in [&room.far, &other].map(|far| far.row()) {
+            let only = json!([far]).to_string();
+            room.s.set_setting("mobile.pcs", Some(&only)).unwrap();
             original = chat::open(&room.s, &room.bot, Some(id.clone()), None, None).unwrap();
-            assert_eq!(original["values"]["pc"], far.as_str());
+            assert_eq!(original["values"]["pc"], far["id"]);
             let user = std::thread::spawn({
                 let id = id.clone();
                 move || answers(&id, &[Answer::Always])
@@ -867,38 +890,53 @@ mod tests {
     }
 
     #[test]
-    fn a_bot_whose_pc_was_removed_has_none_until_one_is_chosen() {
+    fn a_bot_uses_the_pc_that_is_reached_and_else_the_one_added_last() {
         let mut room = room();
+        let pc = |s: &Store| choice(s).unwrap().pc;
+        assert_eq!(pc(&room.s), room.far.id);
         let mut other = room.far.row();
         other["id"] = json!("n5c8vr");
+        other["added"] = json!(2);
         let both = json!([other, room.far.row()]).to_string();
         room.s.set_setting("mobile.pcs", Some(&both)).unwrap();
-        let pc = |s: &Store| choice(s, &room.bot).unwrap().1;
         assert_eq!(pc(&room.s), "n5c8vr");
-        choose(&mut room.s, &room.bot, &room.far.id).unwrap();
-        assert_eq!(pc(&room.s), room.far.id);
+        let secret = room.values["pcSecret"].clone();
+        let row = serde_json::from_value(room.far.row()).unwrap();
+        pc::connect(row, &secret).unwrap();
+        until("PC につながる", || pc(&room.s) == room.far.id);
         room.s
             .set_setting("mobile.pcs", Some(&json!([other]).to_string()))
             .unwrap();
-        assert_eq!(pc(&room.s), "");
+        assert_eq!(pc(&room.s), "n5c8vr");
     }
 
     #[test]
-    fn a_bot_keeps_the_pc_that_was_chosen_for_it() {
+    fn a_bot_uses_the_pc_and_the_shell_chosen_in_the_settings() {
         let mut room = room();
-        let other = room.s.create_ai_bot("w4n9zt", "").unwrap().id;
-        let pc = |s: &Store, bot: &str| {
-            chat::open(s, bot, None, None, None).unwrap()["values"]["pc"].clone()
-        };
-        let id = pc(&room.s, &room.bot);
-        choose(&mut room.s, &room.bot, "").unwrap();
-        assert_eq!(pc(&room.s, &room.bot), "");
-        assert_eq!(pc(&room.s, &other), id);
-        let mut seen = Vec::new();
-        room.say(&[json!("ok")], &mut seen);
-        assert_eq!(seen[0].as_array().unwrap().len(), 1);
-        choose(&mut room.s, &room.bot, id.as_str().unwrap()).unwrap();
-        assert_eq!(pc(&room.s, &room.bot), id);
+        let mut other = room.far.row();
+        other["id"] = json!("n5c8vr");
+        other["added"] = json!(2);
+        let both = json!([other, room.far.row()]).to_string();
+        room.s.set_setting("mobile.pcs", Some(&both)).unwrap();
+        assert_eq!(chosen(&room.s).unwrap().unwrap()["text"], "自動");
+        let kept = json!({"pc": room.far.id, "shell": "w8r3kd", "name": "m2c7yd"});
+        room.s.set_setting(SHELL, Some(&kept.to_string())).unwrap();
+        let original = chat::open(&room.s, &room.bot, None, None, None).unwrap();
+        assert_eq!(original["values"]["pc"], room.far.id.as_str());
+        assert_eq!(original["values"]["pcShell"], "w8r3kd");
+        let name = pc::saved(&room.s).unwrap()[1].name.clone();
+        assert_eq!(
+            chosen(&room.s).unwrap().unwrap()["text"],
+            format!("{name} · m2c7yd")
+        );
+        room.s.set_setting(SHELL, Some("off")).unwrap();
+        let original = chat::open(&room.s, &room.bot, None, None, None).unwrap();
+        assert_eq!(original["values"]["pc"], "");
+        assert_eq!(chosen(&room.s).unwrap().unwrap()["text"], "使わない");
+        room.s.set_setting(SHELL, None).unwrap();
+        assert_eq!(choice(&room.s).unwrap().pc, "n5c8vr");
+        room.s.set_setting("mobile.pcs", None).unwrap();
+        assert_eq!(chosen(&room.s).unwrap(), None);
     }
 
     #[test]

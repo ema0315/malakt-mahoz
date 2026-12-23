@@ -1,4 +1,4 @@
-import Foundation
+import SwiftUI
 
 private let FIRST = "claude"
 let agents: Set<String> = ["agent", "acp", "wss"]
@@ -25,8 +25,67 @@ struct Listed {
     var usage = ""
 }
 
+struct Mindset {
+    var said: Record = [:]
+    var fault = ""
+    var busy = false
+    var turn = 0
+}
+
+private let ON_PC = "pc:"
+
+extension View {
+    func knowsMind(_ m: Mobile, _ key: String) -> some View { task(id: "\(key).\(m.stamp)") { m.askMind(key) } }
+}
+
 extension Mobile {
-    func services() -> [Record] { base.rows("services") }
+    func mindKey(_ bot: String = "", _ chat: String = "") -> String { "\(bot)/\(chat)" }
+
+    func askMind(_ key: String, _ entries: [String: Any?] = [:]) {
+        guard mirrored else { return }
+        let parts = key.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        let ask = native("mind", entries).with(["bot": parts.first ?? "", "chat": parts.last ?? ""])
+        let lists = entries["models"] != nil
+        let chooses = !lists && !entries.isEmpty
+        var mind = minds[key] ?? Mindset()
+        if lists && mind.busy { return }
+        if chooses { mind.turn += 1 }
+        mind.busy = lists
+        minds[key] = mind
+        let turn = mind.turn
+        let target = profile
+        Task {
+            do {
+                let said = try await lists ? hear(ask) : send(ask, target)
+                guard target == profile, minds[key]?.turn == turn else { return }
+                minds[key]?.said = said
+                minds[key]?.fault = said.text("fault")
+                if lists { minds[key]?.busy = false }
+                if chooses && entries["service"] != nil { askMind(key, ["models": true]) }
+            } catch {
+                guard target == profile, minds[key]?.turn == turn, !(error is CancellationError) else { return }
+                if lists { minds[key]?.busy = false }
+                if chooses { fail(error.localizedDescription) } else { minds[key]?.fault = error.localizedDescription }
+            }
+        }
+    }
+
+    private func mind(_ config: Connection) -> Mindset? {
+        guard config.endpoint.hasPrefix(ON_PC) else { return nil }
+        return minds[String(config.endpoint.dropFirst(ON_PC.count))] ?? Mindset()
+    }
+
+    fileprivate func servedByPc(_ key: String) -> Served {
+        let mind = minds[key] ?? Mindset()
+        let known = !mind.said.isEmpty
+        let row = known ? mind.said.obj("service") : ["id": "", "kind": "pc", "name": mind.fault.isEmpty ? "読み込み中" : "読めません"]
+        let own = Connection(ON_PC + key, mind.said.text("model"), provider: row.selfID)
+        return Served(row: row, own: own, ready: known, model: own.model, effort: mind.said.text("effort"))
+    }
+
+    func services() -> [Record] {
+        mirrored ? minds.values.first { !$0.said.isEmpty }?.said.rows("services") ?? [] : base.rows("services")
+    }
 
     func connection(_ row: Record) -> Connection {
         let id = row.selfID
@@ -52,7 +111,14 @@ extension Mobile {
 
     private func listKey(_ config: Connection) -> String { "\(profile).\(config.selection(services())).\(config.endpoint)" }
 
-    func listed(_ config: Connection) -> Listed? { lists[listKey(config)] }
+    func listed(_ config: Connection) -> Listed? {
+        guard let mind = mind(config) else { return lists[listKey(config)] }
+        return Listed(rows: mind.said.rows("models"), efforts: mind.said.rows("efforts").map(\.selfID), busy: mind.busy, fault: mind.fault)
+    }
+
+    func told(_ config: Connection) -> [(String, String)]? {
+        mind(config).map { $0.said.rows("efforts").map { ($0.selfID, $0.text("name")) } }
+    }
 
     func models(_ config: Connection) -> [Record] {
         let row = services().first { $0.selfID == config.selection(services()) }
@@ -61,6 +127,9 @@ extension Mobile {
     }
 
     func modelName(_ config: Connection, _ model: String) -> String {
+        if let mind = mind(config), model == mind.said.text("model") {
+            return mind.said.isEmpty ? mind.fault.isEmpty ? "読み込み中" : "読めません" : mind.said.text("modelName")
+        }
         switch model {
         case "": return "未選択"
         case "default":
@@ -71,6 +140,7 @@ extension Mobile {
     }
 
     func listModels(_ config: Connection, again: Bool = false) {
+        if mind(config) != nil { return askMind(String(config.endpoint.dropFirst(ON_PC.count)), ["models": true, "again": again]) }
         let id = config.selection(services())
         guard let row = services().first(where: { $0.selfID == id }) else { return }
         let open: Bool
@@ -173,8 +243,12 @@ extension Mobile {
     let m: Mobile
     var talk: Talk? = nil
     var kept = ""
+    var mind: String? = nil
+
+    private var place: String { mind ?? talk.map { m.mindKey($0.bot, $0.id) } ?? m.mindKey() }
 
     func served() -> Served {
+        if m.mirrored { return m.servedByPc(place) }
         let services = m.services()
         let saved = (try? m.connections.read(m.profile)) ?? nil
         let chosen = talk?.pick.text("service") ?? ""
@@ -190,6 +264,7 @@ extension Mobile {
     }
 
     func service(_ id: String) {
+        if m.mirrored { return m.askMind(place, ["service": id]) }
         guard let row = m.services().first(where: { $0.selfID == id }) else { return }
         if let talk { talk.choose(["service": id, "model": nil, "effort": nil]) }
         else {
@@ -200,6 +275,7 @@ extension Mobile {
     }
 
     func model(_ id: String) {
+        if m.mirrored { return m.askMind(place, ["model": id]) }
         let served = served()
         if let talk { talk.choose(["model": id]) }
         if talk == nil || served.own.model.isEmpty {
@@ -210,6 +286,7 @@ extension Mobile {
     }
 
     func effort(_ id: String) {
+        if m.mirrored { return m.askMind(place, ["effort": id]) }
         if let talk { talk.choose(["effort": id]) }
         else { m.act("put", ["kind": "settings", "id": "", "key": "AiEffort", "value": id == "default" ? "" : id]) }
     }

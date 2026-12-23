@@ -891,32 +891,19 @@ open class NativeTest {
         ui.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)).assertExists()
     }
 
-    @Test fun permissionsForTheNextMessageEndWithIt() {
+    @Test fun onlyTheServiceTheModelAndTheEffortAreBelowTheMessage() {
         val (program, _) = answering("k7d3xn", "acp.b64")
         val bot = m.base.text("mainBotId")
         on { openChat(bot) }
-        ui.onNodeWithTag("allowed", true).assertDoesNotExist()
-        tap("allow")
-        tap("allow-once")
-        tap("allow:gh")
-        on { layers.clear() }
-        ui.onNodeWithTag("allowed", true).assertExists()
-        ui.onNode(hasText("次の送信だけ", substring = true) and !hasText("GitHub", substring = true), true).assertExists()
-        assertFalse(m.talk(bot).allowed("gh"))
-        capture("allowed")
+        ui.onNodeWithTag("service").assertIsDisplayed()
+        ui.onNodeWithTag("model").assertIsDisplayed()
+        ui.onNodeWithTag("allow").assertDoesNotExist()
+        ui.onNodeWithTag("pc").assertDoesNotExist()
         say(bot, NAMELESS)
-        assertTrue(m.talk(bot).allowed("gh"))
-        ui.onNodeWithTag("allowed", true).assertDoesNotExist()
-        tap("allow")
-        tap("allow:gh")
-        on { layers.clear() }
-        say(bot, NAMELESS)
-        assertFalse(m.talk(bot).allowed("gh"))
-        ui.onNodeWithTag("allowed", true).assertExists()
         ask(native("program", "command" to "remove", "name" to "k7d3xn", "path" to program.text("hash")))
     }
 
-    @Test fun aChatHandsItsTextToACommandAndShowsPartsToSelect() {
+    @Test fun aChatShowsPartsToSelect() {
         val (program, local) = answering("c5m9tb", "acp.b64")
         val bot = m.base.text("mainBotId")
         on { openChat(bot) }
@@ -932,14 +919,6 @@ open class NativeTest {
         ui.onNode(hasText(CAT) and hasAnyAncestor(hasTestTag("selectable")), true).assertIsDisplayed()
         capture("select")
         on { layers.clear() }
-        change("put", "kind" to "settings", "id" to "", "key" to "AiShell", "value" to "help")
-        type("message", CAT)
-        tap("chat-menu")
-        tap("menu:入力をコマンドに渡す")
-        tap("menu:AI のコマンド")
-        assertEquals("terminal", m.window.place.kind)
-        assertEquals(listOf("help", CAT), m.window.terminal.console.let { listOf(it.input.text, it.given) })
-        capture("handed")
         ask(native("program", "command" to "remove", "name" to "c5m9tb", "path" to program.text("hash")))
     }
 
@@ -1481,6 +1460,26 @@ open class NativeTest {
         on { layers.hush() }
     }
 
+    @Test fun theModelOfThePcIsShownAndChosenOnThePhone() {
+        joinPc()
+        val bot = m.base.text("mainBotId")
+        on { openChat(bot) }
+        until { ui.onAllNodesWithText("n3v8qd").fetchSemanticsNodes().isNotEmpty() }
+        capture("mirror-bot")
+        tap("model")
+        tap("model:w5t2kr")
+        until { ui.onAllNodesWithText("w5t2kr").fetchSemanticsNodes().isNotEmpty() }
+        on { settings("AiModel") }
+        await("service")
+        await("model")
+        tap("effort:high")
+        until { minds() == "high" }
+        capture("mirror-ai")
+        on { layers.clear() }
+    }
+
+    private fun minds() = m.minds[m.mindKey()]?.said?.text("effort")
+
     @Test fun aProfileOfThePcOpensOnThePhone() {
         write("k92cvb")
         joinPc()
@@ -1688,7 +1687,8 @@ open class NativeTest {
             openChat(bot)
         }
         val talk = m.talk(bot)
-        assertEquals("t4hz9wqm", talk.pcs.single().text("name"))
+        val pc = m.remote.pcs.single().text("id")
+        until { talk.pc == pc }
         type("message", NAMELESS)
         tap("送信")
         await("pc-ask")
@@ -1729,11 +1729,15 @@ open class NativeTest {
         tap("停止")
         until { !talk.running }
         assertTrue(talk.history.any { it.text("kind") == "tools" })
-        tap("pc")
-        tap("menu:使わない")
-        until { talk.pc.isEmpty() }
-        on { talk.choosePc(talk.pcs.single().text("id")) }
-        until { talk.pc.isNotEmpty() }
+        on { settings("AiBehavior") }
+        for ((tag, text, used) in listOf(Triple("shell:off", "使わない", ""), Triple("shell:$pc:sh", "t4hz9wqm · sh", pc), Triple("shell:auto", "自動", pc))) {
+            tap("menu:AiShell")
+            await(tag)
+            if (tag == "shell:$pc:sh") capture("ai-shell")
+            tap(tag)
+            until { ui.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() && talk.pc == used }
+        }
+        on { layers.clear() }
         on {
             connections.choose(mine, services(), null)
             talk.send(CAT)

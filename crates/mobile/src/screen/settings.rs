@@ -138,6 +138,17 @@ fn row(ctx: &Ctx<'_>, spec: &Value, values: &Values, fields: &[Value]) -> Result
                 .map(|h| pair(&h.to_string(), &alert::hour_label(*h)))
                 .collect();
         }
+        "AiShell" => {
+            let Some(chosen) = native::chosen_shell(ctx.s)? else {
+                return Ok(None);
+            };
+            line["text"] = chosen["text"].clone();
+            line["pc"] = chosen["pc"].clone();
+            if line["pc"].is_null() {
+                line["value"] = json!("");
+            }
+            line["shell"] = chosen["shell"].clone();
+        }
         "AiWatchMinutes" => {
             let chosen = native::watch_minutes(ctx.s)?;
             let mut minutes = WATCH_MINUTES.to_vec();

@@ -309,14 +309,6 @@ class Terminal {
         if (at < 0) add(Far(m, pc, terminal, name)) else index = at
     }
 
-    fun hand(line: String, text: String) {
-        val at = if (pane is Console) index else panes.indexOfFirst { it is Console }
-        if (at < 0) add(Console()) else index = at
-        val console = pane as Console
-        console.given = text
-        console.fill(line)
-    }
-
     fun stopPrograms() {
         for (pane in panes) (pane as? Console)?.program?.stopped = true
     }
@@ -446,9 +438,6 @@ private fun choices(m: Mobile, window: Window, pane: Far): List<Choice> = buildL
 }
 
 fun Mobile.commands(fill: (String) -> Unit): List<Choice> = buildList {
-    val jobs = base.obj("jobs")
-    if (jobs.text("shell").isNotEmpty()) add(Choice("AI のコマンド", "sparkles") { fill(jobs.text("shell")) })
-    if (jobs.text("usage").isNotEmpty()) add(Choice("使用量のコマンド", "gauge") { fill(jobs.text("usage")) })
     add(Choice("対話実行", "terminal") { programs("対話実行") { fill("tui ${it.text("id")} ") } })
     add(Choice("外部コマンド", "package") { programs("外部コマンド") { fill("run ${it.text("id")} ") } })
 }

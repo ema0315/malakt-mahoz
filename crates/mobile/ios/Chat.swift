@@ -234,11 +234,6 @@ private struct ChatBar: View {
         [
             Choice("設定", "settings") { talk.page = "settings" },
             Choice("シェルを開く", "terminal") { window.go(Place("terminal")) },
-            Choice("入力をコマンドに渡す", "file-input", menu: m.commands { line in
-                let text = m.drafts[talk.draft]
-                window.go(Place("terminal"))
-                window.terminal.hand(line, text)
-            }),
             Choice("新しいタブで開く", "app-window") { m.addWindow(Place("bot", talk.bot, talk.id)) },
             Choice("AI の実行履歴", "list-todo") { talk.page = "runs" },
         ]
@@ -930,15 +925,6 @@ private struct Talkbox: View {
         let corner = u(21)
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: s(1)) {
-                if talk.limited {
-                    let names = allowances.filter { talk.allowed($0.0) }.map(\.1).joined(separator: "、")
-                    let shown = names.isEmpty ? "許可なし" : names
-                    HStack(spacing: s(1)) {
-                        Icon("shield", size: s(3), tint: C.mutedText)
-                        Quiet(talk.once == nil ? shown : "次の送信だけ: \(shown)", lines: 2).wide().accessibilityIdentifier("allowed")
-                    }
-                    .padding(.horizontal, s(2)).padding(.top, s(1))
-                }
                 if !talk.about.isEmpty { chips }
                 HStack(alignment: .bottom, spacing: s(1)) {
                     Orb("plus", "ファイルを添付", plain: true, run: attach)
@@ -954,7 +940,7 @@ private struct Talkbox: View {
             .pane(corner, thick: .menu)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("talkbox")
-            if !m.mirrored { Pills(m: m, talk: talk) }
+            Pills(m: m, talk: talk)
         }
         .ink(nil)
         .environment(\.halo, nil)
@@ -1032,6 +1018,7 @@ private struct Caret: View {
 extension Mobile {
     func depths(_ served: Served) -> [(String, String)] {
         guard let config = served.config else { return [] }
+        if let told = told(config) { return told }
         let told = listed(config)?.efforts ?? []
         if !told.isEmpty { return efforts.filter { $0.0 == "default" || told.contains($0.0) } }
         return served.row.flag("effort") ? efforts : []
@@ -1051,13 +1038,6 @@ private struct Pills: View {
             service(served)
             if let config = served.config { model(served, config) }
             effort(served)
-            Caret("許可", "allow", "許可") { m.layers.popup($0, .bottomLeft) { _ in Allowances(talk: talk) } }
-            if !talk.pcs.isEmpty {
-                Caret(talk.pcs.first { $0.selfID == talk.pc }?.text("name") ?? "PC なし", "pc", "PC") { rect in
-                    let rows = talk.pcs.map { row in Choice(row.text("name"), "", row.selfID == talk.pc) { talk.choosePc(row.selfID) } }
-                    m.layers.menu(rect, rows + [Choice("使わない", "", talk.pc.isEmpty) { talk.choosePc("") }], .bottomLeft)
-                }
-            }
             if let line = usage.split(separator: "\n").first {
                 Caret(String(line), "usage", "使用状況") { m.layers.popup($0, .bottomLeft, high: u(320)) { _ in Popover(width: u(280)) { Txt(usage).padding(s(2)) } } }
             }
@@ -1068,7 +1048,7 @@ private struct Pills: View {
 
     private func service(_ served: Served) -> some View {
         let short = served.own.called ?? served.row.text("short")
-        return Caret(short.isEmpty ? "サービス" : short, "service", "サービス") { rect in
+        return Caret(short.isEmpty ? m.mirrored ? served.name : "サービス" : short, "service", "サービス") { rect in
             m.layers.popup(rect, .bottomLeft) { layer in
                 ServicePick(m: m, on: served.id) { id in
                     m.layers.close(layer)
@@ -1095,32 +1075,6 @@ private struct Pills: View {
             Caret(rows.first { $0.0 == served.effort }?.1 ?? "標準", "effort", "考える深さ") { rect in
                 m.layers.menu(rect, rows.map { row in Choice(row.1, "", row.0 == served.effort) { talk.seat.effort(row.0) } }, .bottomLeft)
             }
-        }
-    }
-}
-
-private struct Allowances: View {
-    @ObservedObject var talk: Talk
-
-    var body: some View {
-        Popover(width: u(280)) {
-            ForEach(Array(allowances.indices), id: \.self) { index in
-                let row = allowances[index]
-                let on = talk.allowed(row.0)
-                HStack(spacing: s(2)) {
-                    Tick(on)
-                    Txt(row.1, lines: 1).wide()
-                }
-                .padding(.horizontal, s(2)).padding(.vertical, s(1))
-                .press("allow:\(row.0)", label: row.1, corner: Round.md, on: on) { talk.allow(row.0, !on) }
-            }
-            HStack(spacing: s(2)) {
-                Tick(talk.once != nil)
-                Txt("次の送信だけ", lines: 1).wide()
-            }
-            .padding(.horizontal, s(2)).padding(.vertical, s(1))
-            .press("allow-once", label: "次の送信だけ", corner: Round.md, on: talk.once != nil) { talk.once(talk.once == nil) }
-            .topLine()
         }
     }
 }
@@ -1277,5 +1231,76 @@ struct ModelPick: View {
             if rows.isEmpty { Quiet(word.isEmpty ? "モデルはありません" : "見つかりません", size: Size.SM).padding(s(2)) }
         }
         .onAppear { m.listModels(config) }
+    }
+}
+
+struct ShellSetting: View {
+    @ObservedObject var m: Mobile
+    let row: Record
+
+    var body: some View {
+        Limit(max: CONTROL) {
+            Central(row.text("text"), tag: "menu:\(row.selfID)", tip: row.text("name"), wide: true) { rect in
+                m.layers.popup(rect) { layer in
+                    ShellPick(m: m, remote: m.remote, row: row) { value in
+                        m.layers.close(layer)
+                        m.put(row, value)
+                    }
+                }
+            }
+        }
+        .loadsPcs(m)
+    }
+}
+
+private struct ShellPick: View {
+    @ObservedObject var m: Mobile
+    @ObservedObject var remote: Remote
+    let row: Record
+    let pick: (String) -> Void
+
+    var body: some View {
+        let value = row.text("value")
+        Popover(width: u(280)) {
+            PickRow(tag: "shell:auto", label: "自動", on: value.isEmpty) { pick("") }
+            ForEach(remote.pcs, id: \.selfID) { pc in
+                PcShells(m: m, pc: pc.selfID, name: pc.text("name"), on: pc.selfID == row.text("pc") ? row.text("shell") : nil, pick: pick)
+            }
+            PickRow(tag: "shell:off", label: "使わない", on: value == "off") { pick("off") }
+        }
+    }
+}
+
+private struct PcShells: View {
+    @ObservedObject var m: Mobile
+    let pc: String
+    let name: String
+    let on: String?
+    let pick: (String) -> Void
+    @StateObject private var link: PcLink
+
+    init(m: Mobile, pc: String, name: String, on: String?, pick: @escaping (String) -> Void) {
+        self.m = m
+        self.pc = pc
+        self.name = name
+        self.on = on
+        self.pick = pick
+        _link = StateObject(wrappedValue: PcLink(m, pc))
+    }
+
+    private func choose(_ shell: String, _ name: String) { pick(line(["pc": pc, "shell": shell, "name": name])) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: s(1)) {
+                PickRow(tag: "shell:\(pc)", label: name, on: on == "") { choose("", "") }
+                if !link.ready { PcState(link: link).padding(.trailing, s(2)) }
+            }
+            ForEach(link.shells, id: \.selfID) { shell in
+                PickRow(tag: "shell:\(pc):\(shell.selfID)", label: shell.text("name"), on: on == shell.selfID) { choose(shell.selfID, shell.text("name")) }
+                    .padding(.leading, s(4))
+            }
+        }
+        .task { await link.follow() }
     }
 }

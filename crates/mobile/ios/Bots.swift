@@ -153,7 +153,7 @@ private struct BotBody: View {
                     let sides = bot.rows("bubbles")
                     ForEach(Array(sides.indices), id: \.self) { Balloons(m: m, side: sides[$0]) }
                 }
-                Titled("AI") { Mind(m: m, talk: m.talk(id), kept: bot.text("model"), agent: bot.maybe("agent")) }
+                Titled("AI") { Mind(m: m, talk: m.talk(id), kept: bot.text("model"), agent: m.mirrored ? nil : bot.maybe("agent")) }
                 Titled("毎日の声かけ") {
                     let row = bot.obj("checkIn")
                     Central(row.text("text"), tag: "bot-check-in", tip: "\(row.text("name")):") { m.setMenu($0, row.rows("menu")) { _ in } }
@@ -368,7 +368,7 @@ private struct Mind: View {
     let agent: Record?
 
     var body: some View {
-        let seat = Seat(m: m, talk: talk, kept: kept)
+        let seat = Seat(m: m, talk: talk, kept: kept, mind: m.mindKey(talk.bot))
         let served = seat.served()
         let list = m.listed(served.own)
         let rows = m.steps(served)
@@ -382,16 +382,17 @@ private struct Mind: View {
                         m.layers.menu(rect, rows.map { row in Choice(row.1, "", row.0 == served.effort) { seat.effort(row.0) } })
                     }
                 }
-                if agentic {
+                if agentic || m.mirrored {
                     Btn(icon: "refresh-cw", fill: .ghost, size: .s, tip: "モデル一覧を更新", tag: "bot-models", busy: list?.busy ?? false) {
                         m.listModels(served.own, again: true)
                     }
                 }
             }
-            if agentic, let fault = list?.fault, !fault.isEmpty { Txt(fault, size: Size.XS, color: C.danger) }
+            if agentic || m.mirrored, let fault = list?.fault, !fault.isEmpty { Txt(fault, size: Size.XS, color: C.danger) }
             if let agent { AutoField(m: m, row: agent, tag: "bot-agent").padding(.top, s(1)) }
         }
-        .onAppear { m.listModels(served.own) }
+        .onAppear { if !m.mirrored { m.listModels(served.own) } }
+        .knowsMind(m, m.mindKey(talk.bot))
     }
 
     private func service(_ rect: CGRect, _ seat: Seat, _ served: Served) {
