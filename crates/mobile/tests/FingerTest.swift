@@ -35,13 +35,13 @@ final class FingerTest: XCTestCase {
 
     @MainActor private func touch(_ tag: String) {
         let found = thing(tag)
-        wait("see \(tag)") { found.exists && found.isHittable }
+        wait("see \(tag)") { found.exists && found.frame.midX.isFinite && found.isHittable }
         if found.exists { found.tap() }
     }
 
     @MainActor private func choose(_ name: String) {
         let next = stop(name)
-        wait("see the stop \(name)") { next.exists && next.isHittable }
+        wait("see the stop \(name)") { next.exists && next.frame.midX.isFinite && next.isHittable }
         if next.exists { next.tap() }
     }
 

@@ -488,7 +488,7 @@ private struct Page: View {
         return MenuPage(m: m, window: window)
             .frame(width: width)
             .background(Touch { _ in }.accessibilityHidden(true))
-            .pane(Round.sheet, thick: .menu, inset: false)
+            .pane(Round.sheet, thick: .menu, scrolls: true, inset: false)
             .padding(s(2))
             .offset(x: window.menu ? 0 : min(0, slide - width - s(4)))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -583,6 +583,7 @@ private struct MenuPage: View {
             .wide()
             .padding(s(3))
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("menu-page")
     }
 

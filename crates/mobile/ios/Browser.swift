@@ -106,7 +106,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         let how = WKFindConfiguration()
         how.backwards = backwards
         how.wraps = true
-        web.find(text, configuration: how) { [weak self] result in self?.missing = !result.matchFound }
+        web.__find(text, with: how) { [weak self] result in self?.missing = !result.matchFound }
     }
 
     func quoted() async throws -> String {
