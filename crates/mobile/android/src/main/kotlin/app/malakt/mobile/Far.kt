@@ -185,40 +185,6 @@ abstract class GridPane : Pane() {
 
 }
 
-class LocalProgram : GridPane() {
-    override val icon get() = "terminal"
-    override val title get() = "対話実行"
-    override val busy get() = !stopped
-    override fun more() = Console()
-    private val events = mutableListOf<JSONObject>()
-    var stopped = false
-
-    override fun push(what: String, vararg entries: Pair<String, Any?>) {
-        events.add(json("do" to what, *entries))
-    }
-
-    suspend fun execute(m: Mobile, target: String, command: String, input: String): String {
-        val (cols, rows) = withTimeoutOrNull(500) { snapshotFlow { grid }.filterNotNull().first() } ?: (80 to 24)
-        if (stopped || m.locked || m.profile != target) return ""
-        try {
-            withContext(NonCancellable) {
-                m.send(native("tui", "id" to id, "line" to command, "input" to input, "rows" to rows, "cols" to cols), target)
-            }
-            while (!stopped && !m.locked && m.profile == target) {
-                val step = json("tui" to id, "events" to events)
-                events.clear()
-                val reply = m.send(step, target)
-                if (reply.optBoolean("done")) return reply.text("output")
-                reply.optJSONObject("screen")?.let(sheet::take)
-                delay(40)
-            }
-            return ""
-        } finally {
-            withContext(NonCancellable) { m.send(json("tui" to id, "close" to true), target) }
-        }
-    }
-}
-
 class Far(private val m: Mobile, val pc: String, terminal: Long? = null, name: String = "", private val shell: String = "") : GridPane() {
     val link = Link(m, pc)
     var terminal by mutableStateOf(terminal)
@@ -637,8 +603,8 @@ fun GridPage(m: Mobile, pane: GridPane, menu: (Rect) -> Unit, lowest: Boolean, m
         Box(Modifier.fillMaxWidth().weight(1f)) {
             AndroidView(
                 { GridView(it, pane, menu) },
-                Modifier.fillMaxSize().clipToBounds().testTag(if (pane is Far) "pc-screen" else "tui-screen").semantics {
-                    contentDescription = if (pane is Far) "PC の画面" else "端末内の対話実行"
+                Modifier.fillMaxSize().clipToBounds().testTag("pc-screen").semantics {
+                    contentDescription = "PC の画面"
                     pane.sheet.stamp
                     text = AnnotatedString(pane.sheet.text())
                 },
@@ -648,13 +614,6 @@ fun GridPage(m: Mobile, pane: GridPane, menu: (Rect) -> Unit, lowest: Boolean, m
                 it.renew()
             }
             if (pane is Far) Waiting(m, pane)
-        }
-        if (pane is LocalProgram) {
-            Line(Modifier.fillMaxWidth().background(BAR).padding(horizontal = s(2)), s(2)) {
-                Txt("端末内で実行中", Modifier.weight(1f), size = Size.XS, color = INK)
-                Btn("停止", fill = Fill.Ghost, tag = "terminal-stop", tint = INK) { pane.stopped = true }
-                Btn("Enter", fill = Fill.Framed, tag = "key:enter") { pane.press("enter") }
-            }
         }
         if (pane is Far && pane.exited) Line(Modifier.fillMaxWidth().background(BAR).then(foot).padding(horizontal = s(3), vertical = s(1.5f)).testTag("pc-exited")) {
             Txt("終了しました", Modifier.weight(1f), color = DIM, lines = 1)

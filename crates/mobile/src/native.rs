@@ -70,8 +70,6 @@ pub enum Action {
     #[cfg(target_os = "android")]
     Shell {
         line: String,
-        #[serde(default)]
-        input: String,
         task: Option<String>,
     },
     Program {
@@ -81,23 +79,8 @@ pub enum Action {
         #[serde(default)]
         path: String,
     },
-    Ticket {
-        secret: String,
-        expected: Option<String>,
-        body: Option<String>,
-    },
-    Tui {
-        id: String,
-        line: String,
-        cols: u16,
-        rows: u16,
-        #[serde(default)]
-        input: String,
-    },
     Console {
         line: String,
-        #[serde(default)]
-        input: String,
         #[serde(default)]
         values: Values,
     },
@@ -256,13 +239,6 @@ fn optional(text: &str) -> Option<String> {
 impl Action {
     pub fn run(self, s: &mut Store) -> anyhow::Result<Value> {
         Ok(match self {
-            Self::Tui {
-                id,
-                line,
-                cols,
-                rows,
-                input,
-            } => crate::tui::start(s, id, &line, cols, rows, input)?,
             Self::Pc { command } => return command.run(s),
             Self::Caldav { command, values } => caldav::run(s, &command, values)?,
             Self::Mcp {
@@ -272,9 +248,7 @@ impl Action {
                 epoch,
             } => crate::mcp::manage(s, &command, port, fixed, epoch)?,
             #[cfg(target_os = "android")]
-            Self::Shell { line, input, task } => {
-                crate::shell::run(s, &line, &input, task.as_deref())?
-            }
+            Self::Shell { line, task } => crate::shell::run(s, &line, task.as_deref())?,
             Self::Models { values } => chat::services::models(&values)?,
             Self::Acp { values } => chat::acp::check(s, &values)?,
             Self::Program {
@@ -282,50 +256,7 @@ impl Action {
                 name,
                 path,
             } => crate::programs::manage(s, &command, &name, &path)?,
-            Self::Ticket {
-                secret,
-                expected,
-                body,
-            } => {
-                use sha2::{Digest, Sha256};
-                let secret = secret.trim();
-                let inspect = |s: &Store| -> Result<Value> {
-                    let (task, person) = s.pending_ticket_target(secret)?;
-                    let scope = if let Some(id) = person {
-                        let assignee = s
-                            .people()?
-                            .into_iter()
-                            .find(|p| p.id == id && task.roles_of(&p.id).is_some())
-                            .ok_or_else(|| Error::Invalid("担当者を確認してください".into()))?;
-                        format!("担当者　{}", assignee.name)
-                    } else {
-                        "タスク全体".to_owned()
-                    };
-                    let stamp = format!(
-                        "{:x}",
-                        Sha256::digest(serde_json::to_vec(&(secret, &task, &scope))?)
-                    );
-                    Ok(json!({"title": task.title, "scope":scope,"stamp":stamp}))
-                };
-                match (expected, body) {
-                    (None, None) => inspect(s)?,
-                    (Some(stamp), Some(body)) => lock::write_while_unlocked(s, |s| {
-                        if inspect(s)?["stamp"] != stamp {
-                            return Err(Error::Invalid(
-                                "対象のタスクが変更されました。もう一度確認してください".into(),
-                            ));
-                        }
-                        let report = s.redeem_ticket(secret, body.trim())?;
-                        Ok(json!({"id":report.id}))
-                    })?,
-                    _ => return Err(anyhow::anyhow!("タスクと報告内容を確認してください")),
-                }
-            }
-            Self::Console {
-                line,
-                input,
-                values,
-            } => console::run(s, &line, &input, &values)?,
+            Self::Console { line, values } => console::run(s, &line, &values)?,
             Self::Gh { command, values } => crate::gh::handle(s, &command, &values)?,
             Self::Plugin { command, values } => crate::plugins::manage(s, &command, values)?,
             Self::Job { command, values } => chat::job(s, &command, values)?,

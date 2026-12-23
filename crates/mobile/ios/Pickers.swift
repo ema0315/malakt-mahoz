@@ -1208,7 +1208,7 @@ private struct Stats: View {
                     Wrap(gap: s(1)) {
                         ForEach(stats.rows("periods"), id: \.name) { row in Chip(row.text("name"), row.flag("on")) { period = row.obj("set") } }
                     }
-                    Select(stats.text("basis"), tag: "stats-basis", icon: "timer", small: true) { m.layers.menu($0, m.choices(stats.rows("basisMenu"))) }
+                    Select(stats.text("basis"), tag: "stats-basis", icon: "timer", small: true) { m.menuOf($0, stats.obj("basisMenu").text("of"), ["id": stats.obj("basisMenu").text("id")]) }
                 }
                 VStack(alignment: .leading, spacing: s(4)) {
                     VStack(alignment: .leading, spacing: s(2)) { tiles(stats) }

@@ -61,7 +61,6 @@ pub fn kind(ask: &Value) -> Option<Kind> {
                 Some(Kind::Read)
             }
             "incoming" => Some(writes(ask["command"] != "draft")),
-            "ticket" => Some(writes(!ask["expected"].is_null())),
             "access" | "caldav" | "plugin" => Some(writes(ask["command"] != "list")),
             "console" => console::reaches(ask["line"].as_str()?).map(writes),
             "clock" if ask["command"].is_null() => Some(Kind::Read),

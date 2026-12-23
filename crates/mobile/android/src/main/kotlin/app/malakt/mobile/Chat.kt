@@ -317,7 +317,7 @@ private fun Conversation(m: Mobile, window: Window, talk: Talk, bot: JSONObject,
 @Composable
 private fun Checked(m: Mobile) {
     val app = m.getApplication<android.app.Application>()
-    val why = BackgroundWork.fault(app, m.profile, "watch")
+    val why = Checks.fault(m.prefs, m.profile, "watch")
     var open by remember { mutableStateOf(false) }
     if (!m.checking && why.isEmpty()) return
     val shape = RoundedCornerShape(Round.md)
@@ -337,7 +337,7 @@ private fun Checked(m: Mobile) {
                     Icon(if (open) "chevron-down" else "chevron-right", size = s(3.5f), tint = C.mutedText)
                 }
                 Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.XS, tip = "もう一度実行", tag = "check-again") { m.check() }
-                Btn(icon = "x", fill = Fill.Ghost, size = Big.XS, tip = "表示を消す", tag = "check-close") { BackgroundWork.dismiss(app, m.profile, "watch") }
+                Btn(icon = "x", fill = Fill.Ghost, size = Big.XS, tip = "表示を消す", tag = "check-close") { Checks.dismiss(m.prefs, m.profile, "watch") }
             }
             if (open) Txt(why, Modifier.padding(horizontal = s(3)).padding(bottom = s(2)), Size.XS, C.danger)
         }
@@ -423,12 +423,9 @@ private fun Said(m: Mobile, row: JSONObject, look: Triple<Color, Color, Color?>,
         Column(
             wide.keep { bounds = it }.clip(shape).background(fill).then(line?.let { Modifier.border(1.dp, it, shape) } ?: Modifier)
                 .tap(tag = if (mine) "said-me" else "said-bot", hold = {
-                    layers.menu(bounds, listOfNotNull(
+                    layers.menu(bounds, listOf(
                         Choice(if (mine) "発言をコピー" else "回答をコピー", "copy") { m.copy(body, "コピーしました") },
                         Choice("一部を選択", "text-cursor") { m.selectable(body) },
-                        if (mine) null else Choice("アーティファクトを作る", "file-plus") {
-                            m.act("new_artifact", "task" to null, "kind" to "markdown", "body" to body) { m.window.go(Place("artifact", it.text("id"))) }
-                        },
                     ), Corner.Free)
                 }) {}.padding(horizontal = s(4), vertical = s(if (mine) 2 else 3)),
         ) {
@@ -718,7 +715,7 @@ fun ModelPick(m: Mobile, config: Connection, on: String, pick: (String) -> Unit)
     val rows = models.filter { word.isEmpty() || it.text("name").contains(word, true) || it.text("id").contains(word, true) }
     LaunchedEffect(config.endpoint) { m.listModels(config, false) }
     Picker(find, { find = it }, more = {
-        Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.S, tip = "モデル一覧を更新", busy = m.listed(config)?.busy ?: false) { m.listModels(config, true) }
+        Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.S, tip = "モデル一覧を更新", enabled = m.lists(config), busy = m.listed(config)?.busy ?: false) { m.listModels(config, true) }
     }) {
         m.listed(config)?.fault?.takeIf { it.isNotEmpty() }?.let { Txt(it, Modifier.padding(horizontal = s(3), vertical = s(2)), Size.XS, C.danger) }
         for ((group, list) in rows.groupBy { it.text("group") }) {

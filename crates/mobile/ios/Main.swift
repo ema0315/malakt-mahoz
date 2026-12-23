@@ -2,12 +2,7 @@ import SwiftUI
 import UIKit
 
 @main
-final class Launch: UIResponder, UIApplicationDelegate {
-    func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-        BackgroundWork.register()
-        return true
-    }
-}
+final class Launch: UIResponder, UIApplicationDelegate {}
 
 final class Stage: UIHostingController<App> {
     override var preferredStatusBarStyle: UIStatusBarStyle { Look.ready ? (C.deep ? .lightContent : .darkContent) : .default }
@@ -56,7 +51,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneDidBecomeActive(_ scene: UIScene) {
-        BackgroundWork.cancel()
         m.resumed()
         pulse?.cancel()
         pulse = Task { [m] in
@@ -78,11 +72,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func sceneDidEnterBackground(_ scene: UIScene) {
         m.background()
         m.sync.cancel()
-        BackgroundWork.schedule()
-    }
-
-    func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
-        for context in contexts { m.shortcutSession.receive(context.url, profile: m.profile, locked: m.locked) }
     }
 }
 

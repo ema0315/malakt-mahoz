@@ -28,7 +28,6 @@ private let earlierKeys: [String: String] = [
     private static let renewal = Gate()
 
     let prefs = UserDefaults.standard
-    let worker: Bool
     let connections = Connections()
     let layers = Layers()
     let drafts = Drafts()
@@ -36,7 +35,6 @@ private let earlierKeys: [String: String] = [
     private(set) lazy var plan = Plan(self)
     private(set) lazy var github = Github(self)
     private(set) lazy var remote = Remote(self)
-    let shortcutSession = ShortcutSession()
     weak var stage: UIWindow? { didSet { dress() } }
 
     @Published private(set) var profiles: [String: String]
@@ -79,9 +77,8 @@ private let earlierKeys: [String: String] = [
     var path: String { path(profile) }
     private func path(_ profile: String) -> String { Folder.documents.appendingPathComponent("\(profile).sqlite3").path }
 
-    init(worker: Bool = false) {
-        self.worker = worker
-        awake = !worker
+    init() {
+        awake = true
         let prefs = UserDefaults.standard
         var names = prefs.dictionary(forKey: "profiles") as? [String: String] ?? [:]
         if names["data"] == nil || names["data"] == "標準" { names["data"] = "デフォルト" }
@@ -94,7 +91,6 @@ private let earlierKeys: [String: String] = [
         wanted = prefs.string(forKey: "service.\(current)") ?? ""
         shortcuts = Mobile.keysKept(prefs.dictionary(forKey: "shortcuts") as? [String: String] ?? [:])
         connections.changed = { [weak self] in self?.objectWillChange.send() }
-        if worker { return }
         restoreWindows()
         Look.path = path
         asks = locked
@@ -130,7 +126,7 @@ private let earlierKeys: [String: String] = [
     private func follow(fresh: Bool = true) {
         following?.cancel()
         if fresh { far = [:] }
-        guard mirrored, !locked, !worker else { return }
+        guard mirrored, !locked else { return }
         let target = profile
         following = Task { [weak self] in
             var seen = 0
@@ -155,9 +151,9 @@ private let earlierKeys: [String: String] = [
         }
     }
 
-    func fail(_ text: String) { if !worker { layers.say(text, danger: true) } }
+    func fail(_ text: String) { layers.say(text, danger: true) }
 
-    func say(_ text: String, undo: (() -> Void)? = nil) { if !worker { layers.say(text, undo: undo) } }
+    func say(_ text: String, undo: (() -> Void)? = nil) { layers.say(text, undo: undo) }
 
     private func call(_ request: Record, _ target: String) async throws -> Record { try await Rust.later(path(target), request) }
 
@@ -222,7 +218,7 @@ private let earlierKeys: [String: String] = [
     private func wear() {
         let app = UIApplication.shared
         let name = Look.data.text("homeIcon")
-        guard !worker, app.applicationState == .active, app.supportsAlternateIcons, (app.alternateIconName ?? "") != name else { return }
+        guard app.applicationState == .active, app.supportsAlternateIcons, (app.alternateIconName ?? "") != name else { return }
         run { try await app.setAlternateIconName(name.isEmpty ? nil : name) }
     }
 
@@ -335,7 +331,6 @@ private let earlierKeys: [String: String] = [
         if let enable {
             prefs.set(enable, forKey: "lock.\(profile)")
             lockEnabled = enable
-            BackgroundWork.schedule()
         }
         if mirrored && !lockEnabled {
             run { [self] in _ = try await send(distant("open", ["secret": "", "lock": false])) }
@@ -373,7 +368,6 @@ private let earlierKeys: [String: String] = [
     }
 
     func lock() {
-        windows.forEach { $0.terminal.stopPrograms() }
         keep()
         timer?.cancel()
         following?.cancel()
@@ -389,7 +383,6 @@ private let earlierKeys: [String: String] = [
     }
 
     func keep() {
-        guard !worker else { return }
         saveWindows()
         if !locked { do { try drafts.save() } catch { fail("書きかけの文を残せませんでした") } }
     }
@@ -415,32 +408,30 @@ private let earlierKeys: [String: String] = [
         if opened, let limit = idleLimit, clock() - used >= limit { expire() }
     }
 
-    func pulse(manual: Bool = false, localOnly: Bool = false) async -> Bool {
+    func pulse() async -> Bool {
         let target = profile
-        guard BackgroundWork.begin(target) else { return false }
-        defer { BackgroundWork.finish(target) }
-        return await runJobs(manual, localOnly)
+        guard Checks.begin(target) else { return false }
+        defer { Checks.finish(target) }
+        return await runJobs()
     }
 
-    private func runJobs(_ manual: Bool, _ localOnly: Bool) async -> Bool {
+    private func runJobs() async -> Bool {
         var success = true
         let target = profile
         guard !mirrored, let jobs = base.maybe("jobs") else { return false }
         for (command, minutes) in [("tick", 1), ("daily", 1), ("routine", 1), ("watch", jobs.int("interval", 15)), ("release", 1440)] {
             if Task.isCancelled || locked || target != profile || !sync.phase.isEmpty { return false }
-            if worker && !BackgroundWork.allowed(target) { return false }
-            if localOnly && command != "tick" { continue }
             if command == "watch" && !jobs.flag("watch") { continue }
             if command == "release" && !jobs.flag("refresh") { continue }
             let key = "last.\(target).\(command)"
             let now = Date().timeIntervalSince1970
             let wait = Double(minutes * 60)
-            if !(manual && command == "tick") && now - prefs.double(forKey: key) < wait { continue }
+            if now - prefs.double(forKey: key) < wait { continue }
             prefs.set(now, forKey: key)
             let ok = await job(command, target)
-            if Task.isCancelled || locked || target != profile || (worker && !BackgroundWork.allowed(target)) { return false }
+            if Task.isCancelled || locked || target != profile { return false }
             objectWillChange.send()
-            BackgroundWork.record(target, command, ok, why)
+            Checks.record(target, command, ok, why)
             if !ok {
                 prefs.set(now - wait + 60, forKey: key)
                 success = false
@@ -457,14 +448,14 @@ private let earlierKeys: [String: String] = [
             let ok = await job("watch", target)
             guard target == profile, !locked else { return }
             objectWillChange.send()
-            BackgroundWork.record(target, "watch", ok, why)
+            Checks.record(target, "watch", ok, why)
             if loud && !ok && !why.isEmpty { fail(why) }
         }
     }
 
     func forgive(_ job: String) {
         objectWillChange.send()
-        BackgroundWork.dismiss(profile, job)
+        Checks.dismiss(profile, job)
     }
 
     @discardableResult
@@ -492,7 +483,7 @@ private let earlierKeys: [String: String] = [
             let result = try await send(native("job", ["command": command, "values": values]), target)
             guard !locked, profile == target else { return false }
             if !result.text("message").isEmpty && (command != "release" || result.flag("changed")) { say(result.text("message")) }
-            if !worker && result.flag("changed") { try await load() }
+            if result.flag("changed") { try await load() }
             told[command] = nil
             return true
         } catch {
@@ -556,7 +547,6 @@ private let earlierKeys: [String: String] = [
         let key = windows[index].key
         let next = index < active || active == windows.count - 1 ? max(0, active - 1) : active
         active = min(next, windows.count - 2)
-        windows[index].terminal.stopPrograms()
         windows.remove(at: index)
         talks = talks.filter { !$0.key.hasPrefix(key) || $0.value.held }
         saveWindows()
@@ -573,19 +563,16 @@ private let earlierKeys: [String: String] = [
     }
 
     func saveWindows() {
-        guard !worker, prefs.bool(forKey: "resume.\(profile)") else { return }
         prefs.set(line(["active": active, "windows": windows.map { $0.record() }] as Record), forKey: "windows.\(profile)")
     }
 
     private func restoreWindows() {
-        windows.forEach { $0.terminal.stopPrograms() }
         let made = kept()
         windows = made.0.isEmpty ? [Window()] : made.0
         active = min(max(made.1, 0), windows.count - 1)
     }
 
     private func kept() -> ([Window], Int) {
-        guard prefs.bool(forKey: "resume.\(profile)") else { return ([], 0) }
         let key = "windows.\(profile)"
         if let text = prefs.string(forKey: key), let saved = try? parsed(text) {
             return (saved.rows("windows").map { Window().restore($0) }, saved.int("active"))
@@ -597,14 +584,6 @@ private let earlierKeys: [String: String] = [
             return ([Window(Window.moved(last))], 0)
         }
         return ([], 0)
-    }
-
-    var resumes: Bool { prefs.bool(forKey: "resume.\(profile)") }
-
-    func resume(_ on: Bool) {
-        prefs.set(on, forKey: "resume.\(profile)")
-        if on { saveWindows() } else { prefs.removeObject(forKey: "windows.\(profile)") }
-        objectWillChange.send()
     }
 
     func nameProfile(_ key: String, _ name: String) {
@@ -637,8 +616,6 @@ private let earlierKeys: [String: String] = [
         keep()
         nameProfile(key, name)
         prefs.set(key, forKey: "current")
-        BackgroundWork.cancel()
-        BackgroundWork.schedule()
         sync.cancel()
         remote.rest(true)
         remote.forget()

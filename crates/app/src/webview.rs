@@ -2046,7 +2046,7 @@ fn open_view(
             .with_initialization_script_for_main_only(key_script(), false)
             .with_initialization_script_for_main_only(crate::artifact::DATA_SCRIPT, true)
             .with_initialization_script_for_main_only(
-                crate::catch::page_script(crate::catch::browser_on()),
+                malakt_core::catch::page_script(crate::catch::browser_on()),
                 true,
             )
             .with_ipc_handler({
@@ -2070,7 +2070,7 @@ fn open_view(
                         "lock" => send(Event::Lock),
                         "moved" => send(Event::Moved),
                         _ => {
-                            if let Some(notice) = crate::catch::page_notice(body) {
+                            if let Some(notice) = malakt_core::catch::page_notice(body) {
                                 send(Event::Notice {
                                     title: notice.title,
                                     body: notice.body,

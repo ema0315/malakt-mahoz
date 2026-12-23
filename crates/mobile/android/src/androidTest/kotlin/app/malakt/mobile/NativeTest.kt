@@ -1,8 +1,9 @@
 package app.malakt.mobile
 
 import android.Manifest
+import android.app.Activity
 import android.app.Application
-import android.app.job.JobScheduler
+import android.app.Instrumentation
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -24,6 +25,8 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.AccessibilityAction
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -38,11 +41,10 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Before
@@ -54,6 +56,9 @@ import org.junit.rules.RuleChain
 private const val CAT = "吾輩は猫である。"
 private const val NAMELESS = "名前はまだ無い。"
 private const val WAIT = 30_000L
+private val LEAVING = setOf("lock-now", "今日")
+private val OTHERS = setOf("設定", "メニュー")
+private val SOMETIMES = setOf("lock_now", "caught", "custom", "server", "plan", "key", "agent", "effort", "coordinator", "reminders", "catch_os", "AutoLock", "LockedNotices", "AiBrowserLinks", "AiSlackBrowser")
 
 private val Terminal.console get() = pane as Console
 
@@ -246,7 +251,6 @@ open class NativeTest {
     @Test fun tabsComeBackInTheirOrderWithNamesAndFilters() {
         write(CAT)
         on {
-            resume(true)
             window.go(Place("list", "all"))
             window.ask("all", json("q" to "吾輩"))
             window.terminal.console.fill("tasks")
@@ -343,34 +347,10 @@ open class NativeTest {
         capture("checked")
         tap("check-close")
         until { !shown("checked") }
-        assertEquals("", BackgroundWork.fault(app, mine, "watch"))
+        assertEquals("", Checks.fault(prefs, mine, "watch"))
     }
 
-    @Test fun interactiveMenuTakesKeysThenReturnsToTheLocalConsole() {
-        val program = install("v5ft4z", "menu.b64")
-        on { window.go(Place("terminal")) }
-        fun start() {
-            type("terminal-input", "tui v5ft4z")
-            tap("terminal-run")
-            until { m.window.terminal.console.program?.sheet?.text() == "k7" }
-        }
-        start()
-        val sheet = checkNotNull(m.window.terminal.console.program).sheet
-        assertNull(sheet.cursor)
-        assertEquals(0, sheet.inputAt?.x)
-        assertEquals(1, sheet.cursorWidth)
-        tap("key:down")
-        until { sheet.text() == "n4" }
-        capture("tui")
-        tap("key:enter")
-        until { !m.window.terminal.console.busy && m.window.terminal.console.output.endsWith("x8") }
-        start()
-        tap("terminal-stop")
-        until { !m.window.terminal.console.busy && m.window.terminal.console.program == null }
-        ask(native("program", "command" to "remove", "name" to "v5ft4z", "path" to program.text("hash")))
-    }
-
-    @Test fun pluginsAndProgramsRunAndTicketsFinishTasks() {
+    @Test fun pluginsAndCommandsRunAndTicketsFinishTasks() {
         val task = write(CAT)
         on { settings("Plugins") }
         tap("plugin-switch:bundled")
@@ -386,26 +366,23 @@ open class NativeTest {
         }
         until { ui.onAllNodes(hasText("サブタスク", substring = true), true).fetchSemanticsNodes().any { "0/1" in it.config[SemanticsProperties.Text].joinToString() } }
         capture("columns")
-        val program = install("t9df2x", "pipe.b64")
         on {
             layers.clear()
             window.go(Place("terminal"))
         }
-        type("terminal-input", "tasks | grep 吾輩 | run t9df2x k8q4bw")
+        type("terminal-input", "tasks | grep 吾輩")
         tap("terminal-run")
         until { !m.window.terminal.console.busy }
         val printed = m.window.terminal.console.output
-        assertTrue(printed, "k8q4bw" in printed.substringAfter('\n') && "吾輩" in printed.substringAfter('\n'))
+        assertTrue(printed, "吾輩" in printed.substringAfter('\n'))
         capture("terminal")
         type("terminal-input", "gh --version")
         tap("terminal-run")
         until { !m.window.terminal.pane.busy && "gh version" in m.window.terminal.console.output }
-        ask(native("program", "command" to "remove", "name" to "t9df2x", "path" to program.text("hash")))
         val made = ask(native("console", "line" to "add 吾輩")).text("created")
         val issued = JSONObject(ask(native("console", "line" to "issue_ticket ${json("task_id" to made)}")).text("output")).getString("ticket")
-        val ticket = ask(native("ticket", "secret" to issued))
-        assertEquals("吾輩", ticket.text("title"))
-        ask(native("ticket", "secret" to issued, "expected" to ticket.text("stamp"), "body" to NAMELESS))
+        assertTrue("吾輩" in ask(native("console", "line" to "ticket $issued")).text("output"))
+        ask(native("console", "line" to "redeem $issued --message $NAMELESS"))
         assertEquals("completed", ask(screen("task", "id" to made)).obj("status").text("id"))
     }
 
@@ -613,10 +590,6 @@ open class NativeTest {
         assertTrue(bot !in m.ownChoices().keys().asSequence())
         on { talk(bot).choose("model" to "xn3v7k") }
         assertEquals("xn3v7k", m.ownChoices().map(bot)["model"])
-        lateinit var worker: Mobile
-        ui.runOnUiThread { worker = Mobile(app, true) }
-        runBlocking { worker.loadJobs() }
-        assertEquals("xn3v7k", worker.ownChoices().map(bot)["model"])
         tap("新しいチャット")
         say(bot, NAMELESS)
         val second = m.talk(bot).id
@@ -631,26 +604,18 @@ open class NativeTest {
         ask(native("program", "command" to "remove", "name" to "n6t3wd", "path" to program.text("hash")))
     }
 
-    @Test fun theTerminalIsQuotedInTheChatThatOpens() {
-        val (program, _) = answering("r2k8vh", "acp.b64")
-        val bot = m.base.text("mainBotId")
-        on { openChat(bot) }
-        say(bot, NAMELESS)
-        val chat = m.talk(bot).id
-        on {
-            window.go(Place("terminal"))
-            window.terminal.console.run(this, "help")
-        }
-        until { !m.window.terminal.console.empty && m.window.terminal.console.running.isEmpty() }
+    @Test fun whatTheTerminalPrintedIsCopiedAndCleared() {
+        on { window.go(Place("terminal")) }
+        ui.onNodeWithTag("terminal-menu").assertDoesNotExist()
+        type("terminal-input", "echo $NAMELESS")
+        tap("terminal-run")
+        until { NAMELESS in m.window.terminal.console.output.substringAfter('\n', "") }
         tap("terminal-menu")
-        tap("menu:チャットに引用")
-        tap("menu:${m.shell.rows("bots").single { it.text("id") == bot }.text("name")}")
-        await("message")
-        assertEquals(chat, m.talk(bot).id)
-        until { "引用（ターミナル）" in m.drafts["chat:$chat"] }
-        ui.onNodeWithTag("message").assertTextContains("引用（ターミナル）", substring = true)
-        capture("quoted")
-        ask(native("program", "command" to "remove", "name" to "r2k8vh", "path" to program.text("hash")))
+        tap("menu:出力をコピー")
+        ui.runOnUiThread { assertEquals(m.window.terminal.console.output, m.clipboard()) }
+        tap("terminal-menu")
+        tap("menu:画面を消す")
+        until { m.window.terminal.console.empty && !shown("terminal-menu") }
     }
 
     @Test fun aWideScreenShowsTheListAndTheTaskSideBySide() {
@@ -890,11 +855,6 @@ open class NativeTest {
         ready()
         ui.onNodeWithTag("menu-page").performTouchInput { swipeLeft() }
         until { !m.window.menu }
-        on { window.go(Place("timer")) }
-        on { back() }
-        ui.onNodeWithTag("title", true).performTouchInput { longClick() }
-        tap("menu:進む")
-        assertEquals("timer", m.window.place.kind)
     }
 
     @Test fun theTabInUseIsReadAloud() {
@@ -979,19 +939,42 @@ open class NativeTest {
         capture("service-group")
     }
 
-    @Test fun updatesShowTheVersionAndTheLastRunOfEachJob() {
-        on { prefs.edit().putBoolean("background.$mine", true).apply() }
-        BackgroundWork.record(app, mine, "tick", true)
-        BackgroundWork.record(app, mine, "watch", false, NAMELESS)
+    @Test fun updatesShowTheVersionAndTheSwitchIsKept() {
         open("Update", "app-version")
         ui.onNodeWithTag("app-version", true).assertTextEquals(m.base.obj("jobs").text("version"))
-        ui.onNodeWithTag("releases").assertIsEnabled()
-        on { layers.clear() }
-        open("Startup", "switch:Background")
-        await("ran:GitHub の通知")
-        ui.onNode(hasText("定時・繰り返し", substring = true) and hasText("成功", substring = true), true).assertExists()
-        ui.onNode(hasText("GitHub の通知", substring = true) and hasText("失敗", substring = true), true).assertExists()
-        capture("jobs")
+        tap("switch:AutoUpdate")
+        until { m.base.obj("jobs").optBoolean("refresh") }
+        ui.onNodeWithTag("switch:AutoUpdate").assertIsOn()
+        capture("update")
+    }
+
+    @Test fun aNoticeOfAPageIsCaughtWhileTheSettingIsOn() {
+        val rule = change("make", "kind" to "catch", "workspace" to null).text("id")
+        for ((key, value) in listOf("name" to "p2syj7", "app" to "q7xk2mvp.example", "enabled" to true)) change("put", "kind" to "catch", "id" to rule, "key" to key, "value" to value)
+        val said = "notice:${json("title" to CAT, "body" to NAMELESS)}"
+        on { hear("q7xk2mvp.example", said) }
+        assertTrue(ask(screen("caught")).rows("rows").isEmpty())
+        open("AiCatch", "switch:AiCatchBrowser")
+        tap("switch:AiCatchBrowser")
+        until { "const ON = true;" in m.base.obj("jobs").text("notices") }
+        on { hear("q7xk2mvp.example", said) }
+        until { ask(screen("caught")).rows("rows").singleOrNull()?.text("title") == CAT }
+        tap("caught:${ask(screen("caught")).rows("rows").single().text("id")}")
+        until { m.window.place.kind == "bot" && CAT in m.drafts["chat:${m.base.text("mainBotId")}"] }
+    }
+
+    @Test fun duePlansReturnAfterARestart() {
+        ready()
+        val at = System.currentTimeMillis() / 1000 + 86_400
+        Alerts.apply(app, mine, listOf(json("id" to "p6u4l1", "at" to at, "title" to CAT)))
+        val restart = Intent(Intent.ACTION_BOOT_COMPLETED)
+        app.getSharedPreferences("alerts", 0).edit().remove(mine).commit()
+        RestartAlarms().onReceive(app, restart)
+        assertTrue(app.getSharedPreferences("alerts", 0).getStringSet(mine, emptySet())!!.isEmpty())
+        prefs.edit().putBoolean("alerts.$mine", true).commit()
+        RestartAlarms().onReceive(app, restart)
+        assertEquals(setOf("$mine.p6u4l1"), app.getSharedPreferences("alerts", 0).getStringSet(mine, emptySet()))
+        Alerts.apply(app, mine, emptyList())
     }
 
     @Test fun servicesAndKeysStaySealedPerProfile() {
@@ -1432,6 +1415,186 @@ open class NativeTest {
         }
     }
 
+    private var left = 0
+
+    private val gate = object : Instrumentation.ActivityMonitor() {
+        override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+            if (intent.component?.packageName == app.packageName) return null
+            left += 1
+            return Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null)
+        }
+    }
+
+    protected open fun departures() = left
+
+    private fun roots() = ui.onAllNodes(isRoot(), true).fetchSemanticsNodes()
+
+    private fun everyNode(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::everyNode)
+
+    private fun sight() = roots().flatMap(::everyNode).map { node ->
+        node.config.filterNot { it.value is AccessibilityAction<*> || it.value is Function<*> }.joinToString { "${it.key.name}=${it.value}" } + node.boundsInRoot.size
+    } + listOf(m.window.place.toString(), m.window.task, m.window.menu.toString(), m.layers.notice?.toString().orEmpty(), m.layers.stack.size.toString(), (departures() + asked).toString())
+
+    private fun handle(node: SemanticsNode): String {
+        val config = node.config
+        val name = config.getOrNull(SemanticsProperties.TestTag) ?: config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString()
+            ?: everyNode(node).firstNotNullOfOrNull { it.config.getOrNull(SemanticsProperties.Text) }?.joinToString { it.text }
+        return name.orEmpty()
+    }
+
+    private fun handles(within: String): List<String> {
+        val whole = roots().last()
+        val from = if (within.isEmpty()) whole else everyNode(whole).firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == within } ?: return emptyList()
+        val open = everyNode(from).filter { SemanticsActions.OnClick in it.config && SemanticsProperties.Disabled !in it.config && SemanticsActions.SetText !in it.config }
+        return open.filter { it.config.getOrNull(SemanticsProperties.Selected) != true }.ifEmpty { open }.map(::handle).filter { it.isNotEmpty() }.distinct()
+    }
+
+    private fun press(handle: String): Boolean {
+        val found = ui.onAllNodes(SemanticsMatcher("answers as $handle") { SemanticsActions.OnClick in it.config && handle(it) == handle }, true)
+        if (found.fetchSemanticsNodes().isEmpty()) return false
+        val node = found.onLast()
+        if (runCatching { node.assertIsDisplayed() }.isFailure) runCatching { node.performScrollTo() }
+        node.performSemanticsAction(SemanticsActions.OnClick)
+        ready()
+        return true
+    }
+
+    private fun sort(handle: String) = handle.replace(Regex("[0-9A-HJKMNP-TV-Z]{26}|[0-9a-f-]{36}|\\d+"), "#")
+
+    private fun answers(within: String, deep: Int, leaving: Set<String>, open: () -> Unit) {
+        val silent = mutableListOf<String>()
+        val known = mutableSetOf<String>()
+        fun stored() = if (within.startsWith("setting:")) ask(screen("settings", "q" to "")).toString() else ""
+        fun enter(path: List<String>): Boolean {
+            ui.runOnUiThread { m.layers.clear() }
+            ready()
+            open()
+            ready()
+            return path.all(::press)
+        }
+        fun look(path: List<String>, below: Set<String>) {
+            if (!enter(path)) return
+            if (path.isEmpty()) runCatching { ui.waitUntil(5_000) { ui.waitForIdle(); handles(within).isNotEmpty() } }
+            val whole = handles(if (path.isEmpty()) within else "")
+            val here = whole.filter { it !in below && sort(it) !in leaving && known.add(sort(it)) }
+            for (one in here) {
+                if (!enter(path)) continue
+                if (ui.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true) and SemanticsMatcher("answers as $one") { handle(it) == one }, true).fetchSemanticsNodes().isNotEmpty() && here.size > 1) continue
+                val before = sight()
+                val kept = stored()
+                val layers = m.layers.stack.size
+                val under = handles("").toSet()
+                if (!press(one)) continue
+                if (runCatching { ui.waitUntil(5_000) { ui.waitForIdle(); sight() != before || stored() != kept } }.isFailure) silent += (path + one).joinToString(" > ")
+                else if (one !in OTHERS && path.size + 1 < deep && m.layers.stack.size > layers) look(path + one, under)
+            }
+        }
+        runner.addMonitor(gate)
+        try { look(emptyList(), emptySet()) } finally { runner.removeMonitor(gate) }
+        val writes = roots().flatMap(::everyNode).any { it.config.getOrNull(SemanticsProperties.TestTag) == within && everyNode(it).any { one -> SemanticsActions.SetText in one.config || SemanticsActions.SetProgress in one.config } }
+        assertTrue("$within has nothing to press", known.isNotEmpty() || writes)
+        assertEquals("$within ${known.size}", emptyList<String>(), silent)
+    }
+
+    private fun settingsAnswer(page: String, before: () -> Unit = {}, asks: (String) -> Boolean = { true }) {
+        val faults = mutableListOf<String>()
+        for (section in ask(screen("settings", "q" to "")).rows("pages").first { it.text("id") == page }.rows("sections").filter { asks(it.text("id")) }) {
+            val rows = section.rows("rows")
+            val open = {
+                on { settings(section.text("id")) }
+                until { rows.any { shown("setting:${it.text("id")}") } }
+            }
+            on { layers.clear() }
+            open()
+            for (row in rows) {
+                val id = row.text("id")
+                if (!shown("setting:$id")) {
+                    before()
+                    runCatching { ui.waitUntil(5_000) { ui.waitForIdle(); shown("setting:$id") } }
+                }
+                if (!shown("setting:$id")) {
+                    if (id !in SOMETIMES && row.text("look") !in SOMETIMES) faults += "$id is missing"
+                    continue
+                }
+                runCatching { answers("setting:$id", 3, LEAVING, open) }.onFailure { faults += "$id: ${it.message}" }
+                on { layers.clear() }
+                open()
+            }
+        }
+        assertEquals(emptyList<String>(), faults)
+    }
+
+    @Test fun everyControlOfTheThemesAnswers() = settingsAnswer("Appearance") { it in setOf("Theme", "Layout", "Backdrop") }
+
+    @Test fun everyControlOfTheLookAnswers() = settingsAnswer("Appearance") { it == "Look" }
+
+    @Test fun everyControlOfTheDisplayAndTheAppAnswers() =
+        settingsAnswer("Appearance", { change("put", "kind" to "settings", "id" to "", "key" to "AppNameShown", "value" to true) }) { it in setOf("Display", "App") }
+
+    @Test fun everyControlOfTheGeneralSettingsAnswers() = settingsAnswer("General")
+
+    @Test fun everyControlOfTheTaskSettingsAnswers() = settingsAnswer("Tasks")
+
+    @Test fun everyControlOfTheWorkspaceSettingsAnswers() = settingsAnswer("Workspaces")
+
+    @Test fun everyControlOfTheAiSettingsAnswers() = settingsAnswer("Ai")
+
+    @Test fun everyControlOfTheNoticeSettingsAnswers() {
+        settingsAnswer("Notices", { change("put", "kind" to "settings", "id" to "", "key" to "DoneOn", "value" to true) })
+    }
+
+    @Test fun everyControlOfThePeopleAnswers() = settingsAnswer("People")
+
+    @Test fun everyControlOfTheConnectionsAnswers() = settingsAnswer("Sync")
+
+    @Test fun everyControlOfTheSecurityAnswers() = settingsAnswer("Security")
+
+    @Test fun everyControlOfTheKeysAndPluginsAnswers() {
+        settingsAnswer("Keys")
+        settingsAnswer("Plugins")
+    }
+
+    @Test fun everyControlOfTheHomeAnswers() {
+        write(CAT)
+        answers("", 3, LEAVING) { on { window.menu = false; window.task = ""; window.go(Place()) } }
+    }
+
+    @Test fun everyControlOfTheMenuAnswers() {
+        write(CAT)
+        answers("", 3, LEAVING) { on { window.task = ""; window.go(Place()); window.menu = true } }
+    }
+
+    @Test fun everyControlOfAListAnswers() {
+        answers("", 3, LEAVING) {
+            on { window.menu = false; window.task = ""; window.go(Place("list", "all")) }
+            if (m.shell.rows("workspaces").isEmpty() || ask(screen("list", "scope" to "all", "tab" to "open", "q" to "")).rows("rows").isEmpty()) write(CAT)
+        }
+    }
+
+    @Test fun everyControlOfATaskAnswers() {
+        answers("", 3, LEAVING) {
+            val id = write(CAT)
+            change("comment", "id" to id, "body" to NAMELESS)
+            on { window.menu = false; window.go(Place("list", "all")); window.task = id }
+        }
+    }
+
+    @Test fun everyControlOfAChatAnswers() {
+        answers("", 3, LEAVING + "新しいチャット") { on { window.menu = false; window.task = ""; window.go(Place("bot", base.text("mainBotId"))) } }
+    }
+
+    @Test fun everyControlOfTheClocksAndTheBrowserAnswers() {
+        for (kind in listOf("timer", "pomodoro", "browser", "terminal")) answers("", 3, LEAVING) { on { window.menu = false; window.task = ""; window.go(Place(kind)) } }
+    }
+
+    @Test fun everyControlOfAnArtifactAnswers() {
+        answers("", 3, LEAVING) {
+            val id = ask(edit("new_artifact", "task" to null, "kind" to "markdown", "body" to CAT)).text("id")
+            on { window.menu = false; window.task = ""; window.go(Place("artifact", id)) }
+            await("edit-artifact")
+        }
+    }
+
     @Test fun aShellCommandRunsAfterItIsApproved() {
         on { window.go(Place("terminal")) }
         type("terminal-input", "sh printf 'q2sg9v' | tr a-z A-Z")
@@ -1440,7 +1603,7 @@ open class NativeTest {
         until { !m.window.terminal.console.busy }
         assertTrue("Q2SG9V" in m.window.terminal.console.output)
         capture("shell")
-        assertEquals("X84JMW", ask(native("shell", "line" to "tr a-z A-Z", "input" to "x84jmw")).text("output"))
+        assertEquals("X84JMW", ask(native("shell", "line" to "printf x84jmw | tr a-z A-Z")).text("output"))
     }
 
     private fun stage(what: String) = ask(link("stage", "do" to what))
@@ -1844,29 +2007,20 @@ open class NativeTest {
         until { !going() }
     }
 
-    @Test fun workInTheBackgroundStartsAndStops() {
-        val scheduler = app.getSystemService(JobScheduler::class.java)
+    @Test fun scheduledWorkRunsWhileTheAppIsOpen() {
         ready()
-        prefs.edit().putBoolean("background.$mine", true).remove("last.$mine.tick").commit()
-        runBlocking {
-            withContext(Dispatchers.Main) {
-                assertTrue(BackgroundWork.schedule(app))
-                assertNotNull(scheduler.getPendingJob(BackgroundWork.id))
-                assertTrue(BackgroundWork.perform(app))
-                assertTrue(prefs.getLong("last.$mine.tick", 0) > 0)
-                assertTrue(BackgroundWork.history(app, mine).any { it.name == "定時・繰り返し" && it.ok })
-                assertTrue(BackgroundWork.begin(mine))
-                try { assertFalse(BackgroundWork.perform(app, manual = true)) } finally { BackgroundWork.finish(mine) }
-                val service = Intent(app, ActiveWork::class.java)
-                app.startForegroundService(service)
-                withTimeout(WAIT) { while (!BackgroundWork.active) delay(50) }
-                app.startService(service.setAction("stop"))
-                withTimeout(WAIT) { while (BackgroundWork.active) delay(50) }
-                prefs.edit().putBoolean("background.$mine", false).commit()
-                assertTrue(BackgroundWork.schedule(app))
-                assertNull(scheduler.getPendingJob(BackgroundWork.id))
+        prefs.edit().remove("last.$mine.tick").commit()
+        val ran = mutableListOf<Boolean>()
+        ui.runOnUiThread {
+            CoroutineScope(Dispatchers.Main).launch {
+                assertTrue(Checks.begin(mine))
+                try { ran += m.pulse() } finally { Checks.finish(mine) }
+                ran += m.pulse()
             }
         }
+        until { ran.size == 2 }
+        assertEquals(listOf(false, true), ran)
+        assertTrue(prefs.getLong("last.$mine.tick", 0) > 0)
     }
 
     @Test fun calendarEventsAreWrittenReadAndChanged() {

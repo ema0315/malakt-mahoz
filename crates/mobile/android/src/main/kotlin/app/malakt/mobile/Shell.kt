@@ -23,11 +23,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
-import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -184,7 +184,6 @@ private fun HeaderBar(m: Mobile) {
 fun Mobile.headerMenu(at: Rect) = layers.menu(at, listOfNotNull(
     if (lockEnabled) Choice("ロックする", "lock") { lock() } else null,
     Choice("元に戻す", "undo-2") { undo() },
-    if (window.ahead.isNotEmpty()) Choice("進む", "arrow-right") { window.move(false) } else null,
     Choice("新しいウィンドウ", "app-window") { pickPane() },
     Choice("設定", "settings") { settings() },
     Choice("キー操作", "keyboard") { keys() },
@@ -237,7 +236,7 @@ private fun PanePicker(items: List<Choice>, open: (Choice, Boolean) -> Unit) {
             for (item in rows) {
                 val on = item == current
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { selected = on }
                         .press("menu:" + item.label, base = if (on) C.accent else Color.Transparent, active = C.pressed, corner = Round.md) { selection = item }
                         .padding(horizontal = s(2)),
                     Arrangement.spacedBy(s(2)), Alignment.CenterVertically,

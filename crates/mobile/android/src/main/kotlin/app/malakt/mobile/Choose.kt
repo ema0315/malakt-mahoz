@@ -92,7 +92,7 @@ fun ScenePicture(scene: String, dark: Boolean, modifier: Modifier = Modifier) {
 
 @Composable
 private fun Tile(on: Boolean, tag: String, wide: Dp, run: () -> Unit, content: @Composable ColumnScope.() -> Unit) = Column(
-    Modifier.width(wide).press(tag, active = C.primary.copy(alpha = .4f), corner = Round.lg, run = run)
+    Modifier.width(wide).semantics { selected = on }.press(tag, active = C.primary.copy(alpha = .4f), corner = Round.lg, run = run)
         .edge(2.dp, if (on) C.primary else Color.Transparent, RoundedCornerShape(Round.lg)).padding(s(1)),
     Arrangement.spacedBy(s(1)), content = content,
 )
@@ -575,11 +575,15 @@ private fun ColorPicker(first: String, featured: List<String>, change: (String) 
     var color by remember { mutableStateOf(tint(first, C.foreground)) }
     var text by remember { mutableStateOf(hexText(tint(first, C.foreground))) }
     var hsl by remember { mutableStateOf(parts(tint(first, C.foreground))) }
+    var kept by remember { mutableStateOf(text) }
     val set = { next: Color, keep: Boolean, save: Boolean ->
         color = next
         text = hexText(next)
         if (!keep) hsl = parts(next)
-        if (save) change(hexText(next))
+        if (save) {
+            kept = hexText(next)
+            change(kept)
+        }
     }
     Popover(Modifier.width(u(236)), s(2)) {
         Stack(gap = s(3)) {
@@ -613,9 +617,10 @@ private fun ColorPicker(first: String, featured: List<String>, change: (String) 
             }
             Line {
                 Box(Modifier.size(s(6)).clip(RoundedCornerShape(Round.md)).background(color).border(1.dp, C.border, RoundedCornerShape(Round.md)))
-                val typed = { if (Regex("#?[0-9a-fA-F]{6}").matches(text.trim())) set(hex(text.trim()), false, true) }
+                val fresh = Regex("#?[0-9a-fA-F]{6}").matches(text.trim()) && hexText(hex(text.trim())) != kept
+                val typed = { if (fresh) set(hex(text.trim()), false, true) }
                 Entry(text, { text = it }, Modifier.weight(1f), "#rrggbb", "色のコード", "color-code", small = true, mono = true, done = typed)
-                Btn(icon = "check", size = Big.S, tip = "決定", tag = "color-done", fill = Fill.Primary) { typed() }
+                Btn(icon = "check", size = Big.S, tip = "決定", tag = "color-done", enabled = fresh, fill = Fill.Primary) { typed() }
             }
         }
     }

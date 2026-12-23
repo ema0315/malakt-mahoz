@@ -383,7 +383,7 @@ private struct Mind: View {
                     }
                 }
                 if agentic || m.mirrored {
-                    Btn(icon: "refresh-cw", fill: .ghost, size: .s, tip: "モデル一覧を更新", tag: "bot-models", busy: list?.busy ?? false) {
+                    Btn(icon: "refresh-cw", fill: .ghost, size: .s, tip: "モデル一覧を更新", tag: "bot-models", enabled: m.lists(served.own), busy: list?.busy ?? false) {
                         m.listModels(served.own, again: true)
                     }
                 }

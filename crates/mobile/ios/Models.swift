@@ -139,20 +139,28 @@ extension Mobile {
         }
     }
 
+    private func lists(_ row: Record, _ config: Connection) -> Bool {
+        switch row.text("kind") {
+        case "plan": return ((try? connections.plan(profile)) ?? nil) != nil
+        case "api": return !config.token.isEmpty
+        case "local", "custom": return config.endpoint.hasPrefix("https://")
+        default: return ready(row, config)
+        }
+    }
+
+    func lists(_ config: Connection) -> Bool {
+        if mind(config) != nil { return true }
+        let id = config.selection(services())
+        return services().first { $0.selfID == id }.map { lists($0, config) } ?? false
+    }
+
     func listModels(_ config: Connection, again: Bool = false) {
         if mind(config) != nil { return askMind(String(config.endpoint.dropFirst(ON_PC.count)), ["models": true, "again": again]) }
         let id = config.selection(services())
         guard let row = services().first(where: { $0.selfID == id }) else { return }
-        let open: Bool
-        switch row.text("kind") {
-        case "plan": open = ((try? connections.plan(profile)) ?? nil) != nil
-        case "api": open = !config.token.isEmpty
-        case "local", "custom": open = config.endpoint.hasPrefix("https://")
-        default: open = ready(row, config)
-        }
         let key = listKey(config)
         let list = lists[key] ?? Listed()
-        guard open, !list.busy, again || (list.rows.isEmpty && list.fault.isEmpty) else { return }
+        guard lists(row, config), !list.busy, again || (list.rows.isEmpty && list.fault.isEmpty) else { return }
         let target = profile
         lists[key] = Listed(rows: list.rows, efforts: list.efforts, busy: true, current: list.current, usage: list.usage)
         Task {

@@ -158,35 +158,6 @@ struct Pointer {
 
 }
 
-@MainActor final class LocalProgram: GridPane {
-    var stopped = false
-
-    func execute(_ m: Mobile, _ target: String, _ command: String, _ initial: String) async throws -> String {
-        for _ in 0..<25 {
-            if stopped || grid != nil { break }
-            try await Task.sleep(nanoseconds: 20_000_000)
-        }
-        guard !stopped, !m.locked, target == m.profile else { return "" }
-        let size = grid ?? Extent(cols: 80, rows: 24)
-        _ = try await m.send(native("tui", [
-            "id": id, "line": command, "input": initial, "rows": size.rows, "cols": size.cols,
-        ]), target)
-        defer {
-            let key = id
-            Task { _ = try? await m.send(["tui": key, "close": true], target) }
-        }
-        while !stopped && !m.locked && target == m.profile {
-            let step: Record = ["tui": id, "events": events]
-            events = []
-            let reply = try await m.send(step, target)
-            if reply.flag("done") { return reply.text("output") }
-            if let next = reply["screen"] as? Record { sheet.take(next) }
-            try await Task.sleep(nanoseconds: 40_000_000)
-        }
-        return ""
-    }
-}
-
 @MainActor final class Far: GridPane {
     private unowned let m: Mobile
     let pc: String
@@ -222,6 +193,7 @@ struct Pointer {
 
     override var working: Bool { !gone && fault.isEmpty && (link.state != "refused" && link.state != "open" || terminal == nil) }
     override var title: String { row?.text("name") ?? (called.isEmpty ? m.remote.name(pc) : called) }
+    override var operable: Bool { terminal != nil }
     override func more() -> Pane { Far(m, pc, shell: shell) }
 
     private var row: Record? { terminal.flatMap { id in link.terminals?.first { $0.int("id") == id } } }
@@ -729,32 +701,6 @@ private struct NightKey: View {
         .padding(.horizontal, s(2.5))
         .frame(minHeight: s(7))
         .press(tag, label: label, base: keyColor, active: keyDown, corner: Round.md, run: run)
-    }
-}
-
-struct ProgramView: View {
-    @ObservedObject var m: Mobile
-    @ObservedObject var pane: LocalProgram
-
-    var body: some View {
-        VStack(spacing: 0) {
-            PcGridView(pane: pane, font: Look.face(rem(shellSize), mono: true), side: u(12)) { at in
-                m.layers.menu(at, [Choice("出力をコピー", "copy") { m.copy(pane.sheet.text(), "コピーしました") }], .free)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .clipped()
-            HStack(spacing: s(2)) {
-                Txt("端末内で実行中", size: Size.XS, color: inkColor).wide()
-                Btn("停止", fill: .ghost, tag: "terminal-stop", tint: inkColor) { pane.stopped = true }
-                NightKey("Enter", tag: "key:enter") { pane.press("enter") }
-            }
-            .padding(.horizontal, s(2)).background(barColor)
-            FarKeys(m: m, pane: pane)
-        }
-        .task(id: pane.grid) {
-            try? await Task.sleep(nanoseconds: 120_000_000)
-            if !Task.isCancelled { pane.fit() }
-        }
     }
 }
 

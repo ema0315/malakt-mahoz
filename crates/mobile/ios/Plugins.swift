@@ -52,7 +52,7 @@ struct Plugins: View {
     }
 
     private func choices(_ row: Record) -> [Choice] {
-        var made = row.rows("commands").map { command in
+        var made = row.rows("commands").filter { $0.text("export") == "command" && $0.text("on") == "workspace" }.map { command in
             Choice(command.text("name"), PluginLine.icon(command)) {
                 guard let catalog else { return }
                 m.layers.dialog(command.text("name")) { layer in PluginRun(m: m, layer: layer, catalog: catalog, plugin: row, command: command) }
@@ -252,29 +252,26 @@ private struct PluginRun: View {
     let plugin: Record
     let command: Record
     @State private var target = ""
-    @State private var args = ""
     @State private var output = ""
     @State private var fault = ""
     @State private var busy = false
 
-    private var rows: [Record] { catalog.rows(command.text("on")) }
-    private var tool: Bool { command.text("export") == "tool" }
+    private var rows: [Record] { catalog.rows("workspace") }
 
     var body: some View {
         VStack(alignment: .leading, spacing: s(3)) {
             PluginLines(plugin: plugin, commands: false)
             Select(
-                rows.first { $0.selfID == target }?.text("name") ?? "未選択", tag: "plugin-target", tip: command.text("on") == "workspace" ? "ワークスペース" : "タスク",
-                icon: command.text("on") == "workspace" ? "folder" : "list-todo", wide: true
+                rows.first { $0.selfID == target }?.text("name") ?? "未選択", tag: "plugin-target", tip: "ワークスペース",
+                icon: "folder", wide: true
             ) { rect in
                 m.layers.menu(rect, rows.map { row in Choice(row.text("name"), "", row.selfID == target) { target = row.selfID } })
             }
-            if tool { Entry(args, hint: command.text("input"), tip: "引数", tag: "plugin-args", mono: true, lines: 3) { args = $0 } }
             if !output.isEmpty { Output(output) }
             if !fault.isEmpty { Txt(fault, color: C.danger).accessibilityIdentifier("fault") }
             Foot {
                 if !output.isEmpty { Btn("コピー", "copy", fill: .ghost, tag: "plugin-copy") { m.copy(output, "コピーしました") } }
-                Btn("今回だけ実行", "play", fill: .primary, tag: "plugin-run", enabled: !target.isEmpty || tool && !args.isEmpty, busy: busy, run: run)
+                Btn("実行", "play", fill: .primary, tag: "plugin-run", enabled: !target.isEmpty, busy: busy, run: run)
             }
         }
     }
@@ -287,7 +284,7 @@ private struct PluginRun: View {
         Task {
             defer { busy = false }
             do {
-                let values: Record = ["id": plugin.selfID, "command": command.selfID, "export": command.text("export"), "target": target, "args": args]
+                let values: Record = ["id": plugin.selfID, "command": command.selfID, "export": command.text("export"), "target": target]
                 let reply = try await m.send(native("plugin", ["command": "run", "values": values]))
                 output = reply.text("output")
                 if output.isEmpty { m.say("実行しました") }

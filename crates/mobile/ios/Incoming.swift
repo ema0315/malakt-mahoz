@@ -1,24 +1,11 @@
 import SwiftUI
-import UserNotifications
 
 extension Mobile {
-    func capture(_ source: String, _ app: String, _ title: String, _ body: String) async throws -> Bool {
-        let values: Record = ["source": source, "app": app, "title": title, "body": body]
-        return try await send(native("incoming", ["command": "capture", "values": values])).flag("changed")
-    }
-
-    fileprivate func gather() {
+    func hear(_ host: String, _ said: String) {
+        guard !locked, said.hasPrefix("notice:"), let told = try? parsed(String(said.dropFirst(7))) else { return }
         run { [self] in
-            let target = profile
-            let alerts = await UNUserNotificationCenter.current().deliveredNotifications()
-            var count = 0
-            for alert in alerts {
-                guard !locked, target == profile else { return }
-                let told = alert.request.content
-                if try await capture("os", "Malakt Mahoz", told.title, told.body) { count += 1 }
-            }
-            say("\(count) 件の通知を取り込みました。")
-            try await load()
+            let values: Record = ["source": "browser", "app": host, "title": told.text("title"), "body": told.text("body")]
+            if try await send(native("incoming", ["command": "capture", "values": values])).flag("changed") { try await load() }
         }
     }
 
@@ -37,58 +24,6 @@ extension Mobile {
             drafts[key] = [drafts[key], told.text("message")].filter { !$0.isEmpty }.joined(separator: "\n")
             layers.clear()
             openChat(bot)
-        }
-    }
-}
-
-struct CatchOs: View {
-    @ObservedObject var m: Mobile
-    let row: Record
-
-    var body: some View {
-        let on = row.text("value") == "true"
-        HStack(spacing: s(1)) {
-            if on {
-                Btn(icon: "clipboard-paste", fill: .ghost, size: .s, tip: "通知を貼り付け", tag: "catch-paste") {
-                    m.layers.dialog("通知を貼り付け") { layer in PastedNotice(m: m, layer: layer) }
-                }
-                Btn(icon: "bell", fill: .ghost, size: .s, tip: "このアプリの通知を取り込む", tag: "catch-own", run: m.gather)
-            }
-            OnOff(on, tip: row.text("name"), tag: "switch:\(row.selfID)") { m.put(row, $0) }
-        }
-    }
-}
-
-private struct PastedNotice: View {
-    @ObservedObject var m: Mobile
-    let layer: DialogLayer
-    @State private var app = ""
-    @State private var title = ""
-    @State private var words = ""
-    @State private var busy = false
-
-    private var ready: Bool { !app.isEmpty && !(title + words).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: s(3)) {
-            Part("通知元") { Entry(app, tip: "通知元", tag: "notice-app") { app = $0 } }
-            Part("件名") { Entry(title, tip: "件名", tag: "notice-title") { title = $0 } }
-            Part("本文") { Entry(words, tip: "本文", tag: "notice-body", lines: 4) { words = $0 } }
-            Foot { Btn("取り込む", fill: .primary, tag: "notice-capture", enabled: ready, busy: busy, run: keep) }
-        }
-    }
-
-    private func keep() {
-        busy = true
-        m.run {
-            defer { busy = false }
-            guard try await m.capture("os", app, title, words) else {
-                m.say("合うルールがないか、取り込み済みです。")
-                return
-            }
-            m.layers.close(layer)
-            m.say("通知を取り込みました。")
-            try await m.load()
         }
     }
 }

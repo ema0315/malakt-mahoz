@@ -1012,28 +1012,11 @@ fn desktop_services_are_selectable_and_file_intake_reuses_existing_tasks() {
 }
 
 #[test]
-fn wasi_programs_keep_arguments_pipes_and_profiles_separate() {
+fn registered_agents_are_kept_per_profile() {
     let dir = tempfile::tempdir().unwrap();
     let profile = dir.path().join("wj5s2vf.sqlite3");
     let path = dir.path().join("y53rh8.wasm");
-    let bytes=wat::parse_str(r#"(module
-        (import "wasi_snapshot_preview1" "args_get" (func $args (param i32 i32)(result i32)))
-        (import "wasi_snapshot_preview1" "fd_read" (func $read (param i32 i32 i32 i32)(result i32)))
-        (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32)(result i32)))
-        (memory (export "memory") 1)
-        (func (export "_start")
-            (drop (call $args (i32.const 64) (i32.const 256)))
-            (i32.store (i32.const 0) (i32.load (i32.const 68)))
-            (i32.store (i32.const 4) (i32.const 6))
-            (drop (call $write (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 24)))
-            (i32.store (i32.const 0) (i32.const 20000))
-            (i32.store (i32.const 4) (i32.const 8192))
-            (drop (call $read (i32.const 0) (i32.const 0) (i32.const 1) (i32.const 4)))
-            (drop (call $write (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 24)))))"#).unwrap();
-    assert_eq!(
-        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &bytes),
-        include_str!("fixtures/pipe.b64").trim()
-    );
+    let bytes = wat::parse_str(r#"(module (func (export "_start")))"#).unwrap();
     std::fs::write(&path, bytes).unwrap();
     let mut client = Client::open(&profile).unwrap();
     let list = send(
@@ -1046,26 +1029,6 @@ fn wasi_programs_keep_arguments_pipes_and_profiles_separate() {
         send(&mut client, json!({"action":"program","command":"list"})),
         list
     );
-    assert_eq!(
-        send(&mut client, json!({"action":"console","line":"programs"}))["output"],
-        "y53rh8"
-    );
-    let reply = send(
-        &mut client,
-        json!({"action":"console","line":"run y53rh8 'af 76d'"}),
-    );
-    assert_eq!(reply["output"], "af 76d");
-    save(
-        &mut client,
-        "task",
-        None,
-        json!({"title":"吾輩は猫である。"}),
-    );
-    let out = send(
-        &mut client,
-        json!({"action":"console","line":"tasks | run y53rh8 qx7hvb | grep 吾輩"}),
-    );
-    assert!(out["output"].as_str().unwrap().starts_with("qx7hvb"));
     let mut other = Client::open(dir.path().join("zf8u2n.sqlite3")).unwrap();
     assert_eq!(
         send(&mut other, json!({"action":"program","command":"list"}))["items"],
@@ -1078,34 +1041,6 @@ fn wasi_programs_keep_arguments_pipes_and_profiles_separate() {
         )["items"],
         json!([])
     );
-}
-
-#[test]
-fn a_command_shows_everything_it_printed() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("q7xk2m.wasm");
-    let bytes = wat::parse_str(
-        r#"(module
-        (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32)(result i32)))
-        (memory (export "memory") 1)
-        (func (export "_start") (local $n i32)
-            (memory.fill (i32.const 64) (i32.const 97) (i32.const 50000))
-            (i32.store (i32.const 0) (i32.const 64))
-            (i32.store (i32.const 4) (i32.const 50000))
-            (loop $again
-                (drop (call $write (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 24)))
-                (local.set $n (i32.add (local.get $n) (i32.const 1)))
-                (br_if $again (i32.lt_u (local.get $n) (i32.const 6))))))"#,
-    )
-    .unwrap();
-    std::fs::write(&path, bytes).unwrap();
-    let mut client = Client::open(dir.path().join("t4hz9w.sqlite3")).unwrap();
-    send(
-        &mut client,
-        json!({"action":"program","command":"install","name":"q7xk2m","path":path}),
-    );
-    let reply = send(&mut client, json!({"action":"console","line":"run q7xk2m"}));
-    assert_eq!(reply["output"], "a".repeat(300_000));
 }
 
 #[test]
@@ -1253,43 +1188,6 @@ fn mobile_task_and_schedule_files_use_separate_parents_and_round_trip() {
         send(&mut client, detach);
         assert!(files(&mut client).is_empty());
     }
-}
-
-#[test]
-fn mobile_completion_ticket_checks_task_and_writes_the_report_once() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("a3n76d");
-    let mut client = Client::open(&path).unwrap();
-    let task = save(
-        &mut client,
-        "task",
-        None,
-        json!({"title":"吾輩は猫である。"}),
-    );
-    let mut db = Store::open(&path).unwrap();
-    let secret = db.issue_ticket(&task, None).unwrap().secret;
-    let lookup = json!({"action":"ticket","secret":secret});
-    let preview = send(&mut client, lookup.clone());
-    assert!(!preview.to_string().contains(&secret));
-    assert_eq!(preview["title"], "吾輩は猫である。");
-    save(
-        &mut client,
-        "task",
-        Some(&task),
-        json!({"title":"名前はまだ無い。"}),
-    );
-    let mut request = json!({"op":"native","action":"ticket","secret":secret,"expected":preview["stamp"],"body":"吾輩は猫である。"});
-    let err: Value = serde_json::from_str(&client.call(&request.to_string())).unwrap();
-    assert!(err["error"].is_string());
-    assert_eq!(db.active_ticket_count(&task).unwrap(), 1);
-    request["expected"] = send(&mut client, lookup)["stamp"].clone();
-    let confirmed = send(&mut client, request.clone());
-    assert!(confirmed["id"].is_string());
-    let used: Value = serde_json::from_str(&client.call(&request.to_string())).unwrap();
-    assert!(used["error"].is_string());
-    assert_eq!(db.active_ticket_count(&task).unwrap(), 0);
-    assert_eq!(db.comments(&task).unwrap().len(), 1);
-    assert_eq!(db.task(&task).unwrap().status, Status::Completed);
 }
 
 #[test]
@@ -1897,7 +1795,7 @@ fn home_filters_orders_and_searches_tasks_and_announces_what_is_past_due() {
 }
 
 #[test]
-fn a_ticket_for_one_assignee_names_that_person_and_roles_are_listed_by_name() {
+fn roles_are_listed_by_name() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("y9fz3wqd");
     let mut m = Client::open(&path).unwrap();
@@ -1909,10 +1807,6 @@ fn a_ticket_for_one_assignee_names_that_person_and_roles_are_listed_by_name() {
         None,
         json!({"title":"吾輩は猫である。","people":person}),
     );
-    let mut db = Store::open(&path).unwrap();
-    let secret = db.issue_ticket(&task, Some(&person)).unwrap().secret;
-    let preview = send(&mut m, json!({"action":"ticket","secret":secret}));
-    assert_eq!(preview["scope"], "担当者　z3r8wq");
     let sheet = view(&mut m, json!({"view":"task","id":task}));
     let mut props = sheet["props"].as_array().unwrap().iter();
     let people = props.find(|prop| prop["id"] == "people").unwrap();
@@ -2097,7 +1991,7 @@ fn the_terminal_quotes_a_pipe_lists_files_and_commands_and_counts_replies() {
             .to_owned()
     };
     assert_eq!(run("echo '吾輩は | 猫である'"), "吾輩は | 猫である");
-    assert!(run("help").contains("stdin"));
+    assert!(run("help").contains("redeem"));
     assert_eq!(run(""), run("help"));
     let mut db = Store::open(&path).unwrap();
     db.create_artifact(
