@@ -6,8 +6,8 @@ picture() {
   for want in "$data"/tmp/want-*; do
     test -e "$want" || continue
     name=$(basename "$want" | cut -c6-)
-    xcrun simctl io "$device" screenshot "$PWD/part.png" 2>/dev/null
-    sips -Z 1748 part.png >/dev/null
+    xcrun simctl io "$device" screenshot "$PWD/part.png" 2>picture-errors.log || continue
+    sips -Z 1748 part.png >/dev/null || continue
     mv part.png "$data/tmp/screen-$name.png"
     rm "$want"
   done
@@ -17,6 +17,7 @@ finish() {
   stage "Shutdown"
   xcrun simctl shutdown "$device" || true
   if [ -f navigation.log ]; then tail -100 navigation.log; fi
+  if [ -f picture-errors.log ]; then tail -5 picture-errors.log; fi
 }
 trap finish EXIT
 stage "Boot iOS $version"

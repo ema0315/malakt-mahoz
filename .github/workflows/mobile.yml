@@ -100,6 +100,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { runner: macos-15, ios: 18, suffix: '-18', xcode: /Applications/Xcode_26.3.app }
           - { runner: macos-26, ios: 26, suffix: '-26' }
           - { runner: xcode-27, ios: 27, suffix: '' }
     runs-on: ${{ matrix.runner }}
@@ -115,6 +116,8 @@ jobs:
         with:
           shared-key: mobile-simulator-${{ matrix.ios }}
           cache-on-failure: true
+      - if: matrix.xcode
+        run: echo "DEVELOPER_DIR=${{ matrix.xcode }}" >> "$GITHUB_ENV"
       - run: sh crates/mobile/ios/build.sh simulator
       - run: sh crates/mobile/ios/build.sh simulator-test
       - run: ditto -c -k --keepParent target/aarch64-apple-ios-sim/Malakt.app Malakt.zip

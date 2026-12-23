@@ -637,6 +637,7 @@ private struct QuickAdd: View {
     @ObservedObject var window: Window
     let scope: String
     let list: Record
+    @State private var focus = Focus()
     @Environment(\.look) private var look
 
     private var key: String { "add:\(scope)" }
@@ -647,7 +648,7 @@ private struct QuickAdd: View {
         let due = quick.obj("due")
         VStack(alignment: .leading, spacing: s(2)) {
             HStack(spacing: s(2)) {
-                Entry(drafts[key], hint: "タスクを追加…", tag: "quick-add", icon: "plus", done: add) { drafts[key] = $0 }
+                Entry(drafts[key], hint: "タスクを追加…", tag: "quick-add", icon: "plus", focus: focus, done: add) { drafts[key] = $0 }
                 Btn("追加", fill: .primary, tag: "quick-submit", run: add)
             }
             Wrap(gap: s(1)) {
@@ -659,6 +660,9 @@ private struct QuickAdd: View {
         }
         .wide()
         .padding(.horizontal, s(3)).padding(.vertical, s(2))
+        .onChange(of: list.rows("rows").count) { _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { if let view = focus.view, view.isFirstResponder { reveal(view) } }
+        }
     }
 
     private func pick(_ rect: CGRect) {

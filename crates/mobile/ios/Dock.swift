@@ -53,7 +53,7 @@ struct Dock: View {
     @State private var typing = false
     @Environment(\.look) private var look
 
-    private var shown: Bool { !typing && (window.place.kind != "terminal" || window.menu || !window.task.isEmpty) }
+    private var shown: Bool { !typing && window.place.kind != "terminal" }
     private var adds: Bool { !window.menu && window.task.isEmpty && ["home", "list", "bot"].contains(window.place.kind) }
 
     var body: some View {
@@ -72,16 +72,22 @@ struct Dock: View {
                 }
                 .animation(quint(0.2), value: adds)
                 .padding(.horizontal, 21).padding(.top, 8).padding(.bottom, 22 - max(10, Look.foot))
-                .transition(.opacity)
+                .transition(Look.still ? .opacity : .offset(y: 120))
             }
         }
         .frame(maxWidth: .infinity)
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in typing = true }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in typing = false }
+        .animation(Look.still ? nil : quint(0.2), value: window.place.kind == "terminal")
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { type(true, $0) }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { type(false, $0) }
+    }
+
+    private func type(_ on: Bool, _ note: Notification) {
+        let time = note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
+        withAnimation(Look.still ? nil : .easeOut(duration: time)) { typing = on }
     }
 
     @ViewBuilder private var stops: some View {
-        if #available(iOS 26.0, *) { SystemStops(on: window.stop, tint: C.primary) { m.stop($0, window) } }
+        if #available(iOS 26.0, *) { SystemStops(on: window.stop, tint: C.primary, now: { window.stop }) { m.stop($0, window) } }
         else { DrawnStops(on: window.stop) { m.stop($0, window) }.pane(Dock.height / 2, thick: .menu, inset: false) }
     }
 }
@@ -102,7 +108,7 @@ private struct DrawnStops: View {
                     Txt(stop.name, size: 0.65, color: color, bold: true, lines: 1, leading: 1.1)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .tap(stop.tag, label: stop.name) { run(stop) }
+                .press(stop.tag, label: stop.name, active: .clear, on: stop == on) { run(stop) }
                 .background { if stop == on { Capsule().fill(C.accent).matchedGeometryEffect(id: "on", in: space) } }
             }
         }
@@ -112,18 +118,54 @@ private struct DrawnStops: View {
 }
 
 @available(iOS 26.0, *)
+private final class StopBar: UITabBar {
+    override var safeAreaInsets: UIEdgeInsets { .zero }
+}
+
+@available(iOS 26.0, *)
+final class StopSlot: UIView {
+    let bar: UITabBar = StopBar()
+
+    var plate: CGRect {
+        let wide = bar.subviews.map(\.frame).filter { $0.width < bar.bounds.width && $0.height > 30 }
+        return (wide.max { $0.width < $1.width } ?? bar.bounds).offsetBy(dx: bar.frame.minX, dy: bar.frame.minY)
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        addSubview(bar)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        bar.frame = bounds
+        bar.layoutIfNeeded()
+        let inner = plate
+        bar.frame = CGRect(x: -inner.minX, y: -inner.minY, width: 2 * bounds.width - inner.width, height: 2 * bounds.height - inner.height)
+        bar.layoutIfNeeded()
+    }
+}
+
+@available(iOS 26.0, *)
 private struct SystemStops: UIViewRepresentable {
     let on: Stop
     let tint: Color
+    let now: () -> Stop
     let run: (Stop) -> Void
 
     final class Keeper: NSObject, UITabBarDelegate {
         var on = Stop.tasks
         var run: (Stop) -> Void = { _ in }
+        var now: () -> Stop = { .tasks }
 
         func tabBar(_ bar: UITabBar, didSelect item: UITabBarItem) {
-            if let next = Stop(rawValue: item.tag) { run(next) }
-            DispatchQueue.main.async { [weak self] in self?.settle(bar) }
+            guard let next = Stop(rawValue: item.tag) else { return }
+            run(next)
+            on = now()
+            if on != next { DispatchQueue.main.async { [weak self] in self?.settle(bar) } }
         }
 
         func settle(_ bar: UITabBar) {
@@ -134,8 +176,9 @@ private struct SystemStops: UIViewRepresentable {
 
     func makeCoordinator() -> Keeper { Keeper() }
 
-    func makeUIView(context: Context) -> UITabBar {
-        let bar = UITabBar()
+    func makeUIView(context: Context) -> StopSlot {
+        let slot = StopSlot()
+        let bar = slot.bar
         bar.items = Stop.allCases.map { stop in
             let item = UITabBarItem(title: stop.name, image: Art.picture(stop.icon, 24), tag: stop.rawValue)
             item.accessibilityIdentifier = stop.tag
@@ -143,18 +186,19 @@ private struct SystemStops: UIViewRepresentable {
         }
         bar.delegate = context.coordinator
         bar.accessibilityIdentifier = "dock"
-        return bar
+        return slot
     }
 
-    func updateUIView(_ bar: UITabBar, context: Context) {
+    func updateUIView(_ slot: StopSlot, context: Context) {
         let keeper = context.coordinator
         keeper.on = on
         keeper.run = run
-        bar.tintColor = UIColor(tint)
-        keeper.settle(bar)
+        keeper.now = now
+        slot.bar.tintColor = UIColor(tint)
+        keeper.settle(slot.bar)
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITabBar, context: Context) -> CGSize? {
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: StopSlot, context: Context) -> CGSize? {
         CGSize(width: proposal.width ?? 280, height: proposal.height ?? Dock.height)
     }
 }

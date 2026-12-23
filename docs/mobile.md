@@ -352,7 +352,7 @@ xcrun simctl install booted target/aarch64-apple-ios-sim/Malakt.app
 sh crates/mobile/ios/build.sh device
 ```
 
-シミュレータでは起動した画面をライトとダークで確認します。テスト用のコードは通常のビルドに含めません。
+シミュレータでは起動した画面をライトとダークで確認します。画面の操作は `crates/mobile/tests/NavigationTest.swift`、指で触る動きは `crates/mobile/tests/FingerTest.swift` で、iOS 18・26・27 のシミュレータを使って確かめます。テスト用のコードは通常のビルドに含めません。
 
 Android の画面テストは起動済みの x86_64 エミュレータを使います。Rust のテストでは独立した 2 つの DB を用意し、オフラインの編集、照合と承認、競合の解決、再起動後の内容を確認します。
 

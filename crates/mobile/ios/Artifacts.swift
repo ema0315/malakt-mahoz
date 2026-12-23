@@ -255,11 +255,14 @@ struct ArtifactPage: View {
 
     @ViewBuilder private var paper: some View {
         if let shown = page.shown {
-            Paper(document: shown, scripts: page.scripts, fault: { page.fault = $0 })
-                .id("\(page.turn).\(page.scripts)")
-                .overlay { if !page.fault.isEmpty { Txt(page.fault, color: C.danger, align: .center).padding(s(4)) } }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .ignoresSafeArea(.container, edges: .bottom)
+            let clear = page.values["format"] == "markdown" && !Look.solid
+            GeometryReader { room in
+                Paper(document: shown, scripts: page.scripts, clear: clear, inset: spare(EdgeInsets(top: 0, leading: 0, bottom: room.safeAreaInsets.bottom, trailing: 0)), fault: { page.fault = $0 })
+                    .id("\(page.turn).\(page.scripts).\(clear)")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .ignoresSafeArea(.container, edges: .bottom)
+            }
+            .overlay { if !page.fault.isEmpty { Txt(page.fault, color: C.danger, align: .center).padding(s(4)) } }
         } else {
             Spacer(minLength: 0)
         }
@@ -448,9 +451,15 @@ private final class LocalFiles: NSObject, WKURLSchemeHandler, WKNavigationDelega
 private struct Paper: UIViewRepresentable {
     let document: Record
     let scripts: Bool
+    let clear: Bool
+    let inset: UIEdgeInsets
     let fault: (String) -> Void
 
-    func makeCoordinator() -> LocalFiles { LocalFiles(document) { text in DispatchQueue.main.async { fault(text) } } }
+    private var shown: Record {
+        clear ? document.with(["html": document.text("html").replacingOccurrences(of: "body{margin:0;background:var(--bg);", with: "body{margin:0;")]) : document
+    }
+
+    func makeCoordinator() -> LocalFiles { LocalFiles(shown) { text in DispatchQueue.main.async { fault(text) } } }
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
@@ -462,6 +471,11 @@ private struct Paper: UIViewRepresentable {
         view.navigationDelegate = context.coordinator
         view.allowsLinkPreview = false
         view.accessibilityIdentifier = "artifact-view"
+        if clear {
+            view.isOpaque = false
+            view.backgroundColor = .clear
+            view.scrollView.backgroundColor = .clear
+        }
         let blocks = ["^http", "^ws", "^ftp", "^file"].map { ["trigger": ["url-filter": $0], "action": ["type": "block"]] }
         let rules = String(decoding: (try? JSONSerialization.data(withJSONObject: blocks)) ?? Data(), as: UTF8.self)
         let fault = fault
@@ -477,7 +491,10 @@ private struct Paper: UIViewRepresentable {
         return view
     }
 
-    func updateUIView(_ view: WKWebView, context: Context) {}
+    func updateUIView(_ view: WKWebView, context: Context) {
+        if clear { view.overrideUserInterfaceStyle = C.deep ? .dark : .light }
+        view.keepClear(inset)
+    }
 
     static func dismantleUIView(_ view: WKWebView, coordinator: LocalFiles) {
         view.navigationDelegate = nil

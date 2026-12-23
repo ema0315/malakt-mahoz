@@ -215,6 +215,11 @@ struct Pointer {
     }
 
     override var icon: String { "monitor" }
+    var covered: Bool {
+        if link.state == "open" { return link.locked || terminal == nil }
+        return link.state == "refused" || blank
+    }
+
     override var working: Bool { !gone && fault.isEmpty && (link.state != "refused" && link.state != "open" || !link.locked && terminal == nil) }
     override var title: String { row?.text("name") ?? (called.isEmpty ? m.remote.name(pc) : called) }
     override func more() -> Pane { Far(m, pc, shell: shell) }
@@ -767,6 +772,7 @@ struct FarView: View {
         VStack(spacing: 0) {
             PcGridView(pane: pane, font: Look.face(rem(shellSize), mono: true), side: u(12), menu: menu)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .opacity(pane.covered ? 0 : 1)
                 .overlay { FarWaiting(m: m, pane: pane) }
                 .clipped()
             if pane.exited { exited } else { FarKeys(m: m, pane: pane) }
@@ -797,8 +803,8 @@ private struct FarWaiting: View {
     private var joined: Bool { pane.link.state == "open" }
 
     var body: some View {
-        if joined && !pane.link.locked && pane.terminal != nil { EmptyView() }
-        else if !joined && pane.link.state != "refused" && !pane.blank { again } else { whole }
+        if joined && !pane.covered { EmptyView() }
+        else if pane.covered { whole } else { again }
     }
 
     private var again: some View {
@@ -807,7 +813,7 @@ private struct FarWaiting: View {
             Txt("接続待ち", size: Size.XS, color: dimColor, lines: 1)
         }
         .padding(.horizontal, s(2)).padding(.vertical, s(1))
-        .background(RoundedRectangle(cornerRadius: Round.md, style: .circular).fill(barColor))
+        .pane(Round.md, tint: nightColor.opacity(Look.solid ? 1 : 0.85), line: Color.white.opacity(0.08), inset: false)
         .padding(s(2))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
         .allowsHitTesting(false)

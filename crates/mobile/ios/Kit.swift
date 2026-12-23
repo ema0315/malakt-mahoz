@@ -1,8 +1,8 @@
 import SwiftUI
 import UIKit
 
-let HEADER: CGFloat = 56
-let BAR: CGFloat = 44
+var BAR: CGFloat { max(44, rem(1.5) + 10) }
+var HEADER: CGFloat { BAR + 12 }
 var ROW: CGFloat { u(60) * Look.rows }
 let Star: Color = hex("#f5a623")
 
@@ -243,7 +243,7 @@ struct Press: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .background(Touch(tag: tag, enabled: enabled, anchor: anchor, hold: hold, change: { down = $0 }, run: run))
+            .background(Touch(tag: tag, enabled: enabled, on: on == true, anchor: anchor, hold: hold, change: { down = $0 }, run: run))
             .background(Pressed(down: down && active != .clear, base: base, active: active))
             .clipShape(RoundedRectangle(cornerRadius: corner, style: .circular))
             .spoken(tag, label, enabled: enabled, on: on) { run(anchor.rect) }
@@ -258,6 +258,7 @@ final class Anchor {
 struct Touch: UIViewRepresentable {
     var tag = ""
     var enabled = true
+    var on = false
     var anchor: Anchor? = nil
     var hold: ((CGRect) -> Void)? = nil
     var change: (Bool) -> Void = { _ in }
@@ -267,6 +268,7 @@ struct Touch: UIViewRepresentable {
 
     func updateUIView(_ view: TouchView, context: Context) {
         view.accessibilityIdentifier = tag
+        view.accessibilityTraits = on ? .selected : []
         view.enabled = enabled
         view.hold = hold
         view.change = change
@@ -1100,10 +1102,12 @@ struct Hug: Layout {
 
 struct Scroll<Content: View>: View {
     private let fill: Bool
+    private let free: Bool
     private let content: Content
 
-    init(fill: Bool = false, @ViewBuilder content: () -> Content) {
+    init(fill: Bool = false, free: Bool = false, @ViewBuilder content: () -> Content) {
         self.fill = fill
+        self.free = free
         self.content = content()
     }
 
@@ -1111,12 +1115,14 @@ struct Scroll<Content: View>: View {
         if fill { list } else { Hug { list } }
     }
 
-    private var list: some View { ScrollView(.vertical) { content }.modifier(Resting()) }
+    private var list: some View { ScrollView(.vertical) { content }.modifier(Resting(free: free)) }
 }
 
 struct Resting: ViewModifier {
+    var free = false
+
     func body(content: Content) -> some View {
-        if #available(iOS 16.4, *) { content.scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.interactively) }
+        if #available(iOS 16.4, *) { content.scrollBounceBehavior(free ? .always : .basedOnSize).scrollDismissesKeyboard(.interactively) }
         else { content.scrollDismissesKeyboard(.interactively) }
     }
 }

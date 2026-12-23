@@ -7,7 +7,12 @@ final class FingerTest: XCTestCase {
 
     @MainActor private var tasks: XCUIElementQuery { app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'task:'")) }
 
-    @MainActor private var dock: XCUIElement { app.tabBars.firstMatch }
+    @MainActor private func stop(_ name: String) -> XCUIElement {
+        if #available(iOS 26.0, *) { return app.tabBars.firstMatch.buttons[name] }
+        return thing(["タスク": "dock:tasks", "bot": "dock:bots", "同期": "dock:sync", "その他": "dock:more"][name] ?? "")
+    }
+
+    @MainActor private var dock: XCUIElement { stop("タスク") }
 
     @MainActor private var keyboard: XCUIElement { app.keyboards.firstMatch }
 
@@ -34,9 +39,9 @@ final class FingerTest: XCTestCase {
     }
 
     @MainActor private func choose(_ name: String) {
-        let stop = dock.buttons[name]
-        wait("see the stop \(name)") { stop.exists && stop.isHittable }
-        if stop.exists { stop.tap() }
+        let next = stop(name)
+        wait("see the stop \(name)") { next.exists && next.isHittable }
+        if next.exists { next.tap() }
     }
 
     @MainActor private func drag(_ from: CGVector, _ to: CGVector, _ speed: XCUIGestureVelocity = .default) {
@@ -76,8 +81,8 @@ final class FingerTest: XCTestCase {
         choose("その他")
         touch("すべてのタスク")
         wait("list") { tasks.firstMatch.exists }
-        up()
         touch("quick-add")
+        aboveKeyboard("quick-add")
         for word in ["q7xk2mvp", "m5zx82", "k92cvb", "r7a5s4", "p4yn8c", "v5ft4z", "h74ma9", "d5jg7r", "w8dk3r", "x8c2nq", "t4hb9x", "c7ge82"] {
             thing("quick-add").typeText(word + "\n")
             wait("added \(word)") { app.staticTexts[word].exists || app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", word)).firstMatch.exists }
@@ -125,8 +130,8 @@ final class FingerTest: XCTestCase {
         wait("keyboard put away by the chat") { !keyboard.exists }
         wait("dock after the keyboard") { dock.exists && dock.isHittable }
 
-        dock.buttons["bot"].press(forDuration: 0.4, thenDragTo: dock.buttons["タスク"])
-        wait("stop chosen by sliding") { !thing("message").exists }
+        if #available(iOS 26.0, *) { stop("bot").press(forDuration: 0.4, thenDragTo: stop("タスク")) } else { choose("タスク") }
+        wait("page of the tasks") { !thing("message").exists }
 
         choose("同期")
         wait("settings") { thing("dialog-title").exists }

@@ -156,9 +156,10 @@ private struct Listing<Content: View>: View {
                     C.overlay.tap("chats-shade", label: "閉じる", run: close).ignoresSafeArea().transition(.opacity)
                     content()
                         .frame(width: min(u(260), room.size.width * 0.86), height: room.size.height - s(4), alignment: .top)
+                        .background(Touch { _ in dismissKeyboard() })
                         .pane(Round.sheet, thick: .sheet, inset: false)
                         .padding(s(2))
-                        .transition(Look.still ? .opacity : .move(edge: .leading).combined(with: .opacity))
+                        .transition(Look.still ? .opacity : .move(edge: .leading))
                 }
             }
             .frame(width: room.size.width, height: room.size.height, alignment: .topLeading)
@@ -182,6 +183,7 @@ private struct SideBar: View {
         }
         .padding(.horizontal, s(3))
         .frame(height: BAR)
+        .background(Touch { _ in })
         .pane(BAR / 2, thick: .menu, inset: false)
         .padding(.horizontal, 6).padding(.bottom, 6)
     }
@@ -405,7 +407,8 @@ private struct Dress {
 
     init(_ look: Record?, _ fill: Color?, _ text: Color) {
         if let look {
-            self.fill = hex(look.text("fill"))
+            let own = channels(look.text("fill"))
+            self.fill = Color(.sRGB, red: own[0], green: own[1], blue: own[2], opacity: Look.solid ? own[3] : min(own[3], 0.88))
             self.text = hex(look.text("text"))
             line = look.text("border").isEmpty ? nil : hex(look.text("border"))
         } else {
@@ -449,6 +452,8 @@ private struct Conversation<Top: View>: View {
             }
         .ink(ink.isEmpty ? nil : hex(ink))
         .environment(\.halo, halo)
+        .environment(\.floor, scene == nil ? 0 : Ground.busy)
+        .preference(key: Ground.self, value: scene == nil ? 0 : Ground.busy)
         .background { if let scene { Scene(scene).ignoresSafeArea() } }
     }
 }
@@ -466,6 +471,7 @@ private struct Failed: View {
                 .press("fault-close", label: "閉じる", active: C.dangerPressed, corner: Round.md, run: close)
         }
         .padding(.leading, s(3)).padding(.trailing, s(1)).padding(.vertical, s(1))
+        .background(Touch { _ in })
         .pane(tint: C.dangerFill, inset: false)
         .padding(.horizontal, 10).padding(.bottom, 6)
         .environment(\.halo, nil)
@@ -500,6 +506,7 @@ private struct Checked: View {
         .wide()
         .padding(.horizontal, s(2))
         .frame(height: s(7))
+        .background(Touch { _ in })
         .pane(s(3.5), thick: .menu, inset: false)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("checking")
@@ -524,6 +531,7 @@ private struct Checked: View {
             .padding(.horizontal, s(2)).padding(.vertical, s(1))
             if open { Txt(why, size: Size.XS, color: C.danger).wide().padding(.horizontal, s(3)).padding(.bottom, s(2)) }
         }
+        .background(Touch { _ in })
         .pane(line: C.danger.opacity(0.5), thick: .menu, inset: false)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("checked")
@@ -536,6 +544,7 @@ private struct History: View {
     let bot: Record
     @State private var wide: CGFloat = 0
     @State private var ended = true
+    @State private var floor: CGFloat = 0
     @Environment(\.look) private var look
 
     private var extra: Int { (talk.sent.isEmpty ? 0 : 1) + (talk.running ? 1 : 0) + (talk.pending == nil ? 0 : 1) + (talk.steps.isEmpty ? 0 : 1) + (talk.asks == nil ? 0 : 1) }
@@ -545,10 +554,11 @@ private struct History: View {
         let rows = talk.history
         ZStack(alignment: .top) {
             Color.clear.allowsHitTesting(false)
-            if talk.form != nil && rows.isEmpty && extra == 0 { Scroll(fill: true) { Blank(m: m, plan: m.plan, talk: talk, bot: bot) } } else { list(rows) }
+            if talk.form != nil && rows.isEmpty && extra == 0 { Scroll(fill: true, free: true) { Blank(m: m, plan: m.plan, talk: talk, bot: bot) } } else { list(rows) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .room { wide = $0 - s(6) }
+        .background { Brink(bottom: true) { floor = $0 } }
     }
 
     private func list(_ rows: [Record]) -> some View {
@@ -556,7 +566,7 @@ private struct History: View {
         let mine = Dress(sides?.maybe("me"), C.primaryFill, C.primaryText)
         let theirs = Dress(sides?.maybe("bot"), nil, C.foreground)
         return ScrollViewReader { reader in
-            Scroll(fill: true) {
+            Scroll(fill: true, free: true) {
                 LazyVStack(alignment: .leading, spacing: s(2)) {
                     ForEach(Array(rows.indices), id: \.self) { row(rows[$0], mine, theirs) }
                     if !talk.sent.isEmpty { Said(m: m, row: ["text": talk.sent], coat: mine, mine: true, wide: wide) }
@@ -564,7 +574,7 @@ private struct History: View {
                     if let asks = talk.asks { PcAsk(talk: talk, asks: asks) }
                     if talk.running { working }
                     if let pending = talk.pending, !talk.running { Ask(talk: talk, pending: pending) }
-                    Color.clear.frame(height: 1).id("end").onAppear { ended = true }.onDisappear { ended = false }
+                    Color.clear.frame(height: 1).id("end").background { Brink { ended = $0 <= floor + s(6) } }.onDisappear { ended = false }
                 }
                 .padding(s(3))
             }
@@ -597,6 +607,20 @@ private struct History: View {
             Elapsed(since: talk.since)
         }
         .padding(s(1))
+    }
+}
+
+private struct Brink: View {
+    var bottom = false
+    let tell: (CGFloat) -> Void
+
+    var body: some View {
+        GeometryReader { room in
+            let area = room.frame(in: .global)
+            let edge = bottom ? area.maxY : area.minY
+            Color.clear.onAppear { tell(edge) }.onChange(of: edge) { tell($0) }
+        }
+        .allowsHitTesting(false)
     }
 }
 
@@ -898,6 +922,7 @@ private struct Talkbox: View {
                 }
             }
             .padding(s(1))
+            .background(Touch { _ in })
             .pane(corner, thick: .menu)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("talkbox")

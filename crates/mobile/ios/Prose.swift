@@ -369,10 +369,11 @@ struct Script {
             let context = page.cgContext
             let box = CGRect(x: 1, y: 0, width: whole, height: high)
             let round = face == nil ? min(Round.md, high / 2) : high / 2
-            (face == nil ? UIColor(C.raised) : UIColor(C.primary.opacity(0.14))).setFill()
+            let usual = [UIColor(C.foreground), UIColor(C.mutedText)].contains(ink)
+            (face == nil ? (usual ? UIColor(C.raised) : .clear) : UIColor(C.primary.opacity(0.14))).setFill()
             UIBezierPath(roundedRect: box, cornerRadius: round).fill()
             if face == nil {
-                UIColor(C.border).setStroke()
+                (usual ? UIColor(C.border) : ink.withAlphaComponent(0.35)).setStroke()
                 UIBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), cornerRadius: round).stroke()
             }
             let spot = CGRect(x: box.minX + lead, y: (high - icon) / 2, width: icon, height: icon)
@@ -730,16 +731,18 @@ private struct Grid: View {
                             line(rows[at], at, widths, small).bottomLine(nil, at < rows.count - 1)
                         }
                     }
-                    .panel(C.raised, C.border, Round.md)
+                    .panel(usual ? C.raised : .clear, usual ? C.border : ink?.opacity(0.35), Round.md)
                 }
             }
         }
     }
 
+    private var usual: Bool { ink == nil || ink == C.foreground }
+
     private func line(_ row: [[Record]], _ at: Int, _ widths: [CGFloat], _ small: CGFloat) -> some View {
         HStack(alignment: .top, spacing: 0) {
             ForEach(Array(widths.indices), id: \.self) { column in
-                Spans(m, column < row.count ? row[column] : [], size: small, bold: at == 0, color: at == 0 ? C.mutedText : nil, align: align(column))
+                Spans(m, column < row.count ? row[column] : [], size: small, bold: at == 0, color: at == 0 ? (usual ? C.mutedText : ink) : nil, align: align(column))
                     .wide(edge(column))
                     .padding(.horizontal, 15).padding(.vertical, 7).padding(.leading, column > 0 ? 1 : 0)
                     .frame(width: widths[column])

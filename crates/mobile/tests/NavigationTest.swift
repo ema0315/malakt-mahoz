@@ -357,7 +357,13 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     private var stops: UITabBar? { views(window).compactMap { $0 as? UITabBar }.last { $0.accessibilityIdentifier == "dock" && !$0.bounds.isEmpty } }
 
+    private var docked: Stop? {
+        if #available(iOS 26.0, *) { return stops?.selectedItem.flatMap { Stop(rawValue: $0.tag) } }
+        return Stop.allCases.first { button($0.tag)?.accessibilityTraits.contains(.selected) == true }
+    }
+
     private func choose(_ stop: Stop) async {
+        guard #available(iOS 26.0, *) else { return await tap(stop.tag) }
         await wait("dock") { stops != nil }
         guard let bar = stops, let item = bar.items?.first(where: { $0.tag == stop.rawValue }) else { return flaw("stop \(stop.name)") }
         bar.selectedItem = item
@@ -367,43 +373,62 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     private func dock() async throws {
         m.window.go(Place("list", space))
-        await wait("stop of the list") { stops?.selectedItem?.tag == Stop.tasks.rawValue }
-        check(stops?.items?.map(\.title) == ["タスク", "bot", "同期", "その他"], "names of the stops")
+        await wait("stop of the list") { docked == .tasks }
+        if #available(iOS 26.0, *) { check(stops?.items?.map(\.title) == ["タスク", "bot", "同期", "その他"], "names of the stops") }
         await choose(.bots)
-        await wait("bot from the dock") { m.window.place.kind == "bot" && stops?.selectedItem?.tag == Stop.bots.rawValue }
+        await wait("bot from the dock") { m.window.place.kind == "bot" && docked == .bots }
         await choose(.tasks)
         await wait("back to the same list") { m.window.place == Place("list", space) }
         await choose(.more)
-        await wait("menu from the dock") { m.window.menu && stops?.selectedItem?.tag == Stop.more.rawValue }
-        check(button("fab") == nil, "no button to add behind the menu")
+        await wait("menu from the dock") { m.window.menu && docked == .more }
+        await wait("no button to add behind the menu") { button("fab") == nil }
         await choose(.more)
-        await wait("closed menu") { !m.window.menu && stops?.selectedItem?.tag == Stop.tasks.rawValue }
+        await wait("closed menu") { !m.window.menu && docked == .tasks }
         await choose(.sync)
         await wait("sync from the dock") { !m.layers.stack.isEmpty }
         await rest()
-        await wait("stop after the settings") { stops?.selectedItem?.tag == Stop.tasks.rawValue }
+        await wait("stop after the settings") { docked == .tasks }
         await tap("task:" + task)
         await wait("no button to add on a task") { button("fab") == nil }
         await choose(.tasks)
         await wait("task closed from the dock") { m.window.task.isEmpty && m.window.place == Place("list", space) }
-        if let page = longest, let bar = stops {
-            let edge = window.bounds.maxY - bar.convert(bar.bounds, to: window).minY
-            check(page.adjustedContentInset.bottom >= edge && page.convert(page.bounds, to: window).maxY == window.bounds.maxY, "list under the dock")
+        let home = window.safeAreaInsets.bottom
+        if #available(iOS 26.0, *), let slot = stops?.superview as? StopSlot {
+            let plate = slot.convert(slot.plate, to: window)
+            say("Glass of the dock \(plate)")
+            check(abs(plate.minX - 21) < 2 && abs(plate.height - Dock.height) < 2 && abs(window.bounds.maxY - plate.maxY - max(22, 12 + home)) < 14, "glass of the dock")
+        }
+        if let page = longest {
+            check(page.adjustedContentInset.bottom >= Dock.height && page.convert(page.bounds, to: window).maxY == window.bounds.maxY, "list under the dock")
         }
         field("list-search")?.becomeFirstResponder()
-        await wait("dock hidden by the keyboard") { stops == nil }
+        await wait("dock hidden by the keyboard") { docked == nil }
         dismissKeyboard()
-        await wait("dock after the keyboard") { stops != nil }
+        await wait("dock after the keyboard") { docked != nil }
         m.window.go(Place("terminal"))
-        await wait("no dock on the terminal") { stops == nil }
+        await wait("no dock on the terminal") { docked == nil }
         await choose(first: Place())
     }
 
     private func choose(first place: Place) async {
         m.window.go(place)
-        await wait("dock again") { stops != nil }
+        await wait("dock again") { docked != nil }
         await choose(.tasks)
         check(m.window.place == Place(), "home from the dock")
+        m.window.go(Place("list", space))
+        await wait("list after the dock") { m.window.place == Place("list", space) }
+    }
+
+    private func colour(_ at: CGPoint) -> [Int] {
+        let image = shot()
+        guard let part = image.cgImage?.cropping(to: CGRect(x: at.x * image.scale, y: at.y * image.scale, width: 1, height: 1)) else { return [] }
+        var bytes = [UInt8](repeating: 0, count: 4)
+        let space = CGColorSpaceCreateDeviceRGB()
+        bytes.withUnsafeMutableBytes { raw in
+            let paper = CGContext(data: raw.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            paper?.draw(part, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        }
+        return bytes.prefix(3).map { Int($0) }
     }
 
     private func glass() async throws {
@@ -414,6 +439,9 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         check(abs(gray.red * gray.alpha + 1 - gray.alpha - 230.0 / 255) < 0.01 && gray.alpha < 0.2, "same colour through the glass")
         check(sheer("#ffffff", over: "#ffffff").alpha == 0, "nothing over the same colour")
         check(bloom("#f7c9d4", dark: false).max() ?? 0 > bloom("#f7c9d4", dark: true).max() ?? 1, "darker glow at night")
+        check(luma("#ffffff") > 0.99 && luma("#101010") < 0.1, "bright and dark pages")
+        let black = Look.data.obj("light").with(["background": "#101010", "foreground": "#f2eff5"])
+        check(Palette(black, solid: false).deep && !Palette(Look.data.obj("light"), solid: false).deep, "glass that follows the page")
         check(Look.solid == UIAccessibility.isReduceTransparencyEnabled, "setting of the phone")
         let tokens = Look.data.obj("light")
         func depth(_ color: Color) -> CGFloat { UIColor(color).cgColor.alpha }
@@ -522,6 +550,13 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("menu drawn by the local program") { shell.console.program?.sheet.text() == "k7" }
         guard let live = shell.console.program else { throw Failure("interactive terminal") }
         check(live.sheet.cursor == nil && live.sheet.inputAt?.x == 0 && live.sheet.cursorWidth == 1, "composition anchor without a cursor")
+        let room = live.grid
+        await tap("メニュー")
+        await wait("menu over the program") { m.window.menu }
+        await pause(0.4)
+        await tap("メニュー")
+        await wait("closed menu over the program") { !m.window.menu }
+        check(live.grid == room, "size of the running program")
         await tap("key:down")
         await wait("repainted menu") { live.sheet.text() == "n4" }
         await capture("tui")
@@ -543,6 +578,9 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         )
         await wait("page", 90) { web.host == "a7k4bv.invalid" && web.title == "m5zx82" && !web.loading }
         await capture("browser")
+        let top = views(window).first { $0.accessibilityIdentifier == "browser-reload" }.map { $0.convert($0.bounds, to: window).maxY } ?? 0
+        check(top > 0 && web.web.scrollView.contentInset.top >= top && web.web.scrollView.contentOffset.y <= -top, "page below the floating bars")
+        check(web.web.scrollView.contentInset.bottom >= Dock.height, "end of the page above the dock")
         web.hold(URL(string: "https://a7k4bv.invalid:443/a"))
         await wait("same site") { shows("download-signed") }
         for other in ["https://a7k4bv.invalid:9443/a", "https://q5m38g.invalid/a"] {
@@ -1037,10 +1075,19 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.resume(false)
     }
 
+    private var glassy: CGPoint {
+        guard let view = button("設定") else { return .zero }
+        let area = view.convert(view.bounds, to: window)
+        return CGPoint(x: area.midX, y: area.maxY + 5)
+    }
+
     private func dark() async throws {
+        m.window.go(Place("list", space))
+        await wait("light glass on the open page") { colour(glassy).reduce(0, +) > 600 }
         await tap("配色")
         await tap("menu:ダーク")
         await wait("dark theme") { window.traitCollection.userInterfaceStyle == .dark }
+        await wait("dark glass on the open page") { colour(glassy).reduce(0, +) < 300 }
         m.window.go(Place())
         await capture("home-dark")
         m.window.go(Place("list", space))

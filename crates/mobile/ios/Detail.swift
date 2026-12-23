@@ -52,6 +52,7 @@ private struct Sheeting: View {
         }
         .padding(.leading, s(4)).padding(.trailing, s(2.5))
         .frame(height: BAR)
+        .background(Touch { _ in })
         .pane(BAR / 2, thick: .menu, inset: false)
         .padding(.horizontal, 6).padding(.bottom, 6)
     }

@@ -242,7 +242,7 @@ struct Host<Content: View>: View {
         .environment(\.layers, layers)
     }
 
-    private var rising: AnyTransition { Look.still ? .opacity : .opacity.combined(with: .offset(y: 8)) }
+    private var rising: AnyTransition { Look.still ? .opacity : .offset(y: 180) }
 }
 
 private struct Show: View {
@@ -267,7 +267,7 @@ private struct Show: View {
     @ViewBuilder private var inside: some View {
         if let menu = layer as? MenuLayer {
             Hang(at: menu.at, corner: menu.corner, edge: menu.edge, high: menu.high) { menu.content(menu) }
-                .opacity(menu.shown ? 1 : 0)
+                .fades(menu.shown)
                 .offset(y: menu.shown || Look.still ? 0 : -4)
         } else if let dialog = layer as? DialogLayer {
             Sheetlike(layer: dialog, layers: layers)
@@ -287,7 +287,7 @@ private struct Sheetlike: View {
             let wide = min(layer.width, room.size.width * 0.94)
             card(wide, most)
                 .frame(width: room.size.width, height: room.size.height)
-                .opacity(layer.shown ? 1 : 0)
+                .fades(layer.shown)
                 .offset(y: layer.shown || Look.still ? 0 : 12)
         }
     }

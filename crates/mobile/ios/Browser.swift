@@ -231,12 +231,14 @@ private struct Browser: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .bar(.top) {
                 VStack(spacing: 6) {
-                    bar.overlay(alignment: .bottom) { reading }.pane(BAR / 2, thick: .menu, inset: false)
-                    if let url = browsing.offer { strip(url).pane(BAR / 2, thick: .menu, inset: false) }
-                    if browsing.finding { FindBar(browsing: browsing).pane(BAR / 2, thick: .menu, inset: false) }
+                    bar.overlay(alignment: .bottom) { reading }.background(Touch { _ in }).pane(BAR / 2, thick: .menu, inset: false)
+                    if let url = browsing.offer { strip(url).background(Touch { _ in }).pane(BAR / 2, thick: .menu, inset: false) }
+                    if browsing.finding { FindBar(browsing: browsing).background(Touch { _ in }).pane(BAR / 2, thick: .menu, inset: false) }
                 }
                 .padding(.horizontal, 6).padding(.bottom, 6)
             }
+            .environment(\.floor, Ground.busy)
+            .preference(key: Ground.self, value: Ground.busy)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("browser-page")
         .onAppear { window.title = browsing.title }
@@ -335,9 +337,10 @@ private struct Browser: View {
         let failed = !browsing.fault.isEmpty
         let blank = browsing.page == nil && !browsing.loading
         return ZStack {
-            Surface(web: browsing.web).frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
-                .ignoresSafeArea(.container)
-                .opacity(failed || blank ? 0 : 1)
+            GeometryReader { room in
+                Surface(web: browsing.web, inset: spare(room.safeAreaInsets)).frame(maxWidth: .infinity, maxHeight: .infinity).clipped().ignoresSafeArea(.container)
+            }
+            .opacity(failed || blank ? 0 : 1)
             if failed {
                 VStack(spacing: s(2)) {
                     Txt(browsing.fault, color: C.danger, align: .center)
@@ -379,8 +382,26 @@ private struct FindBar: View {
     }
 }
 
+func spare(_ room: EdgeInsets) -> UIEdgeInsets {
+    UIEdgeInsets(top: room.top, left: 0, bottom: room.bottom > Look.foot + Dock.height + 40 ? 0 : room.bottom, right: 0)
+}
+
+extension WKWebView {
+    func keepClear(_ inset: UIEdgeInsets) {
+        scrollView.contentInsetAdjustmentBehavior = .never
+        let old = scrollView.contentInset
+        guard old != inset else { return }
+        let top = scrollView.contentOffset.y <= 1 - old.top
+        scrollView.contentInset = inset
+        scrollView.verticalScrollIndicatorInsets = inset
+        if #available(iOS 26.0, *) { obscuredContentInsets = inset }
+        if top { scrollView.contentOffset.y = -inset.top }
+    }
+}
+
 private struct Surface: UIViewRepresentable {
     let web: WKWebView
+    let inset: UIEdgeInsets
 
     func makeUIView(context: Context) -> UIView {
         let holder = UIView()
@@ -389,6 +410,7 @@ private struct Surface: UIViewRepresentable {
     }
 
     func updateUIView(_ holder: UIView, context: Context) {
+        web.keepClear(inset)
         guard web.superview !== holder else { return }
         web.removeFromSuperview()
         web.frame = holder.bounds

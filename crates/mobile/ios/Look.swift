@@ -16,6 +16,11 @@ func channels(_ text: String) -> [Double] {
     return [Double((value >> 16) & 255) / 255, Double((value >> 8) & 255) / 255, Double(value & 255) / 255, Double(alpha) / 255]
 }
 
+func luma(_ text: String) -> Double {
+    let parts = channels(text)
+    return 0.299 * parts[0] + 0.587 * parts[1] + 0.114 * parts[2]
+}
+
 func sheer(_ text: String, over base: String, strength: Double = 1.4) -> (red: Double, green: Double, blue: Double, alpha: Double) {
     let top = channels(text), under = channels(base)
     let gaps = (0..<3).map { (top[$0] - under[$0]) * top[3] }
@@ -32,7 +37,7 @@ func sheer(_ text: String, over base: String, strength: Double = 1.4) -> (red: D
 func bloom(_ text: String, dark: Bool) -> [Double] {
     let parts = channels(text).prefix(3)
     let least = parts.min() ?? 0, most = parts.max() ?? 0
-    let (bright, deep) = dark ? (0.3, 0.72) : (0.96, 0.32)
+    let (bright, deep) = dark ? (0.3, 0.72) : (0.98, 0.2)
     return parts.map { bright * (1 - deep * (most > least ? 1 - ($0 - least) / (most - least) : 0)) }
 }
 
@@ -85,6 +90,7 @@ struct Palette {
     let dangerFill: Color
     let rim: [Color]
     let glow: [Color]
+    let deep: Bool
     let high: Color = hex("#b04e1c")
     let medium: Color = hex("#80660d")
 
@@ -95,7 +101,9 @@ struct Palette {
             let made = sheer(tokens.text(key), over: tokens.text(base))
             return Color(.sRGB, red: made.red, green: made.green, blue: made.blue, opacity: made.alpha)
         }
-        func filled(_ key: String) -> Color { of(key).opacity(solid ? 1 : 0.82) }
+        func filled(_ key: String) -> Color { of(key).opacity(solid ? 1 : 0.88) }
+        let deep = luma(tokens.text("foreground")) > luma(tokens.text("background"))
+        self.deep = deep
         background = of("background")
         foreground = of("foreground")
         border = thin("border")
@@ -135,16 +143,16 @@ struct Palette {
         rowBorder = thin("table.row.border")
         toggle = thin("switch.background")
         thumb = of("scrollbar.thumb.background")
-        overlay = solid ? of("overlay") : Color.black.opacity(dark ? 0.14 : 0.05)
-        raised = solid ? of("background") : Color.white.opacity(dark ? 0.09 : 0.36)
-        inner = solid ? of("popover.background") : Color.white.opacity(dark ? 0.06 : 0.28)
+        overlay = solid ? of("overlay") : Color.black.opacity(deep ? 0.14 : 0.05)
+        raised = solid ? of("background") : Color.white.opacity(deep ? 0.09 : 0.36)
+        inner = solid ? of("popover.background") : Color.white.opacity(deep ? 0.06 : 0.28)
         veil = of("popover.background")
         primaryFill = filled("primary.background")
         successFill = filled("success.background")
         dangerFill = filled("danger.background")
-        rim = dark ? [Color.white.opacity(0.34), Color.white.opacity(0.08)] : [Color.white.opacity(0.9), Color.white.opacity(0.3)]
+        rim = deep ? [Color.white.opacity(0.34), Color.white.opacity(0.08)] : [Color.white.opacity(0.9), Color.white.opacity(0.3)]
         glow = ["primary.background", "info.background", "danger.background", "warning.background"].map { key in
-            let soft = bloom(tokens.text(key), dark: dark)
+            let soft = bloom(tokens.text(key), dark: deep)
             return Color(.sRGB, red: soft[0], green: soft[1], blue: soft[2], opacity: 1)
         }
     }
@@ -191,7 +199,7 @@ enum Look {
     static var feel: String { data.text("feel") }
     static var rows: CGFloat { CGFloat(data.num("rows", 1)) }
     static var cardRows: CGFloat { CGFloat(data.num("cardRows", 1)) }
-    static var signature: String { "\(stamp).\(dark).\(system).\(solid)" }
+    static var signature: String { "\(stamp).\(dark).\(system).\(solid).\(tall).\(foot)" }
 
     static func read(_ next: Record) {
         guard line(next) != line(data) || !ready else { return }

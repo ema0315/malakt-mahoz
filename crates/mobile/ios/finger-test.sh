@@ -23,7 +23,7 @@ xcrun simctl io "$device" recordVideo --codec h264 --force fingers.mp4 &
 film=$!
 passed=0
 fingers test-without-building > fingers.log || passed=$?
-kill -INT "$film"
+kill -INT "$film" 2>/dev/null || true
 wait "$film" || true
 grep -E 'error:|FINGER|Test Case|\*\* TEST' fingers.log || tail -60 fingers.log
 xcrun simctl uninstall "$device" "$app"

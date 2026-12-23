@@ -357,7 +357,7 @@ private struct DayCell: View {
                         .padding(.horizontal, s(2)).padding(.bottom, s(1)).allowsHitTesting(false)
                 }
             }
-            .press("day:\(String(day.text("value").prefix(10)))", base: on ? C.primary : .clear, active: C.pressed, corner: Round.md, on: on, run: run)
+            .press("day:\(String(day.text("value").prefix(10)))", base: on ? C.primaryFill : .clear, active: C.pressed, corner: Round.md, on: on, run: run)
             .overlay { if day.flag("today") { Frame(color: on ? C.primaryText.opacity(0.8) : C.foreground.opacity(0.6), corner: Round.md, width: 2) } }
             .opacity(day.flag("out") && !on ? 0.45 : 1)
             .padding(1)

@@ -10,6 +10,31 @@ extension EnvironmentValues {
     }
 }
 
+private struct FloorKey: EnvironmentKey { static let defaultValue: Double = 0 }
+
+extension EnvironmentValues {
+    var floor: Double {
+        get { self[FloorKey.self] }
+        set { self[FloorKey.self] = newValue }
+    }
+}
+
+private struct AppearedKey: EnvironmentKey { static let defaultValue = true }
+
+extension EnvironmentValues {
+    var appeared: Bool {
+        get { self[AppearedKey.self] }
+        set { self[AppearedKey.self] = newValue }
+    }
+}
+
+struct Ground: PreferenceKey {
+    static let busy = 0.62
+    static let defaultValue: Double = 0
+
+    static func reduce(value: inout Double, nextValue: () -> Double) { value = max(value, nextValue()) }
+}
+
 enum Thick {
     case card, menu, sheet
 
@@ -34,18 +59,24 @@ private struct Film: View {
     let tint: Color?
     let thick: Thick
     let inside: Bool
+    @Environment(\.floor) private var floor
+    @Environment(\.appeared) private var appeared
+    @Environment(\.look) private var look
 
     var body: some View {
+        let _ = look
         let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
+        let veil = C.veil.opacity(max(thick.veil, floor))
         if Look.solid {
             shape.fill(C.veil).overlay(shape.fill(tint ?? .clear))
         } else if inside {
             shape.fill(tint ?? C.inner)
         } else if #available(iOS 26.0, *) {
-            shape.fill(tint == nil ? C.veil.opacity(thick.veil) : .clear)
-                .glassEffect(tint.map { .regular.tint($0) } ?? .regular, in: shape)
+            shape.fill(tint == nil ? veil : .clear)
+                .opacity(appeared ? 1 : 0)
+                .glassEffect(!appeared ? .identity : tint.map { .regular.tint($0) } ?? .regular, in: shape)
         } else {
-            shape.fill(tint ?? C.veil.opacity(thick.veil)).background(.ultraThinMaterial, in: shape)
+            shape.fill(tint ?? veil).background(.ultraThinMaterial, in: shape)
         }
     }
 }
@@ -54,12 +85,14 @@ private struct Rim: View {
     let corner: CGFloat
     let line: Color?
     let inside: Bool
+    @Environment(\.look) private var look
 
     var body: some View {
+        let _ = look
         let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
         ZStack {
             if let line { shape.strokeBorder(line, lineWidth: 1) }
-            else if Look.solid { shape.strokeBorder(C.border, lineWidth: 1) }
+            else if Look.solid || (inside && !C.deep) { shape.strokeBorder(C.border, lineWidth: 1) }
             else if inside || !real { shape.strokeBorder(LinearGradient(colors: C.rim, startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1) }
         }
         .allowsHitTesting(false)
@@ -78,14 +111,17 @@ private struct Paned: ViewModifier {
     let thick: Thick
     let long: Bool
     @Environment(\.glazed) private var inside
+    @Environment(\.appeared) private var appeared
     @Environment(\.look) private var look
 
     func body(content: Content) -> some View {
         let _ = look
         content
             .environment(\.glazed, true)
+            .environment(\.appeared, true)
             .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
             .overlay(Rim(corner: corner, line: line, inside: inside))
+            .opacity(appeared ? 1 : 0)
             .background(under)
     }
 
@@ -110,6 +146,12 @@ extension View {
     }
 }
 
+extension View {
+    @ViewBuilder func fades(_ shown: Bool) -> some View {
+        if #available(iOS 26.0, *), !Look.solid { environment(\.appeared, shown) } else { opacity(shown ? 1 : 0) }
+    }
+}
+
 private struct Fade: View {
     let top: Bool
     @Environment(\.look) private var look
@@ -126,7 +168,7 @@ private struct Fade: View {
 
 extension View {
     @ViewBuilder func bar<Bar: View>(_ edge: VerticalEdge, @ViewBuilder _ content: () -> Bar) -> some View {
-        if #available(iOS 26.0, *) { safeAreaBar(edge: edge, spacing: 0, content: content) } else {
+        if #available(iOS 26.0, *) { safeAreaBar(edge: edge, spacing: 0) { GlassEffectContainer(spacing: 0) { content() } } } else {
             safeAreaInset(edge: edge, spacing: 0) { content().background(Fade(top: edge == .top)) }
         }
     }

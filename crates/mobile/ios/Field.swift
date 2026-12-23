@@ -291,7 +291,8 @@ final class InputKeeper: NSObject, UITextFieldDelegate, UITextViewDelegate {
 @MainActor func reveal(_ view: UIView) {
     var above = view.superview
     while let next = above {
-        if let scroll = next as? UIScrollView, scroll.isScrollEnabled, scroll.contentSize.height > scroll.bounds.height {
+        if let scroll = next as? UIScrollView, scroll.isScrollEnabled,
+           scroll.contentSize.height > scroll.bounds.height - scroll.adjustedContentInset.top - scroll.adjustedContentInset.bottom {
             var rect = view.convert(view.bounds, to: scroll)
             if let text = view as? UITextView, let range = text.selectedTextRange {
                 let caret = text.caretRect(for: range.end)

@@ -3,7 +3,7 @@ import UIKit
 import UniformTypeIdentifiers
 
 let nightColor = hex("0f1115")
-var paperColor: Color { nightColor.opacity(Look.solid ? 1 : 0.62) }
+var paperColor: Color { nightColor.opacity(Look.solid ? 1 : C.deep ? 0.66 : 0.78) }
 let inkColor = hex("d4d7dd")
 let dimColor = hex("7d8590")
 private let promptColor = hex("7ee787")
