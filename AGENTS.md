@@ -104,3 +104,12 @@ bot の保存は `crates/core/tests/bots.rs`、bot の設定の画面と bot ご
 - 角丸のカード・パネルの中身は、`.rounded(..)` と `.overflow_hidden()` を付けた要素の中に置く。その中に描いたものは、面の種類を問わず角丸の内側だけに出る（`vendor/gpui-pre/PATCHES.md`）。カードの上に、切り抜きのない要素を重ねて中身を描かない。
 - OS のビュー（アプリ内ブラウザのページ）は、`Window::rounded_corners_of` で角の丸みを読んで切り抜く。
 - 角丸のある画面を足す・変える PR では、置き場所ごと・ライトとダークで、`round_corners_show_what_is_around`（表示倍率を 1 から 2 まで変え、描き直した回と前の絵を使う回の両方で `Window::corner_leaks()` が空）を呼ぶテストを足す。
+
+## iPhone 版は Liquid Glass を全画面で使う
+
+- iPhone 版（`crates/mobile/ios`）は、Liquid Glass をすべての画面で積極的に使う。画面を足す・変える PR で、Liquid Glass を外さない。
+- 並び・文言・操作は PC 版の縦長の画面にそろえる。面の質感が PC 版と食い違う所は、Liquid Glass を優先する。
+- 下のタブは iOS の Liquid Glass のタブを使う。ほかは iOS 標準の見た目に寄せず、アプリの部品と配置のまま面をガラスにする。
+- `List`・`Form` のグループ化した一覧、右端に「>」を並べた行、項目名を並べただけの説明、下に固定した「閉じる・保存」の帯を使わない。
+- 下が透けない面を使わない。カード・メニュー・設定・ダイアログのどれも、後ろの画面や背景がはっきり透けるガラスにし、文字は読める濃さを保つ。例外は、iOS の「透明度を下げる」がオンのときだけ。
+- スクロール・スワイプ・キーボードの動きは、`crates/mobile/tests/NavigationTest.swift` で実際に指を動かして確かめる。
