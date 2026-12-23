@@ -1307,9 +1307,9 @@ open class NativeTest {
         until { ui.onAllNodesWithText(CAT).fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText("k92cvb").assertDoesNotExist()
         val before = System.currentTimeMillis()
-        type("quick-add", "w8dk3r")
-        tap("quick-submit")
-        until { ui.onAllNodesWithText("w8dk3r").fetchSemanticsNodes().isNotEmpty() }
+        await("fab")
+        change("add_task", "scope" to "unfiled", "title" to "w8dk3r")
+        until { "w8dk3r" in ask(screen("list", "scope" to "all")).toString() }
         assertFalse(shown("mirror-chip"))
         capture("mirror")
         stage("view")
