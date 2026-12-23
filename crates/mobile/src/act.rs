@@ -335,6 +335,10 @@ fn notice(text: impl Into<String>) -> malakt_core::Result<Value> {
     Ok(json!({"notice":text}))
 }
 
+fn removed(name: &str) -> malakt_core::Result<Value> {
+    Ok(json!({"notice":format!("「{name}」を削除しました。"),"undo":true}))
+}
+
 fn place_name(s: &Store, id: Option<&str>) -> malakt_core::Result<String> {
     Ok(match id {
         Some(id) => s.workspace(id)?.name,
@@ -369,12 +373,22 @@ fn import(s: &mut Store, place: Option<&str>, path: &Path) -> Result<Value> {
 impl Act {
     pub fn run(self, s: &mut Store) -> Result<Value> {
         match self {
-            Act::Undo => return Ok(json!({"undone":s.undo()?})),
+            Act::Undo => {
+                let undone = s.undo()?;
+                let notice = if undone {
+                    "元に戻しました。"
+                } else {
+                    "元に戻せる操作がありません。"
+                };
+                return Ok(json!({"undone":undone,"notice":notice}));
+            }
             Act::Sweep => {
                 let now = view::now();
+                s.undo_mark()?;
                 s.sweep_repeats(&now)?;
                 s.sweep_schedules(&now)?;
                 s.sweep_due_alerts(malakt_core::now_ms() / 1000)?;
+                s.undo_skip()?;
                 return Ok(json!({}));
             }
             Act::Export { path } => {
@@ -633,7 +647,9 @@ impl Act {
                 for id in &ids {
                     s.delete_task(id)?;
                 }
-                notice(format!("{} 件のタスクを削除しました。", ids.len()))
+                Ok(json!({
+                    "notice":format!("{} 件のタスクを削除しました。", ids.len()),"undo":true
+                }))
             }
             Act::Comment {
                 id,
@@ -657,11 +673,12 @@ impl Act {
             }
             Act::DeleteComment { id } => {
                 s.delete_comment(&id)?;
-                done()
+                Ok(json!({"notice":"コメントを削除しました。","undo":true}))
             }
             Act::DeleteArtifact { id } => {
+                let title = s.artifact(&id)?.title;
                 s.delete_artifact(&id)?;
-                done()
+                removed(&title)
             }
             Act::NewArtifact { task, kind, body } => {
                 let kind = kind.unwrap_or_default();
@@ -711,8 +728,9 @@ impl Act {
                 notice(format!("{count} 枚の完了チケットを取り消しました。"))
             }
             Act::DeleteWorkspace { id } => {
+                let name = s.workspace(&id)?.name;
                 s.delete_workspace(&id)?;
-                done()
+                removed(&name)
             }
             Act::NewBot => {
                 let made = s.create_ai_bot("", "")?;
@@ -740,8 +758,9 @@ impl Act {
                 done()
             }
             Act::DeleteBot { id } => {
+                let name = s.ai_bot(&id)?.name;
                 s.delete_ai_bot(&id)?;
-                done()
+                removed(&name)
             }
             Act::ReadNotice { id } => {
                 s.mark_notice_read(&id)?;

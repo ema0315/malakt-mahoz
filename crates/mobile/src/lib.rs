@@ -113,7 +113,12 @@ impl Client {
         match request {
             Request::Screen { view } => view.read(s),
             Request::Act { act } => act.run(s),
-            Request::Native { action } => action.run(s),
+            Request::Native { action } => {
+                s.undo_mark()?;
+                let done = action.run(s);
+                s.undo_mark()?;
+                done
+            }
             Request::Addresses => {
                 let selections: Vec<_> = malakt_core::peer::Selection::ALL
                     .into_iter()

@@ -27,7 +27,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
     @Published private(set) var pick: Record
     private var workspace = ""
     private(set) var routine = ""
-    private var always = false
+    private var always: Set<String> = []
     private var fresh = false
     private var job: Task<Void, Never>?
     private let key: String
@@ -76,7 +76,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
         workspace = space
         routine = ""
         fresh = chat.isEmpty
-        always = false
+        always = []
         fault = ""
         output = ""
         usage = ""
@@ -107,7 +107,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
         id = ""
         self.workspace = workspace
         self.routine = routine
-        always = false
+        always = []
         fault = ""
         usage = ""
         form = nil
@@ -176,7 +176,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
                 try await read()
                 usage = next.text("acpUsage")
                 sent = ""
-                if let asked = pending, !asked.flag("confirm") || always || m.base.obj("jobs").flag("auto") { try await settle(true) }
+                if let asked = pending, !asked.flag("confirm") || always.contains(asked.text("name")) || m.base.obj("jobs").flag("auto") { try await settle(true) }
                 try await m.load()
             } catch {
                 if error is CancellationError || Task.isCancelled { return }
@@ -236,7 +236,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
 
     func answer(_ approve: Bool, keep: Bool = false) {
         guard !running else { return }
-        if keep { always = true }
+        if keep, let name = pending?.text("name") { always.insert(name) }
         running = true
         since = Date()
         job = Task {

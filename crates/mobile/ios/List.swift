@@ -106,6 +106,7 @@ private struct ListBody: View {
                         Filters(m: m, window: window, scope: scope, list: list)
                     }
                     if !window.picked.isEmpty { BulkBar(m: m, window: window, list: list).padding(s(2)) }
+                    ForEach(list.strings("faults"), id: \.self) { Txt($0, color: C.danger).wide().padding(s(2)) }
                     if rows.isEmpty { blank }
                     ForEach(rows, id: \.rowKey) { row in line(row) }
                     if list.flag("more") { Color.clear.wide().frame(height: 1).id("more:\(rows.count)").onAppear(perform: grow) }
@@ -588,7 +589,8 @@ private struct Marks: View {
         let labels = row.strings("labels")
         let percent = row.int("percent")
         let linked = row.int("linked")
-        if home != nil || !labels.isEmpty || percent > 0 || linked > 0 {
+        let columns = row.rows("columns")
+        if home != nil || !labels.isEmpty || percent > 0 || linked > 0 || !columns.isEmpty {
             Side {
                 HStack(spacing: s(1)) {
                     if let home { place(home) }
@@ -601,7 +603,7 @@ private struct Marks: View {
                         Icon("link", size: rem(0.75), tint: C.mutedText)
                         Quiet("同期 \(linked)", lines: 1)
                     }
-                    ForEach(row.rows("columns"), id: \.name) { Quiet("\($0.text("name")) \($0.text("value"))", lines: 1) }
+                    ForEach(columns, id: \.name) { Quiet("\($0.text("name")) \($0.text("value"))", lines: 1) }
                 }
             }
         }

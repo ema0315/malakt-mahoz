@@ -3,7 +3,7 @@ import UIKit
 
 let defaultKeys: [(String, String)] = [
     ("新しいタブ", "n"), ("前のタブ", "u"), ("次のタブ", "i"), ("タブを複製", "y"), ("タブを閉じる", "k"),
-    ("設定", ","), ("戻る", "["), ("進む", "]"), ("ホーム", "0"), ("すべてのタスク", "1"), ("bot", "2"), ("通知", "3"), ("ターミナル", "t"),
+    ("設定", ","), ("戻る", "["), ("進む", "]"), ("ホーム", "0"), ("すべてのタスク", "1"), ("bot", "2"), ("通知", "3"), ("ターミナル", "t"), ("元に戻す", "z"),
     ("前のターミナル", "h"), ("ターミナルを分割", "g"), ("ターミナルを追加", "d"), ("次のターミナル", "j"), ("ターミナルを閉じる", "w"),
 ]
 
@@ -187,13 +187,20 @@ private let earlierKeys: [String: String] = [
         }
     }
 
+    private func tell(_ done: Record) {
+        let notice = done.text("notice")
+        if !notice.isEmpty { say(notice, undo: done.flag("undo") ? { [weak self] in self?.undo() } : nil) }
+    }
+
+    func undo() { act("undo") }
+
     func act(_ request: Record, then: @escaping (Record) -> Void = { _ in }) {
+        layers.settle()
         run { [self] in
             let target = profile
             let done = try await call(request.with(["op": "act"]), target)
             guard !locked, target == profile else { return }
-            let notice = done.text("notice")
-            if !notice.isEmpty { say(notice, undo: done.flag("undo") ? { [weak self] in self?.act(edit("undo")) } : nil) }
+            tell(done)
             then(done)
             try await load()
             if hasAlerts { try await updateAlarms(true) }
@@ -232,6 +239,7 @@ private let earlierKeys: [String: String] = [
         case "すべてのタスク": window.go(Place("list", "all"))
         case "bot": window.go(Place("bot", base.text("mainBotId")))
         case "通知": notices()
+        case "元に戻す": undo()
         case "ターミナル": window.go(Place("terminal"))
         default:
             guard window.place.kind == "terminal" else { return false }
@@ -589,7 +597,8 @@ private let earlierKeys: [String: String] = [
 
     func detach(_ id: String, _ parent: String, schedule: Bool = false) {
         run { [self] in
-            _ = try await send(native("detach", ["id": id, "parent": parent, "schedule": schedule]))
+            layers.settle()
+            tell(try await send(native("detach", ["id": id, "parent": parent, "schedule": schedule])))
             try await load()
         }
     }

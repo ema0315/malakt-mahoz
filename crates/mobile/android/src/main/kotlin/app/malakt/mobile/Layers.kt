@@ -143,9 +143,13 @@ class Layers(private val scope: CoroutineScope) {
         clock?.cancel()
         notice = Notice(text, danger, undo)
         clock = scope.launch {
-            delay(if (danger || undo != null) 6000 else 2600)
+            delay(if (danger || undo != null) 60_000 else 10_000)
             notice = null
         }
+    }
+
+    fun settle() {
+        if (notice?.undo != null) hush()
     }
 
     fun hush() {

@@ -37,7 +37,7 @@ import org.json.JSONObject
 
 val defaultKeys = linkedMapOf(
     "新しいタブ" to "n", "前のタブ" to "u", "次のタブ" to "i", "タブを複製" to "y", "タブを閉じる" to "k",
-    "設定" to ",", "戻る" to "[", "進む" to "]", "ホーム" to "0", "すべてのタスク" to "1", "bot" to "2", "通知" to "3", "ターミナル" to "t",
+    "設定" to ",", "戻る" to "[", "進む" to "]", "ホーム" to "0", "すべてのタスク" to "1", "bot" to "2", "通知" to "3", "ターミナル" to "t", "元に戻す" to "z",
     "前のターミナル" to "h", "ターミナルを分割" to "g", "ターミナルを追加" to "d", "次のターミナル" to "j", "ターミナルを閉じる" to "w",
 )
 
@@ -236,13 +236,20 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
         if (!locked) refresh()
     }
 
+    private fun tell(done: JSONObject) {
+        val notice = done.text("notice")
+        if (notice.isNotEmpty()) say(notice, if (done.optBoolean("undo")) ({ undo() }) else null)
+    }
+
+    fun undo() = act("undo")
+
     fun act(request: JSONObject, then: (JSONObject) -> Unit = {}) {
+        layers.settle()
         run {
             val target = profile
             val done = call(request.with("op" to "act"), target)
             if (locked || target != profile) return@run
-            val notice = done.text("notice")
-            if (notice.isNotEmpty()) say(notice, if (done.optBoolean("undo")) ({ act("undo") }) else null)
+            tell(done)
             then(done)
             load()
             if (hasAlerts) updateAlarms(true)
@@ -279,6 +286,7 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
             "すべてのタスク" -> window.go(Place("list", "all"))
             "bot" -> window.go(Place("bot", base.text("mainBotId")))
             "通知" -> notices()
+            "元に戻す" -> undo()
             "ターミナル" -> window.go(Place("terminal"))
             else -> if (window.place.kind == "terminal") window.terminal.act(name) else return false
         }
@@ -607,7 +615,8 @@ class Mobile @JvmOverloads constructor(app: Application, private val worker: Boo
     }
 
     fun detach(id: String, parent: String, schedule: Boolean = false) = run {
-        send(native("detach", "id" to id, "parent" to parent, "schedule" to schedule))
+        layers.settle()
+        tell(send(native("detach", "id" to id, "parent" to parent, "schedule" to schedule)))
         load()
     }
 

@@ -855,3 +855,106 @@ fn a_new_artifact_starts_with_the_page_of_its_kind() {
         assert_eq!((artifact.kind, artifact.body), (kind, kind.starter()));
     }
 }
+
+#[test]
+fn a_deletion_or_a_change_comes_back_with_undo() {
+    let mut s = store();
+    let bot = act(&mut s, json!({"act":"new_bot"}))["id"].clone();
+    act(&mut s, json!({"act":"rename_bot","id":bot,"text":"q7xk2m"}));
+    let bot = bot.as_str().unwrap();
+    let gone = act(&mut s, json!({"act":"delete_bot","id":bot}));
+    assert_eq!(
+        gone,
+        json!({"notice":"「q7xk2m」を削除しました。","undo":true})
+    );
+    act(&mut s, json!({"act":"sweep"}));
+    let back = act(&mut s, json!({"act":"undo"}));
+    assert_eq!(back, json!({"undone":true,"notice":"元に戻しました。"}));
+    assert_eq!(s.ai_bot(bot).unwrap().name, "q7xk2m");
+    let id = s.add_task_in(None, "吾輩は猫である。").unwrap().id;
+    s.undo_mark().unwrap();
+    act(
+        &mut s,
+        json!({"act":"date","id":id,"field":"due","value":"2031-04-05"}),
+    );
+    act(&mut s, json!({"act":"undo"}));
+    assert_eq!(s.task(&id).unwrap().due, None);
+    let space = s.create_workspace(None, "t4hz9w").unwrap().id;
+    let comment = s.add_comment(&id, None, "名前はまだ無い。").unwrap().id;
+    let file = act(
+        &mut s,
+        json!({"act":"new_artifact","task":null,"kind":"markdown"}),
+    )["id"]
+        .clone();
+    s.undo_mark().unwrap();
+    for request in [
+        json!({"act":"delete_workspace","id":space}),
+        json!({"act":"delete_comment","id":comment}),
+        json!({"act":"delete_artifact","id":file}),
+        json!({"act":"delete_tasks","ids":[id]}),
+    ] {
+        assert_eq!(act(&mut s, request)["undo"], true);
+        assert_eq!(act(&mut s, json!({"act":"undo"}))["undone"], true);
+    }
+    assert_eq!(s.workspace(&space).unwrap().name, "t4hz9w");
+    assert_eq!(s.comment(&comment).unwrap().body, "名前はまだ無い。");
+    assert!(s.artifact(file.as_str().unwrap()).is_ok());
+    let mut s = store();
+    s.undo_skip().unwrap();
+    assert_eq!(
+        act(&mut s, json!({"act":"undo"})),
+        json!({"undone":false,"notice":"元に戻せる操作がありません。"})
+    );
+}
+
+#[test]
+fn the_interval_chosen_before_is_kept_among_the_choices() {
+    let mut s = store();
+    let shown = |s: &mut Store| {
+        let found = see(s, json!({"view":"settings","q":""}));
+        let pages = found["pages"].as_array().unwrap().iter();
+        let sections = pages.flat_map(|p| p["sections"].as_array().unwrap());
+        let mut rows = sections.flat_map(|s| s["rows"].as_array().unwrap());
+        let row = rows.find(|r| r["id"] == "AiWatchMinutes").unwrap().clone();
+        (row["value"].clone(), texts(&row["choices"], "id"))
+    };
+    let usual = ["60", "180", "360", "720", "1440"];
+    act(
+        &mut s,
+        json!({"act":"put","kind":"settings","key":"AiWatch","value":"true"}),
+    );
+    let (value, choices) = shown(&mut s);
+    assert_eq!(
+        (value, choices),
+        (json!("1440"), usual.map(String::from).to_vec())
+    );
+    s.set_setting("ai.watch.minutes", Some("15")).unwrap();
+    let (value, choices) = shown(&mut s);
+    assert_eq!(value, "15");
+    assert_eq!(choices[0], "15");
+    assert_eq!(choices[1..], usual);
+}
+
+#[test]
+fn a_theme_with_a_photo_is_kept_in_the_list() {
+    let mut s = store();
+    let photo = "file:/t4hz9w/q7xk2m.png";
+    for (key, value) in [("Scene", photo), ("presetName", "w8r3kd")] {
+        act(
+            &mut s,
+            json!({"act":"put","kind":"settings","key":key,"value":value}),
+        );
+    }
+    let found = see(&mut s, json!({"view":"settings","q":"テーマ"}));
+    let text = found.to_string();
+    assert!(text.contains("w8r3kd"), "{text}");
+    act(
+        &mut s,
+        json!({"act":"put","kind":"settings","key":"Scene","value":""}),
+    );
+    act(
+        &mut s,
+        json!({"act":"put","kind":"settings","key":"preset","value":"saved-0"}),
+    );
+    assert_eq!(s.setting("scene").unwrap().as_deref(), Some(photo));
+}

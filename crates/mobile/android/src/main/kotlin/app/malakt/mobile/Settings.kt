@@ -420,12 +420,15 @@ private fun Picks(m: Mobile, row: JSONObject, end: Boolean, reset: (@Composable 
 @Composable
 private fun Zoom(m: Mobile, row: JSONObject, reset: @Composable () -> Unit) {
     val choices = row.rows("choices")
-    val at = choices.indexOfFirst { it.text("id") == row.text("value") }
-    val step = { next: Int -> m.put(row, choices[next].text("id")) }
+    val zoom = row.text("value").toIntOrNull() ?: 100
+    val at = choices.firstOrNull { it.optInt("id") == zoom }
+    val less = choices.lastOrNull { it.optInt("id") < zoom }
+    val more = choices.firstOrNull { it.optInt("id") > zoom }
+    val step = { next: JSONObject? -> if (next != null) m.put(row, next.text("id")) }
     Kept(reset) {
-        Btn(icon = "minus", size = Big.S, tip = "縮小", enabled = at > 0) { step(at - 1) }
-        Txt(choices.getOrNull(at)?.text("name") ?: "${row.text("value")}%", Modifier.widthIn(min = u(52)), mono = true, lines = 1, align = androidx.compose.ui.text.style.TextAlign.Center)
-        Btn(icon = "plus", size = Big.S, tip = "拡大", enabled = at in 0 until choices.lastIndex) { step(at + 1) }
+        Btn(icon = "minus", size = Big.S, tip = "縮小", enabled = less != null) { step(less) }
+        Txt(at?.text("name") ?: "${row.text("value")}%", Modifier.widthIn(min = u(52)), mono = true, lines = 1, align = androidx.compose.ui.text.style.TextAlign.Center)
+        Btn(icon = "plus", size = Big.S, tip = "拡大", enabled = more != null) { step(more) }
     }
 }
 

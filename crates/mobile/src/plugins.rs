@@ -312,41 +312,75 @@ fn active(s: &Store) -> Result<Vec<Package>> {
         .collect())
 }
 
-pub(super) fn columns(s: &mut Store, rows: &mut [Value]) -> Result<()> {
+pub(super) fn columns(s: &mut Store, rows: &mut [Value]) -> Result<Vec<String>> {
+    let mut faults = vec![];
     if rows.is_empty() {
-        return Ok(());
+        return Ok(faults);
     }
+    let ids: Vec<Value> = rows.iter().map(|row| row["id"].clone()).collect();
     for pkg in active(s)? {
-        let m = &pkg.manifest;
-        let settings = describe(s, &pkg)?["settings"].clone();
-        for field in &m.columns {
-            for batch in rows.chunks_mut(48) {
-                let ids = batch.iter().map(|t| &t["id"]).collect::<Vec<_>>();
-                let input = json!({"column":field.id,"task_ids":ids,"settings":settings});
-                let out =
-                    s.read_only(|s| runtime::run(s, m, &pkg.wasm, "column", input, false))??;
-                for row in &mut *batch {
-                    let Some(id) = row["id"].as_str() else {
-                        continue;
-                    };
-                    if let Some(cell) = out["values"][id].as_str().filter(|c| !c.is_empty()) {
-                        ensure!(
-                            cell.chars().count() <= 200,
-                            "列の文字数が上限を超えています"
-                        );
-                        let mut columns = row["columns"]
-                            .take()
-                            .as_array()
-                            .cloned()
-                            .unwrap_or_default();
-                        columns.push(json!(format!("{}　{cell}", field.title)));
-                        row["columns"] = json!(columns);
-                    }
+        let name = &pkg.manifest.name;
+        for field in &pkg.manifest.columns {
+            let cells = match cells(s, &pkg, &field.id, &ids) {
+                Ok(cells) => cells,
+                Err(error) => {
+                    let title = &field.title;
+                    faults.push(format!(
+                        "プラグイン「{name}」の列「{title}」を作れませんでした: {error}"
+                    ));
+                    continue;
+                }
+            };
+            for row in &mut *rows {
+                let Some(cell) = row["id"].as_str().and_then(|id| cells.get(id)) else {
+                    continue;
+                };
+                let cell = json!({"name":field.title,"value":cell});
+                match row["columns"].as_array_mut() {
+                    Some(columns) => columns.push(cell),
+                    None => row["columns"] = json!([cell]),
                 }
             }
         }
     }
-    Ok(())
+    Ok(faults)
+}
+
+fn cells(
+    s: &mut Store,
+    pkg: &Package,
+    column: &str,
+    ids: &[Value],
+) -> Result<BTreeMap<String, String>> {
+    let settings = describe(s, pkg)?["settings"].clone();
+    let mut cells = BTreeMap::new();
+    for batch in ids.chunks(48) {
+        let input = json!({"column":column,"task_ids":batch,"settings":settings});
+        let out =
+            s.read_only(|s| runtime::run(s, &pkg.manifest, &pkg.wasm, "column", input, false))??;
+        for id in batch.iter().filter_map(Value::as_str) {
+            if let Some(cell) = out["values"][id].as_str().filter(|c| !c.is_empty()) {
+                ensure!(
+                    cell.chars().count() <= 200,
+                    "列の文字数が上限を超えています"
+                );
+                cells.insert(id.to_owned(), cell.to_owned());
+            }
+        }
+    }
+    Ok(cells)
+}
+
+fn field(s: &mut Store, pkg: &Package, field: &str, id: &str, settings: &Value) -> Result<String> {
+    let input = json!({"field":field,"task_id":id,"settings":settings});
+    let out =
+        s.read_only(|s| runtime::run(s, &pkg.manifest, &pkg.wasm, "field", input, false))??;
+    let markdown = out["markdown"].as_str().unwrap_or_default();
+    ensure!(
+        markdown.chars().count() <= 100_000,
+        "フィールドの文字数が上限を超えています"
+    );
+    Ok(markdown.to_owned())
 }
 
 pub(super) fn details(s: &mut Store, kind: &str, id: &str) -> Result<Value> {
@@ -356,17 +390,17 @@ pub(super) fn details(s: &mut Store, kind: &str, id: &str) -> Result<Value> {
         let info = describe(s, &pkg)?;
         let mut fields = vec![];
         if kind == "task" {
-            for field in &m.fields {
-                let input = json!({"field":field.id,"task_id":id,"settings":info["settings"]});
-                let out =
-                    s.read_only(|s| runtime::run(s, m, &pkg.wasm, "field", input, false))??;
-                if let Some(markdown) = out["markdown"].as_str().filter(|md| !md.is_empty()) {
-                    ensure!(
-                        markdown.chars().count() <= 100_000,
-                        "フィールドの文字数が上限を超えています"
-                    );
-                    fields.push(json!({"id":field.id,"name":field.title,"markdown":markdown}));
-                }
+            for part in &m.fields {
+                let shown = match field(s, &pkg, &part.id, id, &info["settings"]) {
+                    Ok(markdown) if markdown.is_empty() => continue,
+                    Ok(markdown) => json!({"id":part.id,"name":part.title,"markdown":markdown}),
+                    Err(error) => {
+                        let fault =
+                            format!("プラグイン「{}」の欄を作れませんでした: {error}", m.name);
+                        json!({"id":part.id,"name":part.title,"markdown":"","fault":fault})
+                    }
+                };
+                fields.push(shown);
             }
         }
         let actions = info["commands"]
@@ -503,5 +537,49 @@ mod folder_tests {
         assert_eq!(sections.as_array().unwrap().len(), 1, "{sections}");
         assert_eq!(sections[0]["actions"], json!([]));
         assert_eq!(sections[0]["fields"][0]["id"], "progress");
+    }
+
+    #[test]
+    fn a_plugin_that_fails_tells_so_beside_the_tasks_and_the_others_still_show() {
+        let dir = tempfile::tempdir().unwrap();
+        let broken = dir.path().join("broken");
+        fs::create_dir(&broken).unwrap();
+        let body = include_str!("../../../examples/plugins/task-markdown/plugin.toml")
+            .replace("id = \"task-markdown\"", "id = \"q7xk2mvp\"")
+            .replace("name = \"Markdown でコピー\"", "name = \"t4hz9w\"");
+        fs::write(broken.join(FILE), body).unwrap();
+        let calls = ["command", "field", "column", "tool"]
+            .map(|name| format!(r#"(func (export "{name}") (result i32) unreachable)"#));
+        let wasm = wat::parse_str(format!("(module {})", calls.concat())).unwrap();
+        fs::write(broken.join("plugin.wasm"), wasm).unwrap();
+        let hash = package(&from_folder(&broken).unwrap()).unwrap().hash;
+        let mut s = Store::open(dir.path().join("k3vn8rtc")).unwrap();
+        let task = s.add_task_in(None, "吾輩は猫である").unwrap();
+        s.create_task(
+            None,
+            &malakt_core::TaskDraft {
+                parent_id: Some(task.id.clone()),
+                ..malakt_core::TaskDraft::titled("名前はまだ無い")
+            },
+        )
+        .unwrap();
+        let path = Values::from([("path".into(), broken.display().to_string())]);
+        manage(&mut s, "install", path).unwrap();
+        for id in [hash.clone(), "bundled".into()] {
+            manage(&mut s, "enable", Values::from([("id".into(), id)])).unwrap();
+        }
+        let mut rows = [json!({"id":task.id,"columns":[]})];
+        let faults = columns(&mut s, &mut rows).unwrap();
+        assert_eq!(faults.len(), 1);
+        assert!(faults[0].starts_with("プラグイン「t4hz9w」の列「サブタスク」を作れませんでした"));
+        assert_eq!(rows[0]["columns"][0]["name"], "サブタスク");
+        let sections = details(&mut s, "task", &task.id).unwrap();
+        let shown = |own: bool| {
+            let mut all = sections.as_array().unwrap().iter();
+            all.find(|part| (part["id"] == hash) == own).unwrap()["fields"][0].clone()
+        };
+        let fault = shown(true)["fault"].as_str().unwrap().to_owned();
+        assert!(fault.starts_with("プラグイン「t4hz9w」の欄を作れませんでした"));
+        assert!(shown(false)["markdown"].as_str().unwrap().contains("0 / 1"));
     }
 }

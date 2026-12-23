@@ -356,6 +356,13 @@ open class NativeTest {
         capture("plugins")
         assertEquals("copy", ask(screen("task", "id" to task)).rows("plugins").first().rows("actions").first().text("id"))
         assertTrue("task-markdown__checklist" in ask(native("console", "line" to "tools")).text("output"))
+        change("subtask", "id" to task, "text" to NAMELESS)
+        on {
+            layers.clear()
+            window.go(Place("list", "all"))
+        }
+        until { ui.onAllNodes(hasText("サブタスク", substring = true), true).fetchSemanticsNodes().any { "0/1" in it.config[SemanticsProperties.Text].joinToString() } }
+        capture("columns")
         val program = install("t9df2x", "pipe.b64")
         on {
             layers.clear()
@@ -421,6 +428,110 @@ open class NativeTest {
         ask(native("program", "command" to "remove", "name" to "b3qc8w", "path" to program.text("hash")))
     }
 
+    @Test fun aPluginThatFailsLeavesTheTasksOpen() {
+        write(CAT)
+        val folder = File(app.cacheDir, "q7xk2mvp").apply { mkdirs() }
+        File(folder, "plugin.toml").writeText(
+            """
+            id = "q7xk2mvp"
+            name = "t4hz9w"
+            version = "1.0.0"
+            api = 1
+            description = "$NAMELESS"
+            permissions = ["read"]
+            [[fields]]
+            id = "x9d3"
+            title = "k7vq2m"
+            [[columns]]
+            id = "p4yn"
+            title = "w8dk3r"
+            """.trimIndent(),
+        )
+        File(folder, "plugin.wasm").writeBytes(Base64.decode("AGFzbQEAAAABBQFgAAF/AwIBAAcSAgZjb2x1bW4AAAVmaWVsZAAACgUBAwAACw==", Base64.DEFAULT))
+        val made = ask(native("plugin", "command" to "install", "values" to json("path" to folder.path))).rows("packages").first { it.text("name") == "t4hz9w" }
+        ask(native("plugin", "command" to "enable", "values" to json("id" to made.text("id"))))
+        on { renew() }
+        on { window.go(Place("list", "all")) }
+        await("list-faults")
+        ui.onNode(hasText("「w8dk3r」を作れませんでした", substring = true), true).assertExists()
+        capture("fault-list")
+        ui.onAllNodesWithText(CAT, useUnmergedTree = true).onFirst().performClick()
+        reach("field-fault")
+        ui.onNodeWithTag("description").assertExists()
+        capture("fault-detail")
+    }
+
+    @Test fun whatWasDeletedOrChangedComesBack() {
+        val bot = change("new_bot").text("id")
+        change("rename_bot", "id" to bot, "text" to "h6zm9r")
+        fun bots() = m.shell.rows("bots").map { it.text("id") }
+        on { act("delete_bot", "id" to bot) }
+        until { bot !in bots() }
+        capture("deleted")
+        tap("undo")
+        until { bot in bots() }
+        val task = write(CAT)
+        val note = File(app.cacheDir, "g3k4v.txt").apply { writeText(NAMELESS) }
+        val file = ask(native("attach", "id" to task, "path" to note.path, "schedule" to false)).text("id")
+        on {
+            window.go(Place("list", "all"))
+            window.task = task
+        }
+        fun files() = ask(screen("task", "id" to task)).rows("files").map { it.text("id") }
+        tap("file-delete:g3k4v.txt")
+        until { files().isEmpty() }
+        tap("undo")
+        until { files() == listOf(file) }
+        fun status() = ask(screen("task", "id" to task)).obj("status").text("label")
+        val before = status()
+        tap("p-status")
+        tap("menu:進行中")
+        until { status() == "進行中" }
+        on { layers.hush() }
+        ui.onNodeWithTag("title").performTouchInput { longClick() }
+        tap("menu:元に戻す")
+        until { status() == before }
+        on { act("status", "id" to task, "status" to "in_process") }
+        on { shortcut(keyText("元に戻す")) }
+        until { status() == before }
+    }
+
+    @Test fun aKindThatIsAlwaysAllowedDoesNotAllowAnother() {
+        val program = install("w5nk8t", "echo.b64")
+        val service = m.services().first { it.text("kind") == "agent" }
+        val local = Connection("${localAgent}w5nk8t/${program.text("hash")}", "default", provider = service.text("id"))
+        val tasks = listOf(CAT, NAMELESS).map(::write)
+        val other = change("new_bot").text("id")
+        on {
+            wanted = service.text("id")
+            keep(service, local)
+            window.go(Place("bot", base.text("mainBotId")))
+        }
+        val talk = m.talk(m.base.text("mainBotId"))
+        fun ask(tool: String, id: String) {
+            type("message", json("tool" to tool, "args" to json("id" to id)).toString())
+            tap("送信")
+            until { !talk.running }
+            assertEquals("", talk.fault)
+        }
+        fun left() = ask(screen("list", "scope" to "all")).rows("rows").map { it.text("id") }
+        ask("delete_task", tasks[0])
+        await("confirm-run")
+        assertTrue(tasks[0] in left())
+        capture("confirm")
+        tap("このチャットでは常に許可")
+        until { !talk.running && tasks[0] !in left() }
+        ask("delete_task", tasks[1])
+        until { tasks[1] !in left() }
+        ask("delete_ai_bot", other)
+        await("confirm-run")
+        assertTrue(m.shell.rows("bots").any { it.text("id") == other })
+        tap("拒否")
+        until { talk.pending == null }
+        assertTrue(m.shell.rows("bots").any { it.text("id") == other })
+        ask(native("program", "command" to "remove", "name" to "w5nk8t", "path" to program.text("hash")))
+    }
+
     @Test fun servicesAndKeysStaySealedPerProfile() {
         ready()
         val services = m.services()
@@ -479,6 +590,12 @@ open class NativeTest {
         tap("theme-remove:${saved.text("id")}")
         tap("confirm")
         assertTrue(setting("Themes").rows("choices").none { it.optBoolean("own") })
+        for ((button, size) in listOf("縮小" to "110", "拡大" to "125")) {
+            change("put", "kind" to "settings", "id" to "", "key" to "TextZoom", "value" to "115")
+            ui.onNodeWithTag("settings").performScrollToNode(hasTestTag(button))
+            tap(button)
+            until { setting("TextZoom").text("value") == size }
+        }
         change("put", "kind" to "settings", "id" to "", "key" to "TextZoom", "value" to "126")
         ui.activityRule.scenario.recreate()
         ready()

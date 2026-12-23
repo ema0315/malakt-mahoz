@@ -179,7 +179,7 @@ pub(super) fn field(s: &Store, form: &mut Form) -> Result<()> {
         let get = |key: &str| theme[key].as_str().unwrap_or_default();
         let field = |key: &str, default: &str| theme[key].as_str().unwrap_or(default).to_owned();
         let scene = get("scene");
-        if !scene.is_empty() && scene_colors(scene).is_none() {
+        if !scene.is_empty() && !scene_named(scene) {
             continue;
         }
         let floating = theme["floating"].as_bool().unwrap_or(false);
