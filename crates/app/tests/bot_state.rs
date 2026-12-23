@@ -11673,7 +11673,7 @@ every_place!(
 
 fn edits_a_message_here(cx: &mut TestAppContext, world: &World, here: &Here, text: &str) {
     let on = &mut here.cx(cx);
-    world.say_back("はい");
+    world.say_back("書生");
     click_here(cx, here, ("ai-edit", 0usize));
     pump(cx, on);
     press(on, here.window, "secondary-a");
@@ -11684,7 +11684,7 @@ fn a_message_edited_before_a_new_chat_is_saved_here(cx: &mut TestAppContext, spo
     let world = start(cx);
     let here = place(cx, &world, spot, &world.a.id.clone());
     let on = &mut here.cx(cx);
-    world.say_back("はい");
+    world.say_back("書生");
     say_here(cx, &here, "吾輩は猫である");
     wait_here(cx, &here, "名前はまだ無い");
     let (old, _) = shown_here(cx, &here);
@@ -11713,7 +11713,7 @@ fn an_edited_message_stays_over_the_app_lock_here(cx: &mut TestAppContext, spot:
     let world = start(cx);
     let here = place(cx, &world, spot, &world.a.id.clone());
     let on = &mut here.cx(cx);
-    world.say_back("はい");
+    world.say_back("書生");
     say_here(cx, &here, "吾輩は猫である");
     wait_here(cx, &here, "名前はまだ無い");
     edits_a_message_here(cx, &world, &here, "どこで生れたか");
@@ -11810,7 +11810,7 @@ fn a_message_edited_before_its_pane_goes_away_is_saved(cx: &mut TestAppContext) 
         let cx = &mut cx.new_app();
         let world = start(cx);
         let here = place(cx, &world, Spot::MainPane, &world.a.id.clone());
-        world.say_back("はい");
+        world.say_back("書生");
         say_here(cx, &here, "吾輩は猫である");
         wait_here(cx, &here, "名前はまだ無い");
         let (chat, _) = shown_here(cx, &here);

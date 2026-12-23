@@ -109,6 +109,7 @@ pub fn stored(cx: &App) -> Vec<WindowState> {
 }
 
 pub fn quitting(cx: &mut App) {
+    crate::keep_typed_everywhere(cx);
     crate::remote::stop(cx);
     crate::db::close_open_mark(cx);
     if let Some(terms) = cx.try_global::<crate::term::SharedTerms>() {

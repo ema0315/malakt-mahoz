@@ -4874,9 +4874,7 @@ fn a_model_name_saved_elsewhere_stays_when_the_models_are_read(cx: &mut TestAppC
             s.fetch_models(cx);
         })
     });
-    wait(cx, "モデルの名前", |s| {
-        s.model_label("q7xk2mvp") == "Q7xk 2mvp"
-    });
+    wait(cx, "書生", |s| s.model_label("q7xk2mvp") == "Q7xk 2mvp");
     let saved = store(cx, |s| s.setting("ai.model_names").unwrap()).unwrap();
     let saved: Value = serde_json::from_str(&saved).unwrap();
     assert_eq!(saved["k9tb4xhw"], "K9tb 4xhw");

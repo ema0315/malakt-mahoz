@@ -340,10 +340,11 @@ pub fn init_with(store: malakt_core::Store, ai: AiConfig, cx: &mut App) {
         }
     });
     cx.on_action(|_: &Quit, cx| {
-        if ask_parent_to_quit(cx) {
-            return;
-        }
-        quit_app(cx)
+        cx.defer(|cx| {
+            if !ask_parent_to_quit(cx) {
+                quit_app(cx)
+            }
+        })
     });
     cx.on_action(|_: &LockNow, cx| lock_now_or_settings(cx));
     cx.on_action(|_: &shell_keys::ShowDownloads, cx| show_downloads(cx));
@@ -569,6 +570,7 @@ fn ask_parent_to_quit(cx: &mut App) -> bool {
     if !ipc::is_child(cx) {
         return false;
     }
+    keep_typed_everywhere(cx);
     if !ipc::tell_parent(serde_json::json!({ "quit": true }), cx) {
         cx.quit();
     }
@@ -594,7 +596,7 @@ pub fn keep_typed(window: &mut Window, cx: &mut App) {
     }
 }
 
-fn keep_typed_everywhere(cx: &mut App) {
+pub(crate) fn keep_typed_everywhere(cx: &mut App) {
     for window in cx.windows() {
         let _ = window.update(cx, |_, window, cx| keep_typed(window, cx));
     }
@@ -654,7 +656,6 @@ fn close_every_window(cx: &mut App) {
         return;
     }
     session::quitting(cx);
-    keep_typed_everywhere(cx);
     for window in cx.windows() {
         let _ = window.update(cx, |_, window, _| window.remove_window());
     }
