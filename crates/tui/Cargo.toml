@@ -1,0 +1,23 @@
+[package]
+name = "malakt-tui"
+description = "malakt-mahoz のターミナル版。タスク・bot・シェルを分割したペインに並べる"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "malakt"
+path = "src/main.rs"
+
+[dependencies]
+malakt-core.workspace = true
+malakt-ai.workspace = true
+malakt-term.workspace = true
+crossterm = { version = "0.29", features = ["serde"] }
+dirs = "5"
+getrandom = "0.3"
+ratatui = "0.30"
+serde.workspace = true
+serde_json.workspace = true
+unicode-width = "0.2"
