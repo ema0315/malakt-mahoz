@@ -547,6 +547,7 @@ struct AppFace: View {
             }
         }
         .frame(width: side, height: side)
+        .allowsHitTesting(false)
     }
 }
 

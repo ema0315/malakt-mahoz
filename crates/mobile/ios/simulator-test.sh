@@ -81,6 +81,15 @@ until grep -Fsxq "Navigation test passed $SIMCTL_CHILD_MALAKT_NAVIGATION_RUN" "$
   if ! kill -0 "$pid" 2>/dev/null; then break; fi
   sleep 0.3
   picture
+  size=$(wc -c < navigation.log)
+  if [ "$size" != "${seen:-}" ]; then
+    seen=$size
+    moved=$SECONDS
+  elif [ $((SECONDS - moved)) -gt 180 ]; then
+    stage "Stuck"
+    xcrun simctl io "$device" screenshot screen-stuck.png || true
+    break
+  fi
   if [ $((SECONDS / 5)) != "${told:-}" ]; then
     told=$((SECONDS / 5))
     tail -2 navigation.log || true
