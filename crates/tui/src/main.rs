@@ -3,6 +3,7 @@ mod bot;
 mod dots;
 mod draw;
 mod editor;
+mod head;
 mod shell;
 mod wire;
 
@@ -14,6 +15,7 @@ const USAGE: &str = "\
 使い方:
   malakt                                  画面を開く
   malakt add <題> [--workspace <名前か ID>]   タスクを追加
+  malakt prefix [<キー>]                    プレフィックスキーを見る・変える（例: ctrl+g）
   malakt stop                             裏で動く bot とシェルも終える
 
   --profile <ID>                          プロファイルを選ぶ
@@ -54,6 +56,20 @@ fn add(db: &Path, words: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn prefix(db: &Path, name: Option<&String>) -> Result<(), String> {
+    let text = |e: malakt_core::Error| e.to_string();
+    let mut store = Store::open(db).map_err(text)?;
+    if let Some(name) = name {
+        let head = head::Head::named(name)?;
+        malakt_core::lock::write_while_unlocked(&mut store, |_| Ok(()))
+            .and_then(|()| store.set_setting(head::SETTING, Some(&head.code())))
+            .map_err(text)?;
+    }
+    let held = store.setting(head::SETTING).map_err(text)?;
+    println!("{}", head::Head::from_setting(held).label());
+    Ok(())
+}
+
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let profile = home::choose(&mut args).unwrap_or_else(|error| {
@@ -66,6 +82,7 @@ fn main() {
         None => wire::attach(&db),
         Some("serve") => app::serve(&db),
         Some("stop") => wire::stop(&db),
+        Some("prefix") => prefix(&db, args.get(1)),
         Some("add") => add(&db, &args[1..]),
         _ => {
             eprint!("{USAGE}");

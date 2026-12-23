@@ -11,7 +11,7 @@ use ratatui::Frame;
 use serde_json::Value;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::app::{App, Go, Pane, Place, TaskList, Typing, SETTINGS};
+use crate::app::{App, Go, Pane, Place, Spot, TaskList, Typing, OWN_SETTINGS, SETTINGS};
 use crate::bot::{Chat, State};
 use crate::dots;
 use crate::editor::Editor;
@@ -90,7 +90,7 @@ pub fn all(app: &mut App, frame: &mut Frame) {
         .areas(whole);
         let lines = vec![
             Line::styled("ロック中", ink(GOLD)),
-            Line::styled("アプリで解除すると開きます   q で閉じる", ink(MUTED)),
+            Line::styled("アプリで解除すると開きます   Ctrl+Q で閉じる", ink(MUTED)),
         ];
         frame.render_widget(Paragraph::new(lines).alignment(Alignment::Center), middle);
         return;
@@ -313,8 +313,11 @@ fn sidebar(app: &mut App, frame: &mut Frame, area: Rect) {
     for (area, bot, on) in faces {
         portrait(app, frame, area, bot, if on { RAISED } else { SIDE });
     }
-    app.spots
-        .extend(spots.into_iter().filter_map(|(area, go)| Some((area, go?))));
+    app.spots.extend(
+        spots
+            .into_iter()
+            .filter_map(|(area, go)| Some((area, Spot::Go(go?)))),
+    );
 }
 
 fn latest<'a>(app: &'a App, bot: &str) -> Option<&'a Chat> {
@@ -362,6 +365,7 @@ fn pane(app: &mut App, frame: &mut Frame, id: PaneId, area: Rect) {
     let on = app.layout.focus() == id;
     let tabs = app.layout.tabs(id);
     let mut title = vec![Span::raw(" ")];
+    let mut names = Vec::new();
     for tab in if tabs.is_empty() { vec![id] } else { tabs } {
         let style = match (tab == id, on) {
             (true, true) => ink(GOLD),
@@ -372,7 +376,10 @@ fn pane(app: &mut App, frame: &mut Frame, id: PaneId, area: Rect) {
             title.push(mark(app, app.chats.get(chat)));
             title.push(Span::raw(" "));
         }
-        title.push(Span::styled(cut(&name_of(app, tab), 24), style));
+        let name = Span::styled(cut(&name_of(app, tab), 24), style);
+        let before: usize = title.iter().map(Span::width).sum();
+        names.push((before as u16, name.width() as u16, tab));
+        title.push(name);
         title.push(Span::raw("  "));
     }
     title.pop();
@@ -389,13 +396,20 @@ fn pane(app: &mut App, frame: &mut Frame, id: PaneId, area: Rect) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
     app.inner.insert(id, inner);
+    if names.len() > 1 {
+        for (x, width, tab) in names {
+            let spot = Rect::new(area.x + 1 + x, area.y, width, 1).intersection(area);
+            app.spots.push((spot, Spot::Tab(tab)));
+        }
+    }
     let padded = inner.inner(Margin::new(1, 0));
     if padded.width < 4 || padded.height < 2 {
         return;
     }
+    let mut rows = Vec::new();
     match app.panes.get(&id) {
-        Some(Pane::Pick { query, at }) => pick(app, frame, padded, query, *at, on),
-        Some(Pane::Tasks(list)) => tasks(app, frame, padded, list, on),
+        Some(Pane::Pick { query, at }) => rows = pick(app, frame, padded, query, *at, on),
+        Some(Pane::Tasks(list)) => rows = tasks(app, frame, padded, list, on),
         Some(Pane::Bot { chat, editor, back }) => {
             if let Some(chat) = app.chats.get(chat) {
                 talk(app, frame, padded, chat, editor, *back, on);
@@ -407,10 +421,12 @@ fn pane(app: &mut App, frame: &mut Frame, id: PaneId, area: Rect) {
             }
         }
         Some(Pane::Settings { at, editor }) => {
-            settings(app, frame, padded, *at, editor.as_ref(), on);
+            rows = settings(app, frame, padded, *at, editor.as_ref(), on);
         }
         None => {}
     }
+    let rows = rows.into_iter().map(|(r, ix)| (r, Spot::Row(id, ix)));
+    app.spots.extend(rows);
 }
 
 fn field(frame: &mut Frame, area: Rect, editor: &Editor, hint: &str, on: bool) {
@@ -435,7 +451,15 @@ fn field(frame: &mut Frame, area: Rect, editor: &Editor, hint: &str, on: bool) {
     }
 }
 
-fn pick(app: &App, frame: &mut Frame, area: Rect, query: &Editor, at: usize, on: bool) {
+fn pick(
+    app: &App,
+    frame: &mut Frame,
+    area: Rect,
+    query: &Editor,
+    at: usize,
+    on: bool,
+) -> Vec<(Rect, usize)> {
+    let mut rows = Vec::new();
     let [top, list] = Split::vertical([Constraint::Length(3), Constraint::Fill(1)]).areas(area);
     field(frame, top, query, "検索", on);
     let choices = app.choices(&query.text());
@@ -443,6 +467,7 @@ fn pick(app: &App, frame: &mut Frame, area: Rect, query: &Editor, at: usize, on:
     let shown = choices.into_iter().enumerate().skip(skip);
     for (y, (ix, (kind, name, _))) in shown.take(list.height as usize).enumerate() {
         let area = row(list, y as u16);
+        rows.push((area, ix));
         if ix == at {
             frame.render_widget(Block::new().style(Style::new().bg(CHOSEN)), area);
         }
@@ -456,6 +481,7 @@ fn pick(app: &App, frame: &mut Frame, area: Rect, query: &Editor, at: usize, on:
             ]),
         );
     }
+    rows
 }
 
 fn status_mark(status: Status) -> Span<'static> {
@@ -481,7 +507,14 @@ fn due(task: &Task) -> Span<'static> {
     Span::styled(text, ink(color))
 }
 
-fn tasks(app: &App, frame: &mut Frame, area: Rect, list: &TaskList, on: bool) {
+fn tasks(
+    app: &App,
+    frame: &mut Frame,
+    area: Rect,
+    list: &TaskList,
+    on: bool,
+) -> Vec<(Rect, usize)> {
+    let mut rows = Vec::new();
     let bar = u16::from(list.typing != Typing::None) * 3;
     let [head, mut body, bottom] = Split::vertical([
         Constraint::Length(1),
@@ -517,7 +550,7 @@ fn tasks(app: &App, frame: &mut Frame, area: Rect, list: &TaskList, on: bool) {
         detail(app, frame, right, task, comments);
         body = rest;
         if body.width == 0 {
-            return;
+            return rows;
         }
     }
     if list.tasks.is_empty() {
@@ -531,6 +564,7 @@ fn tasks(app: &App, frame: &mut Frame, area: Rect, list: &TaskList, on: bool) {
         if area.height == 0 {
             break;
         }
+        rows.push((area, ix));
         if ix == list.at {
             let back = if on { CHOSEN } else { RAISED };
             frame.render_widget(Block::new().style(Style::new().bg(back)), area);
@@ -572,6 +606,7 @@ fn tasks(app: &App, frame: &mut Frame, area: Rect, list: &TaskList, on: bool) {
         );
         put(frame, end, right);
     }
+    rows
 }
 
 fn detail(
@@ -812,9 +847,19 @@ fn settings(
     at: usize,
     editor: Option<&Editor>,
     on: bool,
-) {
+) -> Vec<(Rect, usize)> {
+    put(
+        frame,
+        row(area, 0),
+        Line::styled("ターミナル版", ink(MUTED)),
+    );
+    let common = OWN_SETTINGS as u16 + 2;
+    put(frame, row(area, common), Line::styled("共通", ink(MUTED)));
+    let mut rows = Vec::new();
     for (ix, (key, name)) in SETTINGS.iter().enumerate() {
-        let area = row(area, ix as u16 * 2 + 1);
+        let y = ix as u16 + if ix < OWN_SETTINGS { 1 } else { 3 };
+        let area = row(area, y);
+        rows.push((area, ix));
         if ix == at {
             frame.render_widget(Block::new().style(Style::new().bg(CHOSEN)), area);
         }
@@ -829,9 +874,14 @@ fn settings(
                     frame.set_cursor_position(Position::new(right.x + x as u16, right.y));
                 }
             }
-            None => put(frame, right, Line::styled(app.setting(key), ink(MUTED))),
+            None => {
+                let asking = *key == crate::head::SETTING && app.choosing_head;
+                let color = if asking { GOLD } else { MUTED };
+                put(frame, right, Line::styled(app.setting(key), ink(color)));
+            }
         }
     }
+    rows
 }
 
 fn terminal(frame: &mut Frame, area: Rect, terminal: &malakt_term::Terminal, on: bool) {
@@ -871,7 +921,7 @@ fn terminal(frame: &mut Frame, area: Rect, terminal: &malakt_term::Terminal, on:
     }
 }
 
-fn foot(app: &App, frame: &mut Frame, area: Rect) {
+fn foot(app: &mut App, frame: &mut Frame, area: Rect) {
     let area = area.inner(Margin::new(1, 0));
     if let Some(notice) = &app.notice {
         put(frame, area, Line::styled(notice.clone(), ink(RED)));
@@ -922,11 +972,14 @@ fn foot(app: &App, frame: &mut Frame, area: Rect) {
             _ => &[],
         }
     };
-    let mut spans = vec![if app.prefix {
-        Span::styled(" Ctrl+B ", Style::new().bg(GOLD).fg(PAGE))
+    let look = if app.prefix {
+        Style::new().bg(GOLD).fg(PAGE)
     } else {
-        Span::styled(" Ctrl+B ", Style::new().bg(RAISED).fg(MUTED))
-    }];
+        Style::new().bg(RAISED).fg(MUTED)
+    };
+    let mut spans = vec![Span::styled(format!(" {} ", app.head.label()), look)];
+    let width = (spans[0].width() as u16).min(area.width);
+    app.spots.push((Rect { width, ..area }, Spot::Head));
     for (key, name) in keys {
         spans.push(Span::styled(format!("  {key} "), ink(INK)));
         spans.push(Span::styled((*name).to_owned(), ink(MUTED)));
@@ -945,7 +998,7 @@ fn help(app: &App, frame: &mut Frame, whole: Rect) {
     }
     keys.push(("Space".into(), "中身を変える"));
     keys.push(("s".into(), "左のメニュー"));
-    keys.push(("q".into(), "画面を閉じる"));
+    keys.push(("q / Ctrl+Q".into(), "画面を閉じる"));
     let (w, h) = (
         64.min(whole.width),
         (keys.len() as u16 + 2).min(whole.height),
