@@ -1295,21 +1295,34 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         try await put("catch", rule, "name", "p2syj7")
         try await put("catch", rule, "app", "q7xk2mvp.example")
         try await put("catch", rule, "enabled", true)
-        let said = "notice:{\"title\":\"\(first)\",\"body\":\"\(second)\"}"
-        m.hear("q7xk2mvp.example", said)
+        try await ring("q7xk2mvp.example", false)
         await rest()
         check(try await m.read(screen("caught")).rows("rows").isEmpty, "notice while the setting is off")
         m.settings("AiCatch")
         await tap("switch:AiCatchBrowser")
         await wait("setting for notices of pages") { m.base.obj("jobs").text("notices").contains("const ON = true;") }
         check(button("switch:AiCatchOs") == nil, "notices of other apps")
-        m.hear("q7xk2mvp.example", said)
+        try await ring("q5m38g.example", true)
+        try await ring("q7xk2mvp.example", true)
         await wait("caught notice") { (try? await m.read(screen("caught")).rows("rows").first?.text("title")) == first }
+        check(try await m.read(screen("caught")).rows("rows").count == 1, "notice of a frame in the page")
         guard let caught = try await m.read(screen("caught")).rows("rows").first?.selfID else { throw Failure("caught") }
         await tap("caught:" + caught)
         let draft = Talk.draftKey(m.base.text("mainBotId"), "")
         await wait("answer to the notice") { m.window.place.kind == "bot" && m.drafts[draft].contains(first) }
         m.drafts[draft] = ""
+    }
+
+    private func ring(_ host: String, _ on: Bool) async throws {
+        guard let file = Bundle.main.url(forResource: "notice", withExtension: "html") else { throw Failure("notice.html") }
+        let html = try String(contentsOf: file, encoding: .utf8)
+        m.window.go(Place("browser"))
+        let web = m.window.browser
+        await wait("page watched") { web.web.window === window && web.web.configuration.userContentController.userScripts.contains { $0.source.contains("const ON = \(on);") } }
+        web.web.loadHTMLString(html, baseURL: URL(string: "https://\(host)/"))
+        await wait("page of \(host)", 90) { web.host == host && web.title == "m5zx82" && !web.loading }
+        web.web.evaluateJavaScript("ring()") { _, _ in }
+        await wait("notice of \(host)") { web.title == "q5m38g" }
     }
 
     private func controls() -> [TouchView] {

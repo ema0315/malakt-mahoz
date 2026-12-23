@@ -12,6 +12,7 @@ import android.provider.CalendarContract
 import android.provider.CalendarContract.Calendars
 import android.provider.CalendarContract.Events
 import android.util.Base64
+import android.net.Uri
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -934,6 +935,43 @@ open class NativeTest {
         until { ask(screen("caught")).rows("rows").singleOrNull()?.text("title") == CAT }
         tap("caught:${ask(screen("caught")).rows("rows").single().text("id")}")
         until { m.window.place.kind == "bot" && CAT in m.drafts["chat:${m.base.text("mainBotId")}"] }
+    }
+
+    @Test fun onlyThePageItselfSendsItsNoticesToTheApp() {
+        val rule = change("make", "kind" to "catch", "workspace" to null).text("id")
+        for ((key, value) in listOf("name" to "p2syj7", "app" to "q7xk2mvp.example", "enabled" to true)) change("put", "kind" to "catch", "id" to rule, "key" to key, "value" to value)
+        ring("q7xk2mvp.example", false)
+        assertTrue(ask(screen("caught")).rows("rows").isEmpty())
+        open("AiCatch", "switch:AiCatchBrowser")
+        tap("switch:AiCatchBrowser")
+        until { "const ON = true;" in m.base.obj("jobs").text("notices") }
+        ring("q5m38g.example", true)
+        ring("q7xk2mvp.example", true)
+        until { ask(screen("caught")).rows("rows").isNotEmpty() }
+        val caught = ask(screen("caught")).rows("rows").single()
+        assertEquals(listOf(CAT, NAMELESS), listOf(caught.text("title"), caught.text("body")))
+    }
+
+    private fun ring(host: String, on: Boolean) {
+        val html = runner.context.assets.open("notice.html").use { it.readBytes().decodeToString() }
+        lateinit var web: WebView
+        on {
+            window.menu = false
+            window.go(Place("browser"))
+        }
+        until { m.base.obj("jobs").text("notices").contains("const ON = $on;") }
+        until {
+            var found: WebView? = null
+            ui.runOnUiThread {
+                val browsing = browsing(ui.activity, m.window)
+                found = browsing.web.takeIf { browsing.watched == m.base.obj("jobs").text("notices") }
+            }
+            found?.also { web = it } != null
+        }
+        ui.runOnUiThread { web.loadDataWithBaseURL("https://$host/", html, "text/html", "utf-8", null) }
+        until { ui.runOnUiThread<Boolean> { web.title == "m5zx82" && web.progress == 100 && Uri.parse(web.url).host == host } }
+        ui.runOnUiThread { web.evaluateJavascript("ring()", null) }
+        until { ui.runOnUiThread<Boolean> { web.title == "q5m38g" } }
     }
 
     @Test fun duePlansReturnAfterARestart() {

@@ -32,6 +32,7 @@ cp crates/mobile/ios/Info.plist "$out"
 cargo run --locked -p malakt-home-icons -- ios "$out"
 plutil -insert CFBundleIcons.CFBundleAlternateIcons -json "$(cat "${out%.app}.phone.json")" "$out/Info.plist"
 plutil -insert 'CFBundleIcons~ipad.CFBundleAlternateIcons' -json "$(cat "${out%.app}.pad.json")" "$out/Info.plist"
+if [ "$out" = "target/$rust/NavigationTests.app" ]; then cp crates/mobile/tests/fixtures/notice.html "$out"; fi
 if [ "$sdk" = iphonesimulator ]; then
     entitlements="$out.entitlements"
     identifier=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$out/Info.plist")
