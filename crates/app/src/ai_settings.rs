@@ -14,10 +14,11 @@ use std::rc::Rc;
 use crate::ai::{self, GithubAccount, KeyState, Session, Watch, WATCH_MINUTES};
 use crate::ai_pick::{AiPicker, Kind, PickerEvent};
 use crate::ai_view::{appear, chip, icon_button};
+use crate::edits::newer;
 use crate::feel::{self, Lit};
 use crate::render::app_icon;
 use crate::shadow::{Elevate, Elevation};
-use malakt_ai::provider::{Compat, Shape};
+use malakt_ai::provider::{normalize_target, Compat, Shape};
 
 mod bots;
 mod catch;
@@ -54,15 +55,6 @@ fn fold_mark(id: impl Into<ElementId>, open: bool, muted: Hsla) -> impl IntoElem
             .text_color(muted),
         )
         .test_support()
-}
-
-fn newer(shown: &str, loaded: &mut String, now: String) -> Option<String> {
-    let same = shown.trim() == now.trim();
-    if !same && shown.trim() != loaded.trim() {
-        return None;
-    }
-    loaded.clone_from(&now);
-    (!same).then_some(now)
 }
 
 fn name_input(
@@ -400,15 +392,18 @@ impl AiRow {
 }
 
 pub struct AiSettings {
+    window: AnyWindowHandle,
     session: Entity<Session>,
     pick: Entity<Session>,
     pick_watch: Option<Subscription>,
     key_input: Entity<InputState>,
     local_input: Entity<InputState>,
+    local_loaded: String,
     key_optional: bool,
     key_editing: bool,
     model_input: Entity<InputState>,
     watch_input: Entity<TextareaState>,
+    watch_loaded: String,
     focus: FocusHandle,
     pub bot_open: Option<String>,
     bot_loaded: (String, String),
@@ -430,6 +425,7 @@ pub struct AiSettings {
     routine_prompt: Entity<TextareaState>,
     routines_error: Option<SharedString>,
     catch_open: Option<String>,
+    catch_loaded: catch::CatchTexts,
     catch_inputs: catch::CatchInputs,
     catch_error: Option<SharedString>,
     pub schedules_scope: Option<String>,
@@ -446,17 +442,18 @@ pub struct AiSettings {
     custom_name: Entity<InputState>,
     custom_url: Entity<InputState>,
     custom_shown: Option<&'static Compat>,
+    custom_loaded: (String, String),
     custom_removing: bool,
     _subscriptions: Vec<Subscription>,
 }
 
 impl AiSettings {
-    pub fn save_open(&mut self, cx: &mut Context<Self>) {
+    pub fn save_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.save_open_bot(cx);
         self.save_open_rule(cx);
         self.save_open_routine(cx);
         self.save_open_catch(cx);
-        self.save_open_schedule(cx);
+        self.save_open_schedule(window, cx);
     }
 
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -468,6 +465,7 @@ impl AiSettings {
                 .placeholder(if optional { "任意" } else { "" })
         });
         let local_url = session.read(cx).local_url.clone();
+        let local_loaded = local_url.clone();
         let local_input = cx.new(|cx| {
             let mut state = InputState::new(window, cx).placeholder("自動で探す");
             state.set_value(local_url, window, cx);
@@ -481,6 +479,7 @@ impl AiSettings {
         let custom_url =
             cx.new(|cx| InputState::new(window, cx).placeholder("https://example.com/v1"));
         let instruction = session.read(cx).watch.instruction.clone();
+        let watch_loaded = instruction.clone();
         let watch_input = cx.new(|cx| {
             let mut state = TextareaState::new(window, cx).placeholder("AI への指示");
             state.set_value(instruction, window, cx);
@@ -590,6 +589,7 @@ impl AiSettings {
                 this.reload_open_bot(window, cx);
                 this.reload_open_rule(window, cx);
                 this.reload_open_routine(window, cx);
+                this.reload_open_catch(window, cx);
                 this.reload_open_schedule(window, cx);
                 cx.notify();
             }),
@@ -666,16 +666,19 @@ impl AiSettings {
             ),
         ]);
         let mut this = Self {
+            window: window.window_handle(),
             focus: cx.focus_handle(),
             pick: session.clone(),
             pick_watch: None,
             session,
             key_input,
             local_input,
+            local_loaded,
             key_optional: optional,
             key_editing: false,
             model_input,
             watch_input,
+            watch_loaded,
             bot_open: None,
             bot_loaded: Default::default(),
             rule_loaded: Default::default(),
@@ -696,6 +699,7 @@ impl AiSettings {
             routine_prompt,
             routines_error: None,
             catch_open: None,
+            catch_loaded: Default::default(),
             catch_inputs,
             catch_error: None,
             schedules_scope: None,
@@ -712,6 +716,7 @@ impl AiSettings {
             custom_name,
             custom_url,
             custom_shown: None,
+            custom_loaded: Default::default(),
             custom_removing: false,
             _subscriptions: subscriptions,
         };
@@ -723,11 +728,25 @@ impl AiSettings {
         if self.pick == session {
             return;
         }
-        self.pick_watch = Some(cx.observe(&session, |_, _, cx| cx.notify()));
+        self.pick_watch = Some(cx.observe(&session, |this, _, cx| this.sync_pick(cx)));
         self.service_picker
             .update(cx, |p, cx| p.set_session(session.clone(), cx));
         self.pick = session;
         self.model_open = false;
+        self.sync_pick(cx);
+    }
+
+    fn sync_pick(&mut self, cx: &mut Context<Self>) {
+        let moved = self.key_optional == self.pick.read(cx).provider.needs_key()
+            || self.picked_custom(cx) != self.custom_shown;
+        if moved {
+            let (this, window) = (cx.entity(), self.window);
+            cx.defer(move |cx| {
+                let _ = window.update(cx, |_, window, cx| {
+                    this.update(cx, |this, cx| this.sync_inputs(window, cx))
+                });
+            });
+        }
         cx.notify();
     }
 
@@ -740,15 +759,36 @@ impl AiSettings {
                 .update(cx, |s, cx| s.set_placeholder(placeholder, window, cx));
         }
         self.sync_custom(window, cx);
+        self.sync_local_url(window, cx);
+        self.sync_watch(window, cx);
+    }
+
+    fn sync_local_url(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = self.session.read(cx).local_url.clone();
+        let shown = malakt_ai::local::normalize(&self.local_input.read(cx).value());
+        if let Some(url) = newer(&shown, &mut self.local_loaded, now) {
+            self.local_input
+                .update(cx, |s, cx| s.set_value(url, window, cx));
+        }
+    }
+
+    fn sync_watch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = self.session.read(cx).watch.instruction.clone();
+        let shown = self.watch_input.read(cx).value();
+        if let Some(text) = newer(&shown, &mut self.watch_loaded, now) {
+            self.watch_input
+                .update(cx, |s, cx| s.set_value(text, window, cx));
+        }
+    }
+
+    fn picked_custom(&self, cx: &App) -> Option<&'static Compat> {
+        let picked = self.pick.read(cx).provider;
+        let known = self.session.read(cx).custom(picked).unwrap_or(picked);
+        known.compat().filter(|c| c.is_custom())
     }
 
     fn sync_custom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let shown = self
-            .pick
-            .read(cx)
-            .provider
-            .compat()
-            .filter(|c| c.is_custom());
+        let shown = self.picked_custom(cx);
         let same = match (shown, self.custom_shown) {
             (Some(a), Some(b)) => std::ptr::eq(a, b),
             (None, None) => true,
@@ -757,14 +797,30 @@ impl AiSettings {
         if same {
             return;
         }
+        let other = shown != self.custom_shown;
         self.custom_shown = shown;
-        self.custom_removing = false;
+        if other {
+            self.custom_removing = false;
+        }
         if let Some(compat) = shown {
-            self.custom_name
-                .update(cx, |s, cx| s.set_value(compat.name, window, cx));
+            let (name, url) = (compat.name.to_owned(), compat.base.to_owned());
+            let shown_name = self.custom_name.read(cx).value();
+            let shown_url = normalize_target(&self.custom_url.read(cx).value(), compat.shape);
+            let (loaded_name, loaded_url) = &mut self.custom_loaded;
+            if other {
+                *loaded_name = shown_name.to_string();
+                loaded_url.clone_from(&shown_url);
+            }
+            if let Some(name) = newer(&shown_name, loaded_name, name) {
+                self.custom_name
+                    .update(cx, |s, cx| s.set_value(name, window, cx));
+            }
+            if let Some(url) = newer(&shown_url, loaded_url, url) {
+                self.custom_url
+                    .update(cx, |s, cx| s.set_value(url, window, cx));
+            }
             self.custom_url.update(cx, |s, cx| {
-                s.set_value(compat.base, window, cx);
-                s.set_placeholder(compat.shape.example(), window, cx);
+                s.set_placeholder(compat.shape.example(), window, cx)
             });
         }
         cx.notify();
@@ -786,7 +842,10 @@ impl AiSettings {
     }
 
     fn set_custom_shape(&mut self, shape: Shape, cx: &mut Context<Self>) {
-        let provider = self.pick.read(cx).provider;
+        let Some(shown) = self.custom_shown else {
+            return;
+        };
+        let provider = Provider::Compat(shown);
         let name = self.custom_name.read(cx).value().to_string();
         let url = self.custom_url.read(cx).value().to_string();
         self.session
@@ -794,14 +853,9 @@ impl AiSettings {
     }
 
     fn save_custom(&mut self, cx: &mut Context<Self>) {
-        let provider = self.pick.read(cx).provider;
-        let name = self.custom_name.read(cx).value().to_string();
-        let url = self.custom_url.read(cx).value().to_string();
-        let Some(shape) = provider.compat().map(|c| c.shape) else {
-            return;
-        };
-        self.session
-            .update(cx, |s, cx| s.edit_custom(provider, &name, &url, shape, cx));
+        if let Some(shown) = self.custom_shown {
+            self.set_custom_shape(shown.shape, cx);
+        }
     }
 
     pub fn close_open(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {

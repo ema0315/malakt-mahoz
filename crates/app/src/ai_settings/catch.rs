@@ -10,7 +10,7 @@ use gpui_kit::*;
 use malakt_core::catch::{CatchPatch, CatchRule, DEFAULT_PROMPT};
 use malakt_core::Store;
 
-use super::{col, delete_button, fold_mark, name_input, name_label, px, row, AiSettings};
+use super::{col, delete_button, fold_mark, name_input, name_label, newer, px, row, AiSettings};
 use crate::catch::{Cmd, State};
 use crate::feel::{self, Lit};
 use crate::render::app_icon;
@@ -24,6 +24,29 @@ pub enum Part {
     Text,
     Skip,
     Prompt,
+}
+
+impl Part {
+    const ALL: [Part; 5] = [Part::Name, Part::App, Part::Text, Part::Skip, Part::Prompt];
+
+    fn of(self, r: &CatchRule) -> &str {
+        match self {
+            Part::Name => &r.name,
+            Part::App => &r.app,
+            Part::Text => &r.text,
+            Part::Skip => &r.skip,
+            Part::Prompt => &r.prompt,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct CatchTexts([String; Part::ALL.len()]);
+
+impl CatchTexts {
+    fn of(r: &CatchRule) -> Self {
+        Self(Part::ALL.map(|part| part.of(r).to_owned()))
+    }
 }
 
 pub struct CatchInputs {
@@ -87,18 +110,24 @@ impl CatchInputs {
     }
 
     fn set(&self, r: &CatchRule, window: &mut Window, cx: &mut App) {
-        for (input, value) in [
-            (&self.name, &r.name),
-            (&self.app, &r.app),
-            (&self.text, &r.text),
-            (&self.skip, &r.skip),
-        ] {
-            let value = value.clone();
-            input.update(cx, |i, cx| i.set_value(value, window, cx));
+        for part in Part::ALL {
+            self.set_part(part, part.of(r).to_owned(), window, cx);
         }
-        let prompt = r.prompt.clone();
-        self.prompt
-            .update(cx, |i, cx| i.set_value(prompt, window, cx));
+    }
+
+    fn set_part(&self, part: Part, value: String, window: &mut Window, cx: &mut App) {
+        let line = match part {
+            Part::Name => &self.name,
+            Part::App => &self.app,
+            Part::Text => &self.text,
+            Part::Skip => &self.skip,
+            Part::Prompt => {
+                self.prompt
+                    .update(cx, |i, cx| i.set_value(value, window, cx));
+                return;
+            }
+        };
+        line.update(cx, |i, cx| i.set_value(value, window, cx));
     }
 
     fn value(&self, part: Part, cx: &App) -> String {
@@ -126,16 +155,6 @@ fn field(label: &'static str, value: impl IntoElement, cx: &App) -> Div {
                 .child(label),
         )
         .child(div().flex_1().min_w_0().flex().child(value))
-}
-
-fn current(r: &CatchRule, part: Part) -> &str {
-    match part {
-        Part::Name => &r.name,
-        Part::App => &r.app,
-        Part::Text => &r.text,
-        Part::Skip => &r.skip,
-        Part::Prompt => &r.prompt,
-    }
 }
 
 fn patch(part: Part, value: String) -> CatchPatch {
@@ -186,12 +205,13 @@ impl AiSettings {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.save_open_catch(cx);
+        if !self.save_open_catch(cx) {
+            return;
+        }
         let Some(rule) = self.write_catch(cx, made) else {
             return;
         };
-        self.catch_open = Some(rule.id.clone());
-        self.catch_inputs.set(&rule, window, cx);
+        self.open_catch_now(&rule, window, cx);
         let input = self.catch_inputs.name.clone();
         cx.defer_in(window, move |this, window, cx| {
             if this.catch_open.is_none() {
@@ -205,41 +225,69 @@ impl AiSettings {
         cx.notify();
     }
 
+    fn open_catch_now(&mut self, rule: &CatchRule, window: &mut Window, cx: &mut Context<Self>) {
+        self.catch_open = Some(rule.id.clone());
+        self.catch_loaded = CatchTexts::of(rule);
+        self.catch_inputs.set(rule, window, cx);
+        cx.notify();
+    }
+
     pub fn toggle_catch(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let same = self.catch_open.as_deref() == Some(id);
-        self.save_open_catch(cx);
+        if !self.save_open_catch(cx) {
+            return;
+        }
         if same {
             self.catch_open = None;
             cx.notify();
             return;
         }
         if let Some(r) = self.catch_rule(id, cx) {
-            self.catch_open = Some(r.id.clone());
-            self.catch_inputs.set(&r, window, cx);
-            cx.notify();
+            self.open_catch_now(&r, window, cx);
         }
     }
 
-    pub(super) fn save_open_catch(&mut self, cx: &mut Context<Self>) {
-        for part in [Part::Name, Part::App, Part::Text, Part::Skip, Part::Prompt] {
-            self.save_catch_part(part, cx);
-        }
+    fn open_catch(&self, cx: &App) -> Option<CatchRule> {
+        self.catch_open
+            .as_deref()
+            .and_then(|id| self.catch_rule(id, cx))
     }
 
-    pub(super) fn save_catch_part(&mut self, part: Part, cx: &mut Context<Self>) {
-        let Some(r) = self
-            .catch_open
-            .clone()
-            .and_then(|id| self.catch_rule(&id, cx))
-        else {
-            return;
+    pub(super) fn save_open_catch(&mut self, cx: &mut Context<Self>) -> bool {
+        Part::ALL
+            .into_iter()
+            .all(|part| self.save_catch_part(part, cx))
+    }
+
+    pub(super) fn save_catch_part(&mut self, part: Part, cx: &mut Context<Self>) -> bool {
+        let Some(r) = self.open_catch(cx) else {
+            return true;
         };
         let value = self.catch_inputs.value(part, cx);
-        if value == current(&r, part) || (part == Part::Name && value.is_empty()) {
-            return;
+        if value == part.of(&r)
+            || value == self.catch_loaded.0[part as usize].trim()
+            || (part == Part::Name && value.is_empty())
+        {
+            return true;
         }
-        let id = r.id.clone();
-        self.write_catch(cx, |s| s.update_catch_rule(&id, &patch(part, value)));
+        let saved = self.patch_catch(&r.id, patch(part, value.clone()), cx);
+        if saved {
+            self.catch_loaded.0[part as usize] = value;
+        }
+        saved
+    }
+
+    pub(super) fn reload_open_catch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(r) = self.open_catch(cx) else {
+            return;
+        };
+        for part in Part::ALL {
+            let shown = self.catch_inputs.value(part, cx);
+            let loaded = &mut self.catch_loaded.0[part as usize];
+            if let Some(value) = newer(&shown, loaded, part.of(&r).to_owned()) {
+                self.catch_inputs.set_part(part, value, window, cx);
+            }
+        }
     }
 
     pub fn cancel_catch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -255,9 +303,10 @@ impl AiSettings {
         cx.notify();
     }
 
-    fn patch_catch(&mut self, id: &str, patch: CatchPatch, cx: &mut Context<Self>) {
+    fn patch_catch(&mut self, id: &str, patch: CatchPatch, cx: &mut Context<Self>) -> bool {
         let id = id.to_owned();
-        self.write_catch(cx, |s| s.update_catch_rule(&id, &patch));
+        self.write_catch(cx, |s| s.update_catch_rule(&id, &patch))
+            .is_some()
     }
 
     fn delete_catch(&mut self, id: &str, cx: &mut Context<Self>) {

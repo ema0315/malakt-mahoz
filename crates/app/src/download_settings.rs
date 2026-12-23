@@ -8,6 +8,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::download_rules::{self, Rules, DEFAULT_PATTERN};
+use crate::edits::newer;
 use crate::feel;
 use crate::render::{app_icon, col, row};
 
@@ -26,6 +27,7 @@ impl DownloadRow {
 
 pub struct DownloadSettings {
     pattern: Entity<InputState>,
+    pattern_loaded: String,
     error: Option<(DownloadRow, String)>,
     _subscriptions: Vec<Subscription>,
 }
@@ -39,13 +41,17 @@ impl DownloadSettings {
             .subfolder
             .clone()
             .unwrap_or_else(|| DEFAULT_PATTERN.to_owned());
+        let pattern_loaded = shown.clone();
         let pattern = cx.new(|cx| {
             let mut input = InputState::new(window, cx).placeholder(DEFAULT_PATTERN);
             input.set_value(shown, window, cx);
             input
         });
         let subscriptions = vec![
-            cx.observe(&downloads, |_, _, cx| cx.notify()),
+            cx.observe_in(&downloads, window, |this, _, window, cx| {
+                this.sync_pattern(window, cx);
+                cx.notify();
+            }),
             cx.subscribe(&pattern, |this, input, event: &InputEvent, cx| {
                 if !matches!(event, InputEvent::Change) {
                     return;
@@ -67,8 +73,25 @@ impl DownloadSettings {
         ];
         Self {
             pattern,
+            pattern_loaded,
             error: None,
             _subscriptions: subscriptions,
+        }
+    }
+
+    fn sync_pattern(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(now) = crate::downloads::shared(cx)
+            .read(cx)
+            .rules
+            .subfolder
+            .clone()
+        else {
+            return;
+        };
+        let shown = self.pattern.read(cx).value();
+        if let Some(pattern) = newer(&shown, &mut self.pattern_loaded, now) {
+            self.pattern
+                .update(cx, |s, cx| s.set_value(pattern, window, cx));
         }
     }
 

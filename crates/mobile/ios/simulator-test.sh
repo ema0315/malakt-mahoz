@@ -1,6 +1,9 @@
 #!/bin/bash
 set -euo pipefail
 . crates/mobile/ios/simulator.sh
+phase=${2:-all}
+case "$phase" in all|prepare|launch|navigation) ;; *) exit 2 ;; esac
+device=${MALAKT_TEST_DEVICE:-$device}
 data=
 picture() {
   for want in "$data"/tmp/want-*; do
@@ -23,29 +26,43 @@ finish() {
   if [ -f picture-errors.log ]; then tail -5 picture-errors.log; fi
 }
 trap finish EXIT
-stage "Boot iOS $version"
-xcrun simctl bootstatus "$device" -b
-stage "Install"
-xcrun simctl ui "$device" appearance light
-xcrun simctl status_bar "$device" override --time 9:41
-xcrun simctl install "$device" target/aarch64-apple-ios-sim/Malakt.app
-stage "Launch"
-pid=$(xcrun simctl launch "$device" "$app" | awk 'END{print $NF}')
-sleep 8
-kill -0 "$pid"
-xcrun simctl io "$device" screenshot launch.png
-xcrun simctl ui "$device" appearance dark
-for _ in {1..20}; do
-    sleep 2
-    kill -0 "$pid"
-    xcrun simctl io "$device" screenshot dark.png
-    if ! cmp -s launch.png dark.png; then break; fi
-done
-if cmp -s launch.png dark.png; then exit 1; fi
-test -s launch.png
-test -s dark.png
+if [[ "$phase" == prepare || "$phase" == all ]]; then
+  stage "Boot iOS $version"
+  xcrun simctl bootstatus "$device" -b
+  stage "Install"
+  xcrun simctl ui "$device" appearance light
+  xcrun simctl status_bar "$device" override --time 9:41
+  xcrun simctl install "$device" target/aarch64-apple-ios-sim/Malakt.app
+  if [[ "$phase" == prepare ]]; then
+    printf 'MALAKT_TEST_DEVICE=%s\n' "$device" >> "$GITHUB_ENV"
+    trap - EXIT
+    exit 0
+  fi
+fi
+if [[ "$phase" == launch || "$phase" == all ]]; then
+  stage "Launch"
+  pid=$(xcrun simctl launch "$device" "$app" | awk 'END{print $NF}')
+  sleep 8
+  kill -0 "$pid"
+  xcrun simctl io "$device" screenshot launch.png
+  stage "Dark appearance"
+  xcrun simctl ui "$device" appearance dark
+  for _ in {1..20}; do
+      sleep 2
+      kill -0 "$pid"
+      xcrun simctl io "$device" screenshot dark.png
+      if ! cmp -s launch.png dark.png; then break; fi
+  done
+  if cmp -s launch.png dark.png; then exit 1; fi
+  test -s launch.png
+  test -s dark.png
+  xcrun simctl terminate "$device" "$app"
+  if [[ "$phase" == launch ]]; then
+    trap - EXIT
+    exit 0
+  fi
+fi
 stage "Install navigation tests"
-xcrun simctl terminate "$device" "$app"
 xcrun simctl install "$device" target/aarch64-apple-ios-sim/NavigationTests.app
 for service in calendar reminders; do xcrun simctl privacy "$device" grant "$service" "$app"; done
 data=$(xcrun simctl get_app_container "$device" "$app" data)

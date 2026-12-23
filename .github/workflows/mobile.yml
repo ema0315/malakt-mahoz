@@ -135,10 +135,16 @@ jobs:
           path: |
             fingers.mp4
             fingers.log
-      - name: 通常起動と画面操作をシミュレータで確認する
+      - name: シミュレータを起動してアプリをインストールする
+        id: simulator_setup
         if: success() || failure()
-        timeout-minutes: 32
-        run: bash crates/mobile/ios/simulator-test.sh ${{ matrix.ios }}
+        timeout-minutes: 12
+        run: bash crates/mobile/ios/simulator-test.sh ${{ matrix.ios }} prepare
+      - name: 通常起動と明暗の切り替えを確認する
+        id: simulator_launch
+        if: always() && !cancelled() && steps.simulator_setup.outcome == 'success'
+        timeout-minutes: 12
+        run: bash crates/mobile/ios/simulator-test.sh ${{ matrix.ios }} launch
       - uses: actions/upload-artifact@v6
         if: always()
         with:
@@ -146,6 +152,10 @@ jobs:
           path: |
             launch.png
             dark.png
+      - name: 画面操作をシミュレータで確認する
+        if: always() && !cancelled() && steps.simulator_launch.outcome == 'success'
+        timeout-minutes: 32
+        run: bash crates/mobile/ios/simulator-test.sh ${{ matrix.ios }} navigation
       - uses: actions/upload-artifact@v6
         if: always()
         with:

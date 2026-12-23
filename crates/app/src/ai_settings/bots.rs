@@ -13,7 +13,7 @@ use malakt_core::bots::{
 
 use malakt_core::Store;
 
-use super::{col, delete_button, fold_mark, px, row, AiSettings};
+use super::{col, delete_button, fold_mark, newer, px, row, AiSettings};
 use crate::bot_look;
 use crate::feel::{self, Lit};
 use crate::render::app_icon;
@@ -80,7 +80,9 @@ impl AiSettings {
     }
 
     pub fn add_bot(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AiBot> {
-        self.save_open_bot(cx);
+        if !self.save_open_bot(cx) {
+            return None;
+        }
         let bot = self.write_bots(cx, |s| s.create_ai_bot("", ""))?;
         self.open_bot_now(&bot, window, cx);
         let input = self.bot_name.clone();
@@ -100,7 +102,9 @@ impl AiSettings {
         if self.bot_open.as_deref() == Some(id) {
             return;
         }
-        self.save_open_bot(cx);
+        if !self.save_open_bot(cx) {
+            return;
+        }
         if let Some(bot) = self.bot(id, cx) {
             self.open_bot_now(&bot, window, cx);
         }
@@ -125,7 +129,9 @@ impl AiSettings {
 
     pub fn toggle_bot(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let same = self.bot_open.as_deref() == Some(id);
-        self.save_open_bot(cx);
+        if !self.save_open_bot(cx) {
+            return;
+        }
         if same {
             self.bot_open = None;
             cx.notify();
@@ -136,72 +142,61 @@ impl AiSettings {
         }
     }
 
-    pub(super) fn save_open_bot(&mut self, cx: &mut Context<Self>) {
-        self.save_bot_name(cx);
-        self.save_bot_text(cx);
+    pub(super) fn save_open_bot(&mut self, cx: &mut Context<Self>) -> bool {
+        self.save_bot_name(cx) && self.save_bot_text(cx)
     }
 
-    pub(super) fn save_bot_name(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.bot_open.clone() else {
-            return;
-        };
-        let Some(bot) = self.bot(&id, cx) else {
-            return;
+    pub(super) fn save_bot_name(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(bot) = self.bot_open.clone().and_then(|id| self.bot(&id, cx)) else {
+            return true;
         };
         let name = self.bot_name.read(cx).value().trim().to_owned();
         if name.is_empty() || name == bot.name || name == self.bot_loaded.0.trim() {
-            return;
+            return true;
         }
-        self.bot_loaded.0 = name.clone();
-        self.set_bot(
-            &id,
-            BotPatch {
-                name: Some(name),
-                ..BotPatch::default()
-            },
-            cx,
-        );
+        let patch = BotPatch {
+            name: Some(name.clone()),
+            ..BotPatch::default()
+        };
+        let saved = self.patch_bot(&bot.id, patch, cx);
+        if saved {
+            self.bot_loaded.0 = name;
+        }
+        saved
     }
 
-    pub(super) fn save_bot_text(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.bot_open.clone() else {
-            return;
-        };
-        let Some(bot) = self.bot(&id, cx) else {
-            return;
+    pub(super) fn save_bot_text(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(bot) = self.bot_open.clone().and_then(|id| self.bot(&id, cx)) else {
+            return true;
         };
         let text = self.bot_text.read(cx).value().to_string();
         if text.trim() == bot.instructions || text.trim() == self.bot_loaded.1.trim() {
-            return;
+            return true;
         }
-        self.bot_loaded.1 = text.clone();
-        self.set_bot(
-            &id,
-            BotPatch {
-                instructions: Some(text),
-                ..BotPatch::default()
-            },
-            cx,
-        );
+        let patch = BotPatch {
+            instructions: Some(text.clone()),
+            ..BotPatch::default()
+        };
+        let saved = self.patch_bot(&bot.id, patch, cx);
+        if saved {
+            self.bot_loaded.1 = text;
+        }
+        saved
     }
 
     pub(super) fn reload_open_bot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(bot) = self.bot_open.clone().and_then(|id| self.bot(&id, cx)) else {
             return;
         };
-        if self.bot_name.read(cx).value().trim() == self.bot_loaded.0.trim()
-            && bot.name != self.bot_loaded.0.trim()
-        {
-            self.bot_loaded.0 = bot.name.clone();
+        let shown = self.bot_name.read(cx).value();
+        if let Some(name) = newer(&shown, &mut self.bot_loaded.0, bot.name) {
             self.bot_name
-                .update(cx, |s, cx| s.set_value(bot.name, window, cx));
+                .update(cx, |s, cx| s.set_value(name, window, cx));
         }
-        if self.bot_text.read(cx).value().trim() == self.bot_loaded.1.trim()
-            && bot.instructions != self.bot_loaded.1.trim()
-        {
-            self.bot_loaded.1 = bot.instructions.clone();
+        let shown = self.bot_text.read(cx).value();
+        if let Some(text) = newer(&shown, &mut self.bot_loaded.1, bot.instructions) {
             self.bot_text
-                .update(cx, |s, cx| s.set_value(bot.instructions, window, cx));
+                .update(cx, |s, cx| s.set_value(text, window, cx));
         }
     }
 
@@ -228,8 +223,13 @@ impl AiSettings {
     }
 
     fn set_bot(&mut self, id: &str, patch: BotPatch, cx: &mut Context<Self>) {
+        self.patch_bot(id, patch, cx);
+    }
+
+    fn patch_bot(&mut self, id: &str, patch: BotPatch, cx: &mut Context<Self>) -> bool {
         let id = id.to_owned();
-        self.write_bots(cx, |s| s.update_ai_bot(&id, &patch));
+        self.write_bots(cx, |s| s.update_ai_bot(&id, &patch))
+            .is_some()
     }
 
     fn add_bot_image(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
