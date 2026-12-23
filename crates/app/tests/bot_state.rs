@@ -11670,3 +11670,208 @@ every_place!(
     every_place_keeps_a_text_that_cannot_be_saved,
     a_text_that_cannot_be_saved_stays_in_its_row_here
 );
+
+fn edits_a_message_here(cx: &mut TestAppContext, world: &World, here: &Here, text: &str) {
+    let on = &mut here.cx(cx);
+    world.say_back("はい");
+    click_here(cx, here, ("ai-edit", 0usize));
+    pump(cx, on);
+    press(on, here.window, "secondary-a");
+    input(on, here.window, text);
+}
+
+fn a_message_edited_before_a_new_chat_is_saved_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let on = &mut here.cx(cx);
+    world.say_back("はい");
+    say_here(cx, &here, "吾輩は猫である");
+    wait_here(cx, &here, "名前はまだ無い");
+    let (old, _) = shown_here(cx, &here);
+    edits_a_message_here(cx, &world, &here, "どこで生れたか");
+    click_here(cx, &here, "ai-new-chat");
+    pump(cx, on);
+    assert_ne!(shown_here(cx, &here).0, old, "{spot:?}");
+    let kept = format!("ai.chat.{old}");
+    for _ in 0..1500 {
+        cx.run_until_parked();
+        on.run_until_parked();
+        if store(cx, |s| s.setting(&kept).unwrap()).is_some_and(|t| t.contains("どこで生れたか"))
+        {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("{spot:?}: {:?}", store(cx, |s| s.setting(&kept).unwrap()));
+}
+every_place!(
+    every_place_saves_a_message_edited_before_a_new_chat,
+    a_message_edited_before_a_new_chat_is_saved_here
+);
+
+fn an_edited_message_stays_over_the_app_lock_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let on = &mut here.cx(cx);
+    world.say_back("はい");
+    say_here(cx, &here, "吾輩は猫である");
+    wait_here(cx, &here, "名前はまだ無い");
+    edits_a_message_here(cx, &world, &here, "どこで生れたか");
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            malakt_core::lock::enable(&mut db.store).unwrap()
+        })
+    });
+    let frame = |cx: &mut TestAppContext, on: &mut TestAppContext| {
+        pump(cx, on);
+        ui(on, here.window, |_, _| {});
+        pump(cx, on);
+    };
+    cx.update(db::lock_now);
+    frame(cx, on);
+    cx.update(db::unlock);
+    frame(cx, on);
+    click_here(cx, &here, ("ai-user-edit", 0usize));
+    press(on, here.window, "enter");
+    pump(cx, on);
+    let items = on.update(|cx| here.chat.read(cx).session().read(cx).items.clone());
+    assert_eq!(items[0], Item::User("どこで生れたか".into()), "{spot:?}");
+}
+every_place!(
+    every_place_keeps_an_edited_message_over_the_app_lock,
+    an_edited_message_stays_over_the_app_lock_here
+);
+
+fn the_name_opened_in_the_empty_chat_follows_other_changes_here(
+    cx: &mut TestAppContext,
+    spot: Spot,
+) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let on = &mut here.cx(cx);
+    let rename = |cx: &mut TestAppContext, on: &mut TestAppContext, name: &str| {
+        cx.update(|cx| {
+            db::shared(cx).update(cx, |db, cx| {
+                let patch = malakt_core::bots::BotPatch {
+                    name: Some(name.into()),
+                    ..Default::default()
+                };
+                db.store.update_ai_bot(&world.a.id, &patch).unwrap();
+                cx.notify();
+            })
+        });
+        pump(cx, on);
+    };
+    click_here(cx, &here, "ai-empty-name");
+    rename(cx, on, "h4vz9kbc");
+    press(on, here.window, "enter");
+    pump(cx, on);
+    assert_eq!(bot(cx, &world.a.id).name, "h4vz9kbc", "{spot:?}");
+    click_here(cx, &here, "ai-empty-name");
+    rename(cx, on, "p7ycm3xs");
+    press(on, here.window, "secondary-a");
+    input(on, here.window, "w5jz8nqe");
+    press(on, here.window, "enter");
+    pump(cx, on);
+    assert_eq!(bot(cx, &world.a.id).name, "w5jz8nqe", "{spot:?}");
+}
+every_place!(
+    every_place_keeps_a_bot_name_changed_elsewhere_in_the_empty_chat,
+    the_name_opened_in_the_empty_chat_follows_other_changes_here
+);
+
+fn settings_typed_before_the_window_closes_are_saved_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let mut here = SettingsHere::open(cx, &world, spot, CustomizeSection::AiBots);
+    here.click(("ai-bot-fold", 1usize));
+    here.retype("ai-bot-text", "吾輩は猫である");
+    let window = here.window;
+    here.on
+        .update_window(window, |_, window, cx| malakt_mahoz::keep_typed(window, cx))
+        .unwrap();
+    here.settle();
+    assert_eq!(bot(cx, &world.a.id).instructions, "吾輩は猫である");
+}
+every_place!(
+    every_place_saves_settings_typed_before_the_window_closes,
+    settings_typed_before_the_window_closes_are_saved_here
+);
+
+#[gpui_kit::test]
+fn a_message_edited_before_its_pane_goes_away_is_saved(cx: &mut TestAppContext) {
+    type Leave = fn(&mut MainView, u32, &mut gpui_kit::Window, &mut gpui_kit::Context<MainView>);
+    let ways: [Leave; 4] = [
+        |v, pane, window, cx| v.close_pane(pane, window, cx),
+        |v, pane, window, cx| v.put_chats_in_pane(pane, window, cx),
+        |v, pane, window, cx| v.put_term_in_pane(pane, window, cx),
+        |v, _, _, cx| v.go(malakt_mahoz::Nav::All, cx),
+    ];
+    for (n, leave) in ways.into_iter().enumerate() {
+        let cx = &mut cx.new_app();
+        let world = start(cx);
+        let here = place(cx, &world, Spot::MainPane, &world.a.id.clone());
+        world.say_back("はい");
+        say_here(cx, &here, "吾輩は猫である");
+        wait_here(cx, &here, "名前はまだ無い");
+        let (chat, _) = shown_here(cx, &here);
+        edits_a_message_here(cx, &world, &here, "どこで生れたか");
+        let pane = here.pane.unwrap();
+        ui(cx, here.window, |window, cx| {
+            let root = window.root::<gpui_kit::base::Root>().flatten().unwrap();
+            let view = root.read(cx).view().clone().downcast::<MainView>().unwrap();
+            view.update(cx, |v, cx| leave(v, pane, window, cx));
+        });
+        let kept = format!("ai.chat.{chat}");
+        let mut saved = None;
+        for _ in 0..1500 {
+            cx.run_until_parked();
+            saved = store(cx, |s| s.setting(&kept).unwrap());
+            if saved.as_ref().is_some_and(|t| t.contains("どこで生れたか")) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(saved.unwrap().contains("どこで生れたか"), "{n}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_bot_in_a_pane_changes_only_the_asked_app_settings(cx: &mut TestAppContext) {
+    let world = start(cx);
+    let here = place(cx, &world, Spot::MainPane, &world.a.id.clone());
+    let guest = cx.update(|cx| here.chat.read(cx).session().clone());
+    assert!(guest != session(cx));
+    let owner = session(cx);
+    cx.update(|cx| {
+        owner.update(cx, |s, cx| {
+            let instruction = "吾輩は猫である".to_owned();
+            let watch = malakt_mahoz::ai::Watch {
+                instruction,
+                ..s.watch.clone()
+            };
+            s.set_watch(watch, cx);
+            s.set_slack_browser(true, cx);
+        })
+    });
+    cx.run_until_parked();
+    let args = json!({"watch_enabled": true, "watch_minutes": 180, "slack_browser": false});
+    let told =
+        cx.update(|cx| guest.update(cx, |s, cx| s.run_setting_tool("set_ai_settings", &args, cx)));
+    cx.run_until_parked();
+    let told: Value = serde_json::from_str(&told.unwrap()).unwrap();
+    assert_eq!(told["watch_instruction"], "吾輩は猫である");
+    let (watch, slack) = read(cx, |s| (s.watch.clone(), s.slack_browser));
+    assert_eq!(watch.instruction, "吾輩は猫である");
+    assert_eq!((watch.enabled, watch.minutes, slack), (true, 180, false));
+    for (key, value) in [
+        ("ai.watch.instruction", "吾輩は猫である"),
+        ("ai.watch.minutes", "180"),
+        ("ai.links.slack_browser", "0"),
+    ] {
+        let saved = store(cx, |s| s.setting(key).unwrap());
+        assert_eq!(saved.as_deref(), Some(value), "{key}");
+    }
+    cx.update(|cx| owner.update(cx, |s, cx| s.set_slack_browser(true, cx)));
+    cx.run_until_parked();
+    assert!(cx.update(|cx| guest.read(cx).slack_browser));
+}

@@ -248,6 +248,7 @@ pub struct TimerView {
     focus: FocusHandle,
     pub editing: bool,
     input: Entity<InputState>,
+    opened: i64,
     bounds: Option<[f32; 4]>,
     _subscriptions: Vec<Subscription>,
 }
@@ -291,8 +292,8 @@ impl TimerView {
                 &input,
                 window,
                 |this, _, event: &InputEvent, window, cx| match event {
-                    InputEvent::PressEnter { .. } => this.commit(window, cx),
-                    InputEvent::Blur if this.editing => this.commit(window, cx),
+                    InputEvent::PressEnter { .. } => this.commit(true, window, cx),
+                    InputEvent::Blur if this.editing => this.commit(false, window, cx),
                     _ => {}
                 },
             ),
@@ -323,6 +324,7 @@ impl TimerView {
             focus,
             editing: false,
             input,
+            opened: 0,
             bounds: None,
             _subscriptions: subscriptions,
         }
@@ -336,6 +338,7 @@ impl TimerView {
         let length = self.state.read(cx).timer.length;
         let text = malakt_core::pomodoro::clock_label(length * 1000);
         self.editing = true;
+        self.opened = length;
         let input = self.input.clone();
         input.update(cx, |input, cx| {
             input.set_value(text, window, cx);
@@ -345,7 +348,7 @@ impl TimerView {
         cx.notify();
     }
 
-    fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn commit(&mut self, entered: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !self.editing {
             return;
         }
@@ -354,8 +357,9 @@ impl TimerView {
             Some(secs) => {
                 self.editing = false;
                 window.focus(&self.focus, cx);
-                if secs != self.state.read(cx).timer.length
-                    || self.state.read(cx).timer.run() != Run::Ready
+                let timer = &self.state.read(cx).timer;
+                if (entered || secs != self.opened)
+                    && (secs != timer.length || timer.run() != Run::Ready)
                 {
                     self.act(Op::SetLength(secs), cx);
                 }
@@ -466,7 +470,9 @@ impl TimerView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .on_mouse_down_out(cx.listener(|this, _, window, cx| this.commit(window, cx)))
+                .on_mouse_down_out(
+                    cx.listener(|this, _, window, cx| this.commit(false, window, cx)),
+                )
                 .child(
                     div().w(px(176.).min(self.area.width * 0.8)).child(
                         Input::new(&self.input)

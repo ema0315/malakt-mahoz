@@ -298,3 +298,46 @@ fn the_default_profile_opens_its_icon_page_with_the_standard_icon(cx: &mut TestA
     assert_eq!(profiles::read(&base).unwrap()[0].icon, None);
     assert!(visible(cx, window, ("profile-icon", 0usize)));
 }
+
+#[gpui_kit::test]
+fn a_typed_name_is_kept_by_every_button_of_the_menu(cx: &mut TestAppContext) {
+    let (_dir, base) = tmp();
+    let first = profiles::add(&base, "b6tq2wnx").unwrap();
+    profiles::add(&base, "j9fz4ckr").unwrap();
+    start(cx, &base, &first.id);
+    let (window, view) = open(cx);
+    let press_at = |cx: &mut TestAppContext, id: &'static str, ix: usize| {
+        ui(cx, window, |window, cx| {
+            window.hover(("profile-row", ix), cx)
+        });
+        click(cx, window, (id, ix));
+    };
+    let ways: [(&'static str, usize); 4] = [
+        ("profile-rename", 2),
+        ("profile-look", 2),
+        ("profile-remove", 2),
+        ("profile-menu", 0),
+    ];
+    for (n, (id, ix)) in ways.into_iter().enumerate() {
+        cx.update(|cx| {
+            view.update(cx, |v, cx| {
+                v.modal = malakt_mahoz::Modal::None;
+                cx.notify();
+            })
+        });
+        if cx.update(|cx| view.read(cx).profile_menu.is_none()) {
+            click(cx, window, "profile-menu");
+        } else {
+            press(cx, window, "escape");
+        }
+        press_at(cx, "profile-rename", 1);
+        let name = format!("x3hm7pvd{n}");
+        press(cx, window, "secondary-a");
+        input(cx, window, &name);
+        match id {
+            "profile-menu" => click(cx, window, id),
+            _ => press_at(cx, id, ix),
+        }
+        assert_eq!(names(&base)[1], name, "{id}");
+    }
+}

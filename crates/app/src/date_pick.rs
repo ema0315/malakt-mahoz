@@ -501,6 +501,19 @@ impl MainView {
         ok
     }
 
+    pub(crate) fn apply_date_texts(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        [false, true]
+            .into_iter()
+            .all(|time| self.apply_date_text(time, false, window, cx))
+    }
+
+    pub(crate) fn keep_picked_texts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for time in [false, true] {
+            self.apply_date_text(time, true, window, cx);
+        }
+        self.apply_estimate_text(true, window, cx);
+    }
+
     fn date_text_enter(&mut self, time: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(target) = self.date_pick.as_ref().map(|p| p.target.clone()) else {
             return;
@@ -512,7 +525,7 @@ impl MainView {
         if target.popover() {
             self.close_date_pick(window, cx);
         } else {
-            self.submit_bulk_due(false, cx);
+            self.submit_bulk_due(false, window, cx);
         }
     }
 
@@ -534,6 +547,7 @@ impl MainView {
         let Some(target) = self.date_pick.as_ref().map(|p| p.target.clone()) else {
             return;
         };
+        self.apply_date_text(true, true, window, cx);
         let current = self.date_value(&target, cx);
         let ymd = calendar::ymd(date);
         if target.popover() && current.as_deref().map(malakt_core::date_of) == Some(ymd.as_str()) {
@@ -557,6 +571,7 @@ impl MainView {
         let Some(target) = self.date_pick.as_ref().map(|p| p.target.clone()) else {
             return;
         };
+        self.apply_date_text(false, true, window, cx);
         let Some(current) = self.date_value(&target, cx) else {
             return;
         };

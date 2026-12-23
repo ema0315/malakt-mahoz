@@ -547,3 +547,29 @@ fn the_jacket_face_reads_what_is_playing(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(asked.load(std::sync::atomic::Ordering::SeqCst) > first);
 }
+
+#[gpui_kit::test]
+fn clicking_in_and_out_of_the_length_keeps_a_paused_timer(cx: &mut TestAppContext) {
+    start(cx);
+    open(cx);
+    let window = cx.update(|cx| timer::open(cx).unwrap());
+    cx.run_until_parked();
+    click(cx, window, "timer-toggle");
+    rewind(cx, 60_000);
+    click(cx, window, "timer-toggle");
+    let paused = state(cx);
+    assert_eq!(paused.run(), Run::Paused);
+    let shown = time(cx, window);
+
+    click(cx, window, "timer-time");
+    click(cx, window, "timer-status");
+    assert!(!found(cx, window, "timer-input"));
+    assert_eq!(state(cx), paused);
+    assert_eq!(time(cx, window), shown);
+
+    click(cx, window, "timer-time");
+    input(cx, window, "3");
+    click(cx, window, "timer-status");
+    assert_eq!(state(cx).length, 180);
+    assert_eq!(state(cx).run(), Run::Ready);
+}

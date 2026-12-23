@@ -530,7 +530,7 @@ impl MainView {
             },
         };
         self.go_here(nav, cx);
-        self.bot_pane = None;
+        self.drop_bot_pane(cx);
         self.chats_pane = None;
         if state.chats {
             self.set_chats_pane(window, cx);

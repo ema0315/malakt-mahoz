@@ -4857,6 +4857,33 @@ fn models_are_shown_by_name(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_model_name_saved_elsewhere_stays_when_the_models_are_read(cx: &mut TestAppContext) {
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
+    world.keys.set(Provider::Cursor, "cur-1").unwrap();
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            db.store
+                .set_setting("ai.model_names", Some(r#"{"k9tb4xhw":"K9tb 4xhw"}"#))
+                .unwrap()
+        })
+    });
+    let shared = session(cx);
+    cx.update(|cx| {
+        shared.update(cx, |s, cx| {
+            s.set_provider(Provider::Cursor, cx);
+            s.fetch_models(cx);
+        })
+    });
+    wait(cx, "モデルの名前", |s| {
+        s.model_label("q7xk2mvp") == "Q7xk 2mvp"
+    });
+    let saved = store(cx, |s| s.setting("ai.model_names").unwrap()).unwrap();
+    let saved: Value = serde_json::from_str(&saved).unwrap();
+    assert_eq!(saved["k9tb4xhw"], "K9tb 4xhw");
+    assert_eq!(saved["q7xk2mvp"], "Q7xk 2mvp");
+}
+
+#[gpui_kit::test]
 fn a_saved_chat_is_shown_at_startup(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     store
@@ -17692,4 +17719,60 @@ fn a_message_waiting_for_a_cli_service_is_not_offered_as_a_parallel_chat(cx: &mu
     });
     std::fs::write(&gate, "").unwrap();
     wait(cx, "返事", |s| !s.busy && s.queued.is_empty());
+}
+
+#[gpui_kit::test]
+fn choices_made_in_a_parallel_chat_join_the_ones_of_the_app(cx: &mut TestAppContext) {
+    let (world, window, pane) = busy_chat(cx);
+    world.keys.set(Provider::Cursor, "cur-1").unwrap();
+    world.route("NEW");
+    world.reply(text_reply("名前はまだ無い。"));
+    say(cx, window, &pane, "吾輩は猫である。");
+    wait(cx, "どこで生れたか", |s| {
+        s.parallel.len() == 1 && s.parallel[0].done
+    });
+    let shared = session(cx);
+    let worker = read(cx, |s| s.parallel[0].session.clone());
+    let own = cx
+        .update(|cx| shared.update(cx, |s, cx| s.add_custom(cx)))
+        .unwrap();
+    let added = cx
+        .update(|cx| worker.update(cx, |s, cx| s.add_custom(cx)))
+        .unwrap();
+    cx.run_until_parked();
+    assert_ne!(own, added);
+    assert_eq!(
+        read(cx, |s| (s.custom(own), s.custom(added))),
+        (Some(own), Some(added))
+    );
+    let customs: Value =
+        serde_json::from_str(&store(cx, |s| s.setting("ai.custom").unwrap()).unwrap()).unwrap();
+    assert_eq!(customs.as_array().unwrap().len(), 2);
+
+    for (session, model) in [(&shared, "q7xk2mvp"), (&worker, "h3nd8wzr")] {
+        cx.update(|cx| {
+            session.update(cx, |s, cx| {
+                s.set_provider(Provider::Cursor, cx);
+                s.set_model(model, cx);
+            })
+        });
+        for _ in 0..1500 {
+            cx.run_until_parked();
+            if !cx.update(|cx| session.read(cx).model_controls().is_empty()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        cx.update(|cx| session.update(cx, |s, cx| s.set_model_param("fast", "true", cx)));
+        cx.run_until_parked();
+    }
+    let params: Value =
+        serde_json::from_str(&store(cx, |s| s.setting("ai.cursor_params").unwrap()).unwrap())
+            .unwrap();
+    for model in ["q7xk2mvp", "h3nd8wzr"] {
+        assert!(
+            params[model].as_str().unwrap().contains("fast=true"),
+            "{params}"
+        );
+    }
 }

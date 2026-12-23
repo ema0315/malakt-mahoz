@@ -11786,15 +11786,17 @@ impl MainView {
                             .child(cancel(cx))
                             .child(feel::gloss(
                                 button("bulk-due-clear").label("期限なしにする").on_click(
-                                    cx.listener(|this, _, _, cx| this.submit_bulk_due(true, cx)),
+                                    cx.listener(|this, _, window, cx| {
+                                        this.submit_bulk_due(true, window, cx)
+                                    }),
                                 ),
                             ))
                             .child(feel::gloss(
                                 button("bulk-due-submit")
                                     .label("変更する")
                                     .primary()
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.submit_bulk_due(false, cx)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.submit_bulk_due(false, window, cx)
                                     })),
                             )),
                     );
