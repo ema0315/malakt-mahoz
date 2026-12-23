@@ -29,6 +29,7 @@ final class FingerTest: XCTestCase {
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.2))
         } while Date() < end
         XCTFail(label)
+        for line in app.debugDescription.split(separator: "\n").prefix(140) { say("tree \(line)") }
         return false
     }
 

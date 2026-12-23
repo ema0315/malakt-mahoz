@@ -479,16 +479,15 @@ private struct Page: View {
     }
 
     private var drawer: some View {
-        GeometryReader { room in
-            let width = drawn(room.size.width)
-            MenuPage(m: m, window: window)
-                .frame(width: width)
-                .background(Touch { _ in })
-                .pane(Round.sheet, thick: .menu, inset: false)
-                .padding(s(2))
-                .offset(x: window.menu ? 0 : min(0, slide - width - s(4)))
-        }
-        .transition(Look.still ? .opacity : .move(edge: .leading))
+        let width = drawn(Look.wide)
+        return MenuPage(m: m, window: window)
+            .frame(width: width)
+            .background(Touch { _ in }.accessibilityHidden(true))
+            .pane(Round.sheet, thick: .menu, inset: false)
+            .padding(s(2))
+            .offset(x: window.menu ? 0 : min(0, slide - width - s(4)))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .transition(Look.still ? .opacity : .offset(x: -width - s(4)))
     }
 
     private var entering: AnyTransition {
