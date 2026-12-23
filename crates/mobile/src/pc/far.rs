@@ -474,10 +474,12 @@ fn with_scene(path: &Path, live: Option<&Live>, mut look: Value) -> Value {
     let start = format!("{:x}-", Sha256::digest(&scene));
     let kept = match stamp.as_str() {
         Some(stamp) => Some(folder.join(format!("{start}{stamp}"))),
-        None => scenes_in(&folder).find(|kept| {
-            kept.file_name()
-                .is_some_and(|name| name.to_string_lossy().starts_with(&start))
-        }),
+        None => scenes_in(&folder)
+            .filter(|kept| {
+                kept.file_name()
+                    .is_some_and(|name| name.to_string_lossy().starts_with(&start))
+            })
+            .max_by_key(|kept| kept.metadata().and_then(|now| now.modified()).ok()),
     };
     look["scene"] = Value::Null;
     if let Some(kept) = kept {
@@ -508,12 +510,9 @@ fn keep_scene(live: &Live, folder: &Path, kept: &Path, name: &str) -> Result<()>
     let next = folder.join(new_id());
     fs::create_dir_all(&next)?;
     fs::write(next.join(name), data)?;
-    let before: Vec<_> = scenes_in(folder).filter(|at| *at != next).collect();
-    for copy in before.iter().filter(|at| *at != kept) {
-        fs::remove_dir_all(copy)?;
-    }
-    if !kept.exists() {
-        fs::rename(&next, kept)?;
+    match kept.exists() {
+        true => fs::remove_dir_all(&next)?,
+        false => fs::rename(&next, kept)?,
     }
     Ok(())
 }
