@@ -46,6 +46,12 @@ private let earlierKeys: [String: String] = [
     @Published private(set) var locked: Bool { didSet { Rust.holdHttp(locked) } }
     @Published private(set) var awake: Bool
     private var verifying = false
+    private var asks = false
+    private(set) var opened = false
+    var clock: () -> Double = { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1e9 }
+    private var used = 0.0
+    private var shown = false
+    var owner: @MainActor (_ fail: (String) -> Void) async -> Bool = { await Owner.confirm("プロファイルのロック", $0) }
     private var timer: Task<Void, Never>?
 
     @Published private(set) var stamp = 0
@@ -90,6 +96,7 @@ private let earlierKeys: [String: String] = [
         if worker { return }
         restoreWindows()
         Look.path = path
+        asks = locked
         if locked { peek() } else { open() }
     }
 
@@ -119,9 +126,9 @@ private let earlierKeys: [String: String] = [
         movePhoto()
     }
 
-    private func follow() {
+    private func follow(fresh: Bool = true) {
         following?.cancel()
-        far = [:]
+        if fresh { far = [:] }
         guard mirrored, !locked, !worker else { return }
         let target = profile
         following = Task { [weak self] in
@@ -301,10 +308,17 @@ private let earlierKeys: [String: String] = [
         verifying = true
         let target = profile
         Task {
-            let passed = await Owner.confirm { fail($0) }
+            let passed = await owner { fail($0) }
             verifying = false
             if passed && target == profile { verified(enable) }
+            greet()
         }
+    }
+
+    private func greet() {
+        guard asks, locked, lockEnabled, !verifying, shown else { return }
+        asks = false
+        authenticate()
     }
 
     func verified(_ enable: Bool? = nil) {
@@ -315,10 +329,14 @@ private let earlierKeys: [String: String] = [
         }
         if mirrored && !lockEnabled {
             run { [self] in _ = try await send(distant("open", ["secret": "", "lock": false])) }
-            return lock()
+            lock()
+            opened = true
+            return
         }
         let closed = locked
         locked = false
+        asks = false
+        opened = true
         layers.unveil()
         awake = true
         resetTimer()
@@ -326,17 +344,22 @@ private let earlierKeys: [String: String] = [
     }
 
     func resumed() {
-        guard !locked else { return }
+        shown = true
+        guard !locked else { return greet() }
         awake = true
+        if mirrored, following == nil { follow(fresh: false) }
         if Look.ready { refresh() }
     }
 
     func background() {
+        shown = false
         keep()
         awake = false
         remote.rest(false)
         Rust.stopHttp()
-        if lockEnabled { lock() }
+        following?.cancel()
+        following = nil
+        asks = locked
     }
 
     func lock() {
@@ -347,6 +370,8 @@ private let earlierKeys: [String: String] = [
         layers.veil()
         stage?.rootViewController?.presentedViewController?.dismiss(animated: false)
         locked = true
+        opened = false
+        asks = !shown
         awake = false
         remote.rest(false)
         sync.cancel()
@@ -361,11 +386,23 @@ private let earlierKeys: [String: String] = [
 
     func resetTimer() {
         timer?.cancel()
-        guard lockEnabled, !locked, let minutes = Double(base.text("autoLock")), minutes > 0 else { return }
+        used = clock()
+        guard opened, let limit = idleLimit else { return }
         timer = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(minutes * 60_000_000_000))
-            if !Task.isCancelled { self?.lock() }
+            try? await Task.sleep(nanoseconds: UInt64(limit * 1_000_000_000))
+            if !Task.isCancelled { self?.expire() }
         }
+    }
+
+    private var idleLimit: Double? {
+        guard let minutes = Double(base.text("autoLock")), minutes > 0 else { return nil }
+        return minutes * 60
+    }
+
+    private func expire() { if lockEnabled { lock() } else { opened = false } }
+
+    func lockIfIdle() {
+        if opened, let limit = idleLimit, clock() - used >= limit { expire() }
     }
 
     func pulse(manual: Bool = false, localOnly: Bool = false) async -> Bool {
@@ -606,7 +643,8 @@ private let earlierKeys: [String: String] = [
         Art.forget()
         Pictures.forget()
         lockEnabled = prefs.bool(forKey: "lock.\(key)")
-        locked = (lockEnabled || mirrored) && !proven
+        locked = !proven && (lockEnabled ? !opened : mirrored)
+        asks = false
         awake = !locked
         hasAlerts = prefs.bool(forKey: "alerts.\(key)")
         talks = (away.removeValue(forKey: key) ?? [:]).filter { $0.value.held }
@@ -622,10 +660,12 @@ private let earlierKeys: [String: String] = [
         dress()
         if !locked {
             try drafts.load(key)
-            try await load()
+            if proven || !mirrored { try await load() }
             if mirrored { follow() } else { movePhoto() }
         }
         resetTimer()
+        asks = locked
+        greet()
     }
 
     func staged<T>(_ url: URL, _ use: (URL) async throws -> T) async throws -> T {

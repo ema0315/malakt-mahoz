@@ -45,6 +45,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.ExternalResource
@@ -70,6 +71,15 @@ open class NativeTest {
     private val ui = createAndroidComposeRule<Main>()
     @get:Rule val rules: RuleChain = RuleChain.outerRule(fresh).around(ui)
     private val m get() = ui.activity.client
+
+    private var asked = 0
+
+    @Before fun answerForTheOwner() = ui.runOnUiThread {
+        ui.activity.owner = {
+            asked += 1
+            true
+        }
+    }
 
     private fun awaitWindowFocus() = ui.waitUntil(WAIT) {
         ui.runOnUiThread { ui.activity.hasWindowFocus() }
@@ -579,7 +589,7 @@ open class NativeTest {
             authentication = mine to true
             verified(true)
         }
-        on { background() }
+        on { lock() }
         ui.onNodeWithTag("unlock").assertIsDisplayed()
         ui.onNode(hasText(CAT)).assertDoesNotExist()
         ui.onNodeWithTag("app-mark", true).assertExists()
@@ -1213,7 +1223,7 @@ open class NativeTest {
         }
         assertTrue(m.lockEnabled)
         ui.onAllNodesWithText(CAT).onFirst().assertExists()
-        on { background() }
+        on { lock() }
         ui.onNodeWithTag("unlock").assertIsDisplayed()
         ui.onNodeWithText(CAT).assertDoesNotExist()
         on {
@@ -1236,6 +1246,66 @@ open class NativeTest {
         }
         assertFalse(m.lockEnabled)
         ui.onNodeWithTag("unlock").assertDoesNotExist()
+    }
+
+    @Test fun theLockWaitsForItsMinutesAndOpensForTheOwnerByItself() {
+        write(CAT)
+        var now = 0L
+        on {
+            clock = { now }
+            authentication = mine to true
+            verified(true)
+        }
+        change("put", "kind" to "settings", "id" to "", "key" to "AutoLock", "value" to "5")
+        on { refresh() }
+        until { m.base.text("autoLock") == "5" }
+        on {
+            resetTimer()
+            background()
+        }
+        now = 299_000
+        on { resumed() }
+        assertFalse(m.locked)
+        on { background() }
+        now = 300_000
+        on { resumed() }
+        assertTrue(m.locked)
+        until { asked == 1 }
+        on { verified(false) }
+        ui.onNodeWithTag("unlock").assertIsDisplayed()
+        assertEquals(1, asked)
+        on { background() }
+        until { asked == 2 }
+        on { resumed() }
+        on { verified(true) }
+        ui.onNodeWithTag("unlock").assertDoesNotExist()
+        on { lock() }
+        ui.onNodeWithTag("unlock").assertIsDisplayed()
+        assertEquals(2, asked)
+        unlock()
+    }
+
+    @Test fun oneUnlockOpensEveryProfile() {
+        on { addProfile() }
+        val other = m.profile
+        locks(true)
+        on { selectProfile(mine) }
+        until { m.profile == mine }
+        locks(true)
+        on { selectProfile(other) }
+        until { m.profile == other }
+        assertTrue(m.lockEnabled && !m.locked)
+        assertEquals(0, asked)
+        on { lock() }
+        on { selectProfile(mine) }
+        until { m.profile == mine && asked == 1 }
+        assertTrue(m.locked)
+        on { verified(true) }
+        assertFalse(m.locked)
+        on { selectProfile(other) }
+        until { m.profile == other }
+        assertFalse(m.locked)
+        assertEquals(1, asked)
     }
 
     @Test fun dueTasksHaveAlarmsWhileTheyAreOn() {
@@ -1401,8 +1471,8 @@ open class NativeTest {
     private fun addPc() {
         joinPc()
         on { selectProfile(mine) }
-        until { m.profile == mine && m.locked }
-        unlock()
+        until { m.profile == mine && !m.locked }
+        ready()
         open("Remote", "pcs")
         await("pc-state")
         until { ui.onAllNodesWithTag("pc-state", true).fetchSemanticsNodes().any { "接続中" in it.config[SemanticsProperties.Text].joinToString() } }
@@ -1459,10 +1529,9 @@ open class NativeTest {
         on { selectProfile("data") }
         until { m.profile == "data" }
         on { selectProfile(key) }
-        until { m.profile == key && m.locked }
+        until { m.profile == key && !m.locked && shown("pc-needs-lock") }
         ui.onNodeWithText(CAT).assertDoesNotExist()
         stage("on")
-        unlock()
         until { m.edits && !shown("pc-needs-lock") }
         on { window.go(Place("list", "all")) }
         await("fab")

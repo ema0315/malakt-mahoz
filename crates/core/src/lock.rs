@@ -128,6 +128,8 @@ pub fn write_while_unlocked<T>(
 
 const AUTO_KEY: &str = "lock.auto_minutes";
 
+const PHONE_AUTO: u32 = 30;
+
 pub const AUTO_CHOICES: [u32; 7] = [1, 5, 10, 15, 30, 60, 120];
 
 pub fn auto_after(store: &Store) -> Result<Option<u32>> {
@@ -135,6 +137,20 @@ pub fn auto_after(store: &Store) -> Result<Option<u32>> {
         .setting(AUTO_KEY)?
         .and_then(|v| v.parse::<u32>().ok())
         .filter(|m| AUTO_CHOICES.contains(m)))
+}
+
+pub fn phone_auto_after(store: &Store) -> Result<Option<u32>> {
+    match store.setting(AUTO_KEY)? {
+        None => Ok(Some(PHONE_AUTO)),
+        Some(_) => auto_after(store),
+    }
+}
+
+pub fn set_phone_auto_after(store: &mut Store, minutes: Option<u32>) -> Result<()> {
+    match minutes {
+        None => store.set_setting(AUTO_KEY, Some("0")),
+        Some(_) => set_auto_after(store, minutes),
+    }
 }
 
 pub fn set_auto_after(store: &mut Store, minutes: Option<u32>) -> Result<()> {
@@ -309,6 +325,18 @@ mod tests {
         assert!(!allows_outside(&s, 2_000).unwrap());
         disable(&mut s).unwrap();
         assert!(allows_outside(&s, 2_000).unwrap());
+    }
+
+    #[test]
+    fn a_phone_locks_after_30_minutes_until_another_time_is_chosen() {
+        let mut s = Store::open_in_memory().unwrap();
+        assert_eq!(phone_auto_after(&s).unwrap(), Some(30));
+        assert_eq!(auto_after(&s).unwrap(), None);
+        set_phone_auto_after(&mut s, Some(5)).unwrap();
+        assert_eq!(phone_auto_after(&s).unwrap(), Some(5));
+        set_phone_auto_after(&mut s, None).unwrap();
+        assert_eq!(phone_auto_after(&s).unwrap(), None);
+        assert_eq!(auto_after(&s).unwrap(), None);
     }
 
     #[test]

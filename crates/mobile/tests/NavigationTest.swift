@@ -6,6 +6,7 @@ import WebKit
 @MainActor
 enum NavigationTest {
     static func run(window: UIWindow, m: Mobile) async {
+        m.owner = { _ in false }
         let hand = Hand(window, m)
         for (name, step) in hand.steps {
             hand.say("Step \(name)")
@@ -49,7 +50,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             ("pcs", pcs), ("pc-bot", pcBot),
             ("settings", settings), ("look", look), ("fonts", fonts), ("access", access), ("sync", sync), ("calendar", calendar),
             ("calendars", calendars), ("keys", keys), ("tabs", tabs), ("pulls", pulls), ("listed", listed), ("dark", dark),
-            ("lock", lock), ("form", form), ("bare", bare), ("jobs", jobs), ("profiles", profiles), ("accounts", accounts), ("tools", tools), ("tickets", tickets), ("background", background),
+            ("lock", lock), ("form", form), ("leaving", leaving), ("bare", bare), ("jobs", jobs), ("profiles", profiles), ("accounts", accounts), ("tools", tools), ("tickets", tickets), ("background", background),
         ]
     }
 
@@ -1046,9 +1047,8 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.selectProfile("data")
         await wait("another profile") { m.profile == "data" }
         m.selectProfile(far)
-        await wait("back while the PC has no lock") { m.profile == far && m.locked }
+        await wait("back while the PC has no lock") { m.profile == far && !m.locked && shows("pc-needs-lock") }
         _ = try await stage("on")
-        m.verified()
         await wait("lock of the PC again", 60) { !m.locked && m.edits }
         m.window.go(Place("list", "all"))
         await seek("fab")
@@ -1643,6 +1643,47 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.verified()
         await wait("form after the lock") { !m.locked && typed("説明の雛形") == first }
         await rest()
+        m.verified(false)
+    }
+
+    private func leaving() async throws {
+        var (asked, now) = (0, 0.0)
+        let (owner, clock) = (m.owner, m.clock)
+        m.owner = { _ in
+            asked += 1
+            return true
+        }
+        m.clock = { now }
+        m.verified(true)
+        try await put("settings", "", "AutoLock", "5")
+        await wait("minutes until the lock") { m.base.text("autoLock") == "5" }
+        m.resetTimer()
+        m.background()
+        now = 299
+        m.lockIfIdle()
+        m.resumed()
+        check(!m.locked && asked == 0, "open after a short time in another app")
+        m.background()
+        now = 300
+        m.lockIfIdle()
+        check(m.locked, "locked after the minutes in another app")
+        m.resumed()
+        await wait("owner asked without a button") { !m.locked && asked == 1 }
+        m.lock()
+        m.resumed()
+        await pause(1)
+        check(m.locked && asked == 1, "locked by hand")
+        m.verified()
+        m.prefs.set(true, forKey: "lock.data")
+        m.selectProfile("data")
+        await wait("another profile without asking") { m.profile == "data" && m.lockEnabled && !m.locked && asked == 1 }
+        m.lock()
+        m.selectProfile(key)
+        await wait("owner asked for the chosen profile") { m.profile == key && !m.locked && asked == 2 }
+        m.prefs.removeObject(forKey: "lock.data")
+        (m.owner, m.clock) = (owner, clock)
+        try await put("settings", "", "AutoLock", "")
+        await wait("no minutes until the lock") { m.base.text("autoLock").isEmpty }
         m.verified(false)
     }
 

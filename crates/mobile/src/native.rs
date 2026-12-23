@@ -560,7 +560,7 @@ pub(crate) fn base(s: &Store) -> Result<Value> {
     let main = s.main_ai_bot()?;
     let on = |key: &str| -> Result<bool> { Ok(s.setting(key)?.as_deref() == Some("1")) };
     Ok(json!({
-        "services":crate::ai_services(),"jobs":chat::jobs(s)?,"autoLock":lock::auto_after(s)?,
+        "services":crate::ai_services(),"jobs":chat::jobs(s)?,"autoLock":lock::phone_auto_after(s)?,
         "effort":s.setting("mobile.ai.effort")?.unwrap_or_default(),
         "arrange":on("ai.arrange")?,"track":on("ai.track")?,"mainBot":main.name,"mainBotId":main.id
     }))
