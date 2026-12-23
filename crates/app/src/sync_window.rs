@@ -1,5 +1,6 @@
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::ButtonVariants;
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme, Sizable};
@@ -136,7 +137,7 @@ pub fn open(cx: &mut App) -> Result<Option<AnyWindowHandle>> {
     let options = clock::window_options(
         TITLE,
         WINDOW_KEY,
-        size(px(400.), px(620.)),
+        size(px(400.), px(540.)),
         size(px(340.), px(420.)),
         cx,
     );
@@ -157,6 +158,7 @@ pub struct SyncWindow {
     focus: FocusHandle,
     bar_pressed: bool,
     pub removing: Option<Id>,
+    several: bool,
     typed: bool,
     copied: bool,
     error: Option<SharedString>,
@@ -169,7 +171,8 @@ impl SyncWindow {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         remote.update(cx, |remote, cx| {
-            if remote.door.code.is_none() && remote.door.joining.is_none() && remote.door.on {
+            remote.watch(true, cx);
+            if remote.phones(cx).is_empty() && remote.door.joining.is_none() {
                 remote.offer(cx);
             }
             remote.nearby(cx);
@@ -195,7 +198,12 @@ impl SyncWindow {
             }),
             cx.on_release(|this, cx| {
                 let remote = this.remote.clone();
-                cx.defer(move |cx| remote.update(cx, |remote, cx| remote.withdraw(cx)));
+                cx.defer(move |cx| {
+                    remote.update(cx, |remote, cx| {
+                        remote.withdraw(cx);
+                        remote.watch(false, cx);
+                    })
+                });
             }),
         ];
         Self {
@@ -203,6 +211,8 @@ impl SyncWindow {
             focus,
             bar_pressed: false,
             removing: None,
+            several: crate::profiles::read(&crate::profiles::global(cx).base)
+                .is_ok_and(|all| all.len() > 1),
             typed: false,
             copied: false,
             error: None,
@@ -255,18 +265,9 @@ impl SyncWindow {
             match enabled {
                 Ok(()) => {
                     db::sync_open_mark(cx);
-                    this.turn(true, cx);
+                    this.remote.update(cx, |remote, cx| remote.offer(cx));
                 }
                 Err(e) => this.error = Some(format!("ロックを有効にできませんでした: {e}").into()),
-            }
-        });
-    }
-
-    fn turn(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.remote.update(cx, |remote, cx| {
-            remote.turn(on, cx);
-            if on {
-                remote.offer(cx);
             }
         });
     }
@@ -293,29 +294,33 @@ impl SyncWindow {
         cx.notify();
     }
 
-    fn render_bar(&self, locked: bool, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
-        let door = self.door(cx);
-        let mut right = Vec::new();
-        if !locked && db::lock_enabled(cx) {
-            right.push(
-                div()
-                    .px_1()
-                    .child(
-                        Switch::new("sync-on")
-                            .checked(door.on)
-                            .small()
-                            .on_click(cx.listener(|this, on: &bool, _, cx| this.turn(*on, cx))),
-                    )
-                    .into_any_element(),
-            );
-        }
-        let profile = &crate::profiles::global(cx).profile;
-        let name = format!("{TITLE}　{}", profile.label());
+    fn render_bar(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let icon = div()
             .px_1()
-            .child(crate::profile_menu::glyph(profile, cx).size_4())
+            .child(app_icon("refresh-cw").size_4())
             .into_any_element();
-        clock::bar("sync-bar", icon, name.into(), right, window, cx)
+        clock::bar("sync-bar", icon, TITLE.into(), Vec::new(), window, cx)
+    }
+
+    fn whose(&self, cx: &App) -> Option<AnyElement> {
+        let profiles = crate::profiles::global(cx);
+        self.several.then(|| {
+            row()
+                .id("sync-profile")
+                .aria_label(profiles.profile.label().to_owned())
+                .justify_center()
+                .gap_2()
+                .text_sm()
+                .child(crate::profile_menu::glyph(&profiles.profile, cx).size_4())
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .child(profiles.profile.label().to_owned()),
+                )
+                .test_support()
+                .into_any_element()
+        })
     }
 
     fn render_locked(&self, cx: &mut Context<Self>) -> Div {
@@ -388,39 +393,58 @@ impl SyncWindow {
             let text = "ネットワークに接続していません";
             return Some(self.middle("wifi-off", text, look, cx).into_any_element());
         }
+        None
+    }
+
+    fn add(&self, door: &Door, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let busy = door.joining.is_some() || door.asking.is_some() || door.code.is_some();
+        if busy || door.needs_lock || door.port.is_none() || !door.on_lan() {
+            return None;
+        }
         let add = button("sync-add")
-            .icon(app_icon("qr-code"))
+            .icon(app_icon("plus"))
             .label("端末を追加")
             .framed(cx)
+            .w_full()
             .on_click(cx.listener(|this, _, _, cx| {
                 this.remote.update(cx, |remote, cx| remote.offer(cx));
             }));
-        Some(row().justify_center().py_4().child(add).into_any_element())
+        Some(add.into_any_element())
     }
 
-    fn access(
-        &self,
-        name: &'static str,
-        ix: usize,
-        edit: bool,
-        cx: &mut Context<Self>,
-        set: impl Fn(&mut Remote, bool, &mut Context<Remote>) + Clone + 'static,
-    ) -> Div {
-        let mut both = row().flex_none().gap_1();
-        for (n, (label, on)) in [("編集", true), ("閲覧のみ", false)]
-            .into_iter()
-            .enumerate()
-        {
-            let set = set.clone();
-            both = both.child(
-                pill((name, ix * 2 + n), label, edit == on, false, cx)
+    fn access(&self, edit: bool, cx: &mut Context<Self>) -> Div {
+        let choices = [("編集", true), ("閲覧のみ", false)];
+        row()
+            .flex_none()
+            .gap_1()
+            .children(choices.into_iter().enumerate().map(|(ix, (label, on))| {
+                pill(("sync-new-access", ix), label, edit == on, false, cx)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.remote.update(cx, |remote, cx| set(remote, on, cx));
+                        this.remote.update(cx, |remote, cx| remote.set_edit(on, cx));
                     }))
-                    .test_support(),
-            );
-        }
-        both
+                    .test_support()
+            }))
+    }
+
+    fn device_access(&self, ix: usize, phone: &Phone, cx: &App) -> impl IntoElement + use<> {
+        let (remote, id, edit) = (self.remote.clone(), phone.id.clone(), phone.can_edit);
+        button(("sync-access", ix))
+            .label(if edit { "編集" } else { "閲覧のみ" })
+            .dropdown_caret(true)
+            .small()
+            .framed(cx)
+            .pop_menu(move |menu, _, _| {
+                let choice = |label: &'static str, on: bool| {
+                    let (remote, id) = (remote.clone(), id.clone());
+                    PopupMenuItem::new(label)
+                        .checked(edit == on)
+                        .on_click(move |_, _, cx| {
+                            remote.update(cx, |remote, cx| remote.can_edit(&id, on, cx))
+                        })
+                };
+                menu.item(choice("編集", true))
+                    .item(choice("閲覧のみ", false))
+            })
     }
 
     fn code(&self, code: &str, door: &Door, cx: &mut Context<Self>) -> AnyElement {
@@ -444,6 +468,14 @@ impl SyncWindow {
                 this.copied = false;
                 cx.notify();
             }));
+        let several = !self.remote.read(cx).phones(cx).is_empty();
+        let stop = button("sync-code-stop")
+            .label("キャンセル")
+            .ghost()
+            .small()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.remote.update(cx, |remote, cx| remote.withdraw(cx));
+            }));
         let typed = door.typed.as_deref().filter(|_| self.typed);
         let shown = match typed {
             Some(typed) => Some(self.typed_code(typed, cx)),
@@ -452,15 +484,16 @@ impl SyncWindow {
         col()
             .items_center()
             .gap_3()
-            .child(self.access("sync-new-access", 0, door.edit, cx, Remote::set_edit))
             .children(shown)
+            .children(until)
+            .child(self.access(door.edit, cx))
             .child(
                 row()
                     .flex_wrap()
                     .justify_center()
                     .gap_3()
-                    .children(until)
-                    .child(turn),
+                    .child(turn)
+                    .when(several, |d| d.child(stop)),
             )
             .into_any_element()
     }
@@ -530,7 +563,7 @@ impl SyncWindow {
                     .child(name.to_owned())
                     .test_support(),
             )
-            .child(self.access("sync-new-access", 0, edit, cx, Remote::set_edit))
+            .child(self.access(edit, cx))
             .child("相手の端末で「はい」を押してください")
             .child(
                 button("sync-ask-stop")
@@ -619,8 +652,8 @@ impl SyncWindow {
                     .child(name.to_owned())
                     .test_support(),
             )
-            .child(self.access("sync-new-access", 0, edit, cx, Remote::set_edit))
-            .child(div().pt_4().pb_2().child("同期しますか？"))
+            .child("同期しますか？")
+            .child(div().pt_3().pb_4().child(self.access(edit, cx)))
             .child(
                 row()
                     .gap_2()
@@ -645,7 +678,8 @@ impl SyncWindow {
     }
 
     fn outside(&self, door: &Door, cx: &mut Context<Self>) -> Option<Div> {
-        let shown = door.on && (door.outside || self.remote.read(cx).has_outside());
+        let shown =
+            door.on && !door.needs_lock && (door.outside || self.remote.read(cx).has_outside());
         shown.then(|| {
             row()
                 .gap_3()
@@ -657,6 +691,7 @@ impl SyncWindow {
                     Switch::new("sync-outside")
                         .checked(door.outside)
                         .small()
+                        .h(gpui_kit::px(16.))
                         .on_click(cx.listener(|this, on: &bool, _, cx| {
                             let on = *on;
                             this.remote
@@ -670,14 +705,8 @@ impl SyncWindow {
         let theme = cx.theme().clone();
         let online = door.online.contains(&phone.id);
         let name = div().text_sm().truncate().child(phone.name.clone());
-        let (id, gone) = (phone.id.clone(), phone.id.clone());
-        let access = self.access(
-            "sync-access",
-            ix,
-            phone.can_edit,
-            cx,
-            move |remote, on, cx| remote.can_edit(&id, on, cx),
-        );
+        let gone = phone.id.clone();
+        let access = self.device_access(ix, phone, cx);
         row()
             .id(("sync-device", ix))
             .aria_label(phone.name.clone())
@@ -710,7 +739,7 @@ impl SyncWindow {
                 ),
             )
             .child(
-                row().flex_none().child(access).child(
+                row().flex_none().gap_1().child(access).child(
                     button(("sync-remove", ix))
                         .icon(app_icon("trash"))
                         .ghost()
@@ -801,18 +830,20 @@ impl SyncWindow {
         let body = col()
             .p_4()
             .gap_4()
+            .children(self.whose(cx))
             .children(problem)
             .children(self.render_add(&door, cx))
-            .children(self.outside(&door, cx))
-            .children(self.near(&door, cx))
             .when(!devices.is_empty(), |d| {
                 d.child(
                     col()
                         .gap_2()
-                        .child(div().text_xs().text_color(muted).child("同期中"))
+                        .child(div().text_xs().text_color(muted).child("同期する端末"))
                         .children(devices),
                 )
-            });
+            })
+            .children(self.add(&door, cx))
+            .children(self.outside(&door, cx))
+            .children(self.near(&door, cx));
         div()
             .id("sync-body")
             .flex_1()
@@ -850,7 +881,7 @@ impl Render for SyncWindow {
             .on_action(cx.listener(|this, _: &CloseSyncEdit, _, cx| this.close_edit(cx)))
             .child(crate::autoscroll::layer(window, cx))
             .child(db::input_watcher())
-            .child(self.render_bar(locked, window, cx))
+            .child(self.render_bar(window, cx))
             .children(self.error.clone().map(|error| {
                 clock::error_row("sync", error, cx, |this, cx| {
                     this.error = None;

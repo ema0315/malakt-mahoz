@@ -190,7 +190,7 @@ fun Pcs(m: Mobile, label: @Composable () -> Unit) {
     Stack(Modifier.fillMaxWidth().testTag("pcs")) {
         label()
         for (row in m.remote.pcs) key(row.text("id")) { PcRow(m, row) }
-        Plain("デバイス間同期", "qr-code", tag = "pc-add") { m.addPc() }
+        Plain("デバイス間同期", "refresh-cw", tag = "pc-add") { m.addPc() }
     }
 }
 

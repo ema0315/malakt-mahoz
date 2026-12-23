@@ -55,7 +55,7 @@ private fun ProfilePanel(m: Mobile, layer: MenuLayer) {
         Box(Modifier.fillMaxWidth().padding(s(1)).height(1.dp).background(C.border))
         if (naming == "") NameField("plus", text, { text = it }, save)
         else PanelLink("profile-add", "plus", "プロファイルを追加") { rename("", "") }
-        PanelLink("profile-sync", "qr-code", "デバイス間同期") {
+        PanelLink("profile-sync", "refresh-cw", "デバイス間同期") {
             m.layers.close(layer)
             m.addPc()
         }

@@ -24,7 +24,7 @@ private struct ProfilePanel: View {
             Rule().padding(.horizontal, s(1)).padding(.vertical, s(1))
             if naming == "" { field("plus") } else {
                 add
-                link("profile-sync", "qr-code", "デバイス間同期") {
+                link("profile-sync", "refresh-cw", "デバイス間同期") {
                     m.layers.close(layer)
                     m.addPc()
                 }
