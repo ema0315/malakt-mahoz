@@ -1,0 +1,1116 @@
+use std::collections::{BTreeMap, HashMap};
+use std::io::Write;
+use std::net::{Shutdown, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::time::Duration;
+
+use crossterm::event::{
+    Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
+use malakt_core::bots::AiBot;
+use malakt_core::panes::{resize_step, Action, Dir, Keys, Layout, PaneId};
+use malakt_core::{
+    home, lock, view, Comment, Person, Scope, Status, Store, Task, TaskDraft, TaskFilter, Workspace,
+};
+use malakt_term::Terminal;
+use ratatui::backend::CrosstermBackend;
+use ratatui::layout::Rect;
+use ratatui::{TerminalOptions, Viewport};
+use serde_json::{json, Value};
+
+use crate::bot::{self, Chat, State, Step, Work};
+use crate::dots::{Album, Grain};
+use crate::editor::Editor;
+use crate::wire::{self, Sent};
+use crate::{draw, shell};
+
+pub enum Msg {
+    Join(u64, TcpStream, (u16, u16), f32),
+    Leave(u64),
+    Input(u64, Event),
+    Shell,
+    Bot(String, Step),
+    Stop,
+}
+
+#[derive(Clone, PartialEq)]
+pub enum Place {
+    All,
+    Unfiled,
+    Workspace(String),
+}
+
+#[derive(Clone)]
+pub enum Go {
+    Tasks(Place),
+    Bot(String),
+    Shell(u32),
+    NewShell,
+    Settings,
+}
+
+#[derive(PartialEq)]
+pub enum Typing {
+    None,
+    Task,
+    Search,
+    Comment,
+}
+
+pub struct TaskList {
+    pub place: Place,
+    pub tasks: Vec<Task>,
+    pub at: usize,
+    pub closed: bool,
+    pub query: String,
+    pub typing: Typing,
+    pub editor: Editor,
+    pub open: Option<(Task, Vec<Comment>)>,
+}
+
+pub enum Pane {
+    Pick {
+        query: Editor,
+        at: usize,
+    },
+    Tasks(Box<TaskList>),
+    Bot {
+        chat: String,
+        editor: Editor,
+        back: usize,
+    },
+    Shell(u32),
+    Settings {
+        at: usize,
+        editor: Option<Editor>,
+    },
+}
+
+impl Pane {
+    fn pick() -> Self {
+        Self::Pick {
+            query: Editor::default(),
+            at: 0,
+        }
+    }
+}
+
+pub struct Tab {
+    pub terminal: Terminal,
+    pub name: String,
+}
+
+pub const BY_APP: &str = "アプリを開いている間は、アプリから送ってください";
+
+pub const SETTINGS: [(&str, &str); 5] = [
+    ("tui.dots", "ドット絵"),
+    ("panes.keys", "ペインのキー"),
+    ("ai.provider", "AI のサービス"),
+    ("ai.model", "モデル"),
+    ("ai.local.url", "ローカル AI の URL"),
+];
+
+pub struct App {
+    pub store: Store,
+    db: PathBuf,
+    out: Sender<Msg>,
+    pub locked: bool,
+    pub app_open: bool,
+    pub layout: Layout,
+    pub panes: HashMap<PaneId, Pane>,
+    pub chats: BTreeMap<String, Chat>,
+    pub shells: BTreeMap<u32, Tab>,
+    next_shell: u32,
+    pub workspaces: Vec<Workspace>,
+    pub counts: HashMap<String, u32>,
+    pub bots: Vec<AiBot>,
+    pub album: Album,
+    pub grain: Option<Grain>,
+    pub tall: f32,
+    pub people: Vec<Person>,
+    pub keys: Keys,
+    pub prefix: bool,
+    pub resizing: bool,
+    pub help: bool,
+    pub sidebar: bool,
+    pub notice: Option<String>,
+    pub spots: Vec<(Rect, Go)>,
+    pub area: Rect,
+    pub inner: HashMap<PaneId, Rect>,
+    dragged: Option<Vec<bool>>,
+    pub tick: usize,
+    seen: i64,
+}
+
+impl App {
+    pub fn new(db: &Path, out: Sender<Msg>) -> malakt_core::Result<Self> {
+        let mut store = Store::open(db)?;
+        store.ensure_self()?;
+        let keys = Keys::from_code(&store.setting("panes.keys")?.unwrap_or_default());
+        let mut app = Self {
+            store,
+            db: db.to_owned(),
+            out,
+            locked: true,
+            app_open: false,
+            layout: Layout::default(),
+            panes: HashMap::new(),
+            chats: BTreeMap::new(),
+            shells: BTreeMap::new(),
+            next_shell: 1,
+            workspaces: Vec::new(),
+            counts: HashMap::new(),
+            bots: Vec::new(),
+            album: Album::default(),
+            grain: None,
+            tall: 2.,
+            people: Vec::new(),
+            keys,
+            prefix: false,
+            resizing: false,
+            help: false,
+            sidebar: true,
+            notice: None,
+            spots: Vec::new(),
+            area: Rect::default(),
+            inner: HashMap::new(),
+            dragged: None,
+            tick: 0,
+            seen: -1,
+        };
+        app.panes
+            .insert(0, Pane::Tasks(Box::new(TaskList::of(Place::All))));
+        for chat in Chat::left_waiting(&app.store)? {
+            app.chats.insert(malakt_core::new_id(), chat);
+        }
+        app.refresh()?;
+        Ok(app)
+    }
+
+    pub fn me(&self) -> Option<String> {
+        self.people.iter().find(|p| p.is_self).map(|p| p.id.clone())
+    }
+
+    fn refresh(&mut self) -> malakt_core::Result<()> {
+        self.locked = !lock::allows_outside(&self.store, malakt_core::now_ms() / 1000)?;
+        if self.locked {
+            return Ok(());
+        }
+        self.workspaces = self.store.workspaces()?;
+        self.counts = self.store.open_task_counts()?;
+        self.bots = self.store.ai_bots()?;
+        self.album.load(&self.store, &self.bots);
+        self.grain = Grain::of(&self.store.setting("tui.dots")?.unwrap_or_default());
+        self.people = self.store.people()?;
+        self.keys = Keys::from_code(&self.store.setting("panes.keys")?.unwrap_or_default());
+        let me = self.me();
+        for pane in self.panes.values_mut() {
+            if let Pane::Tasks(list) = pane {
+                list.read(&self.store, me.as_deref())?;
+            }
+        }
+        self.app_open = home::held(&self.db);
+        for chat in self.chats.values_mut() {
+            if chat.waiting && !chat.busy() && !self.app_open {
+                if let Err(error) = chat.save(&mut self.store, &self.db) {
+                    self.notice = Some(format!("会話を保存できませんでした。{error}"));
+                }
+            }
+            chat.reread(&self.store)?;
+        }
+        self.seen = self.store.data_version()?;
+        Ok(())
+    }
+
+    fn note(&mut self, done: malakt_core::Result<()>) {
+        if let Err(error) = done.and_then(|()| self.refresh()) {
+            self.notice = Some(error.to_string());
+        }
+    }
+
+    fn saved(&mut self, done: Result<(), String>) {
+        self.note(Ok(()));
+        if let Err(error) = done {
+            self.notice = Some(format!("会話を保存できませんでした。{error}"));
+        }
+    }
+
+    pub fn choices(&self, query: &str) -> Vec<(String, String, Go)> {
+        let mut out = vec![
+            (
+                "タスク".to_owned(),
+                "すべてのタスク".to_owned(),
+                Go::Tasks(Place::All),
+            ),
+            (
+                "タスク".to_owned(),
+                "未所属".to_owned(),
+                Go::Tasks(Place::Unfiled),
+            ),
+        ];
+        let paths = view::workspace_paths(&self.workspaces);
+        for w in &self.workspaces {
+            let path = paths.get(w.id.as_str()).cloned().unwrap_or(w.name.clone());
+            out.push((
+                "タスク".into(),
+                path,
+                Go::Tasks(Place::Workspace(w.id.clone())),
+            ));
+        }
+        for bot in &self.bots {
+            out.push(("bot".into(), bot.name.clone(), Go::Bot(bot.id.clone())));
+        }
+        for (id, tab) in &self.shells {
+            out.push((
+                "ターミナル".into(),
+                format!("{} {id}", tab.name),
+                Go::Shell(*id),
+            ));
+        }
+        out.push(("ターミナル".into(), "新しいターミナル".into(), Go::NewShell));
+        out.push(("設定".into(), "設定".into(), Go::Settings));
+        let query = query.to_lowercase();
+        out.retain(|(kind, name, _)| format!("{kind} {name}").to_lowercase().contains(&query));
+        out
+    }
+
+    fn latest_chat(&self, bot: &str) -> Option<(String, Value)> {
+        let index: Value = serde_json::from_str(&self.store.setting("ai.chats").ok()??).ok()?;
+        let id = index["chats"]
+            .as_array()?
+            .iter()
+            .find(|c| c["bot"] == bot && c["task"].is_null())?["id"]
+            .as_str()?
+            .to_owned();
+        let saved = self.store.setting(&format!("ai.chat.{id}")).ok()??;
+        Some((id, serde_json::from_str(&saved).ok()?))
+    }
+
+    fn new_chat(&mut self, bot: &str) -> String {
+        let id = malakt_core::new_id();
+        self.chats.insert(id.clone(), Chat::new(&id, bot));
+        id
+    }
+
+    fn go(&mut self, go: Go) {
+        let pane = match go {
+            Go::Tasks(place) => Pane::Tasks(Box::new(TaskList::of(place))),
+            Go::Settings => Pane::Settings {
+                at: 0,
+                editor: None,
+            },
+            Go::Bot(bot) => {
+                let live = self
+                    .chats
+                    .iter()
+                    .filter(|(_, c)| c.bot == bot)
+                    .max_by_key(|(_, c)| (c.busy(), c.since))
+                    .map(|(id, _)| id.clone());
+                let chat = live.unwrap_or_else(|| match self.latest_chat(&bot) {
+                    Some((id, saved)) => {
+                        self.chats.insert(id.clone(), Chat::load(&bot, saved));
+                        id
+                    }
+                    None => self.new_chat(&bot),
+                });
+                Pane::Bot {
+                    chat,
+                    editor: Editor::default(),
+                    back: 0,
+                }
+            }
+            Go::Shell(id) => {
+                let held = self
+                    .panes
+                    .iter()
+                    .find(|(_, p)| matches!(p, Pane::Shell(held) if *held == id))
+                    .map(|(pane, _)| *pane);
+                if let Some(pane) = held {
+                    self.layout.set_focus(pane);
+                    return;
+                }
+                Pane::Shell(id)
+            }
+            Go::NewShell => match self.new_shell() {
+                Ok(id) => Pane::Shell(id),
+                Err(error) => {
+                    self.notice = Some(format!("ターミナルを開けませんでした。{error}"));
+                    return;
+                }
+            },
+        };
+        self.panes.insert(self.layout.focus(), pane);
+        self.note(Ok(()));
+    }
+
+    fn new_shell(&mut self) -> std::io::Result<u32> {
+        let profiles = malakt_term::profile::detect();
+        let profile = malakt_term::profile::pick(&profiles, None)
+            .ok_or_else(|| std::io::Error::other("シェルがありません"))?;
+        let options = malakt_term::Options::of(profile, dirs::home_dir());
+        let out = self.out.clone();
+        let terminal = Terminal::spawn(&options, move |_| {
+            let _ = out.send(Msg::Shell);
+        })?;
+        let id = self.next_shell;
+        self.next_shell += 1;
+        let name = profile.name.clone();
+        self.shells.insert(id, Tab { terminal, name });
+        Ok(id)
+    }
+
+    fn act(&mut self, action: Action) {
+        let focus = self.layout.focus();
+        match action {
+            Action::Split(dir) => {
+                let id = self.layout.split(dir);
+                self.panes.insert(id, Pane::pick());
+            }
+            Action::Tab => {
+                let id = self.layout.add_tab();
+                self.panes.insert(id, Pane::pick());
+            }
+            Action::Duplicate => {
+                let go = match self.panes.get(&focus) {
+                    Some(Pane::Tasks(list)) => Some(Go::Tasks(list.place.clone())),
+                    Some(Pane::Settings { .. }) => Some(Go::Settings),
+                    Some(Pane::Shell(_)) => Some(Go::NewShell),
+                    Some(Pane::Bot { chat, .. }) => {
+                        self.chats.get(chat).map(|c| Go::Bot(c.bot.clone()))
+                    }
+                    _ => None,
+                };
+                let id = self.layout.split(Dir::Right);
+                self.panes.insert(id, Pane::pick());
+                if let Some(go) = go {
+                    self.go(go);
+                }
+            }
+            Action::Close => {
+                if self.layout.close(focus) {
+                    self.panes.remove(&focus);
+                } else {
+                    self.panes.insert(focus, Pane::pick());
+                }
+            }
+            Action::Focus(dir) => self.layout.focus_dir(dir),
+            Action::FocusNext => self.layout.focus_step(1),
+            Action::FocusPrev => self.layout.focus_step(-1),
+            Action::Swap(dir) => self.layout.swap_dir(dir),
+            Action::Zoom => self.layout.toggle_zoom(),
+            Action::TabNext => self.layout.tab_step(1),
+            Action::TabPrev => self.layout.tab_step(-1),
+            Action::ResizeMode => self.resizing = true,
+            Action::Even => self.layout.even_all(),
+            Action::Help => self.help = true,
+            Action::Presets | Action::PopOut => {
+                self.notice = Some("ターミナル版にはありません".into());
+            }
+        }
+    }
+
+    fn send(&mut self, id: &str, text: String) -> Option<String> {
+        let Some(chat) = self.chats.get_mut(id) else {
+            return Some(text);
+        };
+        let Some(bot) = self.bots.iter().find(|b| b.id == chat.bot) else {
+            return Some(text);
+        };
+        let closed = match home::while_app_closed(&self.db) {
+            Ok(closed) => closed,
+            Err(error) => {
+                self.notice = Some(format!("送れませんでした。{error}"));
+                return Some(text);
+            }
+        };
+        self.app_open = closed.is_none();
+        if self.app_open {
+            self.notice = Some(BY_APP.into());
+            return Some(text);
+        }
+        if let Err(error) = chat.reread(&self.store) {
+            self.notice = Some(format!("会話を読めませんでした。{error}"));
+            return Some(text);
+        }
+        let now = malakt_core::now_ms();
+        chat.push("items", json!({"k": "user", "t": text, "at": now}));
+        let note = malakt_ai::tools::turn_note(&view::now_for_ai(), "", "");
+        chat.push("turns", json!({"k": "user", "t": format!("{text}{note}")}));
+        chat.state = State::Thinking;
+        chat.since = now;
+        let work = Work {
+            db: self.db.clone(),
+            chat: id.to_owned(),
+            bot: bot.clone(),
+            saved: chat.saved.clone(),
+        };
+        let saved = chat.save(&mut self.store, &self.db);
+        bot::start(work, self.out.clone());
+        self.saved(saved);
+        None
+    }
+
+    fn step(&mut self, id: &str, step: Step) {
+        let Some(chat) = self.chats.get_mut(id) else {
+            return;
+        };
+        match step {
+            Step::Text(text) if text.is_empty() => chat.writing.clear(),
+            Step::Text(text) => chat.writing.push_str(&text),
+            Step::Said { item, turn } => {
+                chat.writing.clear();
+                if item["k"] != "assistant" || item["t"] != "" {
+                    chat.push("items", item);
+                }
+                if let Some(turn) = turn {
+                    chat.push("turns", turn);
+                }
+                let saved = chat.save(&mut self.store, &self.db);
+                self.saved(saved);
+            }
+            Step::Ask { question, answer } => {
+                chat.state = State::Asking(question);
+                chat.answer = Some(answer);
+            }
+            Step::Done(Ok(())) => chat.state = State::Idle,
+            Step::Done(Err(error)) => {
+                chat.writing.clear();
+                chat.state = State::Failed(malakt_ai::brief(&error).to_owned());
+            }
+        }
+    }
+
+    fn key(&mut self, key: KeyEvent) -> bool {
+        self.notice = None;
+        if self.help {
+            self.help = false;
+            return true;
+        }
+        if self.resizing {
+            match (&key.code, arrow(key.code)) {
+                (KeyCode::Esc | KeyCode::Enter, _) => self.resizing = false,
+                (_, Some(name)) => {
+                    let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+                    if let Some((across, step)) = resize_step(&name, shift) {
+                        self.layout.grow(across, step / 800.);
+                    }
+                }
+                _ => {}
+            }
+            return true;
+        }
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        if self.prefix {
+            self.prefix = false;
+            match key.code {
+                KeyCode::Char('q') => return false,
+                KeyCode::Char('s') => self.sidebar = !self.sidebar,
+                KeyCode::Char(' ') => {
+                    self.panes.insert(self.layout.focus(), Pane::pick());
+                }
+                KeyCode::Char('b') if ctrl => self.inside(key),
+                code => {
+                    let shift = code == KeyCode::BackTab;
+                    if let Some(action) = arrow(code).and_then(|k| self.keys.action(&k, shift)) {
+                        self.act(action);
+                    }
+                }
+            }
+            return true;
+        }
+        if ctrl && key.code == KeyCode::Char('b') {
+            self.prefix = true;
+            return true;
+        }
+        self.inside(key);
+        true
+    }
+
+    fn inside(&mut self, key: KeyEvent) {
+        let focus = self.layout.focus();
+        let Some(mut pane) = self.panes.remove(&focus) else {
+            return;
+        };
+        let mut next = None;
+        let quiet = matches!(pane, Pane::Shell(_) | Pane::Bot { .. } | Pane::Pick { .. });
+        match &mut pane {
+            Pane::Pick { query, at } => next = self.key_pick(query, at, key),
+            Pane::Tasks(list) => self.key_tasks(list, key),
+            Pane::Bot { chat, editor, back } => self.key_bot(chat, editor, back, key),
+            Pane::Shell(id) => {
+                if let Some(tab) = self.shells.get(id) {
+                    tab.terminal.to_bottom();
+                    shell::press(&tab.terminal, key);
+                }
+            }
+            Pane::Settings { at, editor } => self.key_settings(at, editor, key),
+        }
+        self.panes.insert(focus, pane);
+        match next {
+            Some(go) => self.go(go),
+            None if quiet => {}
+            None => self.note(Ok(())),
+        }
+    }
+
+    fn key_pick(&mut self, query: &mut Editor, at: &mut usize, key: KeyEvent) -> Option<Go> {
+        let choices = self.choices(&query.text());
+        match key.code {
+            KeyCode::Up => *at = at.saturating_sub(1),
+            KeyCode::Down => *at = (*at + 1).min(choices.len().saturating_sub(1)),
+            KeyCode::Enter => return choices.into_iter().nth(*at).map(|(_, _, go)| go),
+            _ => {
+                edit(query, key);
+                *at = 0;
+            }
+        }
+        None
+    }
+
+    fn key_tasks(&mut self, list: &mut TaskList, key: KeyEvent) {
+        if list.typing != Typing::None {
+            match key.code {
+                KeyCode::Esc => {
+                    if list.typing == Typing::Search {
+                        list.query.clear();
+                    }
+                    list.editor.take();
+                    list.typing = Typing::None;
+                }
+                KeyCode::Enter if !newline(key) => self.enter(list),
+                _ => {
+                    edit(&mut list.editor, key);
+                    if list.typing == Typing::Search {
+                        list.query = list.editor.text();
+                        list.at = 0;
+                    }
+                }
+            }
+            return;
+        }
+        match key.code {
+            KeyCode::Esc => list.open = None,
+            KeyCode::Char('c') if list.open.is_some() => list.typing = Typing::Comment,
+            KeyCode::Up | KeyCode::Char('k') => list.at = list.at.saturating_sub(1),
+            KeyCode::Down | KeyCode::Char('j') => {
+                list.at = (list.at + 1).min(list.tasks.len().saturating_sub(1));
+            }
+            KeyCode::Char('a') => list.typing = Typing::Task,
+            KeyCode::Char('/') => list.typing = Typing::Search,
+            KeyCode::Tab => {
+                list.closed = !list.closed;
+                list.at = 0;
+            }
+            KeyCode::Enter => {
+                if let Some(task) = list.tasks.get(list.at).cloned() {
+                    list.open = Some((task, Vec::new()));
+                }
+            }
+            KeyCode::Char(c @ (' ' | 's')) => {
+                let Some(task) = list.tasks.get(list.at) else {
+                    return;
+                };
+                let status = match (c, task.status) {
+                    (' ', s) if s.is_open() => Status::Completed,
+                    ('s', Status::NeedsAction) => Status::InProcess,
+                    _ => Status::NeedsAction,
+                };
+                let me = self.me();
+                let id = task.id.clone();
+                let done = self.write(|s| s.set_status_as(&id, status, me.as_deref()));
+                self.note(done);
+            }
+            _ => {}
+        }
+        if let (Some((open, _)), Some(task)) = (&mut list.open, list.tasks.get(list.at)) {
+            if open.id != task.id {
+                *open = task.clone();
+            }
+        }
+        let me = self.me();
+        if let Err(error) = list.read(&self.store, me.as_deref()) {
+            self.notice = Some(error.to_string());
+        }
+    }
+
+    fn write<T>(
+        &mut self,
+        write: impl FnOnce(&mut Store) -> malakt_core::Result<T>,
+    ) -> malakt_core::Result<()> {
+        lock::write_while_unlocked(&mut self.store, |_| Ok(()))?;
+        write(&mut self.store).map(|_| ())
+    }
+
+    fn enter(&mut self, list: &mut TaskList) {
+        let text = list.editor.take();
+        let typing = std::mem::replace(&mut list.typing, Typing::None);
+        if text.trim().is_empty() || typing == Typing::Search {
+            return;
+        }
+        let me = self.me();
+        let done = match typing {
+            Typing::Comment => {
+                let Some(id) = list.open.as_ref().map(|(t, _)| t.id.clone()) else {
+                    return;
+                };
+                self.write(|s| s.add_comment(&id, me.as_deref(), &text))
+            }
+            _ => {
+                let place = match &list.place {
+                    Place::Workspace(id) => Some(id.clone()),
+                    _ => None,
+                };
+                let mut draft = TaskDraft::titled(text.trim());
+                draft.assignee_ids = me.iter().cloned().collect();
+                self.write(|s| s.create_task(place.as_deref(), &draft))
+            }
+        };
+        self.note(done.and_then(|()| list.read(&self.store, me.as_deref())));
+    }
+
+    fn key_bot(&mut self, id: &mut String, editor: &mut Editor, back: &mut usize, key: KeyEvent) {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let Some(chat) = self.chats.get_mut(id) else {
+            return;
+        };
+        if let State::Asking(_) = chat.state {
+            let allow = match key.code {
+                KeyCode::Char('y') => true,
+                KeyCode::Char('n') | KeyCode::Esc => false,
+                _ => return,
+            };
+            chat.state = State::Thinking;
+            if let Some(answer) = chat.answer.take() {
+                let _ = answer.send(allow);
+            }
+            return;
+        }
+        match key.code {
+            KeyCode::Char('n') if ctrl => {
+                let bot = chat.bot.clone();
+                *id = self.new_chat(&bot);
+                *back = 0;
+            }
+            KeyCode::PageUp => *back += 10,
+            KeyCode::PageDown => *back = back.saturating_sub(10),
+            KeyCode::Enter if !newline(key) => {
+                if chat.busy() || editor.text().trim().is_empty() {
+                    return;
+                }
+                *back = 0;
+                let text = editor.take();
+                if let Some(text) = self.send(id, text) {
+                    *editor = Editor::with(&text);
+                }
+            }
+            _ => edit(editor, key),
+        }
+    }
+
+    pub fn setting(&self, key: &str) -> String {
+        let (provider, model) = bot::service(&self.store);
+        match key {
+            "panes.keys" => self.keys.label().to_owned(),
+            "tui.dots" => self.grain.map_or("なし", Grain::label).to_owned(),
+            "ai.provider" => provider.label().to_owned(),
+            "ai.model" => model,
+            _ => self.store.setting(key).ok().flatten().unwrap_or_default(),
+        }
+    }
+
+    fn key_settings(&mut self, at: &mut usize, editor: &mut Option<Editor>, key: KeyEvent) {
+        let (name, _) = SETTINGS[*at];
+        let provider = bot::service(&self.store).0;
+        if let Some(open) = editor {
+            match key.code {
+                KeyCode::Esc => *editor = None,
+                KeyCode::Enter => {
+                    let text = open.take();
+                    let key = match name {
+                        "ai.model" => format!("ai.model.{}", provider.as_str()),
+                        _ => name.to_owned(),
+                    };
+                    let value = Some(text.trim()).filter(|t| !t.is_empty());
+                    let done = self.write(|s| s.set_setting(&key, value));
+                    self.note(done);
+                    *editor = None;
+                }
+                _ => edit(open, key),
+            }
+            return;
+        }
+        match key.code {
+            KeyCode::Up | KeyCode::Char('k') => *at = at.saturating_sub(1),
+            KeyCode::Down | KeyCode::Char('j') => *at = (*at + 1).min(SETTINGS.len() - 1),
+            KeyCode::Enter | KeyCode::Char(' ') => {
+                use malakt_ai::Provider::{Claude, Local, OpenAi};
+                let next = match (name, provider) {
+                    ("tui.dots", _) => match self.grain {
+                        None => Grain::Sixth.code(),
+                        Some(Grain::Sixth) => Grain::Quarter.code(),
+                        Some(Grain::Quarter) => Grain::Half.code(),
+                        Some(Grain::Half) => "none",
+                    },
+                    ("panes.keys", _) if self.keys == Keys::Herdr => Keys::Tmux.code(),
+                    ("panes.keys", _) => Keys::Herdr.code(),
+                    ("ai.provider", Claude) => OpenAi.as_str(),
+                    ("ai.provider", OpenAi) => Local.as_str(),
+                    ("ai.provider", _) => Claude.as_str(),
+                    _ => {
+                        *editor = Some(Editor::with(&self.setting(name)));
+                        return;
+                    }
+                };
+                let done = self.write(|s| s.set_setting(name, Some(next)));
+                self.note(done);
+            }
+            _ => {}
+        }
+    }
+
+    fn mouse(&mut self, mouse: MouseEvent) {
+        let at = (mouse.column, mouse.row).into();
+        let under = self
+            .inner
+            .iter()
+            .find(|(_, r)| r.contains(at))
+            .map(|(id, _)| *id);
+        match mouse.kind {
+            MouseEventKind::Down(MouseButton::Left) => {
+                let spot = self
+                    .spots
+                    .iter()
+                    .find(|(r, _)| r.contains(at))
+                    .map(|s| s.1.clone());
+                if let Some(go) = spot {
+                    return self.go(go);
+                }
+                match under {
+                    Some(id) => self.layout.set_focus(id),
+                    None => self.dragged = self.border_at(mouse.column, mouse.row),
+                }
+            }
+            MouseEventKind::Drag(MouseButton::Left) => {
+                let Some(path) = &self.dragged else {
+                    return;
+                };
+                let found = self.layout.borders().into_iter().find(|(p, ..)| p == path);
+                if let Some((path, across, r, _)) = found {
+                    let (x, y) = self.share(mouse.column, mouse.row);
+                    let ratio = if across {
+                        (x - r.x) / r.w
+                    } else {
+                        (y - r.y) / r.h
+                    };
+                    self.layout.set_ratio(&path, ratio);
+                }
+            }
+            MouseEventKind::Up(_) => self.dragged = None,
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
+                let up = mouse.kind == MouseEventKind::ScrollUp;
+                match under.and_then(|id| self.panes.get_mut(&id)) {
+                    Some(Pane::Bot { back, .. }) if up => *back += 3,
+                    Some(Pane::Bot { back, .. }) => *back = back.saturating_sub(3),
+                    Some(Pane::Tasks(list)) if up => list.at = list.at.saturating_sub(1),
+                    Some(Pane::Tasks(list)) => {
+                        list.at = (list.at + 1).min(list.tasks.len().saturating_sub(1));
+                    }
+                    Some(Pane::Shell(id)) => {
+                        if let Some(tab) = self.shells.get(id) {
+                            let key = malakt_term::Key::default();
+                            tab.terminal.wheel(if up { 3 } else { -3 }, (0, 0), &key);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn share(&self, x: u16, y: u16) -> (f32, f32) {
+        (
+            f32::from(x.saturating_sub(self.area.x)) / f32::from(self.area.width.max(1)),
+            f32::from(y.saturating_sub(self.area.y)) / f32::from(self.area.height.max(1)),
+        )
+    }
+
+    fn border_at(&self, x: u16, y: u16) -> Option<Vec<bool>> {
+        let (x, y) = self.share(x, y);
+        let (dx, dy) = (
+            1.5 / f32::from(self.area.width.max(1)),
+            1.5 / f32::from(self.area.height.max(1)),
+        );
+        self.layout
+            .borders()
+            .into_iter()
+            .find(|(_, across, r, ratio)| {
+                if *across {
+                    (x - r.x - r.w * ratio).abs() < dx && (r.y..r.y + r.h).contains(&y)
+                } else {
+                    (y - r.y - r.h * ratio).abs() < dy && (r.x..r.x + r.w).contains(&x)
+                }
+            })
+            .map(|(path, ..)| path)
+    }
+
+    fn paste(&mut self, text: &str) {
+        let focus = self.layout.focus();
+        match self.panes.get_mut(&focus) {
+            Some(Pane::Shell(id)) => {
+                if let Some(tab) = self.shells.get(id) {
+                    tab.terminal.paste(text);
+                }
+            }
+            Some(Pane::Bot { editor, .. }) | Some(Pane::Pick { query: editor, .. }) => {
+                editor.insert(text);
+            }
+            Some(Pane::Tasks(list)) if list.typing != Typing::None => list.editor.insert(text),
+            Some(Pane::Settings {
+                editor: Some(editor),
+                ..
+            }) => editor.insert(text),
+            _ => {}
+        }
+    }
+
+    fn end_exited_shells(&mut self) {
+        let ended: Vec<u32> = self
+            .shells
+            .iter()
+            .filter(|(_, tab)| tab.terminal.exited())
+            .map(|(id, _)| *id)
+            .collect();
+        for id in ended {
+            self.shells.remove(&id);
+            for pane in self.panes.values_mut() {
+                if matches!(pane, Pane::Shell(held) if *held == id) {
+                    *pane = Pane::Pick {
+                        query: Editor::default(),
+                        at: 0,
+                    };
+                }
+            }
+        }
+    }
+
+    pub fn busy(&self) -> bool {
+        self.chats.values().any(Chat::busy)
+    }
+}
+
+impl TaskList {
+    fn of(place: Place) -> Self {
+        Self {
+            place,
+            tasks: Vec::new(),
+            at: 0,
+            closed: false,
+            query: String::new(),
+            typing: Typing::None,
+            editor: Editor::default(),
+            open: None,
+        }
+    }
+
+    fn read(&mut self, store: &Store, me: Option<&str>) -> malakt_core::Result<()> {
+        let scope = match &self.place {
+            Place::All => Scope::All,
+            Place::Unfiled => Scope::Unfiled,
+            Place::Workspace(id) => Scope::Workspace(id),
+        };
+        let filter = TaskFilter {
+            include_descendants: true,
+            query: Some(self.query.clone()).filter(|q| !q.is_empty()),
+            ..TaskFilter::default()
+        };
+        self.tasks = store.tasks(scope, &filter)?;
+        let closed = self.closed;
+        self.tasks
+            .retain(|t| (view::tab_of(t, me) == view::Tab::Open) != closed);
+        self.tasks
+            .sort_by_key(|t| (t.due.is_none(), t.due.clone(), t.position));
+        self.at = self.at.min(self.tasks.len().saturating_sub(1));
+        if let Some((task, comments)) = &mut self.open {
+            *comments = store.comments(&task.id)?;
+            *task = store.task(&task.id)?;
+        }
+        Ok(())
+    }
+}
+
+fn arrow(code: KeyCode) -> Option<String> {
+    Some(match code {
+        KeyCode::Left => "←".into(),
+        KeyCode::Down => "↓".into(),
+        KeyCode::Up => "↑".into(),
+        KeyCode::Right => "→".into(),
+        KeyCode::Tab | KeyCode::BackTab => "Tab".into(),
+        KeyCode::Char(c) => c.to_string(),
+        _ => return None,
+    })
+}
+
+fn newline(key: KeyEvent) -> bool {
+    key.modifiers
+        .intersects(KeyModifiers::SHIFT | KeyModifiers::ALT)
+}
+
+fn edit(editor: &mut Editor, key: KeyEvent) {
+    match key.code {
+        KeyCode::Enter => editor.insert("\n"),
+        KeyCode::Char('j') if key.modifiers.contains(KeyModifiers::CONTROL) => editor.insert("\n"),
+        KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+            editor.insert(&c.to_string());
+        }
+        code => {
+            if let Some(name) = shell::name_of(code) {
+                editor.press(&name);
+            }
+        }
+    }
+}
+
+struct Guest {
+    id: u64,
+    stream: TcpStream,
+    screen: ratatui::Terminal<CrosstermBackend<std::io::BufWriter<TcpStream>>>,
+}
+
+impl Guest {
+    fn new(id: u64, stream: TcpStream, cols: u16, rows: u16) -> std::io::Result<Self> {
+        let mut writer = std::io::BufWriter::with_capacity(1 << 16, stream.try_clone()?);
+        writer.write_all(b"\x1b[2J")?;
+        let viewport = Viewport::Fixed(Rect::new(0, 0, cols, rows));
+        let screen = ratatui::Terminal::with_options(
+            CrosstermBackend::new(writer),
+            TerminalOptions { viewport },
+        )?;
+        Ok(Self { id, stream, screen })
+    }
+}
+
+fn welcome(stream: TcpStream, id: u64, token: &str, out: &Sender<Msg>) {
+    let Ok(reader) = stream.try_clone() else {
+        return;
+    };
+    let mut inputs = wire::read(reader);
+    match inputs.next() {
+        Some(Sent::Hello {
+            token: given,
+            cols,
+            rows,
+            tall,
+        }) if given == token => {
+            let _ = out.send(Msg::Join(id, stream, (cols, rows), tall));
+        }
+        Some(Sent::Stop { token: given }) if given == token => {
+            let _ = out.send(Msg::Stop);
+            return;
+        }
+        _ => return,
+    }
+    for sent in inputs {
+        if let Sent::Input(event) = sent {
+            let _ = out.send(Msg::Input(id, event));
+        }
+    }
+    let _ = out.send(Msg::Leave(id));
+}
+
+pub fn serve(db: &Path) -> Result<(), String> {
+    let (out, inbox) = channel();
+    let mut app = App::new(db, out.clone()).map_err(|e| e.to_string())?;
+    let (listener, token) = wire::listen(db)?;
+    std::thread::spawn(move || {
+        for (id, stream) in (1..).zip(listener.incoming()) {
+            if let Ok(stream) = stream {
+                let _ = stream.set_nodelay(true);
+                let (token, out) = (token.clone(), out.clone());
+                std::thread::spawn(move || welcome(stream, id, &token, &out));
+            }
+        }
+    });
+    run(&mut app, &inbox);
+    Ok(())
+}
+
+fn run(app: &mut App, inbox: &Receiver<Msg>) {
+    let mut guest: Option<Guest> = None;
+    loop {
+        let wait = match (&guest, app.busy()) {
+            (Some(_), true) => Duration::from_millis(120),
+            _ => Duration::from_secs(1),
+        };
+        let first = inbox.recv_timeout(wait).ok();
+        if first.is_none() {
+            app.tick += 1;
+            let changed = app.store.data_version().is_ok_and(|v| v != app.seen);
+            let changed = changed || home::held(&app.db) != app.app_open;
+            if changed || app.locked || app.tick.is_multiple_of(30) {
+                app.note(Ok(()));
+            } else if !app.busy() {
+                continue;
+            }
+        }
+        for msg in first.into_iter().chain(inbox.try_iter()) {
+            match msg {
+                Msg::Join(id, stream, (cols, rows), tall) => {
+                    app.tall = tall;
+                    if let Some(old) = guest.take() {
+                        let _ = old.stream.shutdown(Shutdown::Both);
+                    }
+                    guest = Guest::new(id, stream, cols, rows).ok();
+                }
+                Msg::Leave(id) => {
+                    guest = guest.take().filter(|g| g.id != id);
+                }
+                Msg::Input(id, event) => {
+                    let Some(on) = guest.as_mut().filter(|g| g.id == id) else {
+                        continue;
+                    };
+                    let stay = match event {
+                        Event::Resize(cols, rows) => {
+                            on.screen.resize(Rect::new(0, 0, cols, rows)).is_ok()
+                        }
+                        Event::Key(key) if key.kind != KeyEventKind::Release && !app.locked => {
+                            app.key(key)
+                        }
+                        Event::Key(key) if app.locked => key.code != KeyCode::Char('q'),
+                        Event::Mouse(mouse) if !app.locked => {
+                            app.mouse(mouse);
+                            true
+                        }
+                        Event::Paste(text) if !app.locked => {
+                            app.paste(&text);
+                            true
+                        }
+                        _ => true,
+                    };
+                    if !stay {
+                        let _ = on.stream.shutdown(Shutdown::Both);
+                        guest = None;
+                    }
+                }
+                Msg::Shell => {}
+                Msg::Bot(id, step) => app.step(&id, step),
+                Msg::Stop => {
+                    for tab in app.shells.values() {
+                        tab.terminal.kill();
+                    }
+                    if let Some(guest) = guest {
+                        let _ = guest.stream.shutdown(Shutdown::Both);
+                    }
+                    return;
+                }
+            }
+        }
+        app.end_exited_shells();
+        if let Some(on) = &mut guest {
+            if on.screen.draw(|frame| draw::all(app, frame)).is_err() {
+                guest = None;
+            }
+        }
+    }
+}

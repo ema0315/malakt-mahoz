@@ -298,11 +298,7 @@ pub fn write_config(path: &Path, exe: &Path, db: Option<&Path>) -> std::io::Resu
     std::fs::write(path, text)
 }
 
-pub fn running_file(db: &Path) -> PathBuf {
-    let mut name = db.file_name().unwrap_or_default().to_os_string();
-    name.push(".running");
-    db.with_file_name(name)
-}
+pub use malakt_core::home::running_file;
 
 pub struct Running(#[allow(dead_code)] std::fs::File);
 

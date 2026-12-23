@@ -1,0 +1,102 @@
+use unicode_width::UnicodeWidthChar;
+
+#[derive(Default, Clone)]
+pub struct Editor {
+    text: Vec<char>,
+    at: usize,
+}
+
+impl Editor {
+    pub fn with(text: &str) -> Self {
+        let text: Vec<char> = text.chars().collect();
+        Self {
+            at: text.len(),
+            text,
+        }
+    }
+
+    pub fn text(&self) -> String {
+        self.text.iter().collect()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.text.is_empty()
+    }
+
+    pub fn take(&mut self) -> String {
+        self.at = 0;
+        std::mem::take(&mut self.text).into_iter().collect()
+    }
+
+    pub fn insert(&mut self, text: &str) {
+        for c in text.chars().filter(|c| *c == '\n' || !c.is_control()) {
+            self.text.insert(self.at, c);
+            self.at += 1;
+        }
+    }
+
+    pub fn press(&mut self, key: &str) -> bool {
+        match key {
+            "backspace" if self.at > 0 => {
+                self.at -= 1;
+                self.text.remove(self.at);
+            }
+            "delete" if self.at < self.text.len() => {
+                self.text.remove(self.at);
+            }
+            "left" => self.at = self.at.saturating_sub(1),
+            "right" => self.at = (self.at + 1).min(self.text.len()),
+            "home" => self.at = 0,
+            "end" => self.at = self.text.len(),
+            _ => return false,
+        }
+        true
+    }
+
+    pub fn rows(&self, width: usize) -> (Vec<String>, (usize, usize)) {
+        let mut rows = vec![String::new()];
+        let mut used = 0;
+        let mut caret = (0, 0);
+        for (ix, c) in self.text.iter().enumerate() {
+            let wide = c.width().unwrap_or(0);
+            if *c != '\n' && used + wide > width.max(2) {
+                rows.push(String::new());
+                used = 0;
+            }
+            if ix == self.at {
+                caret = (used, rows.len() - 1);
+            }
+            if *c == '\n' {
+                rows.push(String::new());
+                used = 0;
+            } else {
+                rows.last_mut().expect("1 行はある").push(*c);
+                used += wide;
+            }
+        }
+        if self.at == self.text.len() {
+            caret = (used, rows.len() - 1);
+        }
+        (rows, caret)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typing_in_the_middle_keeps_the_rest() {
+        let mut editor = Editor::with("吾輩猫");
+        editor.press("left");
+        editor.insert("は");
+        assert_eq!(editor.text(), "吾輩は猫");
+    }
+
+    #[test]
+    fn wide_letters_wrap_at_the_width_and_the_caret_follows() {
+        let (rows, caret) = Editor::with("吾輩は猫である").rows(8);
+        assert_eq!(rows, ["吾輩は猫", "である"]);
+        assert_eq!(caret, (6, 1));
+    }
+}

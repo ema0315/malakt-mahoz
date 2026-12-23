@@ -56,6 +56,7 @@ AI時代のタスク管理ツール
 - **bots**: `Ctrl/⌘ + J`（[docs/ai.md](docs/ai.md)）
 - **アーティファクト**: AI bot が作る 1 枚のページ（HTML・Markdown・その組み合わせ）。JavaScript や localStorage が使え、タスクの詳細・説明・コメント・AI bot の返事のチップからアプリ内ブラウザで開く（[docs/artifacts.md](docs/artifacts.md)）
 - **ターミナル**: アプリの中で WSL や zsh を開き、Claude Code などをそのまま動かす（[docs/terminal.md](docs/terminal.md)）
+- **ターミナル版**: `malakt` で、アプリと同じタスク・bot とシェルをターミナルに並べる（[docs/tui.md](docs/tui.md)）
 - **MCP サーバー**: Claude Code などのエージェントからタスクを読み書き。アクセスキーで、エージェントごとに読み取りのみ・ロック中も使えるかを選べる。キーなしで使える条件（時間帯・ロック中）も決められ、HTTP のポートでも開ける（[docs/mcp.md](docs/mcp.md)）
 - **プラグイン**: WASM のプラグインで、タスクやワークスペースの右クリックにコマンドを足す。有効にするのは、許すことを確かめて承認したものだけ（[docs/plugins.md](docs/plugins.md)）
 
@@ -67,6 +68,7 @@ AI時代のタスク管理ツール
 mise install        # Rust を入れる
 mise run dev        # 開発用に起動する
 mise run start      # リリースビルドで起動する
+mise run tui        # ターミナル版を起動する
 mise run build      # target/release/malakt-mahoz を作る（手元で使う）
 mise run dist       # target/dist/malakt-mahoz を作る（配布する）
 ```
@@ -103,6 +105,7 @@ mise run api        # API の定義（api/*.tsp）からツールの一覧を作
 - [bots](docs/ai.md)
 - [アーティファクト](docs/artifacts.md)
 - [ターミナル](docs/terminal.md)
+- [ターミナル版](docs/tui.md)
 - [Claude Code などから使う（MCP）](docs/mcp.md)
 - [API の定義（TypeSpec）](docs/api.md)
 - [リマインダーとの連携](docs/reminders.md)

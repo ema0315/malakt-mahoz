@@ -1,9 +1,11 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use crate::fetch::COMPANIONS;
 use crate::{lock, still_staged, Staged};
 
 const BUNDLE_BINARY: &str = "Contents/MacOS/malakt-mahoz";
+const OLD: [&str; 3] = [".old", ".old2", ".old3"];
 
 fn bundle_of(exe: &Path) -> Option<&Path> {
     let bundle = exe.parent()?.parent()?.parent()?;
@@ -64,6 +66,50 @@ fn bring(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::rename(from, to).or_else(|_| copy_all(from, to))
 }
 
+fn set_aside(path: &Path) -> Result<PathBuf, std::io::Error> {
+    let mut last = None;
+    for suffix in OLD {
+        let old = beside(path, suffix);
+        match remove(&old) {
+            Ok(()) => return Ok(old),
+            Err(error) => last = Some(error),
+        }
+    }
+    Err(last.unwrap_or_else(|| std::io::ErrorKind::NotFound.into()))
+}
+
+fn replace(new: &Path, current: &Path) -> Result<(), String> {
+    let fail = |what: &str, error: std::io::Error| format!("{}{what}: {error}", current.display());
+    let incoming = beside(current, ".new");
+    remove(&incoming).map_err(|e| fail(" の隣の古い一時ファイルを消せませんでした", e))?;
+    let outgoing = set_aside(current).map_err(|e| fail(" の隣の前の版を消せませんでした", e))?;
+    if let Err(error) = bring(new, &incoming) {
+        let _ = remove(&incoming);
+        return Err(fail(" の隣に新しい版を置けませんでした", error));
+    }
+    match std::fs::rename(current, &outgoing) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound && is_companion(current) => {}
+        Err(error) => {
+            let _ = remove(&incoming);
+            return Err(fail(" を退けられませんでした", error));
+        }
+        Ok(()) => {}
+    }
+    if let Err(error) = std::fs::rename(&incoming, current) {
+        let _ = std::fs::rename(&outgoing, current);
+        let _ = remove(&incoming);
+        return Err(fail(" に新しい版を置けませんでした", error));
+    }
+    let _ = remove(&outgoing);
+    Ok(())
+}
+
+fn is_companion(path: &Path) -> bool {
+    COMPANIONS
+        .iter()
+        .any(|name| path.file_name().is_some_and(|n| n == *name))
+}
+
 pub fn install(staged: &Staged, exe: &Path) -> Result<(), String> {
     let (new, current) = pair(staged, exe);
     let lock = lock(&staged.dir).map_err(|e| {
@@ -79,38 +125,23 @@ pub fn install(staged: &Staged, exe: &Path) -> Result<(), String> {
     if !still_staged(staged) {
         return Ok(());
     }
-    let fail = |what: &str, error: std::io::Error| {
-        format!(
-            "v{} に更新できませんでした。{}{what}: {error}",
-            staged.version,
-            current.display()
-        )
-    };
-    let incoming = beside(&current, ".new");
-    let outgoing = beside(&current, ".old");
-    remove(&incoming).map_err(|e| fail(" の隣の古い一時ファイルを消せませんでした", e))?;
-    remove(&outgoing).map_err(|e| fail(" の隣の前の版を消せませんでした", e))?;
-    if let Err(error) = bring(&new, &incoming) {
-        let _ = remove(&incoming);
-        return Err(fail(" の隣に新しい版を置けませんでした", error));
+    let fail = |why: String| format!("v{} に更新できませんでした。{why}", staged.version);
+    for name in COMPANIONS {
+        let new = new.with_file_name(name);
+        if new.is_file() && !staged.payload.is_dir() {
+            replace(&new, &current.with_file_name(name)).map_err(fail)?;
+        }
     }
-    if let Err(error) = std::fs::rename(&current, &outgoing) {
-        let _ = remove(&incoming);
-        return Err(fail(" を退けられませんでした", error));
-    }
-    if let Err(error) = std::fs::rename(&incoming, &current) {
-        let _ = std::fs::rename(&outgoing, &current);
-        let _ = remove(&incoming);
-        return Err(fail(" に新しい版を置けませんでした", error));
-    }
-    let _ = remove(&outgoing);
+    replace(&new, &current).map_err(fail)?;
     let _ = std::fs::remove_dir_all(&staged.dir);
     Ok(())
 }
 
 pub fn clear_leftovers(exe: &Path) {
-    for path in [Some(exe), bundle_of(exe)].into_iter().flatten() {
-        for suffix in [".old", ".new"] {
+    let companions = COMPANIONS.map(|name| exe.with_file_name(name));
+    let paths = [Some(exe), bundle_of(exe)].into_iter().flatten();
+    for path in paths.chain(companions.iter().map(PathBuf::as_path)) {
+        for suffix in OLD.into_iter().chain([".new"]) {
             let _ = remove(&beside(path, suffix));
         }
     }
@@ -205,6 +236,37 @@ mod tests {
         std::fs::write(staged.payload.join(BUNDLE_BINARY), b"new").unwrap();
         install(&staged, &exe).unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), b"new");
+    }
+
+    #[test]
+    fn the_terminal_command_is_replaced_together_and_added_when_missing() {
+        let root = tempfile::tempdir().unwrap();
+        let exe = root.path().join("malakt-mahoz.exe");
+        std::fs::write(&exe, b"old").unwrap();
+        std::fs::write(root.path().join("malakt.exe"), b"old terminal").unwrap();
+        let staged = staged(root.path(), "malakt-mahoz.exe");
+        std::fs::write(&staged.payload, b"new").unwrap();
+        std::fs::write(staged.payload.with_file_name("malakt.exe"), b"new terminal").unwrap();
+        std::fs::write(staged.payload.with_file_name("malakt"), b"new bridge").unwrap();
+        install(&staged, &exe).unwrap();
+        let mut found: Vec<_> = std::fs::read_dir(root.path())
+            .unwrap()
+            .flatten()
+            .filter(|f| f.path().is_file() && f.file_name() != "update.lock")
+            .map(|f| {
+                (
+                    f.file_name().into_string().unwrap(),
+                    std::fs::read_to_string(f.path()).unwrap(),
+                )
+            })
+            .collect();
+        found.sort();
+        let want = [
+            ("malakt", "new bridge"),
+            ("malakt-mahoz.exe", "new"),
+            ("malakt.exe", "new terminal"),
+        ];
+        assert_eq!(found, want.map(|(n, b)| (n.to_owned(), b.to_owned())));
     }
 
     #[test]

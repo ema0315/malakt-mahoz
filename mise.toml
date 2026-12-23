@@ -10,13 +10,18 @@ run = "cargo run -p malakt-mahoz"
 description = "アプリを起動する（リリースビルド）"
 run = "cargo run --release -p malakt-mahoz"
 
+[tasks.tui]
+description = "ターミナル版を起動する（リリースビルド）。mise run tui -- <コマンド> でコマンドを渡せる"
+run = "cargo run --release --locked -p malakt-tui --"
+raw = true
+
 [tasks.build]
 description = "手元で使うリリースビルドを作る（作り直しが短い）。成果物は target/release/malakt-mahoz"
-run = "cargo build --release --locked -p malakt-mahoz"
+run = "cargo build --release --locked -p malakt-mahoz -p malakt-tui"
 
 [tasks.dist]
 description = "配布するビルドを作る（全体に LTO をかける。時間がかかる）。成果物は target/dist/malakt-mahoz"
-run = "cargo build --profile dist --locked -p malakt-mahoz"
+run = "cargo build --profile dist --locked -p malakt-mahoz -p malakt-tui"
 
 [tasks.test]
 description = "ユニットテストとシナリオテストをすべて実行する"
