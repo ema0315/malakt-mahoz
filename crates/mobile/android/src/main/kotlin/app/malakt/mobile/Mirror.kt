@@ -99,10 +99,19 @@ fun PcNeedsLock() {
 private fun MirrorSheet(m: Mobile, key: String, close: () -> Unit) {
     var info by remember { mutableStateOf(JSONObject()) }
     var name by remember { mutableStateOf("") }
+    var saves by remember { mutableIntStateOf(0) }
+    var saved by remember { mutableStateOf(false) }
+    LaunchedEffect(saves) {
+        if (saves == 0) return@LaunchedEffect
+        saved = true
+        delay(2000)
+        saved = false
+    }
     LaunchedEffect(m.stamp) {
         try {
-            info = m.send(far("info"), key)
-            name = info.text("name")
+            val next = m.send(far("info"), key)
+            if (name == info.text("name")) name = next.text("name")
+            info = next
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) { m.fail(failure.message ?: "PC のプロファイルを開けませんでした") }
     }
@@ -111,14 +120,25 @@ private fun MirrorSheet(m: Mobile, key: String, close: () -> Unit) {
             info = m.send(far("name", "own" to own, "sync" to sync), key)
             name = info.text("name")
             m.nameProfile(key, name)
+            if (!sync) saves++
         }
         Unit
     }
     val synced = info.optBoolean("sync")
     val save = { if (!synced && name.isNotBlank() && name.trim() != info.text("name")) put(name.trim(), false) }
+    val last by rememberUpdatedState(save)
+    DisposableEffect(Unit) { onDispose { last() } }
     Stack(Modifier.fillMaxWidth(), s(1)) {
-        Quiet("このスマホでの名前")
-        Entry(name, { name = it }, Modifier.fillMaxWidth(), tip = "このスマホでの名前", tag = "mirror-name", enabled = !synced, leave = save, done = save)
+        Line(Modifier.fillMaxWidth()) {
+            Quiet("このスマホでの名前", Modifier.weight(1f))
+            AnimatedVisibility(saved, enter = fadeIn(), exit = fadeOut()) {
+                Line(Modifier.testTag("mirror-saved"), s(1)) {
+                    Icon("check", size = rem(.875f), tint = C.success)
+                    Quiet("保存済み")
+                }
+            }
+        }
+        Entry(name, { name = it }, Modifier.fillMaxWidth(), tip = "このスマホでの名前", tag = "mirror-name", enabled = !synced, leave = save)
     }
     Split(label = { Txt("名前を PC と同期") }, control = {
         Toggle(synced, tip = "名前を PC と同期", tag = "mirror-sync") { put(name.ifBlank { info.text("theirs") }, it) }

@@ -1463,8 +1463,10 @@ open class NativeTest {
         until { SemanticsProperties.Disabled !in ui.onNodeWithTag("mirror-name").fetchSemanticsNode().config }
         type("mirror-name", "z6qp3n")
         ui.onNodeWithTag("mirror-name").performImeAction()
-        until { m.profiles.text(key) == "z6qp3n" }
+        until { m.profiles.text(key) == "z6qp3n" && shown("mirror-saved") }
+        assertFalse(ui.onNodeWithTag("mirror-name").fetchSemanticsNode().config[SemanticsProperties.Focused])
         capture("mirror-name")
+        until { !shown("mirror-saved") }
         tap("mirror-sync")
         until { m.profiles.text(key) == "g6r1nxkd" }
         on { layers.clear() }
