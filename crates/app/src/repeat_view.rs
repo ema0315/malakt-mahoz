@@ -6,24 +6,27 @@ use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use malakt_core::defaults::with_item;
 use malakt_core::repeat::{self, every_label, Rule, Unit, HOURS, WEEKDAYS, WORKDAYS};
 
 use crate::feel::{self, Lit};
 use crate::render::{app_icon, px, remove_x, row};
 use crate::state::{Detail, Editing, MainView};
 
-pub(crate) type Pick = std::rc::Rc<dyn Fn(Option<Rule>, &mut App)>;
+type Change = dyn Fn(&Rule) -> Option<Rule>;
+
+pub(crate) type Pick = std::rc::Rc<dyn Fn(&Change, &mut App)>;
 
 fn choose(
     pick: &Pick,
     label: impl Into<SharedString>,
     checked: bool,
-    rule: Option<Rule>,
+    change: impl Fn(&Rule) -> Option<Rule> + 'static,
 ) -> PopupMenuItem {
     let pick = pick.clone();
     PopupMenuItem::new(label)
         .checked(checked)
-        .on_click(move |_, _, cx| pick(rule.clone(), cx))
+        .on_click(move |_, _, cx| pick(&change, cx))
 }
 
 pub(crate) fn repeat_menu(
@@ -40,13 +43,9 @@ pub(crate) fn repeat_menu(
     };
     if none {
         menu = menu
-            .item(choose(view, "なし", current.is_none(), None))
+            .item(choose(view, "なし", current.is_none(), |_| None))
             .separator();
     }
-    let keep_time = |rule: Rule| Rule {
-        time: base.time.clone(),
-        ..rule
-    };
     let presets = [
         Rule::daily(&base.from),
         Rule::workdays(&base.from),
@@ -56,12 +55,12 @@ pub(crate) fn repeat_menu(
     ];
     for preset in presets {
         let checked = is(&preset);
-        menu = menu.item(choose(
-            view,
-            preset.label(),
-            checked,
-            Some(keep_time(preset)),
-        ));
+        menu = menu.item(choose(view, preset.label(), checked, move |now| {
+            Some(Rule {
+                time: now.time.clone(),
+                ..preset.clone()
+            })
+        }));
     }
     let Some(current) = current.cloned() else {
         return menu;
@@ -70,15 +69,16 @@ pub(crate) fn repeat_menu(
         let (view, current) = (view.clone(), current.clone());
         move |mut menu, _, _| {
             for every in current.unit.choices().iter().copied() {
-                let rule = Rule {
-                    every,
-                    ..current.clone()
-                };
                 menu = menu.item(choose(
                     &view,
                     every_label(current.unit, every),
                     current.every == every,
-                    Some(rule),
+                    move |now| {
+                        Some(Rule {
+                            every,
+                            ..now.clone()
+                        })
+                    },
                 ));
             }
             menu
@@ -91,19 +91,16 @@ pub(crate) fn repeat_menu(
                 for (day, name) in WEEKDAYS.iter().enumerate() {
                     let day = day as u8;
                     let on = current.weekdays.contains(&day);
-                    let mut weekdays: Vec<u8> = current.weekdays.clone();
-                    if on {
-                        weekdays.retain(|d| *d != day);
+                    let item = if current.weekdays == [day] {
+                        PopupMenuItem::new(format!("{name}曜")).checked(true)
                     } else {
-                        weekdays.push(day);
-                    }
-                    let rule = (!weekdays.is_empty()).then(|| Rule {
-                        weekdays,
-                        ..current.clone()
-                    });
-                    let item = match rule {
-                        Some(rule) => choose(&view, format!("{name}曜"), on, Some(rule)),
-                        None => PopupMenuItem::new(format!("{name}曜")).checked(true),
+                        choose(&view, format!("{name}曜"), on, move |now| {
+                            let weekdays = with_item(&now.weekdays, &day, !on);
+                            Some(Rule {
+                                weekdays,
+                                ..now.clone()
+                            })
+                        })
                     };
                     menu = menu.item(item);
                 }
@@ -111,10 +108,12 @@ pub(crate) fn repeat_menu(
                     &view,
                     "平日",
                     current.weekdays == WORKDAYS,
-                    Some(Rule {
-                        weekdays: WORKDAYS.to_vec(),
-                        ..current.clone()
-                    }),
+                    |now| {
+                        Some(Rule {
+                            weekdays: WORKDAYS.to_vec(),
+                            ..now.clone()
+                        })
+                    },
                 ))
             }
         });
@@ -129,10 +128,12 @@ pub(crate) fn repeat_menu(
                     &view,
                     format!("{hour}:00"),
                     current.time.as_deref().unwrap_or("00:00") == time,
-                    Some(Rule {
-                        time: value,
-                        ..current.clone()
-                    }),
+                    move |now| {
+                        Some(Rule {
+                            time: value.clone(),
+                            ..now.clone()
+                        })
+                    },
                 ));
             }
             menu
@@ -151,8 +152,12 @@ impl MainView {
             .as_ref()
             .map_or_else(|| "なし".to_owned(), Rule::label);
         let view = cx.entity().downgrade();
-        let pick: Pick = std::rc::Rc::new(move |rule, cx| {
-            let _ = view.update(cx, |this, cx| this.set_repeat(rule, cx));
+        let pick: Pick = std::rc::Rc::new(move |change, cx| {
+            let _ = view.update(cx, |this, cx| {
+                if let Some(now) = this.repeat_base() {
+                    this.set_repeat(change(&now), cx)
+                }
+            });
         });
         let menu = button("task-repeat")
             .accessibility_label(format!("繰り返し: {shown}"))
