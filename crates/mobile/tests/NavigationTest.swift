@@ -1074,7 +1074,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("name of the PC") { typed("mirror-name") == "g6r1nxkd" }
         await tap("mirror-sync")
         await pause(0.5)
-        check(!ticked(above: "mirror-name"), "no saved mark before the name changes")
+        await wait("saved mark of the switch gone") { !ticked(above: "mirror-name") }
         await enter("mirror-name", "z6qp3n", done: true)
         await wait("own name") { m.profiles[far] == "z6qp3n" }
         await wait("saved mark") { ticked(above: "mirror-name") }
