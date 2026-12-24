@@ -668,6 +668,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("dock-done")
         await wait("sorted") { !m.sorting && button("dock-add") == nil && m.window.place == place }
         if #available(iOS 26.0, *) { await wait("names in the new order") { stops?.items?.map(\.title) == ["bot", "タスク", "その他"] } }
+        try await everywhere()
         m.sorting = true
         await tap("dock-rest")
         await wait("sorted by a press beside the dock") { !m.sorting && m.window.place == place }
@@ -684,6 +685,58 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         try await m.load()
         m.window.go(Place())
         await wait("home after the sorting") { docked == .tasks }
+    }
+
+    private func everywhere() async throws {
+        m.dock = Mobile.usual([])
+        await choose(.more)
+        let rows: [(String, Stop)] = [
+            ("window-new", .opener), ("ホーム", .place(Place())), ("通知", .notices), ("アーティファクト", .artifacts),
+            ("すべてのタスク", .place(Place("list", "all"))), ("未所属", .place(Place("list", "unfiled"))), ("space:" + space, .place(Place("list", space))),
+        ]
+        for (tag, stop) in rows {
+            await hold(tag)
+            await tap("menu:下のタブに表示")
+            await wait("\(tag) on the dock") { m.dock.contains(stop) }
+        }
+        check(m.dock == [.tasks, .bots] + rows.map(\.1) + [.more] && m.dockKept() == m.dock, "every row of the menu on the dock")
+        check(m.stops.count == m.dock.count && m.rolls, "every stop drawn")
+        await capture("dock-menu-rows")
+        for (label, stop) in rows where ["ホーム", "すべてのタスク", "未所属", "space:" + space].contains(label) {
+            guard case let .place(place) = stop else { continue }
+            await choose(stop)
+            await wait("page of \(label)") { m.window.place == place && docked == stop && !m.window.menu }
+        }
+        await choose(.notices)
+        await wait("notices from the dock") { !m.layers.stack.isEmpty }
+        await rest()
+        await choose(.artifacts)
+        await wait("artifacts from the dock") { !m.layers.stack.isEmpty }
+        await rest()
+        await choose(.opener)
+        await wait("new window from the dock") { !m.layers.stack.isEmpty }
+        await rest()
+        await choose(.more)
+        await hold("ホーム")
+        await tap("menu:下のタブに表示")
+        await wait("home off the dock") { !m.dock.contains(.place(Place())) }
+        m.window.go(Place("timer"))
+        m.window.menu = true
+        await hold("window:\(m.active)")
+        await tap("menu:下のタブに表示")
+        await wait("window on the dock") { m.dock.contains(.place(Place("timer"))) }
+        m.dock = [.place(Place("timer")), .tasks, .more]
+        m.window.go(Place("list", space))
+        await choose(.place(Place("timer")))
+        await wait("timer from the dock") { m.window.place == Place("timer") && docked == .place(Place("timer")) }
+        m.sorting = true
+        await tap("dock-add")
+        for name in ["bot", "通知", "アーティファクト", "ホーム", "すべてのタスク", "未所属", "m5zx82", "5bep7f"] { await seek("menu:" + name) }
+        await tap("menu:ホーム")
+        await wait("home from the menu to add") { m.dock.contains(.place(Place())) }
+        m.sorting = false
+        m.dock = Mobile.usual([])
+        m.window.go(Place())
     }
 
     private func inRow(_ stop: Stop) -> Bool {
