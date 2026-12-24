@@ -1,4 +1,5 @@
-use crate::native::Values;
+use crate::native::{chat::work, Values};
+use crate::pc::{self, Pc};
 use anyhow::{bail, ensure, Context, Result};
 use malakt_core::Store;
 use serde_json::{json, Value};
@@ -14,6 +15,14 @@ type Hosts = BTreeMap<String, Users>;
 const HUB: &str = "github.com";
 const CODE: &str = "one-time code: ";
 const SHOWN: usize = 80_000;
+const CLEARED: &str = "\x1b[J";
+const OLD_PC: &str = "このツールは PC にありません";
+const LOGIN: &[&str] = &["api", "user", "--jq", ".login"];
+
+pub(crate) const PLACE: &str = "mobile.gh";
+pub(crate) const PHONE: &str = "phone";
+pub(crate) const PINNED: &str = "ghPc";
+pub(crate) const APART: &str = "GitHub に接続していません";
 
 const READS: &[(&str, &[&str])] = &[
     ("cache", &["list"]),
@@ -134,7 +143,14 @@ fn live() -> MutexGuard<'static, BTreeSet<String>> {
     LIVE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+static ON_PC: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+
+fn on_pc() -> MutexGuard<'static, BTreeMap<String, String>> {
+    ON_PC.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 pub(crate) fn stop(id: &str) -> Result<()> {
+    on_pc().remove(id);
     let running = live().contains(id);
     if running {
         stopped(id)?;
@@ -186,8 +202,29 @@ fn sealed(hosts: &Hosts) -> String {
     }
 }
 
-pub(crate) fn connected(v: &Values) -> bool {
-    !part(v, "github").is_empty()
+pub(crate) fn connected(s: &Store, v: &Values) -> Result<bool> {
+    Ok(!part(v, "github").is_empty() || place(s, v)?.is_some())
+}
+
+pub(crate) fn usual(pcs: &[Pc]) -> Option<&Pc> {
+    pcs.iter().max_by_key(|pc| (pc::reached(&pc.id), pc.added))
+}
+
+pub(crate) fn place(s: &Store, v: &Values) -> Result<Option<Pc>> {
+    if part(v, "pcSecret").is_empty() {
+        return Ok(None);
+    }
+    if let Some(pinned) = v.get(PINNED) {
+        return Ok(Some(serde_json::from_str(pinned)?));
+    }
+    let kept = s.setting(PLACE)?.unwrap_or_default();
+    if kept == PHONE {
+        return Ok(None);
+    }
+    let pcs = pc::saved(s)?;
+    let chosen = pcs.iter().find(|pc| pc.id == kept);
+    let signed = !part(v, "github").is_empty();
+    Ok(chosen.or_else(|| usual(&pcs).filter(|_| !signed)).cloned())
 }
 
 pub(crate) fn token(v: &Values) -> Option<String> {
@@ -216,7 +253,105 @@ fn explained(output: String) -> String {
     }
 }
 
+fn latest(text: &str) -> &str {
+    text.rsplit(CLEARED).next().unwrap_or_default()
+}
+
+fn spoken(args: &[String]) -> Vec<String> {
+    let mut args = args.to_vec();
+    let has = |names: &[&str]| {
+        args.iter()
+            .any(|arg| names.contains(&arg.split('=').next().unwrap_or_default()))
+    };
+    let more: &[&str] = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["auth", "login", ..] if !has(&["--help", "--web", "-w", "--with-token"]) => &["--web"],
+        ["auth", "refresh", ..] if !has(&["--help", "--hostname", "-h"]) => &["--hostname", HUB],
+        _ => &[],
+    };
+    args.extend(more.iter().map(|arg| (*arg).to_owned()));
+    args
+}
+
+fn run_on(pc: &Pc, args: &[String], input: &str, v: &Values) -> Result<Told> {
+    let id = part(v, "id").to_owned();
+    if !id.is_empty() {
+        on_pc().insert(id.clone(), String::new());
+    }
+    let caller = pc::Caller {
+        pc,
+        shell: "",
+        secret: part(v, "pcSecret"),
+        bot: "",
+        name: "",
+    };
+    let ask = json!({
+        "do": "tool",
+        "name": "gh",
+        "args": {
+            "args": spoken(args),
+            "input": input,
+            "columns": part(v, "columns").parse::<u32>().unwrap_or(0),
+        },
+    });
+    let going = || id.is_empty() || on_pc().contains_key(&id);
+    let says = |text: &str| {
+        if let Some(shown) = on_pc().get_mut(&id) {
+            *shown = latest(text).to_owned();
+        }
+    };
+    let done = pc::done(&caller, ask, &going, &says);
+    on_pc().remove(&id);
+    pc::settle(work::busy());
+    let reply = done.map_err(|e| {
+        if e.to_string() == OLD_PC {
+            anyhow::anyhow!("PC のアプリを更新してください")
+        } else {
+            e
+        }
+    })?;
+    let mut output = latest(reply["output"].as_str().unwrap_or_default()).to_owned();
+    if output.contains("failed to run git") || output.contains("not a git repository") {
+        output = format!(
+            "{}\n-R 所有者/リポジトリ を付けてください。",
+            output.trim_end()
+        );
+    }
+    Ok(Told {
+        code: reply["code"].as_i64().unwrap_or(1),
+        output,
+        links: serde_json::from_value(reply["links"].clone()).unwrap_or_default(),
+        account: None,
+    })
+}
+
+pub(crate) fn read_on(pc: &Pc, args: &[&str], v: &Values) -> Result<Value> {
+    let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+    let v = Values::from([("pcSecret".to_owned(), part(v, "pcSecret").to_owned())]);
+    let told = run_on(pc, &args, "", &v)?;
+    let last = told.output.lines().last().unwrap_or_default();
+    ensure!(told.code != 4, "PC の gh にログインしていません");
+    ensure!(told.code == 0, "PC の gh で GitHub を読めません。{last}");
+    serde_json::from_str(&told.output).context("PC の gh の結果を読めません")
+}
+
+fn account_on_pc(s: &Store, v: &Values) -> Result<Value> {
+    let pc = place(s, v)?.context(APART)?;
+    let args: Vec<String> = LOGIN.iter().map(|arg| (*arg).to_owned()).collect();
+    let v = Values::from([("pcSecret".to_owned(), part(v, "pcSecret").to_owned())]);
+    let told = run_on(&pc, &args, "", &v)?;
+    let last = told.output.lines().last().unwrap_or_default();
+    let text = match told.code {
+        0 => format!("@{last}"),
+        4 => "gh にログインしていません".to_owned(),
+        _ => bail!("{last}"),
+    };
+    Ok(json!({ "text": text }))
+}
+
 pub(crate) fn run(s: &Store, args: &[String], input: &str, v: &Values) -> Result<Told> {
+    if let Some(pc) = place(s, v)? {
+        return run_on(&pc, args, input, v);
+    }
     let folder = s
         .path()
         .context("プロファイルを開いてください")?
@@ -272,6 +407,9 @@ pub(crate) fn handle(s: &Store, command: &str, v: &Values) -> Result<Value> {
     match command {
         "output" => {
             let id = part(v, "id");
+            if let Some(text) = on_pc().get(id) {
+                return Ok(waiting(text));
+            }
             let running = live().contains(id);
             Ok(waiting(&if running { said(id)? } else { String::new() }))
         }
@@ -279,6 +417,7 @@ pub(crate) fn handle(s: &Store, command: &str, v: &Values) -> Result<Value> {
             stop(part(v, "id"))?;
             Ok(json!({}))
         }
+        "account" => account_on_pc(s, v),
         "sign_in" => signed_in(run(
             s,
             &["auth", "login", "--web"].map(str::to_owned),

@@ -32,6 +32,7 @@ const TEXT: &[(&str, &str)] = &[
     ("AiWatchMinutes", "ai.watch.minutes"),
     ("Download2", "mobile.download.pattern"),
     ("AiShell", super::chat::work::SHELL),
+    ("AiAccount", crate::gh::PLACE),
 ];
 pub(crate) fn mono_fonts(s: &Store) -> Result<Vec<String>> {
     Ok(match s.setting(MONO)? {

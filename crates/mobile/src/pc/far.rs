@@ -5,7 +5,7 @@ use crate::link::{Key, NEEDS_LOCK, PC_NEEDS_LOCK};
 use crate::native::{self, as_desktop, chat::work::Answer, console};
 use crate::screen::look::{home, CHECK, OWN_SCENE, SETTLE};
 use crate::screen::pick::for_home;
-use crate::Client;
+use crate::{gh, Client};
 use anyhow::{bail, ensure, Context, Result};
 use base64::prelude::{Engine, BASE64_STANDARD};
 use malakt_core::{new_id, now_ms, snapshot, Store};
@@ -678,6 +678,7 @@ fn typed(path: &Path, far: Far, ask: Value, input: &str) -> Result<Value> {
     };
     let mut here = ask.clone();
     here["line"] = json!(rest);
+    here["values"][gh::PINNED] = json!(serde_json::to_string(&far.pc)?);
     if !first.is_empty() {
         ensure!(
             console::reaches(&first) == Some(false),

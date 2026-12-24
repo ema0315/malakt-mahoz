@@ -760,6 +760,92 @@ fn a_bot_on_the_phone_runs_a_command_once_even_if_it_asks_twice(cx: &mut TestApp
     assert_eq!(next["output"], "x\nx\n");
 }
 
+#[cfg(unix)]
+struct Paths(Option<std::ffi::OsString>);
+
+#[cfg(unix)]
+impl Drop for Paths {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            std::env::set_var("PATH", path);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn acts_as_gh(dir: &std::path::Path, script: &str) -> Paths {
+    use std::os::unix::fs::PermissionsExt;
+    let file = dir.join("gh");
+    std::fs::write(&file, format!("#!/bin/sh\n{script}\n")).unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let before = std::env::var_os("PATH");
+    let mut all = vec![dir.to_path_buf()];
+    all.extend(std::env::split_paths(before.as_ref().unwrap()));
+    std::env::set_var("PATH", std::env::join_paths(all).unwrap());
+    Paths(before)
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_phone_uses_the_gh_of_the_pc(cx: &mut TestAppContext) {
+    let _one = alone();
+    start(cx);
+    turn_on(cx);
+    let bot = Bot::joined(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let script = "printf '%s|' \"$@\" \"$GH_FORCE_TTY\"; cat; echo; $GH_BROWSER https://q7xk2mvp.example/7; exit 4";
+    let _paths = acts_as_gh(dir.path(), script);
+    let args =
+        json!({"args": ["issue", "list", "h3 'n\"d"], "input": "吾輩は猫である。", "columns": 44});
+    let said = bot.uses(cx, "gh", args).unwrap();
+    assert_eq!(
+        said,
+        json!({"code": 4, "output": "issue|list|h3 'n\"d|44|吾輩は猫である。\n", "links": ["https://q7xk2mvp.example/7"]})
+    );
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn the_terminal_of_a_synced_profile_uses_the_gh_of_its_pc(cx: &mut TestAppContext) {
+    let _one = alone();
+    let _dir = start_on_disk(cx);
+    turn_on(cx);
+    let phone = Synced::joined(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let _paths = acts_as_gh(dir.path(), "echo \"$@\"");
+    let ask = json!({"op": "native", "action": "console", "line": "gh issue list | head 1",
+        "values": {"id": "w8dk3r", "pcSecret": phone.secret}});
+    assert_eq!(phone.ask(cx, ask).unwrap()["output"], "issue list");
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn the_phone_reads_what_gh_says_before_it_ends_and_stops_it(cx: &mut TestAppContext) {
+    let _one = alone();
+    start(cx);
+    turn_on(cx);
+    let mut bot = Bot::joined(cx);
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let kept = heard.clone();
+    bot.guest = Bot::hearing(cx, &bot.keys, &bot.code, "a1", move |said| {
+        if let Said::Event(said) = said {
+            kept.lock().unwrap().push(said);
+        }
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let _paths = acts_as_gh(dir.path(), "echo k3vn8rtc; exec sleep 600");
+    let ask = tool("c9", "gh", json!({"args": ["run", "watch"]}));
+    let answer = bot.guest.send(ask).unwrap();
+    until(cx, "途中の出力が届く", |_| {
+        let heard = heard.lock().unwrap();
+        heard
+            .iter()
+            .any(|said| said["call"] == "c9" && said["text"] == "k3vn8rtc\n")
+    });
+    let _ = bot.guest.send(json!({"do": "stop", "call": "c9"}));
+    assert_ne!(said(cx, "止まる", &answer).unwrap()["code"], 0);
+}
+
 #[gpui_kit::test]
 fn a_stopped_command_ends(cx: &mut TestAppContext) {
     let _one = alone();
