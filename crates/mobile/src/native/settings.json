@@ -108,8 +108,8 @@
       {"id": "AiSlackBrowser", "name": "Slack をブラウザで読む", "look": "switch", "words": "AI Slack slack-cli CLI リンク ブラウザ ログイン 取得 Web", "note": "Slack のリンクを、Slack CLI を使わずにアプリ内ブラウザのログインで読む"},
       {"id": "AiShell", "name": "AI のタブのシェル", "look": "shell", "words": "ターミナル シェル PC パソコン リモート", "note": "AI のコマンドを動かすシェル", "phone": "シェル"}
     ]},
-    {"id": "AiRules", "name": "ルール", "icon": "scroll-text", "rows": [
-      {"id": "AiRules", "name": "ルール", "look": "rule", "words": "AI ルール 指示 前提 プロンプト ワークスペース", "note": "AI がいつも従う指示"}
+    {"id": "AiRules", "name": "スキル", "icon": "scroll-text", "rows": [
+      {"id": "AiRules", "name": "スキル", "look": "rule", "words": "AI スキル ルール SKILL.md 手順 指示 前提 プロンプト ワークスペース", "note": "AI が従う指示と手順"}
     ]},
     {"id": "AiRoutines", "name": "ルーティン", "icon": "calendar-clock", "rows": [
       {"id": "AiRoutines", "name": "ルーティン", "look": "routine", "words": "AI bot ルーティン 定時 定期 毎週 毎日 毎月 まとめ 報告 今すぐ実行 ワークスペース", "note": "決まった時刻に、bot がワークスペースで指示を実行する"}

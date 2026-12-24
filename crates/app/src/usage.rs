@@ -914,7 +914,7 @@ fn context_pill(context: ContextSize, shell: Option<String>, cx: &App) -> AnyEle
 pub fn part_label(part: Part) -> &'static str {
     match part {
         Part::System => "システムプロンプト",
-        Part::Rules => "ルール",
+        Part::Skills => "スキル",
         Part::Tools => "ツール定義",
         Part::Plugins => "プラグインのツール",
         Part::Index => "会話の索引",
@@ -929,7 +929,7 @@ fn part_color(part: Part, cx: &App) -> Hsla {
     let theme = cx.theme();
     match part {
         Part::System => theme.muted_foreground,
-        Part::Rules => theme.green,
+        Part::Skills => theme.green,
         Part::Tools => theme.magenta,
         Part::Plugins => theme.red_light,
         Part::Index => theme.cyan,

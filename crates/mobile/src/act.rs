@@ -785,7 +785,7 @@ impl Act {
             Act::Make { kind, workspace } => put::make(s, kind, workspace.as_deref()),
             Act::Drop { kind, id } => put::drop(s, kind, &id),
             Act::RestoreRule { key } => {
-                let made = s.restore_default_ai_rule(&key)?;
+                let made = s.restore_default_ai_skill(&key)?;
                 Ok(json!({"id":made.id}))
             }
             Act::Forget { id, fact } => {

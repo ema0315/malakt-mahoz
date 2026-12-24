@@ -22,7 +22,7 @@ pub const TOO_LONG: &str =
 
 const SUMMARY_HEAD: &str = "（アプリから: 会話が長いので、ここより前のやり取りは話題ごとの見出しと番号だけにしました。元の全文はコンテキストプールにあります。ユーザーが前の話に触れたら、read_context_pool で番号を指定して読むか、言葉で検索してから答えてください。）";
 
-const RULES_CUT: &str = "（アプリから: ルールが長いので、ここから先を省きました。続きは read_context_pool の rules で読めます。）";
+const RULES_CUT: &str = "（アプリから: スキルが長いので、ここから先を省きました。続きは read_context_pool の rules で読めます。）";
 
 const RULES_PERCENT: u64 = 15;
 
@@ -527,7 +527,7 @@ pub fn meter_text(used: u64, window: Option<u64>) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Part {
     System,
-    Rules,
+    Skills,
     Tools,
     Plugins,
     Index,
@@ -540,7 +540,7 @@ pub enum Part {
 impl Part {
     pub const ALL: [Part; 9] = [
         Part::System,
-        Part::Rules,
+        Part::Skills,
         Part::Tools,
         Part::Plugins,
         Part::Index,
@@ -596,9 +596,9 @@ pub fn parts(system: &str, tools: &[ToolDef], plugins: &[String], turns: &[Turn]
     let mut sizes = [0u64; Part::ALL.len()];
     let mut add = |part: Part, size: u64| sizes[part as usize] += size;
     let rules = system
-        .find(&format!("\n\n{}", crate::tools::RULES_HEAD))
+        .find(&format!("\n\n{}", crate::tools::SKILLS_HEAD))
         .map_or(0, |at| tokens_of(&system[at..]));
-    add(Part::Rules, rules);
+    add(Part::Skills, rules);
     add(Part::System, tokens_of(system).saturating_sub(rules));
     let listed: u64 = tools
         .iter()
@@ -1016,7 +1016,7 @@ mod tests {
     fn what_is_sent_is_counted_by_part() {
         let system = format!(
             "q7xk2mvp\n\n{}\n{}",
-            crate::tools::RULES_HEAD,
+            crate::tools::SKILLS_HEAD,
             "y9fz3wqd".repeat(10)
         );
         let tool = |name: &'static str| ToolDef {
@@ -1039,7 +1039,7 @@ mod tests {
         );
         let size = |part: Part| sizes[part as usize];
         assert_eq!(size(Part::System), tokens_of("q7xk2mvp"));
-        assert_eq!(size(Part::Rules), tokens_of(&system["q7xk2mvp".len()..]));
+        assert_eq!(size(Part::Skills), tokens_of(&system["q7xk2mvp".len()..]));
         assert_eq!(size(Part::Plugins), size(Part::Tools) * 2);
         assert!(size(Part::Index) > tokens_of(SUMMARY_HEAD));
         assert_eq!(

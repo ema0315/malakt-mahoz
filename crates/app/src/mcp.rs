@@ -54,8 +54,8 @@ const INSTRUCTIONS_HEAD: &str = "\
 ID は list_workspaces、list_people、list_tasks で調べてから使ってください。\
 日付は YYYY-MM-DD、時刻つきなら YYYY-MM-DD HH:MM で渡します。\
 変更は undo で 1 つずつ元に戻せます（このサーバーが動いている間）。\
-ユーザーが決めた AI のルールは list_ai_rules で読めます。apply が always か chat の有効なルールに従ってください。\
-ワークスペースのルールは、そのワークスペースとサブワークスペースのタスクを扱うときに従ってください。";
+ユーザーが決めたスキルは list_ai_skills で読めます。apply が always か chat の有効なスキルに従い、fit のものは description に合う作業のときだけ従ってください。\
+ワークスペースのスキルは、そのワークスペースとサブワークスペースのタスクを扱うときに従ってください。";
 
 fn instructions() -> String {
     format!("{INSTRUCTIONS_HEAD}{}", tools::COMMENT_RULE)
@@ -671,7 +671,7 @@ mod tests {
             if t["name"] == "add_comment" {
                 assert!(t["description"].as_str().unwrap().contains("事実だけ"));
                 assert!(instructions().contains("していないこと"));
-                assert!(instructions().contains("list_ai_rules"));
+                assert!(instructions().contains("list_ai_skills"));
             }
         }
         let writes = malakt_ai::api::tools()

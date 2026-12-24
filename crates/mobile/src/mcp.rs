@@ -88,7 +88,7 @@ pub fn manage(
 fn has_mobile_format(name: &str) -> bool {
     matches!(
         name,
-        "list_tasks" | "get_task" | "list_people" | "list_workspaces" | "list_ai_rules"
+        "list_tasks" | "get_task" | "list_people" | "list_workspaces" | "list_ai_skills"
     )
 }
 
@@ -99,7 +99,7 @@ fn definitions() -> Vec<Value> {
         ("list_people","担当者を一覧する","",""),
         ("list_workspaces","ワークスペースを一覧する","",""),
         ("list_comments","コメントを読む","id",""),
-        ("list_ai_rules","AI ルールを読む","","workspace_id"),
+        ("list_ai_skills","スキルを読む","","workspace_id"),
     ].into_iter().map(|(name,description,required,optional)|{
         let properties:serde_json::Map<_,_>=required.split_whitespace().chain(optional.split_whitespace()).map(|k|(k.to_owned(),json!({"type":"string"}))).collect();
         json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required.split_whitespace().collect::<Vec<_>>()}})
@@ -147,11 +147,11 @@ pub(super) fn execute(s: &mut Store, name: &str, a: &Value) -> Result<Value> {
         "list_people" => json!(s.people()?),
         "list_workspaces" => json!(s.workspaces()?),
         "list_comments" => json!(s.comments(required("id")?)?),
-        "list_ai_rules" => json!(s
-            .ai_rules(workspace)?
+        "list_ai_skills" => json!(s
+            .ai_skills(workspace)?
             .iter()
             .filter(|r| r.enabled)
-            .map(|r| json!({"id":r.id,"body":r.body}))
+            .map(|r| json!({"id":r.id,"name":r.name,"description":r.about(),"apply":r.apply.as_str(),"body":r.body}))
             .collect::<Vec<_>>()),
         "add_comment" if a.get("task_id").is_none() => {
             let mut args = a.clone();
@@ -279,7 +279,7 @@ mod tests {
             "get_task",
             "list_people",
             "list_workspaces",
-            "list_ai_rules",
+            "list_ai_skills",
         ] {
             let item = definitions.iter().find(|d| d["name"] == name).unwrap();
             assert_eq!(

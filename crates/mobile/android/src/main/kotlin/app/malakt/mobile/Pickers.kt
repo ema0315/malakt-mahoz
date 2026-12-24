@@ -458,7 +458,7 @@ fun Mobile.spaceSettings(id: String) {
             Part("優先度") { Wrap(gap = s(1)) { for (choice in start.rows("priorities")) Chip(choice.text("name"), priority == choice.text("value")) { priority = choice.text("value") } } }
             Part("ラベル") { Entry(labels, { labels = it }, Modifier.fillMaxWidth(), "「、」で区切って入力", "ラベル") }
             Part("説明の雛形") { Entry(body, { body = it }, Modifier.fillMaxWidth().heightIn(min = u(96)), "説明の雛形", lines = 3) }
-            Part("AI のルール") { Opener(shown.text("rules"), "scroll-text", "space-rules") { m.automation("rule", id) } }
+            Part("スキル") { Opener(shown.text("rules"), "scroll-text", "space-rules") { m.automation("rule", id) } }
             Row(horizontalArrangement = Arrangement.spacedBy(s(2))) {
                 Part("ルーティン", Modifier.weight(1f)) { Opener(shown.text("routines"), "calendar-clock", "space-routines") { m.automation("routine", id) } }
                 Part("定時タスク", Modifier.weight(1f)) { Opener(shown.text("schedules"), "alarm-clock", "space-schedules") { m.automation("schedule", id) } }

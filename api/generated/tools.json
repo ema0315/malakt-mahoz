@@ -1090,9 +1090,9 @@
       "writes": true
     },
     {
-      "name": "list_ai_rules",
+      "name": "list_ai_skills",
       "group": "data",
-      "description": "AI のルールの一覧を返す。AI のルールは、ユーザーが決めた、AI がいつも従う指示。default が true のものは、アプリに最初から入っている既定のルール（ユーザーが書き換えも削除もできる）。workspace_id を省くと、すべてのワークスペースで使うグローバルのルールと、ワークスペースごとのルールをすべて返す。ワークスペースのルールは、そのワークスペースとサブワークスペースで使う。",
+      "description": "スキルの一覧を返す。スキルは、ユーザーが決めた、AI が従う指示や手順。default が true のものは、アプリに最初から入っている既定のスキル（ユーザーが書き換えも削除もできる）。workspace_id を省くと、すべてのワークスペースで使うグローバルのスキルと、ワークスペースごとのスキルをすべて返す。ワークスペースのスキルは、そのワークスペースとサブワークスペースで使う。",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -1104,7 +1104,7 @@
             "items": {
               "type": "string"
             },
-            "description": "渡すと、この ID のルールだけを返す"
+            "description": "渡すと、この ID のスキルだけを返す"
           }
         },
         "required": [],
@@ -1112,9 +1112,9 @@
       }
     },
     {
-      "name": "create_ai_rule",
+      "name": "create_ai_skill",
       "group": "data",
-      "description": "AI のルールを追加する。workspace_id を省くとすべてのワークスペースで使うグローバルのルール、渡すとそのワークスペースとサブワークスペースで使うルールになる。「タスクの入れ先」のほかは、ユーザーがこれから先のことまで頼んだときと、ルールを名指しして頼んだときだけ使う。1 回の依頼の中の指示はルールにしない。",
+      "description": "スキルを追加する。workspace_id を省くとすべてのワークスペースで使うグローバルのスキル、渡すとそのワークスペースとサブワークスペースで使うスキルになる。「タスクの入れ先」のほかは、ユーザーがこれから先のことまで頼んだときと、スキルを名指しして頼んだときだけ使う。1 回の依頼の中の指示はスキルにしない。",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -1122,9 +1122,13 @@
             "type": "string",
             "description": "名前"
           },
+          "description": {
+            "type": "string",
+            "description": "どんな作業のときに使うスキルか。bot はこれを読んで、中身を読むかどうかを決める"
+          },
           "body": {
             "type": "string",
-            "description": "AI への指示"
+            "description": "中身。SKILL.md の全文を渡すと、フロントマターの name と description を名前と説明に入れる"
           },
           "enabled": {
             "type": "boolean",
@@ -1133,11 +1137,12 @@
           "apply": {
             "type": "string",
             "enum": [
+              "fit",
               "always",
               "chat",
               "auto"
             ],
-            "description": "使う場面。いつも / ユーザーとのチャットだけ / 自動の処理だけ。自動の処理は、新しいタスクを整える処理、コメントからの更新、定期チェック"
+            "description": "使う場面。省くと fit。fit は説明に合う作業のときだけ中身を読む。always はどの作業でも従う。chat はユーザーとのチャットだけ、auto は自動の処理だけで従う。自動の処理は、新しいタスクを整える処理、コメントからの更新、定期チェック"
           },
           "workspace_id": {
             "type": "string"
@@ -1149,9 +1154,9 @@
       "writes": true
     },
     {
-      "name": "update_ai_rule",
+      "name": "update_ai_skill",
       "group": "data",
-      "description": "AI のルールを変える。渡した項目だけが変わる。「タスクの入れ先」のほかは、ユーザーがこれから先のことまで頼んだときと、ルールを名指しして頼んだときだけ使う。1 回の依頼の中の指示はルールにしない。",
+      "description": "スキルを変える。渡した項目だけが変わる。「タスクの入れ先」のほかは、ユーザーがこれから先のことまで頼んだときと、スキルを名指しして頼んだときだけ使う。1 回の依頼の中の指示はスキルにしない。",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -1159,9 +1164,13 @@
             "type": "string",
             "description": "名前"
           },
+          "description": {
+            "type": "string",
+            "description": "どんな作業のときに使うスキルか。bot はこれを読んで、中身を読むかどうかを決める"
+          },
           "body": {
             "type": "string",
-            "description": "AI への指示"
+            "description": "中身。SKILL.md の全文を渡すと、フロントマターの name と description を名前と説明に入れる"
           },
           "enabled": {
             "type": "boolean",
@@ -1170,11 +1179,12 @@
           "apply": {
             "type": "string",
             "enum": [
+              "fit",
               "always",
               "chat",
               "auto"
             ],
-            "description": "使う場面。いつも / ユーザーとのチャットだけ / 自動の処理だけ。自動の処理は、新しいタスクを整える処理、コメントからの更新、定期チェック"
+            "description": "使う場面。fit は説明に合う作業のときだけ中身を読む。always はどの作業でも従う。chat はユーザーとのチャットだけ、auto は自動の処理だけで従う。自動の処理は、新しいタスクを整える処理、コメントからの更新、定期チェック"
           },
           "id": {
             "type": "string"
@@ -1188,9 +1198,9 @@
       "writes": true
     },
     {
-      "name": "delete_ai_rule",
+      "name": "delete_ai_skill",
       "group": "data",
-      "description": "AI のルールを削除する。使わないだけなら update_ai_rule で enabled を false にする。",
+      "description": "スキルを削除する。使わないだけなら update_ai_skill で enabled を false にする。",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -1206,9 +1216,9 @@
       "writes": true
     },
     {
-      "name": "restore_default_ai_rules",
+      "name": "restore_default_ai_skills",
       "group": "data",
-      "description": "削除した既定のルールを戻す。既定のルールは、アプリに最初から入っているグローバルのルールで、list_ai_rules の default が true。残っているもの（ユーザーが書き換えたものを含む）は変えない。戻したルールを返す。",
+      "description": "削除した既定のスキルを戻す。既定のスキルは、アプリに最初から入っているグローバルのスキルで、list_ai_skills の default が true。残っているもの（ユーザーが書き換えたものを含む）は変えない。戻したスキルを返す。",
       "input_schema": {
         "type": "object",
         "properties": {},
@@ -1308,7 +1318,7 @@
           },
           "frame": {
             "type": "string",
-            "description": "フレームワークにする html のアーティファクトの ID か題名。parts か、kind が markdown の content と一緒に渡す。kind が markdown のときは、ルールかユーザーの発言で決まっているときだけ渡し、フレームワークを使わないと決まっているときは none を渡す"
+            "description": "フレームワークにする html のアーティファクトの ID か題名。parts か、kind が markdown の content と一緒に渡す。kind が markdown のときは、スキルかユーザーの発言で決まっているときだけ渡し、フレームワークを使わないと決まっているときは none を渡す"
           },
           "parts": {
             "type": "array",
@@ -4659,7 +4669,7 @@
     {
       "name": "get_ai_settings",
       "group": "app",
-      "description": "AI bot の設定を返す。サービス、モデル、effort、振り分けのモデル、新しいタスクを整える設定、コメントから進捗を更新する設定、定期チェック、オート実行。AI のルールは list_ai_rules で読む。",
+      "description": "AI bot の設定を返す。サービス、モデル、effort、振り分けのモデル、新しいタスクを整える設定、コメントから進捗を更新する設定、定期チェック、オート実行。AI のスキルは list_ai_skills で読む。",
       "input_schema": {
         "type": "object",
         "properties": {},
@@ -4671,7 +4681,7 @@
     {
       "name": "set_ai_settings",
       "group": "app",
-      "description": "AI bot の設定を変える。渡した項目だけが変わり、次のメッセージから使う。provider は claude / chatgpt / openai / opencode / opencode_go / cursor。chatgpt は ChatGPT のサインイン、openai は ChatGPT の API キーで使う。effort はモデルごとに覚え、model を変えるとそのモデルで前に選んだ effort に戻る。model と effort を一緒に渡すと、新しいモデルの effort になる。routing_model は空で今のモデルを使う。watch_minutes は分で、60 / 180 / 360 / 720 / 1440。auto_run をオンにするときは、実行の前にユーザーに確認が出る。API キーはここでは変えられず、チャットの「設定」で入れる。AI のルールは create_ai_rule / update_ai_rule で変える。",
+      "description": "AI bot の設定を変える。渡した項目だけが変わり、次のメッセージから使う。provider は claude / chatgpt / openai / opencode / opencode_go / cursor。chatgpt は ChatGPT のサインイン、openai は ChatGPT の API キーで使う。effort はモデルごとに覚え、model を変えるとそのモデルで前に選んだ effort に戻る。model と effort を一緒に渡すと、新しいモデルの effort になる。routing_model は空で今のモデルを使う。watch_minutes は分で、60 / 180 / 360 / 720 / 1440。auto_run をオンにするときは、実行の前にユーザーに確認が出る。API キーはここでは変えられず、チャットの「設定」で入れる。スキルは create_ai_skill / update_ai_skill で変える。",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -4752,7 +4762,7 @@
     {
       "name": "read_context_pool",
       "group": "app",
-      "description": "コンテキストプールを読む。プールには、この会話の元の全文とルールの全文がある。会話が長くなると、アプリは前のやり取りを話題ごとの見出しと番号 n だけにして送る。ユーザーが前に話したことに触れたら、query で言葉を検索するか、from と to で番号の範囲を読んでから答える。rules を true にすると、省いたルールの続きを offset の文字から読む。",
+      "description": "コンテキストプールを読む。プールには、この会話の元の全文とスキルの一覧がある。会話が長くなると、アプリは前のやり取りを話題ごとの見出しと番号 n だけにして送る。ユーザーが前に話したことに触れたら、query で言葉を検索するか、from と to で番号の範囲を読んでから答える。rules を true にすると、省いたスキルの続きを offset の文字から読む。",
       "input_schema": {
         "type": "object",
         "properties": {

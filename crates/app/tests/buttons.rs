@@ -209,10 +209,7 @@ const QUIET: &[(&str, &str)] = &[
         "のは時々我々を捕えて",
     ),
     ("設定の AI の動作 > customize-nav#6", "のは時々我々を捕えて"),
-    (
-        "設定の AI のルール > customize-nav#7",
-        "のは時々我々を捕えて",
-    ),
+    ("設定のスキル > customize-nav#7", "のは時々我々を捕えて"),
     ("設定の GitHub > customize-nav#8", "のは時々我々を捕えて"),
     (
         "れは書生という人間 > customize-nav#9",
@@ -899,10 +896,10 @@ fn screens() -> Vec<(&'static str, Size<Pixels>, Setup)> {
                 v.show_appearance_section(CustomizeSection::AiBehavior, window, cx);
             })
         }),
-        ("設定の AI のルール", wide, |cx, w| {
+        ("設定のスキル", wide, |cx, w| {
             with_view(cx, w, |v, window, cx| {
                 v.open_appearance(window, cx);
-                v.show_appearance_section(CustomizeSection::AiRules, window, cx);
+                v.show_appearance_section(CustomizeSection::AiSkills, window, cx);
             })
         }),
         ("設定の GitHub", wide, |cx, w| {
@@ -1158,7 +1155,7 @@ fn expanded_settings_keep_later_pages_reachable(cx: &mut TestAppContext) {
     let w = fresh(cx, window_size(1600., 2400.));
     with_view(cx, &w, |v, window, cx| {
         v.open_appearance(window, cx);
-        v.show_appearance_section(CustomizeSection::AiRules, window, cx);
+        v.show_appearance_section(CustomizeSection::AiSkills, window, cx);
     });
     frame(cx, &w);
     let id = ElementId::NamedInteger("settings-page".into(), 9);

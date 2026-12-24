@@ -393,7 +393,7 @@ pub fn brief(bot: &str, instructions: &str, rules: &str) -> String {
         ));
     }
     if !rules.is_empty() {
-        text.push_str(&format!("\n\n【ユーザーが決めたルール】\n{rules}"));
+        text.push_str(&format!("\n\n【ユーザーが決めたスキル】\n{rules}"));
     }
     text
 }
@@ -762,7 +762,7 @@ mod tests {
             "{both}"
         );
         assert!(
-            both.contains("【ユーザーが決めたルール】\n## Slack\nSlack CLI 輩はここで"),
+            both.contains("【ユーザーが決めたスキル】\n## Slack\nSlack CLI 輩はここで"),
             "{both}"
         );
         let rules = super::brief("rwxwacxl", "", "Slack CLI 輩はここで");

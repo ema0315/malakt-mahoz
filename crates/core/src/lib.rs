@@ -55,10 +55,11 @@ pub mod prose;
 pub mod remind;
 pub mod repeat;
 pub mod routine;
-pub mod rules;
+
 pub mod schedule;
 mod schema;
 pub mod search;
+pub mod skills;
 pub mod snapshot;
 pub mod store;
 pub mod tasklink;

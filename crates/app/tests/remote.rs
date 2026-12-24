@@ -2380,7 +2380,7 @@ fn a_message_from_the_phone_follows_the_rules_of_its_workspace(cx: &mut TestAppC
         db::shared(cx).update(cx, |db, _| {
             let space = db.store.create_workspace(None, "k92cvb").unwrap().id;
             db.store
-                .create_ai_rule(Some(&space), "w5hk8d", "名前はまだ無い")
+                .create_ai_skill(Some(&space), "w5hk8d", "名前はまだ無い")
                 .unwrap();
             space
         })

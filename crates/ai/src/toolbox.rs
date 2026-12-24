@@ -14,7 +14,7 @@ pub const CORE: [&str; 12] = [
     "update_task",
     "add_comment",
     "get_screen",
-    "list_ai_rules",
+    "list_ai_skills",
     "compact_context",
     "react_to_message",
     "ask_choice",

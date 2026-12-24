@@ -16,7 +16,7 @@ use malakt_core::timing::{self, Basis, EndBasis, StartBasis};
 use malakt_core::view::Priority;
 use malakt_core::{alert, Person, Role, Roles, Status, Store, Task, Workspace};
 
-use super::rules::workspace_tree;
+use super::skills::workspace_tree;
 use super::{col, delete_button, fold_mark, name_input, newer, px, row, AiSettings, CONTROL_WIDTH};
 use crate::feel::{self, Lit};
 use crate::render::{app_icon, remove_x};
@@ -1471,7 +1471,7 @@ impl AiSettings {
             None => format!("ワークスペースの設定（{}）", ws_names(&link_defaults)).into(),
         };
         let links = workspace.map(|own| {
-            let tree = super::rules::workspace_tree(&workspaces);
+            let tree = super::skills::workspace_tree(&workspaces);
             let own = own.to_owned();
             button("schedule-links")
                 .accessibility_label(format!("同期先: {shown_links}"))

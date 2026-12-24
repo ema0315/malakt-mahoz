@@ -3,8 +3,8 @@ use malakt_core::{
     alert::TaskAlerts,
     repeat::{next_label, Rule},
     routine::Routine,
-    rules::{AiRule, Apply},
     schedule::{due_days_label, Schedule, DUE_DAYS, DUE_HOURS},
+    skills::{AiSkill, Apply},
     time_of, timing,
     view::{self, Priority},
     Id, Role, Scope, Status, TaskFilter,
@@ -36,8 +36,8 @@ pub fn auto(ctx: &Ctx<'_>, kind: Kind, workspace: Option<&str>) -> Result<Value>
     let scope = workspace.filter(|id| ctx.space(id).is_some());
     let mut out = match kind {
         Kind::Rule => json!({
-            "add":"ルールを追加",
-            "rows":ctx.s.ai_rules(scope)?.iter().map(rule).collect::<Vec<_>>(),
+            "add":"スキルを追加",
+            "rows":ctx.s.ai_skills(scope)?.iter().map(rule).collect::<Vec<_>>(),
             "lost":lost(ctx, scope)?
         }),
         Kind::Routine => json!({
@@ -87,7 +87,7 @@ fn state(put: &Put<'_>, on: bool) -> Value {
     })
 }
 
-fn rule(r: &AiRule) -> Value {
+fn rule(r: &AiSkill) -> Value {
     let put = Put {
         kind: "rule",
         id: &r.id,
@@ -107,9 +107,12 @@ fn rule(r: &AiRule) -> Value {
             .act(put.act("enabled", false)),
     );
     json!({
-        "id":r.id,"name":r.name,"enabled":r.enabled,"tip":"ルールの名前",
+        "id":r.id,"name":r.name,"enabled":r.enabled,"tip":"スキルの名前",
         "state":{"text":if r.enabled { r.apply.label() } else { "なし" },"tip":"使う場面","menu":apply},
-        "fields":[put.area("body", "", &r.body, "")]
+        "fields":[
+            put.text("description", "", &r.description, "使うとき"),
+            put.area("body", "", &r.body, "")
+        ]
     })
 }
 
@@ -119,7 +122,7 @@ fn lost(ctx: &Ctx<'_>, scope: Option<&str>) -> Result<Vec<Value>> {
     }
     Ok(ctx
         .s
-        .missing_default_ai_rules()?
+        .missing_default_ai_skills()?
         .iter()
         .map(|r| json!({"name":r.name,"act":{"act":"restore_rule","key":r.key}}))
         .collect())

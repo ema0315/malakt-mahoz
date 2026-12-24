@@ -454,57 +454,63 @@ op update_workspace_settings(
   terminal_dir?: string,
 ): void;
 
-@doc("AI のルールの一覧を返す。AI のルールは、ユーザーが決めた、AI がいつも従う指示。default が true のものは、アプリに最初から入っている既定のルール（ユーザーが書き換えも削除もできる）。workspace_id を省くと、すべてのワークスペースで使うグローバルのルールと、ワークスペースごとのルールをすべて返す。ワークスペースのルールは、そのワークスペースとサブワークスペースで使う。")
-op list_ai_rules(
+@doc("スキルの一覧を返す。スキルは、ユーザーが決めた、AI が従う指示や手順。default が true のものは、アプリに最初から入っている既定のスキル（ユーザーが書き換えも削除もできる）。workspace_id を省くと、すべてのワークスペースで使うグローバルのスキルと、ワークスペースごとのスキルをすべて返す。ワークスペースのスキルは、そのワークスペースとサブワークスペースで使う。")
+op list_ai_skills(
   workspace_id?: string,
 
-  @doc("渡すと、この ID のルールだけを返す")
+  @doc("渡すと、この ID のスキルだけを返す")
   ids?: string[],
 ): void;
 
-@doc("AI のルールを追加する。workspace_id を省くとすべてのワークスペースで使うグローバルのルール、渡すとそのワークスペースとサブワークスペースで使うルールになる。「タスクの入れ先」のほかは、ユーザーがこれから先のことまで頼んだときと、ルールを名指しして頼んだときだけ使う。1 回の依頼の中の指示はルールにしない。")
+@doc("スキルを追加する。workspace_id を省くとすべてのワークスペースで使うグローバルのスキル、渡すとそのワークスペースとサブワークスペースで使うスキルになる。「タスクの入れ先」のほかは、ユーザーがこれから先のことまで頼んだときと、スキルを名指しして頼んだときだけ使う。1 回の依頼の中の指示はスキルにしない。")
 @writes
-op create_ai_rule(
+op create_ai_skill(
   @doc("名前")
   name?: string,
 
-  @doc("AI への指示")
+  @doc("どんな作業のときに使うスキルか。bot はこれを読んで、中身を読むかどうかを決める")
+  description?: string,
+
+  @doc("中身。SKILL.md の全文を渡すと、フロントマターの name と description を名前と説明に入れる")
   body?: string,
 
   @doc("false で使わない")
   enabled?: boolean,
 
-  @doc("使う場面。いつも / ユーザーとのチャットだけ / 自動の処理だけ。自動の処理は、新しいタスクを整える処理、コメントからの更新、定期チェック")
-  apply?: "always" | "chat" | "auto",
+  @doc("使う場面。省くと fit。fit は説明に合う作業のときだけ中身を読む。always はどの作業でも従う。chat はユーザーとのチャットだけ、auto は自動の処理だけで従う。自動の処理は、新しいタスクを整える処理、コメントからの更新、定期チェック")
+  apply?: "fit" | "always" | "chat" | "auto",
 
   workspace_id?: string,
 ): void;
 
-@doc("AI のルールを変える。渡した項目だけが変わる。「タスクの入れ先」のほかは、ユーザーがこれから先のことまで頼んだときと、ルールを名指しして頼んだときだけ使う。1 回の依頼の中の指示はルールにしない。")
+@doc("スキルを変える。渡した項目だけが変わる。「タスクの入れ先」のほかは、ユーザーがこれから先のことまで頼んだときと、スキルを名指しして頼んだときだけ使う。1 回の依頼の中の指示はスキルにしない。")
 @writes
-op update_ai_rule(
+op update_ai_skill(
   @doc("名前")
   name?: string,
 
-  @doc("AI への指示")
+  @doc("どんな作業のときに使うスキルか。bot はこれを読んで、中身を読むかどうかを決める")
+  description?: string,
+
+  @doc("中身。SKILL.md の全文を渡すと、フロントマターの name と description を名前と説明に入れる")
   body?: string,
 
   @doc("false で使わない")
   enabled?: boolean,
 
-  @doc("使う場面。いつも / ユーザーとのチャットだけ / 自動の処理だけ。自動の処理は、新しいタスクを整える処理、コメントからの更新、定期チェック")
-  apply?: "always" | "chat" | "auto",
+  @doc("使う場面。fit は説明に合う作業のときだけ中身を読む。always はどの作業でも従う。chat はユーザーとのチャットだけ、auto は自動の処理だけで従う。自動の処理は、新しいタスクを整える処理、コメントからの更新、定期チェック")
+  apply?: "fit" | "always" | "chat" | "auto",
 
   id: string,
 ): void;
 
-@doc("AI のルールを削除する。使わないだけなら update_ai_rule で enabled を false にする。")
+@doc("スキルを削除する。使わないだけなら update_ai_skill で enabled を false にする。")
 @writes
-op delete_ai_rule(id: string): void;
+op delete_ai_skill(id: string): void;
 
-@doc("削除した既定のルールを戻す。既定のルールは、アプリに最初から入っているグローバルのルールで、list_ai_rules の default が true。残っているもの（ユーザーが書き換えたものを含む）は変えない。戻したルールを返す。")
+@doc("削除した既定のスキルを戻す。既定のスキルは、アプリに最初から入っているグローバルのスキルで、list_ai_skills の default が true。残っているもの（ユーザーが書き換えたものを含む）は変えない。戻したスキルを返す。")
 @writes
-op restore_default_ai_rules(): void;
+op restore_default_ai_skills(): void;
 
 @doc("アーティファクトの中身の書き換え 1 つ")
 @closed
@@ -568,7 +574,7 @@ op create_artifact(
   @doc("ページと一緒に置く文字のファイル")
   files?: ArtifactFile[],
 
-  @doc("フレームワークにする html のアーティファクトの ID か題名。parts か、kind が markdown の content と一緒に渡す。kind が markdown のときは、ルールかユーザーの発言で決まっているときだけ渡し、フレームワークを使わないと決まっているときは none を渡す")
+  @doc("フレームワークにする html のアーティファクトの ID か題名。parts か、kind が markdown の content と一緒に渡す。kind が markdown のときは、スキルかユーザーの発言で決まっているときだけ渡し、フレームワークを使わないと決まっているときは none を渡す")
   frame?: string,
 
   @doc("組み合わせる部品。渡すと、content のない、組み合わせのアーティファクトになる")

@@ -3,8 +3,8 @@
 use std::io::{Cursor, Write};
 
 use malakt_core::archive::{self, FORMAT, FORMAT_VERSION};
-use malakt_core::rules::{Apply, RulePatch};
 use malakt_core::schedule::SchedulePatch;
+use malakt_core::skills::{Apply, SkillPatch};
 use malakt_core::{lock, Error, Status, Store, TaskDraft, TaskFilter};
 
 fn draft(title: &str) -> TaskDraft {
@@ -78,17 +78,17 @@ fn plan_work_and_move_to_another_device() {
         )
         .unwrap();
     let global = a
-        .create_ai_rule(None, "もあとで聞", "た時ばかりは")
+        .create_ai_skill(None, "もあとで聞", "た時ばかりは")
         .unwrap();
     let local = a
-        .create_ai_rule(Some(&venue.id), "", "な種族であった")
+        .create_ai_skill(Some(&venue.id), "", "な種族であった")
         .unwrap();
-    a.update_ai_rule(
+    a.update_ai_skill(
         &local.id,
-        &RulePatch {
+        &SkillPatch {
             enabled: Some(false),
             apply: Some(Apply::Auto),
-            ..RulePatch::default()
+            ..SkillPatch::default()
         },
     )
     .unwrap();
@@ -143,13 +143,13 @@ fn plan_work_and_move_to_another_device() {
     assert_eq!(b.comments(&desk.id).unwrap(), a.comments(&desk.id).unwrap());
     assert_eq!(b.changes(&desk.id).unwrap(), a.changes(&desk.id).unwrap());
     assert_eq!(b.workspace_path(&venue.id).unwrap().len(), 2);
-    assert_eq!(b.ai_rules(None).unwrap(), a.ai_rules(None).unwrap());
-    assert_eq!(b.ai_rules(None).unwrap().last(), Some(&global));
+    assert_eq!(b.ai_skills(None).unwrap(), a.ai_skills(None).unwrap());
+    assert_eq!(b.ai_skills(None).unwrap().last(), Some(&global));
     assert_eq!(
-        b.ai_rules(Some(&venue.id)).unwrap(),
-        a.ai_rules(Some(&venue.id)).unwrap()
+        b.ai_skills(Some(&venue.id)).unwrap(),
+        a.ai_skills(Some(&venue.id)).unwrap()
     );
-    assert_eq!(b.ai_rule(&local.id).unwrap().apply, Apply::Auto);
+    assert_eq!(b.ai_skill(&local.id).unwrap().apply, Apply::Auto);
     let repeat = b.repeat(&desk.id).unwrap().unwrap();
     assert_eq!(Some(repeat.clone()), a.repeat(&desk.id).unwrap());
     assert_eq!(repeat.rule.label(), "毎週 日");
@@ -395,6 +395,7 @@ fn archive_layout_is_portable() {
         [
             "data/ai_bots.json",
             "data/ai_rules.json",
+            "data/ai_skills.json",
             "data/artifact_files.json",
             "data/artifact_objects.json",
             "data/artifact_versions.json",

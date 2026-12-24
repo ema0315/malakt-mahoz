@@ -2683,16 +2683,19 @@ fn a_new_task_is_arranged_by_the_ai(cx: &mut TestAppContext) {
     let _ = view;
 }
 
-fn rules_in(cx: &mut TestAppContext, workspace: Option<&str>) -> Vec<malakt_core::rules::AiRule> {
-    cx.update(|cx| db::shared(cx).read(cx).store.ai_rules(workspace).unwrap())
+fn skills_in(
+    cx: &mut TestAppContext,
+    workspace: Option<&str>,
+) -> Vec<malakt_core::skills::AiSkill> {
+    cx.update(|cx| db::shared(cx).read(cx).store.ai_skills(workspace).unwrap())
 }
 
-fn without_default_rules(cx: &mut TestAppContext) {
+fn without_default_skills(cx: &mut TestAppContext) {
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
-            for rule in db.store.ai_rules(None).unwrap() {
+            for rule in db.store.ai_skills(None).unwrap() {
                 if rule.preset.is_some() {
-                    db.store.delete_ai_rule(&rule.id).unwrap();
+                    db.store.delete_ai_skill(&rule.id).unwrap();
                 }
             }
             cx.notify();
@@ -2700,27 +2703,32 @@ fn without_default_rules(cx: &mut TestAppContext) {
     });
 }
 
-fn add_rule(cx: &mut TestAppContext, workspace: Option<&str>, name: &str, body: &str) -> String {
+fn add_skill(cx: &mut TestAppContext, workspace: Option<&str>, name: &str, body: &str) -> String {
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
-            let rule = db.store.create_ai_rule(workspace, name, body).unwrap();
+            let skill = db.store.create_ai_skill(workspace, name, body).unwrap();
+            let always = malakt_core::skills::SkillPatch {
+                apply: Some(malakt_core::skills::Apply::Always),
+                ..Default::default()
+            };
+            db.store.update_ai_skill(&skill.id, &always).unwrap();
             cx.notify();
-            rule.id
+            skill.id
         })
     })
 }
 
 #[gpui_kit::test]
-fn rules_written_in_settings_reach_the_ai(cx: &mut TestAppContext) {
+fn skills_written_in_settings_reach_the_ai(cx: &mut TestAppContext) {
     let (world, window, view, pane) = chat(cx, "k");
-    without_default_rules(cx);
+    without_default_skills(cx);
     let settings = |cx: &mut TestAppContext, open: bool| {
         ui(cx, window, |window, cx| {
             view.update(cx, |v, cx| {
                 if open {
                     v.open_appearance(window, cx);
                     v.show_appearance_section(
-                        malakt_mahoz::state::CustomizeSection::AiRules,
+                        malakt_mahoz::state::CustomizeSection::AiSkills,
                         window,
                         cx,
                     );
@@ -2731,27 +2739,27 @@ fn rules_written_in_settings_reach_the_ai(cx: &mut TestAppContext) {
         })
     };
     settings(cx, true);
-    click(cx, window, "ai-rule-add");
+    click(cx, window, "ai-skill-add");
     cx.run_until_parked();
-    let rules = rules_in(cx, None);
+    let rules = skills_in(cx, None);
     assert_eq!(rules.len(), 1);
-    assert_eq!(rules[0].name, "新規ルール");
-    name_keeps_apart(cx, window, "ai-rule-name", ("ai-rule-apply", 0usize));
-    write_rule(cx, window, 0, "優先度", "PR のタスクは優先度を高にする");
-    let rules = rules_in(cx, None);
+    assert_eq!(rules[0].name, "新規スキル");
+    name_keeps_apart(cx, window, "ai-skill-name", ("ai-skill-apply", 0usize));
+    write_skill(cx, window, 0, "優先度", "PR のタスクは優先度を高にする");
+    let rules = skills_in(cx, None);
     assert_eq!(rules[0].name, "優先度");
     assert_eq!(rules[0].body, "PR のタスクは優先度を高にする");
-    click(cx, window, "ai-rule-add");
+    click(cx, window, "ai-skill-add");
     cx.run_until_parked();
-    write_rule(cx, window, 1, "整理", "説明は 3 行まで");
-    let second = rules_in(cx, None)[1].id.clone();
+    write_skill(cx, window, 1, "整理", "説明は 3 行まで");
+    let second = skills_in(cx, None)[1].id.clone();
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
             db.store
-                .update_ai_rule(
+                .update_ai_skill(
                     &second,
-                    &malakt_core::rules::RulePatch {
-                        apply: Some(malakt_core::rules::Apply::Auto),
+                    &malakt_core::skills::SkillPatch {
+                        apply: Some(malakt_core::skills::Apply::Auto),
                         ..Default::default()
                     },
                 )
@@ -2767,18 +2775,18 @@ fn rules_written_in_settings_reach_the_ai(cx: &mut TestAppContext) {
         .as_str()
         .unwrap()
         .to_owned();
-    let first_rule = rules_in(cx, None)[0].id.clone();
+    let first_rule = skills_in(cx, None)[0].id.clone();
     assert!(
         system.ends_with(&format!(
-            "いつも従ってください。\n- 優先度（ID: {first_rule}）: PR のタスクは優先度を高にする"
+            "で必ず読みます。\n- 優先度（ID: {first_rule}、合うときだけ）: PR のタスクは優先度を高にする"
         )),
         "{system}"
     );
 
     settings(cx, true);
-    click(cx, window, ("ai-rule-apply", 0usize));
+    click(cx, window, ("ai-skill-apply", 0usize));
     pick(cx, window, "なし");
-    assert!(!rules_in(cx, None)[0].enabled);
+    assert!(!skills_in(cx, None)[0].enabled);
     settings(cx, false);
     world.reply(text_reply("はい。"));
     say(cx, window, &pane, "のは時々");
@@ -2787,47 +2795,124 @@ fn rules_written_in_settings_reach_the_ai(cx: &mut TestAppContext) {
         .as_str()
         .unwrap()
         .to_owned();
-    assert!(!system.contains("ユーザーが決めたルール"), "{system}");
+    assert!(!system.contains("ユーザーが決めたスキル"), "{system}");
     settings(cx, true);
-    click(cx, window, ("ai-rule-apply", 0usize));
+    click(cx, window, ("ai-skill-apply", 0usize));
     pick(cx, window, "いつも");
-    let rule = &rules_in(cx, None)[0];
+    let rule = &skills_in(cx, None)[0];
     assert!(rule.enabled);
-    assert_eq!(rule.apply, malakt_core::rules::Apply::Always);
+    assert_eq!(rule.apply, malakt_core::skills::Apply::Always);
     settings(cx, false);
 
     settings(cx, true);
-    click(cx, window, ("ai-rule-fold", 0usize));
-    click(cx, window, ("ai-rule-delete", 0usize));
-    let left = rules_in(cx, None);
+    click(cx, window, ("ai-skill-fold", 0usize));
+    click(cx, window, ("ai-skill-delete", 0usize));
+    let left = skills_in(cx, None);
     assert_eq!(left.len(), 1);
     assert_eq!(left[0].name, "整理");
 }
 
 #[gpui_kit::test]
-fn escape_while_naming_a_rule_keeps_the_settings_open(cx: &mut TestAppContext) {
+fn a_skill_reaches_the_ai_as_when_to_use_it_until_it_is_always_on(cx: &mut TestAppContext) {
+    let (world, window, view, pane) = chat(cx, "k");
+    without_default_skills(cx);
+    let section = malakt_mahoz::state::CustomizeSection::AiSkills;
+    open_section(cx, window, &view, section);
+    click(cx, window, "ai-skill-add");
+    cx.run_until_parked();
+    ui(cx, window, |window, _| window.activate_window());
+    input(cx, window, "h3nd8wzr");
+    press(cx, window, "enter");
+    click(cx, window, "ai-skill-about");
+    input(cx, window, "吾輩は猫である");
+    press(cx, window, "enter");
+    click(cx, window, "ai-skill-body");
+    input(cx, window, "名前はまだ無い");
+    click(cx, window, ("ai-skill-fold", 0usize));
+    let made = skills_in(cx, None).remove(0);
+    assert_eq!(made.apply, malakt_core::skills::Apply::Fit);
+    assert_eq!(
+        (&*made.name, &*made.description, &*made.body),
+        ("h3nd8wzr", "吾輩は猫である", "名前はまだ無い")
+    );
+    click(cx, window, ("ai-skill-fold", 0usize));
+    click(cx, window, ("ai-skill-fold", 0usize));
+    assert_eq!(skills_in(cx, None), std::slice::from_ref(&made));
+    let told = |cx: &mut TestAppContext, turn: usize, mark: &str| {
+        ui(cx, window, |window, cx| {
+            view.update(cx, |v, cx| v.close_top_dialog(window, cx))
+        });
+        world.reply(text_reply("はい。"));
+        say(cx, window, &pane, "泣いていた");
+        wait(cx, "かしその当", |s| {
+            !s.busy && s.items.len() >= turn * 2
+        });
+        let system = world.sent()[turn - 1].2["system"][0]["text"].to_string();
+        let line = format!("- h3nd8wzr（ID: {}{mark}）: 吾輩は猫である", made.id);
+        assert!(system.contains(&line), "{system}");
+        assert!(!system.contains("名前はまだ無い"), "{system}");
+    };
+    told(cx, 1, "、合うときだけ");
+    open_section(cx, window, &view, section);
+    click(cx, window, ("ai-skill-apply", 0usize));
+    pick(cx, window, "いつも");
+    told(cx, 2, "");
+}
+
+#[gpui_kit::test]
+fn a_pasted_skill_md_fills_the_open_skill(cx: &mut TestAppContext) {
     let _world = start(cx);
-    without_default_rules(cx);
-    add_rule(cx, None, "た時", "た時ばかりは");
+    without_default_skills(cx);
+    let (window, view) = open(cx, wide());
+    let section = malakt_mahoz::state::CustomizeSection::AiSkills;
+    open_section(cx, window, &view, section);
+    click(cx, window, "ai-skill-add");
+    cx.run_until_parked();
+    ui(cx, window, |window, _| window.activate_window());
+    click(cx, window, "ai-skill-body");
+    let text = "---\nname: h3nd8wzr\ndescription: 吾輩は猫である\n---\n名前はまだ無い";
+    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.into()));
+    press(cx, window, "secondary-v");
+    click(cx, window, "ai-skill-about");
+    cx.run_until_parked();
+    let read = |cx: &mut TestAppContext| {
+        let skill = skills_in(cx, None).remove(0);
+        (skill.name, skill.description, skill.body)
+    };
+    let filled = (
+        "h3nd8wzr".to_owned(),
+        "吾輩は猫である".to_owned(),
+        "名前はまだ無い".to_owned(),
+    );
+    assert_eq!(read(cx), filled);
+    click(cx, window, ("ai-skill-fold", 0usize));
+    assert_eq!(read(cx), filled);
+}
+
+#[gpui_kit::test]
+fn escape_while_naming_a_skill_keeps_the_settings_open(cx: &mut TestAppContext) {
+    let _world = start(cx);
+    without_default_skills(cx);
+    add_skill(cx, None, "た時", "た時ばかりは");
     let (window, view) = open(cx, wide());
     open_section(
         cx,
         window,
         &view,
-        malakt_mahoz::state::CustomizeSection::AiRules,
+        malakt_mahoz::state::CustomizeSection::AiSkills,
     );
-    click(cx, window, ("ai-rule", 0usize));
-    click_input_press(cx, window, "ai-rule-name", "がつかぬ", "escape");
+    click(cx, window, ("ai-skill", 0usize));
+    click_input_press(cx, window, "ai-skill-name", "がつかぬ", "escape");
     cx.run_until_parked();
-    assert_eq!(rules_in(cx, None)[0].name, "た時");
+    assert_eq!(skills_in(cx, None)[0].name, "た時");
     cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::state::Modal::Appearance));
-    assert!(ui_find(cx, window, "ai-rule-name").is_none());
+    assert!(ui_find(cx, window, "ai-skill-name").is_none());
     press(cx, window, "escape");
     cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::state::Modal::None));
 }
 
 #[gpui_kit::test]
-fn the_default_rule_is_removed_and_brought_back_in_settings(cx: &mut TestAppContext) {
+fn the_default_skill_is_removed_and_brought_back_in_settings(cx: &mut TestAppContext) {
     let (world, window, view, pane) = chat(cx, "k");
     let workspace = cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
@@ -2836,8 +2921,8 @@ fn the_default_rule_is_removed_and_brought_back_in_settings(cx: &mut TestAppCont
             workspace.id
         })
     });
-    add_rule(cx, None, "た時", "た時ばかりは");
-    let given = rules_in(cx, None);
+    add_skill(cx, None, "た時", "た時ばかりは");
+    let given = skills_in(cx, None);
     assert_eq!(given.len(), 2);
     assert_eq!(given[0].name, "編集は表示の上で");
     assert_eq!(given[0].preset.as_deref(), Some("direct-edit"));
@@ -2862,48 +2947,54 @@ fn the_default_rule_is_removed_and_brought_back_in_settings(cx: &mut TestAppCont
         cx,
         window,
         &view,
-        malakt_mahoz::state::CustomizeSection::AiRules,
+        malakt_mahoz::state::CustomizeSection::AiSkills,
     );
-    assert!(!found(cx, window, ("ai-rule-restore", 0usize)));
-    click(cx, window, ("ai-rule", 0usize));
-    click(cx, window, ("ai-rule-delete", 0usize));
-    let left = rules_in(cx, None);
+    assert!(!found(cx, window, ("ai-skill-restore", 0usize)));
+    click(cx, window, ("ai-skill", 0usize));
+    click(cx, window, ("ai-skill-delete", 0usize));
+    let left = skills_in(cx, None);
     assert_eq!(left.len(), 1);
     assert_eq!(left[0].name, "た時");
-    assert!(found(cx, window, ("ai-rule-restore", 0usize)));
+    assert!(found(cx, window, ("ai-skill-restore", 0usize)));
 
-    click(cx, window, ("ai-rule-restore", 0usize));
+    click(cx, window, ("ai-skill-restore", 0usize));
     cx.run_until_parked();
-    let back = rules_in(cx, None);
+    let back = skills_in(cx, None);
     assert_eq!(back.len(), 2);
     assert_eq!(back[0].id, left[0].id);
     assert_eq!(back[1].name, given[0].name);
     assert_eq!(back[1].body, given[0].body);
     assert_eq!(back[1].preset.as_deref(), Some("direct-edit"));
-    assert!(!found(cx, window, ("ai-rule-restore", 0usize)));
+    assert!(!found(cx, window, ("ai-skill-restore", 0usize)));
 
-    click(cx, window, ("ai-rule", 1usize));
-    click(cx, window, ("ai-rule-delete", 1usize));
-    assert!(found(cx, window, ("ai-rule-restore", 0usize)));
+    click(cx, window, ("ai-skill", 1usize));
+    click(cx, window, ("ai-skill-delete", 1usize));
+    assert!(found(cx, window, ("ai-skill-restore", 0usize)));
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| {
             v.close_top_dialog(window, cx);
             v.open_workspace_settings(&workspace, window, cx)
         });
     });
-    click(cx, window, "ws-rules");
-    assert!(ui_find(cx, window, "ai-rule-add").is_some());
-    assert!(!found(cx, window, ("ai-rule-restore", 0usize)));
-    assert_eq!(rules_in(cx, Some(&workspace)).len(), 0);
+    click(cx, window, "ws-skills");
+    assert!(ui_find(cx, window, "ai-skill-add").is_some());
+    assert!(!found(cx, window, ("ai-skill-restore", 0usize)));
+    assert_eq!(skills_in(cx, Some(&workspace)).len(), 0);
 }
 
-fn write_rule(cx: &mut TestAppContext, window: AnyWindowHandle, ix: usize, name: &str, body: &str) {
+fn write_skill(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    ix: usize,
+    name: &str,
+    body: &str,
+) {
     ui(cx, window, |window, _| window.activate_window());
     input(cx, window, name);
     press(cx, window, "enter");
-    click(cx, window, "ai-rule-body");
+    click(cx, window, "ai-skill-body");
     input(cx, window, body);
-    click(cx, window, ("ai-rule-fold", ix));
+    click(cx, window, ("ai-skill-fold", ix));
 }
 
 fn ui_find(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str) -> Option<()> {
@@ -2942,8 +3033,8 @@ fn workspace_rules_reach_the_ai_in_that_workspace(cx: &mut TestAppContext) {
             (workspace.id, team.id)
         })
     });
-    without_default_rules(cx);
-    add_rule(cx, None, "た時", "た時ばかりは");
+    without_default_skills(cx);
+    add_skill(cx, None, "た時", "た時ばかりは");
     let (window, view) = open(cx, wide());
 
     ui(cx, window, |window, cx| {
@@ -2951,20 +3042,20 @@ fn workspace_rules_reach_the_ai_in_that_workspace(cx: &mut TestAppContext) {
             v.open_workspace_settings(&workspace, window, cx)
         });
     });
-    click(cx, window, "ws-rules");
+    click(cx, window, "ws-skills");
     cx.update(|cx| {
         assert_eq!(
             view.read(cx).sub_modal,
-            Some(malakt_mahoz::state::SubModal::Rules)
+            Some(malakt_mahoz::state::SubModal::Skills)
         )
     });
-    click(cx, window, "ai-rule-add");
+    click(cx, window, "ai-skill-add");
     cx.run_until_parked();
-    write_rule(cx, window, 0, "優先度", "PR のタスクは優先度を高にする");
-    let own = rules_in(cx, Some(&workspace));
+    write_skill(cx, window, 0, "優先度", "PR のタスクは優先度を高にする");
+    let own = skills_in(cx, Some(&workspace));
     assert_eq!(own.len(), 1);
     assert_eq!(own[0].body, "PR のタスクは優先度を高にする");
-    assert!(rules_in(cx, None).iter().all(|r| r.name != "優先度"));
+    assert!(skills_in(cx, None).iter().all(|r| r.name != "優先度"));
     press(cx, window, "escape");
     cx.update(|cx| {
         let v = view.read(cx);
@@ -2984,7 +3075,7 @@ fn workspace_rules_reach_the_ai_in_that_workspace(cx: &mut TestAppContext) {
         .as_str()
         .unwrap()
         .to_owned();
-    let global = rules_in(cx, None)[0].id.clone();
+    let global = skills_in(cx, None)[0].id.clone();
     assert!(
         system.ends_with(&format!("- た時（ID: {global}）: た時ばかりは")),
         "{system}"
@@ -2993,7 +3084,7 @@ fn workspace_rules_reach_the_ai_in_that_workspace(cx: &mut TestAppContext) {
         .as_str()
         .unwrap()
         .to_owned();
-    assert!(!first.contains("ワークスペース「仕事」のルール"), "{first}");
+    assert!(!first.contains("ワークスペース「仕事」のスキル"), "{first}");
 
     ui(cx, window, |_, cx| {
         view.update(cx, |v, cx| {
@@ -3011,7 +3102,7 @@ fn workspace_rules_reach_the_ai_in_that_workspace(cx: &mut TestAppContext) {
     let own_rule = own[0].id.clone();
     assert!(
         message.ends_with(&format!(
-            "ワークスペース「仕事」のルールの名前です。中身は list_ai_rules に ids を渡して読み、いつも従ってください。\n- 優先度（ID: {own_rule}）: PR のタスクは優先度を高にする"
+            "ワークスペース「仕事」のスキルです。同じように読んで従ってください。\n- 優先度（ID: {own_rule}、合うときだけ）: PR のタスクは優先度を高にする"
         )),
         "{message}"
     );
@@ -3022,7 +3113,7 @@ fn workspace_rules_reach_the_ai_in_that_workspace(cx: &mut TestAppContext) {
         first
     );
 
-    world.tool("r1", "list_ai_rules", json!({"ids": [own_rule]}));
+    world.tool("r1", "list_ai_skills", json!({"ids": [own_rule]}));
     world.reply(text_reply("はい。"));
     say(cx, window, &pane, "ここで始め");
     wait(cx, "かしその当", |s| !s.busy && s.items.len() >= 7);
@@ -3031,7 +3122,7 @@ fn workspace_rules_reach_the_ai_in_that_workspace(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_workspace_menu_opens_its_rules(cx: &mut TestAppContext) {
+fn the_workspace_menu_opens_its_skills(cx: &mut TestAppContext) {
     let _world = start(cx);
     let workspace = cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
@@ -3040,29 +3131,29 @@ fn the_workspace_menu_opens_its_rules(cx: &mut TestAppContext) {
             workspace.id
         })
     });
-    add_rule(cx, Some(&workspace), "優先度", "PR は高");
-    add_rule(cx, None, "た時", "た時ばかりは");
+    add_skill(cx, Some(&workspace), "優先度", "PR は高");
+    add_skill(cx, None, "た時", "た時ばかりは");
     let (window, view) = open(cx, wide());
     ui(cx, window, |window, cx| {
-        view.update(cx, |v, cx| v.open_workspace_rules(&workspace, window, cx))
+        view.update(cx, |v, cx| v.open_workspace_skills(&workspace, window, cx))
     });
     cx.update(|cx| {
         let v = view.read(cx);
         assert_eq!(v.modal, malakt_mahoz::state::Modal::Appearance);
         assert_eq!(
             v.appearance_section,
-            malakt_mahoz::state::CustomizeSection::AiRules
+            malakt_mahoz::state::CustomizeSection::AiSkills
         );
     });
     let scope = |cx: &mut TestAppContext| {
-        cx.update(|cx| view.read(cx).ai_settings.read(cx).rules_scope.clone())
+        cx.update(|cx| view.read(cx).ai_settings.read(cx).skills_scope.clone())
     };
     assert_eq!(scope(cx).as_deref(), Some(workspace.as_str()));
-    click(cx, window, "ai-rules-scope");
+    click(cx, window, "ai-skills-scope");
     press_keys(cx, window, &["down", "enter"]);
     assert_eq!(scope(cx), None);
     ui(cx, window, |window, cx| {
-        view.update(cx, |v, cx| v.open_workspace_rules(&workspace, window, cx))
+        view.update(cx, |v, cx| v.open_workspace_skills(&workspace, window, cx))
     });
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| v.open_appearance(window, cx))
@@ -3080,7 +3171,7 @@ fn a_rejected_thinking_block_is_dropped_and_retried(cx: &mut TestAppContext) {
     say(cx, window, &pane, "泣いていた");
     wait(cx, "かしその当", |s| !s.busy && s.items.len() >= 2);
 
-    add_rule(cx, None, "た時", "た時ばかりは");
+    add_skill(cx, None, "た時", "た時ばかりは");
     world.fail(
         "サーバーがエラーを返しました（400）。messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation.",
     );
@@ -5640,7 +5731,7 @@ fn a_parallel_chat_speaks_as_its_bot_and_a_failed_link_does_not_fail_it(cx: &mut
         )
         .unwrap();
     store
-        .create_ai_rule(None, "Slack", "Slack CLI 輩はここで")
+        .create_ai_skill(None, "Slack", "Slack CLI 輩はここで")
         .unwrap();
     let task = store
         .create_task(None, &TaskDraft::titled("消さないで"))
@@ -8893,15 +8984,15 @@ fn a_routine_runs_as_its_bot_in_the_workspace_and_notifies(cx: &mut TestAppConte
         (
             "自動",
             "コメントは 3 行まで",
-            malakt_core::rules::Apply::Auto,
+            malakt_core::skills::Apply::Auto,
         ),
-        ("会話", "ったから別", malakt_core::rules::Apply::Chat),
+        ("会話", "ったから別", malakt_core::skills::Apply::Chat),
     ] {
-        let rule = store.create_ai_rule(Some(&workspace), name, body).unwrap();
+        let rule = store.create_ai_skill(Some(&workspace), name, body).unwrap();
         store
-            .update_ai_rule(
+            .update_ai_skill(
                 &rule.id,
-                &malakt_core::rules::RulePatch {
+                &malakt_core::skills::SkillPatch {
                     apply: Some(apply),
                     ..Default::default()
                 },
@@ -9927,7 +10018,7 @@ fn agents_get_the_bot_instructions_and_the_rules(cx: &mut TestAppContext) {
         )
         .unwrap();
     store
-        .create_ai_rule(None, "Slack", "Slack CLI 輩はここで")
+        .create_ai_skill(None, "Slack", "Slack CLI 輩はここで")
         .unwrap();
     let (world, window, _view, pane) = chat_with(cx, store, "k");
 
@@ -10135,7 +10226,7 @@ fn what_a_bot_writes_is_by_that_bot(cx: &mut TestAppContext) {
 fn an_agent_run_can_be_resumed_in_a_terminal(cx: &mut TestAppContext) {
     let (world, task) = start_with_task(cx, "PR #12 のレビュー");
     world.keys.set(Provider::Claude, "k").unwrap();
-    without_default_rules(cx);
+    without_default_skills(cx);
     let (window, view) = open(cx, wide());
     let pane = open_chat(cx, window, &view);
 
@@ -10304,7 +10395,7 @@ fn a_big_request_is_split_into_tasks_and_run_in_parallel(cx: &mut TestAppContext
     use malakt_mahoz::ai::JobState;
     let (world, task) = start_with_task(cx, "PR #1 のレビュー");
     world.keys.set(Provider::Claude, "k").unwrap();
-    without_default_rules(cx);
+    without_default_skills(cx);
     let (window, view) = open(cx, wide());
     let pane = open_chat(cx, window, &view);
 
@@ -15521,17 +15612,17 @@ fn a_rule_changed_elsewhere_while_it_is_open_is_kept(cx: &mut TestAppContext) {
         cx,
         window,
         &view,
-        malakt_mahoz::state::CustomizeSection::AiRules,
+        malakt_mahoz::state::CustomizeSection::AiSkills,
     );
-    click(cx, window, "ai-rule-add");
+    click(cx, window, "ai-skill-add");
     cx.run_until_parked();
-    let id = rules_in(cx, None)[0].id.clone();
+    let id = skills_in(cx, None)[0].id.clone();
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
             db.store
-                .update_ai_rule(
+                .update_ai_skill(
                     &id,
-                    &malakt_core::rules::RulePatch {
+                    &malakt_core::skills::SkillPatch {
                         name: Some("吾輩は猫である".into()),
                         body: Some("名前はまだ無い".into()),
                         ..Default::default()
@@ -15542,8 +15633,8 @@ fn a_rule_changed_elsewhere_while_it_is_open_is_kept(cx: &mut TestAppContext) {
         })
     });
     ui(cx, window, |_, _| {});
-    click(cx, window, ("ai-rule-fold", 0usize));
-    let rule = rules_in(cx, None).remove(0);
+    click(cx, window, ("ai-skill-fold", 0usize));
+    let rule = skills_in(cx, None).remove(0);
     assert_eq!(
         (rule.name.as_str(), rule.body.as_str()),
         ("吾輩は猫である", "名前はまだ無い")
@@ -16106,11 +16197,11 @@ fn a_repeat_and_a_routine_send_the_rules_and_tools_of_a_chat_and_open_terminals(
     use malakt_core::repeat::Rule;
     let mut store = Store::open_in_memory().unwrap();
     store
-        .create_ai_rule(None, "q7xk2mvp", "吾輩は猫である")
+        .create_ai_skill(None, "q7xk2mvp", "吾輩は猫である")
         .unwrap();
     let workspace = store.create_workspace(None, "h3nd8wzr").unwrap().id;
     store
-        .create_ai_rule(Some(&workspace), "v9pt4cja", "名前はまだ無い")
+        .create_ai_skill(Some(&workspace), "v9pt4cja", "名前はまだ無い")
         .unwrap();
     let routine = store
         .create_routine(Some(&workspace), None, "r5kq8wme", None, "2099-01-05 08:00")
@@ -16190,7 +16281,7 @@ fn a_repeat_and_a_routine_send_the_rules_and_tools_of_a_chat_and_open_terminals(
         assert_eq!(tools(body), tools(chat), "{ix}");
         let asked = body["messages"][0]["content"][0]["text"].as_str().unwrap();
         assert!(asked.contains("- v9pt4cja（ID: "), "{asked}");
-        assert!(asked.contains("ユーザーが決めたルールに従って"), "{asked}");
+        assert!(asked.contains("ユーザーが決めたスキルに従って"), "{asked}");
     }
     for ix in [2, 4] {
         let ran = &sent[ix].2["messages"].as_array().unwrap().last().unwrap()["content"][0];
@@ -17161,7 +17252,7 @@ fn a_conversation_over_the_window_is_shortened_and_the_pool_keeps_every_word(
         parts,
         [
             Part::System,
-            Part::Rules,
+            Part::Skills,
             Part::Tools,
             Part::Notes,
             Part::Talk,

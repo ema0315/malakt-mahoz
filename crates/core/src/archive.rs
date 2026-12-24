@@ -11,6 +11,7 @@ use crate::{Error, Result, Store};
 
 pub const FORMAT: &str = "malakt-mahoz";
 pub const FORMAT_VERSION: u32 = 1;
+const EARLIER_SKILLS: &str = "data/ai_rules.json";
 
 const MAX_ENTRY_BYTES: u64 = 256 * 1024 * 1024;
 
@@ -45,7 +46,7 @@ pub struct Data {
     pub attachments: Vec<Attachment>,
     pub task_defaults: Vec<TaskDefaults>,
     pub task_alerts: Vec<crate::alert::TaskAlerts>,
-    pub ai_rules: Vec<crate::rules::AiRule>,
+    pub ai_skills: Vec<crate::skills::AiSkill>,
     pub ai_bots: Vec<crate::bots::AiBot>,
     pub repeats: Vec<crate::repeat::Repeat>,
     pub schedules: Vec<crate::schedule::Schedule>,
@@ -145,13 +146,13 @@ impl Data {
                 return bad("タスク");
             }
         }
-        if let Some(r) = self.ai_rules.iter().find(|r| {
+        if let Some(r) = self.ai_skills.iter().find(|r| {
             r.workspace_id
                 .as_ref()
                 .is_some_and(|w| !self.workspaces.iter().any(|x| &x.id == w))
         }) {
             return Err(Error::Invalid(format!(
-                "AI のルール「{}」のワークスペースがありません",
+                "スキル「{}」のワークスペースがありません",
                 r.name
             )));
         }
@@ -341,7 +342,9 @@ pub fn export<W: Write + Seek>(store: &Store, out: W) -> Result<Manifest> {
         "data/attachments.json",
         serde_json::to_vec(&data.attachments)?,
     )?;
-    put("data/ai_rules.json", serde_json::to_vec(&data.ai_rules)?)?;
+    put("data/ai_skills.json", serde_json::to_vec(&data.ai_skills)?)?;
+    let as_rules: Vec<_> = data.ai_skills.iter().map(crate::skills::as_rule).collect();
+    put(EARLIER_SKILLS, serde_json::to_vec(&as_rules)?)?;
     put("data/ai_bots.json", serde_json::to_vec(&data.ai_bots)?)?;
     put("data/repeats.json", serde_json::to_vec(&data.repeats)?)?;
     put("data/schedules.json", serde_json::to_vec(&data.schedules)?)?;
@@ -464,10 +467,17 @@ fn read_zip<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<(Manifest, Data)>
         .iter()
         .map(crate::alert::clean_task)
         .collect::<Result<_>>()?;
-    let ai_rules: Vec<crate::rules::AiRule> = read_optional(zip, "data/ai_rules.json")?;
-    let ai_rules = ai_rules
+    let ai_skills: Vec<crate::skills::AiSkill> = read_optional(
+        zip,
+        if zip.index_for_name("data/ai_skills.json").is_some() {
+            "data/ai_skills.json"
+        } else {
+            EARLIER_SKILLS
+        },
+    )?;
+    let ai_skills = ai_skills
         .iter()
-        .map(crate::rules::clean)
+        .map(crate::skills::clean)
         .collect::<Result<_>>()?;
     let ai_bots: Vec<crate::bots::AiBot> = read_optional(zip, "data/ai_bots.json")?;
     let ai_bots: Vec<crate::bots::AiBot> = ai_bots
@@ -570,7 +580,7 @@ fn read_zip<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<(Manifest, Data)>
         attachments,
         task_defaults,
         task_alerts,
-        ai_rules,
+        ai_skills,
         ai_bots,
         repeats,
         schedules,
@@ -660,7 +670,7 @@ mod tests {
         let t = s
             .create_task(Some(&ws.id), &TaskDraft::titled("タスク"))
             .unwrap();
-        s.create_ai_rule(Some(&ws.id), "ぷう", "本文").unwrap();
+        s.create_ai_skill(Some(&ws.id), "ぷう", "本文").unwrap();
         s.set_repeat(
             &t.id,
             Some(&crate::repeat::Rule::weekly("2026-11-30")),
@@ -682,7 +692,7 @@ mod tests {
         .unwrap();
         let data = s.dump().unwrap();
         assert!(data.validate().is_ok());
-        assert_eq!(data.ai_rules.len(), 1 + crate::rules::PRESETS.len());
+        assert_eq!(data.ai_skills.len(), 1 + crate::skills::PRESETS.len());
         assert_eq!(data.repeats.len(), 1);
         assert_eq!(data.schedules.len(), 1);
         assert_eq!(data.schedule_files.len(), 1);
@@ -765,8 +775,10 @@ mod tests {
 
     #[test]
     fn ほかのデータが指す先がなければ断る() {
-        assert!(rejects(|d| d.ai_rules[0].workspace_id = Some("に載".into())));
-        assert!(!rejects(|d| d.ai_rules[0].workspace_id = None));
+        assert!(rejects(
+            |d| d.ai_skills[0].workspace_id = Some("に載".into())
+        ));
+        assert!(!rejects(|d| d.ai_skills[0].workspace_id = None));
         assert!(rejects(|d| d.repeats[0].task_id = "に載".into()));
         assert!(rejects(
             |d| d.schedules[0].workspace_id = Some("に載".into())

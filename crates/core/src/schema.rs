@@ -612,14 +612,14 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         "ALTER TABLE ai_rules ADD COLUMN preset TEXT;
     INSERT INTO ai_rules(id, workspace_id, name, body, position, created_at, updated_at, preset)
         SELECT lower(hex(randomblob(13))), NULL, '",
-        crate::rules::direct_edit!(name),
+        crate::skills::direct_edit!(name),
         "', '",
-        crate::rules::direct_edit!(body),
+        crate::skills::direct_edit!(body),
         "',
                (SELECT COALESCE(MAX(position) + 1, 0) FROM ai_rules WHERE workspace_id IS NULL),
                CAST(strftime('%s', 'now') AS INTEGER) * 1000,
                CAST(strftime('%s', 'now') AS INTEGER) * 1000, '",
-        crate::rules::direct_edit!(key),
+        crate::skills::direct_edit!(key),
         "'
         WHERE (SELECT COUNT(*) FROM ai_rules WHERE workspace_id IS NULL) < 50;
     "
@@ -680,6 +680,12 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     ALTER TABLE phones ADD COLUMN can_edit INTEGER NOT NULL DEFAULT 1;
     ALTER TABLE phones DROP COLUMN while_locked;
     "#,
+    r#"
+    ALTER TABLE ai_rules RENAME TO ai_skills;
+    ALTER TABLE ai_skills ADD COLUMN description TEXT NOT NULL DEFAULT '';
+    DROP INDEX ai_rules_workspace;
+    CREATE INDEX ai_skills_workspace ON ai_skills(workspace_id, position);
+    "#,
 ];
 
 pub(crate) fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
@@ -726,7 +732,7 @@ mod tests {
     }
 
     #[test]
-    fn the_default_rule_joins_the_rules_already_there_and_changes_none_of_them() {
+    fn the_rules_before_skills_all_become_skills_unchanged_beside_the_default_one() {
         let mut conn = Connection::open_in_memory().unwrap();
         let before = super::MIGRATIONS
             .iter()
@@ -759,7 +765,7 @@ mod tests {
         let rules: Vec<Row> = conn
             .prepare(
                 "SELECT id, workspace_id, name, body, enabled, apply, position, preset \
-                 FROM ai_rules ORDER BY workspace_id, position",
+                 FROM ai_skills ORDER BY workspace_id, position",
             )
             .unwrap()
             .query_map([], |r| {
@@ -790,7 +796,7 @@ mod tests {
                     None,
                 )
             };
-        let preset = crate::rules::PRESETS[0];
+        let preset = crate::skills::PRESETS[0];
         assert_eq!(rules.len(), 4);
         assert_eq!(
             rules[0],
@@ -818,7 +824,9 @@ mod tests {
         );
         assert_eq!(added.7.as_deref(), Some(preset.key));
         let stamps: Vec<(i64, i64)> = conn
-            .prepare("SELECT created_at, updated_at FROM ai_rules WHERE preset IS NULL ORDER BY id")
+            .prepare(
+                "SELECT created_at, updated_at FROM ai_skills WHERE preset IS NULL ORDER BY id",
+            )
             .unwrap()
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
             .unwrap()
@@ -935,7 +943,7 @@ mod tests {
         super::migrate(&mut conn).unwrap();
         let rules: Vec<(Option<String>, String, String, i64, String)> = conn
             .prepare(
-                "SELECT workspace_id, name, body, enabled, apply FROM ai_rules \
+                "SELECT workspace_id, name, body, enabled, apply FROM ai_skills \
                  ORDER BY workspace_id, position",
             )
             .unwrap()
@@ -957,8 +965,8 @@ mod tests {
                 ),
                 (
                     None,
-                    crate::rules::PRESETS[0].name.into(),
-                    crate::rules::PRESETS[0].body.into(),
+                    crate::skills::PRESETS[0].name.into(),
+                    crate::skills::PRESETS[0].body.into(),
                     1,
                     "always".into()
                 ),

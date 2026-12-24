@@ -427,26 +427,26 @@ fn ai_changes_are_undone_one_call_at_a_time(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_ai_writes_its_own_rules(cx: &mut TestAppContext) {
+fn the_ai_writes_its_own_skills(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let ws = store.create_workspace(None, "仕事").unwrap();
     let world = start(cx, store);
     let (window, view) = open(cx);
     let pane = open_chat(cx, window, &view);
-    let rules = |cx: &mut TestAppContext, ws: Option<&str>| {
+    let skills = |cx: &mut TestAppContext, ws: Option<&str>| {
         cx.update(|cx| {
             malakt_mahoz::db::shared(cx)
                 .read(cx)
                 .store
-                .ai_rules(ws)
+                .ai_skills(ws)
                 .unwrap()
         })
     };
 
     world.call(
-        "create_ai_rule",
+        "create_ai_skill",
         json!({"workspace_id": ws.id, "name": "優先度", "body": "PR のタスクは優先度を高にする"}),
-        "ルールにしました。",
+        "スキルにしました。",
     );
     say(
         cx,
@@ -454,31 +454,31 @@ fn the_ai_writes_its_own_rules(cx: &mut TestAppContext) {
         &pane,
         "仕事では、これからは PR のタスクを優先度高にして",
     );
-    let made = rules(cx, Some(&ws.id));
+    let made = skills(cx, Some(&ws.id));
     assert_eq!(made.len(), 1);
     assert_eq!(made[0].body, "PR のタスクは優先度を高にする");
     cx.update(|cx| {
         view.update(cx, |v, cx| {
             v.ai_settings
-                .update(cx, |s, cx| s.show_rules(Some(ws.id.clone()), cx))
+                .update(cx, |s, cx| s.show_skills(Some(ws.id.clone()), cx))
         })
     });
 
     world.call(
-        "update_ai_rule",
+        "update_ai_skill",
         json!({"id": made[0].id, "enabled": false}),
         "ニャー泣い。",
     );
     say(cx, window, &pane, "いる吾輩はここで始");
-    assert!(!rules(cx, Some(&ws.id))[0].enabled);
+    assert!(!skills(cx, Some(&ws.id))[0].enabled);
 
     world.call("undo", json!({}), "獰悪な種族。");
     say(cx, window, &pane, "と見当がつかぬ");
-    assert!(rules(cx, Some(&ws.id))[0].enabled);
+    assert!(skills(cx, Some(&ws.id))[0].enabled);
 
-    world.call("delete_ai_rule", json!({"id": made[0].id}), "ある名前は。");
+    world.call("delete_ai_skill", json!({"id": made[0].id}), "ある名前は。");
     say(cx, window, &pane, "を見た");
-    assert!(rules(cx, Some(&ws.id)).is_empty());
+    assert!(skills(cx, Some(&ws.id)).is_empty());
 }
 
 #[gpui_kit::test]
