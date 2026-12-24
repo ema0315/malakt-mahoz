@@ -240,7 +240,7 @@ private fun Mind(m: Mobile, talk: Talk, kept: String) {
     val seat = Seat(m, talk, kept, m.mindKey(talk.bot))
     val served = seat.served()
     val list = m.listed(served.own)
-    val rows = m.depths(served)
+    val tuned = m.tuned(served)
     val agentic = served.own.agent
     LaunchedEffect(served.id) { if (!m.mirrored) m.listModels(served.own.copy(model = served.model)) }
     KnowMind(m, m.mindKey(talk.bot))
@@ -262,9 +262,7 @@ private fun Mind(m: Mobile, talk: Talk, kept: String) {
                     }
                 }
             }
-            if (rows.isNotEmpty()) Plain(rows.firstOrNull { it.first == served.effort }?.second ?: "標準", tag = "bot-effort", tip = "考える深さ", more = true) { at ->
-                m.layers.menu(at, rows.map { (id, label) -> Choice(label, checked = id == served.effort) { seat.effort(id) } })
-            }
+            if (tuned != null) Plain(tuned, tag = "bot-effort", tip = m.tunedTip(served), more = true) { at -> m.layers.menu(at, m.tuning(seat.served(), seat)) }
             if (agentic || m.mirrored) Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.S, tip = "モデル一覧を更新", tag = "bot-models", enabled = m.lists(served.own), busy = list?.busy == true) { m.listModels(served.own.copy(model = served.model), true) }
         }
         if ((agentic || m.mirrored) && !list?.fault.isNullOrEmpty()) Txt(list!!.fault, size = Size.XS, color = C.danger)

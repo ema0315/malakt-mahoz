@@ -3,8 +3,10 @@ use crate::pc::{self, Caller, Pc};
 use anyhow::{bail, ensure, Context};
 use malakt_ai::script::{Script, ASSISTANT, USER};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+const PARAMS: &str = "ai.cursor_params";
 pub(super) const PC: &str = "acp://pc";
 pub(super) const NEEDS_PC: &str = "設定の「シェル」で PC を選んでください";
 
@@ -58,6 +60,12 @@ impl Place {
         })
     }
 
+    fn settings(&self, v: &Values, model: &str) -> Result<Kept> {
+        let provider = v.get("provider").map(String::as_str).unwrap_or_default();
+        let kept = kept(&Store::open(&self.profile)?)?;
+        Ok(chosen_of(&kept, provider, model))
+    }
+
     pub fn of(s: &Store, v: &Values) -> Result<Option<Self>> {
         is_agent(v).then(|| Self::find(s, v)).transpose()
     }
@@ -102,7 +110,62 @@ impl Place {
 pub(in crate::native) fn models(s: &Store, v: &Values) -> Result<Value> {
     let model = v.get("model").map(String::as_str).unwrap_or_default();
     let fresh = v.get("fresh").is_some_and(|fresh| fresh == "true");
-    Place::find(s, v)?.ask(v, model, json!({"fresh": fresh}), &|| true, &|_| {})
+    let mut said = Place::find(s, v)?.ask(v, model, json!({"fresh": fresh}), &|| true, &|_| {})?;
+    let provider = v.get("provider").map(String::as_str).unwrap_or_default();
+    let kept = kept(s)?;
+    turned(&mut said["controls"], &chosen_of(&kept, provider, ""));
+    for row in said["models"].as_array_mut().into_iter().flatten() {
+        let model = row["id"].as_str().unwrap_or_default().to_owned();
+        turned(&mut row["controls"], &chosen_of(&kept, provider, &model));
+    }
+    Ok(said)
+}
+
+type Kept = BTreeMap<String, String>;
+
+fn kept(s: &Store) -> Result<Kept> {
+    let saved = s.setting(PARAMS)?;
+    Ok(saved.map_or(Ok(Kept::new()), |saved| serde_json::from_str(&saved))?)
+}
+
+fn param_key(provider: &str, model: &str) -> String {
+    let model = Some(model.trim()).filter(|model| *model != "default");
+    format!("{provider}:{}", model.unwrap_or_default())
+}
+
+fn chosen_of(kept: &Kept, provider: &str, model: &str) -> Kept {
+    kept.get(&param_key(provider, model))
+        .and_then(|saved| serde_json::from_str(saved).ok())
+        .unwrap_or_default()
+}
+
+fn turned(controls: &mut Value, chosen: &Kept) {
+    for control in controls.as_array_mut().into_iter().flatten() {
+        let picked = control["id"].as_str().and_then(|id| chosen.get(id));
+        let choices = control["choices"].as_array();
+        let offered = |value: &&String| {
+            choices.is_some_and(|all| all.iter().any(|choice| choice["id"] == value.as_str()))
+        };
+        if let Some(value) = picked.filter(offered).cloned() {
+            control["value"] = json!(value);
+        }
+    }
+}
+
+pub(in crate::native) fn choose(
+    s: &mut Store,
+    provider: &str,
+    model: &str,
+    id: &str,
+    value: &str,
+) -> Result<()> {
+    let mut kept = kept(s)?;
+    let mut chosen = chosen_of(&kept, provider, model);
+    chosen.insert(id.to_owned(), value.to_owned());
+    let key = param_key(provider, model);
+    kept.insert(key, serde_json::to_string(&chosen)?);
+    s.set_setting(PARAMS, Some(&serde_json::to_string(&kept)?))?;
+    Ok(())
 }
 
 fn script(messages: &[Value]) -> String {
@@ -138,7 +201,8 @@ pub(super) fn reply(
     let model = payload["model"]
         .as_str()
         .context("モデルを選択してください")?;
-    let more = json!({"prompt": prompt, "effort": payload["reasoning_effort"], "files": files});
+    let more = json!({"prompt": prompt, "effort": payload["reasoning_effort"], "files": files,
+        "settings": place.map(|place| place.settings(v, model)).transpose()?});
     let talking = turn.map(work::Talking::begin);
     let going = || turn.is_none_or(Turn::going);
     let says = |text: &str| {
@@ -241,6 +305,20 @@ mod tests {
         assert!(prompt.as_str().unwrap().ends_with(
             "## アシスタント\n名前はまだ無い。\n\n## ユーザー\n吾輩は猫である。\n\n## アシスタント\n"
         ));
+    }
+
+    #[test]
+    fn a_setting_of_a_model_is_kept_and_told_to_the_agent_with_the_message() {
+        let mut room = room();
+        room.v.insert("model".into(), "y9fz3wqd".into());
+        choose(&mut room.s, "claude-code", "y9fz3wqd", "fast", "on").unwrap();
+        let listed = models(&room.s, &room.v).unwrap();
+        assert_eq!(listed["models"][0]["controls"][0]["value"], "on");
+        assert_eq!(listed["models"][0]["controls"][0]["usual"], "off");
+        let chat = open(&room.s, &room.bot, None, None, None).unwrap();
+        let web = ureq::Agent::new_with_defaults();
+        say(&mut room.s, chat, room.v.clone(), &web).unwrap();
+        assert_eq!(room.far.ran()[1]["settings"], json!({"fast": "on"}));
     }
 
     #[test]

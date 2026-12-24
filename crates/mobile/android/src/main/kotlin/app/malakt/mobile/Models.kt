@@ -21,6 +21,7 @@ class Served(val row: JSONObject, val own: Connection, val ready: Boolean, val m
 class Listed {
     var rows by mutableStateOf(emptyList<JSONObject>())
     var efforts by mutableStateOf(emptyMap<String, List<String>>())
+    var knobs by mutableStateOf(emptyMap<String, List<JSONObject>>())
     val asked = mutableSetOf<String>()
     var next: Connection? = null
     var busy by mutableStateOf(false)
@@ -100,6 +101,56 @@ fun Mobile.levels(row: JSONObject, own: Connection, model: String): List<Pair<St
 
 fun Mobile.depths(served: Served) = told(served.own) ?: levels(served.row, served.own, served.model) ?: efforts
 
+fun Mobile.knobs(served: Served): List<JSONObject> = mind(served.own)?.said?.rows("controls") ?: listed(served.own)?.knobs?.get(served.model).orEmpty()
+
+private fun nameOf(knob: JSONObject, value: String) = knob.rows("choices").firstOrNull { it.text("id") == value }
+
+fun Mobile.tuned(served: Served): String? {
+    val (depths, knobs) = depths(served) to knobs(served)
+    if (depths.isEmpty() && knobs.isEmpty()) return null
+    val depth = if (depths.isEmpty()) "" else depths.firstOrNull { it.first == served.effort }?.second ?: "標準"
+    val turned = knobs.map { knob ->
+        val chosen = nameOf(knob, knob.text("value"))
+        val told = if (knob.optBoolean("switch")) chosen?.optBoolean("on") == true else knob.isNull("usual") || knob.text("usual") != knob.text("value")
+        if (told) chosen?.text("name").orEmpty() else ""
+    }
+    return (listOf(depth) + turned).filter { it.isNotEmpty() }.joinToString(" · ").ifEmpty { "標準" }
+}
+
+fun Mobile.tunedTip(served: Served) = if (knobs(served).isEmpty()) "考える深さ" else "モデルの設定"
+
+fun Mobile.tuning(served: Served, seat: Seat): List<Choice> {
+    val (depths, knobs) = depths(served) to knobs(served)
+    val (switches, menus) = knobs.partition { it.optBoolean("switch") }
+    return buildList {
+        if (depths.isNotEmpty() && knobs.isNotEmpty()) add(Choice("考える深さ", kind = "heading"))
+        for ((id, label) in depths) add(Choice(label, checked = id == served.effort) { seat.effort(id) })
+        for (knob in menus) {
+            if (isNotEmpty()) add(Choice(kind = "line"))
+            add(Choice(knob.text("name"), kind = "heading"))
+            for (choice in knob.rows("choices")) {
+                val id = choice.text("id")
+                add(Choice(choice.text("name"), checked = id == knob.text("value")) { seat.param(knob.text("id"), id) })
+            }
+        }
+        if (switches.isNotEmpty() && isNotEmpty()) add(Choice(kind = "line"))
+        for (knob in switches) {
+            val now = knob.text("value")
+            val other = knob.rows("choices").firstOrNull { it.text("id") != now } ?: continue
+            add(Choice(knob.text("name"), checked = nameOf(knob, now)?.optBoolean("on") == true) { seat.param(knob.text("id"), other.text("id")) })
+        }
+    }
+}
+
+fun Mobile.tune(served: Served, id: String, value: String) {
+    val list = listed(served.own) ?: return
+    val rows = list.knobs[served.model] ?: return
+    run {
+        send(native("model_param", "provider" to served.id, "model" to served.model, "id" to id, "value" to value))
+        list.knobs = list.knobs + (served.model to rows.map { if (it.text("id") == id) it.with("value" to value) else it })
+    }
+}
+
 fun Mobile.ready(row: JSONObject, config: Connection): Boolean = runCatching {
     config.validate()
     when (row.text("kind")) {
@@ -175,6 +226,7 @@ fun Mobile.listModels(config: Connection, again: Boolean = false) {
                 val models = reply.rows("models")
                 val first = json("id" to "default", "name" to "標準のモデル", "group" to "おすすめ")
                 list.efforts = models.filter { it.has("efforts") }.associate { it.text("id") to it.strings("efforts") } + ("default" to reply.strings("efforts"))
+                list.knobs = models.filter { it.has("controls") }.associate { it.text("id") to it.rows("controls") } + ("default" to reply.rows("controls"))
                 list.current = reply.text("current")
                 list.rows = listOf(first) + models.filter { it.text("id") != "default" }.map { json("id" to it.text("id"), "name" to it.text("name"), "group" to "利用可能なモデル") }
             } else {
@@ -282,5 +334,10 @@ class Seat(private val m: Mobile, private val talk: Talk? = null, private val ke
         if (m.mirrored) return m.askMind(place, "effort" to id)
         if (talk != null) talk.choose("effort" to id)
         else m.act("put", "kind" to "settings", "id" to "", "key" to "AiEffort", "value" to id.takeUnless { it == "default" }.orEmpty())
+    }
+
+    fun param(id: String, value: String) {
+        if (m.mirrored) return m.askMind(place, "param" to json("id" to id, "value" to value))
+        m.tune(served(), id, value)
     }
 }

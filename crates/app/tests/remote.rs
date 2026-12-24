@@ -957,7 +957,9 @@ fn a_phone_uses_the_acp_agents_of_the_pc(cx: &mut TestAppContext) {
     let listed = during(cx, || bot.guest.ask(listed, WAIT).unwrap());
     assert_eq!(listed["current"], "default");
     assert_eq!(listed["models"][0]["id"], "default");
-    let chosen = json!({"id": "y9fz3wqd", "name": "Y9fz", "efforts": ["high", "ultra"]});
+    let chosen = json!({"id": "y9fz3wqd", "name": "Y9fz", "efforts": ["high", "ultra"],
+        "controls": [{"id": "fast", "name": "Fast", "switch": true, "value": "off", "usual": "off",
+            "choices": [{"id": "off", "name": "Standard", "on": false}, {"id": "on", "name": "Fast", "on": true}]}]});
     assert_eq!(listed["models"][1], chosen);
     let asked = || {
         let said = std::fs::read_to_string(dir.path().join("said.jsonl")).unwrap();
@@ -970,13 +972,14 @@ fn a_phone_uses_the_acp_agents_of_the_pc(cx: &mut TestAppContext) {
         assert_eq!(during(cx, || bot.guest.ask(again, WAIT).unwrap()), listed);
         assert_eq!(asked(), first + starts);
     }
-    let ask = json!({"model": "y9fz3wqd", "effort": "ultra", "prompt": "吾輩は猫である"});
+    let ask = json!({"model": "y9fz3wqd", "effort": "ultra", "settings": {"fast": "on"},
+        "prompt": "吾輩は猫である"});
     let ask = agent("c2", provider, ask);
     let answer = during(cx, || bot.guest.ask(ask, WAIT).unwrap());
     assert_eq!(answer, json!({"text": "名前はまだ無い。"}));
     let first = json!({"event": "agent", "call": "c2", "text": "名前は"});
     assert_eq!(heard.lock().unwrap()[0], first);
-    let set = [("model", "y9fz3wqd"), ("effort", "ultra")];
+    let set = [("model", "y9fz3wqd"), ("effort", "ultra"), ("fast", "on")];
     let set = set.map(|(id, value)| (id.to_owned(), value.to_owned()));
     assert_eq!(set_in_the_last_acp_session(dir.path()), set);
     let id = phones(cx)[0].id.clone();
@@ -1926,6 +1929,34 @@ fn the_phone_shows_and_chooses_the_model_of_a_bot_of_the_pc(cx: &mut TestAppCont
     assert_eq!(used.lock().unwrap().last(), Some(&other));
     let shown = phone.ask(cx, mind(&bot, &chat, json!({}))).unwrap();
     assert_eq!(shown["model"], other);
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn the_phone_turns_a_setting_of_the_model_of_the_pc_on(cx: &mut TestAppContext) {
+    let _one = alone();
+    let (_store, bot, _) = start_with_bot(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let agent = add_acp_agent(cx, dir.path());
+    turn_on(cx);
+    let phone = Synced::joined(cx);
+    let choose = json!({"service": agent.as_str()});
+    phone.ask(cx, mind(&bot, "", choose)).unwrap();
+    let choose = json!({"model": "y9fz3wqd"});
+    phone.ask(cx, mind(&bot, "", choose)).unwrap();
+    let list = json!({"models": true, "again": true});
+    let told = phone.ask(cx, mind(&bot, "", list)).unwrap();
+    let fast = &told["controls"][0];
+    assert_eq!(
+        [&fast["id"], &fast["name"], &fast["value"], &fast["usual"]],
+        ["fast", "Fast", "off", "off"],
+        "{told}"
+    );
+    let turn = json!({"param": {"id": "fast", "value": "on"}});
+    let told = phone.ask(cx, mind(&bot, "", turn)).unwrap();
+    assert_eq!(told["controls"][0]["value"], "on");
+    let told = phone.ask(cx, mind(&bot, "", json!({}))).unwrap();
+    assert_eq!(told["controls"][0]["value"], "on");
 }
 
 fn usage(bot: &str, chat: &str, how: &str) -> Value {

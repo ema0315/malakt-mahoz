@@ -18,6 +18,7 @@ struct Served {
 struct Listed {
     var rows: [Record] = []
     var efforts: [String: [String]] = [:]
+    var knobs: [String: [Record]] = [:]
     var asked: Set<String> = []
     var next: Connection?
     var busy = false
@@ -127,6 +128,59 @@ extension Mobile {
         mind(config).map { $0.said.rows("efforts").map { ($0.selfID, $0.text("name")) } }
     }
 
+    func knobs(_ served: Served) -> [Record] {
+        if let mind = mind(served.own) { return mind.said.rows("controls") }
+        return listed(served.own)?.knobs[served.model] ?? []
+    }
+
+    private func choice(_ knob: Record, _ value: String) -> Record? { knob.rows("choices").first { $0.selfID == value } }
+
+    func tuned(_ served: Served) -> String? {
+        let depths = depths(served), knobs = knobs(served)
+        if depths.isEmpty && knobs.isEmpty { return nil }
+        var parts = depths.isEmpty ? [] : [depths.first { $0.0 == served.effort }?.1 ?? "標準"]
+        for knob in knobs {
+            let chosen = choice(knob, knob.text("value"))
+            let turned = !(knob["usual"] is String) || knob.text("usual") != knob.text("value")
+            if knob.flag("switch") ? chosen?.flag("on") == true : turned { parts.append(chosen?.text("name") ?? "") }
+        }
+        parts.removeAll { $0.isEmpty }
+        return parts.isEmpty ? "標準" : parts.joined(separator: " · ")
+    }
+
+    func tunedTip(_ served: Served) -> String { knobs(served).isEmpty ? "考える深さ" : "モデルの設定" }
+
+    func tuning(_ served: Served, _ seat: Seat) -> [Choice] {
+        let depths = depths(served), knobs = knobs(served)
+        var items: [Choice] = []
+        if !depths.isEmpty && !knobs.isEmpty { items.append(Choice("考える深さ", kind: "heading")) }
+        for row in depths { items.append(Choice(row.1, "", row.0 == served.effort) { seat.effort(row.0) }) }
+        for knob in knobs where !knob.flag("switch") {
+            if !items.isEmpty { items.append(Choice(kind: "line")) }
+            items.append(Choice(knob.text("name"), kind: "heading"))
+            for row in knob.rows("choices") {
+                items.append(Choice(row.text("name"), "", row.selfID == knob.text("value")) { seat.param(knob.selfID, row.selfID) })
+            }
+        }
+        let switches = knobs.filter { $0.flag("switch") }
+        if !switches.isEmpty && !items.isEmpty { items.append(Choice(kind: "line")) }
+        for knob in switches {
+            let now = knob.text("value")
+            guard let other = knob.rows("choices").first(where: { $0.selfID != now }) else { continue }
+            items.append(Choice(knob.text("name"), "", choice(knob, now)?.flag("on") == true) { seat.param(knob.selfID, other.selfID) })
+        }
+        return items
+    }
+
+    func tune(_ served: Served, _ id: String, _ value: String) {
+        let key = listKey(served.own)
+        run { [self] in
+            _ = try await send(native("model_param", ["provider": served.id, "model": served.model, "id": id, "value": value]))
+            guard let rows = lists[key]?.knobs[served.model] else { return }
+            lists[key]?.knobs[served.model] = rows.map { $0.selfID == id ? $0.with(["value": value]) : $0 }
+        }
+    }
+
     func models(_ config: Connection) -> [Record] {
         let row = services().first { $0.selfID == config.selection(services()) }
         let fetched = listed(config)?.rows ?? []
@@ -203,6 +257,8 @@ extension Mobile {
                 let models = reply.rows("models")
                 next.efforts = ["default": reply.strings("efforts")]
                 for model in models where model.has("efforts") && model.selfID != "default" { next.efforts[model.selfID] = model.strings("efforts") }
+                next.knobs = ["default": reply.rows("controls")]
+                for model in models where model.has("controls") && model.selfID != "default" { next.knobs[model.selfID] = model.rows("controls") }
                 next.current = reply.text("current")
                 var rows: [Record] = [["id": "default", "name": "標準のモデル", "group": "おすすめ"]]
                 for model in models where model.selfID != "default" { rows.append(["id": model.selfID, "name": model.text("name"), "group": "利用可能なモデル"]) }
@@ -329,5 +385,10 @@ extension Mobile {
         if m.mirrored { return m.askMind(place, ["effort": id]) }
         if let talk { talk.choose(["effort": id]) }
         else { m.act("put", ["kind": "settings", "id": "", "key": "AiEffort", "value": id == "default" ? "" : id]) }
+    }
+
+    func param(_ id: String, _ value: String) {
+        if m.mirrored { return m.askMind(place, ["param": ["id": id, "value": value]]) }
+        m.tune(served(), id, value)
     }
 }

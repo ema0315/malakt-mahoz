@@ -70,7 +70,11 @@ impl Desk for Front {
                         "spend": null, "page": "https://q7xk2mvp.example/usage"});
                     return line.answer(&ask, Ok(json!({ "meter": meter })));
                 }
-                let model = json!({"id": "y9fz3wqd", "name": "Y9fz", "efforts": ["ultra"]});
+                let model = json!({"id": "y9fz3wqd", "name": "Y9fz", "efforts": ["ultra"],
+                    "controls": [{"id": "fast", "name": "Fast", "switch": true,
+                        "value": "off", "usual": "off", "choices": [
+                            {"id": "off", "name": "Standard", "on": false},
+                            {"id": "on", "name": "Fast", "on": true}]}]});
                 match ask["prompt"].is_null() {
                     true => json!({"models": [model], "current": "y9fz3wqd", "efforts": ["ultra"]}),
                     false => {

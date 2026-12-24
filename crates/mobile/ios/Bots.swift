@@ -370,16 +370,13 @@ private struct Mind: View {
         let seat = Seat(m: m, talk: talk, kept: kept, mind: m.mindKey(talk.bot))
         let served = seat.served()
         let list = m.listed(served.own)
-        let rows = m.depths(served)
         let agentic = served.own.agent
         VStack(alignment: .leading, spacing: s(1)) {
             Wrap(gap: s(2)) {
                 Plain(served.name, tag: "bot-service", tip: "サービス", more: true) { service($0, seat, served) }
                 Plain(m.modelName(served.own, served.model), tag: "bot-model", tip: "モデル", more: true) { model($0, seat, served) }
-                if !rows.isEmpty {
-                    Plain(rows.first { $0.0 == served.effort }?.1 ?? "標準", tag: "bot-effort", tip: "考える深さ", more: true) { rect in
-                        m.layers.menu(rect, rows.map { row in Choice(row.1, "", row.0 == served.effort) { seat.effort(row.0) } })
-                    }
+                if let tuned = m.tuned(served) {
+                    Plain(tuned, tag: "bot-effort", tip: m.tunedTip(served), more: true) { rect in m.layers.menu(rect, m.tuning(seat.served(), seat)) }
                 }
                 if agentic || m.mirrored {
                     Btn(icon: "refresh-cw", fill: .ghost, size: .s, tip: "モデル一覧を更新", tag: "bot-models", enabled: m.lists(served.own), busy: list?.busy ?? false) {

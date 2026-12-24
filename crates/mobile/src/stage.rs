@@ -318,12 +318,21 @@ fn plan() -> Option<malakt_ai::usage::Meter> {
     .ok()
 }
 
+fn knobs(fast: bool, window: &str) -> Value {
+    json!([
+        {"id": "context", "name": "コンテキスト", "switch": false, "value": window, "usual": "200k",
+            "choices": [{"id": "200k", "name": "200K", "on": false}, {"id": "1m", "name": "1M", "on": false}]},
+        {"id": "fast", "name": "Fast", "switch": true, "value": if fast { "on" } else { "off" }, "usual": "off",
+            "choices": [{"id": "off", "name": "Standard", "on": false}, {"id": "on", "name": "Fast", "on": true}]},
+    ])
+}
+
 fn agent(line: Line, ask: Value) {
     let levels = json!(["high", "ultra"]);
     if ask["prompt"].is_null() {
         let answer = json!({"current": "default", "efforts": [], "models": [
             {"id": "default", "name": "Default", "efforts": []},
-            {"id": "y9fz3wqd", "name": "Y9fz", "efforts": levels},
+            {"id": "y9fz3wqd", "name": "Y9fz", "efforts": levels, "controls": knobs(false, "200k")},
         ]});
         return line.answer(&ask, Ok(answer));
     }
@@ -467,6 +476,9 @@ impl Room {
             "effort": if self.deep { "high" } else { "low" },
             "usage": gauge(),
             "efforts": if self.local { json!([]) } else { json!(efforts) },
+            "controls": if self.local { json!([]) } else {
+                knobs(self.kept.get("fast").is_some_and(|on| on == "on"), self.kept.get("context").map_or("200k", String::as_str))
+            },
         })
     }
 
@@ -547,6 +559,11 @@ impl Room {
             }
             if let Some(effort) = ask["effort"].as_str() {
                 self.deep = effort == "high";
+            }
+            if let (Some(id), Some(value)) =
+                (ask["param"]["id"].as_str(), ask["param"]["value"].as_str())
+            {
+                self.kept.insert(id.to_owned(), value.to_owned());
             }
             return Ok(self.mind());
         }

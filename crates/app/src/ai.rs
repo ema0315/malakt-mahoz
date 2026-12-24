@@ -9025,16 +9025,18 @@ impl Session {
         }
     }
 
+    pub fn usual_values(&self) -> Option<Vec<malakt_ai::cursor::Param>> {
+        let usual = || agents::values(self.agent_models(), self.model(), &Default::default());
+        self.provider.is_agent().then(usual)
+    }
+
     pub fn settings_label(&self) -> SharedString {
         let mut parts = Vec::new();
         if !self.effort_choices().is_empty() {
             parts.push(self.effort_label().to_owned());
         }
         let values = self.model_values(self.model());
-        let usual = self
-            .provider
-            .is_agent()
-            .then(|| agents::values(self.agent_models(), self.model(), &Default::default()));
+        let usual = self.usual_values();
         for control in self.model_controls() {
             let value = malakt_ai::cursor::param_value(&values, &control.id).unwrap_or_default();
             let shown = if control.switch {

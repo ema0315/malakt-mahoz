@@ -53,9 +53,20 @@ private struct Depths: View {
 
     var body: some View {
         let rows = m.depths(served)
-        Wrap(gap: s(1)) {
-            ForEach(Array(rows.indices), id: \.self) { index in
-                Ticked(rows[index].1, rows[index].0 == served.effort, "effort:\(rows[index].0)") { seat.effort(rows[index].0) }
+        VStack(alignment: .leading, spacing: s(1.5)) {
+            if !rows.isEmpty {
+                Wrap(gap: s(1)) {
+                    ForEach(Array(rows.indices), id: \.self) { index in
+                        Ticked(rows[index].1, rows[index].0 == served.effort, "effort:\(rows[index].0)") { seat.effort(rows[index].0) }
+                    }
+                }
+            }
+            ForEach(m.knobs(served), id: \.selfID) { knob in
+                Wrap(gap: s(1)) {
+                    ForEach(knob.rows("choices"), id: \.selfID) { row in
+                        Ticked(row.text("name"), row.selfID == knob.text("value"), "\(knob.selfID):\(row.selfID)") { seat.param(knob.selfID, row.selfID) }
+                    }
+                }
             }
         }
     }
