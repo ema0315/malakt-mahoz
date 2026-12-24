@@ -34,13 +34,6 @@ func sheer(_ text: String, over base: String, strength: Double = 1.4) -> (red: D
     return (shade[0], shade[1], shade[2], min(1, least * strength))
 }
 
-func bloom(_ text: String, dark: Bool) -> [Double] {
-    let parts = channels(text).prefix(3)
-    let least = parts.min() ?? 0, most = parts.max() ?? 0
-    let (bright, deep) = dark ? (0.3, 0.72) : (0.98, 0.2)
-    return parts.map { bright * (1 - deep * (most > least ? 1 - ($0 - least) / (most - least) : 0)) }
-}
-
 struct Palette {
     let background: Color
     let foreground: Color
@@ -89,7 +82,6 @@ struct Palette {
     let successFill: Color
     let dangerFill: Color
     let rim: [Color]
-    let glow: [Color]
     let deep: Bool
     let high: Color = hex("#b04e1c")
     let medium: Color = hex("#80660d")
@@ -151,10 +143,6 @@ struct Palette {
         successFill = filled("success.background")
         dangerFill = filled("danger.background")
         rim = deep ? [Color.white.opacity(0.34), Color.white.opacity(0.08)] : [Color.white.opacity(0.9), Color.white.opacity(0.3)]
-        glow = ["primary.background", "info.background", "danger.background", "warning.background"].map { key in
-            let soft = bloom(tokens.text(key), dark: deep)
-            return Color(.sRGB, red: soft[0], green: soft[1], blue: soft[2], opacity: 1)
-        }
     }
 
     var faint: Color { mutedText.opacity(0.5) }
@@ -198,6 +186,8 @@ enum Look {
     static var beside: Bool { data.flag("beside") }
     static var columns: Int { data.int("columns") }
     static var scene: String { data.text("scene") }
+    static var casts: Bool { scene.isEmpty && !solid }
+    static var shade: Color { Color(.sRGB, red: 0.16, green: 0.12, blue: 0.24, opacity: colors.deep ? 0.6 : 0.2) }
     static var feel: String { data.text("feel") }
     static var rows: CGFloat { CGFloat(data.num("rows", 1)) }
     static var cardRows: CGFloat { CGFloat(data.num("cardRows", 1)) }

@@ -13,6 +13,7 @@
 - `UIScrollView` と `UITextView` を直接使う所は、`keepWhole()` で端のぼかしを消す。
 - `NavigationTest.swift` の `ends` が、画像を撮る全部の画面で、最後の行の止まる位置とぼかしを確かめる。
 - 指で下に引いてキーボードを閉じたあと、入力欄をもう一度押すとキーボードが出る。`FingerTest.swift` が確かめる。
+- iPhone 版の標準の背景は、テーマの背景の一色にする。色のにじみやグラデーションを敷かない。ガラスは縁の細い線と下に落ちる影で見せる。`NavigationTest.swift` が確かめる。
 - 何も入力していないのに下のタブが隠れたままにならない。`NavigationTest.swift` が確かめる。
 
 ## 書きかけの文（iPhone 版と Android 版）

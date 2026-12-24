@@ -8,6 +8,7 @@ import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
+import android.os.SystemClock
 import android.provider.CalendarContract
 import android.provider.CalendarContract.Calendars
 import android.provider.CalendarContract.Events
@@ -150,8 +151,28 @@ open class NativeTest {
         return node
     }
 
+    private var typed = false
+
+    private fun waitForTheKeyboard(node: SemanticsNodeInteraction) {
+        if (!typed) return
+        typed = false
+        var place = node.fetchSemanticsNode().boundsInWindow
+        var since = SystemClock.uptimeMillis()
+        until {
+            val now = node.fetchSemanticsNode().boundsInWindow
+            if (now != place) {
+                place = now
+                since = SystemClock.uptimeMillis()
+            }
+            SystemClock.uptimeMillis() - since >= 500
+        }
+        if (runCatching { node.assertIsDisplayed() }.isFailure) node.performScrollTo()
+        ready()
+    }
+
     private fun tap(tag: String) {
         val node = reach(tag)
+        waitForTheKeyboard(node)
         until { SemanticsProperties.Disabled !in node.fetchSemanticsNode().config }
         node.performClick()
         ready()
@@ -159,6 +180,7 @@ open class NativeTest {
 
     private fun type(tag: String, text: String) {
         reach(tag).performTextReplacement(text)
+        typed = true
         ready()
     }
 
@@ -309,6 +331,7 @@ open class NativeTest {
         assertTrue(quote, quote.isNotEmpty() && quote in NAMELESS)
         type("composer", CAT)
         tap("comment-send")
+        until { m.window.composing(task).quote.isEmpty() }
         val thread = ask(screen("task", "id" to task)).rows("timeline").single { it.text("kind") == "thread" }
         assertEquals(quote, thread.obj("anchor").text("text"))
         capture("quote")

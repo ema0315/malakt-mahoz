@@ -474,6 +474,8 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         let card = button("card:" + space).map { $0.convert($0.bounds, to: window) } ?? .zero
         check(card.width > 0 && abs(card.minX - (window.bounds.width - card.maxX)) < 1.5, "room beside the card \(card)")
         await capture("home")
+        plain("one colour behind the home page")
+        shaded(card, "shadow under the card")
         await seek("due:" + task)
         await tap("card:" + space)
         await wait("list") { m.window.place == Place("list", space) }
@@ -571,6 +573,24 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("list after the dock") { m.window.place == Place("list", space) }
     }
 
+    private func plain(_ label: String) {
+        var (red, green, blue, alpha): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
+        UIColor(C.background).getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        let page = [red, green, blue].map { Int(($0 * 255).rounded()) }
+        for part in [0.35, 0.5, 0.65] {
+            for x in [4, window.bounds.width - 4] {
+                let seen = colour(CGPoint(x: x, y: window.bounds.height * part)).prefix(3)
+                check(seen.count == 3 && zip(seen, page).allSatisfy { abs($0 - $1) < 8 }, "\(label) at \(x) \(part): \(seen), not \(page)")
+            }
+        }
+    }
+
+    private func shaded(_ card: CGRect, _ label: String) {
+        guard Look.casts, !C.deep else { return }
+        let below = colour(CGPoint(x: card.midX, y: card.maxY + 4)), clear = colour(CGPoint(x: 4, y: window.bounds.midY))
+        check(zip(below, clear).allSatisfy { $0 < $1 }, "\(label): \(below) beside \(clear)")
+    }
+
     private func colour(_ at: CGPoint) -> [Int] {
         let image = shot()
         guard let part = image.cgImage?.cropping(to: CGRect(x: at.x * image.scale, y: at.y * image.scale, width: 1, height: 1)) else { return [] }
@@ -625,7 +645,6 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         let gray = sheer("#e6e6e6", over: "#ffffff", strength: 1)
         check(abs(gray.red * gray.alpha + 1 - gray.alpha - 230.0 / 255) < 0.01 && gray.alpha < 0.2, "same colour through the glass")
         check(sheer("#ffffff", over: "#ffffff").alpha == 0, "nothing over the same colour")
-        check(bloom("#f7c9d4", dark: false).max() ?? 0 > bloom("#f7c9d4", dark: true).max() ?? 1, "darker glow at night")
         check(luma("#ffffff") > 0.99 && luma("#101010") < 0.1, "bright and dark pages")
         let black = Look.data.obj("light").with(["background": "#101010", "foreground": "#f2eff5"])
         check(Palette(black, solid: false).deep && !Palette(Look.data.obj("light"), solid: false).deep, "glass that follows the page")

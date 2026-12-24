@@ -13,7 +13,7 @@ struct Backdrop: View {
         let scene = Look.scene
         let blur = Look.data.num("blur", 30)
         ZStack {
-            if scene.isEmpty { if !Look.solid { Glow() } } else {
+            if !scene.isEmpty {
                 if let picture = Scenery.kept(scene, Look.dark, blur) ?? picture { Filled(picture: picture) }
                 C.background.opacity(clear * 0.45)
             }
