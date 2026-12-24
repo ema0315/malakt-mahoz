@@ -9,6 +9,7 @@ stage "Boot iOS $version"
 defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
 xcrun simctl bootstatus "$device" -b
 xcrun simctl ui "$device" appearance light
+xcrun simctl uninstall "$device" "$app" || true
 xcrun simctl install "$device" target/ios-simulator/Malakt.app
 stage "Build"
 fingers() {
@@ -19,8 +20,11 @@ fingers build-for-testing > fingers.log || {
   exit 1
 }
 stage "Move the fingers"
-xcrun simctl io "$device" recordVideo --codec h264 --force fingers.mp4 &
-film=$!
+film=
+if [ "$version" -lt 27 ]; then
+  xcrun simctl io "$device" recordVideo --codec h264 --force fingers.mp4 &
+  film=$!
+fi
 passed=0
 fingers test-without-building > fingers.log &
 run=$!
@@ -45,8 +49,10 @@ while kill -0 "$run" 2>/dev/null; do
   fi
 done
 wait "$run" || passed=$?
-kill -INT "$film" 2>/dev/null || true
-wait "$film" || true
+if [ -n "$film" ]; then
+  kill -INT "$film" 2>/dev/null || true
+  wait "$film" || true
+fi
 grep -E 'error:|FINGER|Test Case|\*\* TEST' fingers.log || tail -60 fingers.log
 xcrun simctl uninstall "$device" "$app"
 exit "$passed"

@@ -554,6 +554,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("no button to add on a task") { button("fab") == nil }
         await choose(.tasks)
         await wait("task closed from the dock") { m.window.task.isEmpty && m.window.place == Place("list", space) }
+        await pause(0.4)
         settled("glass of the dock")
         if let page = longest {
             check(page.adjustedContentInset.bottom >= Dock.height && page.convert(page.bounds, to: window).maxY == window.bounds.maxY, "list under the dock")
