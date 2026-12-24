@@ -1483,7 +1483,12 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
                 let below = Set(controls().compactMap(\.accessibilityIdentifier))
                 m.settings(section.selfID)
                 await pause(0.8)
-                let here = controls().compactMap(\.accessibilityIdentifier).filter { !$0.hasPrefix("page-nav:") && !below.contains($0) }
+                func inside() -> [String] { controls().compactMap(\.accessibilityIdentifier).filter { !$0.hasPrefix("page-nav:") && !below.contains($0) } }
+                if inside().isEmpty {
+                    await uncover()
+                    await pause(0.6)
+                }
+                let here = inside()
                 check(!here.isEmpty || section.selfID == "Keys", "nothing to press in \(section.selfID)")
                 say("Pressing \(section.selfID) \(here.count)")
                 for tag in here where !leaving.contains(tag) && known.insert(sort(tag)).inserted {
@@ -1709,7 +1714,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     }
 
     private func pulls() async throws {
-        m.window.go(Place("list", "m5zx82"))
+        m.window.go(Place("list", space))
         m.window.go(Place("list", "all"))
         await wait("task to pick") { views(window).contains { ($0.accessibilityIdentifier ?? "").hasPrefix("task:") } }
         let task = views(window).compactMap(\.accessibilityIdentifier).first { $0.hasPrefix("task:") }.map { String($0.dropFirst(5)) } ?? ""
@@ -1966,6 +1971,8 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("switch:AutoUpdate")
         await wait("automatic update") { m.base.obj("jobs").flag("refresh") }
         await capture("version")
+        await tap("switch:AutoUpdate")
+        await wait("no automatic update") { !m.base.obj("jobs").flag("refresh") }
         await rest()
         m.prefs.removeObject(forKey: "last.\(key).tick")
         check(Checks.begin(key), "free profile")
@@ -2055,6 +2062,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         for name in ["q9st7b", "plan.q9st7b", "option.openai.q9st7b"] { try store.write(name, nil) }
         try store.write(key, nil)
         m.settings("AiModel")
+        await seek("dialog-close")
         await tap("service")
         await tap("service:openai")
         check(Seat(m: m).served().id == "openai", "chosen service")
