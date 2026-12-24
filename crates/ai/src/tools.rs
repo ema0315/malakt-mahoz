@@ -3174,14 +3174,6 @@ pub fn execute(
             if timed.is_none() && date.is_none() && hour.is_none() {
                 return Err("timed_minutes・date_days・hour のどれかを渡してください".into());
             }
-            for values in [&timed, &date].into_iter().flatten().flatten() {
-                if values.len() > malakt_core::alert::MAX_ALERTS {
-                    return Err(format!(
-                        "通知は 1 つの期限に {} 個までです",
-                        malakt_core::alert::MAX_ALERTS
-                    ));
-                }
-            }
             if let Some(v) = timed.as_ref().and_then(Option::as_deref) {
                 malakt_core::alert::clean_timed(v).map_err(core)?;
             }
@@ -5042,7 +5034,7 @@ mod tests {
 
     #[test]
     fn limits_in_the_api_match_the_code() {
-        use malakt_core::{alert, pomodoro, repeat, rules, schedule};
+        use malakt_core::{alert, pomodoro, repeat, schedule};
         let tools = definitions();
         let props = |tool: &str| {
             tools
@@ -5086,13 +5078,6 @@ mod tests {
             assert!(title.contains(&format!("{} 文字まで", schedule::MAX_TITLE_CHARS)));
             let subtasks = p["subtasks"]["description"].as_str().unwrap();
             assert!(subtasks.contains(&format!("{} 件まで", schedule::MAX_SUBTASKS)));
-        }
-        for tool in ["create_ai_rule", "update_ai_rule"] {
-            let p = props(tool);
-            let name = p["name"]["description"].as_str().unwrap();
-            assert!(name.contains(&format!("{} 文字まで", rules::MAX_NAME_CHARS)));
-            let body = p["body"]["description"].as_str().unwrap();
-            assert!(body.contains(&format!("{} 文字まで", rules::MAX_RULE_CHARS)));
         }
         let timer = props("pomodoro");
         for key in ["work_minutes", "short_break_minutes", "long_break_minutes"] {
@@ -5336,6 +5321,29 @@ mod tests {
         assert_eq!(cleared["date"], Value::Null);
         assert_eq!(cleared["due"], "none");
         assert_eq!(cleared["terminal_dir"], "");
+    }
+
+    #[test]
+    fn every_rule_reaches_the_bot_however_many_there_are() {
+        let mut store = Store::open_in_memory().unwrap();
+        let place = store.create_workspace(None, "q7xk2mvp").unwrap();
+        for (scope, mark) in [(None, "g"), (Some(place.id.as_str()), "w")] {
+            for n in 0..120 {
+                run(
+                    &mut store,
+                    "create_ai_rule",
+                    json!({"workspace_id": scope, "name": format!("{mark}{n}z"), "body": format!("猫{mark}{n}z")}),
+                );
+            }
+        }
+        for form in [RuleForm::Names, RuleForm::Whole] {
+            let global = global_rules(&store, false, form).unwrap();
+            let own = workspace_rules(&store, &[&place.id], false, form).unwrap();
+            for n in 0..120 {
+                assert!(global.contains(&format!("猫g{n}z")));
+                assert!(own.contains(&format!("猫w{n}z")));
+            }
+        }
     }
 
     #[test]

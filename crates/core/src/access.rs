@@ -8,15 +8,12 @@ use crate::ticket::{has_secret_shape, random_secret};
 use crate::{lock, Error, Result, Store};
 
 pub const SECRET_PREFIX: &str = "mmak_";
-pub const MAX_KEYS: usize = 100;
 pub const MAX_NAME_CHARS: usize = 100;
 pub const NEW_KEY_NAME: &str = "新規アクセスキー";
 const TOUCH_EVERY_MS: i64 = 60_000;
 
 pub const KEYLESS_NAME: &str = "キーなし";
-pub const MAX_RULES: usize = 20;
 
-pub const MAX_WINDOWS: usize = 20;
 pub const WEEKDAYS: [&str; 7] = ["月", "火", "水", "木", "金", "土", "日"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -535,16 +532,6 @@ impl Store {
         while_locked: bool,
     ) -> Result<IssuedKey> {
         let name = clean_name(name)?;
-        let count: usize = self.conn.query_row(
-            "SELECT COUNT(*) FROM access_keys WHERE keyless = 0",
-            [],
-            |r| r.get(0),
-        )?;
-        if count >= MAX_KEYS {
-            return Err(Error::Invalid(format!(
-                "アクセスキーは {MAX_KEYS} 個までです。使っていないキーを失効させてください"
-            )));
-        }
         let secret = random_secret(SECRET_PREFIX);
         let hint: String = secret[secret.len() - 4..].to_owned();
         let key = AccessKey {
@@ -596,16 +583,6 @@ impl Store {
     }
 
     pub fn add_keyless_rule(&mut self, read_only: bool) -> Result<AccessKey> {
-        let count: usize = self.conn.query_row(
-            "SELECT COUNT(*) FROM access_keys WHERE keyless = 1",
-            [],
-            |r| r.get(0),
-        )?;
-        if count >= MAX_RULES {
-            return Err(Error::Invalid(format!(
-                "キーなしの接続の決まりは {MAX_RULES} 個までです"
-            )));
-        }
         let rule = AccessKey {
             id: new_id(),
             name: KEYLESS_NAME.into(),
@@ -663,11 +640,6 @@ impl Store {
             key.expires = clean_moment(expires.as_deref(), "期限")?;
         }
         if let Some(windows) = &patch.windows {
-            if windows.len() > MAX_WINDOWS {
-                return Err(Error::Invalid(format!(
-                    "アクセスキーの時間帯は {MAX_WINDOWS} 個までです"
-                )));
-            }
             for window in windows {
                 window.check()?;
             }
@@ -1038,15 +1010,20 @@ mod tests {
     }
 
     #[test]
-    fn at_most_max_keys() {
+    fn any_number_of_keys_and_windows() {
         let mut s = Store::open_in_memory().unwrap();
-        for i in 0..MAX_KEYS {
+        for i in 0..120 {
             s.issue_access_key(&format!("キー {i}"), false, false)
                 .unwrap();
         }
-        let error = s.issue_access_key("もう 1 つ", false, false).unwrap_err();
-        assert!(error.to_string().contains("100 個まで"), "{error}");
-        assert_eq!(s.access_keys().unwrap().len(), MAX_KEYS);
+        let keys = s.access_keys().unwrap();
+        assert_eq!(keys.len(), 120);
+        let patch = KeyPatch {
+            windows: Some(vec![Window::standard(); 30]),
+            ..Default::default()
+        };
+        s.update_access_key(&keys[0].id, &patch).unwrap();
+        assert_eq!(s.access_keys().unwrap()[0].windows.len(), 30);
     }
 
     fn no_keyless(s: &mut Store) {
@@ -1194,11 +1171,10 @@ mod tests {
             check(&mut s, Some(&format!("keyless:{}", rule.id)), 1_000).unwrap(),
             Err(Denied::BadKey)
         );
-        for _ in 1..MAX_RULES {
+        for _ in 1..30 {
             s.add_keyless_rule(false).unwrap();
         }
-        let error = s.add_keyless_rule(false).unwrap_err();
-        assert!(error.to_string().contains("20 個まで"), "{error}");
+        assert_eq!(s.keyless_rules().unwrap().len(), 30);
         s.issue_access_key("もう 1 つ", false, false).unwrap();
         assert_eq!(s.access_keys().unwrap().len(), 2);
     }
@@ -1414,10 +1390,6 @@ mod tests {
                     from: 600,
                     to: 600,
                 }]),
-                ..Default::default()
-            },
-            KeyPatch {
-                windows: Some(vec![Window::standard(); MAX_WINDOWS + 1]),
                 ..Default::default()
             },
         ] {

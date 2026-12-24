@@ -11,12 +11,10 @@ use crate::text::{normalize, normalize_line};
 use crate::{Error, Result, Store};
 
 pub const MAX_TITLE_CHARS: usize = 200;
-pub const MAX_ASSIGNEES: usize = 20;
 pub const MAX_DUE_DAYS: i64 = 36_500;
 pub const DUE_DAYS: [i64; 6] = [0, 1, 2, 3, 7, 14];
 pub const DUE_HOURS: [u32; 7] = [9, 10, 12, 13, 15, 17, 18];
 pub const MAX_SUBTASKS: usize = 10_000;
-pub const MAX_FILES: usize = 50;
 pub const NEW_TITLE: &str = "新規定時タスク";
 pub const NEW_TIME: &str = "09:00";
 
@@ -237,11 +235,6 @@ fn clean_assignees(ids: &[Id]) -> Result<Vec<Id>> {
         if !id.is_empty() && !out.contains(id) {
             out.push(id.clone());
         }
-    }
-    if out.len() > MAX_ASSIGNEES {
-        return Err(Error::Invalid(format!(
-            "定時タスクの担当は {MAX_ASSIGNEES} 人までです"
-        )));
     }
     Ok(out)
 }
@@ -905,16 +898,6 @@ impl Store {
         upload: &crate::attachment::Upload,
     ) -> Result<ScheduleFile> {
         self.schedule(schedule_id)?;
-        let count: usize = self.conn.query_row(
-            "SELECT COUNT(*) FROM schedule_files WHERE schedule_id = ?1",
-            params![schedule_id],
-            |r| r.get(0),
-        )?;
-        if count >= MAX_FILES {
-            return Err(Error::Invalid(format!(
-                "定時タスクに添付できるのは {MAX_FILES} 件までです"
-            )));
-        }
         let file = ScheduleFile {
             id: new_id(),
             schedule_id: schedule_id.to_owned(),
@@ -1276,7 +1259,7 @@ mod tests {
 
     #[test]
     fn 取り込む定時タスクの上限と整え方() {
-        use super::{clean, MAX_ASSIGNEES, MAX_TITLE_CHARS};
+        use super::{clean, MAX_TITLE_CHARS};
         let mut st = store();
         let made = st
             .create_schedule(None, "に載", None, "2026-11-27 10:00")
@@ -1292,8 +1275,7 @@ mod tests {
         assert!(clean(&with(&|s| s.title = "あ".repeat(MAX_TITLE_CHARS))).is_ok());
         assert!(clean(&with(&|s| s.title = "あ".repeat(MAX_TITLE_CHARS + 1))).is_err());
         let ids = |n: usize| (0..n).map(|i| format!("p{i}")).collect::<Vec<_>>();
-        assert!(clean(&with(&|s| s.assignee_ids = ids(MAX_ASSIGNEES))).is_ok());
-        assert!(clean(&with(&|s| s.assignee_ids = ids(MAX_ASSIGNEES + 1))).is_err());
+        assert!(clean(&with(&|s| s.assignee_ids = ids(60))).is_ok());
         let dirty = with(&|s| {
             s.title = "  新しい題 ".into();
             s.ai = " 指示 \n".into();
@@ -1821,14 +1803,13 @@ mod tests {
     }
 
     #[test]
-    fn 雛形の添付の上限() {
-        use super::MAX_FILES;
+    fn 雛形の添付はいくつでも置けて大きいものは圧縮する() {
         let (mut s, _, _, made) = template_store();
-        for i in 0..MAX_FILES {
+        for i in 0..80 {
             s.add_schedule_file(&made.id, &format!("{i}.txt"), &[i as u8])
                 .unwrap();
         }
-        assert!(s.add_schedule_file(&made.id, "over.txt", b"x").is_err());
+        assert_eq!(s.schedule_files(&made.id).unwrap().len(), 80);
         let big = vec![0u8; crate::MAX_ATTACHMENT_BYTES as usize + 1];
         let (mut s, _, _, made) = template_store();
         let zipped = s.add_schedule_file(&made.id, "q7xk2mvp.bin", &big).unwrap();
