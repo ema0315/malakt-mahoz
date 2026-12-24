@@ -475,6 +475,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         check(card.width > 0 && abs(card.minX - (window.bounds.width - card.maxX)) < 1.5, "room beside the card \(card)")
         await capture("home")
         plain("one colour behind the home page")
+        shaded(card, "shadow under the card")
         await seek("due:" + task)
         await tap("card:" + space)
         await wait("list") { m.window.place == Place("list", space) }
@@ -582,6 +583,12 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
                 check(seen.count == 3 && zip(seen, page).allSatisfy { abs($0 - $1) < 8 }, "\(label) at \(x) \(part): \(seen), not \(page)")
             }
         }
+    }
+
+    private func shaded(_ card: CGRect, _ label: String) {
+        guard Look.casts, !C.deep else { return }
+        let below = colour(CGPoint(x: card.midX, y: card.maxY + 4)), clear = colour(CGPoint(x: 4, y: window.bounds.midY))
+        check(zip(below, clear).allSatisfy { $0 < $1 }, "\(label): \(below) beside \(clear)")
     }
 
     private func colour(_ at: CGPoint) -> [Int] {

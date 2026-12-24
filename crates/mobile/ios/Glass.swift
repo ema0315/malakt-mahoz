@@ -115,6 +115,21 @@ private struct Trimmed: ViewModifier {
     }
 }
 
+private struct Cast: View {
+    let corner: CGFloat
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
+        ZStack {
+            shape.fill(Color.black).shadow(color: Look.shade, radius: 10, y: 6)
+            shape.fill(Color.black).blendMode(.destinationOut)
+        }
+        .compositingGroup()
+    }
+}
+
 private struct Paned: ViewModifier {
     let corner: CGFloat
     let tint: Color?
@@ -149,7 +164,10 @@ private struct Paned: ViewModifier {
         .allowsHitTesting(false)
     }
 
-    private var surface: some View { Film(corner: corner, tint: tint, thick: thick, inside: inside) }
+    private var surface: some View {
+        Film(corner: corner, tint: tint, thick: thick, inside: inside)
+            .background { if appeared && !inside && Look.casts { Cast(corner: corner) } }
+    }
 }
 
 extension View {

@@ -186,6 +186,8 @@ enum Look {
     static var beside: Bool { data.flag("beside") }
     static var columns: Int { data.int("columns") }
     static var scene: String { data.text("scene") }
+    static var casts: Bool { scene.isEmpty && !solid }
+    static var shade: Color { Color(.sRGB, red: 0.16, green: 0.12, blue: 0.24, opacity: colors.deep ? 0.6 : 0.2) }
     static var feel: String { data.text("feel") }
     static var rows: CGFloat { CGFloat(data.num("rows", 1)) }
     static var cardRows: CGFloat { CGFloat(data.num("cardRows", 1)) }
