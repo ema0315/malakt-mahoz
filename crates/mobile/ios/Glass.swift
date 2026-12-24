@@ -39,6 +39,7 @@ enum Thick {
     case card, menu, sheet
 
     var veil: Double {
+        if Look.casts && !C.deep { return self == .card ? 0.45 : 0.55 }
         let chosen = Look.scene.isEmpty ? 0.6 : 1 - Look.data.num("clear", 40) / 100
         switch self {
         case .card: return 0.2 * chosen
