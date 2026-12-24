@@ -451,7 +451,7 @@ private struct Conversation<Top: View>: View {
                 .ink(nil)
                 .environment(\.halo, nil)
             }
-            .bar(.bottom) {
+            .afloat {
                 VStack(spacing: 0) {
                     if bot.flag("main") { Checked(m: m) }
                     if m.writes || talk.running { Talkbox(m: m, talk: talk, drafts: m.drafts, bot: bot) }

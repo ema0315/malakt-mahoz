@@ -79,6 +79,12 @@ final class FingerTest: XCTestCase {
             thing(tag).tap()
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 2))
             say("second press of \(tag): keyboard \(keyboard.exists)")
+            if !keyboard.exists, thing("service").exists {
+                let before = app.buttons.count
+                thing("service").tap()
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
+                say("press beside \(tag): buttons \(before) then \(app.buttons.count)")
+            }
         }
         wait("no dock over the keyboard") { !dock.exists || !dock.isHittable }
     }
