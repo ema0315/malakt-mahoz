@@ -1069,6 +1069,56 @@ fn enabled_plugin_follows_the_profile_and_shows_its_own_columns_fields_commands_
 }
 
 #[test]
+fn a_list_and_a_task_open_beside_a_plugin_that_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("q7xk2mvp");
+    std::fs::create_dir(&folder).unwrap();
+    let about = r#"
+id = "q7xk2mvp"
+name = "t4hz9w"
+version = "1.0.0"
+api = 1
+description = "名前はまだ無い。"
+permissions = ["read"]
+[[fields]]
+id = "x9d3"
+title = "k7vq2m"
+[[columns]]
+id = "p4yn"
+title = "w8dk3r"
+"#;
+    std::fs::write(folder.join("plugin.toml"), about).unwrap();
+    let wasm = r#"(module
+        (func (export "column") (result i32) unreachable)
+        (func (export "field") (result i32) unreachable))"#;
+    std::fs::write(folder.join("plugin.wasm"), wat::parse_str(wasm).unwrap()).unwrap();
+    let mut m = Client::open(dir.path().join("k3vn8rtc")).unwrap();
+    let ws = space(&mut m, "m5zx82", None);
+    let id = save(
+        &mut m,
+        "task",
+        None,
+        json!({"title":"吾輩は猫である。","workspace":ws}),
+    );
+    let mut plugin = |command: &str, values: Value| {
+        send(
+            &mut m,
+            json!({"action":"plugin","command":command,"values":values}),
+        )
+    };
+    let kept = plugin("install", json!({"path":folder}));
+    let packages = kept["packages"].as_array().unwrap();
+    let made = packages.iter().find(|p| p["name"] == "t4hz9w").unwrap();
+    plugin("enable", json!({"id":made["id"]}));
+    let list = view(&mut m, json!({"view":"list","scope":ws}));
+    assert!(list["faults"][0].as_str().unwrap().contains("w8dk3r"));
+    assert_eq!(list["rows"][0]["id"], id);
+    let sheet = view(&mut m, json!({"view":"task","id":id}));
+    let field = &sheet["plugins"][0]["fields"][0];
+    assert!(field["fault"].as_str().unwrap().contains("t4hz9w"));
+}
+
+#[test]
 fn periodic_jobs_create_due_tasks_once_across_restarts() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("a34sfe.sqlite3");
