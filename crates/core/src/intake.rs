@@ -605,7 +605,7 @@ impl Store {
                 .or_insert_with(|| p.id.clone());
         }
 
-        let tx = self.conn.transaction()?;
+        let tx = crate::store::writing(&mut self.conn)?;
         let after = crate::store::last_comment_row(&tx)?;
         tx.pragma_update(None, "defer_foreign_keys", "ON")?;
         let known = |key: &str| -> rusqlite::Result<Option<Id>> {
