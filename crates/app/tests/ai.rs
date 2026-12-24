@@ -9494,6 +9494,19 @@ fn reactions_go_on_messages_from_the_user_and_the_bot(cx: &mut TestAppContext) {
     );
     session(cx).update(cx, |s, cx| s.toggle_reaction(2, "abc", cx));
     assert!(read(cx, |s| s.error.clone()).is_some());
+    let many: Vec<&str> = malakt_mahoz::reactions::all()
+        .into_iter()
+        .take(30)
+        .collect();
+    for emoji in &many {
+        session(cx).update(cx, |s, cx| s.toggle_reaction(2, emoji, cx));
+    }
+    let mine = |cx: &mut TestAppContext| reactions(cx, 2).iter().filter(|r| !r.by_bot).count();
+    assert_eq!(mine(cx), 30);
+    for emoji in &many {
+        session(cx).update(cx, |s, cx| s.toggle_reaction(2, emoji, cx));
+    }
+    assert_eq!(mine(cx), 0);
 
     world.reply(text_reply("はい"));
     say(cx, window, &pane, "次は？");

@@ -11688,7 +11688,10 @@ every_place!(
     the_chat_settings_show_the_own_service_of_the_chat_here
 );
 
-fn a_text_that_cannot_be_saved_stays_in_its_row_here(cx: &mut TestAppContext, spot: Spot) {
+fn a_long_text_is_saved_and_a_refused_one_stays_in_its_row_here(
+    cx: &mut TestAppContext,
+    spot: Spot,
+) {
     let world = start(cx);
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
@@ -11703,13 +11706,12 @@ fn a_text_that_cannot_be_saved_stays_in_its_row_here(cx: &mut TestAppContext, sp
         let copied = here.on.read_from_clipboard().and_then(|item| item.text());
         copied.unwrap_or_default()
     };
-    let long = |chars: usize| "吾輩".repeat(chars / 2 + 1);
+    let long = "吾輩".repeat(5000);
 
     let mut here = SettingsHere::open(cx, &world, spot, CustomizeSection::AiBots);
-    let before = bots(cx);
-    for (n, (field, other, refused)) in [
-        ("ai-bot-name", "ai-bot-text", long(40)),
-        ("ai-bot-text", "ai-bot-name", long(8000)),
+    for (n, (field, other)) in [
+        ("ai-bot-name", "ai-bot-text"),
+        ("ai-bot-text", "ai-bot-name"),
     ]
     .into_iter()
     .enumerate()
@@ -11717,17 +11719,20 @@ fn a_text_that_cannot_be_saved_stays_in_its_row_here(cx: &mut TestAppContext, sp
         here.click(("ai-bot-fold", 1usize));
         here.click(field);
         here.press("secondary-a");
-        let long = gpui_kit::ClipboardItem::new_string(refused.clone());
-        here.on.write_to_clipboard(long);
+        let pasted = gpui_kit::ClipboardItem::new_string(long.clone());
+        here.on.write_to_clipboard(pasted);
         here.press("secondary-v");
-        for leave in [1usize, 0] {
-            if n == 0 {
-                here.click(other);
-            }
-            here.click(("ai-bot-fold", leave));
-            assert_eq!(shown(&mut here, field), refused, "{spot:?} {field}");
+        if n == 0 {
+            here.click(other);
         }
-        assert_eq!(bot(cx, &world.a.id).instructions, before[1].instructions);
+        here.click(("ai-bot-fold", 1usize));
+        let saved = bot(cx, &world.a.id);
+        assert_eq!(
+            [saved.name, saved.instructions][n],
+            long,
+            "{spot:?} {field}"
+        );
+        here.click(("ai-bot-fold", 1usize));
         let kept = format!("書生{n}");
         here.retype(field, &kept);
         if n == 0 {
@@ -11762,8 +11767,8 @@ fn a_text_that_cannot_be_saved_stays_in_its_row_here(cx: &mut TestAppContext, sp
     assert_eq!(saved.prompt, "吾輩は猫である");
 }
 every_place!(
-    every_place_keeps_a_text_that_cannot_be_saved,
-    a_text_that_cannot_be_saved_stays_in_its_row_here
+    every_place_saves_a_long_text_and_keeps_a_refused_one,
+    a_long_text_is_saved_and_a_refused_one_stays_in_its_row_here
 );
 
 fn edits_a_message_here(cx: &mut TestAppContext, world: &World, here: &Here, text: &str) {

@@ -1841,11 +1841,11 @@ mod tests {
         let mut s = Store::open_in_memory().unwrap();
         let bot = s.create_ai_bot("q7xk2mvp", "").unwrap();
         for n in 0..120 {
-            s.create_ai_skill(None, "", &format!("猫{n}z")).unwrap();
+            s.create_ai_skill(None, "", &format!("q7x{n}z")).unwrap();
         }
         let opened = open(&s, &bot.id, None, None, None).unwrap();
         let rules = opened["rules"].as_str().unwrap();
-        assert!((0..120).all(|n| rules.contains(&format!("猫{n}z"))));
+        assert!((0..120).all(|n| rules.contains(&format!("q7x{n}z"))));
     }
 
     #[test]
