@@ -701,6 +701,27 @@ mod tests {
     }
 
     #[test]
+    fn one_place_holds_any_number_of_skills() {
+        let mut store = without_defaults();
+        let home = store.create_workspace(None, "q7xk2mvp").unwrap();
+        for place in [None, Some(home.id.as_str())] {
+            let made: Vec<AiSkill> = (0..120)
+                .map(|_| store.create_ai_skill(place, "", "吾輩は猫である").unwrap())
+                .collect();
+            assert_eq!(store.ai_skills(place).unwrap(), made);
+        }
+    }
+
+    #[test]
+    fn a_long_name_and_body_are_kept_whole() {
+        let mut store = without_defaults();
+        let (name, body) = ("猫".repeat(500), "吾輩は猫である".repeat(3000));
+        let made = store.create_ai_skill(None, &name, &body).unwrap();
+        let kept = store.ai_skill(&made.id).unwrap();
+        assert_eq!((kept.name, kept.body), (name, body));
+    }
+
+    #[test]
     fn スキルを渡す場面の名前と判定() {
         let names: Vec<&str> = Apply::ALL.iter().map(|a| a.label()).collect();
         assert_eq!(names, ["合うときだけ", "いつも", "チャット", "自動の処理"]);
