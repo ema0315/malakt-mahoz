@@ -552,6 +552,9 @@ pub(crate) fn done(
         loop {
             match answer.recv_timeout(STEP) {
                 Ok(answer) => {
+                    if let Some(text) = live.said(&call) {
+                        says(&text);
+                    }
                     live.heard(&call);
                     let _ = live.send(json!({"do": "took", "call": call}));
                     return answer.map_err(anyhow::Error::msg);
