@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use gpui_kit::*;
@@ -5,12 +6,13 @@ use malakt_mobile::link::host::Line;
 use serde_json::{json, Value};
 
 use super::Remote;
-use crate::ai::{self, Decision, Item, Session, TextChanged, ToolState};
+use crate::ai::{self, Decision, Item, Session, TextChanged, ToolState, Waiting};
 
 const EVERY: Duration = Duration::from_millis(120);
 const PHONE: &str = "スマホ";
 const TERMINAL: &str = "ターミナル";
 const GONE: &str = "確認は終わっています";
+const MOVED: &str = "この発言は送信済みです";
 const CHANGED: &str = "会話が変更されました。履歴を開き直してください";
 
 pub(super) struct Talking {
@@ -19,6 +21,8 @@ pub(super) struct Talking {
     session: Entity<Session>,
     guest: bool,
     from: usize,
+    opened: bool,
+    marks: BTreeMap<usize, String>,
     asked: Option<String>,
     asks: u64,
     told: Value,
@@ -27,7 +31,7 @@ pub(super) struct Talking {
 }
 
 pub(super) fn takes(what: &str) -> bool {
-    matches!(what, "say" | "stop_chat" | "decide")
+    matches!(what, "say" | "stop_chat" | "decide" | "waiting")
 }
 
 fn step(item: &Item) -> Option<Value> {
@@ -41,9 +45,91 @@ fn step(item: &Item) -> Option<Value> {
     }
 }
 
+fn act(id: &str, icon: &str, name: &str) -> Value {
+    json!({"id": id, "icon": icon, "name": name})
+}
+
+fn waits(waiting: &Waiting, session: &Session) -> Value {
+    let parallel = session.can_parallel();
+    let (icon, text, acts) = match waiting {
+        Waiting::Routing => ("", "振り分け中".to_owned(), vec![]),
+        Waiting::Unread => ("circle-alert", "未送信".to_owned(), vec![]),
+        Waiting::Queued(_) => {
+            let mut acts = vec![act("now", "zap", "止めて送信")];
+            if parallel {
+                acts.push(act("parallel", "split", "並列にする"));
+            }
+            acts.push(act("cancel", "x", "取り消す"));
+            ("clock", "送信待ち".to_owned(), acts)
+        }
+        Waiting::Parallel { title, movable, .. } => {
+            let back = (*movable && parallel).then(|| act("back", "merge", "続きにする"));
+            let acts = back.into_iter().collect();
+            ("messages-square", format!("並列: {title}"), acts)
+        }
+    };
+    json!({"icon": icon, "text": text, "acts": acts})
+}
+
 impl Talking {
     pub(super) fn at(&self, chat: &str) -> bool {
         self.chat == chat
+    }
+
+    fn rows(&self, cx: &App) -> Vec<Value> {
+        let session = self.session.read(cx);
+        let Some(seen) = session.glance(&self.chat) else {
+            return Vec::new();
+        };
+        let shared = ai::shared(cx);
+        let parallel = &shared.read(cx).parallel;
+        let mut opened = self.opened;
+        let mut followed = false;
+        let mut rows: Vec<Value> = Vec::new();
+        for (at, item) in seen.items.iter().enumerate().skip(self.from) {
+            match item {
+                Item::User(_) if !opened => opened = true,
+                Item::User(text) => {
+                    followed = true;
+                    let waiting = seen.waiting_at(at, parallel, cx);
+                    rows.push(json!({
+                        "kind": "me", "at": at, "text": text, "mark": self.marks.get(&at),
+                        "wait": waiting.map(|waiting| waits(&waiting, session)),
+                    }));
+                }
+                Item::Assistant(text) if !text.trim().is_empty() => {
+                    rows.push(json!({"kind": "bot", "text": text}));
+                }
+                Item::Notice(text) | Item::Error(text) => {
+                    rows.push(json!({"kind": "note", "text": text}));
+                }
+                item => {
+                    let Some(step) = step(item) else {
+                        continue;
+                    };
+                    match rows.last_mut().filter(|row| row["kind"] == "steps") {
+                        Some(row) => {
+                            if let Some(steps) = row["steps"].as_array_mut() {
+                                steps.push(step);
+                            }
+                        }
+                        None => rows.push(json!({"kind": "steps", "steps": [step]})),
+                    }
+                }
+            }
+        }
+        if !followed {
+            return Vec::new();
+        }
+        if let Some(text) = seen.streaming.filter(|text| !text.trim().is_empty()) {
+            let waiting = |row: &Value| row["wait"]["acts"].is_array();
+            let at = rows.iter().rposition(|row| !waiting(row));
+            rows.insert(
+                at.map_or(0, |at| at + 1),
+                json!({"kind": "bot", "text": text, "writing": true}),
+            );
+        }
+        rows
     }
 
     pub(super) fn session(&self) -> Entity<Session> {
@@ -51,24 +137,35 @@ impl Talking {
     }
 
     fn shown(&mut self, cx: &App) -> Value {
+        let rows = self.rows(cx);
         let session = self.session.read(cx);
-        let asked = session.pending.as_ref().map(|p| p.text.to_string());
+        let Some(seen) = session.glance(&self.chat) else {
+            let mut last = self.told.clone();
+            if !last.is_object() {
+                last = json!({"event": "chat", "chat": self.chat, "steps": [], "text": ""});
+            }
+            last["running"] = json!(false);
+            last["asks"] = Value::Null;
+            return last;
+        };
+        let asked = seen.pending.map(|p| p.text.to_string());
         if asked.is_some() && asked != self.asked {
             self.asks += 1;
         }
-        let asks = session.pending.as_ref().map(
+        let asks = seen.pending.map(
             |p| json!({"id": self.asks, "tool": p.tool, "text": p.text, "pc": super::pc_name()}),
         );
         self.asked = asked;
-        let items = session.items.get(self.from..).unwrap_or_default();
+        let items = seen.items.get(self.from..).unwrap_or_default();
         let spoken = items.iter().rev().find_map(|item| match item {
             Item::Assistant(text) => Some(text.to_string()),
             _ => None,
         });
         json!({
-            "event": "chat", "chat": self.chat, "running": session.busy,
+            "event": "chat", "chat": self.chat, "running": seen.running(),
             "steps": items.iter().filter_map(step).collect::<Vec<_>>(),
-            "asks": asks, "text": session.streaming.clone().or(spoken).unwrap_or_default(),
+            "asks": asks, "text": seen.streaming.cloned().or(spoken).unwrap_or_default(),
+            "rows": rows,
         })
     }
 }
@@ -85,14 +182,32 @@ impl Remote {
         if what == "say" {
             return self.say(line, chat, ask, cx);
         }
-        let talking = self
-            .talks
-            .iter()
-            .find(|talk| talk.chat == chat)
-            .ok_or(GONE)?;
+        let mut talks = self.talks.iter().filter(|talk| talk.chat == chat);
+        let first = talks.clone().next();
+        let own = talks.find(|talk| talk.line.id == line.id);
+        let talking = own.or(first).ok_or(GONE)?;
         let session = talking.session.clone();
         if what == "stop_chat" {
-            session.update(cx, |session, cx| session.stop(cx));
+            session.update(cx, |session, cx| {
+                session.reached_afar(chat, cx, |session, cx| session.stop(cx))
+            });
+            return Ok(Value::Null);
+        }
+        if what == "waiting" {
+            let at = ask["at"].as_u64().unwrap_or(u64::MAX) as usize;
+            let seen = session.read(cx).glance(chat).map(|seen| {
+                matches!(seen.items.get(at), Some(Item::User(text)) if ask["text"] == text.as_ref())
+            });
+            (seen == Some(true)).then_some(()).ok_or(MOVED)?;
+            let act = ask["act"].as_str().unwrap_or_default();
+            session.update(cx, |session, cx| {
+                session.reached_afar(chat, cx, |session, cx| match act {
+                    "now" => session.waiting_now(at, cx),
+                    "parallel" => session.waiting_to_parallel(at, cx),
+                    "back" => session.waiting_back(at, cx),
+                    _ => session.cancel_waiting(at, cx),
+                })
+            });
             return Ok(Value::Null);
         }
         let same = talking.asked.is_some() && ask["ask"] == talking.asks;
@@ -102,7 +217,9 @@ impl Remote {
             Some("always") => Decision::AllowAlways,
             _ => Decision::Deny,
         };
-        session.update(cx, |session, cx| session.answer(decision, cx));
+        session.update(cx, |session, cx| {
+            session.reached_afar(chat, cx, |session, cx| session.answer(decision, cx))
+        });
         Ok(Value::Null)
     }
 
@@ -124,41 +241,80 @@ impl Remote {
         }
         let text = ask["text"].as_str().unwrap_or_default();
         let bot = ask["bot"].as_str().unwrap_or_default();
-        if self.talks.iter().any(|talk| talk.chat == chat) {
-            return Err("bot が返答しています".into());
+        let own = |talk: &Talking| talk.chat == chat && talk.line.id == line.id;
+        let known = self.talks.iter().position(own);
+        if ask["steer"] == true && known.is_none() {
+            return Ok(json!({"taken": false}));
         }
         let shared = ai::shared(cx);
-        let front = shared.read(cx).chat_id() == chat;
-        let session = match front {
-            true => shared.clone(),
-            false => shared.update(cx, |shared, cx| match shared.chat_known(chat, cx) {
-                true => shared.guest_chat(chat, cx),
-                false => {
-                    let guest = shared.new_guest(bot, cx);
-                    guest.update(cx, |guest, _| guest.name_chat(chat));
-                    Ok(guest)
-                }
-            })?,
+        let running = self
+            .talks
+            .iter()
+            .find(|talk| talk.chat == chat)
+            .map(|talk| talk.session.clone())
+            .or_else(|| {
+                let shared = shared.read(cx);
+                let here = shared.chat_id() == chat || shared.chat_running(chat);
+                (!here).then(|| shared.running_session(chat, cx)).flatten()
+            });
+        let (session, guest) = match running {
+            Some(session) => (session, false),
+            None if shared.read(cx).chat_id() == chat || shared.read(cx).chat_running(chat) => {
+                (shared.clone(), false)
+            }
+            None => {
+                let guest = shared.update(cx, |shared, cx| match shared.chat_known(chat, cx) {
+                    true => shared.guest_chat(chat, cx),
+                    false => {
+                        let guest = shared.new_guest(bot, cx);
+                        guest.update(cx, |guest, _| guest.name_chat(chat));
+                        Ok(guest)
+                    }
+                })?;
+                (guest, true)
+            }
         };
         let workspace = ask["workspace"]
             .as_str()
             .filter(|id| !id.is_empty() && *id != "unfiled")
             .map(str::to_owned);
         let place = if line.from.is_some() { PHONE } else { TERMINAL };
-        let sent = session.update(cx, |session, cx| {
-            session.send_from_phone(text, place.into(), workspace, cx)
+        let counts = |session: &Entity<Session>, cx: &App| {
+            let session = session.read(cx);
+            let seen = session.glance(chat);
+            seen.map_or((0, 0), |seen| (seen.items.len(), seen.waits()))
+        };
+        let before = counts(&session, cx);
+        let sent = session.update(cx, |session, cx| match session.chat_id() == chat {
+            true => session.send_from_phone(text, place.into(), workspace, cx),
+            false => session
+                .reached_afar(chat, cx, |session, cx| {
+                    session.send_from_phone(text, place.into(), workspace, cx)
+                })
+                .unwrap_or_else(|| Err(GONE.into())),
         });
         if let Err(why) = sent {
-            if !front {
+            if guest {
                 shared.update(cx, |shared, cx| shared.release_guest(&session, cx));
             }
             return Err(why);
         }
-        let items = &session.read(cx).items;
-        let from = items
-            .iter()
-            .rposition(|item| matches!(item, Item::User { .. }))
-            .map_or(items.len(), |at| at + 1);
+        let said = {
+            let session = session.read(cx);
+            let items = session.glance(chat).map_or(&[][..], |seen| seen.items);
+            let mut new = items.iter().enumerate().skip(before.0);
+            new.find(|(_, item)| matches!(item, Item::User(_)))
+                .map(|(at, _)| at)
+        };
+        if let Some(talk) = known.and_then(|at| self.talks.get_mut(at)) {
+            if let (Some(at), Some(mark)) = (said, ask["mark"].as_str()) {
+                talk.marks.insert(at, mark.to_owned());
+            }
+            let shown = said.is_some() || counts(&session, cx).1 > before.1;
+            self.tell_chat_later(chat, cx);
+            return Ok(json!({"taken": true, "shown": shown}));
+        }
+        let from = said.map_or(before.0, |at| at + 1);
         let at = chat.to_owned();
         let watch = [
             cx.observe(&session, {
@@ -173,8 +329,10 @@ impl Remote {
             line: line.clone(),
             chat: chat.to_owned(),
             session,
-            guest: !front,
+            guest,
             from,
+            opened: said.is_some(),
+            marks: BTreeMap::new(),
             asked: None,
             asks: 0,
             told: Value::Null,
@@ -219,10 +377,11 @@ impl Remote {
     }
 
     fn tell_chat_later(&mut self, chat: &str, cx: &mut Context<Self>) {
-        let Some(talk) = self.talks.iter_mut().find(|talk| talk.chat == chat) else {
-            return;
-        };
-        if std::mem::replace(&mut talk.telling, true) {
+        let mut later = false;
+        for talk in self.talks.iter_mut().filter(|talk| talk.chat == chat) {
+            later |= !std::mem::replace(&mut talk.telling, true);
+        }
+        if !later {
             return;
         }
         let chat = chat.to_owned();
@@ -234,18 +393,22 @@ impl Remote {
     }
 
     fn tell_chat(&mut self, chat: &str, cx: &mut Context<Self>) {
-        let Some(at) = self.talks.iter().position(|talk| talk.chat == chat) else {
-            return;
-        };
-        let talk = &mut self.talks[at];
-        talk.telling = false;
-        let shown = talk.shown(cx);
-        if shown != talk.told {
-            talk.line.say(&shown);
+        let mut done = Vec::new();
+        for (at, talk) in self.talks.iter_mut().enumerate() {
+            if talk.chat != chat {
+                continue;
+            }
+            talk.telling = false;
+            let shown = talk.shown(cx);
+            if shown != talk.told {
+                talk.line.say(&shown);
+            }
+            if shown["running"] == false {
+                done.push(at);
+            }
+            talk.told = shown;
         }
-        let done = shown["running"] == false;
-        talk.told = shown;
-        if done {
+        for at in done.into_iter().rev() {
             let talk = self.talks.remove(at);
             talk.session.update(cx, |session, _| session.leave_phone());
             if talk.guest {

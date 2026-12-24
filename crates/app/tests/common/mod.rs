@@ -458,6 +458,39 @@ pub fn acp_agent_that_looks_things_up(dir: &std::path::Path) -> String {
 }
 
 #[cfg(unix)]
+pub fn acp_agent_that_waits(dir: &std::path::Path) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let chunk = |text: &str| {
+        json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "w6tb9n", "update":
+            {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}}})
+    };
+    let script = format!(
+        "#!/bin/sh\n\
+         cd \"$(dirname \"$0\")\"\n\
+         while IFS= read -r line; do\n\
+           id=$(printf '%s' \"${{line%%'\"params\"'*}}\" | sed -n 's/.*\"id\":\\([0-9]*\\).*/\\1/p')\n\
+           case \"$line\" in\n\
+             *'\"initialize\"'*) echo '{{\"jsonrpc\":\"2.0\",\"id\":'$id',\"result\":{{\"protocolVersion\":1}}}}' ;;\n\
+             *'\"session/new\"'*) echo '{{\"jsonrpc\":\"2.0\",\"id\":'$id',\"result\":{{\"sessionId\":\"w6tb9n\"}}}}' ;;\n\
+             *'\"session/prompt\"'*)\n\
+               if [ -f asked ]; then printf '%s\\n' \"$line\" >> asked; echo '{next}'\n\
+               else printf '%s\\n' \"$line\" > asked; echo '{first}'\n\
+                 while [ ! -f gate ]; do sleep 0.05; done; echo '{rest}'\n\
+               fi\n\
+               echo '{{\"jsonrpc\":\"2.0\",\"id\":'$id',\"result\":{{\"stopReason\":\"end_turn\"}}}}' ;;\n\
+           esac\n\
+         done\n",
+        first = chunk("書生という"),
+        rest = chunk("人間"),
+        next = chunk("名前はまだ無い"),
+    );
+    let program = dir.join("w6tb9n-acp");
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    program.display().to_string()
+}
+
+#[cfg(unix)]
 pub fn set_in_the_last_acp_session(dir: &std::path::Path) -> Vec<(String, String)> {
     let said: Vec<Value> = std::fs::read_to_string(dir.join("said.jsonl"))
         .unwrap()

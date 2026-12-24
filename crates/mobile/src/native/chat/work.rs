@@ -39,6 +39,11 @@ struct Work {
     asks: Value,
     answer: Option<Answer>,
     always: BTreeSet<(String, String)>,
+    open: bool,
+    cut: bool,
+    later: Vec<(String, String)>,
+    past: Vec<Value>,
+    seen: usize,
 }
 
 static WORKS: Mutex<BTreeMap<String, Work>> = Mutex::new(BTreeMap::new());
@@ -88,6 +93,7 @@ pub(crate) fn watch(chat: &str, after: u64) -> Value {
                     "steps": work.steps,
                     "asks": work.asks,
                     "text": work.written(written_words(&work.text)),
+                    "rows": work.rows(),
                 }),
                 None => {
                     json!({"revision": 0, "running": false, "steps": [], "asks": null, "text": ""})
@@ -129,12 +135,148 @@ impl Work {
         self.before = self.written(words_beside_a_call(&self.text));
         self.text.clear();
     }
+
+    fn unsaid(&self, reply: Option<&str>) -> Vec<Value> {
+        let mut rows = Vec::new();
+        if let Some(steps) = self.steps.get(self.seen..).filter(|new| !new.is_empty()) {
+            rows.push(json!({"kind": "steps", "steps": steps}));
+        }
+        let text = self.written(reply.unwrap_or_else(|| words_beside_a_call(&self.text)));
+        if !text.trim().is_empty() {
+            rows.push(json!({"kind": "bot", "text": text}));
+        }
+        rows
+    }
+
+    fn rows(&self) -> Vec<Value> {
+        if self.past.is_empty() && self.later.is_empty() {
+            return Vec::new();
+        }
+        let acts = json!([
+            {"id": "now", "icon": "zap", "name": "止めて送信"},
+            {"id": "cancel", "icon": "x", "name": "取り消す"},
+        ]);
+        let mut rows = self.past.clone();
+        rows.extend(self.unsaid(None).into_iter().map(|mut row| {
+            row["writing"] = json!(row["kind"] == "bot");
+            row
+        }));
+        rows.extend(self.later.iter().map(|(mark, text)| {
+            json!({"kind": "me", "text": text, "mark": mark,
+                "wait": {"icon": "clock", "text": "送信待ち", "acts": acts}})
+        }));
+        rows
+    }
+
+    fn goes(&self, chat: &str) -> bool {
+        self.open && super::turns().get(chat) == Some(&self.turn)
+    }
+}
+
+pub(super) fn steer(chat: &str, mark: &str, text: &str) -> bool {
+    change(chat, |work| {
+        let goes = work.goes(chat);
+        if goes {
+            work.later.push((mark.to_owned(), text.to_owned()));
+        }
+        goes
+    })
+}
+
+pub(super) fn waits(chat: &str, mark: &str, act: &str) -> Result<bool> {
+    change(chat, |work| {
+        let at = work.later.iter().position(|(own, _)| own == mark);
+        let Some(at) = at.filter(|_| work.goes(chat)) else {
+            anyhow::bail!("この発言は送信済みです");
+        };
+        let chosen = work.later.remove(at);
+        let now = act == "now";
+        if now {
+            work.later.insert(0, chosen);
+            work.cut = true;
+        }
+        Ok(now)
+    })
+}
+
+pub(super) struct Heard {
+    pub text: String,
+    pub told: Vec<String>,
+}
+
+pub(super) fn heard(turn: &super::Turn, reply: Option<&str>, note: Option<&str>) -> Option<Heard> {
+    change(&turn.chat, |work| {
+        if work.turn != turn.number() {
+            return None;
+        }
+        if work.later.is_empty() {
+            work.open &= reply.is_none();
+            return None;
+        }
+        let rows = work.unsaid(reply);
+        let text = work.written(reply.unwrap_or_else(|| words_beside_a_call(&work.text)));
+        work.past.extend(rows);
+        work.past
+            .extend(note.map(|text| json!({"kind": "note", "text": text})));
+        work.seen = work.steps.len();
+        work.before.clear();
+        work.text.clear();
+        let mut told = Vec::new();
+        for (mark, text) in std::mem::take(&mut work.later) {
+            work.past
+                .push(json!({"kind": "me", "text": text, "mark": mark}));
+            told.push(text);
+        }
+        Some(Heard { text, told })
+    })
+}
+
+pub(super) fn left(turn: &super::Turn) -> Vec<String> {
+    change(&turn.chat, |work| {
+        if work.turn != turn.number() {
+            return Vec::new();
+        }
+        work.open = false;
+        work.later.drain(..).map(|(_, text)| text).collect()
+    })
+}
+
+pub(super) fn resumed(turn: &super::Turn) -> bool {
+    change(&turn.chat, |work| {
+        if work.turn != turn.number() || !std::mem::take(&mut work.cut) {
+            return false;
+        }
+        let Some(next) = super::turns().get(&turn.chat).copied() else {
+            return false;
+        };
+        turn.becomes(next);
+        work.turn = next;
+        true
+    })
+}
+
+fn occupied(works: &BTreeMap<String, Work>, chat: &str) -> bool {
+    works.get(chat).is_some_and(|work| {
+        let going = super::turns().contains_key(chat);
+        work.running && !work.steps.is_empty() || going && (work.running || work.speaking)
+    })
+}
+
+pub(super) fn speaks(chat: &str) -> bool {
+    occupied(&works(), chat)
+}
+
+pub(super) fn ends(chat: &str) {
+    let mut works = works();
+    while occupied(&works, chat) {
+        works = paused(works, STEP);
+    }
 }
 
 pub(super) fn written(turn: &super::Turn) -> String {
     works()
         .get(&turn.chat)
-        .filter(|work| work.turn == turn.number)
+        .filter(|work| work.turn == turn.number())
         .map(|work| work.written(words_beside_a_call(&work.text)))
         .unwrap_or_default()
 }
@@ -144,12 +286,17 @@ pub(super) struct Speaking(super::Turn);
 impl Speaking {
     pub fn begin(turn: &super::Turn) -> Self {
         change(&turn.chat, |work| {
-            work.turn = turn.number;
+            work.turn = turn.number();
             work.speaking = true;
             work.talking = false;
             work.before.clear();
             work.text.clear();
             work.steps.clear();
+            work.open = true;
+            work.cut = false;
+            work.later.clear();
+            work.past.clear();
+            work.seen = 0;
         });
         Self(turn.clone())
     }
@@ -158,10 +305,13 @@ impl Speaking {
 impl Drop for Speaking {
     fn drop(&mut self) {
         change(&self.0.chat, |work| {
-            if work.turn == self.0.number {
+            if work.turn == self.0.number() {
                 work.speaking = false;
+                work.open = false;
                 work.before.clear();
                 work.text.clear();
+                work.later.clear();
+                work.past.clear();
             }
         });
     }
@@ -169,7 +319,7 @@ impl Drop for Speaking {
 
 pub(super) fn write(turn: &super::Turn, part: Option<&str>) {
     change(&turn.chat, |work| {
-        if work.turn != turn.number {
+        if work.turn != turn.number() {
             return;
         }
         match part {
@@ -194,12 +344,6 @@ pub(crate) fn busy() -> bool {
         .any(|work| work.talking || work.running && work.asks.is_null())
 }
 
-pub(super) fn steps_run(chat: &str) -> bool {
-    works()
-        .get(chat)
-        .is_some_and(|work| work.running && !work.steps.is_empty())
-}
-
 pub(super) struct Talking<'a>(&'a super::Turn);
 
 impl<'a> Talking<'a> {
@@ -218,7 +362,7 @@ impl<'a> Talking<'a> {
 
     fn change(&self, act: impl FnOnce(&mut Work)) {
         change(&self.0.chat, |work| {
-            if work.turn == self.0.number {
+            if work.turn == self.0.number() {
                 act(work);
             }
         });
@@ -260,7 +404,7 @@ impl Runner {
             return Ok(None);
         };
         change(&turn.chat, |work| {
-            work.turn = turn.number;
+            work.turn = turn.number();
             work.running = true;
             work.steps.clear();
             work.asks = Value::Null;
@@ -293,7 +437,7 @@ impl Runner {
 
     fn change<T: Default>(&self, made: impl FnOnce(&mut Work) -> T) -> T {
         change(&self.turn.chat, |work| {
-            if work.turn == self.turn.number {
+            if work.turn == self.turn.number() {
                 made(work)
             } else {
                 T::default()

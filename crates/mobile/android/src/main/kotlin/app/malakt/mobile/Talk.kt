@@ -9,8 +9,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import java.util.UUID
 
 val efforts = listOf("default" to "標準", "low" to "low", "medium" to "medium", "high" to "high", "xhigh" to "xhigh", "max" to "max")
+
+class Later(val text: String) {
+    val mark = UUID.randomUUID().toString()
+    var taken = false
+}
 
 class Talk(private val m: Mobile, val bot: String) {
     var id by mutableStateOf("")
@@ -32,6 +38,10 @@ class Talk(private val m: Mobile, val bot: String) {
         private set
     var asks by mutableStateOf<JSONObject?>(null)
         private set
+    var rows by mutableStateOf(emptyList<JSONObject>())
+        private set
+    val later = mutableStateListOf<Later>()
+    private var offering = false
     val pc get() = form?.obj("values")?.text("pc").orEmpty()
     val about = mutableStateListOf<JSONObject>()
     val opened = mutableStateListOf<Int>()
@@ -143,8 +153,14 @@ class Talk(private val m: Mobile, val bot: String) {
     fun send(text: String) {
         val links = about.joinToString(" ") { "[${it.text("title")}](${it.text("url")})" }
         val message = listOf(links, text.trim()).filter { it.isNotEmpty() }.joinToString("\n")
-        if (message.isEmpty() || running || pending != null) return
+        if (message.isEmpty()) return
         m.drafts[draft] = ""
+        if (running || pending != null) {
+            about.clear()
+            later.add(Later(message))
+            offer()
+            return
+        }
         val kept = about.toList()
         about.clear()
         sent = message
@@ -154,9 +170,72 @@ class Talk(private val m: Mobile, val bot: String) {
                 try { m.drafts.restore(target, draft, message) } catch (_: Exception) { m.fail("書きかけの文を残せませんでした") }
             } else {
                 about.addAll(kept)
-                if (m.drafts[draft].isEmpty()) m.drafts[draft] = text
+                putBack(listOf(text))
             }
         }) { message }
+    }
+
+    private fun putBack(texts: List<String>) {
+        m.drafts[draft] = (texts + m.drafts[draft]).filter { it.isNotEmpty() }.joinToString("\n")
+    }
+
+    private fun giveBack(target: String) {
+        val left = later.filter { !it.taken }.map { it.text }
+        later.clear()
+        if (left.isEmpty()) return
+        if (target != m.profile || m.locked) {
+            try { m.drafts.restore(target, draft, left.joinToString("\n")) } catch (_: Exception) { m.fail("書きかけの文を残せませんでした") }
+        } else putBack(left)
+    }
+
+    private fun offer() {
+        if (offering || id.isEmpty() || later.none { !it.taken }) return
+        offering = true
+        val target = m.profile
+        m.scope.launch {
+            try {
+                while (true) {
+                    val next = later.firstOrNull { !it.taken } ?: break
+                    try {
+                        val said = m.send(native("steer", "id" to id, "bot" to bot, "text" to next.text, "mark" to next.mark))
+                        if (!said.optBoolean("taken")) break
+                        next.taken = true
+                        if (said.optBoolean("kept")) read()
+                        if (said.optBoolean("kept") || !said.optBoolean("shown", true)) later.remove(next)
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (failure: Exception) {
+                        if (later.remove(next)) {
+                            putBack(listOf(next.text))
+                            fault = m.why(failure)
+                        }
+                        break
+                    }
+                }
+            } finally { offering = false }
+            if (!running) settled(target)
+        }
+    }
+
+    private fun sendNext() {
+        if (offering) return
+        later.removeAll { it.taken }
+        if (later.isNotEmpty()) send(later.removeAt(0).text)
+    }
+
+    private fun settled(target: String) {
+        if (fault.isNotEmpty() || target != m.profile || m.locked) giveBack(target) else if (pending == null) sendNext() else offer()
+    }
+
+    private fun carry(from: String) {
+        val text = m.drafts[from]
+        if (draft == from || text.isEmpty() || m.windows.none { m.talks["${it.key}.$bot"] === this }) return
+        m.drafts[from] = ""
+        putBack(listOf(text))
+    }
+
+    fun waiting(row: JSONObject, act: String) {
+        val ask = native("waiting", "id" to id, "at" to row.opt("at"), "text" to row.text("text"), "mark" to row.text("mark"), "act" to act)
+        m.run { m.send(ask) }
     }
 
     private fun start(lost: () -> Unit = {}, message: () -> String) {
@@ -170,6 +249,7 @@ class Talk(private val m: Mobile, val bot: String) {
         steps = emptyList()
         asks = null
         writing = ""
+        rows = emptyList()
         job = m.scope.launch {
             var done = false
             var watcher: Job? = null
@@ -183,10 +263,13 @@ class Talk(private val m: Mobile, val bot: String) {
                 done = true
                 if (target != m.profile) return@launch
                 routine = ""
+                val typed = draft
                 read()
+                carry(typed)
                 settlePick()
                 sent = ""
                 writing = ""
+                rows = emptyList()
                 if (granted) {
                     settle(true)
                     follow(target)
@@ -204,8 +287,10 @@ class Talk(private val m: Mobile, val bot: String) {
                     steps = emptyList()
                     asks = null
                     writing = ""
+                    rows = emptyList()
                     sent = ""
                     running = false
+                    settled(target)
                 }
             }
         }
@@ -238,6 +323,7 @@ class Talk(private val m: Mobile, val bot: String) {
             steps = emptyList()
             asks = null
             writing = ""
+            rows = emptyList()
             if (!granted) return
             settle(true)
         }
@@ -249,9 +335,13 @@ class Talk(private val m: Mobile, val bot: String) {
             val news = try { m.hear(link("watch", "chat" to chat, "after" to after)) } catch (_: IllegalStateException) { return }
             after = news.getLong("revision")
             if (!news.optBoolean("running")) continue
+            rows = news.rows("rows")
+            val shown = rows.map { it.text("mark") }
+            later.removeAll { it.mark in shown }
             steps = news.rows("steps")
             asks = news.optJSONObject("asks")
             writing = news.text("text")
+            offer()
         }
     }
 
@@ -276,7 +366,7 @@ class Talk(private val m: Mobile, val bot: String) {
         if (!running) return
         val asked = sent
         val chat = id
-        if (steps.isNotEmpty() || m.mirrored) {
+        if (steps.isNotEmpty() || rows.isNotEmpty() || m.mirrored) {
             m.run { m.send(native("stop", "id" to chat)) }
             return
         }
@@ -286,7 +376,8 @@ class Talk(private val m: Mobile, val bot: String) {
         running = false
         sent = ""
         writing = ""
-        if (m.drafts[draft].isEmpty()) m.drafts[draft] = asked
+        putBack(listOf(asked))
+        giveBack(m.profile)
     }
 
     fun answer(approve: Boolean, keep: Boolean = false) {
@@ -297,6 +388,7 @@ class Talk(private val m: Mobile, val bot: String) {
         running = true
         since = System.currentTimeMillis()
         fault = ""
+        rows = emptyList()
         job = m.scope.launch {
             try {
                 settle(approve)
@@ -311,7 +403,9 @@ class Talk(private val m: Mobile, val bot: String) {
                     steps = emptyList()
                     asks = null
                     writing = ""
+                    rows = emptyList()
                     running = false
+                    settled(target)
                 }
             }
         }
@@ -336,13 +430,13 @@ fun Mobile.quote(bot: String, text: String) = run {
     drafts[talk.draft] = listOf(drafts[talk.draft], text).filter { it.isNotEmpty() }.joinToString("\n") + "\n"
 }
 
-fun Mobile.talk(bot: String, window: Window = this.window, chat: String = ""): Talk {
+fun Mobile.talk(bot: String, window: Window = this.window, chat: String = "", fresh: Boolean = false): Talk {
     val own = bot(bot)?.text("id") ?: bot
     val key = "${window.key}.$own"
     val kept = talks[key]
     if (kept?.running == true) return kept
     val wanted = chat.ifEmpty { kept?.id.orEmpty() }
-    val found = if (kept != null && wanted.isEmpty()) null else left(own, wanted)
+    val found = if (fresh || kept != null && wanted.isEmpty()) null else left(own, wanted)
     if (kept != null && found == null) return kept
     return (found ?: Talk(this, own)).also { talks[key] = it }
 }
@@ -353,8 +447,22 @@ private fun Mobile.left(bot: String, chat: String): Talk? {
     return at?.let(talks::remove)
 }
 
+private fun Mobile.setAside(bot: String) {
+    val key = "${window.key}.${bot(bot)?.text("id") ?: bot}"
+    val talk = talks[key]?.takeIf { it.running } ?: return
+    talks.remove(key)
+    talks["${UUID.randomUUID()}.${talk.bot}"] = talk
+}
+
+fun Mobile.startChat(bot: String) {
+    setAside(bot)
+    talk(bot, fresh = true).open("")
+}
+
 fun Mobile.openChat(bot: String, id: String = "", workspace: String = "") {
     val own = bot.ifEmpty { base.text("mainBotId") }
+    val now = talks["${window.key}.${bot(own)?.text("id") ?: own}"]
+    if (id.isNotEmpty() && now != null && now.id != id) setAside(own)
     val talk = talk(own, chat = id)
     talk.page = ""
     if (id.isEmpty() || talk.id != id) talk.open(id, workspace)
@@ -363,6 +471,7 @@ fun Mobile.openChat(bot: String, id: String = "", workspace: String = "") {
 
 fun Mobile.runRoutine(bot: String, routine: String, workspace: String) {
     val own = bot(bot)?.text("id") ?: bot
+    setAside(own)
     val talk = talks.getOrPut("${window.key}.$own") { Talk(this, own) }
     talk.page = ""
     talk.run(routine, workspace)

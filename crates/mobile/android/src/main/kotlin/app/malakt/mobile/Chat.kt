@@ -169,7 +169,7 @@ private fun ChatBar(m: Mobile, window: Window, talk: Talk, bot: JSONObject, list
         Orb("history", "会話の一覧", run = list)
         Push()
         if (warned) Orb("zap", "オート実行", C.warning.copy(alpha = .16f), C.warning.copy(alpha = .4f), C.warning, tag = "auto") { talk.page = "settings" }
-        Orb("message-square-plus", "新しいチャット") { talk.open("") }
+        Orb("message-square-plus", "新しいチャット") { m.startChat(talk.bot) }
         Orb("ellipsis", "メニュー", tag = "chat-menu", place = { at ->
             layers.menu(at, listOf(
                 Choice("設定", "settings") { talk.page = "settings" },
@@ -357,7 +357,7 @@ private fun History(m: Mobile, window: Window, talk: Talk, bot: JSONObject, modi
     val rows = talk.history
     val stamp = if (talk.sent.isEmpty()) "" else talk.stamp
     val extra = (if (stamp.isNotEmpty()) 1 else 0) + (if (talk.sent.isNotEmpty()) 1 else 0) + (if (talk.running) 1 else 0) + (if (talk.pending != null) 1 else 0) +
-        (if (talk.steps.isNotEmpty()) 1 else 0) + (if (talk.asks != null) 1 else 0) + (if (talk.writing.isNotEmpty()) 1 else 0)
+        (if (talk.steps.isNotEmpty()) 1 else 0) + (if (talk.asks != null) 1 else 0) + (if (talk.writing.isNotEmpty()) 1 else 0) + talk.rows.size + talk.later.size
     val scroll = rememberLazyListState()
     val key = Triple(talk.id, rows.size + extra, talk.steps.size)
     LaunchedEffect(key) { if (rows.size + extra > 0) scroll.scrollToItem(rows.size + extra - 1, Int.MAX_VALUE / 2) }
@@ -374,9 +374,7 @@ private fun History(m: Mobile, window: Window, talk: Talk, bot: JSONObject, modi
         itemsIndexed(rows, key = { index, _ -> index }) { _, row ->
             when (row.text("kind")) {
                 "time" -> Muted(row.text("text"), Modifier.fillMaxWidth().padding(top = s(2)), mono = true)
-                "note" -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Box(Modifier.fillMaxWidth(.9f).wrapContentWidth().clip(RoundedCornerShape(Round.lg)).background(glass(C.background)).edge(1.dp, C.border, RoundedCornerShape(Round.lg)).padding(horizontal = s(3), vertical = s(1))) { Quiet(row.text("text")) }
-                }
+                "note" -> Noted(row.text("text"))
                 "tools" -> Tools(talk, row)
                 "me" -> Said(m, row, mine, true)
                 else -> Said(m, row, theirs, false)
@@ -384,8 +382,19 @@ private fun History(m: Mobile, window: Window, talk: Talk, bot: JSONObject, modi
         }
         if (stamp.isNotEmpty()) item { Muted(stamp, Modifier.fillMaxWidth().padding(top = s(2)), mono = true) }
         if (talk.sent.isNotEmpty()) item { Said(m, json("text" to talk.sent), mine, true) }
-        if (talk.steps.isNotEmpty()) item { Steps(talk.steps) }
-        if (talk.writing.isNotEmpty()) item(key = "writing") { Writing(m, talk.writing, theirs) }
+        if (talk.rows.isEmpty()) {
+            if (talk.steps.isNotEmpty()) item { Steps(talk.steps) }
+            if (talk.writing.isNotEmpty()) item(key = "writing") { Writing(m, talk.writing, theirs) }
+        }
+        for (row in talk.rows) item {
+            when (row.text("kind")) {
+                "me" -> Followed(m, talk, row, row.optJSONObject("wait"), mine)
+                "steps" -> Steps(row.rows("steps"))
+                "note" -> Noted(row.text("text"))
+                else -> Writing(m, row.text("text"), theirs)
+            }
+        }
+        for (one in talk.later.toList()) item(key = one.mark) { Followed(m, talk, json("text" to one.text), json("icon" to "clock", "text" to "送信待ち"), mine) }
         talk.asks?.let { asks -> item { PcAsk(talk, asks) } }
         if (talk.running) item {
             Line(Modifier.padding(horizontal = s(1), vertical = s(1)), s(3)) {
@@ -396,6 +405,23 @@ private fun History(m: Mobile, window: Window, talk: Talk, bot: JSONObject, modi
         }
         val pending = talk.pending
         if (pending != null && !talk.running) item { Ask(m, talk, pending) }
+    }
+}
+
+@Composable
+private fun Noted(text: String) = Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxWidth(.9f).wrapContentWidth().clip(RoundedCornerShape(Round.lg)).background(glass(C.background)).edge(1.dp, C.border, RoundedCornerShape(Round.lg)).padding(horizontal = s(3), vertical = s(1))) { Quiet(text) }
+}
+
+@Composable
+private fun Followed(m: Mobile, talk: Talk, row: JSONObject, wait: JSONObject?, look: Triple<Color, Color, Color?>) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(1))) {
+    Said(m, row, look, true)
+    if (wait != null) Row(Modifier.fillMaxWidth().testTag("waiting"), Arrangement.spacedBy(s(1), Alignment.End), Alignment.CenterVertically) {
+        if (wait.text("icon").isEmpty()) Shimmer(wait.text("text")) else {
+            Icon(wait.text("icon"), size = s(3.5f), tint = C.mutedText)
+            Quiet(wait.text("text"), Modifier.weight(1f, fill = false), lines = 1)
+        }
+        for (act in wait.rows("acts")) Orb(act.text("icon"), act.text("name"), tag = "waiting-" + act.text("id")) { talk.waiting(row, act.text("id")) }
     }
 }
 
@@ -588,7 +614,7 @@ private fun Talkbox(m: Mobile, talk: Talk, bot: JSONObject) {
     }
     val shape = RoundedCornerShape(u(21))
     val off = m.mirrored && m.signal == "offline"
-    val ready = field.text.isNotBlank() || talk.about.isNotEmpty()
+    val ready = (field.text.isNotBlank() || talk.about.isNotEmpty()) && talk.form != null
     CompositionLocalProvider(LocalInk provides C.foreground, LocalHalo provides null) {
         Column(Modifier.fillMaxWidth().padding(horizontal = s(3)).padding(top = s(1), bottom = s(3))) {
             Column(
@@ -607,9 +633,9 @@ private fun Talkbox(m: Mobile, talk: Talk, bot: JSONObject) {
                     Box(Modifier.weight(1f).heightIn(min = ORB, max = 180.dp), contentAlignment = Alignment.CenterStart) {
                         Field(field, put, Modifier.fillMaxWidth().padding(horizontal = s(2.5f)), "${bot.text("name")} に聞く", tag = "message", most = Int.MAX_VALUE, bare = true)
                     }
-                    if (talk.running) Orb("square", "停止", C.background, C.danger.copy(alpha = .4f), C.danger) { talk.stop() }
+                    if (talk.running && !ready) Orb("square", "停止", C.background, C.danger.copy(alpha = .4f), C.danger) { talk.stop() }
                     else if (off) Orb("refresh-cw-off", "オフライン", C.background, enabled = ready, tag = "送信") { m.nudge() }
-                    else Orb("arrow-up", "送信", C.primary, null, C.primaryText, ready && talk.pending == null && talk.form != null) { talk.send(field.text) }
+                    else Orb("arrow-up", "送信", C.primary, null, C.primaryText, ready) { talk.send(field.text) }
                 }
             }
             if (!off) Pills(m, talk)

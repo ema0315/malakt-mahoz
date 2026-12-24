@@ -27,6 +27,8 @@ const SPOKEN: &str = "吾輩は猫である。名前はまだ無い。どこで�
 const LETTER: Duration = Duration::from_millis(60);
 const VIEW_ONLY: &str = "このスマホは閲覧のみです";
 
+static HOLDS: AtomicBool = AtomicBool::new(false);
+
 struct Tab {
     name: String,
     lines: Vec<String>,
@@ -134,6 +136,10 @@ fn fill(s: &mut Store) -> Result<()> {
 }
 
 pub fn run(what: &str) -> Result<Value> {
+    if matches!(what, "hold" | "go") {
+        HOLDS.store(what == "hold", Ordering::SeqCst);
+        return Ok(json!({}));
+    }
     let mut open = held(&OPEN);
     if open.is_none() {
         *open = Some(Open::new()?);
@@ -191,9 +197,18 @@ fn part(v: &Values) -> Option<&str> {
     v.get("endpoint")?.strip_prefix(STILL)
 }
 
-pub fn reply(v: &Values, payload: &Value) -> Option<Result<String>> {
+pub fn reply(v: &Values, payload: &Value, write: &dyn Fn(&str)) -> Option<Result<String>> {
     let said = payload["messages"].as_array()?.last()?;
     Some(Ok(match part(v)? {
+        "hold" => {
+            if HOLDS.load(Ordering::SeqCst) {
+                write("名前は");
+            }
+            while HOLDS.load(Ordering::SeqCst) {
+                std::thread::sleep(LETTER);
+            }
+            "名前はまだ無い。".to_owned()
+        }
         "echo" => said["content"].as_str()?.to_owned(),
         "shell" => {
             json!({"tool": "run_shell", "args": {"command": "吾輩は猫である。"}}).to_string()

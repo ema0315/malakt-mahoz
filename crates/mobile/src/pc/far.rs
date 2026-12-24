@@ -790,6 +790,20 @@ fn pass(path: &Path, far: Far, mut ask: Value, input: &str) -> Result<Value> {
         "ask" => return say(path, far, &ask),
         "mind" => return mind(path, far, ask),
         "stop" => return tell(&far, json!({"do": "stop_chat", "chat": ask["id"]})),
+        "steer" => {
+            let say = json!({
+                "do": "say", "steer": true, "chat": ask["id"], "bot": ask["bot"],
+                "text": ask["text"], "mark": ask["mark"],
+            });
+            return tell(&far, say);
+        }
+        "waiting" => {
+            let act = json!({
+                "do": "waiting", "chat": ask["id"], "at": ask["at"], "text": ask["text"],
+                "act": ask["act"],
+            });
+            return tell(&far, act);
+        }
         _ => {}
     }
     let kind = kind(&ask).context(NOT_HERE)?;
@@ -1004,7 +1018,9 @@ mod tests {
 
     #[test]
     fn every_operation_of_the_screens_works_on_a_profile_of_the_pc() {
-        let answered_apart = ["ask", "earlier", "mcp", "mind", "pc", "stop"];
+        let answered_apart = [
+            "ask", "earlier", "mcp", "mind", "pc", "steer", "stop", "waiting",
+        ];
         let done_by_the_pc_itself = ["answer", "arrange", "review_proposal"];
         let on_another_profile = ["import"];
         let drafts_of_an_old_version = ["resume"];

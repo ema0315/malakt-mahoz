@@ -2,6 +2,12 @@ import SwiftUI
 
 let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medium", "medium"), ("high", "high"), ("xhigh", "xhigh"), ("max", "max")]
 
+struct Later {
+    let mark = UUID().uuidString
+    let text: String
+    var taken = false
+}
+
 @MainActor final class Talk: ObservableObject {
     private unowned let m: Mobile
     let bot: String
@@ -16,6 +22,9 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
     @Published private(set) var output = ""
     @Published private(set) var steps: [Record] = []
     @Published private(set) var asks: Record?
+    @Published private(set) var rows: [Record] = []
+    @Published private(set) var later: [Later] = []
+    private var offering = false
     @Published var writing = ""
     @Published var about: [Record] = []
     @Published var opened: [Int] = []
@@ -138,8 +147,14 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
     func send(_ text: String) {
         let links = about.map { "[\($0.text("title"))](\($0.text("url")))" }.joined(separator: " ")
         let message = [links, text.trimmingCharacters(in: .whitespacesAndNewlines)].filter { !$0.isEmpty }.joined(separator: "\n")
-        guard !message.isEmpty, !running, pending == nil else { return }
+        guard !message.isEmpty else { return }
         m.drafts[draft] = ""
+        if running || pending != nil {
+            about = []
+            later.append(Later(text: message))
+            offer()
+            return
+        }
         let kept = about
         about = []
         sent = message
@@ -150,8 +165,65 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
                 return
             }
             about += kept
-            if m.drafts[draft].isEmpty { m.drafts[draft] = text }
+            putBack([text])
         }) { message }
+    }
+
+    private func putBack(_ texts: [String]) {
+        m.drafts[draft] = (texts + [m.drafts[draft]]).filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    private func giveBack(_ target: String) {
+        let left = later.filter { !$0.taken }.map(\.text)
+        later = []
+        guard !left.isEmpty else { return }
+        guard target == m.profile, !m.locked else {
+            do { try Drafts.restore(target, draft, left.joined(separator: "\n")) } catch { m.fail("書きかけの文を残せませんでした") }
+            return
+        }
+        putBack(left)
+    }
+
+    private func settled(_ target: String) {
+        if !fault.isEmpty || target != m.profile || m.locked { giveBack(target) } else if pending == nil { sendNext() } else { offer() }
+    }
+
+    private func offer() {
+        guard !offering, !id.isEmpty, later.contains(where: { !$0.taken }) else { return }
+        offering = true
+        let target = m.profile
+        Task {
+            while let next = later.first(where: { !$0.taken }) {
+                do {
+                    let said = try await m.send(native("steer", ["id": id, "bot": bot, "text": next.text, "mark": next.mark]))
+                    guard said.flag("taken") else { break }
+                    if said.flag("kept") { try await read() }
+                    let hidden = said.flag("kept") || said["shown"] as? Bool == false
+                    if hidden { later.removeAll { $0.mark == next.mark } }
+                    if let at = later.firstIndex(where: { $0.mark == next.mark }) { later[at].taken = true }
+                } catch {
+                    guard later.contains(where: { $0.mark == next.mark }) else { break }
+                    later.removeAll { $0.mark == next.mark }
+                    putBack([next.text])
+                    fault = m.why(error)
+                    break
+                }
+            }
+            offering = false
+            if !running { settled(target) }
+        }
+    }
+
+    private func sendNext() {
+        guard !offering else { return }
+        later.removeAll(where: \.taken)
+        guard !later.isEmpty else { return }
+        send(later.removeFirst().text)
+    }
+
+    func waiting(_ row: Record, _ act: String) {
+        let ask: [String: Any?] = ["id": id, "at": row["at"], "text": row.text("text"), "mark": row.text("mark"), "act": act]
+        m.run { [self] in _ = try await m.send(native("waiting", ask)) }
     }
 
     func deliver(_ text: String) {
@@ -191,6 +263,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
         steps = []
         asks = nil
         writing = ""
+        rows = []
         job = Task {
             var done = false
             var watcher: Task<Void, Never>?
@@ -201,8 +274,10 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
                     steps = []
                     asks = nil
                     writing = ""
+                    rows = []
                     sent = ""
                     running = false
+                    settled(target)
                 }
             }
             do {
@@ -217,10 +292,13 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
                 try Task.checkCancellation()
                 guard target == m.profile else { return }
                 routine = ""
+                let typed = draft
                 try await read()
+                carry(typed)
                 settlePick()
                 sent = ""
                 writing = ""
+                rows = []
                 if granted {
                     try await settle(true)
                     try await follow(target)
@@ -232,6 +310,13 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
                 if !done { lost() }
             }
         }
+    }
+
+    private func carry(_ from: String) {
+        guard draft != from, !m.drafts[from].isEmpty, m.windows.contains(where: { m.talks["\($0.key).\(bot)"] === self }) else { return }
+        let text = m.drafts[from]
+        m.drafts[from] = ""
+        putBack([text])
     }
 
     private var granted: Bool {
@@ -268,6 +353,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
             steps = []
             asks = nil
             writing = ""
+            rows = []
             guard granted else { return }
             try await settle(true)
         }
@@ -278,9 +364,13 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
         while let news = try? await m.hear(linked("watch", ["chat": chat, "after": after])), !Task.isCancelled {
             after = news.int("revision")
             guard news.flag("running") else { continue }
+            rows = news.rows("rows")
+            let shown = rows.map { $0.text("mark") }
+            later.removeAll { shown.contains($0.mark) }
             steps = news.rows("steps")
             asks = news.maybe("asks")
             writing = news.text("text")
+            offer()
         }
     }
 
@@ -302,7 +392,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
         guard running else { return }
         let asked = sent
         let chat = id
-        if !steps.isEmpty || m.mirrored {
+        if !steps.isEmpty || !rows.isEmpty || m.mirrored {
             m.run { [self] in _ = try await m.send(native("stop", ["id": chat])) }
             return
         }
@@ -311,7 +401,8 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
         running = false
         sent = ""
         writing = ""
-        if m.drafts[draft].isEmpty { m.drafts[draft] = asked }
+        putBack([asked])
+        giveBack(m.profile)
     }
 
     func answer(_ approve: Bool, keep: Bool = false) {
@@ -321,6 +412,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
         running = true
         since = Date()
         fault = ""
+        rows = []
         job = Task {
             defer {
                 m.remote.ease()
@@ -328,7 +420,9 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
                     steps = []
                     asks = nil
                     writing = ""
+                    rows = []
                     running = false
+                    settled(target)
                 }
             }
             do {
@@ -365,13 +459,13 @@ extension Mobile {
         }
     }
 
-    func talk(_ bot: String, _ window: Window? = nil, chat: String = "") -> Talk {
+    func talk(_ bot: String, _ window: Window? = nil, chat: String = "", fresh: Bool = false) -> Talk {
         let own = self.bot(bot)?.selfID ?? bot
         let key = "\((window ?? self.window).key).\(own)"
         let kept = talks[key]
         if let kept, kept.running { return kept }
         let wanted = chat.isEmpty ? kept?.id ?? "" : chat
-        let found = kept != nil && wanted.isEmpty ? nil : left(own, wanted)
+        let found = fresh || kept != nil && wanted.isEmpty ? nil : left(own, wanted)
         if let kept, found == nil { return kept }
         let made = found ?? Talk(self, own)
         talks[key] = made
@@ -385,8 +479,22 @@ extension Mobile {
         return at.flatMap { talks.removeValue(forKey: $0) }
     }
 
+    func setAside(_ bot: String) {
+        let key = "\(window.key).\(self.bot(bot)?.selfID ?? bot)"
+        guard let talk = talks[key], talk.running else { return }
+        objectWillChange.send()
+        talks[key] = nil
+        talks["\(UUID().uuidString).\(talk.bot)"] = talk
+    }
+
+    func startChat(_ bot: String) {
+        setAside(bot)
+        talk(bot, fresh: true).open("")
+    }
+
     func openChat(_ bot: String, _ id: String = "", _ workspace: String = "") {
         let own = bot.isEmpty ? base.text("mainBotId") : bot
+        if !id.isEmpty, let now = talks["\(window.key).\(self.bot(own)?.selfID ?? own)"], now.id != id { setAside(own) }
         let talk = talk(own, chat: id)
         talk.page = ""
         if id.isEmpty || talk.id != id { talk.open(id, workspace) }
@@ -395,6 +503,7 @@ extension Mobile {
 
     func runRoutine(_ bot: String, _ routine: String, _ workspace: String) {
         let own = self.bot(bot)?.selfID ?? bot
+        setAside(own)
         let key = "\(window.key).\(own)"
         let talk = talks[key] ?? Talk(self, own)
         talks[key] = talk
