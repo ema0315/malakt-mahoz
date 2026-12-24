@@ -75,6 +75,12 @@ private fun Mobile.servedByPc(key: String): Served {
     return Served(row, Connection(ON_PC + key, model, provider = row.text("id")), mind.known, model, mind.said.text("effort"))
 }
 
+fun Mobile.seated(row: JSONObject, served: Served): JSONObject? {
+    if (!row.optBoolean("seated")) return row
+    val rows = mind(served.own)?.said?.optJSONObject("rows") ?: return row.takeUnless { it.optBoolean("away") }
+    return rows.optJSONObject(row.text("id"))
+}
+
 fun Mobile.told(config: Connection): List<Pair<String, String>>? = mind(config)?.said?.rows("efforts")?.map { it.text("id") to it.text("name") }
 
 fun Mobile.services() = if (mirrored) minds.values.firstOrNull { it.known }?.said?.rows("services").orEmpty() else base.rows("services")
@@ -88,8 +94,7 @@ fun Mobile.called(row: JSONObject): String = (if (row.text("kind") == "custom") 
 
 fun Mobile.levels(row: JSONObject, own: Connection, model: String): List<Pair<String, String>>? {
     if (!row.optBoolean("effort")) return emptyList()
-    if (!own.agent) return efforts
-    val told = listed(own)?.efforts?.get(model) ?: return null
+    val told = listed(own)?.efforts?.get(model) ?: return if (own.agent) null else if (row.text("kind") == "local") emptyList() else efforts
     return if (told.isEmpty()) emptyList() else listOf(efforts.first()) + told.map { it to it }
 }
 
@@ -172,7 +177,10 @@ fun Mobile.listModels(config: Connection, again: Boolean = false) {
                 list.efforts = models.filter { it.has("efforts") }.associate { it.text("id") to it.strings("efforts") } + ("default" to reply.strings("efforts"))
                 list.current = reply.text("current")
                 list.rows = listOf(first) + models.filter { it.text("id") != "default" }.map { json("id" to it.text("id"), "name" to it.text("name"), "group" to "利用可能なモデル") }
-            } else list.rows = send(native("models", "values" to values), target).rows("models")
+            } else {
+                list.rows = send(native("models", "values" to values), target).rows("models")
+                list.efforts = list.rows.filter { it.has("efforts") }.associate { it.text("id") to it.strings("efforts") }
+            }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) {
             list.fault = failure.message.orEmpty()

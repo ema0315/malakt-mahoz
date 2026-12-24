@@ -51,7 +51,7 @@ extension Mobile {
         let served = seat.served()
         return shown.rows("pages").compactMap { page in
             let sections = page.rows("sections").compactMap { section -> Record? in
-                let rows = section.rows("rows").filter { fits($0, served, caught) }
+                let rows = section.rows("rows").compactMap { seated($0, served) }.filter { fits($0, served, caught) }
                 return rows.isEmpty ? nil : section.with(["rows": rows])
             }
             return sections.isEmpty ? nil : page.with(["sections": sections])
@@ -76,7 +76,10 @@ extension Mobile {
     func put(_ row: Record, _ value: Any?, then: @escaping (Record) -> Void = { _ in }) {
         let put = row.obj("put")
         let key = row.text("field").isEmpty ? row.selfID : row.text("field")
-        act("put", ["kind": put.text("kind"), "id": put.text("id"), "key": key, "value": value], then: then)
+        act("put", ["kind": put.text("kind"), "id": put.text("id"), "key": key, "value": value]) { [self] done in
+            if put.text("id").contains("/") { askMind(put.text("id")) }
+            then(done)
+        }
     }
 }
 
@@ -516,12 +519,13 @@ struct Plain: View {
     private let soft: Bool
     private let tall: Bool
     private let whole: Bool
+    private let busy: Bool
     private let open: (CGRect) -> Void
     @Environment(\.look) private var look
 
     init(
         _ label: String, _ icon: String = "", tag: String? = nil, tip: String = "", enabled: Bool = true, wide: Bool = false, more: Bool = false,
-        soft: Bool = false, tall: Bool = false, whole: Bool = false, open: @escaping (CGRect) -> Void
+        soft: Bool = false, tall: Bool = false, whole: Bool = false, busy: Bool = false, open: @escaping (CGRect) -> Void
     ) {
         self.label = label
         self.icon = icon
@@ -533,6 +537,7 @@ struct Plain: View {
         self.soft = soft
         self.tall = tall
         self.whole = whole
+        self.busy = busy
         self.open = open
     }
 
@@ -543,7 +548,7 @@ struct Plain: View {
             if !icon.isEmpty { Icon(icon, size: rem(tall ? 1 : 0.875), tint: quiet) }
             Txt(label, lines: whole ? nil : 1, leading: 1.25).padding(.vertical, whole ? s(0.5) : 0)
             if wide, more { Spacer(minLength: 0) }
-            if more { Icon("chevron-down", size: rem(soft ? 0.875 : 0.75), tint: quiet) }
+            if busy { Spinner(rem(0.75)) } else if more { Icon("chevron-down", size: rem(soft ? 0.875 : 0.75), tint: quiet) }
         }
         .padding(.horizontal, s(tall ? 2.5 : 2) + 1)
         .frame(maxWidth: wide ? .infinity : nil, minHeight: s(tall ? 8 : 6))

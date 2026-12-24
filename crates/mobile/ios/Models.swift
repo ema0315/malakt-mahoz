@@ -117,6 +117,12 @@ extension Mobile {
         return Listed(rows: mind.said.rows("models"), busy: mind.busy, fault: mind.fault)
     }
 
+    func seated(_ row: Record, _ served: Served) -> Record? {
+        guard row.flag("seated") else { return row }
+        if let rows = mind(served.own)?.said.maybe("rows") { return rows.maybe(row.selfID) }
+        return row.flag("away") ? nil : row
+    }
+
     func told(_ config: Connection) -> [(String, String)]? {
         mind(config).map { $0.said.rows("efforts").map { ($0.selfID, $0.text("name")) } }
     }
@@ -203,6 +209,8 @@ extension Mobile {
                 next.rows = rows
             } else {
                 next.rows = try await send(native("models", ["values": values]), target).rows("models")
+                next.efforts = [:]
+                for model in next.rows where model.has("efforts") { next.efforts[model.selfID] = model.strings("efforts") }
             }
         } catch {
             next.fault = error.localizedDescription

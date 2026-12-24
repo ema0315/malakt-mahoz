@@ -226,6 +226,7 @@ fn list(v: &Values, get_plan: &crate::account::GetFn) -> Result<Value> {
     if let Some(p) = p.filter(|p| *p != Provider::Local) {
         ensure!(url == &endpoint(p), "サービスの接続先を確認してください");
     }
+    let mut depths = BTreeMap::new();
     let rows = match p {
         Some(Provider::ChatGpt) => {
             ensure!(!key.is_empty(), "ChatGPT にサインインしてください");
@@ -234,7 +235,10 @@ fn list(v: &Values, get_plan: &crate::account::GetFn) -> Result<Value> {
         Some(p @ (Provider::OpenCode | Provider::OpenCodeGo)) => opencode(p)?
             .into_iter()
             .filter(|m| m.api.is_some())
-            .map(|m| (m.id, m.name))
+            .map(|m| {
+                depths.insert(m.id.clone(), m.efforts);
+                (m.id, m.name)
+            })
             .collect(),
         Some(Provider::Compat(c)) if !c.is_agent() => {
             let (target, headers) = c.models_request(key);
@@ -280,6 +284,13 @@ fn list(v: &Values, get_plan: &crate::account::GetFn) -> Result<Value> {
         for row in &mut choices {
             let known = row["id"].as_str().and_then(|id| efforts.get(id));
             row["efforts"] = json!(known.cloned().unwrap_or_default());
+        }
+    } else {
+        for choice in &mut choices {
+            let depths = choice["id"].as_str().and_then(|id| depths.get(id));
+            if let Some(depths) = depths {
+                choice["efforts"] = json!(depths);
+            }
         }
     }
     ensure!(

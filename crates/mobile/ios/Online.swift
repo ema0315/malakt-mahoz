@@ -18,7 +18,7 @@ struct AccountSetting: View {
         HStack(spacing: s(1)) {
             Icon("github", size: s(4), tint: C.mutedText).padding(.trailing, s(1))
             Txt(row.text("text"), lines: 1).accessibilityIdentifier("github-account")
-            Btn(icon: "refresh-cw", fill: .ghost, size: .s, tip: "gh から読み直す", tag: "github-read") { m.put(row, "") }
+            Btn(icon: "refresh-cw", fill: .ghost, size: .s, tip: "gh から読み直す", tag: "github-read", busy: row.flag("busy")) { m.put(row, "") }
         }
     }
 }
