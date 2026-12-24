@@ -10,4 +10,5 @@ if ! command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
   exit 1
 fi
 rustup target list --installed | grep -qx "$target" || rustup target add "$target"
-CARGO_TARGET_DIR=target/windows-check cargo check --workspace --all-targets --locked --target "$target"
+CARGO_TARGET_DIR=target/windows-check cargo check --config 'profile.dev.package."*".opt-level=0' \
+  --workspace --all-targets --locked --target "$target"

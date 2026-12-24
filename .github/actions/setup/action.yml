@@ -4,6 +4,9 @@ inputs:
   cache-prefix:
     description: Rust のキャッシュのキーの頭。変えると、そのジョブは前のキャッシュを使わずにビルドし直す
     default: v0-rust
+  cache-from:
+    description: Rust のキャッシュを使うジョブの名前。指定すると、そのジョブのキャッシュを戻すだけで、残さない
+    default: ''
 runs:
   using: composite
   steps:
@@ -30,6 +33,8 @@ runs:
     - uses: Swatinem/rust-cache@v2
       with:
         prefix-key: ${{ inputs.cache-prefix }}
+        shared-key: ${{ inputs.cache-from }}
+        save-if: ${{ inputs.cache-from == '' }}
         cache-on-failure: true
     - name: 取り消されたときはキャッシュを残さない
       shell: bash
