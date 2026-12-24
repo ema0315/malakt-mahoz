@@ -12671,6 +12671,10 @@ impl Session {
         model: &str,
         plan: bool,
     ) -> Option<u64> {
+        let agent = provider.compat().filter(|compat| compat.is_agent());
+        if let Some(window) = agent.and_then(|agent| malakt_ai::acp::window(agent.base)) {
+            return Some(window);
+        }
         malakt_ai::compact::learned_window(model)
             .or_else(|| {
                 self.catalog

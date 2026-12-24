@@ -1,7 +1,7 @@
 use super::Values;
 use crate::gh;
 use anyhow::{ensure, Context, Result};
-use malakt_ai::reply;
+use malakt_ai::{reply, tools};
 use malakt_core::{lock, new_id, now_ms, Store};
 use serde_json::{json, Value};
 use std::{
@@ -18,6 +18,7 @@ pub(crate) mod answer;
 pub(crate) mod layers;
 pub(crate) mod work;
 
+const PLACE: &str = "スマホ";
 const INDEX: &str = "ai.chats";
 const THREADS: &str = "ai.threads";
 
@@ -820,8 +821,14 @@ fn respond(
     let workspace = original["workspace"].as_str();
     let routine = original["routine"].as_str();
     let mut messages = Vec::new();
-    if v["include"] == "true" && !actor.instructions.is_empty() {
-        messages.push(json!({"role":"system","content":actor.instructions}));
+    let mut asked = v["message"].clone();
+    if v["include"] == "true" {
+        let app = tools::app_prompt_with(crate::data_tools::known);
+        let told = format!("{app}{}", tools::bot_prompt(&actor));
+        messages.push(json!({"role":"system","content":told}));
+        let memory = tools::bot_memory_note(&actor);
+        let now = malakt_core::view::now_for_ai();
+        asked.push_str(&tools::turn_note(&now, PLACE, &memory));
     }
     if v.get("policy").is_some_and(|v| v == "true") {
         let current = skills(s, workspace, Told::Whole)?;
@@ -847,7 +854,7 @@ fn respond(
             .into_iter()
             .map(|m| json!({"role":m["k"],"content":m["t"]})),
     );
-    messages.push(json!({"role":"user","content":v["message"]}));
+    messages.push(json!({"role":"user","content":asked}));
     let start = now_ms();
     let model = s
         .setting(&format!("mobile.model.{bot}"))?
@@ -1428,8 +1435,7 @@ mod tests {
     }
 
     #[test]
-    fn conversation_uses_the_shown_turns_and_keeps_credentials_and_memory_out_of_storage_and_messages(
-    ) {
+    fn conversation_gets_the_prompt_of_the_desktop_and_keeps_credentials_out_of_storage() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("6bcqfr");
         let mut s = Store::open(&path).unwrap();
@@ -1456,11 +1462,21 @@ mod tests {
             Ok("h4dn32".into())
         })
         .unwrap();
+        assert_eq!(sent["history"][0]["t"], "gs8fy6");
         values.insert("include".into(), "true".into());
+        let actor = s.ai_bot(&bot.id).unwrap();
         let sent = respond(&mut s, sent, values, |_, body| {
-            assert_eq!(body["messages"][0]["content"], "8tmvj5");
-            assert_eq!(body["messages"][2]["content"], "h4dn32");
-            assert!(!body.to_string().contains("8rwhz6"));
+            let rows = body["messages"].as_array().unwrap();
+            let rows: Vec<&str> = rows.iter().filter_map(|m| m["content"].as_str()).collect();
+            assert!(rows[0].starts_with("あなたはタスク管理アプリ"));
+            assert!(rows[0].ends_with(&tools::bot_prompt(&actor)));
+            for own in ["react_to_message", "ask_choice", "run_agent"] {
+                assert!(!rows[0].contains(own), "{own}");
+            }
+            assert_eq!(rows[1..3], ["gs8fy6", "h4dn32"]);
+            let note = rows[3].strip_prefix("gs8fy6").unwrap();
+            assert!(note.starts_with(tools::NOTE_HEAD));
+            assert!(note.contains("今は 20") && note.contains(PLACE) && note.contains("8rwhz6"));
             Ok("4wu2m9".into())
         })
         .unwrap();

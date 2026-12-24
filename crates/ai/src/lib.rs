@@ -24,6 +24,8 @@ pub mod fresh;
 #[cfg(feature = "desktop")]
 pub mod github;
 #[cfg(feature = "desktop")]
+mod handing;
+#[cfg(feature = "desktop")]
 pub mod http;
 #[cfg(all(feature = "desktop", any(windows, test)))]
 mod job;
@@ -38,6 +40,7 @@ pub mod provider;
 #[cfg(feature = "reach")]
 pub mod reach;
 pub mod reply;
+pub mod script;
 #[cfg(feature = "desktop")]
 pub mod shell;
 #[cfg(feature = "desktop")]
