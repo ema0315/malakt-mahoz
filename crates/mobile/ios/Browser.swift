@@ -41,6 +41,10 @@ private final class Ears: NSObject, WKScriptMessageHandler {
     }
 }
 
+let deviceStyleChanged = Notification.Name("malakt.deviceStyle")
+
+@MainActor var deviceStyle: UIUserInterfaceStyle { UIScreen.main.traitCollection.userInterfaceStyle }
+
 @MainActor final class Browsing: NSObject, ObservableObject, WKNavigationDelegate {
     @Published private(set) var page: URL?
     @Published private(set) var title = ""
@@ -65,6 +69,8 @@ private final class Ears: NSObject, WKScriptMessageHandler {
         made.navigationDelegate = self
         made.allowsBackForwardNavigationGestures = true
         made.accessibilityIdentifier = "browser-view"
+        made.overrideUserInterfaceStyle = deviceStyle
+        NotificationCenter.default.addObserver(self, selector: #selector(followDevice), name: deviceStyleChanged, object: nil)
         let change = { [weak self] in
             Task { @MainActor in self?.read() }
             return
@@ -75,6 +81,8 @@ private final class Ears: NSObject, WKScriptMessageHandler {
         ]
         return made
     }()
+
+    @objc private func followDevice() { web.overrideUserInterfaceStyle = deviceStyle }
 
     var host: String { page?.host?.lowercased() ?? "" }
 

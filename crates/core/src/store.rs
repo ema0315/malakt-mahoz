@@ -54,7 +54,7 @@ impl Store {
             match Self::open_file(path.as_ref()) {
                 Err(Error::Db(e))
                     if e.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy)
-                        && start.elapsed() < std::time::Duration::from_millis(500) =>
+                        && start.elapsed() < std::time::Duration::from_secs(15) =>
                 {
                     std::thread::sleep(std::time::Duration::from_millis(delay));
                     delay = (delay * 2).min(50);

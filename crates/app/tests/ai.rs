@@ -3102,7 +3102,7 @@ fn workspace_rules_reach_the_ai_in_that_workspace(cx: &mut TestAppContext) {
     let own_rule = own[0].id.clone();
     assert!(
         message.ends_with(&format!(
-            "ワークスペース「仕事」のスキルです。同じように読んで従ってください。\n- 優先度（ID: {own_rule}）: PR のタスクは優先度を高にする"
+            "ワークスペース「仕事」のスキルです。同じように読んで従ってください。\n- 優先度（ID: {own_rule}、合うときだけ）: PR のタスクは優先度を高にする"
         )),
         "{message}"
     );

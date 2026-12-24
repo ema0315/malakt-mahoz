@@ -46,7 +46,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     var steps: [(String, @MainActor () async throws -> Void)] {
         [
             ("profile", begin), ("tasks", fill), ("drafts", drafts), ("earlier", earlier), ("pages", pages), ("conditions", conditions), ("forward", forward), ("columns", columns), ("panes", panes), ("dock", dock), ("glass", glass), ("detail", detail), ("quote", quote), ("undo", undo), ("notices", notices),
-            ("artifacts", artifacts), ("terminal", terminal), ("browser", browser), ("clocks", clocks), ("chat", chat), ("consent", consent), ("asking", asking), ("checks", checks), ("incoming", incoming),
+            ("artifacts", artifacts), ("terminal", terminal), ("browser", browser), ("clocks", clocks), ("chat", chat), ("consent", consent), ("asking", asking), ("shortcut", shortcut), ("checks", checks), ("incoming", incoming),
             ("pcs", pcs), ("pc-bot", pcBot),
             ("settings", settings), ("look", look), ("fonts", fonts), ("access", access), ("sync", sync), ("calendar", calendar),
             ("calendars", calendars), ("keys", keys), ("tabs", tabs), ("pulls", pulls), ("listed", listed), ("dark", dark),
@@ -191,6 +191,10 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     private func enter(_ tag: String, _ text: String, done: Bool = false) async {
         guard await wait("type into \(tag)", 10, { field(tag) != nil }) else { return }
+        if let view = field(tag), !reachable(view) {
+            reveal(view)
+            await pause(0.3)
+        }
         field(tag)?.becomeFirstResponder()
         await pause(0.3)
         if let view = field(tag) as? UITextField {
@@ -431,8 +435,11 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.window.go(Place("list", space))
         await seek("task:" + task)
         m.window.task = task
+        await seek("detail-close")
+        await seek("task:" + task)
         await wait("menu, list and task side by side") { shows("space:" + space) && shows("task:" + task) && shows("detail-close") }
         await tap("detail-close")
+        await seek("task:" + task)
         await wait("closed column") { m.window.task.isEmpty && !shows("detail-close") && shows("task:" + task) }
         window.frame = frame
         await wait("narrow screen") { Look.wide < 700 }
@@ -766,6 +773,18 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             view.__find(second, with: WKFindConfiguration()) { next.resume(returning: $0.matchFound) }
         }
         check(found, "text of the preview")
+        guard let shown = page() else { throw Failure("artifact page") }
+        _ = try await shown.evaluateJavaScript("window.kept = 'k92cvb'; 0")
+        for tone in ["dark", "light"] {
+            _ = try await act("theme", ["value": tone])
+            try await m.load()
+            var worn = false
+            for _ in 0..<50 where !worn {
+                worn = try await shown.evaluateJavaScript("matchMedia('(prefers-color-scheme: \(tone))').matches && window.kept === 'k92cvb'") as? Bool ?? false
+                if !worn { try await Task.sleep(nanoseconds: 100_000_000) }
+            }
+            check(worn && page() === shown, "\(tone) artifact without reading it again")
+        }
     }
 
     private func terminal() async throws {
@@ -963,6 +982,55 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         try m.connections.choose(key, m.services(), before)
     }
 
+    private func shortcut() async throws {
+        let before = try m.connections.read(key)
+        _ = try answering("cat")
+        try await m.load()
+        m.window.go(Place())
+        check(try await m.choices().contains { $0.id == bot && $0.name == "5bep7f" }, "bots to choose in a shortcut")
+        func chats() async throws -> [Record] { try await m.read(screen("chats", ["q": ""])).rows("rows") }
+        func fault(_ work: () async throws -> String) async -> String {
+            do { return "answered " + (try await work()) } catch { return error.localizedDescription }
+        }
+        let draft = Talk.draftKey(bot, "")
+        m.drafts[draft] = "k92cvb"
+        var called: [String] = []
+        let earlier = try await chats().map(\.selfID)
+        let reply = try await m.errand(bot, second) { called.append($0) }
+        check(reply == first && called.isEmpty, "answer to a shortcut")
+        guard let made = try await chats().first(where: { !earlier.contains($0.selfID) }) else { throw Failure("chat of the shortcut") }
+        let rows = try await m.read(screen("talk", ["bot": bot, "id": made.selfID])).rows("rows")
+        check(rows.contains { $0.text("kind") == "me" && $0.text("text") == second } && rows.contains { $0.text("kind") == "bot" && $0.text("text") == first }, "words of the shortcut in its chat")
+        check(m.drafts[draft] == "k92cvb", "draft beside a shortcut")
+
+        let late = try await m.errand(bot, second, within: 0) { called.append($0) }
+        check(late == first && called.count == 1 && m.window.place == Place("bot", bot), "long answer goes on in the app")
+        m.window.go(Place())
+
+        let count = try await chats().count
+        let left = await fault { try await m.errand(bot, third, within: 0) { _ in throw Failure("x9d3") } }
+        check(left == "返事に時間がかかっています。アプリの会話で確認してください", "long answer behind other apps: \(left)")
+        await wait("late answer in its chat") { (try? await chats().count) == count + 1 && m.drafts[draft] == "k92cvb" }
+
+        _ = try answering("echo")
+        let proposal = "{\"tool\":\"delete_task\",\"args\":\(line(["id": task]))}"
+        let proposed = await fault { try await m.errand(bot, proposal) { called.append($0) } }
+        check(proposed == "bot の変更案が承認を待っています。アプリの会話で確認してください", "change that waits: \(proposed)")
+        check(!(await sheet(task)).isEmpty, "task kept behind a shortcut")
+        _ = try answering("cat")
+
+        m.verified(true)
+        m.lock()
+        let locked = await fault { try await m.errand(bot, second) { _ in throw Failure("x9d3") } }
+        check(locked == "ロック中です。Malakt Mahoz を開いてロックを解除してください", "shortcut behind the lock: \(locked)")
+        check((try? await m.choices()) == nil, "names behind the lock")
+        let opened = try await m.errand(bot, second) { _ in m.verified() }
+        check(opened == first && !m.locked, "shortcut after the lock")
+        m.verified(false)
+        m.drafts[draft] = ""
+        try m.connections.choose(key, m.services(), before)
+    }
+
     private func stage(_ what: String) async throws -> Record { try await m.send(linked("stage", ["do": what])) }
 
     private func joinPc() async throws {
@@ -1041,6 +1109,13 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("effort chosen on the phone") { m.minds[m.mindKey()]?.said.text("effort") == "high" }
         await capture("mirror-ai")
         await enter("key", "h4q9xw")
+        dismissKeyboard()
+        await pause(0.6)
+        await scroll(1)
+        await wait("key out of sight") { field("key") == nil }
+        await scroll(0)
+        await seek("key-save", 30)
+        check(typed("key") == "h4q9xw", "key that is not saved yet")
         await tap("key-save")
         await seek("key-delete")
         await capture("mirror-key")
@@ -1379,7 +1454,8 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         for _ in 0..<10 {
             guard let shown = window.rootViewController?.presentedViewController else { return }
             await wait("opened \(type(of: shown))") { !shown.isBeingPresented }
-            await pause(1.5)
+            for _ in 0..<80 where !views(shown.view).contains(where: { "\(type(of: $0))".contains("Remote") || "\(type(of: $0))".contains("Host") }) { await pause(0.1) }
+            await pause(3)
             shown.dismiss(animated: false)
             await pause(0.3)
         }
@@ -1471,7 +1547,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         for (button, size) in [("縮小", "110"), ("拡大", "125")] {
             try await put("settings", "", "TextZoom", "115")
             try await m.load()
-            m.settings("Theme")
+            m.settings("Display")
             await tap(button)
             await wait("text zoom from between the steps") { (try? await setting("TextZoom").text("value")) == size }
             await rest()
@@ -1759,6 +1835,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("dark glass on the open page") { colour(glassy).reduce(0, +) < 180 }
         say("Dark glass \(colour(glassy))")
         check(window.rootViewController?.preferredStatusBarStyle == .lightContent, "light clock on the dark page")
+        check(m.window.browser.web.traitCollection.userInterfaceStyle == deviceStyle, "web page in the tone of the device")
         m.window.go(Place())
         await capture("home-dark")
         m.window.go(Place("list", space))
@@ -1939,7 +2016,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     private func accounts() async throws {
         let store = m.connections
-        let remote = Connection("https://vg53xk.example/p4yn8c", "default", token: "fx52zk")
+        let remote = Connection("https://vg53xk.example/p4yn8c", "default", token: "fx52zk", provider: "custom")
         try store.write("t4hb9x", remote)
         check(try Connections().read("t4hb9x") == remote, "saved connection")
         try store.write("t4hb9x", nil)

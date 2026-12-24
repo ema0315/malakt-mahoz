@@ -1,4 +1,4 @@
-use crate::model::{Id, Person, MAX_MENTIONS};
+use crate::model::{Id, Person};
 
 pub const PREFIX: &str = "malakt-mahoz://mention/";
 
@@ -17,7 +17,7 @@ pub fn find(body: &str, people: &[Person]) -> Vec<Id> {
     for (at, _) in body.match_indices('@') {
         let rest = &body[at + 1..];
         if let Some((_, id)) = handles.iter().find(|(h, _)| rest.starts_with(h.as_str())) {
-            if !found.contains(id) && found.len() < MAX_MENTIONS {
+            if !found.contains(id) {
                 found.push((*id).clone());
             }
         }
@@ -254,12 +254,12 @@ mod tests {
     }
 
     #[test]
-    fn mentions_are_capped() {
+    fn every_mention_is_found() {
         let many: Vec<Person> = (0..60)
             .map(|i| person(&format!("p{i:02}"), &format!("人{i:02}し")))
             .collect();
         let body: String = many.iter().map(|p| format!("@{} ", p.name)).collect();
-        assert_eq!(find(&body, &many).len(), super::MAX_MENTIONS);
+        assert_eq!(find(&body, &many).len(), 60);
     }
 
     #[test]

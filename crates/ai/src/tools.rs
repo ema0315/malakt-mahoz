@@ -2711,12 +2711,6 @@ pub fn execute(
                 return Err("repeat か ai_instruction のどちらかを渡してください".into());
             }
             if let Some(text) = ai {
-                if text.trim().chars().count() > repeat::MAX_AI_CHARS {
-                    return Err(format!(
-                        "AI への指示は {} 文字までです",
-                        repeat::MAX_AI_CHARS
-                    ));
-                }
                 let will_repeat = match &rule {
                     Some(rule) => rule.is_some(),
                     None => old.is_some(),
@@ -2782,14 +2776,6 @@ pub fn execute(
                 let people = store.people().map_err(core)?;
                 if let Some(id) = ids.iter().find(|id| !people.iter().any(|p| &p.id == *id)) {
                     return Err(format!("担当者 {id} が見つかりません"));
-                }
-            }
-            if let Some(text) = &patch.ai {
-                if text.trim().chars().count() > malakt_core::repeat::MAX_AI_CHARS {
-                    return Err(format!(
-                        "AI への指示は {} 文字までです",
-                        malakt_core::repeat::MAX_AI_CHARS
-                    ));
                 }
             }
             for key in ["due_days", "start_days"] {
@@ -3186,14 +3172,6 @@ pub fn execute(
             };
             if timed.is_none() && date.is_none() && hour.is_none() {
                 return Err("timed_minutes・date_days・hour のどれかを渡してください".into());
-            }
-            for values in [&timed, &date].into_iter().flatten().flatten() {
-                if values.len() > malakt_core::alert::MAX_ALERTS {
-                    return Err(format!(
-                        "通知は 1 つの期限に {} 個までです",
-                        malakt_core::alert::MAX_ALERTS
-                    ));
-                }
             }
             if let Some(v) = timed.as_ref().and_then(Option::as_deref) {
                 malakt_core::alert::clean_timed(v).map_err(core)?;
@@ -4025,12 +4003,13 @@ fn skills_text<'a>(skills: impl IntoIterator<Item = &'a AiSkill>, form: SkillFor
                 written => written.to_owned(),
             }
         ),
-        SkillForm::Whole if r.apply == Apply::Fit => format!(
-            "## {}（次の説明に合う作業のときだけ従う: {}）\n{}",
-            r.name,
-            r.about(),
-            r.body
-        ),
+        SkillForm::Whole if r.apply == Apply::Fit => match r.description.as_str() {
+            "" => format!("## {}（中身に合う作業のときだけ従う）\n{}", r.name, r.body),
+            when => format!(
+                "## {}（次の説明に合う作業のときだけ従う: {when}）\n{}",
+                r.name, r.body
+            ),
+        },
         SkillForm::Whole => format!("## {}\n{}", r.name, r.body),
     });
     let gap = match form {
@@ -4402,7 +4381,6 @@ mod tests {
             json!({"name": "x", "schedule": {"unit": "hour"}}),
             json!({"name": "x", "bot_id": "に載"}),
             json!({"name": "x", "workspace_id": "に載"}),
-            json!({"name": "x", "instruction": "あ".repeat(malakt_core::routine::MAX_PROMPT_CHARS + 1)}),
             json!({"name": "x", "enabled": "yes"}),
         ] {
             assert!(
@@ -5118,8 +5096,6 @@ mod tests {
                 json!(alert::MAX_MINUTES)
             );
             assert_eq!(due["date_days"]["items"]["maximum"], json!(alert::MAX_DAYS));
-            let title = p["title"]["description"].as_str().unwrap();
-            assert!(title.contains(&format!("{} 文字まで", schedule::MAX_TITLE_CHARS)));
             let subtasks = p["subtasks"]["description"].as_str().unwrap();
             assert!(subtasks.contains(&format!("{} 件まで", schedule::MAX_SUBTASKS)));
         }
@@ -5365,6 +5341,29 @@ mod tests {
         assert_eq!(cleared["date"], Value::Null);
         assert_eq!(cleared["due"], "none");
         assert_eq!(cleared["terminal_dir"], "");
+    }
+
+    #[test]
+    fn every_skill_reaches_the_bot_however_many_there_are() {
+        let mut store = Store::open_in_memory().unwrap();
+        let place = store.create_workspace(None, "q7xk2mvp").unwrap();
+        for (scope, mark) in [(None, "g"), (Some(place.id.as_str()), "w")] {
+            for n in 0..120 {
+                run(
+                    &mut store,
+                    "create_ai_skill",
+                    json!({"workspace_id": scope, "name": format!("{mark}{n}z"), "body": format!("猫{mark}{n}z")}),
+                );
+            }
+        }
+        for form in [SkillForm::Names, SkillForm::Whole] {
+            let global = global_skills(&store, false, form).unwrap();
+            let own = workspace_skills(&store, &[&place.id], false, form).unwrap();
+            for n in 0..120 {
+                assert!(global.contains(&format!("猫g{n}z")));
+                assert!(own.contains(&format!("猫w{n}z")));
+            }
+        }
     }
 
     #[test]

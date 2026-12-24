@@ -22,6 +22,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -66,6 +67,12 @@ fun sameSite(page: String?, url: String): Boolean {
     val to = webURL(url) ?: return false
     fun port(uri: Uri) = if (uri.port == -1) 443 else uri.port
     return from.host.equals(to.host, true) && port(from) == port(to)
+}
+
+fun WebView.readToneAgain() {
+    val font = settings.cursiveFontFamily
+    settings.cursiveFontFamily = "serif"
+    settings.cursiveFontFamily = font
 }
 
 private val kept = WeakHashMap<Window, Browsing>()
@@ -157,15 +164,9 @@ class Browsing(app: Context) {
         forward = web.canGoForward()
     }
 
-    fun hold(activity: Context) {
-        context.baseContext = activity.toned(Look.dark)
-        readToneAgain()
-    }
-
-    private fun readToneAgain() {
-        val font = web.settings.cursiveFontFamily
-        web.settings.cursiveFontFamily = "serif"
-        web.settings.cursiveFontFamily = font
+    fun hold(activity: Context, dark: Boolean) {
+        context.baseContext = activity.toned(dark)
+        web.readToneAgain()
     }
 
     fun release() {
@@ -310,14 +311,15 @@ fun BrowserPage(m: Mobile, window: Window) {
             }
             else if (browsing.page == null && !browsing.loading) Box(Modifier.fillMaxSize().tap { focus.requestFocus() }, Alignment.Center) { Icon("globe", size = s(8), tint = C.mutedText) }
             else key(browsing) {
+                val device = isSystemInDarkTheme()
                 AndroidView(
                     modifier = Modifier.fillMaxSize().clipToBounds().testTag("browser-view"),
                     factory = { activity ->
                         browsing.release()
-                        browsing.hold(activity)
+                        browsing.hold(activity, device)
                         FrameLayout(activity).apply { addView(browsing.web, FrameLayout.LayoutParams(-1, -1)) }
                     },
-                    update = { browsing.hold(it.context) },
+                    update = { browsing.hold(it.context, device) },
                     onRelease = { browsing.release() },
                 )
             }

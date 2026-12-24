@@ -151,7 +151,7 @@ model TaskFields {
 
 @doc("定時タスクの項目。作るときと書き換えるときで同じ")
 model ScheduleFields {
-  @doc("作るタスクのタイトル。200 文字まで")
+  @doc("作るタスクのタイトル")
   title?: string;
 
   @doc("いつタスクを作るか")
@@ -556,7 +556,7 @@ op get_artifact(
   revision?: int32,
 ): void;
 
-@doc("アーティファクトを作る。表・グラフ・図・ダッシュボード・長い文書のように、ページで見せたほうが分かりやすいものに使う。kind が html なら、content は 1 つで完結した HTML で、CSS と JavaScript はページの中に書く。JavaScript と localStorage が使え、localStorage はアーティファクトごとに分かれている。外からは、cdnjs.cloudflare.com・cdn.jsdelivr.net・unpkg.com のスクリプト・スタイル・フォントを読める。外の画像と手元のファイルは読めないので、画像は SVG か data: の URL でページの中に書く。ページの fetch で、外の http・https の API に送れる。アプリが代わりに送るので CORS の制限はない。初めての送り先はユーザーが許可のバーで許可し、許可するまで fetch は待つ。ユーザーが送り先に選んだ p12 のクライアント証明書があれば、アプリが付けて送る。RC2・3DES の古い形式の p12 も読める。証明書の中身とパスワードはページと AI からは読めず、扱わなくてよい。サーバーへの中継や、別のローカルの画面は要らない。リダイレクトはたどらずにそのまま返る。オフラインでも見えるように、ライブラリがなくても中身が読める形にする。ページの JavaScript から、アプリのタスクのデータを読むことだけができる。`await window.malakt.call(\"list_tasks\", {workspace_id: \"…\"})` のように、list_ と get_ で始まるツールの名前と引数を渡すと、ツールの結果の JSON が返る。開くたびに今のデータを読むので、数を書き写さずにこれで出すと、いつも今の数になる。ページと一緒に JavaScript・CSS・データ・画像のファイルを置ける。ページは artifact://a<ID>/ で開き、置いたファイルは同じ場所からの相対パス（./assets/app.js や /assets/app.js）で読める。fetch も置いたファイルには届く。React や Vue のようにビルドするページ、Swagger UI のような大きなライブラリは、ターミナルや run_agent でビルドした出力のフォルダー（index.html のある dist など）を folder で渡すと、オフラインでも動く。OpenAPI のような長いデータは、files に openapi.yaml のように置いてページから fetch で読む。navigator.clipboard.writeText でコピーできる。kind が markdown なら、content は表とチェックリストを含む GFM の Markdown で、アプリがページにして見せる。結果の link を返事やコメント、タスクの説明に書くと、押すとページを開くチップになる。task_id を渡すと、そのタスクに付き、タスクの詳細にチップが出る。タスクを消すと一緒に消える。ほかのアーティファクトを組み合わせた 1 枚のページも作れる。parts に部品のアーティファクトを並べ、frame にフレームワークを渡す。フレームワークは、レイアウトと動きだけを書いた html のアーティファクトで、部品を出す所に <malakt-slot name=\"main\"></malakt-slot> を書く。開くたびに、アプリがその slot を、その slot の部品の中身に置き換える。markdown の部品はアプリが HTML にする。slot の中に書いたものは、部品がないときに出る。frame を省くと、部品を上から順に並べた文書のページになる。ページのファイルは、組み合わせ・フレームワーク・部品に置いたものを同じ場所から読める。部品を直すと、開いている組み合わせのページも読み直される。ページの JavaScript は、そのページにつないだ部品を読んで書ける。`await window.malakt.parts()` は、部品の slot・id・title・kind・page（その部品だけのページのパス）と、markdown と html の部品の content（元の Markdown か HTML）、markdown の部品の html を返す。`await window.malakt.save(id, content)` は、部品を書き換えて、ページを読み直す。3 つ目の引数に {reload: false} を渡すと読み直さないので、返った html をページに入れる。`await window.malakt.render(markdown)` は、Markdown を HTML にして返す。書けるのは、そのページの markdown と html の部品だけ。読んだあとでほかの場所が書き換えた部品には書かず、失敗する。slot を <malakt-slot name=\"main\" as=\"page\"></malakt-slot> と書くと、その slot の部品は、フレームワークに混ぜずに、部品だけのページとして枠（iframe）の中に出る。スクリプトとスタイルが混ざらないので、ゲームやアプリのように自分のスクリプトで動く部品はこれで出す。枠は置いた要素いっぱいに広がるので、slot を置く要素に高さを付ける。この部品を save で書き換えると、ページは読み直さず、その枠だけを読み直す。「左にコードのエディタ、右に動くゲーム」のように、あるアーティファクトでほかのアーティファクトを書きながら動かすページは、エディタのアーティファクトとゲームのアーティファクトを別に作り、これでつなぐ。表示したページの上でそのまま書き換える編集は、作らなくてよい。アプリ内ブラウザの鉛筆か Ctrl+E（Mac は ⌘E）で、slot に入った markdown と html の部品や、単独の markdown と html のページを、表示したままその上で書き換えて保存できる。図の中のラベルやボタンを含むすべての文言は、スクリプトが止まっても表示される HTML の文字かインライン SVG の <text>・<tspan> にする。既存の図では形や配置を保ち、画像・canvas・スクリプトだけで描いた文言をこの形に直す。「ダイレクトに編集」「プレビュー編集」「その場で編集」は、この編集を指す。ページに編集のボタンを置くときは `window.malakt.edit()` を呼ぶ。この編集はスクリプトを止めて開くので、文章を見せるフレームワークは、スクリプトで描かずに slot に部品を出す。原文（Markdown や HTML のソース）を横に出してプレビューを書き換える画面は、ユーザーがはっきり頼んだときだけ作る。ダウンロードしたページには window.malakt がないので、ないときは編集の操作を出さない。kind が markdown で content を渡すと、アプリが main の slot のあるフレームワークを探して、その中に出す。frame を渡さないとき、フレームワークが 1 つならそれを使い、なければ markdown だけのページにする。フレームワークを使ったときは、組み合わせのアーティファクトと markdown の部品を一度に作り、結果の frame に使ったフレームワーク、part に markdown の部品を返す。直すときは、part の id で update_artifact を呼ぶ。frame を渡さず、候補が複数あるときは、markdown だけのページを作って、候補の frames、ask_choice に渡す options、そのあとにすることの next を返す。")
+@doc("アーティファクトを作る。表・グラフ・図・ダッシュボード・長い文書のように、ページで見せたほうが分かりやすいものに使う。kind が html なら、content は 1 つで完結した HTML で、CSS と JavaScript はページの中に書く。JavaScript と localStorage が使え、localStorage はアーティファクトごとに分かれている。外からは、cdnjs.cloudflare.com・cdn.jsdelivr.net・unpkg.com のスクリプト・スタイル・フォントを読める。外の画像と手元のファイルは読めないので、画像は SVG か data: の URL でページの中に書く。ページの fetch で、外の http・https の API に送れる。アプリが代わりに送るので CORS の制限はない。初めての送り先はユーザーが許可のバーで許可し、許可するまで fetch は待つ。ユーザーが送り先に選んだ p12 のクライアント証明書があれば、アプリが付けて送る。RC2・3DES の古い形式の p12 も読める。証明書の中身とパスワードはページと AI からは読めず、扱わなくてよい。サーバーへの中継や、別のローカルの画面は要らない。リダイレクトはたどらずにそのまま返る。オフラインでも見えるように、ライブラリがなくても中身が読める形にする。ページの JavaScript から、アプリのタスクのデータを読むことだけができる。`await window.malakt.call(\"list_tasks\", {workspace_id: \"…\"})` のように、list_ と get_ で始まるツールの名前と引数を渡すと、ツールの結果の JSON が返る。開くたびに今のデータを読むので、数を書き写さずにこれで出すと、いつも今の数になる。ページと一緒に JavaScript・CSS・データ・画像のファイルを置ける。ページは artifact://a<ID>/ で開き、置いたファイルは同じ場所からの相対パス（./assets/app.js や /assets/app.js）で読める。fetch も置いたファイルには届く。React や Vue のようにビルドするページ、Swagger UI のような大きなライブラリは、ターミナルや run_agent でビルドした出力のフォルダー（index.html のある dist など）を folder で渡すと、オフラインでも動く。OpenAPI のような長いデータは、files に openapi.yaml のように置いてページから fetch で読む。navigator.clipboard.writeText でコピーできる。ページの明暗は、ページの中で選んだもの、アプリのテーマ、端末のモードの順に決める。アプリのテーマと端末のモードは、アプリが prefers-color-scheme に入れて渡すので、標準の配色は `@media (prefers-color-scheme: dark)` で書き、開いたまま変わっても読み直さずに切り替わるようにする。ページに明暗の切り替えを置くときは、選んだ値を html の data-theme と localStorage に入れて、メディアクエリより優先する。まだ選んでいなければ data-theme を付けず、「自動」を選んだら data-theme と保存した値を消す。kind が markdown なら、content は表とチェックリストを含む GFM の Markdown で、アプリがページにして見せる。結果の link を返事やコメント、タスクの説明に書くと、押すとページを開くチップになる。task_id を渡すと、そのタスクに付き、タスクの詳細にチップが出る。タスクを消すと一緒に消える。ほかのアーティファクトを組み合わせた 1 枚のページも作れる。parts に部品のアーティファクトを並べ、frame にフレームワークを渡す。フレームワークは、レイアウトと動きだけを書いた html のアーティファクトで、部品を出す所に <malakt-slot name=\"main\"></malakt-slot> を書く。開くたびに、アプリがその slot を、その slot の部品の中身に置き換える。markdown の部品はアプリが HTML にする。slot の中に書いたものは、部品がないときに出る。frame を省くと、部品を上から順に並べた文書のページになる。ページのファイルは、組み合わせ・フレームワーク・部品に置いたものを同じ場所から読める。部品を直すと、開いている組み合わせのページも読み直される。ページの JavaScript は、そのページにつないだ部品を読んで書ける。`await window.malakt.parts()` は、部品の slot・id・title・kind・page（その部品だけのページのパス）と、markdown と html の部品の content（元の Markdown か HTML）、markdown の部品の html を返す。`await window.malakt.save(id, content)` は、部品を書き換えて、ページを読み直す。3 つ目の引数に {reload: false} を渡すと読み直さないので、返った html をページに入れる。`await window.malakt.render(markdown)` は、Markdown を HTML にして返す。書けるのは、そのページの markdown と html の部品だけ。読んだあとでほかの場所が書き換えた部品には書かず、失敗する。slot を <malakt-slot name=\"main\" as=\"page\"></malakt-slot> と書くと、その slot の部品は、フレームワークに混ぜずに、部品だけのページとして枠（iframe）の中に出る。スクリプトとスタイルが混ざらないので、ゲームやアプリのように自分のスクリプトで動く部品はこれで出す。枠は置いた要素いっぱいに広がるので、slot を置く要素に高さを付ける。この部品を save で書き換えると、ページは読み直さず、その枠だけを読み直す。「左にコードのエディタ、右に動くゲーム」のように、あるアーティファクトでほかのアーティファクトを書きながら動かすページは、エディタのアーティファクトとゲームのアーティファクトを別に作り、これでつなぐ。表示したページの上でそのまま書き換える編集は、作らなくてよい。アプリ内ブラウザの鉛筆か Ctrl+E（Mac は ⌘E）で、slot に入った markdown と html の部品や、単独の markdown と html のページを、表示したままその上で書き換えて保存できる。図の中のラベルやボタンを含むすべての文言は、スクリプトが止まっても表示される HTML の文字かインライン SVG の <text>・<tspan> にする。既存の図では形や配置を保ち、画像・canvas・スクリプトだけで描いた文言をこの形に直す。「ダイレクトに編集」「プレビュー編集」「その場で編集」は、この編集を指す。ページに編集のボタンを置くときは `window.malakt.edit()` を呼ぶ。この編集はスクリプトを止めて開くので、文章を見せるフレームワークは、スクリプトで描かずに slot に部品を出す。原文（Markdown や HTML のソース）を横に出してプレビューを書き換える画面は、ユーザーがはっきり頼んだときだけ作る。ダウンロードしたページには window.malakt がないので、ないときは編集の操作を出さない。kind が markdown で content を渡すと、アプリが main の slot のあるフレームワークを探して、その中に出す。frame を渡さないとき、フレームワークが 1 つならそれを使い、なければ markdown だけのページにする。フレームワークを使ったときは、組み合わせのアーティファクトと markdown の部品を一度に作り、結果の frame に使ったフレームワーク、part に markdown の部品を返す。直すときは、part の id で update_artifact を呼ぶ。frame を渡さず、候補が複数あるときは、markdown だけのページを作って、候補の frames、ask_choice に渡す options、そのあとにすることの next を返す。")
 @writes
 op create_artifact(
   @doc("題名。タブとチップに出る")
@@ -584,7 +584,7 @@ op create_artifact(
   task_id?: string,
 ): void;
 
-@doc("アーティファクトを変える。渡した項目だけが変わる。開いているページは、新しい中身で読み直される。誤字、値、名指しされた 1 文のように直す所が決まっているときは、content で全体を書き直さずに edits を使う。新しい情報・質問・指摘で内容が変わるときは、今の中身に文や節を足すだけにせず、その情報を知ったうえで最初から書く形に、題名・結論・見出しの並びを決め直して、content で全体を書き直す。")
+@doc("アーティファクトを変える。渡した項目だけが変わる。開いているページは、新しい中身で読み直される。誤字、値、名指しされた 1 文のように直す所が決まっているときは、content で全体を書き直さずに edits を使う。新しい情報・質問・指摘で内容が変わるときは、今の中身に文や節を足すだけにせず、その情報を知ったうえで最初から書く形に、題名・結論・見出しの並びを決め直して、content で全体を書き直す。明暗を足す・直すときは、create_artifact の明暗の順に合わせる。")
 @writes
 op update_artifact(
   id: string,
@@ -642,10 +642,10 @@ op list_ai_bots(): void;
 @doc("AI bot を追加する。アイコンは set_bot_icon で変える。")
 @writes
 op create_ai_bot(
-  @doc("名前。40 文字まで")
+  @doc("名前")
   name?: string,
 
-  @doc("この bot への指示。口調・役割・得意なことを書く。8000 文字まで")
+  @doc("この bot への指示。口調・役割・得意なことを書く")
   instructions?: string,
 ): void;
 
@@ -661,10 +661,10 @@ op create_image(
 op update_ai_bot(
   id: string,
 
-  @doc("名前。40 文字まで")
+  @doc("名前")
   name?: string,
 
-  @doc("この bot への指示。8000 文字まで")
+  @doc("この bot への指示")
   instructions?: string,
 
   @doc("毎日この HH:MM の時刻に、bot が今日のタスクを見て、通知で声をかける。09:00 の形で書く。空文字でやめる")
@@ -828,7 +828,7 @@ op list_schedules(workspace_id?: string): void;
 @doc("定時タスクを追加する。時刻が来るたびに、そのワークスペースに新しいタスクを 1 件作る。workspace_id を省くとワークスペースの外に作る。雛形には、説明・状態・優先度・担当と役・開始日・期限・通知・進捗・ラベル・URL・親タスク・ほかのワークスペース・サブタスクのタスクと同じ項目を決められ、決めていない項目にはワークスペースの既定値が入る。開始日と期限は、作った日の何日後かを start_days・due_days で決める。添付は add_schedule_attachment。ai_instruction を付けると、作ったタスクでアプリの AI がその指示を実行して、結果をそのタスクにコメントする。週次定例の報告の下書きに使える。前のタスクは書き換えない。1 つのタスクを毎回写すなら set_repeat。アプリが動いている間だけ動く。schedule を省くと今日の曜日の毎週 9:00。")
 @writes
 op create_schedule(
-  @doc("作るタスクのタイトル。200 文字まで")
+  @doc("作るタスクのタイトル")
   title: string,
 
   ...OmitProperties<ScheduleFields, "title">,
@@ -858,7 +858,7 @@ op list_routines(workspace_id?: string): void;
 @doc("bot のルーティンを追加する。時刻が来るたびに、bot がそのワークスペースのタスクを読んで instruction を実行し、結果を通知に出す。workspace_id を省くとワークスペースの外で実行する。毎週月曜 15:00 に今週のタスクのまとめを書く、のように使う。タスクは作らない。時刻ごとに新しいタスクを作るなら create_schedule、1 つのタスクを毎回写すなら set_repeat。今日の回の時刻がまだなら、最初の回は今日。コマンドの実行とエージェントへの依頼は、確認なしで行う。削除と取り込みは、ルーティンからはできない。アプリが動いている間だけ動く。schedule を省くと今日の曜日の毎週 9:00、bot_id を省くとメインの bot。")
 @writes
 op create_routine(
-  @doc("名前。100 文字まで")
+  @doc("名前")
   name: string,
 
   workspace_id?: string,
@@ -868,7 +868,7 @@ op create_routine(
 
   schedule?: ScheduleRule,
 
-  @doc("bot に頼むこと。4000 文字まで。空の間は実行しない")
+  @doc("bot に頼むこと。空の間は実行しない")
   instruction?: string,
 
   @doc("false で止めておく。標準は true")
@@ -900,7 +900,7 @@ op list_catch_rules(): void;
 @doc("外部通知のルールを、一覧の最後に追加する。app・text・skip は正規表現で、大文字と小文字を区別しない。空なら app と text はすべてに合い、skip は何も除かない。text と skip は通知の題名と本文に当てる。instruction を空にすると、通知の中身からやることをタスクにする。メインの bot は、通知から動くときコマンドの実行と削除はできない。")
 @writes
 op create_catch_rule(
-  @doc("名前。100 文字まで")
+  @doc("名前")
   name: string,
 
   @doc("通知元のアプリの名前か、ページのホストに当てる正規表現")
@@ -912,7 +912,7 @@ op create_catch_rule(
   @doc("合う通知を除く正規表現")
   skip?: string,
 
-  @doc("メインの bot に頼むこと。4000 文字まで")
+  @doc("メインの bot に頼むこと")
   instruction?: string,
 
   @doc("false で止めておく。標準は true")

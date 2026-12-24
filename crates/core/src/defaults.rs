@@ -148,11 +148,6 @@ pub fn clean(input: &TaskDefaults) -> Result<TaskDefaults> {
         .into_iter()
         .filter(|id| *id != input.workspace_id)
         .collect();
-    if link_workspace_ids.len() > MAX_DEFAULT_LINKS {
-        return Err(Error::Invalid(format!(
-            "一緒に表示するワークスペースは {MAX_DEFAULT_LINKS} 件までです"
-        )));
-    }
     let mut categories: Vec<String> = Vec::new();
     for c in &input.categories {
         let c = normalize_line(c);
@@ -528,7 +523,6 @@ mod tests {
                 d.due_time = "25:00".into();
             }),
             with(&|d| d.priority = Some(10)),
-            with(&|d| d.link_workspace_ids = (0..21).map(|i| format!("w{i}")).collect()),
         ];
         for d in &bad {
             assert!(
@@ -811,21 +805,14 @@ mod tests {
     }
 
     #[test]
-    fn 一緒に表示するワークスペースは上限ちょうどまで選べる() {
+    fn 一緒に表示するワークスペースはいくつでも選べる() {
         use super::clean;
         let links = |n: usize| TaskDefaults {
             workspace_id: "w".into(),
             link_workspace_ids: (0..n).map(|i| format!("l{i}")).collect(),
             ..Default::default()
         };
-        assert_eq!(
-            clean(&links(MAX_DEFAULT_LINKS))
-                .unwrap()
-                .link_workspace_ids
-                .len(),
-            MAX_DEFAULT_LINKS
-        );
-        assert!(clean(&links(MAX_DEFAULT_LINKS + 1)).is_err());
+        assert_eq!(clean(&links(60)).unwrap().link_workspace_ids.len(), 60);
     }
 
     #[test]

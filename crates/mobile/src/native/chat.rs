@@ -1837,6 +1837,18 @@ mod tests {
     }
 
     #[test]
+    fn every_skill_reaches_the_conversation_however_many_there_are() {
+        let mut s = Store::open_in_memory().unwrap();
+        let bot = s.create_ai_bot("q7xk2mvp", "").unwrap();
+        for n in 0..120 {
+            s.create_ai_skill(None, "", &format!("猫{n}z")).unwrap();
+        }
+        let opened = open(&s, &bot.id, None, None, None).unwrap();
+        let rules = opened["rules"].as_str().unwrap();
+        assert!((0..120).all(|n| rules.contains(&format!("猫{n}z"))));
+    }
+
+    #[test]
     fn a_skill_that_is_turned_off_is_not_offered_to_the_conversation() {
         let mut s = Store::open_in_memory().unwrap();
         let bot = s.create_ai_bot("q7xk2mvp", "").unwrap();

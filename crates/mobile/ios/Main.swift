@@ -34,7 +34,7 @@ final class WorkScreen: UIWindow {
 @objc(MalaktSceneDelegate)
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
-    private let m = Mobile()
+    private let m = Mobile.shared
     private var pulse: Task<Void, Never>?
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
@@ -50,7 +50,12 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         #endif
     }
 
+    func windowScene(
+        _ scene: UIWindowScene, didUpdate space: UICoordinateSpace, interfaceOrientation side: UIInterfaceOrientation, traitCollection before: UITraitCollection
+    ) { NotificationCenter.default.post(name: deviceStyleChanged, object: nil) }
+
     func sceneDidBecomeActive(_ scene: UIScene) {
+        NotificationCenter.default.post(name: deviceStyleChanged, object: nil)
         m.resumed()
         pulse?.cancel()
         pulse = Task { [m] in

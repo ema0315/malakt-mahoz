@@ -1088,6 +1088,24 @@ open class NativeTest {
         ui.onNodeWithTag("settings").performScrollToNode(hasTestTag(tag))
     }
 
+    @Test fun aKeyThatIsNotSavedStaysWhileTheSettingsScroll() {
+        open("AiModel", "service")
+        tap("service")
+        tap("service:openai")
+        until { !shown("service:openai") }
+        type("key", "h4q9xw")
+        val list = ui.onNodeWithTag("settings")
+        ui.runOnIdle { ui.activity.window.decorView.findFocus()?.clearFocus() }
+        list.performScrollToNode(hasTestTag("plugins-reload"))
+        until { !shown("key") }
+        list.performScrollToNode(hasTestTag("key"))
+        tap("key-save")
+        until { shown("key-state") }
+        assertEquals("h4q9xw", m.connections.read(m.profile)?.token)
+        tap("key-delete")
+        until { shown("key") }
+    }
+
     @Test fun theFontsAreUsedInTheirOrder() {
         val stock = setting("Font").text("stock")
         val mono = setting("MonoFont").text("stock")
@@ -1216,10 +1234,12 @@ open class NativeTest {
         assertEquals("# $CAT", saved.text("body"))
         expectPage(CAT)
         capture("artifact")
+        val shown = pages().first()
         for (value in listOf("light", "dark")) {
             change("theme", "value" to value)
             expectPage(CAT)
             expectTone(value == "dark")
+            assertSame(shown, pages().first())
         }
         capture("artifact-dark")
     }
@@ -1247,22 +1267,24 @@ open class NativeTest {
         }
     }
 
+    private fun pages() = WindowInspector.getGlobalWindowViews().mapNotNull(::pageIn)
+
     private fun pageIn(view: View): WebView? = when (view) {
         is WebView -> view
         is ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { pageIn(view.getChildAt(it)) }
         else -> null
     }
 
-    @Test fun anOpenPageFollowsTheTheme() {
+    @Test fun aWebPageFollowsTheDeviceWhateverTheThemeIs() {
         lateinit var browsing: Browsing
         ui.runOnUiThread { browsing = Browsing(app) }
-        for (value in listOf("light", "dark", "light")) {
+        for ((value, device) in listOf("light" to true, "dark" to false, "light" to false, "dark" to true)) {
             change("theme", "value" to value)
-            ui.runOnUiThread { browsing.hold(ui.activity) }
+            ui.runOnUiThread { browsing.hold(ui.activity, device) }
             val dark = AtomicReference("")
             until {
                 ui.runOnUiThread { browsing.web.evaluateJavascript("matchMedia('(prefers-color-scheme: dark)').matches", dark::set) }
-                dark.get() == (value == "dark").toString()
+                dark.get() == device.toString()
             }
         }
         ui.runOnUiThread { browsing.web.destroy() }

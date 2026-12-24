@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::page_tone::Tone;
 use gpui_kit::component::{Theme, ThemeMode, ThemeSet};
 use gpui_kit::{App, Global, Hsla, RenderImage, Rgba, Window, WindowAppearance};
 use malakt_core::appearance::{fonts_text, parse_fonts, FONT, FONTS};
@@ -1112,6 +1113,7 @@ fn follow_others(cx: &mut App) {
 }
 
 pub fn system_changed(window: &mut Window, cx: &mut App) {
+    crate::page_tone::follow_device(is_dark(window.appearance()));
     if choice(cx) == Choice::System {
         apply(Choice::System, Some(window), cx);
     }
@@ -1136,6 +1138,13 @@ fn install(look: &Look, cx: &mut App) {
     }
 }
 
+fn is_dark(appearance: WindowAppearance) -> bool {
+    match appearance {
+        WindowAppearance::Dark | WindowAppearance::VibrantDark => true,
+        WindowAppearance::Light | WindowAppearance::VibrantLight => false,
+    }
+}
+
 fn apply(choice: Choice, window: Option<&mut Window>, cx: &mut App) {
     let mode = match choice {
         Choice::Light => ThemeMode::Light,
@@ -1145,12 +1154,18 @@ fn apply(choice: Choice, window: Option<&mut Window>, cx: &mut App) {
                 .as_ref()
                 .map(|window| window.appearance())
                 .unwrap_or_else(|| cx.window_appearance());
-            match appearance {
-                WindowAppearance::Dark | WindowAppearance::VibrantDark => ThemeMode::Dark,
-                WindowAppearance::Light | WindowAppearance::VibrantLight => ThemeMode::Light,
+            if is_dark(appearance) {
+                ThemeMode::Dark
+            } else {
+                ThemeMode::Light
             }
         }
     };
+    crate::page_tone::choose(match choice {
+        Choice::System => None,
+        Choice::Light => Some(Tone::Light),
+        Choice::Dark => Some(Tone::Dark),
+    });
     repaint(mode, cx);
 }
 
