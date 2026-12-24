@@ -15,7 +15,6 @@ pub const STANDARD_HOUR: u32 = 9;
 
 pub const MAX_MINUTES: u32 = 28 * 24 * 60;
 pub const MAX_DAYS: u32 = 28;
-pub const MAX_ALERTS: usize = 10;
 
 const TIMED_KEY: &str = "due_alerts.timed";
 const DATE_KEY: &str = "due_alerts.date";
@@ -111,11 +110,6 @@ fn clean(values: &[u32], max: u32, what: &str) -> Result<Vec<u32>> {
     if let Some(bad) = out.iter().find(|v| **v > max) {
         return Err(Error::Invalid(format!(
             "{what}は 0〜{max} にしてください: {bad}"
-        )));
-    }
-    if out.len() > MAX_ALERTS {
-        return Err(Error::Invalid(format!(
-            "通知は 1 つの期限に {MAX_ALERTS} 個までです"
         )));
     }
     Ok(out)
@@ -586,11 +580,10 @@ mod tests {
     }
 
     #[test]
-    fn 通知の数は上限ちょうどまで付けられる() {
+    fn 通知はいくつでも付けられて重なりはまとまる() {
         let ten: Vec<u32> = (0..10).collect();
-        assert_eq!(clean_date(&ten).unwrap(), ten);
-        let eleven: Vec<u32> = (0..11).collect();
-        assert!(clean_date(&eleven).is_err());
+        let many: Vec<u32> = (0..500).collect();
+        assert_eq!(clean_timed(&many).unwrap(), many);
         let dup: Vec<u32> = (0..11).map(|n| n % 10).collect();
         assert_eq!(clean_date(&dup).unwrap(), ten);
     }

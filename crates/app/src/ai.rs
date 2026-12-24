@@ -589,7 +589,6 @@ use malakt_ai::tools::MAX_CHOICE_CHARS;
 const REACTION_DELAY: std::time::Duration = std::time::Duration::from_secs(2);
 const REACTION_TURN: &str = "（ユーザーの発言ではなく、リアクションの知らせです。リアクションから、返事が足りない・違っている・分かりにくいと読めるとき（👎 🤔 ❓ 😢 など）だけ、短く答えてください。喜び・お礼・了解のリアクション（👍 ❤️ 😁 🙏 など）には、文章もリアクションも返さず、何も書かずに終えてください。）";
 const MAX_EDIT_OLD_CHARS: usize = 400;
-const MAX_REACTIONS: usize = 20;
 const AGENT_ID_LINES: usize = 200;
 
 const STOPPED: &str = "中止しました。";
@@ -5977,14 +5976,6 @@ impl Session {
             self.reaction_notes
                 .retain(|(n, note)| !(*n == ix && note.contains(emoji)));
         } else {
-            if list.iter().filter(|r| !r.by_bot).count() >= MAX_REACTIONS {
-                self.error = Some(
-                    format!("1 つの発言に付けられるリアクションは {MAX_REACTIONS} 個までです")
-                        .into(),
-                );
-                cx.notify();
-                return;
-            }
             list.push(Reaction {
                 emoji: emoji.to_owned().into(),
                 by_bot: false,
@@ -6144,11 +6135,6 @@ impl Session {
             .ok_or("リアクションを付けるユーザーの発言がありません")?;
         let list = self.reactions.entry(ix).or_default();
         if !list.iter().any(|r| r.by_bot && r.emoji == emoji) {
-            if list.iter().filter(|r| r.by_bot).count() >= MAX_REACTIONS {
-                return Err(format!(
-                    "1 つの発言に付けられるリアクションは {MAX_REACTIONS} 個までです"
-                ));
-            }
             list.push(Reaction {
                 emoji: emoji.to_owned().into(),
                 by_bot: true,

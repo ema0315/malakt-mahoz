@@ -5,8 +5,6 @@ use crate::model::{new_id, now_ms, Id};
 use crate::text::{normalize, normalize_line};
 use crate::{Error, Result, Store};
 
-pub const MAX_RULE_CHARS: usize = 4000;
-pub const MAX_NAME_CHARS: usize = 100;
 pub const NEW_RULE_NAME: &str = "新規ルール";
 
 macro_rules! direct_edit {
@@ -124,24 +122,11 @@ fn clean_name(name: &str) -> Result<String> {
     if name.is_empty() {
         return Err(Error::Invalid("ルールの名前が空です".into()));
     }
-    let count = name.chars().count();
-    if count > MAX_NAME_CHARS {
-        return Err(Error::Invalid(format!(
-            "ルールの名前は {MAX_NAME_CHARS} 文字までです（今は {count} 文字）"
-        )));
-    }
     Ok(name)
 }
 
-fn clean_body(body: &str) -> Result<String> {
-    let body = normalize(body).trim().to_owned();
-    let count = body.chars().count();
-    if count > MAX_RULE_CHARS {
-        return Err(Error::Invalid(format!(
-            "ルールは {MAX_RULE_CHARS} 文字までです（今は {count} 文字）"
-        )));
-    }
-    Ok(body)
+fn clean_body(body: &str) -> String {
+    normalize(body).trim().to_owned()
 }
 
 pub(crate) fn clean(rule: &AiRule) -> Result<AiRule> {
@@ -150,7 +135,7 @@ pub(crate) fn clean(rule: &AiRule) -> Result<AiRule> {
     }
     Ok(AiRule {
         name: clean_name(&rule.name)?,
-        body: clean_body(&rule.body)?,
+        body: clean_body(&rule.body),
         ..rule.clone()
     })
 }
@@ -257,7 +242,7 @@ impl Store {
         } else {
             clean_name(name)?
         };
-        let body = clean_body(body)?;
+        let body = clean_body(body);
         self.add_ai_rule(workspace, name, body, None)
     }
 
@@ -331,7 +316,7 @@ impl Store {
             rule.name = clean_name(name)?;
         }
         if let Some(body) = &patch.body {
-            rule.body = clean_body(body)?;
+            rule.body = clean_body(body);
         }
         if let Some(enabled) = patch.enabled {
             rule.enabled = enabled;
@@ -525,11 +510,6 @@ mod tests {
             ..RulePatch::default()
         };
         assert!(store.update_ai_rule(&first.id, &empty).is_err());
-        let long = RulePatch {
-            body: Some("あ".repeat(MAX_RULE_CHARS + 1)),
-            ..RulePatch::default()
-        };
-        assert!(store.update_ai_rule(&first.id, &long).is_err());
         store.delete_ai_rule(&first.id).unwrap();
         assert!(store.ai_rules(None).unwrap().is_empty());
         assert!(store.delete_ai_rule(&first.id).is_err());
@@ -599,11 +579,12 @@ mod tests {
     }
 
     #[test]
-    fn 名前と本文は上限ちょうどまで使える() {
-        assert!(clean_name(&"あ".repeat(MAX_NAME_CHARS)).is_ok());
-        assert!(clean_name(&"あ".repeat(MAX_NAME_CHARS + 1)).is_err());
-        assert!(clean_body(&"あ".repeat(MAX_RULE_CHARS)).is_ok());
-        assert!(clean_body(&"あ".repeat(MAX_RULE_CHARS + 1)).is_err());
+    fn a_long_name_and_body_are_kept_whole() {
+        let mut store = without_defaults();
+        let (name, body) = ("猫".repeat(500), "吾輩は猫である".repeat(3000));
+        let made = store.create_ai_rule(None, &name, &body).unwrap();
+        let kept = store.ai_rule(&made.id).unwrap();
+        assert_eq!((kept.name, kept.body), (name, body));
     }
 
     #[test]

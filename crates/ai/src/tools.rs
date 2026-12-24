@@ -3174,14 +3174,6 @@ pub fn execute(
             if timed.is_none() && date.is_none() && hour.is_none() {
                 return Err("timed_minutes・date_days・hour のどれかを渡してください".into());
             }
-            for values in [&timed, &date].into_iter().flatten().flatten() {
-                if values.len() > malakt_core::alert::MAX_ALERTS {
-                    return Err(format!(
-                        "通知は 1 つの期限に {} 個までです",
-                        malakt_core::alert::MAX_ALERTS
-                    ));
-                }
-            }
             if let Some(v) = timed.as_ref().and_then(Option::as_deref) {
                 malakt_core::alert::clean_timed(v).map_err(core)?;
             }
@@ -5020,7 +5012,7 @@ mod tests {
 
     #[test]
     fn limits_in_the_api_match_the_code() {
-        use malakt_core::{alert, pomodoro, repeat, rules, schedule};
+        use malakt_core::{alert, pomodoro, repeat, schedule};
         let tools = definitions();
         let props = |tool: &str| {
             tools
@@ -5064,13 +5056,6 @@ mod tests {
             assert!(title.contains(&format!("{} 文字まで", schedule::MAX_TITLE_CHARS)));
             let subtasks = p["subtasks"]["description"].as_str().unwrap();
             assert!(subtasks.contains(&format!("{} 件まで", schedule::MAX_SUBTASKS)));
-        }
-        for tool in ["create_ai_rule", "update_ai_rule"] {
-            let p = props(tool);
-            let name = p["name"]["description"].as_str().unwrap();
-            assert!(name.contains(&format!("{} 文字まで", rules::MAX_NAME_CHARS)));
-            let body = p["body"]["description"].as_str().unwrap();
-            assert!(body.contains(&format!("{} 文字まで", rules::MAX_RULE_CHARS)));
         }
         let timer = props("pomodoro");
         for key in ["work_minutes", "short_break_minutes", "long_break_minutes"] {

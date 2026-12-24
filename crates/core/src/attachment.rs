@@ -298,16 +298,6 @@ impl Store {
         created_at: i64,
     ) -> Result<Attachment> {
         self.task(task_id)?;
-        let count: usize = self.conn.query_row(
-            "SELECT COUNT(*) FROM attachments WHERE task_id = ?1",
-            params![task_id],
-            |r| r.get(0),
-        )?;
-        if count >= MAX_ATTACHMENTS_PER_TASK {
-            return Err(Error::Invalid(format!(
-                "1 つのタスクに添付できるのは {MAX_ATTACHMENTS_PER_TASK} 件までです"
-            )));
-        }
         let attachment = Attachment {
             id,
             task_id: task_id.to_owned(),
@@ -514,7 +504,7 @@ mod tests {
     }
 
     #[test]
-    fn size_and_count_limits() {
+    fn a_big_file_is_zipped_and_any_number_of_files_is_kept() {
         let (mut s, task) = setup();
         let limit = MAX_ATTACHMENT_BYTES as usize;
         let big = vec![0u8; limit + 1];
@@ -527,14 +517,11 @@ mod tests {
         assert_eq!(at_limit.size, MAX_ATTACHMENT_BYTES);
         let empty = s.add_attachment(&task.id, None, "empty.txt", b"").unwrap();
         assert_eq!(s.attachment_data(&empty.id).unwrap(), b"");
-        for i in 3..MAX_ATTACHMENTS_PER_TASK {
+        for i in 3..520 {
             s.add_attachment(&task.id, None, &format!("{i}.txt"), b"x")
                 .unwrap();
         }
-        assert!(matches!(
-            s.add_attachment(&task.id, None, "over.txt", b"x"),
-            Err(Error::Invalid(_))
-        ));
+        assert_eq!(s.attachments(&task.id).unwrap().len(), 520);
         assert!(matches!(
             s.add_attachment("に載", None, "a.txt", b"x"),
             Err(Error::NotFound(_))

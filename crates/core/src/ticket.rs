@@ -6,7 +6,6 @@ use crate::model::*;
 use crate::notice::{self, NewNotice, NoticeKind};
 use crate::{Actor, Error, Result, Store};
 
-pub const MAX_ACTIVE_TICKETS_PER_TASK: usize = 1000;
 pub const TICKET_LIFETIME_DAYS: i64 = 400;
 pub const SECRET_PREFIX: &str = "mmct_";
 const SECRET_BYTES: usize = 32;
@@ -96,17 +95,6 @@ impl Store {
         };
         let now = now_ms();
         let tx = self.conn.savepoint()?;
-        let active: usize = tx.query_row(
-            "SELECT COUNT(*) FROM tickets WHERE task_id = ?1 AND redeemed_at IS NULL \
-             AND expires_at > ?2",
-            params![task_id, now],
-            |r| r.get(0),
-        )?;
-        if active >= MAX_ACTIVE_TICKETS_PER_TASK {
-            return Err(Error::Invalid(format!(
-                "1 つのタスクに持てる、引き換えていない完了チケットは {MAX_ACTIVE_TICKETS_PER_TASK} 枚までです"
-            )));
-        }
         let ticket = IssuedTicket {
             id: new_id(),
             task_id: task_id.to_owned(),
@@ -489,9 +477,9 @@ mod tests {
     }
 
     #[test]
-    fn expired_tickets_stay_and_do_not_count_toward_the_limit() {
+    fn expired_tickets_stay_and_are_not_counted() {
         let (mut s, me, _, task) = setup();
-        for _ in 0..MAX_ACTIVE_TICKETS_PER_TASK {
+        for _ in 0..20 {
             s.issue_ticket(&task.id, Some(&me.id)).unwrap();
         }
         s.conn
@@ -502,24 +490,17 @@ mod tests {
             .conn
             .query_row("SELECT COUNT(*) FROM tickets", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(rows, MAX_ACTIVE_TICKETS_PER_TASK + 1);
+        assert_eq!(rows, 21);
         assert_eq!(s.active_ticket_count(&task.id).unwrap(), 1);
     }
 
     #[test]
-    fn limit_and_revoke() {
+    fn any_number_of_tickets_is_issued_and_revoked() {
         let (mut s, me, _, task) = setup();
-        for _ in 0..MAX_ACTIVE_TICKETS_PER_TASK {
+        for _ in 0..1100 {
             s.issue_ticket(&task.id, Some(&me.id)).unwrap();
         }
-        assert!(matches!(
-            s.issue_ticket(&task.id, Some(&me.id)),
-            Err(Error::Invalid(_))
-        ));
-        assert_eq!(
-            s.revoke_tickets(&task.id).unwrap(),
-            MAX_ACTIVE_TICKETS_PER_TASK
-        );
+        assert_eq!(s.revoke_tickets(&task.id).unwrap(), 1100);
         let ticket = s.issue_ticket(&task.id, Some(&me.id)).unwrap();
         s.redeem_ticket(&ticket.secret, "済み").unwrap();
         assert_eq!(s.revoke_tickets(&task.id).unwrap(), 0);

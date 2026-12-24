@@ -1,4 +1,3 @@
-pub const MAX_URLS: usize = 50;
 pub const MAX_URL_CHARS: usize = 2048;
 
 pub fn clean(input: &str) -> Option<String> {
@@ -58,9 +57,6 @@ pub fn clean_all(urls: &[String]) -> Result<Vec<String>, String> {
     if !bad.is_empty() {
         let names: Vec<String> = bad.iter().map(|b| format!("「{}」", clip(b))).collect();
         return Err(format!("URL ではありません: {}", names.join("")));
-    }
-    if out.len() > MAX_URLS {
-        return Err(format!("URL は 1 つのタスクに {MAX_URLS} 個までです"));
     }
     Ok(out)
 }
@@ -195,11 +191,10 @@ mod tests {
         );
         let err = clean_all(&urls(&["https://yhddt7os.example", "メモ", "x y"])).unwrap_err();
         assert_eq!(err, "URL ではありません: 「メモ」「x y」");
-        let many: Vec<String> = (0..=MAX_URLS)
+        let many: Vec<String> = (0..120)
             .map(|i| format!("https://yhddt7os.example/{i}"))
             .collect();
-        assert!(clean_all(&many).unwrap_err().contains("50 個まで"));
-        assert_eq!(clean_all(&many[..MAX_URLS]).unwrap().len(), MAX_URLS);
+        assert_eq!(clean_all(&many).unwrap(), many);
     }
 
     #[test]
