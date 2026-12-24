@@ -1,19 +1,11 @@
 name: スタック
 
 on:
-  push:
-    branches: [stack]
-  schedule:
-    - cron: '*/30 * * * *'
   workflow_dispatch:
     inputs:
       after:
-        description: 終わるのを待つ iPhone の実行
+        description: やり直しを確かめる iPhone の実行
         type: string
-
-concurrency:
-  group: stack
-  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -23,14 +15,27 @@ permissions:
 jobs:
   land:
     name: main に入れる
+    if: ${{ !inputs.after }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    concurrency:
+      group: stack
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-      - if: inputs.after
-        env:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh scripts/stack-land.sh
+  retry:
+    name: iPhone のジョブをやり直す
+    if: inputs.after
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ inputs.after }}
         run: |
@@ -38,12 +43,7 @@ jobs:
             [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq .status)" = completed ] && break
             sleep 5
           done
-      - id: land
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: sh scripts/stack-land.sh
-      - if: inputs.after && steps.land.outputs.phone != 'started'
-        env:
+      - env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ inputs.after }}
         run: sh scripts/ios-retry.sh
