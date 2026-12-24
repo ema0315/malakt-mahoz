@@ -30,6 +30,7 @@ data class Branch(val chat: String, val at: Int)
 
 class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
     var branch by mutableStateOf<Int?>(null)
+    val busy get() = (steps + rows.flatMap { it.rows("steps") }).any { it.text("state") == "running" }
     var id by mutableStateOf("")
         private set
     var form by mutableStateOf<JSONObject?>(null)

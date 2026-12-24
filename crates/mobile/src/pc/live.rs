@@ -34,6 +34,7 @@ pub(super) struct Link {
     pub edit: bool,
     pub profile: Value,
     pub ties: Value,
+    pub autos: Value,
     pub updating: bool,
     pub done: bool,
     pub owed: u64,
@@ -472,6 +473,7 @@ impl Live {
             }),
             Some("access") => self.change(|seen| seen.hello["edit"] = event["edit"].clone()),
             Some("ties") => self.change(|seen| seen.hello["ties"] = event["ties"].clone()),
+            Some("autos") => self.change(|seen| seen.hello["autos"] = event["autos"].clone()),
             Some("profile") => {
                 self.change(|seen| seen.hello["profile"] = event["profile"].clone());
             }
@@ -569,6 +571,7 @@ impl Live {
             edit: seen.hello["edit"] != false,
             profile: seen.hello["profile"].clone(),
             ties: seen.hello["ties"].clone(),
+            autos: seen.hello["autos"].clone(),
             updating: seen.updating,
             done: seen.done,
             owed: seen.owed,

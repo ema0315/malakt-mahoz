@@ -64,6 +64,7 @@ private let earlierKeys: [String: String] = [
     var talks: [String: Talk] = [:]
     private var away: [String: [String: Talk]] = [:]
     @Published var arranging: [String: String] = [:]
+    @Published private(set) var autos: [String: Record] = [:]
     @Published var answers: [Answer] = []
     @Published var lists: [String: Listed] = [:]
     @Published var unsaved: [String: Connection] = [:]
@@ -450,9 +451,10 @@ private let earlierKeys: [String: String] = [
         var success = true
         let target = profile
         guard !mirrored, let jobs = base.maybe("jobs") else { return false }
-        for (command, minutes) in [("tick", 1), ("daily", 1), ("routine", 1), ("watch", jobs.int("interval", 15)), ("release", 1440)] {
+        for (command, minutes) in [("tick", 1), ("daily", 1), ("routine", 1), ("repeat", 0), ("catch", 0), ("watch", jobs.int("interval", 15)), ("release", 1440)] {
             if Task.isCancelled || locked || target != profile || !sync.phase.isEmpty { return false }
             if command == "watch" && !jobs.flag("watch") { continue }
+            if Self.asked.contains(command) && waiting(command) == nil { continue }
             if command == "release" && !jobs.flag("refresh") { continue }
             let key = "last.\(target).\(command)"
             let now = Date().timeIntervalSince1970
@@ -461,8 +463,6 @@ private let earlierKeys: [String: String] = [
             prefs.set(now, forKey: key)
             let ok = await job(command, target)
             if Task.isCancelled || locked || target != profile { return false }
-            objectWillChange.send()
-            Checks.record(target, command, ok, why)
             if !ok {
                 prefs.set(now - wait + 60, forKey: key)
                 success = false
@@ -474,19 +474,51 @@ private let earlierKeys: [String: String] = [
     func check(loud: Bool = false) {
         guard !checking else { return }
         let target = profile
-        forgive("watch")
         Task {
             let ok = await job("watch", target)
             guard target == profile, !locked else { return }
-            objectWillChange.send()
-            Checks.record(target, "watch", ok, why)
-            if loud && !ok && !why.isEmpty { fail(why) }
+            if (loud || mirrored) && !ok && !why.isEmpty { fail(why) }
         }
     }
 
-    func forgive(_ job: String) {
-        objectWillChange.send()
-        Checks.dismiss(profile, job)
+    private static let asked: Set<String> = ["repeat", "catch"]
+
+    private func waiting(_ command: String) -> Record? { base.obj("jobs").obj("waiting").maybe(command) }
+
+    private func note(_ kind: String, _ tasks: [String], _ why: String, _ target: String) async {
+        guard !locked, profile == target, !why.isEmpty else { return }
+        do {
+            _ = try await send(native("run_failed", ["kind": kind, "tasks": tasks, "why": why]), target)
+            if !locked, profile == target { try await load() }
+        } catch {
+            if !(error is CancellationError) { fail("実行の記録を残せませんでした") }
+        }
+    }
+
+    func forgive(_ id: String) {
+        run { [self] in
+            _ = try await send(native("run_seen", ["id": id]))
+            try await load()
+        }
+    }
+
+    func again(_ id: String) {
+        let target = profile
+        run { [self] in
+            let made = try await send(native("run_again", ["id": id]))
+            try await load()
+            guard !mirrored else { return }
+            let kind = made.text("kind")
+            switch kind {
+            case "watch": check()
+            case "arrange", "track":
+                for task in made.rows("tasks") {
+                    arranging[task.selfID] = nil
+                    arrange(task.selfID, comment: kind == "track")
+                }
+            default: await job(kind, target)
+            }
+        }
     }
 
     @discardableResult
@@ -494,15 +526,18 @@ private let earlierKeys: [String: String] = [
         guard !locked, target == profile else { return false }
         why = ""
         if command == "watch" { checking = true }
+        if Self.asked.contains(command) { autos[command] = waiting(command) }
+        if command == "watch", !mirrored { autos[command] = ["title": "定期チェック"] }
         defer {
+            autos[command] = nil
             if command == "watch" { checking = false }
-            if command == "routine" { remote.ease() }
+            if command == "routine" || Self.asked.contains(command) { remote.ease() }
         }
         do {
-            let asks = ["watch", "routine", "icon", "daily"].contains(command)
+            let asks = ["watch", "routine", "repeat", "catch", "icon", "daily"].contains(command)
             var values: Record = [:]
             if asks, let saved = try connections.read(target), usable(saved) { values = saved.json }
-            if ["routine", "daily"].contains(command) { values["bots"] = line(ownChoices()) }
+            if asks, command != "icon" { values["bots"] = line(ownChoices()) }
             values["id"] = id
             if command == "icon" && !values.has("endpoint") { return false }
             if asks { values["pcSecret"] = pcSecret() }
@@ -520,6 +555,7 @@ private let earlierKeys: [String: String] = [
             guard !(error is CancellationError), !locked, profile == target else { return false }
             why = error.localizedDescription
             if command != "watch" && told.updateValue(why, forKey: command) != why { fail(why) }
+            if command == "watch", !mirrored { await note("watch", [], why, target) }
             return false
         }
     }
@@ -537,7 +573,11 @@ private let earlierKeys: [String: String] = [
         guard base.flag(comment ? "track" : "arrange"), arranging[id] != "" else { return }
         let target = profile
         arranging[id] = ""
+        let label = comment ? "コメントからの更新" : "タスクの整理"
         Task {
+            let title = (try? await read(screen("task", ["id": id])))?.text("title") ?? ""
+            autos[id] = ["title": "\(label): \(title)", "task": id]
+            defer { autos[id] = nil }
             do {
                 let served = Seat(m: self).served()
                 guard let connection = served.config else { throw Failure("\(served.name) の接続を設定してください") }
@@ -550,6 +590,7 @@ private let earlierKeys: [String: String] = [
             } catch {
                 guard target == profile else { return }
                 arranging[id] = error is CancellationError ? nil : error.localizedDescription
+                await note(comment ? "track" : "arrange", [id], arranging[id] ?? "", target)
             }
         }
     }
@@ -668,6 +709,7 @@ private let earlierKeys: [String: String] = [
         hasAlerts = prefs.bool(forKey: "alerts.\(key)")
         talks = (away.removeValue(forKey: key) ?? [:]).filter { $0.value.held }
         arranging = [:]
+        autos = [:]
         answers = []
         unsaved = [:]
         minds = [:]

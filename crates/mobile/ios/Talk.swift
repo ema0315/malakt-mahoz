@@ -30,6 +30,7 @@ struct Branch: Equatable {
     let bot: String
     let thread: Branch?
     @Published var branch: Int?
+    var busy: Bool { (steps + rows.flatMap { $0.rows("steps") }).contains { $0.text("state") == "running" } }
     @Published private(set) var id = ""
     @Published private(set) var form: Record? { didSet { edition += 1 } }
     private(set) var edition = 0

@@ -354,12 +354,32 @@ open class NativeTest {
             window.go(Place("bot", base.text("mainBotId")))
             check()
         }
-        tap("checked-why")
+        fun last() = ask(screen("runs")).rows("rows").first()
+        await("run-failed")
+        val id = last().text("id")
+        ui.onNodeWithTag("run:$id").performClick()
+        await("run-lines")
         assertEquals(2, ui.onAllNodesWithText("GitHub に接続していません").fetchSemanticsNodes().size)
-        capture("checked")
-        tap("check-close")
-        until { !shown("checked") }
-        assertEquals("", Checks.fault(prefs, mine, "watch"))
+        capture("run-failed")
+        val task = write(CAT)
+        on { run { send(native("run_failed", "kind" to "arrange", "tasks" to listOf(task), "why" to "名前はまだ無い。")); load() } }
+        until { ui.onAllNodesWithTag("run-failed").fetchSemanticsNodes().size == 2 }
+        on { act("theme", "value" to "dark") }
+        capture("runs-failed-dark")
+        val other = last().text("id")
+        ui.onNodeWithTag("run-close:$other").performClick()
+        until { ui.onAllNodesWithTag("run-failed").fetchSemanticsNodes().size == 1 }
+        assertEquals(id, ask(screen("runs")).rows("rows")[1].text("id"))
+        ui.onNodeWithTag("run-close:$id").performClick()
+        until { !shown("run-failed") }
+        tap("chat-menu")
+        tap("menu:AI の実行履歴")
+        await("run:$other")
+        ui.onNodeWithTag("run:$id").performClick()
+        await("run-lines")
+        capture("runs-dark")
+        ui.onNodeWithTag("run-task:$other").performClick()
+        until { m.window.task == task }
     }
 
     @Test fun pluginsAndCommandsRunAndTicketsFinishTasks() {
@@ -1118,6 +1138,8 @@ open class NativeTest {
         type("message", "ニャーニャー泣いて")
         tap("送信")
         await("waiting-thread")
+        await("tray")
+        ui.onNodeWithTag("apart:${m.talks.values.first { it.thread?.chat == talk.id }.id}").assertExists()
         val thread = m.talks.values.first { it.thread?.chat == talk.id }
         until { thread.writing == "名前は" }
         type("message", "見当がつかぬ")

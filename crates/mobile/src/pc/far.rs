@@ -87,7 +87,9 @@ pub fn kind(ask: &Value) -> Option<Kind> {
             "console" => console::reaches(ask["line"].as_str()?).map(writes),
             "clock" if ask["command"].is_null() => Some(Kind::Read),
             "agenda" | "clock" | "save" | "attach" | "detach" | "add_asset" | "restore"
-            | "delete_chat" | "react" | "chat_attach" => Some(Kind::Write),
+            | "delete_chat" | "react" | "chat_attach" | "run_seen" | "run_again" | "let_go" => {
+                Some(Kind::Write)
+            }
             _ => None,
         },
         _ => None,
@@ -278,6 +280,7 @@ fn info(path: &Path, far: Far) -> Result<Value> {
         "edit": far.edit,
         "can": open && far.edit,
         "ties": link.as_ref().map_or(&Value::Null, |link| &link.ties),
+        "autos": link.as_ref().map_or(&Value::Null, |link| &link.autos),
         "pc": far.pc.name,
         "id": far.pc.id,
         "name": if far.sync || far.own.is_empty() { &far.shown.name } else { &far.own },
@@ -1045,7 +1048,7 @@ mod tests {
             "usage",
             "waiting",
         ];
-        let done_by_the_pc_itself = ["answer", "arrange", "review_proposal"];
+        let done_by_the_pc_itself = ["answer", "arrange", "review_proposal", "run_failed"];
         let on_another_profile = ["import"];
         let sorted_by_the_pc_itself = ["route"];
         let drafts_of_an_old_version = ["resume"];

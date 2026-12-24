@@ -115,7 +115,7 @@ fun BotPage(m: Mobile, window: Window, place: Place) {
             }
             "runs" -> {
                 SideBar("AI の実行履歴") { talk.page = "" }
-                Runs(m, talk, Modifier.weight(1f))
+                Runs(m, Modifier.weight(1f))
             }
             else -> {
                 ChatBar(m, window, talk, bot) { listing = !listing }
@@ -331,25 +331,12 @@ private fun Chats(m: Mobile, window: Window, close: () -> Unit) {
 }
 
 @Composable
-private fun Runs(m: Mobile, talk: Talk, modifier: Modifier) {
-    val rows = view(m, screen("chats", "q" to ""))?.rows("rows")?.filter { it.text("took").isNotEmpty() } ?: return
+private fun Runs(m: Mobile, modifier: Modifier) {
+    val rows = view(m, screen("runs"))?.rows("rows") ?: return
     val scroll = rememberLazyListState()
     LazyColumn(modifier.fillMaxWidth().clearOfKeys().fadingBar(scroll), scroll, PaddingValues(s(2)), verticalArrangement = Arrangement.spacedBy(s(1))) {
         if (rows.isEmpty()) item { Txt("実行はまだありません", Modifier.fillMaxWidth().padding(top = s(10)), color = C.mutedText, align = androidx.compose.ui.text.style.TextAlign.Center) }
-        items(rows, key = { it.text("id") }) { row ->
-            Row(
-                Modifier.fillMaxWidth().press("run:${row.text("id")}", active = C.accent, corner = Round.md) {
-                    talk.page = ""
-                    m.openChat(row.obj("bot").text("id"), row.text("id"))
-                }.heightIn(min = s(10)).padding(horizontal = s(2)),
-                Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
-            ) {
-                Icon("circle-check", size = s(4), tint = C.success)
-                Txt(row.text("title"), Modifier.weight(1f), lines = 1)
-                Txt(row.text("took"), size = Size.XS, color = C.mutedText, mono = true, lines = 1)
-                Quiet(row.text("time"), lines = 1)
-            }
-        }
+        items(rows, key = { it.text("id") }) { row -> Column(Modifier.fillMaxWidth()) { Run(m, row, false) } }
         foot()
     }
 }
@@ -373,7 +360,7 @@ private fun Conversation(m: Mobile, window: Window, talk: Talk, bot: JSONObject,
                 Column(Modifier.fillMaxSize().foot()) {
                     if (talk.fault.isNotEmpty()) Failed(talk.fault) { talk.fault = "" }
                     History(m, window, talk, bot, Modifier.weight(1f))
-                    if (bot.optBoolean("main")) Checked(m)
+                    if (talk.thread == null) Tray(m, talk, bot)
                     if (m.writes || talk.running) Talkbox(m, talk, bot)
                 }
             }
@@ -381,31 +368,84 @@ private fun Conversation(m: Mobile, window: Window, talk: Talk, bot: JSONObject,
 }
 
 @Composable
-private fun Checked(m: Mobile) {
-    val app = m.getApplication<android.app.Application>()
-    val why = Checks.fault(m.prefs, m.profile, "watch")
-    var open by remember { mutableStateOf(false) }
-    if (!m.checking && why.isEmpty()) return
-    val shape = RoundedCornerShape(Round.md)
-    val place = Modifier.fillMaxWidth().padding(horizontal = s(3)).padding(bottom = s(2)).clip(shape)
+private fun Tray(m: Mobile, talk: Talk, bot: JSONObject) {
+    val own = bot.text("id")
+    val far = if (m.mirrored) m.far.optJSONObject("autos") else null
+    val main = bot.optBoolean("main")
+    val running = if (!main) emptyList() else if (m.mirrored) far?.rows("autos").orEmpty() else m.autos.values.toList()
+    val failed = if (main) view(m, screen("runs"))?.rows("rows").orEmpty().filter { it.optBoolean("failed") && !it.optBoolean("seen") }.take(3) else emptyList()
+    val apart = far?.rows("apart")?.filter { it.text("bot") == own }
+        ?: m.talks.values.filter { it.thread != null && it.running && it.bot == own }.map { json("chat" to it.id, "title" to "並列: ${it.sent.lineSequence().first()}") }
+    if (running.isEmpty() && failed.isEmpty() && apart.isEmpty()) return
     CompositionLocalProvider(LocalInk provides C.foreground, LocalHalo provides null) {
-        if (m.checking) Line(place.background(C.muted).height(s(7)).padding(horizontal = s(2)).testTag("checking")) {
-            Spinner(rem(.875f))
-            Quiet("定期チェック", Modifier.weight(1f), lines = 1)
-        } else Column(place.background(C.danger.copy(alpha = .12f)).testTag("checked")) {
-            Line(Modifier.fillMaxWidth().padding(horizontal = s(2), vertical = s(1))) {
-                Line(Modifier.weight(1f).tap(tag = "checked-why") { open = !open }) {
-                    Icon("circle-x", size = s(3.5f), tint = C.danger)
-                    Column(Modifier.weight(1f)) {
-                        Txt("定期チェック", size = Size.XS, lines = 1)
-                        Txt(why.lineSequence().first(), size = Size.XS, color = C.danger)
-                    }
-                    Icon(if (open) "chevron-down" else "chevron-right", size = s(3.5f), tint = C.mutedText)
+        Column(Modifier.fillMaxWidth().padding(horizontal = s(3)).padding(bottom = s(2)).testTag("tray"), Arrangement.spacedBy(s(1))) {
+            for (row in running) {
+                val task = row.text("task")
+                Line(tray(C.muted).press("running", enabled = task.isNotEmpty(), corner = Round.md) { m.window.task = task }.height(s(7)).padding(horizontal = s(2))) {
+                    Spinner(rem(.875f))
+                    Face(bot, u(16), busy = true)
+                    Quiet(row.text("title"), Modifier.weight(1f), lines = 1)
                 }
-                Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.XS, tip = "もう一度実行", tag = "check-again") { m.check() }
-                Btn(icon = "x", fill = Fill.Ghost, size = Big.XS, tip = "表示を消す", tag = "check-close") { Checks.dismiss(m.prefs, m.profile, "watch") }
             }
-            if (open) Txt(why, Modifier.padding(horizontal = s(3)).padding(bottom = s(2)), Size.XS, C.danger)
+            for (row in apart) Apart(m, row) {
+                val branch = m.talks.values.firstOrNull { it.id == row.text("chat") }?.thread
+                if (branch?.chat == talk.id) talk.branch = branch.at else m.openChat(own, branch?.chat ?: row.text("chat"))
+            }
+            for (row in failed) Column(tray(C.danger.copy(alpha = .12f)).testTag("run-failed")) { Run(m, row, true) }
+        }
+    }
+}
+
+@Composable
+private fun tray(fill: Color) = Modifier.fillMaxWidth().clip(RoundedCornerShape(Round.md)).background(fill)
+
+@Composable
+private fun Apart(m: Mobile, row: JSONObject, open: () -> Unit) {
+    val chat = row.text("chat")
+    val done = row.optBoolean("done")
+    val failed = row.optBoolean("failed")
+    Line(tray(if (failed) C.danger.copy(alpha = .12f) else C.muted).padding(horizontal = s(2)).heightIn(min = s(7))) {
+        Line(Modifier.weight(1f).tap(tag = "apart:$chat", run = open)) {
+            if (done) Icon(if (failed) "circle-x" else "circle-check", size = s(3.5f), tint = if (failed) C.danger else C.success) else Spinner(rem(.875f))
+            Column(Modifier.weight(1f)) {
+                Quiet(row.text("title"), lines = 1)
+                if (done && failed) Txt(row.text("reason"), size = Size.XS, color = C.danger)
+            }
+        }
+        Btn(icon = "x", fill = Fill.Ghost, size = Big.XS, tip = if (done) "表示を消す" else "停止", tag = "apart-close:$chat") {
+            if (m.mirrored) m.run { m.send(native("let_go", "id" to chat)) }
+            else m.talks.values.firstOrNull { it.id == chat && it.running }?.stop()
+        }
+    }
+}
+
+@Composable
+private fun Run(m: Mobile, row: JSONObject, small: Boolean) {
+    val id = row.text("id")
+    val task = row.text("task")
+    val failed = row.optBoolean("failed")
+    val size = if (small) Size.XS else Size.SM
+    var open by remember(id) { mutableStateOf(false) }
+    Line(Modifier.fillMaxWidth().heightIn(min = if (small) s(7) else s(10)).padding(horizontal = s(2), vertical = s(1))) {
+        Line(Modifier.weight(1f).tap(tag = "run:$id") { open = !open }) {
+            Icon(if (failed) "circle-x" else "circle-check", size = if (small) s(3.5f) else s(4), tint = if (failed) C.danger else C.success)
+            Column(Modifier.weight(1f)) {
+                Txt(row.text("title"), size = size, lines = 1)
+                if (failed) Txt(row.text("reason"), size = size, color = C.danger)
+            }
+            if (small) Icon(if (open) "chevron-down" else "chevron-right", size = s(3.5f), tint = C.mutedText)
+            else Quiet(row.text("time"), lines = 1)
+        }
+        if (failed) Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.XS, tip = "もう一度実行", tag = "run-again:$id") { m.again(id) }
+        if (task.isNotEmpty()) Btn(icon = "list-todo", fill = Fill.Ghost, size = Big.XS, tip = "タスクを開く", tag = "run-task:$id") { m.window.task = task }
+        if (small) Btn(icon = "x", fill = Fill.Ghost, size = Big.XS, tip = "表示を消す", tag = "run-close:$id") { m.forgive(id) }
+    }
+    if (open) Column(Modifier.fillMaxWidth().padding(horizontal = s(3)).padding(bottom = s(2)).testTag("run-lines"), Arrangement.spacedBy(s(1))) {
+        for (line in row.rows("lines")) Txt(line.text("text"), size = Size.XS, color = when (line.text("look")) { "danger" -> C.danger; "quiet" -> C.mutedText; else -> C.foreground })
+        val detail = row.text("detail")
+        if (detail.isNotEmpty()) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(1))) {
+            Txt(detail, Modifier.weight(1f).clip(RoundedCornerShape(Round.md)).background(C.muted).padding(s(2)), Size.XS, C.mutedText, mono = true)
+            Btn(icon = "copy", fill = Fill.Ghost, size = Big.XS, tip = "コピー", tag = "run-copy:$id") { m.copy(detail, "エラーをコピーしました。") }
         }
     }
 }
@@ -472,7 +512,7 @@ private fun History(m: Mobile, window: Window, talk: Talk, bot: JSONObject, modi
         if (talk.running) item {
             Line(Modifier.padding(horizontal = s(1), vertical = s(1)), s(3)) {
                 Face(bot, u(24), busy = true)
-                Shimmer(if (talk.sent.isEmpty() && talk.sentFiles.isEmpty()) "実行中" else "考え中")
+                Shimmer(if (talk.busy) "コマンドを実行中" else if (talk.writing.isNotEmpty()) "書いています" else "考え中")
                 Elapsed(talk.since)
             }
         }

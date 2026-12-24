@@ -35,6 +35,10 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::Path;
 
+pub fn run_title(kind: &str, tasks: &[&str]) -> String {
+    native::runs::title(kind, tasks)
+}
+
 pub fn files_shown(files: &Value) -> Vec<Value> {
     native::files_shown(files.as_array().map_or(&[][..], Vec::as_slice))
 }

@@ -52,6 +52,8 @@ private val earlierKeys = mapOf(
 
 fun boundKeys(saved: JSONObject): JSONObject = JSONObject().also { for (name in saved.keys()) it.put(earlierKeys[name] ?: name, saved.text(name)) }
 
+private val ASKED = setOf("repeat", "catch")
+
 class Mobile(app: Application) : AndroidViewModel(app) {
     companion object { private val renewal = Mutex() }
 
@@ -109,6 +111,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     val talks = mutableStateMapOf<String, Talk>()
     private val away = HashMap<String, Map<String, Talk>>()
     val arranging = mutableStateMapOf<String, String>()
+    val autos = mutableStateMapOf<String, JSONObject>()
     val answers = mutableStateListOf<Answer>()
     val sync = Sync(this)
     val remote = Remote(this)
@@ -502,9 +505,10 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         var success = true
         val target = profile
         val jobs = base.optJSONObject("jobs")?.takeIf { !mirrored } ?: return false
-        for ((command, minutes) in listOf("tick" to 1, "daily" to 1, "routine" to 1, "watch" to jobs.optInt("interval", 15), "release" to 1440)) {
+        for ((command, minutes) in listOf("tick" to 1, "daily" to 1, "routine" to 1, "repeat" to 0, "catch" to 0, "watch" to jobs.optInt("interval", 15), "release" to 1440)) {
             if (!currentCoroutineContext().isActive || locked || target != profile || sync.phase.isNotEmpty()) return false
             if (command == "watch" && !jobs.optBoolean("watch")) continue
+            if (command in ASKED && waiting(command) == null) continue
             if (command == "release" && !jobs.optBoolean("refresh")) continue
             val key = "last.$target.$command"
             val now = System.currentTimeMillis()
@@ -513,7 +517,6 @@ class Mobile(app: Application) : AndroidViewModel(app) {
             val ok = job(command, target)
             currentCoroutineContext().ensureActive()
             if (locked || target != profile) return false
-            Checks.record(prefs, target, command, ok, why)
             if (!ok) {
                 prefs.edit().putLong(key, now - minutes * 60_000L + 60_000L).apply()
                 success = false
@@ -525,12 +528,10 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     fun check(loud: Boolean = false) {
         val target = profile
         if (checking) return
-        Checks.dismiss(prefs, target, "watch")
         scope.launch {
             val ok = job("watch", target)
             if (target != profile || locked) return@launch
-            Checks.record(prefs, target, "watch", ok, why)
-            if (loud && !ok) fail(why)
+            if ((loud || mirrored) && !ok) fail(why)
         }
     }
 
@@ -538,12 +539,15 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         if (locked || target != profile) return false
         why = ""
         if (command == "watch") checking = true
+        if (command in ASKED) waiting(command)?.let { autos[command] = it }
+        if (command == "watch" && !mirrored) autos[command] = json("title" to "定期チェック")
         try {
-            val values = if (command in setOf("watch", "routine", "icon", "daily")) connections.read(target)?.takeIf(::usable)?.json() ?: JSONObject() else JSONObject()
-            if (command in setOf("routine", "daily")) values.put("bots", ownChoices().toString())
+            val asks = command in ASKED + setOf("watch", "routine", "icon", "daily")
+            val values = if (asks) connections.read(target)?.takeIf(::usable)?.json() ?: JSONObject() else JSONObject()
+            if (asks && command != "icon") values.put("bots", ownChoices().toString())
             values.put("id", id)
             if (command == "icon" && !values.has("endpoint")) return false
-            if (command in setOf("watch", "routine", "icon", "daily")) values.put("pcSecret", pcSecret())
+            if (asks) values.put("pcSecret", pcSecret())
             if (command == "watch" && !mirrored) github.values(target).forEach { (name, value) -> values.put(name, value) }
             val result = send(native("job", "command" to command, "values" to values), target)
             if (locked || profile != target) return false
@@ -555,10 +559,43 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         catch (failure: Exception) {
             why = failure.message.orEmpty()
             if (!locked && profile == target && command != "watch" && told.put(command, why) != why) fail(why)
+            if (command == "watch" && !mirrored) note("watch", emptyList(), why, target)
             return false
         } finally {
+            autos.remove(command)
             if (command == "watch") checking = false
-            if (command == "routine") remote.ease()
+            if (command == "routine" || command in ASKED) remote.ease()
+        }
+    }
+
+    private fun waiting(command: String) = base.optJSONObject("jobs")?.optJSONObject("waiting")?.optJSONObject(command)
+
+    private suspend fun note(kind: String, tasks: List<String>, why: String, target: String) {
+        if (locked || profile != target || why.isBlank()) return
+        try {
+            send(native("run_failed", "kind" to kind, "tasks" to tasks, "why" to why), target)
+            if (!locked && profile == target) load()
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) { fail(failure, "実行の記録を残せませんでした") }
+    }
+
+    fun forgive(id: String) = run {
+        send(native("run_seen", "id" to id))
+        load()
+    }
+
+    fun again(id: String) = run {
+        val target = profile
+        val made = send(native("run_again", "id" to id))
+        load()
+        if (mirrored) return@run
+        when (val kind = made.text("kind")) {
+            "watch" -> check()
+            "arrange", "track" -> for (task in made.rows("tasks")) {
+                arranging.remove(task.text("id"))
+                arrange(task.text("id"), kind == "track")
+            }
+            else -> job(kind, target)
         }
     }
 
@@ -573,7 +610,10 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         if (!base.optBoolean(if (comment) "track" else "arrange") || id in arranging) return
         val target = profile
         arranging[id] = ""
+        val label = if (comment) "コメントからの更新" else "タスクの整理"
         scope.launch {
+            val title = runCatching { read(screen("task", "id" to id)).text("title") }.getOrDefault("")
+            autos[id] = json("title" to "$label: $title", "task" to id)
             try {
                 val served = Seat(this@Mobile).served()
                 val connection = served.config ?: error("${served.name} の接続を設定してください")
@@ -588,6 +628,9 @@ class Mobile(app: Application) : AndroidViewModel(app) {
                 throw cancelled
             } catch (failure: Exception) {
                 arranging[id] = failure.message ?: "整えられませんでした"
+                if (target == profile) note(if (comment) "track" else "arrange", listOf(id), arranging[id].orEmpty(), target)
+            } finally {
+                autos.remove(id)
             }
         }
     }
@@ -692,6 +735,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         talks.clear()
         talks.putAll(away.remove(key).orEmpty().filterValues { it.held })
         arranging.clear()
+        autos.clear()
         answers.clear()
         unsaved.clear()
         minds.clear()

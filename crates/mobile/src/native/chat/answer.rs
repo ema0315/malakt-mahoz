@@ -65,6 +65,40 @@ fn silent(reply: &str) -> bool {
         .eq_ignore_ascii_case(SILENT)
 }
 
+pub(super) fn alone(
+    s: &mut Store,
+    mut original: Value,
+    v: &Values,
+    mut message: String,
+    mut send: impl FnMut(&Values, &Value) -> Result<String>,
+) -> Result<Value> {
+    loop {
+        let text = |key: &str| original[key].as_str().map(str::to_owned);
+        let (bot, workspace, comment) = (text("bot"), text("workspace"), text("comment"));
+        let bot = bot.context("bot を選択してください")?;
+        let mut values: Values = serde_json::from_value(original["values"].clone())?;
+        values.extend(v.clone());
+        values.extend(TOOLS.map(|key| (key.to_owned(), "true".to_owned())));
+        values.insert("message".into(), message);
+        values.insert("unattended".into(), "true".into());
+        let next = respond(s, original, values, &mut send)?;
+        if next["pending"].is_null() {
+            return Ok(next);
+        }
+        let id = next["id"].as_str().context("会話を開けません")?.to_owned();
+        let safe = next["pending"]["confirm"] != true;
+        proposal::review(s, &id, &bot, &next["pending"], safe)?;
+        let (told, shown) = match safe {
+            true => (DONE, "続ける"),
+            false => (REFUSED, "使えない操作"),
+        };
+        message = told.to_owned();
+        original = open(s, &bot, Some(id), workspace.as_deref(), None)?;
+        original["comment"] = json!(comment);
+        original["shown"] = json!(shown);
+    }
+}
+
 pub(in crate::native) fn answer(
     s: &mut Store,
     comment: &str,
@@ -81,44 +115,23 @@ pub(in crate::native) fn answer(
         .context("この bot に向けたコメントではありません")?;
     let named = call.reach == Reach::Named;
     let title = format!("「{}」のコメント", task.title);
-    let mut chat = index(s)?["chats"]
+    let chat = index(s)?["chats"]
         .as_array()
         .into_iter()
         .flatten()
         .find(|c| c["comment"] == json!(task.id) && c["bot"] == bot)
         .and_then(|c| c["id"].as_str())
         .map(str::to_owned);
-    let mut message = prompt(s, &task, &said, named)?;
-    let mut shown = title.clone();
-    let reply = loop {
-        let mut original = open(s, bot, chat, task.workspace_id.as_deref(), None)?;
-        original["comment"] = json!(task.id);
-        original["shown"] = json!(shown);
-        let mut values: Values = serde_json::from_value(original["values"].clone())?;
-        values.extend(v.clone());
-        values.extend(TOOLS.map(|key| (key.to_owned(), "true".to_owned())));
-        values.insert("message".into(), message);
-        values.insert("unattended".into(), "true".into());
-        let next = respond(s, original, values, &mut send)?;
-        let id = next["id"].as_str().context("会話を開けません")?.to_owned();
-        if next["pending"].is_null() {
-            break next["history"]
-                .as_array()
-                .and_then(|rows| rows.last()?["t"].as_str())
-                .context("会話に bot の返事がありません。会話を開き直してください")?
-                .to_owned();
-        }
-        let safe = next["pending"]["confirm"] != true;
-        proposal::review(s, &id, bot, &next["pending"], safe)?;
-        message = if safe { DONE } else { REFUSED }.to_owned();
-        shown = if safe {
-            "続ける"
-        } else {
-            "使えない操作"
-        }
+    let message = prompt(s, &task, &said, named)?;
+    let mut original = open(s, bot, chat, task.workspace_id.as_deref(), None)?;
+    original["comment"] = json!(task.id);
+    original["shown"] = json!(title);
+    let ended = alone(s, original, v, message, &mut send)?;
+    let reply = ended["history"]
+        .as_array()
+        .and_then(|rows| rows.last()?["t"].as_str())
+        .context("会話に bot の返事がありません。会話を開き直してください")?
         .to_owned();
-        chat = Some(id);
-    };
     if !named && silent(&reply) {
         return Ok(json!({"bot":actor.name}));
     }
@@ -179,5 +192,51 @@ mod tests {
         let chats = crate::native::chat::list(&s).unwrap();
         assert_eq!(chats.len(), 1);
         assert_eq!(chats[0]["title"], "「w4n9zt」のコメント");
+    }
+
+    #[test]
+    fn a_routine_goes_on_to_its_end_alone_on_the_pc_of_its_bot() {
+        use malakt_core::repeat::Rule;
+        let mut s = Store::open_in_memory().unwrap();
+        let bot = s.create_ai_bot("q7xk2mvp", "").unwrap();
+        let task = s
+            .create_task(None, &malakt_core::TaskDraft::titled("w4n9zt"))
+            .unwrap();
+        let made = s
+            .create_routine(
+                None,
+                Some(&bot.id),
+                "k3vn8rtc",
+                Some(&Rule::daily("2020-01-01")),
+                "2019-12-31 00:00",
+            )
+            .unwrap();
+        let mut draft = open(&s, &bot.id, None, None, Some(&made.id)).unwrap();
+        draft["values"]["pc"] = json!("n5c8vr");
+        draft["values"]["pcShell"] = json!("w8r3kd");
+        let v: Values = [("endpoint", "h5"), ("model", "c35dzq"), ("token", "")]
+            .map(|(k, v)| (k.into(), v.into()))
+            .into();
+        let mut replies = vec![
+            "ニャーニャー".to_owned(),
+            json!({"tool":"update_task","args":{"id":task.id,"title":"v8kq3m"}}).to_string(),
+        ];
+        let mut places = Vec::new();
+        let ended = alone(
+            &mut s,
+            draft,
+            &v,
+            "吾輩は猫である。".into(),
+            |v, _| {
+                places.push((v["pc"].clone(), v["unattended"].clone()));
+                Ok(replies.pop().unwrap())
+            },
+        )
+        .unwrap();
+        assert_eq!(places[0], ("n5c8vr".to_owned(), "true".to_owned()));
+        assert_eq!(ended["pending"], Value::Null);
+        assert_eq!(s.task(&task.id).unwrap().title, "v8kq3m");
+        let next = s.all_routines().unwrap().remove(0).next_at;
+        assert!(next > made.next_at);
     }
 }
