@@ -219,6 +219,35 @@ pub(super) fn react(s: &mut Store, id: &str, bot: &str, at: usize, emoji: &str) 
     Ok(())
 }
 
+fn rewrite(
+    s: &mut Store,
+    original: &Value,
+    id: &str,
+    bot: &str,
+) -> Result<Option<(Vec<Value>, String)>> {
+    let Some(at) = original["edit"]["at"].as_u64() else {
+        return Ok(None);
+    };
+    let text = original["edit"]["text"].as_str().unwrap_or_default().trim();
+    let done = lock::write_while_unlocked(s, |s| {
+        let invalid = || super::invalid("会話が変わりました。開き直してください");
+        let mut items = history(s, id, bot).map_err(|_| invalid())?;
+        let mut chat = saved_chat(s, id).map_err(|_| invalid())?;
+        let item = items.get_mut(at as usize).ok_or_else(invalid)?;
+        if item["k"] != "user" || item["from"].is_string() || text.is_empty() {
+            return Err(invalid());
+        }
+        let old = item["t"].as_str().unwrap_or_default().to_owned();
+        item["t"] = json!(text);
+        item["ed"] = json!(true);
+        chat["items"] = json!(items);
+        s.set_setting(&key(id), Some(&chat.to_string()))?;
+        let note = tools::rewritten_note(&old);
+        Ok((items, format!("{text}{note}")))
+    })?;
+    Ok(Some(done))
+}
+
 const DONE: &str =
     "変更を実行しました。続きがあれば進め、終わっていれば、ユーザーへの答えだけを書いてください。";
 const REFUSED: &str =
@@ -1108,6 +1137,10 @@ fn respond(
     if hears {
         v.insert("message".into(), reactions::TURN.into());
     }
+    let edit = rewrite(s, &original, id, bot)?;
+    if let Some((_, asked)) = &edit {
+        v.insert("message".into(), asked.clone());
+    }
     let turn = Turn::begin(id);
     usage::begin();
     let _speaking = work::Speaking::begin(&turn);
@@ -1132,7 +1165,10 @@ fn respond(
         "前の変更案を実行するか取り消してください"
     );
     let actor = s.ai_bot(bot)?;
-    let shown = original["history"].as_array().map(|items| unmarked(items));
+    let shown = match &edit {
+        Some((items, _)) => Some(unmarked(items)),
+        None => original["history"].as_array().map(|items| unmarked(items)),
+    };
     ensure!(
         shown == Some(unmarked(&before)) && original["instructions"] == actor.instructions,
         "内容が変わりました。開き直してください"
@@ -1286,7 +1322,7 @@ fn respond(
     };
     let end = now_ms();
     let mut added = Vec::new();
-    if follow.is_none() && !hears {
+    if follow.is_none() && !hears && edit.is_none() {
         added.push(json!({"k":"user","t":v["message"],"at":start,"said":original["shown"]}));
     }
     added.extend(log);
@@ -2584,6 +2620,36 @@ mod tests {
         react(&mut s, id, &bot, 1, "❓").unwrap();
         react(&mut s, id, &bot, 1, "🤔").unwrap();
         assert_eq!(now(&s)["history"][1].get("r"), None);
+    }
+
+    #[test]
+    fn a_rewritten_message_is_kept_and_answered_again() {
+        let mut s = Store::open_in_memory().unwrap();
+        let bot = s.create_ai_bot("m4t7zq", "").unwrap().id;
+        let said = |_: &Values, _: &Value| Ok("名前はまだ無い。".to_owned());
+        let id = says(&mut s, &bot, None, Value::Null, said).unwrap()["id"].clone();
+        let id = id.as_str().unwrap();
+        let mut chat = open(&s, &bot, Some(id.to_owned()), None, None).unwrap();
+        let old = chat["history"][0]["t"].as_str().unwrap().to_owned();
+        chat["edit"] = json!({"at": 0, "text": "どこで生れたか"});
+        let mut values: Values = serde_json::from_value(chat["values"].clone()).unwrap();
+        values.insert("model".into(), "c35dzq".into());
+        respond(&mut s, chat, values, |_, body| {
+            let messages = body["messages"].as_array().unwrap();
+            let last = messages.last().unwrap()["content"].as_str().unwrap();
+            assert!(last.starts_with("どこで生れたか"), "{last}");
+            assert!(last.contains(&format!("前の発言: 「{old}」")), "{last}");
+            Ok("とんと見当がつかぬ".into())
+        })
+        .unwrap();
+        let now = open(&s, &bot, Some(id.to_owned()), None, None).unwrap();
+        let items = now["history"].as_array().unwrap();
+        assert_eq!(items.len(), 3);
+        assert_eq!(
+            (&items[0]["t"], &items[0]["ed"]),
+            (&json!("どこで生れたか"), &json!(true))
+        );
+        assert_eq!(items[2]["t"], "とんと見当がつかぬ");
     }
 
     #[test]

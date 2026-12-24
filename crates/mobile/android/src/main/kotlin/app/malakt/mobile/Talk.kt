@@ -19,6 +19,8 @@ class Later(val text: String) {
     var taken = false
 }
 
+class Rewrite(val at: Int, val text: String)
+
 class Talk(private val m: Mobile, val bot: String) {
     var id by mutableStateOf("")
         private set
@@ -43,6 +45,8 @@ class Talk(private val m: Mobile, val bot: String) {
         private set
     val later = mutableStateListOf<Later>()
     private var offering = false
+    var editing by mutableStateOf<Int?>(null)
+    private val edits = mutableListOf<Rewrite>()
     var reacted by mutableStateOf(emptyList<String>())
         private set
     val pc get() = form?.obj("values")?.text("pc").orEmpty()
@@ -112,6 +116,8 @@ class Talk(private val m: Mobile, val bot: String) {
         fault = ""
         output = ""
         opened.clear()
+        editing = null
+        edits.clear()
         form = null
         load()
     }
@@ -138,6 +144,7 @@ class Talk(private val m: Mobile, val bot: String) {
         if (turn != this.turn) return
         id = next.text("id")
         form = next
+        edits.forEach(::rewritten)
         if (!running) pick = picked()
         m.askMind(m.mindKey(bot, id))
     }
@@ -178,6 +185,34 @@ class Talk(private val m: Mobile, val bot: String) {
             }
             row.with("reactions" to chips)
         })
+    }
+
+    fun rewrite(at: Int, text: String) {
+        editing = null
+        val said = text.trim()
+        val old = history.firstOrNull { it.text("kind") == "me" && it.optInt("at", -1) == at }?.text("text")
+        if (!m.writes || old == null || said.isEmpty() || said == old) return
+        edits.removeAll { it.at == at }
+        val edit = Rewrite(at, said)
+        edits.add(edit)
+        rewritten(edit)
+        if (!running && pending == null) sendEdit()
+    }
+
+    private fun rewritten(edit: Rewrite) {
+        val now = form ?: return
+        form = now.with("rows" to history.map { row ->
+            if (row.text("kind") != "me" || row.optInt("at", -1) != edit.at) row
+            else row.with("text" to edit.text, "prose" to emptyList<Any>(), "edited" to true)
+        })
+    }
+
+    private fun sendEdit() {
+        val edit = edits.first()
+        start({
+            edits.clear()
+            if (!m.locked) load()
+        }, edit = edit) { "" }
     }
 
     private fun hear() {
@@ -283,7 +318,7 @@ class Talk(private val m: Mobile, val bot: String) {
     }
 
     private fun settled(target: String) {
-        if (fault.isNotEmpty() || target != m.profile || m.locked) giveBack(target) else if (pending == null) sendNext() else offer()
+        if (fault.isNotEmpty() || target != m.profile || m.locked) giveBack(target) else if (pending != null) offer() else if (edits.isNotEmpty()) sendEdit() else sendNext()
     }
 
     private fun carry(from: String) {
@@ -298,7 +333,7 @@ class Talk(private val m: Mobile, val bot: String) {
         m.run { m.send(ask) }
     }
 
-    private fun start(lost: () -> Unit = {}, hears: Boolean = false, message: () -> String) {
+    private fun start(lost: () -> Unit = {}, hears: Boolean = false, edit: Rewrite? = null, message: () -> String) {
         val target = m.profile
         val turn = ++round
         running = true
@@ -317,11 +352,14 @@ class Talk(private val m: Mobile, val bot: String) {
             try {
                 read()
                 sent = message()
-                val original = checkNotNull(form).let { if (hears) it.with("hears" to true) else it }
+                val original = checkNotNull(form).let {
+                    if (hears) it.with("hears" to true) else if (edit != null) it.with("edit" to json("at" to edit.at, "text" to edit.text)) else it
+                }
                 watcher = m.scope.launch { watch(id) }
                 ask(original, target)
                 watcher.cancel()
                 done = true
+                edits.remove(edit)
                 if (target != m.profile) return@launch
                 routine = ""
                 val typed = draft
@@ -371,7 +409,7 @@ class Talk(private val m: Mobile, val bot: String) {
             val config = served.config ?: error("${served.name} の接続を設定してください")
             fields(served, config) + listOf("tools", "expanded_read", "propose", "expanded_write", "gh", "include", "policy").associateWith { "true" }
         }
-        val values = original.map("values") + own + ("message" to sent) + (if (pc.isEmpty()) emptyMap() else mapOf("pcSecret" to m.pcSecret()))
+        val values = original.map("values") + own + ("message" to (original.optJSONObject("edit")?.text("text") ?: sent)) + (if (pc.isEmpty()) emptyMap() else mapOf("pcSecret" to m.pcSecret()))
         m.send(native("ask", "original" to original, "values" to values), target)
     }
 
@@ -440,6 +478,10 @@ class Talk(private val m: Mobile, val bot: String) {
         running = false
         sent = ""
         writing = ""
+        if (edits.isNotEmpty()) {
+            edits.clear()
+            load()
+        }
         putBack(listOf(asked))
         giveBack(m.profile)
     }

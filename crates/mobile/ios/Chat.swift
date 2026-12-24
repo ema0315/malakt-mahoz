@@ -551,6 +551,7 @@ private struct History: View {
     @State private var space: CGFloat = 0
     @State private var high: CGFloat = 0
     @State private var edge = Edge()
+    @StateObject private var spot = Perch()
     @Environment(\.look) private var look
 
     private var over: Bool { high > space }
@@ -579,7 +580,7 @@ private struct History: View {
         return ScrollViewReader { reader in
             Scroll(fill: true, free: true) {
                 LazyVStack(alignment: .leading, spacing: s(2)) {
-                    ForEach(Array(rows.indices), id: \.self) { row(rows[$0], $0, mine, theirs) }
+                    ForEach(Array(rows.indices), id: \.self) { row(rows[$0], $0, mine, theirs).background(PerchRow(spot: spot, at: $0)) }
                     if !talk.sent.isEmpty && !talk.stamp.isEmpty { Dim(talk.stamp).padding(.top, s(2)) }
                     if !talk.sent.isEmpty { Said(m: m, talk: talk, row: ["text": talk.sent, "reactions": talk.reacted.map { json(["emoji": $0, "who": bot.text("name")]) }], mark: talk.sent + talk.reacted.joined(), coat: mine, mine: true, wide: wide).equatable() }
                     if now.isEmpty {
@@ -595,13 +596,40 @@ private struct History: View {
                 }
                 .padding(s(3))
                 .tall { high = $0 }
+                .background(PerchFinder(spot: spot))
             }
             .accessibilityIdentifier("history")
-            .onChange(of: over) { if $0 { jump(reader) } }
-            .onAppear { jump(reader) }
-            .onChange(of: "\(talk.id).\(rows.count + extra).\(talk.steps.count).\(talk.reacted.count + (rows.last?.rows("reactions").count ?? 0))") { _ in jump(reader) }
+            .onChange(of: over) { if $0 { follow(reader, false) } }
+            .onAppear { follow(reader, false) }
+            .onChange(of: "\(talk.id).\(rows.count + extra).\(talk.steps.count).\(talk.reacted.count + (rows.last?.rows("reactions").count ?? 0))") { _ in follow(reader, true) }
+            .onChange(of: talk.editing) { at in
+                guard let at, let place = talk.history.firstIndex(where: { $0.text("kind") == "me" && $0.int("at", -1) == at }) else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { reader.scrollTo(place) }
+            }
+            .overlay(alignment: .bottom) {
+                if spot.away {
+                    Orb("arrow-down", "一番下へ", fill: C.raised, tag: "to-bottom") { spot.end(); jump(reader) }
+                        .padding(.bottom, s(3))
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeOut(duration: 0.15), value: spot.away)
             .onChange(of: talk.writing) { _ in if ended { jump(reader) } }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in if ended { jump(reader, 0.3) } }
+        }
+    }
+
+    private func follow(_ reader: ScrollViewProxy, _ grew: Bool) {
+        guard !talk.history.isEmpty || extra > 0 else { return spot.leave() }
+        let opened = spot.open(talk.id, "spot.\(m.profile).\(talk.id)", m.prefs)
+        if grew && !opened || talk.running { spot.end() }
+        guard let kept = spot.held else { return jump(reader) }
+        for wait in [0, 0.06, 0.2] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
+                guard spot.held == kept else { return }
+                if !spot.sees(kept.row) { reader.scrollTo(kept.row, anchor: .top) }
+                spot.place(kept)
+            }
         }
     }
 
@@ -621,6 +649,7 @@ private struct History: View {
         case "note": Noted(text: row.text("text"))
         case "tools": Tools(talk: talk, row: row)
         case let kind where Turned.kinds.contains(kind): Turned(m: m, talk: talk, bot: bot, row: row)
+        case "me" where talk.editing == row.int("at", -1): Rewriting(talk: talk, row: row, wide: wide)
         case "me": Said(m: m, talk: talk, row: row, mark: mark, coat: mine, mine: true, wide: wide).equatable()
         default: Said(m: m, talk: talk, row: row, mark: mark, coat: theirs, mine: false, wide: wide).equatable()
         }
@@ -694,6 +723,40 @@ private struct Brink: View {
             Color.clear.onAppear { tell(edge) }.onChange(of: edge) { tell($0) }
         }
         .allowsHitTesting(false)
+    }
+}
+
+private struct Rewriting: View {
+    let talk: Talk
+    let row: Record
+    let wide: CGFloat
+    @State private var text: String
+    @State private var focus = Focus()
+    @Environment(\.look) private var look
+
+    init(talk: Talk, row: Record, wide: CGFloat) {
+        self.talk = talk
+        self.row = row
+        self.wide = wide
+        _text = State(initialValue: row.text("text"))
+    }
+
+    var body: some View {
+        let _ = look
+        VStack(alignment: .trailing, spacing: s(1)) {
+            Entry(text, tip: "発言", tag: "rewrite", focus: focus, most: .max, bare: true) { text = $0 }
+                .padding(.horizontal, s(4)).padding(.vertical, s(2))
+                .pane(u(18), line: C.primary, inset: false)
+                .frame(width: wide > 0 ? wide * 0.85 : nil)
+            HStack(spacing: s(1)) {
+                Orb("x", "取り消す", tag: "rewrite-cancel") { talk.editing = nil }
+                Orb("check", "書き直す", fill: C.primaryFill, line: .clear, tint: C.primaryText, enabled: !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, tag: "rewrite-done") {
+                    talk.rewrite(row.int("at"), text)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .onAppear { focus.request() }
     }
 }
 
@@ -798,7 +861,9 @@ private struct Said: View {
                 }
             }
         }
-        m.layers.menu(rect, (m.writes && talk != nil && row.has("at") ? [add] : []) + items, .free)
+        let edit = Choice("編集", "pencil") { talk?.editing = row.int("at") }
+        let writes = m.writes && talk != nil && row.has("at")
+        m.layers.menu(rect, (writes ? [add] : []) + (writes && mine && row.text("from").isEmpty ? [edit] : []) + items, .free)
     }
 }
 

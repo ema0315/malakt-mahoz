@@ -1257,6 +1257,24 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("chat without reactions") { talk.history.isEmpty }
         talk.open(chat)
         await wait("reaction after opening again") { talk.id == chat && button("reaction:👍") != nil }
+        await hold("said-me")
+        await tap("menu:編集")
+        await enter("rewrite", second)
+        await capture("rewrite")
+        await tap("rewrite-done")
+        await wait("answer to the rewritten message", 60) { !talk.running && said("me").first?.text("text") == second && said("bot").count == 3 }
+        check(said("me").first?.flag("edited") == true, "mark of the rewritten message")
+        for _ in 0..<3 {
+            await enter("message", Array(repeating: first, count: 12).joined(separator: "\n"))
+            await tap("送信")
+            await wait("long chat", 60) { !talk.running && talk.fault.isEmpty }
+        }
+        guard let page = views(window).compactMap({ $0 as? UIScrollView }).first(where: { $0.accessibilityIdentifier == "history" || $0.contentSize.height > $0.bounds.height * 1.5 && $0.window != nil }) else { return check(false, "page of the chat") }
+        page.contentOffset.y = max(0, page.contentOffset.y - 300)
+        await wait("button to the end of the chat") { shows("to-bottom") }
+        await capture("to-bottom")
+        await tap("to-bottom")
+        await wait("end of the chat") { button("to-bottom") == nil }
         await rest()
         try m.connections.choose(key, m.services(), before)
         try await m.load()

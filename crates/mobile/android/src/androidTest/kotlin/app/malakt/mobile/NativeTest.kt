@@ -559,6 +559,44 @@ open class NativeTest {
         return still
     }
 
+    @Test fun aMessageIsRewrittenInItsBubbleAndTheReadingPlaceIsKept() {
+        answering("react")
+        val bot = m.base.text("mainBotId")
+        on { openChat(bot) }
+        await("message")
+        for (text in listOf("q7xk2m", "k92cvb")) say(bot, List(24) { text }.joinToString("\n"))
+        ui.onNodeWithTag("history").performScrollToIndex(0)
+        await("to-bottom")
+        capture("to-bottom")
+        val chat = m.talk(bot).id
+        on { openChat(m.bot(bot)!!.text("id")) ; talk(bot).open("") }
+        until { m.talk(bot).id != chat }
+        on { openChat(bot, chat) }
+        await("to-bottom")
+        ui.onAllNodesWithTag("said-me").onFirst().assertTextContains("q7xk2m", substring = true)
+        tap("to-bottom")
+        until { !shown("to-bottom") }
+        ui.onNodeWithTag("history").performScrollToIndex(0)
+        await("to-bottom")
+        ui.onAllNodesWithTag("said-me").onFirst().performTouchInput { longClick(centerRight - Offset(8f, 0f)) }
+        tap("menu:編集")
+        await("rewrite")
+        capture("rewrite")
+        tap("rewrite-cancel")
+        until { !shown("rewrite") }
+        ui.onAllNodesWithTag("said-me").onFirst().performTouchInput { longClick(centerRight - Offset(8f, 0f)) }
+        tap("menu:編集")
+        type("rewrite", CAT)
+        tap("rewrite-done")
+        until { !m.talk(bot).running && m.talk(bot).history.any { it.text("text") == CAT && it.optBoolean("edited") } }
+        assertEquals("", m.talk(bot).fault)
+        val said = m.talk(bot).history.filter { it.text("kind") == "me" }.map { it.text("text") }
+        assertEquals(2, said.size)
+        assertEquals(CAT, said.first())
+        ui.onNodeWithTag("history").performScrollToIndex(0)
+        capture("rewritten")
+    }
+
     private fun say(bot: String, text: String) {
         type("message", text)
         tap("送信")
@@ -1989,7 +2027,7 @@ open class NativeTest {
         tap("continue-run")
         until { m.window.place.kind == "terminal" && (m.window.terminal.pane as? Far)?.terminal != null }
         on { openChat(bot, chat) }
-        await("choices")
+        await("history")
         seen("refs")
         tap("ref:q7xk2m")
         until { m.window.task.isNotEmpty() }

@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -46,6 +47,7 @@ import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
@@ -301,17 +303,17 @@ private fun Conversation(m: Mobile, window: Window, talk: Talk, bot: JSONObject,
     val look = form?.optJSONObject("look")
     val shade = look?.optJSONObject("halo")?.takeIf { it.optDouble("alpha") > 0 }
     Box(modifier.fillMaxWidth()) {
-        if (look != null) Scene(look, Modifier.fillMaxSize())
-        val ink = look?.text("ink").orEmpty()
-        val halo = shade?.let { halo(tint(it.text("color"), C.background).copy(alpha = it.optDouble("alpha").toFloat()), it.optDouble("width"), it.optDouble("blur")) }
-        CompositionLocalProvider(LocalInk provides if (ink.isEmpty()) C.foreground else hex(ink), LocalHalo provides halo) {
-            Column(Modifier.fillMaxSize().foot()) {
-                if (talk.fault.isNotEmpty()) Failed(talk.fault) { talk.fault = "" }
-                History(m, window, talk, bot, Modifier.weight(1f))
-                if (bot.optBoolean("main")) Checked(m)
-                if (m.writes || talk.running) Talkbox(m, talk, bot)
+            if (look != null) Scene(look, Modifier.fillMaxSize())
+            val ink = look?.text("ink").orEmpty()
+            val halo = shade?.let { halo(tint(it.text("color"), C.background).copy(alpha = it.optDouble("alpha").toFloat()), it.optDouble("width"), it.optDouble("blur")) }
+            CompositionLocalProvider(LocalInk provides if (ink.isEmpty()) C.foreground else hex(ink), LocalHalo provides halo) {
+                Column(Modifier.fillMaxSize().foot()) {
+                    if (talk.fault.isNotEmpty()) Failed(talk.fault) { talk.fault = "" }
+                    History(m, window, talk, bot, Modifier.weight(1f))
+                    if (bot.optBoolean("main")) Checked(m)
+                    if (m.writes || talk.running) Talkbox(m, talk, bot)
+                }
             }
-        }
     }
 }
 
@@ -361,24 +363,28 @@ private fun History(m: Mobile, window: Window, talk: Talk, bot: JSONObject, modi
     val extra = (if (stamp.isNotEmpty()) 1 else 0) + (if (talk.sent.isNotEmpty()) 1 else 0) + (if (talk.running) 1 else 0) + (if (talk.pending != null) 1 else 0) +
         (if (talk.steps.isNotEmpty()) 1 else 0) + (if (talk.asks != null) 1 else 0) + (if (talk.writing.isNotEmpty()) 1 else 0) + talk.rows.size + talk.later.size
     val scroll = rememberLazyListState()
+    val spot = remember { Perch(m, scroll) }
     val key = listOf(talk.id, rows.size + extra, talk.steps.size, talk.reacted.size + (rows.lastOrNull()?.rows("reactions")?.size ?: 0))
-    LaunchedEffect(key) { if (rows.size + extra > 0) scroll.scrollToItem(rows.size + extra - 1, Int.MAX_VALUE / 2) }
-    LaunchedEffect(talk.writing) {
-        val seen = scroll.layoutInfo
-        val ended = (seen.visibleItemsInfo.lastOrNull()?.index ?: 0) >= seen.totalItemsCount - 1
-        if (talk.writing.isNotEmpty() && ended) scroll.scrollToItem(rows.size + extra - 1, Int.MAX_VALUE / 2)
+    LaunchedEffect(key) { if (rows.size + extra > 0) spot.follow(talk.id, talk.running) else spot.leave() }
+    LaunchedEffect(spot) { spot.watch() }
+    LaunchedEffect(spot) { spot.pin() }
+    LaunchedEffect(talk.editing) {
+        delay(400)
+        val at = rows.indexOfFirst { it.text("kind") == "me" && it.optInt("at", -1) == talk.editing }
+        if (at >= 0 && scroll.layoutInfo.visibleItemsInfo.none { it.index == at && it.offset >= 0 && it.offset + it.size <= scroll.layoutInfo.viewportEndOffset }) scroll.scrollToItem(at)
     }
     if (talk.form != null && rows.isEmpty() && extra == 0) return Blank(m, talk, bot, modifier)
     val sides = talk.form?.optJSONObject("bubbles")?.obj(if (Look.dark) "dark" else "light")
     val mine = bubble(sides?.optJSONObject("me"), C.primary, C.primaryText)
     val theirs = bubble(sides?.optJSONObject("bot"), glass(C.secondary), C.foreground)
-    LazyColumn(modifier.fillMaxWidth().fadingBar(scroll).testTag("history"), scroll, PaddingValues(s(3)), verticalArrangement = Arrangement.spacedBy(s(2))) {
+    Box(modifier.fillMaxWidth()) {
+    LazyColumn(Modifier.fillMaxSize().fadingBar(scroll).testTag("history"), scroll, PaddingValues(s(3)), verticalArrangement = Arrangement.spacedBy(s(2))) {
         itemsIndexed(rows, key = { index, _ -> index }) { _, row ->
             when (row.text("kind")) {
                 "time" -> Muted(row.text("text"), Modifier.fillMaxWidth().padding(top = s(2)), mono = true)
                 "note" -> Noted(row.text("text"))
                 "tools" -> Tools(talk, row)
-                "me" -> Said(m, row, mine, true, talk)
+                "me" -> if (talk.editing == row.optInt("at", -1)) Rewriting(talk, row) else Said(m, row, mine, true, talk)
                 in TURNS -> Turned(m, window, talk, bot, row)
                 else -> Said(m, row, theirs, false, talk)
             }
@@ -408,6 +414,25 @@ private fun History(m: Mobile, window: Window, talk: Talk, bot: JSONObject, modi
         }
         val pending = talk.pending
         if (pending != null && !talk.running) item { Ask(m, talk, pending) }
+    }
+    AnimatedVisibility(spot.away, Modifier.align(Alignment.BottomCenter).padding(bottom = s(3)), fadeIn(), fadeOut()) {
+        Orb("arrow-down", "一番下へ", fill = C.background, tag = "to-bottom") { m.scope.launch { spot.end() } }
+    }
+    }
+}
+
+@Composable
+private fun Rewriting(talk: Talk, row: JSONObject) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(1)), Alignment.End) {
+    var text by remember { mutableStateOf(row.text("text")) }
+    val focus = remember { FocusRequester() }
+    val shape = RoundedCornerShape(CURVE)
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    Box(Modifier.fillMaxWidth(.85f).clip(shape).background(C.background).border(1.dp, C.primary, shape).padding(horizontal = s(4), vertical = s(2))) {
+        Entry(text, { text = it }, Modifier.fillMaxWidth(), tip = "発言", tag = "rewrite", focus = focus, most = Int.MAX_VALUE, bare = true)
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(s(1))) {
+        Orb("x", "取り消す", tag = "rewrite-cancel") { talk.editing = null }
+        Orb("check", "書き直す", fill = C.primary, line = null, tint = C.primaryText, enabled = text.isNotBlank(), tag = "rewrite-done") { talk.rewrite(row.optInt("at"), text) }
     }
 }
 
@@ -466,8 +491,12 @@ private fun Said(m: Mobile, row: JSONObject, look: Triple<Color, Color, Color?>,
                                 }
                             }
                         }
+                        val edit = talk?.takeIf { mine && m.writes && row.has("at") && row.text("from").isEmpty() }?.let { talk ->
+                            Choice("編集", "pencil") { talk.editing = row.optInt("at") }
+                        }
                         layers.menu(bounds, listOfNotNull(
                             add,
+                            edit,
                             Choice(if (mine) "発言をコピー" else "回答をコピー", "copy") { m.copy(body, "コピーしました") },
                             Choice("一部を選択", "text-cursor") { m.selectable(body) },
                         ), Corner.Free)

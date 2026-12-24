@@ -2920,6 +2920,39 @@ fn a_reaction_from_the_phone_is_kept_by_the_pc_and_heard_by_the_bot(cx: &mut Tes
 }
 
 #[gpui_kit::test]
+fn a_message_rewritten_on_the_phone_is_answered_again_by_the_bot_of_the_pc(
+    cx: &mut TestAppContext,
+) {
+    let _one = alone();
+    let (_dir, bot, said) = start_with_bot(cx);
+    turn_on(cx);
+    let phone = Synced::joined(cx);
+    let chat = malakt_core::new_id();
+    let ask = |edit: Value| {
+        json!({"op": "native", "action": "ask",
+            "original": {"id": chat, "bot": bot, "edit": edit},
+            "values": {"message": "吾輩は猫である"}})
+    };
+    phone.ask(cx, ask(Value::Null)).unwrap();
+    let edit = json!({"at": 0, "text": "どこで生れたか"});
+    phone.ask(cx, ask(edit)).unwrap();
+    let heard = said.lock().unwrap().last().unwrap().clone();
+    assert!(heard.contains("どこで生れたか"), "{heard}");
+    assert!(heard.contains("前の発言: 「吾輩は猫である」"), "{heard}");
+    let talk = json!({"op": "screen", "view": "talk", "bot": bot, "id": chat});
+    let rows = phone.ask(cx, talk).unwrap()["rows"].clone();
+    let rows = rows.as_array().unwrap();
+    let mine: Vec<&Value> = rows.iter().filter(|row| row["kind"] == "me").collect();
+    assert_eq!(mine.len(), 1);
+    assert_eq!(mine[0]["text"], "どこで生れたか");
+    assert_eq!(mine[0]["edited"], true);
+    assert_eq!(rows.iter().filter(|row| row["kind"] == "bot").count(), 2);
+    assert!(phone
+        .ask(cx, ask(json!({"at": 1, "text": "q7xk2m"})))
+        .is_err());
+}
+
+#[gpui_kit::test]
 fn a_message_from_the_phone_follows_the_rules_of_its_workspace(cx: &mut TestAppContext) {
     let _one = alone();
     let (_dir, bot, said) = start_with_bot(cx);
