@@ -20447,7 +20447,10 @@ fn written_here(cx: &mut TestAppContext, here: &TaskHere, id: &'static str) -> S
     copied.unwrap_or_default()
 }
 
-fn a_text_that_cannot_be_saved_stays_in_its_row_here(cx: &mut TestAppContext, spot: TaskSpot) {
+fn a_long_text_is_saved_and_a_refused_one_stays_in_its_row_here(
+    cx: &mut TestAppContext,
+    spot: TaskSpot,
+) {
     type Saved = fn(&Store, &str) -> Vec<String>;
     let mut elsewhere = cx.clone();
     let ws = workspaces_with_people(cx).ws;
@@ -20479,48 +20482,63 @@ fn a_text_that_cannot_be_saved_stays_in_its_row_here(cx: &mut TestAppContext, sp
         };
         all.into_iter().flat_map(texts).collect()
     };
-    let long = |chars: usize| "吾輩".repeat(chars / 2 + 1);
+    let long = "吾輩".repeat(5000);
     let cases = [
         (
             "ws-skills",
             "ai-skill-fold",
             ["ai-skill-name", "ai-skill-body"],
-            [long(100), long(4000)],
+            [(long.clone(), true), (long.clone(), true)],
             rules,
         ),
         (
             "ws-routines",
             "routine-fold",
             ["routine-name", "routine-prompt"],
-            [long(100), long(4000)],
+            [(long.clone(), true), (long.clone(), true)],
             routines,
         ),
         (
             "ws-schedules",
             "schedule-fold",
             ["schedule-title", "schedule-estimate"],
-            [long(200), "名前はまだ無い".into()],
+            [(long.clone(), true), ("名前はまだ無い".into(), false)],
             schedules,
         ),
     ];
-    for (open, fold, fields, refused, saved) in cases {
+    for (open, fold, fields, written, saved) in cases {
         click_task_here(cx, &here, open);
-        for (n, (field, refused)) in fields.into_iter().zip(refused).enumerate() {
+        for (n, (field, (text, fits))) in fields.into_iter().zip(written).enumerate() {
             let other = fields[1 - n];
             click_task_here(cx, &here, (fold, 0usize));
             click_task_here(cx, &here, field);
             press(cx, here.window, "secondary-a");
-            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(refused.clone()));
+            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.clone()));
             press(cx, here.window, "secondary-v");
             let before = store(&mut elsewhere, |s| saved(s, &ws));
-            for leave in [0usize, 1] {
+            if fits {
                 if n == 0 {
                     click_task_here(cx, &here, other);
                 }
-                click_task_here(cx, &here, (fold, leave));
-                assert_eq!(written_here(cx, &here, field), refused, "{spot:?} {field}");
+                click_task_here(cx, &here, (fold, 0usize));
+                let mut whole = before.clone();
+                whole[n] = text;
+                assert_eq!(
+                    store(&mut elsewhere, |s| saved(s, &ws)),
+                    whole,
+                    "{spot:?} {field}"
+                );
+                click_task_here(cx, &here, (fold, 0usize));
+            } else {
+                for leave in [0usize, 1] {
+                    if n == 0 {
+                        click_task_here(cx, &here, other);
+                    }
+                    click_task_here(cx, &here, (fold, leave));
+                    assert_eq!(written_here(cx, &here, field), text, "{spot:?} {field}");
+                }
+                assert_eq!(store(&mut elsewhere, |s| saved(s, &ws)), before);
             }
-            assert_eq!(store(&mut elsewhere, |s| saved(s, &ws)), before);
             type_here(cx, &here, field, "90分");
             if n == 0 {
                 click_task_here(cx, &here, other);
@@ -20537,8 +20555,8 @@ fn a_text_that_cannot_be_saved_stays_in_its_row_here(cx: &mut TestAppContext, sp
     }
 }
 every_task_place!(
-    every_task_place_keeps_a_text_that_cannot_be_saved,
-    a_text_that_cannot_be_saved_stays_in_its_row_here
+    every_task_place_saves_a_long_text_and_keeps_a_refused_one,
+    a_long_text_is_saved_and_a_refused_one_stays_in_its_row_here
 );
 
 #[gpui_kit::test]
