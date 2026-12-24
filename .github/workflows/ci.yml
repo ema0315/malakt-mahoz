@@ -6,6 +6,11 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, closed]
   workflow_dispatch:
+    inputs:
+      package:
+        description: 配布物を残す
+        type: boolean
+        default: false
 
 concurrency:
   group: ci-${{ github.event.number || github.ref }}
@@ -78,7 +83,7 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then bin="$bin.exe"; fi
           scripts/package.sh 0.0.0 "$NAME" "$bin"
       - uses: actions/upload-artifact@v6
-        if: github.event_name == 'workflow_dispatch'
+        if: inputs.package
         with:
           name: desktop-${{ matrix.name }}
           path: |
