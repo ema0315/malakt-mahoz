@@ -1993,21 +1993,49 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     }
 
     private func calendar() async throws {
+        let named = "v4n8xw"
         guard EKEventStore.authorizationStatus(for: .event).rawValue == 3 else { throw Failure("access to the calendar") }
         let store = EKEventStore()
         guard let place = store.calendars(for: .event).first(where: { $0.allowsContentModifications }) else { throw Failure("calendar") }
         m.settings("Sync")
-        await tap("calendar-list")
-        await tap("menu:" + place.title)
-        await tap("calendar-out")
-        await tap("calendar-read")
-        await tap("calendar-check:" + task)
-        await tap("calendar-apply")
-        let days = store.predicateForEvents(withStart: Date(), end: daysAhead(4), calendars: [place])
-        await wait("event of the task") { store.events(matching: days).contains { $0.title == first } }
-        await tap("calendar-in")
-        await tap("calendar-read")
-        await wait("same event and task") { button("calendar-read") != nil && button("calendar-all") == nil }
+        let space = try await m.send(edit("new_workspace"), m.profile).selfID
+        _ = try await m.send(edit("rename_workspace", ["id": space, "text": "w8dk3r"]), m.profile)
+        func seen() -> [EKEvent] { EKEventStore().events(matching: store.predicateForEvents(withStart: Date(), end: daysAhead(4), calendars: [place])) }
+        func tasks() async throws -> [Record] { try await m.send(native("home"), m.profile).rows("tasks").filter { $0.text("title") == named } }
+        let event = EKEvent(eventStore: store)
+        event.calendar = place
+        event.title = named
+        event.startDate = daysAhead(2)
+        event.endDate = daysAhead(2).addingTimeInterval(3600)
+        try store.save(event, span: .thisEvent, commit: true)
+        await tap("calendar-start")
+        await wait("calendar to sync") { button("calendar-sync") != nil }
+        let id = place.calendarIdentifier
+        if button("calendar-list:" + id) == nil, let other = controls().compactMap(\.accessibilityIdentifier).first(where: { $0.hasPrefix("calendar-list:") }) {
+            await tap(other)
+            await tap("menu:" + place.title)
+        }
+        await tap("calendar-space:" + id)
+        await tap("menu:w8dk3r")
+        await capture("calendar")
+        await tap("calendar-sync")
+        await wait("task of the event") { (try? await tasks().count) == 1 }
+        guard let task = try await tasks().first?.selfID else { throw Failure("task of the event") }
+        let form = try await m.send(native("edit", ["kind": "task", "id": task]), m.profile).obj("values")
+        check(!form.text("start").isEmpty && !form.text("due").isEmpty && form.text("workspace") == space, "start, end and workspace of the event")
+        _ = try await m.send(native("save", ["kind": "task", "id": task, "original": form, "values": form.with(["description": first])]), m.profile)
+        await tap("calendar-sync")
+        await wait("event of the task") { seen().contains { $0.title == named && $0.notes == first } }
+        await tap("calendar-sync")
+        await pause(1)
+        check(seen().filter { $0.title == named }.count == 1, "one event")
+        check((try? await tasks().count) == 1, "one task")
+        await tap("calendar-remove:" + id)
+        await tap("confirm")
+        await wait("calendar let go") { button("calendar-sync") == nil && button("calendar-start") != nil }
+        check(seen().contains { $0.title == named }, "event stays")
+        check((try? await tasks().count) == 1, "task stays")
+        _ = try await m.send(edit("delete_workspace", ["id": space]), m.profile)
     }
 
     private func calendars() async throws {

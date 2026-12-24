@@ -76,16 +76,14 @@ pub fn kind(ask: &Value) -> Option<Kind> {
         "screen" => Some(Kind::Read),
         "act" => Some(writes(ask["act"] != "export")),
         "native" => match ask["action"].as_str()? {
-            "alerts" | "edit" | "preview" | "copy_file" | "bundle" | "home" | "export" => {
-                Some(Kind::Read)
-            }
+            "alerts" | "edit" | "preview" | "copy_file" | "bundle" | "home" | "export"
+            | "agenda_places" => Some(Kind::Read),
             "incoming" => Some(writes(ask["command"] != "draft")),
             "access" | "caldav" | "plugin" => Some(writes(ask["command"] != "list")),
             "console" => console::reaches(ask["line"].as_str()?).map(writes),
             "clock" if ask["command"].is_null() => Some(Kind::Read),
-            "clock" | "save" | "attach" | "detach" | "add_asset" | "restore" | "delete_chat" => {
-                Some(Kind::Write)
-            }
+            "agenda" | "clock" | "save" | "attach" | "detach" | "add_asset" | "restore"
+            | "delete_chat" => Some(Kind::Write),
             _ => None,
         },
         _ => None,
