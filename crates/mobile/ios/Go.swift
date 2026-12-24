@@ -82,6 +82,8 @@ extension Mobile {
         case "bot_settings":
             window.go(Place("bot", id))
             talk(id).page = "settings"
+        case "home": window.go(Place("home"))
+        case "close_task": window.task = ""
         case "list": window.go(Place("list", to.text("scope")))
         case "artifact": window.go(Place("artifact", id))
         case "url": browse(to.text("url"))

@@ -280,8 +280,23 @@ pub fn reply(v: &Values, payload: &Value, write: &dyn Fn(&str)) -> Option<Result
         "shell" => {
             json!({"tool": "run_shell", "args": {"command": "吾輩は猫である。"}}).to_string()
         }
+        "offer" => offer(said["content"].as_str()?),
         _ => "吾輩は猫である。".to_owned(),
     }))
+}
+
+fn offer(said: &str) -> String {
+    let call = |name: &str, args: Value| json!({"tool": name, "args": args}).to_string();
+    if said.starts_with("ツールの結果") {
+        let options = json!({"options": ["どこで生れたか", "見当がつかぬ"]});
+        format!("名前はまだ無い。\n{}", call("ask_choice", options))
+    } else if said.contains("見当がつかぬ") {
+        call("navigate", json!({"to": "all"}))
+    } else if said.contains("吾輩は猫である。") {
+        call("find_icons", json!({"query": "cat"}))
+    } else {
+        "とんと見当がつかぬ。".to_owned()
+    }
 }
 
 pub fn models(v: &Values) -> Option<Result<Value>> {

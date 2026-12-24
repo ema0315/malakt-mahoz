@@ -600,6 +600,12 @@ pub(super) fn invoke(s: &mut Store, name: &str, args: &Value, read_only: bool) -
     }
 }
 
+pub(super) fn tool_label(s: &Store, name: &str) -> Option<String> {
+    let (id, tool) = crate::manifest::split_tool_name(name)?;
+    let found = active(s).ok()?.into_iter().find(|p| p.manifest.id == id)?;
+    Some(format!("プラグイン「{}」: {tool}", found.manifest.name))
+}
+
 pub(super) fn write_identity(s: &Store, name: &str) -> Result<(String, String)> {
     let (id, name) = crate::manifest::split_tool_name(name).context("未対応の操作です")?;
     let pkg = active(s)?

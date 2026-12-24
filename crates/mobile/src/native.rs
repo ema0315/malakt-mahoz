@@ -616,6 +616,18 @@ pub(crate) fn conversation(
     chat::open(s, bot, id, workspace, routine)
 }
 
+pub(crate) fn settings_values(s: &Store) -> Result<Values> {
+    Ok(settings_form(s)?.values)
+}
+
+pub(crate) fn appearance_form(s: &Store) -> Result<Value> {
+    let form = settings_form(s)?;
+    let mut fields = form.fields.into_iter();
+    fields
+        .find(|field| field["id"] == "preset")
+        .ok_or_else(|| invalid("テーマを選んでください"))
+}
+
 pub(crate) fn change_settings(s: &mut Store, key: &str, value: String) -> Result<()> {
     let form = settings_form(s)?;
     let mut values = form.values.clone();

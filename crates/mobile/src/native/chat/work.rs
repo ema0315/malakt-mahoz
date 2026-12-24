@@ -730,6 +730,14 @@ pub(super) fn write(turn: &super::Turn, part: Option<&str>) {
     });
 }
 
+pub(super) fn stepped(turn: &super::Turn, step: &Value) {
+    change(&turn.chat, |work| {
+        if work.turn == turn.number() {
+            work.steps.push(step.clone());
+        }
+    });
+}
+
 pub(crate) fn decide(chat: &str, ask: u64, answer: Answer) -> Result<()> {
     change(chat, |work| {
         ensure!(work.asks["id"] == ask, "確認は終わっています");

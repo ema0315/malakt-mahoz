@@ -676,6 +676,7 @@ struct Branch: Equatable {
         try await read()
         if output.contains("\"ticket\""), let last = history.last(where: { $0.text("kind") == "tools" }) { opened.append(last.int("at")) }
         try await m.load()
+        if let next = done.maybe("go") { m.go(next) }
         for job in done.rows("jobs") { m.arrange(job.selfID, comment: job.flag("comment")) }
     }
 }

@@ -1268,6 +1268,25 @@ open class NativeTest {
         on { layers.clear() }
     }
 
+    @Test fun aBotOffersChoicesAndMovesTheScreen() {
+        answering("offer")
+        val bot = m.base.text("mainBotId")
+        on { openChat(bot) }
+        say(bot, CAT)
+        val talk = m.talk(bot)
+        await("choice:見当がつかぬ")
+        assertEquals(listOf("time", "me", "tools", "bot", "choices"), talk.history.map { it.text("kind") })
+        capture("offer")
+        tap("choice:見当がつかぬ")
+        until { m.window.place.kind != "bot" }
+        capture("moved")
+        until { !talk.running && talk.history.last().text("kind") == "bot" }
+        assertEquals("", talk.fault)
+        on { openChat(bot) }
+        await("message")
+        capture("offer-after")
+    }
+
     @Test fun reactionsOfTheBotAndTheUserAreShownAndKept() {
         answering("react")
         val bot = m.base.text("mainBotId")

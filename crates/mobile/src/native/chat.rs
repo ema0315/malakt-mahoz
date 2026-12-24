@@ -859,6 +859,7 @@ fn styled_reply(raw: String) -> (String, Option<malakt_core::bots::BotPatch>) {
     (answer.into(), any.then_some(patch))
 }
 
+mod app_tools;
 pub(super) mod proposal;
 
 fn pending(s: &Store, id: &str) -> Result<Value> {
@@ -868,12 +869,20 @@ fn pending(s: &Store, id: &str) -> Result<Value> {
     Ok(serde_json::from_str::<Value>(&text)?["pending"].take())
 }
 
+#[derive(Default)]
+struct Did {
+    turn: Option<Turn>,
+    reacted: Vec<String>,
+    options: Vec<String>,
+    log: Vec<Value>,
+}
+
 fn with_tools(
     s: &mut Store,
     payload: &mut Value,
     values: &Values,
     pc: &mut Option<work::Runner>,
-    reacted: &mut Vec<String>,
+    did: &mut Did,
     mut hear: impl FnMut(&mut Option<work::Runner>) -> Vec<work::Told>,
     mut send: impl FnMut(&Value) -> Result<String>,
 ) -> Result<(String, Value)> {
@@ -887,6 +896,7 @@ fn with_tools(
             crate::data_tools::definitions()
                 .filter(|t| t["name"].as_str().is_some_and(crate::data_tools::chat_read)),
         );
+        tools.extend(app_tools::read_definitions());
     }
     if extra {
         tools.extend(crate::data_tools::definitions().filter(|t| {
@@ -916,6 +926,9 @@ fn with_tools(
         let tool = json!({"name":t.name,"description":t.description,"inputSchema":t.schema});
         format!("リアクションを付けるときは、{{\"tool\":名前,\"args\":引数}} の JSON オブジェクトを返してください。文でも答えるときは、文のあとの行に書いてください。これを返すと返答は終わります。{tool}")
     }));
+    if let Some(tool) = app_tools::choice_definition().filter(|_| given) {
+        guides.push(format!("選択肢を出すときは、返事の文のあとの行に {{\"tool\":名前,\"args\":引数}} の JSON オブジェクトを書いてください。これを返すと返答は終わります。{tool}"));
+    }
     if !guides.is_empty() {
         guides.push(malakt_ai::tools::CARRY_OUT.into());
     }
@@ -938,7 +951,7 @@ fn with_tools(
         if let Some(call) = work::asked(&reply).filter(|call| call["tool"] == reactions::TOOL) {
             let emoji = call["args"]["emoji"].as_str().unwrap_or_default().trim();
             if reactions::is_reaction(emoji) {
-                reacted.push(emoji.to_owned());
+                did.reacted.push(emoji.to_owned());
                 return Ok((work::words_beside_a_call(&reply).to_owned(), Value::Null));
             }
             failed.push(reply.clone());
@@ -950,6 +963,32 @@ fn with_tools(
             messages.push(json!({"role":"assistant","content":reply}));
             messages.push(json!({"role":"user","content":reactions::unknown(emoji)}));
             continue;
+        }
+        if let Some(call) = work::asked(&reply).filter(|call| call["tool"] == app_tools::CHOICE) {
+            let words = work::words_beside_a_call(&reply);
+            match app_tools::options(&call["args"]) {
+                Ok(options) if !words.trim().is_empty() => {
+                    did.options = options;
+                    return Ok((words.to_owned(), Value::Null));
+                }
+                refused => {
+                    failed.push(reply.clone());
+                    let again = failed.iter().filter(|one| **one == reply).count();
+                    ensure!(again < SAME_FAILURES, STUCK);
+                    let why = refused.err().map_or_else(
+                        || "選択肢の前の行に、返事の文を書いてください".to_owned(),
+                        |why| why.to_string(),
+                    );
+                    let messages = payload["messages"]
+                        .as_array_mut()
+                        .context("会話を読めませんでした。会話を開き直してください")?;
+                    messages.push(json!({"role":"assistant","content":reply}));
+                    messages.push(
+                        json!({"role":"user","content":format!("{TOOL_RESULT}{}", json!({"error":why}))}),
+                    );
+                    continue;
+                }
+            }
         }
         if let Some((pc, call)) = pc.as_mut().zip(work::asked(&reply)) {
             let name = call["tool"].as_str().unwrap_or_default();
@@ -974,7 +1013,20 @@ fn with_tools(
             github,
             values,
         };
-        let output = match given.take(s, reply.clone(), &request) {
+        let name = request["tool"].as_str().unwrap_or_default();
+        let label = app_tools::label(s, name, &request["args"]);
+        let from = now_ms();
+        let taken = given.take(s, reply.clone(), &request);
+        if !matches!(taken, Ok(Next::Done(..))) {
+            let why = taken.as_ref().err().map(ToString::to_string);
+            let state = if why.is_some() { "failed" } else { "done" };
+            let row = json!({"k":"tool","t":label,"s":state,"d":why,"span":[from, now_ms()]});
+            if let Some(turn) = &did.turn {
+                work::stepped(turn, &row);
+            }
+            did.log.push(row);
+        }
+        let output = match taken {
             Ok(Next::Done(reply, pending)) => return Ok((reply, pending)),
             Ok(Next::Read(output)) => {
                 failed.clear();
@@ -1055,6 +1107,8 @@ impl Given<'_> {
             gh::told(&gh::run(s, &gh::words(&args)?, input, self.values)?)
         } else if crate::manifest::split_tool_name(name).is_some() {
             crate::plugins::invoke(s, name, &args, true)?
+        } else if app_tools::reads(name) {
+            app_tools::read(s, name, &args)?
         } else {
             s.read_only(|s| crate::data_tools::execute(s, name, &args))??
         }))
@@ -1455,7 +1509,10 @@ fn respond(
     }
     let base = before.len() + added.len();
     work::begins(&turn, recent(&before, &v["message"]), base);
-    let mut reacted = Vec::new();
+    let mut did = Did {
+        turn: Some(turn.clone()),
+        ..Did::default()
+    };
     let mut log = Vec::new();
     let mut left = Vec::new();
     let guided = using_tools || pc.is_some();
@@ -1474,12 +1531,15 @@ fn respond(
                 work::logged(&turn, log.len());
                 heard.told
             };
-            with_tools(s, &mut payload, &v, &mut pc, &mut reacted, hear, |p| {
+            with_tools(s, &mut payload, &v, &mut pc, &mut did, hear, |p| {
                 send(&v, p)
             })
         } else {
             send(&v, &payload).map(|reply| (reply, Value::Null))
         };
+        if answered.is_ok() || did.log.iter().any(|row| row["s"] == "done") {
+            log.append(&mut did.log);
+        }
         if answered.is_ok() {
             work::settled(&turn);
         }
@@ -1491,6 +1551,7 @@ fn respond(
             _ => None,
         };
         if let Some(heard) = heard {
+            did.options.clear();
             let text = match &answered {
                 Ok((reply, _)) => reply,
                 Err(_) => &heard.text,
@@ -1544,9 +1605,12 @@ fn respond(
     };
     let end = now_ms();
     added.extend(log);
-    let silent = reply.trim().is_empty() && (hears || !reacted.is_empty());
+    let silent = reply.trim().is_empty() && (hears || !did.reacted.is_empty());
     if !silent {
         added.push(json!({"k":"assistant","t":reply,"at":end,"model":payload["model"],"elapsed":(end-start).max(0)}));
+    }
+    if !silent && !did.options.is_empty() {
+        added.push(json!({"k":"choices","c":did.options}));
     }
     let failed = fault.is_some();
     added.extend(fault.map(|why| json!({"k":"error","t":why})));
@@ -1593,7 +1657,7 @@ fn respond(
             .rev()
             .find(|item| item["k"] == "user" && item["apart"] != true);
         if let Some(asked) = asked {
-            for emoji in &reacted {
+            for emoji in &did.reacted {
                 mark(asked, emoji, true);
             }
         }
@@ -1656,6 +1720,43 @@ pub(super) use jobs::{job, jobs};
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_bot_read_and_offered_stays_in_the_conversation() {
+        let mut s = Store::open_in_memory().unwrap();
+        let bot = s.create_ai_bot("q7xe82", "pn3b4m").unwrap();
+        let chat = open(&s, &bot.id, None, None, None).unwrap();
+        let mut values: Values = serde_json::from_value(chat["values"].clone()).unwrap();
+        for (k, v) in [
+            ("selectedModel", "true"),
+            ("model", "c35dzq"),
+            ("message", "h8mk45"),
+            ("tools", "true"),
+            ("expanded_write", "true"),
+        ] {
+            values.insert(k.into(), v.into());
+        }
+        let mut turn = 0;
+        let reply = respond(&mut s, chat, values, |_, _| {
+            turn += 1;
+            Ok(if turn == 1 {
+                json!({"tool":"find_icons","args":{"query":"cat"}}).to_string()
+            } else {
+                let offer = json!({"tool":"ask_choice","args":{"options":["u3tq94","fj48a6"]}});
+                format!("吾輩は猫である。\n{offer}")
+            })
+        })
+        .unwrap();
+        let kinds: Vec<&str> = reply["history"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|item| item["k"].as_str())
+            .collect();
+        assert_eq!(kinds, ["user", "tool", "assistant", "choices"]);
+        assert_eq!(reply["history"][2]["t"], "吾輩は猫である。");
+        assert_eq!(reply["history"][3]["c"], json!(["u3tq94", "fj48a6"]));
+    }
 
     #[test]
     fn conversation_keeps_the_selected_model_and_only_the_reviewed_history_can_be_removed() {
@@ -1848,6 +1949,7 @@ mod tests {
         let told = [
             ("user", "吾輩は猫である。"),
             ("user", "名前はまだ無い。"),
+            ("tool", "ワークスペース一覧を取得"),
             ("assistant", "書生という人間"),
             ("user", "どこで生れたか"),
             ("assistant", "とんと見当がつかぬ"),
@@ -2288,7 +2390,7 @@ mod tests {
                 &mut payload,
                 &values,
                 &mut None,
-                &mut Vec::new(),
+                &mut Did::default(),
                 |_| Vec::new(),
                 |body| {
                     assert!(!body.to_string().contains("GitHub CLI"));
@@ -2315,7 +2417,7 @@ mod tests {
             &mut payload,
             &values,
             &mut None,
-            &mut Vec::new(),
+            &mut Did::default(),
             |_| Vec::new(),
             |body| {
                 calls += 1;
@@ -2350,7 +2452,7 @@ mod tests {
             &mut payload,
             &values,
             &mut None,
-            &mut Vec::new(),
+            &mut Did::default(),
             |_| Vec::new(),
             |body| {
                 let guide = body["messages"][0]["content"].as_str().unwrap();
@@ -2403,7 +2505,11 @@ mod tests {
         .unwrap();
         assert_eq!(calls, 2);
         assert_eq!(next["values"]["tools"], "false");
-        assert_eq!(next["history"][1]["t"], "u3tq94");
+        assert!(next["history"][1]["t"]
+            .as_str()
+            .unwrap()
+            .ends_with(": checklist"));
+        assert_eq!(next["history"][2]["t"], "u3tq94");
         assert!(!next["history"].to_string().contains("吾輩は猫である。"));
     }
 
