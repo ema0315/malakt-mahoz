@@ -1088,3 +1088,39 @@ fn a_theme_with_a_photo_is_kept_in_the_list() {
     );
     assert_eq!(s.setting("scene").unwrap().as_deref(), Some(photo));
 }
+
+#[test]
+fn github_offers_the_registered_pcs_and_this_phone() {
+    let mut s = store();
+    let account = |s: &mut Store| {
+        see(s, json!({"view":"settings"}))["pages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|page| page["sections"].as_array().unwrap())
+            .flat_map(|section| section["rows"].as_array().unwrap())
+            .find(|row| row["id"] == "AiAccount")
+            .cloned()
+            .unwrap()
+    };
+    let alone = account(&mut s);
+    assert_eq!(texts(&alone["choices"], "id"), Vec::<String>::new());
+    assert_eq!(alone["usual"], Value::Null);
+    let pc = json!([{"id":"k3vn8rtc","name":"p7a2b4","port":1,"addresses":[],"added":1}]);
+    s.set_setting("mobile.pcs", Some(&pc.to_string())).unwrap();
+    let row = account(&mut s);
+    assert_eq!(texts(&row["choices"], "name"), ["p7a2b4", "このスマホ"]);
+    assert_eq!(
+        (row["value"].as_str(), row["usual"].as_str()),
+        (Some(""), Some("k3vn8rtc"))
+    );
+    for chosen in ["phone", "k3vn8rtc"] {
+        act(
+            &mut s,
+            json!({"act":"put","kind":"settings","key":row["field"],"value":chosen}),
+        );
+        assert_eq!(account(&mut s)["value"], chosen);
+    }
+    s.set_setting("mobile.pcs", None).unwrap();
+    assert_eq!(account(&mut s)["value"], "");
+}

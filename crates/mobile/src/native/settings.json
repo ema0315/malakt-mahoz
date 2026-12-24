@@ -118,7 +118,7 @@
       {"id": "AiSchedules", "name": "定時タスク", "look": "schedule", "words": "定時 定期 毎週 毎日 毎月 報告 繰り返し スケジュール ワークスペース", "note": "決まった時刻に新しいタスクを作り、AI への指示があれば AI が実行する"}
     ]},
     {"id": "AiGithub", "name": "GitHub", "icon": "github", "rows": [
-      {"id": "AiAccount", "name": "アカウント", "look": "github", "words": "gh ログイン", "note": "gh でログインしているアカウント", "phoneNote": "GitHub のアカウント"},
+      {"id": "AiAccount", "name": "アカウント", "look": "github", "words": "gh ログイン PC パソコン リモート", "note": "gh でログインしているアカウント", "phoneNote": "GitHub のアカウント"},
       {"id": "AiWatch", "name": "定期チェック", "look": "watch", "note": "タスクの issue・プルリクエストに進展があれば、AI がタスクにコメントする"},
       {"id": "AiWatchMinutes", "name": "間隔", "look": "chips"},
       {"id": "AiWatchInstruction", "name": "AI への指示", "look": "area"}

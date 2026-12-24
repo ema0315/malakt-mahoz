@@ -5,6 +5,12 @@
 
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    if let [mark, link] = args.as_slice() {
+        if mark == malakt_ai::github::LINK_MARK {
+            println!("{mark} {link}");
+            return;
+        }
+    }
     if let Some(code) = malakt_catch::run_helper(&args) {
         std::process::exit(code);
     }

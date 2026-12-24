@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use gpui_kit::*;
-use malakt_ai::shell;
+use malakt_ai::{github, shell};
 use malakt_core::bots::AiBot;
 use malakt_mobile::link::host::Line;
 use serde_json::{json, Value};
@@ -184,6 +184,11 @@ impl Remote {
                 self.wait(&key, line, ask);
                 self.run_shell(key, &args, shell.as_deref(), cx);
             }
+            Some("gh") => {
+                self.jobs.all.insert(key.clone(), Job::default());
+                self.wait(&key, line, ask);
+                self.run_gh(key, &args, cx);
+            }
             Some(bot::TOOL) => {
                 let tag = self.launch;
                 if args["action"] == "open" && args["shell"].is_null() {
@@ -306,6 +311,88 @@ impl Remote {
             let _ = this.update(cx, |this, _| this.finish(&key, Ok(done)));
         })
         .detach();
+    }
+
+    fn run_gh(&mut self, key: Key, args: &Value, cx: &mut Context<Self>) {
+        let words: Vec<String> = match serde_json::from_value(args["args"].clone()) {
+            Ok(words) => words,
+            Err(e) => {
+                self.finish(&key, Err(format!("gh の引数を読めませんでした: {e}")));
+                return;
+            }
+        };
+        let input = args["input"].as_str().unwrap_or_default().to_owned();
+        let columns = args["columns"].as_u64().unwrap_or_default();
+        cx.spawn(async move |this, cx| {
+            let wsl = match cfg!(windows) {
+                true => cx.background_executor().spawn(async { gh_in_wsl() }).await,
+                false => false,
+            };
+            let mut spec = github::command_for_phone(words, &input, columns, wsl, &opener(wsl));
+            spec.cwd = dirs::home_dir();
+            let started = this.update(cx, |this, _| this.start_gh(&key, &spec));
+            let Ok(Some(rx)) = started else {
+                return;
+            };
+            let mut output = Output::default();
+            while let Ok(events) = rx.recv().await {
+                for event in events {
+                    match event {
+                        shell::Event::Stdout(line) => output.push(&line, true),
+                        shell::Event::Stderr(line) => output.push(&line, false),
+                        shell::Event::Exit(code) => output.code = code,
+                    }
+                }
+                let text = github::split_links(&tail(&output.all)).0;
+                let _ = this.update(cx, |this, _| this.tells(&key, &text));
+            }
+            let output = output.finish();
+            let (text, links) = github::split_links(&output.all);
+            let done = json!({"code": output.code, "output": tail(&text), "links": links});
+            let _ = this.update(cx, |this, _| this.finish(&key, Ok(done)));
+        })
+        .detach();
+    }
+
+    fn start_gh(&mut self, key: &Key, spec: &shell::Spec) -> Option<Batches> {
+        if self.jobs.all.get(key)?.stopped {
+            self.finish(key, Err(STOPPED.into()));
+            return None;
+        }
+        let (tx, rx) = async_channel::bounded(1);
+        match shell::spawn_paced(spec, move |batch| tx.send_blocking(batch).is_ok()) {
+            Ok(handle) => {
+                self.runs(key, handle);
+                Some(rx)
+            }
+            Err(e) => {
+                self.finish(key, Err(format!("PC の gh を起動できませんでした: {e}")));
+                None
+            }
+        }
+    }
+}
+
+type Batches = async_channel::Receiver<Vec<shell::Event>>;
+
+fn opener(wsl: bool) -> String {
+    let own = std::env::current_exe()
+        .ok()
+        .filter(|_| cfg!(windows) && !wsl);
+    own.map_or_else(|| "echo".into(), |exe| format!("'{}'", exe.display()))
+}
+
+fn gh_in_wsl() -> bool {
+    static FOUND: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if let Some(found) = FOUND.get() {
+        return *found;
+    }
+    let signed = github::whoami(true)
+        .into_iter()
+        .find(|spec| crate::ai::read_login(std::slice::from_ref(spec)).is_some());
+    match signed {
+        Some(spec) => *FOUND.get_or_init(|| spec.program == "wsl.exe"),
+        None => !shell::installed("gh"),
     }
 }
 

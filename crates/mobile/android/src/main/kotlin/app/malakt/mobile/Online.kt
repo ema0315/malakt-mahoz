@@ -5,19 +5,26 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 
 @Composable
 fun OnlineSetting(m: Mobile, row: JSONObject) {
-    if (row.text("look") == "github") key(m.profile) { GithubSetting(m) } else WatchSetting(m, row)
+    if (row.text("look") == "github") key(m.profile) { GithubSetting(m, row) } else WatchSetting(m, row)
 }
 
 @Composable
-private fun GithubSetting(m: Mobile) {
+private fun GithubSetting(m: Mobile, row: JSONObject) {
     val github = m.github
     val account = github.saved
+    val choices = row.rows("choices")
+    val place = row.text("value").ifEmpty { row.text("usual").takeIf { account == null }.orEmpty() }.ifEmpty { "phone" }
     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(s(2))) {
-        if (account != null) Line(gap = s(1)) {
+        if (choices.isNotEmpty()) Central(choices.firstOrNull { it.text("id") == place }?.text("name").orEmpty(), Modifier.widthIn(max = CONTROL), "menu:${row.text("id")}", row.text("name")) { at ->
+            m.layers.menu(at, choices.map { choice -> Choice(choice.text("name"), checked = choice.text("id") == place) { m.put(row, choice.text("id")) } })
+        }
+        if (place != "phone") key(place) { PcAccount(m) }
+        else if (account != null) Line(gap = s(1)) {
             Icon("github", Modifier.padding(end = s(1)), s(4), C.mutedText)
             Txt("@${account.model}", Modifier.weight(1f, false).widthIn(max = CONTROL).testTag("github-account"), lines = 1)
             Btn(icon = "trash", fill = Fill.Ghost, size = Big.S, tip = "接続を削除", tag = "github-remove") {
@@ -34,6 +41,25 @@ private fun GithubSetting(m: Mobile) {
             Btn(icon = "x", fill = Fill.Ghost, size = Big.S, tip = "キャンセル", tag = "github-cancel") { github.cancel() }
         }
         else Plain("GitHub で続ける", tag = "github-in") { github.signIn() }
+    }
+}
+
+@Composable
+private fun PcAccount(m: Mobile) {
+    var text by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(true) }
+    var turn by remember { mutableIntStateOf(0) }
+    LaunchedEffect(turn) {
+        busy = true
+        text = try { m.send(native("gh", "command" to "account", "values" to json("pcSecret" to m.pcSecret()))).text("text") }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) { failure.message.orEmpty() }
+        busy = false
+    }
+    Line(gap = s(1)) {
+        Icon("github", Modifier.padding(end = s(1)), s(4), C.mutedText)
+        Txt(text, Modifier.weight(1f, false).widthIn(max = CONTROL).testTag("github-account"), lines = 2)
+        Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.S, tip = "gh から読み直す", tag = "github-read", busy = busy) { turn++ }
     }
 }
 

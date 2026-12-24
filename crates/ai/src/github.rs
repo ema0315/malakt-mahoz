@@ -31,6 +31,58 @@ fn whoami_for(network: bool, windows: bool) -> Vec<Spec> {
     specs
 }
 
+pub const LINK_MARK: &str = "malakt-link";
+
+pub fn command_for_phone(
+    args: Vec<String>,
+    input: &str,
+    columns: u64,
+    wsl: bool,
+    opener: &str,
+) -> Spec {
+    let mut spec = if wsl {
+        let start = ["-e", "sh", "-lc", "exec gh \"$@\"", "gh"].map(str::to_owned);
+        Spec::direct("wsl.exe", start.into_iter().chain(args).collect())
+    } else {
+        Spec::direct("gh", args)
+    };
+    let mut env = vec![
+        ("GH_PROMPT_DISABLED", "1".to_owned()),
+        ("GH_SPINNER_DISABLED", "1".to_owned()),
+        ("GH_NO_UPDATE_NOTIFIER", "1".to_owned()),
+        ("GH_PAGER", "cat".to_owned()),
+        ("GH_BROWSER", format!("{opener} {LINK_MARK}")),
+    ];
+    if columns > 0 {
+        env.push(("GH_FORCE_TTY", columns.to_string()));
+        env.push(("TERM", "xterm-256color".to_owned()));
+        env.push(("GLAMOUR_STYLE", "dark".to_owned()));
+    } else {
+        env.push(("NO_COLOR", "1".to_owned()));
+    }
+    spec.env = env
+        .into_iter()
+        .map(|(name, value)| (name.to_owned(), value))
+        .collect();
+    spec.stdin = Some(input.to_owned());
+    spec
+}
+
+pub fn split_links(output: &str) -> (String, Vec<String>) {
+    let mut links = Vec::new();
+    let mut text = String::new();
+    for line in output.split_inclusive('\n') {
+        match line
+            .strip_prefix(LINK_MARK)
+            .and_then(|rest| rest.strip_prefix(' '))
+        {
+            Some(link) => links.push(link.trim().to_owned()),
+            None => text.push_str(line),
+        }
+    }
+    (text, links)
+}
+
 pub fn parse_login(output: &str) -> Option<String> {
     let line = output
         .lines()
@@ -516,6 +568,37 @@ mod tests {
             (
                 "https://api.github.com/repos/u5kd9wle/t3ny".to_owned(),
                 "application/vnd.github+json"
+            )
+        );
+    }
+
+    #[test]
+    fn a_command_from_the_phone_prints_its_links_instead_of_opening_them() {
+        let args = vec!["issue".to_owned(), "list".to_owned()];
+        let plain = command_for_phone(args.clone(), "猫", 0, false, "echo");
+        assert_eq!((plain.program.as_str(), &plain.args), ("gh", &args));
+        assert_eq!(plain.stdin.as_deref(), Some("猫"));
+        let env = |spec: &Spec, name: &str| {
+            let found = spec.env.iter().find(|(key, _)| key == name);
+            found.map(|(_, value)| value.clone())
+        };
+        assert_eq!(
+            env(&plain, "GH_BROWSER").as_deref(),
+            Some("echo malakt-link")
+        );
+        assert_eq!(env(&plain, "NO_COLOR").as_deref(), Some("1"));
+        let wide = command_for_phone(args, "", 44, true, "echo");
+        assert_eq!(env(&wide, "GH_FORCE_TTY").as_deref(), Some("44"));
+        assert_eq!(wide.program, "wsl.exe");
+        assert_eq!(
+            wide.args,
+            ["-e", "sh", "-lc", "exec gh \"$@\"", "gh", "issue", "list"]
+        );
+        assert_eq!(
+            split_links("q7xk2m\nmalakt-link https://q7xk2mvp.example/7\nt4hz9w\n"),
+            (
+                "q7xk2m\nt4hz9w\n".to_owned(),
+                vec!["https://q7xk2mvp.example/7".to_owned()]
             )
         );
     }
