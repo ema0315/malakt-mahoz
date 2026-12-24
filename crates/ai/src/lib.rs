@@ -39,6 +39,7 @@ pub mod local;
 #[cfg(feature = "desktop")]
 pub mod page;
 pub mod picture;
+pub mod pr;
 pub mod provider;
 #[cfg(feature = "reach")]
 pub mod reach;

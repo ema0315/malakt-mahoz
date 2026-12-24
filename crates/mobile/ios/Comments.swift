@@ -271,6 +271,7 @@ struct Bubble: View {
                 .overlay(shape.stroke(lit ? C.primary : .clear, lineWidth: 1).padding(0.5).allowsHitTesting(false))
         }
         ForEach(row.rows("cards"), id: \.selfID) { TaskCard(window: window, card: $0) }
+        if let agent = row.maybe("agent") { Continue(m: m, row: agent, size: .s) }
     }
 
     private func tools(_ rect: CGRect) {

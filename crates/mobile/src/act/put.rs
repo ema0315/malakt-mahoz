@@ -324,6 +324,8 @@ fn focus(s: &mut Store, key: &str, value: Value) -> Result<()> {
         "long_break" => settings.long_break = read(value)?,
         "rounds" => settings.rounds = read(value)?,
         "auto_break" => settings.auto_break = read(value)?,
+        "work_media" => settings.work_media = read(value)?,
+        "break_media" => settings.break_media = read(value)?,
         _ => {
             return Err(invalid(
                 "この項目は変えられませんでした。画面を開き直してください",

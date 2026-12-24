@@ -432,6 +432,7 @@ fun Mobile.spaceSettings(id: String) {
         var priority by remember { mutableStateOf(start.text("priority")) }
         var labels by remember { mutableStateOf(start.text("labels")) }
         var body by remember { mutableStateOf(start.text("description")) }
+        var folder by remember { mutableStateOf(start.text("folder")) }
         val toggle = { list: MutableList<String>, item: String -> if (item in list) list.remove(item) else list.add(item) }
         Column(Modifier.weight(1f, false).fadingBar(scroll).verticalScroll(scroll).padding(horizontal = s(4)), Arrangement.spacedBy(s(3))) {
             Part("基準日") { DateField(date, "space-date") { m.pickDate(it, date, JSONObject()) { next -> date = next } } }
@@ -464,6 +465,7 @@ fun Mobile.spaceSettings(id: String) {
                 Part("定時タスク", Modifier.weight(1f)) { Opener(shown.text("schedules"), "alarm-clock", "space-schedules") { m.automation("schedule", id) } }
             }
             Part("所要時間の基準") { Select(shown.text("basis"), tag = "space-basis", icon = "timer", small = true) { m.menuOf(it, "workspace_basis", "id" to id) } }
+            if (start.optBoolean("terminal")) Part("ターミナルのフォルダー") { Entry(folder, { folder = it }, Modifier.fillMaxWidth(), "~/work/project", "ターミナルのフォルダー") }
             if (start.rows("links").isNotEmpty()) Part("同期するワークスペース") {
                 Wrap(gap = s(1)) { for (place in start.rows("links")) Chip(place.text("name"), place.text("id") in links) { toggle(links, place.text("id")) } }
             }
@@ -474,7 +476,7 @@ fun Mobile.spaceSettings(id: String) {
                 act(
                     "save_space", "id" to id, "date" to date, "people" to people.toList(), "links" to links.toList(), "due" to kind, "days" to days,
                     "fixed" to fixed, "time" to time, "priority" to priority.toIntOrNull(), "labels" to labels, "description" to body,
-                    "before" to start.obj("before"),
+                    "before" to start.obj("before"), "folder" to folder.takeIf { it != start.text("folder") },
                 ) { layers.close(layer) }
             }
         } }

@@ -1103,6 +1103,7 @@ impl Remote {
                 let answer = switches::check(cx);
                 line.answer(&ask, answer);
             }
+            "read_pr" => switches::read_pr(line, ask, cx),
             _ if talk::takes(what) => {
                 let answer = self.talk(&line, what, &ask, cx);
                 line.answer(&ask, answer);

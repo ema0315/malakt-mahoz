@@ -451,7 +451,7 @@ private let earlierKeys: [String: String] = [
         var success = true
         let target = profile
         guard !mirrored, let jobs = base.maybe("jobs") else { return false }
-        for (command, minutes) in [("tick", 1), ("daily", 1), ("routine", 1), ("repeat", 0), ("catch", 0), ("watch", jobs.int("interval", 15)), ("release", 1440)] {
+        for (command, minutes) in [("tick", 1), ("daily", 1), ("routine", 1), ("repeat", 0), ("catch", 0), ("watch", jobs.int("interval", 15)), ("pr", 5), ("release", 1440)] {
             if Task.isCancelled || locked || target != profile || !sync.phase.isEmpty { return false }
             if command == "watch" && !jobs.flag("watch") { continue }
             if Self.asked.contains(command) && waiting(command) == nil { continue }
@@ -479,6 +479,11 @@ private let earlierKeys: [String: String] = [
             guard target == profile, !locked else { return }
             if (loud || mirrored) && !ok && !why.isEmpty { fail(why) }
         }
+    }
+
+    func readPr(_ id: String) {
+        told["pr"] = nil
+        Task { await job("pr", profile, id) }
     }
 
     private static let asked: Set<String> = ["repeat", "catch"]
@@ -534,14 +539,14 @@ private let earlierKeys: [String: String] = [
             if command == "routine" || Self.asked.contains(command) { remote.ease() }
         }
         do {
-            let asks = ["watch", "routine", "repeat", "catch", "icon", "daily"].contains(command)
+            let asks = ["watch", "routine", "repeat", "catch", "icon", "daily", "pr"].contains(command)
             var values: Record = [:]
             if asks, let saved = try connections.read(target), usable(saved) { values = saved.json }
             if asks, command != "icon" { values["bots"] = line(ownChoices()) }
             values["id"] = id
             if command == "icon" && !values.has("endpoint") { return false }
             if asks { values["pcSecret"] = pcSecret() }
-            if command == "watch", !mirrored {
+            if ["watch", "pr"].contains(command), !mirrored {
                 let account = try github.values(target)
                 values.merge(account) { _, next in next }
             }

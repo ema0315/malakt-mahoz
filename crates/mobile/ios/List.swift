@@ -137,7 +137,7 @@ private struct ListBody: View {
             Quiet(list.text("empty"), size: Size.SM)
             if list.flag("filtered") {
                 Btn("絞り込みを解除", size: .s) {
-                    window.lists[scope] = window.query(scope).filter { ["tab", "open", "sort", "quick"].contains($0.key) }
+                    window.lists[scope] = window.query(scope).filter { ["tab", "open", "sort", "descending", "quick"].contains($0.key) }
                 }
             }
         }
@@ -405,6 +405,7 @@ private struct BulkBar: View {
     var body: some View {
         let _ = look
         let ids = window.picked
+        let all = list.strings("visible")
         let bulk = list.obj("bulk")
         Wrap {
             Txt("\(ids.count) 件を選択中", lines: 1)
@@ -417,6 +418,7 @@ private struct BulkBar: View {
             Btn("削除", fill: .dangerFramed, size: .s) {
                 m.deleteTasks(ids, shared: list.rows("rows").contains { ids.contains($0.selfID) && $0.int("linked") > 0 })
             }
+            Btn("すべて選択", fill: .ghost, size: .s, tag: "pick-all", enabled: ids.count < all.count) { window.picked = all }
             Btn("選択を解除", fill: .ghost, size: .s) { window.picked = [] }
         }
         .wide().padding(s(2))

@@ -878,5 +878,12 @@ private fun FocusSettings(m: Mobile) {
         Row("休憩を自動で始める") {
             Toggle(now.text("auto") == "true", tip = "休憩を自動で始める", tag = "auto_break") { put("auto", "auto_break", it) }
         }
+        if (now.has("work_media")) {
+            Box(Modifier.fillMaxWidth().height(1.dp).background(C.border))
+            for ((key, label) in listOf("work_media" to "作業を始めたときの音楽", "break_media" to "休憩を始めたときの音楽")) Stack(gap = s(1)) {
+                Txt(label)
+                Wrap(gap = s(1)) { for ((value, name) in listOf("none" to "なし", "play" to "再生", "pause" to "一時停止")) Chip(name, now.text(key) == value) { put(key, key, value) } }
+            }
+        }
     }
 }

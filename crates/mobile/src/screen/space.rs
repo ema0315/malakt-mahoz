@@ -1,11 +1,14 @@
 use anyhow::Result;
+use malakt_ai::tools::{expand_dir, workspace_dir_key};
 use malakt_core::{
-    defaults::WorkspaceSettings, text::split_list, timing, view, DueRule, Id, Store, TaskDefaults,
+    defaults::WorkspaceSettings, text::split_list, timing, view, DueRule, Error, Id, Store,
+    TaskDefaults,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{person_face, space_look, Ctx};
+use crate::native;
 
 pub fn space(ctx: &Ctx<'_>, id: &str) -> Result<Value> {
     let space = ctx.s.workspace(id)?;
@@ -39,8 +42,13 @@ pub fn space(ctx: &Ctx<'_>, id: &str) -> Result<Value> {
     let rules = ctx.s.ai_skills(Some(id))?;
     let routines = ctx.s.routines(Some(id))?;
     let schedules = ctx.s.schedules(Some(id))?;
+    let folder = match native::on_desktop() {
+        true => ctx.s.setting(&workspace_dir_key(id))?.unwrap_or_default(),
+        false => String::new(),
+    };
     let on = |count: usize, all: usize, verb: &str| view::enabled_summary(all, count, verb);
     Ok(json!({
+        "terminal":native::on_desktop(),"folder":folder,
         "id":id,"name":space.name,"date":space.date,
         "before":WorkspaceSettings{date:space.date.clone(),defaults:defaults.clone()},
         "people":people,"links":links,
@@ -76,10 +84,19 @@ pub struct Saved {
     labels: String,
     description: String,
     before: WorkspaceSettings,
+    #[serde(default)]
+    folder: Option<String>,
 }
 
 impl Saved {
     pub fn save(self, s: &mut Store) -> malakt_core::Result<()> {
+        let folder = self.folder.map(|dir| dir.trim().to_owned());
+        if let Some(dir) = folder.as_deref().filter(|dir| !dir.is_empty()) {
+            if !expand_dir(dir).is_dir() {
+                return Err(Error::Invalid(format!("フォルダーが見つかりません: {dir}")));
+            }
+        }
+        let dir_key = workspace_dir_key(&self.id);
         let input = WorkspaceSettings {
             date: (!self.date.is_empty()).then_some(self.date),
             defaults: TaskDefaults {
@@ -99,7 +116,11 @@ impl Saved {
                 link_workspace_ids: self.links,
             },
         };
-        s.save_workspace_settings(&self.before, &input)
+        s.save_workspace_settings(&self.before, &input)?;
+        match folder {
+            Some(dir) => s.set_setting(&dir_key, (!dir.is_empty()).then_some(dir.as_str())),
+            None => Ok(()),
+        }
     }
 }
 

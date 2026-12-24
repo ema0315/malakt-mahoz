@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::{
-    menus::{self, item, Entry},
+    menus::{self, item, line, Entry},
     priority_look, space_look, status_look, Ctx,
 };
 
@@ -143,6 +143,7 @@ pub struct Query {
     label: Option<String>,
     time: Option<usize>,
     sort: usize,
+    descending: bool,
     open: HashSet<Id>,
     limit: usize,
     quick: Quick,
@@ -161,6 +162,7 @@ impl Default for Query {
             label: None,
             time: None,
             sort: 0,
+            descending: false,
             open: HashSet::new(),
             limit: 60,
             quick: Quick::default(),
@@ -209,13 +211,41 @@ impl Query {
             category: self.label.clone(),
             time: self.time.and_then(|i| TimeFilter::ALL.get(i).copied()),
             sort: Sort::ALL.get(self.sort).copied().unwrap_or_default(),
-            descending: false,
+            descending: self.descending,
         }
     }
 }
 
+fn sorts(query: &Query) -> Value {
+    let sort = Sort::ALL.get(query.sort).copied().unwrap_or_default();
+    let falls = query.descending != sort.starts_from_the_largest();
+    let mut menu: Vec<Entry> = Sort::ALL
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            item(s.label())
+                .checked(*s == sort)
+                .set(json!({"sort":i,"descending":false}))
+        })
+        .collect();
+    menu.push(line());
+    menu.extend([("昇順", false), ("降順", true)].map(|(name, down)| {
+        item(name)
+            .checked(falls == down)
+            .set(json!({"descending":down != sort.starts_from_the_largest()}))
+    }));
+    let value = match (query.descending, falls) {
+        (false, _) => sort.label().to_owned(),
+        (true, down) => format!("{}・{}", sort.label(), if down { "降順" } else { "昇順" }),
+    };
+    json!({
+        "id":"sort","name":"並び順","value":value,"active":false,"clearable":false,
+        "clear":{"sort":Value::Null},"menu":menu
+    })
+}
+
 fn select(key: &str, name: &str, current: &Value, options: Vec<(String, Value)>) -> Value {
-    let active = !current.is_null() && *current != json!("") && key != "sort";
+    let active = !current.is_null() && *current != json!("");
     let shown = options
         .iter()
         .find(|(_, value)| value == current)
@@ -230,7 +260,7 @@ fn select(key: &str, name: &str, current: &Value, options: Vec<(String, Value)>)
         })
         .collect();
     json!({
-        "id":key,"name":name,"value":shown,"active":active,"clearable":key != "sort",
+        "id":key,"name":name,"value":shown,"active":active,"clearable":true,
         "clear":{key:if current.is_string() { json!("") } else { Value::Null }},"menu":menu
     })
 }
@@ -278,11 +308,6 @@ fn selects(ctx: &Ctx<'_>, query: &Query, labels: Vec<String>) -> Vec<Value> {
             .enumerate()
             .map(|(i, f)| (f.label().into(), json!(i))),
     );
-    let sort = Sort::ALL
-        .iter()
-        .enumerate()
-        .map(|(i, s)| (s.label().into(), json!(i)))
-        .collect();
     vec![
         select("status", "状態", &json!(query.status), status),
         select("assignee", "担当", &json!(query.assignee), people),
@@ -290,7 +315,7 @@ fn selects(ctx: &Ctx<'_>, query: &Query, labels: Vec<String>) -> Vec<Value> {
         select("priority", "優先度", &json!(query.priority), priority),
         select("label", "ラベル", &json!(query.label), category),
         select("time", "予想工数", &json!(query.time), time),
-        select("sort", "並び順", &json!(query.sort), sort),
+        sorts(query),
     ]
 }
 

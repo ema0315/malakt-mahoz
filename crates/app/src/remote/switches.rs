@@ -1,7 +1,12 @@
 use gpui_kit::*;
 use serde_json::{json, Value};
 
-use crate::{ai, catch};
+use malakt_mobile::link::host::Line;
+use std::time::Duration;
+
+use crate::{ai, catch, pr_times};
+
+const PR_LOOK: Duration = Duration::from_millis(100);
 
 const AI: [&str; 8] = [
     "AiAutoRun",
@@ -103,4 +108,26 @@ pub(super) fn check(cx: &mut App) -> Result<Value, String> {
         true => Ok(Value::Null),
         false => Err("PC が確認しています".into()),
     }
+}
+
+pub(super) fn read_pr(line: Line, ask: Value, cx: &mut App) {
+    pr_times::read_now(
+        ask["task"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned),
+        cx,
+    );
+    cx.spawn(async move |cx| {
+        while cx.update(pr_times::running) {
+            cx.background_executor().timer(PR_LOOK).await;
+        }
+        let error = cx.update(|cx| crate::db::shared(cx).read(cx).pr_error.clone());
+        let said = match error {
+            Some((_, why)) => Err(why),
+            None => Ok(json!({"changed": true})),
+        };
+        line.answer(&ask, said);
+    })
+    .detach();
 }

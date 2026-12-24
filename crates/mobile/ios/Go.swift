@@ -54,6 +54,7 @@ extension Mobile {
 
     private func made(_ act: String, _ done: Record) {
         if ["new_workspace", "new_bot", "new_person"].contains(act) { naming = done.selfID }
+        if done.has("readPr"), !mirrored { readPr(done.text("readPr")) }
     }
 
     func go(_ to: Record) {
@@ -85,6 +86,7 @@ extension Mobile {
         case "artifact": window.go(Place("artifact", id))
         case "url": browse(to.text("url"))
         case "pomodoro": window.go(Place("pomodoro"))
+        case "read_pr": readPr(id)
         case "timer": window.go(Place("timer"))
         default: break
         }

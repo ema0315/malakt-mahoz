@@ -39,6 +39,7 @@ pub enum Bulk {
 pub enum Act {
     Sweep,
     Undo,
+    Redo,
     Theme {
         value: String,
     },
@@ -383,6 +384,15 @@ impl Act {
                 };
                 return Ok(json!({"undone":undone,"notice":notice}));
             }
+            Act::Redo => {
+                let redone = s.redo()?;
+                let notice = if redone {
+                    "やり直しました。"
+                } else {
+                    "やり直せる操作がありません。"
+                };
+                return Ok(json!({"redone":redone,"notice":notice}));
+            }
             Act::Sweep => {
                 let now = view::now();
                 s.undo_mark()?;
@@ -411,7 +421,7 @@ impl Act {
 
     fn write(self, s: &mut Store) -> malakt_core::Result<Value> {
         match self {
-            Act::Sweep | Act::Undo | Act::Export { .. } | Act::Import { .. } => done(),
+            Act::Sweep | Act::Undo | Act::Redo | Act::Export { .. } | Act::Import { .. } => done(),
             Act::Theme { value } => {
                 if !["light", "dark", "system"].contains(&value.as_str()) {
                     return Err(invalid("表示の色を選んでください"));
@@ -496,15 +506,15 @@ impl Act {
             Act::TaskBasis { id, value } => {
                 let basis = value.as_deref().and_then(Basis::parse);
                 edit(s, &id, |d| d.time_basis = basis)?;
-                done()
+                Ok(json!({ "readPr": id }))
             }
             Act::WorkspaceBasis { id, value } => {
                 s.set_workspace_time_basis(&id, value.as_deref().and_then(Basis::parse))?;
-                done()
+                Ok(json!({"readPr":""}))
             }
             Act::StandardBasis { value } => {
                 s.set_time_basis_standard(Basis::parse(&value).unwrap_or_default())?;
-                done()
+                Ok(json!({"readPr":""}))
             }
             Act::Person { id, person } => {
                 edit(s, &id, |d| toggle(&mut d.assignee_ids, person))?;

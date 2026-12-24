@@ -41,6 +41,7 @@ fun Mobile.choices(rows: List<JSONObject>, set: (JSONObject) -> Unit = {}): List
 
 private fun Mobile.made(act: String, done: JSONObject) {
     if (act == "new_workspace" || act == "new_bot" || act == "new_person") naming = done.text("id")
+    if (done.has("readPr") && !mirrored) readPr(done.text("readPr"))
 }
 
 fun Mobile.go(to: JSONObject) {
@@ -67,6 +68,7 @@ fun Mobile.go(to: JSONObject) {
         "schedules" -> automation("schedule", to.text("workspace"))
         "chat" -> openChat(to.text("bot"), id, to.text("workspace"))
         "bot" -> if (to.optBoolean("here")) window.swap(Place("bot", id)) else window.go(Place("bot", id))
+        "read_pr" -> readPr(id)
         "bot_settings" -> {
             window.go(Place("bot", id))
             talk(id).page = "settings"

@@ -505,7 +505,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         var success = true
         val target = profile
         val jobs = base.optJSONObject("jobs")?.takeIf { !mirrored } ?: return false
-        for ((command, minutes) in listOf("tick" to 1, "daily" to 1, "routine" to 1, "repeat" to 0, "catch" to 0, "watch" to jobs.optInt("interval", 15), "release" to 1440)) {
+        for ((command, minutes) in listOf("tick" to 1, "daily" to 1, "routine" to 1, "repeat" to 0, "catch" to 0, "watch" to jobs.optInt("interval", 15), "pr" to 5, "release" to 1440)) {
             if (!currentCoroutineContext().isActive || locked || target != profile || sync.phase.isNotEmpty()) return false
             if (command == "watch" && !jobs.optBoolean("watch")) continue
             if (command in ASKED && waiting(command) == null) continue
@@ -535,6 +535,11 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun readPr(id: String) {
+        told.remove("pr")
+        scope.launch { job("pr", profile, id) }
+    }
+
     suspend fun job(command: String, target: String, id: String = ""): Boolean {
         if (locked || target != profile) return false
         why = ""
@@ -542,13 +547,13 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         if (command in ASKED) waiting(command)?.let { autos[command] = it }
         if (command == "watch" && !mirrored) autos[command] = json("title" to "定期チェック")
         try {
-            val asks = command in ASKED + setOf("watch", "routine", "icon", "daily")
+            val asks = command in ASKED + setOf("watch", "routine", "icon", "daily", "pr")
             val values = if (asks) connections.read(target)?.takeIf(::usable)?.json() ?: JSONObject() else JSONObject()
             if (asks && command != "icon") values.put("bots", ownChoices().toString())
             values.put("id", id)
             if (command == "icon" && !values.has("endpoint")) return false
             if (asks) values.put("pcSecret", pcSecret())
-            if (command == "watch" && !mirrored) github.values(target).forEach { (name, value) -> values.put(name, value) }
+            if (command in setOf("watch", "pr") && !mirrored) github.values(target).forEach { (name, value) -> values.put(name, value) }
             val result = send(native("job", "command" to command, "values" to values), target)
             if (locked || profile != target) return false
             if (result.text("message").isNotBlank() && (command != "release" || result.optBoolean("changed"))) say(result.text("message"))
