@@ -1,35 +1,24 @@
 name: iPhone
 on:
-  schedule:
-    - cron: '17 19 * * *'
+  push:
+    branches: [main]
+    paths:
+      - crates/mobile/**
+      - crates/core/**
+      - crates/home-icons/**
+      - Cargo.lock
+      - .github/workflows/ios.yml
   workflow_dispatch:
 
 permissions:
   contents: read
-  actions: read
 
 concurrency:
   group: ios-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  check:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      changed: ${{ steps.changed.outputs.changed }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-      - id: changed
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT: ${{ github.event_name }}
-        run: sh scripts/ios-changed.sh
   ios-device:
-    needs: check
-    if: needs.check.outputs.changed == 'true'
     runs-on: xcode-27
     timeout-minutes: 25
     steps:
@@ -55,8 +44,6 @@ jobs:
         if: failure()
         run: echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
   ios:
-    needs: check
-    if: needs.check.outputs.changed == 'true'
     strategy:
       fail-fast: false
       matrix:
