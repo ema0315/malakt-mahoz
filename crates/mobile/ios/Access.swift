@@ -385,9 +385,14 @@ private struct KeyName: View {
     var body: some View {
         Entry(
             access.wording ?? name, tip: "アクセスキーの名前", tag: "key-name-input", small: true, focus: focus, all: true,
-            leave: { save(access.wording ?? name) }, done: { dismissKeyboard() }
+            leave: leave, done: { dismissKeyboard() }
         ) { access.wording = $0 }
             .onAppear { focus.request() }
+    }
+
+    private func leave() {
+        if access.wording == nil && InputKeeper.removed { return }
+        save(access.wording ?? name)
     }
 }
 

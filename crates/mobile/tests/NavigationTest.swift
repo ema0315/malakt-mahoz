@@ -1558,12 +1558,15 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
                 m.settings(section.selfID)
                 await pause(0.8)
                 func inside() -> [String] { controls().compactMap(\.accessibilityIdentifier).filter { !$0.hasPrefix("page-nav:") && !below.contains($0) } }
-                for _ in 0..<60 where inside().isEmpty && section.selfID != "Keys" {
+                var here: [String] = []
+                for _ in 0..<60 where here.isEmpty {
                     await uncover()
                     await pause(0.5)
+                    if inside().isEmpty && section.selfID != "Keys" { continue }
+                    await pause(0.4)
+                    here = inside()
+                    if section.selfID == "Keys" { break }
                 }
-                await pause(0.4)
-                let here = inside()
                 check(!here.isEmpty || section.selfID == "Keys", "nothing to press in \(section.selfID)")
                 say("Pressing \(section.selfID) \(here.count)")
                 for tag in here where !leaving.contains(tag) && known.insert(sort(tag)).inserted {
@@ -1668,6 +1671,10 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         func kept(_ kind: String) async -> [Record] { ((try? await m.send(native("access", ["command": "list"]))) ?? [:]).rows(kind) }
         m.settings("AccessKeys")
         await tap("key-add")
+        await wait("name to write") { field("key-name-input")?.isFirstResponder == true }
+        for _ in 0..<5 where field("key-name-input") != nil { await scroll(0) }
+        await seek("key-back", 30)
+        await wait("name still to write") { field("key-name-input")?.isFirstResponder == true }
         await enter("key-name-input", "x4jm8w", done: true)
         await wait("name of the key") { await kept("keys").first?.text("name") == "x4jm8w" }
         await tap("key-hours:weekdays")

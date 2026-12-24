@@ -218,6 +218,7 @@ final class InputKeeper: NSObject, UITextFieldDelegate, UITextViewDelegate {
     var done: (() -> Void)?
     static var atOnce = false
     static var turning = false
+    static var removed = false
     private var begun = false
     private var quiet = false
 
@@ -243,14 +244,16 @@ final class InputKeeper: NSObject, UITextFieldDelegate, UITextViewDelegate {
         }
     }
 
-    private func finish() {
+    private func finish(_ view: UIView) {
         guard begun, !InputKeeper.turning else { return }
         begun = false
         let lit = lit
         let leave = leave
-        let end = {
+        let end = { [weak view] in
             lit(false)
+            InputKeeper.removed = view?.window == nil
             leave?()
+            InputKeeper.removed = false
         }
         if InputKeeper.atOnce { end() } else { DispatchQueue.main.async(execute: end) }
     }
@@ -260,7 +263,7 @@ final class InputKeeper: NSObject, UITextFieldDelegate, UITextViewDelegate {
     }
 
     func textFieldDidBeginEditing(_ field: UITextField) { start(field) }
-    func textFieldDidEndEditing(_ field: UITextField) { finish() }
+    func textFieldDidEndEditing(_ field: UITextField) { finish(field) }
 
     func textFieldShouldReturn(_ field: UITextField) -> Bool {
         if done == nil { field.resignFirstResponder() } else { send() }
@@ -270,7 +273,7 @@ final class InputKeeper: NSObject, UITextFieldDelegate, UITextViewDelegate {
     func textFieldDidChangeSelection(_ field: UITextField) { tell(field.text ?? "", selected(field)) }
 
     func textViewDidBeginEditing(_ view: UITextView) { start(view) }
-    func textViewDidEndEditing(_ view: UITextView) { finish() }
+    func textViewDidEndEditing(_ view: UITextView) { finish(view) }
     func textViewDidChange(_ view: UITextView) {
         tell(view.text, view.selectedRange)
         view.invalidateIntrinsicContentSize()
