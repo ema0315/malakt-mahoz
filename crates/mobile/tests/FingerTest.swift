@@ -28,8 +28,8 @@ final class FingerTest: XCTestCase {
             }
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.2))
         } while Date() < end
-        XCTFail(label)
         for line in app.debugDescription.split(separator: "\n").prefix(140) { say("tree \(line)") }
+        XCTFail(label)
         return false
     }
 
@@ -249,11 +249,16 @@ final class FingerTest: XCTestCase {
         return outside.exists ? outside : app.alerts.firstMatch
     }
 
+    @MainActor private var noticed: Bool {
+        let shown = notice
+        return shown.exists && shown.buttons.firstMatch.exists && shown.buttons.firstMatch.isHittable
+    }
+
     @MainActor private func changesTheHomeScreen(_ name: String, _ press: () -> Void) {
         press()
-        guard wait("notice of \(name)", 20, { notice.exists && notice.buttons.firstMatch.isHittable }) else { return }
+        guard wait("notice of \(name)", 20, { noticed }) else { return }
         notice.buttons.firstMatch.tap()
-        wait("app in front after \(name)", 20) { !notice.exists && app.state == .runningForeground && thing("color:teal").isHittable }
+        wait("app in front after \(name)", 20) { !noticed && app.state == .runningForeground && thing("color:teal").isHittable }
     }
 
     @MainActor
@@ -273,7 +278,7 @@ final class FingerTest: XCTestCase {
         changesTheHomeScreen("the color") { touch("color:teal") }
         touch("color:teal")
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 3))
-        wait("no notice for the same icon") { !notice.exists }
+        wait("no notice for the same icon") { !noticed }
         XCUIDevice.shared.press(.home)
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 3))
         app.activate()
