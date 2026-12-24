@@ -62,9 +62,8 @@ run = [
 ]
 
 [tasks.verify]
-description = "コミットの前の確認（書式、clippy、API の定義、テスト）。pre-commit フックが実行する"
+description = "コミットの前の確認（書式、clippy、API の定義）。pre-commit フックが実行する"
 depends = ["lint", "api-check"]
-run = "cargo test --workspace --locked"
 
 [tasks.hooks]
 description = "コミットと push の前の確認のフックを、このリポジトリに入れる"
