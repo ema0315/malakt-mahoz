@@ -78,7 +78,7 @@ final class FingerTest: XCTestCase {
         if !wait("\(tag) above the keyboard", 12, { keyboard.exists && thing(tag).frame.maxY <= keyboard.frame.minY + 1 }) {
             thing(tag).tap()
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 2))
-            say("second press of \(tag): keyboard \(keyboard.exists)")
+            say("second press of \(tag): keyboard \(keyboard.exists), focus \(thing(tag).value(forKey: "hasKeyboardFocus") ?? "none")")
             if !keyboard.exists, thing("service").exists {
                 let before = app.buttons.count
                 thing("service").tap()

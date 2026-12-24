@@ -11,7 +11,7 @@ stage() {
   echo "$(date -u '+%T')  $*"
 }
 calm() {
-  local end=$((SECONDS + 240)) load idle
+  local end=$((SECONDS + ${1:-240})) load idle
   while :; do
     load=$(top -l 2 -s 2 -n 6 -o cpu -stats pid,command,cpu,mem | awk '/^Processes:/ { text = "" } { text = text $0 "\n" } END { printf "%s", text }')
     idle=$(printf '%s\n' "$load" | awk '/^CPU usage:/ { print int($7) }')

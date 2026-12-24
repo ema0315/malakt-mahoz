@@ -5,21 +5,24 @@ project=target/Fingers.xcodeproj
 mkdir -p "$project/xcshareddata/xcschemes"
 plutil -convert xml1 -o "$project/project.pbxproj" crates/mobile/tests/fingers.json
 cp crates/mobile/tests/fingers.xcscheme "$project/xcshareddata/xcschemes/Fingers.xcscheme"
+fingers() {
+  xcodebuild "$1" -project "$project" -scheme Fingers -destination "$2" -derivedDataPath target/fingers
+}
+if [ "${2:-}" = build ]; then
+  stage "Build"
+  fingers build-for-testing "generic/platform=iOS Simulator" > fingers.log || {
+    tail -60 fingers.log
+    exit 1
+  }
+  exit 0
+fi
 stage "Boot iOS $version"
 defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
 xcrun simctl bootstatus "$device" -b
 xcrun simctl ui "$device" appearance light
 xcrun simctl uninstall "$device" "$app" || true
 xcrun simctl install "$device" target/ios-simulator/Malakt.app
-stage "Build"
-fingers() {
-  xcodebuild "$1" -project "$project" -scheme Fingers -destination "id=$device" -derivedDataPath target/fingers
-}
-fingers build-for-testing > fingers.log || {
-  tail -60 fingers.log
-  exit 1
-}
-calm
+calm 90
 stage "Move the fingers"
 film=
 if [ "$version" -lt 27 ]; then
@@ -27,7 +30,7 @@ if [ "$version" -lt 27 ]; then
   film=$!
 fi
 passed=0
-fingers test-without-building > fingers.log &
+fingers test-without-building "id=$device" > fingers.log &
 run=$!
 still=0
 size=
