@@ -163,7 +163,7 @@ fun ListPage(m: Mobile, window: Window, scope: String) {
     }
 }
 
-private fun cleared(query: JSONObject) = JSONObject().also { next -> for (key in listOf("tab", "open", "sort", "quick")) if (query.has(key)) next.put(key, query.get(key)) }
+private fun cleared(query: JSONObject) = JSONObject().also { next -> for (key in listOf("tab", "open", "sort", "descending", "quick")) if (query.has(key)) next.put(key, query.get(key)) }
 
 fun Mobile.newTask(window: Window, scope: String) = act("add_task", "scope" to scope, "title" to "", "quick" to JSONObject()) { done ->
     window.ask(scope, json("tab" to done.text("tab")))
@@ -310,6 +310,7 @@ fun Select(
 @Composable
 private fun BulkBar(m: Mobile, window: Window, list: JSONObject) {
     val ids = window.picked.toList()
+    val all = list.strings("visible")
     val bulk = list.obj("bulk")
     val to = { change: JSONObject -> m.act("bulk", "ids" to ids, "to" to change) }
     Wrap(Modifier.fillMaxWidth().clip(RoundedCornerShape(Round.md)).background(C.secondary).padding(s(2)).testTag("bulk")) {
@@ -321,6 +322,10 @@ private fun BulkBar(m: Mobile, window: Window, list: JSONObject) {
         Btn("ラベル", size = Big.S) { m.bulkLabels(ids) }
         Btn("移動", size = Big.S) { m.moveTasks(ids) }
         Btn("削除", fill = Fill.DangerFramed, size = Big.S) { m.deleteTasks(ids, list.rows("rows").any { it.text("id") in ids && it.optInt("linked") > 0 }) }
+        Btn("すべて選択", fill = Fill.Ghost, size = Big.S, tag = "pick-all", enabled = ids.size < all.size) {
+            window.picked.clear()
+            window.picked.addAll(all)
+        }
         Btn("選択を解除", fill = Fill.Ghost, size = Big.S) { window.picked.clear() }
     }
 }

@@ -14,6 +14,8 @@ use serde_json::{json, Value};
 
 use super::Ctx;
 
+const READ_PR: &str = "PR の時刻を読み直す";
+
 pub const PRIORITIES: [Priority; 4] =
     [Priority::High, Priority::Mid, Priority::Low, Priority::None];
 
@@ -120,12 +122,17 @@ pub fn menu(ctx: &Ctx<'_>, of: Of) -> Result<Vec<Entry>> {
                 .as_deref()
                 .and_then(|w| timing::workspace_basis(&ctx.workspaces, w))
                 .unwrap_or(ctx.standard);
-            basis(
+            let mut menu = basis(
                 task.time_basis,
                 standard,
                 "標準に合わせる",
                 &|value| json!({"act":"task_basis","id":id,"value":value}),
-            )
+            );
+            if task.time_basis.unwrap_or(standard).uses_pr() {
+                menu.push(line());
+                menu.push(item(READ_PR).go(json!({"go":"read_pr","id":id})));
+            }
+            menu
         }
         Of::WorkspaceBasis { id } => space_basis(ctx, &ctx.s.workspace(&id)?),
         Of::StandardBasis => basis(

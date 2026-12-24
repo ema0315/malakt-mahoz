@@ -177,6 +177,7 @@ fun Bubble(m: Mobile, window: Window, task: JSONObject, row: JSONObject, wide: B
                         .tap(tag = "bubble:$id", hold = tools, run = tools).padding(horizontal = s(3), vertical = s(2)),
                 ) { Prose(m, row.rows("prose"), wide = false) }
                 for (card in row.rows("cards")) TaskCard(window, card)
+                row.optJSONObject("agent")?.let { Continue(m, window, it, Big.S) }
             }
         }
         if (mine) face()

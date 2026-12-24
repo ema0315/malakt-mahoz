@@ -136,8 +136,8 @@ private fun SentFile(m: Mobile, talk: Talk, at: Int?, one: JSONObject, size: Dp 
 }
 
 @Composable
-private fun Continue(m: Mobile, window: Window, row: JSONObject) {
-    if (m.mirrored && m.writes) Btn("${row.text("name")} で続ける", "terminal", tag = "continue-run") {
+fun Continue(m: Mobile, window: Window, row: JSONObject, size: Big = Big.M) {
+    if (m.mirrored && m.writes) Btn("${row.text("name")} で続ける", "terminal", size = size, tag = "continue-run") {
         m.run {
             val made = m.send(native("continue_run", "run" to row.obj("run")))
             window.terminal.show(m, made.text("pc"), made.getLong("terminal"), row.text("name"))

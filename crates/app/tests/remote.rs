@@ -1886,6 +1886,40 @@ fn what_the_ai_did_to_a_task_is_shown_and_undone_from_the_phone(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+fn the_phone_asks_the_pc_to_read_the_times_of_a_pull_request_again(cx: &mut TestAppContext) {
+    use malakt_core::{timing, TaskDraft};
+    let _one = alone();
+    let (_dir, _, _) = start_with_bot(cx);
+    turn_on(cx);
+    let phone = Synced::joined(cx);
+    let id = cx.update(|cx| {
+        malakt_mahoz::pr_times::set_reader(
+            Arc::new(|_: &str| {
+                Ok(malakt_ai::github::PrTimes {
+                    opened: 1_000,
+                    reviewed: None,
+                    merged: Some(5_000),
+                })
+            }),
+            cx,
+        );
+        db::shared(cx).update(cx, |db, _| {
+            let mut draft = TaskDraft::titled("k7m2xq");
+            draft.urls = vec!["https://github.com/q7xk2m/t4hz9w/pull/7".into()];
+            draft.time_basis = Some(timing::Basis::new(
+                timing::StartBasis::PrOpened,
+                timing::EndBasis::PrMerged,
+            ));
+            db.store.create_task(None, &draft).unwrap().id
+        })
+    });
+    let ask = json!({"op": "native", "action": "job", "command": "pr", "values": {"id": id}});
+    assert_eq!(phone.ask(cx, ask).unwrap()["changed"], true);
+    let times = cx.update(|cx| db::shared(cx).read(cx).store.task(&id).unwrap().pr);
+    assert_eq!(times.unwrap().merged, Some(5_000));
+}
+
+#[gpui_kit::test]
 fn files_sent_from_the_phone_reach_the_bot_of_the_pc_and_stay_in_the_chat(cx: &mut TestAppContext) {
     let _one = alone();
     let (_dir, bot, said) = start_with_bot(cx);

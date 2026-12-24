@@ -749,6 +749,9 @@ fn call(path: &Path, far: Far, ask: Value, input: &str) -> Result<Value> {
         "native:mcp" => tell(&far, http(ask)),
         "native:caldav" => caldav(path, far, ask, input),
         "native:job" if ask["command"] == "watch" => tell(&far, json!({"do": "check"})),
+        "native:job" if ask["command"] == "pr" => {
+            tell(&far, json!({"do": "read_pr", "task": ask["values"]["id"]}))
+        }
         _ => pass(path, far, ask, input),
     }
 }

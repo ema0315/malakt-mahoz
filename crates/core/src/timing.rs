@@ -228,6 +228,21 @@ fn find_pr(text: &str) -> Option<String> {
     None
 }
 
+impl crate::Store {
+    pub fn pr_jobs(&self, now: i64, force: Option<&str>) -> crate::Result<Vec<PrJob>> {
+        if !self.uses_pr_basis()? {
+            return Ok(Vec::new());
+        }
+        Ok(pr_jobs(
+            &self.all_tasks()?,
+            &self.workspaces()?,
+            self.time_basis_standard()?,
+            now,
+            force,
+        ))
+    }
+}
+
 pub fn pr_jobs<T: std::borrow::Borrow<Task>>(
     tasks: &[T],
     workspaces: &[crate::model::Workspace],

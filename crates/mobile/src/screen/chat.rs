@@ -265,7 +265,7 @@ fn gone(what: &str, name: &str) -> String {
     format!("{what}「{name}」は削除されています")
 }
 
-fn cli_name(run: &Value) -> &str {
+pub(super) fn cli_name(run: &Value) -> &str {
     let key = run["cli"].as_str().unwrap_or_default();
     malakt_ai::cli::Cli::from_key(key).map_or(key, |cli| cli.label())
 }

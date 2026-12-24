@@ -1,8 +1,8 @@
-use malakt_core::{Role, Status, Store, TaskDraft};
+use malakt_core::{timing, NewComment, Role, Status, Store, TaskDraft};
 use serde_json::{json, Value};
 
 use super::View;
-use crate::act::Act;
+use crate::{act::Act, native};
 
 fn store() -> Store {
     let mut s = Store::open_in_memory().unwrap();
@@ -133,6 +133,128 @@ fn a_status_change_tells_what_happened_and_can_be_taken_back() {
     assert_eq!(s.task(&id).unwrap().status, Status::Completed);
     assert_eq!(act(&mut s, json!({"act":"undo"}))["undone"], true);
     assert_eq!(s.task(&id).unwrap().status, Status::NeedsAction);
+}
+
+#[test]
+fn a_list_is_turned_upside_down_from_its_sort_menu() {
+    let mut s = store();
+    for title in ["b8nq3v", "c5drx9"] {
+        s.add_task_in(None, title).unwrap();
+    }
+    let by_title = |down: bool| json!({"view":"list","sort":4,"descending":down});
+    let up = see(&mut s, by_title(false));
+    assert_eq!(texts(&up["rows"], "title"), ["b8nq3v", "c5drx9"]);
+    let filters = up["filters"].as_array().unwrap();
+    let menu = filters.iter().find(|f| f["id"] == "sort").unwrap()["menu"]
+        .as_array()
+        .unwrap();
+    let last = menu.last().unwrap();
+    assert_eq!(
+        (&last["name"], &last["set"]),
+        (&json!("降順"), &json!({"descending":true}))
+    );
+    let down = see(&mut s, by_title(true));
+    assert_eq!(texts(&down["rows"], "title"), ["c5drx9", "b8nq3v"]);
+}
+
+#[test]
+fn the_music_of_the_pomodoro_of_the_pc_is_chosen() {
+    let mut s = store();
+    act(
+        &mut s,
+        json!({"act":"put","kind":"focus","id":"","key":"work_media","value":"play"}),
+    );
+    let ask = json!({"action":"edit","kind":"focus"});
+    let form = |s: &mut Store| {
+        serde_json::from_value::<native::Action>(ask.clone())
+            .unwrap()
+            .run(s)
+            .unwrap()
+    };
+    assert_eq!(form(&mut s)["values"].get("work_media"), None);
+    let shown = native::as_desktop(|| form(&mut s));
+    assert_eq!(shown["values"]["work_media"], "play");
+}
+
+#[test]
+fn what_was_undone_is_done_again() {
+    let mut s = store();
+    let id = s.add_task_in(None, "吾輩は猫である。").unwrap().id;
+    act(&mut s, json!({"act":"priority","id":id,"value":5}));
+    act(&mut s, json!({"act":"undo"}));
+    assert_eq!(s.task(&id).unwrap().priority, 0);
+    let done = act(&mut s, json!({"act":"redo"}));
+    assert_eq!(done, json!({"redone":true,"notice":"やり直しました。"}));
+    assert_eq!(s.task(&id).unwrap().priority, 5);
+}
+
+#[test]
+fn a_comment_of_an_agent_offers_to_continue_its_run() {
+    let mut s = store();
+    let id = s.add_task_in(None, "吾輩は猫である。").unwrap().id;
+    let run = malakt_core::AgentRun {
+        cli: "claude".into(),
+        id: "q7xk2m".into(),
+        shell: String::new(),
+        dir: "/t4hz9w".into(),
+        inner: None,
+    };
+    let comment = NewComment {
+        body: "名前はまだ無い。".into(),
+        agent_run: Some(run.clone()),
+        ..Default::default()
+    };
+    s.add_comment_with(&id, None, &comment).unwrap();
+    let shown = see(&mut s, json!({"view":"task","id":id}));
+    let said = shown["timeline"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|row| row.get("agent").or_else(|| row["comment"].get("agent")))
+        .unwrap();
+    assert_eq!(said, &json!({"name":"Claude Code","run":run}));
+}
+
+#[test]
+fn a_task_timed_by_its_pull_request_can_read_the_times_again() {
+    let mut s = store();
+    let id = s.add_task_in(None, "吾輩は猫である。").unwrap().id;
+    let names = |s: &mut Store| -> Vec<String> {
+        see(s, json!({"view":"menu","of":"task_basis","id":id}))["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|row| row["name"].as_str().map(str::to_owned))
+            .collect()
+    };
+    let again = "PR の時刻を読み直す".to_owned();
+    assert!(!names(&mut s).contains(&again));
+    let basis = timing::Basis::new(timing::StartBasis::PrOpened, timing::EndBasis::PrMerged);
+    let chosen = act(
+        &mut s,
+        json!({"act":"task_basis","id":id,"value":basis.code()}),
+    );
+    assert_eq!(chosen["readPr"], json!(id));
+    assert_eq!(names(&mut s).last(), Some(&again));
+}
+
+#[test]
+fn the_terminal_folder_of_a_workspace_of_the_pc_is_set_from_its_settings() {
+    let mut s = store();
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path().to_string_lossy().into_owned();
+    let id = s.create_workspace(None, "q7xk2m").unwrap().id;
+    let show = |s: &mut Store| native::as_desktop(|| see(s, json!({"view":"space","id":id})));
+    let shown = show(&mut s);
+    assert_eq!(
+        (&shown["terminal"], &shown["folder"]),
+        (&json!(true), &json!(""))
+    );
+    act(
+        &mut s,
+        json!({"act":"save_space","before":shown["before"],"id":id,"date":"","people":[],"links":[],"due":"none","days":"","fixed":"","time":"","priority":null,"labels":"","description":"","folder":folder}),
+    );
+    assert_eq!(show(&mut s)["folder"], json!(folder));
 }
 
 #[test]

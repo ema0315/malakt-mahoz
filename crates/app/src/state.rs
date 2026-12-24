@@ -4964,7 +4964,7 @@ impl MainView {
 
     pub fn column_sorted(&self, column: Option<Column>) -> Option<bool> {
         let sort = column_sort(column);
-        (sort == self.query.sort).then_some(self.query.descending != flipped(sort))
+        (sort == self.query.sort).then_some(self.query.descending != sort.starts_from_the_largest())
     }
 
     pub fn toggle_column_menu(
@@ -4982,7 +4982,7 @@ impl MainView {
             return;
         }
         let sort = column_sort(column);
-        let flip = flipped(sort);
+        let flip = sort.starts_from_the_largest();
         let current = self.column_sorted(column);
         let columns: Vec<(Column, bool)> =
             self.columns.iter().map(|c| (c.column, c.hidden)).collect();
@@ -5042,7 +5042,7 @@ impl MainView {
 
     pub fn sort_by_column(&mut self, column: Option<Column>, cx: &mut Context<Self>) {
         let sort = column_sort(column);
-        let flip = flipped(sort);
+        let flip = sort.starts_from_the_largest();
         let descending = self.column_sorted(column) == Some(false);
         if self.column_menu.take().is_some() {
             cx.notify();
@@ -6986,13 +6986,6 @@ pub(crate) fn due_format_items(
         );
     }
     menu
-}
-
-fn flipped(sort: view::Sort) -> bool {
-    matches!(
-        sort,
-        view::Sort::Updated | view::Sort::LastComment | view::Sort::Comments
-    )
 }
 
 fn column_sort(column: Option<Column>) -> view::Sort {

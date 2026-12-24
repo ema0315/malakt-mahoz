@@ -729,6 +729,10 @@ fn form(s: &Store, kind: Kind, id: Option<&str>, details: bool) -> Result<Form> 
             f.set("long", p.long_break);
             f.set("rounds", p.rounds);
             f.set("auto", p.auto_break);
+            if on_desktop() {
+                f.set("work_media", p.work_media.as_str());
+                f.set("break_media", p.break_media.as_str());
+            }
         }
     }
     Ok(f)

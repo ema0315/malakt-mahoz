@@ -2,8 +2,13 @@ use super::agent::Place;
 use super::{alone, complete, effort, open, Result, Store, Values};
 use crate::gh;
 use crate::native::runs;
-use anyhow::{bail, ensure, Context};
-use malakt_core::{download, lock, now_ms, view};
+use anyhow::{anyhow, bail, ensure, Context};
+use malakt_ai::{link::github::parse_link, pr};
+use malakt_core::{
+    download, lock, now_ms,
+    timing::{PrJob, PrTimes},
+    view,
+};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, time::Duration};
 
@@ -275,8 +280,46 @@ fn by_the_main_bot(s: &mut Store, v: &Values, message: String) -> Result<Value> 
     alone(s, draft, v, message, &crate::web())
 }
 
+fn pr_times(
+    s: &mut Store,
+    force: Option<&str>,
+    read: impl Fn(&Store, &str) -> Result<pr::PrTimes>,
+) -> Result<Value> {
+    let mut wrong = Vec::new();
+    let mut changed = false;
+    for job in s.pr_jobs(now_ms(), force)? {
+        let (id, times) = match job {
+            PrJob::Clear { id } => (id, None),
+            PrJob::Read { id, url } => match read(s, &url) {
+                Ok(told) => (
+                    id,
+                    Some(PrTimes {
+                        url,
+                        opened: told.opened,
+                        reviewed: told.reviewed,
+                        merged: told.merged,
+                        checked: now_ms(),
+                    }),
+                ),
+                Err(why) => {
+                    wrong.push(format!("{url}: {why}"));
+                    continue;
+                }
+            },
+        };
+        lock::write_while_unlocked(s, |s| s.set_task_pr(&id, times.as_ref()))?;
+        changed = true;
+    }
+    ensure!(
+        wrong.is_empty(),
+        "GitHub の PR の時刻を読めませんでした: {}",
+        wrong.join(" / ")
+    );
+    Ok(json!({ "changed": changed }))
+}
+
 pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Result<Value> {
-    if !matches!(command, "routine" | "repeat" | "watch") && !uses_agent(&v)? {
+    if !matches!(command, "routine" | "repeat" | "watch" | "pr") && !uses_agent(&v)? {
         v.remove("pcSecret");
     }
     let agent = crate::web();
@@ -334,6 +377,18 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
         "catch" => {
             v.insert("pc".into(), String::new());
             runs::caught(s, v, |s, v, said| by_the_main_bot(s, &v, said))
+        }
+        "pr" => {
+            let force = v.remove("id").filter(|id| !id.is_empty());
+            let read = |s: &Store, url: &str| {
+                let args = parse_link(url)
+                    .and_then(|link| pr::pr_times_args(&link))
+                    .context("PR のリンクとして読めません")?;
+                let told = gh::run(s, &args, "", &v)?;
+                ensure!(told.code == 0, "{}", told.output.trim());
+                pr::parse_pr_times(&told.output).map_err(|why| anyhow!(why))
+            };
+            pr_times(s, force.as_deref(), read)
         }
         "release" => {
             let repo = env!("CARGO_PKG_REPOSITORY").trim_start_matches("https://github.com/");
@@ -396,6 +451,28 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_times_of_a_pull_request_are_read_into_the_task_that_is_measured_by_them() {
+        use malakt_core::{timing::*, TaskDraft};
+        let mut s = Store::open_in_memory().unwrap();
+        let mut draft = TaskDraft::titled("k7m2xq");
+        draft.urls = vec!["https://github.com/q7xk2m/t4hz9w/pull/7".into()];
+        draft.time_basis = Some(Basis::new(StartBasis::PrOpened, EndBasis::PrMerged));
+        let id = s.create_task(None, &draft).unwrap().id;
+        let read = |_: &Store, _: &str| {
+            Ok(pr::PrTimes {
+                opened: 1_000,
+                reviewed: None,
+                merged: Some(5_000),
+            })
+        };
+        assert_eq!(pr_times(&mut s, None, read).unwrap()["changed"], true);
+        let times = s.task(&id).unwrap().pr.unwrap();
+        assert_eq!((times.opened, times.merged), (1_000, Some(5_000)));
+        assert_eq!(pr_times(&mut s, None, read).unwrap()["changed"], false);
+        assert_eq!(pr_times(&mut s, Some(&id), read).unwrap()["changed"], true);
+    }
+
     #[test]
     fn daily_check_in_requires_consent_and_limits_data_to_due_titles_once_a_day() {
         use malakt_core::{bots::BotPatch, TaskDraft};

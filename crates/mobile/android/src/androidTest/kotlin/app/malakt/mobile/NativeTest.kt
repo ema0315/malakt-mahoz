@@ -408,6 +408,38 @@ open class NativeTest {
         until { !shown("tracked-undo") }
     }
 
+    @Test fun aListIsTurnedUpsideDownAndPickedWhole() {
+        write("b8nq3v")
+        write("c5drx9")
+        on {
+            window.go(Place("list", "all"))
+            window.ask("all", json("sort" to 4))
+        }
+        fun titles() = ask(screen("list", "scope" to "all").merged(m.window.query("all"))).rows("rows").map { it.text("title") }.filter { it in setOf("b8nq3v", "c5drx9") }
+        assertEquals(listOf("b8nq3v", "c5drx9"), titles())
+        if (ui.onAllNodesWithTag("filter:sort", true).fetchSemanticsNodes().isEmpty()) tap("filters")
+        tap("filter:sort")
+        capture("sort-menu")
+        tap("menu:降順")
+        until { titles() == listOf("c5drx9", "b8nq3v") }
+        on { window.picked.add(ask(screen("list", "scope" to "all")).strings("visible").first()) }
+        tap("pick-all")
+        capture("pick-all")
+        assertEquals(ask(screen("list", "scope" to "all")).strings("visible").toSet(), m.window.picked.toSet())
+    }
+
+    @Test fun whatWasUndoneIsDoneAgainFromTheMenu() {
+        val task = write(CAT)
+        fun title() = ask(screen("task", "id" to task)).text("title")
+        change("title", "id" to task, "text" to NAMELESS)
+        on { undo() }
+        until { title() == CAT }
+        on { headerMenu(androidx.compose.ui.geometry.Rect.Zero) }
+        capture("redo-menu")
+        tap("menu:やり直す")
+        until { title() == NAMELESS }
+    }
+
     @Test fun pluginsAndCommandsRunAndTicketsFinishTasks() {
         val task = write(CAT)
         on { settings("Plugins") }

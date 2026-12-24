@@ -63,6 +63,13 @@ impl Sort {
         Sort::Manual,
     ];
 
+    pub fn starts_from_the_largest(self) -> bool {
+        matches!(
+            self,
+            Sort::Updated | Sort::Created | Sort::LastComment | Sort::Comments
+        )
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Sort::Due => "期限が近い順",

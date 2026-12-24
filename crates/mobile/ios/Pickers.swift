@@ -791,6 +791,7 @@ private struct SpaceForm: View {
     @State private var priority: String
     @State private var labels: String
     @State private var text: String
+    @State private var folder: String
     @Environment(\.look) private var look
 
     init(_ m: Mobile, _ layer: DialogLayer, _ id: String, _ shown: Record) {
@@ -809,6 +810,7 @@ private struct SpaceForm: View {
         _priority = State(initialValue: shown.text("priority"))
         _labels = State(initialValue: shown.text("labels"))
         _text = State(initialValue: shown.text("description"))
+        _folder = State(initialValue: shown.text("folder"))
     }
 
     var body: some View {
@@ -876,6 +878,9 @@ private struct SpaceForm: View {
         Part("所要時間の基準") {
             Select(shown.text("basis"), tag: "space-basis", icon: "timer", small: true) { m.menuOf($0, "workspace_basis", ["id": id]) }
         }
+        if shown.flag("terminal") {
+            Part("ターミナルのフォルダー") { Entry(folder, hint: "~/work/project", tip: "ターミナルのフォルダー", tag: "space-folder") { folder = $0 } }
+        }
         if !shown.rows("links").isEmpty {
             Part("同期するワークスペース") {
                 Wrap(gap: s(1)) {
@@ -892,6 +897,7 @@ private struct SpaceForm: View {
                 m.act("save_space", [
                     "id": id, "date": date, "people": people, "links": links, "due": kind, "days": days, "fixed": fixed, "time": time,
                     "priority": Int(priority), "labels": labels, "description": text, "before": shown.obj("before"),
+                    "folder": folder == shown.text("folder") ? nil : folder,
                 ]) { _ in m.layers.close(layer) }
             }
         }

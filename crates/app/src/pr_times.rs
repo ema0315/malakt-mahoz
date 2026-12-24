@@ -70,6 +70,10 @@ pub fn read_now(task: Option<Id>, cx: &mut App) {
     run(task, cx);
 }
 
+pub(crate) fn running(cx: &mut App) -> bool {
+    cx.default_global::<PrSync>().running
+}
+
 fn run(force: Option<Id>, cx: &mut App) {
     let now = now_ms();
     let read = {
@@ -80,24 +84,7 @@ fn run(force: Option<Id>, cx: &mut App) {
         sync.read.clone()
     };
     let db = crate::db::shared(cx);
-    let jobs = {
-        let store = &db.read(cx).store;
-        (|| -> malakt_core::Result<Vec<PrJob>> {
-            if !store.uses_pr_basis()? {
-                return Ok(Vec::new());
-            }
-            let tasks = store.all_tasks()?;
-            let workspaces = store.workspaces()?;
-            let standard = store.time_basis_standard()?;
-            Ok(timing::pr_jobs(
-                &tasks,
-                &workspaces,
-                standard,
-                now,
-                force.as_deref(),
-            ))
-        })()
-    };
+    let jobs = db.read(cx).store.pr_jobs(now, force.as_deref());
     let jobs = match jobs {
         Ok(jobs) => jobs,
         Err(e) => {

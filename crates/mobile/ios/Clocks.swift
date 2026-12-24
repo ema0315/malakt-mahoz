@@ -1060,6 +1060,11 @@ private struct FocusSettings: View {
                     line("休憩を自動で始める") {
                         Toggle(values.flag("auto"), tip: "休憩を自動で始める", tag: "auto_break") { put("auto", "auto_break", $0) }
                     }
+                    if values.has("work_media") {
+                        Rule()
+                        music("作業を始めたときの音楽", "work_media")
+                        music("休憩を始めたときの音楽", "break_media")
+                    }
                 }
             }
             .padding(s(3))
@@ -1075,6 +1080,18 @@ private struct FocusSettings: View {
             control()
         }
         .frame(minHeight: u(28))
+    }
+
+    private func music(_ label: String, _ key: String) -> some View {
+        VStack(alignment: .leading, spacing: s(1)) {
+            Txt(label)
+            Wrap(gap: s(1)) {
+                ForEach([("none", "なし"), ("play", "再生"), ("pause", "一時停止")], id: \.0) { value, name in
+                    Chip(name, values.text(key) == value) { put(key, key, value) }
+                }
+            }
+        }
+        .wide()
     }
 
     private func minutes(_ label: String, _ key: String, _ name: String) -> some View { line(label) { stepper(key, name, "分", 180) } }

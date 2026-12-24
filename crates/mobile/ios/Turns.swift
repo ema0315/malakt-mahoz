@@ -214,13 +214,14 @@ private struct SentFile: View {
     }
 }
 
-private struct Continue: View {
+struct Continue: View {
     @ObservedObject var m: Mobile
     let row: Record
+    var size = Big.m
 
     var body: some View {
         if m.mirrored && m.writes {
-            Btn("\(row.text("name")) で続ける", "terminal", tag: "continue-run") {
+            Btn("\(row.text("name")) で続ける", "terminal", size: size, tag: "continue-run") {
                 m.run { [m] in
                     let made = try await m.send(native("continue_run", ["run": row.obj("run")]))
                     m.window.terminal.show(m, made.text("pc"), made.int("terminal"), row.text("name"))

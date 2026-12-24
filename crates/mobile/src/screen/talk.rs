@@ -114,7 +114,11 @@ fn bubble(ctx: &Ctx<'_>, c: &Comment, grouped: bool) -> Value {
         "time":view::format_relative(c.created_at, malakt_core::now_ms()),
         "edited":c.updated_at != c.created_at,"pinned":c.pinned,
         "report":c.is_completion_report(),"body":c.body,
-        "prose":prose::blocks(ctx, &tasklink::strip(&c.body)),"cards":cards
+        "prose":prose::blocks(ctx, &tasklink::strip(&c.body)),"cards":cards,
+        "agent":c.agent_run.as_ref().map(|run| {
+            let run = json!(run);
+            json!({"name":super::chat::cli_name(&run),"run":run})
+        })
     })
 }
 
