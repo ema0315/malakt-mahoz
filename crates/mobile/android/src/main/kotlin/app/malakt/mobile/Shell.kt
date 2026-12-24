@@ -231,46 +231,32 @@ private val Place.preview get() = when (kind) {
 
 @Composable
 private fun PanePicker(items: List<Choice>, open: (Choice, Boolean) -> Unit) {
+    val layers = LocalLayers.current
     var query by remember { mutableStateOf("") }
-    var selection by remember { mutableStateOf<Choice?>(null) }
     val rows = items.filter { (it.label + it.kind).contains(query.trim(), true) }
-    val current = selection?.takeIf { it in rows } ?: rows.firstOrNull()
-    @Composable fun Mark(item: Choice, size: Dp) {
-        if (item.face != null) Face(item.face, size)
-        else Icon(item.icon, size = size, tint = item.tint ?: C.foreground)
-    }
     Column(Modifier.fillMaxSize().padding(horizontal = s(4)), Arrangement.spacedBy(s(2))) {
-        val scroll = rememberScrollState()
-        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(scroll), Arrangement.spacedBy(s(1))) {
+        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()), Arrangement.spacedBy(s(1))) {
             if (rows.isEmpty()) Quiet("一致する候補がありません")
-            for (item in rows) {
-                val on = item == current
+            for (item in rows) key(item) {
+                var bounds by remember { mutableStateOf(Rect.Zero) }
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { selected = on }
-                        .press("menu:" + item.label, base = if (on) C.accent else Color.Transparent, active = C.pressed, corner = Round.md) { selection = item }
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).keep { bounds = it }
+                        .press("menu:" + item.label, active = C.pressed, corner = Round.md, hold = {
+                            layers.menu(bounds, listOf(
+                                Choice("新しいウィンドウで開く", "app-window") { open(item, false) },
+                                Choice("今のウィンドウで開く", "replace") { open(item, true) },
+                            ), Corner.Free)
+                        }) { open(item, false) }
                         .padding(horizontal = s(2)),
                     Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
                 ) {
-                    Mark(item, rem(1.1f))
+                    if (item.face != null) Face(item.face, rem(1.1f))
+                    else Icon(item.icon, size = rem(1.1f), tint = item.tint ?: C.foreground)
                     Txt(item.label, Modifier.weight(1f), lines = 1)
-                    if (on) Icon("check", size = rem(1), tint = C.primary)
                 }
             }
         }
-        if (current != null) {
-            Row(Modifier.fillMaxWidth().panel(C.secondary, C.border, Round.lg).padding(s(2)), Arrangement.spacedBy(s(2)), Alignment.CenterVertically) {
-                Mark(current, rem(1.6f))
-                Column(Modifier.weight(1f)) {
-                    Txt(current.label, Modifier.testTag("pane-preview"), bold = true, lines = 1)
-                    Quiet(current.kind, lines = 2)
-                }
-            }
-        }
-        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(2)), Alignment.CenterVertically) {
-            Entry(query, { query = it }, Modifier.weight(1f), "カラムを検索", tag = "pane-search", icon = "search", clear = true)
-            Btn(icon = "replace", tip = "今のウィンドウで開く", tag = "pane-here", enabled = current != null) { current?.let { open(it, true) } }
-            Btn("開く", fill = Fill.Primary, tag = "pane-open", enabled = current != null) { current?.let { open(it, false) } }
-        }
+        Entry(query, { query = it }, Modifier.fillMaxWidth(), "カラムを検索", tag = "pane-search", icon = "search", clear = true)
     }
 }
 

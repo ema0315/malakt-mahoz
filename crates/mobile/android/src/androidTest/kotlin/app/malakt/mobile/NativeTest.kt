@@ -270,15 +270,13 @@ open class NativeTest {
             shortcut(keyText("新しいタブ"))
         }
         type("pane-search", "タイマー")
-        tap("menu:タイマー")
-        ui.onNodeWithTag("pane-preview").assertTextContains("タイマー")
-        assertEquals(1, m.windows.size)
+        ui.onNodeWithTag("menu:ホーム").assertDoesNotExist()
         tap("dialog-close")
+        assertEquals(1, m.windows.size)
         assertEquals("tasks", m.window.terminal.console.input.text)
         on { pickPane() }
+        capture("pane-picker")
         tap("menu:タイマー")
-        capture("pane-preview")
-        tap("pane-open")
         until { m.windows.size == 2 && m.window.place.kind == "timer" }
         ui.onNodeWithTag("tab:0").performTouchInput { longClick() }
         tap("menu:名前を変更")
@@ -716,12 +714,18 @@ open class NativeTest {
     @Test fun aPaneOpensInTheWindowInUse() {
         on { pickPane() }
         type("pane-search", "ブラウザ")
-        tap("pane-here")
-        assertEquals("browser", m.window.place.kind)
+        ui.onNodeWithTag("menu:ブラウザ").performTouchInput { longClick() }
+        capture("pane-menu")
+        tap("menu:今のウィンドウで開く")
+        assertEquals(listOf("browser"), m.windows.map { it.place.kind })
         on { pickPane() }
         type("pane-search", "会話の一覧")
-        tap("pane-open")
+        tap("menu:会話の一覧")
         assertEquals(listOf("browser", "chats"), m.windows.map { it.place.kind })
+        on { pickPane() }
+        ui.onNodeWithTag("menu:会話の一覧").performTouchInput { longClick() }
+        tap("menu:新しいウィンドウで開く")
+        assertEquals(listOf("browser", "chats", "chats"), m.windows.map { it.place.kind })
         await("chats")
         capture("chats-pane")
     }
@@ -891,7 +895,6 @@ open class NativeTest {
         ui.onNodeWithTag("window-close:0").assertDoesNotExist()
         tap("window-new")
         tap("menu:タイマー")
-        tap("pane-open")
         until { m.windows.size == 2 && m.window.place.kind == "timer" }
     }
 

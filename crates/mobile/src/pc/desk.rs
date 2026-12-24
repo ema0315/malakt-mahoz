@@ -14,6 +14,7 @@ pub(crate) struct Front {
     pub hold: AtomicBool,
     pub ran: Mutex<Vec<Value>>,
     pub says: Mutex<Option<String>>,
+    pub fails: Mutex<Option<String>>,
     pub stops: Mutex<Vec<Value>>,
     pub views: Arc<Mutex<Vec<Value>>>,
 }
@@ -58,6 +59,10 @@ impl Desk for Front {
                 if self.hold.load(Ordering::SeqCst) {
                     line.say(&json!({"event": "agent", "call": ask["call"], "text": "吾輩は"}));
                     return;
+                }
+                if let Some(why) = self.fails.lock().unwrap().clone() {
+                    line.say(&json!({"event": "agent", "call": ask["call"], "text": "吾輩は"}));
+                    return line.answer(&ask, Err(why));
                 }
                 let model = json!({"id": "y9fz3wqd", "name": "Y9fz", "efforts": ["ultra"]});
                 match ask["prompt"].is_null() {

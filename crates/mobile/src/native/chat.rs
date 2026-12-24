@@ -868,19 +868,29 @@ fn respond(
     if let (Some(pc), Some(id), Some(due)) = (&mut pc, routine, original["due"].as_str()) {
         pc.routine = Some((id.to_owned(), due.to_owned()));
     }
-    let (reply, mut change) = if using_tools || pc.is_some() {
-        let answered = with_tools(s, &mut payload, &v, &mut pc, |p| send(&v, p));
-        match answered {
-            Err(why) if pc.as_ref().is_some_and(|pc| !pc.items.is_empty()) => {
+    let answered = if using_tools || pc.is_some() {
+        with_tools(s, &mut payload, &v, &mut pc, |p| send(&v, p))
+    } else {
+        send(&v, &payload).map(|reply| (reply, Value::Null))
+    };
+    let mut fault = None;
+    let (reply, mut change) = match answered {
+        Ok(answered) => answered,
+        Err(why) => {
+            let ran = pc.as_ref().is_some_and(|pc| !pc.items.is_empty());
+            let written = work::written(&turn);
+            let kept = turn.going() && !written.is_empty() && (ran || routine.is_none());
+            ensure!(kept || ran, why);
+            if kept {
+                fault = Some(malakt_ai::brief(&why.to_string()).to_owned());
+                (written, Value::Null)
+            } else {
                 (why.to_string(), Value::Null)
             }
-            answered => answered?,
         }
-    } else {
-        (send(&v, &payload)?, Value::Null)
     };
     let used = pc.take().map(|mut pc| std::mem::take(&mut pc.items));
-    let (reply, patch) = if style {
+    let (reply, patch) = if style && fault.is_none() {
         styled_reply(reply)
     } else {
         (reply, None)
@@ -892,6 +902,7 @@ fn respond(
     }
     items.extend(used.into_iter().flatten());
     items.push(json!({"k":"assistant","t":reply,"at":end,"model":payload["model"],"elapsed":(end-start).max(0)}));
+    items.extend(fault.map(|why| json!({"k":"error","t":why})));
     let title = items[0]["said"]
         .as_str()
         .or(items[0]["t"].as_str())
@@ -2212,12 +2223,6 @@ mod tests {
                 event(json!({"type":"response.failed","response":{"error":{"code":"subscription_sharing_usage_unavailable"}}})),
                 "ChatGPT のプランが一時的に使えません",
             ),
-            (
-                "200 OK",
-                "text/event-stream",
-                event(json!({"type":"response.output_text.delta","delta":"名前は"})),
-                "返事が途中で切れました",
-            ),
         ] {
             let (_, agent, received) = https_reply(true, status, kind, vec![body], None);
             let plan = [("endpoint", crate::account::RESPONSES_URL)];
@@ -2226,6 +2231,20 @@ mod tests {
             assert!(error.starts_with(said), "{error}");
             assert!(!error.contains("API") && !error.contains('\n'), "{error}");
         }
+    }
+
+    #[test]
+    fn an_answer_cut_off_midway_stays_in_the_chat_with_the_reason() {
+        let body = event(json!({"type":"response.output_text.delta","delta":"名前は"}));
+        let (_, agent, received) =
+            https_reply(true, "200 OK", "text/event-stream", vec![body], None);
+        let chat = asked(&agent, &[("endpoint", crate::account::RESPONSES_URL)]);
+        received.join().unwrap();
+        assert_eq!(words(&chat)[..2], ["吾輩は猫である。", "名前は"]);
+        let last = &chat["history"][2];
+        assert_eq!(last["k"], "error");
+        let why = last["t"].as_str().unwrap();
+        assert!(why.starts_with("返事が途中で切れました") && !why.contains('\n'));
     }
 
     #[test]
