@@ -773,6 +773,18 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             view.__find(second, with: WKFindConfiguration()) { next.resume(returning: $0.matchFound) }
         }
         check(found, "text of the preview")
+        guard let shown = page() else { throw Failure("artifact page") }
+        _ = try await shown.evaluateJavaScript("window.kept = 'k92cvb'; 0")
+        for tone in ["dark", "light"] {
+            _ = try await act("theme", ["value": tone])
+            try await m.load()
+            var worn = false
+            for _ in 0..<50 where !worn {
+                worn = try await shown.evaluateJavaScript("matchMedia('(prefers-color-scheme: \(tone))').matches && window.kept === 'k92cvb'") as? Bool ?? false
+                if !worn { try await Task.sleep(nanoseconds: 100_000_000) }
+            }
+            check(worn && page() === shown, "\(tone) artifact without reading it again")
+        }
     }
 
     private func terminal() async throws {
@@ -1774,6 +1786,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("dark glass on the open page") { colour(glassy).reduce(0, +) < 180 }
         say("Dark glass \(colour(glassy))")
         check(window.rootViewController?.preferredStatusBarStyle == .lightContent, "light clock on the dark page")
+        check(m.window.browser.web.traitCollection.userInterfaceStyle == deviceStyle, "web page in the tone of the device")
         m.window.go(Place())
         await capture("home-dark")
         m.window.go(Place("list", space))

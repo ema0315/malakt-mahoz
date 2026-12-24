@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 #[cfg(any(windows, target_os = "macos"))]
 use std::sync::Arc;
 
@@ -11,6 +11,7 @@ use wry::{dpi, NewWindowResponse, PageLoadEvent, Rect, WebContext, WebView, WebV
 
 use crate::browser::{Engine, Event, PdfDone, Route, Setup, Shot, WindowHint, Zoom};
 use crate::downloads::Note;
+use crate::page_tone::Tone;
 
 thread_local! {
     static CONTEXT: RefCell<Option<WebContext>> = const { RefCell::new(None) };
@@ -416,9 +417,116 @@ struct Wry {
     parent: Rc<std::cell::Cell<Parent>>,
     bounds: std::cell::Cell<Bounds<Pixels>>,
     corners: std::cell::Cell<Corners<Pixels>>,
+    at: RefCell<String>,
+    tone: std::cell::Cell<Option<Tone>>,
+}
+
+thread_local! {
+    static VIEWS: RefCell<Vec<Weak<Wry>>> = const { RefCell::new(Vec::new()) };
+}
+
+pub(crate) fn wear_chosen() {
+    let views: Vec<Rc<Wry>> = VIEWS.with_borrow_mut(|views| {
+        views.retain(|view| view.strong_count() > 0);
+        views.iter().filter_map(Weak::upgrade).collect()
+    });
+    for view in views {
+        view.wear_or_report();
+    }
+}
+
+pub(crate) fn wear_device() {
+    #[cfg(target_os = "linux")]
+    linux::follow_device();
+}
+
+#[cfg(windows)]
+fn put_tone(view: &WebView, tone: Option<Tone>) -> Result<(), String> {
+    use windows::core::{w, HSTRING};
+    use wry::WebViewExtWindows;
+
+    let features = HSTRING::from(crate::page_tone::emulated(tone));
+    unsafe {
+        view.webview()
+            .CallDevToolsProtocolMethod(w!("Emulation.setEmulatedMedia"), &features, None)
+    }
+    .map_err(|e| e.message())
+}
+
+#[cfg(target_os = "macos")]
+fn put_tone(view: &WebView, tone: Option<Tone>) -> Result<(), String> {
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+    use objc2_foundation::NSString;
+    use wry::WebViewExtMacOS;
+
+    let web = view.webview();
+    let look: *mut AnyObject = match tone {
+        None => std::ptr::null_mut(),
+        Some(tone) => {
+            let name = NSString::from_str(match tone {
+                Tone::Light => "NSAppearanceNameAqua",
+                Tone::Dark => "NSAppearanceNameDarkAqua",
+            });
+            unsafe { msg_send![class!(NSAppearance), appearanceNamed: &*name] }
+        }
+    };
+    let _: () = unsafe { msg_send![&*web, setAppearance: look] };
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn put_tone(view: &WebView, tone: Option<Tone>) -> Result<(), String> {
+    use webkit2gtk::{
+        UserContentInjectedFrames, UserContentManagerExt, UserScript, UserScriptInjectionTime,
+        WebViewExt,
+    };
+    use wry::WebViewExtUnix;
+
+    let change = crate::page_tone::change(tone);
+    let Some(manager) = view.webview().user_content_manager() else {
+        return Err("ページのスクリプトを置けません".to_owned());
+    };
+    manager.add_script(&UserScript::new(
+        &change,
+        UserContentInjectedFrames::AllFrames,
+        UserScriptInjectionTime::Start,
+        &[],
+        &[],
+    ));
+    view.evaluate_script(&change).map_err(text)
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+fn put_tone(_view: &WebView, _tone: Option<Tone>) -> Result<(), String> {
+    Ok(())
+}
+
+fn tone_at(url: &str) -> Option<Tone> {
+    if cfg!(target_os = "linux") {
+        crate::page_tone::chosen()
+    } else {
+        crate::page_tone::of_page(url)
+    }
 }
 
 impl Wry {
+    fn wear(&self) -> Result<(), String> {
+        let tone = tone_at(&self.at.borrow());
+        if self.tone.get() == tone {
+            return Ok(());
+        }
+        put_tone(&self.view, tone)?;
+        self.tone.set(tone);
+        Ok(())
+    }
+
+    fn wear_or_report(&self) {
+        if let Err(error) = self.wear() {
+            eprintln!("ページの明暗を切り替えられませんでした: {error}");
+        }
+    }
+
     fn shape(&self) -> Result<(), String> {
         let bounds = self.bounds.get();
         let size = (
@@ -1999,6 +2107,7 @@ fn open_view(
         let context =
             context.get_or_insert_with(|| WebContext::new(Some(crate::browser::profile_dir())));
         let artifact_host: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+        let made: Rc<RefCell<Weak<Wry>>> = Rc::default();
         let served = context.is_custom_protocol_registered(crate::artifact::SCHEME);
         let attachments_served =
             context.is_custom_protocol_registered(crate::attachment_page::SCHEME);
@@ -2131,8 +2240,14 @@ fn open_view(
             })
             .with_on_page_load_handler({
                 let send = send.clone();
+                let made = made.clone();
                 move |event, url| {
                     let url = crate::artifact::canonical(&url).into_owned();
+                    let view = made.borrow().upgrade();
+                    if let Some(view) = view {
+                        view.at.replace(url.clone());
+                        view.wear_or_report();
+                    }
                     *artifact_host.borrow_mut() = crate::artifact::host(&url);
                     send(Event::Load {
                         done: matches!(event, PageLoadEvent::Finished),
@@ -2164,6 +2279,11 @@ fn open_view(
                 let send = send.clone();
                 move |title| send(Event::Title(title))
             });
+        #[cfg(target_os = "linux")]
+        let builder = builder.with_initialization_script_for_main_only(
+            crate::page_tone::script(crate::page_tone::chosen()),
+            false,
+        );
         #[cfg(windows)]
         let builder = {
             use wry::WebViewBuilderExtWindows;
@@ -2183,12 +2303,22 @@ fn open_view(
         customize_menu(&view, send.clone())?;
         watch_close(&view, send.clone())?;
         watch_downloads(&view, send)?;
-        Ok(Rc::new(Wry {
+        let view = Rc::new(Wry {
             view,
             parent: here,
             bounds: std::cell::Cell::new(bounds),
             corners: std::cell::Cell::new(Corners::default()),
-        }))
+            at: RefCell::new(url.unwrap_or_default().to_owned()),
+            tone: std::cell::Cell::new(if cfg!(target_os = "linux") {
+                crate::page_tone::chosen()
+            } else {
+                None
+            }),
+        });
+        view.wear_or_report();
+        *made.borrow_mut() = Rc::downgrade(&view);
+        VIEWS.with_borrow_mut(|views| views.push(Rc::downgrade(&view)));
+        Ok(view)
     })
 }
 
@@ -2204,11 +2334,25 @@ pub fn settle() {
 
 #[cfg(target_os = "linux")]
 mod linux {
+    pub fn follow_device() {
+        use gtk::prelude::GtkSettingsExt;
+        if !gtk::is_initialized_main_thread() {
+            return;
+        }
+        if let (Some(settings), Some(dark)) =
+            (gtk::Settings::default(), crate::page_tone::device_dark())
+        {
+            settings.set_gtk_application_prefer_dark_theme(dark);
+        }
+    }
+
     pub fn init() -> Result<(), String> {
         if gtk::is_initialized_main_thread() {
             return Ok(());
         }
-        gtk::init().map_err(|e| format!("GTK を準備できませんでした: {e}"))
+        gtk::init().map_err(|e| format!("GTK を準備できませんでした: {e}"))?;
+        follow_device();
+        Ok(())
     }
 
     pub fn pump() {

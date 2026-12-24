@@ -73,6 +73,7 @@ pub mod motion;
 pub mod now_playing;
 pub mod on_top;
 pub mod outside_links;
+pub mod page_tone;
 pub mod pane_pick;
 pub mod panes;
 pub mod part;

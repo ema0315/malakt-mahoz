@@ -9,6 +9,7 @@ use gpui_kit::{
 };
 use malakt_core::view::Tab;
 use malakt_core::{lock, DueRule, Role, Roles, Scope, Status, Store, TaskFilter};
+use malakt_mahoz::page_tone::{self, Tone};
 use malakt_mahoz::passkey::{Failure, Passkey};
 use malakt_mahoz::{db, CommentMode, MainView, Modal, Nav};
 
@@ -4196,12 +4197,24 @@ fn font_and_colors_are_chosen_in_settings(cx: &mut TestAppContext) {
         theme::set(theme::Choice::Light, window, cx).unwrap()
     });
     let light = cx.update(|cx| (cx.theme().primary, cx.theme().background));
+    let page = "artifact://a01q7xk2mvp/";
+    assert_eq!(page_tone::of_page(page), Some(Tone::Light));
+    assert_eq!(page_tone::of_page("https://q7xk2mvp.example/"), None);
     assert_eq!(hex(light.0), "#1d4ed8");
     assert_eq!(hex(light.1), "#fdf6e3");
     ui(cx, window, |window, cx| {
         theme::set(theme::Choice::Dark, window, cx).unwrap()
     });
     let dark = cx.update(|cx| (cx.theme().primary, cx.theme().background));
+    assert_eq!(page_tone::of_page(page), Some(Tone::Dark));
+    ui(cx, window, |window, cx| {
+        theme::set(theme::Choice::System, window, cx).unwrap()
+    });
+    assert_eq!(page_tone::of_page(page), None);
+    assert_eq!(page_tone::device_dark(), Some(false));
+    ui(cx, window, |window, cx| {
+        theme::set(theme::Choice::Dark, window, cx).unwrap()
+    });
     assert_eq!(hex(dark.1), "#002b36");
     assert_ne!(dark.0, light.0);
 
