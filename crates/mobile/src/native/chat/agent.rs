@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 
 pub(super) const PC: &str = "acp://pc";
-const NEEDS_PC: &str = "設定の「シェル」で PC を選んでください";
+pub(super) const NEEDS_PC: &str = "設定の「シェル」で PC を選んでください";
 
 #[derive(Clone)]
 pub(super) struct Place {
@@ -17,6 +17,11 @@ pub(super) struct Place {
 
 pub(super) fn is_agent(v: &Values) -> bool {
     v.get("endpoint").is_some_and(|url| url == PC)
+}
+
+pub(super) fn meter(s: &Store, v: &Values, plan: &str, email: Option<String>) -> Result<Value> {
+    let more = json!({"usage": plan, "email": email});
+    Place::find(s, v)?.ask(v, "", more, &|| true, &|_| {})
 }
 
 fn chosen(s: &Store) -> Result<Option<(Pc, String)>> {
@@ -35,6 +40,10 @@ pub(super) fn added(s: &Store) -> Result<Vec<pc::Agent>> {
 }
 
 impl Place {
+    pub fn at(&self) -> String {
+        format!("{}/{}", self.pc.id, self.shell)
+    }
+
     pub fn find(s: &Store, v: &Values) -> Result<Self> {
         let (pc, shell) = chosen(s)?.context(NEEDS_PC)?;
         let secret = v.get("pcSecret").cloned().unwrap_or_default();

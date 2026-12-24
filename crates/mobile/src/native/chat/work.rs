@@ -565,6 +565,18 @@ pub(crate) fn choice(s: &Store) -> Result<Shell> {
     })
 }
 
+pub(super) fn shell_name(s: &Store) -> Result<Option<String>> {
+    let on = choice(s)?;
+    let pcs = pc::saved(s)?;
+    Ok(pcs
+        .into_iter()
+        .find(|pc| pc.id == on.pc)
+        .map(|pc| match on.name.is_empty() {
+            true => pc.name,
+            false => format!("{} · {}", pc.name, on.name),
+        }))
+}
+
 pub(crate) fn chosen(s: &Store) -> Result<Option<Value>> {
     let pcs = pc::saved(s)?;
     if pcs.is_empty() {

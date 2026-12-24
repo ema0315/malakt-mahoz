@@ -73,6 +73,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
         if form == nil && !running { try await read() }
     }
 
+    private(set) lazy var usage = Usage(m, self)
     var seat: Seat { Seat(m: m, talk: self) }
     func served() -> Served { seat.served() }
 

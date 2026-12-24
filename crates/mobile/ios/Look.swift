@@ -154,6 +154,7 @@ struct Palette {
         case "info": return info
         case "success": return success
         case "danger": return danger
+        case "warning": return warning
         case "high": return high
         case "medium": return medium
         default: return foreground

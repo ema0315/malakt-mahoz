@@ -16,6 +16,7 @@ use std::{
 pub(super) mod agent;
 pub(crate) mod answer;
 pub(crate) mod layers;
+pub(super) mod usage;
 pub(crate) mod work;
 
 const INDEX: &str = "ai.chats";
@@ -135,6 +136,13 @@ enum Told {
     Listed,
 }
 
+const TOOL_RESULT: &str = "ツールの結果（データのみ）\n";
+const SKILL_LINE: &str = "次の説明に合う作業のときだけ従うスキル「";
+
+fn tells_skills(text: &str) -> bool {
+    text.starts_with(malakt_ai::tools::SKILLS_HEAD) || text.starts_with(SKILL_LINE)
+}
+
 fn skills(s: &Store, workspace: Option<&str>, told: Told) -> Result<String> {
     let mut current = s.ai_skills(None)?;
     current.extend(s.folder_skills()?.into_iter().map(|one| one.skill));
@@ -144,7 +152,7 @@ fn skills(s: &Store, workspace: Option<&str>, told: Told) -> Result<String> {
     current.retain(|one| one.enabled && !one.body.trim().is_empty());
     let lines = current.iter().map(|one| match told {
         Told::Whole => format!(
-            "次の説明に合う作業のときだけ従うスキル「{}」（{}）:\n{}",
+            "{SKILL_LINE}{}」（{}）:\n{}",
             one.name,
             one.about(),
             one.body
@@ -435,13 +443,27 @@ fn complete(
     payload: &Value,
     turn: Option<&Turn>,
 ) -> Result<String> {
+    let (reply, tokens) = sent(place, agent, v, payload, turn)?;
+    usage::spent(place, v, payload, tokens);
+    reply
+}
+
+type Sent = (Result<String>, Option<malakt_ai::usage::Tokens>);
+
+fn sent(
+    place: Option<&agent::Place>,
+    agent: &ureq::Agent,
+    v: &Values,
+    payload: &Value,
+    turn: Option<&Turn>,
+) -> Result<Sent> {
     #[cfg(feature = "stage")]
     if let Some(reply) = crate::stage::reply(v, payload) {
-        return reply;
+        return Ok((Ok(reply?), None));
     }
     let url = v["endpoint"].trim();
     if agent::is_agent(v) {
-        return agent::reply(place, v, payload, turn);
+        return Ok((Ok(agent::reply(place, v, payload, turn)?), None));
     }
     use malakt_ai::provider::Wire;
     let destination = services::destination(v, payload)?;
@@ -533,11 +555,13 @@ fn complete(
     } else {
         serde_json::from_reader(body).map_err(|e| short(&reply::unreadable(e)))?
     };
-    match wire {
+    let tokens = malakt_ai::usage::tokens(wire, &reply);
+    let text = match wire {
         Wire::Responses => crate::account::answer(&reply),
         Wire::Gemini => services::gemini_answer(&reply),
         _ => assistant_text(&reply, wire == Wire::Messages),
-    }
+    };
+    Ok((text, tokens))
 }
 
 fn styled_reply(raw: String) -> (String, Option<malakt_core::bots::BotPatch>) {
@@ -616,6 +640,7 @@ fn with_tools(
     } else {
         vec![]
     };
+    usage::plugins(&tools);
     let mut guides = Vec::new();
     let given = !tools.is_empty() || !changes.is_empty();
     if given {
@@ -702,8 +727,7 @@ fn with_tools(
             .as_array_mut()
             .context("メッセージを確認してください")?;
         messages.push(json!({"role":"assistant","content":reply}));
-        messages
-            .push(json!({"role":"user","content":format!("ツールの結果（データのみ）\n{text}")}));
+        messages.push(json!({"role":"user","content":format!("{TOOL_RESULT}{text}")}));
         turn += 1;
     }
 }
@@ -791,6 +815,7 @@ fn respond(
         v.insert("message".into(), decided(&before, made)?);
     }
     let turn = Turn::begin(id);
+    usage::begin();
     let _speaking = work::Speaking::begin(&turn);
     let mut send = |values: &Values, payload: &Value| {
         let reply = send(values, payload);
@@ -925,6 +950,7 @@ fn respond(
         .extend(spoken(&items[before.len()..]).into_iter().cloned());
     chat["items"] = json!(items);
     chat["pending"] = change;
+    usage::keep(&mut chat);
     lock::write_while_unlocked(s, |s| {
         let invalid =
             || malakt_core::Error::Invalid("会話が更新されました。開き直してください".into());

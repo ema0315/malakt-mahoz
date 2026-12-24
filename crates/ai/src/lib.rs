@@ -10,6 +10,7 @@ pub mod api;
 pub mod chatgpt;
 #[cfg(feature = "desktop")]
 pub mod compact;
+pub mod context;
 #[cfg(feature = "desktop")]
 pub mod cursor;
 
@@ -21,6 +22,7 @@ pub mod forge;
 pub mod forge_watch;
 #[cfg(feature = "desktop")]
 pub mod fresh;
+pub mod gauge;
 #[cfg(feature = "desktop")]
 pub mod github;
 #[cfg(feature = "desktop")]
@@ -47,7 +49,6 @@ pub mod stage;
 #[cfg(feature = "desktop")]
 pub mod toolbox;
 pub mod tools;
-#[cfg(feature = "desktop")]
 pub mod usage;
 #[cfg(feature = "desktop")]
 pub mod watch;

@@ -1851,6 +1851,91 @@ fn the_phone_shows_and_chooses_the_model_of_a_bot_of_the_pc(cx: &mut TestAppCont
     assert_eq!(shown["model"], other);
 }
 
+fn usage(bot: &str, chat: &str, how: &str) -> Value {
+    json!({"op": "native", "action": "usage", "bot": bot, "chat": chat, "how": how, "values": {}})
+}
+
+#[gpui_kit::test]
+fn the_phone_shows_the_context_and_the_bill_of_a_chat_of_the_pc(cx: &mut TestAppContext) {
+    let _one = alone();
+    let answers = |_: &Value, _: &dyn Fn(&str)| {
+        let mut said = ended("名前はまだ無い");
+        said["usage"] = json!({"input_tokens": 30_000, "output_tokens": 10_000});
+        said
+    };
+    let (dir, bot) = start_answering(cx, Arc::new(answers));
+    turn_on(cx);
+    let phone = Synced::joined(cx);
+    let told = phone.ask(cx, usage(&bot, "", "see")).unwrap();
+    assert_eq!(told["usage"]["head"]["sub"], "API 料金", "{told}");
+    assert_eq!(told["usage"]["face"]["text"], "$0.00");
+    assert_eq!(told["usage"]["context"], Value::Null);
+    let chat = malakt_core::new_id();
+    let ask = json!({"op": "native", "action": "ask",
+        "original": {"id": chat, "bot": bot}, "values": {"message": "吾輩は猫である"}});
+    phone.ask(cx, ask).unwrap();
+    let told = phone.ask(cx, usage(&bot, &chat, "now")).unwrap();
+    let context = &told["usage"]["context"];
+    assert!(
+        context["text"].as_str().unwrap().starts_with("40K / "),
+        "{told}"
+    );
+    let parts = context["parts"].as_array().unwrap();
+    assert!(parts.iter().any(|part| part["label"] == "ツール定義"));
+    drop(dir);
+}
+
+#[gpui_kit::test]
+fn the_phone_shows_what_is_left_of_the_plan_of_an_agent_of_the_pc(cx: &mut TestAppContext) {
+    let _one = alone();
+    let (_dir, bot, _) = start_with_bot(cx);
+    turn_on(cx);
+    let left = Arc::new(Mutex::new(0.6));
+    let shown = left.clone();
+    cx.update(|cx| {
+        let run = move |command: &str, _: &malakt_ai::shell::Shell| {
+            assert_eq!(command, malakt_ai::usage::AGY_USAGE);
+            let bucket = json!({"window": "weekly", "remaining_fraction": *shown.lock().unwrap()});
+            let group = json!({"name": "q7xk2mvp", "buckets": [bucket]});
+            Ok(json!({ "groups": [group] }).to_string())
+        };
+        malakt_mahoz::usage::set_shell_run(Arc::new(run), cx);
+    });
+    let phone = Synced::joined(cx);
+    phone
+        .ask(cx, mind(&bot, "", json!({"service": "acp-agy"})))
+        .unwrap();
+    let see = |cx: &mut TestAppContext, how: &str| {
+        phone.ask(cx, usage(&bot, "", how)).unwrap()["usage"].take()
+    };
+    let told = see(cx, "see");
+    assert_eq!(told["face"]["text"], "残り 60%");
+    assert_eq!(told["rows"][0]["text"], "残り 60%");
+    assert_ne!(told["shell"], Value::Null);
+    *left.lock().unwrap() = 0.25;
+    assert_eq!(see(cx, "open")["face"]["text"], "残り 60%");
+    assert_eq!(see(cx, "retry")["face"]["text"], "残り 25%");
+}
+
+#[gpui_kit::test]
+fn a_phone_on_its_own_reads_the_plan_of_an_agent_from_the_pc(cx: &mut TestAppContext) {
+    let _one = alone();
+    start(cx);
+    turn_on(cx);
+    cx.update(|cx| {
+        let run = |_: &str, _: &malakt_ai::shell::Shell| {
+            let bucket = json!({"window": "weekly", "remaining_fraction": 0.6});
+            let group = json!({"name": "q7xk2mvp", "buckets": [bucket]});
+            Ok(json!({ "groups": [group] }).to_string())
+        };
+        malakt_mahoz::usage::set_shell_run(Arc::new(run), cx);
+    });
+    let bot = Bot::joined(cx);
+    let ask = json!({"do": "agent", "call": "c1", "agent": "acp-agy", "usage": "antigravity"});
+    let told = during(cx, || bot.guest.ask(ask, WAIT).unwrap());
+    assert_eq!(told["meter"]["windows"][0]["percent"], 40.);
+}
+
 #[gpui_kit::test]
 fn the_phone_shows_why_the_pc_cannot_reach_a_local_server(cx: &mut TestAppContext) {
     let _one = alone();
