@@ -348,7 +348,7 @@ private struct AutoRow: View {
         } trail: {
             state
             if row.flag("run") { run }
-            if open { Btn(icon: "trash", fill: .ghost, size: .xs, tip: "削除", tag: "\(kind)-delete:\(id)") { m.drop(kind, id, row.text("name")) } }
+            if open && !row.flag("fixed") { Btn(icon: "trash", fill: .ghost, size: .xs, tip: "削除", tag: "\(kind)-delete:\(id)") { m.drop(kind, id, row.text("name")) } }
             else { Color.clear.frame(width: rem(1.25), height: rem(1.25)) }
         } inside: {
             VStack(alignment: .leading, spacing: s(2)) {
@@ -358,13 +358,14 @@ private struct AutoRow: View {
     }
 
     @ViewBuilder private var head: some View {
-        if open {
+        if open && !row.flag("fixed") {
             Typed(row.text("name"), tip: row.text("tip"), tag: "\(kind)-name", small: false, focus: focus, all: true, must: true) { next in
                 m.act("put", ["kind": kind, "id": id, "key": "name", "value": next])
             }
             .padding(.leading, u(-8)).padding(.trailing, s(1))
         } else {
             Wrap(gap: s(2), gapY: 0) {
+                if row.flag("fixed") { Icon("folder", size: rem(0.875), tint: C.mutedText) }
                 Txt(row.text("name"), color: on ? nil : C.mutedText, lines: 1)
                 if !row.text("note").isEmpty { Quiet(row.text("note"), lines: 1) }
             }
@@ -408,6 +409,8 @@ struct AutoField: View {
     @ViewBuilder private var control: some View {
         switch row.text("look") {
         case "menu": menu
+        case "words":
+            if row.flag("quiet") { Quiet(row.text("value")).wide() } else { Txt(row.text("value")).wide() }
         case "text": Typed(row.text("value"), hint: row.text("hint"), tip: row.text("name"), tag: tag) { m.put(row, $0) }
         case "area":
             Typed(row.text("value"), hint: row.text("hint"), tip: row.text("name"), tag: tag, lines: tall ? 2 : 3, small: !tall, high: tall ? u(120) : nil) { m.put(row, $0) }

@@ -4,7 +4,7 @@ use std::io::{Cursor, Write};
 
 use malakt_core::archive::{self, FORMAT, FORMAT_VERSION};
 use malakt_core::schedule::SchedulePatch;
-use malakt_core::skills::{Apply, SkillPatch};
+use malakt_core::skills::SkillPatch;
 use malakt_core::{lock, Error, Status, Store, TaskDraft, TaskFilter};
 
 fn draft(title: &str) -> TaskDraft {
@@ -87,7 +87,6 @@ fn plan_work_and_move_to_another_device() {
         &local.id,
         &SkillPatch {
             enabled: Some(false),
-            apply: Some(Apply::Always),
             ..SkillPatch::default()
         },
     )
@@ -149,7 +148,7 @@ fn plan_work_and_move_to_another_device() {
         b.ai_skills(Some(&venue.id)).unwrap(),
         a.ai_skills(Some(&venue.id)).unwrap()
     );
-    assert_eq!(b.ai_skill(&local.id).unwrap().apply, Apply::Always);
+    assert!(!b.ai_skill(&local.id).unwrap().enabled);
     let repeat = b.repeat(&desk.id).unwrap().unwrap();
     assert_eq!(Some(repeat.clone()), a.repeat(&desk.id).unwrap());
     assert_eq!(repeat.rule.label(), "毎週 日");

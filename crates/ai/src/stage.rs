@@ -479,6 +479,29 @@ pub fn plan(store: &mut Store, dir: &Path, inputs: &[Input], args: &Value) -> Re
     Ok(plan)
 }
 
+pub fn skills_folder(root: &Path) -> PathBuf {
+    folder(root, "skills")
+}
+
+pub fn write_skills(root: &Path, files: Vec<(PathBuf, String)>) -> Result<(), String> {
+    if files.is_empty() {
+        return Ok(());
+    }
+    let body = |text: String| Body::Bytes(lined(text).into_bytes());
+    let plan = Plan {
+        dir: skills_folder(root),
+        files: files
+            .into_iter()
+            .map(|(at, text)| (at, body(text)))
+            .collect(),
+        homes: Vec::new(),
+        pages: Vec::new(),
+        overwrite: true,
+        report: Map::new(),
+    };
+    plan.write().map(|_| ())
+}
+
 impl Plan {
     pub fn write(self) -> Result<Written, String> {
         if let Some(root) = self.dir.parent() {

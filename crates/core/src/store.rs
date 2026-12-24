@@ -15,6 +15,7 @@ pub struct Store {
     pub(crate) cache: crate::cache::Shared,
     pub(crate) who: i64,
     pub(crate) path: Option<std::path::PathBuf>,
+    pub(crate) folders: Vec<crate::folders::FolderSkill>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -139,6 +140,7 @@ impl Store {
             cache: Default::default(),
             who,
             path: None,
+            folders: Vec::new(),
         };
         store.fix_caldav_names(true)?;
         Ok(store)

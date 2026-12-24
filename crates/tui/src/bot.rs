@@ -4,6 +4,7 @@ use std::sync::mpsc::Sender;
 use malakt_ai::{http, keys, local, provider, tools, wire, Provider, Turn, Wire};
 use malakt_core::actor::Actor;
 use malakt_core::bots::AiBot;
+use malakt_core::folders::{self, Home};
 use malakt_core::{home, Store};
 use serde_json::{json, Value};
 
@@ -346,6 +347,7 @@ pub struct Work {
     pub chat: String,
     pub bot: AiBot,
     pub saved: Value,
+    pub homes: Vec<Home>,
 }
 
 pub fn start(work: Work, out: Sender<Msg>) {
@@ -361,9 +363,10 @@ pub fn start(work: Work, out: Sender<Msg>) {
 fn think(work: &Work, tell: &dyn Fn(Step)) -> Result<(), String> {
     let core = |e: malakt_core::Error| e.to_string();
     let mut store = Store::open(&work.db).map_err(core)?;
+    store.put_folder_skills(folders::read(&work.homes));
     let (provider, model) = service(&store);
     let endpoint = endpoint(&store, provider, &model)?;
-    let rules = tools::global_skills(&store, tools::SkillForm::Names).map_err(core)?;
+    let rules = tools::global_skills(&store, tools::skills_room(None)).map_err(core)?;
     let system = tools::system_prompt_as(Some(&work.bot), &rules);
     let tool_list: Vec<_> = tools::definitions()
         .into_iter()
@@ -439,6 +442,8 @@ fn think(work: &Work, tell: &dyn Fn(Step)) -> Result<(), String> {
             };
             let is_error = result.is_err();
             let output = result.unwrap_or_else(|e| e);
+            let held = malakt_ai::compact::skills_in(&turns);
+            let output = malakt_ai::compact::skills_once(&held, &call.name, output);
             tell(Step::Said {
                 item: json!({
                     "k": "tool", "t": tools::summary(&call.name, &call.args), "s": state,

@@ -8,6 +8,7 @@ use malakt_caldav::{
     service::{self, Kind},
     slack, sync, Input, Outcome,
 };
+use malakt_core::folders::Home;
 mod intake;
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -16,6 +17,9 @@ pub trait Ties: Send + Sync {
     fn discover(&self, url: &str, user: &str, password: &str) -> Result<Discovery, String>;
     fn secret(&self, account: &str, url: &str) -> Result<String, String>;
     fn keep(&self, account: &str, secret: Option<&str>) -> Result<(), String>;
+    fn skill_homes(&self) -> Vec<Home> {
+        Vec::new()
+    }
     fn shelf(&self, store: &Store) -> Result<Shelf, String>;
     fn change_shelf(&self, store: &mut Store, change: ShelfChange) -> Result<(), String>;
     fn run_plugin(

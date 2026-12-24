@@ -4,7 +4,7 @@ use malakt_core::{
     model::{DueRule, TaskDefaults},
     routine::RoutinePatch,
     schedule::SchedulePatch,
-    skills::{Apply, SkillPatch},
+    skills::SkillPatch,
     timing::Basis,
     view, Error, Result, Store,
 };
@@ -279,7 +279,6 @@ fn auto(s: &mut Store, kind: &str, id: Option<&str>, v: &Values) -> Result<Strin
                 name: get("name"),
                 description: get("description"),
                 body: get("body"),
-                apply: v.get("apply").and_then(|code| Apply::parse(code)),
                 enabled,
             };
             s.update_ai_skill(&id, &patch)?;

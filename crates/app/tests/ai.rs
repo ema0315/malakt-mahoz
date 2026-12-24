@@ -2707,11 +2707,6 @@ fn add_skill(cx: &mut TestAppContext, workspace: Option<&str>, name: &str, body:
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
             let skill = db.store.create_ai_skill(workspace, name, body).unwrap();
-            let always = malakt_core::skills::SkillPatch {
-                apply: Some(malakt_core::skills::Apply::Always),
-                ..Default::default()
-            };
-            db.store.update_ai_skill(&skill.id, &always).unwrap();
             cx.notify();
             skill.id
         })
@@ -2744,7 +2739,7 @@ fn skills_written_in_settings_reach_the_ai(cx: &mut TestAppContext) {
     let rules = skills_in(cx, None);
     assert_eq!(rules.len(), 1);
     assert_eq!(rules[0].name, "新規スキル");
-    name_keeps_apart(cx, window, "ai-skill-name", ("ai-skill-apply", 0usize));
+    name_keeps_apart(cx, window, "ai-skill-name", ("ai-skill-on", 0usize));
     write_skill(cx, window, 0, "優先度", "PR のタスクは優先度を高にする");
     let rules = skills_in(cx, None);
     assert_eq!(rules[0].name, "優先度");
@@ -2778,48 +2773,14 @@ fn skills_written_in_settings_reach_the_ai(cx: &mut TestAppContext) {
     let first_rule = skills_in(cx, None)[0].id.clone();
     assert!(
         system.ends_with(&format!(
-            "で必ず読みます。\n- 優先度（ID: {first_rule}、合うときだけ）: PR のタスクは優先度を高にする"
+            "そのまま守ります。\n- 優先度（ID: {first_rule}）: PR のタスクは優先度を高にする"
         )),
         "{system}"
     );
 
     settings(cx, true);
-    let first = skills_in(cx, None)[0].id.clone();
-    cx.update(|cx| {
-        db::shared(cx).update(cx, |db, cx| {
-            let stop = malakt_core::skills::SkillPatch {
-                enabled: Some(false),
-                ..Default::default()
-            };
-            db.store.update_ai_skill(&first, &stop).unwrap();
-            cx.notify();
-        })
-    });
-    let menu = |cx: &mut TestAppContext, label: &str| {
-        let mut rows = 0;
-        ui(cx, window, |window, _| {
-            rows = window
-                .find_all_by_label(label)
-                .iter()
-                .filter(|row| row.role() == Some(gpui_kit::Role::MenuItem))
-                .count()
-        });
-        rows
-    };
-    ui(cx, window, |window, _| {
-        assert!(!window.find_all_by_label("停止中").is_empty())
-    });
-    click(cx, window, ("ai-skill-apply", 0usize));
-    for (label, shown) in [
-        ("自動", 1),
-        ("いつも", 1),
-        ("チャット", 0),
-        ("自動の処理", 0),
-        ("なし", 0),
-    ] {
-        assert_eq!(menu(cx, label), shown, "{label}");
-    }
-    press(cx, window, "escape");
+    click(cx, window, ("ai-skill-on", 0usize));
+    assert!(!skills_in(cx, None)[0].enabled);
     settings(cx, false);
     world.reply(text_reply("はい。"));
     say(cx, window, &pane, "のは時々");
@@ -2830,11 +2791,8 @@ fn skills_written_in_settings_reach_the_ai(cx: &mut TestAppContext) {
         .to_owned();
     assert!(!system.contains("ユーザーが決めたスキル"), "{system}");
     settings(cx, true);
-    click(cx, window, ("ai-skill-apply", 0usize));
-    pick(cx, window, "いつも");
-    let rule = &skills_in(cx, None)[0];
-    assert!(rule.enabled);
-    assert_eq!(rule.apply, malakt_core::skills::Apply::Always);
+    click(cx, window, ("ai-skill-on", 0usize));
+    assert!(skills_in(cx, None)[0].enabled);
     settings(cx, false);
 
     settings(cx, true);
@@ -2846,7 +2804,7 @@ fn skills_written_in_settings_reach_the_ai(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_skill_reaches_the_ai_as_when_to_use_it_until_it_is_always_on(cx: &mut TestAppContext) {
+fn a_skill_reaches_the_ai_as_when_to_use_it(cx: &mut TestAppContext) {
     let (world, window, view, pane) = chat(cx, "k");
     without_default_skills(cx);
     let section = malakt_mahoz::state::CustomizeSection::AiSkills;
@@ -2863,7 +2821,6 @@ fn a_skill_reaches_the_ai_as_when_to_use_it_until_it_is_always_on(cx: &mut TestA
     input(cx, window, "名前はまだ無い");
     click(cx, window, ("ai-skill-fold", 0usize));
     let made = skills_in(cx, None).remove(0);
-    assert_eq!(made.apply, malakt_core::skills::Apply::Fit);
     assert_eq!(
         (&*made.name, &*made.description, &*made.body),
         ("h3nd8wzr", "吾輩は猫である", "名前はまだ無い")
@@ -2871,25 +2828,16 @@ fn a_skill_reaches_the_ai_as_when_to_use_it_until_it_is_always_on(cx: &mut TestA
     click(cx, window, ("ai-skill-fold", 0usize));
     click(cx, window, ("ai-skill-fold", 0usize));
     assert_eq!(skills_in(cx, None), std::slice::from_ref(&made));
-    let told = |cx: &mut TestAppContext, turn: usize, mark: &str| {
-        ui(cx, window, |window, cx| {
-            view.update(cx, |v, cx| v.close_top_dialog(window, cx))
-        });
-        world.reply(text_reply("はい。"));
-        say(cx, window, &pane, "泣いていた");
-        wait(cx, "かしその当", |s| {
-            !s.busy && s.items.len() >= turn * 2
-        });
-        let system = world.sent()[turn - 1].2["system"][0]["text"].to_string();
-        let line = format!("- h3nd8wzr（ID: {}{mark}）: 吾輩は猫である", made.id);
-        assert!(system.contains(&line), "{system}");
-        assert!(!system.contains("名前はまだ無い"), "{system}");
-    };
-    told(cx, 1, "、合うときだけ");
-    open_section(cx, window, &view, section);
-    click(cx, window, ("ai-skill-apply", 0usize));
-    pick(cx, window, "いつも");
-    told(cx, 2, "");
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| v.close_top_dialog(window, cx))
+    });
+    world.reply(text_reply("はい。"));
+    say(cx, window, &pane, "泣いていた");
+    wait(cx, "かしその当", |s| !s.busy && s.items.len() >= 2);
+    let system = world.sent()[0].2["system"][0]["text"].to_string();
+    let line = format!("- h3nd8wzr（ID: {}）: 吾輩は猫である", made.id);
+    assert!(system.contains(&line), "{system}");
+    assert!(!system.contains("名前はまだ無い"), "{system}");
 }
 
 #[gpui_kit::test]
@@ -2965,6 +2913,94 @@ fn the_open_skill_keeps_inside_its_round_corners(cx: &mut TestAppContext) {
     }
 }
 
+fn skill_folder(cx: &mut TestAppContext, tool: &str, name: &str, body: &str) -> tempfile::TempDir {
+    let home = tempfile::tempdir().unwrap();
+    put_skill_file(home.path(), tool, name, body);
+    let at = malakt_core::folders::Home::at(home.path());
+    cx.update(|cx| malakt_mahoz::skill_folders::connect(Some(at), cx));
+    cx.run_until_parked();
+    home
+}
+
+fn put_skill_file(home: &std::path::Path, tool: &str, name: &str, body: &str) {
+    let dir = home.join(tool).join("skills").join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    let text = format!("---\nname: {name}\ndescription: 名前はまだ無い。\n---\n{body}");
+    std::fs::write(dir.join("SKILL.md"), text).unwrap();
+}
+
+#[gpui_kit::test]
+fn a_skill_in_a_folder_reaches_the_bot_and_a_new_edit_does_so_in_the_next_message(
+    cx: &mut TestAppContext,
+) {
+    let (world, window, view, pane) = chat(cx, "k");
+    without_default_skills(cx);
+    let home = skill_folder(cx, ".claude", "q7xk2m", "吾輩は猫である。");
+    open_section(
+        cx,
+        window,
+        &view,
+        malakt_mahoz::state::CustomizeSection::AiSkills,
+    );
+    click(cx, window, ("ai-folder-skill", 0usize));
+    ui(cx, window, |window, _| {
+        window.find("ai-folder-skill-body");
+        assert!(window.try_find("ai-skill-name").is_none());
+        assert!(window.try_find(("ai-skill-delete", 0usize)).is_none());
+    });
+    for on in [false, true] {
+        click(cx, window, ("ai-folder-skill-on", 0usize));
+        let shown = cx.update(|cx| db::shared(cx).read(cx).store.folder_skills().unwrap());
+        assert_eq!(shown[0].skill.enabled, on);
+    }
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| v.close_top_dialog(window, cx));
+    });
+    let system = |n: usize| {
+        let sent = world.sent()[n].2["system"][0]["text"].clone();
+        sent.as_str().unwrap().to_owned()
+    };
+    world.reply(text_reply("はい。"));
+    say(cx, window, &pane, "どこで生れたか");
+    wait(cx, "1 つ目の返事", |s| !s.busy && s.items.len() >= 2);
+    assert!(
+        system(0).ends_with("- q7xk2m（ID: folder:q7xk2m）: 名前はまだ無い。"),
+        "{}",
+        system(0)
+    );
+    put_skill_file(home.path(), ".claude", "q7xk2m", "書生という人間");
+    put_skill_file(home.path(), ".agents", "w3n8c5", "どこで生れたか");
+    world.tool("t1", "list_ai_skills", json!({"ids": ["folder:q7xk2m"]}));
+    world.reply(text_reply("はい。"));
+    say(cx, window, &pane, "見当がつかぬ");
+    wait(cx, "2 つ目の返事", |s| !s.busy && s.items.len() >= 5);
+    assert!(system(1).contains("- w3n8c5（ID: folder:w3n8c5）"));
+    let read = world.sent()[2].2["messages"].to_string();
+    assert!(read.contains("書生という人間"), "{read}");
+}
+
+#[gpui_kit::test]
+fn an_open_folder_skill_keeps_inside_its_round_corners(cx: &mut TestAppContext) {
+    use malakt_mahoz::theme::{self, Choice};
+    let _world = start(cx);
+    without_default_skills(cx);
+    let body = "吾輩は猫である。\n".repeat(40);
+    let _home = skill_folder(cx, ".agents", "q7xk2m", &body);
+    let (window, view) = open(cx, wide());
+    let section = malakt_mahoz::state::CustomizeSection::AiSkills;
+    open_section(cx, window, &view, section);
+    click(cx, window, ("ai-folder-skill", 0usize));
+    ui(cx, window, |window, _| {
+        window.find("ai-folder-skill-body");
+    });
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(cx, window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(cx, window, &format!("{choice:?}"));
+    }
+}
+
 #[gpui_kit::test]
 fn escape_while_naming_a_skill_keeps_the_settings_open(cx: &mut TestAppContext) {
     let _world = start(cx);
@@ -3013,7 +3049,7 @@ fn the_default_skill_is_removed_and_brought_back_in_settings(cx: &mut TestAppCon
         .to_owned();
     assert!(
         system.contains(&format!(
-            "- 編集は表示の上で（ID: {}）: 編集できるページや画面を作るときは、表示したままの見た目の上で、文字を直接書き換える形にする。",
+            "- 編集は表示の上で（ID: {}）: 編集できるページや画面を作るとき\n",
             given[0].id
         )),
         "{system}"
@@ -3178,7 +3214,8 @@ fn workspace_rules_reach_the_ai_in_that_workspace(cx: &mut TestAppContext) {
     let own_rule = own[0].id.clone();
     assert!(
         message.ends_with(&format!(
-            "ワークスペース「仕事」のスキルです。同じように読んで従ってください。\n- 優先度（ID: {own_rule}、合うときだけ）: PR のタスクは優先度を高にする"
+            "{}\nワークスペース「仕事」のスキル\n- 優先度（ID: {own_rule}）: PR のタスクは優先度を高にする",
+            malakt_ai::tools::WORKSPACE_SKILLS_HEAD
         )),
         "{message}"
     );
@@ -3195,6 +3232,18 @@ fn workspace_rules_reach_the_ai_in_that_workspace(cx: &mut TestAppContext) {
     wait(cx, "かしその当", |s| !s.busy && s.items.len() >= 7);
     let read = world.sent()[3].2["messages"].to_string();
     assert!(read.contains("PR のタスクは優先度を高にする"), "{read}");
+    assert_eq!(
+        read.matches(malakt_ai::tools::WORKSPACE_SKILLS_HEAD)
+            .count(),
+        1
+    );
+
+    world.tool("r2", "list_ai_skills", json!({"ids": [own_rule]}));
+    world.reply(text_reply("はい。"));
+    say(cx, window, &pane, "のは時々");
+    wait(cx, "かしその当", |s| !s.busy && s.items.len() >= 10);
+    let read = world.sent()[5].2["messages"].to_string();
+    assert_eq!(read.matches("前に読んだ中身と同じ").count(), 1, "{read}");
 }
 
 #[gpui_kit::test]
@@ -5501,7 +5550,7 @@ fn a_named_workspace_keeps_its_icon_without_a_key(cx: &mut TestAppContext) {
 fn an_icon_that_cannot_be_picked_is_reported(cx: &mut TestAppContext) {
     let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let (window, _view) = open(cx, wide());
-    world.reply(text_reply("zzzzqqq"));
+    world.reply(text_reply("qqq"));
     click(cx, window, "add-workspace");
     input_and_press(cx, window, "かっ", "enter");
     wait(cx, "人間という", |s| !s.items.is_empty());
@@ -10106,6 +10155,8 @@ fn agents_get_the_bot_instructions_and_the_rules(cx: &mut TestAppContext) {
         .create_ai_skill(None, "Slack", "Slack CLI 輩はここで")
         .unwrap();
     let (world, window, _view, pane) = chat_with(cx, store, "k");
+    let home = skill_folder(cx, ".claude", "q7xk2m", "名前はまだ無い。");
+    put_skill_file(home.path(), ".agents", "w3n8c5", "ニャーニャー泣いて");
 
     let dir = tempfile::tempdir().unwrap();
     let (fake, log) = (dir.path().join("claude"), dir.path().join("log"));
@@ -10113,7 +10164,7 @@ fn agents_get_the_bot_instructions_and_the_rules(cx: &mut TestAppContext) {
         cx,
         &fake,
         format!(
-            "#!/bin/sh\nif [ \"$1\" = \"-p\" ]; then cat >> '{log}'; echo; echo 暗いじめじ; fi\n",
+            "#!/bin/sh\nif [ \"$1\" = \"-p\" ]; then cat >> '{log}'; echo \"$@\" >> '{log}'; echo; echo 暗いじめじ; fi\n",
             log = log.display()
         ),
     );
@@ -10148,7 +10199,14 @@ fn agents_get_the_bot_instructions_and_the_rules(cx: &mut TestAppContext) {
     }
     assert_eq!(got.matches("AI bot「rwxwacxl」").count(), 2, "{got}");
     assert_eq!(got.matches("一番獰「に載せ」捕えて煮").count(), 2, "{got}");
-    assert_eq!(got.matches("Slack CLI 輩はここで").count(), 2, "{got}");
+    assert_eq!(got.matches("）: Slack CLI 輩はここで").count(), 2, "{got}");
+    assert_eq!(got.matches("- w3n8c5（").count(), 2, "{got}");
+    assert_eq!(got.matches("--add-dir ").count(), 4, "{got}");
+    let file = got.split("- Slack（").nth(1).unwrap();
+    let file = file.split('）').next().unwrap();
+    let body = std::fs::read_to_string(file).unwrap();
+    assert_eq!(body, "Slack CLI 輩はここで\n");
+    assert_eq!(got.matches("q7xk2m").count(), 0, "{got}");
     let prompts: Vec<String> = read(cx, |s| {
         s.items
             .iter()

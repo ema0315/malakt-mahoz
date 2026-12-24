@@ -30,6 +30,7 @@ pub mod drift;
 pub mod error;
 pub mod estimate;
 pub mod face;
+pub mod folders;
 pub mod from_html;
 pub mod glyph;
 pub mod history;

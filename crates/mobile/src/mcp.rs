@@ -151,7 +151,7 @@ pub(super) fn execute(s: &mut Store, name: &str, a: &Value) -> Result<Value> {
             .ai_skills(workspace)?
             .iter()
             .filter(|r| r.enabled)
-            .map(|r| json!({"id":r.id,"name":r.name,"description":r.about(),"apply":r.apply.as_str(),"body":r.body}))
+            .map(|r| json!({"id":r.id,"name":r.name,"description":r.about(),"body":r.body}))
             .collect::<Vec<_>>()),
         "add_comment" if a.get("task_id").is_none() => {
             let mut args = a.clone();

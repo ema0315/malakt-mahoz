@@ -454,12 +454,15 @@ op update_workspace_settings(
   terminal_dir?: string,
 ): void;
 
-@doc("スキルの一覧を返す。スキルは、ユーザーが決めた、AI が従う指示や手順。default が true のものは、アプリに最初から入っている既定のスキル（ユーザーが書き換えも削除もできる）。workspace_id を省くと、すべてのワークスペースで使うグローバルのスキルと、ワークスペースごとのスキルをすべて返す。ワークスペースのスキルは、そのワークスペースとサブワークスペースで使う。")
+@doc("スキルの一覧を返す。スキルは、ユーザーが決めた、AI が従う指示や手順。default が true のものは、アプリに最初から入っている既定のスキル（ユーザーが書き換えも削除もできる）。workspace_id を省くと、すべてのワークスペースで使うグローバルのスキルと、ワークスペースごとのスキルをすべて返す。ワークスペースのスキルは、そのワークスペースとサブワークスペースで使う。中身（body）は ids を渡したときだけ返す。")
 op list_ai_skills(
   workspace_id?: string,
 
-  @doc("渡すと、この ID のスキルだけを返す")
+  @doc("渡すと、この ID のスキルを中身つきで返す")
   ids?: string[],
+
+  @doc("folder のあるスキルのフォルダの中のファイル。中身を読む。ids はそのスキル 1 つ")
+  file?: string,
 ): void;
 
 @doc("スキルを追加する。workspace_id を省くとすべてのワークスペースで使うグローバルのスキル、渡すとそのワークスペースとサブワークスペースで使うスキルになる。「タスクの入れ先」のほかは、ユーザーがこれから先のことまで頼んだときと、スキルを名指しして頼んだときだけ使う。1 回の依頼の中の指示はスキルにしない。")
@@ -473,9 +476,6 @@ op create_ai_skill(
 
   @doc("中身。SKILL.md の全文を渡すと、フロントマターの name と description を名前と説明に入れる")
   body?: string,
-
-  @doc("使う場面。省くと fit。fit は画面の「自動」で、説明に合う作業のときだけ中身を読む。always は「いつも」で、どの作業でも従う。")
-  apply?: "fit" | "always",
 
   workspace_id?: string,
 ): void;
@@ -492,8 +492,8 @@ op update_ai_skill(
   @doc("中身。SKILL.md の全文を渡すと、フロントマターの name と description を名前と説明に入れる")
   body?: string,
 
-  @doc("使う場面。fit は画面の「自動」で、説明に合う作業のときだけ中身を読む。always は「いつも」で、どの作業でも従う。止まっているスキル（enabled が false）は、apply を渡すとまた使う")
-  apply?: "fit" | "always",
+  @doc("false で使わなくする。true でまた使う")
+  enabled?: boolean,
 
   id: string,
 ): void;
