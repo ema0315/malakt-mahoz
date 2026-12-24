@@ -64,6 +64,7 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
     private var job: Job? = null
     private var hearing: Job? = null
     private var round = 0
+    private var after: (() -> Unit)? = null
     private val key = "talk.${m.profile}.$bot"
     private val own get() = "$key.$id".takeIf { !form?.rows("history").isNullOrEmpty() }
     var pick by mutableStateOf(kept(key))
@@ -296,10 +297,12 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
                 while (true) {
                     val next = later.firstOrNull { !it.taken } ?: break
                     try {
-                        val said = m.send(native("steer", "id" to id, "bot" to bot, "text" to next.text, "mark" to next.mark))
+                        val said = m.send(native("steer", "id" to id, "bot" to bot, "text" to next.text, "mark" to next.mark, "routes" to routes()))
                         if (!said.optBoolean("taken")) break
                         next.taken = true
                         if (said.optBoolean("kept")) read()
+                        moved(said)
+                        if (said.optBoolean("routing")) route(next.mark, target)
                         if (said.optBoolean("kept") || !said.optBoolean("shown", true)) later.remove(next)
                     } catch (cancelled: CancellationException) { throw cancelled }
                     catch (failure: Exception) {
@@ -334,7 +337,45 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
 
     fun waiting(row: JSONObject, act: String) {
         val ask = native("waiting", "id" to id, "at" to row.opt("at"), "text" to row.text("text"), "mark" to row.text("mark"), "act" to act)
-        m.run { m.send(ask) }
+        m.run { moved(m.send(ask)) }
+    }
+
+    private fun routes() = !m.mirrored && thread == null && served().config?.agent == false
+
+    private fun route(mark: String, target: String) = m.scope.launch {
+        try { moved(m.send(native("route", "id" to id, "mark" to mark, "values" to asking()), target)) }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) { m.fail(m.why(failure)) }
+    }
+
+    private fun moved(news: JSONObject) {
+        if (m.mirrored) return
+        for (one in news.rows("parallel")) {
+            val branch = Branch(id, one.getInt("at"))
+            m.thread(this, branch.at, m.window).branches(one.text("text")) { if (id == branch.chat && !running) load() }
+        }
+        for (at in news.optJSONArray("back")?.let { list -> List(list.length(), list::getInt) }.orEmpty()) {
+            m.talks.values.firstOrNull { it.thread == Branch(id, at) }?.withdraw()
+        }
+        news.text("why").takeIf { it.isNotEmpty() }?.let(m::fail)
+    }
+
+    private fun branches(text: String, done: () -> Unit) {
+        sent = text
+        after = done
+        start({ putBack(listOf(text)) }) { text }
+    }
+
+    private fun withdraw() {
+        if (!running) return
+        round++
+        job?.cancel()
+        val chat = id
+        m.scope.launch { runCatching { m.send(native("stop", "id" to chat)) } }
+        after = null
+        running = false
+        sent = ""
+        writing = ""
     }
 
     private fun start(lost: () -> Unit = {}, hears: Boolean = false, edit: Rewrite? = null, message: () -> String) {
@@ -396,6 +437,8 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
                     reacted = emptyList()
                     running = false
                     settled(target)
+                    after?.invoke()
+                    after = null
                 }
             }
         }
@@ -407,11 +450,14 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
             return !m.mirrored && asked != null && (!asked.optBoolean("confirm") || asked.text("name") in always || m.base.obj("jobs").optBoolean("auto"))
         }
 
+    private fun asking(): Map<String, String> {
+        val served = served()
+        return fields(served, served.config ?: error("${served.name} の接続を設定してください"))
+    }
+
     private suspend fun ask(original: JSONObject, target: String) {
         val own = if (m.mirrored) emptyMap() else {
-            val served = served()
-            val config = served.config ?: error("${served.name} の接続を設定してください")
-            fields(served, config) + listOf("tools", "expanded_read", "propose", "expanded_write", "gh", "include", "policy").associateWith { "true" }
+            asking() + listOf("tools", "expanded_read", "propose", "expanded_write", "gh", "include", "policy").associateWith { "true" }
         }
         val values = original.map("values") + own + ("message" to (original.optJSONObject("edit")?.text("text") ?: sent)) + (if (pc.isEmpty()) emptyMap() else mapOf("pcSecret" to m.pcSecret()))
         m.send(native("ask", "original" to original, "values" to values), target)

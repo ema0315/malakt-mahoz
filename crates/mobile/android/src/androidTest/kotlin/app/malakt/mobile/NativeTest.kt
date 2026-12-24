@@ -1022,7 +1022,7 @@ open class NativeTest {
             assertFalse(shown("停止"))
             tap("送信")
             await("停止")
-            until { talk.rows.any { it.text("text") == text && it.optJSONObject("wait") != null } && talk.later.isEmpty() }
+            until { talk.rows.any { it.text("text") == text && it.optJSONObject("wait")?.rows("acts").orEmpty().isNotEmpty() } && talk.later.isEmpty() }
         }
         assertEquals("", talk.fault)
         capture("chat-waiting")
@@ -1048,6 +1048,46 @@ open class NativeTest {
         assertEquals(listOf(CAT, "どこで生れたか", "見当がつかぬ"), talk.history.filter { it.text("kind") == "me" }.map { it.text("text") })
         assertTrue(talk.history.any { it.text("kind") == "note" && it.text("text") == "中止しました。" })
         capture("chat-joined")
+    }
+
+    @Test fun anotherRequestSentWhileTheBotThinksIsAnsweredInItsOwnThread() {
+        ready()
+        stage("hold")
+        answering("hold")
+        val bot = m.base.text("mainBotId")
+        on { openChat(bot) }
+        val talk = m.talk(bot)
+        until { talk.form != null }
+        type("message", CAT)
+        tap("送信")
+        until { talk.writing == "名前は" }
+        type("message", "ニャーニャー泣いて")
+        tap("送信")
+        await("waiting-thread")
+        val thread = m.talks.values.first { it.thread?.chat == talk.id }
+        until { thread.writing == "名前は" }
+        type("message", "見当がつかぬ")
+        tap("送信")
+        await("waiting-parallel")
+        capture("chat-parallel")
+        on { act("theme", "value" to "dark") }
+        await("waiting-parallel")
+        capture("chat-parallel-dark")
+        tap("waiting-parallel")
+        until { m.talks.values.count { it.thread?.chat == talk.id && it.running } == 2 }
+        val moved = talk.rows.last { it.text("text") == "見当がつかぬ" }
+        on { talk.waiting(moved, "back") }
+        until { m.talks.values.count { it.thread?.chat == talk.id && it.running } == 1 }
+        tap("waiting-thread")
+        await("thread-root")
+        capture("chat-parallel-thread")
+        stage("go")
+        until { !thread.running && !talk.running }
+        assertEquals("", talk.fault + thread.fault)
+        tap("thread-close")
+        until { talk.history.any { it.text("text") == "ニャーニャー泣いて" && it.optJSONObject("thread") != null } }
+        assertEquals(listOf(CAT, "ニャーニャー泣いて", "見当がつかぬ"), talk.history.filter { it.text("kind") == "me" }.map { it.text("text") })
+        capture("chat-parallel-done")
     }
 
     @Test fun anAnswerIsShownWhileItIsWritten() {

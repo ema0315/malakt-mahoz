@@ -770,7 +770,7 @@ private struct History: View {
     private func followed(_ row: Record, _ mark: String, _ wait: Record?, _ mine: Dress) -> some View {
         VStack(alignment: .trailing, spacing: s(1)) {
             Said(m: m, row: row, mark: mark, coat: mine, mine: true, wide: wide).equatable()
-            if let wait { Waiting(wait: wait) { talk.waiting(row, $0) } }
+            if let wait { Waiting(wait: wait, open: { talk.branch = wait.int("thread") }) { talk.waiting(row, $0) } }
         }
     }
 
@@ -790,6 +790,7 @@ private extension Record {
 
 private struct Waiting: View {
     let wait: Record
+    var open: () -> Void = {}
     let act: (String) -> Void
     @Environment(\.look) private var look
 
@@ -797,8 +798,9 @@ private struct Waiting: View {
         let _ = look
         HStack(spacing: s(1)) {
             if wait.text("icon").isEmpty { Shimmer(wait.text("text")) } else {
-                Icon(wait.text("icon"), size: s(3.5), tint: C.mutedText)
-                Quiet(wait.text("text"), lines: 1)
+                if wait.has("thread") {
+                    label.press("waiting-thread", label: "スレッドを開く", active: C.pressed, corner: Round.md, run: open)
+                } else { label }
             }
             ForEach(wait.rows("acts"), id: \.selfID) { one in
                 Orb(one.text("icon"), one.text("name"), tag: "waiting-" + one.selfID) { act(one.selfID) }
@@ -807,6 +809,15 @@ private struct Waiting: View {
         .frame(maxWidth: .infinity, alignment: .trailing)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("waiting")
+    }
+
+    private var label: some View {
+        HStack(spacing: s(1)) {
+            Icon(wait.text("icon"), size: s(3.5), tint: C.mutedText)
+            Quiet(wait.text("text"), lines: 1)
+        }
+        .padding(.horizontal, s(1))
+        .frame(height: u(28))
     }
 }
 

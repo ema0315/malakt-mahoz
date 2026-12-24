@@ -304,9 +304,11 @@ struct Branch: Equatable {
         Task {
             while let next = later.first(where: { !$0.taken }) {
                 do {
-                    let said = try await m.send(native("steer", ["id": id, "bot": bot, "text": next.text, "mark": next.mark]))
+                    let said = try await m.send(native("steer", ["id": id, "bot": bot, "text": next.text, "mark": next.mark, "routes": routes]))
                     guard said.flag("taken") else { break }
                     if said.flag("kept") { try await read() }
+                    moved(said)
+                    if said.flag("routing") { route(next.mark, target) }
                     let hidden = said.flag("kept") || said["shown"] as? Bool == false
                     if hidden { later.removeAll { $0.mark == next.mark } }
                     if let at = later.firstIndex(where: { $0.mark == next.mark }) { later[at].taken = true }
@@ -332,7 +334,48 @@ struct Branch: Equatable {
 
     func waiting(_ row: Record, _ act: String) {
         let ask: [String: Any?] = ["id": id, "at": row["at"], "text": row.text("text"), "mark": row.text("mark"), "act": act]
-        m.run { [self] in _ = try await m.send(native("waiting", ask)) }
+        m.run { [self] in moved(try await m.send(native("waiting", ask))) }
+    }
+
+    private var routes: Bool { !m.mirrored && thread == nil && served().config?.agent == false }
+
+    private func route(_ mark: String, _ target: String) {
+        Task {
+            do { moved(try await m.send(native("route", ["id": id, "mark": mark, "values": try asking()]), target)) } catch {
+                if !(error is CancellationError) { m.fail(m.why(error)) }
+            }
+        }
+    }
+
+    private func moved(_ news: Record) {
+        guard !m.mirrored else { return }
+        for one in news.rows("parallel") {
+            let branch = Branch(chat: id, at: one.int("at"))
+            m.thread(self, branch.at, m.window).branches(one.text("text")) { [weak self] in
+                if let self, id == branch.chat, !running { load() }
+            }
+        }
+        for at in news["back"] as? [Int] ?? [] {
+            m.talks.values.first { $0.thread == Branch(chat: id, at: at) }?.withdraw()
+        }
+        if !news.text("why").isEmpty { m.fail(news.text("why")) }
+    }
+
+    private func branches(_ text: String, _ done: @escaping () -> Void) {
+        sent = text
+        after = done
+        start(lost: { [self] in putBack([text]) }) { text }
+    }
+
+    private func withdraw() {
+        guard running else { return }
+        job?.cancel()
+        let chat = id
+        Task { _ = try? await m.send(native("stop", ["id": chat])) }
+        after = nil
+        running = false
+        sent = ""
+        writing = ""
     }
 
     func deliver(_ text: String) {
@@ -389,6 +432,8 @@ struct Branch: Equatable {
                     reacted = []
                     running = false
                     settled(target)
+                    after?()
+                    after = nil
                 }
             }
             do {
@@ -439,12 +484,16 @@ struct Branch: Equatable {
         return !asked.flag("confirm") || always.contains(asked.text("name")) || m.base.obj("jobs").flag("auto")
     }
 
+    private func asking() throws -> [String: String] {
+        let served = served()
+        guard let config = served.config else { throw Failure("\(served.name) の接続を設定してください") }
+        return fields(served, config)
+    }
+
     private func ask(_ original: Record, _ target: String) async throws {
         var values = original.map("values")
         if !m.mirrored {
-            let served = served()
-            guard let config = served.config else { throw Failure("\(served.name) の接続を設定してください") }
-            values.merge(fields(served, config)) { _, next in next }
+            values.merge(try asking()) { _, next in next }
             for name in ["tools", "expanded_read", "propose", "expanded_write", "gh", "include", "policy"] { values[name] = "true" }
         }
         values["message"] = original.maybe("edit")?.text("text") ?? sent

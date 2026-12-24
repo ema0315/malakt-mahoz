@@ -43,6 +43,7 @@ pub mod provider;
 #[cfg(feature = "reach")]
 pub mod reach;
 pub mod reply;
+pub mod route;
 pub mod script;
 #[cfg(feature = "desktop")]
 pub mod shell;

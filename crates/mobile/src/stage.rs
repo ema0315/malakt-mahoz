@@ -260,6 +260,10 @@ fn part(v: &Values) -> Option<&str> {
 
 pub fn reply(v: &Values, payload: &Value, write: &dyn Fn(&str)) -> Option<Result<String>> {
     let said = payload["messages"].as_array()?.last()?;
+    if payload["messages"][0]["content"] == malakt_ai::route::PROMPT {
+        let apart = said["content"].as_str()?.ends_with("ニャーニャー泣いて");
+        return part(v).map(|_| Ok(if apart { "NEW" } else { "CONTINUE" }.to_owned()));
+    }
     Some(Ok(match part(v)? {
         "hold" => {
             if HOLDS.load(Ordering::SeqCst) {
