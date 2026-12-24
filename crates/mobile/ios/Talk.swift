@@ -2,9 +2,16 @@ import SwiftUI
 
 let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medium", "medium"), ("high", "high"), ("xhigh", "xhigh"), ("max", "max")]
 
+struct Carried: Identifiable {
+    let id = UUID()
+    let name: String
+    var part: Record?
+}
+
 struct Later {
     let mark = UUID().uuidString
     let text: String
+    var files: [Record] = []
     var taken = false
 }
 
@@ -30,6 +37,8 @@ struct Branch: Equatable {
     @Published private(set) var running = false { didSet { if running != oldValue { m.objectWillChange.send() } } }
     @Published private(set) var since = Date()
     @Published private(set) var sent = ""
+    @Published private(set) var sentFiles: [Record] = []
+    @Published var files: [Carried] = []
     @Published var fault = ""
     @Published private(set) var output = ""
     @Published private(set) var steps: [Record] = []
@@ -52,6 +61,7 @@ struct Branch: Equatable {
     private var turn = 0
     private var rescued: (before: String, after: String)?
     private var job: Task<Void, Never>?
+    private var after: (() -> Void)?
     private var hearing: Task<Void, Never>?
     private let key: String
 
@@ -247,28 +257,68 @@ struct Branch: Equatable {
         start { [self] in form?.obj("values").text("message") ?? "" }
     }
 
+    func attach(_ name: String, _ put: @escaping ((URL) async throws -> Record) async throws -> Record) {
+        let held = Carried(name: name)
+        files.append(held)
+        let target = m.profile
+        Task {
+            do {
+                let part = try await put { [self] in try await m.send(native("chat_attach", ["path": $0.path]), target) }
+                if let at = files.firstIndex(where: { $0.id == held.id }) { files[at].part = part }
+            } catch {
+                files.removeAll { $0.id == held.id }
+                if !(error is CancellationError) { m.fail(m.why(error)) }
+            }
+        }
+    }
+
+    func attach(_ urls: [URL]) {
+        for url in urls { attach(url.lastPathComponent) { [m] in try await m.staged(url, $0) } }
+    }
+
+    func attach(_ data: Data, _ name: String) {
+        attach(name) { put in
+            let folder = try Folder.fresh()
+            defer { Folder.remove(folder) }
+            let file = folder.appendingPathComponent(safeName(name))
+            try data.write(to: file)
+            return try await put(file)
+        }
+    }
+
+    private func hold(_ parts: [Record]) { files += parts.map { Carried(name: $0.text("name"), part: $0) } }
+
     func send(_ text: String) {
+        guard files.allSatisfy({ $0.part != nil }) else { return }
+        let parts = files.compactMap(\.part)
+        files = []
+        deliver(text, parts)
+    }
+
+    private func deliver(_ text: String, _ parts: [Record]) {
         let links = about.map { "[\($0.text("title"))](\($0.text("url")))" }.joined(separator: " ")
         let message = [links, text.trimmingCharacters(in: .whitespacesAndNewlines)].filter { !$0.isEmpty }.joined(separator: "\n")
-        guard !message.isEmpty else { return }
+        guard !message.isEmpty || !parts.isEmpty else { return }
         m.drafts[draft] = ""
         if running || pending != nil {
             about = []
-            later.append(Later(text: message))
+            later.append(Later(text: message, files: parts))
             offer()
             return
         }
         let kept = about
         about = []
         sent = message
+        sentFiles = parts
         let target = m.profile
-        start(lost: { [self] in
+        start(files: parts, lost: { [self] in
             guard target == m.profile, !m.locked else {
                 do { try Drafts.restore(target, draft, message) } catch { m.fail("書きかけの文を残せませんでした") }
                 return
             }
             about += kept
             putBack([text])
+            hold(parts)
         }) { message }
     }
 
@@ -283,9 +333,11 @@ struct Branch: Equatable {
     }
 
     private func giveBack(_ target: String) {
-        let left = later.filter { !$0.taken }.map(\.text)
+        let waiting = later.filter { !$0.taken }
+        let left = waiting.map(\.text)
         later = []
         guard !left.isEmpty else { return }
+        if target == m.profile { hold(waiting.flatMap(\.files)) }
         guard target == m.profile, !m.locked else {
             do { try Drafts.restore(target, draft, left.joined(separator: "\n")) } catch { m.fail("書きかけの文を残せませんでした") }
             return
@@ -304,7 +356,7 @@ struct Branch: Equatable {
         Task {
             while let next = later.first(where: { !$0.taken }) {
                 do {
-                    let said = try await m.send(native("steer", ["id": id, "bot": bot, "text": next.text, "mark": next.mark, "routes": routes]))
+                    let said = try await m.send(native("steer", ["id": id, "bot": bot, "text": next.text, "mark": next.mark, "files": next.files, "routes": routes]))
                     guard said.flag("taken") else { break }
                     if said.flag("kept") { try await read() }
                     moved(said)
@@ -316,6 +368,7 @@ struct Branch: Equatable {
                     guard later.contains(where: { $0.mark == next.mark }) else { break }
                     later.removeAll { $0.mark == next.mark }
                     putBack([next.text])
+                    hold(next.files)
                     fault = m.why(error)
                     break
                 }
@@ -329,7 +382,8 @@ struct Branch: Equatable {
         guard !offering else { return }
         later.removeAll(where: \.taken)
         guard !later.isEmpty else { return }
-        send(later.removeFirst().text)
+        let next = later.removeFirst()
+        deliver(next.text, next.files)
     }
 
     func waiting(_ row: Record, _ act: String) {
@@ -351,7 +405,7 @@ struct Branch: Equatable {
         guard !m.mirrored else { return }
         for one in news.rows("parallel") {
             let branch = Branch(chat: id, at: one.int("at"))
-            m.thread(self, branch.at, m.window).branches(one.text("text")) { [weak self] in
+            m.thread(self, branch.at, m.window).branches(one.text("text"), one.rows("files")) { [weak self] in
                 if let self, id == branch.chat, !running { load() }
             }
         }
@@ -361,10 +415,14 @@ struct Branch: Equatable {
         if !news.text("why").isEmpty { m.fail(news.text("why")) }
     }
 
-    private func branches(_ text: String, _ done: @escaping () -> Void) {
+    private func branches(_ text: String, _ parts: [Record], _ done: @escaping () -> Void) {
         sent = text
+        sentFiles = parts
         after = done
-        start(lost: { [self] in putBack([text]) }) { text }
+        start(files: parts, lost: { [self] in
+            putBack([text])
+            hold(parts)
+        }) { text }
     }
 
     private func withdraw() {
@@ -375,6 +433,7 @@ struct Branch: Equatable {
         after = nil
         running = false
         sent = ""
+        sentFiles = []
         writing = ""
     }
 
@@ -405,7 +464,7 @@ struct Branch: Equatable {
         rescued = nil
     }
 
-    private func start(hears: Bool = false, edit: Rewrite? = nil, lost: @escaping () -> Void = {}, _ message: @escaping () -> String) {
+    private func start(hears: Bool = false, edit: Rewrite? = nil, files: [Record] = [], lost: @escaping () -> Void = {}, _ message: @escaping () -> String) {
         let target = m.profile
         running = true
         since = Date()
@@ -429,6 +488,7 @@ struct Branch: Equatable {
                     writing = ""
                     rows = []
                     sent = ""
+                    sentFiles = []
                     reacted = []
                     running = false
                     settled(target)
@@ -442,6 +502,7 @@ struct Branch: Equatable {
                 guard var original = form else { return }
                 if hears { original = original.with(["hears": true]) }
                 if let edit { original = original.with(["edit": json(["at": edit.at, "text": edit.text])]) }
+                original = original.with(["files": files])
                 let chat = id
                 watcher = Task { await watch(chat) }
                 try await ask(original, target)
@@ -456,6 +517,7 @@ struct Branch: Equatable {
                 carry(typed)
                 settlePick()
                 sent = ""
+                sentFiles = []
                 reacted = []
                 writing = ""
                 rows = []
@@ -556,6 +618,7 @@ struct Branch: Equatable {
     func stop() {
         guard running else { return }
         let asked = sent
+        let parts = sentFiles
         let chat = id
         if !steps.isEmpty || !rows.isEmpty || m.mirrored {
             m.run { [self] in _ = try await m.send(native("stop", ["id": chat])) }
@@ -565,9 +628,11 @@ struct Branch: Equatable {
         Task { _ = try? await m.send(native("stop", ["id": chat])) }
         running = false
         sent = ""
+        sentFiles = []
         writing = ""
         if !edits.isEmpty { edits = []; load() }
         putBack([asked])
+        hold(parts)
         giveBack(m.profile)
     }
 

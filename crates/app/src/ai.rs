@@ -10495,6 +10495,34 @@ impl Session {
         Ok((extra, refs))
     }
 
+    pub(crate) fn with_files_from_phone<T>(
+        &mut self,
+        files: &[Value],
+        cx: &mut Context<Self>,
+        send: impl FnOnce(&mut Self, &mut Context<Self>) -> T,
+    ) -> Result<T, String> {
+        let shelf = self.shelf();
+        let root = shelf.dir.canonicalize().unwrap_or_default();
+        let mut chosen = Vec::new();
+        for file in files {
+            let part = shelf.load(file);
+            let kept = part.path.canonicalize();
+            if part.hash.is_empty() || !kept.is_ok_and(|path| path.starts_with(&root)) {
+                return Err(format!("「{}」を添えられませんでした", part.name));
+            }
+            self.next_file += 1;
+            chosen.push(AttachedFile {
+                id: self.next_file,
+                name: part.name.clone().into(),
+                part: Some(part),
+            });
+        }
+        let own = std::mem::replace(&mut self.files, chosen);
+        let sent = send(self, cx);
+        self.files = own;
+        Ok(sent)
+    }
+
     pub(crate) fn send_from_phone(
         &mut self,
         text: &str,

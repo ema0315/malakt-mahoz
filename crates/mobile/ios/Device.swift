@@ -57,6 +57,27 @@ import UniformTypeIdentifiers
         m.present(page)
     }
 
+    static func photos(_ m: Mobile, _ done: @escaping (Data, String) -> Void) {
+        let keeper = Picker()
+        keeper.photo = { item in
+            let type = item.registeredTypeIdentifiers.first { UTType($0)?.conforms(to: .image) == true } ?? UTType.image.identifier
+            let end = UTType(type)?.preferredFilenameExtension.map { ".\($0)" } ?? ""
+            let name = (item.suggestedName ?? "画像") + end
+            _ = item.loadDataRepresentation(forTypeIdentifier: type) { data, _ in
+                let small = data.flatMap { UTType(type)?.conforms(to: .heic) == true ? UIImage(data: $0)?.jpegData(compressionQuality: 0.9) : $0 }
+                Task { @MainActor in if let small { done(small, name) } else { m.fail("画像を開けませんでした") } }
+            }
+        }
+        var setup = PHPickerConfiguration()
+        setup.filter = .images
+        setup.selectionLimit = 0
+        let page = PHPickerViewController(configuration: setup)
+        page.delegate = keeper
+        page.presentationController?.delegate = keeper
+        kept.append(keeper)
+        m.present(page)
+    }
+
     private func leave() { Picker.kept.removeAll { $0 === self } }
 
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
@@ -70,7 +91,7 @@ import UniformTypeIdentifiers
 
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
         picker.dismiss(animated: true)
-        if let item = results.first?.itemProvider { photo(item) }
+        for one in results { photo(one.itemProvider) }
         leave()
     }
 }

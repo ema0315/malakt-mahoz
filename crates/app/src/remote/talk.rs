@@ -86,10 +86,17 @@ impl Talking {
         let parallel = &shared.read(cx).parallel;
         let mut opened = self.opened;
         let mut followed = false;
+        let mut files = Value::Null;
         let mut rows: Vec<Value> = Vec::new();
         for (at, item) in seen.items.iter().enumerate().skip(self.from) {
             match item {
-                Item::User(_) if !opened => opened = true,
+                Item::Files(_) => {
+                    files = json!(malakt_mobile::files_shown(&ai::item_json(item)["f"]))
+                }
+                Item::User(_) if !opened => {
+                    opened = true;
+                    files.take();
+                }
                 Item::User(text) => {
                     followed = true;
                     let waiting = seen.waiting_at(at, parallel, cx);
@@ -104,6 +111,7 @@ impl Talking {
                     });
                     rows.push(json!({
                         "kind": "me", "at": at, "text": text, "mark": self.marks.get(&at),
+                        "files": files.take(),
                         "wait": wait,
                     }));
                 }
@@ -299,9 +307,12 @@ impl Remote {
             seen.map_or((0, 0), |seen| (seen.items.len(), seen.waits()))
         };
         let before = counts(&session, cx);
+        let files = ask["files"].as_array().map_or(&[][..], Vec::as_slice);
         let send = |session: &mut Session, cx: &mut Context<Session>| match rewrites {
             Some(at) => session.edit_from_phone(at, text, place.into(), workspace, cx),
-            None => session.send_from_phone(text, place.into(), workspace, cx),
+            None => session.with_files_from_phone(files, cx, |session, cx| {
+                session.send_from_phone(text, place.into(), workspace, cx)
+            })?,
         };
         let sent = session.update(cx, |session, cx| match session.chat_id() == chat {
             true => send(session, cx),

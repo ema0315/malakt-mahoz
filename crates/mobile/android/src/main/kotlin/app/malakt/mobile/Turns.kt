@@ -1,5 +1,6 @@
 package app.malakt.mobile
 
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -44,7 +45,7 @@ fun Turned(m: Mobile, window: Window, talk: Talk, bot: JSONObject, row: JSONObje
         "error" -> Fault(m, row.text("text"))
         "choices" -> Options(m, talk, row)
         "refs" -> Wrap(Modifier.fillMaxWidth().testTag("refs"), s(1), end = true) { for (one in row.rows("rows")) SentRef(m, talk, one) }
-        "files" -> Wrap(Modifier.fillMaxWidth().testTag("files"), s(1), end = true) { for (one in row.rows("rows")) SentFile(m, talk, row.optInt("at"), one) }
+        "files" -> SentFiles(m, talk, row.optInt("at"), row.rows("rows"))
         "agent" -> Continue(m, window, row)
         "talk" -> Replied(m, row.text("title"), "terminal", row, false, "返事をコピー", end = "chevron-right", open = { m.exchange(talk, bot, row, window) }) {
             val last = talk.history.lastOrNull { it.text("kind") == "talk" && it.obj("run").toString() == row.obj("run").toString() }
@@ -94,11 +95,27 @@ private fun Chip(icon: String, name: String, tag: String, tint: Color = C.foregr
 }
 
 @Composable
-private fun SentFile(m: Mobile, talk: Talk, at: Int, one: JSONObject) {
+fun SentFiles(m: Mobile, talk: Talk, at: Int?, rows: List<JSONObject>) = Wrap(Modifier.fillMaxWidth().testTag("files"), s(1), end = true) {
+    for (one in rows) SentFile(m, talk, at, one)
+}
+
+@Composable
+fun HeldFile(m: Mobile, talk: Talk, file: Held, drop: () -> Unit) = Line(
+    Modifier.clip(RoundedCornerShape(Round.md)).background(C.secondary).padding(start = s(if (file.part?.optBoolean("image") == true) .5f else 2f), end = s(.5f)).heightIn(min = s(6)), s(1),
+) {
+    val part = file.part
+    if (part == null) Spinner(rem(.75f)) else if (part.optBoolean("image")) SentFile(m, talk, null, part, u(44)) else Icon(part.text("icon"), size = s(3))
+    Txt(part?.text("name") ?: file.name, Modifier.widthIn(max = 220.dp), Size.XS, lines = 1)
+    RemoveX("ファイルを外す", run = drop)
+}
+
+@Composable
+private fun SentFile(m: Mobile, talk: Talk, at: Int?, one: JSONObject, size: Dp = PICTURE) {
     val name = one.text("name")
-    val key = "${m.profile}.${talk.id}.$at.${one.optInt("n")}"
-    val ask = native("chat_file", "id" to talk.id, "bot" to talk.bot, "at" to at, "n" to one.optInt("n"))
-    val open = {
+    val shelf = if (at == null) one.text("path") else ""
+    val key = if (at == null) "${m.profile}.$shelf" else "${m.profile}.${talk.id}.$at.${one.optInt("n")}"
+    val ask = native("chat_file", "id" to talk.id, "bot" to talk.bot, "at" to at, "n" to one.optInt("n"), "shelf" to shelf)
+    val open: () -> Unit = {
         m.run {
             val file = File(File(File(m.cache, "open").apply { mkdirs() }, UUID.randomUUID().toString()).apply { mkdir() }, name.substringAfterLast('/').ifEmpty { "file" })
             m.send(ask.with("path" to file.absolutePath))
@@ -113,7 +130,7 @@ private fun SentFile(m: Mobile, talk: Talk, at: Int, one: JSONObject) {
     }
     val shown = image ?: return Chip(one.text("icon"), name, "file:$name") { open() }
     val shape = RoundedCornerShape(Round.lg)
-    Box(Modifier.size(PICTURE).clip(shape).edge(1.dp, C.border, shape).tap(tag = "file:$name", label = name) { open() }) {
+    Box(Modifier.size(size).clip(shape).edge(1.dp, C.border, shape).tap(tag = "file:$name", label = name) { open() }) {
         Image(shown, name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
     }
 }

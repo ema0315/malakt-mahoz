@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use base64::prelude::{Engine as _, BASE64_STANDARD};
 use gpui_kit::*;
 use malakt_ai::provider::{CatalogModel, Compat};
 use malakt_ai::shell::{self, Follow};
@@ -70,6 +71,24 @@ fn listed(models: &[CatalogModel]) -> Value {
         "current": own.map_or("", |model| &model.id),
         "efforts": own.map_or(&[][..], |model| &model.efforts),
     })
+}
+
+fn carried(prompt: &str, files: &Value) -> Result<String, String> {
+    let shelf = malakt_ai::files::Shelf::new(ai::files_dir());
+    let mut prompt = prompt.to_owned();
+    for file in files.as_array().into_iter().flatten() {
+        let text = |key: &str| file[key].as_str().unwrap_or_default();
+        let data = BASE64_STANDARD
+            .decode(text("data"))
+            .map_err(|_| format!("「{}」を受け取れませんでした", text("name")))?;
+        let part = shelf.put(text("name"), data)?;
+        let mut path = part.path.to_string_lossy().into_owned();
+        if let Some(wsl) = malakt_ai::stage::wsl_form(&path) {
+            path = format!("{path}（WSL では {wsl}）");
+        }
+        prompt = prompt.replace(text("path"), &path);
+    }
+    Ok(prompt)
 }
 
 impl Remote {
@@ -150,11 +169,12 @@ impl Remote {
         let launch = start(compat, &shell, cursor_key);
         let done = launch.and_then(|launch| match ask["prompt"].as_str() {
             Some(prompt) => {
+                let prompt = carried(prompt, &ask["files"])?;
                 let effort = Effort::read(ask["effort"].as_str().unwrap_or_default());
                 let turn = acp::Turn::reply(
                     compat.name,
                     &launch.dir,
-                    prompt.to_owned(),
+                    prompt,
                     &target.model,
                     effort.wire(),
                     Vec::new(),

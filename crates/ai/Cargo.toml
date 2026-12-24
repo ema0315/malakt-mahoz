@@ -9,7 +9,8 @@ repository.workspace = true
 [features]
 default = ["desktop"]
 reach = ["dep:ureq", "dep:rustls"]
-desktop = ["reach", "dep:base64", "dep:encoding_rs", "dep:roxmltree", "dep:zip", "dep:getrandom", "dep:keyring", "dep:malakt-term", "dep:sha2", "dep:libc"]
+files = ["dep:base64", "dep:encoding_rs", "dep:roxmltree", "dep:zip"]
+desktop = ["reach", "files", "dep:getrandom", "dep:keyring", "dep:malakt-term", "dep:sha2", "dep:libc"]
 
 [dependencies]
 base64 = { version = "0.22", optional = true }

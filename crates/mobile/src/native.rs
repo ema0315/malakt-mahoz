@@ -24,6 +24,7 @@ pub(crate) type Values = BTreeMap<String, String>;
 pub use caldav::Ties;
 pub(crate) use caldav::{tie_this_thread, ties};
 pub(crate) use chat::work::chosen as chosen_shell;
+pub(crate) use chat::work::shown as files_shown;
 pub(crate) use chat::{thread_root, threads};
 pub(crate) use settings::{key as settings_key, mono_fonts, STOCK_MONO};
 
@@ -140,8 +141,13 @@ pub enum Action {
     ChatFile {
         id: String,
         bot: String,
-        at: usize,
+        at: Option<usize>,
         n: usize,
+        #[serde(default)]
+        shelf: String,
+        path: String,
+    },
+    ChatAttach {
         path: String,
     },
     Detach {
@@ -175,6 +181,8 @@ pub enum Action {
         text: String,
         #[serde(default)]
         mark: String,
+        #[serde(default)]
+        files: Value,
         #[serde(default)]
         routes: bool,
     },
@@ -431,14 +439,18 @@ impl Action {
                 std::fs::File::create_new(path)?.write_all(&bytes)?;
                 json!({})
             }
+            Self::ChatAttach { path } => {
+                return chat::attached::put(s, std::path::Path::new(&path))
+            }
             Self::ChatFile {
                 id,
                 bot,
                 at,
                 n,
+                shelf,
                 path,
             } => {
-                chat::copy_file(s, &id, &bot, (at, n), std::path::Path::new(&path))?;
+                chat::copy_file(s, &id, &bot, (at, n), &shelf, std::path::Path::new(&path))?;
                 json!({})
             }
             Self::DeleteChat { id, bot, updated } => {
@@ -471,8 +483,9 @@ impl Action {
                 bot,
                 text,
                 mark,
+                files,
                 routes,
-            } => return chat::steer(s, &id, &bot, &mark, &text, routes),
+            } => return chat::steer(s, &id, &bot, &mark, &text, &files, routes),
             Self::Route { id, mark, values } => {
                 return chat::route(s, &id, &mark, &values, &crate::web())
             }

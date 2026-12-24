@@ -2,7 +2,9 @@ pub use crate::reply::error_message;
 use crate::script::{self, Script};
 use serde_json::{json, Map, Value};
 
-use crate::files::{self, FilePart, Kind};
+use crate::files::{
+    self, chat_user, gemini_user, messages_user, responses_user, user_text, FilePart, Kind, Message,
+};
 use crate::provider::Effort;
 
 pub use crate::provider::Wire;
@@ -161,12 +163,6 @@ fn text_of(value: &Value, key: &str) -> String {
         .to_owned()
 }
 
-struct Message<'a> {
-    files: &'a [FilePart],
-    inline: &'a [bool],
-    text: &'a str,
-}
-
 fn inline_of(turns: &[Turn], media: Media) -> Vec<Vec<bool>> {
     let groups: Vec<&[FilePart]> = turns
         .iter()
@@ -226,82 +222,6 @@ fn each_turn<'a>(turns: &'a [Turn], flags: &'a [Vec<bool>], mut f: impl FnMut(St
 enum Step<'a> {
     User(Message<'a>),
     Other(&'a Turn),
-}
-
-fn user_text(message: &Message, text_below: bool) -> String {
-    if message.files.is_empty() {
-        return message.text.to_owned();
-    }
-    let note = files::describe(message.files, message.inline, text_below);
-    format!("{note}\n{}", message.text)
-}
-
-fn messages_user(message: &Message) -> Value {
-    let mut blocks = Vec::new();
-    for (part, &inline) in message.files.iter().zip(message.inline) {
-        match (part.kind, &part.data, &part.text) {
-            (Kind::Image, Some(data), _) if inline => blocks.push(json!({
-                "type": "image",
-                "source": {"type": "base64", "media_type": part.mime, "data": files::base64(data)},
-            })),
-            (Kind::Pdf, Some(data), _) if inline => blocks.push(json!({
-                "type": "document",
-                "source": {"type": "base64", "media_type": "application/pdf", "data": files::base64(data)},
-                "title": part.name,
-            })),
-            (Kind::Text, _, Some(text)) => blocks.push(json!({
-                "type": "document",
-                "source": {"type": "text", "media_type": "text/plain", "data": &**text},
-                "title": part.name,
-            })),
-            _ => {}
-        }
-    }
-    blocks.push(json!({"type": "text", "text": user_text(message, false)}));
-    Value::Array(blocks)
-}
-
-fn chat_user(message: &Message) -> Value {
-    if message.files.is_empty() {
-        return Value::String(message.text.to_owned());
-    }
-    let mut parts = vec![json!({"type": "text", "text": user_text(message, true)})];
-    for (part, &inline) in message.files.iter().zip(message.inline) {
-        match (part.kind, &part.data) {
-            (Kind::Image, Some(data)) if inline => parts.push(json!({
-                "type": "image_url",
-                "image_url": {"url": files::data_url(&part.mime, data)},
-            })),
-            (Kind::Pdf, Some(data)) if inline => parts.push(json!({
-                "type": "file",
-                "file": {"filename": part.name, "file_data": files::data_url(&part.mime, data)},
-            })),
-            _ => {}
-        }
-    }
-    Value::Array(parts)
-}
-
-fn responses_user(message: &Message) -> Value {
-    if message.files.is_empty() {
-        return Value::String(message.text.to_owned());
-    }
-    let mut parts = vec![json!({"type": "input_text", "text": user_text(message, true)})];
-    for (part, &inline) in message.files.iter().zip(message.inline) {
-        match (part.kind, &part.data) {
-            (Kind::Image, Some(data)) if inline => parts.push(json!({
-                "type": "input_image",
-                "image_url": files::data_url(&part.mime, data),
-            })),
-            (Kind::Pdf, Some(data)) if inline => parts.push(json!({
-                "type": "input_file",
-                "filename": part.name,
-                "file_data": files::data_url(&part.mime, data),
-            })),
-            _ => {}
-        }
-    }
-    Value::Array(parts)
 }
 
 fn messages_body(request: &Request) -> Value {
@@ -787,24 +707,6 @@ fn ollama_parse(response: &Value) -> Result<Reply, String> {
         reply.calls.clear();
     }
     Ok(reply)
-}
-
-fn gemini_user(message: &Message) -> Vec<Value> {
-    let text = if message.files.is_empty() {
-        message.text.to_owned()
-    } else {
-        user_text(message, true)
-    };
-    let mut parts = vec![json!({"text": text})];
-    for (part, &inline) in message.files.iter().zip(message.inline) {
-        match (part.kind, &part.data) {
-            (Kind::Image | Kind::Pdf, Some(data)) if inline => parts.push(json!({
-                "inlineData": {"mimeType": part.mime, "data": files::base64(data)},
-            })),
-            _ => {}
-        }
-    }
-    parts
 }
 
 fn gemini_body(request: &Request) -> Value {

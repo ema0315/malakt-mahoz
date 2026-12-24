@@ -133,11 +133,12 @@ pub(super) fn reply(
         .as_array()
         .context("会話を読めませんでした。会話を開き直してください")?;
     ensure!(!messages.is_empty(), "メッセージを入力してください");
-    let prompt = script(messages);
+    let (filled, files) = super::attached::told(payload);
+    let prompt = script(filled["messages"].as_array().unwrap_or(messages));
     let model = payload["model"]
         .as_str()
         .context("モデルを選択してください")?;
-    let more = json!({"prompt": prompt, "effort": payload["reasoning_effort"]});
+    let more = json!({"prompt": prompt, "effort": payload["reasoning_effort"], "files": files});
     let talking = turn.map(work::Talking::begin);
     let going = || turn.is_none_or(Turn::going);
     let says = |text: &str| {

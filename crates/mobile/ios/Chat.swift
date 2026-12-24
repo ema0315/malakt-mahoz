@@ -3,7 +3,6 @@ import UIKit
 import UniformTypeIdentifiers
 
 private var ORB: CGFloat { u(32) }
-private let TEXT_FILE = 128 * 1024
 private let OUTPUT: CGFloat = 220
 private var LIST: CGFloat { u(320) }
 
@@ -658,7 +657,7 @@ private struct History: View {
     @Environment(\.look) private var look
 
     private var over: Bool { high > space }
-    private var extra: Int { (talk.sent.isEmpty ? 0 : 1) + (talk.running ? 1 : 0) + (talk.pending == nil ? 0 : 1) + (talk.steps.isEmpty ? 0 : 1) + (talk.asks == nil ? 0 : 1) + (talk.writing.isEmpty ? 0 : 1) + talk.rows.count + talk.later.count }
+    private var extra: Int { (talk.sent.isEmpty ? 0 : 1) + (talk.sentFiles.isEmpty ? 0 : 1) + (talk.running ? 1 : 0) + (talk.pending == nil ? 0 : 1) + (talk.steps.isEmpty ? 0 : 1) + (talk.asks == nil ? 0 : 1) + (talk.writing.isEmpty ? 0 : 1) + talk.rows.count + talk.later.count }
 
     private var ended: Bool { edge.tail <= edge.floor + s(6) }
 
@@ -685,13 +684,14 @@ private struct History: View {
                 LazyVStack(alignment: .leading, spacing: s(2)) {
                     ForEach(Array(rows.indices), id: \.self) { row(rows[$0], $0, mine, theirs).background(PerchRow(spot: spot, at: $0)) }
                     if !talk.sent.isEmpty && !talk.stamp.isEmpty { Dim(talk.stamp).padding(.top, s(2)) }
+                    if !talk.sentFiles.isEmpty { SentFiles(m: m, talk: talk, at: nil, rows: talk.sentFiles) }
                     if !talk.sent.isEmpty { Said(m: m, talk: talk, row: ["text": talk.sent, "reactions": talk.reacted.map { json(["emoji": $0, "who": bot.text("name")]) }], mark: talk.sent + talk.reacted.joined(), coat: mine, mine: true, wide: wide).equatable() }
                     if now.isEmpty {
                         if !talk.steps.isEmpty { Steps(steps: talk.steps) }
                         if !talk.writing.isEmpty { Writing(m: m, text: talk.writing, coat: theirs, wide: wide) }
                     }
                     ForEach(Array(now.indices), id: \.self) { live(now[$0], mine, theirs) }
-                    ForEach(talk.later, id: \.mark) { followed(["text": $0.text], $0.mark, Record.waiting, mine) }
+                    ForEach(talk.later, id: \.mark) { followed(["text": $0.text, "files": $0.files], $0.mark, Record.waiting, mine) }
                     if let asks = talk.asks { PcAsk(talk: talk, asks: asks) }
                     if talk.running { working }
                     if let pending = talk.pending, !talk.running { Ask(talk: talk, pending: pending) }
@@ -769,7 +769,8 @@ private struct History: View {
 
     private func followed(_ row: Record, _ mark: String, _ wait: Record?, _ mine: Dress) -> some View {
         VStack(alignment: .trailing, spacing: s(1)) {
-            Said(m: m, row: row, mark: mark, coat: mine, mine: true, wide: wide).equatable()
+            if !row.rows("files").isEmpty { SentFiles(m: m, talk: talk, at: nil, rows: row.rows("files")) }
+            if !row.text("text").isEmpty { Said(m: m, row: row, mark: mark, coat: mine, mine: true, wide: wide).equatable() }
             if let wait { Waiting(wait: wait, open: { talk.branch = wait.int("thread") }) { talk.waiting(row, $0) } }
         }
     }
@@ -777,7 +778,7 @@ private struct History: View {
     private var working: some View {
         HStack(spacing: s(3)) {
             Face(bot, u(24), busy: true)
-            Shimmer(talk.sent.isEmpty ? "実行中" : "考え中")
+            Shimmer(talk.sent.isEmpty && talk.sentFiles.isEmpty ? "実行中" : "考え中")
             Elapsed(since: talk.since)
         }
         .padding(s(1))
@@ -1232,6 +1233,7 @@ private struct Talkbox: View {
     let bot: Record
     @State private var field = Draft()
     @State private var focus = Focus()
+    @Environment(\.layers) private var layers
     @Environment(\.look) private var look
 
     private var now: Draft {
@@ -1241,7 +1243,7 @@ private struct Talkbox: View {
 
     private var ready: Bool {
         let blank = now.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return (!blank || !talk.about.isEmpty) && talk.form != nil
+        return (!blank || !talk.about.isEmpty || !talk.files.isEmpty) && talk.files.allSatisfy { $0.part != nil } && talk.form != nil
     }
 
     private func put(_ next: Draft) {
@@ -1261,9 +1263,15 @@ private struct Talkbox: View {
         let corner = u(21)
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: s(1)) {
+                if !talk.files.isEmpty {
+                    Wrap(gap: s(1)) {
+                        ForEach(talk.files) { file in HeldFile(m: m, talk: talk, file: file) { talk.files.removeAll { $0.id == file.id } } }
+                    }
+                    .padding(.horizontal, s(1)).padding(.top, s(1))
+                }
                 if !talk.about.isEmpty { chips }
                 HStack(alignment: .bottom, spacing: s(1)) {
-                    Orb("plus", "ファイルを添付", plain: true, run: attach)
+                    Orb("plus", "ファイルを添付", plain: true, place: attach)
                     Field(now, hint: "\(bot.text("name")) に聞く", tag: "message", focus: focus, most: rows, bare: true, done: send, change: put)
                         .padding(.horizontal, s(2.5))
                         .frame(minHeight: ORB)
@@ -1302,18 +1310,16 @@ private struct Talkbox: View {
         .padding(.horizontal, s(1)).padding(.top, s(1))
     }
 
-    private func attach() {
-        let failure = Failure("128 KB 以内の UTF-8 テキストを選んでください")
-        Picker.files(m, [.text, .json, .xml, .sourceCode, .commaSeparatedText]) { urls in
-            guard let url = urls.first else { return }
-            m.attempt {
-                let open = url.startAccessingSecurityScopedResource()
-                defer { if open { url.stopAccessingSecurityScopedResource() } }
-                let data = try Data(contentsOf: url)
-                guard data.count <= TEXT_FILE, let text = String(data: data, encoding: .utf8) else { throw failure }
-                put(now.line(url.lastPathComponent + "\n" + text))
+    private func attach(_ at: CGRect) {
+        let copied = UIPasteboard.general.hasImages
+        let photo = Choice("写真", "image") { Picker.photos(m) { talk.attach($0, $1) } }
+        let file = Choice("ファイル", "paperclip") { Picker.files(m, many: true) { talk.attach($0) } }
+        let paste = Choice("画像を貼り付け", "clipboard") {
+            for image in UIPasteboard.general.images ?? [] {
+                if let data = image.pngData() { talk.attach(data, "貼り付けた画像.png") }
             }
         }
+        layers?.menu(at, [photo, file] + (copied ? [paste] : []), .bottomLeft)
     }
 }
 
