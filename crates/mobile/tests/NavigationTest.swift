@@ -17,6 +17,12 @@ enum NavigationTest {
     }
 }
 
+@MainActor enum Drawn {
+    static var counts: [String: Int] = [:]
+
+    static func count(_ name: String) { counts[name, default: 0] += 1 }
+}
+
 private let first = "吾輩は猫である。"
 private let second = "名前はまだ無い。"
 private let third = "とんと見当がつかぬ。"
@@ -716,7 +722,8 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     private func glass() async throws {
         let part = onScreen(-500, 3000, 800)
-        check(part.top == 440 && part.height == 920, "glass only around the screen")
+        check(part.top == 360 && part.height == 1080, "glass only around the screen")
+        check(onScreen(-501, 3000, 800) == part, "same glass while scrolling a little")
         check(onScreen(100, 200, 800) == (0, 200), "whole glass of a short card")
         let gray = sheer("#e6e6e6", over: "#ffffff", strength: 1)
         check(abs(gray.red * gray.alpha + 1 - gray.alpha - 230.0 / 255) < 0.01 && gray.alpha < 0.2, "same colour through the glass")
@@ -951,6 +958,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await capture("chats")
         await tap("chat:" + kept)
         await wait("opened chat") { talk.id == kept && talk.history.last?.text("text") == first }
+        await steady(talk)
         await tap("chat-menu")
         await tap("menu:設定")
         await capture("bot")
@@ -1389,6 +1397,31 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.drafts[talk.draft] = ""
         try await put("settings", "", "AiEffort", "")
         try await m.load()
+    }
+
+    private func steady(_ talk: Talk) async {
+        let moving = views(window).compactMap { $0 as? MotesView }.first?.layer.sublayers ?? []
+        check(moving.count == 18 && moving.allSatisfy { $0.animationKeys()?.count == 2 }, "moving background: \(moving.count)")
+        await pause(0.5)
+        Drawn.counts = [:]
+        for text in [first, first + second, first + second + third] {
+            talk.writing = text
+            await pause(0.2)
+        }
+        check(Drawn.counts[first] != nil, "answer being written")
+        let again = Drawn.counts.filter { $0.key.hasPrefix("\(ObjectIdentifier(talk))") }
+        check(again.isEmpty, "earlier messages drawn again: \(again)")
+        talk.writing = ""
+        await pause(0.5)
+        guard let page = views(window).compactMap({ $0 as? UIScrollView }).first(where: { $0.accessibilityIdentifier == "history" }) else { return flaw("page of the chat") }
+        let from = page.contentOffset
+        Drawn.counts = [:]
+        for step in 1...10 {
+            page.contentOffset.y = from.y - CGFloat(step)
+            await pause(0.03)
+        }
+        check(Drawn.counts.isEmpty, "drawn again while scrolling: \(Drawn.counts)")
+        page.contentOffset = from
     }
 
     private func pcBot() async throws {
