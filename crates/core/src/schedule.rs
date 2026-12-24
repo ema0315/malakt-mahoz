@@ -10,7 +10,6 @@ use crate::store::{clean_draft, insert_task, record_created};
 use crate::text::{normalize, normalize_line};
 use crate::{Error, Result, Store};
 
-pub const MAX_TITLE_CHARS: usize = 200;
 pub const MAX_DUE_DAYS: i64 = 36_500;
 pub const DUE_DAYS: [i64; 6] = [0, 1, 2, 3, 7, 14];
 pub const DUE_HOURS: [u32; 7] = [9, 10, 12, 13, 15, 17, 18];
@@ -220,12 +219,6 @@ fn clean_title(title: &str) -> Result<String> {
     if title.is_empty() {
         return Err(Error::Invalid("定時タスクのタイトルが空です".into()));
     }
-    let count = title.chars().count();
-    if count > MAX_TITLE_CHARS {
-        return Err(Error::Invalid(format!(
-            "定時タスクのタイトルは {MAX_TITLE_CHARS} 文字までです（今は {count} 文字）"
-        )));
-    }
     Ok(title)
 }
 
@@ -325,12 +318,6 @@ pub fn clean_template(t: &Template, assignees: usize) -> Result<Template> {
         if title.is_empty() {
             continue;
         }
-        let count = title.chars().count();
-        if count > MAX_TITLE_CHARS {
-            return Err(Error::Invalid(format!(
-                "サブタスクのタイトルは {MAX_TITLE_CHARS} 文字までです（今は {count} 文字）"
-            )));
-        }
         subtasks.push(title);
     }
     if subtasks.len() > MAX_SUBTASKS {
@@ -393,7 +380,7 @@ pub fn clean(s: &Schedule) -> Result<Schedule> {
     Ok(Schedule {
         title: clean_title(&s.title)?,
         rule: s.rule.clean()?,
-        ai: clean_ai(&s.ai)?,
+        ai: clean_ai(&s.ai),
         assignee_ids,
         due_days,
         due_time,
@@ -501,7 +488,7 @@ impl Store {
             s.rule = rule.clean()?;
         }
         if let Some(ai) = &patch.ai {
-            s.ai = clean_ai(ai)?;
+            s.ai = clean_ai(ai);
         }
         if let Some(task) = &patch.task {
             s.task = task.clone();
@@ -1218,13 +1205,6 @@ mod tests {
             },
             &mut s
         ));
-        assert!(bad(
-            SchedulePatch {
-                ai: Some("あ".repeat(4001)),
-                ..Default::default()
-            },
-            &mut s
-        ));
     }
 
     #[test]
@@ -1259,7 +1239,7 @@ mod tests {
 
     #[test]
     fn 取り込む定時タスクの上限と整え方() {
-        use super::{clean, MAX_TITLE_CHARS};
+        use super::clean;
         let mut st = store();
         let made = st
             .create_schedule(None, "に載", None, "2026-11-27 10:00")
@@ -1272,8 +1252,7 @@ mod tests {
         assert_eq!(clean(&made).unwrap(), made);
         assert!(clean(&with(&|s| s.id.clear())).is_err());
         assert!(clean(&with(&|s| s.next_at = "あした".into())).is_err());
-        assert!(clean(&with(&|s| s.title = "あ".repeat(MAX_TITLE_CHARS))).is_ok());
-        assert!(clean(&with(&|s| s.title = "あ".repeat(MAX_TITLE_CHARS + 1))).is_err());
+        assert!(clean(&with(&|s| s.title = "あ".repeat(1000))).is_ok());
         let ids = |n: usize| (0..n).map(|i| format!("p{i}")).collect::<Vec<_>>();
         assert!(clean(&with(&|s| s.assignee_ids = ids(60))).is_ok());
         let dirty = with(&|s| {

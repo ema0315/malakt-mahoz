@@ -8,7 +8,6 @@ use crate::ticket::{has_secret_shape, random_secret};
 use crate::{lock, Error, Result, Store};
 
 pub const SECRET_PREFIX: &str = "mmak_";
-pub const MAX_NAME_CHARS: usize = 100;
 pub const NEW_KEY_NAME: &str = "新規アクセスキー";
 const TOUCH_EVERY_MS: i64 = 60_000;
 
@@ -491,11 +490,6 @@ fn clean_name(name: &str) -> Result<String> {
     if name.is_empty() {
         return Err(Error::Invalid("アクセスキーの名前が空です".into()));
     }
-    if name.chars().count() > MAX_NAME_CHARS {
-        return Err(Error::Invalid(format!(
-            "アクセスキーの名前は {MAX_NAME_CHARS} 文字までです"
-        )));
-    }
     Ok(name)
 }
 
@@ -944,7 +938,7 @@ mod tests {
             ),
             ("Codex", true, true)
         );
-        for name in ["  ", &"あ".repeat(MAX_NAME_CHARS + 1)] {
+        for name in ["  ", "\n"] {
             let patch = KeyPatch {
                 name: Some(name.to_owned()),
                 read_only: Some(false),

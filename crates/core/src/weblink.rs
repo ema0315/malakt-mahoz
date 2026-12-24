@@ -1,11 +1,6 @@
-pub const MAX_URL_CHARS: usize = 2048;
-
 pub fn clean(input: &str) -> Option<String> {
     let text = input.trim();
-    if text.is_empty()
-        || text.chars().count() > MAX_URL_CHARS
-        || text.chars().any(|c| c.is_whitespace() || c.is_control())
-    {
+    if text.is_empty() || text.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return None;
     }
     if let Some((scheme, rest)) = text.split_once("://") {
@@ -159,8 +154,8 @@ mod tests {
         ] {
             assert_eq!(clean(text), None, "{text:?}");
         }
-        let long = format!("https://yhddt7os.example/{}", "x".repeat(MAX_URL_CHARS));
-        assert_eq!(clean(&long), None);
+        let long = format!("https://yhddt7os.example/{}", "x".repeat(9000));
+        assert_eq!(clean(&long), Some(long));
     }
 
     #[test]
@@ -207,13 +202,5 @@ mod tests {
             readable("https://q7xk2mvp.example/zr4w"),
             "https://q7xk2mvp.example/zr4w"
         );
-    }
-
-    #[test]
-    fn リンクの長さは上限ちょうどまで使える() {
-        let base = "https://a.example/";
-        let pad = |n: usize| format!("{base}{}", "x".repeat(n - base.len()));
-        assert!(clean(&pad(MAX_URL_CHARS)).is_some());
-        assert!(clean(&pad(MAX_URL_CHARS + 1)).is_none());
     }
 }

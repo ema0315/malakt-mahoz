@@ -10,7 +10,6 @@ use crate::store::{insert_change, insert_task, record_created, touch};
 use crate::{Error, Result, Store};
 
 pub const MAX_EVERY: u32 = 99;
-pub const MAX_AI_CHARS: usize = 4000;
 pub const MAX_COPIED_SUBTASKS: usize = 10_000;
 const SEARCH_DAYS: i64 = 366 * 100;
 
@@ -413,19 +412,13 @@ pub fn clean_repeat(r: &Repeat) -> Result<Repeat> {
     }
     Ok(Repeat {
         rule: r.rule.clean()?,
-        ai: clean_ai(&r.ai)?,
+        ai: clean_ai(&r.ai),
         ..r.clone()
     })
 }
 
-pub(crate) fn clean_ai(text: &str) -> Result<String> {
-    let text = crate::text::normalize(text).trim().to_owned();
-    if text.chars().count() > MAX_AI_CHARS {
-        return Err(Error::Invalid(format!(
-            "AI への指示は {MAX_AI_CHARS} 文字までです"
-        )));
-    }
-    Ok(text)
+pub(crate) fn clean_ai(text: &str) -> String {
+    crate::text::normalize(text).trim().to_owned()
 }
 
 impl Store {
@@ -523,7 +516,7 @@ impl Store {
     }
 
     pub fn set_repeat_ai(&mut self, task_id: &str, text: &str, now: &str) -> Result<Repeat> {
-        let text = clean_ai(text)?;
+        let text = clean_ai(text);
         let mut repeat = self
             .repeat(task_id)?
             .ok_or_else(|| Error::Invalid("繰り返しのないタスクです".into()))?;
@@ -1162,7 +1155,7 @@ mod tests {
     }
 
     #[test]
-    fn the_ai_text_needs_a_repeat_and_has_a_limit() {
+    fn the_ai_text_needs_a_repeat_and_is_kept_whole() {
         let (mut store, task) = weekly_report();
         assert!(store
             .set_repeat_ai(&task.id, "下書き", "2026-11-27 12:00")
@@ -1174,9 +1167,11 @@ mod tests {
                 "2026-11-27 12:00",
             )
             .unwrap();
-        assert!(store
-            .set_repeat_ai(&task.id, &"あ".repeat(MAX_AI_CHARS + 1), "2026-11-27 12:00")
-            .is_err());
+        let long = "吾輩は猫である".repeat(3000);
+        let r = store
+            .set_repeat_ai(&task.id, &long, "2026-11-27 12:00")
+            .unwrap();
+        assert_eq!(r.ai, long);
         let r = store
             .set_repeat_ai(&task.id, "  下書き  ", "2026-11-27 12:00")
             .unwrap();
@@ -1306,12 +1301,6 @@ mod tests {
         assert_eq!(cleaned.rule, dirty.rule.clean().unwrap());
         let bad_rule = with(|r| r.rule.every = 0);
         assert!(clean_repeat(&bad_rule).is_err());
-    }
-
-    #[test]
-    fn 指示の文字数は上限ちょうどまで書ける() {
-        assert!(clean_ai(&"あ".repeat(MAX_AI_CHARS)).is_ok());
-        assert!(clean_ai(&"あ".repeat(MAX_AI_CHARS + 1)).is_err());
     }
 
     #[test]
