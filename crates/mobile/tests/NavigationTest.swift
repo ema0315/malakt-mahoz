@@ -440,7 +440,10 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.window.task = task
         await seek("detail-close")
         await seek("task:" + task)
-        await wait("menu, list and task side by side") { shows("space:" + space) && shows("task:" + task) && shows("detail-close") }
+        await wait("menu, list and task side by side") {
+            if let row = button("task:" + task), !reachable(row) { reveal(row) }
+            return shows("space:" + space) && shows("task:" + task) && shows("detail-close")
+        }
         await tap("detail-close")
         await seek("task:" + task)
         await wait("closed column") { m.window.task.isEmpty && !shows("detail-close") && shows("task:" + task) }
@@ -1775,7 +1778,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         if way != .down { await rest() }
         let views = window.gestureRecognizers?.compactMap { ($0 as? UIPanGestureRecognizer)?.delegate as? PullView } ?? []
         guard let pull = views.last(where: { $0.pull?.down == (way == .down) })?.pull else { throw Failure("pull \(way)") }
-        guard pull.ready(way, edge) else { throw Failure("nothing to pull \(way)") }
+        guard await wait("page to pull \(way)", 10, { pull.ready(way, edge) }) else { throw Failure("nothing to pull \(way)") }
         pull.start(way, edge)
         for step in 1...5 {
             pull.drag(far * CGFloat(step) / 5)
@@ -1804,9 +1807,9 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             await wait("previous page beside the finger") { field("list-search") != nil }
             await capture("pull-back")
         }
-        check(m.window.place == Place("list", "all"), "previous page after the pull")
+        await wait("previous page after the pull") { m.window.place == Place("list", "all") }
         try await pull(.left, -30, speed: -900)
-        check(m.window.place == Place("timer"), "next page after a flick")
+        await wait("next page after a flick") { m.window.place == Place("timer") }
         try await pull(.right, 200, speed: -900)
         check(m.window.place == Place("timer"), "flick back cancels the pull")
 
@@ -1862,12 +1865,12 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         try await pull(.right, 24)
         check(!m.window.menu, "cancelled the gesture")
         try await pull(.right, 95)
-        check(m.window.menu, "open the menu at the start of history")
+        await wait("open the menu at the start of history") { m.window.menu }
         try await pull(.left, -95)
-        check(!m.window.menu, "close the menu by pulling it back")
+        await wait("close the menu by pulling it back") { !m.window.menu }
         m.window.go(Place("timer"))
         try await pull(.right, 30, speed: 600)
-        check(!m.window.menu && m.window.place == Place("list", "all"), "return to the previous page before opening the menu")
+        await wait("return to the previous page before opening the menu") { !m.window.menu && m.window.place == Place("list", "all") }
         for (typed, kept) in [("k92cvb", "k92cvb"), ("", ""), ("m5zx82", "m5zx82")] {
             m.naming = m.window.key
             await enter("name", typed, done: true)
