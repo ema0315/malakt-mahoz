@@ -3,6 +3,7 @@ package app.malakt.mobile
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
+import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -42,8 +43,8 @@ fun AiSetting(m: Mobile, seat: Seat, row: JSONObject) {
                 "custom" -> if (m.mirrored) CustomOnPc(m, row) else CustomSetting(m, served)
                 "server" -> ServerSetting(m, served, name)
                 "plan" -> PlanSetting(m.plan, if (m.mirrored) row.text("text").ifEmpty { null } else m.plan.account)
-                "key" -> if (m.mirrored) KeySetting(row.text("text"), !row.optBoolean("needed"), row.optBoolean("own"), name, { m.put(row, "") }) { m.put(row, it) }
-                else KeySetting(served.own.token.let { if (it.isEmpty()) "" else masked(it) }, served.kind != "api", true, name, { m.dropKey(served) }) { m.keep(served.row, served.own.copy(token = it)) }
+                "key" -> if (m.mirrored) KeySetting("${served.id}.${m.profile}", row.text("text"), !row.optBoolean("needed"), row.optBoolean("own"), name, { m.put(row, "") }) { m.put(row, it) }
+                else KeySetting("${served.id}.${m.profile}", served.own.token.let { if (it.isEmpty()) "" else masked(it) }, served.kind != "api", true, name, { m.dropKey(served) }) { m.keep(served.row, served.own.copy(token = it)) }
                 else -> {}
             }
         }
@@ -160,13 +161,16 @@ private fun PlanSetting(plan: Plan, account: String?) {
 
 fun masked(key: String) = if (key.length > 8) "••••" + key.takeLast(4) else "••••"
 
+val LocalUnsent = staticCompositionLocalOf<SnapshotStateMap<String, String>> { error("unsent") }
+
 @Composable
-private fun KeySetting(kept: String, optional: Boolean, own: Boolean, tip: String, drop: () -> Unit, keep: (String) -> Unit) {
-    var text by remember { mutableStateOf("") }
+private fun KeySetting(slot: String, kept: String, optional: Boolean, own: Boolean, tip: String, drop: () -> Unit, keep: (String) -> Unit) {
+    val unsent = LocalUnsent.current
+    val text = unsent[slot].orEmpty()
     var editing by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
     val blur = LocalFocusManager.current
-    if (kept.isNotEmpty() && !editing) {
+    if (kept.isNotEmpty() && !editing && text.isEmpty()) {
         Line(gap = s(1)) {
             Icon("key-round", Modifier.padding(end = s(1)), rem(1), C.mutedText)
             Txt(kept, Modifier.testTag("key-state"), lines = 1)
@@ -178,17 +182,17 @@ private fun KeySetting(kept: String, optional: Boolean, own: Boolean, tip: Strin
     val save = {
         if (text.isNotBlank()) {
             keep(text.trim())
-            text = ""
+            unsent.remove(slot)
             editing = false
             blur.clearFocus()
         }
     }
     LaunchedEffect(editing) { if (editing) focus.requestFocus() }
     Line(Modifier.widthIn(max = CONTROL), s(1)) {
-        Entry(text, { text = it }, Modifier.weight(1f), if (optional) "任意" else "", tip, "key", small = true, secret = true, focus = focus, done = save)
+        Entry(text, { unsent[slot] = it }, Modifier.weight(1f), if (optional) "任意" else "", tip, "key", small = true, secret = true, focus = focus, done = save)
         Btn(icon = "check", fill = Fill.Primary, size = Big.S, tip = "API キーを保存", tag = "key-save") { if (text.isBlank()) focus.requestFocus() else save() }
-        if (editing) Btn(icon = "x", fill = Fill.Ghost, size = Big.S, tip = "キャンセル", tag = "key-cancel") {
-            text = ""
+        if (kept.isNotEmpty()) Btn(icon = "x", fill = Fill.Ghost, size = Big.S, tip = "キャンセル", tag = "key-cancel") {
+            unsent.remove(slot)
             editing = false
         }
     }
