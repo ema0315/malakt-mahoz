@@ -220,6 +220,7 @@ struct ArtifactPage: View {
             try await page.read()
             try await page.draw()
             window.entitle(Place("artifact", id), page.values["title"] ?? "")
+            m.nameStop(Place("artifact", id), page.values["title"] ?? "")
         } catch {
             guard !Task.isCancelled, !(error is CancellationError) else { return }
             fault = error.localizedDescription
