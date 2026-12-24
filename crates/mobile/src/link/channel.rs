@@ -78,7 +78,10 @@ fn frame(stream: &mut impl Read, most: usize) -> Result<Vec<u8>> {
     let mut length = [0; 2];
     stream.read_exact(&mut length)?;
     let length = usize::from(u16::from_be_bytes(length));
-    ensure!(length <= most, "接続の形が違います");
+    ensure!(
+        length <= most,
+        "PC と通信できませんでした。PC とスマホのアプリを更新してください"
+    );
     let mut bytes = vec![0; length];
     stream.read_exact(&mut bytes)?;
     Ok(bytes)
@@ -114,7 +117,7 @@ fn shake(
             ensure!(!got.is_empty(), refused);
             ensure!(
                 state.read_message(&got, &mut buf)? == 0,
-                "接続の形が違います"
+                "PC と通信できませんでした。PC とスマホのアプリを更新してください"
             );
         }
     }
@@ -200,7 +203,7 @@ pub(super) fn kind(stream: &TcpStream) -> Result<Kind> {
     [Kind::Join, Kind::Open, Kind::Typed, Kind::Knock]
         .into_iter()
         .find(|kind| kind.byte() == first[0])
-        .context("接続の形が違います")
+        .context("PC と通信できませんでした。PC とスマホのアプリを更新してください")
 }
 
 pub(super) fn accept_join(stream: TcpStream, keys: &Keys, once: &Key) -> Result<Shaken> {
@@ -221,7 +224,10 @@ pub(super) fn accept_typed(stream: TcpStream, keys: &Keys, typed: &Key) -> Resul
 
 pub(super) fn accept_knock(stream: TcpStream, keys: &Keys) -> Result<Shaken> {
     ready(&stream)?;
-    ensure!(kind(&stream)? == Kind::Knock, "接続の形が違います");
+    ensure!(
+        kind(&stream)? == Kind::Knock,
+        "PC と通信できませんでした。PC とスマホのアプリを更新してください"
+    );
     let builder = Builder::new(KNOCK.parse()?)
         .prologue(KNOCK_PROLOGUE)?
         .local_private_key(&keys.secret)?;
@@ -247,7 +253,7 @@ pub(super) fn accept_open(
     let mut buf = vec![0; 1024];
     ensure!(
         state.read_message(&first, &mut buf)? == 0,
-        "接続の形が違います"
+        "PC と通信できませんでした。PC とスマホのアプリを更新してください"
     );
     let remote = key(state
         .get_remote_static()
@@ -307,7 +313,9 @@ impl Receiver {
             };
             let len = self.state.read_message(self.nonce, &got, &mut plain)?;
             self.nonce += 1;
-            let (last, part) = plain[..len].split_first().context("接続の形が違います")?;
+            let (last, part) = plain[..len]
+                .split_first()
+                .context("PC と通信できませんでした。PC とスマホのアプリを更新してください")?;
             ensure!(all.len() + part.len() <= TEXT, "届いた内容が大きすぎます");
             all.extend_from_slice(part);
             if *last == 1 {

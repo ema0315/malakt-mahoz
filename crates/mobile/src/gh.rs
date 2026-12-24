@@ -424,7 +424,7 @@ pub(crate) fn handle(s: &Store, command: &str, v: &Values) -> Result<Value> {
             "",
             &Values::from([("id".to_owned(), part(v, "id").to_owned())]),
         )?),
-        _ => bail!("不明な操作です"),
+        _ => bail!("この操作はできません。アプリを更新してください"),
     }
 }
 

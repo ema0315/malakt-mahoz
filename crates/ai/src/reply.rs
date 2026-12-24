@@ -22,6 +22,17 @@ fn headline(status: Option<u16>, raw: &str) -> &'static str {
     ]) {
         return TOO_LONG;
     }
+    if status == Some(402)
+        || says(&[
+            "insufficient_quota",
+            "insufficient balance",
+            "insufficient credit",
+            "credit balance",
+            "billing",
+        ])
+    {
+        return "サービスの残高が足りません。サービスの支払いの画面で残高を確かめてください。";
+    }
     if says(&["overloaded"]) {
         return "サーバーが混み合っています。少し待ってから送り直してください。";
     }
@@ -33,9 +44,27 @@ fn headline(status: Option<u16>, raw: &str) -> &'static str {
         _ if says(&["rate_limit", "rate limit", "quota"]) => {
             "利用の上限に達しました。少し待ってから送り直してください。"
         }
-        Some(_) => "サーバーがエラーを返しました。",
-        None => "サーバーが返事の途中でエラーを返しました。",
+        Some(408) => "返事が時間内に届きませんでした。もう一度送ってください。",
+        Some(413) => TOO_LONG,
+        Some(_) if refuses_effort(&raw) => {
+            "このモデルでは、選んだ考える深さを使えません。考える深さを「標準」にして送り直してください。"
+        }
+        Some(_) => "モデルが、送った内容を受け付けませんでした。ほかのモデルを選んで送り直してください。",
+        None => "返事が途中で止まりました。もう一度送ってください。",
     }
+}
+
+pub fn refuses_effort(error: &str) -> bool {
+    let error = error.to_lowercase();
+    [
+        "effort",
+        "thinking level",
+        "thinking_level",
+        "thinkinglevel",
+        "thinking_config",
+    ]
+    .iter()
+    .any(|word| error.contains(word))
 }
 
 pub fn describe(status: u16, body: &str) -> String {

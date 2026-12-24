@@ -20,7 +20,7 @@ pub const POOL_TOOL: &str = "read_context_pool";
 pub const TOO_LONG: &str =
     "会話を短くまとめても、モデルが一度に読める量に収まりませんでした。新しい会話で続けてください。";
 
-const SUMMARY_HEAD: &str = "（アプリから: 会話が長いので、ここより前のやり取りは話題ごとの見出しと番号だけにしました。元の全文はコンテキストプールにあります。ユーザーが前の話に触れたら、read_context_pool で番号を指定して読むか、言葉で検索してから答えてください。）";
+const SUMMARY_HEAD: &str = "（アプリから: 会話が長いので、ここより前のやり取りは話題ごとの見出しと番号だけにしました。元の全文はコンテキストプールにあります。ユーザーが前の話に触れたら、read_context_pool で番号を指定して読むか、言葉で検索してから答えてください。ユーザーの最新の発言の全文はこの後ろにあるので、前の話に触れない依頼では読まずに、すぐ実行してください。）";
 
 const SKILLS_KEPT: &str = "この会話で読んだスキルです。続けて従ってください。";
 
@@ -835,6 +835,18 @@ fn plain(turn: &Turn) -> String {
     }
 }
 
+fn latest(turns: &[Turn]) -> (usize, usize) {
+    let last = turns.len().saturating_sub(1);
+    let mut left = POOL_READ_CHARS;
+    let fits = turns.iter().rev().take_while(|turn| {
+        let count = plain(turn).chars().count();
+        let fits = count <= left;
+        left = left.saturating_sub(count);
+        fits
+    });
+    (turns.len().saturating_sub(fits.count().max(1)), last)
+}
+
 pub fn read_pool(turns: &[Turn], rules: &str, args: &Value) -> Result<String, String> {
     if args.get("rules").and_then(Value::as_bool) == Some(true) {
         let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
@@ -849,19 +861,24 @@ pub fn read_pool(turns: &[Turn], rules: &str, args: &Value) -> Result<String, St
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|q| !q.is_empty());
-    let from = args.get("from").and_then(Value::as_u64);
-    let to = args.get("to").and_then(Value::as_u64);
-    if let Some(from) = from {
-        let from = from as usize;
-        let to = to
-            .map_or(from, |t| t as usize)
-            .min(turns.len().saturating_sub(1));
-        if from >= turns.len() || to < from {
-            return Err(format!(
-                "from と to は 0 から {} までの番号で指定してください",
-                turns.len().saturating_sub(1)
-            ));
+    let number = |key: &str| {
+        let value = args.get(key)?;
+        let told = value
+            .as_u64()
+            .or_else(|| value.as_str()?.trim().parse().ok())?;
+        usize::try_from(told).ok()
+    };
+    let range = match (number("from"), number("to")) {
+        (None, None) if query.is_none() => Some(latest(turns)),
+        (None, None) => None,
+        (from, to) => {
+            let from = from.or(to).unwrap_or_default();
+            Some((from, to.unwrap_or(from)))
         }
+    };
+    if let Some((from, to)) = range {
+        let last = turns.len().saturating_sub(1);
+        let (from, to) = (from.min(to).min(last), from.max(to).min(last));
         let mut items: Vec<Value> = Vec::new();
         let mut left = POOL_READ_CHARS;
         for (ix, turn) in turns.iter().enumerate().take(to + 1).skip(from) {
@@ -880,9 +897,7 @@ pub fn read_pool(turns: &[Turn], rules: &str, args: &Value) -> Result<String, St
         }
         return Ok(serde_json::json!({"total": turns.len(), "turns": items}).to_string());
     }
-    let Some(query) = query else {
-        return Err("query か from を渡してください".into());
-    };
+    let query = query.unwrap_or_default();
     let needle = query.to_lowercase();
     let mut hits: Vec<Value> = Vec::new();
     if let Some(at) = rules.to_lowercase().find(&needle) {
@@ -1208,7 +1223,29 @@ mod tests {
             .unwrap()
             .contains("吾輩は猫である。"));
         assert_eq!(read["turns"][1]["text"], "名前はまだ無い。0");
-        assert!(read_pool(&turns, "", &json!({})).is_err());
+    }
+
+    #[test]
+    fn the_pool_answers_a_call_without_a_query_or_with_loose_numbers() {
+        let turns = talk(3);
+        let read = |args: Value| -> Vec<u64> {
+            let told: Value = serde_json::from_str(&read_pool(&turns, "", &args).unwrap()).unwrap();
+            let rows = told["turns"].as_array().unwrap().iter();
+            rows.map(|row| row["n"].as_u64().unwrap()).collect()
+        };
+        let all: Vec<u64> = (0..12).collect();
+        assert_eq!(read(json!({})), all);
+        assert_eq!(read(json!({"query": " "})), all);
+        assert_eq!(read(json!({"to": 2})), [2]);
+        assert_eq!(read(json!({"from": "3", "to": 1})), [1, 2, 3]);
+        assert_eq!(read(json!({"from": 10, "to": 90})), [10, 11]);
+        let long = talk(40);
+        let told: Value = serde_json::from_str(&read_pool(&long, "", &json!({})).unwrap()).unwrap();
+        assert_eq!(told["turns"].as_array().unwrap().last().unwrap()["n"], 159);
+        assert_eq!(
+            read_pool(&[], "", &json!({})).unwrap(),
+            "{\"total\":0,\"turns\":[]}"
+        );
     }
 
     #[test]

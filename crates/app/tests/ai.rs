@@ -981,6 +981,50 @@ fn a_refused_max_tokens_is_sent_again_with_the_limit_of_the_model(cx: &mut TestA
 }
 
 #[gpui_kit::test]
+fn a_depth_the_model_refuses_is_dropped_and_the_message_is_sent_again(cx: &mut TestAppContext) {
+    let (world, window, _view, pane) = chat(cx, "sk-ant-1");
+    let shared = session(cx);
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_effort(Effort::High, cx)));
+
+    world.fail(&malakt_ai::reply::describe(
+        400,
+        "This model does not support the effort parameter.",
+    ));
+    world.reply(text_reply("泣いていた。"));
+    say(cx, window, &pane, "泣いていた");
+
+    let items = read(cx, |s| s.items.clone());
+    assert_eq!(items.last(), Some(&Item::Assistant("泣いていた。".into())));
+    let sent = world.sent();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].2["output_config"]["effort"], "high");
+    assert!(!sent[1].2.to_string().contains("\"effort\":\"high\""));
+}
+
+#[gpui_kit::test]
+fn a_miscalled_tool_tells_the_bot_the_reason_and_the_user_a_plain_one(cx: &mut TestAppContext) {
+    let (world, window, _view, pane) = chat(cx, "sk-ant-1");
+    world.tool("t1", "get_task", json!({}));
+    world.tool("t2", "read_context_pool", json!({}));
+    world.reply(text_reply("泣いていた。"));
+    say(cx, window, &pane, "泣いていた");
+
+    let items = read(cx, |s| s.items.clone());
+    let states: Vec<&ToolState> = items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Tool { state, .. } => Some(state),
+            _ => None,
+        })
+        .collect();
+    let plain = ToolState::Failed(malakt_ai::tools::MISCALLED.into());
+    assert_eq!(states, [&plain, &ToolState::Done]);
+    let told = &world.sent()[1].2["messages"][2]["content"][0];
+    assert_eq!(told["is_error"], true);
+    assert!(told["content"].to_string().contains("id"), "{told}");
+}
+
+#[gpui_kit::test]
 fn deleting_asks_first(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let task = store
@@ -1641,12 +1685,16 @@ fn provider_model_and_effort_are_chosen_in_settings(cx: &mut TestAppContext) {
     assert_eq!(read(cx, |s| s.effort), Effort::High);
     let session = session(cx);
     cx.update(|cx| session.update(cx, |s, cx| s.set_effort(Effort::Medium, cx)));
+    assert_eq!(read(cx, |s| s.effort_label()), Effort::Default.label());
+    world.reply(json!({"choices": [{"finish_reason": "stop", "message": {"content": "名前は"}}]}));
     say(cx, window, &pane, "のは時々");
-    assert_eq!(world.sent().len(), 2);
-    assert!(matches!(
+    let sent = world.sent();
+    assert_eq!(sent.len(), 3);
+    assert_eq!(sent[2].2.get("reasoning_effort"), None);
+    assert_eq!(
         read(cx, |s| s.items.last().cloned()),
-        Some(Item::Error(e)) if e.contains("low / high / max")
-    ));
+        Some(Item::Assistant("名前は".into()))
+    );
 
     let saved = cx.update(|cx| {
         let store = &db::shared(cx).read(cx).store;
@@ -13014,7 +13062,7 @@ fn a_bot_does_a_single_piece_of_work_itself_instead_of_splitting_it(cx: &mut Tes
     assert!(
         items.contains(&Item::Tool {
             summary: "分けて実行: 吾輩は猫である".into(),
-            state: ToolState::Failed(malakt_ai::agent::LONE_SPLIT.into())
+            state: ToolState::Failed(malakt_ai::tools::MISCALLED.into())
         }),
         "{items:?}"
     );
