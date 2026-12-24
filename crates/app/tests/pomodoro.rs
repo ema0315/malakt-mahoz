@@ -673,3 +673,49 @@ fn an_error_closes_with_its_button(cx: &mut TestAppContext) {
     assert!(!found(cx, window, "pomodoro-error"));
     cx.update(|cx| assert!(pomodoro::shared(cx).read(cx).error.is_none()));
 }
+
+#[gpui_kit::test]
+fn style_layers_follow_the_tool_while_the_window_is_open(cx: &mut TestAppContext) {
+    use malakt_core::face::{Face, Owner};
+    start(cx);
+    open(cx);
+    let window = cx.update(|cx| pomodoro::open(cx).unwrap());
+    cx.run_until_parked();
+    click(cx, window, "pomodoro-face-menu");
+    ui(cx, window, |window, _| {
+        for label in ["背景", "配色", "フォント", "休憩終了音"] {
+            assert!(window.try_find_by_label(label).is_some());
+        }
+    });
+    press(cx, window, "escape");
+    cx.update(|cx|{
+        db::shared(cx).update(cx,|db,cx|{
+            assert_eq!(db.store.clock_style(Owner::Pomodoro).unwrap(),Default::default());
+            malakt_ai::tools::execute(&mut db.store,None,"pomodoro",&serde_json::json!({"action":"set_settings","background":"plugin:studio/iris","accent":"#c154ac","font":"serif","sound":"plugin:studio/wood"})).unwrap();
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    for face in [Face::Ring, Face::Minimal, Face::Analog] {
+        cx.update(|cx| pomodoro::shared(cx).update(cx, |s, cx| s.set_face(face, cx)));
+        cx.run_until_parked();
+        ui(cx, window, |window, _| {
+            assert_eq!(window.find("pomodoro-time").label(), Some("25:00"));
+            assert!(window.try_find("clock-style-background").is_some());
+        });
+        cx.update(|cx| {
+            let expected = pomodoro::shared(cx).read(cx).style.clone();
+            assert_eq!(expected.font, "serif");
+            assert_eq!(expected.accent, "#c154ac");
+            assert_eq!(expected.sound, "plugin:studio/wood");
+            assert_eq!(
+                expected,
+                db::shared(cx)
+                    .read(cx)
+                    .store
+                    .clock_style(Owner::Pomodoro)
+                    .unwrap()
+            );
+        });
+    }
+}

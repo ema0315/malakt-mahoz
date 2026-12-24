@@ -118,7 +118,10 @@ impl AiBot {
     }
 
     pub fn has_backdrop(&self) -> bool {
-        !self.scene().layers.is_empty()
+        self.background
+            .as_deref()
+            .is_some_and(crate::clock_style::plugin_key)
+            || !self.scene().layers.is_empty()
     }
 
     pub fn backdrop_style(&self) -> BackdropStyle {
@@ -202,6 +205,9 @@ fn clean_background(background: Option<&str>) -> Result<Option<String>> {
     let Some(text) = background.map(str::trim).filter(|b| !b.is_empty()) else {
         return Ok(None);
     };
+    if crate::clock_style::plugin_key(text) {
+        return Ok(Some(text.to_owned()));
+    }
     let scene = Scene::parse(text).map_err(|e| Error::Invalid(format!("bot の背景: {e}")))?;
     for layer in &scene.layers {
         if let Layer::Paint(Backdrop::Image(name), _) = layer {

@@ -18,6 +18,8 @@ path = "src/main.rs"
 malakt-core.workspace = true
 malakt-mobile = { path = "../mobile" }
 gpui-kit = "0.11.0"
+rodio = { version = "0.21", default-features = false, features = ["playback", "wav", "mp3", "vorbis", "flac"] }
+rust-embed = { version = "8", features = ["debug-embed"] }
 dirs = "5"
 malakt-ai.workspace = true
 malakt-passkey.workspace = true

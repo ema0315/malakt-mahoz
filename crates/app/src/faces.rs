@@ -69,6 +69,8 @@ fn family(names: &[&str], cx: &App) -> Option<SharedString> {
 
 #[derive(Clone)]
 pub struct Reading {
+    pub paint: malakt_core::clock_style::Paint,
+    pub background: String,
     pub label: SharedString,
     pub prev: SharedString,
     pub secs: i64,
@@ -82,8 +84,17 @@ pub struct Reading {
 }
 
 impl Reading {
+    pub fn ink(&self, face: Face, fallback: Hsla) -> Hsla {
+        let ink = match face {
+            Face::Minimal | Face::Jacket | Face::Tomato => self.paint.ink.or(self.paint.accent),
+            _ => self.paint.ink,
+        };
+        ink.map_or(fallback, |n| rgb(n).into())
+    }
+
     fn lamp(&self) -> Hsla {
         let lamp: Hsla = if self.work { LAMP_WORK } else { LAMP_REST }.into();
+        let lamp = self.paint.accent.map_or(lamp, |n| rgb(n).into());
         if self.dim {
             lamp.opacity(0.45)
         } else {
@@ -210,6 +221,16 @@ pub fn digits(face: Face, r: &Reading, id: &'static str, motion: bool, cx: &App)
     }
 }
 
+pub fn typeface<T: Styled + FluentBuilder>(d: T, r: &Reading, cx: &App) -> T {
+    match r.paint.font.as_deref() {
+        Some("serif") => d.when_some(family(&SERIF, cx), |d, name| d.font_family(name)),
+        Some("sans") => d.font_family(crate::fonts::ui(cx).primary),
+        Some("bold") => d.font_weight(FontWeight::BOLD),
+        Some("light") => d.font_weight(FontWeight::LIGHT),
+        _ => d,
+    }
+}
+
 fn tategaki(r: &Reading, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let (h, m, s) = split(r.secs);
@@ -234,23 +255,30 @@ fn tategaki(r: &Reading, cx: &App) -> AnyElement {
     } else {
         theme.foreground
     };
+    let ink = r.paint.ink.map_or(ink, |n| rgb(n).into());
+    let accent = r
+        .paint
+        .accent
+        .map_or(Hsla::from(VERMILION), |n| rgb(n).into());
     let tall = font * 1.12 * rows;
     row()
         .items_start()
         .justify_center()
         .gap(gpui_kit::px(font * 0.45))
-        .when_some(family(&MINCHO, cx), |d, name| d.font_family(name))
+        .when(r.paint.font.as_deref().is_none_or(|f| f == "serif"), |d| {
+            d.when_some(family(&MINCHO, cx), |d, name| d.font_family(name))
+        })
         .child(column(&small, font * 0.58, theme.muted_foreground))
         .child(
             div()
                 .w(gpui_kit::px(2. * UI_SCALE))
                 .h(gpui_kit::px(tall))
-                .bg(Hsla::from(VERMILION).opacity(0.22))
+                .bg(accent.opacity(0.22))
                 .child(
                     div()
                         .w_full()
                         .h(relative(r.progress.clamp(0., 1.)))
-                        .bg(VERMILION),
+                        .bg(accent),
                 ),
         )
         .child(column(&big, font, ink))
@@ -264,6 +292,11 @@ fn flip(r: &Reading, id: &'static str, motion: bool) -> AnyElement {
     let radius = gpui_kit::px(w * 0.12);
     let old: Vec<char> = r.prev.chars().collect();
     let same_length = old.len() == r.label.chars().count();
+    let ink = r
+        .paint
+        .ink
+        .or(r.paint.accent)
+        .map_or(Hsla::from(CARD_INK), |n| rgb(n).into());
     let piece = move |c: char, top: bool| {
         div()
             .absolute()
@@ -289,7 +322,7 @@ fn flip(r: &Reading, id: &'static str, motion: bool) -> AnyElement {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_color(CARD_INK)
+                    .text_color(ink)
                     .child(c.to_string()),
             )
     };
@@ -480,7 +513,14 @@ pub fn frame(
                     .gap_1()
                     .rounded_full()
                     .shadow_lg()
-                    .child(glass(progress, theme.background, theme.mode.is_dark(), cx))
+                    .child(glass(
+                        progress,
+                        theme.background,
+                        theme.mode.is_dark(),
+                        (r.background.is_empty() || r.background == "jacket")
+                            && r.paint.start.is_none(),
+                        cx,
+                    ))
                     .child(status(theme.foreground.opacity(0.75)))
                     .child(time)
                     .children(extra)
@@ -573,7 +613,7 @@ thread_local! {
     static JACKET_AT: RefCell<Vec<(WindowId, Bounds<Pixels>)>> = const { RefCell::new(Vec::new()) };
 }
 
-fn render_image(mut pixels: image::RgbaImage) -> Arc<RenderImage> {
+pub(crate) fn render_image(mut pixels: image::RgbaImage) -> Arc<RenderImage> {
     for pixel in pixels.pixels_mut() {
         pixel.0.swap(0, 2);
     }
@@ -612,6 +652,21 @@ fn jacket(cx: &App) -> Option<Jacket> {
 
 pub fn backdrop(face: Face, r: &Reading, cx: &App) -> Option<AnyElement> {
     let theme = cx.theme();
+    if let Some(bg) = crate::studio::background(&r.background, &r.paint, cx) {
+        return Some(
+            bg.id("clock-style-background")
+                .absolute()
+                .inset_0()
+                .test_support()
+                .into_any_element(),
+        );
+    }
+    let face = match r.background.as_str() {
+        "plain" => return None,
+        "progress" => Face::Minimal,
+        "jacket" => Face::Jacket,
+        _ => face,
+    };
     match face {
         Face::Minimal => Some(
             div()
@@ -620,7 +675,11 @@ pub fn backdrop(face: Face, r: &Reading, cx: &App) -> Option<AnyElement> {
                 .right_0()
                 .bottom_0()
                 .h(relative(r.progress.clamp(0., 1.)))
-                .bg(r.color.opacity(0.16))
+                .bg(r
+                    .paint
+                    .accent
+                    .map_or(r.color, |n| rgb(n).into())
+                    .opacity(0.16))
                 .into_any_element(),
         ),
         Face::Jacket => {
@@ -683,8 +742,8 @@ pub fn backdrop(face: Face, r: &Reading, cx: &App) -> Option<AnyElement> {
     }
 }
 
-fn glass(progress: f32, tint: Hsla, dark: bool, cx: &App) -> impl IntoElement {
-    let jacket = jacket(cx);
+fn glass(progress: f32, tint: Hsla, dark: bool, art: bool, cx: &App) -> impl IntoElement {
+    let jacket = art.then(|| jacket(cx)).flatten();
     canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
@@ -767,8 +826,8 @@ pub fn menu_button(
         .tooltip_placement(Placement::Bottom)
         .ghost()
         .xsmall()
-        .pop_menu(move |mut menu, _, _| {
-            menu = menu.max_h(px(320.));
+        .pop_menu(move |mut menu, window, cx| {
+            menu = menu.max_h(px(360.).min(window.viewport_size().height - px(45.)));
             for &face in owner.faces() {
                 menu = menu.item(
                     PopupMenuItem::new(face.label())
@@ -776,7 +835,7 @@ pub fn menu_button(
                         .on_click(move |_, _, cx| pick(face, cx)),
                 );
             }
-            menu
+            crate::studio::menu(menu, owner, window, cx)
         })
         .into_any_element()
 }

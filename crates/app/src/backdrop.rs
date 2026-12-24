@@ -317,16 +317,37 @@ pub fn halo(bot: &AiBot, cx: &App) -> TextHalo {
     }
 }
 
+fn plugin(bot: &AiBot, cx: &App) -> Option<malakt_core::clock_style::Paint> {
+    let key = bot
+        .background
+        .as_deref()
+        .filter(|v| malakt_core::clock_style::plugin_key(v))?;
+    Some(crate::studio::paint(
+        &malakt_core::clock_style::Style {
+            background: key.to_owned(),
+            ..Default::default()
+        },
+        cx,
+    ))
+}
+
 pub fn ink(bot: &AiBot, cx: &App) -> Option<TextInk> {
     let theme = cx.theme();
-    bot.scene().text.map(|hex| TextInk {
-        color: rgb(hex).into(),
-        ground: theme.background,
-        text: theme.foreground,
-    })
+    plugin(bot, cx)
+        .and_then(|p| p.ink)
+        .or_else(|| bot.scene().text)
+        .map(|hex| TextInk {
+            color: rgb(hex).into(),
+            ground: theme.background,
+            text: theme.foreground,
+        })
 }
 
 pub fn layer(bot: &AiBot, viewport: Size<Pixels>, cx: &App) -> Option<AnyElement> {
+    if let Some(p) = plugin(bot, cx) {
+        return crate::studio::background(bot.background.as_deref()?, &p, cx)
+            .map(|d| d.absolute().inset_0().into_any_element());
+    }
     let scene = bot.scene();
     if scene.layers.is_empty() {
         return None;

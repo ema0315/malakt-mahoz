@@ -7782,6 +7782,18 @@ fn a_background_shows_only_behind_its_bot(cx: &mut TestAppContext, spot: Spot) {
     );
     assert!(found_here(cx, &right, "ai-backdrop"), "{spot:?}");
 
+    click_here(cx, &right, ("ai-bot-pack", 0usize));
+    assert_eq!(
+        saved(cx, &right, &b).as_deref(),
+        Some("plugin:studio/mist"),
+        "{spot:?}"
+    );
+    assert_eq!(
+        saved(cx, &left, &a).as_deref(),
+        Some("tint:#8e4ec6"),
+        "{spot:?}"
+    );
+    assert!(found_here(cx, &right, "ai-backdrop"), "{spot:?}");
     click_here(cx, &right, ("ai-bot-backdrop", 0usize));
     assert_eq!(saved(cx, &right, &b), None, "{spot:?}");
     assert!(!found_here(cx, &right, "ai-backdrop"), "{spot:?}");

@@ -39,6 +39,7 @@ const ADD_SECS: i64 = 60;
 pub struct TimerState {
     pub timer: Timer,
     pub face: Face,
+    pub style: malakt_core::clock_style::Style,
     pub error: Option<SharedString>,
     seen_ended: u64,
     pub flashed: Option<Instant>,
@@ -76,6 +77,7 @@ pub fn init(cx: &mut App) {
             seen_ended: timer.ended,
             timer,
             face,
+            style: Default::default(),
             error,
             flashed: None,
             window: None,
@@ -133,15 +135,22 @@ pub fn reopen(cx: &mut App) {
 }
 
 impl TimerState {
+    fn jacket(&self) -> bool {
+        self.style.background == "jacket"
+            || (self.style.background.is_empty() && self.face == Face::Jacket)
+    }
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let now = malakt_core::now_ms();
         let result = db::shared(cx).update(cx, |db, cx| {
             let ended = db.store.timer_state().map(|t| t.ended);
-            let result = db
-                .store
-                .timer_now(now)
-                .and_then(|timer| Ok((timer, db.store.face(Owner::Timer)?)));
-            if let (Ok(before), Ok((after, _))) = (&ended, &result) {
+            let result = db.store.timer_now(now).and_then(|timer| {
+                Ok((
+                    timer,
+                    db.store.face(Owner::Timer)?,
+                    db.store.clock_style(Owner::Timer)?,
+                ))
+            });
+            if let (Ok(before), Ok((after, ..))) = (&ended, &result) {
                 if *before != after.ended {
                     cx.notify();
                 }
@@ -149,7 +158,8 @@ impl TimerState {
             result
         });
         match result {
-            Ok((timer, face)) => {
+            Ok((timer, face, style)) => {
+                self.style = style;
                 self.face = face;
                 self.apply(timer, cx)
             }
@@ -159,6 +169,7 @@ impl TimerState {
 
     fn apply(&mut self, timer: Timer, cx: &mut Context<Self>) {
         if timer.ended > self.seen_ended {
+            crate::studio::play(Owner::Timer, "sound", &self.style.sound, cx);
             self.flashed = Some(Instant::now());
         }
         self.seen_ended = timer.ended;
@@ -242,7 +253,7 @@ pub fn open(cx: &mut App) -> Result<AnyWindowHandle> {
 
 pub struct TimerView {
     state: Entity<TimerState>,
-    face_seen: Face,
+    jacket_seen: bool,
     area: Size<Pixels>,
     bar_pressed: bool,
     focus: FocusHandle,
@@ -262,7 +273,7 @@ impl TimerView {
         let music = crate::now_playing::shared(cx);
         cx.spawn(async move |this, cx| loop {
             let alive = this.update(cx, |this: &mut Self, cx| {
-                if this.state.read(cx).face == Face::Jacket {
+                if this.state.read(cx).jacket() {
                     crate::now_playing::shared(cx).update(cx, |m, cx| m.read(cx));
                 }
             });
@@ -276,15 +287,14 @@ impl TimerView {
         .detach();
         let subscriptions = vec![
             cx.observe(&state, |this, state, cx| {
-                let face = state.read(cx).face;
-                if face == Face::Jacket && this.face_seen != face {
+                if state.read(cx).jacket() && !this.jacket_seen {
                     crate::now_playing::shared(cx).update(cx, |m, cx| m.read(cx));
                 }
-                this.face_seen = face;
+                this.jacket_seen = state.read(cx).jacket();
                 cx.notify()
             }),
             cx.observe(&music, |this, _, cx| {
-                if this.state.read(cx).face == Face::Jacket {
+                if this.state.read(cx).jacket() {
                     cx.notify()
                 }
             }),
@@ -315,10 +325,10 @@ impl TimerView {
                 });
             }),
         ];
-        let face_seen = state.read(cx).face;
+        let jacket_seen = state.read(cx).jacket();
         Self {
             state,
-            face_seen,
+            jacket_seen,
             area: window.viewport_size(),
             bar_pressed: false,
             focus,
@@ -440,6 +450,8 @@ impl TimerView {
         let label = t.label(now);
         let dim = matches!(t.run(), Run::Paused);
         let face = s.face;
+        let paint = crate::studio::paint(&s.style, cx);
+        let color = paint.accent.map_or(color, |n| rgb(n).into());
         let countdown = t.mode == Mode::Countdown;
         let secs = if countdown {
             (t.shown_ms(now) + 999) / 1000
@@ -452,6 +464,8 @@ impl TimerView {
             (true, false) => timer::stopwatch_label((secs - 1).max(0) * 1000),
         };
         let reading = Reading {
+            paint,
+            background: s.style.background.clone(),
             label: label.clone().into(),
             prev: prev.into(),
             secs,
@@ -495,11 +509,15 @@ impl TimerView {
                 .items_center()
                 .justify_center()
                 .rounded(feel::md())
-                .when(style.mono, |d| d.mono_font(cx))
+                .when(
+                    style.mono && reading.paint.font.as_deref().is_none_or(|f| f == "mono"),
+                    |d| d.mono_font(cx),
+                )
+                .map(|d| faces::typeface(d, &reading, cx))
                 .text_color(if dim {
                     theme.muted_foreground
                 } else {
-                    theme.foreground
+                    reading.ink(face, theme.foreground)
                 })
                 .aria_label(label.clone())
                 .child(faces::digits(
@@ -549,6 +567,8 @@ impl TimerView {
         let t = &s.timer;
         let theme = cx.theme();
         let reading = Reading {
+            paint: crate::studio::paint(&s.style, cx),
+            background: s.style.background.clone(),
             label: "".into(),
             prev: "".into(),
             secs: 0,

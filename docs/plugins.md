@@ -145,3 +145,32 @@ Extism（Wasmtime）を入れたことで、アプリの実行ファイルは約
 
 - 毎日の声かけのような読むだけの実行と、MCP の読み取りのみの接続では、`write` の権限がないプラグインのツールだけを使えます
 - 無効にしたプラグインと、有効にしたあとでファイルが変わったプラグインのツールは出ません。呼ばれたら、そう返します
+
+## 時計・会話の背景と通知音
+
+デスクトップのタイマーとポモドーロのパレット、bot の設定の「背景」には、同じプラグインの素材が並びます。標準の 8 背景と 20 音も [studio](../crates/app/plugins/studio/plugin.toml) にまとまっています。標準の素材はアプリに同梱しています。
+
+自分の素材を追加するには、プラグインのフォルダーの下に新しいフォルダーを作り、次の `plugin.toml` と画像・音声を一緒に置きます。設定の「プラグイン」で有効にすると選べます。素材だけのプラグインは WASM や権限が不要です。ファイルを変えたら読み込み直して、もう一度有効にします。素材のファイル名にはフォルダーを含めず、合計 32 MB までにします。
+
+```toml
+id = "q7xk2mvp"
+name = "朝の窓辺"
+version = "1"
+api = 1
+
+[[styles]]
+id = "k3vn8rtc"
+title = "空"
+file = "k3vn8rtc.png"
+css = "accent-color: #14778c; font-family: serif"
+
+[[sounds]]
+id = "h3nd8wzr"
+title = "雫"
+file = "h3nd8wzr.wav"
+```
+
+- 背景と通知音のうち、使う項目だけ書けます。背景の画像を省くときは、たとえば `css = "background-color: #92dbcc; --gradient-end: #e6ecbc"` と書きます。画像は PNG・JPEG・SVG、音は WAV・MP3・FLAC・Ogg Vorbis を使えます。
+- `css` は色の指定（`background-color`、`--gradient-end`、`color`、`accent-color` は `#RRGGBB`）と時計の `font-family`（`mono`、`sans`、`serif`、`bold`、`light`）を読みます。スクリプトや外部 URL は実行しません。bot の会話では背景と文字色が反映されます。
+- アプリの AI は `list_plugins` の `styles` と `sounds` から ID を選べます。この例では `timer` に `{"action":"set","background":"plugin:q7xk2mvp/k3vn8rtc","sound":"plugin:q7xk2mvp/h3nd8wzr"}` を渡します。bot ごとの背景は `update_ai_bot` の `background` に同じ背景 ID を指定します。
+- 時計には `create_image` が返した画像名の先頭に `image:` を付けて指定することもできます。プラグインのスタイルに `css` を重ね、その上から個別の `accent` と `font` が適用されます。各項目は空文字で標準に戻ります。

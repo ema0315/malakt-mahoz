@@ -573,3 +573,49 @@ fn clicking_in_and_out_of_the_length_keeps_a_paused_timer(cx: &mut TestAppContex
     assert_eq!(state(cx).length, 180);
     assert_eq!(state(cx).run(), Run::Ready);
 }
+
+#[gpui_kit::test]
+fn style_layers_follow_the_tool_while_the_window_is_open(cx: &mut TestAppContext) {
+    use malakt_core::face::{Face, Owner};
+    start(cx);
+    open(cx);
+    let window = cx.update(|cx| timer::open(cx).unwrap());
+    cx.run_until_parked();
+    click(cx, window, "timer-face-menu");
+    ui(cx, window, |window, _| {
+        for label in ["背景", "配色", "フォント", "終了音"] {
+            assert!(window.try_find_by_label(label).is_some());
+        }
+    });
+    press(cx, window, "escape");
+    cx.update(|cx|{
+        db::shared(cx).update(cx,|db,cx|{
+            assert_eq!(db.store.clock_style(Owner::Timer).unwrap(),Default::default());
+            malakt_ai::tools::execute(&mut db.store,None,"timer",&serde_json::json!({"action":"set","background":"plugin:studio/iris","accent":"#c154ac","font":"serif","sound":"plugin:studio/wood"})).unwrap();
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    for face in [Face::Ring, Face::Minimal, Face::Analog] {
+        cx.update(|cx| timer::shared(cx).update(cx, |s, cx| s.set_face(face, cx)));
+        cx.run_until_parked();
+        ui(cx, window, |window, _| {
+            assert_eq!(window.find("timer-time").label(), Some("05:00"));
+            assert!(window.try_find("clock-style-background").is_some());
+        });
+        cx.update(|cx| {
+            let expected = timer::shared(cx).read(cx).style.clone();
+            assert_eq!(expected.font, "serif");
+            assert_eq!(expected.accent, "#c154ac");
+            assert_eq!(expected.sound, "plugin:studio/wood");
+            assert_eq!(
+                expected,
+                db::shared(cx)
+                    .read(cx)
+                    .store
+                    .clock_style(Owner::Timer)
+                    .unwrap()
+            );
+        });
+    }
+}
