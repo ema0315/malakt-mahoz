@@ -86,7 +86,10 @@ extension Mobile {
                 throw Failure(talk.asks == nil ? "返事に時間がかかっています。アプリの会話で確認してください" : why)
             }
             while talk.running, talk.id.isEmpty { try await Task.sleep(nanoseconds: 100_000_000) }
-            if !locked, !talk.id.isEmpty { openChat(bot, talk.id) }
+            if !locked, !talk.id.isEmpty {
+                if talks["\(window.key).\(bot)"]?.running == true { addWindow() }
+                openChat(bot, talk.id)
+            }
             while talk.running { try await Task.sleep(nanoseconds: 100_000_000) }
         }
         return try answered(talk, key)
@@ -130,7 +133,7 @@ extension Mobile {
         Task {
             while talk.running { try? await Task.sleep(nanoseconds: 100_000_000) }
             if talk.fault.isEmpty, !talk.history.isEmpty {
-                talk.dropDraft(text)
+                talk.dropDraft()
                 keep()
                 if talks[key] === talk { talks[key] = nil }
             }
