@@ -92,7 +92,7 @@ fn rule(r: &AiSkill) -> Value {
         kind: "rule",
         id: &r.id,
     };
-    let mut apply: Vec<Entry> = Apply::ALL
+    let apply: Vec<Entry> = Apply::ALL
         .iter()
         .map(|a| {
             item(a.label())
@@ -100,15 +100,9 @@ fn rule(r: &AiSkill) -> Value {
                 .act(put.act("apply", a.as_str()))
         })
         .collect();
-    apply.push(line());
-    apply.push(
-        item("なし")
-            .checked(!r.enabled)
-            .act(put.act("enabled", false)),
-    );
     json!({
         "id":r.id,"name":r.name,"enabled":r.enabled,"tip":"スキルの名前",
-        "state":{"text":if r.enabled { r.apply.label() } else { "なし" },"tip":"使う場面","menu":apply},
+        "state":{"text":if r.enabled { r.apply.label() } else { "停止中" },"tip":"使う場面","menu":apply},
         "fields":[
             put.text("description", "", &r.description, "使うとき"),
             put.area("body", "", &r.body, "")

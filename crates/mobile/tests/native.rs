@@ -378,7 +378,7 @@ fn scheduled_templates_and_bot_rules_round_trip_in_their_workspace() {
         &mut m,
         "rule",
         Some(&ws),
-        json!({"body":"pt9y5c","name":"r8ktg3","apply":"chat"}),
+        json!({"body":"pt9y5c","name":"r8ktg3","apply":"always"}),
     );
     for (kind, id) in [
         ("rule", &rule),
@@ -408,7 +408,7 @@ fn scheduled_templates_and_bot_rules_round_trip_in_their_workspace() {
     assert_eq!(r.prompt, "br35kj");
     let policy = pc.ai_skill(&rule).unwrap();
     assert!(policy.enabled);
-    assert_eq!(policy.apply.as_str(), "chat");
+    assert_eq!(policy.apply.as_str(), "always");
     assert_eq!(policy.workspace_id, Some(ws));
 }
 

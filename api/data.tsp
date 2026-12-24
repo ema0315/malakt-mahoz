@@ -474,11 +474,8 @@ op create_ai_skill(
   @doc("中身。SKILL.md の全文を渡すと、フロントマターの name と description を名前と説明に入れる")
   body?: string,
 
-  @doc("false で使わない")
-  enabled?: boolean,
-
-  @doc("使う場面。省くと fit。fit は説明に合う作業のときだけ中身を読む。always はどの作業でも従う。chat はユーザーとのチャットだけ、auto は自動の処理だけで従う。自動の処理は、新しいタスクを整える処理、コメントからの更新、定期チェック")
-  apply?: "fit" | "always" | "chat" | "auto",
+  @doc("使う場面。省くと fit。fit は画面の「自動」で、説明に合う作業のときだけ中身を読む。always は「いつも」で、どの作業でも従う。")
+  apply?: "fit" | "always",
 
   workspace_id?: string,
 ): void;
@@ -495,16 +492,13 @@ op update_ai_skill(
   @doc("中身。SKILL.md の全文を渡すと、フロントマターの name と description を名前と説明に入れる")
   body?: string,
 
-  @doc("false で使わない")
-  enabled?: boolean,
-
-  @doc("使う場面。fit は説明に合う作業のときだけ中身を読む。always はどの作業でも従う。chat はユーザーとのチャットだけ、auto は自動の処理だけで従う。自動の処理は、新しいタスクを整える処理、コメントからの更新、定期チェック")
-  apply?: "fit" | "always" | "chat" | "auto",
+  @doc("使う場面。fit は画面の「自動」で、説明に合う作業のときだけ中身を読む。always は「いつも」で、どの作業でも従う。止まっているスキル（enabled が false）は、apply を渡すとまた使う")
+  apply?: "fit" | "always",
 
   id: string,
 ): void;
 
-@doc("スキルを削除する。使わないだけなら update_ai_skill で enabled を false にする。")
+@doc("スキルを削除する。")
 @writes
 op delete_ai_skill(id: string): void;
 

@@ -363,7 +363,7 @@ fn think(work: &Work, tell: &dyn Fn(Step)) -> Result<(), String> {
     let mut store = Store::open(&work.db).map_err(core)?;
     let (provider, model) = service(&store);
     let endpoint = endpoint(&store, provider, &model)?;
-    let rules = tools::global_skills(&store, false, tools::SkillForm::Names).map_err(core)?;
+    let rules = tools::global_skills(&store, tools::SkillForm::Names).map_err(core)?;
     let system = tools::system_prompt_as(Some(&work.bot), &rules);
     let tool_list: Vec<_> = tools::definitions()
         .into_iter()
