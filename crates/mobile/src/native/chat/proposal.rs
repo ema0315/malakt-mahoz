@@ -88,7 +88,10 @@ fn snapshot(s: &Store, name: &str, args: &Value) -> Result<(String, Value)> {
             (b.name.clone(), json!(b))
         }
         "update_ai_skill" | "delete_ai_skill" => {
-            let r = s.ai_skill(id)?;
+            let r = match malakt_core::folders::is_folder(id) {
+                true => s.folder_skill(id)?.skill,
+                false => s.ai_skill(id)?,
+            };
             (r.name.clone(), json!(r))
         }
         "update_schedule" | "delete_schedule" => {
@@ -406,6 +409,23 @@ mod tests {
     use super::*;
     use crate::native::{chat, Values};
     use std::io::Write;
+
+    #[test]
+    fn a_skill_in_a_folder_is_turned_off_after_consent() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join(".agents/skills/q7xk2m");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("SKILL.md"), "吾輩は猫である。").unwrap();
+        let mut s = Store::open_in_memory().unwrap();
+        let homes = [malakt_core::folders::Home::at(home.path())];
+        s.put_folder_skills(malakt_core::folders::read(&homes));
+        let args = json!({"id": "folder:q7xk2m", "enabled": false});
+        let shown = preview(&s, "update_ai_skill", &args).unwrap();
+        assert!(shown.to_string().contains("q7xk2m"), "{shown}");
+        crate::data_tools::execute(&mut s, "update_ai_skill", &args).unwrap();
+        assert!(!s.folder_skill("folder:q7xk2m").unwrap().skill.enabled);
+    }
+
     #[test]
     fn additional_tools_and_atomic_batches_require_consent_and_recheck() {
         let dir = tempfile::tempdir().unwrap();

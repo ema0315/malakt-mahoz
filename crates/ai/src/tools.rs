@@ -4022,6 +4022,8 @@ pub fn bot_memory_note(bot: &AiBot) -> String {
 }
 
 const SKILLS_PERCENT: u64 = 2;
+#[cfg(feature = "desktop")]
+const EVERY_READ: &str = "どの作業でも、中身を読んで守る";
 const SKILL_BRIEF_CHARS: usize = 24;
 
 pub fn skills_room(window: Option<u64>) -> u64 {
@@ -4074,7 +4076,7 @@ fn listed(store: &Store, rows: &[Listed], room: u64) -> malakt_core::Result<Vec<
     };
     let bare = |ix: usize| {
         if every(&ix) {
-            EVERY.to_owned()
+            EVERY_READ.to_owned()
         } else {
             String::new()
         }
@@ -4240,31 +4242,24 @@ pub fn agent_skills(
     let folder = crate::stage::skills_folder(root);
     let mut out = AgentSkills::default();
     let (mut names, mut rows) = (Vec::new(), Vec::new());
-    let mut own = |name: Option<String>, skill: AiSkill, out: &mut AgentSkills| {
-        let file = folder.join(format!(
-            "{}.md",
-            malakt_core::attachment::clean_name(&skill.id)
-        ));
+    let copied = |skill: &AiSkill, out: &mut AgentSkills| {
+        let name = malakt_core::attachment::clean_name(&skill.id);
+        let file = folder.join(format!("{name}.md"));
         let at = seen(file.display().to_string());
         out.files.push((file, skill.body.clone()));
         let dir = seen(folder.display().to_string());
         if !out.dirs.contains(&dir) {
             out.dirs.push(dir);
         }
-        names.push(name);
-        rows.push(Listed { skill, at });
+        at
     };
     for skill in store.ai_skills(None)?.into_iter().filter(in_use) {
-        own(None, skill, &mut out);
+        names.push(None);
+        rows.push(Listed {
+            at: copied(&skill, &mut out),
+            skill,
+        });
     }
-    for (name, skill) in workspace_rows(store, workspaces)? {
-        own(name, skill, &mut out);
-    }
-    let first = names
-        .iter()
-        .position(Option::is_some)
-        .unwrap_or(names.len());
-    let (mut folder_names, mut folder_rows) = (Vec::new(), Vec::new());
     for one in store.folder_skills()? {
         let held = one.places.iter().any(|place| {
             place.distro.as_ref() == distro && cli.skill_folders().contains(&place.tool)
@@ -4273,25 +4268,37 @@ pub fn agent_skills(
             continue;
         }
         let here = one.dir.display().to_string();
-        let dir = match (distro, one.places.first().map(|place| &place.distro)) {
-            (Some(mine), Some(Some(theirs))) if mine == theirs => one.shown.clone(),
-            _ => seen(here),
+        let dir = match (distro, one.places.first().and_then(|p| p.distro.as_ref())) {
+            (Some(mine), Some(theirs)) if mine == theirs => Some(one.shown.clone()),
+            (Some(_), Some(_)) => None,
+            _ => Some(seen(here)),
         };
-        let mark = if dir.contains('\\') { '\\' } else { '/' };
-        let above = dir
-            .rsplit_once(mark)
-            .map_or(dir.as_str(), |(above, _)| above);
-        if !out.dirs.iter().any(|known| known == above) {
-            out.dirs.push(above.to_owned());
-        }
-        folder_names.push(None);
-        folder_rows.push(Listed {
-            at: format!("{dir}{mark}SKILL.md"),
+        let at = match dir {
+            Some(dir) => {
+                let mark = if dir.contains('\\') { '\\' } else { '/' };
+                let above = dir
+                    .rsplit_once(mark)
+                    .map_or(dir.as_str(), |(above, _)| above);
+                if !out.dirs.iter().any(|known| known == above) {
+                    out.dirs.push(above.to_owned());
+                }
+                format!("{dir}{mark}SKILL.md")
+            }
+            None => copied(&one.skill, &mut out),
+        };
+        names.push(None);
+        rows.push(Listed {
+            at,
             skill: one.skill,
         });
     }
-    names.splice(first..first, folder_names);
-    rows.splice(first..first, folder_rows);
+    for (name, skill) in workspace_rows(store, workspaces)? {
+        names.push(name);
+        rows.push(Listed {
+            at: copied(&skill, &mut out),
+            skill,
+        });
+    }
     out.text = grouped(&rows, &names, &listed(store, &rows, skills_room(None))?);
     Ok(out)
 }
@@ -5651,7 +5658,7 @@ mod tests {
         for n in 0..30 {
             assert!(line(&least, &format!("k{n}z")).ends_with('）'));
         }
-        assert!(line(&least, "h3nd8").ends_with(": どの作業でも守る"));
+        assert!(line(&least, "h3nd8").ends_with(": どの作業でも、中身を読んで守る"));
         let middle = global_skills(&store, crate::compact::tokens_of(&least) + 20).unwrap();
         assert!(line(&middle, "h3nd8").ends_with("どの作業でも守る: m5zg7q"));
     }
@@ -5730,8 +5737,16 @@ mod tests {
         assert_eq!(listed["id"], id);
         assert_eq!(listed["folder"], folder.display().to_string());
         assert_eq!(listed.get("body"), None);
-        let read = run(&mut store, "list_ai_skills", json!({"ids": [id]}));
+        let args = json!({"ids": [id]});
+        let read = store
+            .read_only(|store| execute(store, None, "list_ai_skills", &args))
+            .unwrap()
+            .unwrap();
+        assert!(read.contains("吾輩はq7xk2mである。"), "{read}");
+        assert!(store.skill_uses().unwrap().is_empty());
+        let read = run(&mut store, "list_ai_skills", args);
         assert_eq!(read[0]["body"], "吾輩はq7xk2mである。");
+        assert!(store.skill_uses().unwrap().contains_key(id));
         let args = json!({"ids": [id], "file": "w3n8.md"});
         let file = run(&mut store, "list_ai_skills", args);
         assert_eq!(file["text"], "どこで生れたか");
@@ -5778,6 +5793,38 @@ mod tests {
         let off = json!({"id": "folder:k2", "enabled": false});
         run(&mut store, "update_ai_skill", off);
         assert_eq!(given(&store, Cli::Claude, &here), ["k3", "k4", "k5", "k6"]);
+    }
+
+    #[test]
+    fn a_skill_in_another_distro_is_copied_for_the_agent() {
+        let (home, mut store) = with_folder_skills(&[]);
+        let dir = home
+            .path()
+            .join(folders::AGENTS)
+            .join("skills")
+            .join("q7xk2m");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("SKILL.md"), "吾輩は猫である。").unwrap();
+        let mut far = Home::at(home.path());
+        far.wsl = Some(Wsl {
+            distro: "t4hz9w".into(),
+            home: "/home/k3vn8r".into(),
+        });
+        store.put_folder_skills(folders::read(&[far]));
+        let root = std::path::Path::new("w3n8c5");
+        let given = |distro: &str| {
+            let shell = Shell::Wsl {
+                distro: distro.into(),
+            };
+            agent_skills(&store, crate::agent::Cli::Claude, &shell, &[], root).unwrap()
+        };
+        let same = given("t4hz9w");
+        assert!(same.text.contains("/home/k3vn8r/"), "{}", same.text);
+        assert!(same.files.is_empty());
+        let other = given("h3nd8wzr");
+        assert!(!other.text.contains("/home/k3vn8r/"), "{}", other.text);
+        assert_eq!(other.files.len(), 1);
+        assert!(other.files[0].1.contains("吾輩は猫である。"));
     }
 
     #[test]

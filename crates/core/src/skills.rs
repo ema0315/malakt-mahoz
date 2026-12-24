@@ -476,6 +476,12 @@ impl Store {
     }
 
     pub fn note_skill_use(&mut self, id: &str) -> Result<()> {
+        let fixed: bool = self
+            .conn
+            .pragma_query_value(None, "query_only", |row| row.get(0))?;
+        if fixed {
+            return Ok(());
+        }
         let mut uses = self.skill_uses()?;
         uses.insert(id.to_owned(), now_ms());
         let text = serde_json::to_string(&uses).map_err(|e| Error::Invalid(e.to_string()))?;
