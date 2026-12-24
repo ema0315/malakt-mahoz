@@ -184,3 +184,171 @@ fn only_the_pinned_rust_toolchain_is_kept() {
          exec -- rustup toolchain list\n"
     );
 }
+
+struct Stack {
+    root: tempfile::TempDir,
+    bin: tempfile::TempDir,
+}
+
+impl Stack {
+    fn new() -> Self {
+        let stack = Self {
+            root: tempfile::tempdir().unwrap(),
+            bin: tempfile::tempdir().unwrap(),
+        };
+        fake_command(
+            stack.bin.path(),
+            "gh",
+            r#"echo "$*" >> "$GH_LOG"
+case "$*" in
+  *ios.yml/runs*) echo "$IOS_RUNNING" ;;
+  *git/ref/heads/stack*) git rev-parse origin/stack ;;
+  *"--jq .head.ref") echo q7xk2mvp ;;
+  *"--jq .title") echo w8pz ;;
+esac"#,
+        );
+        stack.git(".", &["init", "-q", "--bare", "-b", "main", "origin"]);
+        stack.git(".", &["clone", "-q", "origin", "work"]);
+        stack.git("work", &["checkout", "-q", "-b", "main"]);
+        stack.commit("Cargo.toml", "[workspace.package]\nversion = \"0.1.0\"\n");
+        stack.git("work", &["push", "-q", "origin", "main", "main:stack"]);
+        stack
+    }
+
+    fn git(&self, dir: &str, args: &[&str]) -> String {
+        let out = clean("git")
+            .current_dir(self.root.path().join(dir))
+            .args(["-c", "user.name=t", "-c", "user.email=t@q7xk2mvp.example"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(["-c", "core.hooksPath=/dev/null"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    }
+
+    fn commit(&self, path: &str, body: &str) {
+        let file = self.root.path().join("work").join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, body).unwrap();
+        self.git("work", &["add", "-A"]);
+        self.git("work", &["commit", "-q", "-m", path]);
+    }
+
+    fn put_on_the_stack(&self, path: &str, body: &str) {
+        self.commit(path, body);
+        self.git("work", &["push", "-q", "origin", "HEAD:stack"]);
+    }
+
+    fn tip(&self, branch: &str) -> String {
+        self.git("origin", &["rev-parse", branch])
+    }
+
+    fn run(&self, name: &str, args: &[&str], ios_running: usize) -> Vec<String> {
+        let log = self.root.path().join("calls");
+        std::fs::write(&log, "").unwrap();
+        let out = clean("sh")
+            .arg(script(name))
+            .args(args)
+            .current_dir(self.root.path().join("work"))
+            .env("PATH", path_with(self.bin.path()))
+            .env("GH_LOG", &log)
+            .env("IOS_RUNNING", ios_running.to_string())
+            .env("GITHUB_REPOSITORY", "q7xk2mvp/zr8w3n")
+            .env("MALAKT_REPO", "q7xk2mvp/zr8w3n")
+            .env("MALAKT_STACK_WAIT", "0")
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@q7xk2mvp.example")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@q7xk2mvp.example")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        std::fs::read_to_string(&log)
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn started_by_landing(&self, ios_running: usize) -> Vec<String> {
+        self.run("stack-land.sh", &[], ios_running)
+            .iter()
+            .filter(|call| call.contains("/dispatches"))
+            .map(|call| {
+                let (_, rest) = call.split_once("workflows/").unwrap();
+                rest.split_once('/').unwrap().0.to_owned()
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn everything_on_the_stack_lands_on_main_at_once_and_starts_the_ci() {
+    let stack = Stack::new();
+    stack.put_on_the_stack("crates/app/k3vd", "k3vd");
+    stack.put_on_the_stack("crates/app/w8pz", "w8pz");
+    assert_eq!(stack.started_by_landing(0), ["ci.yml"]);
+    assert_eq!(stack.tip("main"), stack.git("work", &["rev-parse", "HEAD"]));
+}
+
+#[test]
+fn landing_a_phone_change_starts_the_phone_tests() {
+    let stack = Stack::new();
+    stack.put_on_the_stack("crates/mobile/k3vd", "k3vd");
+    assert_eq!(
+        stack.started_by_landing(0),
+        ["ci.yml", "mobile.yml", "ios.yml"]
+    );
+}
+
+#[test]
+fn landing_a_new_version_starts_the_release() {
+    let stack = Stack::new();
+    stack.put_on_the_stack("Cargo.toml", "[workspace.package]\nversion = \"0.1.1\"\n");
+    assert_eq!(stack.started_by_landing(0), ["ci.yml", "release.yml"]);
+}
+
+#[test]
+fn the_stack_waits_while_the_iphone_tests_run() {
+    let stack = Stack::new();
+    let main = stack.tip("main");
+    stack.put_on_the_stack("crates/app/k3vd", "k3vd");
+    assert!(stack.started_by_landing(1).is_empty());
+    assert_eq!(stack.tip("main"), main);
+}
+
+#[test]
+fn an_empty_stack_starts_nothing() {
+    let stack = Stack::new();
+    assert!(stack.started_by_landing(0).is_empty());
+}
+
+#[test]
+fn stacking_takes_in_the_stack_and_squashes_the_pull_request_into_it() {
+    let stack = Stack::new();
+    stack.put_on_the_stack("crates/app/k3vd", "k3vd");
+    stack.git("work", &["checkout", "-q", "-b", "q7xk2mvp", "HEAD~1"]);
+    stack.commit("crates/app/w8pz", "w8pz");
+    let calls = stack.run("stack.sh", &["7"], 0);
+    let head = stack.tip("q7xk2mvp");
+    stack.git(
+        "origin",
+        &["merge-base", "--is-ancestor", "stack", "q7xk2mvp"],
+    );
+    assert!(calls.contains(
+        &"api -X PATCH repos/q7xk2mvp/zr8w3n/pulls/7 -f base=stack --jq .number".to_owned()
+    ));
+    assert!(calls.contains(&format!(
+        "api -X PUT repos/q7xk2mvp/zr8w3n/pulls/7/merge -f merge_method=squash -f sha={head} -f commit_title=w8pz (#7) -f commit_message= --jq .message"
+    )));
+}
