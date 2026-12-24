@@ -213,4 +213,23 @@ extension View {
             safeAreaInset(edge: edge, spacing: 0) { content().background(Fade(top: edge == .top)) }
         }
     }
+
+    @ViewBuilder func afloat<Bar: View>(@ViewBuilder _ content: () -> Bar) -> some View {
+        if #available(iOS 26.0, *) { bar(.bottom, content) } else { modifier(Afloat(bar: content())) }
+    }
+}
+
+private struct Afloat<Bar: View>: ViewModifier {
+    let bar: Bar
+    @State private var high: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: high).allowsHitTesting(false) }
+            .overlay(alignment: .bottom) {
+                bar.background(Fade(top: false)).background(GeometryReader { room in
+                    Color.clear.onAppear { high = room.size.height }.onChange(of: room.size.height) { high = $0 }
+                })
+            }
+    }
 }
