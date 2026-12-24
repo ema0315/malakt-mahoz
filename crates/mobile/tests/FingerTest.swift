@@ -203,6 +203,47 @@ final class FingerTest: XCTestCase {
         wait("closed settings") { !thing("dialog-title").exists && dock.isHittable }
     }
 
+    @MainActor private var row: [String] {
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'dock:bot:'")).allElementsBoundByIndex.map(\.label)
+    }
+
+    @MainActor
+    func testTheRowOfBotsRolls() {
+        continueAfterFailure = true
+        app.launch()
+        guard wait("dock", 40, { dock.exists && dock.isHittable }) else { return }
+        choose("bot")
+        wait("bot") { thing("message").exists }
+        let names = ["q7xk2m", "w8dk3r", "n4vz7p", "h2yt9c"]
+        for name in names {
+            touch("fab")
+            wait("keyboard for the name") { keyboard.exists }
+            app.typeText(name + "\n")
+            wait("named bot") { !keyboard.exists && thing("fab").isHittable }
+            touch("bot-pill")
+            touch("menu:下のタブに表示")
+            wait("closed menu") { !thing("menu:下のタブに表示").exists }
+        }
+        let tasks = thing("dock:tasks")
+        guard wait("row of the bots", 12, { tasks.exists && row.count == names.count }) else { return }
+        let before = row
+        for (label, name) in zip(before, names) { XCTAssertTrue(label.contains(name), "order of the bots") }
+
+        let first = thing("dock:bots")
+        wait("first stop out of the row") { first.frame.midX < tasks.frame.maxX }
+        let from = tasks.coordinate(withNormalizedOffset: CGVector(dx: 1.4, dy: 0.5))
+        for _ in 0..<4 where first.frame.minX < tasks.frame.maxX - 1 {
+            from.press(forDuration: 0.02, thenDragTo: from.withOffset(CGVector(dx: 110, dy: 0)), withVelocity: .default, thenHoldForDuration: 0)
+        }
+        wait("first stop back in the row") { first.frame.minX >= tasks.frame.maxX - 1 }
+        first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        wait("bot without a stop") { first.isSelected }
+
+        app.terminate()
+        app.launch()
+        wait("same row after opening again", 40) { row == before }
+    }
+
     @MainActor private var notice: XCUIElement { XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch }
 
     @MainActor private func changesTheHomeScreen(_ name: String, _ press: () -> Void) {

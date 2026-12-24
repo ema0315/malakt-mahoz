@@ -68,6 +68,7 @@ private let earlierKeys: [String: String] = [
     @Published var lists: [String: Listed] = [:]
     @Published var unsaved: [String: Connection] = [:]
     @Published var minds: [String: Mindset] = [:]
+    @Published var pins: [String] = [] { didSet { prefs.set(pins, forKey: "pins.\(profile)") } }
     @Published var wanted: String { didSet { prefs.set(wanted, forKey: "service.\(profile)") } }
 
     @Published private(set) var windows = [Window()]
@@ -94,6 +95,7 @@ private let earlierKeys: [String: String] = [
         locked = prefs.bool(forKey: "lock.\(current)") || Mobile.mirrors(current)
         wanted = prefs.string(forKey: "service.\(current)") ?? ""
         shortcuts = Mobile.keysKept(prefs.dictionary(forKey: "shortcuts") as? [String: String] ?? [:])
+        pins = pinsKept()
         connections.changed = { [weak self] in self?.objectWillChange.send() }
         restoreWindows()
         Look.path = path
@@ -670,6 +672,7 @@ private let earlierKeys: [String: String] = [
         unsaved = [:]
         minds = [:]
         wanted = prefs.string(forKey: "service.\(key)") ?? ""
+        pins = pinsKept()
         layers.clear()
         restoreWindows()
         base = [:]

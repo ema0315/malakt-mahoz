@@ -793,7 +793,7 @@ private struct BotRow: View {
     var body: some View {
         let _ = look
         let id = bot.selfID
-        TreeRow(m: m, id: id, tag: "bot:\(id)", more: "bot-menu:\(id)", on: on, tight: u(5.2), menu: { m.menuOf($0, "bot", ["id": id]) }, go: { window.go(Place("bot", id)) }) {
+        TreeRow(m: m, id: id, tag: "bot:\(id)", more: "bot-menu:\(id)", on: on, tight: u(5.2), menu: { m.menuOf($0, "bot", ["id": id], more: [m.pinChoice(id)]) }, go: { window.go(Place("bot", id)) }) {
             Face(bot, u(24), busy: m.talks.values.contains { $0.bot == id && $0.running }, round: false)
             Name(m, id, bot.text("name"), boxed: true) { m.act("rename_bot", ["id": id, "text": $0]) }.wide()
         }
