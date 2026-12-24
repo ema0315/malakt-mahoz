@@ -1228,9 +1228,7 @@ fn pressing_the_sync_of_the_phone_copies_at_once_and_connects_again(cx: &mut Tes
     let kept = copy.tasks(malakt_core::Scope::All, &all).unwrap();
     assert!(kept.iter().any(|task| task.title == "吾輩は猫である"));
     phone.wait(cx, "同期完了", |info| info["signal"] == "synced");
-    phone.wait(cx, "オンラインに戻る", |info| {
-        info["signal"] == "online"
-    });
+    phone.wait(cx, "online", |info| info["signal"] == "online");
     phone.cut(cx);
     assert_eq!(phone.info()["signal"], "offline");
     phone.ask(cx, press).unwrap();
@@ -3244,7 +3242,7 @@ fn the_phone_hears_when_an_account_of_a_workspace_cannot_sync(cx: &mut TestAppCo
     let tied: Vec<_> = rows.iter().filter(|row| row["account"] == *id).collect();
     assert_eq!(tied.len(), 1);
     assert_eq!(tied[0]["orphan"], false);
-    phone.wait(cx, "失敗が届く", |info| {
+    phone.wait(cx, "fault", |info| {
         info["ties"][&id]["error"].is_string() && info["ties"][&id]["syncing"] == false
     });
 }

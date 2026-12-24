@@ -101,6 +101,13 @@ class Accounts(private val m: Mobile) {
         change("") { m.connections.write(prefix + id, null) }
     }
 
+    fun hears(before: JSONObject, now: JSONObject) {
+        for (id in faults.keys.toList()) {
+            val state = now.optJSONObject(id) ?: continue
+            if (state.toString() != before.obj(id).toString() && !state.optBoolean("syncing") && state.text("error").isEmpty()) faults.remove(id)
+        }
+    }
+
     fun sync(id: String, refresh: Boolean = false) {
         again[id] = refresh || again[id] == true
         if (id in running) return
