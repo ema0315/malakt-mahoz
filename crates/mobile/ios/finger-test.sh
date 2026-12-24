@@ -22,7 +22,29 @@ stage "Move the fingers"
 xcrun simctl io "$device" recordVideo --codec h264 --force fingers.mp4 &
 film=$!
 passed=0
-fingers test-without-building > fingers.log || passed=$?
+fingers test-without-building > fingers.log &
+run=$!
+still=0
+size=
+while kill -0 "$run" 2>/dev/null; do
+  sleep 5
+  now=$(wc -c < fingers.log)
+  if [ "$now" != "$size" ]; then
+    size=$now
+    still=0
+    continue
+  fi
+  still=$((still + 5))
+  if [ "$still" -ge 150 ]; then
+    stage "Stuck"
+    top -l 1 -n 8 -o cpu -stats pid,command,cpu,mem | tail -9 || true
+    pid=$(pgrep -x Malakt | tail -1 || true)
+    if [ -n "$pid" ]; then sample "$pid" 2 -mayDie 2>/dev/null | grep -A70 'com.apple.main-thread' || true; fi
+    kill "$run" 2>/dev/null || true
+    break
+  fi
+done
+wait "$run" || passed=$?
 kill -INT "$film" 2>/dev/null || true
 wait "$film" || true
 grep -E 'error:|FINGER|Test Case|\*\* TEST' fingers.log || tail -60 fingers.log
