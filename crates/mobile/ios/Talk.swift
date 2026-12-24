@@ -23,6 +23,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
     private(set) var routine = ""
     private var always: Set<String> = []
     private var fresh = false
+    private var turn = 0
     private var rescued: (before: String, after: String)?
     private var job: Task<Void, Never>?
     private let key: String
@@ -80,6 +81,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
 
     func open(_ chat: String, _ space: String = "") {
         guard !running else { return }
+        turn += 1
         id = chat
         workspace = space
         routine = ""
@@ -94,17 +96,22 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
 
     func load() {
         guard !running, routine.isEmpty else { return }
+        let turn = turn
         Task {
+            guard turn == self.turn else { return }
             do { try await read() } catch { if !(error is CancellationError) { fault = m.why(error) } }
         }
     }
 
     private func read() async throws {
+        let turn = turn
         if id.isEmpty && !fresh && routine.isEmpty {
             let last = try await m.read(screen("chats", ["q": ""])).rows("rows").first { $0.obj("bot").selfID == bot }
+            guard turn == self.turn else { return }
             id = last?.selfID ?? ""
         }
         let next = try await m.read(ask())
+        guard turn == self.turn else { return }
         id = next.selfID
         form = next
         if !running { pick = picked() }
@@ -113,6 +120,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
 
     func run(_ routine: String, _ workspace: String) {
         guard !running else { return }
+        turn += 1
         id = ""
         self.workspace = workspace
         self.routine = routine

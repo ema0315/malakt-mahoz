@@ -21,6 +21,7 @@ import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.view.inspector.WindowInspector
 import android.webkit.WebView
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.getOrNull
@@ -597,6 +598,27 @@ open class NativeTest {
         on { talk(bot).open(second) }
         until { m.talk(bot).id == second && m.talk(bot).history.isNotEmpty() }
         assertEquals("default", m.talk(bot).served().model)
+    }
+
+    @Test fun theChatOpenedLastStaysWhenAnEarlierOneIsReadLate() {
+        answering("cat")
+        val bot = m.base.text("mainBotId")
+        on { openChat(bot) }
+        say(bot, NAMELESS)
+        val first = m.talk(bot).id
+        tap("新しいチャット")
+        say(bot, NAMELESS)
+        val second = m.talk(bot).id
+        val seen = mutableListOf<String>()
+        on {
+            val talk = talk(bot)
+            talk.open(first)
+            talk.open(second)
+            scope.launch { snapshotFlow { talk.id }.collect { seen += it } }
+        }
+        until { m.talk(bot).history.isNotEmpty() }
+        ui.waitForIdle()
+        assertEquals(listOf(second), seen)
     }
 
     @Test fun whatTheTerminalPrintedIsCopiedAndCleared() {

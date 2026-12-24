@@ -85,6 +85,7 @@ class Talk(private val m: Mobile, val bot: String) {
 
     fun open(chat: String, space: String = "") {
         if (running) return
+        turn++
         id = chat
         workspace = space
         routine = ""
@@ -106,12 +107,17 @@ class Talk(private val m: Mobile, val bot: String) {
         }
     }
 
+    private var turn = 0
+
     private suspend fun read() {
+        val turn = turn
         if (id.isEmpty() && !fresh && routine.isEmpty()) {
             val last = m.read(screen("chats", "q" to "")).rows("rows").firstOrNull { it.obj("bot").text("id") == bot }
+            if (turn != this.turn) return
             id = last?.text("id").orEmpty()
         }
         val next = m.read(ask())
+        if (turn != this.turn) return
         id = next.text("id")
         form = next
         if (!running) pick = picked()
@@ -120,6 +126,7 @@ class Talk(private val m: Mobile, val bot: String) {
 
     fun run(routine: String, workspace: String) {
         if (running) return
+        turn++
         id = ""
         this.workspace = workspace
         this.routine = routine
