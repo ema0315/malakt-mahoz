@@ -1676,6 +1676,13 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("caldav-link:" + id)
         await tap("menu:新しいワークスペース")
         await wait("new workspace of the calendar") { ![own, ""].contains(await kept("c7ge82").text("workspace")) }
+        await wait("fault of the account") { m.accounts.faults[account] != nil && !m.accounts.syncing.contains(account) }
+        let (healthy, busy): (Record, Record) = ([account: ["syncing": false]], [account: ["syncing": true]])
+        m.accounts.hears(healthy, healthy)
+        m.accounts.hears(healthy, busy)
+        check(m.accounts.faults[account] != nil, "fault kept until a sync ends well")
+        m.accounts.hears(busy, healthy)
+        check(m.accounts.faults[account] == nil, "fault gone after a sync that ended well")
         await tap("caldav-remove:" + account)
         await tap("confirm")
         await wait("removed account") { await kept("c7ge82").isEmpty }
