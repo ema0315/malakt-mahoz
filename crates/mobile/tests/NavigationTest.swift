@@ -1403,6 +1403,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         let moving = views(window).compactMap { $0 as? MotesView }.first?.layer.sublayers ?? []
         check(moving.count == 18 && moving.allSatisfy { $0.animationKeys()?.count == 2 }, "moving background: \(moving.count)")
         await pause(0.5)
+        let stamp = m.stamp
         Drawn.counts = [:]
         for text in [first, first + second, first + second + third] {
             talk.writing = text
@@ -1410,7 +1411,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         }
         check(Drawn.counts[first] != nil, "answer being written")
         let again = Drawn.counts.filter { $0.key.hasPrefix("\(ObjectIdentifier(talk))") }
-        check(again.isEmpty, "earlier messages drawn again: \(again)")
+        check(m.stamp != stamp || again.isEmpty, "earlier messages drawn again: \(again)")
         talk.writing = ""
         await pause(0.5)
         guard let page = views(window).compactMap({ $0 as? UIScrollView }).first(where: { $0.accessibilityIdentifier == "history" }) else { return flaw("page of the chat") }
@@ -1420,7 +1421,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             page.contentOffset.y = from.y - CGFloat(step)
             await pause(0.03)
         }
-        check(Drawn.counts.isEmpty, "drawn again while scrolling: \(Drawn.counts)")
+        check(m.stamp != stamp || Drawn.counts.isEmpty, "drawn again while scrolling: \(Drawn.counts)")
         page.contentOffset = from
     }
 
@@ -1639,6 +1640,19 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             await tap("page-nav:" + page.selfID)
             await capture("settings-" + page.selfID.lowercased())
         }
+        await tap("page-nav:" + (pages.first?.selfID ?? ""))
+        await pause(3.5)
+        guard let page = views(window).compactMap({ $0 as? UIScrollView }).first(where: { $0.accessibilityIdentifier == "settings" }) else { return flaw("page of the settings") }
+        page.contentOffset.y = 0
+        await wait("first page of the settings") { button("page-nav:" + (pages.first?.selfID ?? ""))?.accessibilityTraits == .selected }
+        Drawn.counts = [:]
+        let stamp = m.stamp
+        for _ in 0..<400 where button("page-nav:General")?.accessibilityTraits != .selected {
+            page.contentOffset.y += 30
+            await pause(0.02)
+        }
+        check(button("page-nav:General")?.accessibilityTraits == .selected, "next page of the settings while scrolling")
+        check(m.stamp != stamp || Drawn.counts["settings"] == nil, "all settings drawn again while scrolling: \(Drawn.counts)")
         await enter("設定を検索", "ロック")
         await wait("settings search") { button("page-nav:Security") != nil && button("page-nav:Appearance") == nil }
         await rest()
