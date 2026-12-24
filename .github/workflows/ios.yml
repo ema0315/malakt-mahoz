@@ -86,22 +86,19 @@ jobs:
         if: always() && !cancelled() && steps.simulator_setup.outcome == 'success'
         timeout-minutes: 12
         run: bash crates/mobile/ios/simulator-test.sh ${{ matrix.ios }} launch
-      - uses: actions/upload-artifact@v6
-        if: always()
-        with:
-          name: ios-launch${{ matrix.suffix }}
-          path: |
-            launch.png
-            dark.png
       - name: 画面操作をシミュレータで確認する
         if: always() && !cancelled() && steps.simulator_launch.outcome == 'success'
         timeout-minutes: 32
         run: bash crates/mobile/ios/simulator-test.sh ${{ matrix.ios }} navigation
       - uses: actions/upload-artifact@v6
         if: always()
+        timeout-minutes: 5
         with:
           name: ios-screens${{ matrix.suffix }}
-          path: screen-*.png
+          path: |
+            launch.png
+            dark.png
+            screen-*.png
           if-no-files-found: error
       - name: 指で画面を動かす
         if: always() && !cancelled() && steps.simulator_tests.outcome == 'success'
@@ -109,6 +106,7 @@ jobs:
         run: bash crates/mobile/ios/finger-test.sh ${{ matrix.ios }}
       - uses: actions/upload-artifact@v6
         if: always()
+        timeout-minutes: 5
         with:
           name: ios-fingers${{ matrix.suffix }}
           path: |
