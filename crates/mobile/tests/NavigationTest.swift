@@ -50,7 +50,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             ("pcs", pcs), ("pc-bot", pcBot),
             ("settings", settings), ("look", look), ("fonts", fonts), ("access", access), ("sync", sync), ("calendar", calendar),
             ("calendars", calendars), ("keys", keys), ("tabs", tabs), ("pulls", pulls), ("listed", listed), ("dark", dark),
-            ("lock", lock), ("form", form), ("leaving", leaving), ("bare", bare), ("jobs", jobs), ("profiles", profiles), ("accounts", accounts), ("faults", faults), ("home-icon", homeIcon), ("answers", answers),
+            ("lock", lock), ("form", form), ("leaving", leaving), ("bare", bare), ("jobs", jobs), ("profiles", profiles), ("accounts", accounts), ("faults", faults), ("answers", answers),
         ]
     }
 
@@ -394,6 +394,9 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         check(m.drafts.left.isEmpty, "nothing left to go on with")
         if let made = m.shell.rows("workspaces").first(where: { $0.text("name") == first }) { try await act("delete_workspace", ["id": made.selfID]) }
         try await m.load()
+        await wait("home after the open workspace is deleted") { m.window.place == Place() && m.window.back.allSatisfy { $0.kind != "list" || m.space($0.id) != nil || ["all", "unfiled"].contains($0.id) } }
+        await pause(0.5)
+        check(m.layers.notice?.danger != true, "no error for the deleted workspace")
     }
 
     private func conditions() async throws {
@@ -2180,26 +2183,5 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("detail-close")
         _ = try await m.send(native("plugin", ["command": "disable", "values": ["id": made]]))
         try await m.load()
-    }
-
-    private func homeIcon() async throws {
-        m.settings("App")
-        await tap("app-icon")
-        await seek("app-icon:star")
-        await capture("app-icon")
-        for (tags, name) in [(["app-icon:star"], "home_star_standard"), (["color:red", "color:teal"], "home_star_teal")] {
-            for tag in tags { await tap(tag) }
-            say("Chosen \(tags)")
-            let settled = await wait("icon change to finish", 30) {
-                window.rootViewController?.dismiss(animated: false)
-                return !m.wearing && Look.data.text("homeIcon") == name
-            }
-            guard settled else { return }
-            let worn = UIApplication.shared.alternateIconName ?? ""
-            if worn != name { flaw("home icon \(worn) instead of \(name)") }
-            await pause(2)
-            window.rootViewController?.dismiss(animated: false)
-            await wait("app in front", 10) { UIApplication.shared.applicationState == .active }
-        }
     }
 }

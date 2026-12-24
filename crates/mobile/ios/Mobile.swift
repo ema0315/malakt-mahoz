@@ -45,7 +45,7 @@ private let earlierKeys: [String: String] = [
     @Published private(set) var awake: Bool
     private var verifying = false
     private var asks = false
-    private(set) var wearing = false
+    private var wearing = false
     private var wantedIcon = ""
     private(set) var opened = false
     var clock: () -> Double = { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1e9 }
@@ -219,7 +219,9 @@ private let earlierKeys: [String: String] = [
         let nextBase = try await call(screen("base"), target)
         guard target == profile, !locked else { return }
         Look.read(look)
+        let gone = Set(shell.rows("workspaces").map(\.selfID)).subtracting(nextShell.rows("workspaces").map(\.selfID))
         shell = nextShell
+        if !gone.isEmpty { for window in windows { window.leave(gone) } }
         let changed = base.text("autoLock") != nextBase.text("autoLock")
         base = nextBase
         if changed { resetTimer() }

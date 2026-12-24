@@ -1139,12 +1139,15 @@ struct Resting: ViewModifier {
     @Environment(\.glazed) private var inside
 
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) { quiet(content).scrollEdgeEffectStyle(.soft, for: .all).scrollEdgeEffectHidden(inside, for: .all) } else { quiet(content) }
+        if #available(iOS 26.0, *) {
+            quiet(content).scrollDismissesKeyboard(.interactively).scrollEdgeEffectStyle(.soft, for: .all).scrollEdgeEffectHidden(inside, for: .all)
+        } else {
+            quiet(content).scrollDismissesKeyboard(.immediately)
+        }
     }
 
     @ViewBuilder private func quiet(_ content: Content) -> some View {
-        if #available(iOS 16.4, *) { content.scrollBounceBehavior(free ? .always : .basedOnSize).scrollDismissesKeyboard(.interactively) }
-        else { content.scrollDismissesKeyboard(.interactively) }
+        if #available(iOS 16.4, *) { content.scrollBounceBehavior(free ? .always : .basedOnSize) } else { content }
     }
 }
 

@@ -267,7 +267,10 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         val nextBase = call(screen("base"), target)
         if (target != profile || locked) return
         Look.read(look)
+        val spaces = { of: JSONObject -> of.rows("workspaces").map { it.text("id") }.toSet() }
+        val gone = spaces(shell) - spaces(nextShell)
         shell = nextShell
+        if (gone.isNotEmpty()) for (window in windows) window.leave(gone)
         val changed = base.text("autoLock") != nextBase.text("autoLock")
         base = nextBase
         if (changed) resetTimer()

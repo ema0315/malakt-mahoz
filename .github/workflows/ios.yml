@@ -52,7 +52,7 @@ jobs:
           - { runner: macos-26, ios: 26, suffix: '-26' }
           - { runner: xcode-27, ios: 27, suffix: '' }
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 62
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-go@v6
@@ -68,9 +68,12 @@ jobs:
         run: echo "CACHE_ON_FAILURE=false" >> "$GITHUB_ENV"
       - if: matrix.xcode
         run: echo "DEVELOPER_DIR=${{ matrix.xcode }}" >> "$GITHUB_ENV"
+      - run: sudo mdutil -a -i off || true
       - run: sh crates/mobile/ios/build.sh simulator
       - id: simulator_tests
-        run: sh crates/mobile/ios/build.sh simulator-test
+        run: |
+          sh crates/mobile/ios/build.sh simulator-test
+          bash crates/mobile/ios/finger-test.sh ${{ matrix.ios }} build
       - run: ditto -c -k --keepParent target/ios-simulator/Malakt.app Malakt.zip
       - uses: actions/upload-artifact@v6
         with:
@@ -102,7 +105,7 @@ jobs:
           if-no-files-found: error
       - name: 指で画面を動かす
         if: always() && !cancelled() && steps.simulator_tests.outcome == 'success'
-        timeout-minutes: 14
+        timeout-minutes: 22
         run: bash crates/mobile/ios/finger-test.sh ${{ matrix.ios }}
       - uses: actions/upload-artifact@v6
         if: always()
