@@ -2144,7 +2144,8 @@ open class NativeTest {
         type("message", NAMELESS)
         tap("送信")
         until { m.talk(bot).writing.startsWith("吾輩は猫") }
-        ui.onNode(hasText("吾輩は猫", substring = true) and hasAnyAncestor(hasTestTag("history")), true).assertIsDisplayed()
+        val writing = ui.onNode(hasText("吾輩は猫", substring = true) and hasAnyAncestor(hasTestTag("history")), true)
+        until { runCatching { writing.assertIsDisplayed() }.isSuccess }
         assertTrue(m.talk(bot).running)
         capture("acp-writing")
         until { !m.talk(bot).running }
