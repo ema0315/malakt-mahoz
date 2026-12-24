@@ -19,7 +19,7 @@ struct AiSetting: View {
                 }
             }
         case "model":
-            Plain(m.modelName(served.own, served.model), tag: "model", tip: row.text("name"), wide: true, more: true) { rect in
+            Plain(m.modelName(served.own, served.model), tag: "model", tip: row.text("name"), wide: true, more: true, busy: m.listed(served.own)?.busy == true) { rect in
                 m.layers.popup(rect) { layer in
                     ModelPick(m: m, config: served.own, on: served.model) { id in
                         m.layers.close(layer)

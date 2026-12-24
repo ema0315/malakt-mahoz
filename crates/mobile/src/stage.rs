@@ -63,6 +63,7 @@ struct Room {
     views: BTreeMap<u64, View>,
     next: u64,
     deep: bool,
+    local: bool,
     kept: BTreeMap<String, String>,
     listening: bool,
     model: usize,
@@ -335,14 +336,26 @@ impl Room {
     fn mind(&self) -> Value {
         let models = MODELS.map(|id| json!({"id": id, "name": id, "group": ""}));
         let efforts = ["low", "high"].map(|id| json!({"id": id, "name": id}));
-        let service = json!({"id": "claude", "name": "Claude Code", "short": "Claude",
-            "group": "ACP", "badge": "", "kind": "pc"});
+        let services = [
+            ("claude", "Claude Code", "ACP"),
+            ("local", "ローカル AI", "ローカル"),
+        ];
+        let services = services.map(|(id, name, group)| {
+            json!({"id": id, "name": name, "short": name, "group": group, "badge": "", "kind": "pc"})
+        });
+        let mut rows = self.live();
+        if self.local {
+            rows["AiServer"] = json!({"look": "text", "value": "http://w8r3kd.example:1234"});
+            rows["AiKey"] = json!({"text": "••••", "own": true});
+        } else {
+            rows["AiServer"] = Value::Null;
+        }
         json!({
-            "service": service, "services": [service],
+            "service": services[usize::from(self.local)], "services": services, "rows": rows,
             "model": MODELS[self.model], "modelName": MODELS[self.model],
             "models": models,
             "effort": if self.deep { "high" } else { "low" },
-            "efforts": efforts,
+            "efforts": if self.local { json!([]) } else { json!(efforts) },
         })
     }
 
@@ -415,6 +428,9 @@ impl Room {
             return Ok(json!({"code": 0, "output": ask["args"]["command"]}));
         }
         if what == "mind" {
+            if let Some(service) = ask["service"].as_str() {
+                self.local = service == "local";
+            }
             if let Some(model) = ask["model"].as_str() {
                 self.model = MODELS.iter().position(|id| *id == model).unwrap_or(0);
             }

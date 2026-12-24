@@ -1816,7 +1816,28 @@ open class NativeTest {
         tap("effort:high")
         until { minds() == "high" }
         capture("mirror-ai")
+        assertTrue(ui.onAllNodesWithTag("setting:AiServer").fetchSemanticsNodes().isEmpty())
+        val before = m.stamp
+        tap("service")
+        tap("service:local")
+        until { m.minds[m.mindKey()]?.said?.obj("service")?.text("id") == "local" }
+        await("text:AiServer")
+        await("key-state")
+        assertTrue(ui.onAllNodesWithTag("setting:AiEffort").fetchSemanticsNodes().isEmpty())
+        assertEquals(before, m.stamp)
+        capture("mirror-local")
+        tap("service")
+        tap("service:claude")
+        until { ui.onAllNodesWithTag("setting:AiServer").fetchSemanticsNodes().isEmpty() }
+        await("setting:AiEffort")
         on { layers.clear() }
+    }
+
+    @Test fun theDepthsOfALocalModelAreOnlyTheOnesItHas() {
+        val row = json("id" to "local", "kind" to "local", "effort" to true)
+        val own = Connection.make(row)
+        assertEquals(emptyList<Pair<String, String>>(), m.levels(row, own, "q7xk2mvp"))
+        assertEquals(efforts, m.levels(row.with("kind" to "api"), own, "q7xk2mvp"))
     }
 
     private fun state(told: String) =

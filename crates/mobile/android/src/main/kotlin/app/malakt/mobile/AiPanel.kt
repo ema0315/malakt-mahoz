@@ -28,7 +28,7 @@ fun AiSetting(m: Mobile, seat: Seat, row: JSONObject) {
                 }
             }
         }
-        "model" -> Plain(m.modelName(served.own, served.model), tag = "model", tip = name, wide = true, more = true) { at ->
+        "model" -> Plain(m.modelName(served.own, served.model), tag = "model", tip = name, wide = true, more = true, busy = m.listed(served.own)?.busy == true) { at ->
             m.layers.popup(at) { layer ->
                 ModelPick(m, served.own, served.model) {
                     m.layers.close(layer)

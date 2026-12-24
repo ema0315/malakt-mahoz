@@ -8871,7 +8871,9 @@ impl Session {
     pub fn efforts_of(&self, choice: &Choice, cx: &App) -> Vec<Effort> {
         let provider = self.provider_named(&choice.provider);
         let Some(provider) = provider.filter(|p| p.is_agent()) else {
-            return Effort::ALL.to_vec();
+            return provider
+                .map(|p| self.offered(p, &choice.model))
+                .unwrap_or_default();
         };
         let target = agents::Target {
             provider,
@@ -9100,24 +9102,51 @@ impl Session {
         }
     }
 
-    pub fn effort_choices(&self) -> Vec<(Effort, bool)> {
-        if !self.provider.supports_effort() {
+    pub fn effort_choices(&self) -> Vec<Effort> {
+        if self.provider.is_agent() {
+            return agents::efforts(self.agent_models(), self.model());
+        }
+        self.offered(self.provider, self.model())
+    }
+
+    fn told_efforts(&self, provider: Provider, model: &str) -> Option<Vec<String>> {
+        let find = |models: &[CatalogModel]| {
+            let found = models.iter().find(|m| m.id == model);
+            found.map(|m| m.efforts.clone())
+        };
+        match &self.catalog {
+            Some((of, models)) if *of == provider => find(models),
+            _ => find(&self.listed_cache.get(&listed_key(provider))?.catalog),
+        }
+    }
+
+    fn offered(&self, provider: Provider, model: &str) -> Vec<Effort> {
+        if !provider.supports_effort() {
             return Vec::new();
         }
-        if self.provider.is_agent() {
-            return agents::efforts(self.agent_models(), self.model())
-                .into_iter()
-                .map(|effort| (effort, true))
-                .collect();
+        let told = match self.told_efforts(provider, model) {
+            Some(told) => told,
+            None if provider == Provider::Local => Vec::new(),
+            None => return Effort::ALL.to_vec(),
+        };
+        let mut offered = Effort::ALL.to_vec();
+        offered.retain(|e| e.wire().is_none_or(|wire| told.iter().any(|t| t == wire)));
+        match offered.len() {
+            1 => Vec::new(),
+            _ => offered,
         }
-        Effort::ALL
-            .into_iter()
-            .map(|effort| (effort, self.effort_allowed(effort)))
-            .collect()
+    }
+
+    fn sent_effort(&self, provider: Provider, model: &str, effort: Effort) -> Effort {
+        let told = (!provider.is_agent()).then(|| self.told_efforts(provider, model));
+        match told.flatten() {
+            Some(told) if told.is_empty() => Effort::Default,
+            _ => effort,
+        }
     }
 
     pub fn effort_label(&self) -> &'static str {
-        let offered = self.effort_choices().iter().any(|(e, _)| *e == self.effort);
+        let offered = self.effort_choices().contains(&self.effort);
         if offered {
             self.effort.label()
         } else {
@@ -9528,7 +9557,11 @@ impl Session {
     }
 
     pub(crate) fn settling(&self) -> bool {
-        matches!(self.chatgpt, ChatGptSignIn::SigningOut) || self.github_known != self.github_read
+        matches!(self.chatgpt, ChatGptSignIn::SigningOut) || self.github_reading()
+    }
+
+    pub(crate) fn github_reading(&self) -> bool {
+        self.github_known != self.github_read
     }
 
     pub fn read_github(&mut self, cx: &mut Context<Self>) {
@@ -12160,6 +12193,7 @@ impl Session {
                     Some((provider, model, _)) => (provider, model, Effort::Default),
                     None => (s.provider, s.model().to_owned(), s.effort),
                 };
+                let effort = s.sent_effort(provider, &model, effort);
                 (provider, model, effort, s.conversation.clone())
             })
             .map_err(gone)?;

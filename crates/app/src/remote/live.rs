@@ -1,15 +1,16 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::*;
 use malakt_ai::chatgpt;
-use malakt_ai::keys::{self, Source};
+use malakt_ai::keys::{self, KeyStore, Source};
 use malakt_ai::provider::Shape;
 use malakt_ai::Provider;
 use malakt_mobile::link::host::Line;
 use serde_json::{json, Map, Value};
 
 use super::{own, Remote};
-use crate::ai::{self, GithubAccount, Session};
+use crate::ai::{self, EnvFn, GithubAccount, Session};
 use crate::ai_settings::AiRow;
 use crate::term;
 
@@ -24,6 +25,8 @@ const ROWS: [(&str, AiRow); 9] = [
     ("AiShell", AiRow::Shell),
     ("AiAccount", AiRow::Account),
 ];
+type KeyConfig = (Arc<dyn KeyStore>, Arc<EnvFn>);
+
 const UNREAD: &str = "設定を確認してください";
 const UNSAVED: &str = "設定を保存できませんでした";
 const LOOK: Duration = Duration::from_millis(50);
@@ -98,7 +101,7 @@ fn drawn(id: &str, session: &Session, cx: &App) -> Value {
                 GithubAccount::Missing => "gh にログインしていません".into(),
                 GithubAccount::Unknown => String::new(),
             };
-            json!({"look": "account", "text": text})
+            json!({"look": "account", "text": text, "busy": ai::shared(cx).read(cx).github_reading()})
         }
         "AiCustom" => {
             let custom = session.custom(session.provider).and_then(Provider::compat);
@@ -110,6 +113,44 @@ fn drawn(id: &str, session: &Session, cx: &App) -> Value {
             })
         }
         _ => json!({}),
+    }
+}
+
+pub(super) struct Rows {
+    shown: Map<String, Value>,
+    held: Option<&'static str>,
+    provider: Provider,
+    config: KeyConfig,
+}
+
+impl Rows {
+    pub(super) fn of(session: &Session, cx: &App) -> Self {
+        let rows = ROWS.iter().filter(|(_, row)| row.shown_for(session, cx));
+        let shown: Map<String, Value> = rows
+            .map(|(id, _)| ((*id).to_owned(), drawn(id, session, cx)))
+            .collect();
+        Self {
+            held: ["AiKey", "AiChatGpt"]
+                .into_iter()
+                .find(|id| shown.contains_key(*id)),
+            shown,
+            provider: session.provider,
+            config: session.key_config(),
+        }
+    }
+
+    pub(super) fn with_key(mut self) -> Value {
+        if let Some(held) = self.held {
+            let found = keys::lookup(&*self.config.0, self.provider, |name| (self.config.1)(name));
+            self.shown[held] = match found {
+                Ok(Some((key, source))) => json!({
+                    "text": keys::shown(&key, source), "own": source != Source::Env,
+                }),
+                Ok(None) => json!({"text": "", "needed": self.provider.needs_key()}),
+                Err(why) => json!({"text": "", "fault": why}),
+            };
+        }
+        Value::Object(self.shown)
     }
 }
 
@@ -142,39 +183,15 @@ impl Remote {
             Ok(seat) => seat,
             Err(why) => return line.answer(&ask, Err(why)),
         };
-        let session = seat.session.read(cx);
-        let mut rows = Map::new();
-        for (id, row) in ROWS {
-            if row.shown_for(session, cx) {
-                rows.insert(id.to_owned(), drawn(id, session, cx));
-            }
-        }
+        let mut rows = Rows::of(seat.session.read(cx), cx);
         for id in own::ROWS {
             if let Some(row) = own::drawn(id, cx) {
-                rows.insert(id.to_owned(), row);
+                rows.shown.insert(id.to_owned(), row);
             }
         }
-        let provider = session.provider;
-        let config = session.key_config();
         seat.leave(cx);
-        let held = ["AiKey", "AiChatGpt"]
-            .into_iter()
-            .find(|id| rows.contains_key(*id));
-        let Some(held) = held else {
-            return line.answer(&ask, Ok(Value::Object(rows)));
-        };
         cx.background_executor()
-            .spawn(async move {
-                let found = keys::lookup(&*config.0, provider, |name| (config.1)(name));
-                rows[held] = match found {
-                    Ok(Some((key, source))) => json!({
-                        "text": keys::shown(&key, source), "own": source != Source::Env,
-                    }),
-                    Ok(None) => json!({"text": "", "needed": provider.needs_key()}),
-                    Err(why) => json!({"text": "", "fault": why}),
-                };
-                line.answer(&ask, Ok(Value::Object(rows)));
-            })
+            .spawn(async move { line.answer(&ask, Ok(rows.with_key())) })
             .detach();
     }
 
@@ -182,14 +199,27 @@ impl Remote {
         if let Err(why) = self.change(&ask["ask"], cx) {
             return line.answer(&ask, Err(why));
         }
-        cx.spawn(async move |_, cx| {
+        let waiting = match ask["ask"]["key"] == "AiAccount" {
+            true => {
+                line.answer(&ask, Ok(json!({})));
+                None
+            }
+            false => Some((line, ask)),
+        };
+        cx.spawn(async move |this, cx| {
             for _ in 0..LONGEST {
                 if !cx.update(|cx| ai::shared(cx).read(cx).settling()) {
                     break;
                 }
                 cx.background_executor().timer(LOOK).await;
             }
-            line.answer(&ask, Ok(json!({})));
+            match waiting {
+                Some((line, ask)) => line.answer(&ask, Ok(json!({}))),
+                None => {
+                    let _closed =
+                        this.update(cx, |this, _| this.tell_all(&json!({"event": "changed"})));
+                }
+            }
         })
         .detach();
     }
@@ -226,7 +256,9 @@ impl Remote {
             "AiServer" => root.update(cx, |s, cx| s.set_local_url(&value, cx)),
             "AiCoordinator" => root.update(cx, |s, cx| s.set_coordinator(picked, cx)),
             _ => {
-                let seat = self.seat(&json!({}), cx)?;
+                let place = ask["id"].as_str().and_then(|id| id.split_once('/'));
+                let (bot, chat) = place.unwrap_or_default();
+                let seat = self.seat(&json!({"bot": bot, "chat": chat}), cx)?;
                 let session = seat.session.clone();
                 let done = self.keep(key, &value, &session, cx);
                 seat.leave(cx);

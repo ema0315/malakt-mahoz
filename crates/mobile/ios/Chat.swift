@@ -1061,8 +1061,8 @@ private struct Caret: View {
 extension Mobile {
     func levels(_ row: Record, _ own: Connection, _ model: String) -> [(String, String)]? {
         guard row.flag("effort") else { return [] }
-        guard own.agent else { return efforts }
-        guard let told = listed(own)?.efforts[model] else { return nil }
+        let local = row.text("kind") == "local"
+        guard let told = listed(own)?.efforts[model] else { return own.agent ? nil : local ? [] : efforts }
         return told.isEmpty ? [] : [efforts[0]] + told.map { ($0, $0) }
     }
 

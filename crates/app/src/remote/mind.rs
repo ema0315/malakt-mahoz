@@ -6,6 +6,7 @@ use malakt_ai::Provider;
 use malakt_mobile::link::host::Line;
 use serde_json::{json, Value};
 
+use super::live::Rows;
 use super::Remote;
 use crate::ai::{self, Session};
 use crate::ai_pick::{self, Entry, Kind};
@@ -63,7 +64,6 @@ fn told(session: &Session) -> Value {
         true => "未選択".into(),
     };
     let efforts = session.effort_choices().into_iter();
-    let efforts = efforts.filter(|(_, allowed)| *allowed);
     json!({
         "service": service(session.provider),
         "services": session.providers().into_iter().map(service).collect::<Vec<_>>(),
@@ -72,7 +72,7 @@ fn told(session: &Session) -> Value {
         "models": models(session),
         "effort": session.effort.as_str(),
         "efforts": efforts
-            .map(|(effort, _)| json!({"id": effort.as_str(), "name": effort.label()}))
+            .map(|effort| json!({"id": effort.as_str(), "name": effort.label()}))
             .collect::<Vec<_>>(),
     })
 }
@@ -95,6 +95,15 @@ fn choose(session: &mut Session, ask: &Value, cx: &mut Context<Session>) -> Resu
         Some(why) => Err(why.to_string()),
         None => Ok(()),
     }
+}
+
+fn answer(line: Line, ask: Value, mut said: Value, rows: Rows, cx: &App) {
+    cx.background_executor()
+        .spawn(async move {
+            said["rows"] = rows.with_key();
+            line.answer(&ask, Ok(said));
+        })
+        .detach();
 }
 
 pub(super) fn chooses(ask: &Value) -> bool {
@@ -145,9 +154,10 @@ impl Remote {
             return line.answer(&ask, Err(why));
         }
         if ask["models"] != true {
-            let said = told(seat.session.read(cx));
+            let session = seat.session.read(cx);
+            let (said, rows) = (told(session), Rows::of(session, cx));
             seat.leave(cx);
-            return line.answer(&ask, Ok(said));
+            return answer(line, ask, said, rows, cx);
         }
         seat.session.update(cx, |s, cx| match ask["again"] == true {
             true => s.fetch_models(cx),
@@ -170,8 +180,9 @@ impl Remote {
                     .or(session.error.clone())
                     .or(late.then(|| LATE.into()))
                     .map(|why| malakt_ai::brief(&why).to_owned()));
+                let rows = Rows::of(session, cx);
                 seat.leave(cx);
-                line.answer(&ask, Ok(said));
+                answer(line, ask, said, rows, cx);
             });
         })
         .detach();

@@ -718,9 +718,12 @@ fn call(path: &Path, far: Far, ask: Value, input: &str) -> Result<Value> {
             if !far.edit {
                 return Ok(whose::merged(&own, &Value::Null, &Value::Null));
             }
-            let live = tell(&far, json!({"do": "live"})).unwrap_or_default();
-            let theirs = pass(path, far, ask, input)?;
-            Ok(whose::merged(&own, &theirs, &live))
+            std::thread::scope(|both| {
+                let live = both.spawn(|| tell(&far, json!({"do": "live"})));
+                let theirs = pass(path, far.clone(), ask, input)?;
+                let live = live.join().ok().and_then(Result::ok).unwrap_or_default();
+                Ok(whose::merged(&own, &theirs, &live))
+            })
         }
         "screen:look" => look(path, far, ask, input),
         "screen:glyphs" => Ok(sorted_for_this_home(pass(path, far, ask, input)?)),
@@ -878,10 +881,15 @@ fn mind(path: &Path, far: Far, mut ask: Value) -> Result<Value> {
         .any(|key| ask[*key].is_string());
     ensure!(!chooses || far.edit, VIEW_ONLY);
     let _moving = chooses.then(|| live.moves(Move::Write));
+    let part = |key: &str| ask[key].as_str().unwrap_or_default();
+    let place = format!("{}/{}", part("bot"), part("chat"));
     ask["do"] = json!("mind");
     let mut said = live.long(ask, LONG)?;
     if let Some(why) = said["fault"].as_str().filter(|why| !why.is_empty()) {
         said["fault"] = json!(format!("PC「{}」: {why}", far.pc.name));
+    }
+    if said["rows"].is_object() {
+        said["rows"] = whose::seated(&said["rows"], &place);
     }
     Ok(said)
 }
