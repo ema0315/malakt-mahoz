@@ -244,7 +244,10 @@ final class FingerTest: XCTestCase {
         wait("same row after opening again", 40) { row == before }
     }
 
-    @MainActor private var notice: XCUIElement { XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch }
+    @MainActor private var notice: XCUIElement {
+        let outside = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        return outside.exists ? outside : app.alerts.firstMatch
+    }
 
     @MainActor private func changesTheHomeScreen(_ name: String, _ press: () -> Void) {
         press()
