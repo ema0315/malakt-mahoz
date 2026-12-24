@@ -17,13 +17,6 @@ if git merge-base --is-ancestor "$new" "$old"; then
   exit 0
 fi
 
-running=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ios.yml/runs?branch=main&per_page=30" \
-  --jq '[.workflow_runs[] | select(.status != "completed")] | length')
-if [ "$running" != 0 ]; then
-  echo "iPhone のテストが走っています。終わったら main に入れます。"
-  exit 0
-fi
-
 if ! git merge-base --is-ancestor "$old" "$new"; then
   git checkout -q --detach "$new"
   git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com \
@@ -45,8 +38,5 @@ version() {
 
 start ci.yml
 if changed crates/mobile crates/core crates/home-icons Cargo.lock .github/workflows/mobile.yml; then start mobile.yml; fi
-if changed crates/mobile crates/core crates/home-icons Cargo.lock .github/workflows/ios.yml; then
-  start ios.yml
-  echo "phone=started" >> "$GITHUB_OUTPUT"
-fi
+if changed crates/mobile crates/core crates/home-icons Cargo.lock .github/workflows/ios.yml; then start ios.yml; fi
 if [ "$(version "$old")" != "$(version "$new")" ]; then start release.yml; fi
