@@ -262,7 +262,7 @@ pub(super) fn manage(s: &mut Store, command: &str, v: Values) -> Result<Value> {
             all.push(pkg);
         }
         "add_folder" | "remove_folder" | "default_folder" => {
-            let ties = shelved.context("不明な操作です")?;
+            let ties = shelved.context("この操作はできません。アプリを更新してください")?;
             let path = get("path").to_owned();
             let change = match command {
                 "add_folder" => ShelfChange::AddFolder { path },
@@ -351,7 +351,7 @@ pub(super) fn manage(s: &mut Store, command: &str, v: Values) -> Result<Value> {
                 };
             }
         }
-        _ => bail!("不明な操作です"),
+        _ => bail!("この操作はできません。アプリを更新してください"),
     }
     let (folders, problems) = match shelf::shelf(s)? {
         Some(shelf) => (shelf.folders, shelf.problems),

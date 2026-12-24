@@ -119,7 +119,7 @@ fn parts(payload: &Value) -> Vec<u64> {
         let text = message["content"].as_str().unwrap_or_default();
         let size = tokens_of(text);
         let part = match message["role"].as_str() {
-            Some("system") if text.contains(malakt_ai::tools::CARRY_OUT) => Part::Tools,
+            Some("system") if text.ends_with(malakt_ai::tools::CARRY_OUT) => Part::Tools,
             Some("system") if super::tells_skills(text) => Part::Skills,
             Some("system") => Part::System,
             _ if text.starts_with(work::RESULT) || text.starts_with(super::TOOL_RESULT) => {
@@ -127,7 +127,13 @@ fn parts(payload: &Value) -> Vec<u64> {
             }
             _ => Part::Talk,
         };
-        sizes[part as usize] += size;
+        let note = match part {
+            Part::Talk => text.find(malakt_ai::tools::NOTE_HEAD),
+            _ => None,
+        };
+        let note = note.map_or(0, |at| tokens_of(&text[at..])).min(size);
+        sizes[Part::Notes as usize] += note;
+        sizes[part as usize] += size - note;
     }
     let plugins = PLUGINS.get().min(sizes[Part::Tools as usize]);
     sizes[Part::Tools as usize] -= plugins;
@@ -413,7 +419,10 @@ mod tests {
         assert_eq!(told["context"]["text"], "40K / 1M 4%");
         let parts = told["context"]["parts"].as_array().unwrap();
         let labels: Vec<&Value> = parts.iter().map(|part| &part["label"]).collect();
-        assert_eq!(labels, ["システムプロンプト", "ツール定義", "会話"]);
+        assert_eq!(
+            labels,
+            ["システムプロンプト", "ツール定義", "アプリの補足", "会話"]
+        );
         assert_eq!(told["head"]["sub"], "API 料金");
         assert_eq!(told["face"]["text"], "$0.40");
         assert_eq!(told["loading"], false);

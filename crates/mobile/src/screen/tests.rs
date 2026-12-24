@@ -806,6 +806,44 @@ fn an_answer_of_only_tools_is_the_tools_row_without_an_empty_bubble() {
 }
 
 #[test]
+fn reactions_of_the_bot_and_the_user_are_under_what_was_said() {
+    let mut s = store();
+    let bot = s.create_ai_bot("q7xk2m", "").unwrap().id;
+    let id = malakt_core::model::new_id();
+    let chat = json!({"id":id,"bot":bot,"turns":[],"items":[
+        {"k":"user","t":"吾輩は猫である。","r":[{"e":"👍","bot":true}]},
+        {"k":"assistant","t":"名前はまだ無い。",
+            "r":[{"e":"❤️","bot":false},{"e":"🎉","bot":false},{"e":"❤️","bot":true}]},
+        {"k":"user","t":"t4hz9w"}
+    ]});
+    s.set_setting(&format!("ai.chat.{id}"), Some(&chat.to_string()))
+        .unwrap();
+    let rows = see(&mut s, json!({"view":"talk","bot":bot,"id":id}))["rows"].clone();
+    assert_eq!(
+        rows[0]["reactions"],
+        json!([{"emoji":"👍","mine":false,"both":false,"who":"q7xk2m"}])
+    );
+    assert_eq!(
+        rows[1]["reactions"],
+        json!([
+            {"emoji":"❤️","mine":true,"both":true,"who":"あなたと q7xk2m"},
+            {"emoji":"🎉","mine":true,"both":false,"who":"あなた"}
+        ])
+    );
+    assert_eq!(rows[2]["reactions"], json!([]));
+}
+
+#[test]
+fn the_list_of_reactions_is_grouped_and_found_by_name() {
+    let mut s = store();
+    let all = see(&mut s, json!({"view":"reactions"}));
+    assert_eq!(all["groups"][0]["name"], "よく使う");
+    assert_eq!(all["groups"][0]["rows"][0], "👍");
+    let found = see(&mut s, json!({"view":"reactions","q":"thumbs up"}));
+    assert_eq!(found["groups"], json!([{"name":"","rows":["👍"]}]));
+}
+
+#[test]
 fn everything_a_desktop_chat_holds_has_a_row() {
     let mut s = store();
     let bot = s.main_ai_bot().unwrap().id;

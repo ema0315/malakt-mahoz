@@ -147,17 +147,17 @@ fn snapshot(s: &Store, name: &str, args: &Value) -> Result<(String, Value)> {
 }
 
 pub(super) fn batch(s: &Store, actions: &Value) -> Result<Value> {
-    let rows = actions.as_array().context("変更案を確認してください")?;
-    ensure!(
-        (1..=12).contains(&rows.len()),
-        "変更案は1件から12件に分けてください"
-    );
+    let rows = actions
+        .as_array()
+        .context("変更案を読めませんでした。bot にもう一度頼んでください")?;
+    ensure!(!rows.is_empty(), "変更案が空です");
     let text = serde_json::to_string_pretty(actions)?;
-    ensure!(text.len() <= 32768, "変更案が大きすぎます");
     let mut descriptions = vec![];
     let mut stamps = vec![];
     for (index, row) in rows.iter().enumerate() {
-        let name = row["tool"].as_str().context("操作を指定してください")?;
+        let name = row["tool"]
+            .as_str()
+            .context("変更案を読めませんでした。bot にもう一度頼んでください")?;
         ensure!(
             crate::data_tools::allowed(name, true) && !destructive(name),
             "削除とプラグインと gh の操作は単独で提案してください"
@@ -177,12 +177,11 @@ pub(super) fn batch(s: &Store, actions: &Value) -> Result<Value> {
 }
 
 pub(super) fn preview(s: &Store, name: &str, args: &Value) -> Result<Value> {
-    ensure!(args.is_object(), "変更内容を確認してください");
-    let text = serde_json::to_string_pretty(args)?;
     ensure!(
-        text.len() <= 32_768,
-        "変更案が大きすぎます。内容を分けてください"
+        args.is_object(),
+        "変更案を読めませんでした。bot にもう一度頼んでください"
     );
+    let text = serde_json::to_string_pretty(args)?;
     if name == "gh" {
         return Ok(
             json!({"name":name,"label":"GitHub を操作","target":gh::line(args)?,"stamp":null,"args":text,"confirm":true}),
@@ -215,7 +214,7 @@ pub(super) fn preview(s: &Store, name: &str, args: &Value) -> Result<Value> {
     } else if crate::data_tools::allowed(name, true) {
         (target, stamp) = snapshot(s, name, args)?;
         malakt_ai::api::tool(malakt_ai::api::Group::Data, name)
-            .context("操作を確認してください")?
+            .context("変更案を読めませんでした。bot にもう一度頼んでください")?
             .description
             .split('。')
             .next()
@@ -255,7 +254,9 @@ fn decide(
 ) -> Result<Value> {
     let mut chat = waiting(s, id, expected)?;
     let mut items = history(s, id, bot)?;
-    let last = items.last_mut().context("回答がありません")?;
+    let last = items
+        .last_mut()
+        .context("会話に bot の返事がありません。会話を開き直してください")?;
     ensure!(
         last["k"] == "assistant" && last["at"] == expected["at"],
         "回答が更新されています"
@@ -264,11 +265,11 @@ fn decide(
     if approve {
         let name = expected["name"]
             .as_str()
-            .context("操作を確認してください")?;
+            .context("変更案を読めませんでした。bot にもう一度頼んでください")?;
         let args: Value = serde_json::from_str(
             expected["args"]
                 .as_str()
-                .context("引数を確認してください")?,
+                .context("変更案を読めませんでした。bot にもう一度頼んでください")?,
         )?;
         let mut checked = if name == "batch" {
             batch(s, &args)?
@@ -281,7 +282,9 @@ fn decide(
             "対象が変更されています。変更案を取り消してやり直してください"
         );
         let rows = if name == "batch" {
-            args.as_array().context("変更案を確認してください")?.clone()
+            args.as_array()
+                .context("変更案を読めませんでした。bot にもう一度頼んでください")?
+                .clone()
         } else {
             vec![json!({"tool":name,"args":args})]
         };
@@ -289,7 +292,9 @@ fn decide(
         let mut jobs = vec![];
         let actor = s.ai_bot(bot)?;
         for row in rows {
-            let op = row["tool"].as_str().context("操作を確認してください")?;
+            let op = row["tool"]
+                .as_str()
+                .context("変更案を読めませんでした。bot にもう一度頼んでください")?;
             let params = &row["args"];
             let output = if let Some(ran) = ran {
                 gh::told(ran)
@@ -387,7 +392,7 @@ pub(in crate::native) fn settle(
         let args: Value = serde_json::from_str(
             expected["args"]
                 .as_str()
-                .context("引数を確認してください")?,
+                .context("変更案を読めませんでした。bot にもう一度頼んでください")?,
         )?;
         let input = args["input"].as_str().unwrap_or_default();
         Some(gh::run(s, &gh::words(&args)?, input, values)?)

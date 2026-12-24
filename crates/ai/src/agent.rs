@@ -1,10 +1,7 @@
 use serde_json::Value;
 
 use crate::shell::{Shell, Spec};
-
-pub const RUN_AGENT: &str = "run_agent";
-
-pub const RUN_AGENTS: &str = "run_agents";
+pub use crate::tools::{RUN_AGENT, RUN_AGENTS};
 
 pub const ASK_BOT: &str = "ask_bot";
 

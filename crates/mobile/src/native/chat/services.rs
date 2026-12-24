@@ -139,12 +139,12 @@ pub(super) fn get(
         .with_config()
         .limit(super::LIMIT)
         .read_to_string()
-        .map_err(|_| "モデル一覧を読み取れません".to_owned())
+        .map_err(|_| "モデルの一覧を読めませんでした。もう一度開いてください".to_owned())
 }
 
 fn fetch(url: &str, headers: &[(&'static str, String)], open: bool) -> Result<Value> {
     let data = get(url, headers, open, reply::describe).map_err(anyhow::Error::msg)?;
-    serde_json::from_str(&data).context("モデル一覧を読み取れません")
+    serde_json::from_str(&data).context("モデルの一覧を読めませんでした。もう一度開いてください")
 }
 
 fn opencode(p: Provider) -> Result<Vec<provider::CatalogModel>> {
@@ -241,7 +241,10 @@ fn list(v: &Values, get_plan: &crate::account::GetFn) -> Result<Value> {
     let key = v.get("token").map(|s| s.trim()).unwrap_or_default();
     let url = v.get("endpoint").context("サービスを選んでください")?;
     if let Some(p) = p.filter(|p| *p != Provider::Local) {
-        ensure!(url == &endpoint(p), "サービスの接続先を確認してください");
+        ensure!(
+            url == &endpoint(p),
+            "サービスの接続先が変わりました。サービスを選び直してください"
+        );
     }
     let mut depths = BTreeMap::new();
     let rows = match p {
@@ -292,7 +295,7 @@ fn list(v: &Values, get_plan: &crate::account::GetFn) -> Result<Value> {
             }
             .map_err(anyhow::Error::msg)?
         }
-        _ => bail!("ACP の接続を確認してください"),
+        _ => bail!("このサービスは PC で動きます。設定の「シェル」で PC を選んでください"),
     };
     ensure!(!rows.is_empty(), "接続先に表示できるモデルがありません");
     let mut choices = options(p, rows);
@@ -337,7 +340,10 @@ pub(super) fn destination(v: &Values, payload: &Value) -> Result<Option<Endpoint
         .context("モデルを選択してください")?;
     let p = Provider::parse(id);
     if let Some(p) = p.filter(|p| *p != Provider::Local) {
-        ensure!(url == endpoint(p), "サービスの接続先を確認してください");
+        ensure!(
+            url == endpoint(p),
+            "サービスの接続先が変わりました。サービスを選び直してください"
+        );
         if matches!(p, Provider::OpenCode | Provider::OpenCodeGo) {
             let level = payload["reasoning_effort"]
                 .as_str()
@@ -443,7 +449,7 @@ pub(super) fn gemini_answer(reply: &Value) -> Result<String> {
         .filter_map(|part| part["text"].as_str())
         .collect::<Vec<_>>()
         .join("\n");
-    ensure!(!text.trim().is_empty(), "テキストの応答がありません");
+    ensure!(!text.trim().is_empty(), super::NO_TEXT);
     Ok(text)
 }
 

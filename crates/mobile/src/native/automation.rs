@@ -28,12 +28,12 @@ impl Form {
 }
 
 pub(super) fn rule(v: &Values) -> Result<Rule> {
-    let unit = Unit::parse(&v["repeat"]).ok_or_else(|| invalid("繰り返しを確認してください"))?;
+    let unit = Unit::parse(&v["repeat"]).ok_or_else(|| invalid("繰り返しを選び直してください"))?;
     let start = optional(&v["from"]).unwrap_or_else(view::today);
     let mut rule = Rule::of(unit, &start);
     rule.every = v["every"]
         .parse()
-        .map_err(|_| invalid("繰り返しの間隔を確認してください"))?;
+        .map_err(|_| invalid("繰り返しの間隔は数字で入力してください"))?;
     rule.time = optional(&v["at"]);
     if unit == Unit::Week && !v["weekdays"].is_empty() {
         rule.weekdays = ids(&v["weekdays"])

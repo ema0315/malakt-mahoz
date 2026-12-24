@@ -978,6 +978,49 @@ open class NativeTest {
         on { layers.clear() }
     }
 
+    @Test fun reactionsOfTheBotAndTheUserAreShownAndKept() {
+        answering("react")
+        val bot = m.base.text("mainBotId")
+        on { openChat(bot) }
+        say(bot, CAT)
+        val talk = m.talk(bot)
+        fun said(kind: String) = talk.history.filter { it.text("kind") == kind }
+        await("reaction:👍")
+        assertEquals(1, said("me").size)
+        assertEquals(0, said("bot").size)
+        capture("reaction")
+        answering("cat")
+        ui.onAllNodesWithTag("said-me").onFirst().performTouchInput { longClick(centerRight - Offset(8f, 0f)) }
+        tap("menu:リアクションを付ける")
+        await("react:👍")
+        capture("reactions")
+        type("pick-search", CAT)
+        until { ui.onAllNodesWithText("見つかりません").fetchSemanticsNodes().isNotEmpty() }
+        type("pick-search", "いいね")
+        until { !shown("react:🎉") }
+        tap("react:👍")
+        until { said("me").single().rows("reactions").single().optBoolean("both") }
+        capture("reaction-both")
+        tap("reaction:👍")
+        until { !said("me").single().rows("reactions").single().optBoolean("both") }
+        say(bot, NAMELESS)
+        assertEquals(CAT, said("bot").single().text("text"))
+        ui.onAllNodesWithTag("said-bot").onFirst().performTouchInput { longClick(centerLeft + Offset(8f, 0f)) }
+        tap("menu:リアクションを付ける")
+        tap("react:🎉")
+        await("reaction:🎉")
+        until { !talk.running && said("bot").size == 2 }
+        capture("reaction-heard")
+        val chat = talk.id
+        on { talk.open("") }
+        until { talk.history.isEmpty() }
+        on { talk.open(chat) }
+        await("reaction:👍")
+        await("reaction:🎉")
+        tap("reaction:🎉")
+        until { !shown("reaction:🎉") }
+    }
+
     @Test fun servicesAreFoundByTheirGroup() {
         val bot = m.base.text("mainBotId")
         on { openChat(bot) }

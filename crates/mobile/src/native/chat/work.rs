@@ -109,7 +109,7 @@ fn written_words(text: &str) -> &str {
     }
 }
 
-fn words_beside_a_call(text: &str) -> &str {
+pub(super) fn words_beside_a_call(text: &str) -> &str {
     let words = written_words(text);
     if asked(words).is_none() {
         return words;
@@ -405,7 +405,7 @@ impl Runner {
         let item = match &done {
             Ok(_) => row("done", None),
             Err(why) if why == DENIED => row("denied", None),
-            Err(why) => row("failed", Some(why)),
+            Err(why) => row("failed", Some(&malakt_ai::tools::shown_failure(name, why))),
         };
         self.change(|work| {
             if let Some(step) = work.steps.get_mut(at) {

@@ -481,7 +481,9 @@ fn welcome(shared: &Arc<Shared>, stream: TcpStream, from: IpAddr) {
                 shared.desk.device(key).is_some()
             })
             .map(|shaken| (None, shaken)),
-            Kind::Knock => Err(anyhow::anyhow!("接続の形が違います")),
+            Kind::Knock => Err(anyhow::anyhow!(
+                "PC と通信できませんでした。PC とスマホのアプリを更新してください"
+            )),
         });
         drop(shaking);
         let _ = match shaken {

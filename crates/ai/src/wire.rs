@@ -1,4 +1,5 @@
 pub use crate::reply::error_message;
+use crate::script::{self, Script};
 use serde_json::{json, Map, Value};
 
 use crate::files::{self, FilePart, Kind};
@@ -932,24 +933,20 @@ fn gemini_parse(response: &Value) -> Result<Reply, String> {
 pub(crate) const CURSOR_FENCE: &str = "malakt-tool";
 
 fn cursor_prompt(request: &Request) -> String {
-    let mut prompt = String::new();
-    prompt.push_str(request.system);
-    prompt.push_str(
-        "\n\nDo not use your own tools or shell. You may read user attachments at the supplied paths.\n",
-    );
+    let mut prompt = Script::new(request.system);
     if !request.tools.is_empty() {
-        prompt.push_str(
+        prompt.add(
             "Answer normally unless you need the app tools below. For calls, end your reply with one or more blocks in this format and wait for results.\n\
              ```malakt-tool\n{\"name\": \"tool_name\", \"arguments\": {}}\n```\n\n# ツール\n",
         );
     }
     for tool in request.tools {
-        prompt.push_str(&format!(
+        prompt.add(&format!(
             "- {}: {}\n  引数: {}\n",
             tool.name, tool.description, tool.schema
         ));
     }
-    prompt.push_str("\n# これまでの会話\n");
+    prompt.talk();
     let flags: Vec<Vec<bool>> = inline_of(request.turns, request.media)
         .into_iter()
         .map(|g| vec![false; g.len()])
@@ -966,19 +963,18 @@ fn cursor_prompt(request: &Request) -> String {
             Turn::Files(_) => {}
             Turn::User(_) => {
                 let text = texts.next().unwrap_or_default();
-                prompt.push_str(&format!("## ユーザー\n{text}\n\n"))
+                prompt.says(script::USER, &text)
             }
             Turn::Assistant { text, calls, .. } => {
-                prompt.push_str("## アシスタント\n");
+                let mut said = Vec::new();
                 if !text.is_empty() {
-                    prompt.push_str(text);
-                    prompt.push('\n');
+                    said.push(text.clone());
                 }
                 for call in calls {
                     let block = json!({"name": call.name, "arguments": call.args});
-                    prompt.push_str(&format!("```{CURSOR_FENCE}\n{block}\n```\n"));
+                    said.push(format!("```{CURSOR_FENCE}\n{block}\n```"));
                 }
-                prompt.push('\n');
+                prompt.says(script::ASSISTANT, &said.join("\n"));
             }
             Turn::Tool {
                 name,
@@ -987,12 +983,11 @@ fn cursor_prompt(request: &Request) -> String {
                 ..
             } => {
                 let kind = if *is_error { "エラー" } else { "結果" };
-                prompt.push_str(&format!("## ツール {name} の{kind}\n{output}\n\n"));
+                prompt.says(&format!("ツール {name} の{kind}"), output);
             }
         }
     }
-    prompt.push_str("## アシスタント\n");
-    prompt
+    prompt.finish()
 }
 
 fn cursor_parse(response: &Value) -> Result<Reply, String> {
