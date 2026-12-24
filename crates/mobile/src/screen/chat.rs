@@ -4,10 +4,12 @@ use malakt_core::{
     bots::{AiBot, BubbleLook, Speaker},
     now_ms,
     palette::Color,
-    view::{chat_elapsed_label, chat_time_break, file_icon, format_chat_time},
+    view::{
+        chat_elapsed_label, chat_time_break, file_icon, format_chat_time, thread_replies_label,
+    },
     Id, Store,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::{prose, Ctx};
@@ -18,6 +20,13 @@ pub struct Talk {
     id: Option<Id>,
     workspace: Option<Id>,
     routine: Option<Id>,
+    thread: Option<Branch>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Branch {
+    chat: Id,
+    at: usize,
 }
 
 pub fn talk(ctx: &Ctx<'_>, talk: Talk) -> Result<Value> {
@@ -25,10 +34,15 @@ pub fn talk(ctx: &Ctx<'_>, talk: Talk) -> Result<Value> {
         Some(bot) => bot,
         None => &ctx.s.main_ai_bot()?,
     };
+    let threads = crate::native::threads(ctx.s)?;
+    let kept = talk.thread.as_ref().and_then(|of| {
+        let found = threads.iter().find(|t| t["of"] == json!(of))?;
+        found["id"].as_str().map(str::to_owned)
+    });
     let mut out = crate::native::conversation(
         ctx.s,
         &bot.id,
-        talk.id,
+        kept.or(talk.id),
         talk.workspace.as_deref(),
         talk.routine.as_deref(),
     )?;
@@ -36,6 +50,10 @@ pub fn talk(ctx: &Ctx<'_>, talk: Talk) -> Result<Value> {
     out["bubbles"] = bubbles(ctx, bot)?;
     if let Some(space) = out["workspace"].as_str().and_then(|id| ctx.space(id)) {
         out["place"] = super::space_look(space);
+    }
+    if let Some(of) = &talk.thread {
+        out["thread"] = json!(of);
+        out["root"] = json!(crate::native::thread_root(ctx.s, &of.chat, &bot.id, of.at)?);
     }
     let now = now_ms();
     let mut last = None;
@@ -87,6 +105,12 @@ pub fn talk(ctx: &Ctx<'_>, talk: Talk) -> Result<Value> {
             "kind":if mine { "me" } else { "bot" },"at":at,"text":body,
             "prose":prose::blocks(ctx, body),"reactions":chips(turn, &bot.name)
         });
+        let of = json!({"chat": out["id"], "at": at});
+        row["thread"] = json!(threads.iter().find(|t| t["of"] == of).map(|t| json!({
+            "text": thread_replies_label(t["replies"].as_u64().unwrap_or_default() as usize),
+            "time": format_chat_time(t["updated"].as_i64().unwrap_or_default(), now),
+            "failed": t["failed"] == true,
+        })));
         if mine {
             row["from"] = turn["from"].clone();
             row["edited"] = json!(turn["ed"] == true);

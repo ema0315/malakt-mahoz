@@ -939,7 +939,7 @@ fn say(path: &Path, far: Far, ask: &Value) -> Result<Value> {
     let said = tell(
         &far,
         json!({
-            "do": "say", "edit": edit["at"], "chat": id, "bot": original["bot"], "routine": original["routine"],
+            "do": "say", "edit": edit["at"], "thread": original["thread"], "chat": id, "bot": original["bot"], "routine": original["routine"],
             "workspace": original["workspace"], "text": text,
         }),
     );

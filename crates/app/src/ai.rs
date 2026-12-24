@@ -854,22 +854,15 @@ fn thread_replies(items: &[Item]) -> usize {
 }
 
 const THREADS_SETTING: &str = "ai.threads";
-const MAX_THREAD_NOTE_CHARS: usize = 6000;
 
 pub fn thread_note(items: &[Item], at: usize) -> String {
     let said = |item: &Item| match item {
-        Item::User(text) => Some(format!("ユーザー: {text}")),
-        Item::Assistant(text) => Some(format!("あなた: {text}")),
+        Item::User(text) => Some((true, text.to_string())),
+        Item::Assistant(text) => Some((false, text.to_string())),
         _ => None,
     };
-    let before: Vec<String> = items.iter().take(at).filter_map(said).collect();
-    let root = items.get(at).and_then(said).unwrap_or_default();
-    let before = before.join("\n");
-    let skip = before.chars().count().saturating_sub(MAX_THREAD_NOTE_CHARS);
-    let before: String = before.chars().skip(skip).collect();
-    format!(
-        "この会話は、元の会話の発言から分かれたスレッドです。ユーザーはスレッドの元の発言について話します。スレッドのやりとりは元の会話には入りません。\n元の会話のここまでの流れ:\n{before}\nスレッドの元の発言:\n{root}"
-    )
+    let before: Vec<_> = items.iter().take(at).filter_map(said).collect();
+    malakt_ai::tools::thread_note(&before, items.get(at).and_then(said))
 }
 
 const MAX_PREVIEW_CHARS: usize = 80;
@@ -3988,7 +3981,9 @@ impl Session {
     }
 
     pub fn chat_known(&self, chat: &str, cx: &App) -> bool {
-        self.guest_at(chat, cx).is_some() || self.chats.iter().any(|c| c.id == chat)
+        self.guest_at(chat, cx).is_some()
+            || self.chats.iter().any(|c| c.id == chat)
+            || self.threads.iter().any(|t| t.id == chat)
     }
 
     pub fn guest_chat(
@@ -4011,6 +4006,9 @@ impl Session {
             return Ok(self.guests[at].session.clone());
         }
         let Some(info) = self.chats.iter().find(|c| c.id == chat).cloned() else {
+            if let Some(t) = self.threads.iter().find(|t| t.id == chat).cloned() {
+                return self.thread_guest(t.of, t.bot, String::new(), cx);
+            }
             return Err("会話の一覧から消えています".to_owned());
         };
         let title = &info.title;
@@ -4137,6 +4135,33 @@ impl Session {
             );
         }
         marks
+    }
+
+    pub(crate) fn thread_from_phone(
+        &mut self,
+        of: ThreadOf,
+        bot: &str,
+        chat: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<Entity<Session>, String> {
+        let gone = || "会話が変わりました。開き直してください".to_owned();
+        let items = match self.glance(&of.chat) {
+            Some(seen) => seen.items.to_vec(),
+            None => {
+                let parent = self.guest_chat(&of.chat, cx)?;
+                let items = parent.read(cx).items.clone();
+                self.release_guest(&parent, cx);
+                items
+            }
+        };
+        let root = items.get(of.at);
+        if !matches!(root, Some(Item::User(_) | Item::Assistant(_))) {
+            return Err(gone());
+        }
+        let note = thread_note(&items, of.at);
+        let guest = self.thread_guest(of, Some(bot.to_owned()), note, cx)?;
+        guest.update(cx, |guest, _| guest.name_chat(chat));
+        Ok(guest)
     }
 
     pub fn thread_guest(

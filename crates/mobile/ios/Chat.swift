@@ -131,6 +131,7 @@ private struct BotRoom: View {
                     .bar(.top) { SideBar(title: "AI の実行履歴") { talk.page = "" } }
             default:
                 Conversation(m: m, talk: talk, bot: bot) { ChatBar(m: m, window: window, talk: talk, bot: bot) { listing.toggle() } }
+                    .overlay(Threaded(m: m, window: window, talk: talk, bot: bot))
                     .overlay(Listing(open: listing, close: { listing = false }) { Chats(m: m, window: window) { listing = false } }.environment(\.floor, talk.form?.maybe("look") == nil ? 0 : Ground.busy))
             }
         }
@@ -166,6 +167,108 @@ private struct Listing<Content: View>: View {
             .animation(quint(0.2), value: open)
         }
         .allowsHitTesting(open)
+    }
+}
+
+private struct Threaded: View {
+    @ObservedObject var m: Mobile
+    @ObservedObject var window: Window
+    @ObservedObject var talk: Talk
+    let bot: Record
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        GeometryReader { room in
+            ZStack(alignment: .topTrailing) {
+                if let at = talk.branch {
+                    C.overlay.tap("thread-shade", label: "閉じる") { talk.branch = nil }.ignoresSafeArea().transition(.opacity)
+                    ThreadPanel(m: m, thread: m.thread(talk, at, window), bot: bot) { talk.branch = nil }
+                        .frame(width: room.size.width * 0.86, height: room.size.height - s(4), alignment: .top)
+                        .background(Touch { _ in dismissKeyboard() })
+                        .pane(Round.sheet, thick: .sheet, inset: false)
+                        .clipShape(RoundedRectangle(cornerRadius: Round.sheet, style: .circular))
+                        .padding(s(2))
+                        .transition(Look.still ? .opacity : .move(edge: .trailing))
+                }
+            }
+            .frame(width: room.size.width, height: room.size.height, alignment: .topTrailing)
+            .animation(quint(0.2), value: talk.branch)
+        }
+        .allowsHitTesting(talk.branch != nil)
+    }
+}
+
+private struct ThreadPanel: View {
+    @ObservedObject var m: Mobile
+    @ObservedObject var thread: Talk
+    let bot: Record
+    let close: () -> Void
+    @Environment(\.look) private var look
+
+    private var root: String {
+        let root = thread.form?.text("root") ?? ""
+        return thread.history.first { $0.text("kind") == "me" }?.text("text") == root ? "" : root
+    }
+
+    var body: some View {
+        let _ = look
+        Conversation(m: m, talk: thread, bot: bot) {
+            VStack(spacing: s(2)) {
+                HStack(spacing: s(2)) {
+                    Icon("messages-square", size: rem(1))
+                    Txt("スレッド", lines: 1).wide()
+                    Orb("x", "閉じる", tag: "thread-close", run: close)
+                }
+                .frame(height: u(44))
+                if !root.isEmpty {
+                    Txt(root, lines: 4)
+                        .wide()
+                        .padding(.horizontal, s(3)).padding(.vertical, s(2))
+                        .pane(Round.lg, line: C.border, inset: false)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("thread-root")
+                }
+            }
+            .padding(.horizontal, s(3)).padding(.bottom, s(2))
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("thread")
+        .task(id: "\(ObjectIdentifier(thread)).\(m.stamp)") { thread.load() }
+    }
+}
+
+private struct ThreadMark: View {
+    @ObservedObject var m: Mobile
+    let talk: Talk
+    let row: Record
+    let mine: Bool
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        let at = row.int("at")
+        let busy = m.talks.values.contains { $0.running && $0.thread == Branch(chat: talk.id, at: at) }
+        let kept = row.maybe("thread")
+        if busy || kept != nil {
+            HStack(spacing: s(1.5)) {
+                if let bot = m.bot(talk.bot) { Face(bot, u(20), busy: busy) }
+                if let kept { Txt(kept.text("text"), color: C.primary, lines: 1) }
+                if busy { Shimmer("考え中") } else if kept?.flag("failed") == true {
+                    Icon("circle-alert", size: s(3.5), tint: C.danger)
+                    Txt("エラー", size: Size.XS, color: C.danger, lines: 1)
+                } else {
+                    Quiet("最終返信", lines: 1)
+                    Txt(kept?.text("time") ?? "", size: Size.XS, color: C.mutedText, mono: true, lines: 1)
+                }
+            }
+            .padding(.horizontal, s(1.5))
+            .frame(height: u(28))
+            .press("thread:\(at)", label: "スレッドを開く", active: C.pressed, corner: Round.md) { talk.branch = at }
+            .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
+            .ink(nil)
+            .environment(\.halo, nil)
+        }
     }
 }
 
@@ -811,6 +914,7 @@ private struct Said: View {
             } else { bubble.frame(maxWidth: .infinity) }
             if row.flag("edited") { Quiet("（編集済み）") }
             if !chips.isEmpty { reactions }
+            if let talk, talk.thread == nil, row.has("at") { ThreadMark(m: m, talk: talk, row: row, mine: mine) }
         }
     }
 
@@ -862,8 +966,9 @@ private struct Said: View {
             }
         }
         let edit = Choice("編集", "pencil") { talk?.editing = row.int("at") }
+        let branch = talk?.thread == nil && row.has("at") ? [Choice("スレッド", "messages-square") { talk?.branch = row.int("at") }] : []
         let writes = m.writes && talk != nil && row.has("at")
-        m.layers.menu(rect, (writes ? [add] : []) + (writes && mine && row.text("from").isEmpty ? [edit] : []) + items, .free)
+        m.layers.menu(rect, (writes ? [add] : []) + (writes && mine && row.text("from").isEmpty ? [edit] : []) + branch + items, .free)
     }
 }
 

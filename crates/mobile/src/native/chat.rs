@@ -34,6 +34,41 @@ fn index(s: &Store) -> Result<Value> {
     Ok(data)
 }
 
+pub(crate) fn threads(s: &Store) -> Result<Vec<Value>> {
+    let saved = s.setting(THREADS)?;
+    Ok(serde_json::from_str(saved.as_deref().unwrap_or("[]"))?)
+}
+
+fn thread_items(s: &Store, of: &Value, bot: &str) -> Result<Vec<Value>> {
+    let chat = of["chat"].as_str().unwrap_or_default();
+    let mut items = history(s, chat, bot)?;
+    items.truncate(of["at"].as_u64().unwrap_or_default() as usize + 1);
+    Ok(items)
+}
+
+pub(crate) fn thread_root(s: &Store, chat: &str, bot: &str, at: usize) -> Result<String> {
+    let items = thread_items(s, &json!({"chat": chat, "at": at}), bot)?;
+    let root = items.get(at).and_then(|item| item["t"].as_str());
+    Ok(root.unwrap_or_default().to_owned())
+}
+
+fn thread_note(s: &Store, of: &Value, bot: &str) -> Result<String> {
+    let items = thread_items(s, of, bot)?;
+    let said = |item: &Value| {
+        let text = item["t"].as_str().unwrap_or_default().to_owned();
+        match item["k"].as_str() {
+            Some("user") => Some((true, text)),
+            Some("assistant") => Some((false, text)),
+            _ => None,
+        }
+    };
+    let (root, before) = items
+        .split_last()
+        .context("スレッドの元の発言を読めませんでした")?;
+    let before: Vec<_> = before.iter().filter_map(said).collect();
+    Ok(tools::thread_note(&before, said(root)))
+}
+
 fn owner(s: &Store, chat: &Value) -> malakt_core::Result<String> {
     Ok(s.ai_bot_or_main(chat["bot"].as_str())?.id)
 }
@@ -1200,6 +1235,10 @@ fn respond(
             messages.push(json!({"role":"system","content":told}));
         }
     }
+    let branch = Some(&original["thread"]).filter(|of| of.is_object());
+    if let Some(of) = branch {
+        messages.push(json!({"role":"system","content":thread_note(s, of, bot)?}));
+    }
     let style = v.get("style").is_some_and(|value| value == "true");
     if style {
         messages.push(json!({"role":"system","content":"今回だけ、あなたの会話欄を装飾できます。JSON オブジェクトで、answer に通常の回答、background に fade:#182134,#31234a のようなグラデーション、tint:#334455、lines:#ffffff,width=1,gap=20、同梱画像 image:sky・image:forest・image:dusk、動き sparkle・float・spin・fall のレイヤーを半角空白で最大8層。例えば image:dusk fade:#182134,#31234a,alpha=0.5 sparkle:#ffdd88,shape=star,count=20,size=6-14,speed=1 。形は star・dot・rays、bubbles に bot:#303653,#ffffff me:#6a4ab9,#ffffff の形式で両者の吹き出しの背景色と読みやすい文字色を指定してください。変更しないキーは省略します。"}));
@@ -1330,6 +1369,7 @@ fn respond(
     if !silent {
         added.push(json!({"k":"assistant","t":reply,"at":end,"model":payload["model"],"elapsed":(end-start).max(0)}));
     }
+    let failed = fault.is_some();
     added.extend(fault.map(|why| json!({"k":"error","t":why})));
     added.extend(said_by_user(&left));
     let first = before.first().or(added.first());
@@ -1384,6 +1424,16 @@ fn respond(
                 }
                 s.update_ai_bot(bot, &patch)?;
             }
+        }
+        if let Some(of) = branch {
+            let mut all = threads(s).map_err(|_| invalid())?;
+            all.retain(|thread| thread["id"] != id);
+            all.push(json!({
+                "id": id, "of": {"chat": of["chat"], "at": of["at"]}, "bot": bot,
+                "replies": spoken(&items).len(), "updated": end, "failed": failed,
+            }));
+            s.set_setting(&key(id), Some(&chat.to_string()))?;
+            return s.set_setting(THREADS, Some(&json!(all).to_string()));
         }
         let mut all = index(s).map_err(|_| invalid())?;
         let chats = all["chats"].as_array_mut().ok_or_else(invalid)?;
@@ -2620,6 +2670,38 @@ mod tests {
         react(&mut s, id, &bot, 1, "❓").unwrap();
         react(&mut s, id, &bot, 1, "🤔").unwrap();
         assert_eq!(now(&s)["history"][1].get("r"), None);
+    }
+
+    #[test]
+    fn a_thread_answers_about_its_message_and_stays_out_of_the_list_of_chats() {
+        let mut s = Store::open_in_memory().unwrap();
+        let bot = s.create_ai_bot("m4t7zq", "").unwrap().id;
+        let said = |_: &Values, _: &Value| Ok("名前はまだ無い。".to_owned());
+        let id = says(&mut s, &bot, None, Value::Null, said).unwrap()["id"].clone();
+        let of = json!({"chat": id, "at": 1});
+        let mut ask = open(&s, &bot, None, None, None).unwrap();
+        ask["thread"] = of.clone();
+        let mut values: Values = serde_json::from_value(ask["values"].clone()).unwrap();
+        values.insert("model".into(), "c35dzq".into());
+        values.insert("message".into(), "どこで生れたか".into());
+        let thread = respond(&mut s, ask, values, |_, body| {
+            let told = body["messages"][0]["content"].as_str().unwrap();
+            assert!(
+                told.ends_with("スレッドの元の発言:\nあなた: 名前はまだ無い。"),
+                "{told}"
+            );
+            assert!(told.contains("ユーザー: h8mk45"), "{told}");
+            Ok("とんと見当がつかぬ".into())
+        })
+        .unwrap();
+        assert_eq!(thread["history"].as_array().unwrap().len(), 2);
+        assert_eq!(list(&s).unwrap().len(), 1);
+        let kept = threads(&s).unwrap();
+        assert_eq!((&kept[0]["id"], &kept[0]["of"]), (&thread["id"], &of));
+        assert_eq!(
+            (&kept[0]["replies"], &kept[0]["failed"]),
+            (&json!(2), &json!(false))
+        );
     }
 
     #[test]

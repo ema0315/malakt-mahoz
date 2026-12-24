@@ -24,6 +24,7 @@ pub(crate) type Values = BTreeMap<String, String>;
 pub use caldav::Ties;
 pub(crate) use caldav::{tie_this_thread, ties};
 pub(crate) use chat::work::chosen as chosen_shell;
+pub(crate) use chat::{thread_root, threads};
 pub(crate) use settings::{key as settings_key, mono_fonts, STOCK_MONO};
 
 #[derive(Deserialize)]
