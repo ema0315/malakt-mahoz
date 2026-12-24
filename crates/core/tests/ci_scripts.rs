@@ -352,3 +352,51 @@ fn stacking_takes_in_the_stack_and_squashes_the_pull_request_into_it() {
         "api -X PUT repos/q7xk2mvp/zr8w3n/pulls/7/merge -f merge_method=squash -f sha={head} -f commit_title=w8pz (#7) -f commit_message= --jq .message"
     )));
 }
+
+fn reruns_after(annotation: &str) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    let log = dir.path().join("reruns");
+    std::fs::write(&log, "").unwrap();
+    fake_command(
+        bin.path(),
+        "gh",
+        r#"case "$*" in
+  *rerun*) echo "$*" >> "$GH_LOG" ;;
+  *annotations*) echo "$ANNOTATION" ;;
+  *jobs*) echo 42 ;;
+esac"#,
+    );
+    let out = clean("sh")
+        .arg(script("ios-retry.sh"))
+        .current_dir(dir.path())
+        .env("PATH", path_with(bin.path()))
+        .env("GH_LOG", &log)
+        .env("ANNOTATION", annotation)
+        .env("GITHUB_REPOSITORY", "q7xk2mvp/zr8w3n")
+        .env("RUN_ID", "7")
+        .env("RUN_ATTEMPT", "1")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    std::fs::read_to_string(&log).unwrap()
+}
+
+#[test]
+fn a_job_that_got_no_mac_runs_again() {
+    assert_eq!(
+        reruns_after(
+            "The job was not acquired by Runner of type hosted even after multiple attempts"
+        ),
+        "api -X POST repos/q7xk2mvp/zr8w3n/actions/jobs/42/rerun\n"
+    );
+}
+
+#[test]
+fn a_job_cancelled_by_a_person_does_not_run_again() {
+    assert_eq!(reruns_after("The run was canceled by @q7xk2mvp."), "");
+}

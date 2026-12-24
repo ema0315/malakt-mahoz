@@ -5,7 +5,7 @@
 ## ブランチはビルドとリント、main で全部のテスト
 
 - プルリクエストの CI は、ビルドとリントだけを走らせる。main に入ると、全部の OS のテストと、Android の画面のテストが走る。次のマージが入ったら、走っている途中の実行も取り消し、最新の main だけを走らせる。落ちたら、次のプルリクエストで直す。
-- iPhone のビルドとテスト（`.github/workflows/ios.yml`）は、iPhone 版か共通部分を変えたマージで走る。実行中のものは取り消さず、待ちは最新の 1 件だけ残る。
+- iPhone のビルドとテスト（`.github/workflows/ios.yml`）は、iPhone 版か共通部分を変えたマージで走る。実行中のものは取り消さず、待ちは最新の 1 件だけ残る。Mac が割り当てられずに打ち切られたジョブは、`.github/workflows/stack.yml` がやり直す。
 - プルリクエストのビルドは、main のテストのキャッシュを使う。`--test build_hooks` は依存クレートの機能の組み合わせをテストとそろえるために付けていて、外すと gpui からビルドし直す。
 - コミットの前と push の前に、書式・clippy・API の定義の確認（`.githooks/verify`。`mise run verify` と同じ）がフックで走る。変えた所に関係するテストは、マージの前に手元で通す。
 - フックは、アプリを 1 回ビルドすると入る（`crates/app/build.rs` が `core.hooksPath` を `.githooks` にする）。`--no-verify` で飛ばさない。
