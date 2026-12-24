@@ -588,10 +588,34 @@ fn style_layers_follow_the_tool_while_the_window_is_open(cx: &mut TestAppContext
         }
     });
     press(cx, window, "escape");
-    cx.update(|cx|{
-        db::shared(cx).update(cx,|db,cx|{
-            assert_eq!(db.store.clock_style(Owner::Timer).unwrap(),Default::default());
-            malakt_ai::tools::execute(&mut db.store,None,"timer",&serde_json::json!({"action":"set","background":"plugin:studio/iris","accent":"#c154ac","font":"serif","sound":"plugin:studio/wood"})).unwrap();
+    cx.update(|cx| {
+        let style = db::shared(cx)
+            .read(cx)
+            .store
+            .clock_style(Owner::Timer)
+            .unwrap();
+        assert_eq!(style, Default::default());
+    });
+    click(cx, window, "timer-face-menu");
+    ui(cx, window, |window, cx| {
+        let at = window.find_by_label("背景").bounds().center();
+        window.pointer_move(at, None, cx);
+    });
+    pick(cx, window, "朝もや");
+    cx.update(|cx| {
+        assert_eq!(
+            timer::shared(cx).read(cx).style.background,
+            "plugin:studio/mist"
+        );
+        db::shared(cx).update(cx, |db, cx| {
+            let args = serde_json::json!({
+                "action": "set",
+                "background": "plugin:studio/iris",
+                "accent": "#c154ac",
+                "font": "serif",
+                "sound": "plugin:studio/wood"
+            });
+            malakt_ai::tools::execute(&mut db.store, None, "timer", &args).unwrap();
             cx.notify();
         });
     });
@@ -605,6 +629,7 @@ fn style_layers_follow_the_tool_while_the_window_is_open(cx: &mut TestAppContext
         });
         cx.update(|cx| {
             let expected = timer::shared(cx).read(cx).style.clone();
+            assert_eq!(expected.background, "plugin:studio/iris");
             assert_eq!(expected.font, "serif");
             assert_eq!(expected.accent, "#c154ac");
             assert_eq!(expected.sound, "plugin:studio/wood");

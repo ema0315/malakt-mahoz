@@ -423,7 +423,7 @@ pub fn menu(
 
 #[cfg(test)]
 mod tests {
-    use super::{Builtin, Cursor, Owner, Paint, RustEmbed, FONTS, PACK};
+    use super::{Builtin, Cursor, Owner, Paint, FONTS, PACK};
 
     #[test]
     fn each_sound_decodes_and_each_style_has_an_independent_palette() {

@@ -1945,7 +1945,7 @@ fn pomodoro_json(store: &mut Store) -> Result<Value, String> {
     };
     let today = pomodoro::day_start(&malakt_core::view::today()).unwrap_or(0);
     let (count, seconds) = store.work_total_since(today).map_err(core)?;
-    Ok(json!({
+    let mut out = json!({
         "phase": timer.phase.as_str(),
         "run": timer.run().as_str(),
         "remaining_seconds": (timer.remaining_ms(now) + 999) / 1000,
@@ -1960,11 +1960,17 @@ fn pomodoro_json(store: &mut Store) -> Result<Value, String> {
             "auto_break": settings.auto_break,
             "work_media": settings.work_media.as_str(),
             "break_media": settings.break_media.as_str(),
-            "style": store.clock_style(malakt_core::face::Owner::Pomodoro).map_err(core)?,
             "face": store.face(malakt_core::face::Owner::Pomodoro).map_err(core)?.as_str(),
         },
         "today": {"count": count, "seconds": seconds, "text": pomodoro::duration_label(seconds)},
-    }))
+    });
+    let style = store
+        .clock_style(malakt_core::face::Owner::Pomodoro)
+        .map_err(|e| e.to_string())?;
+    if style != malakt_core::clock_style::Style::default() {
+        out["settings"]["style"] = json!(style);
+    }
+    Ok(out)
 }
 
 fn clock_changes(
@@ -2012,7 +2018,7 @@ fn timer_json(store: &mut Store) -> Result<Value, String> {
     let now = malakt_core::now_ms();
     let t = store.timer_now(now).map_err(|e| e.to_string())?;
     let shown = t.shown_ms(now);
-    Ok(json!({
+    let mut out = json!({
         "mode": t.mode.as_str(),
         "run": t.run().as_str(),
         "length_seconds": t.length,
@@ -2022,12 +2028,18 @@ fn timer_json(store: &mut Store) -> Result<Value, String> {
             timer::Mode::Stopwatch => shown / 1000,
         },
         "shown_text": t.label(now),
-        "style": store.clock_style(malakt_core::face::Owner::Timer).map_err(|e|e.to_string())?,
         "face": store
             .face(malakt_core::face::Owner::Timer)
             .map_err(|e| e.to_string())?
             .as_str(),
-    }))
+    });
+    let style = store
+        .clock_style(malakt_core::face::Owner::Timer)
+        .map_err(|e| e.to_string())?;
+    if style != malakt_core::clock_style::Style::default() {
+        out["style"] = json!(style);
+    }
+    Ok(out)
 }
 
 fn task_row(task: &Task) -> Value {
