@@ -1,0 +1,386 @@
+use crate::{
+    model::{date_of, time_of},
+    text::normalize_line,
+    view, Result, Scope, Status, Store, Task, TaskDraft, TaskFilter,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+pub const UNFILED: &str = "unfiled";
+const UNTITLED: &str = "無題";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Event,
+    Reminder,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Entry {
+    pub title: String,
+    pub description: String,
+    pub start: String,
+    pub due: String,
+    pub done: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct Item {
+    pub id: String,
+    #[serde(flatten)]
+    pub entry: Entry,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Outside {
+    pub kind: Kind,
+    pub workspace: String,
+    pub writable: bool,
+    pub items: Vec<Item>,
+    #[serde(default)]
+    pub links: BTreeMap<String, String>,
+    #[serde(default)]
+    pub elsewhere: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Write {
+    pub id: String,
+    pub entry: Entry,
+    pub link: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Synced {
+    pub links: BTreeMap<String, String>,
+    pub writes: Vec<Write>,
+    pub added: usize,
+    pub updated: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Link {
+    task: String,
+    base: Option<Entry>,
+}
+
+impl Link {
+    fn read(raw: &str) -> Self {
+        serde_json::from_str(raw).unwrap_or_else(|_| Self {
+            task: raw.to_owned(),
+            base: None,
+        })
+    }
+
+    fn told(task: &str, base: &Entry) -> Result<String> {
+        Ok(serde_json::to_string(&Self {
+            task: task.to_owned(),
+            base: Some(base.clone()),
+        })?)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Turn {
+    Stay,
+    Take,
+    Push,
+}
+
+fn turn<T: PartialEq>(base: Option<&T>, outside: &T, ours: &T, blank: bool) -> Turn {
+    match base {
+        _ if outside == ours => Turn::Stay,
+        None if blank => Turn::Push,
+        Some(base) if base == outside => Turn::Push,
+        _ => Turn::Take,
+    }
+}
+
+fn hour_later(start: &str) -> String {
+    let form = "%Y-%m-%d %H:%M";
+    match chrono::NaiveDateTime::parse_from_str(start, form) {
+        Ok(at) => (at + chrono::Duration::hours(1)).format(form).to_string(),
+        Err(_) => start.to_owned(),
+    }
+}
+
+fn span(start: &str, due: &str) -> (String, String) {
+    let end = if time_of(start).is_none() {
+        date_of(due).max(start).to_owned()
+    } else if time_of(due).is_some() && due > start {
+        due.to_owned()
+    } else if time_of(due).is_none() && due > date_of(start) {
+        format!("{due} 23:59")
+    } else {
+        hour_later(start)
+    };
+    (start.to_owned(), end)
+}
+
+fn plain(text: &str) -> String {
+    text.replace("\r\n", "\n").trim().to_owned()
+}
+
+fn seen(kind: Kind, entry: &Entry) -> Entry {
+    let title = normalize_line(&entry.title);
+    let (start, due) = match kind {
+        Kind::Event => span(&entry.start, &entry.due),
+        Kind::Reminder => (String::new(), entry.due.clone()),
+    };
+    Entry {
+        title: if title.is_empty() {
+            UNTITLED.into()
+        } else {
+            title
+        },
+        description: plain(&entry.description),
+        start,
+        due,
+        done: kind == Kind::Reminder && entry.done,
+    }
+}
+
+fn face(kind: Kind, task: &Task) -> Entry {
+    let start = task.start.clone().unwrap_or_default();
+    let due = task.due.clone().unwrap_or_default();
+    let (start, due) = match kind {
+        Kind::Event if start.is_empty() => Default::default(),
+        Kind::Event => span(&start, &due),
+        Kind::Reminder => (String::new(), due),
+    };
+    Entry {
+        title: normalize_line(&task.title),
+        description: plain(&task.description),
+        start,
+        due,
+        done: kind == Kind::Reminder && task.status == Status::Completed,
+    }
+}
+
+struct Merge {
+    draft: Option<TaskDraft>,
+    kept: Option<Entry>,
+    push: Option<Entry>,
+}
+
+fn merge(kind: Kind, task: &Task, outside: &Entry, base: Option<&Entry>) -> Merge {
+    let ours = face(kind, task);
+    let mut draft = TaskDraft::from(task);
+    let mut push = outside.clone();
+    let mut kept = outside.clone();
+    let mut turns = Vec::new();
+
+    let title = turn(base.map(|b| &b.title), &outside.title, &ours.title, false);
+    match title {
+        Turn::Take => draft.title = outside.title.clone(),
+        Turn::Push => {
+            push.title = ours.title.clone();
+            kept.title = base.map(|b| b.title.clone()).unwrap_or_default();
+        }
+        Turn::Stay => {}
+    }
+    turns.push(title);
+
+    let description = turn(
+        base.map(|b| &b.description),
+        &outside.description,
+        &ours.description,
+        outside.description.is_empty(),
+    );
+    match description {
+        Turn::Take => draft.description = outside.description.clone(),
+        Turn::Push => {
+            push.description = ours.description.clone();
+            kept.description = base.map(|b| b.description.clone()).unwrap_or_default();
+        }
+        Turn::Stay => {}
+    }
+    turns.push(description);
+
+    let when = |entry: &Entry| (entry.start.clone(), entry.due.clone());
+    let mut time = turn(
+        base.map(when).as_ref(),
+        &when(outside),
+        &when(&ours),
+        kind == Kind::Reminder && outside.due.is_empty(),
+    );
+    if kind == Kind::Event && ours.start.is_empty() {
+        let due = task.due.as_deref().unwrap_or_default();
+        let known = base.is_none() && due == outside.start;
+        if time == Turn::Push || known {
+            time = Turn::Stay;
+        }
+    }
+    match time {
+        Turn::Take if kind == Kind::Event => {
+            let usual = task.start.is_some()
+                && task.due.is_none()
+                && span(&outside.start, "").1 == outside.due;
+            draft.start = Some(outside.start.clone());
+            draft.due = (!usual).then(|| outside.due.clone());
+        }
+        Turn::Take => draft.due = (!outside.due.is_empty()).then(|| outside.due.clone()),
+        Turn::Push => {
+            (push.start, push.due) = when(&ours);
+            (kept.start, kept.due) = base.map(when).unwrap_or_default();
+        }
+        Turn::Stay => {}
+    }
+    turns.push(time);
+
+    let done = turn(
+        base.map(|b| &b.done),
+        &outside.done,
+        &ours.done,
+        !outside.done,
+    );
+    match done {
+        Turn::Take => {
+            draft.status = if outside.done {
+                Status::Completed
+            } else {
+                Status::NeedsAction
+            }
+        }
+        Turn::Push => {
+            push.done = ours.done;
+            kept.done = base.is_some_and(|b| b.done);
+        }
+        Turn::Stay => {}
+    }
+    turns.push(done);
+
+    let pushes = turns.contains(&Turn::Push);
+    Merge {
+        draft: turns.contains(&Turn::Take).then_some(draft),
+        kept: (!pushes || base.is_some()).then_some(kept),
+        push: pushes.then_some(push),
+    }
+}
+
+impl Store {
+    pub fn sync_agenda(&mut self, outside: &Outside) -> Result<Synced> {
+        let kind = outside.kind;
+        let home = (outside.workspace != UNFILED).then_some(outside.workspace.as_str());
+        let within = match home {
+            Some(id) => {
+                self.workspace(id)?;
+                self.workspace_subtree_ids(id)?
+            }
+            None => vec![],
+        };
+        let mut tasks: Vec<Task> = self.tasks(Scope::All, &TaskFilter::default())?;
+        tasks.retain(|task| match &task.workspace_id {
+            Some(id) => within.contains(id),
+            None => home.is_none(),
+        });
+        let by_id: HashMap<&str, &Task> = tasks.iter().map(|t| (t.id.as_str(), t)).collect();
+        let links: BTreeMap<&str, Link> = outside
+            .links
+            .iter()
+            .map(|(key, raw)| (key.as_str(), Link::read(raw)))
+            .collect();
+        let mut here: HashSet<String> = links.values().map(|link| link.task.clone()).collect();
+        let away: HashSet<String> = outside
+            .elsewhere
+            .iter()
+            .map(|raw| Link::read(raw).task)
+            .collect();
+        let mut made = Synced::default();
+        let mut ids = HashSet::new();
+        for item in &outside.items {
+            if item.id.is_empty() || !ids.insert(item.id.as_str()) {
+                continue;
+            }
+            let entry = seen(kind, &item.entry);
+            let link = links.get(item.id.as_str());
+            let task = match link {
+                Some(link) => match by_id.get(link.task.as_str()) {
+                    Some(task) => *task,
+                    None => continue,
+                },
+                None if entry.done => continue,
+                None => {
+                    let same = tasks.iter().find(|task| {
+                        let ours = face(kind, task);
+                        !here.contains(&task.id)
+                            && (kind == Kind::Event
+                                || task.start.is_none() && task.status.is_open())
+                            && (&ours.title, &ours.start, &ours.due)
+                                == (&entry.title, &entry.start, &entry.due)
+                    });
+                    match same {
+                        Some(task) => task,
+                        None => {
+                            let mut draft = self.quick_draft(home)?;
+                            draft.title = entry.title.clone();
+                            draft.description = entry.description.clone();
+                            draft.start = (!entry.start.is_empty()).then(|| entry.start.clone());
+                            draft.due = (!entry.due.is_empty()).then(|| entry.due.clone());
+                            let task = self.create_task_shown(home, &draft)?;
+                            made.links
+                                .insert(item.id.clone(), Link::told(&task.id, &entry)?);
+                            made.added += 1;
+                            continue;
+                        }
+                    }
+                }
+            };
+            here.insert(task.id.clone());
+            let merged = merge(kind, task, &entry, link.and_then(|l| l.base.as_ref()));
+            if let Some(draft) = &merged.draft {
+                self.update_task(&task.id, draft)?;
+            }
+            let push = merged.push.filter(|_| outside.writable);
+            if merged.draft.is_some() || push.is_some() {
+                made.updated += 1;
+            }
+            if let Some(kept) = merged.kept {
+                made.links
+                    .insert(item.id.clone(), Link::told(&task.id, &kept)?);
+            }
+            if let Some(push) = push {
+                made.writes.push(Write {
+                    id: item.id.clone(),
+                    link: Link::told(&task.id, &push)?,
+                    entry: push,
+                });
+            }
+        }
+        if !outside.writable {
+            return Ok(made);
+        }
+        let today = view::today();
+        for task in &tasks {
+            let fits = match kind {
+                Kind::Event => task.start.is_some() && date_of(&face(kind, task).due) >= &*today,
+                Kind::Reminder => task.start.is_none(),
+            };
+            if !fits || !task.status.is_open() || here.contains(&task.id) || away.contains(&task.id)
+            {
+                continue;
+            }
+            let entry = face(kind, task);
+            made.writes.push(Write {
+                id: String::new(),
+                link: Link::told(&task.id, &entry)?,
+                entry,
+            });
+            made.added += 1;
+        }
+        Ok(made)
+    }
+
+    pub fn agenda_places(&self) -> Result<Vec<(String, String)>> {
+        let workspaces = self.workspaces()?;
+        let mut places: Vec<_> = view::workspace_paths(&workspaces)
+            .into_iter()
+            .map(|(id, name)| (id.to_owned(), name))
+            .collect();
+        places.sort_by(|(_, a), (_, b)| a.cmp(b));
+        places.push((UNFILED.into(), "未分類".into()));
+        Ok(places)
+    }
+}

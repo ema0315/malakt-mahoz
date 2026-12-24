@@ -87,6 +87,11 @@ pub enum Action {
         values: Values,
     },
     Home,
+    Agenda {
+        #[serde(flatten)]
+        outside: malakt_core::agenda::Outside,
+    },
+    AgendaPlaces,
     Earlier {
         drafts: Vec<earlier::Draft>,
     },
@@ -280,6 +285,15 @@ impl Action {
                     .map(super::task)
                     .collect();
                 json!({ "tasks": tasks })
+            }
+            Self::Agenda { outside } => {
+                let made = lock::write_while_unlocked(s, |s| s.sync_agenda(&outside))?;
+                serde_json::to_value(made)?
+            }
+            Self::AgendaPlaces => {
+                let places = s.agenda_places()?;
+                let shown: Vec<_> = places.iter().map(|(id, name)| option(id, name)).collect();
+                json!({ "places": shown })
             }
             Self::Earlier { drafts } => {
                 let shown: Vec<Value> = drafts.iter().map(earlier::Draft::shown).collect();
