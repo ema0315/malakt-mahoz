@@ -8812,7 +8812,13 @@ impl Session {
     }
 
     pub fn models_loading(&self) -> bool {
-        self.models_busy() || self.models_fetching.is_some() || self.local_searching
+        if self.provider == Provider::Local {
+            return self.local_searching;
+        }
+        self.models_busy()
+            || self
+                .models_fetching
+                .is_some_and(|p| same_source(p, self.provider))
     }
 
     pub fn models_busy(&self) -> bool {

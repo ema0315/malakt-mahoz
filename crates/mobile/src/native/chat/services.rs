@@ -4,7 +4,7 @@ use malakt_ai::provider::{self, Access, Effort, Endpoint, Provider, Wire};
 use malakt_ai::{local, reach, reply};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub(super) const CLAUDE: &str = "https://api.anthropic.com/v1/messages";
 const API: &str = "https://api.openai.com/v1/chat/completions";
@@ -101,7 +101,7 @@ fn options(provider: Option<Provider>, list: List) -> Vec<Value> {
     rows
 }
 
-const DETAIL: Duration = Duration::from_secs(5);
+const DETAILS: Duration = Duration::from_secs(5);
 
 type Refusal = fn(u16, &str) -> String;
 
@@ -174,15 +174,22 @@ fn base(id: &str, raw: &str) -> Result<String> {
     Ok(base)
 }
 
-fn efforts(url: &str, key: &str) -> BTreeMap<String, Vec<String>> {
+fn efforts(url: &str, key: &str, within: Duration) -> BTreeMap<String, Vec<String>> {
     let agent = crate::web();
+    let end = Instant::now() + within;
+    let left = || {
+        let left = end.saturating_duration_since(Instant::now());
+        (!left.is_zero())
+            .then_some(left)
+            .ok_or("モデルの設定を時間内に読めませんでした。")
+    };
     let probe = |url: &str, headers: &[(&str, String)]| {
         let mut request = agent
             .get(url)
             .config()
             .http_status_as_error(false)
             .max_redirects(0)
-            .timeout_global(Some(DETAIL))
+            .timeout_global(Some(left()?))
             .build();
         for (name, value) in headers {
             request = request.header(*name, value.as_str());
@@ -199,7 +206,7 @@ fn efforts(url: &str, key: &str) -> BTreeMap<String, Vec<String>> {
             .post(url)
             .config()
             .max_redirects(0)
-            .timeout_global(Some(DETAIL))
+            .timeout_global(Some(left()?))
             .build();
         for (name, value) in headers {
             request = request.header(*name, value.as_str());
@@ -283,7 +290,7 @@ fn list(v: &Values, get_plan: &crate::account::GetFn) -> Result<Value> {
     ensure!(!rows.is_empty(), "接続先に表示できるモデルがありません");
     let mut choices = options(p, rows);
     if p == Some(Provider::Local) {
-        let efforts = efforts(url, key);
+        let efforts = efforts(url, key, DETAILS);
         for row in &mut choices {
             let known = row["id"].as_str().and_then(|id| efforts.get(id));
             row["efforts"] = json!(known.cloned().unwrap_or_default());
@@ -527,8 +534,7 @@ mod tests {
         assert!(base("custom", near).is_err());
     }
 
-    #[test]
-    fn a_local_server_lists_its_models_and_depths_over_http_and_a_closed_one_says_why() {
+    fn local_server(pause: Duration) -> String {
         use std::io::{BufRead, BufReader, Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let place = format!("http://{}", listener.local_addr().unwrap());
@@ -547,6 +553,9 @@ mod tests {
                 }
                 let mut asked = vec![0; size];
                 lines.read_exact(&mut asked).unwrap();
+                if first.contains("/api/show") {
+                    std::thread::sleep(pause);
+                }
                 let thinks = String::from_utf8(asked).unwrap().contains("q7xk2mvp");
                 let body = match first.split(' ').nth(1).unwrap() {
                     "/v1/models" => json!({"data": [{"id": "q7xk2mvp"}, {"id": "y9fz3wqd"}]}),
@@ -566,6 +575,20 @@ mod tests {
                 .unwrap();
             }
         });
+        place
+    }
+
+    #[test]
+    fn slow_model_details_do_not_hold_back_the_list() {
+        let place = local_server(Duration::from_secs(3));
+        let start = Instant::now();
+        efforts(&place, "", Duration::from_secs(2));
+        assert!(start.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn a_local_server_lists_its_models_and_depths_over_http_and_a_closed_one_says_why() {
+        let place = local_server(Duration::ZERO);
         let ask = |place: &str| {
             let v = Values::from([
                 ("provider".into(), "local".into()),

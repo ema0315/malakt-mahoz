@@ -8910,7 +8910,7 @@ fn the_model_list_says_why_a_local_server_is_out_of_reach(cx: &mut TestAppContex
     choose_local(cx, window, &pane);
     click(cx, window, "ai-sub-close");
     click(cx, window, "ai-pick-model");
-    wait(cx, "理由が出る", |s| s.models_fault().is_some());
+    wait(cx, "吾輩は猫である", |s| s.models_fault().is_some());
     assert!(visible(cx, window, "ai-pick-fault"));
     world.serve(
         "http://127.0.0.1:8000/v1/models",
@@ -8918,11 +8918,63 @@ fn the_model_list_says_why_a_local_server_is_out_of_reach(cx: &mut TestAppContex
         json!({"data": [{"id": "h4wq8n1z"}]}),
     );
     click(cx, window, "ai-pick-refresh");
-    wait(cx, "モデルが出る", |s| s.local_server.is_some());
+    wait(cx, "名前はまだ無い", |s| s.local_server.is_some());
     ui(cx, window, |window, _| {
         assert!(window.try_find("ai-pick-fault").is_none())
     });
     assert_eq!(read(cx, |s| s.model().to_owned()), "h4wq8n1z");
+}
+
+#[gpui_kit::test]
+fn the_models_of_a_local_server_are_kept_across_reopening(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("k3vq8rmz");
+    let world = start_with(cx, Store::open(&path).unwrap());
+    world.serve(
+        "http://127.0.0.1:8000/v1/models",
+        200,
+        json!({"data": [{"id": "h4wq8n1z"}, {"id": "q7xk2mvp"}, {"id": "y9fz3wqd"}]}),
+    );
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    let mut elsewhere = Store::open(&path).unwrap();
+    let other = json!({"openai": {"models": ["gpt-6.4-astra"]}});
+    elsewhere
+        .set_setting("ai.listed", Some(&other.to_string()))
+        .unwrap();
+    choose_local(cx, window, &pane);
+    let all = read(cx, |s| s.listed.clone());
+    assert_eq!(all.len(), 3);
+    let kept = saved(&elsewhere, "ai.listed");
+    assert_eq!(kept["openai"]["models"], other["openai"]["models"]);
+    assert_eq!(kept["local"]["models"].as_array().unwrap().len(), 3);
+
+    let again = &mut cx.new_app();
+    let _world = start_with(again, Store::open(&path).unwrap());
+    let (window, _view) = open(again, wide());
+    click(again, window, "ai-pick-model");
+    wait(again, "吾輩は猫である", |s| {
+        s.models_fault().is_some()
+    });
+    press(again, window, "escape");
+    assert_eq!(read(again, |s| s.listed.clone()), all);
+    assert_eq!(saved(&elsewhere, "ai.listed"), kept);
+}
+
+#[gpui_kit::test]
+fn a_search_of_local_servers_does_not_hold_the_list_of_another_service(cx: &mut TestAppContext) {
+    start(cx);
+    let owner = session(cx);
+    cx.update(|cx| {
+        owner.update(cx, |s, cx| {
+            s.set_provider(Provider::Local, cx);
+            s.search_local(cx);
+            assert!(s.models_loading());
+            s.set_provider(Provider::Claude, cx);
+            assert!(s.local_searching);
+            assert!(!s.models_loading());
+        })
+    });
 }
 
 #[gpui_kit::test]
