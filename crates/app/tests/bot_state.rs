@@ -2804,7 +2804,7 @@ fn shows_context_size_here(cx: &mut TestAppContext, spot: Spot) {
     wait_label_here(cx, &here, "コンテキスト 5.4K / 1M 1%", false, spot);
     let parts = [
         "システムプロンプト",
-        "ルール",
+        "スキル",
         "ツール定義",
         "アプリの補足",
         "会話",
