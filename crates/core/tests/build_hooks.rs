@@ -53,6 +53,7 @@ impl Repo {
         repo.write("docs/q7xk2mvp.md", "m3kq9zt\n");
         repo.git(&["init", "-q", "-b", "main"]);
         repo.git(&["config", "core.autocrlf", "false"]);
+        repo.git(&["config", "commit.gpgsign", "false"]);
         repo.commit();
         repo.git(&["checkout", "-q", "-b", "zr8w3n"]);
         repo
