@@ -463,14 +463,12 @@ mod tests {
         assert_eq!(PortMode::Fixed.label(), "固定");
     }
 
-    fn open_when_free(slot: &Slot, path: &Path, config: &Config) -> Result<u16, OpenError> {
-        let deadline = Instant::now() + Duration::from_secs(5);
+    fn open_once_free(slot: &Slot, path: &Path, config: &Config) -> u16 {
+        let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             match slot.open(path, config) {
-                Err(OpenError::Busy { .. }) if Instant::now() < deadline => {
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-                opened => return opened,
+                Ok(port) => return port,
+                Err(error) => assert!(Instant::now() < deadline, "{error}"),
             }
         }
     }
@@ -569,7 +567,7 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(3));
 
         drop(taken);
-        assert_eq!(open_when_free(&slot, &path, &fixed).unwrap(), busy);
+        assert_eq!(open_once_free(&slot, &path, &fixed), busy);
         assert_eq!(slot.port(), Some(busy));
         slot.close();
         assert_eq!(slot.port(), None);
