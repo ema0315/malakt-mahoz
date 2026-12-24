@@ -63,7 +63,7 @@ private let earlierKeys: [String: String] = [
     private var following: Task<Void, Never>?
     var talks: [String: Talk] = [:]
     private var away: [String: [String: Talk]] = [:]
-    @Published var arranging: [String: String] = [:]
+    @Published var arranging: [String: Record] = [:]
     @Published private(set) var autos: [String: Record] = [:]
     @Published var answers: [Answer] = []
     @Published var lists: [String: Listed] = [:]
@@ -569,10 +569,24 @@ private let earlierKeys: [String: String] = [
         base = try await send(screen("base"))
     }
 
+    func handed(_ id: String) -> Record { (mirrored ? far.obj("autos").obj("tasks").maybe(id) : arranging[id]) ?? [:] }
+
+    func hand(_ command: String, _ id: String) {
+        if !mirrored && command != "undo" {
+            arranging[id] = nil
+            return arrange(id, comment: command == "track")
+        }
+        run { [self] in
+            _ = try await send(native("handed", ["command": command, "id": id]))
+            try await load()
+        }
+    }
+
     func arrange(_ id: String, comment: Bool) {
-        guard base.flag(comment ? "track" : "arrange"), arranging[id] != "" else { return }
+        guard base.flag(comment ? "track" : "arrange"), arranging[id]?.flag("busy") != true else { return }
+        let kind = comment ? "track" : "arrange"
         let target = profile
-        arranging[id] = ""
+        arranging[id] = ["kind": kind, "busy": true]
         let label = comment ? "コメントからの更新" : "タスクの整理"
         Task {
             let title = (try? await read(screen("task", ["id": id])))?.text("title") ?? ""
@@ -589,8 +603,9 @@ private let earlierKeys: [String: String] = [
                 try await load()
             } catch {
                 guard target == profile else { return }
-                arranging[id] = error is CancellationError ? nil : error.localizedDescription
-                await note(comment ? "track" : "arrange", [id], arranging[id] ?? "", target)
+                if error is CancellationError { return arranging[id] = nil }
+                arranging[id] = ["kind": kind, "why": error.localizedDescription]
+                await note(kind, [id], error.localizedDescription, target)
             }
         }
     }

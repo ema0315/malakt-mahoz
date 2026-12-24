@@ -26,7 +26,7 @@ pub use caldav::Ties;
 pub(crate) use caldav::{tie_this_thread, ties};
 pub(crate) use chat::work::chosen as chosen_shell;
 pub(crate) use chat::work::shown as files_shown;
-pub(crate) use chat::{thread_root, threads};
+pub(crate) use chat::{thread_root, threads, tracked_label};
 pub(crate) use settings::{key as settings_key, mono_fonts, STOCK_MONO};
 
 #[derive(Deserialize)]
@@ -238,6 +238,10 @@ pub enum Action {
         kind: String,
         tasks: Vec<String>,
         why: String,
+    },
+    Handed {
+        id: String,
+        command: String,
     },
     RunSeen {
         id: String,
@@ -486,6 +490,10 @@ impl Action {
             }
             Self::RunFailed { kind, tasks, why } => {
                 runs::failed(s, &kind, &tasks, &why)?;
+                json!({})
+            }
+            Self::Handed { id, command } => {
+                chat::handed(s, &id, &command)?;
                 json!({})
             }
             Self::RunSeen { id } => {

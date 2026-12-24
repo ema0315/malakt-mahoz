@@ -976,43 +976,8 @@ fn comment_mark(store: &malakt_core::Store) -> Option<(i64, Vec<String>)> {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tracked {
-    before: malakt_core::Task,
-    after: malakt_core::Task,
+    pub made: malakt_core::track::Tracked,
     pub label: SharedString,
-}
-
-fn tracked_label(
-    before: &malakt_core::Task,
-    after: &malakt_core::Task,
-    now: Option<&malakt_core::Task>,
-) -> Option<String> {
-    let now = now.unwrap_or(after);
-    let mut parts = Vec::new();
-    if before.percent != after.percent && now.percent == after.percent {
-        parts.push(format!("{}% → {}%", before.percent, after.percent));
-    }
-    if before.status != after.status && now.status == after.status {
-        parts.push(after.status.label().to_owned());
-    }
-    if before.due != after.due && now.due == after.due {
-        parts.push(match &after.due {
-            Some(due) => format!("期限 {due}"),
-            None => "期限なし".to_owned(),
-        });
-    }
-    if before.start != after.start && now.start == after.start {
-        parts.push(match &after.start {
-            Some(start) => format!("開始 {start}"),
-            None => "開始日なし".to_owned(),
-        });
-    }
-    if before.priority != after.priority && now.priority == after.priority {
-        parts.push(format!(
-            "優先度 {}",
-            malakt_core::view::Priority::of(after.priority).label()
-        ));
-    }
-    (!parts.is_empty()).then(|| parts.join("・"))
 }
 
 const TRACK_FIELDS: [&str; 6] = ["id", "percent", "status", "due", "start", "priority"];
@@ -5485,6 +5450,41 @@ impl Session {
         self.autos_running().iter().any(|(k, _)| *k == kind)
     }
 
+    pub fn handed(&self, cx: &App) -> Value {
+        let mut told = serde_json::Map::new();
+        let store = &self.db.read(cx).store;
+        let mut put = |id: &str, key: &str, value: Value| {
+            told.entry(id).or_insert_with(|| serde_json::json!({}))[key] = value;
+        };
+        for (id, why) in &self.arrange_notes {
+            put(id, "kind", serde_json::json!("arrange"));
+            put(id, "why", serde_json::json!(arrange_note_label(why)));
+        }
+        for (id, why) in &self.track_notes {
+            put(id, "kind", serde_json::json!("track"));
+            put(id, "why", serde_json::json!(arrange_note_label(why)));
+        }
+        for id in self.tracked.keys() {
+            let label = store.task(id).ok().and_then(|task| self.tracked_for(&task));
+            put(id, "tracked", serde_json::json!(label));
+        }
+        let ids = |own: &[String], convs: fn(&Conv) -> &Vec<String>| -> Vec<String> {
+            let behind = self.background.iter().flat_map(convs);
+            own.iter().chain(behind).cloned().collect()
+        };
+        for (kind, ids) in [
+            ("arrange", ids(&self.arranging, |conv| &conv.arranging)),
+            ("track", ids(&self.tracking, |conv| &conv.tracking)),
+        ] {
+            for id in ids {
+                put(&id, "kind", serde_json::json!(kind));
+                put(&id, "why", Value::Null);
+                put(&id, "busy", serde_json::json!(true));
+            }
+        }
+        Value::Object(told)
+    }
+
     pub fn runs_for(&self, task: &str) -> Vec<&Run> {
         self.runs
             .iter()
@@ -6811,7 +6811,7 @@ impl Session {
 
     pub fn tracked_for(&self, task: &malakt_core::Task) -> Option<String> {
         let tracked = self.tracked.get(&task.id)?;
-        tracked_label(&tracked.before, &tracked.after, Some(task))
+        tracked.made.label(task)
     }
 
     fn record_tracked(&mut self, before: malakt_core::Task, cx: &App) {
@@ -6819,25 +6819,20 @@ impl Session {
             return;
         };
         let before = match self.tracked.remove(&before.id) {
-            Some(old) if old.after.updated_at == before.updated_at => old.before,
+            Some(old) if old.made.after.updated_at == before.updated_at => old.made.before,
             _ => before,
         };
-        if let Some(label) = tracked_label(&before, &after, None) {
+        let id = after.id.clone();
+        let made = malakt_core::track::Tracked { before, after };
+        if let Some(label) = made.label(&made.after) {
             let label = label.into();
-            self.tracked.insert(
-                after.id.clone(),
-                Tracked {
-                    before,
-                    after,
-                    label,
-                },
-            );
+            self.tracked.insert(id, Tracked { made, label });
         }
         while self.tracked.len() > MAX_TRACK_UNDO {
             let oldest = self
                 .tracked
                 .iter()
-                .min_by_key(|(_, t)| t.after.updated_at)
+                .min_by_key(|(_, t)| t.made.after.updated_at)
                 .map(|(id, _)| id.clone());
             match oldest {
                 Some(id) => self.tracked.remove(&id),
@@ -6866,25 +6861,8 @@ impl Session {
         let Some(tracked) = self.tracked.remove(id) else {
             return;
         };
-        let (before, after) = (&tracked.before, &tracked.after);
         let result = self.db.update(cx, |db, cx| {
-            let now = db.store.task(id)?;
-            let mut draft = malakt_core::TaskDraft::from(&now);
-            if now.status == after.status {
-                draft.status = before.status;
-            }
-            if now.percent == after.percent {
-                draft.percent = before.percent;
-            }
-            if now.due == after.due {
-                draft.due = before.due.clone();
-            }
-            if now.start == after.start {
-                draft.start = before.start.clone();
-            }
-            if now.priority == after.priority {
-                draft.priority = before.priority;
-            }
+            let draft = tracked.made.undone(&db.store.task(id)?);
             let task = db.store.update_task(id, &draft);
             cx.notify();
             task

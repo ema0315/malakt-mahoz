@@ -519,7 +519,7 @@ private struct TaskRow: View {
     private var title: some View {
         let closed = row.flag("closed")
         return HStack(spacing: s(2)) {
-            if m.arranging[row.selfID] == "" { Spinner(rem(0.875)) }
+            if m.handed(row.selfID).flag("busy") { Spinner(rem(0.875)) }
             Txt(row.text("title"), color: closed ? C.mutedText : nil, bold: true, strike: closed, lines: 1)
             if row.flag("readonly") { Icon("lock", size: u(12), tint: C.mutedText) }
             if row.flag("repeat") { Icon("repeat", size: rem(0.75), tint: C.mutedText) }

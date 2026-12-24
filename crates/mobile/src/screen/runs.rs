@@ -49,14 +49,26 @@ fn line(item: &Value, explained: bool) -> Option<Value> {
 }
 
 pub fn runs(ctx: &Ctx<'_>) -> Result<Value> {
+    Ok(json!({"rows": rows(ctx, None)?}))
+}
+
+pub fn of_task(ctx: &Ctx<'_>, id: &str) -> Result<Vec<Value>> {
+    rows(ctx, Some(id))
+}
+
+fn rows(ctx: &Ctx<'_>, only: Option<&str>) -> Result<Vec<Value>> {
     let now = now_ms();
     let saved = runs::all(ctx.s)?;
     let rows: Vec<Value> = saved
         .iter()
         .rev()
+        .filter(|run| {
+            only.is_none_or(|id| list(run, "tasks").iter().any(|task| task["id"] == id))
+        })
         .map(|run| {
             let tasks = list(run, "tasks");
-            let titles: Vec<&str> = tasks.iter().filter_map(|t| t["title"].as_str()).collect();
+            let titles = tasks.iter().filter(|_| only.is_none());
+            let titles: Vec<&str> = titles.filter_map(|t| t["title"].as_str()).collect();
             let reason = run["error"].as_str().unwrap_or_default();
             let detail = run["detail"].as_str().unwrap_or_default();
             let items = list(run, "items").iter();
@@ -65,10 +77,10 @@ pub fn runs(ctx: &Ctx<'_>) -> Result<Value> {
                 "failed": !reason.is_empty(), "seen": run["seen"], "reason": reason,
                 "detail": if detail.is_empty() { reason } else { detail },
                 "lines": items.filter_map(|item| line(item, !reason.is_empty())).collect::<Vec<_>>(),
-                "task": tasks.first().map(|task| &task["id"]),
+                "task": tasks.first().filter(|_| only.is_none()).map(|task| &task["id"]),
                 "time": view::format_relative(run["at"].as_i64().unwrap_or(now), now),
             })
         })
         .collect();
-    Ok(json!({"rows": rows}))
+    Ok(rows)
 }

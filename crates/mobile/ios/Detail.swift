@@ -229,27 +229,27 @@ private struct Hand: View {
     @ObservedObject var m: Mobile
     let window: Window
     let task: Record
+    @State private var open = false
     @Environment(\.look) private var look
 
     var body: some View {
         let _ = look
         let id = task.selfID
-        let state = m.arranging[id]
-        if state == "" {
+        let state = m.handed(id)
+        let kind = state.text("kind")
+        let why = state.text("why")
+        if kind == "arrange" && state.flag("busy") {
             HStack(spacing: s(2)) {
                 Spinner(rem(0.875))
                 Shimmer("AI が整えています")
             }
         }
-        if let state, !state.isEmpty {
+        if !why.isEmpty {
             HStack(spacing: s(2)) {
                 Icon("bot", size: rem(0.875), tint: C.mutedText)
-                Quiet(state, size: Size.SM)
-                Btn(icon: "refresh-cw", fill: .ghost, size: .s, tip: "もう一度整える") {
-                    m.arranging[id] = nil
-                    m.arrange(id, comment: false)
-                }
-                Btn(icon: "x", fill: .ghost, size: .s, tip: "閉じる", tag: "arrange-close") { m.arranging[id] = nil }
+                Quiet(why, size: Size.SM)
+                Btn(icon: "refresh-cw", fill: .ghost, size: .s, tip: kind == "track" ? "もう一度更新する" : "もう一度整える", tag: "arrange-again") { m.hand(kind, id) }
+                if !m.mirrored { Btn(icon: "x", fill: .ghost, size: .s, tip: "閉じる", tag: "arrange-close") { m.arranging[id] = nil } }
             }
         }
         HStack(spacing: s(1)) {
@@ -258,7 +258,12 @@ private struct Hand: View {
                 window.terminal.open(id, task.text("title"))
                 window.go(Place("terminal"))
             }
+            let runs = task.rows("runs")
+            if !runs.isEmpty {
+                Btn("AI の記録 \(runs.count)", open ? "chevron-down" : "chevron-right", fill: .ghost, size: .xs, tag: "ai-log") { open.toggle() }
+            }
         }
+        if open { VStack(alignment: .leading, spacing: 0) { ForEach(task.rows("runs"), id: \.selfID) { Run(m: m, row: $0, small: false) } } }
     }
 }
 
@@ -351,7 +356,7 @@ private struct Prop: View {
     @ViewBuilder private var rest: some View {
         let id = task.selfID
         switch prop.text("kind") {
-        case "percent": Parts(m: m, id: id, prop: prop)
+        case "percent": Parts(m: m, id: id, prop: prop, tracked: m.mirrored ? m.handed(id).text("tracked") : task.text("tracked"))
         case "elapsed": Spent(prop: prop, menu: menu)
         case "labels": Labels(m: m, id: id, labels: prop.strings("labels"))
         case "parent": Parent(m: m, window: window, id: id, parent: prop.maybe("parent"))
@@ -369,8 +374,10 @@ private struct Parts: View {
     @ObservedObject var m: Mobile
     let id: String
     let prop: Record
+    let tracked: String
 
     var body: some View {
+        let state = m.handed(id)
         let value = prop.int("value")
         let choices = (prop["choices"] as? [Any] ?? []).compactMap { ($0 as? NSNumber)?.intValue }
         Wrap(gap: s(1.5)) {
@@ -382,6 +389,8 @@ private struct Parts: View {
             ForEach(choices, id: \.self) { choice in
                 Chip("\(choice)%", choice == value, tag: "p-percent:\(choice)") { m.act("percent", ["id": id, "value": choice]) }
             }
+            if state.flag("busy") && state.text("kind") == "track" { Spinner(rem(0.875)) }
+            else if !tracked.isEmpty { Btn(icon: "undo-2", fill: .ghost, size: .s, tip: "AI の更新（\(tracked)）を元に戻す", tag: "tracked-undo") { m.hand("undo", id) } }
         }
     }
 }

@@ -110,7 +110,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     val drafts = Drafts(app.noBackupFilesDir)
     val talks = mutableStateMapOf<String, Talk>()
     private val away = HashMap<String, Map<String, Talk>>()
-    val arranging = mutableStateMapOf<String, String>()
+    val arranging = mutableStateMapOf<String, JSONObject>()
     val autos = mutableStateMapOf<String, JSONObject>()
     val answers = mutableStateListOf<Answer>()
     val sync = Sync(this)
@@ -606,10 +606,24 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         base = send(screen("base"))
     }
 
+    fun handed(id: String): JSONObject = (if (mirrored) far.optJSONObject("autos")?.optJSONObject("tasks")?.optJSONObject(id) else arranging[id]) ?: JSONObject()
+
+    fun hand(command: String, id: String) {
+        if (!mirrored && command != "undo") {
+            arranging.remove(id)
+            return arrange(id, command == "track")
+        }
+        run {
+            send(native("handed", "command" to command, "id" to id))
+            load()
+        }
+    }
+
     fun arrange(id: String, comment: Boolean) {
-        if (!base.optBoolean(if (comment) "track" else "arrange") || id in arranging) return
+        val kind = if (comment) "track" else "arrange"
+        if (!base.optBoolean(kind) || arranging[id]?.optBoolean("busy") == true) return
         val target = profile
-        arranging[id] = ""
+        arranging[id] = json("kind" to kind, "busy" to true)
         val label = if (comment) "コメントからの更新" else "タスクの整理"
         scope.launch {
             val title = runCatching { read(screen("task", "id" to id)).text("title") }.getOrDefault("")
@@ -627,8 +641,9 @@ class Mobile(app: Application) : AndroidViewModel(app) {
                 arranging.remove(id)
                 throw cancelled
             } catch (failure: Exception) {
-                arranging[id] = failure.message ?: "整えられませんでした"
-                if (target == profile) note(if (comment) "track" else "arrange", listOf(id), arranging[id].orEmpty(), target)
+                val why = failure.message ?: "整えられませんでした"
+                arranging[id] = json("kind" to kind, "why" to why)
+                if (target == profile) note(kind, listOf(id), why, target)
             } finally {
                 autos.remove(id)
             }

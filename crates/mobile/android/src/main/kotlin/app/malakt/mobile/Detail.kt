@@ -170,19 +170,19 @@ private fun LinkChip(icon: String, label: String, tip: String, hold: (() -> Unit
 @Composable
 private fun Hand(m: Mobile, window: Window, task: JSONObject) {
     val id = task.text("id")
-    val state = m.arranging[id]
-    if (state == "") Row(horizontalArrangement = Arrangement.spacedBy(s(2)), verticalAlignment = Alignment.CenterVertically) {
+    val state = m.handed(id)
+    val kind = state.text("kind")
+    val why = state.text("why")
+    var open by remember(id) { mutableStateOf(false) }
+    if (kind == "arrange" && state.optBoolean("busy")) Row(horizontalArrangement = Arrangement.spacedBy(s(2)), verticalAlignment = Alignment.CenterVertically) {
         Spinner(rem(.875f))
         Shimmer("AI が整えています")
     }
-    if (!state.isNullOrEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(s(2)), verticalAlignment = Alignment.CenterVertically) {
+    if (why.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(s(2)), verticalAlignment = Alignment.CenterVertically) {
         Icon("bot", size = rem(.875f), tint = C.mutedText)
-        Quiet(state, Modifier.weight(1f, fill = false), Size.SM)
-        Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.S, tip = "もう一度整える") {
-            m.arranging.remove(id)
-            m.arrange(id, false)
-        }
-        Btn(icon = "x", fill = Fill.Ghost, size = Big.S, tip = "閉じる", tag = "arrange-close") { m.arranging.remove(id) }
+        Quiet(why, Modifier.weight(1f, fill = false), Size.SM)
+        Btn(icon = "refresh-cw", fill = Fill.Ghost, size = Big.S, tip = if (kind == "track") "もう一度更新する" else "もう一度整える", tag = "arrange-again") { m.hand(kind, id) }
+        if (!m.mirrored) Btn(icon = "x", fill = Fill.Ghost, size = Big.S, tip = "閉じる", tag = "arrange-close") { m.arranging.remove(id) }
     }
     Line(gap = s(1)) {
         Btn(icon = "bot", fill = Fill.Ghost, size = Big.XS, tip = "このタスクについて AI と話す") { m.askAbout(task) }
@@ -190,7 +190,10 @@ private fun Hand(m: Mobile, window: Window, task: JSONObject) {
             window.terminal.open(id, task.text("title"))
             window.go(Place("terminal"))
         }
+        val runs = task.rows("runs")
+        if (runs.isNotEmpty()) Btn("AI の記録 ${runs.size}", if (open) "chevron-down" else "chevron-right", fill = Fill.Ghost, size = Big.XS, tag = "ai-log") { open = !open }
     }
+    if (open) Column(Modifier.fillMaxWidth()) { for (run in task.rows("runs")) key(run.text("id")) { Run(m, run, false) } }
 }
 
 @Composable
@@ -248,6 +251,10 @@ private fun Prop(m: Mobile, window: Window, task: JSONObject, prop: JSONObject) 
                     }
                     val choices = prop.getJSONArray("choices")
                     for (at in 0 until choices.length()) Chip("${choices.getInt(at)}%", choices.getInt(at) == value, tag = "p-percent:${choices.getInt(at)}") { m.act("percent", "id" to id, "value" to choices.getInt(at)) }
+                    val state = m.handed(id)
+                    val tracked = if (m.mirrored) state.text("tracked") else task.text("tracked")
+                    if (state.optBoolean("busy") && state.text("kind") == "track") Spinner(rem(.875f))
+                    else if (tracked.isNotEmpty()) Btn(icon = "undo-2", fill = Fill.Ghost, size = Big.S, tip = "AI の更新（$tracked）を元に戻す", tag = "tracked-undo") { m.hand("undo", id) }
                 }
                 "estimate" -> Cell("p-estimate", { m.pickEstimate(it, id, prop.text("text")) }) {
                     if (prop.isNull("text")) Quiet("未設定", size = Size.SM) else Txt(prop.text("text"))

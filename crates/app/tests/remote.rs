@@ -1813,7 +1813,10 @@ fn the_runs_of_the_pc_are_listed_and_put_away_from_the_phone(cx: &mut TestAppCon
     });
     turn_on(cx);
     let phone = Synced::joined(cx);
-    assert_eq!(phone.info()["autos"], json!({"autos": [], "apart": []}));
+    assert_eq!(
+        phone.info()["autos"],
+        json!({"autos": [], "apart": [], "tasks": {}})
+    );
     let list = json!({"op": "screen", "view": "runs"});
     let rows = phone.ask(cx, list.clone()).unwrap()["rows"].take();
     assert_eq!(rows[0]["title"], "コメントからの更新: w4n9zt");
@@ -1830,6 +1833,56 @@ fn the_runs_of_the_pc_are_listed_and_put_away_from_the_phone(cx: &mut TestAppCon
     });
     let shown = phone.ask(cx, list).unwrap();
     assert_eq!(shown["rows"][0]["seen"], true);
+}
+
+#[gpui_kit::test]
+fn what_the_ai_did_to_a_task_is_shown_and_undone_from_the_phone(cx: &mut TestAppContext) {
+    use malakt_core::{track, TaskDraft};
+    let _one = alone();
+    let (_dir, _, _) = start_with_bot(cx);
+    turn_on(cx);
+    let phone = Synced::joined(cx);
+    let (left, moved) = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let mut make = |title: &str| {
+                db.store
+                    .create_task(None, &TaskDraft::titled(title))
+                    .unwrap()
+            };
+            let (left, before) = (make("w4n9zt"), make("h2m9xw"));
+            let mut draft = TaskDraft::from(&before);
+            draft.percent = 60;
+            let after = db.store.update_task(&before.id, &draft).unwrap();
+            cx.notify();
+            (left, track::Tracked { before, after })
+        })
+    });
+    let id = moved.after.id.clone();
+    let shared = cx.update(|cx| ai::shared(cx));
+    shared.update(cx, |session, cx| {
+        let why = "API キーがありません".into();
+        session.track_notes.insert(left.id.clone(), why);
+        let label = moved.label(&moved.after).unwrap().into();
+        let tracked = ai::Tracked { made: moved, label };
+        session.tracked.insert(id.clone(), tracked);
+        cx.notify();
+    });
+    phone
+        .ask(cx, json!({"op": "screen", "view": "base"}))
+        .unwrap();
+    let tasks = phone.info()["autos"]["tasks"].clone();
+    assert_eq!(
+        tasks[&left.id],
+        json!({"kind": "track", "why": "API キーがありません"})
+    );
+    assert_eq!(tasks[&id]["tracked"], "0% → 60%");
+    let undo = json!({"op": "native", "action": "handed", "command": "undo", "id": id});
+    phone.ask(cx, undo).unwrap();
+    let sheet = json!({"op": "screen", "view": "task", "id": id});
+    let shown = phone.ask(cx, sheet).unwrap();
+    let props = shown["props"].as_array().unwrap();
+    let percent = props.iter().find(|prop| prop["kind"] == "percent").unwrap();
+    assert_eq!(percent["value"], 0);
 }
 
 #[gpui_kit::test]

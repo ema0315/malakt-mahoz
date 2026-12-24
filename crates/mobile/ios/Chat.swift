@@ -663,7 +663,7 @@ private struct Apart: View {
     }
 }
 
-private struct Run: View {
+struct Run: View {
     @ObservedObject var m: Mobile
     let row: Record
     let small: Bool

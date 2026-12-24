@@ -9,7 +9,7 @@ const GONE: &str = "この実行は終わっています";
 pub(super) fn takes(ask: &Value) -> bool {
     matches!(
         ask["action"].as_str(),
-        Some("run_seen" | "run_again" | "let_go")
+        Some("run_seen" | "run_again" | "let_go" | "handed")
     )
 }
 
@@ -19,7 +19,7 @@ pub(super) fn now(cx: &App) -> Value {
         json!({"title": kind.titled(tasks), "task": tasks.first().map(|(id, _)| id)})
     });
     let apart = session.parallel_running(cx);
-    json!({"autos": autos.collect::<Vec<_>>(), "apart": apart})
+    json!({"autos": autos.collect::<Vec<_>>(), "apart": apart, "tasks": session.handed(cx)})
 }
 
 impl Remote {
@@ -35,6 +35,14 @@ impl Remote {
 pub(super) fn act(ask: &Value, cx: &mut App) -> Result<Value, String> {
     let id = ask["id"].as_str().unwrap_or_default();
     ai::shared(cx).update(cx, |session, cx| match ask["action"].as_str() {
+        Some("handed") => {
+            match ask["command"].as_str() {
+                Some("arrange") => session.retry_arrange(id, cx),
+                Some("track") => session.retry_track(id, cx),
+                _ => session.undo_track(id, cx),
+            }
+            Ok(json!({}))
+        }
         Some("let_go") => session.let_go(id, cx).then(|| json!({})).ok_or(GONE.into()),
         _ if session.runs.iter().all(|run| run.id != id) => Err(GONE.into()),
         Some("run_again") => {
