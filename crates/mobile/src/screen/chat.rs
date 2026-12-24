@@ -77,7 +77,7 @@ pub fn talk(ctx: &Ctx<'_>, talk: Talk) -> Result<Value> {
         }
         let mut row = json!({
             "kind":if mine { "me" } else { "bot" },"at":at,"text":body,
-            "prose":prose::blocks(ctx, body)
+            "prose":prose::blocks(ctx, body),"reactions":chips(turn, &bot.name)
         });
         if !mine {
             row["model"] = turn["model"].clone();
@@ -103,6 +103,40 @@ pub fn talk(ctx: &Ctx<'_>, talk: Talk) -> Result<Value> {
     });
     out["rows"] = json!(rows);
     Ok(out)
+}
+
+fn chips(turn: &Value, bot: &str) -> Vec<Value> {
+    let list = turn["r"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let by = |emoji: &Value, bot: bool| {
+        list.iter()
+            .any(|r| r["e"] == *emoji && (r["bot"] == true) == bot)
+    };
+    let mut seen: Vec<&Value> = Vec::new();
+    for emoji in list.iter().map(|r| &r["e"]).filter(|e| e.is_string()) {
+        if !seen.contains(&emoji) {
+            seen.push(emoji);
+        }
+    }
+    seen.into_iter()
+        .map(|emoji| {
+            let (mine, theirs) = (by(emoji, false), by(emoji, true));
+            let who = match (mine, theirs) {
+                (true, true) => format!("あなたと {bot}"),
+                (true, false) => "あなた".to_owned(),
+                _ => bot.to_owned(),
+            };
+            json!({"emoji":emoji,"mine":mine,"both":mine && theirs,"who":who})
+        })
+        .collect()
+}
+
+pub fn reactions(q: &str) -> Value {
+    use malakt_core::reactions::{search, GROUPS};
+    if !q.trim().is_empty() {
+        return json!({"groups":[{"name":"","rows":search(q)}]});
+    }
+    let groups = GROUPS.iter();
+    json!({"groups":groups.map(|(name, rows)| json!({"name":name,"rows":rows})).collect::<Vec<_>>()})
 }
 
 fn card(at: usize, text: String, rows: &[Value]) -> Value {

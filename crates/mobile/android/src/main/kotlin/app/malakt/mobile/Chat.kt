@@ -36,6 +36,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextRange
@@ -359,7 +360,7 @@ private fun History(m: Mobile, window: Window, talk: Talk, bot: JSONObject, modi
     val extra = (if (stamp.isNotEmpty()) 1 else 0) + (if (talk.sent.isNotEmpty()) 1 else 0) + (if (talk.running) 1 else 0) + (if (talk.pending != null) 1 else 0) +
         (if (talk.steps.isNotEmpty()) 1 else 0) + (if (talk.asks != null) 1 else 0) + (if (talk.writing.isNotEmpty()) 1 else 0)
     val scroll = rememberLazyListState()
-    val key = Triple(talk.id, rows.size + extra, talk.steps.size)
+    val key = listOf(talk.id, rows.size + extra, talk.steps.size, talk.reacted.size + (rows.lastOrNull()?.rows("reactions")?.size ?: 0))
     LaunchedEffect(key) { if (rows.size + extra > 0) scroll.scrollToItem(rows.size + extra - 1, Int.MAX_VALUE / 2) }
     LaunchedEffect(talk.writing) {
         val seen = scroll.layoutInfo
@@ -378,12 +379,12 @@ private fun History(m: Mobile, window: Window, talk: Talk, bot: JSONObject, modi
                     Box(Modifier.fillMaxWidth(.9f).wrapContentWidth().clip(RoundedCornerShape(Round.lg)).background(glass(C.background)).edge(1.dp, C.border, RoundedCornerShape(Round.lg)).padding(horizontal = s(3), vertical = s(1))) { Quiet(row.text("text")) }
                 }
                 "tools" -> Tools(talk, row)
-                "me" -> Said(m, row, mine, true)
-                else -> Said(m, row, theirs, false)
+                "me" -> Said(m, row, mine, true, talk)
+                else -> Said(m, row, theirs, false, talk)
             }
         }
         if (stamp.isNotEmpty()) item { Muted(stamp, Modifier.fillMaxWidth().padding(top = s(2)), mono = true) }
-        if (talk.sent.isNotEmpty()) item { Said(m, json("text" to talk.sent), mine, true) }
+        if (talk.sent.isNotEmpty()) item { Said(m, json("text" to talk.sent, "reactions" to talk.reacted.map { mapOf("emoji" to it, "who" to bot.text("name")) }), mine, true) }
         if (talk.steps.isNotEmpty()) item { Steps(talk.steps) }
         if (talk.writing.isNotEmpty()) item(key = "writing") { Writing(m, talk.writing, theirs) }
         talk.asks?.let { asks -> item { PcAsk(talk, asks) } }
@@ -413,28 +414,82 @@ private fun Mobile.selectable(text: String) = layers.dialog("本文") {
 }
 
 @Composable
-private fun Said(m: Mobile, row: JSONObject, look: Triple<Color, Color, Color?>, mine: Boolean) {
+private fun Said(m: Mobile, row: JSONObject, look: Triple<Color, Color, Color?>, mine: Boolean, talk: Talk? = null) {
     val (fill, text, line) = look
     val layers = LocalLayers.current
     var bounds by remember { mutableStateOf(Rect.Zero) }
     val shape = RoundedCornerShape(CURVE)
     val body = row.text("text")
-    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
-        val wide = if (mine) Modifier.widthIn(max = maxWidth * .85f) else Modifier.fillMaxWidth()
-        Column(
-            wide.keep { bounds = it }.clip(shape).background(fill).then(line?.let { Modifier.border(1.dp, it, shape) } ?: Modifier)
-                .tap(tag = if (mine) "said-me" else "said-bot", hold = {
-                    layers.menu(bounds, listOf(
-                        Choice(if (mine) "発言をコピー" else "回答をコピー", "copy") { m.copy(body, "コピーしました") },
-                        Choice("一部を選択", "text-cursor") { m.selectable(body) },
-                    ), Corner.Free)
-                }) {}.padding(horizontal = s(4), vertical = s(if (mine) 2 else 3)),
-        ) {
-            CompositionLocalProvider(LocalInk provides text, LocalHalo provides null) {
-                val blocks = row.rows("prose")
-                if (blocks.isEmpty()) Txt(body) else Prose(m, blocks, color = text, wide = !mine)
+    val react = talk?.takeIf { row.has("at") }?.let { talk -> { emoji: String -> talk.react(row.optInt("at"), emoji) } }
+    Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(1))) {
+        BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
+            val wide = if (mine) Modifier.widthIn(max = maxWidth * .85f) else Modifier.fillMaxWidth()
+            Column(
+                wide.keep { bounds = it }.clip(shape).background(fill).then(line?.let { Modifier.border(1.dp, it, shape) } ?: Modifier)
+                    .tap(tag = if (mine) "said-me" else "said-bot", hold = {
+                        val add = react?.takeIf { m.writes }?.let { react ->
+                            Choice("リアクションを付ける", "face-slightly-smiling-plus") {
+                                layers.popup(bounds, Corner.Free) { layer ->
+                                    ReactionPick(m) {
+                                        layers.close(layer)
+                                        react(it)
+                                    }
+                                }
+                            }
+                        }
+                        layers.menu(bounds, listOfNotNull(
+                            add,
+                            Choice(if (mine) "発言をコピー" else "回答をコピー", "copy") { m.copy(body, "コピーしました") },
+                            Choice("一部を選択", "text-cursor") { m.selectable(body) },
+                        ), Corner.Free)
+                    }) {}.padding(horizontal = s(4), vertical = s(if (mine) 2 else 3)),
+            ) {
+                CompositionLocalProvider(LocalInk provides text, LocalHalo provides null) {
+                    val blocks = row.rows("prose")
+                    if (blocks.isEmpty()) Txt(body) else Prose(m, blocks, color = text, wide = !mine)
+                }
             }
         }
+        val chips = row.rows("reactions")
+        if (chips.isNotEmpty()) CompositionLocalProvider(LocalInk provides C.foreground, LocalHalo provides null) {
+            Wrap(Modifier.fillMaxWidth(), s(1), end = mine) { for (chip in chips) Reacted(chip) { react?.invoke(chip.text("emoji")) } }
+        }
+    }
+}
+
+@Composable
+private fun Reacted(chip: JSONObject, run: () -> Unit) {
+    val layers = LocalLayers.current
+    val mine = chip.optBoolean("mine")
+    val who = chip.text("who")
+    var bounds by remember { mutableStateOf(Rect.Zero) }
+    Row(
+        Modifier.keep { bounds = it }.height(u(28))
+            .press("reaction:${chip.text("emoji")}", "${chip.text("emoji")} $who", base = if (mine) C.primary.copy(alpha = .14f).compositeOver(C.background) else C.secondary, active = C.pressed, corner = 99.dp, hold = { layers.tip(who, bounds) }, run = run)
+            .edge(1.dp, if (mine) C.primary else C.border, CircleShape).padding(horizontal = s(2)),
+        Arrangement.spacedBy(s(1)), Alignment.CenterVertically,
+    ) {
+        Txt(chip.text("emoji"), lines = 1)
+        if (chip.optBoolean("both")) Txt("2", size = Size.XS, color = C.mutedText, lines = 1)
+    }
+}
+
+@Composable
+private fun ReactionPick(m: Mobile, pick: (String) -> Unit) {
+    var find by remember { mutableStateOf("") }
+    val groups = view(m, screen("reactions", "q" to find))?.rows("groups")
+    Picker(find, { find = it }) {
+        for (group in groups.orEmpty()) {
+            if (group.text("name").isNotEmpty()) Heading(group.text("name"))
+            for (row in group.strings("rows").chunked(7)) Row(Modifier.fillMaxWidth()) {
+                for (emoji in row) Box(
+                    Modifier.weight(1f).height(u(38)).press("react:$emoji", emoji, active = C.pressed, corner = Round.md) { pick(emoji) },
+                    contentAlignment = Alignment.Center,
+                ) { Txt(emoji, size = Size.LG, lines = 1) }
+                repeat(7 - row.size) { Box(Modifier.weight(1f)) }
+            }
+        }
+        if (groups != null && groups.all { it.strings("rows").isEmpty() }) Quiet("見つかりません", Modifier.padding(s(2)), Size.SM)
     }
 }
 
