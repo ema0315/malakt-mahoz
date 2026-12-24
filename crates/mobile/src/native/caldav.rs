@@ -318,7 +318,7 @@ pub(super) fn run(s: &mut Store, command: &str, v: Values) -> Result<Value> {
                 }
             }
         }
-        _ => anyhow::bail!("不明な操作です"),
+        _ => anyhow::bail!("この操作はできません。アプリを更新してください"),
     }
     let mut accounts = Vec::new();
     let mut linked = HashSet::new();

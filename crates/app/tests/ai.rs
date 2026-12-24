@@ -981,6 +981,50 @@ fn a_refused_max_tokens_is_sent_again_with_the_limit_of_the_model(cx: &mut TestA
 }
 
 #[gpui_kit::test]
+fn a_depth_the_model_refuses_is_dropped_and_the_message_is_sent_again(cx: &mut TestAppContext) {
+    let (world, window, _view, pane) = chat(cx, "sk-ant-1");
+    let shared = session(cx);
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_effort(Effort::High, cx)));
+
+    world.fail(&malakt_ai::reply::describe(
+        400,
+        "This model does not support the effort parameter.",
+    ));
+    world.reply(text_reply("泣いていた。"));
+    say(cx, window, &pane, "泣いていた");
+
+    let items = read(cx, |s| s.items.clone());
+    assert_eq!(items.last(), Some(&Item::Assistant("泣いていた。".into())));
+    let sent = world.sent();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].2["output_config"]["effort"], "high");
+    assert!(!sent[1].2.to_string().contains("\"effort\":\"high\""));
+}
+
+#[gpui_kit::test]
+fn a_miscalled_tool_tells_the_bot_the_reason_and_the_user_a_plain_one(cx: &mut TestAppContext) {
+    let (world, window, _view, pane) = chat(cx, "sk-ant-1");
+    world.tool("t1", "get_task", json!({}));
+    world.tool("t2", "read_context_pool", json!({}));
+    world.reply(text_reply("泣いていた。"));
+    say(cx, window, &pane, "泣いていた");
+
+    let items = read(cx, |s| s.items.clone());
+    let states: Vec<&ToolState> = items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Tool { state, .. } => Some(state),
+            _ => None,
+        })
+        .collect();
+    let plain = ToolState::Failed(malakt_ai::tools::MISCALLED.into());
+    assert_eq!(states, [&plain, &ToolState::Done]);
+    let told = &world.sent()[1].2["messages"][2]["content"][0];
+    assert_eq!(told["is_error"], true);
+    assert!(told["content"].to_string().contains("id"), "{told}");
+}
+
+#[gpui_kit::test]
 fn deleting_asks_first(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let task = store
@@ -1641,12 +1685,16 @@ fn provider_model_and_effort_are_chosen_in_settings(cx: &mut TestAppContext) {
     assert_eq!(read(cx, |s| s.effort), Effort::High);
     let session = session(cx);
     cx.update(|cx| session.update(cx, |s, cx| s.set_effort(Effort::Medium, cx)));
+    assert_eq!(read(cx, |s| s.effort_label()), Effort::Default.label());
+    world.reply(json!({"choices": [{"finish_reason": "stop", "message": {"content": "名前は"}}]}));
     say(cx, window, &pane, "のは時々");
-    assert_eq!(world.sent().len(), 2);
-    assert!(matches!(
+    let sent = world.sent();
+    assert_eq!(sent.len(), 3);
+    assert_eq!(sent[2].2.get("reasoning_effort"), None);
+    assert_eq!(
         read(cx, |s| s.items.last().cloned()),
-        Some(Item::Error(e)) if e.contains("low / high / max")
-    ));
+        Some(Item::Assistant("名前は".into()))
+    );
 
     let saved = cx.update(|cx| {
         let store = &db::shared(cx).read(cx).store;
@@ -8862,7 +8910,7 @@ fn the_model_list_says_why_a_local_server_is_out_of_reach(cx: &mut TestAppContex
     choose_local(cx, window, &pane);
     click(cx, window, "ai-sub-close");
     click(cx, window, "ai-pick-model");
-    wait(cx, "理由が出る", |s| s.models_fault().is_some());
+    wait(cx, "吾輩は猫である", |s| s.models_fault().is_some());
     assert!(visible(cx, window, "ai-pick-fault"));
     world.serve(
         "http://127.0.0.1:8000/v1/models",
@@ -8870,11 +8918,63 @@ fn the_model_list_says_why_a_local_server_is_out_of_reach(cx: &mut TestAppContex
         json!({"data": [{"id": "h4wq8n1z"}]}),
     );
     click(cx, window, "ai-pick-refresh");
-    wait(cx, "モデルが出る", |s| s.local_server.is_some());
+    wait(cx, "名前はまだ無い", |s| s.local_server.is_some());
     ui(cx, window, |window, _| {
         assert!(window.try_find("ai-pick-fault").is_none())
     });
     assert_eq!(read(cx, |s| s.model().to_owned()), "h4wq8n1z");
+}
+
+#[gpui_kit::test]
+fn the_models_of_a_local_server_are_kept_across_reopening(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("k3vq8rmz");
+    let world = start_with(cx, Store::open(&path).unwrap());
+    world.serve(
+        "http://127.0.0.1:8000/v1/models",
+        200,
+        json!({"data": [{"id": "h4wq8n1z"}, {"id": "q7xk2mvp"}, {"id": "y9fz3wqd"}]}),
+    );
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    let mut elsewhere = Store::open(&path).unwrap();
+    let other = json!({"openai": {"models": ["gpt-6.4-astra"]}});
+    elsewhere
+        .set_setting("ai.listed", Some(&other.to_string()))
+        .unwrap();
+    choose_local(cx, window, &pane);
+    let all = read(cx, |s| s.listed.clone());
+    assert_eq!(all.len(), 3);
+    let kept = saved(&elsewhere, "ai.listed");
+    assert_eq!(kept["openai"]["models"], other["openai"]["models"]);
+    assert_eq!(kept["local"]["models"].as_array().unwrap().len(), 3);
+
+    let again = &mut cx.new_app();
+    let _world = start_with(again, Store::open(&path).unwrap());
+    let (window, _view) = open(again, wide());
+    click(again, window, "ai-pick-model");
+    wait(again, "吾輩は猫である", |s| {
+        s.models_fault().is_some()
+    });
+    press(again, window, "escape");
+    assert_eq!(read(again, |s| s.listed.clone()), all);
+    assert_eq!(saved(&elsewhere, "ai.listed"), kept);
+}
+
+#[gpui_kit::test]
+fn a_search_of_local_servers_does_not_hold_the_list_of_another_service(cx: &mut TestAppContext) {
+    start(cx);
+    let owner = session(cx);
+    cx.update(|cx| {
+        owner.update(cx, |s, cx| {
+            s.set_provider(Provider::Local, cx);
+            s.search_local(cx);
+            assert!(s.models_loading());
+            s.set_provider(Provider::Claude, cx);
+            assert!(s.local_searching);
+            assert!(!s.models_loading());
+        })
+    });
 }
 
 #[gpui_kit::test]
@@ -13014,7 +13114,7 @@ fn a_bot_does_a_single_piece_of_work_itself_instead_of_splitting_it(cx: &mut Tes
     assert!(
         items.contains(&Item::Tool {
             summary: "分けて実行: 吾輩は猫である".into(),
-            state: ToolState::Failed(malakt_ai::agent::LONE_SPLIT.into())
+            state: ToolState::Failed(malakt_ai::tools::MISCALLED.into())
         }),
         "{items:?}"
     );

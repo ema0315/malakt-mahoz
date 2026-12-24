@@ -2,7 +2,7 @@ use serde_json::{json, Value};
 
 const MESSAGE_BYTES: usize = 180_000;
 const SYSTEM_BYTES: usize = 470_000;
-const RULES_BYTES: usize = 100_000;
+const RULES_BYTES: usize = 200_000;
 const REQUEST: &str = "\n## ユーザー\n";
 const SECTION: &str = "\n## ";
 const GOES_ON: &str =

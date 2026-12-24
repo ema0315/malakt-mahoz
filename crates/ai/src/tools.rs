@@ -4357,6 +4357,30 @@ pub fn agent_skills(
 
 pub const COMMENT_RULE: &str = "コメントは、あとでタスクを読む人に要る事実だけを書いてください（決まったこと、分かったこと、変わった状態、次にすること）。「確認しました」「レビューしました」「対応しました」のように、作業をしたことだけを伝える文は書かないでください。「まだ〜していません」「〜は未確認です」のように、していないことも書かないでください。書く事実がなければ、コメントを書かないでください。";
 
+pub const MISCALLED: &str = "bot の指定が間違っていたため、実行できませんでした";
+
+fn japanese(text: &str) -> bool {
+    text.chars()
+        .any(|c| matches!(c, 'ぁ'..='ん' | 'ァ'..='ヶ' | '一'..='龠'))
+}
+
+pub fn shown_failure(tool: &str, error: &str) -> String {
+    let line = crate::brief(error);
+    let named = crate::api::tools().iter().find(|t| t.name == tool);
+    let args = named.and_then(|t| t.schema["properties"].as_object());
+    let internal = line
+        .split(|c: char| !(c.is_ascii_alphanumeric() || "_-./\\:".contains(c)))
+        .map(|word| word.trim_end_matches(':'))
+        .any(|word| {
+            word.contains('_') && word.chars().all(|c| c.is_ascii_lowercase() || c == '_')
+                || args.is_some_and(|args| args.contains_key(word))
+        });
+    match internal || !japanese(line) {
+        true => MISCALLED.to_owned(),
+        false => line.to_owned(),
+    }
+}
+
 pub const CARRY_OUT: &str = "頼まれた仕事の範囲・対象・順番・やり方は自分で決め、聞き返さずに最後まで実行してください。「整理して」「直して」「まとめて」のように範囲を言わない依頼は、当てはまるものすべてが対象です。全部を読み、重複の統合、矛盾の解消、分類、書き直しまで済ませてから、何をどう変えたかを伝えます。案や候補を並べて選ばせたり、「どこから始めますか」「進めてよいですか」と聞いたりして返事を終えないでください。解釈が分かれるときは、いちばんありそうな解釈で実行し、その解釈を 1 文で伝えます。";
 
 pub const SKILLS_HEAD: &str = "ユーザーが決めたスキルです。作業の前に、説明に合うものの中身を list_ai_skills に ids を渡して必ず読み、従ってください。この会話で読んだものは読み直しません。「どの作業でも守る」の文は、読まずにそのまま守ります。";
@@ -4442,6 +4466,22 @@ pub fn system_prompt_as(bot: Option<&AiBot>, skills: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_failed_tool_shows_what_happened_without_words_meant_for_the_bot() {
+        use super::{shown_failure, MISCALLED};
+        for error in [
+            "id を渡してください",
+            "due が正しくありません: q7xk2mvp",
+            "invalid type: null",
+        ] {
+            assert_eq!(shown_failure("update_task", error), MISCALLED, "{error}");
+        }
+        assert_eq!(
+            shown_failure("get_task", "タスクが見つかりません\nq7xk2mvp"),
+            "タスクが見つかりません"
+        );
+    }
+
     #[test]
     fn shell_tools_are_told_from_their_summary() {
         use super::{shows_in_shell, summary, RUN_AGENT, RUN_AGENTS, RUN_SHELL};

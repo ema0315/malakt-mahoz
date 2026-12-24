@@ -105,7 +105,7 @@ pub(in crate::native) fn answer(
             break next["history"]
                 .as_array()
                 .and_then(|rows| rows.last()?["t"].as_str())
-                .context("回答がありません")?
+                .context("会話に bot の返事がありません。会話を開き直してください")?
                 .to_owned();
         }
         let safe = next["pending"]["confirm"] != true;

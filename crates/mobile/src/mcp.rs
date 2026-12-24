@@ -78,7 +78,7 @@ pub fn manage(
             active.1.close();
         }
         "status" => {}
-        _ => bail!("不明な操作です"),
+        _ => bail!("この操作はできません。アプリを更新してください"),
     }
     Ok(
         json!({"epoch":active.0,"fixed":config.mode==PortMode::Fixed,"port":config.port,"url":active.1.port().map(transport::url)}),

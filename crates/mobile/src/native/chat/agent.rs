@@ -122,7 +122,7 @@ pub(super) fn reply(
 ) -> Result<String> {
     let messages = payload["messages"]
         .as_array()
-        .context("会話を確認してください")?;
+        .context("会話を読めませんでした。会話を開き直してください")?;
     ensure!(!messages.is_empty(), "メッセージを入力してください");
     let prompt = script(messages);
     let model = payload["model"]
@@ -139,7 +139,10 @@ pub(super) fn reply(
     let place = place.context(NEEDS_PC)?;
     let done = place.ask(v, model, more, &going, &says)?;
     let text = done["text"].as_str().unwrap_or_default();
-    ensure!(!text.trim().is_empty(), "テキストの応答がありません");
+    ensure!(
+        !text.trim().is_empty(),
+        "bot から返事が届きませんでした。もう一度送ってください"
+    );
     Ok(text.to_owned())
 }
 

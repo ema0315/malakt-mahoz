@@ -31,7 +31,8 @@ pub enum Kind {
 }
 
 fn read<T: DeserializeOwned>(value: Value) -> Result<T> {
-    serde_json::from_value(value).map_err(|_| invalid("入力を確認してください"))
+    serde_json::from_value(value)
+        .map_err(|_| invalid("入力した内容を読めませんでした。入力し直してください"))
 }
 
 pub fn put(s: &mut Store, kind: Kind, id: &str, key: &str, value: Value) -> Result<Value> {
@@ -64,7 +65,11 @@ fn rule(s: &mut Store, id: &str, key: &str, value: Value) -> Result<()> {
         "description" => patch.description = Some(read(value)?),
         "body" => patch.body = Some(read(value)?),
         "enabled" => patch.enabled = Some(read(value)?),
-        _ => return Err(invalid("項目を確認してください")),
+        _ => {
+            return Err(invalid(
+                "この項目は変えられませんでした。画面を開き直してください",
+            ))
+        }
     }
     s.update_ai_skill(id, &patch)?;
     Ok(())
@@ -78,7 +83,11 @@ fn routine(s: &mut Store, id: &str, key: &str, value: Value) -> Result<()> {
         "rule" => patch.rule = Some(read::<Rule>(value)?),
         "prompt" => patch.prompt = Some(read(value)?),
         "enabled" => patch.enabled = Some(read(value)?),
-        _ => return Err(invalid("項目を確認してください")),
+        _ => {
+            return Err(invalid(
+                "この項目は変えられませんでした。画面を開き直してください",
+            ))
+        }
     }
     s.update_routine(id, &patch, &view::now())?;
     Ok(())
@@ -201,7 +210,11 @@ fn template(s: &Store, before: &Schedule, t: &mut Template, key: &str, value: Va
             toggle(&mut all, read::<Id>(value)?);
             t.linked_workspace_ids = Some(all);
         }
-        _ => return Err(invalid("項目を確認してください")),
+        _ => {
+            return Err(invalid(
+                "この項目は変えられませんでした。画面を開き直してください",
+            ))
+        }
     }
     Ok(())
 }
@@ -243,7 +256,11 @@ fn caught(s: &mut Store, id: &str, key: &str, value: Value) -> Result<()> {
         "skip" => patch.skip = Some(read(value)?),
         "prompt" => patch.prompt = Some(read(value)?),
         "enabled" => patch.enabled = Some(read(value)?),
-        _ => return Err(invalid("項目を確認してください")),
+        _ => {
+            return Err(invalid(
+                "この項目は変えられませんでした。画面を開き直してください",
+            ))
+        }
     }
     s.update_catch_rule(id, &patch)?;
     Ok(())
@@ -262,7 +279,9 @@ fn person(s: &mut Store, id: &str, key: &str, value: Value) -> Result<()> {
             Ok(())
         }
         "scope" => s.set_person_workspaces(id, &read::<Vec<Id>>(value)?),
-        _ => Err(invalid("項目を確認してください")),
+        _ => Err(invalid(
+            "この項目は変えられませんでした。画面を開き直してください",
+        )),
     }
 }
 
@@ -287,7 +306,11 @@ fn bot(s: &mut Store, id: &str, key: &str, value: Value) -> Result<()> {
             let key = native::bot_model(id);
             return s.set_setting(&key, (!model.is_empty()).then_some(model));
         }
-        _ => return Err(invalid("項目を確認してください")),
+        _ => {
+            return Err(invalid(
+                "この項目は変えられませんでした。画面を開き直してください",
+            ))
+        }
     }
     s.update_ai_bot(id, &patch)?;
     Ok(())
@@ -301,7 +324,11 @@ fn focus(s: &mut Store, key: &str, value: Value) -> Result<()> {
         "long_break" => settings.long_break = read(value)?,
         "rounds" => settings.rounds = read(value)?,
         "auto_break" => settings.auto_break = read(value)?,
-        _ => return Err(invalid("項目を確認してください")),
+        _ => {
+            return Err(invalid(
+                "この項目は変えられませんでした。画面を開き直してください",
+            ))
+        }
     }
     s.set_pomodoro_settings(&settings)?;
     Ok(())
@@ -334,7 +361,11 @@ pub fn make(s: &mut Store, kind: Kind, workspace: Option<&str>) -> Result<Value>
             let made = s.create_ai_bot("", "")?;
             (made.id, made.name)
         }
-        Kind::Settings | Kind::Focus => return Err(invalid("項目を確認してください")),
+        Kind::Settings | Kind::Focus => {
+            return Err(invalid(
+                "この項目は変えられませんでした。画面を開き直してください",
+            ))
+        }
     };
     Ok(json!({"id":id,"name":name}))
 }
@@ -347,7 +378,11 @@ pub fn drop(s: &mut Store, kind: Kind, id: &str) -> Result<Value> {
         Kind::Catch => s.delete_catch_rule(id)?,
         Kind::Person => s.delete_person(id)?,
         Kind::Bot => s.delete_ai_bot(id)?,
-        Kind::Settings | Kind::Focus => return Err(invalid("項目を確認してください")),
+        Kind::Settings | Kind::Focus => {
+            return Err(invalid(
+                "この項目は変えられませんでした。画面を開き直してください",
+            ))
+        }
     }
     done()
 }
