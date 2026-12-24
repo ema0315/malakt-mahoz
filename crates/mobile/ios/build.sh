@@ -3,12 +3,8 @@ set -eu
 cd "$(dirname "$0")/../../.."
 case "${1:-simulator}" in
     simulator|simulator-test)
-        sdk=iphonesimulator; place=ios-simulator
-        case "$(uname -m)" in
-            x86_64) rust=x86_64-apple-ios; triple=x86_64-apple-ios16.0-simulator; go=amd64 ;;
-            *) rust=aarch64-apple-ios-sim; triple=arm64-apple-ios16.0-simulator; go=arm64 ;;
-        esac ;;
-    device) sdk=iphoneos; place=aarch64-apple-ios; rust=aarch64-apple-ios; triple=arm64-apple-ios16.0; go=arm64 ;;
+        sdk=iphonesimulator; place=ios-simulator; rust=aarch64-apple-ios-sim; triple=arm64-apple-ios16.0-simulator ;;
+    device) sdk=iphoneos; place=aarch64-apple-ios; rust=aarch64-apple-ios; triple=arm64-apple-ios16.0 ;;
     *) exit 2 ;;
 esac
 export IPHONEOS_DEPLOYMENT_TARGET=16.0
@@ -17,7 +13,7 @@ if [ "${1:-simulator}" = simulator-test ]; then features=stage; fi
 cargo rustc --locked --lib -p malakt-mobile --target "$rust" --features "$features" --crate-type staticlib
 gh="$PWD/target/$rust/libgh.a"
 flags="-isysroot $(xcrun --sdk "$sdk" --show-sdk-path) -target $triple"
-(cd crates/mobile/gh && CGO_ENABLED=1 GOOS=ios GOARCH=$go CC=$(xcrun --sdk "$sdk" --find clang) CGO_CFLAGS=$flags CGO_LDFLAGS=$flags \
+(cd crates/mobile/gh && CGO_ENABLED=1 GOOS=ios GOARCH=arm64 CC=$(xcrun --sdk "$sdk" --find clang) CGO_CFLAGS=$flags CGO_LDFLAGS=$flags \
     go build -trimpath -ldflags '-s -w' -buildmode=c-archive -o "$gh" .)
 out="target/$place/Malakt.app"
 if [ "${1:-simulator}" = simulator-test ]; then
