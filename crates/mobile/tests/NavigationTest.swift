@@ -33,6 +33,23 @@ private extension Terminal {
 
 private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days * 86_400) }
 
+@MainActor private final class Film: NSObject {
+    private(set) var frames: [[CGFloat]] = []
+    private let look: () -> [CGFloat]
+    private var link: CADisplayLink?
+
+    init(_ look: @escaping () -> [CGFloat]) {
+        self.look = look
+        super.init()
+        link = CADisplayLink(target: self, selector: #selector(turn))
+        link?.add(to: .main, forMode: .common)
+    }
+
+    @objc private func turn() { frames.append(look()) }
+
+    func stop() { link?.invalidate() }
+}
+
 @MainActor private final class Hand {
     private let window: UIWindow
     private let m: Mobile
@@ -239,6 +256,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         let floor = window.bounds.maxY - Dock.height - 30
         for page in views(window).compactMap({ $0 as? UIScrollView }) where !(page is UITextView) && page.contentSize.height > page.bounds.height {
             if holders(page).contains(where: { $0 is UIScrollView || $0 is WKWebView }) { continue }
+            if page.contentSize.width > page.bounds.width + 0.5 { flaw("\(page.accessibilityIdentifier ?? "") in \(name) moves sideways, \(page.contentSize.width) in \(page.bounds.width)") }
             let inset = page.adjustedContentInset.bottom
             let last = page.convert(page.bounds, to: nil).maxY - inset
             let tag = page.accessibilityIdentifier ?? ""
@@ -1049,7 +1067,15 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             await tap("送信")
             await wait("answer", 120) { !talk.running && talk.history.last?.text("text") == first }
         }
-        await ask()
+        await single()
+        await enter("message", second)
+        await wait("keyboard over the empty chat") { field("message")?.isFirstResponder == true }
+        await pause(0.6)
+        await still("first message") {
+            await tap("送信")
+            await wait("answer to the first message", 120) { !talk.running && talk.history.last?.text("text") == first }
+            await pause(0.5)
+        }
         func answers() -> Int { views(window).filter { $0 is TouchView && $0.accessibilityIdentifier == "said-bot" }.count }
         let earlier = answers()
         talk.writing = "\(first)\(first)"
@@ -1085,6 +1111,30 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         for row in group.value { await seek("service:" + row.selfID) }
         await rest()
         try m.connections.choose(key, m.services(), before)
+    }
+
+    private func still(_ label: String, _ work: () async -> Void) async {
+        let film = Film { [self] in
+            views(window).filter { $0 is TouchView && $0.accessibilityIdentifier == "said-me" }.map { $0.convert($0.bounds, to: window).minY }
+        }
+        await work()
+        film.stop()
+        let shown = film.frames.drop { $0.isEmpty }
+        let tops = shown.flatMap { $0 }
+        say("\(label): \(shown.count) frames, tops \(tops.reduce(into: [CGFloat]()) { if $0.last != $1 { $0.append($1) } })")
+        check(shown.count > 10, "frames of the \(label)")
+        check(shown.allSatisfy { $0.count == 1 }, "\(label) shown once in every frame")
+        check((tops.max() ?? 0) - (tops.min() ?? 0) <= 1, "\(label) stays where it appeared")
+    }
+
+    private func single() async {
+        await wait("menu button") { shows("メニュー") }
+        guard let menu = button("メニュー") else { return }
+        let at = menu.convert(menu.bounds, to: window)
+        for step in stride(from: CGFloat(2), through: 14, by: 2) {
+            let ink = colour(CGPoint(x: at.maxX + step, y: at.midY))
+            check(!(ink.count == 3 && ink[0] > 200 && ink[2] < 110), "no star between the menu and the face, \(ink) at \(step)")
+        }
     }
 
     private func shortcut() async throws {
@@ -1700,6 +1750,22 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             await seek(control)
             await rest()
         }
+        try await removal()
+    }
+
+    private func removal() async throws {
+        for (x, y) in [(CGFloat(22), CGFloat(0)), (0, 18), (0, -18)] {
+            let extra = try await act("new_bot").selfID
+            try await m.load()
+            m.settings("AiBots")
+            await tap("bot-row:" + extra)
+            await seek("bot-delete:" + extra)
+            guard let bin = button("bot-delete:" + extra) else { return }
+            let at = bin.convert(bin.bounds, to: window)
+            (window.hitTest(CGPoint(x: at.midX + x, y: at.midY + y), with: nil) as? TouchView)?.fire()
+            await wait("bot removed by a press at \(x), \(y) from its bin") { !m.shell.rows("bots").contains { $0.selfID == extra } }
+            await rest()
+        }
     }
 
     private func look() async throws {
@@ -2059,8 +2125,12 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await capture("lock")
         check(await !answers(server, shut), "key kept out while locked")
         check(await answers(server, open), "key allowed while locked")
+        let film = Film { [self] in [button("unlock") == nil ? 0 : 1, button("メニュー") == nil ? 0 : 1] }
         m.verified()
         await wait("unlocked") { !m.locked && m.window.task == task && typed("composer") == "k92cvb" }
+        await wait("lock faded away") { button("unlock") == nil }
+        film.stop()
+        check(film.frames.contains([1, 1]), "lock fades over the screen behind it")
         m.verified(false)
         check(!m.lockEnabled, "lock turned off")
         check(await answers(server, shut), "key after the lock")

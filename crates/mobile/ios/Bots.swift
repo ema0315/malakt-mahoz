@@ -60,7 +60,7 @@ private struct BotRow: View {
         } trail: {
             star
             if !single {
-                if open { Btn(icon: "trash", fill: .ghost, size: .xs, tip: "削除", tag: "bot-delete:\(id)", run: remove) } else { Color.clear.frame(width: rem(1.25), height: rem(1.25)) }
+                if open { Btn(icon: "trash", fill: .ghost, size: .xs, tip: "削除", tag: "bot-delete:\(id)", run: remove).reaching(EdgeInsets(top: 11, leading: 5, bottom: 11, trailing: 14)) } else { Color.clear.frame(width: rem(1.25), height: rem(1.25)) }
             }
         } inside: {
             BotBody(m: m, id: id).id(id)
