@@ -2890,6 +2890,49 @@ fn a_pasted_skill_md_fills_the_open_skill(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_open_skill_keeps_inside_its_round_corners(cx: &mut TestAppContext) {
+    use malakt_mahoz::theme::{self, Choice};
+    let _world = start(cx);
+    without_default_skills(cx);
+    let workspace = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let workspace = db.store.create_workspace(None, "q7xk2mvp").unwrap();
+            cx.notify();
+            workspace.id
+        })
+    });
+    let body = "吾輩は猫である。\n".repeat(40);
+    for place in [None, Some(workspace.as_str())] {
+        add_skill(cx, place, "h3nd8wzr", &body);
+    }
+    for in_workspace in [false, true] {
+        let (window, view) = open(cx, wide());
+        if in_workspace {
+            ui(cx, window, |window, cx| {
+                view.update(cx, |v, cx| {
+                    v.open_workspace_settings(&workspace, window, cx)
+                })
+            });
+            click(cx, window, "ws-skills");
+        } else {
+            let section = malakt_mahoz::state::CustomizeSection::AiSkills;
+            open_section(cx, window, &view, section);
+        }
+        click(cx, window, ("ai-skill", 0usize));
+        ui(cx, window, |window, _| {
+            window.find("ai-skill-about");
+            window.find("ai-skill-body");
+        });
+        for choice in [Choice::Light, Choice::Dark] {
+            ui(cx, window, |window, cx| {
+                theme::set(choice, window, cx).unwrap()
+            });
+            round_corners_show_what_is_around(cx, window, &format!("{in_workspace} {choice:?}"));
+        }
+    }
+}
+
+#[gpui_kit::test]
 fn escape_while_naming_a_skill_keeps_the_settings_open(cx: &mut TestAppContext) {
     let _world = start(cx);
     without_default_skills(cx);
