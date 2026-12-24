@@ -203,6 +203,11 @@ impl Default for Glyphs {
     }
 }
 
+pub fn for_home<'a>(names: &[&'a str]) -> Vec<&'a str> {
+    let fits = |name: &&str| WORKSPACE_ICONS.contains(name);
+    names.iter().copied().filter(fits).collect()
+}
+
 pub fn glyphs(s: &Store, ask: Glyphs) -> Result<Value> {
     let category = ask.category.and_then(|i| Category::ALL.get(i).copied());
     let found = glyph::search(&ask.q, category, &WORKSPACE_ICONS, ask.limit);
@@ -220,7 +225,7 @@ pub fn glyphs(s: &Store, ask: Glyphs) -> Result<Value> {
                 "name":c.label(),"icon":c.icon(),"value":i,"on":Some(i) == ask.category
             }))
             .collect::<Vec<_>>(),
-        "home":found.iter().filter(|name| WORKSPACE_ICONS.contains(name)).collect::<Vec<_>>(),
+        "home":for_home(&found),
         "icons":found,
         "colors":WORKSPACE_COLORS
             .iter()

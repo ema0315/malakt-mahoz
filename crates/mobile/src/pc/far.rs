@@ -3,7 +3,8 @@ use super::whose::{self, Whose};
 use super::{connect, held, Pc, LIVE};
 use crate::link::{Key, NEEDS_LOCK, PC_NEEDS_LOCK};
 use crate::native::{self, as_desktop, chat::work::Answer, console};
-use crate::screen::look::{CHECK, OWN_SCENE, SETTLE};
+use crate::screen::look::{home, CHECK, OWN_SCENE, SETTLE};
+use crate::screen::pick::for_home;
 use crate::Client;
 use anyhow::{bail, ensure, Context, Result};
 use base64::prelude::{Engine, BASE64_STANDARD};
@@ -555,10 +556,26 @@ fn look(path: &Path, far: Far, ask: Value, input: &str) -> Result<Value> {
         _ if copied => serde_json::from_str(&Client::open(path)?.call(input))?,
         _ => return at_home(path, input),
     };
-    let mut said = with_scene(path, from.as_deref(), said);
+    let mut said = for_this_home(with_scene(path, from.as_deref(), said));
     said["settle"] = json!(SETTLE);
     said["check"] = json!(CHECK);
     Ok(said)
+}
+
+fn for_this_home(mut look: Value) -> Value {
+    let home = look["appIcon"]
+        .as_str()
+        .and_then(|icon| home(icon, look["appTint"].as_str()));
+    look["homeIcon"] = json!(home);
+    look
+}
+
+fn sorted_for_this_home(mut glyphs: Value) -> Value {
+    let names = glyphs["icons"].as_array().into_iter().flatten();
+    let home = for_home(&names.filter_map(Value::as_str).collect::<Vec<_>>());
+    let home = json!(home);
+    glyphs["home"] = home;
+    glyphs
 }
 
 fn with_scene(path: &Path, live: Option<&Live>, mut look: Value) -> Value {
@@ -707,6 +724,7 @@ fn call(path: &Path, far: Far, ask: Value, input: &str) -> Result<Value> {
             Ok(whose::merged(&own, &theirs, &live))
         }
         "screen:look" => look(path, far, ask, input),
+        "screen:glyphs" => Ok(sorted_for_this_home(pass(path, far, ask, input)?)),
         "screen:draw" => draw(path, far, ask, input),
         "screen:base" => on_phone(path, pass(path, far, ask, input)?),
         "native:alerts" => told_here(path, pass(path, far, ask, input)?),
@@ -991,5 +1009,18 @@ mod tests {
                 || drafts_of_an_old_version.contains(&action.as_str());
             assert!(known, "{action}");
         }
+    }
+
+    #[test]
+    fn an_older_pc_still_changes_the_icon_on_the_home_screen_of_the_phone() {
+        let teal = malakt_core::palette::tint("teal");
+        let look = for_this_home(json!({"appIcon": "star", "appTint": teal}));
+        assert_eq!(look["homeIcon"], "home_star_teal");
+        let look = for_this_home(json!({"appIcon": "star", "appTint": null}));
+        assert_eq!(look["homeIcon"], "home_star_standard");
+        let look = for_this_home(json!({"appIcon": null, "appTint": null}));
+        assert_eq!(look["homeIcon"], Value::Null);
+        let glyphs = sorted_for_this_home(json!({"icons": ["star", "cat", "flag"]}));
+        assert_eq!(glyphs["home"], json!(["star", "flag"]));
     }
 }

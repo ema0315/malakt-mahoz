@@ -1433,6 +1433,27 @@ fn the_settings_of_a_synced_profile_show_the_look_of_the_pc_and_the_lock_of_the_
 }
 
 #[gpui_kit::test]
+fn an_icon_chosen_on_a_synced_profile_is_the_one_for_the_home_screen_of_the_phone(
+    cx: &mut TestAppContext,
+) {
+    let _one = alone();
+    let _dir = start_on_disk(cx);
+    let phone = Synced::joined(cx);
+    for (icon, color, home) in [
+        ("star", json!("teal"), json!("home_star_teal")),
+        ("star", Value::Null, json!("home_star_standard")),
+        ("cat", Value::Null, Value::Null),
+    ] {
+        let chosen = json!({"op": "act", "act": "app_icon", "icon": icon, "color": color});
+        phone.ask(cx, chosen).unwrap();
+        assert_eq!(phone.ask(cx, look()).unwrap()["homeIcon"], home);
+    }
+    let ask = json!({"op": "screen", "view": "glyphs", "q": "", "limit": 320});
+    let glyphs = phone.ask(cx, ask).unwrap();
+    assert_eq!(glyphs["home"].as_array().unwrap().len(), 48);
+}
+
+#[gpui_kit::test]
 fn a_view_only_phone_reads_but_the_pc_refuses_its_changes(cx: &mut TestAppContext) {
     let _one = alone();
     let _dir = start_on_disk(cx);
