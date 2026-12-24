@@ -153,6 +153,12 @@ extension View {
         })
     }
 
+    func tall(_ change: @escaping (CGFloat) -> Void) -> some View {
+        background(GeometryReader { room in
+            Color.clear.onAppear { change(room.size.height) }.onChange(of: room.size.height) { change($0) }
+        })
+    }
+
     func spoken(_ tag: String, _ label: String, enabled: Bool, on: Bool?, run: @escaping () -> Void) -> some View {
         modifier(Spoken(tag: tag, label: label, enabled: enabled, on: on, run: run))
     }
@@ -484,6 +490,7 @@ struct Btn: View {
     private let wide: Bool
     private let whole: Bool
     private let run: (CGRect) -> Void
+    private var reach = EdgeInsets()
     @State private var down = false
     @State private var anchor = Anchor()
     @Environment(\.layers) private var layers
@@ -547,6 +554,12 @@ struct Btn: View {
 
     private var square: Bool { label.isEmpty && !more }
 
+    func reaching(_ room: EdgeInsets) -> Btn {
+        var made = self
+        made.reach = room
+        return made
+    }
+
     var body: some View {
         let _ = look
         let off = !enabled && !busy
@@ -564,6 +577,13 @@ struct Btn: View {
             .clipShape(RoundedRectangle(cornerRadius: round, style: .circular))
             .modifier(Afloat(on: floats, corner: round, tint: framed ? nil : coat.fill, line: fill == .framed ? nil : coat.line, frame: coat.line))
             .opacity(busy ? 0.8 : 1)
+            .background {
+                if reach != EdgeInsets() {
+                    Touch(enabled: enabled && !busy, hold: hint, change: { down = $0 }) { _ in run(anchor.rect) }
+                        .padding(EdgeInsets(top: -reach.top, leading: -reach.leading, bottom: -reach.bottom, trailing: -reach.trailing))
+                        .accessibilityHidden(true)
+                }
+            }
             .spoken(tag, label.isEmpty ? tip : label, enabled: enabled && !busy, on: on ? true : nil) { run(anchor.rect) }
     }
 
@@ -1139,7 +1159,7 @@ struct Scroll<Content: View>: View {
         if fill { list } else { Hug { list } }
     }
 
-    private var list: some View { ScrollView(.vertical) { content }.modifier(Resting(free: free)) }
+    private var list: some View { ScrollView(.vertical) { content.frame(minWidth: 0, maxWidth: .infinity) }.modifier(Resting(free: free)) }
 }
 
 struct Resting: ViewModifier {

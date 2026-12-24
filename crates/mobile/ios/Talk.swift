@@ -41,6 +41,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
     var held: Bool { running || !fault.isEmpty }
     var draft: String { Talk.draftKey(bot, form?.rows("history").isEmpty ?? true ? "" : id) }
     var history: [Record] { form?.rows("rows") ?? [] }
+    var stamp: String { form?.text("stamp") ?? "" }
     var pending: Record? { form?.maybe("pending") }
     var pc: String { form?.obj("values").text("pc") ?? "" }
 

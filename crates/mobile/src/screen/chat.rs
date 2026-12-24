@@ -96,6 +96,11 @@ pub fn talk(ctx: &Ctx<'_>, talk: Talk) -> Result<Value> {
     if let Some((from, run)) = tools {
         rows.push(tool_row(from, &run));
     }
+    out["stamp"] = json!(if chat_time_break(last, now) {
+        format_chat_time(now, now)
+    } else {
+        String::new()
+    });
     out["rows"] = json!(rows);
     Ok(out)
 }
