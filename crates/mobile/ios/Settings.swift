@@ -138,6 +138,11 @@ private final class Spots {
     var rects: [String: CGRect] = [:]
     var goal = ""
     var until = Date.distantPast
+    var whole = CGRect.zero
+    var tries = 0
+    var watching = false
+
+    func inSight(_ high: CGFloat) -> Bool { rects.values.contains { $0.maxY > 0 && $0.minY < high } }
 }
 
 private struct SettingsBody: View {
@@ -162,7 +167,7 @@ private struct SettingsBody: View {
             let wide = room.size.width >= PAGES
             ScrollViewReader { reader in
                 HStack(spacing: 0) {
-                    rail(pages, wide) { jump(reader, "page:\($0)") }.frame(width: (wide ? u(180) : u(36)) + s(6))
+                    rail(pages, wide) { jump(reader, "page:\($0)", slots, room.size.height) }.frame(width: (wide ? u(180) : u(36)) + s(6))
                     VStack(alignment: .leading, spacing: 0) {
                         Entry(find, hint: "設定を検索", icon: "search", clear: true) { find = $0 }
                             .padding(EdgeInsets(top: 0, leading: s(5), bottom: s(4), trailing: s(4)))
@@ -171,7 +176,7 @@ private struct SettingsBody: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .leftLine()
                 }
-                .task(id: slots.count) { aim(reader, slots) }
+                .task(id: slots.count) { aim(reader, slots, room.size.height) }
             }
         }
     }
@@ -201,6 +206,12 @@ private struct SettingsBody: View {
                 }
             }
             .padding(EdgeInsets(top: 0, leading: s(5), bottom: s(4), trailing: s(4)))
+            .background(GeometryReader { spot in
+                Color.clear.onChange(of: spot.frame(in: .named("settings"))) {
+                    spots.whole = $0
+                    watch(reader, slots, high)
+                }
+            })
         }
         .coordinateSpace(name: "settings")
         .simultaneousGesture(DragGesture(minimumDistance: 4).onChanged { _ in spots.goal = "" })
@@ -236,17 +247,41 @@ private struct SettingsBody: View {
         DispatchQueue.main.async { if spots.goal == goal { reader.scrollTo(goal, anchor: .top) } }
     }
 
-    private func jump(_ reader: ScrollViewProxy, _ key: String) {
+    private func jump(_ reader: ScrollViewProxy, _ key: String, _ slots: [Slot], _ high: CGFloat) {
         spots.goal = key
         spots.until = Date(timeIntervalSinceNow: 3)
+        spots.tries = 0
         reader.scrollTo(key, anchor: .top)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { if spots.goal == key { reader.scrollTo(key, anchor: .top) } }
+        watch(reader, slots, high)
     }
 
-    private func aim(_ reader: ScrollViewProxy, _ slots: [Slot]) {
+    private func watch(_ reader: ScrollViewProxy, _ slots: [Slot], _ high: CGFloat) {
+        guard !spots.watching, !slots.isEmpty else { return }
+        spots.watching = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            spots.watching = false
+            let goal = spots.goal
+            let lost = !goal.isEmpty && Date() < spots.until && spots.rects[goal] == nil
+            guard lost || !spots.inSight(high) else {
+                spots.tries = 0
+                return
+            }
+            guard spots.tries < 12 else { return }
+            spots.tries += 1
+            guard spots.tries > 1 else { return watch(reader, slots, high) }
+            let part = spots.whole.height > 0 ? min(max(-spots.whole.minY / spots.whole.height, 0), 1) : 0
+            let near = goal.isEmpty ? slots[min(Int(part * CGFloat(slots.count)), slots.count - 1)].id : goal
+            if spots.tries % 3 == 0 { reader.scrollTo(slots[0].id, anchor: .top) }
+            DispatchQueue.main.async { reader.scrollTo(near, anchor: .top) }
+            watch(reader, slots, high)
+        }
+    }
+
+    private func aim(_ reader: ScrollViewProxy, _ slots: [Slot], _ high: CGFloat) {
         guard !aimed.isEmpty, let slot = slots.first(where: { ["page:\(aimed)", "section:\(aimed)", "card:\(aimed)"].contains($0.id) }) else { return }
         aimed = ""
-        jump(reader, slot.id)
+        jump(reader, slot.id, slots, high)
     }
 }
 
