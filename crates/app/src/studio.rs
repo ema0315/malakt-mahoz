@@ -11,15 +11,11 @@ use malakt_core::{
     clock_style::{hex, Paint, Style, FONTS},
     face::Owner,
 };
+use malakt_mobile::studio::clip;
 use malakt_plugins::Manifest;
 use rodio::Source;
-use rust_embed::RustEmbed;
 
 use crate::{db, plugins};
-
-#[derive(RustEmbed)]
-#[folder = "plugins/studio/"]
-struct Builtin;
 
 static PACK: LazyLock<Manifest> = LazyLock::new(|| {
     Manifest::parse(include_str!("../plugins/studio/plugin.toml")).expect("標準の素材")
@@ -64,7 +60,7 @@ fn lookup<'a>(
 
 fn bytes(pack: &Manifest, file: &str, cx: &App) -> Option<Arc<[u8]>> {
     if std::ptr::eq(pack, &*PACK) {
-        return Some(Builtin::get(file)?.data.into_owned().into());
+        return Some(clip(file)?.into());
     }
     plugins::get(cx).plugin(&pack.id)?.assets.get(file).cloned()
 }
@@ -429,14 +425,14 @@ pub fn menu(
 
 #[cfg(test)]
 mod tests {
-    use super::{Builtin, Cursor, Owner, Paint, FONTS, PACK};
+    use super::{clip, Cursor, Owner, Paint, FONTS, PACK};
 
     #[test]
     fn each_sound_decodes_and_each_style_has_an_independent_palette() {
         assert_eq!(PACK.sounds.len(), 20);
         for entry in &PACK.sounds {
-            let data = Builtin::get(&entry.file).unwrap().data;
-            let decoded = rodio::Decoder::try_from(Cursor::new(data.into_owned())).unwrap();
+            let data = clip(&entry.file).unwrap();
+            let decoded = rodio::Decoder::try_from(Cursor::new(data)).unwrap();
             assert!(decoded.take(48000).any(|sample| sample.abs() > 0.01));
         }
         assert!(PACK.styles.len() * FONTS.len() * Owner::Timer.faces().len() > 100);

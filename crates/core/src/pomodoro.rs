@@ -263,11 +263,15 @@ impl Timer {
         (self.elapsed_ms(now) as f64 / (self.length * 1000) as f64).clamp(0., 1.) as f32
     }
 
+    pub fn ends_at(&self) -> Option<i64> {
+        let left = (self.length * 1000 - self.elapsed).max(0);
+        self.since.map(|since| since + left)
+    }
+
     pub fn advance(&mut self, settings: &Settings, now: i64) -> Vec<Pending> {
         let mut logs = Vec::new();
         for _ in 0..MAX_STEPS {
-            let Some(since) = self.since else { break };
-            let end_at = since + (self.length * 1000 - self.elapsed).max(0);
+            let Some(end_at) = self.ends_at() else { break };
             if now < end_at {
                 break;
             }

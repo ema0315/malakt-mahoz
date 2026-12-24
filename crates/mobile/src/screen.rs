@@ -4,7 +4,7 @@ mod chat;
 mod field;
 mod list;
 pub(crate) mod look;
-mod menus;
+pub(crate) mod menus;
 mod people;
 pub(crate) mod pick;
 mod prose;
@@ -37,6 +37,9 @@ pub(crate) const DEFAULT_WORKSPACE_ICON: &str = "folder";
 pub enum View {
     Base,
     Look,
+    ClockBack {
+        owner: malakt_core::face::Owner,
+    },
     Draw {
         names: Vec<String>,
     },
@@ -113,6 +116,7 @@ impl View {
         Ok(match self {
             View::Base => crate::native::base(s)?,
             View::Look => look::look(s)?,
+            View::ClockBack { owner } => crate::studio::back(s, owner)?,
             View::Draw { names } => look::draw(s, &names)?,
             View::Shell => list::shell(&Ctx::new(s)?)?,
             View::Home { mine } => list::home(&Ctx::new(s)?, mine)?,

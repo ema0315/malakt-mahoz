@@ -69,6 +69,7 @@ private fun Painted(layer: JSONObject) {
             Image(picture, null, Modifier.fillMaxSize().alpha(alpha), contentScale = scale)
             Box(Modifier.fillMaxSize().background(C.background.copy(alpha = layer.optDouble("veil").toFloat())))
         }
+        kind == "veil" -> Box(Modifier.fillMaxSize().background(C.background.copy(alpha = layer.optDouble(if (Look.dark) "dark" else "light").toFloat())))
         kind in moving -> if (!Look.still) Motes(kind, layer, colors)
         else -> Canvas(Modifier.fillMaxSize()) {
             when (kind) {

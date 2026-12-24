@@ -1,6 +1,6 @@
 mod put;
 
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 use anyhow::Result;
 use malakt_core::{
@@ -10,6 +10,7 @@ use malakt_core::{
     bulk::{BulkOp, ListMode},
     commentlink,
     estimate::{self, Reading},
+    face::Owner,
     intake, lock, repeat,
     timing::Basis,
     view, weblink, Anchor, Error, Id, NewComment, Role, Status, Store, Task, TaskDraft,
@@ -39,6 +40,15 @@ pub enum Bulk {
 pub enum Act {
     Sweep,
     Undo,
+    ClockStyle {
+        owner: Owner,
+        set: BTreeMap<String, String>,
+    },
+    ClockFile {
+        owner: Owner,
+        field: String,
+        path: String,
+    },
     Redo,
     Theme {
         value: String,
@@ -422,6 +432,23 @@ impl Act {
     fn write(self, s: &mut Store) -> malakt_core::Result<Value> {
         match self {
             Act::Sweep | Act::Undo | Act::Redo | Act::Export { .. } | Act::Import { .. } => done(),
+            Act::ClockStyle { owner, set } => {
+                let changes: Vec<(&str, &str)> =
+                    set.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+                s.patch_clock_style(owner, &changes)?;
+                let sound = changes
+                    .iter()
+                    .find(|(field, key)| field.ends_with("sound") && !key.is_empty());
+                Ok(json!({"ring":sound.map(|(field, _)| json!({"owner":owner,"field":field}))}))
+            }
+            Act::ClockFile { owner, field, path } => {
+                crate::studio::keep(s, owner, &field, Path::new(&path))
+                    .map_err(|why| Error::Invalid(why.to_string()))?;
+                let ring = field
+                    .ends_with("sound")
+                    .then(|| json!({"owner":owner,"field":field}));
+                Ok(json!({"ring":ring}))
+            }
             Act::Theme { value } => {
                 if !["light", "dark", "system"].contains(&value.as_str()) {
                     return Err(invalid("表示の色を選んでください"));

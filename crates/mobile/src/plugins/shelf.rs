@@ -8,6 +8,7 @@ use crate::native::{ties, Ties};
 pub struct Shelved {
     pub hash: String,
     pub toml: String,
+    pub assets: std::collections::BTreeMap<String, Vec<u8>>,
     pub enabled: bool,
     pub settings: Value,
 }

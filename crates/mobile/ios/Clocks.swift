@@ -1,3 +1,4 @@
+import AVFoundation
 import MediaPlayer
 import SwiftUI
 import UIKit
@@ -22,6 +23,59 @@ private let DOTS: [[Int]] = [
 ]
 private let SEGMENTS = [0b1111110, 0b0110000, 0b1101101, 0b1111001, 0b0110011, 0b1011011, 0b1011111, 0b1110000, 0b1111111, 0b1111011]
 
+struct ClockDress {
+    let back: String
+    let accent: Color?
+    let ink: Color?
+    let font: String
+
+    init(_ row: Record = Record()) {
+        back = row.text("back")
+        accent = row.text("accent").isEmpty ? nil : hex(row.text("accent"))
+        ink = row.text("ink").isEmpty ? nil : hex(row.text("ink"))
+        font = row.text("font")
+    }
+
+    func face(_ size: CGFloat) -> UIFont {
+        switch font {
+        case "sans": return Look.face(size)
+        case "serif": return mincho(size)
+        case "bold": return Look.face(size, bold: true)
+        case "light": return .systemFont(ofSize: size, weight: .light)
+        default: return Look.face(size, mono: true)
+        }
+    }
+
+    func brush(_ size: CGFloat) -> UIFont { font.isEmpty ? mincho(size) : face(size) }
+
+    func ground(_ face: String) -> String { back.isEmpty ? face : ["progress": "minimal"][back] ?? back }
+}
+
+@MainActor enum Chime {
+    private static var player: AVAudioPlayer?
+    private static var last = ""
+
+    static func heard(_ m: Mobile, _ state: Record) {
+        guard let chime = state.maybe("chime"), chime.selfID != last else { return }
+        last = chime.selfID
+        ring(m, chime)
+    }
+
+    static func ring(_ m: Mobile, _ sound: Record) {
+        m.run {
+            let ask = native("clock_sound", ["owner": sound.text("owner"), "field": sound.text("field")])
+            let data = try await m.copied(ask) { file, _ in try Data(contentsOf: file) }
+            try AVAudioSession.sharedInstance().setCategory(.playback, options: [.mixWithOthers])
+            let next = try AVAudioPlayer(data: data)
+            player?.stop()
+            player = next
+            next.play()
+            try await Task.sleep(nanoseconds: 10_000_000_000)
+            if player === next { next.stop() }
+        }
+    }
+}
+
 struct Moment {
     var label = ""
     var prev = ""
@@ -33,12 +87,18 @@ struct Moment {
     var work = true
     var dim = false
     var running = false
+    var dress = ClockDress()
     var w: CGFloat = 0
     var h: CGFloat = 0
 
     var share: CGFloat { min(max(progress, 0), 1) }
-    var lamp: Color { (work ? LAMP_WORK : LAMP_REST).opacity(dim ? 0.45 : 1) }
+    var lamp: Color { (dress.accent ?? (work ? LAMP_WORK : LAMP_REST)).opacity(dim ? 0.45 : 1) }
     var ink: Color { dim ? C.mutedText : C.foreground }
+
+    func ink(_ face: String) -> Color {
+        if dim { return C.mutedText }
+        return dress.ink ?? (["minimal", "jacket", "tomato"].contains(face) ? dress.accent : nil) ?? C.foreground
+    }
 
     func sized(_ size: CGSize) -> Moment {
         var next = self
@@ -445,6 +505,8 @@ private struct Leaf: View, Animatable {
     let now: String
     let before: String
     let wide: CGFloat
+    let font: UIFont
+    let ink: Color
     var turn: CGFloat
 
     nonisolated var animatableData: CGFloat {
@@ -473,7 +535,7 @@ private struct Leaf: View, Animatable {
     }
 
     private func letter(_ text: String) -> some View {
-        Text(verbatim: text).font(Font(Look.face(wide * 1.05, mono: true))).foregroundColor(CARD_INK).frame(width: wide, height: tall)
+        Text(verbatim: text).font(Font(font)).foregroundColor(ink).frame(width: wide, height: tall)
     }
 
     private func upper(_ text: String, _ high: CGFloat, _ shade: Double) -> some View {
@@ -494,17 +556,19 @@ private struct Leaf: View, Animatable {
 private struct FlipCard: View {
     let letter: String
     let wide: CGFloat
+    let dress: ClockDress
     @State private var before: String
     @State private var turn: CGFloat = 1
 
-    init(letter: String, wide: CGFloat) {
+    init(letter: String, wide: CGFloat, dress: ClockDress) {
+        self.dress = dress
         self.letter = letter
         self.wide = wide
         _before = State(initialValue: letter)
     }
 
     var body: some View {
-        Leaf(now: letter, before: before, wide: wide, turn: turn)
+        Leaf(now: letter, before: before, wide: wide, font: dress.face(wide * 1.05), ink: dress.ink ?? dress.accent ?? CARD_INK, turn: turn)
             .onChange(of: letter) { _ in
                 guard !Look.still else { return }
                 turn = 0
@@ -532,7 +596,7 @@ private struct Flip: View {
                     }
                     .frame(width: wide * 0.4)
                 } else {
-                    FlipCard(letter: String(letter), wide: wide)
+                    FlipCard(letter: String(letter), wide: wide, dress: r.dress)
                 }
             }
         }
@@ -548,16 +612,16 @@ private struct Tategaki: View {
         let font = max(min(0.72 * r.h / (rows * 1.12), 0.17 * r.w), 14)
         HStack(alignment: .top, spacing: font * 0.45) {
             column(r.units.last ?? "", font * 0.58, C.mutedText)
-            Rectangle().fill(VERMILION.opacity(0.22)).frame(width: u(2), height: font * 1.12 * rows)
-                .overlay(alignment: .top) { Rectangle().fill(VERMILION).frame(height: font * 1.12 * rows * r.share) }
-            column(big, font, r.ink)
+            Rectangle().fill((r.dress.accent ?? VERMILION).opacity(0.22)).frame(width: u(2), height: font * 1.12 * rows)
+                .overlay(alignment: .top) { Rectangle().fill(r.dress.accent ?? VERMILION).frame(height: font * 1.12 * rows * r.share) }
+            column(big, font, r.dress.ink ?? r.ink)
         }
     }
 
     private func column(_ text: String, _ size: CGFloat, _ color: Color) -> some View {
         VStack(spacing: 0) {
             ForEach(Array(text.enumerated()), id: \.offset) { _, letter in
-                Text(verbatim: String(letter)).font(Font(mincho(size))).foregroundColor(color).frame(height: size * 1.12)
+                Text(verbatim: String(letter)).font(Font(r.dress.brush(size))).foregroundColor(color).frame(height: size * 1.12)
             }
         }
     }
@@ -662,7 +726,7 @@ struct ClockFace: View {
     private func jacket(_ r: Moment) -> some View {
         let side = max(min(0.74 * r.w, 0.96 * r.h), 150)
         return ZStack {
-            if let art {
+            if let art, ["", "jacket"].contains(r.dress.back) {
                 GeometryReader { room in
                     let at = room.frame(in: .named("clock"))
                     Image(uiImage: art).resizable().aspectRatio(contentMode: .fill)
@@ -720,7 +784,7 @@ struct ClockFace: View {
         case "flip": Flip(r: r).frame(maxWidth: .infinity)
         case "kanji": Tategaki(r: r)
         default:
-            Text(verbatim: r.label).font(Font(Look.face(style.font, mono: true))).foregroundColor(r.ink).lineLimit(1).minimumScaleFactor(0.5)
+            Text(verbatim: r.label).font(Font(r.dress.face(style.font))).foregroundColor(r.ink(face)).lineLimit(1).minimumScaleFactor(0.5)
                 .frame(width: style.width, height: style.height)
                 .frame(maxWidth: style.width == nil ? .infinity : nil)
         }
@@ -728,13 +792,17 @@ struct ClockFace: View {
 }
 
 struct ClockBack: View {
+    @ObservedObject var m: Mobile
     let face: String
+    let owner: String
     let share: CGFloat
     let color: Color
     var art: UIImage? = nil
 
     var body: some View {
-        if face == "minimal" {
+        if face == "scene" {
+            Reading(m, screen("clock_back", ["owner": owner])) { Scene($0) }
+        } else if face == "minimal" {
             GeometryReader { room in
                 Rectangle().fill(color.opacity(0.16)).frame(height: room.size.height * min(max(share, 0), 1))
                     .frame(maxHeight: .infinity, alignment: .bottom)
@@ -772,6 +840,8 @@ struct ClockBack: View {
         before = ["timer": state.text("timer"), "focus": state.text("focus")]
         state = next
         if was && !running && command == nil && !Look.still { flash += 1 }
+        Chime.heard(m, next)
+        if command != nil { try await m.clockChanged() }
     }
 
     func tick(_ m: Mobile, _ command: String, _ task: String? = nil, _ length: Int? = nil) {
@@ -816,9 +886,45 @@ private struct ClockBar<Tools: View>: View {
 private extension Mobile {
     func pickFace(_ at: CGRect, _ clock: Ticker, _ key: String) {
         let now = clock.state.text(key)
-        layers.menu(at, clock.state.rows(key + "s").map { row in
+        let owner = key == "face" ? "timer" : "pomodoro"
+        let faces = clock.state.rows(key + "s").map { row in
             Choice(row.text("name"), "", row.selfID == now) { [self] in clock.tick(self, key, row.selfID) }
-        })
+        }
+        run { [self] in
+            let rows = try await read(screen("menu", ["of": "clock", "owner": owner])).rows("items")
+            layers.menu(at, faces + choices(rows) { [self] in dressClock(owner, $0) })
+        }
+    }
+
+    func dressClock(_ owner: String, _ next: Record) {
+        switch next.text("pick") {
+        case "":
+            run { [self] in try await styled(edit("clock_style", ["owner": owner, "set": next.obj("set")])) }
+        case "background":
+            Picker.photo(self) { [self] data, _ in
+                run { [self] in
+                    guard let image = Shrink.image(data, 2_048)?.jpegData(compressionQuality: 0.9) else { throw Failure("画像を読み込めませんでした") }
+                    let folder = try Folder.fresh()
+                    defer { Folder.remove(folder) }
+                    let file = folder.appendingPathComponent("background.jpg")
+                    try image.write(to: file)
+                    try await styled(edit("clock_file", ["owner": owner, "field": "background", "path": file.path]))
+                }
+            }
+        case let field:
+            Picker.files(self, [.audio]) { [self] urls in
+                guard let url = urls.first else { return }
+                run { [self] in
+                    _ = try await staged(url) { try await self.styled(edit("clock_file", ["owner": owner, "field": field, "path": $0.path])) }
+                }
+            }
+        }
+    }
+
+    func styled(_ ask: Record) async throws {
+        let done = try await send(ask)
+        try await load()
+        if let ring = done.maybe("ring") { Chime.ring(self, ring) }
     }
 }
 
@@ -843,7 +949,8 @@ struct TimerPage: View {
     private var state: Record { clock.state }
     private var countdown: Bool { state.text("mode") != "stopwatch" }
     private var run: String { state.text("run") }
-    private var color: Color { run == "done" ? C.success : C.primary }
+    private var dress: ClockDress { ClockDress(state.obj("style")) }
+    private var color: Color { dress.accent ?? (run == "done" ? C.success : C.primary) }
 
     var body: some View {
         let _ = look
@@ -860,7 +967,7 @@ struct TimerPage: View {
             }
             .padding(s(3))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(ClockBack(face: state.text("face"), share: CGFloat(state.num("progress")), color: color, art: music.art))
+            .background(ClockBack(m: m, face: dress.ground(state.text("face")), owner: "timer", share: CGFloat(state.num("progress")), color: color, art: music.art))
             .coordinateSpace(name: "clock")
         }
         .task(id: "\(clock.running)|\(m.stamp)|\(m.profile)") { await clock.follow(m) }
@@ -871,7 +978,7 @@ struct TimerPage: View {
     private var moment: Moment {
         Moment(
             label: state.text("timer"), prev: clock.before["timer"] ?? "", secs: state.int("seconds"), units: state.strings("kanji"), countdown: countdown,
-            progress: CGFloat(state.num("progress")), color: color, work: run != "done", dim: run == "paused", running: clock.running
+            progress: CGFloat(state.num("progress")), color: color, work: run != "done", dim: run == "paused", running: clock.running, dress: dress
         )
     }
 
@@ -939,7 +1046,8 @@ struct PomodoroPage: View {
     private var state: Record { clock.state }
     private var run: String { state.text("focusRun") }
     private var rest: Bool { state.text("phase") != "作業" }
-    private var color: Color { rest ? C.success : C.primary }
+    private var dress: ClockDress { ClockDress(state.obj("focusStyle")) }
+    private var color: Color { dress.accent ?? (rest ? C.success : C.primary) }
 
     var body: some View {
         let _ = look
@@ -969,7 +1077,7 @@ struct PomodoroPage: View {
     private var moment: Moment {
         Moment(
             label: state.text("focus"), prev: clock.before["focus"] ?? "", secs: state.int("focusSeconds"), units: state.strings("focusKanji"),
-            progress: CGFloat(state.num("focusProgress")), color: color, work: !rest, dim: run == "paused", running: clock.running
+            progress: CGFloat(state.num("focusProgress")), color: color, work: !rest, dim: run == "paused", running: clock.running, dress: dress
         )
     }
 
@@ -987,7 +1095,7 @@ struct PomodoroPage: View {
         }
         .padding(s(3))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(ClockBack(face: state.text("focusFace"), share: CGFloat(state.num("focusProgress")), color: color, art: music.art))
+        .background(ClockBack(m: m, face: dress.ground(state.text("focusFace")), owner: "pomodoro", share: CGFloat(state.num("focusProgress")), color: color, art: music.art))
         .coordinateSpace(name: "clock")
     }
 

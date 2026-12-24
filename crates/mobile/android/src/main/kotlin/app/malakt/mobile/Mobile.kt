@@ -89,6 +89,8 @@ class Mobile(app: Application) : AndroidViewModel(app) {
     private var used = 0L
     private var shown = false
     private var timer: Job? = null
+    private var clocks: Job? = null
+    private var rang = 0L
 
     var stamp by mutableIntStateOf(0)
         private set
@@ -278,6 +280,26 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         base = nextBase
         if (changed) resetTimer()
         stamp++
+        awaitClock()
+    }
+
+    suspend fun clockChanged() {
+        load()
+        if (hasAlerts) updateAlarms(true)
+    }
+
+    private fun awaitClock() {
+        val at = base.optLong("clockAt")
+        clocks?.cancel()
+        if (at > 0 && at != rang) clocks = scope.launch {
+            withContext(Dispatchers.Default) { delay((at - System.currentTimeMillis()).coerceAtLeast(0) + 50) }
+            if (locked) return@launch
+            rang = at
+            run {
+                Chime.heard(this@Mobile, send(native("clock")))
+                clockChanged()
+            }
+        }
     }
 
     private fun wear() {

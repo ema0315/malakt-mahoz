@@ -673,6 +673,7 @@ impl serve::Ties for Safe {
         let toml = include_str!("../../../examples/plugins/task-markdown/plugin.toml");
         Ok(Shelf {
             plugins: vec![Shelved {
+                assets: Default::default(),
                 hash: "k92cvb".into(),
                 toml: toml.into(),
                 enabled: self.0.load(Ordering::SeqCst),

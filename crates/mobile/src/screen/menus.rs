@@ -2,6 +2,7 @@ use anyhow::Result;
 use malakt_core::{
     alert,
     bots::AiBot,
+    face::Owner,
     repeat,
     repeat::{every_label, Rule, Unit, HOURS, WEEKDAYS, WORKDAYS},
     time_of,
@@ -100,6 +101,7 @@ pub enum Of {
     TaskBasis { id: Id },
     WorkspaceBasis { id: Id },
     StandardBasis,
+    Clock { owner: Owner },
     OtherPeople { id: Id },
 }
 
@@ -141,6 +143,7 @@ pub fn menu(ctx: &Ctx<'_>, of: Of) -> Result<Vec<Entry>> {
             "",
             &|value| json!({"act":"standard_basis","value":value}),
         ),
+        Of::Clock { owner } => crate::studio::menu(ctx.s, owner)?,
         Of::OtherPeople { id } => other_people(ctx, &task(&id)?),
     })
 }

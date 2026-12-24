@@ -42,6 +42,11 @@ pub(super) fn shelf(store: &Store) -> Result<Shelf, String> {
             Ok(toml) => shelved.push(Shelved {
                 hash: found.hash.clone(),
                 toml,
+                assets: found
+                    .assets
+                    .iter()
+                    .map(|(name, data)| (name.clone(), data.to_vec()))
+                    .collect(),
                 enabled: plugins.state(found) == State::On,
                 settings: values(store, found)?,
             }),

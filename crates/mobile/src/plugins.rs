@@ -16,8 +16,11 @@ use std::{
 type Values = BTreeMap<String, String>;
 const MAX: u64 = 12 * 1024 * 1024;
 
+pub(crate) type Assets = BTreeMap<String, Vec<u8>>;
+
 struct Package {
     manifest: Manifest,
+    assets: Assets,
     wasm: Vec<u8>,
     hash: String,
     shelved: Option<Shelved>,
@@ -67,17 +70,36 @@ pub(crate) fn from_folder(root: &Path) -> Result<Vec<u8>> {
     use std::io::Write;
     let raw = selected_file(root, FILE, 128 * 1024)?;
     let manifest = parse(&raw)?;
-    let wasm = selected_file(root, &manifest.wasm, MAX)?;
     let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let opt =
         zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     out.start_file(FILE, opt)?;
     out.write_all(&raw)?;
-    out.start_file(&manifest.wasm, opt)?;
-    out.write_all(&wasm)?;
+    for name in parts(&manifest) {
+        out.start_file(&name, opt)?;
+        out.write_all(&selected_file(root, &name, MAX)?)?;
+    }
     let data = out.finish()?.into_inner();
     ensure!(data.len() as u64 <= MAX, "フォルダーの容量が大きすぎます");
     Ok(data)
+}
+
+fn parts(manifest: &Manifest) -> Vec<String> {
+    if !manifest.is_pack() {
+        return vec![manifest.wasm.clone()];
+    }
+    let items = manifest.styles.iter().chain(&manifest.sounds);
+    let files = items
+        .map(|item| item.file.clone())
+        .filter(|f| !f.is_empty());
+    let files: std::collections::BTreeSet<String> = files.collect();
+    files.into_iter().collect()
+}
+
+pub(crate) fn packs(s: &Store) -> Result<Vec<(Manifest, Assets)>> {
+    let active = active(s)?.into_iter();
+    let packs = active.filter(|pkg| pkg.manifest.is_pack());
+    Ok(packs.map(|pkg| (pkg.manifest, pkg.assets)).collect())
 }
 
 fn package(data: &[u8]) -> Result<Package> {
@@ -89,14 +111,23 @@ fn package(data: &[u8]) -> Result<Package> {
         .context("plugin.toml がありません")?
         .to_string();
     let manifest = parse(&read(zip.by_name(&entry)?, 128 * 1024)?)?;
-    let path = format!("{}{}", entry.trim_end_matches(FILE), manifest.wasm);
-    let wasm = read(zip.by_name(&path)?, MAX)?;
+    let root = entry.trim_end_matches(FILE);
+    let mut assets = Assets::new();
+    for name in parts(&manifest) {
+        let data = read(zip.by_name(&format!("{root}{name}"))?, MAX)?;
+        assets.insert(name, data);
+    }
+    let wasm = match manifest.is_pack() {
+        true => Vec::new(),
+        false => assets.remove(&manifest.wasm).unwrap_or_default(),
+    };
     ensure!(
-        wasm.starts_with(b"\0asm"),
+        manifest.is_pack() || wasm.starts_with(b"\0asm"),
         "Wasm ファイルを確認してください"
     );
     Ok(Package {
         manifest,
+        assets,
         wasm,
         hash: format!("{:x}", Sha256::digest(data)),
         shelved: None,
@@ -107,6 +138,7 @@ fn shelved(shelf: Shelf) -> Result<Vec<Package>> {
     let plugins = shelf.plugins.into_iter().map(|held| {
         Ok(Package {
             manifest: parse(held.toml.as_bytes())?,
+            assets: held.assets.clone(),
             wasm: Vec::new(),
             hash: held.hash.clone(),
             shelved: Some(held),
@@ -132,6 +164,7 @@ fn installed(dir: &Path) -> Result<Vec<Package>> {
         manifest: parse(include_bytes!(
             "../../../examples/plugins/task-markdown/plugin.toml"
         ))?,
+        assets: Assets::new(),
         wasm: include_bytes!("../../../examples/plugins/task-markdown/plugin.wasm").to_vec(),
         hash: "bundled".to_owned(),
         shelved: None,
@@ -210,12 +243,17 @@ fn unpacked(data: &[u8], pkg: &Package) -> Result<Vec<(String, Vec<u8>)>> {
         .context("plugin.toml がありません")?
         .to_owned();
     let toml = read(zip.by_name(&entry)?, 128 * 1024)?;
-    let wasm = pkg.manifest.wasm.trim_start_matches("./").to_owned();
-    ensure!(
-        !wasm.contains(['\\', ':']) && wasm.split('/').all(|p| !matches!(p, "" | "." | "..")),
-        "フォルダー内のファイルを指定してください"
-    );
-    Ok(vec![(FILE.to_owned(), toml), (wasm, pkg.wasm.clone())])
+    let mut files = vec![(FILE.to_owned(), toml)];
+    for part in parts(&pkg.manifest) {
+        let name = part.trim_start_matches("./").to_owned();
+        ensure!(
+            !name.contains(['\\', ':']) && name.split('/').all(|p| !matches!(p, "" | "." | "..")),
+            "フォルダー内のファイルを指定してください"
+        );
+        let data = pkg.assets.get(&part).unwrap_or(&pkg.wasm).clone();
+        files.push((name, data));
+    }
+    Ok(files)
 }
 
 pub(super) fn manage(s: &mut Store, command: &str, v: Values) -> Result<Value> {

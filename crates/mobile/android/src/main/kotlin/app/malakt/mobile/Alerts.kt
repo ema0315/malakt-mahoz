@@ -17,8 +17,9 @@ class Alerts : BroadcastReceiver() {
         val title = intent.getStringExtra("title") ?: return
         val manager = context.getSystemService(NotificationManager::class.java)
         if (!manager.areNotificationsEnabled()) return
-        val channel = "due"
-        manager.createNotificationChannel(NotificationChannel(channel, "タスクの期限", NotificationManager.IMPORTANCE_DEFAULT))
+        val clock = ".clock-" in id
+        val channel = if (clock) "clock" else "due"
+        manager.createNotificationChannel(NotificationChannel(channel, if (clock) "タイマー" else "タスクの期限", NotificationManager.IMPORTANCE_DEFAULT))
         val open = PendingIntent.getActivity(context, 0, Intent(context, Main::class.java), PendingIntent.FLAG_IMMUTABLE)
         val notice = Notification.Builder(context, channel).setContentTitle(title).setSmallIcon(R.drawable.icon).setContentIntent(open)
             .setAutoCancel(true).setVisibility(Notification.VISIBILITY_PRIVATE).build()
@@ -60,7 +61,7 @@ class RestartAlarms : BroadcastReceiver() {
         for (key in settings.all.keys.filter { it.startsWith("alerts.") && settings.getBoolean(it, false) }) {
             val profile = key.removePrefix("alerts.")
             val times = JSONObject(alerts.getString("times.$profile", "{}")!!)
-            val rows = times.keys().asSequence().filter { times.getLong(it) > now }.map { json("id" to it, "at" to times.getLong(it), "title" to "タスクの期限") }
+            val rows = times.keys().asSequence().filter { times.getLong(it) > now }.map { json("id" to it, "at" to times.getLong(it), "title" to if (it.startsWith("clock-")) "タイマーが終わりました" else "タスクの期限") }
             Alerts.apply(context, profile, rows.toList())
         }
     }

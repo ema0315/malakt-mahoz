@@ -64,12 +64,10 @@ pub(crate) fn carry(ask: &Value) -> Option<Carry> {
         return chosen.then_some(Carry::In);
     }
     match (ask["action"].as_str(), ask["act"].as_str()) {
-        (Some("attach" | "add_asset" | "chat_attach"), _) | (_, Some("import" | "add_icon")) => {
-            Some(Carry::In)
-        }
-        (Some("copy_file" | "chat_file" | "bundle" | "export"), _) | (_, Some("export")) => {
-            Some(Carry::Out)
-        }
+        (Some("attach" | "add_asset" | "chat_attach"), _)
+        | (_, Some("import" | "add_icon" | "clock_file")) => Some(Carry::In),
+        (Some("copy_file" | "chat_file" | "clock_sound" | "bundle" | "export"), _)
+        | (_, Some("export")) => Some(Carry::Out),
         _ => None,
     }
 }
@@ -80,8 +78,8 @@ pub fn kind(ask: &Value) -> Option<Kind> {
         "screen" => Some(Kind::Read),
         "act" => Some(writes(ask["act"] != "export")),
         "native" => match ask["action"].as_str()? {
-            "alerts" | "edit" | "preview" | "copy_file" | "chat_file" | "bundle" | "home"
-            | "export" | "agenda_places" => Some(Kind::Read),
+            "alerts" | "edit" | "preview" | "copy_file" | "chat_file" | "clock_sound"
+            | "bundle" | "home" | "export" | "agenda_places" => Some(Kind::Read),
             "incoming" => Some(writes(ask["command"] != "draft")),
             "access" | "caldav" | "plugin" => Some(writes(ask["command"] != "list")),
             "console" => console::reaches(ask["line"].as_str()?).map(writes),
@@ -658,6 +656,12 @@ fn told_here(path: &Path, mut said: Value) -> Result<Value> {
     let store = Store::open(path.with_file_name(HOME))?;
     if native::hides_titles(&store)? {
         for alert in said["alerts"].as_array_mut().into_iter().flatten() {
+            if alert["id"]
+                .as_str()
+                .is_some_and(|id| id.starts_with("clock-"))
+            {
+                continue;
+            }
             alert["title"] = json!(native::HIDDEN_ALERT);
         }
     }

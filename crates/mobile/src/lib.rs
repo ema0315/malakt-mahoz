@@ -3,6 +3,8 @@ mod act;
 mod data_tools;
 mod gh;
 pub mod link;
+pub mod studio;
+
 #[path = "../../plugins/src/manifest.rs"]
 pub mod manifest;
 mod mcp;

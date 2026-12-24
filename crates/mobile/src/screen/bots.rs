@@ -5,7 +5,7 @@ use malakt_core::bots::{
 };
 use serde_json::{json, Value};
 
-use crate::native::chat::layers;
+use crate::{native::chat::layers, studio};
 
 use super::{
     field::{menu, Put},
@@ -83,6 +83,12 @@ fn backdrops(ctx: &Ctx<'_>, put: &Put<'_>, bot: &AiBot) -> Result<Vec<Value>> {
             .into_iter()
             .map(|name| Some(Backdrop::Image(name))),
     );
+    let packs = studio::choices(ctx.s, false)?;
+    choices.extend(
+        packs
+            .iter()
+            .map(|(key, _)| Some(Backdrop::Plugin(key.clone()))),
+    );
     if !choices.contains(&chosen) {
         choices.push(chosen.clone());
     }
@@ -95,7 +101,13 @@ fn backdrops(ctx: &Ctx<'_>, put: &Put<'_>, bot: &AiBot) -> Result<Vec<Value>> {
                 Some(Backdrop::Tint(_)) => ("色", None),
                 Some(Backdrop::Fade(_)) => ("グラデーション", None),
                 Some(Backdrop::Lines(_)) => ("線", None),
-                Some(Backdrop::Plugin(_)) => ("プラグイン", None),
+                Some(Backdrop::Plugin(key)) => (
+                    packs
+                        .iter()
+                        .find(|(k, _)| k == key)
+                        .map_or("プラグイン", |(_, title)| title),
+                    None,
+                ),
                 Some(Backdrop::Image(name)) => ("画像", Some(name.clone())),
             };
             let look = choice

@@ -8,6 +8,8 @@ use malakt_core::{
 };
 use serde_json::{json, Value};
 
+use crate::studio;
+
 const DRAWING_PX: u32 = 2048;
 
 fn wallpaper(name: &str) -> Option<&'static [u8]> {
@@ -126,9 +128,25 @@ fn drawn(s: &Store, bot: &AiBot, scene: &Scene, at: usize, layer: &Layer) -> Opt
     })
 }
 
+fn painted(s: &Store, bot: &AiBot, scene: &Scene, at: usize, layer: &Layer) -> Vec<Value> {
+    match layer {
+        Layer::Paint(Backdrop::Plugin(key), _) => studio::paint_of(s, key)
+            .and_then(|paint| studio::layers(s, key, &paint, scene.vivid))
+            .unwrap_or_default(),
+        _ => drawn(s, bot, scene, at, layer).into_iter().collect(),
+    }
+}
+
+fn ink(s: &Store, scene: &Scene) -> Option<u32> {
+    scene.text.or_else(|| match scene.backdrop() {
+        Some(Backdrop::Plugin(key)) => studio::paint_of(s, &key).ok()?.ink,
+        _ => None,
+    })
+}
+
 pub(crate) fn preview(s: &Store, bot: &AiBot, backdrop: &Backdrop) -> Value {
     let layer = Layer::Paint(backdrop.clone(), Tuning::default());
-    json!({"layers":drawn(s, bot, &bot.scene(), 0, &layer).into_iter().collect::<Vec<_>>()})
+    json!({"layers":painted(s, bot, &bot.scene(), 0, &layer)})
 }
 
 pub(super) fn render(s: &Store, bot: &AiBot) -> Value {
@@ -144,9 +162,9 @@ pub(super) fn render(s: &Store, bot: &AiBot) -> Value {
             .layers
             .iter()
             .enumerate()
-            .filter_map(|(at, layer)| drawn(s, bot, &scene, at, layer))
+            .flat_map(|(at, layer)| painted(s, bot, &scene, at, layer))
             .collect::<Vec<_>>(),
-        "ink":hex(scene.text),
+        "ink":hex(ink(s, &scene)),
         "halo":{
             "color":hex(halo),"alpha":shadow.alpha.unwrap_or(SHADOW_ALPHA).clamp(0., 1.),
             "width":shadow.width.unwrap_or(SHADOW_WIDTH).max(0.),
