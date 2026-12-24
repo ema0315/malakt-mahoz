@@ -2,7 +2,7 @@ use super::Values;
 use crate::gh;
 use anyhow::{ensure, Context, Result};
 use malakt_ai::reply;
-use malakt_core::{lock, new_id, now_ms, skills::Apply, Store};
+use malakt_core::{lock, new_id, now_ms, Store};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -114,29 +114,26 @@ enum Told {
 
 fn skills(s: &Store, workspace: Option<&str>, told: Told) -> Result<String> {
     let mut current = s.ai_skills(None)?;
+    current.extend(s.folder_skills()?.into_iter().map(|one| one.skill));
     if let Some(workspace) = workspace {
         current.extend(s.ai_skills_in(workspace)?.into_iter().map(|(_, one)| one));
     }
-    Ok(current
-        .into_iter()
-        .filter(|one| one.enabled && !one.body.trim().is_empty())
-        .map(|one| match (one.apply, told) {
-            (Apply::Fit, Told::Whole) => format!(
-                "次の説明に合う作業のときだけ従うスキル「{}」（{}）:\n{}",
-                one.name,
-                one.about(),
-                one.body
-            ),
-            (Apply::Fit, Told::Listed) => format!(
-                "スキル「{}」（ID: {}）: {}\n説明に合う作業のときだけ、list_ai_skills に ids を渡して中身を読み、従ってください。",
-                one.name,
-                one.id,
-                one.about()
-            ),
-            _ => one.body,
-        })
-        .collect::<Vec<_>>()
-        .join("\n\n"))
+    current.retain(|one| one.enabled && !one.body.trim().is_empty());
+    let lines = current.iter().map(|one| match told {
+        Told::Whole => format!(
+            "次の説明に合う作業のときだけ従うスキル「{}」（{}）:\n{}",
+            one.name,
+            one.about(),
+            one.body
+        ),
+        Told::Listed => format!("- {}（ID: {}）: {}", one.name, one.id, one.about()),
+    });
+    let lines: Vec<String> = lines.collect();
+    Ok(match told {
+        Told::Whole => lines.join("\n\n"),
+        Told::Listed if lines.is_empty() => String::new(),
+        Told::Listed => format!("{}\n{}", malakt_ai::tools::SKILLS_HEAD, lines.join("\n")),
+    })
 }
 
 pub(super) fn open(
@@ -1410,7 +1407,6 @@ mod tests {
             &policy.id,
             &malakt_core::skills::SkillPatch {
                 enabled: Some(true),
-                apply: Some(malakt_core::skills::Apply::Always),
                 ..Default::default()
             },
         )
@@ -1433,7 +1429,10 @@ mod tests {
         let draft = open(&s, &bot.id, None, None, Some(&r.id)).unwrap();
         assert_eq!(draft["values"]["message"], "b2m6tc");
         assert_eq!(draft["values"]["policy"], "false");
-        let expected = format!("{}\n\nm5zg7q", skills(&s, None, Told::Whole).unwrap());
+        let expected = format!(
+            "{}\n\n次の説明に合う作業のときだけ従うスキル「j8kx5h」（m5zg7q）:\nm5zg7q",
+            skills(&s, None, Told::Whole).unwrap()
+        );
         assert_eq!(draft["rules"], expected);
         assert_eq!(s.routine(&r.id).unwrap(), r);
         let mut values: Values = serde_json::from_value(draft["values"].clone()).unwrap();
@@ -1798,7 +1797,10 @@ mod tests {
         let id = s.ai_skills(None).unwrap()[0].id.clone();
         assert_eq!(
             skills(&s, Some(&ws.id), Told::Listed).unwrap(),
-            format!("スキル「h3nd8wzr」（ID: {id}）: 吾輩は猫である。\n説明に合う作業のときだけ、list_ai_skills に ids を渡して中身を読み、従ってください。")
+            format!(
+                "{}\n- h3nd8wzr（ID: {id}）: 吾輩は猫である。",
+                malakt_ai::tools::SKILLS_HEAD
+            )
         );
     }
 
@@ -1858,14 +1860,9 @@ mod tests {
         let rule = s
             .create_ai_skill(None, "h3nd8wzr", "吾輩は猫である。")
             .unwrap();
-        let always = malakt_core::skills::SkillPatch {
-            apply: Some(Apply::Always),
-            ..Default::default()
-        };
-        s.update_ai_skill(&rule.id, &always).unwrap();
         assert_eq!(
             open(&s, &bot.id, None, None, None).unwrap()["rules"],
-            "吾輩は猫である。"
+            "次の説明に合う作業のときだけ従うスキル「h3nd8wzr」（吾輩は猫である。）:\n吾輩は猫である。"
         );
         s.update_ai_skill(
             &rule.id,

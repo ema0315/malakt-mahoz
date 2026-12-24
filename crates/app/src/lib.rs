@@ -102,6 +102,7 @@ pub mod shadow;
 pub mod shell_keys;
 pub mod shimmer;
 pub mod shortcuts;
+pub mod skill_folders;
 pub mod state;
 mod stats_chart;
 pub mod sync_window;

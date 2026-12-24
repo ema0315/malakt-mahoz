@@ -2353,6 +2353,27 @@ fn a_terminal_on_the_same_pc_works_without_the_door_and_follows_the_lock(cx: &mu
 }
 
 #[gpui_kit::test]
+fn a_connected_phone_is_shown_the_skills_in_the_folders_of_the_pc(cx: &mut TestAppContext) {
+    let _one = alone();
+    let _dir = start_on_disk(cx);
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join(".claude/skills/q7xk2m");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("SKILL.md"), "吾輩は猫である。").unwrap();
+    let at = malakt_core::folders::Home::at(home.path());
+    cx.update(|cx| malakt_mahoz::skill_folders::connect(Some(at), cx));
+    let mut here = Here::opened(cx);
+    let view = json!({"op": "screen", "view": "auto", "kind": "rule", "workspace": null});
+    let shown = here.ask(cx, json!({"do": "call", "ask": view}));
+    let rows = shown["ok"]["rows"].as_array().unwrap();
+    assert!(
+        rows.iter().any(|row| row["id"] == "folder:q7xk2m"),
+        "{shown}"
+    );
+    here.inbox.closed(&here.line);
+}
+
+#[gpui_kit::test]
 fn a_message_from_a_terminal_on_the_same_pc_is_answered_by_the_bot(cx: &mut TestAppContext) {
     let _one = alone();
     let (_dir, bot, said) = start_with_bot(cx);

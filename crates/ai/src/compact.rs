@@ -22,7 +22,9 @@ pub const TOO_LONG: &str =
 
 const SUMMARY_HEAD: &str = "（アプリから: 会話が長いので、ここより前のやり取りは話題ごとの見出しと番号だけにしました。元の全文はコンテキストプールにあります。ユーザーが前の話に触れたら、read_context_pool で番号を指定して読むか、言葉で検索してから答えてください。）";
 
-const RULES_CUT: &str = "（アプリから: スキルが長いので、ここから先を省きました。続きは read_context_pool の rules で読めます。）";
+const SKILLS_KEPT: &str = "この会話で読んだスキルです。続けて従ってください。";
+
+const RULES_CUT: &str = "（アプリから: 指示が長いので、ここから先を省きました。続きは read_context_pool の rules で読めます。）";
 
 const RULES_PERCENT: u64 = 15;
 
@@ -142,6 +144,7 @@ pub fn elide(turn: &Turn) -> Turn {
                 .collect(),
             raw: None,
         },
+        Turn::Tool { .. } if !skills_of(turn).is_empty() => turn.clone(),
         Turn::Tool {
             id,
             name,
@@ -234,7 +237,7 @@ fn index_lines(found: &[(usize, usize, String)], chunk: usize) -> Vec<String> {
     lines
 }
 
-fn digest(turns: &[Turn], room: u64, current: bool) -> String {
+fn digest(turns: &[Turn], room: u64, skills: u64, current: bool) -> String {
     let found = topics(turns);
     let mut chunk = 1;
     let mut lines = index_lines(&found, chunk);
@@ -246,6 +249,7 @@ fn digest(turns: &[Turn], room: u64, current: bool) -> String {
         lines.remove(0);
     }
     let mut out = format!("{SUMMARY_HEAD}\n{}", lines.join("\n"));
+    out.push_str(&kept_skills(turns, skills));
     if let Some(ix) = turns
         .iter()
         .rposition(|t| matches!(t, Turn::User(_)))
@@ -262,19 +266,135 @@ fn digest(turns: &[Turn], room: u64, current: bool) -> String {
 }
 
 pub fn fit_rules(system: &str, window: u64) -> Option<String> {
+    let at = system
+        .find(&format!("\n\n{}", crate::tools::SKILLS_HEAD))
+        .unwrap_or(system.len());
+    let (words, skills) = system.split_at(at);
     let room = window * RULES_PERCENT / 100;
-    if tokens_of(system) <= room {
+    if tokens_of(words) <= room {
         return None;
     }
     let mut used = 0;
-    let kept: String = system
+    let kept: String = words
         .chars()
         .take_while(|c| {
             used += if c.is_ascii() { 1 } else { 4 };
             used <= room * 4
         })
         .collect();
-    Some(format!("{kept}\n{RULES_CUT}"))
+    Some(format!("{kept}\n{RULES_CUT}{skills}"))
+}
+
+pub type HeldSkill = Value;
+
+fn same_skill(a: &Value, b: &Value) -> bool {
+    a["id"] == b["id"] && a["file"] == b["file"]
+}
+
+fn skills_of(turn: &Turn) -> Vec<Value> {
+    let whole = |v: &Value| {
+        v["id"].is_string()
+            && (v["body"].is_string() || v["file"].is_string())
+            && v["read"].is_null()
+    };
+    let found = match turn {
+        Turn::Tool {
+            name,
+            output,
+            is_error: false,
+            ..
+        } if matches!(
+            name.as_str(),
+            "list_ai_skills" | "list_ai_rules" | crate::toolbox::USE_TOOL
+        ) && (output.contains("\"body\"") || output.contains("\"file\"")) =>
+        {
+            serde_json::from_str(output).unwrap_or_default()
+        }
+        Turn::User(text) if text.starts_with(SUMMARY_HEAD) => text
+            .split_once(SKILLS_KEPT)
+            .and_then(|(_, rest)| rest.trim_start().lines().next())
+            .and_then(|line| serde_json::from_str(line).ok())
+            .unwrap_or_default(),
+        _ => Value::Null,
+    };
+    match found {
+        Value::Array(all) => all.into_iter().filter(whole).collect(),
+        one if whole(&one) => vec![one],
+        _ => Vec::new(),
+    }
+}
+
+pub fn skills_in(turns: &[Turn]) -> Vec<HeldSkill> {
+    let mut held: Vec<Value> = Vec::new();
+    for skill in turns.iter().flat_map(skills_of) {
+        held.retain(|have| !same_skill(have, &skill));
+        held.push(skill);
+    }
+    held
+}
+
+pub fn skills_once(held: &[HeldSkill], name: &str, output: String) -> String {
+    let turn = Turn::Tool {
+        id: String::new(),
+        name: name.to_owned(),
+        output,
+        is_error: false,
+    };
+    let known = |skill: &Value| {
+        held.iter().any(|have| {
+            same_skill(have, skill)
+                && have["body"] == skill["body"]
+                && have["text"] == skill["text"]
+        })
+    };
+    let again = skills_of(&turn).iter().any(known);
+    let Turn::Tool { output, .. } = turn else {
+        return String::new();
+    };
+    if !again {
+        return output;
+    }
+    let told = |skill: Value| match known(&skill) {
+        true => serde_json::json!({
+            "id": skill["id"],
+            "name": skill["name"],
+            "file": skill["file"],
+            "read": "この会話で前に読んだ中身と同じです。それに従ってください",
+        }),
+        false => skill,
+    };
+    match serde_json::from_str(&output) {
+        Ok(Value::Array(all)) => Value::Array(all.into_iter().map(told).collect()).to_string(),
+        Ok(one) => told(one).to_string(),
+        Err(_) => output,
+    }
+}
+
+fn kept_skills(turns: &[Turn], room: u64) -> String {
+    let mut used = 0;
+    let (mut kept, mut left) = (Vec::new(), Vec::new());
+    for skill in skills_in(turns).into_iter().rev() {
+        let size = tokens_of(&skill.to_string());
+        if used + size <= room {
+            used += size;
+            kept.push(skill);
+        } else {
+            let name = skill["name"].as_str().or(skill["id"].as_str());
+            left.push(name.unwrap_or_default().to_owned());
+        }
+    }
+    kept.reverse();
+    let mut out = String::new();
+    if !kept.is_empty() {
+        out.push_str(&format!("\n\n{SKILLS_KEPT}\n{}", Value::Array(kept)));
+    }
+    if !left.is_empty() {
+        out.push_str(&format!(
+            "\n\n読んだスキル「{}」は、要るときに list_ai_skills で読み直してください。",
+            left.join("」「")
+        ));
+    }
+    out
 }
 
 fn join_users(turns: Vec<Turn>) -> Vec<Turn> {
@@ -326,8 +446,10 @@ pub fn fit(turns: &[Turn], room: u64) -> Option<Vec<Turn>> {
     }
     let tail = total - cum[keep];
     let summary_room = (room / 10).max(1);
+    let skills_room = room / 4;
     let fits = |from: usize| {
-        let summary = if from > 0 { summary_room } else { 0 };
+        let skills = || tokens_of(&kept_skills(&turns[..from], skills_room));
+        let summary = if from > 0 { summary_room + skills() } else { 0 };
         elided_cum[keep] - elided_cum[from] + tail + summary <= room
     };
     let from = std::iter::once(0)
@@ -337,7 +459,12 @@ pub fn fit(turns: &[Turn], room: u64) -> Option<Vec<Turn>> {
     let mut out: Vec<Turn> = Vec::new();
     if from > 0 {
         let current = !turns[from..].iter().any(|t| matches!(t, Turn::User(_)));
-        out.push(Turn::User(digest(&turns[..from], summary_room, current)));
+        out.push(Turn::User(digest(
+            &turns[..from],
+            summary_room,
+            skills_room,
+            current,
+        )));
     }
     out.extend(elided[from..].iter().cloned());
     out.extend(turns[keep..].iter().cloned());
@@ -355,9 +482,34 @@ pub fn squeeze_point(turns: &[Turn]) -> usize {
         .unwrap_or(0)
 }
 
+pub fn workspace_skills_told(turns: &[Turn]) -> Option<&str> {
+    turns.iter().rev().find_map(|turn| {
+        let Turn::User(text) = turn else { return None };
+        let told = &text[text.rfind(crate::tools::WORKSPACE_SKILLS_HEAD)?..];
+        Some(told.split("\n\n").next().unwrap_or(told))
+    })
+}
+
 pub fn fit_from(turns: &[Turn], room: u64, squeezed: usize) -> Option<Vec<Turn>> {
+    let mut sent = shortened(turns, room, squeezed)?;
+    let told = workspace_skills_told(turns);
+    if let Some(told) = told.filter(|told| workspace_skills_told(&sent) != Some(told)) {
+        let first = sent.iter_mut().find_map(|turn| match turn {
+            Turn::User(text) => Some(text),
+            _ => None,
+        });
+        match first {
+            Some(text) => text.push_str(&format!("\n\n{told}")),
+            None => sent.insert(0, Turn::User(told.to_owned())),
+        }
+    }
+    Some(sent)
+}
+
+fn shortened(turns: &[Turn], room: u64, squeezed: usize) -> Option<Vec<Turn>> {
     let squeezed = squeezed.min(turns.len());
-    let head = (squeezed > 0).then(|| digest(&turns[..squeezed], (room / 10).max(1), false));
+    let head =
+        (squeezed > 0).then(|| digest(&turns[..squeezed], (room / 10).max(1), room / 4, false));
     let mut tail = Cow::Borrowed(&turns[squeezed..]);
     terminal::shorten(&mut tail);
     if squeezed == 0 && matches!(tail, Cow::Borrowed(_)) {
@@ -947,15 +1099,76 @@ mod tests {
     #[test]
     fn many_old_topics_are_put_together_in_the_index() {
         let turns = talk(200);
-        let index = digest(&turns, 300, false);
+        let index = digest(&turns, 300, 0, false);
         assert!(
             tokens_of(&index) <= 300 + tokens_of(SUMMARY_HEAD),
             "{index}"
         );
         assert!(index.contains("ほか"));
         assert!(index.ends_with("n796–n799 q7xk2mvp 199"));
-        let current = digest(&turns[..797], 2_000, true);
+        let current = digest(&turns[..797], 2_000, 0, true);
         assert!(current.contains("今の依頼（n796）:\nq7xk2mvp 199"));
+    }
+
+    fn read_skill(id: &str, body: &str) -> [Turn; 2] {
+        let output = json!([{"id": id, "name": format!("n{id}"), "body": body}]).to_string();
+        [
+            Turn::User("吾輩は猫である".into()),
+            Turn::Tool {
+                id: "t1".into(),
+                name: "list_ai_skills".into(),
+                output,
+                is_error: false,
+            },
+        ]
+    }
+
+    #[test]
+    fn a_skill_is_given_once_and_again_only_when_it_changed() {
+        let held = skills_in(&read_skill("q7xk2m", "名前はまだ無い"));
+        let output = |body: &str| json!([{"id": "q7xk2m", "name": "h3", "body": body}]).to_string();
+        let again = skills_once(&held, "list_ai_skills", output("名前はまだ無い"));
+        assert!(!again.contains("名前はまだ無い"), "{again}");
+        assert!(again.contains("前に読んだ中身と同じ"), "{again}");
+        let changed = output("どこで生れたか");
+        assert_eq!(
+            skills_once(&held, "list_ai_skills", changed.clone()),
+            changed
+        );
+    }
+
+    #[test]
+    fn a_skill_that_was_read_stays_when_the_talk_is_shortened() {
+        let body = "名前はまだ無い。".repeat(200);
+        let mut turns = read_skill("q7xk2m", &body).to_vec();
+        turns.extend(talk(200));
+        for sent in [
+            fit(&turns, turns_tokens(&turns) / 2).unwrap(),
+            fit_from(&turns, 100_000, turns.len() - 4).unwrap(),
+        ] {
+            let kept = skills_in(&sent);
+            assert_eq!(kept.len(), 1);
+            assert_eq!(kept[0]["body"], body);
+        }
+        let small = fit_from(&turns, 4_000, turns.len() - 4).unwrap();
+        assert!(skills_in(&small).is_empty());
+        let Turn::User(head) = &small[0] else {
+            panic!("{small:?}")
+        };
+        assert!(head.contains("読んだスキル「nq7xk2m」"), "{head}");
+    }
+
+    #[test]
+    fn the_skills_of_the_workspace_stay_when_the_talk_is_shortened() {
+        let told = format!("{}\n- q7xk2m", crate::tools::WORKSPACE_SKILLS_HEAD);
+        let mut turns = vec![Turn::User(format!("吾輩は猫である\n\n{told}"))];
+        turns.extend(talk(200));
+        for sent in [
+            fit_from(&turns, turns_tokens(&turns) / 2, 0).unwrap(),
+            fit_from(&turns, 100_000, turns.len() - 4).unwrap(),
+        ] {
+            assert_eq!(workspace_skills_told(&sent), Some(told.as_str()));
+        }
     }
 
     #[test]
@@ -965,6 +1178,9 @@ mod tests {
         let cut = fit_rules(&rules, 100_000).unwrap();
         assert!(tokens_of(&cut) <= 15_000 + tokens_of(RULES_CUT) + 1);
         assert!(cut.ends_with(RULES_CUT));
+        let skills = format!("\n\n{}\n- q7xk2m", crate::tools::SKILLS_HEAD);
+        let cut = fit_rules(&format!("{rules}{skills}"), 100_000).unwrap();
+        assert!(cut.ends_with(&format!("{RULES_CUT}{skills}")));
         let read: Value = serde_json::from_str(
             &read_pool(&[], &rules, &json!({"rules": true, "offset": 8})).unwrap(),
         )

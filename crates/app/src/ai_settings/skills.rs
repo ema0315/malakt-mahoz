@@ -3,10 +3,12 @@ use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::input::{Input, Textarea};
 use gpui_kit::component::menu::PopupMenuItem;
+use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use malakt_core::skills::{AiSkill, Apply, Preset, SkillPatch};
+use malakt_core::folders::{is_folder, FolderSkill};
+use malakt_core::skills::{AiSkill, Preset, SkillPatch};
 use malakt_core::{Store, Workspace};
 
 use super::{
@@ -52,6 +54,7 @@ impl AiSettings {
             self.skill_open = None;
         }
         self.skills_error = None;
+        crate::skill_folders::refresh(cx);
         cx.notify();
     }
 
@@ -140,7 +143,10 @@ impl AiSettings {
             cx.notify();
             return;
         }
-        if let Some(skill) = self.skill(id, cx) {
+        if is_folder(id) {
+            self.skill_open = Some(id.to_owned());
+            cx.notify();
+        } else if let Some(skill) = self.skill(id, cx) {
             self.open_skill_now(&skill, window, cx);
         }
     }
@@ -263,14 +269,18 @@ impl AiSettings {
         let theme = cx.theme().clone();
         let store = &crate::db::shared(cx).read(cx).store;
         let scope = self.skills_scope.clone();
-        let loaded = store
-            .workspaces()
-            .and_then(|all| Ok((all, store.ai_skills(scope.as_deref())?)));
+        let loaded = store.workspaces().and_then(|all| {
+            let folders = match &scope {
+                None => store.folder_skills()?,
+                Some(_) => Vec::new(),
+            };
+            Ok((all, store.ai_skills(scope.as_deref())?, folders))
+        });
         let lost = match &scope {
             None => store.missing_default_ai_skills().unwrap_or_default(),
             Some(_) => Vec::new(),
         };
-        let (workspaces, skills) = match loaded {
+        let (workspaces, skills, folders) = match loaded {
             Ok(loaded) => loaded,
             Err(error) => {
                 return div()
@@ -357,16 +367,25 @@ impl AiSettings {
         for (ix, skill) in skills.iter().enumerate() {
             list = list.child(self.skill_row(ix, skill, cx));
         }
+        for (ix, one) in folders.iter().enumerate() {
+            list = list.child(self.folder_skill_row(ix, skills.len() + ix > 0, one, cx));
+        }
         for (ix, preset) in lost.iter().enumerate() {
-            list = list.child(self.lost_skill_row(ix, skills.len() + ix > 0, preset, cx));
+            list = list.child(self.lost_skill_row(
+                ix,
+                skills.len() + folders.len() + ix > 0,
+                preset,
+                cx,
+            ));
         }
         col()
             .w_full()
             .gap_2()
             .child(top)
-            .when(!skills.is_empty() || !lost.is_empty(), |d| {
-                d.child(list.test_support())
-            })
+            .when(
+                !(skills.is_empty() && folders.is_empty() && lost.is_empty()),
+                |d| d.child(list.test_support()),
+            )
             .when_some(self.skills_error.clone(), |d, error| {
                 d.child(
                     div()
@@ -421,6 +440,100 @@ impl AiSettings {
             .into_any_element()
     }
 
+    fn switch(&self, id: impl Into<ElementId>, skill: &AiSkill, cx: &mut Context<Self>) -> Switch {
+        let key = skill.id.clone();
+        Switch::new(id)
+            .small()
+            .relative()
+            .top(px(4.))
+            .checked(skill.enabled)
+            .on_click(cx.listener(move |this, on: &bool, _, cx| {
+                let patch = SkillPatch {
+                    enabled: Some(*on),
+                    ..SkillPatch::default()
+                };
+                this.set_skill(&key, patch, cx);
+            }))
+    }
+
+    fn folder_skill_row(
+        &self,
+        ix: usize,
+        lined: bool,
+        one: &FolderSkill,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.theme().clone();
+        let skill = &one.skill;
+        let id = skill.id.clone();
+        let open = self.skill_open.as_deref() == Some(id.as_str());
+        let head = row()
+            .id(("ai-folder-skill", ix))
+            .flex_1()
+            .min_w_0()
+            .gap_2()
+            .py_1()
+            .cursor_pointer()
+            .child(fold_mark(
+                ("ai-folder-skill-fold", ix),
+                open,
+                theme.muted_foreground,
+            ))
+            .child(
+                div().flex_none().child(
+                    app_icon("folder")
+                        .small()
+                        .text_color(theme.muted_foreground),
+                ),
+            )
+            .child(name_label(
+                skill.name.clone(),
+                skill.enabled,
+                theme.muted_foreground,
+            ))
+            .on_click(cx.listener(move |this, _, window, cx| this.toggle_skill(&id, window, cx)))
+            .test_support();
+        let line = row()
+            .gap_1()
+            .px_3()
+            .min_h(px(36.))
+            .lit(theme.muted, cx)
+            .child(head)
+            .child(self.switch(("ai-folder-skill-on", ix), skill, cx))
+            .child(div().flex_none().size_5());
+        let words = || div().w_full().text_sm();
+        col()
+            .when(lined, |d| d.border_t_1().border_color(theme.border))
+            .when(open, |d| d.bg(theme.accent.opacity(0.4)))
+            .child(line)
+            .when(open, |d| {
+                d.child(
+                    col()
+                        .id("ai-folder-skill-body")
+                        .px_3()
+                        .pb_3()
+                        .gap_2()
+                        .max_h(px(300.))
+                        .overflow_y_scroll()
+                        .child(
+                            div()
+                                .w_full()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child(one.shown.clone()),
+                        )
+                        .when(!skill.description.is_empty(), |d| {
+                            d.child(words().child(skill.description.clone()))
+                        })
+                        .when(!skill.body.is_empty(), |d| {
+                            d.child(words().child(skill.body.clone()))
+                        })
+                        .test_support(),
+                )
+            })
+            .into_any_element()
+    }
+
     fn skill_row(&self, ix: usize, skill: &AiSkill, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let open = self.skill_open.as_deref() == Some(skill.id.as_str());
@@ -456,47 +569,7 @@ impl AiSettings {
                 }
             }))
             .test_support();
-        let settings = cx.entity().downgrade();
-        let current = skill.apply;
-        let enabled = skill.enabled;
-        let apply = button(("ai-skill-apply", ix))
-            .ghost()
-            .xsmall()
-            .label(if enabled {
-                current.label()
-            } else {
-                "停止中"
-            })
-            .when(!enabled, |b| b.text_color(theme.muted_foreground))
-            .dropdown_caret(true)
-            .tooltip("使う場面")
-            .pop_menu({
-                let id = id.clone();
-                move |mut menu, _, _| {
-                    for choice in Apply::ALL {
-                        let settings = settings.clone();
-                        let id = id.clone();
-                        let checked = enabled && choice == current;
-                        menu = menu.item(
-                            PopupMenuItem::new(choice.label())
-                                .checked(checked)
-                                .on_click(move |_, _, cx| {
-                                    let _ = settings.update(cx, |this, cx| {
-                                        this.set_skill(
-                                            &id,
-                                            SkillPatch {
-                                                apply: Some(choice),
-                                                ..SkillPatch::default()
-                                            },
-                                            cx,
-                                        )
-                                    });
-                                }),
-                        );
-                    }
-                    menu
-                }
-            });
+        let on = self.switch(("ai-skill-on", ix), skill, cx);
         let delete =
             delete_button(("ai-skill-delete", ix), open, group.clone()).on_click(cx.listener({
                 let id = id.clone();
@@ -509,7 +582,7 @@ impl AiSettings {
             .min_h(px(36.))
             .lit(theme.muted, cx)
             .child(head)
-            .child(apply)
+            .child(on)
             .child(feel::gloss(delete));
         col()
             .when(ix > 0, |d| d.border_t_1().border_color(theme.border))

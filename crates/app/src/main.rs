@@ -99,6 +99,7 @@ fn main() {
                 terms.register_mcp = true;
                 terms.cursor_home = dirs::home_dir();
             });
+            malakt_mahoz::skill_folders::connect(malakt_ai::tools::skill_home(), cx);
             malakt_mahoz::ai::shared(cx).update(cx, |ai, cx| ai.read_github(cx));
             malakt_mahoz::reminders::connect_system(cx);
             malakt_mahoz::caldav::connect_system(cx);

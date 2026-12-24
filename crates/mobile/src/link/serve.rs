@@ -199,6 +199,7 @@ impl Worker {
                 self.client.insert(opened)
             }
         };
+        client.read_skill_folders();
         let mut said: Value = serde_json::from_str(&as_desktop(|| client.call(&ask.to_string())))
             .map_err(|e| e.to_string())?;
         if let Some(error) = said["error"]

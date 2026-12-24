@@ -239,12 +239,14 @@ private fun Lost(m: Mobile, row: JSONObject, first: Boolean) = Row(
 private fun AutoRow(m: Mobile, kind: String, row: JSONObject, workspace: String, first: Boolean, open: Boolean, fresh: Boolean, turn: () -> Unit) {
     val id = row.text("id")
     val on = row.optBoolean("enabled")
+    val fixed = row.optBoolean("fixed")
     val blur = LocalFocusManager.current
     Folding("$kind:$id", first, open, turn, {
-        if (open) Typed(row.text("name"), Modifier.weight(1f).pull(u(8)).padding(end = s(1)), tip = row.text("tip"), tag = "$kind-name", small = false, start = fresh, all = true, must = true) {
+        if (open && !fixed) Typed(row.text("name"), Modifier.weight(1f).pull(u(8)).padding(end = s(1)), tip = row.text("tip"), tag = "$kind-name", small = false, start = fresh, all = true, must = true) {
             m.act("put", "kind" to kind, "id" to id, "key" to "name", "value" to it)
         }
         else Wrap(Modifier.weight(1f), gapY = 0.dp) {
+            if (fixed) Icon("folder", size = rem(.875f), tint = C.mutedText)
             Txt(row.text("name"), color = if (on) ink() else C.mutedText, lines = 1)
             if (row.text("note").isNotEmpty()) Quiet(row.text("note"), lines = 1)
         }
@@ -261,7 +263,7 @@ private fun AutoRow(m: Mobile, kind: String, row: JSONObject, workspace: String,
                 m.runRoutine(row.text("bot"), id, workspace)
             }
         }
-        if (open) Btn(icon = "trash", fill = Fill.Ghost, size = Big.XS, tip = "削除", tag = "$kind-delete:$id") { m.drop(kind, id, row.text("name")) }
+        if (open && !fixed) Btn(icon = "trash", fill = Fill.Ghost, size = Big.XS, tip = "削除", tag = "$kind-delete:$id") { m.drop(kind, id, row.text("name")) }
         else Spacer(Modifier.size(rem(1.25f)))
     }, if (kind == "rule") 0.dp else s(1)) {
         Stack(Modifier.fillMaxWidth()) {
@@ -292,6 +294,7 @@ private fun AutoControl(m: Mobile, row: JSONObject, tag: String, tall: Boolean) 
                 ) {}
             }
         }
+        "words" -> if (row.optBoolean("quiet")) Quiet(row.text("value")) else Txt(row.text("value"))
         "text" -> Typed(row.text("value"), hint = row.text("hint"), tip = row.text("name"), tag = tag) { m.put(row, it) }
         "area" -> if (tall) Typed(row.text("value"), Modifier.fillMaxWidth().height(u(120)), row.text("hint"), row.text("name"), tag, 2, false) { m.put(row, it) }
         else Typed(row.text("value"), hint = row.text("hint"), tip = row.text("name"), tag = tag, lines = 3) { m.put(row, it) }

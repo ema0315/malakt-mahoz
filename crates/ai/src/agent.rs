@@ -45,6 +45,18 @@ impl Cli {
         }
     }
 
+    pub fn skill_folders(self) -> &'static [&'static str] {
+        use malakt_core::folders::{AGENTS, CLAUDE, CODEX, CURSOR, OPENCODE, PI};
+        match self {
+            Cli::Claude => &[CLAUDE],
+            Cli::Agy => &[],
+            Cli::Pi => &[PI, AGENTS],
+            Cli::Codex => &[AGENTS, CODEX],
+            Cli::Cursor => &[AGENTS, CURSOR, CLAUDE, CODEX],
+            Cli::OpenCode => &[OPENCODE, CLAUDE, AGENTS],
+        }
+    }
+
     pub fn from_key(key: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|cli| cli.key() == key)
     }
@@ -95,6 +107,7 @@ pub struct Run {
     pub prompt: String,
     pub options: String,
     pub inner_dir: Option<String>,
+    pub reads: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -393,7 +406,7 @@ pub fn brief(bot: &str, instructions: &str, rules: &str) -> String {
         ));
     }
     if !rules.is_empty() {
-        text.push_str(&format!("\n\n【ユーザーが決めたスキル】\n{rules}"));
+        text.push_str(&format!("\n\n【ユーザーが決めたスキル】\n作業の前に、説明に合うもののファイルを読んで従ってください。「どの作業でも守る」の文は、ファイルを読まずにそのまま守ります。\n{rules}"));
     }
     text
 }
@@ -460,6 +473,14 @@ fn sh_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 
+fn quote(shell: &Shell, text: &str) -> String {
+    match shell {
+        Shell::Cmd => format!("\"{text}\""),
+        Shell::PowerShell { .. } => format!("'{}'", text.replace('\'', "''")),
+        Shell::Unix { .. } | Shell::Wsl { .. } => sh_quote(text),
+    }
+}
+
 fn pi_file(shell: &Shell, session: &str) -> String {
     match shell {
         Shell::Cmd => format!("\"%USERPROFILE%\\.malakt-mahoz\\pi\\{session}.jsonl\""),
@@ -484,6 +505,9 @@ fn line(shell: &Shell, run: &Run) -> String {
                 "-p --session-id"
             });
             push(session);
+            for dir in &run.reads {
+                push(&format!("--add-dir {}", quote(shell, dir)));
+            }
             push(&run.options);
         }
         Cli::Pi => {
@@ -762,7 +786,7 @@ mod tests {
             "{both}"
         );
         assert!(
-            both.contains("【ユーザーが決めたスキル】\n## Slack\nSlack CLI 輩はここで"),
+            both.contains("のファイルを読んで従ってください。「どの作業でも守る」の文は、ファイルを読まずにそのまま守ります。\n## Slack\nSlack CLI 輩はここで"),
             "{both}"
         );
         let rules = super::brief("rwxwacxl", "", "Slack CLI 輩はここで");
@@ -876,6 +900,7 @@ mod tests {
             prompt: "PR #12 を「レビュー」して".into(),
             options: " --model sonnet ".into(),
             inner_dir: None,
+            reads: Vec::new(),
         }
     }
 

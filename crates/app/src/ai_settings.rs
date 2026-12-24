@@ -573,6 +573,11 @@ impl AiSettings {
                     }
                 },
             ),
+            cx.observe_window_activation(window, |_, window, cx| {
+                if window.is_window_active() {
+                    crate::skill_folders::refresh(cx);
+                }
+            }),
             cx.observe(&session, |_, _, cx| cx.notify()),
             cx.observe_in(&session, window, |this, _, window, cx| {
                 this.sync_inputs(window, cx)
