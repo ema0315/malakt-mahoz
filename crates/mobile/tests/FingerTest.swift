@@ -181,6 +181,8 @@ final class FingerTest: XCTestCase {
         wait("dock after the keyboard") { dock.exists && dock.isHittable }
         touch("message")
         aboveKeyboard("message")
+        thing("message").typeText("吾輩は猫である。")
+        wait("words after the second press") { (thing("message").value as? String)?.contains("吾輩は猫である。") == true }
         down()
         wait("keyboard put away again") { !keyboard.exists && dock.isHittable }
 

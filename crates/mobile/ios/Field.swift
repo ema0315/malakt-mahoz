@@ -217,6 +217,7 @@ final class InputKeeper: NSObject, UITextFieldDelegate, UITextViewDelegate {
     var leave: (() -> Void)?
     var done: (() -> Void)?
     static var atOnce = false
+    static var turning = false
     private var begun = false
     private var quiet = false
 
@@ -243,7 +244,7 @@ final class InputKeeper: NSObject, UITextFieldDelegate, UITextViewDelegate {
     }
 
     private func finish() {
-        guard begun else { return }
+        guard begun, !InputKeeper.turning else { return }
         begun = false
         let lit = lit
         let leave = leave
@@ -336,11 +337,17 @@ final class Presses: NSObject, UIGestureRecognizerDelegate {
     @objc private func hidden() { Presses.away = true }
 
     @MainActor static func open(_ view: UIView) {
-        if view.isFirstResponder {
-            guard away else { return }
+        if !view.isFirstResponder { view.becomeFirstResponder() }
+        guard away else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak view] in
+            guard let view, away, !InputKeeper.turning, view.isFirstResponder else { return }
+            InputKeeper.turning = true
             view.resignFirstResponder()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak view] in
+                view?.becomeFirstResponder()
+                InputKeeper.turning = false
+            }
         }
-        view.becomeFirstResponder()
     }
 
     @MainActor @objc private func pressed(_ press: UITapGestureRecognizer) {
