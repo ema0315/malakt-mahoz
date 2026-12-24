@@ -1425,6 +1425,39 @@ fn a_view_only_phone_reads_but_the_pc_refuses_its_changes(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
+fn reports_read_on_a_synced_phone_are_read_on_the_pc_unless_it_only_views(cx: &mut TestAppContext) {
+    let _one = alone();
+    let _dir = start_on_disk(cx);
+    with(cx, |remote, cx| remote.set_edit(false, cx));
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store
+                .add_bot_check_in_notice("吾輩は", "", "q7xk2mvp", "m2vx8rjd")
+                .unwrap();
+            cx.notify();
+        })
+    });
+    let phone = Synced::joined(cx);
+    let id = phones(cx)[0].id.clone();
+    let unread = |cx: &mut TestAppContext| {
+        cx.update(|cx| db::shared(cx).read(cx).store.unread_notice_count().unwrap())
+    };
+    let read = json!({"op": "act", "act": "read_reports"});
+    let notices = json!({"op": "screen", "view": "notices"});
+    assert_eq!(phone.ask(cx, notices.clone()).unwrap()["reports"], true);
+    assert_eq!(phone.ask(cx, read.clone()), Ok(json!({})));
+    assert_eq!(unread(cx), 1);
+
+    with(cx, |remote, cx| remote.can_edit(&id, true, cx));
+    phone.wait(cx, "編集に変わる", |info| info["can"] == true);
+    phone.ask(cx, read.clone()).unwrap();
+    assert_eq!(unread(cx), 0);
+    assert_eq!(phone.ask(cx, notices).unwrap()["reports"], false);
+    phone.cut(cx);
+    assert_eq!(phone.ask(cx, read), Ok(json!({})));
+}
+
+#[gpui_kit::test]
 fn a_phone_without_its_lock_sees_neither_the_pc_nor_the_copy(cx: &mut TestAppContext) {
     let _one = alone();
     let _dir = start_on_disk(cx);

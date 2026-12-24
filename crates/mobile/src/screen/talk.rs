@@ -279,9 +279,11 @@ pub fn notices(ctx: &Ctx<'_>) -> Result<Value> {
             super::list::tab_key(view::tab_of(&task, ctx.me()))
         })
     };
-    let rows: Vec<Value> = ctx
-        .s
-        .notices(NOTICES)?
+    let notices = ctx.s.notices(NOTICES)?;
+    let reports = notices
+        .iter()
+        .any(|n| n.is_unread() && n.kind == NoticeKind::BotCheckIn);
+    let rows: Vec<Value> = notices
         .iter()
         .map(|n| {
             let done = n
@@ -297,7 +299,8 @@ pub fn notices(ctx: &Ctx<'_>) -> Result<Value> {
         })
         .collect();
     Ok(json!({
-        "rows":rows,"unread":ctx.s.unread_notice_count()?,"empty":"通知はまだありません。"
+        "rows":rows,"unread":ctx.s.unread_notice_count()?,"reports":reports,
+        "empty":"通知はまだありません。"
     }))
 }
 

@@ -1350,7 +1350,7 @@ impl MainView {
             "customize" => self.open_appearance(window, cx),
             "lock" => self.open_lock_settings(window, cx),
             "notices" => {
-                self.modal = Modal::Notices;
+                self.open_notices(cx);
                 self.focus.focus(window, cx);
             }
             "keys" => self.open_keys(window, cx),

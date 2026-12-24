@@ -797,6 +797,40 @@ fn a_sweep_tells_once_about_the_task_whose_time_has_come() {
 }
 
 #[test]
+fn reading_the_reports_leaves_a_due_notice_unread() {
+    let mut s = store();
+    let draft = TaskDraft {
+        due: Some(malakt_core::view::now()),
+        ..TaskDraft::titled("q7xk2m")
+    };
+    s.create_task(None, &draft).unwrap();
+    act(&mut s, json!({"act":"sweep"}));
+    s.add_bot_check_in_notice("t4hz9w", "", "w9tz4bnc", "h5pk7qse")
+        .unwrap();
+    let shown = see(&mut s, json!({"view":"notices"}));
+    assert_eq!(shown["reports"], true);
+    assert_eq!(shown["unread"], 2);
+    act(&mut s, json!({"act":"read_reports"}));
+    let shown = see(&mut s, json!({"view":"notices"}));
+    assert_eq!(shown["reports"], false);
+    assert_eq!(shown["unread"], 1);
+    let rows = shown["rows"].as_array().unwrap();
+    let unread: Vec<&Value> = rows.iter().filter(|n| n["unread"] == true).collect();
+    assert_eq!(unread.len(), 1);
+    assert!(unread[0]["text"].as_str().unwrap().contains("q7xk2m"));
+}
+
+#[test]
+fn both_phones_read_the_reports_when_the_notices_open() {
+    let android = include_str!("../../android/src/main/kotlin/app/malakt/mobile/Pickers.kt");
+    let ios = include_str!("../../ios/Pickers.swift");
+    assert!(android.contains(
+        r#"LaunchedEffect(Unit) { if (notices.optBoolean("reports")) m.act("read_reports") }"#
+    ));
+    assert!(ios.contains(r#".onAppear { if shown.flag("reports") { m.act("read_reports") } }"#));
+}
+
+#[test]
 fn a_comment_on_the_drawn_words_is_a_thread_on_that_part_of_the_description() {
     let mut s = store();
     let draft = TaskDraft {

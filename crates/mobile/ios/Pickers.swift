@@ -962,6 +962,7 @@ private struct Notices: View {
             }
             if shown.int("unread") > 0 { Foot { Btn("すべて既読にする", size: .s) { m.act("read_notices") } }.padding(.horizontal, s(4)) }
         }
+        .onAppear { if shown.flag("reports") { m.act("read_reports") } }
     }
 
     private func line(_ notice: Record) -> some View {

@@ -266,6 +266,7 @@ pub enum Act {
         id: Id,
     },
     ReadNotices,
+    ReadReports,
     CheckNotice {
         id: Id,
     },
@@ -768,6 +769,10 @@ impl Act {
             }
             Act::ReadNotices => {
                 s.mark_all_notices_read()?;
+                done()
+            }
+            Act::ReadReports => {
+                s.mark_bot_notices_read()?;
                 done()
             }
             Act::CheckNotice { id } => check_notice(s, &id),

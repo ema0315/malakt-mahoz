@@ -2160,8 +2160,7 @@ impl MainView {
                         cx,
                     ))
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.modal = Modal::Notices;
-                        cx.notify();
+                        this.open_notices(cx);
                     }))
                     .test_support(),
                 ),
@@ -2369,8 +2368,7 @@ impl MainView {
                     cx,
                 ))
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.modal = Modal::Notices;
-                    cx.notify();
+                    this.open_notices(cx);
                 }))
                 .test_support()
             })
@@ -2963,8 +2961,7 @@ impl MainView {
                                 .small()
                                 .tooltip("通知")
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.modal = Modal::Notices;
-                                    cx.notify();
+                                    this.open_notices(cx);
                                 })),
                         ))
                         .children(count_bubble(

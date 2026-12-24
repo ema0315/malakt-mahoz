@@ -692,6 +692,9 @@ fn pass(path: &Path, far: Far, mut ask: Value, input: &str) -> Result<Value> {
     let carried = carry(&ask);
     let far = follow(path, far)?;
     let live = live(&far).filter(|live| live.link().open());
+    if ask["act"] == "read_reports" && (live.is_none() || !far.edit) {
+        return Ok(json!({}));
+    }
     let Some(live) = live else {
         ensure!(kind == Kind::Read, AWAY);
         ensure!(carried.is_none(), NOT_COPIED);

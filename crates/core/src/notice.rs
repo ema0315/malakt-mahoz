@@ -330,6 +330,13 @@ impl Store {
         )?)
     }
 
+    pub fn mark_bot_notices_read(&mut self) -> Result<usize> {
+        Ok(self.conn.execute(
+            "UPDATE notices SET read_at = ?1 WHERE kind = 'bot_check_in' AND read_at IS NULL",
+            params![now_ms()],
+        )?)
+    }
+
     pub fn mark_all_notices_read(&mut self) -> Result<usize> {
         Ok(self.conn.execute(
             "UPDATE notices SET read_at = ?1 WHERE read_at IS NULL",
@@ -923,6 +930,28 @@ mod tests {
         assert!(unread.contains(&(Some(b.id.clone()), None)));
         assert!(unread.contains(&(None, Some("w9tz4bnc".into()))));
         assert!(unread.contains(&(None, Some(String::new()))));
+    }
+
+    #[test]
+    fn reading_the_bot_notices_leaves_the_other_kinds_unread() {
+        let (mut s, me, _) = setup();
+        let a = task(&mut s, "吾輩は", Some("2026-12-24"), &[&me]);
+        s.sweep_due_alerts(at("2026-12-24 10:00")).unwrap();
+        s.add_bot_check_in_notice("名前は", "まだ", "q7xk2mvp", "m2vx8rjd")
+            .unwrap();
+        s.add_bot_comment_notice("無い", "", "w9tz4bnc", "h5pk7qse", &a.id)
+            .unwrap();
+        assert_eq!(s.unread_notice_count().unwrap(), 3);
+        assert_eq!(s.mark_bot_notices_read().unwrap(), 2);
+        assert_eq!(s.mark_bot_notices_read().unwrap(), 0);
+        let unread: Vec<NoticeKind> = s
+            .notices(10)
+            .unwrap()
+            .into_iter()
+            .filter(Notice::is_unread)
+            .map(|n| n.kind)
+            .collect();
+        assert_eq!(unread, [NoticeKind::Due]);
     }
 
     #[test]
