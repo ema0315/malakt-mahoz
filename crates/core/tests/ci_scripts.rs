@@ -149,6 +149,90 @@ fn a_manual_run_releases_the_unpublished_version() {
     );
 }
 
+struct Phone {
+    repo: tempfile::TempDir,
+    bin: tempfile::TempDir,
+}
+
+impl Phone {
+    fn tested_at_the_first_commit() -> Self {
+        let phone = Self {
+            repo: tempfile::tempdir().unwrap(),
+            bin: tempfile::tempdir().unwrap(),
+        };
+        phone.git(&["init", "-q", "-b", "main"]);
+        phone.commit("crates/mobile/q7xk2mvp");
+        let last = phone.git(&["rev-parse", "HEAD"]);
+        fake_command(phone.bin.path(), "gh", &format!("echo {last}"));
+        phone
+    }
+
+    fn git(&self, args: &[&str]) -> String {
+        let out = clean("git")
+            .current_dir(self.repo.path())
+            .args(["-c", "user.name=t", "-c", "user.email=t@q7xk2mvp.example"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(["-c", "core.hooksPath=/dev/null"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    }
+
+    fn commit(&self, path: &str) {
+        let file = self.repo.path().join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "w8pz").unwrap();
+        self.git(&["add", "-A"]);
+        self.git(&["commit", "-q", "-m", "c"]);
+    }
+
+    fn decide(&self, event: &str) -> String {
+        let output = self.repo.path().join("output");
+        std::fs::write(&output, "").unwrap();
+        let out = clean("sh")
+            .arg(script("ios-changed.sh"))
+            .current_dir(self.repo.path())
+            .env("PATH", path_with(self.bin.path()))
+            .env("EVENT", event)
+            .env("GITHUB_REPOSITORY", "q7xk2mvp/zr8w3n")
+            .env("GITHUB_OUTPUT", &output)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        std::fs::read_to_string(&output).unwrap()
+    }
+}
+
+#[test]
+fn the_daily_phone_run_tests_a_changed_phone_app() {
+    let phone = Phone::tested_at_the_first_commit();
+    phone.commit("crates/core/k3vd");
+    assert_eq!(phone.decide("schedule"), "changed=true\n");
+}
+
+#[test]
+fn the_daily_phone_run_skips_when_only_the_desktop_app_changed() {
+    let phone = Phone::tested_at_the_first_commit();
+    phone.commit("crates/app/k3vd");
+    assert_eq!(phone.decide("schedule"), "changed=false\n");
+}
+
+#[test]
+fn a_manual_phone_run_always_tests() {
+    let phone = Phone::tested_at_the_first_commit();
+    assert_eq!(phone.decide("workflow_dispatch"), "changed=true\n");
+}
+
 #[test]
 fn only_the_pinned_rust_toolchain_is_kept() {
     let repo = tempfile::tempdir().unwrap();

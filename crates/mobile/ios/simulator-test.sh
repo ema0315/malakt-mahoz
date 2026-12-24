@@ -38,7 +38,7 @@ if [[ "$phase" == prepare || "$phase" == all ]]; then
   stage "Install"
   xcrun simctl ui "$device" appearance light
   xcrun simctl status_bar "$device" override --time 9:41
-  xcrun simctl install "$device" target/aarch64-apple-ios-sim/Malakt.app
+  xcrun simctl install "$device" target/ios-simulator/Malakt.app
   if [[ "$phase" == prepare ]]; then
     printf 'MALAKT_TEST_DEVICE=%s\n' "$device" >> "$GITHUB_ENV"
     trap - EXIT
@@ -69,7 +69,7 @@ if [[ "$phase" == launch || "$phase" == all ]]; then
   fi
 fi
 stage "Install navigation tests"
-xcrun simctl install "$device" target/aarch64-apple-ios-sim/NavigationTests.app
+xcrun simctl install "$device" target/ios-simulator/NavigationTests.app
 for service in calendar reminders; do xcrun simctl privacy "$device" grant "$service" "$app"; done
 data=$(xcrun simctl get_app_container "$device" "$app" data)
 export SIMCTL_CHILD_MALAKT_NAVIGATION_RUN="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"

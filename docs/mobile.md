@@ -354,7 +354,7 @@ iOS は Apple Silicon の Mac と Xcode を使います。
 ```sh
 rustup target add aarch64-apple-ios-sim aarch64-apple-ios
 sh crates/mobile/ios/build.sh simulator
-xcrun simctl install booted target/aarch64-apple-ios-sim/Malakt.app
+xcrun simctl install booted target/ios-simulator/Malakt.app
 sh crates/mobile/ios/build.sh device
 ```
 

@@ -2,8 +2,13 @@
 set -eu
 cd "$(dirname "$0")/../../.."
 case "${1:-simulator}" in
-    simulator|simulator-test) sdk=iphonesimulator; rust=aarch64-apple-ios-sim; triple=arm64-apple-ios16.0-simulator ;;
-    device) sdk=iphoneos; rust=aarch64-apple-ios; triple=arm64-apple-ios16.0 ;;
+    simulator|simulator-test)
+        sdk=iphonesimulator; place=ios-simulator
+        case "$(uname -m)" in
+            x86_64) rust=x86_64-apple-ios; triple=x86_64-apple-ios16.0-simulator; go=amd64 ;;
+            *) rust=aarch64-apple-ios-sim; triple=arm64-apple-ios16.0-simulator; go=arm64 ;;
+        esac ;;
+    device) sdk=iphoneos; place=aarch64-apple-ios; rust=aarch64-apple-ios; triple=arm64-apple-ios16.0; go=arm64 ;;
     *) exit 2 ;;
 esac
 export IPHONEOS_DEPLOYMENT_TARGET=16.0
@@ -12,11 +17,11 @@ if [ "${1:-simulator}" = simulator-test ]; then features=stage; fi
 cargo rustc --locked --lib -p malakt-mobile --target "$rust" --features "$features" --crate-type staticlib
 gh="$PWD/target/$rust/libgh.a"
 flags="-isysroot $(xcrun --sdk "$sdk" --show-sdk-path) -target $triple"
-(cd crates/mobile/gh && CGO_ENABLED=1 GOOS=ios GOARCH=arm64 CC=$(xcrun --sdk "$sdk" --find clang) CGO_CFLAGS=$flags CGO_LDFLAGS=$flags \
+(cd crates/mobile/gh && CGO_ENABLED=1 GOOS=ios GOARCH=$go CC=$(xcrun --sdk "$sdk" --find clang) CGO_CFLAGS=$flags CGO_LDFLAGS=$flags \
     go build -trimpath -ldflags '-s -w' -buildmode=c-archive -o "$gh" .)
-out="target/$rust/Malakt.app"
+out="target/$place/Malakt.app"
 if [ "${1:-simulator}" = simulator-test ]; then
-    out="target/$rust/NavigationTests.app"
+    out="target/$place/NavigationTests.app"
     set -- -D NAVIGATION_TEST crates/mobile/tests/NavigationTest.swift
 else
     set --
@@ -32,7 +37,7 @@ cp crates/mobile/ios/Info.plist "$out"
 cargo run --locked -p malakt-home-icons -- ios "$out"
 plutil -insert CFBundleIcons.CFBundleAlternateIcons -json "$(cat "${out%.app}.phone.json")" "$out/Info.plist"
 plutil -insert 'CFBundleIcons~ipad.CFBundleAlternateIcons' -json "$(cat "${out%.app}.pad.json")" "$out/Info.plist"
-if [ "$out" = "target/$rust/NavigationTests.app" ]; then cp crates/mobile/tests/fixtures/notice.html "$out"; fi
+if [ "$out" = "target/$place/NavigationTests.app" ]; then cp crates/mobile/tests/fixtures/notice.html "$out"; fi
 if [ "$sdk" = iphonesimulator ]; then
     entitlements="$out.entitlements"
     identifier=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$out/Info.plist")
