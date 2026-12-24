@@ -1156,14 +1156,18 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         check(await left(made[0]), "task kept until it is allowed")
         await tap("このチャットでは常に許可")
         await wait("task deleted after it was allowed") { let kept = await left(made[0]); return !talk.running && !kept }
+        func answered(_ what: String) { check(talk.fault.isEmpty && talk.history.last?.text("kind") == "bot", "answer after \(what): \(talk.fault)") }
+        answered("the change")
         await propose("delete_task", made[1])
         await wait("task deleted without asking again") { await !left(made[1]) }
+        answered("the change without asking")
         await propose("delete_ai_bot", other)
         await seek("このチャットでは常に許可")
         await capture("confirm")
         check(m.shell.rows("bots").contains { $0.selfID == other }, "another kind is asked again")
         await tap("拒否")
         await wait("refused") { !talk.running && talk.pending == nil }
+        answered("the refusal")
         check(m.shell.rows("bots").contains { $0.selfID == other }, "bot kept after the refusal")
         try await act("delete_bot", ["id": other])
         try m.connections.choose(key, m.services(), before)
