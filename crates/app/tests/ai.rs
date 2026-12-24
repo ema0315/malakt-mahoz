@@ -9848,6 +9848,10 @@ fn choices_called_without_a_reply_come_after_the_next_reply(cx: &mut TestAppCont
         .to_string();
     assert!(held.contains("c2"), "{held}");
     assert!(held.contains("返事の本文の下に、ボタンで出ます"), "{held}");
+    assert!(
+        held.contains("頼まれた仕事が残っていれば、選択肢を待たずに"),
+        "{held}"
+    );
 
     let items = read(cx, |s| s.items.clone());
     let choices: Vec<usize> = items
