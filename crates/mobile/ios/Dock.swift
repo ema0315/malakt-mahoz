@@ -2,11 +2,11 @@ import SwiftUI
 import UIKit
 
 enum Stop: Int, CaseIterable {
-    case tasks, bots, sync, more
+    case tasks, bots, more
 
-    var name: String { ["タスク", "bot", "同期", "その他"][rawValue] }
-    var icon: String { ["list-todo", "bot", "refresh-cw", "ellipsis"][rawValue] }
-    var tag: String { ["dock:tasks", "dock:bots", "dock:sync", "dock:more"][rawValue] }
+    var name: String { ["タスク", "bot", "その他"][rawValue] }
+    var icon: String { ["list-todo", "bot", "ellipsis"][rawValue] }
+    var tag: String { ["dock:tasks", "dock:bots", "dock:more"][rawValue] }
 }
 
 extension Window {
@@ -25,7 +25,6 @@ extension Mobile {
         switch next {
         case .tasks: visit(window, ["home", "list"], Place(), Place("list", "all"))
         case .bots: visit(window, ["bot"], nil, Place("bot", base.text("mainBotId")))
-        case .sync: if mirrored { syncSheet(profile) } else { settings("Sync") }
         case .more:
             dismissKeyboard()
             window.menu.toggle()

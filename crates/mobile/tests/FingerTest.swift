@@ -9,7 +9,7 @@ final class FingerTest: XCTestCase {
 
     @MainActor private func stop(_ name: String) -> XCUIElement {
         if #available(iOS 26.0, *) { return app.tabBars.firstMatch.buttons[name] }
-        return thing(["タスク": "dock:tasks", "bot": "dock:bots", "同期": "dock:sync", "その他": "dock:more"][name] ?? "")
+        return thing(["タスク": "dock:tasks", "bot": "dock:bots", "その他": "dock:more"][name] ?? "")
     }
 
     @MainActor private var dock: XCUIElement { stop("タスク") }
@@ -189,14 +189,14 @@ final class FingerTest: XCTestCase {
         if #available(iOS 26.0, *) { stop("bot").press(forDuration: 0.4, thenDragTo: stop("タスク")) } else { choose("タスク") }
         wait("page of the tasks") { !thing("message").exists }
 
-        choose("同期")
+        touch("設定")
         wait("settings") { thing("dialog-title").exists }
         up()
         up()
         down()
         touch("dialog-close")
         wait("closed settings by the button") { !thing("dialog-title").exists }
-        choose("同期")
+        touch("設定")
         wait("settings again") { thing("dialog-title").exists }
         let title = thing("dialog-title").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         title.press(forDuration: 0.02, thenDragTo: title.withOffset(CGVector(dx: 0, dy: 320)), withVelocity: .default, thenHoldForDuration: 0)
