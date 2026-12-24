@@ -276,6 +276,9 @@ fn calendar_row(r: &rusqlite::Row) -> rusqlite::Result<Calendar> {
     })
 }
 
+const NO_ACCOUNT: &str =
+    "連携サービスのアカウント。「設定」の「連携」でアカウントを追加し直してください";
+const NO_CALENDAR: &str = "同期するカレンダー。「設定」の「連携」で同期先を選び直してください";
 const CALENDAR_COLUMNS: &str = "id, account_id, href, name, read_only, workspace_id, synced_at";
 
 impl Store {
@@ -296,7 +299,7 @@ impl Store {
                 account_row,
             )
             .map_err(|e| match e {
-                rusqlite::Error::QueryReturnedNoRows => Error::NotFound("アカウント".into()),
+                rusqlite::Error::QueryReturnedNoRows => Error::NotFound(NO_ACCOUNT.into()),
                 e => e.into(),
             })
     }
@@ -461,7 +464,10 @@ impl Store {
     }
 
     fn sync_label(&self, calendar: &Calendar) -> Result<String> {
-        let account = self.caldav_account(&calendar.account_id)?;
+        let account = match self.caldav_account(&calendar.account_id) {
+            Err(Error::NotFound(_)) => return Ok(format!("「{}」", calendar.name)),
+            account => account?,
+        };
         let (service, label) = (account.kind().name(), account.label());
         let who = if label.starts_with(service) {
             label
@@ -506,7 +512,7 @@ impl Store {
             params![calendar_id, workspace_id],
         )?;
         if n == 0 {
-            return Err(Error::NotFound("カレンダー".into()));
+            return Err(Error::NotFound(NO_CALENDAR.into()));
         }
         tx.commit()?;
         Ok(())
