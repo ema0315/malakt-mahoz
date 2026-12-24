@@ -2,16 +2,17 @@
 
 このリポジトリでコードを書く人とレビューする人（Claude などのエージェントを含む）向けのメモです。使い方は [README.md](README.md) にあります。
 
-## マージの前に全部のテストを通す
+## ブランチはビルドとリント、main で全部のテスト
 
-- コミットの前と push の前に、書式・clippy・全部のテスト（`.githooks/verify`。`mise run verify` と同じ）がフックで走る。変えた所に関係するテストだけを通してマージしない。
+- プルリクエストの CI は、ビルドとリントだけを走らせる。main にマージすると、全部の OS のテストと、iPhone・Android の画面のテストが走る。落ちたら、次のプルリクエストで直す。
+- コミットの前と push の前に、書式・clippy・API の定義の確認（`.githooks/verify`。`mise run verify` と同じ）がフックで走る。変えた所に関係するテストは、マージの前に手元で通す。
 - フックは、アプリを 1 回ビルドすると入る（`crates/app/build.rs` が `core.hooksPath` を `.githooks` にする）。`--no-verify` で飛ばさない。
-- 最新の main に載せ直した（rebase、merge）あとは、コミットの前の確認は走らない。push の前の確認が、載せ直したあとの形で全部のテストを通す。マージの直前に載せ直したら、push してからマージする。
+- 最新の main に載せ直した（rebase、merge）あとは、コミットの前の確認は走らない。push の前の確認が、載せ直したあとの形でビルドとリントを通す。マージの直前に載せ直したら、push してからマージする。
 - テストを消す・`#[ignore]` にする・確かめる中身を弱めて通す、はしない。落ちたら原因を直す。
 - push の前に、このブランチを書き始めたあとで main に入った行を消していないかも確かめる（`.githooks/main-drops`）。衝突を解くときに、先にマージされた PR の変更を自分の古い形で上書きしないため。止まったら消した行を見直し、わざと消したときだけ `MALAKT_MAIN_DROPS=ok` を付けて push する。
 - push の前に、main の CI の最後の結果も確かめる（`.githooks/main-ci`）。落ちていれば止まるので、先に main を直す。main を直すブランチだけ `MALAKT_MAIN_CI=ok` を付けて push する。
 - push の前に、Windows 向けの `cargo check` も走る（`.githooks/windows-check`。Linux と macOS では mingw-w64 が要る）。`#[cfg(unix)]` の関数をどの OS でも走るテストから呼ぶような、Windows だけのビルドの失敗を止める。
-- クラウドのスレッドのフックがテストを走らせるのは Linux だけ。`cfg!(windows)`・`cfg(target_os = …)` の分岐を足す・変えるブランチは、`gh api -X POST 'repos/{owner}/{repo}/actions/workflows/ci.yml/dispatches' -f ref=<ブランチ>` で CI を回し、全部の OS が通ってからマージする。OS で変わる既定（`extensions::Support` のような global）は、テストで両方の値を置いて確かめる。
+- `cfg!(windows)`・`cfg(target_os = …)` の分岐を足す・変えたときは、マージのあとに main の CI で全部の OS の結果を見る。OS で変わる既定（`extensions::Support` のような global）は、テストで両方の値を置いて確かめる。
 
 ## コミットの題は 1 行だけ
 
@@ -56,7 +57,7 @@
 - 意図や振る舞いは、テストの名前と中身で説明する。説明が要るのにテストがなければ、テストを足す。名前で伝わるように、関数・型・定数の名前を付ける。
 - 機能に要る説明文はコメントにしない。API の定義（`api/*.tsp`）のツールと項目の説明は `@doc("…")` で書く（`api/generated/tools.json` に載る）。
 - 設定やビルドの理由のように、テストで確かめられないものは docs/ に書く。
-- `crates/core/tests/no_comments.rs` の `no_source_file_in_the_repository_has_comments` が、リポジトリのファイル（`git ls-files`。まだ足していないファイルも含む）からコメントを探し、見つかれば止める。コミットと push の前の確認（`.githooks/verify`）で走る。
+- `crates/core/tests/no_comments.rs` の `no_source_file_in_the_repository_has_comments` が、リポジトリのファイル（`git ls-files`。まだ足していないファイルも含む）からコメントを探し、見つかれば止める。main の CI のテストで走る。
 - 対象外は、ベンダーした外部のコード（`vendor/`）、docs/ と README などの Markdown、ライセンスの文、データのファイル。
 
 ## テストで今の挙動を確定させる
