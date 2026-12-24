@@ -162,7 +162,7 @@ final class FingerTest: XCTestCase {
         up()
         down()
         touch("window-new")
-        touch("pane-open")
+        touch("menu:ホーム")
         wait("second window") { thing("tab:1").exists }
         touch("メニュー")
         touch("window:0")

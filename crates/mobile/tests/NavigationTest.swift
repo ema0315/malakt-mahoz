@@ -501,13 +501,15 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.window.go(Place())
         m.pickPane()
         await enter("pane-search", "タイマー")
-        await tap("pane-here")
+        await hold("menu:タイマー")
+        await tap("menu:今のウィンドウで開く")
         await wait("pane in this window") { m.windows.count == 1 && m.window.place == Place("timer") }
         await rest()
         m.pickPane()
         await enter("pane-search", "会話の一覧")
         await capture("pane-chats")
-        await tap("pane-here")
+        await hold("menu:会話の一覧")
+        await tap("menu:今のウィンドウで開く")
         await wait("pane of the chats") { m.window.place == Place("chats") }
         await capture("chats-pane")
     }
@@ -2151,7 +2153,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("closed window") { m.windows.count == first && m.window.menu }
         await tap("window-new")
         await enter("pane-search", "タイマー")
-        await tap("pane-open")
+        await tap("menu:タイマー")
         await wait("window from the menu") { m.windows.count == first + 1 && m.window.place == Place("timer") }
         m.closeWindow(first)
         m.window.menu = false
@@ -2162,16 +2164,14 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.window.terminal.console.input = "tasks"
         m.shortcut("新しいタブ")
         await enter("pane-search", "タイマー")
-        await tap("menu:タイマー")
-        check(m.windows.count == 1, "selection only previews the pane")
+        await wait("only the timer") { shows("menu:タイマー") && !shows("menu:ホーム") }
         await tap("dialog-close")
         await rest()
-        check(m.windows.count == 1 && m.window.terminal.console.input == "tasks", "cancelled the preview without changing the tab")
+        check(m.windows.count == 1 && m.window.terminal.console.input == "tasks", "closed the choices without changing the tab")
         await tap("タブを追加")
         await enter("pane-search", "すべてのタスク")
+        await capture("pane-picker")
         await tap("menu:すべてのタスク")
-        await capture("pane-preview")
-        await tap("pane-open")
         await wait("new tab") { m.windows.count == 2 && m.active == 1 && m.window.place == Place("list", "all") }
         check(m.window.terminal.console.input.isEmpty, "terminal of the new tab")
         await rest()
