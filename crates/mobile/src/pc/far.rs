@@ -83,7 +83,7 @@ pub fn kind(ask: &Value) -> Option<Kind> {
             "console" => console::reaches(ask["line"].as_str()?).map(writes),
             "clock" if ask["command"].is_null() => Some(Kind::Read),
             "agenda" | "clock" | "save" | "attach" | "detach" | "add_asset" | "restore"
-            | "delete_chat" => Some(Kind::Write),
+            | "delete_chat" | "react" => Some(Kind::Write),
             _ => None,
         },
         _ => None,
@@ -525,7 +525,7 @@ fn ours(ask: &Value) -> bool {
     let is = |key: &str| ask[key].as_str().unwrap_or_default();
     match is("op") {
         "" => ask["tui"].is_string(),
-        "screen" => false,
+        "screen" => is("view") == "reactions",
         "act" => {
             is("act") == "put" && ask["kind"] == "settings" && whose::key(is("key")) == Whose::Phone
         }
@@ -731,6 +731,10 @@ fn call(path: &Path, far: Far, ask: Value, input: &str) -> Result<Value> {
         "screen:base" => on_phone(path, pass(path, far, ask, input)?),
         "native:alerts" => told_here(path, pass(path, far, ask, input)?),
         "native:console" => typed(path, far, ask, input),
+        "native:usage" => {
+            let look = json!({"bot": ask["bot"], "chat": ask["chat"], "usage": ask["how"]});
+            Ok(json!({"usage": mind(path, far, look)?["usage"]}))
+        }
         "native:mcp" => tell(&far, http(ask)),
         "native:caldav" => caldav(path, far, ask, input),
         "native:job" if ask["command"] == "watch" => tell(&far, json!({"do": "check"})),
@@ -1019,7 +1023,7 @@ mod tests {
     #[test]
     fn every_operation_of_the_screens_works_on_a_profile_of_the_pc() {
         let answered_apart = [
-            "ask", "earlier", "mcp", "mind", "pc", "steer", "stop", "waiting",
+            "ask", "earlier", "mcp", "mind", "pc", "steer", "stop", "usage", "waiting",
         ];
         let done_by_the_pc_itself = ["answer", "arrange", "review_proposal"];
         let on_another_profile = ["import"];

@@ -113,6 +113,7 @@ class Palette(private val tokens: JSONObject, val dark: Boolean) {
         "info" -> info
         "success" -> success
         "danger" -> danger
+        "warning" -> warning
         "high" -> high
         "medium" -> medium
         else -> foreground

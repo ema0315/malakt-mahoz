@@ -1,15 +1,22 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
-use chrono::{Datelike, TimeZone, Timelike};
+use chrono::Datelike;
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use malakt_ai::compact::{short_count, ContextSize, Part};
+pub use malakt_ai::gauge::{
+    bill, billing, left_text, money, month_start, part_label, today, Bill, Billing, Gauge, Plan,
+    CONTEXT_LABEL, SHELL_LABEL,
+};
+use malakt_ai::gauge::{
+    counted, now_unix, read_prices, reset_label, spend_text, PRICES_FILE, SERVICES,
+};
 use malakt_ai::keys::{self, Source};
 use malakt_ai::usage::{self as meter, Meter, Prices, TalkFn, Tokens};
 use malakt_ai::Provider;
@@ -27,30 +34,6 @@ const fn px(value: f32) -> Pixels {
 pub const GAP: Duration = Duration::from_secs(60);
 pub const SETTLE: Duration = Duration::from_secs(3);
 pub const RETRY_SHOWN: Duration = Duration::from_millis(600);
-pub const PRICES_AGE: Duration = Duration::from_secs(24 * 60 * 60);
-const PRICES_FILE: &str = "model-prices.json";
-const SERVICES: [&str; 9] = [
-    "anthropic",
-    "openai",
-    "opencode",
-    "google",
-    "openrouter",
-    "xai",
-    "deepseek",
-    "groq",
-    "mistral",
-];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Plan {
-    ChatGpt,
-    Cursor,
-    Go,
-    Codex,
-    ClaudeCode,
-    GrokBuild,
-    Antigravity,
-}
 
 const RECORDED_NOTE: &str = "usage.recorded";
 const METER_NOTE: &str = "usage.meter";
@@ -58,87 +41,6 @@ const ASK_NOTE: &str = "usage.ask";
 const ASK_USED: &str = "used";
 const ASK_RETRY: &str = "retry";
 const ASK_OPENED: &str = "opened";
-
-impl Plan {
-    const ALL: [Plan; 7] = [
-        Plan::ChatGpt,
-        Plan::Cursor,
-        Plan::Go,
-        Plan::Codex,
-        Plan::ClaudeCode,
-        Plan::GrokBuild,
-        Plan::Antigravity,
-    ];
-
-    fn name(self) -> &'static str {
-        match self {
-            Plan::ChatGpt => "chatgpt",
-            Plan::Cursor => "cursor",
-            Plan::Go => "go",
-            Plan::Codex => "codex",
-            Plan::ClaudeCode => "claude-code",
-            Plan::GrokBuild => "grok-build",
-            Plan::Antigravity => "antigravity",
-        }
-    }
-
-    pub fn runs_agent(self) -> bool {
-        matches!(
-            self,
-            Plan::Codex | Plan::ClaudeCode | Plan::GrokBuild | Plan::Antigravity
-        )
-    }
-
-    fn named(name: &str) -> Option<Plan> {
-        Plan::ALL.into_iter().find(|plan| plan.name() == name)
-    }
-
-    fn provider(self) -> Provider {
-        match self {
-            Plan::ChatGpt => Provider::ChatGpt,
-            Plan::Cursor => Provider::Cursor,
-            Plan::Go => Provider::OpenCodeGo,
-            Plan::Codex => agent(CODEX_AGENT),
-            Plan::ClaudeCode => agent(CLAUDE_AGENT),
-            Plan::GrokBuild => agent(GROK_AGENT),
-            Plan::Antigravity => agent(AGY_AGENT),
-        }
-    }
-}
-
-const CODEX_AGENT: &str = "acp-codex";
-const CLAUDE_AGENT: &str = "acp-claude";
-const CURSOR_AGENT: &str = "acp-cursor";
-const GROK_AGENT: &str = "acp-grok";
-const AGY_AGENT: &str = "acp-agy";
-
-fn agent(id: &str) -> Provider {
-    Provider::ALL
-        .into_iter()
-        .find(|p| p.as_str() == id)
-        .expect("組み込みの ACP エージェント")
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Billing {
-    Plan(Plan),
-    Api(&'static str),
-    Free,
-}
-
-pub fn billing(provider: Provider) -> Billing {
-    match provider {
-        Provider::ChatGpt => Billing::Plan(Plan::ChatGpt),
-        Provider::Cursor => Billing::Plan(Plan::Cursor),
-        Provider::OpenCodeGo => Billing::Plan(Plan::Go),
-        provider if provider.as_str() == CODEX_AGENT => Billing::Plan(Plan::Codex),
-        provider if provider.as_str() == CLAUDE_AGENT => Billing::Plan(Plan::ClaudeCode),
-        provider if provider.as_str() == CURSOR_AGENT => Billing::Plan(Plan::Cursor),
-        provider if provider.as_str() == GROK_AGENT => Billing::Plan(Plan::GrokBuild),
-        provider if provider.as_str() == AGY_AGENT => Billing::Plan(Plan::Antigravity),
-        provider => meter::price_service(provider).map_or(Billing::Free, Billing::Api),
-    }
-}
 
 pub fn asks_usage(provider: Provider) -> bool {
     match provider {
@@ -156,99 +58,7 @@ struct Fetch {
     at: Option<Instant>,
     loading: bool,
     again: bool,
-    later: Option<Task<()>>,
-}
-
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct Bill {
-    pub today: f64,
-    pub month: f64,
-    pub estimated: bool,
-    pub models: Vec<(String, Option<f64>)>,
-}
-
-fn counted(row: &UsageRow) -> bool {
-    row.input + row.output + row.cache_read + row.cache_write > 0
-}
-
-pub fn bill(rows: &[UsageRow], prices: Option<&Prices>, today: &str) -> Option<Bill> {
-    let mut bill = Bill::default();
-    let mut models: Vec<(String, Option<f64>)> = Vec::new();
-    for row in rows {
-        let tokens = Tokens {
-            input: row.input,
-            output: row.output,
-            cache_read: row.cache_read,
-            cache_write: row.cache_write,
-            cost: None,
-        };
-        let estimate = if counted(row) {
-            bill.estimated = true;
-            let price = meter::price_for(prices?, &row.service, &row.model);
-            price.map(|p| meter::cost(&tokens, p))
-        } else {
-            Some(0.)
-        };
-        let cost = estimate.map(|e| e + row.reported);
-        if let Some(cost) = cost {
-            bill.month += cost;
-            if row.day == today {
-                bill.today += cost;
-            }
-        }
-        match models.iter_mut().find(|(m, _)| *m == row.model) {
-            Some((_, sum)) => *sum = sum.zip(cost).map(|(a, b)| a + b),
-            None => models.push((row.model.clone(), cost)),
-        }
-    }
-    models.sort_by(|a, b| b.1.unwrap_or(-1.).total_cmp(&a.1.unwrap_or(-1.)));
-    bill.models = models;
-    Some(bill)
-}
-
-pub fn money(amount: f64, estimated: bool) -> String {
-    let text = if amount > 0. && amount < 0.01 {
-        "<$0.01".to_owned()
-    } else {
-        format!("${amount:.2}")
-    };
-    if estimated {
-        format!("約 {text}")
-    } else {
-        text
-    }
-}
-
-const WEEKDAYS: [&str; 7] = ["月", "火", "水", "木", "金", "土", "日"];
-
-pub fn reset_label(at: i64, now: i64) -> String {
-    let local = |t: i64| chrono::Local.timestamp_opt(t, 0).single();
-    let (Some(at), Some(now)) = (local(at), local(now)) else {
-        return String::new();
-    };
-    let time = format!("{}:{:02}", at.hour(), at.minute());
-    if at.date_naive() == now.date_naive() {
-        format!("{time} にリセット")
-    } else {
-        format!(
-            "{}/{} ({}) {time} にリセット",
-            at.month(),
-            at.day(),
-            WEEKDAYS[at.weekday().num_days_from_monday() as usize]
-        )
-    }
-}
-
-pub fn today() -> String {
-    chrono::Local::now().format("%Y-%m-%d").to_string()
-}
-
-pub fn month_start() -> String {
-    chrono::Local::now().format("%Y-%m-01").to_string()
-}
-
-fn now_unix() -> i64 {
-    chrono::Local::now().timestamp()
+    later: Option<(Instant, Task<()>)>,
 }
 
 pub struct Usage {
@@ -660,7 +470,7 @@ impl Usage {
         let wait = entry
             .at
             .map_or(SETTLE, |at| GAP.saturating_sub(at.elapsed()).max(SETTLE));
-        entry.later = Some(cx.spawn(async move |this, cx| {
+        let task = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
             let _ = this.update(cx, |usage, cx| {
                 if let Some(entry) = usage.meters.get_mut(&plan) {
@@ -668,7 +478,8 @@ impl Usage {
                 }
                 usage.fetch(plan, Duration::ZERO, cx);
             });
-        }));
+        });
+        entry.later = Some((Instant::now() + wait, task));
     }
 
     fn fetch(&mut self, plan: Plan, shown: Duration, cx: &mut Context<Self>) {
@@ -708,6 +519,29 @@ impl Usage {
             });
         })
         .detach();
+    }
+
+    pub(crate) fn read_apart(
+        &self,
+        plan: Plan,
+        profile: Option<&str>,
+        email: Option<String>,
+        cx: &App,
+    ) -> Task<Result<Meter, String>> {
+        let (config, talk) = (self.config.clone(), self.talk.clone());
+        let (credentials, run) = (self.credentials.clone(), self.run.clone());
+        let shell = match plan.runs_agent() {
+            true => crate::term::profile_shell(profile, cx),
+            false => crate::term::usage_shell(cx),
+        };
+        cx.background_executor().spawn(async move {
+            match plan {
+                Plan::ChatGpt => {
+                    meter::codex(env!("CARGO_PKG_VERSION"), email.as_deref(), &shell, &*talk)
+                }
+                _ => read_meter(plan, &config, &shell, &*talk, &*credentials, &*run),
+            }
+        })
     }
 
     fn load_prices(&mut self, cx: &mut Context<Self>) {
@@ -777,40 +611,6 @@ fn read_meter(
     }
 }
 
-fn read_prices(path: &std::path::Path, get: &crate::ai::GetFn) -> Result<Prices, String> {
-    let cached = std::fs::read_to_string(path)
-        .ok()
-        .and_then(|text| serde_json::from_str::<Prices>(&text).ok());
-    let age = std::fs::metadata(path)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|at| SystemTime::now().duration_since(at).ok());
-    if let (Some(prices), Some(age)) = (&cached, age) {
-        if age < PRICES_AGE {
-            return Ok(prices.clone());
-        }
-    }
-    let fetched = get(meter::PRICES_URL, &[]).and_then(|text| {
-        serde_json::from_str::<serde_json::Value>(&text)
-            .map_err(|_| "モデルの単価の一覧を読めませんでした".to_owned())
-    });
-    match (fetched, cached) {
-        (Ok(catalog), _) => {
-            let prices = meter::prices(&catalog, &SERVICES);
-            let text = serde_json::to_string(&prices).map_err(|e| e.to_string())?;
-            if let Some(dir) = path.parent() {
-                std::fs::create_dir_all(dir)
-                    .map_err(|e| format!("{} を作れませんでした: {e}", dir.display()))?;
-            }
-            std::fs::write(path, text)
-                .map_err(|e| format!("{} に書けませんでした: {e}", path.display()))?;
-            Ok(prices)
-        }
-        (Err(_), Some(prices)) => Ok(prices),
-        (Err(_), None) => Err("モデルの単価を読めませんでした".to_owned()),
-    }
-}
-
 fn ring(percent: f64, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let color = tone(percent, cx);
@@ -826,26 +626,16 @@ fn ring(percent: f64, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn left_text(used: f64) -> String {
-    format!("残り {}", left_percent(used))
-}
-
-fn left_percent(used: f64) -> String {
-    format!("{:.0}%", (100. - used).clamp(0., 100.))
-}
-
 fn used_fraction(used: f64) -> f32 {
     (used / 100.).clamp(0., 1.) as f32
 }
 
 fn tone(percent: f64, cx: &App) -> Hsla {
     let theme = cx.theme();
-    if percent >= 100. {
-        theme.danger
-    } else if percent >= 80. {
-        theme.warning
-    } else {
-        theme.primary
+    match malakt_ai::gauge::tone(percent) {
+        "danger" => theme.danger,
+        "warning" => theme.warning,
+        _ => theme.primary,
     }
 }
 
@@ -855,8 +645,6 @@ fn source_of(key: &KeyState) -> Option<Source> {
         _ => None,
     }
 }
-
-pub const SHELL_LABEL: &str = "シェル";
 
 fn shell_line(shell: &str, cx: &App) -> impl IntoElement {
     line(
@@ -909,20 +697,6 @@ fn context_pill(context: ContextSize, shell: Option<String>, cx: &App) -> AnyEle
                 .into_any_element()
         })
         .into_any_element()
-}
-
-pub fn part_label(part: Part) -> &'static str {
-    match part {
-        Part::System => "システムプロンプト",
-        Part::Skills => "スキル",
-        Part::Tools => "ツール定義",
-        Part::Plugins => "プラグインのツール",
-        Part::Index => "会話の索引",
-        Part::Notes => "アプリの補足",
-        Part::Talk => "会話",
-        Part::Results => "ツールの結果",
-        Part::Files => "添付ファイル",
-    }
 }
 
 fn part_color(part: Part, cx: &App) -> Hsla {
@@ -1006,6 +780,101 @@ fn context_gauge(context: &ContextSize, cx: &App) -> Div {
         )
 }
 
+fn follow_agent(usage: &Entity<Usage>, billing: Billing, agent: Option<&AgentShell>, cx: &mut App) {
+    let (Billing::Plan(plan), Some(agent)) = (billing, agent) else {
+        return;
+    };
+    let moved =
+        plan.runs_agent() && usage.read(cx).agent_profiles.get(&plan) != Some(&agent.profile);
+    if moved {
+        let (usage, profile) = (usage.clone(), agent.profile.clone());
+        cx.defer(move |cx| usage.update(cx, |u, cx| u.use_profile(plan, profile, cx)));
+    }
+}
+
+#[derive(Clone)]
+pub struct Watched {
+    pub provider: Provider,
+    pub key: KeyState,
+    pub context: Option<ContextSize>,
+    pub agent: Option<AgentShell>,
+}
+
+impl Watched {
+    pub fn of(session: &crate::ai::Session, cx: &App) -> Self {
+        let profile = session.agent_profile.clone();
+        Self {
+            provider: session.provider,
+            key: session.key.clone(),
+            context: session.context_meter(),
+            agent: session.provider.is_agent().then(|| AgentShell {
+                label: crate::term::profile_label(profile.as_deref(), cx),
+                profile,
+            }),
+        }
+    }
+
+    fn billing(&self) -> Billing {
+        match source_of(&self.key) {
+            Some(_) => billing(self.provider),
+            None => Billing::Free,
+        }
+    }
+
+    pub fn look(&self, how: &str, cx: &mut App) {
+        let (Some(usage), billing) = (present(cx), self.billing()) else {
+            return;
+        };
+        follow_agent(&usage, billing, self.agent.as_ref(), cx);
+        let how = how.to_owned();
+        cx.defer(move |cx| {
+            usage.update(cx, |usage, cx| match how.as_str() {
+                "open" => usage.opened(billing, cx),
+                "retry" => usage.retry(billing, cx),
+                _ => usage.ensure(billing, cx),
+            });
+        });
+    }
+
+    pub fn gauge(&self, cx: &App) -> Gauge {
+        let mut gauge = Gauge {
+            keyed: source_of(&self.key).is_some(),
+            context: self.context.clone(),
+            shell: self.agent.as_ref().map(|agent| agent.label.clone()),
+            ..Gauge::of(self.provider)
+        };
+        let Some(usage) = present(cx) else {
+            return gauge;
+        };
+        let usage = usage.read(cx);
+        match self.billing() {
+            Billing::Plan(plan) => {
+                let Some(fetch) = usage.meters.get(&plan) else {
+                    gauge.loading = true;
+                    return gauge;
+                };
+                gauge.meter = fetch.meter.clone();
+                gauge.fault = fetch.error.as_ref().map(ToString::to_string);
+                gauge.note = fetch.note.as_ref().map(ToString::to_string);
+                gauge.loading = fetch.loading || fetch.at.is_none();
+                gauge.again = fetch
+                    .later
+                    .as_ref()
+                    .map(|(at, _)| at.saturating_duration_since(Instant::now()).as_secs() + 1);
+            }
+            Billing::Api(service) => {
+                match usage.bill(service) {
+                    Ok(bill) => gauge.bill = bill,
+                    Err(why) => gauge.fault = Some(why.to_string()),
+                }
+                gauge.loading = gauge.bill.is_none() && gauge.fault.is_none();
+            }
+            Billing::Free => {}
+        }
+        gauge
+    }
+}
+
 pub fn pill(
     provider: Provider,
     key: &KeyState,
@@ -1020,14 +889,7 @@ pub fn pill(
         return context.map(|context| context_pill(context, shell, cx));
     }
     let usage = present(cx)?;
-    if let (Billing::Plan(plan), Some(agent)) = (billing, &agent) {
-        let moved =
-            plan.runs_agent() && usage.read(cx).agent_profiles.get(&plan) != Some(&agent.profile);
-        if moved {
-            let (usage, profile) = (usage.clone(), agent.profile.clone());
-            cx.defer(move |cx| usage.update(cx, |u, cx| u.use_profile(plan, profile, cx)));
-        }
-    }
+    follow_agent(&usage, billing, agent.as_ref(), cx);
     let started = usage.read(cx).started(billing);
     if !started {
         cx.defer({
@@ -1129,12 +991,7 @@ fn tip_lines(billing: Billing, usage: &Usage) -> Vec<(String, Option<String>)> {
                     })
                     .collect();
                 if let Some(spend) = &meter.spend {
-                    let text = match spend.limit {
-                        Some(limit) => {
-                            format!("{} / {}", money(spend.used, false), money(limit, false))
-                        }
-                        None => money(spend.used, false),
-                    };
+                    let text = spend_text(spend);
                     lines.push((format!("従量 {text}"), None));
                 }
                 lines
@@ -1322,8 +1179,6 @@ fn panel(
         .into_any_element()
 }
 
-pub const CONTEXT_LABEL: &str = "コンテキスト";
-
 fn usage_panel(provider: Provider, billing: Billing, cx: &App) -> AnyElement {
     let theme = cx.theme().clone();
     let usage = shared(cx).read(cx);
@@ -1428,12 +1283,7 @@ fn usage_panel(provider: Provider, billing: Billing, cx: &App) -> AnyElement {
                 );
             }
             if let Some(spend) = &meter.spend {
-                let text = match spend.limit {
-                    Some(limit) => {
-                        format!("{} / {}", money(spend.used, false), money(limit, false))
-                    }
-                    None => money(spend.used, false),
-                };
+                let text = spend_text(spend);
                 body = body.child(priced("ai-usage-spend", "従量", text, cx).test_support());
             }
             if let Some(e) = usage.meter_error(plan) {
@@ -1511,103 +1361,15 @@ fn usage_panel(provider: Provider, billing: Billing, cx: &App) -> AnyElement {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        asks_usage, bill, billing, left_percent, left_text, money, reset_label, used_fraction,
-        Billing, Plan, Prices, Provider, UsageRow,
-    };
+    use super::{asks_usage, used_fraction, Provider};
 
     #[test]
-    fn usage_is_told_by_what_is_left() {
-        assert_eq!(left_text(12.), "残り 88%");
-        assert_eq!(left_percent(12.), "88%");
+    fn the_ring_fills_with_what_was_used() {
         assert_eq!(used_fraction(12.), 0.12);
     }
-    use chrono::TimeZone;
-
-    fn row(day: &str, model: &str, input: u64, reported: f64) -> UsageRow {
-        UsageRow {
-            day: day.into(),
-            service: "anthropic".into(),
-            model: model.into(),
-            requests: 1,
-            input,
-            reported,
-            ..UsageRow::default()
-        }
-    }
 
     #[test]
-    fn the_bill_adds_reported_and_estimated_costs_by_day_and_model() {
-        let mut prices = Prices::new();
-        prices.insert(
-            "anthropic".into(),
-            [(
-                "q7xk2mvp".to_owned(),
-                malakt_ai::usage::Price {
-                    input: 2.,
-                    output: 10.,
-                    cache_read: None,
-                    cache_write: None,
-                },
-            )]
-            .into(),
-        );
-        let rows = [
-            row("2026-12-01", "q7xk2mvp", 1_000_000, 0.),
-            row("2026-12-09", "q7xk2mvp", 500_000, 0.),
-            row("2026-12-09", "r4tn", 0, 0.5),
-            row("2026-12-09", "x5gt", 10, 0.),
-        ];
-        let bill = bill(&rows, Some(&prices), "2026-12-09").unwrap();
-        assert!(bill.estimated);
-        assert!((bill.month - 3.5).abs() < 1e-9);
-        assert!((bill.today - 1.5).abs() < 1e-9);
-        assert_eq!(bill.models[0].0, "q7xk2mvp");
-        assert_eq!(bill.models[2], ("x5gt".to_owned(), None));
-        assert_eq!(super::bill(&rows, None, "2026-12-09"), None);
-        let reported = [row("2026-12-09", "r4tn", 0, 0.25)];
-        let only = super::bill(&reported, None, "2026-12-09").unwrap();
-        assert!(!only.estimated);
-        assert_eq!(money(only.month, only.estimated), "$0.25");
-    }
-
-    #[test]
-    fn money_and_reset_times_are_short() {
-        assert_eq!(money(12.481, true), "約 $12.48");
-        assert_eq!(money(0.004, false), "<$0.01");
-        assert_eq!(money(0., false), "$0.00");
-        let now = chrono::Local
-            .with_ymd_and_hms(2026, 12, 9, 13, 0, 0)
-            .single()
-            .unwrap()
-            .timestamp();
-        assert_eq!(
-            reset_label(now + 5 * 3600 + 40 * 60, now),
-            "18:40 にリセット"
-        );
-        assert_eq!(
-            reset_label(now + 4 * 86_400 + 20 * 3600, now),
-            "12/14 (月) 9:00 にリセット"
-        );
-    }
-
-    #[test]
-    fn each_service_is_billed_by_plan_or_by_api() {
-        assert_eq!(billing(Provider::ChatGpt), Billing::Plan(Plan::ChatGpt));
-        assert_eq!(billing(Provider::OpenAi), Billing::Api("openai"));
-        assert_eq!(billing(Provider::Cursor), Billing::Plan(Plan::Cursor));
-        assert_eq!(billing(Provider::OpenCodeGo), Billing::Plan(Plan::Go));
-        use super::{agent, AGY_AGENT, CLAUDE_AGENT, CODEX_AGENT, CURSOR_AGENT, GROK_AGENT};
-        assert_eq!(billing(agent(GROK_AGENT)), Billing::Plan(Plan::GrokBuild));
-        assert_eq!(billing(agent(AGY_AGENT)), Billing::Plan(Plan::Antigravity));
-        assert_eq!(billing(agent(CODEX_AGENT)), Billing::Plan(Plan::Codex));
-        assert_eq!(
-            billing(agent(CLAUDE_AGENT)),
-            Billing::Plan(Plan::ClaudeCode)
-        );
-        assert_eq!(billing(agent(CURSOR_AGENT)), Billing::Plan(Plan::Cursor));
-        assert!(Plan::ALL.iter().all(|p| Plan::named(p.name()) == Some(*p)));
-        assert_eq!(billing(Provider::Local), Billing::Free);
+    fn a_reply_asks_for_its_tokens_where_the_service_needs_it() {
         assert!(asks_usage(Provider::OpenCode));
         assert!(!asks_usage(Provider::Claude));
         assert!(!asks_usage(Provider::Compat(

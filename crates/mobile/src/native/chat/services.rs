@@ -4,7 +4,7 @@ use malakt_ai::provider::{self, Access, Effort, Endpoint, Provider, Wire};
 use malakt_ai::{local, reach, reply};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub(super) const CLAUDE: &str = "https://api.anthropic.com/v1/messages";
 const API: &str = "https://api.openai.com/v1/chat/completions";
@@ -101,11 +101,11 @@ fn options(provider: Option<Provider>, list: List) -> Vec<Value> {
     rows
 }
 
-const DETAIL: Duration = Duration::from_secs(5);
+const DETAILS: Duration = Duration::from_secs(5);
 
 type Refusal = fn(u16, &str) -> String;
 
-fn get(
+pub(super) fn get(
     url: &str,
     headers: &[(&'static str, String)],
     open: bool,
@@ -137,14 +137,14 @@ fn get(
     response
         .body_mut()
         .with_config()
-        .limit(4 * 1024 * 1024)
+        .limit(super::LIMIT)
         .read_to_string()
-        .map_err(|_| "モデル一覧を読み取れません".to_owned())
+        .map_err(|_| "モデルの一覧を読めませんでした。もう一度開いてください".to_owned())
 }
 
 fn fetch(url: &str, headers: &[(&'static str, String)], open: bool) -> Result<Value> {
     let data = get(url, headers, open, reply::describe).map_err(anyhow::Error::msg)?;
-    serde_json::from_str(&data).context("モデル一覧を読み取れません")
+    serde_json::from_str(&data).context("モデルの一覧を読めませんでした。もう一度開いてください")
 }
 
 fn opencode(p: Provider) -> Result<Vec<provider::CatalogModel>> {
@@ -174,15 +174,33 @@ fn base(id: &str, raw: &str) -> Result<String> {
     Ok(base)
 }
 
-fn efforts(url: &str, key: &str) -> BTreeMap<String, Vec<String>> {
+pub(super) fn window(v: &Values, model: &str) -> Option<u64> {
+    let provider = v.get("provider").and_then(|id| Provider::parse(id))?;
+    let models = match provider {
+        Provider::OpenCode | Provider::OpenCodeGo => opencode(provider).ok()?,
+        Provider::Local => local_models(v.get("endpoint")?, v.get("token")?.trim(), DETAILS),
+        _ => return None,
+    };
+    let found = models.into_iter().find(|one| one.id == model);
+    found.and_then(|one| one.context).map(u64::from)
+}
+
+fn local_models(url: &str, key: &str, within: Duration) -> Vec<provider::CatalogModel> {
     let agent = crate::web();
+    let end = Instant::now() + within;
+    let left = || {
+        let left = end.saturating_duration_since(Instant::now());
+        (!left.is_zero())
+            .then_some(left)
+            .ok_or("モデルの設定を時間内に読めませんでした。")
+    };
     let probe = |url: &str, headers: &[(&str, String)]| {
         let mut request = agent
             .get(url)
             .config()
             .http_status_as_error(false)
             .max_redirects(0)
-            .timeout_global(Some(DETAIL))
+            .timeout_global(Some(left()?))
             .build();
         for (name, value) in headers {
             request = request.header(*name, value.as_str());
@@ -199,7 +217,7 @@ fn efforts(url: &str, key: &str) -> BTreeMap<String, Vec<String>> {
             .post(url)
             .config()
             .max_redirects(0)
-            .timeout_global(Some(DETAIL))
+            .timeout_global(Some(left()?))
             .build();
         for (name, value) in headers {
             request = request.header(*name, value.as_str());
@@ -211,8 +229,7 @@ fn efforts(url: &str, key: &str) -> BTreeMap<String, Vec<String>> {
     };
     let models = local::identify(&probe, url, key)
         .and_then(|server| local::catalog(&probe, &post, &server, key));
-    let models = models.unwrap_or_default().into_iter();
-    models.map(|model| (model.id, model.efforts)).collect()
+    models.unwrap_or_default()
 }
 
 fn list(v: &Values, get_plan: &crate::account::GetFn) -> Result<Value> {
@@ -224,7 +241,10 @@ fn list(v: &Values, get_plan: &crate::account::GetFn) -> Result<Value> {
     let key = v.get("token").map(|s| s.trim()).unwrap_or_default();
     let url = v.get("endpoint").context("サービスを選んでください")?;
     if let Some(p) = p.filter(|p| *p != Provider::Local) {
-        ensure!(url == &endpoint(p), "サービスの接続先を確認してください");
+        ensure!(
+            url == &endpoint(p),
+            "サービスの接続先が変わりました。サービスを選び直してください"
+        );
     }
     let mut depths = BTreeMap::new();
     let rows = match p {
@@ -275,12 +295,13 @@ fn list(v: &Values, get_plan: &crate::account::GetFn) -> Result<Value> {
             }
             .map_err(anyhow::Error::msg)?
         }
-        _ => bail!("ACP の接続を確認してください"),
+        _ => bail!("このサービスは PC で動きます。設定の「シェル」で PC を選んでください"),
     };
     ensure!(!rows.is_empty(), "接続先に表示できるモデルがありません");
     let mut choices = options(p, rows);
     if p == Some(Provider::Local) {
-        let efforts = efforts(url, key);
+        let models = local_models(url, key, DETAILS).into_iter();
+        let efforts: BTreeMap<_, _> = models.map(|one| (one.id, one.efforts)).collect();
         for row in &mut choices {
             let known = row["id"].as_str().and_then(|id| efforts.get(id));
             row["efforts"] = json!(known.cloned().unwrap_or_default());
@@ -319,7 +340,10 @@ pub(super) fn destination(v: &Values, payload: &Value) -> Result<Option<Endpoint
         .context("モデルを選択してください")?;
     let p = Provider::parse(id);
     if let Some(p) = p.filter(|p| *p != Provider::Local) {
-        ensure!(url == endpoint(p), "サービスの接続先を確認してください");
+        ensure!(
+            url == endpoint(p),
+            "サービスの接続先が変わりました。サービスを選び直してください"
+        );
         if matches!(p, Provider::OpenCode | Provider::OpenCodeGo) {
             let level = payload["reasoning_effort"]
                 .as_str()
@@ -425,7 +449,7 @@ pub(super) fn gemini_answer(reply: &Value) -> Result<String> {
         .filter_map(|part| part["text"].as_str())
         .collect::<Vec<_>>()
         .join("\n");
-    ensure!(!text.trim().is_empty(), "テキストの応答がありません");
+    ensure!(!text.trim().is_empty(), super::NO_TEXT);
     Ok(text)
 }
 
@@ -518,8 +542,7 @@ mod tests {
         assert!(base("custom", near).is_err());
     }
 
-    #[test]
-    fn a_local_server_lists_its_models_and_depths_over_http_and_a_closed_one_says_why() {
+    fn local_server(pause: Duration) -> String {
         use std::io::{BufRead, BufReader, Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let place = format!("http://{}", listener.local_addr().unwrap());
@@ -538,6 +561,9 @@ mod tests {
                 }
                 let mut asked = vec![0; size];
                 lines.read_exact(&mut asked).unwrap();
+                if first.contains("/api/show") {
+                    std::thread::sleep(pause);
+                }
                 let thinks = String::from_utf8(asked).unwrap().contains("q7xk2mvp");
                 let body = match first.split(' ').nth(1).unwrap() {
                     "/v1/models" => json!({"data": [{"id": "q7xk2mvp"}, {"id": "y9fz3wqd"}]}),
@@ -557,6 +583,20 @@ mod tests {
                 .unwrap();
             }
         });
+        place
+    }
+
+    #[test]
+    fn slow_model_details_do_not_hold_back_the_list() {
+        let place = local_server(Duration::from_secs(3));
+        let start = Instant::now();
+        local_models(&place, "", Duration::from_secs(2));
+        assert!(start.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn a_local_server_lists_its_models_and_depths_over_http_and_a_closed_one_says_why() {
+        let place = local_server(Duration::ZERO);
         let ask = |place: &str| {
             let v = Values::from([
                 ("provider".into(), "local".into()),

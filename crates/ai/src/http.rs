@@ -264,7 +264,7 @@ mod tests {
         let error = read_events(other.as_bytes(), &|_| {}).unwrap_err();
         assert_eq!(
             crate::brief(&error),
-            "サーバーが返事の途中でエラーを返しました。"
+            "返事が途中で止まりました。もう一度送ってください。"
         );
         let broken = events(&[
             json!({"type": "message_start", "message": {"content": []}}),
@@ -343,7 +343,23 @@ mod tests {
                 r#"{"error":{"code":"context_length_exceeded","message":"k3vn8rtc"}}"#,
                 TOO_LONG,
             ),
-            (400, "k3vn8rtc", "サーバーがエラーを返しました。"),
+            (
+                400,
+                "k3vn8rtc",
+                "モデルが、送った内容を受け付けませんでした。ほかのモデルを選んで送り直してください。",
+            ),
+            (
+                400,
+                "Unsupported value: 'reasoning_effort' does not support k3vn8rtc",
+                "このモデルでは、選んだ考える深さを使えません。考える深さを「標準」にして送り直してください。",
+            ),
+            (
+                402,
+                "k3vn8rtc",
+                "サービスの残高が足りません。サービスの支払いの画面で残高を確かめてください。",
+            ),
+            (408, "k3vn8rtc", "返事が時間内に届きませんでした。もう一度送ってください。"),
+            (413, "k3vn8rtc", TOO_LONG),
         ] {
             assert_eq!(
                 crate::brief(&describe(status, body)),

@@ -36,6 +36,11 @@ pub enum Action {
     Acp {
         values: Values,
     },
+    Usage {
+        chat: String,
+        how: chat::usage::How,
+        values: Values,
+    },
     Incoming {
         command: String,
         #[serde(default)]
@@ -199,6 +204,12 @@ pub enum Action {
         #[serde(default)]
         comment: bool,
     },
+    React {
+        id: String,
+        bot: String,
+        at: usize,
+        emoji: String,
+    },
     Access {
         command: String,
         #[serde(default)]
@@ -247,6 +258,12 @@ fn optional(text: &str) -> Option<String> {
 
 impl Action {
     pub fn run(self, s: &mut Store) -> anyhow::Result<Value> {
+        let done = self.act(s);
+        chat::usage::record(s);
+        done
+    }
+
+    fn act(self, s: &mut Store) -> anyhow::Result<Value> {
         Ok(match self {
             Self::Pc { command } => return command.run(s),
             Self::Caldav { command, values } => caldav::run(s, &command, values)?,
@@ -260,6 +277,7 @@ impl Action {
             Self::Shell { line, task } => crate::shell::run(s, &line, task.as_deref())?,
             Self::Models { values } => chat::services::models(&values)?,
             Self::Acp { values } => chat::agent::models(s, &values)?,
+            Self::Usage { chat, how, values } => chat::usage::drawn(s, &chat, how, &values)?,
             Self::Console { line, values } => console::run(s, &line, &values)?,
             Self::Gh { command, values } => crate::gh::handle(s, &command, &values)?,
             Self::Plugin { command, values } => crate::plugins::manage(s, &command, values)?,
@@ -376,7 +394,9 @@ impl Action {
                         let mut files = s.attachments(&parent)?.into_iter();
                         files.find(|f| f.id == id).map(|f| f.name)
                     };
-                    let name = kept.ok_or_else(|| invalid("添付を確認してください"))?;
+                    let name = kept.ok_or_else(|| {
+                        invalid("添付ファイルが見つかりません。画面を開き直してください")
+                    })?;
                     if schedule {
                         s.delete_schedule_file(&id)?;
                     } else {
@@ -398,6 +418,10 @@ impl Action {
             }
             Self::DeleteChat { id, bot, updated } => {
                 chat::delete(s, &id, &bot, updated)?;
+                json!({})
+            }
+            Self::React { id, bot, at, emoji } => {
+                chat::react(s, &id, &bot, at, &emoji)?;
                 json!({})
             }
             Self::ReviewProposal {
@@ -752,9 +776,9 @@ fn save(s: &mut Store, kind: Kind, id: Option<&str>, v: Values) -> Result<String
     let number = |key: &str| {
         v[key]
             .parse::<u8>()
-            .map_err(|_| invalid("数値を確認してください"))
+            .map_err(|_| invalid("数字で入力してください"))
     };
-    let status = || Status::parse(&v["status"]).ok_or_else(|| invalid("状態を確認してください"));
+    let status = || Status::parse(&v["status"]).ok_or_else(|| invalid("状態を選び直してください"));
     let flag = |key: &str| {
         v[key]
             .parse::<bool>()
@@ -794,7 +818,8 @@ fn save(s: &mut Store, kind: Kind, id: Option<&str>, v: Values) -> Result<String
             draft.start = date("start");
             draft.estimate = optional(&v["estimate"])
                 .map(|text| {
-                    estimate::parse(&text).ok_or_else(|| invalid("予想工数を確認してください"))
+                    estimate::parse(&text)
+                        .ok_or_else(|| invalid("予想工数は 1:30 のように入力してください"))
                 })
                 .transpose()?;
             if let Some(id) = id {
@@ -858,7 +883,11 @@ fn save(s: &mut Store, kind: Kind, id: Option<&str>, v: Values) -> Result<String
                 return Ok(task.id);
             }
         }
-        Kind::Focus => return Err(invalid("項目を確認してください")),
+        Kind::Focus => {
+            return Err(invalid(
+                "この項目は変えられませんでした。画面を開き直してください",
+            ))
+        }
     }
     Ok(id.unwrap_or_default().into())
 }

@@ -8,8 +8,9 @@ use serde_json::{json, Value};
 
 use super::live::Rows;
 use super::Remote;
-use crate::ai::{self, Session};
+use crate::ai::{self, KeyState, Session};
 use crate::ai_pick::{self, Entry, Kind};
+use crate::usage::Watched;
 
 const LOOK: Duration = Duration::from_millis(100);
 const LONGEST: usize = 300;
@@ -144,6 +145,43 @@ impl Remote {
         })
     }
 
+    fn watched(&mut self, line: Line, ask: Value, seat: Seat, how: String, cx: &mut Context<Self>) {
+        let chat = seat.session.clone();
+        let shared = ai::shared(cx);
+        let holder = match shared.read(cx).provider == chat.read(cx).provider {
+            true => shared,
+            false => chat.clone(),
+        };
+        if matches!(holder.read(cx).key, KeyState::Unknown) {
+            holder.update(cx, |s, cx| s.refresh_key(cx));
+        }
+        cx.spawn(async move |_, cx| {
+            let mut waited = 0;
+            let mut wait = async |more: &dyn Fn(&App) -> bool, cx: &mut AsyncApp| {
+                while waited < LONGEST && cx.update(|cx| more(cx)) {
+                    waited += 1;
+                    cx.background_executor().timer(LOOK).await;
+                }
+            };
+            let session = &chat;
+            let unread = |cx: &App| matches!(session.read(cx).key, KeyState::Unknown);
+            wait(&unread, cx).await;
+            let watched = |cx: &App| Watched::of(session.read(cx), cx);
+            cx.update(|cx| watched(cx).look(&how, cx));
+            if how != "now" {
+                wait(&|cx| watched(cx).gauge(cx).loading, cx).await;
+            }
+            cx.update(|cx| {
+                let now = session.read(cx);
+                let (mut said, rows) = (told(now), Rows::of(now, cx));
+                said["usage"] = watched(cx).gauge(cx).drawn();
+                seat.leave(cx);
+                answer(line, ask, said, rows, cx);
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn mind(&mut self, line: Line, ask: Value, cx: &mut Context<Self>) {
         let seat = match self.seat(&ask, cx) {
             Ok(seat) => seat,
@@ -152,6 +190,9 @@ impl Remote {
         if let Err(why) = seat.session.update(cx, |s, cx| choose(s, &ask, cx)) {
             seat.leave(cx);
             return line.answer(&ask, Err(why));
+        }
+        if let Some(how) = ask["usage"].as_str().map(str::to_owned) {
+            return self.watched(line, ask, seat, how, cx);
         }
         if ask["models"] != true {
             let session = seat.session.read(cx);

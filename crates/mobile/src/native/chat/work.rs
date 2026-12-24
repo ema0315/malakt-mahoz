@@ -115,7 +115,7 @@ fn written_words(text: &str) -> &str {
     }
 }
 
-fn words_beside_a_call(text: &str) -> &str {
+pub(super) fn words_beside_a_call(text: &str) -> &str {
     let words = written_words(text);
     if asked(words).is_none() {
         return words;
@@ -549,7 +549,7 @@ impl Runner {
         let item = match &done {
             Ok(_) => row("done", None),
             Err(why) if why == DENIED => row("denied", None),
-            Err(why) => row("failed", Some(why)),
+            Err(why) => row("failed", Some(&malakt_ai::tools::shown_failure(name, why))),
         };
         self.change(|work| {
             if let Some(step) = work.steps.get_mut(at) {
@@ -707,6 +707,18 @@ pub(crate) fn choice(s: &Store) -> Result<Shell> {
         pc: usual.map(|pc| pc.id.clone()).unwrap_or_default(),
         ..Shell::default()
     })
+}
+
+pub(super) fn shell_name(s: &Store) -> Result<Option<String>> {
+    let on = choice(s)?;
+    let pcs = pc::saved(s)?;
+    Ok(pcs
+        .into_iter()
+        .find(|pc| pc.id == on.pc)
+        .map(|pc| match on.name.is_empty() {
+            true => pc.name,
+            false => format!("{} · {}", pc.name, on.name),
+        }))
 }
 
 pub(crate) fn chosen(s: &Store) -> Result<Option<Value>> {

@@ -113,7 +113,9 @@ pub(super) fn handle(
     let fail = anyhow::Error::msg;
     match command {
         "begin" => {
-            let mut guard = LOGIN.lock().map_err(|_| anyhow::anyhow!("認証中です"))?;
+            let mut guard = LOGIN.lock().map_err(|_| {
+                anyhow::anyhow!("サインインの途中です。終わってからもう一度試してください")
+            })?;
             *guard = None;
             let signin = SignIn::begin(&session).map_err(fail)?;
             let url = signin.url.clone();
@@ -137,7 +139,9 @@ pub(super) fn handle(
             Ok(json!({"url":url}))
         }
         "status" | "poll" | "cancel" => {
-            let mut guard = LOGIN.lock().map_err(|_| anyhow::anyhow!("認証中です"))?;
+            let mut guard = LOGIN.lock().map_err(|_| {
+                anyhow::anyhow!("サインインの途中です。終わってからもう一度試してください")
+            })?;
             if guard
                 .as_ref()
                 .is_some_and(|p| p.began.elapsed() > SIGN_IN_TIMEOUT)
@@ -170,7 +174,7 @@ pub(super) fn handle(
             let revoked = sign_out(&session, &submit, &discovery).is_ok();
             Ok(json!({"revoked":revoked}))
         }
-        _ => anyhow::bail!("不明な操作です"),
+        _ => anyhow::bail!("この操作はできません。アプリを更新してください"),
     }
 }
 

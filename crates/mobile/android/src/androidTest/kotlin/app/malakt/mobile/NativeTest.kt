@@ -1024,6 +1024,49 @@ open class NativeTest {
         on { layers.clear() }
     }
 
+    @Test fun reactionsOfTheBotAndTheUserAreShownAndKept() {
+        answering("react")
+        val bot = m.base.text("mainBotId")
+        on { openChat(bot) }
+        say(bot, CAT)
+        val talk = m.talk(bot)
+        fun said(kind: String) = talk.history.filter { it.text("kind") == kind }
+        await("reaction:👍")
+        assertEquals(1, said("me").size)
+        assertEquals(0, said("bot").size)
+        capture("reaction")
+        answering("cat")
+        ui.onAllNodesWithTag("said-me").onFirst().performTouchInput { longClick(centerRight - Offset(8f, 0f)) }
+        tap("menu:リアクションを付ける")
+        await("react:👍")
+        capture("reactions")
+        type("pick-search", CAT)
+        until { ui.onAllNodesWithText("見つかりません").fetchSemanticsNodes().isNotEmpty() }
+        type("pick-search", "いいね")
+        until { !shown("react:🎉") }
+        tap("react:👍")
+        until { said("me").single().rows("reactions").single().optBoolean("both") }
+        capture("reaction-both")
+        tap("reaction:👍")
+        until { !said("me").single().rows("reactions").single().optBoolean("both") }
+        say(bot, NAMELESS)
+        assertEquals(CAT, said("bot").single().text("text"))
+        ui.onAllNodesWithTag("said-bot").onFirst().performTouchInput { longClick(centerLeft + Offset(8f, 0f)) }
+        tap("menu:リアクションを付ける")
+        tap("react:🎉")
+        await("reaction:🎉")
+        until { !talk.running && said("bot").size == 2 }
+        capture("reaction-heard")
+        val chat = talk.id
+        on { talk.open("") }
+        until { talk.history.isEmpty() }
+        on { talk.open(chat) }
+        await("reaction:👍")
+        await("reaction:🎉")
+        tap("reaction:🎉")
+        until { !shown("reaction:🎉") }
+    }
+
     @Test fun servicesAreFoundByTheirGroup() {
         val bot = m.base.text("mainBotId")
         on { openChat(bot) }
@@ -1890,6 +1933,31 @@ open class NativeTest {
         ui.onAllNodes(hasTestTag("sync-now") and hasContentDescription(told, substring = true)).fetchSemanticsNodes().isNotEmpty()
 
     private fun minds() = m.minds[m.mindKey()]?.said?.text("effort")
+
+    @Test fun theUsageAndTheContextStandInTheChat() {
+        val bot = ask(screen("base")).text("mainBotId")
+        answering("still")
+        on { openChat(bot) }
+        say(bot, CAT)
+        await("usage")
+        ui.onNodeWithTag("usage").assertContentDescriptionContains("コンテキスト", substring = true)
+        tap("usage")
+        ui.onNodeWithText("ツール定義", useUnmergedTree = true).assertIsDisplayed()
+        capture("usage-context")
+        on { layers.clear() }
+        joinPc()
+        on { openChat(base.text("mainBotId")) }
+        await("usage")
+        ui.onNodeWithTag("usage").assertContentDescriptionEquals("使用量 残り 16%")
+        capture("usage-chat")
+        tap("usage")
+        for (told in listOf("5 時間", "残り 88%", "40K / 200K 20%", "会話", "w8dk3r")) ui.onNodeWithText(told, useUnmergedTree = true).assertExists()
+        ui.onNodeWithTag("usage-page").assertExists()
+        capture("usage-plan")
+        on { act("theme", "value" to "dark") }
+        capture("usage-plan-dark")
+        on { layers.clear() }
+    }
 
     @Test fun aProfileOfThePcOpensOnThePhone() {
         write("k92cvb")

@@ -69,7 +69,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     var steps: [(String, @MainActor () async throws -> Void)] {
         [
             ("profile", begin), ("tasks", fill), ("drafts", drafts), ("earlier", earlier), ("pages", pages), ("conditions", conditions), ("forward", forward), ("columns", columns), ("panes", panes), ("dock", dock), ("glass", glass), ("detail", detail), ("quote", quote), ("undo", undo), ("notices", notices),
-            ("artifacts", artifacts), ("terminal", terminal), ("browser", browser), ("clocks", clocks), ("chat", chat), ("consent", consent), ("asking", asking), ("shortcut", shortcut), ("checks", checks), ("incoming", incoming),
+            ("artifacts", artifacts), ("terminal", terminal), ("browser", browser), ("clocks", clocks), ("chat", chat), ("consent", consent), ("asking", asking), ("reacting", reacting), ("shortcut", shortcut), ("checks", checks), ("incoming", incoming),
             ("pcs", pcs), ("pc-bot", pcBot),
             ("settings", settings), ("look", look), ("fonts", fonts), ("access", access), ("sync", sync), ("calendar", calendar),
             ("calendars", calendars), ("keys", keys), ("tabs", tabs), ("pulls", pulls), ("listed", listed), ("dark", dark),
@@ -1215,6 +1215,53 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         try m.connections.choose(key, m.services(), before)
     }
 
+    private func reacting() async throws {
+        let before = try m.connections.read(key)
+        _ = try answering("react")
+        try await m.load()
+        m.window.go(Place("bot", bot))
+        let talk = m.talk(bot)
+        await wait("bot page for reactions") { talk.form != nil }
+        await pause(1)
+        await tap("新しいチャット")
+        await wait("new chat for reactions") { talk.form != nil && talk.history.isEmpty }
+        await enter("message", first)
+        await tap("送信")
+        await wait("reaction of the bot", 60) { !talk.running && button("reaction:👍") != nil }
+        func said(_ kind: String) -> [Record] { talk.history.filter { $0.text("kind") == kind } }
+        check(said("me").count == 1 && said("bot").isEmpty, "answer with only a reaction")
+        await capture("reaction")
+        _ = try answering("cat")
+        try await m.load()
+        await hold("said-me")
+        await tap("menu:リアクションを付ける")
+        await wait("list of reactions") { button("react:👍") != nil }
+        await capture("reactions")
+        await enter("pick-search", "いいね")
+        await wait("reactions by name") { button("react:🎉") == nil }
+        await tap("react:👍")
+        await wait("reaction of both") { said("me").first?.rows("reactions").first?.flag("both") == true }
+        await capture("reaction-both")
+        await tap("reaction:👍")
+        await wait("reaction taken off") { said("me").first?.rows("reactions").first?.flag("both") == false }
+        await enter("message", second)
+        await tap("送信")
+        await wait("answer under the reaction", 60) { !talk.running && said("bot").count == 1 }
+        await hold("said-bot")
+        await tap("menu:リアクションを付ける")
+        await tap("react:🎉")
+        await wait("answer to the reaction", 60) { !talk.running && said("bot").count == 2 && button("reaction:🎉") != nil }
+        await capture("reaction-heard")
+        let chat = talk.id
+        await tap("新しいチャット")
+        await wait("chat without reactions") { talk.history.isEmpty }
+        talk.open(chat)
+        await wait("reaction after opening again") { talk.id == chat && button("reaction:👍") != nil }
+        await rest()
+        try m.connections.choose(key, m.services(), before)
+        try await m.load()
+    }
+
     private func asking() async throws {
         let before = try m.connections.read(key)
         _ = try answering("cat")
@@ -1419,6 +1466,11 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         _ = try await stage("edit")
         await wait("model of the PC") { m.edits && button("model")?.accessibilityLabel?.contains("n3v8qd") == true }
         await capture("mirror-bot")
+        await wait("usage of the PC") { button("usage")?.accessibilityLabel == "使用量 残り 16%" }
+        await tap("usage")
+        await seek("usage-page")
+        await capture("usage-plan")
+        m.layers.clear()
         await tap("model")
         await tap("model:w5t2kr")
         await wait("model chosen on the phone") { button("model")?.accessibilityLabel?.contains("w5t2kr") == true }
@@ -1427,11 +1479,11 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("effort:high")
         await wait("effort chosen on the phone") { m.minds[m.mindKey()]?.said.text("effort") == "high" }
         await capture("mirror-ai")
-        let before = m.stamp
+        let shown = m.stamp
         await tap("service")
         await tap("service:local")
         await wait("server of the chosen service") { m.minds[m.mindKey()]?.said.obj("service").selfID == "local" && field("text:AiServer") != nil }
-        check(button("effort:high") == nil && m.stamp == before, "settings of the chosen service without waiting")
+        check(button("effort:high") == nil && m.stamp == shown, "settings of the chosen service without waiting")
         await tap("service")
         await tap("service:claude")
         await wait("settings of the first service") { field("text:AiServer") == nil && button("effort:high") != nil }

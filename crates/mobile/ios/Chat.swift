@@ -581,7 +581,7 @@ private struct History: View {
                 LazyVStack(alignment: .leading, spacing: s(2)) {
                     ForEach(Array(rows.indices), id: \.self) { row(rows[$0], $0, mine, theirs) }
                     if !talk.sent.isEmpty && !talk.stamp.isEmpty { Dim(talk.stamp).padding(.top, s(2)) }
-                    if !talk.sent.isEmpty { Said(m: m, row: ["text": talk.sent], mark: talk.sent, coat: mine, mine: true, wide: wide).equatable() }
+                    if !talk.sent.isEmpty { Said(m: m, talk: talk, row: ["text": talk.sent, "reactions": talk.reacted.map { json(["emoji": $0, "who": bot.text("name")]) }], mark: talk.sent + talk.reacted.joined(), coat: mine, mine: true, wide: wide).equatable() }
                     if now.isEmpty {
                         if !talk.steps.isEmpty { Steps(steps: talk.steps) }
                         if !talk.writing.isEmpty { Writing(m: m, text: talk.writing, coat: theirs, wide: wide) }
@@ -599,7 +599,7 @@ private struct History: View {
             .accessibilityIdentifier("history")
             .onChange(of: over) { if $0 { jump(reader) } }
             .onAppear { jump(reader) }
-            .onChange(of: "\(talk.id).\(rows.count + extra).\(talk.steps.count)") { _ in jump(reader) }
+            .onChange(of: "\(talk.id).\(rows.count + extra).\(talk.steps.count).\(talk.reacted.count + (rows.last?.rows("reactions").count ?? 0))") { _ in jump(reader) }
             .onChange(of: talk.writing) { _ in if ended { jump(reader) } }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in if ended { jump(reader, 0.3) } }
         }
@@ -620,8 +620,8 @@ private struct History: View {
         case "time": Dim(row.text("text")).padding(.top, s(2))
         case "note": Noted(text: row.text("text"))
         case "tools": Tools(talk: talk, row: row)
-        case "me": Said(m: m, row: row, mark: mark, coat: mine, mine: true, wide: wide).equatable()
-        default: Said(m: m, row: row, mark: mark, coat: theirs, mine: false, wide: wide).equatable()
+        case "me": Said(m: m, talk: talk, row: row, mark: mark, coat: mine, mine: true, wide: wide).equatable()
+        default: Said(m: m, talk: talk, row: row, mark: mark, coat: theirs, mine: false, wide: wide).equatable()
         }
     }
 
@@ -726,6 +726,7 @@ private struct Noted: View {
 
 private struct Said: View {
     let m: Mobile
+    var talk: Talk? = nil
     let row: Record
     let mark: String
     let coat: Dress
@@ -739,9 +740,27 @@ private struct Said: View {
         #if NAVIGATION_TEST
         let _ = Drawn.count(mark)
         #endif
-        if mine {
-            Limit(max: wide > 0 ? wide * 0.85 : .infinity) { bubble }.frame(maxWidth: .infinity, alignment: .trailing)
-        } else { bubble.frame(maxWidth: .infinity) }
+        VStack(alignment: mine ? .trailing : .leading, spacing: s(1)) {
+            if mine {
+                Limit(max: wide > 0 ? wide * 0.85 : .infinity) { bubble }.frame(maxWidth: .infinity, alignment: .trailing)
+            } else { bubble.frame(maxWidth: .infinity) }
+            if !chips.isEmpty { reactions }
+        }
+    }
+
+    private var chips: [Record] { row.rows("reactions") }
+
+    private var reactions: some View {
+        Wrap(gap: s(1), end: mine) {
+            ForEach(chips, id: \.emoji) { chip in Reacted(chip: chip) { react(chip.emoji) } }
+        }
+        .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
+        .ink(nil)
+        .environment(\.halo, nil)
+    }
+
+    private func react(_ emoji: String) {
+        if row.has("at") { talk?.react(row.int("at"), emoji) }
     }
 
     private var bubble: some View {
@@ -768,7 +787,73 @@ private struct Said: View {
                 m.layers.dialog("本文") { _ in Printed(printed(body, UIColor(C.foreground))).frame(maxWidth: .infinity).accessibilityIdentifier("selectable") }
             },
         ]
-        m.layers.menu(rect, items, .free)
+        let add = Choice("リアクションを付ける", "face-slightly-smiling-plus") {
+            m.layers.popup(rect, .free) { layer in
+                ReactionPick(m: m) { emoji in
+                    m.layers.close(layer)
+                    react(emoji)
+                }
+            }
+        }
+        m.layers.menu(rect, (m.writes && talk != nil && row.has("at") ? [add] : []) + items, .free)
+    }
+}
+
+private extension Dictionary where Key == String, Value == Any {
+    var emoji: String { text("emoji") }
+}
+
+private struct Reacted: View {
+    let chip: Record
+    let run: () -> Void
+    @Environment(\.layers) private var layers
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        let high = u(28)
+        let mine = chip.flag("mine")
+        HStack(spacing: s(1)) {
+            Txt(chip.emoji, lines: 1)
+            if chip.flag("both") { Txt("2", size: Size.XS, color: C.mutedText, lines: 1) }
+        }
+        .padding(.horizontal, s(2))
+        .frame(height: high)
+        .press("reaction:\(chip.emoji)", label: "\(chip.emoji) \(chip.text("who"))", active: C.pressed, corner: high / 2, on: mine, hold: { layers?.tip(chip.text("who"), $0) }, run: run)
+        .pane(high / 2, tint: mine ? C.primary.opacity(0.14) : nil, line: mine ? C.primary : nil, thick: .menu, inset: false)
+    }
+}
+
+private struct ReactionPick: View {
+    @ObservedObject var m: Mobile
+    let pick: (String) -> Void
+    @State private var find = ""
+
+    var body: some View {
+        PickList($find, more: { EmptyView() }) {
+            Reading(m, screen("reactions", ["q": find])) { shown in
+                let groups = shown.rows("groups")
+                VStack(alignment: .leading, spacing: s(1)) {
+                    ForEach(groups, id: \.reactionGroup) { group in
+                        if !group.reactionGroup.isEmpty { Heading(group.reactionGroup) }
+                        cells(group.strings("rows"))
+                    }
+                    if groups.allSatisfy({ $0.strings("rows").isEmpty }) { Quiet("見つかりません", size: Size.SM).padding(s(2)) }
+                }
+            }
+        }
+        .accessibilityIdentifier("reactions")
+    }
+
+    private func cells(_ rows: [String]) -> some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 7), spacing: 0) {
+            ForEach(rows, id: \.self) { emoji in
+                Txt(emoji, size: Size.LG, lines: 1)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: u(38))
+                    .press("react:\(emoji)", label: emoji, active: C.pressed, corner: Round.md) { pick(emoji) }
+            }
+        }
     }
 }
 
@@ -1072,6 +1157,7 @@ private struct Talkbox: View {
 
 private extension Dictionary where Key == String, Value == Any {
     var linked: String { text("url") }
+    var reactionGroup: String { text("name") }
 }
 
 private struct Caret: View {
@@ -1130,6 +1216,7 @@ private struct Pills: View {
             service(served)
             if let config = served.config { model(served, config) }
             effort(served)
+            Meter(m: m, talk: talk, usage: talk.usage)
         }
         .wide()
         .padding(.top, s(2.5))

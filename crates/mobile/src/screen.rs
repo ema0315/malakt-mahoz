@@ -100,6 +100,10 @@ pub enum View {
     People,
     Artifacts,
     Talk(chat::Talk),
+    Reactions {
+        #[serde(default)]
+        q: String,
+    },
 }
 
 impl View {
@@ -145,6 +149,7 @@ impl View {
             View::Bot { id } => bots::bot(&Ctx::new(s)?, &id)?,
             View::People => people::people(&Ctx::new(s)?),
             View::Artifacts => chat::artifacts(&Ctx::new(s)?)?,
+            View::Reactions { q } => chat::reactions(&q),
             View::Talk(talk) => chat::talk(&Ctx::new(s)?, talk)?,
         })
     }

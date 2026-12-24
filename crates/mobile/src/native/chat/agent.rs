@@ -1,11 +1,12 @@
 use super::{work, Result, Store, Turn, Values};
 use crate::pc::{self, Caller, Pc};
 use anyhow::{bail, ensure, Context};
+use malakt_ai::script::{Script, ASSISTANT, USER};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
 pub(super) const PC: &str = "acp://pc";
-const NEEDS_PC: &str = "設定の「シェル」で PC を選んでください";
+pub(super) const NEEDS_PC: &str = "設定の「シェル」で PC を選んでください";
 
 #[derive(Clone)]
 pub(super) struct Place {
@@ -17,6 +18,11 @@ pub(super) struct Place {
 
 pub(super) fn is_agent(v: &Values) -> bool {
     v.get("endpoint").is_some_and(|url| url == PC)
+}
+
+pub(super) fn meter(s: &Store, v: &Values, plan: &str, email: Option<String>) -> Result<Value> {
+    let more = json!({"usage": plan, "email": email});
+    Place::find(s, v)?.ask(v, "", more, &|| true, &|_| {})
 }
 
 fn chosen(s: &Store) -> Result<Option<(Pc, String)>> {
@@ -35,6 +41,10 @@ pub(super) fn added(s: &Store) -> Result<Vec<pc::Agent>> {
 }
 
 impl Place {
+    pub fn at(&self) -> String {
+        format!("{}/{}", self.pc.id, self.shell)
+    }
+
     pub fn find(s: &Store, v: &Values) -> Result<Self> {
         let (pc, shell) = chosen(s)?.context(NEEDS_PC)?;
         let secret = v.get("pcSecret").cloned().unwrap_or_default();
@@ -95,6 +105,24 @@ pub(in crate::native) fn models(s: &Store, v: &Values) -> Result<Value> {
     Place::find(s, v)?.ask(v, model, json!({"fresh": fresh}), &|| true, &|_| {})
 }
 
+fn script(messages: &[Value]) -> String {
+    let text = |message: &Value| message["content"].as_str().unwrap_or_default().to_owned();
+    let (system, talk): (Vec<&Value>, Vec<&Value>) = messages
+        .iter()
+        .partition(|message| message["role"] == "system");
+    let system: Vec<String> = system.into_iter().map(text).collect();
+    let mut script = Script::new(&system.join("\n\n"));
+    script.talk();
+    for message in talk {
+        let who = match message["role"] == "assistant" {
+            true => ASSISTANT,
+            false => USER,
+        };
+        script.says(who, &text(message));
+    }
+    script.finish()
+}
+
 pub(super) fn reply(
     place: Option<&Place>,
     v: &Values,
@@ -103,17 +131,9 @@ pub(super) fn reply(
 ) -> Result<String> {
     let messages = payload["messages"]
         .as_array()
-        .context("会話を確認してください")?;
-    let (last, before) = messages
-        .split_last()
-        .context("メッセージを入力してください")?;
-    let last = last["content"]
-        .as_str()
-        .context("テキストを入力してください")?;
-    let prompt = match before {
-        [] => last.to_owned(),
-        _ => format!("指示とこれまでの会話（JSON）\n{}\n\n{last}", json!(before)),
-    };
+        .context("会話を読めませんでした。会話を開き直してください")?;
+    ensure!(!messages.is_empty(), "メッセージを入力してください");
+    let prompt = script(messages);
     let model = payload["model"]
         .as_str()
         .context("モデルを選択してください")?;
@@ -128,7 +148,7 @@ pub(super) fn reply(
     let place = place.context(NEEDS_PC)?;
     let done = place.ask(v, model, more, &going, &says)?;
     let text = done["text"].as_str().unwrap_or_default();
-    ensure!(!text.trim().is_empty(), "テキストの応答がありません");
+    ensure!(!text.trim().is_empty(), super::NO_TEXT);
     Ok(text.to_owned())
 }
 
@@ -211,10 +231,15 @@ mod tests {
             ],
             ["claude-code", "w8dk3r", "y9fz3wqd", "ultra"]
         );
-        assert_eq!(sent["prompt"], "吾輩は猫である。");
+        let asked = sent["prompt"].as_str().unwrap();
+        assert!(
+            asked.ends_with("# これまでの会話\n## ユーザー\n吾輩は猫である。\n\n## アシスタント\n")
+        );
         say(&mut room.s, chat, room.v.clone(), &web).unwrap();
         let prompt = room.far.ran()[2]["prompt"].clone();
-        assert!(prompt.as_str().unwrap().contains("名前はまだ無い。"));
+        assert!(prompt.as_str().unwrap().ends_with(
+            "## アシスタント\n名前はまだ無い。\n\n## ユーザー\n吾輩は猫である。\n\n## アシスタント\n"
+        ));
     }
 
     #[test]

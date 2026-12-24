@@ -9,6 +9,7 @@ use super::Remote;
 use crate::ai::{self, Decision, Item, Session, TextChanged, ToolState, Waiting};
 
 const EVERY: Duration = Duration::from_millis(120);
+const HEARD: Duration = Duration::from_millis(200);
 const PHONE: &str = "スマホ";
 const TERMINAL: &str = "ターミナル";
 const GONE: &str = "確認は終わっています";
@@ -166,6 +167,7 @@ impl Talking {
             "steps": items.iter().filter_map(step).collect::<Vec<_>>(),
             "asks": asks, "text": seen.streaming.cloned().or(spoken).unwrap_or_default(),
             "rows": rows,
+            "reacted": self.from.checked_sub(1).map(|at| seen.bot_reactions(at)),
         })
     }
 }
@@ -341,6 +343,31 @@ impl Remote {
         });
         self.tell_chat_later(chat, cx);
         Ok(Value::Null)
+    }
+
+    pub(super) fn react(&mut self, ask: &Value, cx: &mut Context<Self>) -> Result<Value, String> {
+        let chat = ask["id"].as_str().unwrap_or_default();
+        let at = ask["at"].as_u64().ok_or(CHANGED)? as usize;
+        let emoji = ask["emoji"].as_str().unwrap_or_default();
+        let seat = self.seat(&json!({"chat": chat, "bot": ask["bot"]}), cx)?;
+        let session = seat.session.clone();
+        if let Err(why) = session.update(cx, |s, cx| s.react_from_phone(at, emoji, cx)) {
+            seat.leave(cx);
+            return Err(why);
+        }
+        cx.spawn(async move |_, cx| {
+            while cx.update(|cx| session.read(cx).hears_reactions()) {
+                cx.background_executor().timer(HEARD).await;
+            }
+            cx.update(|cx| {
+                seat.leave(cx);
+                if crate::db::locked(cx) {
+                    ai::follow_lock(false, cx);
+                }
+            });
+        })
+        .detach();
+        Ok(json!({}))
     }
 
     pub(super) fn delete_chat(

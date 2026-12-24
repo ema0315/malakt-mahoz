@@ -6,10 +6,13 @@ use serde_json::{json, Value};
 use crate::acp_options::{
     current, effort_option, is_boolean, legacy_models, model_option, settings, values, AgentModel,
 };
+use crate::handing::Handing;
 use crate::provider::CatalogModel;
 use crate::shell::{self, Event, Follow, Shell, Spec};
 
 pub const PROTOCOL_VERSION: u64 = 1;
+const AGY: &str = "agy";
+const AGY_WINDOW: u64 = 200_000;
 pub const MODELS_WAIT: Duration = Duration::from_secs(180);
 const AUTH_REQUIRED: i64 = -32000;
 const METHOD_NOT_FOUND: i64 = -32601;
@@ -54,6 +57,7 @@ pub struct Turn {
     legacy: Option<Value>,
     sign_in: Option<String>,
     version: Option<String>,
+    system: Option<Value>,
     model_set: bool,
     effort_set: bool,
     settings_set: usize,
@@ -111,6 +115,7 @@ impl Turn {
             legacy: None,
             sign_in: None,
             version: None,
+            system: None,
             model_set: false,
             effort_set: false,
             settings_set: 0,
@@ -330,7 +335,11 @@ impl Turn {
     fn open_session(&mut self) {
         self.step = Step::New;
         let cwd = self.cwd.clone();
-        self.ask("session/new", json!({"cwd": cwd, "mcpServers": []}));
+        let mut params = json!({"cwd": cwd, "mcpServers": []});
+        if let Some(system) = &self.system {
+            params["_meta"] = system.clone();
+        }
+        self.ask("session/new", params);
     }
 
     fn reply_text(&self) -> String {
@@ -396,6 +405,11 @@ impl Turn {
                 }
                 self.sign_in = sign_in_already_done(&result);
                 self.version = result["agentInfo"]["version"].as_str().map(str::to_owned);
+                if let Goal::Reply { prompt, .. } = &mut self.goal {
+                    let handing = Handing::to(&result, prompt);
+                    self.system = handing.meta();
+                    *prompt = handing.message;
+                }
                 self.open_session();
             }
             Step::SignIn => {
@@ -698,6 +712,13 @@ pub fn command_words(line: &str) -> Vec<String> {
     words
 }
 
+pub fn window(command: &str) -> Option<u64> {
+    let program = command_words(command).into_iter().next()?;
+    let file = program.rsplit(['/', '\\']).next()?;
+    let name = file.split('.').next()?;
+    (name == AGY).then_some(AGY_WINDOW)
+}
+
 #[derive(Debug, Clone)]
 pub struct Launch {
     pub spec: Spec,
@@ -912,6 +933,40 @@ mod tests {
             crate::wire::parse(crate::wire::Wire::Cursor, &json!({"result": text})).unwrap();
         assert_eq!(parsed.text, "名前はまだ無い。");
         assert_eq!(parsed.calls[0].name, "list_tasks");
+    }
+
+    #[test]
+    fn a_long_conversation_opens_an_antigravity_session_with_its_older_part() {
+        let latest = "## ユーザー\n名前はまだ無い。\n\n## アシスタント\n";
+        let older = format!("## ユーザー\n{}\n\n", "吾輩は".repeat(5_000)).repeat(8);
+        let prompt = format!("k3vn8rtc\n{older}{latest}");
+        let mut turn = Turn::reply("k3vn8rtc", &cwd(), prompt, "", None, Vec::new());
+        turn.line(&reply(
+            0,
+            json!({
+                "protocolVersion": 1,
+                "agentInfo": {"name": "Antigravity ACP Server", "version": "1.6.4"},
+                "agentCapabilities": {"_meta": {"antigravity": {"systemPrompt": {"append": true}}}}
+            }),
+        ));
+        let new = sent(&mut turn);
+        let system = &new[0]["params"]["_meta"]["antigravity"]["systemPrompt"]["append"];
+        assert!(system.as_str().unwrap().starts_with("k3vn8rtc\n"));
+        turn.line(&reply(1, json!({"sessionId": "h3nd8wzr"})));
+        let told = sent(&mut turn)[0]["params"]["prompt"][0]["text"].clone();
+        assert!(told.as_str().unwrap().ends_with(latest));
+    }
+
+    #[test]
+    fn antigravity_reads_less_at_once_than_its_models_can() {
+        for command in [
+            "agy acp",
+            "/q7xk2mvp/agy acp",
+            "'C:\\q7xk2mvp\\agy.exe' acp",
+        ] {
+            assert_eq!(window(command), Some(200_000), "{command}");
+        }
+        assert_eq!(window("npx -y k3vn8rtc"), None);
     }
 
     #[test]

@@ -25,6 +25,7 @@ struct Later {
     @Published private(set) var rows: [Record] = []
     @Published private(set) var later: [Later] = []
     private var offering = false
+    @Published private(set) var reacted: [String] = []
     @Published var writing = ""
     @Published var about: [Record] = []
     @Published var opened: [Int] = []
@@ -37,6 +38,7 @@ struct Later {
     private var turn = 0
     private var rescued: (before: String, after: String)?
     private var job: Task<Void, Never>?
+    private var hearing: Task<Void, Never>?
     private let key: String
 
     init(_ m: Mobile, _ bot: String) {
@@ -82,6 +84,7 @@ struct Later {
         if form == nil && !running { try await read() }
     }
 
+    private(set) lazy var usage = Usage(m, self)
     var seat: Seat { Seat(m: m, talk: self) }
     func served() -> Served { seat.served() }
 
@@ -129,6 +132,56 @@ struct Later {
         form = next
         if !running { pick = picked() }
         m.askMind(m.mindKey(bot, id))
+    }
+
+    func react(_ at: Int, _ emoji: String) {
+        guard m.writes else { return }
+        let chat = id
+        let target = m.profile
+        flip(at, emoji)
+        m.run { [self] in
+            do {
+                _ = try await m.send(native("react", ["id": chat, "bot": bot, "at": at, "emoji": emoji]), target)
+            } catch {
+                if chat == id { flip(at, emoji) }
+                throw error
+            }
+            guard chat == id, target == m.profile, !running else { return }
+            try await read()
+            hear()
+        }
+    }
+
+    private func flip(_ at: Int, _ emoji: String) {
+        guard let form else { return }
+        let name = m.bot(bot)?.text("name") ?? ""
+        let rows = history.map { row -> Record in
+            guard ["me", "bot"].contains(row.text("kind")), row.int("at", -1) == at else { return row }
+            var chips = row.rows("reactions")
+            if let found = chips.firstIndex(where: { $0.text("emoji") == emoji }) {
+                let chip = chips[found]
+                if chip.flag("mine") && !chip.flag("both") { chips.remove(at: found) } else {
+                    let mine = !chip.flag("mine")
+                    chips[found] = chip.with(["mine": mine, "both": mine, "who": mine ? "あなたと \(name)" : name])
+                }
+            } else {
+                chips.append(json(["emoji": emoji, "mine": true, "both": false, "who": "あなた"]))
+            }
+            return row.with(["reactions": chips])
+        }
+        self.form = form.with(["rows": rows])
+    }
+
+    private func hear() {
+        hearing?.cancel()
+        guard !m.mirrored, form?.flag("noted") == true else { return }
+        let chat = id
+        let target = m.profile
+        hearing = Task {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard !Task.isCancelled, chat == id, target == m.profile, !m.locked, !running, pending == nil, served().config != nil else { return }
+            start(hears: true) { "" }
+        }
     }
 
     func run(_ routine: String, _ workspace: String) {
@@ -253,7 +306,7 @@ struct Later {
         rescued = nil
     }
 
-    private func start(lost: @escaping () -> Void = {}, _ message: @escaping () -> String) {
+    private func start(hears: Bool = false, lost: @escaping () -> Void = {}, _ message: @escaping () -> String) {
         let target = m.profile
         running = true
         since = Date()
@@ -262,6 +315,7 @@ struct Later {
         made = []
         steps = []
         asks = nil
+        reacted = []
         writing = ""
         rows = []
         job = Task {
@@ -276,6 +330,7 @@ struct Later {
                     writing = ""
                     rows = []
                     sent = ""
+                    reacted = []
                     running = false
                     settled(target)
                 }
@@ -283,7 +338,7 @@ struct Later {
             do {
                 try await read()
                 sent = message()
-                guard let original = form else { return }
+                guard let original = hears ? form?.with(["hears": true]) : form else { return }
                 let chat = id
                 watcher = Task { await watch(chat) }
                 try await ask(original, target)
@@ -297,6 +352,7 @@ struct Later {
                 carry(typed)
                 settlePick()
                 sent = ""
+                reacted = []
                 writing = ""
                 rows = []
                 if granted {
@@ -369,6 +425,7 @@ struct Later {
             later.removeAll { shown.contains($0.mark) }
             steps = news.rows("steps")
             asks = news.maybe("asks")
+            reacted = news.strings("reacted")
             writing = news.text("text")
             offer()
         }

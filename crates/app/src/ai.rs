@@ -544,7 +544,7 @@ pub struct Reaction {
     pub by_bot: bool,
 }
 
-const REACT_TOOL: &str = "react_to_message";
+use crate::reactions::TOOL as REACT_TOOL;
 const CHOICE_TOOL: &str = "ask_choice";
 const CHOICES_LATER: &str = "頼まれた仕事が残っていれば、選択肢を待たずに、先にツールで済ませてください。選択肢は、ツールの結果を読んだあとに書く返事の本文の下に、ボタンで出ます。ユーザーの最後の発言に答える返事の本文（質問には答え、作業には結果）を書いて、返事を終えてください。ask_choice をもう一度呼ぶ必要はありません。選択肢を文で並べ直さないでください。";
 const CHOICES_SHOWN: &str =
@@ -588,7 +588,7 @@ pub use malakt_ai::tools::MAX_CHOICES;
 use malakt_ai::tools::MAX_CHOICE_CHARS;
 
 const REACTION_DELAY: std::time::Duration = std::time::Duration::from_secs(2);
-const REACTION_TURN: &str = "（ユーザーの発言ではなく、リアクションの知らせです。リアクションから、返事が足りない・違っている・分かりにくいと読めるとき（👎 🤔 ❓ 😢 など）だけ、短く答えてください。喜び・お礼・了解のリアクション（👍 ❤️ 😁 🙏 など）には、文章もリアクションも返さず、何も書かずに終えてください。）";
+use crate::reactions::TURN as REACTION_TURN;
 const MAX_EDIT_OLD_CHARS: usize = 400;
 const AGENT_ID_LINES: usize = 200;
 
@@ -2072,6 +2072,7 @@ macro_rules! glance {
             items: &$from.items,
             busy: $from.busy,
             streaming: $from.streaming.as_ref(),
+            reactions: &$from.reactions,
             pending: $from.pending.as_ref(),
             conversation: &$from.conversation,
             unread: &$from.unread,
@@ -2085,6 +2086,7 @@ pub(crate) struct Glance<'a> {
     pub items: &'a [Item],
     pub busy: bool,
     pub streaming: Option<&'a String>,
+    reactions: &'a HashMap<usize, Vec<Reaction>>,
     pub pending: Option<&'a Pending>,
     conversation: &'a str,
     unread: &'a HashSet<usize>,
@@ -2093,6 +2095,11 @@ pub(crate) struct Glance<'a> {
 }
 
 impl<'a> Glance<'a> {
+    pub fn bot_reactions(&self, ix: usize) -> Vec<SharedString> {
+        let list = self.reactions.get(&ix).into_iter().flatten();
+        list.filter(|r| r.by_bot).map(|r| r.emoji.clone()).collect()
+    }
+
     fn of(session: &'a Session) -> Self {
         glance!(session)
     }
@@ -6084,13 +6091,8 @@ impl Session {
                 by_bot: false,
             });
             if let Some(reply) = reply {
-                self.reaction_notes.push((
-                    ix,
-                    format!(
-                        "ユーザーが、あなたの返事「{}」に {emoji} のリアクションを付けました。",
-                        clip_chars(reply.lines().next().unwrap_or_default(), 30)
-                    ),
-                ));
+                self.reaction_notes
+                    .push((ix, crate::reactions::note(&reply, emoji)));
             }
         }
         if !self.reaction_notes.is_empty() {
@@ -6101,6 +6103,27 @@ impl Session {
         }
         self.save_chat(cx);
         cx.notify();
+    }
+
+    pub(crate) fn react_from_phone(
+        &mut self,
+        ix: usize,
+        emoji: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        self.take_back(cx);
+        if !matches!(self.items.get(ix), Some(Item::User(_) | Item::Assistant(_))) {
+            return Err("会話が変わりました。開き直してください".into());
+        }
+        if !crate::reactions::is_reaction(emoji) {
+            return Err(crate::reactions::unknown(emoji));
+        }
+        self.toggle_reaction(ix, emoji, cx);
+        Ok(())
+    }
+
+    pub(crate) fn hears_reactions(&self) -> bool {
+        self.busy || self.reaction_wait.is_some()
     }
 
     fn answer_reactions(&mut self, cx: &mut Context<Self>) {
@@ -6228,10 +6251,7 @@ impl Session {
     ) -> Result<String, String> {
         let emoji = emoji.trim();
         if !crate::reactions::is_reaction(emoji) {
-            return Err(format!(
-                "{emoji} はリアクションの一覧にありません。使えるのは次の絵文字です: {}",
-                crate::reactions::all().join(" ")
-            ));
+            return Err(crate::reactions::unknown(emoji));
         }
         let ix = self
             .last_read_user(cx)
@@ -8893,7 +8913,13 @@ impl Session {
     }
 
     pub fn models_loading(&self) -> bool {
-        self.models_busy() || self.models_fetching.is_some() || self.local_searching
+        if self.provider == Provider::Local {
+            return self.local_searching;
+        }
+        self.models_busy()
+            || self
+                .models_fetching
+                .is_some_and(|p| same_source(p, self.provider))
     }
 
     pub fn models_busy(&self) -> bool {
@@ -9215,7 +9241,9 @@ impl Session {
     fn sent_effort(&self, provider: Provider, model: &str, effort: Effort) -> Effort {
         let told = (!provider.is_agent()).then(|| self.told_efforts(provider, model));
         match told.flatten() {
-            Some(told) if told.is_empty() => Effort::Default,
+            Some(told) if !effort.wire().is_some_and(|e| told.iter().any(|t| t == e)) => {
+                Effort::Default
+            }
             _ => effort,
         }
     }
@@ -12532,7 +12560,10 @@ impl Session {
                     Err(ToolError::Denied) => {
                         (ToolState::Denied, Err("ユーザーが拒否しました".to_owned()))
                     }
-                    Err(ToolError::Failed(e)) => (ToolState::Failed(e.clone().into()), Err(e)),
+                    Err(ToolError::Failed(e)) => (
+                        ToolState::Failed(tools::shown_failure(&call.name, &e).into()),
+                        Err(e),
+                    ),
                 };
                 only_reacted &= call.name == REACT_TOOL && output.is_ok();
                 let opened = match &output {
@@ -12758,6 +12789,10 @@ impl Session {
         model: &str,
         plan: bool,
     ) -> Option<u64> {
+        let agent = provider.compat().filter(|compat| compat.is_agent());
+        if let Some(window) = agent.and_then(|agent| malakt_ai::acp::window(agent.base)) {
+            return Some(window);
+        }
         malakt_ai::compact::learned_window(model)
             .or_else(|| {
                 self.catalog
@@ -13081,14 +13116,18 @@ impl Session {
         request.fallbacks = endpoint.fallbacks;
         request.prefix_ttl = endpoint.prefix_ttl;
         request.plan = endpoint.plan;
-        let mut body = wire::body(endpoint.wire, &request);
-        if endpoint.wire == Wire::Chat {
-            body["stream"] = true.into();
-            if crate::usage::asks_usage(provider) {
-                body["stream_options"] = serde_json::json!({"include_usage": true});
-            }
-        }
         let wire = endpoint.wire;
+        let body_of = |request: &wire::Request<'_>| {
+            let mut body = wire::body(wire, request);
+            if wire == Wire::Chat {
+                body["stream"] = true.into();
+                if crate::usage::asks_usage(provider) {
+                    body["stream_options"] = serde_json::json!({"include_usage": true});
+                }
+            }
+            body
+        };
+        let body = body_of(&request);
         let sent = Self::post(
             this,
             config,
@@ -13102,6 +13141,14 @@ impl Session {
         let response = match sent {
             Err(error) if wire == Wire::Messages && wire::learn_output_cap(model, &error) => {
                 let body = wire::body(wire, &request);
+                Self::post(this, config, endpoint.url, endpoint.headers, body, show, cx).await?
+            }
+            Err(error)
+                if request.effort != Effort::Default
+                    && malakt_ai::reply::refuses_effort(&error) =>
+            {
+                request.effort = Effort::Default;
+                let body = body_of(&request);
                 Self::post(this, config, endpoint.url, endpoint.headers, body, show, cx).await?
             }
             sent => sent?,

@@ -10,6 +10,10 @@ fn available(t: &Tool) -> bool {
     t.group == Group::Data && !t.in_app_only && !t.local_files
 }
 
+pub(super) fn known(name: &str) -> bool {
+    api::tool(Group::Data, name).is_some_and(available)
+}
+
 pub(super) fn chat_read(name: &str) -> bool {
     matches!(
         name,

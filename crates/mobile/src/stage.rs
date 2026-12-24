@@ -210,6 +210,7 @@ pub fn reply(v: &Values, payload: &Value, write: &dyn Fn(&str)) -> Option<Result
             "名前はまだ無い。".to_owned()
         }
         "echo" => said["content"].as_str()?.to_owned(),
+        "react" => json!({"tool": "react_to_message", "args": {"emoji": "👍"}}).to_string(),
         "shell" => {
             json!({"tool": "run_shell", "args": {"command": "吾輩は猫である。"}}).to_string()
         }
@@ -221,6 +222,35 @@ pub fn models(v: &Values) -> Option<Result<Value>> {
     part(v)?;
     let row = json!({"id": "xn3v7k", "name": "xn3v7k", "group": "おすすめ", "listed": true});
     Some(Ok(json!({ "models": [row] })))
+}
+
+fn gauge() -> Value {
+    use malakt_ai::context::ContextSize;
+    use malakt_ai::gauge::{Gauge, Plan};
+    let parts = [4_000, 2_000, 18_000, 3_000, 0, 1_000, 9_000, 3_000];
+    Gauge {
+        meter: plan(),
+        context: Some(ContextSize::new(40_000, Some(200_000), &parts)),
+        shell: Some("w8dk3r".into()),
+        ..Gauge::of(Plan::ClaudeCode.provider())
+    }
+    .drawn()
+}
+
+pub fn meter(v: &Values) -> Option<malakt_ai::usage::Meter> {
+    part(v).and_then(|_| plan())
+}
+
+fn plan() -> Option<malakt_ai::usage::Meter> {
+    serde_json::from_value(json!({
+        "service": "Q7xk2mvp", "plan": "R4tn", "page": "https://q7xk2mvp.example/usage",
+        "windows": [
+            {"label": "5 時間", "percent": 12.0, "resets_at": null},
+            {"label": "1 週間", "percent": 84.0, "resets_at": null},
+        ],
+        "spend": null,
+    }))
+    .ok()
 }
 
 fn agent(line: Line, ask: Value) {
@@ -370,6 +400,7 @@ impl Room {
             "model": MODELS[self.model], "modelName": MODELS[self.model],
             "models": models,
             "effort": if self.deep { "high" } else { "low" },
+            "usage": gauge(),
             "efforts": if self.local { json!([]) } else { json!(efforts) },
         })
     }

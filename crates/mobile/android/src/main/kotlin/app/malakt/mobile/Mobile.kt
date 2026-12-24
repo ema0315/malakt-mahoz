@@ -228,7 +228,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
 
     suspend fun send(request: JSONObject, target: String = profile): JSONObject {
         val values = request.optJSONObject("values")
-        val planned = request.text("action") in setOf("answer", "ask", "arrange", "job", "models") && values?.text("provider") == "chatgpt" &&
+        val planned = request.text("action") in setOf("answer", "ask", "arrange", "job", "models", "usage") && values?.text("provider") == "chatgpt" &&
             values.text("endpoint") == planEndpoint && values.text("token").isEmpty()
         if (!planned) return call(request, target).also { reply -> reply.optJSONObject("github")?.let { github.keep(it, target) } }
         val token = renewal.withLock {
