@@ -252,6 +252,7 @@ extension Mobile {
             .line,
             Choice("bot を追加", "plus") { [self] in newBot(window) },
             Choice("bot を編集", "square-pen") { [self] in settings("AiBots", own) },
+            pinChoice(own),
         ]
     }
 
