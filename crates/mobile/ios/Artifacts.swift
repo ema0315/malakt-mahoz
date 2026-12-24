@@ -165,6 +165,10 @@ extension Mobile {
         let files = made.appendingPathComponent("files").path
         do {
             let page = try await m.send(native("preview", ["id": id, "values": values, "cache": files]))
+            if fault.isEmpty, let shown, shown.text("mark") == page.text("mark") {
+                Folder.remove(made)
+                return
+            }
             if let folder { Folder.remove(folder) }
             folder = made
             shown = page.with(["cache": files])

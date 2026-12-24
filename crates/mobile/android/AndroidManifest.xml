@@ -16,7 +16,7 @@
         <service android:name=".NotificationReader" android:exported="false" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter><action android:name="android.service.notification.NotificationListenerService" /></intent-filter>
         </service>
-        <activity android:name=".Main" android:exported="true" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".Main" android:exported="true" android:configChanges="uiMode" android:windowSoftInputMode="adjustResize" />
         <activity-alias android:name=".Home" android:targetActivity=".Main" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
