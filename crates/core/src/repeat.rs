@@ -477,7 +477,7 @@ impl Store {
         let now_ms = now_ms();
         let actor = self.actor.clone();
         let label = |r: Option<&Rule>| r.map(Rule::label).unwrap_or_default();
-        let tx = self.conn.savepoint()?;
+        let tx = crate::store::writing(&mut self.conn)?;
         let saved = match (&old, new) {
             (_, None) => {
                 tx.execute(
@@ -534,7 +534,7 @@ impl Store {
         let now = now_ms();
         repeat.updated_at = now;
         let actor = self.actor.clone();
-        let tx = self.conn.savepoint()?;
+        let tx = crate::store::writing(&mut self.conn)?;
         save(&tx, &repeat)?;
         insert_change(&tx, task_id, AI_FIELD, &old, &repeat.ai, now, &actor)?;
         touch(&tx, task_id, now, &actor)?;
@@ -598,7 +598,7 @@ impl Store {
         };
         let days = date(&repeat.at).map_or(0, |at| (day - at).num_days());
         let now_ms = now_ms();
-        let tx = self.conn.transaction()?;
+        let tx = crate::store::writing(&mut self.conn)?;
         let made = if made_already {
             None
         } else if own_round {

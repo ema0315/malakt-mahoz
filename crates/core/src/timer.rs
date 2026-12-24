@@ -351,7 +351,7 @@ impl Store {
         if timer == before {
             return Ok(timer);
         }
-        let tx = self.conn.savepoint()?;
+        let tx = crate::store::writing(&mut self.conn)?;
         if timer.ended > before.ended {
             let at = timer.ended_at.unwrap_or(now);
             notice::insert_plain(

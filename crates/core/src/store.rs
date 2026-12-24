@@ -47,6 +47,13 @@ const LAST_COMMENT_COLUMNS: &str = "count, author_id, actor, body, created_at, i
 const SELF_NAME: &str = "自分";
 const COMMENTS_IMPORTED: &str = "comments.imported";
 
+pub(crate) fn writing(conn: &mut Connection) -> Result<rusqlite::Savepoint<'_>> {
+    let tx = conn.savepoint()?;
+    tx.prepare_cached("DELETE FROM settings WHERE 0")?
+        .execute([])?;
+    Ok(tx)
+}
+
 impl Store {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let start = std::time::Instant::now();
@@ -261,7 +268,7 @@ impl Store {
                 return Err(Error::Cycle);
             }
         }
-        let tx = self.conn.savepoint()?;
+        let tx = writing(&mut self.conn)?;
         let mut siblings: Vec<Id> = {
             let mut stmt = tx.prepare_cached(
                 "SELECT id FROM workspaces WHERE parent_id IS ?1 AND id <> ?2 \
@@ -291,7 +298,7 @@ impl Store {
     }
 
     pub fn delete_workspace(&mut self, id: &str) -> Result<()> {
-        let tx = self.conn.savepoint()?;
+        let tx = writing(&mut self.conn)?;
         crate::links::rehome_before_delete(&tx, id)?;
         tx.execute(
             "WITH RECURSIVE sub(id) AS ( \
@@ -432,7 +439,7 @@ impl Store {
             updated_at: now,
             workspace_ids: Vec::new(),
         };
-        let tx = self.conn.savepoint()?;
+        let tx = writing(&mut self.conn)?;
         if is_self {
             tx.execute("UPDATE people SET is_self = 0 WHERE is_self = 1", [])?;
         }
@@ -454,7 +461,7 @@ impl Store {
             updated_at: now,
             workspace_ids: vec![root],
         };
-        let tx = self.conn.savepoint()?;
+        let tx = writing(&mut self.conn)?;
         insert_person(&tx, &person)?;
         put_person_workspaces(&tx, &person)?;
         tx.commit()?;
@@ -469,7 +476,7 @@ impl Store {
                 roots.push(root);
             }
         }
-        let tx = self.conn.savepoint()?;
+        let tx = writing(&mut self.conn)?;
         let is_self: Option<bool> = tx
             .query_row(
                 "SELECT is_self FROM people WHERE id = ?1",
@@ -553,7 +560,7 @@ impl Store {
     }
 
     pub fn delete_person(&mut self, id: &str) -> Result<()> {
-        let tx = self.conn.savepoint()?;
+        let tx = writing(&mut self.conn)?;
         let n = tx.execute("DELETE FROM people WHERE id = ?1", params![id])?;
         found(n, "担当者", id)?;
         tx.execute(
@@ -583,7 +590,7 @@ impl Store {
             self.task(parent_id)?;
         }
         let now = now_ms();
-        let tx = self.conn.savepoint()?;
+        let tx = writing(&mut self.conn)?;
         let position: i64 = tx.query_row(
             "SELECT COALESCE(MAX(position), -1) + 1 FROM tasks WHERE workspace_id IS ?1",
             params![workspace_id],
@@ -965,7 +972,7 @@ impl Store {
             old.assigned_at
         };
         let actor = self.actor.clone();
-        let tx = self.conn.savepoint()?;
+        let tx = writing(&mut self.conn)?;
         let mut changed = false;
         let mut record = |field: &str, a: String, b: String| -> Result<()> {
             if a != b {
@@ -1144,7 +1151,7 @@ impl Store {
         }
         let now = now_ms();
         let actor = self.actor.clone();
-        let tx = self.conn.savepoint()?;
+        let tx = writing(&mut self.conn)?;
         let write = |person: &str, before: Roles, after: Roles| -> Result<()> {
             tx.prepare_cached(
                 "UPDATE task_assignees SET roles = ?3 WHERE task_id = ?1 AND person_id = ?2",
@@ -1203,7 +1210,7 @@ impl Store {
                 .filter_map(|(p, at)| at.map(|at| (p.clone(), at)))
                 .collect();
             self.set_task_status(id, Status::InProcess)?;
-            let tx = self.conn.savepoint()?;
+            let tx = writing(&mut self.conn)?;
             for (person, at) in &keep {
                 tx.execute(
                     "UPDATE task_assignees SET completed_at = ?3 \
@@ -1224,7 +1231,7 @@ impl Store {
             return self.task(id);
         }
         let now = now_ms();
-        let tx = self.conn.savepoint()?;
+        let tx = writing(&mut self.conn)?;
         tx.execute(
             "UPDATE task_assignees SET completed_at = ?3 WHERE task_id = ?1 AND person_id = ?2",
             params![id, person_id, done.then_some(now)],
@@ -1241,7 +1248,7 @@ impl Store {
     }
 
     pub fn set_task_order(&mut self, ids: &[Id]) -> Result<()> {
-        let tx = self.conn.savepoint()?;
+        let tx = writing(&mut self.conn)?;
         for (position, id) in ids.iter().enumerate() {
             tx.execute(
                 "UPDATE tasks SET position = ?2 WHERE id = ?1",
@@ -1275,7 +1282,7 @@ impl Store {
             self.workspace(w)?;
         }
         let now = now_ms();
-        let tx = self.conn.savepoint()?;
+        let tx = writing(&mut self.conn)?;
         let position: i64 = tx.query_row(
             "SELECT COALESCE(MAX(position), -1) + 1 FROM tasks WHERE workspace_id IS ?1",
             params![workspace_id],
@@ -1416,7 +1423,7 @@ impl Store {
             actor: self.actor.clone(),
             agent_run: new.agent_run.clone(),
         };
-        let tx = self.conn.savepoint()?;
+        let tx = writing(&mut self.conn)?;
         insert_comment(&tx, &comment)?;
         if let Some(root_id) = &comment.reply_to {
             tx.execute(
@@ -1768,7 +1775,7 @@ impl Store {
         data: &crate::archive::Data,
         fetch: &mut dyn FnMut(&str) -> Result<Vec<u8>>,
     ) -> Result<()> {
-        let tx = self.conn.transaction()?;
+        let tx = writing(&mut self.conn)?;
         let after = last_comment_row(&tx)?;
         tx.pragma_update(None, "defer_foreign_keys", "ON")?;
         if let Some(theirs) = data.people.iter().find(|p| p.is_self) {
