@@ -1506,7 +1506,7 @@ fn slack_cli_failure(link: &slack::Link, output: &Output) -> String {
     )
 }
 
-fn read_login(specs: &[Spec]) -> Option<String> {
+pub(crate) fn read_login(specs: &[Spec]) -> Option<String> {
     specs
         .iter()
         .find_map(|spec| quiet_stdout(spec).and_then(|out| github::parse_login(&out)))

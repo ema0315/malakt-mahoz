@@ -68,7 +68,7 @@ fn a_new_account_comes_back_and_works_as_the_next_one_to_send() {
         ]);
         assert_eq!(json!(hosts(&next)), secrets);
         assert_eq!(token(&next).as_deref(), Some(SECRET));
-        assert!(connected(&next));
+        assert!(connected(&s, &next).unwrap());
     }
 }
 
@@ -206,4 +206,102 @@ fn a_long_result_tells_the_bot_how_much_of_it_is_there() {
     };
     let shown = told(&long)["output"].as_str().unwrap().to_owned();
     assert!(shown.ends_with("（全 80001 文字のうち先頭の 80000 文字）"));
+}
+
+struct Pcs {
+    s: Store,
+    v: Values,
+    far: crate::pc::desk::Far,
+    _dir: tempfile::TempDir,
+    _one: MutexGuard<'static, ()>,
+}
+
+fn with_pc() -> Pcs {
+    let one = crate::pc::desk::alone();
+    let far = crate::pc::desk::Far::start("p7a2b4");
+    let (dir, mut s) = profile();
+    s.set_setting("mobile.pcs", Some(&json!([far.row()]).to_string()))
+        .unwrap();
+    let secret = crate::link::Keys::generate().unwrap().text();
+    let v = Values::from([
+        ("id".to_owned(), "w8dk3r".to_owned()),
+        ("pcSecret".to_owned(), secret),
+    ]);
+    Pcs {
+        s,
+        v,
+        far,
+        _dir: dir,
+        _one: one,
+    }
+}
+
+#[test]
+fn the_chosen_place_decides_whose_sign_in_is_used() {
+    let mut on = with_pc();
+    let at = |on: &Pcs, v: &Values| place(&on.s, v).unwrap().map(|pc| pc.id);
+    let id = Some(on.far.id.clone());
+    let mut signed_too = on.v.clone();
+    signed_too.extend(signed());
+    assert_eq!(at(&on, &on.v), id);
+    assert_eq!(at(&on, &signed_too), None);
+    on.s.set_setting(PLACE, id.as_deref()).unwrap();
+    assert_eq!(at(&on, &signed_too), id);
+    assert!(connected(&on.s, &on.v).unwrap());
+    on.s.set_setting(PLACE, Some(PHONE)).unwrap();
+    assert_eq!(at(&on, &on.v), None);
+    assert!(!connected(&on.s, &on.v).unwrap());
+    assert!(connected(&on.s, &signed_too).unwrap());
+    signed_too.insert(PINNED.to_owned(), on.far.row().to_string());
+    assert_eq!(at(&on, &signed_too), id);
+}
+
+#[test]
+fn a_command_runs_on_the_pc_without_the_sign_in_of_the_phone() {
+    let mut on = with_pc();
+    let id = on.far.id.clone();
+    on.s.set_setting(PLACE, Some(&id)).unwrap();
+    let mut v = signed();
+    v.extend(on.v.clone());
+    v.insert("columns".into(), "44".into());
+    let told = run(&on.s, &split("issue list -R h3nd8wzr/y9fz3wqd"), "猫", &v).unwrap();
+    assert_eq!((told.code, told.output.as_str()), (0, "名前はまだ無い。\n"));
+    assert_eq!(told.links, ["https://github.com/h3nd8wzr"]);
+    assert!(told.account.is_none());
+    run(&on.s, &split("auth login"), "", &v).unwrap();
+    let ran = on.far.ran();
+    assert_eq!(ran[0]["name"], "gh");
+    assert_eq!(
+        ran[0]["args"],
+        json!({"args": ["issue", "list", "-R", "h3nd8wzr/y9fz3wqd"], "input": "猫", "columns": 44})
+    );
+    assert_eq!(ran[1]["args"]["args"], json!(["auth", "login", "--web"]));
+    assert!(!json!(ran).to_string().contains(SECRET));
+}
+
+#[test]
+fn the_settings_read_the_account_of_the_pc() {
+    let on = with_pc();
+    assert_eq!(
+        handle(&on.s, "account", &on.v).unwrap(),
+        json!({"text": "@q7xk2mvp"})
+    );
+}
+
+#[test]
+fn a_command_on_the_pc_is_stopped_from_the_phone() {
+    let on = with_pc();
+    on.far
+        .front
+        .hold
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let front = on.far.front.clone();
+    let stopper = std::thread::spawn(move || {
+        crate::pc::desk::until("PC に届く", || !front.ran.lock().unwrap().is_empty());
+        stop("w8dk3r").unwrap();
+    });
+    let failed = run(&on.s, &split("run watch 7"), "", &on.v).err().unwrap();
+    stopper.join().unwrap();
+    assert_eq!(failed.to_string(), "止めました");
+    assert_eq!(on.far.front.stops.lock().unwrap().len(), 1);
 }

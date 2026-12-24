@@ -606,7 +606,7 @@ fn with_tools(
             })
         }));
     }
-    let github = enabled("gh") && gh::connected(values);
+    let github = enabled("gh") && gh::connected(s, values)?;
     if github {
         tools.push(gh::definition());
     }
@@ -683,7 +683,10 @@ fn with_tools(
         let args = request.get("args").cloned().unwrap_or_else(|| json!({}));
         let output = if name == "gh" {
             let input = args["input"].as_str().unwrap_or_default();
-            gh::told(&gh::run(s, &gh::words(&args)?, input, values)?)
+            match gh::run(s, &gh::words(&args)?, input, values) {
+                Ok(told) => gh::told(&told),
+                Err(why) => json!({ "error": why.to_string() }),
+            }
         } else if crate::manifest::split_tool_name(name).is_some() {
             crate::plugins::invoke(s, name, &args, true)?
         } else {
