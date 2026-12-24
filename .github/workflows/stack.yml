@@ -1,0 +1,32 @@
+name: スタック
+
+on:
+  push:
+    branches: [stack]
+  workflow_run:
+    workflows: [iPhone]
+    types: [completed]
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: stack
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  land:
+    name: main に入れる
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh scripts/stack-land.sh
