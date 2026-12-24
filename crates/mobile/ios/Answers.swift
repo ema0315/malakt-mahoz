@@ -28,7 +28,7 @@ extension Mobile {
                 guard target == profile, !locked else { return }
                 try await load()
             } catch {
-                if target == profile && !(error is CancellationError) { fail(error.localizedDescription) }
+                if target == profile && !(error is CancellationError) { fail(error) }
             }
         }
     }

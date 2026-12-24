@@ -117,6 +117,7 @@ private struct SettingsFrame: View {
     let close: () -> Void
     @State private var find = ""
     @StateObject private var access = Access()
+    @StateObject private var unsent = Unsent()
 
     var body: some View {
         Reading(m, screen("settings", ["q": ""])) { all in
@@ -128,6 +129,7 @@ private struct SettingsFrame: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .environmentObject(access)
+        .environmentObject(unsent)
         .knowsMind(m, m.mindKey())
     }
 }
@@ -307,6 +309,7 @@ struct SettingsPanel: View {
     @ObservedObject var m: Mobile
     let page: String
     let seat: Seat
+    @StateObject private var unsent = Unsent()
 
     var body: some View {
         Reading(m, screen("settings", ["q": ""])) { shown in
@@ -324,6 +327,7 @@ struct SettingsPanel: View {
                 .accessibilityIdentifier("settings")
             }
         }
+        .environmentObject(unsent)
     }
 }
 

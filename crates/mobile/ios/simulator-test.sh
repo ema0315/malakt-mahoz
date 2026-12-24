@@ -28,7 +28,10 @@ finish() {
   stage "Shutdown"
   xcrun simctl shutdown "$device" || true
   if [ -f navigation.log ]; then tail -100 navigation.log; fi
-  if [ -f navigation-errors.log ]; then grep -v LaunchServicesMigrator navigation-errors.log | tail -20 || true; fi
+  if [ -f navigation-errors.log ]; then
+    grep -m5 -F '*** ' navigation-errors.log | cut -c1-600 || true
+    grep -v LaunchServicesMigrator navigation-errors.log | tail -20 || true
+  fi
   if [ -f picture-errors.log ]; then tail -5 picture-errors.log; fi
 }
 trap finish EXIT

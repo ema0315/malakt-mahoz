@@ -308,7 +308,7 @@ private fun Conversation(m: Mobile, window: Window, talk: Talk, bot: JSONObject,
                 if (talk.fault.isNotEmpty()) Failed(talk.fault) { talk.fault = "" }
                 History(m, window, talk, bot, Modifier.weight(1f))
                 if (bot.optBoolean("main")) Checked(m)
-                if (m.edits || talk.running) Talkbox(m, talk, bot)
+                if (m.writes || talk.running) Talkbox(m, talk, bot)
             }
         }
     }
@@ -586,6 +586,7 @@ private fun Talkbox(m: Mobile, talk: Talk, bot: JSONObject) {
         }
     }
     val shape = RoundedCornerShape(u(21))
+    val off = m.mirrored && m.signal == "offline"
     val ready = field.text.isNotBlank() || talk.about.isNotEmpty()
     CompositionLocalProvider(LocalInk provides C.foreground, LocalHalo provides null) {
         Column(Modifier.fillMaxWidth().padding(horizontal = s(3)).padding(top = s(1), bottom = s(3))) {
@@ -606,10 +607,11 @@ private fun Talkbox(m: Mobile, talk: Talk, bot: JSONObject) {
                         Field(field, put, Modifier.fillMaxWidth().padding(horizontal = s(2.5f)), "${bot.text("name")} に聞く", tag = "message", most = Int.MAX_VALUE, bare = true)
                     }
                     if (talk.running) Orb("square", "停止", C.background, C.danger.copy(alpha = .4f), C.danger) { talk.stop() }
+                    else if (off) Orb("refresh-cw-off", "オフライン", C.background, enabled = ready, tag = "送信") { m.nudge() }
                     else Orb("arrow-up", "送信", C.primary, null, C.primaryText, ready && talk.pending == null && talk.form != null) { talk.send(field.text) }
                 }
             }
-            Pills(m, talk)
+            if (!off) Pills(m, talk)
         }
     }
 }

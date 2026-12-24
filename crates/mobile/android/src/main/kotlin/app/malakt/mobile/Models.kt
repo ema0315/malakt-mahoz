@@ -55,8 +55,8 @@ fun Mobile.askMind(key: String, vararg entries: Pair<String, Any?>) {
         catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) {
             val mind = minds[key]?.takeIf { target == profile && it.turn == turn } ?: return@launch
-            minds[key] = mind.copy(busy = !lists && mind.busy, fault = if (chooses) mind.fault else failure.message.orEmpty())
-            if (chooses) fail(failure.message.orEmpty())
+            minds[key] = mind.copy(busy = !lists && mind.busy, fault = if (chooses || failure is Away) mind.fault else failure.message.orEmpty())
+            if (chooses) fail(failure, "")
             return@launch
         }
         val mind = minds[key]?.takeIf { target == profile && it.turn == turn } ?: return@launch

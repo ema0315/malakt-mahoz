@@ -191,6 +191,10 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     private func enter(_ tag: String, _ text: String, done: Bool = false) async {
         guard await wait("type into \(tag)", 10, { field(tag) != nil }) else { return }
+        if let view = field(tag), !reachable(view) {
+            reveal(view)
+            await pause(0.3)
+        }
         field(tag)?.becomeFirstResponder()
         await pause(0.3)
         if let view = field(tag) as? UITextField {
@@ -431,8 +435,11 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.window.go(Place("list", space))
         await seek("task:" + task)
         m.window.task = task
+        await seek("detail-close")
+        await seek("task:" + task)
         await wait("menu, list and task side by side") { shows("space:" + space) && shows("task:" + task) && shows("detail-close") }
         await tap("detail-close")
+        await seek("task:" + task)
         await wait("closed column") { m.window.task.isEmpty && !shows("detail-close") && shows("task:" + task) }
         window.frame = frame
         await wait("narrow screen") { Look.wide < 700 }
@@ -1030,6 +1037,12 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.act("add_task", ["scope": "unfiled", "title": "w8dk3r"])
         await wait("task written on the PC") { await titles().contains("w8dk3r") }
         await capture("mirror")
+        await wait("online") { m.signal == "online" }
+        await tap("sync-now")
+        await wait("updating") { m.signal == "updating" }
+        await wait("synced") { m.signal == "synced" }
+        await capture("mirror-synced")
+        await wait("online again") { m.signal == "online" }
         _ = try await stage("view")
         await wait("view only") { !m.edits && button("fab") == nil }
         await capture("mirror-view")
@@ -1047,6 +1060,13 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("effort chosen on the phone") { m.minds[m.mindKey()]?.said.text("effort") == "high" }
         await capture("mirror-ai")
         await enter("key", "h4q9xw")
+        dismissKeyboard()
+        await pause(0.6)
+        await scroll(1)
+        await wait("key out of sight") { field("key") == nil }
+        await scroll(0)
+        await seek("key-save", 30)
+        check(typed("key") == "h4q9xw", "key that is not saved yet")
         await tap("key-save")
         await seek("key-delete")
         await capture("mirror-key")
@@ -1385,7 +1405,8 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         for _ in 0..<10 {
             guard let shown = window.rootViewController?.presentedViewController else { return }
             await wait("opened \(type(of: shown))") { !shown.isBeingPresented }
-            await pause(1.5)
+            for _ in 0..<80 where !views(shown.view).contains(where: { "\(type(of: $0))".contains("Remote") || "\(type(of: $0))".contains("Host") }) { await pause(0.1) }
+            await pause(3)
             shown.dismiss(animated: false)
             await pause(0.3)
         }
@@ -1477,7 +1498,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         for (button, size) in [("縮小", "110"), ("拡大", "125")] {
             try await put("settings", "", "TextZoom", "115")
             try await m.load()
-            m.settings("Theme")
+            m.settings("Display")
             await tap(button)
             await wait("text zoom from between the steps") { (try? await setting("TextZoom").text("value")) == size }
             await rest()
@@ -1946,7 +1967,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     private func accounts() async throws {
         let store = m.connections
-        let remote = Connection("https://vg53xk.example/p4yn8c", "default", token: "fx52zk")
+        let remote = Connection("https://vg53xk.example/p4yn8c", "default", token: "fx52zk", provider: "custom")
         try store.write("t4hb9x", remote)
         check(try Connections().read("t4hb9x") == remote, "saved connection")
         try store.write("t4hb9x", nil)

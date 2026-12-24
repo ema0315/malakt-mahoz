@@ -60,7 +60,6 @@ pub enum DueRule {
 }
 
 pub const MAX_DUE_OFFSET_DAYS: i32 = 3650;
-pub const MAX_DEFAULT_LINKS: usize = 20;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskDefaults {
@@ -493,10 +492,8 @@ impl Attachment {
 }
 
 pub const MAX_ATTACHMENT_BYTES: u64 = 100 * 1024 * 1024;
-pub const MAX_ATTACHMENTS_PER_TASK: usize = 500;
 
 pub const MAX_PINNED_COMMENTS: usize = 100;
-pub const MAX_MENTIONS: usize = 50;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Change {

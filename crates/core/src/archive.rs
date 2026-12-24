@@ -144,20 +144,6 @@ impl Data {
             {
                 return bad("タスク");
             }
-            use crate::weblink::{MAX_URLS, MAX_URL_CHARS};
-            if t.urls.len() > MAX_URLS {
-                return Err(Error::Invalid(format!(
-                    "タスク「{}」の URL が {} 個あります（{MAX_URLS} 個まで）",
-                    t.title,
-                    t.urls.len()
-                )));
-            }
-            if t.urls.iter().any(|u| u.chars().count() > MAX_URL_CHARS) {
-                return Err(Error::Invalid(format!(
-                    "タスク「{}」に {MAX_URL_CHARS} 文字より長い URL があります",
-                    t.title
-                )));
-            }
         }
         if let Some(r) = self.ai_rules.iter().find(|r| {
             r.workspace_id
@@ -768,17 +754,13 @@ mod tests {
     }
 
     #[test]
-    fn リンクの数と長さは上限ちょうどまで入る() {
-        use crate::weblink::{MAX_URLS, MAX_URL_CHARS};
+    fn リンクはいくつでもどの長さでも入る() {
         assert!(!rejects(|d| {
-            d.tasks[0].urls = (0..MAX_URLS).map(|n| format!("https://e.x/{n}")).collect();
+            d.tasks[0].urls = (0..120).map(|n| format!("https://e.x/{n}")).collect();
         }));
-        assert!(rejects(|d| {
-            d.tasks[0].urls = (0..=MAX_URLS).map(|n| format!("https://e.x/{n}")).collect();
+        assert!(!rejects(|d| {
+            d.tasks[0].urls = vec![format!("https://e.x/{}", "a".repeat(9000))];
         }));
-        let url = |n: usize| format!("https://e.x/{}", "a".repeat(n - "https://e.x/".len()));
-        assert!(!rejects(|d| d.tasks[0].urls = vec![url(MAX_URL_CHARS)]));
-        assert!(rejects(|d| d.tasks[0].urls = vec![url(MAX_URL_CHARS + 1)]));
     }
 
     #[test]

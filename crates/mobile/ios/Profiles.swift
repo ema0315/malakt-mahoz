@@ -35,9 +35,15 @@ private struct ProfilePanel: View {
     private func row(_ key: String) -> some View {
         let here = key == m.profile
         let name = m.profiles[key] ?? ""
+        let told = here && Mobile.mirrors(key) ? m.far.text("told") : ""
         return HStack(spacing: s(2)) {
             Icon(Mobile.mirrors(key) ? "monitor" : "user", size: rem(1))
-            Txt(name, lines: 1).wide()
+            VStack(alignment: .leading, spacing: 0) {
+                Txt(name, lines: 1).wide()
+                if !told.isEmpty { Quiet(told).accessibilityIdentifier("profile-state") }
+            }
+            .padding(.vertical, told.isEmpty ? 0 : s(1))
+            if !told.isEmpty { SyncMark(signal: m.signal, size: rem(1)) }
             if here { Icon("check", size: rem(0.875), tint: C.mutedText) }
             if Mobile.mirrors(key) {
                 Btn(icon: "ellipsis", fill: .ghost, size: .xs, tip: "デバイス間同期", tag: "profile-more:\(key)") {

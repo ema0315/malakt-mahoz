@@ -1143,8 +1143,8 @@ struct Resting: ViewModifier {
     }
 
     @ViewBuilder private func quiet(_ content: Content) -> some View {
-        if #available(iOS 16.4, *) { content.scrollBounceBehavior(free ? .always : .basedOnSize).scrollDismissesKeyboard(.interactively) }
-        else { content.scrollDismissesKeyboard(.interactively) }
+        if #available(iOS 16.4, *) { content.scrollBounceBehavior(free ? .always : .basedOnSize).scrollDismissesKeyboard(free ? .immediately : .interactively) }
+        else { content.scrollDismissesKeyboard(free ? .immediately : .interactively) }
     }
 }
 

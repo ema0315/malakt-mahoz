@@ -1088,6 +1088,24 @@ open class NativeTest {
         ui.onNodeWithTag("settings").performScrollToNode(hasTestTag(tag))
     }
 
+    @Test fun aKeyThatIsNotSavedStaysWhileTheSettingsScroll() {
+        open("AiModel", "service")
+        tap("service")
+        tap("service:openai")
+        until { !shown("service:openai") }
+        type("key", "h4q9xw")
+        val list = ui.onNodeWithTag("settings")
+        ui.runOnIdle { ui.activity.window.decorView.findFocus()?.clearFocus() }
+        list.performScrollToNode(hasTestTag("plugins-reload"))
+        until { !shown("key") }
+        list.performScrollToNode(hasTestTag("key"))
+        tap("key-save")
+        until { shown("key-state") }
+        assertEquals("h4q9xw", m.connections.read(m.profile)?.token)
+        tap("key-delete")
+        until { shown("key") }
+    }
+
     @Test fun theFontsAreUsedInTheirOrder() {
         val stock = setting("Font").text("stock")
         val mono = setting("MonoFont").text("stock")
@@ -1164,6 +1182,12 @@ open class NativeTest {
         assertTrue(own.isNotEmpty())
         assertTrue(calendars().getValue("k3vw9r").isNull("workspace"))
         val id = calendars().getValue("c7ge82").text("id")
+        on { refresh() }
+        tap("メニュー")
+        val mark = { told: String -> ui.onAllNodes(hasTestTag("space-sync:$own") and hasContentDescription(told, substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        until { mark("オンライン") }
+        assertEquals(1, ui.onAllNodes(SemanticsMatcher("sync of a workspace") { it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("space-sync:") == true }).fetchSemanticsNodes().size)
+        capture("space-sync")
         open("Sync", "caldav")
         tap("caldav-on:$id")
         assertTrue(calendars().getValue("c7ge82").isNull("workspace"))
@@ -1171,6 +1195,12 @@ open class NativeTest {
         tap("caldav-on:$id")
         assertEquals(own, calendars().getValue("c7ge82").text("workspace"))
         capture("caldav")
+        on { layers.clear() }
+        until { mark("パスワードかトークンを入力し直してください") }
+        capture("space-sync-fault")
+        tap("space-sync:$own")
+        until { mark("パスワードかトークンを入力し直してください") }
+        open("Sync", "caldav")
         tap("caldav-link:$id")
         tap("menu:新しいワークスペース")
         assertFalse(calendars().getValue("c7ge82").text("workspace") in setOf("", own))
@@ -1730,6 +1760,9 @@ open class NativeTest {
         on { layers.clear() }
     }
 
+    private fun state(told: String) =
+        ui.onAllNodes(hasTestTag("sync-now") and hasContentDescription(told, substring = true)).fetchSemanticsNodes().isNotEmpty()
+
     private fun minds() = m.minds[m.mindKey()]?.said?.text("effort")
 
     @Test fun aProfileOfThePcOpensOnThePhone() {
@@ -1751,8 +1784,18 @@ open class NativeTest {
         until { runCatching { list.performScrollToNode(hasText("w8dk3r")) }.isSuccess }
         ui.onNodeWithText("w8dk3r").assertIsDisplayed()
         list.performScrollToNode(hasText(CAT))
-        assertFalse(shown("mirror-chip"))
+        until { state("オンライン") }
         capture("mirror")
+        tap("sync-now")
+        until { state("更新中") }
+        capture("mirror-updating")
+        until { state("同期完了") }
+        capture("mirror-synced")
+        until { state("オンライン") }
+        tap("プロファイル")
+        until { ui.onAllNodesWithText("最終同期", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        capture("mirror-profiles")
+        on { layers.clear() }
         val rows = { shown: JSONObject -> shown.rows("pages").flatMap { it.rows("sections") }.flatMap { it.rows("rows") }.map { it.text("id") } }
         val pages = rows(ask(screen("settings", "q" to "")))
         assertTrue(pages.containsAll(listOf("TaskStatus", "WorkspaceSettings", "AiBots", "AiAutoRun", "AiRoutines", "AlertTimed", "People", "McpKeys", "LockOn")))
@@ -1803,25 +1846,38 @@ open class NativeTest {
         on { layers.clear() }
         until { ask(native("plugin", "command" to "list")).rows("packages").first().optBoolean("enabled") }
         stage("view")
-        await("mirror-chip")
+        until { state("閲覧のみ") }
         until { !shown("fab") && !shown("quick-add") }
-        ui.onNodeWithText("閲覧のみ", useUnmergedTree = true).assertIsDisplayed()
         capture("mirror-view")
         on { openChat(base.text("mainBotId")) }
         until { !shown("message") }
         on { window.go(Place("list", "all")) }
         stage("edit")
-        until { shown("fab") && !shown("mirror-chip") }
+        until { shown("fab") && !state("閲覧のみ") }
         until { ask(far("info")).optLong("at") > before }
         stage("off")
-        await("mirror-chip")
+        until { state("オフライン") }
         until { !m.edits && !shown("fab") }
         assertTrue("w8dk3r" in ask(screen("list", "scope" to "all")).toString())
         ui.onAllNodesWithText(CAT).onFirst().assertIsDisplayed()
-        until { ui.onAllNodesWithText("時点", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(state("最終同期"))
         capture("mirror-away")
+        on { openChat(base.text("mainBotId")) }
+        type("message", CAT)
+        capture("mirror-away-bot")
+        tap("送信")
+        await("message")
+        assertEquals(CAT, ui.onNodeWithTag("message").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        assertFalse(shown("fault"))
+        assertTrue(m.nudges > 0)
+        val nudges = m.nudges
+        on { act("theme", "value" to "dark") }
+        until { m.nudges > nudges }
+        assertTrue(m.layers.notice?.danger != true)
+        capture("mirror-away-told")
+        on { window.go(Place("list", "all")) }
         stage("on")
-        until { m.edits && shown("fab") && !shown("mirror-chip") }
+        until { m.edits && shown("fab") && !state("オフライン") }
         stage("bare")
         await("pc-needs-lock")
         ui.onNodeWithText(CAT).assertDoesNotExist()

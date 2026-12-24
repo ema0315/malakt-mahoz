@@ -30,3 +30,5 @@ fun native(action: String, vararg entries: Pair<String, Any?>) = json("op" to "n
 fun screen(view: String, vararg entries: Pair<String, Any?>) = json("op" to "screen", "view" to view, *entries)
 fun edit(act: String, vararg entries: Pair<String, Any?>) = json("op" to "act", "act" to act, *entries)
 fun pair(op: String, vararg entries: Pair<String, Any?>) = json("op" to op, *entries)
+
+class Away(message: String) : IllegalStateException(message)

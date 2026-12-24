@@ -454,7 +454,7 @@ private struct Conversation<Top: View>: View {
             .bar(.bottom) {
                 VStack(spacing: 0) {
                     if bot.flag("main") { Checked(m: m) }
-                    if m.edits || talk.running { Talkbox(m: m, talk: talk, drafts: m.drafts, bot: bot) }
+                    if m.writes || talk.running { Talkbox(m: m, talk: talk, drafts: m.drafts, bot: bot) }
                 }
             }
         .ink(ink.isEmpty ? nil : hex(ink))
@@ -933,7 +933,12 @@ private struct Talkbox: View {
         drafts[talk.draft] = next.text
     }
 
-    private func send() { if ready && !talk.running { talk.send(now.text) } }
+    private var off: Bool { m.mirrored && m.signal == "offline" }
+
+    private func send() {
+        guard ready, !talk.running else { return }
+        if off { m.nudge() } else { talk.send(now.text) }
+    }
 
     var body: some View {
         let _ = look
@@ -947,6 +952,7 @@ private struct Talkbox: View {
                         .padding(.horizontal, s(2.5))
                         .frame(minHeight: ORB)
                     if talk.running { Orb("square", "停止", fill: C.raised, line: C.danger.opacity(0.4), tint: C.danger) { talk.stop() } }
+                    else if off { Orb("refresh-cw-off", "オフライン", fill: C.raised, line: C.border, enabled: ready, tag: "送信", run: send) }
                     else { Orb("arrow-up", "送信", fill: C.primaryFill, line: .clear, tint: C.primaryText, enabled: ready, run: send) }
                 }
             }
@@ -955,7 +961,7 @@ private struct Talkbox: View {
             .pane(corner, thick: .menu)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("talkbox")
-            Pills(m: m, talk: talk)
+            if !off { Pills(m: m, talk: talk) }
         }
         .ink(nil)
         .environment(\.halo, nil)

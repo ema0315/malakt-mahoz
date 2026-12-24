@@ -1,9 +1,9 @@
-use super::live::{Link, Live};
+use super::live::{Link, Live, Move};
 use super::whose::{self, Whose};
 use super::{connect, held, Pc, LIVE};
 use crate::link::{Key, NEEDS_LOCK, PC_NEEDS_LOCK};
 use crate::native::{self, as_desktop, chat::work::Answer, console};
-use crate::screen::look::OWN_SCENE;
+use crate::screen::look::{CHECK, OWN_SCENE, SETTLE};
 use crate::Client;
 use anyhow::{bail, ensure, Context, Result};
 use base64::prelude::{Engine, BASE64_STANDARD};
@@ -16,19 +16,31 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const POLL: Duration = Duration::from_secs(25);
 const STEP: Duration = Duration::from_millis(200);
 const COPY_EVERY: Duration = Duration::from_secs(10);
+const AGAIN: Duration = Duration::from_secs(10);
+const COPIES: usize = 3;
 const LONG: Duration = Duration::from_secs(120);
 const PIECE: usize = 4 * 1024 * 1024;
-const AWAY: &str = "PC につながっていないので、変更できません";
 const NOT_COPIED: &str = "PC につながると開けます";
 const VIEW_ONLY: &str = "このプロファイルは閲覧のみです";
 const SCENES: &str = ".scenes";
 const HOME: &str = "data.sqlite3";
 const NOT_HERE: &str = "PC のプロファイルでは使えません";
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Away;
+
+impl std::fmt::Display for Away {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PC につながっていないので、変更できません")
+    }
+}
+
+impl std::error::Error for Away {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -128,6 +140,9 @@ enum Command {
         #[serde(default)]
         after: u64,
     },
+    Sync {
+        secret: String,
+    },
     Name {
         own: String,
         sync: bool,
@@ -219,18 +234,47 @@ fn take_link(far: &mut Far, live: &Live) -> bool {
     true
 }
 
+fn signal(link: Option<&Link>) -> &'static str {
+    match link {
+        Some(link) if link.updating => "updating",
+        Some(link) if link.open() && link.done => "synced",
+        Some(link) if link.open() => "online",
+        _ => "offline",
+    }
+}
+
+fn told(signal: &str, state: &str, when: Option<&str>, edit: bool) -> String {
+    let name = match signal {
+        "updating" => "更新中",
+        "synced" => "同期完了",
+        "online" => "オンライン",
+        _ if state == "refused" => "PC で登録が取り消されました",
+        _ => "オフライン",
+    };
+    let mut parts = vec![name.to_owned()];
+    parts.extend(when.map(|when| format!("最終同期 {when}")));
+    parts.extend((!edit).then(|| "閲覧のみ".to_owned()));
+    parts.join(" · ")
+}
+
 fn info(path: &Path, far: Far) -> Result<Value> {
     let far = follow(path, far)?;
     let link = live(&far).map(|live| live.link());
     let open = link.as_ref().is_some_and(Link::open);
+    let state = link.as_ref().map_or("closed", |link| link.state);
+    let when = (far.at > 0).then(|| malakt_core::view::format_chat_time(far.at, now_ms()));
+    let signal = signal(link.as_ref());
     Ok(json!({
         "revision": link.as_ref().map_or(0, |link| link.revision),
         "changes": link.as_ref().map_or(0, |link| link.changes),
-        "state": link.as_ref().map_or("closed", |link| link.state),
+        "state": state,
+        "signal": signal,
+        "told": told(signal, state, when.as_deref(), far.edit),
         "why": link.as_ref().map_or("", |link| &link.why),
         "open": open,
         "edit": far.edit,
         "can": open && far.edit,
+        "ties": link.as_ref().map_or(&Value::Null, |link| &link.ties),
         "pc": far.pc.name,
         "id": far.pc.id,
         "name": if far.sync || far.own.is_empty() { &far.shown.name } else { &far.own },
@@ -242,7 +286,7 @@ fn info(path: &Path, far: Far) -> Result<Value> {
         "icon": far.shown.icon,
         "tint": far.shown.tint,
         "at": far.at,
-        "when": (far.at > 0).then(|| malakt_core::view::format_chat_time(far.at, now_ms())),
+        "when": when,
     }))
 }
 
@@ -294,6 +338,12 @@ impl Command {
                 }
                 info(path, far)
             }
+            Self::Sync { secret } => {
+                if far.lock {
+                    sync(path, &far, &secret)?;
+                }
+                info(path, far)
+            }
             Self::Name { own, sync } => {
                 let own = own.trim().to_owned();
                 ensure!(
@@ -320,6 +370,44 @@ impl Command {
     }
 }
 
+fn sync(path: &Path, far: &Far, secret: &str) -> Result<()> {
+    let tried = live(far).map_or(0, |live| live.link().tries);
+    let refused = live(far).is_some_and(|live| live.link().state == "refused");
+    if refused {
+        super::close(&far.pc.id);
+    }
+    if live(far).is_none_or(|live| !live.link().open()) {
+        super::RESTING.store(false, std::sync::atomic::Ordering::SeqCst);
+        connect(far.pc.clone(), secret)?;
+        keep_copying(path, far);
+    }
+    let Some(live) = live(far) else {
+        return Ok(());
+    };
+    let _moving = live.moves(Move::Press);
+    let tried = if refused { 0 } else { tried };
+    let until = Instant::now() + AGAIN;
+    loop {
+        let link = live.link();
+        if link.open() {
+            break;
+        }
+        let left = until.saturating_duration_since(Instant::now());
+        if link.tries > tried || left.is_zero() || !live.news(link.revision, left) {
+            return Ok(());
+        }
+    }
+    for _ in 0..COPIES {
+        match copy(path, &live) {
+            Err(e) if live.link().open() => return Err(e),
+            Err(_) => return Ok(()),
+            Ok(()) if live.link().owed == live.link().copied => return Ok(()),
+            Ok(()) => {}
+        }
+    }
+    Ok(())
+}
+
 fn keep_copying(path: &Path, far: &Far) {
     let Some(live) = live(far) else {
         return;
@@ -341,8 +429,8 @@ fn next_live(path: &Path) -> Option<Arc<Live>> {
 }
 
 fn copy_while_wanted(path: &Path, mut live: Arc<Live>) {
-    let mut done = 0;
     let mut was_open = false;
+    let mut failed: Option<(u64, Instant)> = None;
     loop {
         let link = live.link();
         if link.open() || link.bare {
@@ -350,22 +438,26 @@ fn copy_while_wanted(path: &Path, mut live: Arc<Live>) {
                 take_link(far, &live);
             });
         }
-        if link.open() && link.changes > done {
+        let rests = failed.is_some_and(|(at, when)| at == link.owed && when.elapsed() < POLL);
+        if link.open() && link.owed > link.copied && !rests {
             match copy(path, &live) {
-                Ok(()) => done = link.changes,
-                Err(e) => eprintln!("PC の写しを取れませんでした: {e}"),
+                Ok(()) => failed = None,
+                Err(e) => {
+                    eprintln!("PC の写しを取れませんでした: {e}");
+                    failed = Some((link.owed, Instant::now()));
+                }
             }
             was_open = true;
             std::thread::sleep(COPY_EVERY.min(Duration::from_millis(link.changes * 500)));
         } else if was_open && !link.open() {
             was_open = false;
-            if link.changes == done {
+            if link.owed == link.copied {
                 let _ = change(path, |far| far.at = now_ms());
             }
         }
         if !live.news(link.revision, POLL) {
             match next_live(path) {
-                Some(next) => (live, done) = (next, 0),
+                Some(next) => (live, failed) = (next, None),
                 None => return,
             }
         }
@@ -385,7 +477,11 @@ fn fetch(live: &Live, file: &str, size: usize) -> Result<Vec<u8>> {
     Ok(data)
 }
 
-fn copy(path: &Path, live: &Live) -> Result<()> {
+fn copy(path: &Path, live: &Arc<Live>) -> Result<()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = held(&ONE);
+    let _moving = live.moves(Move::Copy);
+    let owed = live.link().owed;
     let have = saved(path)?.map(|far| far.token).unwrap_or_default();
     let said = live.long(json!({"do": "copy", "have": have}), LONG)?;
     let size = said["size"].as_u64().unwrap_or_default() as usize;
@@ -398,6 +494,7 @@ fn copy(path: &Path, live: &Live) -> Result<()> {
     snapshot::take(path, &packed)?;
     let token = said["token"].as_str().unwrap_or_default().to_owned();
     change(path, |far| (far.token, far.at) = (token, now_ms()))?;
+    live.copied(owed);
     Ok(())
 }
 
@@ -458,7 +555,10 @@ fn look(path: &Path, far: Far, ask: Value, input: &str) -> Result<Value> {
         _ if copied => serde_json::from_str(&Client::open(path)?.call(input))?,
         _ => return at_home(path, input),
     };
-    Ok(with_scene(path, from.as_deref(), said))
+    let mut said = with_scene(path, from.as_deref(), said);
+    said["settle"] = json!(SETTLE);
+    said["check"] = json!(CHECK);
+    Ok(said)
 }
 
 fn with_scene(path: &Path, live: Option<&Live>, mut look: Value) -> Value {
@@ -696,11 +796,15 @@ fn pass(path: &Path, far: Far, mut ask: Value, input: &str) -> Result<Value> {
         return Ok(json!({}));
     }
     let Some(live) = live else {
-        ensure!(kind == Kind::Read, AWAY);
+        ensure!(kind == Kind::Read, Away);
         ensure!(carried.is_none(), NOT_COPIED);
         return from_copy(path, &far, input);
     };
     ensure!(kind == Kind::Read || far.edit, VIEW_ONLY);
+    let _moving = match kind {
+        Kind::Write => Some(live.moves(Move::Write)),
+        Kind::Read => carried.map(|_| live.moves(Move::Copy)),
+    };
     let own = ask["path"].take();
     if let (Some(Carry::In), Some(own)) = (carried, own.as_str()) {
         ask["file"] = put(&live, own)?;
@@ -750,19 +854,20 @@ fn command(far: Far, ask: &Value) -> Result<Value> {
 
 fn mind(path: &Path, far: Far, mut ask: Value) -> Result<Value> {
     let far = follow(path, far)?;
-    let live = live(&far).context(AWAY)?;
-    ensure!(live.link().open(), AWAY);
+    let live = live(&far).context(Away)?;
+    ensure!(live.link().open(), Away);
     let chooses = ["service", "model", "effort"]
         .iter()
         .any(|key| ask[*key].is_string());
     ensure!(!chooses || far.edit, VIEW_ONLY);
+    let _moving = chooses.then(|| live.moves(Move::Write));
     ask["do"] = json!("mind");
     live.long(ask, LONG)
 }
 
 fn tell(far: &Far, ask: Value) -> Result<Value> {
-    let live = live(far).context(AWAY)?;
-    ensure!(live.link().open(), AWAY);
+    let live = live(far).context(Away)?;
+    ensure!(live.link().open(), Away);
     ensure!(far.edit, VIEW_ONLY);
     let said = live.ask(ask)?;
     Ok(if said.is_object() { said } else { json!({}) })
@@ -772,8 +877,9 @@ fn say(path: &Path, far: Far, ask: &Value) -> Result<Value> {
     let far = follow(path, far)?;
     let original = &ask["original"];
     let id = original["id"].as_str().context("会話を開けません")?;
-    let live = live(&far).context(AWAY)?;
+    let live = live(&far).context(Away)?;
     live.begin(id);
+    let moving = live.moves(Move::Write);
     let said = tell(
         &far,
         json!({
@@ -781,6 +887,7 @@ fn say(path: &Path, far: Far, ask: &Value) -> Result<Value> {
             "workspace": original["workspace"], "text": ask["values"]["message"],
         }),
     );
+    drop(moving);
     if said.is_ok() {
         loop {
             let (revision, shown) = live.chat(id);
@@ -820,7 +927,7 @@ pub fn request(path: &Path, input: &str) -> Option<Result<Value>> {
 fn watch(far: &Far, ask: &Value) -> Value {
     let chat = ask["chat"].as_str().unwrap_or_default();
     let after = ask["after"].as_u64().unwrap_or_default();
-    let until = std::time::Instant::now() + POLL;
+    let until = Instant::now() + POLL;
     loop {
         let Some(live) = live(far) else {
             std::thread::sleep(STEP);
@@ -828,11 +935,11 @@ fn watch(far: &Far, ask: &Value) -> Value {
         };
         let link = live.link();
         let (revision, mut shown) = live.chat(chat);
-        if revision > after || std::time::Instant::now() >= until {
+        if revision > after || Instant::now() >= until {
             shown["revision"] = json!(revision);
             return shown;
         }
-        live.news(link.revision, until - std::time::Instant::now());
+        live.news(link.revision, until - Instant::now());
     }
 }
 

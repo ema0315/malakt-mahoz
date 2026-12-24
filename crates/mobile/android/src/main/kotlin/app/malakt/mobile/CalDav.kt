@@ -184,7 +184,6 @@ private fun AccountRow(m: Mobile, accounts: Accounts, account: JSONObject) {
             Icon(services.firstOrNull { it.name == account.text("service") }?.icon ?: "server", size = s(4), tint = C.mutedText)
             Txt(name, Modifier.weight(1f), Size.BASE, lines = 1)
             if (fault != null) {
-                Icon("cloud-alert", size = s(4), tint = C.danger)
                 Btn(icon = "key-round", fill = Fill.Ghost, size = Big.XS, tip = "認証情報を変更", tag = "caldav-key:$id") {
                     m.layers.dialog(name) { layer -> Reenter(m, layer, accounts, account) }
                 }
@@ -204,7 +203,7 @@ private fun AccountRow(m: Mobile, accounts: Accounts, account: JSONObject) {
             }
         }
         val under = Modifier.padding(start = s(6), bottom = s(1))
-        if (fault != null) Txt(fault, under, Size.XS, C.danger)
+        if (fault != null) Quiet(fault, under)
         else if (runs) Quiet("同期中…", under, Size.SM)
         else if (at != null) Quiet("${Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).format(clock)} に同期", under, Size.SM)
     }

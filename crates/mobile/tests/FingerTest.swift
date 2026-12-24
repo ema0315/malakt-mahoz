@@ -110,6 +110,12 @@ final class FingerTest: XCTestCase {
         aboveKeyboard("quick-add")
         down()
         wait("keyboard put away by the scroll") { !keyboard.exists }
+        up()
+        up()
+        touch("quick-add")
+        aboveKeyboard("quick-add")
+        down()
+        wait("keyboard put away by the scroll again") { !keyboard.exists }
         top()
 
         let row = tasks.firstMatch

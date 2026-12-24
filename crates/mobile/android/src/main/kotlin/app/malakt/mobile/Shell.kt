@@ -58,7 +58,6 @@ fun App(m: Mobile) {
             else Column(Modifier.fillMaxSize().testTag("shell")) {
                 HeaderBar(m)
                 Tabs(m)
-                MirrorChip(m)
                 Box(
                     Modifier.weight(1f).fillMaxWidth().clipToBounds()
                         .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
@@ -176,6 +175,7 @@ private fun HeaderBar(m: Mobile) {
                 Count(m.shell.optInt("unread"), Modifier.align(Alignment.TopEnd).offset(5.dp, (-5).dp), small = true)
             }
             Btn(icon = "user", fill = Fill.Ghost, size = Big.S, tip = "プロファイル", place = { m.profileMenu(it) }) {}
+            if (m.mirrored) SyncButton(m)
             Btn(icon = "settings", fill = Fill.Ghost, size = Big.S, tip = "設定") { m.settings() }
         }
     }
@@ -633,7 +633,7 @@ private fun SpaceRow(m: Mobile, window: Window, space: JSONObject, on: Boolean, 
         TreeRow(m, id, "space:$id", "space-menu:$id", on, { m.menuOf(it, "workspace", "id" to id) }, { window.go(Place("list", id)) }) {
             Icon(space.text("icon"), size = u(14), tint = tint(space.text("tint"), ink()))
             Name(m, id, space.text("name"), Modifier.weight(1f), boxed = true) { m.act("rename_workspace", "id" to id, "text" to it) }
-            if (m.naming != id && !space.isNull("synced")) Icon("refresh-cw", size = s(3.5f), tint = C.mutedText)
+            if (m.naming != id) SpaceMark(m, space)
         }
     }
 }
