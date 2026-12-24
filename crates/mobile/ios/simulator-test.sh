@@ -42,6 +42,7 @@ if [[ "$phase" == prepare || "$phase" == all ]]; then
   xcrun simctl ui "$device" appearance light
   xcrun simctl status_bar "$device" override --time 9:41
   xcrun simctl install "$device" target/ios-simulator/Malakt.app
+  calm
   if [[ "$phase" == prepare ]]; then
     printf 'MALAKT_TEST_DEVICE=%s\n' "$device" >> "$GITHUB_ENV"
     trap - EXIT
