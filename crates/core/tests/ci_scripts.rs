@@ -201,7 +201,6 @@ impl Stack {
             "gh",
             r#"echo "$*" >> "$GH_LOG"
 case "$*" in
-  *ios.yml/runs*) echo "$IOS_RUNNING" ;;
   *git/ref/heads/stack*) git rev-parse origin/stack ;;
   *"--jq .head.ref") echo q7xk2mvp ;;
   *"--jq .title") echo w8pz ;;
@@ -249,7 +248,7 @@ esac"#,
         self.git("origin", &["rev-parse", branch])
     }
 
-    fn run(&self, name: &str, args: &[&str], ios_running: usize) -> Vec<String> {
+    fn run(&self, name: &str, args: &[&str]) -> Vec<String> {
         let log = self.root.path().join("calls");
         std::fs::write(&log, "").unwrap();
         let out = clean("sh")
@@ -258,8 +257,6 @@ esac"#,
             .current_dir(self.root.path().join("work"))
             .env("PATH", path_with(self.bin.path()))
             .env("GH_LOG", &log)
-            .env("IOS_RUNNING", ios_running.to_string())
-            .env("GITHUB_OUTPUT", self.root.path().join("output"))
             .env("GITHUB_REPOSITORY", "q7xk2mvp/zr8w3n")
             .env("MALAKT_REPO", "q7xk2mvp/zr8w3n")
             .env("MALAKT_STACK_WAIT", "0")
@@ -281,8 +278,8 @@ esac"#,
             .collect()
     }
 
-    fn started_by_landing(&self, ios_running: usize) -> Vec<String> {
-        self.run("stack-land.sh", &[], ios_running)
+    fn started_by_landing(&self) -> Vec<String> {
+        self.run("stack-land.sh", &[])
             .iter()
             .filter(|call| call.contains("/dispatches"))
             .map(|call| {
@@ -298,7 +295,7 @@ fn everything_on_the_stack_lands_on_main_at_once_and_starts_the_ci() {
     let stack = Stack::new();
     stack.put_on_the_stack("crates/app/k3vd", "k3vd");
     stack.put_on_the_stack("crates/app/w8pz", "w8pz");
-    assert_eq!(stack.started_by_landing(0), ["ci.yml"]);
+    assert_eq!(stack.started_by_landing(), ["ci.yml"]);
     assert_eq!(stack.tip("main"), stack.git("work", &["rev-parse", "HEAD"]));
 }
 
@@ -307,7 +304,7 @@ fn landing_a_phone_change_starts_the_phone_tests() {
     let stack = Stack::new();
     stack.put_on_the_stack("crates/mobile/k3vd", "k3vd");
     assert_eq!(
-        stack.started_by_landing(0),
+        stack.started_by_landing(),
         ["ci.yml", "mobile.yml", "ios.yml"]
     );
 }
@@ -316,22 +313,30 @@ fn landing_a_phone_change_starts_the_phone_tests() {
 fn landing_a_new_version_starts_the_release() {
     let stack = Stack::new();
     stack.put_on_the_stack("Cargo.toml", "[workspace.package]\nversion = \"0.1.1\"\n");
-    assert_eq!(stack.started_by_landing(0), ["ci.yml", "release.yml"]);
+    assert_eq!(stack.started_by_landing(), ["ci.yml", "release.yml"]);
 }
 
 #[test]
-fn the_stack_waits_while_the_iphone_tests_run() {
-    let stack = Stack::new();
-    let main = stack.tip("main");
-    stack.put_on_the_stack("crates/app/k3vd", "k3vd");
-    assert!(stack.started_by_landing(1).is_empty());
-    assert_eq!(stack.tip("main"), main);
+fn the_stack_lands_only_when_it_is_started_by_hand() {
+    let workflow = std::fs::read_to_string(script("../.github/workflows/stack.yml")).unwrap();
+    let (_, rest) = workflow.split_once("\non:\n").unwrap();
+    let triggers: Vec<_> = rest
+        .lines()
+        .take_while(|line| line.is_empty() || line.starts_with(' '))
+        .filter(|line| line.starts_with("  ") && !line.starts_with("   "))
+        .collect();
+    assert_eq!(triggers, ["  workflow_dispatch:"]);
+    let (_, land) = workflow.split_once("\n  land:\n").unwrap();
+    let (land, retry) = land.split_once("\n  retry:\n").unwrap();
+    assert!(land.contains("    if: ${{ !inputs.after }}\n"));
+    assert!(land.contains("scripts/stack-land.sh"));
+    assert!(!retry.contains("scripts/stack-land.sh"));
 }
 
 #[test]
 fn an_empty_stack_starts_nothing() {
     let stack = Stack::new();
-    assert!(stack.started_by_landing(0).is_empty());
+    assert!(stack.started_by_landing().is_empty());
 }
 
 #[test]
@@ -340,7 +345,7 @@ fn stacking_takes_in_the_stack_and_squashes_the_pull_request_into_it() {
     stack.put_on_the_stack("crates/app/k3vd", "k3vd");
     stack.git("work", &["checkout", "-q", "-b", "q7xk2mvp", "HEAD~1"]);
     stack.commit("crates/app/w8pz", "w8pz");
-    let calls = stack.run("stack.sh", &["7"], 0);
+    let calls = stack.run("stack.sh", &["7"]);
     let head = stack.tip("q7xk2mvp");
     stack.git(
         "origin",
@@ -461,7 +466,7 @@ fn stacking_takes_in_changes_that_went_straight_to_main() {
     stack.git("work", &["push", "-q", "origin", "direct:main"]);
     stack.git("work", &["checkout", "-q", "-b", "q7xk2mvp", "HEAD~1"]);
     stack.commit("crates/app/w8pz", "w8pz");
-    let calls = stack.run("stack.sh", &["7"], 0);
+    let calls = stack.run("stack.sh", &["7"]);
     stack.git(
         "origin",
         &["merge-base", "--is-ancestor", "main", "q7xk2mvp"],

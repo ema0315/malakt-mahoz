@@ -402,6 +402,15 @@ impl Room {
             _ => {}
         }
         let count = |key: &str| ask[key].as_u64().unwrap_or_default() as usize;
+        if what == "tool" && ask["name"] == "gh" {
+            let asks_who = ask["args"]["args"][1] == "user";
+            let output = if asks_who {
+                "q7xk2mvp"
+            } else {
+                "吾輩は猫である。"
+            };
+            return Ok(json!({"code": 0, "output": output, "links": []}));
+        }
         if what == "tool" {
             return Ok(json!({"code": 0, "output": ask["args"]["command"]}));
         }

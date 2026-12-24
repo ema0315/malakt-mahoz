@@ -15,8 +15,8 @@ import UIKit
     var saved: Connection? { (try? m.connections.read("github.\(m.profile)")) ?? nil }
 
     func values(_ profile: String? = nil) throws -> [String: String] {
-        guard let account = try m.connections.read("github.\(profile ?? m.profile)") else { return [:] }
-        return ["account": account.model, "github": account.token]
+        guard let account = try m.connections.read("github.\(profile ?? m.profile)") else { return ["pcSecret": m.pcSecret()] }
+        return ["account": account.model, "github": account.token, "pcSecret": m.pcSecret()]
     }
 
     func keep(_ account: Record, _ profile: String) throws {

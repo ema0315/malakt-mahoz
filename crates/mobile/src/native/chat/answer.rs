@@ -1,4 +1,4 @@
-use super::{index, open, proposal, respond, Values};
+use super::{index, open, proposal, respond, Values, DONE};
 use anyhow::{Context, Result};
 use malakt_core::{
     botcall::{self, Call, Reach},
@@ -7,8 +7,6 @@ use malakt_core::{
 use serde_json::{json, Value};
 
 const SILENT: &str = "NONE";
-const DONE: &str =
-    "変更を実行しました。続きがあれば進め、終わっていれば、ユーザーへの答えだけを書いてください。";
 const REFUSED: &str =
     "この操作は使えません。ほかの方法で進めるか、ユーザーへの答えだけを書いてください。";
 const TOOLS: [&str; 7] = [

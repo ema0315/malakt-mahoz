@@ -536,6 +536,23 @@ fn exported_tasks_come_back_in_another_profile() {
 }
 
 #[test]
+fn a_chat_tells_the_time_row_of_the_next_message_before_it_is_sent() {
+    let mut s = store();
+    let bot = s.main_ai_bot().unwrap().id;
+    let blank = see(&mut s, json!({"view":"talk","bot":bot}));
+    assert!(blank["stamp"].as_str().unwrap().starts_with("今日 "));
+    let id = malakt_core::model::new_id();
+    let mut stamp = |at: i64| {
+        let chat = json!({"id":id,"bot":bot,"turns":[],"items":[{"k":"user","t":"吾輩は猫である。","at":at}]});
+        s.set_setting(&format!("ai.chat.{id}"), Some(&chat.to_string()))
+            .unwrap();
+        see(&mut s, json!({"view":"talk","bot":bot,"id":id}))["stamp"].clone()
+    };
+    assert!(stamp(1).as_str().unwrap().starts_with("今日 "));
+    assert_eq!(stamp(malakt_core::now_ms()), "");
+}
+
+#[test]
 fn a_run_of_tools_is_one_row_between_the_messages() {
     let mut s = store();
     let bot = s.main_ai_bot().unwrap().id;
@@ -1070,4 +1087,40 @@ fn a_theme_with_a_photo_is_kept_in_the_list() {
         json!({"act":"put","kind":"settings","key":"preset","value":"saved-0"}),
     );
     assert_eq!(s.setting("scene").unwrap().as_deref(), Some(photo));
+}
+
+#[test]
+fn github_offers_the_registered_pcs_and_this_phone() {
+    let mut s = store();
+    let account = |s: &mut Store| {
+        see(s, json!({"view":"settings"}))["pages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|page| page["sections"].as_array().unwrap())
+            .flat_map(|section| section["rows"].as_array().unwrap())
+            .find(|row| row["id"] == "AiAccount")
+            .cloned()
+            .unwrap()
+    };
+    let alone = account(&mut s);
+    assert_eq!(texts(&alone["choices"], "id"), Vec::<String>::new());
+    assert_eq!(alone["usual"], Value::Null);
+    let pc = json!([{"id":"k3vn8rtc","name":"p7a2b4","port":1,"addresses":[],"added":1}]);
+    s.set_setting("mobile.pcs", Some(&pc.to_string())).unwrap();
+    let row = account(&mut s);
+    assert_eq!(texts(&row["choices"], "name"), ["p7a2b4", "このスマホ"]);
+    assert_eq!(
+        (row["value"].as_str(), row["usual"].as_str()),
+        (Some(""), Some("k3vn8rtc"))
+    );
+    for chosen in ["phone", "k3vn8rtc"] {
+        act(
+            &mut s,
+            json!({"act":"put","kind":"settings","key":row["field"],"value":chosen}),
+        );
+        assert_eq!(account(&mut s)["value"], chosen);
+    }
+    s.set_setting("mobile.pcs", None).unwrap();
+    assert_eq!(account(&mut s)["value"], "");
 }

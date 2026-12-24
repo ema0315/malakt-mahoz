@@ -44,21 +44,39 @@ private struct Shown: View {
 
     var body: some View {
         let _ = look
+        let shut = m.locked || m.pcUnguarded
         Host(m.layers) {
             ZStack {
-                C.background.ignoresSafeArea()
-                Backdrop().ignoresSafeArea()
-                if m.locked || m.pcUnguarded { LockScreen(m: m).transition(.identity) } else { shell.transition(.identity) }
+                paper(!shut)
+                if !shut { shell.transition(.identity) }
+                ZStack {
+                    if shut {
+                        ZStack {
+                            paper(true)
+                            LockScreen(m: m, locked: m.locked)
+                        }
+                        .transition(.asymmetric(insertion: .identity, removal: .opacity.combined(with: .emerge)))
+                    }
+                }
+                .animation(shut ? nil : quint(0.3), value: shut)
+                .allowsHitTesting(shut)
+                .accessibilityHidden(!shut)
             }
             .environment(\.floor, 0)
         }
-        .environment(\.floor, m.locked || m.pcUnguarded ? 0 : ground)
+        .environment(\.floor, shut ? 0 : ground)
         .environment(\.colorScheme, C.deep ? .dark : .light)
+    }
+
+    @ViewBuilder private func paper(_ shown: Bool) -> some View {
+        C.background.ignoresSafeArea()
+        if shown { Backdrop().ignoresSafeArea() }
     }
 
     private var shell: some View {
         Page(m: m, window: m.window, ground: ground).id(m.window.key).frame(maxWidth: .infinity, maxHeight: .infinity)
             .onPreferenceChange(Ground.self) { ground = $0 }
+            .overlay { StopSorting(m: m) }
             .bar(.bottom) { Dock(m: m, window: m.window) }
             .bar(.top) {
                 VStack(spacing: 0) {
@@ -73,7 +91,8 @@ private struct Shown: View {
 extension Mobile {
     func back() {
         if layers.back() || locked { return }
-        if window.menu { window.menu = false }
+        if sorting { endSorting() }
+        else if window.menu { window.menu = false }
         else if !window.task.isEmpty { window.task = "" }
         else { window.move(true) }
     }
@@ -81,11 +100,12 @@ extension Mobile {
 
 struct LockScreen: View {
     @ObservedObject var m: Mobile
+    let locked: Bool
 
     var body: some View {
         VStack(spacing: s(3)) {
             AppMark(size: Size.LG)
-            if !m.locked { PcNeedsLock() } else if m.lockEnabled {
+            if !locked { PcNeedsLock() } else if m.lockEnabled {
                 Txt("ロックされています", size: Size.XL)
                 Btn("パスキーで解除", "fingerprint-pattern", fill: .primary, tag: "unlock") { m.authenticate() }
             } else { NeedsLock(m: m) }
@@ -229,7 +249,6 @@ private struct HeaderBar: View {
         let spot = m.spot(window)
         return HStack(spacing: s(2)) {
             Btn(icon: "menu", fill: .ghost, size: .s, tip: "メニュー", on: window.menu) { window.menu.toggle() }.padding(.trailing, -s(1))
-            MainStar()
             if let face = spot.face { Face(face, u(18)) } else if spot.tint != nil { SpotIcon(spot, u(18)) }
             Txt(spot.title, size: Size.BASE, bold: true, lines: 1).accessibilityIdentifier("title").accessibilityAddTraits(.isHeader)
         }
@@ -276,7 +295,7 @@ extension Mobile {
         }
     }
 
-    private func panes() -> [(Choice, Place)] {
+    func panes() -> [(Choice, Place)] {
         func open(_ name: String, _ icon: String, _ place: Place, tint: Color? = nil, face: Record? = nil) -> (Choice, Place) {
             (Choice(name, icon, kind: place.preview, tint: tint, face: face) {}, place)
         }
@@ -627,14 +646,14 @@ private struct MenuPage: View {
                 AppMark(size: Size.BASE).padding(.horizontal, s(3)).padding(.vertical, s(1))
                 Heading(name: "ウィンドウ", icon: "app-window")
                 ForEach(Array(m.windows.enumerated()), id: \.element.key) { index, item in WindowRow(m: m, window: item, index: index) }
-                NavLink("新しいウィンドウ", "plus", tag: "window-new") { m.pickPane() }
+                NavLink("新しいウィンドウ", "plus", tag: "window-new", hold: pinning(.opener)) { m.pickPane() }
                 Rectangle().fill(C.border).frame(height: 1).padding(.horizontal, s(3)).padding(.vertical, s(1))
-                NavLink("ホーム", "house", place.kind == "home") { window.go(Place()) }
-                NavLink("通知", "bell", count: m.shell.int("unread")) { m.notices() }
-                NavLink("アーティファクト", "panels-top-left") { m.artifacts() }
-                if !m.drafts.left.isEmpty { NavLink("書きかけ", "pen", count: m.drafts.left.count) { m.unfinished() } }
-                NavLink("すべてのタスク", "list-todo", place == Place("list", "all")) { window.go(Place("list", "all")) }
-                NavLink("未所属", "inbox", place == Place("list", "unfiled")) { window.go(Place("list", "unfiled")) }
+                NavLink("ホーム", "house", place.kind == "home", hold: pinning(.place(Place()))) { window.go(Place()) }
+                NavLink("通知", "bell", count: m.shell.int("unread"), hold: pinning(.notices)) { m.notices() }
+                NavLink("アーティファクト", "panels-top-left", hold: pinning(.artifacts)) { m.artifacts() }
+                if !m.drafts.left.isEmpty { NavLink("書きかけ", "pen", count: m.drafts.left.count, hold: pinning(.drafts)) { m.unfinished() } }
+                NavLink("すべてのタスク", "list-todo", place == Place("list", "all"), hold: pinning(.place(Place("list", "all")))) { window.go(Place("list", "all")) }
+                NavLink("未所属", "inbox", place == Place("list", "unfiled"), hold: pinning(.place(Place("list", "unfiled")))) { window.go(Place("list", "unfiled")) }
                 Heading(name: "ワークスペース", icon: "layers", add: "ワークスペースを追加") { m.act("new_workspace") { m.naming = $0.selfID } }
                 let spaces = open
                 if !spaces.isEmpty {
@@ -658,6 +677,8 @@ private struct MenuPage: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("menu-page")
     }
+
+    private func pinning(_ stop: Stop) -> (CGRect) -> Void { { m.layers.menu($0, [m.pinChoice(stop)], .free) } }
 
     private var open: [Record] {
         var hidden = Set<String>()
@@ -775,6 +796,7 @@ private struct WindowRow: View {
                 m.copyWindow(index)
             },
             Choice("名前を変更", "pencil") { m.naming = "row:" + window.key },
+            m.pinChoice(window),
         ]
         if index > 0 { items.append(Choice("上へ移動", "arrow-up") { m.moveWindow(index, index - 1) }) }
         if index < m.windows.count - 1 { items.append(Choice("下へ移動", "arrow-down") { m.moveWindow(index, index + 1) }) }
@@ -793,7 +815,7 @@ private struct BotRow: View {
     var body: some View {
         let _ = look
         let id = bot.selfID
-        TreeRow(m: m, id: id, tag: "bot:\(id)", more: "bot-menu:\(id)", on: on, tight: u(5.2), menu: { m.menuOf($0, "bot", ["id": id], more: [m.pinChoice(id)]) }, go: { window.go(Place("bot", id)) }) {
+        TreeRow(m: m, id: id, tag: "bot:\(id)", more: "bot-menu:\(id)", on: on, tight: u(5.2), menu: { m.menuOf($0, "bot", ["id": id], more: [m.pinChoice(.bot(id))]) }, go: { window.go(Place("bot", id)) }) {
             Face(bot, u(24), busy: m.talks.values.contains { $0.bot == id && $0.running }, round: false)
             Name(m, id, bot.text("name"), boxed: true) { m.act("rename_bot", ["id": id, "text": $0]) }.wide()
         }
@@ -815,7 +837,7 @@ private struct SpaceRow: View {
         HStack(spacing: 0) {
             ZStack { if space.flag("children") { caret } }.frame(maxHeight: .infinity).frame(width: u(14), alignment: .trailing)
             TreeRow(
-                m: m, id: id, tag: "space:\(id)", more: "space-menu:\(id)", on: on, menu: { m.menuOf($0, "workspace", ["id": id]) },
+                m: m, id: id, tag: "space:\(id)", more: "space-menu:\(id)", on: on, menu: { m.menuOf($0, "workspace", ["id": id], more: [m.pinChoice(.place(Place("list", id)))]) },
                 go: { window.go(Place("list", id)) }
             ) {
                 Tinted(icon: space.text("icon"), tint: space.text("tint"), size: u(14))

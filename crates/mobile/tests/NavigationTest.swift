@@ -33,6 +33,23 @@ private extension Terminal {
 
 private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days * 86_400) }
 
+@MainActor private final class Film: NSObject {
+    private(set) var frames: [[CGFloat]] = []
+    private let look: () -> [CGFloat]
+    private var link: CADisplayLink?
+
+    init(_ look: @escaping () -> [CGFloat]) {
+        self.look = look
+        super.init()
+        link = CADisplayLink(target: self, selector: #selector(turn))
+        link?.add(to: .main, forMode: .common)
+    }
+
+    @objc private func turn() { frames.append(look()) }
+
+    func stop() { link?.invalidate() }
+}
+
 @MainActor private final class Hand {
     private let window: UIWindow
     private let m: Mobile
@@ -239,6 +256,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         let floor = window.bounds.maxY - Dock.height - 30
         for page in views(window).compactMap({ $0 as? UIScrollView }) where !(page is UITextView) && page.contentSize.height > page.bounds.height {
             if holders(page).contains(where: { $0 is UIScrollView || $0 is WKWebView }) { continue }
+            if page.contentSize.width > page.bounds.width + 0.5 { flaw("\(page.accessibilityIdentifier ?? "") in \(name) moves sideways, \(page.contentSize.width) in \(page.bounds.width)") }
             let inset = page.adjustedContentInset.bottom
             let last = page.convert(page.bounds, to: nil).maxY - inset
             let tag = page.accessibilityIdentifier ?? ""
@@ -534,15 +552,13 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     private func raised(_ view: UIView?) -> Bool { view.map { !$0.bounds.isEmpty && $0.convert($0.bounds, to: window).midY < window.bounds.maxY } ?? false }
 
-    private var rolls: Bool { m.pinned.count > Mobile.plainPins }
-
     private var docked: Stop? {
-        if #available(iOS 26.0, *) { if !rolls { return stops?.selectedItem.flatMap { item in m.stops.first { $0.stop.tag == item.accessibilityIdentifier }?.stop } } }
+        if #available(iOS 26.0, *) { if !m.rolls && !m.sorting { return stops?.selectedItem.flatMap { item in m.stops.first { $0.stop.tag == item.accessibilityIdentifier }?.stop } } }
         return m.stops.map(\.stop).first { raised(button($0.tag)) && button($0.tag)?.accessibilityTraits.contains(.selected) == true }
     }
 
     private func choose(_ stop: Stop) async {
-        guard #available(iOS 26.0, *), !rolls else { return await tap(stop.tag) }
+        guard #available(iOS 26.0, *), !m.rolls else { return await tap(stop.tag) }
         await wait("dock") { stops != nil }
         guard let bar = stops, let item = bar.items?.first(where: { $0.accessibilityIdentifier == stop.tag }) else { return flaw("stop \(stop.tag)") }
         bar.selectedItem = item
@@ -555,7 +571,22 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         if #available(iOS 26.0, *), let slot = stops?.superview as? StopSlot {
             let plate = slot.convert(slot.plate, to: window)
             say("Glass of the dock \(plate)")
-            check(abs(plate.minX - 21) < 2 && abs(plate.height - Dock.height) < 2 && abs(window.bounds.maxY - plate.maxY - (22 - max(10, home) + home)) < 2, label)
+            check(abs(plate.minX - 21) < 2 && (!m.edits || abs(window.bounds.maxX - plate.maxX - 31 - Dock.height) < 2) && abs(plate.height - Dock.height) < 2 && abs(window.bounds.maxY - plate.maxY - (22 - max(10, home) + home)) < 2, label)
+        }
+    }
+
+    private var places: [CGRect] {
+        let bar = m.stops.compactMap { button($0.stop.tag) }.map { $0.convert($0.bounds, to: window) }
+        var drawn = bar
+        if #available(iOS 26.0, *), let slot = stops?.superview as? StopSlot { drawn = [slot.convert(slot.plate, to: window)] }
+        return drawn + [button("fab")].compactMap { $0.map { $0.convert($0.bounds, to: window) } }
+    }
+
+    private func still(_ label: String, _ spots: [CGRect]) async {
+        for _ in 0..<12 {
+            let now = places
+            check(now.count == spots.count && zip(now, spots).allSatisfy { abs($0.minX - $1.minX) < 1 && abs($0.width - $1.width) < 1 }, "dock moved on \(label): \(now), not \(spots)")
+            await pause(0.05)
         }
     }
 
@@ -569,13 +600,19 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await pause(1.5)
         await wait("dock back when nothing is being typed") { docked == .tasks }
         if #available(iOS 26.0, *) { check(stops?.items?.map(\.title) == ["タスク", "bot", "その他"], "names of the stops") }
+        let spots = places
+        for place in [Place("bot", bot), Place("chats"), Place("timer"), Place()] {
+            m.window.go(place)
+            await still(place.kind, spots)
+        }
+        m.window.go(Place("list", space))
         await choose(.bots)
         await wait("bot from the dock") { m.window.place.kind == "bot" && docked == .bots }
         await choose(.tasks)
         await wait("back to the same list") { m.window.place == Place("list", space) }
         await choose(.more)
         await wait("menu from the dock") { m.window.menu && docked == .more }
-        await wait("no button to add behind the menu") { button("fab") == nil }
+        await still("menu", spots)
         await choose(.more)
         await wait("closed menu") { !m.window.menu && docked == .tasks }
         await tap("プロファイル")
@@ -584,7 +621,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await rest()
         await wait("stop after the settings") { docked == .tasks }
         await tap("task:" + task)
-        await wait("no button to add on a task") { button("fab") == nil }
+        await still("task", spots)
         await choose(.tasks)
         await wait("task closed from the dock") { m.window.task.isEmpty && m.window.place == Place("list", space) }
         await pause(0.4)
@@ -601,7 +638,105 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.window.go(Place("terminal"))
         await wait("no dock on the terminal") { docked == nil }
         await choose(first: Place())
+        try await sorted()
         try await pinned()
+    }
+
+    private func sorted() async throws {
+        let made = try await act("new_bot").selfID
+        try await m.load()
+        await wait("bot to put on the dock") { m.shell.rows("bots").contains { $0.selfID == made } }
+        let place = m.window.place
+        m.sorting = true
+        await wait("stops to sort") { shows("dock-off:dock:tasks") && shows("dock-off:dock:bots") && shows("dock-done") }
+        check(button("dock-off:dock:more") == nil && button("fab") == nil, "the menu stays on the dock")
+        await capture("dock-sorting")
+        await tap("dock-off:dock:tasks")
+        await wait("tasks off the dock") { m.dock == [.bots, .more] && m.dockKept() == m.dock }
+        await tap("dock-add")
+        await capture("dock-add")
+        await tap("menu:タスク")
+        await wait("tasks after the others") { m.dock == [.bots, .tasks, .more] }
+        await tap("dock-add")
+        await tap("menu:" + (m.shell.rows("bots").first { $0.selfID == made }?.text("name") ?? ""))
+        await wait("new bot on the dock") { m.dock == [.bots, .tasks, .bot(made), .more] }
+        m.moveStop(.more, to: 0)
+        check(m.dock == [.more, .bots, .tasks, .bot(made)] && m.dockKept() == m.dock, "moved stop")
+        m.dock = [.bot("q7xk2m"), .tasks, .bots, .more]
+        m.moveStop(.tasks, to: 1)
+        check(m.dock == [.bot("q7xk2m"), .bots, .tasks, .more], "a bot out of sight keeps its place")
+        await tap("dock-done")
+        await wait("sorted") { !m.sorting && button("dock-add") == nil && m.window.place == place }
+        if #available(iOS 26.0, *) { await wait("names in the new order") { stops?.items?.map(\.title) == ["bot", "タスク", "その他"] } }
+        try await everywhere()
+        m.sorting = true
+        await tap("dock-rest")
+        await wait("sorted by a press beside the dock") { !m.sorting && m.window.place == place }
+        m.sorting = true
+        await pause(0.3)
+        m.window.go(Place("list", space))
+        await wait("sorted when the page changes") { !m.sorting }
+        UserDefaults.standard.set(["q7xk2m"], forKey: "pins." + key)
+        UserDefaults.standard.removeObject(forKey: "dock." + key)
+        check(m.dockKept() == [.tasks, .bots, .bot("q7xk2m"), .more], "stops from the earlier version")
+        UserDefaults.standard.removeObject(forKey: "pins." + key)
+        m.dock = Mobile.usual([])
+        _ = try await act("delete_bot", ["id": made])
+        try await m.load()
+        m.window.go(Place())
+        await wait("home after the sorting") { docked == .tasks }
+    }
+
+    private func everywhere() async throws {
+        m.dock = Mobile.usual([])
+        await choose(.more)
+        let rows: [(String, Stop)] = [
+            ("window-new", .opener), ("ホーム", .place(Place())), ("通知", .notices), ("アーティファクト", .artifacts),
+            ("すべてのタスク", .place(Place("list", "all"))), ("未所属", .place(Place("list", "unfiled"))), ("space:" + space, .place(Place("list", space))),
+        ]
+        for (tag, stop) in rows {
+            await hold(tag)
+            await tap("menu:下のタブに表示")
+            await wait("\(tag) on the dock") { m.dock.contains(stop) }
+        }
+        check(m.dock == [.tasks, .bots] + rows.map(\.1) + [.more] && m.dockKept() == m.dock, "every row of the menu on the dock")
+        check(m.stops.count == m.dock.count && m.rolls, "every stop drawn")
+        await capture("dock-menu-rows")
+        for (label, stop) in rows where ["ホーム", "すべてのタスク", "未所属", "space:" + space].contains(label) {
+            guard case let .place(place) = stop else { continue }
+            await choose(stop)
+            await wait("page of \(label)") { m.window.place == place && docked == stop && !m.window.menu }
+        }
+        await choose(.notices)
+        await wait("notices from the dock") { !m.layers.stack.isEmpty }
+        await rest()
+        await choose(.artifacts)
+        await wait("artifacts from the dock") { !m.layers.stack.isEmpty }
+        await rest()
+        await choose(.opener)
+        await wait("new window from the dock") { !m.layers.stack.isEmpty }
+        await rest()
+        await choose(.more)
+        await hold("ホーム")
+        await tap("menu:下のタブに表示")
+        await wait("home off the dock") { !m.dock.contains(.place(Place())) }
+        m.window.go(Place("timer"))
+        m.window.menu = true
+        await hold("window:\(m.active)")
+        await tap("menu:下のタブに表示")
+        await wait("window on the dock") { m.dock.contains(.place(Place("timer"))) }
+        m.dock = [.place(Place("timer")), .tasks, .more]
+        m.window.go(Place("list", space))
+        await choose(.place(Place("timer")))
+        await wait("timer from the dock") { m.window.place == Place("timer") && docked == .place(Place("timer")) }
+        m.sorting = true
+        await tap("dock-add")
+        for name in ["bot", "通知", "アーティファクト", "ホーム", "すべてのタスク", "未所属", "m5zx82", "5bep7f"] { await seek("menu:" + name) }
+        await tap("menu:ホーム")
+        await wait("home from the menu to add") { m.dock.contains(.place(Place())) }
+        m.sorting = false
+        m.dock = Mobile.usual([])
+        m.window.go(Place())
     }
 
     private func inRow(_ stop: Stop) -> Bool {
@@ -624,7 +759,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         for (count, id) in made.enumerated() {
             await tap("bot-menu:" + id)
             await tap("menu:下のタブに表示")
-            await wait("pinned bot \(count + 1)") { m.pins == Array(made.prefix(count + 1)) && m.pinsKept() == m.pins }
+            await wait("pinned bot \(count + 1)") { m.pins == Array(made.prefix(count + 1)) && m.dockKept() == m.dock }
             guard count > 0 else { continue }
             await choose(.bot(id))
             await wait("chat of the pinned bot \(count + 1)") { m.window.place == Place("bot", id) && docked == .bot(id) }
@@ -633,10 +768,10 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
                 settled("glass of the dock with two bots")
             }
             await capture("dock-bots-\(count + 1)")
-            if rolls { check(inRow(.bot(id)), "selected bot in sight") }
+            if m.rolls { check(inRow(.bot(id)), "selected bot in sight") }
             await choose(.more)
         }
-        check(rolls, "row of the bots that rolls")
+        check(m.rolls, "row of the bots that rolls")
         await choose(.bot(made[0]))
         await wait("first pinned bot") { m.window.place == Place("bot", made[0]) && docked == .bot(made[0]) }
         await choose(.bots)
@@ -647,10 +782,10 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("bot taken off the dock") { m.pins == Array(made.prefix(2)) && docked == .bots }
         await pause(0.4)
         settled("glass of the dock after the row")
-        m.pins = m.shell.rows("bots").map(\.selfID)
+        m.dock = Mobile.usual(m.shell.rows("bots").map(\.selfID))
         await choose(.bots)
         await wait("chats when every bot has a stop") { m.window.place.kind == "chats" && docked == .bots }
-        m.pins = []
+        m.dock = Mobile.usual([])
         for id in made { _ = try await act("delete_bot", ["id": id]) }
         try await m.load()
         await wait("only the bots from before") { !m.shell.rows("bots").contains { made.contains($0.selfID) } }
@@ -1021,14 +1156,18 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         check(await left(made[0]), "task kept until it is allowed")
         await tap("このチャットでは常に許可")
         await wait("task deleted after it was allowed") { let kept = await left(made[0]); return !talk.running && !kept }
+        func answered(_ what: String) { check(talk.fault.isEmpty && talk.history.last?.text("kind") == "bot", "answer after \(what): \(talk.fault)") }
+        answered("the change")
         await propose("delete_task", made[1])
         await wait("task deleted without asking again") { await !left(made[1]) }
+        answered("the change without asking")
         await propose("delete_ai_bot", other)
         await seek("このチャットでは常に許可")
         await capture("confirm")
         check(m.shell.rows("bots").contains { $0.selfID == other }, "another kind is asked again")
         await tap("拒否")
         await wait("refused") { !talk.running && talk.pending == nil }
+        answered("the refusal")
         check(m.shell.rows("bots").contains { $0.selfID == other }, "bot kept after the refusal")
         try await act("delete_bot", ["id": other])
         try m.connections.choose(key, m.services(), before)
@@ -1049,7 +1188,15 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             await tap("送信")
             await wait("answer", 120) { !talk.running && talk.history.last?.text("text") == first }
         }
-        await ask()
+        await single()
+        await enter("message", second)
+        await wait("keyboard over the empty chat") { field("message")?.isFirstResponder == true }
+        await pause(0.6)
+        await still("first message") {
+            await tap("送信")
+            await wait("answer to the first message", 120) { !talk.running && talk.history.last?.text("text") == first }
+            await pause(0.5)
+        }
         func answers() -> Int { views(window).filter { $0 is TouchView && $0.accessibilityIdentifier == "said-bot" }.count }
         let earlier = answers()
         talk.writing = "\(first)\(first)"
@@ -1085,6 +1232,30 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         for row in group.value { await seek("service:" + row.selfID) }
         await rest()
         try m.connections.choose(key, m.services(), before)
+    }
+
+    private func still(_ label: String, _ work: () async -> Void) async {
+        let film = Film { [self] in
+            views(window).filter { $0 is TouchView && $0.accessibilityIdentifier == "said-me" }.map { $0.convert($0.bounds, to: window).minY }
+        }
+        await work()
+        film.stop()
+        let shown = film.frames.drop { $0.isEmpty }
+        let tops = shown.flatMap { $0 }
+        say("\(label): \(shown.count) frames, tops \(tops.reduce(into: [CGFloat]()) { if $0.last != $1 { $0.append($1) } })")
+        check(shown.count > 10, "frames of the \(label)")
+        check(shown.allSatisfy { $0.count == 1 }, "\(label) shown once in every frame")
+        check((tops.max() ?? 0) - (tops.min() ?? 0) <= 1, "\(label) stays where it appeared")
+    }
+
+    private func single() async {
+        await wait("menu button") { shows("メニュー") }
+        guard let menu = button("メニュー") else { return }
+        let at = menu.convert(menu.bounds, to: window)
+        for step in stride(from: CGFloat(2), through: 14, by: 2) {
+            let ink = colour(CGPoint(x: at.maxX + step, y: at.midY))
+            check(!(ink.count == 3 && ink[0] > 200 && ink[2] < 110), "no star between the menu and the face, \(ink) at \(step)")
+        }
     }
 
     private func shortcut() async throws {
@@ -1518,6 +1689,17 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         }
         await capture("ai-shell")
         await rest()
+        m.settings("AiGithub")
+        await seek("github-read")
+        await capture("github-pc")
+        await tap("menu:AiAccount")
+        await tap("menu:このスマホ")
+        await seek("github-in")
+        await capture("github-phone")
+        await tap("menu:AiAccount")
+        await tap("menu:m2c7yd8r")
+        await seek("github-read")
+        await rest()
         try m.connections.choose(key, m.services(), nil)
         talk.send(first)
         m.lock()
@@ -1687,6 +1869,22 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         for (section, control) in [("AiBots", "bot-add"), ("People", "person-add"), ("Sync", "peer-scope"), ("Lock", "lock:on"), ("Plugins", "plugins-reload")] {
             m.settings(section)
             await seek(control)
+            await rest()
+        }
+        try await removal()
+    }
+
+    private func removal() async throws {
+        for (x, y) in [(CGFloat(22), CGFloat(0)), (0, 18), (0, -18)] {
+            let extra = try await act("new_bot").selfID
+            try await m.load()
+            m.settings("AiBots")
+            await tap("bot-row:" + extra)
+            await seek("bot-delete:" + extra)
+            guard let bin = button("bot-delete:" + extra) else { return }
+            let at = bin.convert(bin.bounds, to: window)
+            (window.hitTest(CGPoint(x: at.midX + x, y: at.midY + y), with: nil) as? TouchView)?.fire()
+            await wait("bot removed by a press at \(x), \(y) from its bin") { !m.shell.rows("bots").contains { $0.selfID == extra } }
             await rest()
         }
     }
@@ -2076,8 +2274,12 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await capture("lock")
         check(await !answers(server, shut), "key kept out while locked")
         check(await answers(server, open), "key allowed while locked")
+        let film = Film { [self] in [button("unlock") == nil ? 0 : 1, button("メニュー") == nil ? 0 : 1] }
         m.verified()
         await wait("unlocked") { !m.locked && m.window.task == task && typed("composer") == "k92cvb" }
+        await wait("lock faded away") { button("unlock") == nil }
+        film.stop()
+        check(film.frames.contains([1, 1]), "lock fades over the screen behind it")
         m.verified(false)
         check(!m.lockEnabled, "lock turned off")
         check(await answers(server, shut), "key after the lock")
@@ -2215,17 +2417,17 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     private func profiles() async throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("em4sq9.zip")
         _ = try await m.send(native("export", ["path": file.path]))
-        m.pins = ["r5mt28", "k92cvb"]
+        m.dock = [.more, .bot("r5mt28"), .tasks, .bot("k92cvb")]
         try await m.change("em4sq9", "r5mt28")
-        check(m.pins.isEmpty, "no pinned bots in another profile")
+        check(m.dock == Mobile.usual([]), "usual stops in another profile")
         check(m.shell.rows("workspaces").isEmpty && Look.data.text("theme") == "system", "empty profile")
         m.importProfile(file)
         await wait("imported profile", 30) { m.profiles[m.profile] == "em4sq9" && m.shell.rows("workspaces").first?.text("name") == "m5zx82" }
         await tap("プロファイル")
         await tap("profile:" + key)
         await wait("first profile", 30) { m.profile == key && m.shell.rows("workspaces").first?.selfID == space && Look.data.text("theme") == "light" }
-        check(m.pins == ["r5mt28", "k92cvb"], "pinned bots of the first profile in order")
-        m.pins = []
+        check(m.dock == [.more, .bot("r5mt28"), .tasks, .bot("k92cvb")], "stops of the first profile in order")
+        m.dock = Mobile.usual([])
         try FileManager.default.removeItem(at: file)
     }
 

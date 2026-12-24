@@ -119,7 +119,7 @@ jobs:
         if: failure()
         run: echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
   next:
-    name: スタックの続きを始める
+    name: 割り当てられなかったジョブを確かめる
     needs: [ios-device, ios]
     if: always()
     runs-on: ubuntu-latest

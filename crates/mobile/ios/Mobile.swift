@@ -68,7 +68,8 @@ private let earlierKeys: [String: String] = [
     @Published var lists: [String: Listed] = [:]
     @Published var unsaved: [String: Connection] = [:]
     @Published var minds: [String: Mindset] = [:]
-    @Published var pins: [String] = [] { didSet { prefs.set(pins, forKey: "pins.\(profile)") } }
+    @Published var dock = Mobile.usual([]) { didSet { prefs.set(dock.map(\.tag), forKey: "dock.\(profile)") } }
+    @Published var sorting = false
     @Published var wanted: String { didSet { prefs.set(wanted, forKey: "service.\(profile)") } }
 
     @Published private(set) var windows = [Window()]
@@ -95,7 +96,7 @@ private let earlierKeys: [String: String] = [
         locked = prefs.bool(forKey: "lock.\(current)") || Mobile.mirrors(current)
         wanted = prefs.string(forKey: "service.\(current)") ?? ""
         shortcuts = Mobile.keysKept(prefs.dictionary(forKey: "shortcuts") as? [String: String] ?? [:])
-        pins = pinsKept()
+        dock = dockKept()
         connections.changed = { [weak self] in self?.objectWillChange.send() }
         restoreWindows()
         Look.path = path
@@ -507,7 +508,6 @@ private let earlierKeys: [String: String] = [
             if asks { values["pcSecret"] = pcSecret() }
             if command == "watch", !mirrored {
                 let account = try github.values(target)
-                guard !account.isEmpty else { throw Failure("GitHub に接続していません") }
                 values.merge(account) { _, next in next }
             }
             let result = try await send(native("job", ["command": command, "values": values]), target)
@@ -672,7 +672,7 @@ private let earlierKeys: [String: String] = [
         unsaved = [:]
         minds = [:]
         wanted = prefs.string(forKey: "service.\(key)") ?? ""
-        pins = pinsKept()
+        dock = dockKept()
         layers.clear()
         restoreWindows()
         base = [:]

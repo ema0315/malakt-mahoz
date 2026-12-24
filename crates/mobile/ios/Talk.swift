@@ -24,6 +24,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
     private(set) var routine = ""
     private var always: Set<String> = []
     private var fresh = false
+    private var made: [String] = []
     private var turn = 0
     private var rescued: (before: String, after: String)?
     private var job: Task<Void, Never>?
@@ -41,6 +42,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
     var held: Bool { running || !fault.isEmpty }
     var draft: String { Talk.draftKey(bot, form?.rows("history").isEmpty ?? true ? "" : id) }
     var history: [Record] { form?.rows("rows") ?? [] }
+    var stamp: String { form?.text("stamp") ?? "" }
     var pending: Record? { form?.maybe("pending") }
     var pc: String { form?.obj("values").text("pc") ?? "" }
 
@@ -87,6 +89,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
         workspace = space
         routine = ""
         fresh = chat.isEmpty
+        made = []
         always = []
         fault = ""
         output = ""
@@ -184,6 +187,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
         since = Date()
         fault = ""
         output = ""
+        made = []
         steps = []
         asks = nil
         writing = ""
@@ -205,18 +209,9 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
                 try await read()
                 sent = message()
                 guard let original = form else { return }
-                var values = original.map("values")
-                if !m.mirrored {
-                    let served = served()
-                    guard let config = served.config else { throw Failure("\(served.name) の接続を設定してください") }
-                    values.merge(fields(served, config)) { _, next in next }
-                    for name in ["tools", "expanded_read", "propose", "expanded_write", "gh", "include", "policy"] { values[name] = "true" }
-                }
-                values["message"] = sent
-                if m.mirrored || !pc.isEmpty { values["pcSecret"] = m.pcSecret() }
                 let chat = id
                 watcher = Task { await watch(chat) }
-                _ = try await m.send(native("ask", ["original": original, "values": values]), target)
+                try await ask(original, target)
                 watcher?.cancel()
                 done = true
                 try Task.checkCancellation()
@@ -226,13 +221,55 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
                 settlePick()
                 sent = ""
                 writing = ""
-                if !m.mirrored, let asked = pending, !asked.flag("confirm") || always.contains(asked.text("name")) || m.base.obj("jobs").flag("auto") { try await settle(true) }
+                if granted {
+                    try await settle(true)
+                    try await follow(target)
+                }
                 try await m.load()
             } catch {
                 if error is CancellationError || Task.isCancelled { return }
                 fault = m.why(error)
                 if !done { lost() }
             }
+        }
+    }
+
+    private var granted: Bool {
+        guard !m.mirrored, let asked = pending else { return false }
+        return !asked.flag("confirm") || always.contains(asked.text("name")) || m.base.obj("jobs").flag("auto")
+    }
+
+    private func ask(_ original: Record, _ target: String) async throws {
+        var values = original.map("values")
+        if !m.mirrored {
+            let served = served()
+            guard let config = served.config else { throw Failure("\(served.name) の接続を設定してください") }
+            values.merge(fields(served, config)) { _, next in next }
+            for name in ["tools", "expanded_read", "propose", "expanded_write", "gh", "include", "policy"] { values[name] = "true" }
+        }
+        values["message"] = sent
+        if m.mirrored || !pc.isEmpty { values["pcSecret"] = m.pcSecret() }
+        _ = try await m.send(native("ask", ["original": original, "values": values]), target)
+    }
+
+    private func follow(_ target: String) async throws {
+        while !m.mirrored {
+            try Task.checkCancellation()
+            guard target == m.profile, let original = form else { return }
+            let chat = id
+            let watcher = Task { await watch(chat) }
+            defer { watcher.cancel() }
+            try await ask(original.with(["follow": made]), target)
+            watcher.cancel()
+            try Task.checkCancellation()
+            guard target == m.profile else { return }
+            try await read()
+            settlePick()
+            steps = []
+            asks = nil
+            writing = ""
+            guard granted else { return }
+            try await settle(true)
         }
     }
 
@@ -280,15 +317,25 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
     func answer(_ approve: Bool, keep: Bool = false) {
         guard !running else { return }
         if keep, let name = pending?.text("name") { always.insert(name) }
+        let target = m.profile
         running = true
         since = Date()
+        fault = ""
         job = Task {
             defer {
+                m.remote.ease()
                 if !Task.isCancelled {
+                    steps = []
+                    asks = nil
+                    writing = ""
                     running = false
                 }
             }
-            do { try await settle(approve) } catch {
+            do {
+                try await settle(approve)
+                try await follow(target)
+                try await m.load()
+            } catch {
                 if error is CancellationError || Task.isCancelled { return }
                 fault = m.why(error)
             }
@@ -299,6 +346,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
         let github = try m.github.values()
         let done = try await m.send(native("review_proposal", ["id": id, "bot": bot, "expected": pending, "approve": approve, "values": github.merging(["id": id]) { _, next in next }]))
         output = done.text("output")
+        made.append(output)
         try await read()
         if output.contains("\"ticket\""), let last = history.last(where: { $0.text("kind") == "tools" }) { opened.append(last.int("at")) }
         try await m.load()
