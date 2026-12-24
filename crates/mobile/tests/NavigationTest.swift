@@ -2085,13 +2085,17 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     private func profiles() async throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("em4sq9.zip")
         _ = try await m.send(native("export", ["path": file.path]))
+        m.pins = ["r5mt28", "k92cvb"]
         try await m.change("em4sq9", "r5mt28")
+        check(m.pins.isEmpty, "no pinned bots in another profile")
         check(m.shell.rows("workspaces").isEmpty && Look.data.text("theme") == "system", "empty profile")
         m.importProfile(file)
         await wait("imported profile", 30) { m.profiles[m.profile] == "em4sq9" && m.shell.rows("workspaces").first?.text("name") == "m5zx82" }
         await tap("プロファイル")
         await tap("profile:" + key)
         await wait("first profile", 30) { m.profile == key && m.shell.rows("workspaces").first?.selfID == space && Look.data.text("theme") == "light" }
+        check(m.pins == ["r5mt28", "k92cvb"], "pinned bots of the first profile in order")
+        m.pins = []
         try FileManager.default.removeItem(at: file)
     }
 
