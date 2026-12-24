@@ -222,7 +222,9 @@ pub fn digits(face: Face, r: &Reading, id: &'static str, motion: bool, cx: &App)
 }
 
 pub fn typeface<T: Styled + FluentBuilder>(d: T, r: &Reading, cx: &App) -> T {
+    use crate::fonts::MonoFont;
     match r.paint.font.as_deref() {
+        Some("mono") => d.mono_font(cx),
         Some("serif") => d.when_some(family(&SERIF, cx), |d, name| d.font_family(name)),
         Some("sans") => d.font_family(crate::fonts::ui(cx).primary),
         Some("bold") => d.font_weight(FontWeight::BOLD),

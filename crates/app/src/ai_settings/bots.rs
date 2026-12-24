@@ -756,18 +756,14 @@ impl AiSettings {
             Some(Backdrop::Lines(Vec::new())),
         ];
         choices.extend(images.into_iter().map(|name| Some(Backdrop::Image(name))));
-        if !choices.contains(&chosen) {
+        if !choices.contains(&chosen) && !matches!(chosen, Some(Backdrop::Plugin(_))) {
             choices.push(chosen.clone());
         }
         let scene = bot.scene();
         let style = scene.style();
         let mut swatches = row().gap_1().flex_wrap();
         for (ix, choice) in choices.into_iter().enumerate() {
-            let selected = choice == chosen
-                && !bot
-                    .background
-                    .as_deref()
-                    .is_some_and(malakt_core::clock_style::plugin_key);
+            let selected = choice == chosen;
             let id = bot.id.clone();
             let label = match &choice {
                 None => "背景なし",
@@ -775,6 +771,7 @@ impl AiSettings {
                 Some(Backdrop::Fade(..)) => "グラデーション",
                 Some(Backdrop::Lines(_)) => "線",
                 Some(Backdrop::Image(_)) => "画像",
+                Some(Backdrop::Plugin(_)) => continue,
             };
             let key = scene.clone().with_base(choice.clone()).key();
             swatches =
@@ -823,14 +820,9 @@ impl AiSettings {
         }
         for (i, (key, title)) in crate::studio::choices(false, cx).into_iter().enumerate() {
             let id = bot.id.clone();
-            let paint = crate::studio::paint(
-                &malakt_core::clock_style::Style {
-                    background: key.clone(),
-                    ..Default::default()
-                },
-                cx,
-            );
-            let selected = bot.background.as_ref() == Some(&key);
+            let backdrop = Backdrop::Plugin(key);
+            let selected = chosen.as_ref() == Some(&backdrop);
+            let key = scene.clone().with_base(Some(backdrop.clone())).key();
             swatches = swatches.child(
                 div()
                     .id(("ai-bot-pack", i))
@@ -850,7 +842,7 @@ impl AiSettings {
                             .size_full()
                             .rounded(px(4.))
                             .overflow_hidden()
-                            .children(crate::studio::background(&key, &paint, cx)),
+                            .child(crate::backdrop::paint(&backdrop, style, bot, cx)),
                     )
                     .tooltip(move |window, cx| {
                         gpui_kit::component::tooltip::Tooltip::new(title.clone()).build(window, cx)
@@ -859,7 +851,7 @@ impl AiSettings {
                         this.set_bot(
                             &id,
                             BotPatch {
-                                background: Some(Some(key.clone())),
+                                background: Some(key.clone()),
                                 ..Default::default()
                             },
                             cx,

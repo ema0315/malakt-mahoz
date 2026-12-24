@@ -7794,6 +7794,31 @@ fn a_background_shows_only_behind_its_bot(cx: &mut TestAppContext, spot: Spot) {
         "{spot:?}"
     );
     assert!(found_here(cx, &right, "ai-backdrop"), "{spot:?}");
+    click_here(cx, &right, "ai-bot-backdrop-vivid");
+    click_here(cx, &right, ("ai-bot-backdrop-effect", 0usize));
+    assert_eq!(
+        saved(cx, &right, &b).as_deref(),
+        Some("plugin:studio/mist vivid sparkle"),
+        "{spot:?}"
+    );
+    click_here(cx, &right, ("ai-bot-pack", 1usize));
+    assert_eq!(
+        saved(cx, &right, &b).as_deref(),
+        Some("plugin:studio/mint vivid sparkle"),
+        "{spot:?}"
+    );
+    click_here(cx, &right, "ai-bot-backdrop-still");
+    assert_eq!(
+        saved(cx, &right, &b).as_deref(),
+        Some("plugin:studio/mint vivid"),
+        "{spot:?}"
+    );
+    click_here(cx, &right, "ai-bot-backdrop-vivid");
+    assert_eq!(
+        saved(cx, &right, &b).as_deref(),
+        Some("plugin:studio/mint"),
+        "{spot:?}"
+    );
     click_here(cx, &right, ("ai-bot-backdrop", 0usize));
     assert_eq!(saved(cx, &right, &b), None, "{spot:?}");
     assert!(!found_here(cx, &right, "ai-backdrop"), "{spot:?}");
@@ -7886,6 +7911,34 @@ fn a_bot_background_turns_vivid_and_moves_only_behind_its_bot(cx: &mut TestAppCo
 every_place!(
     every_place_turns_a_background_vivid_and_moving_only_behind_its_bot,
     a_bot_background_turns_vivid_and_moves_only_behind_its_bot
+);
+
+fn a_plugin_background_and_its_swatches_stay_inside_the_round_corners(
+    cx: &mut TestAppContext,
+    spot: Spot,
+) {
+    use malakt_mahoz::theme::{self, Choice};
+    let world = start(cx);
+    cx.update(|cx| theme::set_floating(true, cx).unwrap());
+    let (_, right) = two_places(cx, &world, spot);
+    click_here(cx, &right, "ai-empty-face");
+    middle_here(cx, &right, ("ai-bot-pack", 0usize));
+    click_here(cx, &right, ("ai-bot-pack", 0usize));
+    assert!(found_here(cx, &right, "ai-backdrop"), "{spot:?}");
+    for ix in 0..8usize {
+        assert!(found_here(cx, &right, ("ai-bot-pack", ix)), "{spot:?}");
+    }
+    let mut on = right.cx(cx);
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(&mut on, right.window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(&mut on, right.window, &format!("{spot:?} {choice:?}"));
+    }
+}
+every_place!(
+    every_place_keeps_the_plugin_background_and_swatches_inside_the_round_corners,
+    a_plugin_background_and_its_swatches_stay_inside_the_round_corners
 );
 
 fn a_moving_bot_background_stays_inside_the_round_corners(cx: &mut TestAppContext, spot: Spot) {

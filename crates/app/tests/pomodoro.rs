@@ -677,7 +677,9 @@ fn an_error_closes_with_its_button(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn style_layers_follow_the_tool_while_the_window_is_open(cx: &mut TestAppContext) {
     use malakt_core::face::{Face, Owner};
+    use malakt_mahoz::theme::{self, Choice};
     start(cx);
+    cx.update(|cx| theme::set_floating(true, cx).unwrap());
     open(cx);
     let window = cx.update(|cx| pomodoro::open(cx).unwrap());
     cx.run_until_parked();
@@ -727,6 +729,12 @@ fn style_layers_follow_the_tool_while_the_window_is_open(cx: &mut TestAppContext
             assert_eq!(window.find("pomodoro-time").label(), Some("25:00"));
             assert!(window.try_find("clock-style-background").is_some());
         });
+        for choice in [Choice::Light, Choice::Dark] {
+            ui(cx, window, |window, cx| {
+                theme::set(choice, window, cx).unwrap()
+            });
+            round_corners_show_what_is_around(cx, window, &format!("{face:?} {choice:?}"));
+        }
         cx.update(|cx| {
             let expected = pomodoro::shared(cx).read(cx).style.clone();
             assert_eq!(expected.background, "plugin:studio/iris");

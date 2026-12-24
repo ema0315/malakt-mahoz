@@ -132,6 +132,9 @@ fn paint_tuned(backdrop: &Backdrop, tuning: &Tuning, vivid: bool, bot: &AiBot, c
                     tuning.gap.unwrap_or(drift::LINE_GAP),
                 )))
         }
+        Backdrop::Plugin(key) => {
+            fill.children(crate::studio::material(key, &plugin(key, cx), vivid, cx))
+        }
         Backdrop::Image(name) => fill
             .relative()
             .children(
@@ -157,6 +160,7 @@ fn accent(backdrop: Option<&Backdrop>, bot: &AiBot, cx: &App) -> Hsla {
     match backdrop {
         Some(Backdrop::Tint(hues) | Backdrop::Lines(hues)) => hue(hues.first().copied(), bot, cx),
         Some(Backdrop::Fade(hues)) => hue(hues.last().copied(), bot, cx),
+        Some(Backdrop::Plugin(key)) => hue(plugin(key, cx).accent, bot, cx),
         Some(Backdrop::Image(_)) | None => hue(None, bot, cx),
     }
 }
@@ -317,25 +321,25 @@ pub fn halo(bot: &AiBot, cx: &App) -> TextHalo {
     }
 }
 
-fn plugin(bot: &AiBot, cx: &App) -> Option<malakt_core::clock_style::Paint> {
-    let key = bot
-        .background
-        .as_deref()
-        .filter(|v| malakt_core::clock_style::plugin_key(v))?;
-    Some(crate::studio::paint(
+fn plugin(key: &str, cx: &App) -> malakt_core::clock_style::Paint {
+    crate::studio::paint(
         &malakt_core::clock_style::Style {
             background: key.to_owned(),
             ..Default::default()
         },
         cx,
-    ))
+    )
 }
 
 pub fn ink(bot: &AiBot, cx: &App) -> Option<TextInk> {
     let theme = cx.theme();
-    plugin(bot, cx)
-        .and_then(|p| p.ink)
-        .or_else(|| bot.scene().text)
+    let scene = bot.scene();
+    scene
+        .text
+        .or_else(|| match scene.backdrop() {
+            Some(Backdrop::Plugin(key)) => plugin(&key, cx).ink,
+            _ => None,
+        })
         .map(|hex| TextInk {
             color: rgb(hex).into(),
             ground: theme.background,
@@ -344,10 +348,6 @@ pub fn ink(bot: &AiBot, cx: &App) -> Option<TextInk> {
 }
 
 pub fn layer(bot: &AiBot, viewport: Size<Pixels>, cx: &App) -> Option<AnyElement> {
-    if let Some(p) = plugin(bot, cx) {
-        return crate::studio::background(bot.background.as_deref()?, &p, cx)
-            .map(|d| d.absolute().inset_0().into_any_element());
-    }
     let scene = bot.scene();
     if scene.layers.is_empty() {
         return None;

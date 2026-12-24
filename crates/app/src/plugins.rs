@@ -1227,6 +1227,13 @@ impl MainView {
                 .test_support()
         };
         let mut lines = col().gap_2();
+        if m.is_pack() {
+            lines = lines.child(line(
+                ("plugin-material", 0),
+                "palette",
+                format!("背景 {} 件・通知音 {} 件", m.styles.len(), m.sounds.len()),
+            ));
+        }
         for (ix, permission) in m.permissions.iter().enumerate() {
             let icon = match permission {
                 Permission::Read => "eye",

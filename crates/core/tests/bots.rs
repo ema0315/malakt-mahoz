@@ -1050,3 +1050,18 @@ fn a_background_keeps_the_text_shadow_after_its_layers() {
     );
     assert_eq!(scene.with_base(None).key().as_deref(), None);
 }
+
+#[test]
+fn plugin_background_keeps_effects_and_is_not_an_image_file() {
+    use malakt_core::bots::Scene;
+    let key = "plugin:q7xk2mvp/k3vn8rtc";
+    let scene = Scene::parse(&format!("{key} vivid sparkle text:#abcdef")).unwrap();
+    assert_eq!(scene.backdrop(), Some(Backdrop::Plugin(key.into())));
+    assert!(scene.images().is_empty());
+    assert_eq!(Scene::parse(&scene.key().unwrap()).unwrap(), scene);
+    assert_eq!(
+        scene.still().key().unwrap(),
+        format!("{key} vivid text:#abcdef")
+    );
+    assert!(Scene::parse("plugin:q7xk2mvp/../k3vn8rtc").is_err());
+}

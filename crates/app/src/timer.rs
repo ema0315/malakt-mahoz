@@ -509,10 +509,9 @@ impl TimerView {
                 .items_center()
                 .justify_center()
                 .rounded(feel::md())
-                .when(
-                    style.mono && reading.paint.font.as_deref().is_none_or(|f| f == "mono"),
-                    |d| d.mono_font(cx),
-                )
+                .when(style.mono && reading.paint.font.is_none(), |d| {
+                    d.mono_font(cx)
+                })
                 .map(|d| faces::typeface(d, &reading, cx))
                 .text_color(if dim {
                     theme.muted_foreground

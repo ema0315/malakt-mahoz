@@ -20962,3 +20962,67 @@ fn a_text_typed_before_a_window_or_the_app_closes_is_saved(cx: &mut TestAppConte
         assert_eq!(saved, "吾輩は猫である", "{n}");
     }
 }
+
+#[gpui_kit::test]
+fn material_plugins_offer_backgrounds_and_sounds_only_while_approved(cx: &mut TestAppContext) {
+    use malakt_mahoz::plugins;
+    use malakt_mahoz::state::CustomizeSection;
+    start(cx);
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("q7xk2mvp");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(
+        dir.join("plugin.toml"),
+        r##"id = "q7xk2mvp"
+name = "吾輩"
+version = "1.0.0"
+api = 1
+[[styles]]
+id = "k3vn8rtc"
+title = "猫"
+css = "background-color: #123456"
+[[sounds]]
+id = "y9fz3wqd"
+title = "名前"
+file = "y9fz3wqd.wav"
+"##,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("y9fz3wqd.wav"),
+        include_bytes!("../plugins/studio/wood.wav"),
+    )
+    .unwrap();
+    let folders = serde_json::to_string(&[root.path().display().to_string()]).unwrap();
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            db.store
+                .set_setting(plugins::SETTING_DEFAULT, Some("off"))
+                .unwrap();
+            db.store
+                .set_setting(plugins::SETTING_DIRS, Some(&folders))
+                .unwrap();
+        })
+    });
+    let (window, view) = open(cx, wide());
+    open_section(cx, window, &view, CustomizeSection::Plugins);
+    let check = |cx: &mut TestAppContext, enabled: bool| {
+        ui(cx, window, |window, cx| {
+            let list = view.update(cx, |v, cx| {
+                v.run_ai_tool("list_plugins", &serde_json::json!({}), window, cx)
+                    .unwrap()
+            });
+            assert_eq!(list.contains("plugin:q7xk2mvp/k3vn8rtc"), enabled);
+            assert_eq!(list.contains("plugin:q7xk2mvp/y9fz3wqd"), enabled);
+        });
+    };
+    check(cx, false);
+    click(cx, window, ("plugin-switch", 0usize));
+    ui(cx, window, |window, _| {
+        assert!(window.try_find(("plugin-material", 0usize)).is_some());
+    });
+    click(cx, window, "plugin-approve");
+    check(cx, true);
+    click(cx, window, ("plugin-switch", 0usize));
+    check(cx, false);
+}

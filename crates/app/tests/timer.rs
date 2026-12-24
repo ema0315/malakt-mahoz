@@ -577,7 +577,9 @@ fn clicking_in_and_out_of_the_length_keeps_a_paused_timer(cx: &mut TestAppContex
 #[gpui_kit::test]
 fn style_layers_follow_the_tool_while_the_window_is_open(cx: &mut TestAppContext) {
     use malakt_core::face::{Face, Owner};
+    use malakt_mahoz::theme::{self, Choice};
     start(cx);
+    cx.update(|cx| theme::set_floating(true, cx).unwrap());
     open(cx);
     let window = cx.update(|cx| timer::open(cx).unwrap());
     cx.run_until_parked();
@@ -627,6 +629,12 @@ fn style_layers_follow_the_tool_while_the_window_is_open(cx: &mut TestAppContext
             assert_eq!(window.find("timer-time").label(), Some("05:00"));
             assert!(window.try_find("clock-style-background").is_some());
         });
+        for choice in [Choice::Light, Choice::Dark] {
+            ui(cx, window, |window, cx| {
+                theme::set(choice, window, cx).unwrap()
+            });
+            round_corners_show_what_is_around(cx, window, &format!("{face:?} {choice:?}"));
+        }
         cx.update(|cx| {
             let expected = timer::shared(cx).read(cx).style.clone();
             assert_eq!(expected.background, "plugin:studio/iris");

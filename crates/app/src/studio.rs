@@ -111,13 +111,19 @@ fn picture(key: &str, cx: &App) -> Option<Arc<RenderImage>> {
 }
 
 pub fn background(key: &str, p: &Paint, cx: &App) -> Option<Div> {
+    material(key, p, false, cx)
+}
+
+pub fn material(key: &str, p: &Paint, vivid: bool, cx: &App) -> Option<Div> {
     let image = picture(key, cx);
     if image.is_none() && p.start.is_none() && p.end.is_none() {
         return None;
     }
     let start = p.start.map_or(cx.theme().background, |n| rgb(n).into());
     let end = p.end.map_or(start, |n| rgb(n).into());
-    let veil = if p.ink.is_some() {
+    let veil = if vivid {
+        0.
+    } else if p.ink.is_some() {
         0.12
     } else if cx.theme().mode.is_dark() {
         0.62
@@ -247,7 +253,7 @@ fn pick_file(owner: Owner, field: &'static str, cx: &mut App) {
             .background_executor()
             .spawn(async move {
                 if field == "background" {
-                    malakt_ai::picture::fit_file(&path).map(Picked::Image)
+                    malakt_ai::picture::keep_file(&path).map(Picked::Image)
                 } else {
                     read_sound(&path).map(|_| Picked::Sound(path.to_string_lossy().to_string()))
                 }
