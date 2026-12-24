@@ -1895,3 +1895,32 @@ fn what_was_being_written_in_an_earlier_version_goes_on() {
     resume("focus", None, json!({"work":"25"}), json!({"work":"40"}));
     assert_eq!(store.pomodoro_settings().unwrap().work, 40);
 }
+
+#[test]
+fn an_event_of_the_phone_and_a_task_are_synced_with_one_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut m = Client::open(dir.path().join("r5h2kw")).unwrap();
+    let ws = space(&mut m, "m5zx82", None);
+    let places = send(&mut m, json!({"action":"agenda_places"}));
+    assert_eq!(places["places"][0], json!({"id":ws,"name":"m5zx82"}));
+    let day = malakt_core::view::add_days(&malakt_core::view::today(), 4);
+    let (start, due) = (format!("{day} 14:00"), format!("{day} 15:00"));
+    let item = json!({"id":"p6u4l1","title":"ov2n7j","description":"","start":start,"due":due});
+    let made = send(
+        &mut m,
+        json!({"action":"agenda","kind":"event","workspace":ws,"writable":true,"items":[item]}),
+    );
+    assert_eq!((&made["added"], &made["writes"]), (&json!(1), &json!([])));
+    let rows = listed(&mut m, &ws);
+    assert_eq!(rows.len(), 1);
+    let form = send(
+        &mut m,
+        json!({"action":"edit","kind":"task","id":rows[0]["id"]}),
+    );
+    assert_eq!(form["values"]["start"], start);
+    let again = send(
+        &mut m,
+        json!({"action":"agenda","kind":"event","workspace":ws,"writable":true,"items":[item],"links":made["links"]}),
+    );
+    assert_eq!((&again["added"], &again["updated"]), (&json!(0), &json!(0)));
+}

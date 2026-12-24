@@ -1,0 +1,388 @@
+use malakt_core::{
+    agenda::{Entry, Item, Kind, Outside, Synced, UNFILED},
+    view::{add_days, today},
+    Scope, Status, Store, Task, TaskDraft, TaskFilter,
+};
+use std::collections::BTreeMap;
+
+const CAT: &str = "吾輩は猫である。";
+const NAMELESS: &str = "名前はまだ無い。";
+
+struct Phone {
+    s: Store,
+    kind: Kind,
+    workspace: String,
+    writable: bool,
+    items: Vec<Item>,
+    links: BTreeMap<String, String>,
+    elsewhere: Vec<String>,
+    made: usize,
+}
+
+impl Phone {
+    fn new(kind: Kind) -> Self {
+        let mut s = Store::open_in_memory().unwrap();
+        let workspace = s.create_workspace(None, "m5zx82").unwrap().id;
+        Self {
+            s,
+            kind,
+            workspace,
+            writable: true,
+            items: vec![],
+            links: BTreeMap::new(),
+            elsewhere: vec![],
+            made: 0,
+        }
+    }
+
+    fn put(&mut self, title: &str, start: &str, due: &str) -> String {
+        self.made += 1;
+        let id = format!("k{}", self.made);
+        let entry = Entry {
+            title: title.into(),
+            start: start.into(),
+            due: due.into(),
+            ..Entry::default()
+        };
+        self.items.push(Item {
+            id: id.clone(),
+            entry,
+        });
+        id
+    }
+
+    fn plan(&mut self) -> Synced {
+        self.s
+            .sync_agenda(&Outside {
+                kind: self.kind,
+                workspace: self.workspace.clone(),
+                writable: self.writable,
+                items: self.items.clone(),
+                links: self.links.clone(),
+                elsewhere: self.elsewhere.clone(),
+            })
+            .unwrap()
+    }
+
+    fn sync(&mut self) -> (usize, usize) {
+        let made = self.plan();
+        self.links.extend(made.links);
+        for write in made.writes {
+            let id = if write.id.is_empty() {
+                self.put("", "", "")
+            } else {
+                write.id
+            };
+            self.item(&id).entry = write.entry;
+            self.links.insert(id, write.link);
+        }
+        (made.added, made.updated)
+    }
+
+    fn item(&mut self, id: &str) -> &mut Item {
+        self.items.iter_mut().find(|item| item.id == id).unwrap()
+    }
+
+    fn tasks(&self) -> Vec<Task> {
+        self.s.tasks(Scope::All, &TaskFilter::default()).unwrap()
+    }
+
+    fn task(&self, title: &str) -> Task {
+        let mut found = self.tasks().into_iter().filter(|t| t.title == title);
+        let task = found.next().unwrap();
+        assert!(found.next().is_none(), "{title}");
+        task
+    }
+
+    fn write(&mut self, title: &str, start: Option<&str>, due: Option<&str>) -> Task {
+        let draft = TaskDraft {
+            title: title.into(),
+            start: start.map(Into::into),
+            due: due.map(Into::into),
+            ..TaskDraft::default()
+        };
+        let home = self.workspace.clone();
+        self.s.create_task_shown(Some(&home), &draft).unwrap()
+    }
+
+    fn change(&mut self, task: &Task, edit: impl FnOnce(&mut TaskDraft)) {
+        let mut draft = TaskDraft::from(&self.s.task(&task.id).unwrap());
+        edit(&mut draft);
+        self.s.update_task(&task.id, &draft).unwrap();
+    }
+}
+
+fn at(days: i64, time: &str) -> String {
+    format!("{} {time}", add_days(&today(), days))
+}
+
+#[test]
+fn an_event_becomes_a_task_with_its_start_and_end_in_the_chosen_workspace() {
+    let mut p = Phone::new(Kind::Event);
+    p.put(CAT, &at(2, "14:00"), &at(2, "15:30"));
+    assert_eq!(p.sync(), (1, 0));
+    let task = p.task(CAT);
+    assert_eq!(task.workspace_id.as_ref(), Some(&p.workspace));
+    assert_eq!(task.start, Some(at(2, "14:00")));
+    assert_eq!(task.due, Some(at(2, "15:30")));
+    assert_eq!(p.sync(), (0, 0));
+    assert_eq!((p.tasks().len(), p.items.len()), (1, 1));
+}
+
+#[test]
+fn a_reminder_becomes_a_task_with_only_a_due_time() {
+    let mut p = Phone::new(Kind::Reminder);
+    p.put(CAT, "", &at(2, "18:00"));
+    p.put(NAMELESS, "", "");
+    assert_eq!(p.sync(), (2, 0));
+    let task = p.task(CAT);
+    assert_eq!((task.start, task.due), (None, Some(at(2, "18:00"))));
+    assert_eq!(p.task(NAMELESS).due, None);
+    assert_eq!(p.sync(), (0, 0));
+}
+
+#[test]
+fn tasks_with_a_start_go_to_the_calendar_and_the_others_to_the_reminders() {
+    for (kind, titles) in [
+        (Kind::Event, vec!["q7xk2mvp", "w3n8c5rd"]),
+        (Kind::Reminder, vec!["h3nd8wzr", "t8mz4q"]),
+    ] {
+        let mut p = Phone::new(kind);
+        p.write("q7xk2mvp", Some(&at(1, "14:00")), Some(&at(1, "16:00")));
+        p.write("w3n8c5rd", Some(&at(1, "09:00")), None);
+        p.write("h3nd8wzr", None, Some(&at(1, "18:00")));
+        p.write("t8mz4q", None, None);
+        assert_eq!(p.sync(), (2, 0));
+        let mut shown: Vec<_> = p.items.iter().map(|i| i.entry.title.as_str()).collect();
+        shown.sort_unstable();
+        assert_eq!(shown, {
+            let mut titles = titles;
+            titles.sort_unstable();
+            titles
+        });
+        assert_eq!(p.sync(), (0, 0));
+        assert_eq!((p.tasks().len(), p.items.len()), (4, 2));
+    }
+}
+
+#[test]
+fn a_task_shows_on_the_calendar_from_its_start_to_its_due() {
+    let day = |days| add_days(&today(), days);
+    for (start, due, end) in [
+        (at(1, "14:00"), Some(at(1, "16:00")), at(1, "16:00")),
+        (at(1, "14:00"), None, at(1, "15:00")),
+        (at(1, "23:30"), None, at(2, "00:30")),
+        (at(1, "14:00"), Some(day(1)), at(1, "15:00")),
+        (at(1, "14:00"), Some(day(3)), at(3, "23:59")),
+        (day(1), None, day(1)),
+        (day(1), Some(at(3, "10:00")), day(3)),
+    ] {
+        let mut p = Phone::new(Kind::Event);
+        let task = p.write(CAT, Some(&start), due.as_deref());
+        p.sync();
+        assert_eq!(p.items[0].entry.start, start);
+        assert_eq!(p.items[0].entry.due, end);
+        assert_eq!(p.sync(), (0, 0));
+        assert_eq!(p.s.task(&task.id).unwrap().due, due);
+    }
+}
+
+#[test]
+fn changes_on_either_side_reach_the_other() {
+    let mut p = Phone::new(Kind::Event);
+    let id = p.put(CAT, &at(2, "14:00"), &at(2, "15:00"));
+    p.sync();
+    p.item(&id).entry.start = at(2, "16:00");
+    p.item(&id).entry.due = at(2, "17:00");
+    let task = p.task(CAT);
+    p.change(&task, |d| d.description = NAMELESS.into());
+    assert_eq!(p.sync(), (0, 1));
+    let task = p.task(CAT);
+    assert_eq!(task.start, Some(at(2, "16:00")));
+    assert_eq!(task.due, Some(at(2, "17:00")));
+    assert_eq!(p.item(&id).entry.description, NAMELESS);
+    p.change(&task, |d| {
+        d.title = "q7xk2mvp".into();
+        d.due = Some(at(2, "18:00"));
+    });
+    assert_eq!(p.sync(), (0, 1));
+    assert_eq!(p.item(&id).entry.title, "q7xk2mvp");
+    assert_eq!(p.item(&id).entry.due, at(2, "18:00"));
+    assert_eq!(p.sync(), (0, 0));
+}
+
+#[test]
+fn a_moved_event_leaves_a_task_without_a_due_without_one() {
+    let mut p = Phone::new(Kind::Event);
+    let task = p.write(CAT, Some(&at(1, "14:00")), None);
+    p.sync();
+    p.items[0].entry.start = at(1, "16:00");
+    p.items[0].entry.due = at(1, "17:00");
+    assert_eq!(p.sync(), (0, 1));
+    let task = p.s.task(&task.id).unwrap();
+    assert_eq!((task.start, task.due), (Some(at(1, "16:00")), None));
+    assert_eq!(p.sync(), (0, 0));
+}
+
+#[test]
+fn finishing_goes_both_ways_between_reminders_and_tasks() {
+    let mut p = Phone::new(Kind::Reminder);
+    let one = p.put(CAT, "", "");
+    let two = p.put(NAMELESS, "", "");
+    p.sync();
+    p.item(&one).entry.done = true;
+    let task = p.task(NAMELESS);
+    p.change(&task, |d| d.status = Status::Completed);
+    assert_eq!(p.sync(), (0, 2));
+    assert_eq!(p.task(CAT).status, Status::Completed);
+    assert!(p.item(&two).entry.done);
+    assert_eq!(p.sync(), (0, 0));
+    p.item(&one).entry.done = false;
+    p.sync();
+    assert_eq!(p.task(CAT).status, Status::NeedsAction);
+}
+
+#[test]
+fn what_is_gone_on_one_side_stays_on_the_other_and_does_not_come_back() {
+    let mut p = Phone::new(Kind::Reminder);
+    p.put(CAT, "", "");
+    p.put(NAMELESS, "", "");
+    p.sync();
+    p.items.retain(|item| item.entry.title != CAT);
+    let task = p.task(NAMELESS);
+    p.s.delete_task(&task.id).unwrap();
+    assert_eq!(p.sync(), (0, 0));
+    assert_eq!(p.tasks().len(), 1);
+    assert_eq!(p.task(CAT).status, Status::NeedsAction);
+    assert_eq!(p.items.len(), 1);
+    assert_eq!(p.items[0].entry.title, NAMELESS);
+}
+
+#[test]
+fn the_same_thing_on_both_sides_is_tied_instead_of_doubled() {
+    for (kind, start) in [
+        (Kind::Event, at(1, "14:00")),
+        (Kind::Reminder, String::new()),
+    ] {
+        let mut p = Phone::new(kind);
+        let started = (!start.is_empty()).then_some(start.as_str());
+        p.write(CAT, started, Some(&at(1, "15:00")));
+        p.put(CAT, &start, &at(1, "15:00"));
+        assert_eq!(p.sync(), (0, 0));
+        assert_eq!((p.tasks().len(), p.items.len()), (1, 1));
+        p.links.clear();
+        assert_eq!(p.sync(), (0, 0));
+        assert_eq!((p.tasks().len(), p.items.len()), (1, 1));
+    }
+}
+
+#[test]
+fn finished_and_past_things_are_not_copied_the_first_time() {
+    let mut p = Phone::new(Kind::Reminder);
+    let id = p.put(CAT, "", "");
+    p.item(&id).entry.done = true;
+    let done = p.write(NAMELESS, None, None);
+    p.change(&done, |d| d.status = Status::Completed);
+    assert_eq!(p.sync(), (0, 0));
+    let mut p = Phone::new(Kind::Event);
+    p.write(CAT, Some(&at(-3, "14:00")), Some(&at(-3, "15:00")));
+    assert_eq!(p.sync(), (0, 0));
+}
+
+#[test]
+fn only_the_chosen_workspace_and_what_is_inside_it_is_synced() {
+    let mut p = Phone::new(Kind::Reminder);
+    let home = p.workspace.clone();
+    let inner = p.s.create_workspace(Some(&home), "c7ge82").unwrap().id;
+    let other = p.s.create_workspace(None, "k3vw9r").unwrap().id;
+    for (place, title) in [
+        (Some(&*inner), CAT),
+        (Some(&*other), NAMELESS),
+        (None, "q7xk2mvp"),
+    ] {
+        p.s.add_task_in(place, title).unwrap();
+    }
+    p.sync();
+    assert_eq!(p.items.len(), 1);
+    assert_eq!(p.items[0].entry.title, CAT);
+    p.workspace = UNFILED.into();
+    p.put("h3nd8wzr", "", "");
+    assert_eq!(p.sync(), (2, 0));
+    assert_eq!(p.task("h3nd8wzr").workspace_id, None);
+    assert_eq!(p.items.len(), 3);
+}
+
+#[test]
+fn a_task_tied_to_another_calendar_is_not_written_again() {
+    let mut p = Phone::new(Kind::Reminder);
+    p.write(CAT, None, None);
+    p.sync();
+    p.elsewhere = std::mem::take(&mut p.links).into_values().collect();
+    p.items.clear();
+    assert_eq!(p.sync(), (0, 0));
+    p.elsewhere.clear();
+    assert_eq!(p.sync(), (1, 0));
+}
+
+#[test]
+fn a_calendar_that_cannot_be_changed_is_only_read() {
+    let mut p = Phone::new(Kind::Event);
+    p.writable = false;
+    p.write(NAMELESS, Some(&at(1, "09:00")), None);
+    let id = p.put(CAT, &at(2, "14:00"), &at(2, "15:00"));
+    assert_eq!(p.sync(), (1, 0));
+    let task = p.task(CAT);
+    p.change(&task, |d| d.title = "q7xk2mvp".into());
+    p.item(&id).entry.description = NAMELESS.into();
+    assert_eq!(p.sync(), (0, 1));
+    assert_eq!(p.sync(), (0, 0));
+    let task = p.task("q7xk2mvp");
+    assert_eq!(task.description, NAMELESS);
+    assert_eq!(p.items.len(), 1);
+}
+
+#[test]
+fn a_change_that_did_not_reach_the_calendar_is_sent_the_next_time() {
+    let mut p = Phone::new(Kind::Event);
+    let id = p.put(CAT, &at(2, "14:00"), &at(2, "15:00"));
+    p.sync();
+    let task = p.task(CAT);
+    p.change(&task, |d| d.title = "q7xk2mvp".into());
+    p.item(&id).entry.description = NAMELESS.into();
+    let lost = p.plan();
+    p.links.extend(lost.links);
+    assert_eq!(p.sync(), (0, 1));
+    assert_eq!(p.item(&id).entry.title, "q7xk2mvp");
+    assert_eq!(p.task("q7xk2mvp").description, NAMELESS);
+}
+
+#[test]
+fn ties_kept_as_a_bare_task_id_still_work() {
+    let mut p = Phone::new(Kind::Event);
+    let old = p.write(CAT, None, Some(&at(2, "14:00")));
+    let id = p.put(CAT, &at(2, "14:00"), &at(2, "15:00"));
+    p.links.insert(id.clone(), old.id.clone());
+    let far = p.write(NAMELESS, Some(&at(3, "14:00")), None);
+    p.links.insert("occurrence.1.x74ph2".into(), far.id);
+    assert_eq!(p.sync(), (0, 0));
+    assert_eq!((p.tasks().len(), p.items.len()), (2, 1));
+    assert_eq!(p.s.task(&old.id).unwrap().due, Some(at(2, "14:00")));
+    p.item(&id).entry.start = at(4, "10:00");
+    p.item(&id).entry.due = at(4, "11:00");
+    assert_eq!(p.sync(), (0, 1));
+    assert_eq!(p.s.task(&old.id).unwrap().start, Some(at(4, "10:00")));
+}
+
+#[test]
+fn the_places_to_choose_are_the_workspaces_and_the_unfiled() {
+    let mut s = Store::open_in_memory().unwrap();
+    let id = s.create_workspace(None, "m5zx82").unwrap().id;
+    s.create_workspace(Some(&id), "c7ge82").unwrap();
+    let names: Vec<_> = s
+        .agenda_places()
+        .unwrap()
+        .into_iter()
+        .map(|p| p.1)
+        .collect();
+    assert_eq!(names, ["m5zx82", "m5zx82 / c7ge82", "未分類"]);
+}
