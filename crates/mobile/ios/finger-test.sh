@@ -19,6 +19,7 @@ fingers build-for-testing > fingers.log || {
   tail -60 fingers.log
   exit 1
 }
+calm
 stage "Move the fingers"
 film=
 if [ "$version" -lt 27 ]; then
