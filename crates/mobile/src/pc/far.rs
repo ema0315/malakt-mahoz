@@ -66,7 +66,10 @@ pub(crate) fn carry(ask: &Value) -> Option<Carry> {
     match (ask["action"].as_str(), ask["act"].as_str()) {
         (Some("attach" | "add_asset" | "chat_attach"), _)
         | (_, Some("import" | "add_icon" | "clock_file")) => Some(Carry::In),
-        (Some("copy_file" | "chat_file" | "clock_sound" | "bundle" | "export"), _)
+        (
+            Some("copy_file" | "chat_file" | "clock_sound" | "bundle" | "page_body" | "export"),
+            _,
+        )
         | (_, Some("export")) => Some(Carry::Out),
         _ => None,
     }
@@ -79,7 +82,11 @@ pub fn kind(ask: &Value) -> Option<Kind> {
         "act" => Some(writes(ask["act"] != "export")),
         "native" => match ask["action"].as_str()? {
             "alerts" | "edit" | "preview" | "copy_file" | "chat_file" | "clock_sound"
-            | "bundle" | "home" | "export" | "agenda_places" => Some(Kind::Read),
+            | "bundle" | "page_open" | "page_body" | "page_link" | "home" | "export"
+            | "agenda_places" => Some(Kind::Read),
+            "page_say" => Some(writes(native::pages::writes(
+                ask["text"].as_str().unwrap_or_default(),
+            ))),
             "incoming" => Some(writes(ask["command"] != "draft")),
             "access" | "caldav" | "plugin" => Some(writes(ask["command"] != "list")),
             "console" => console::reaches(ask["line"].as_str()?).map(writes),
@@ -751,6 +758,9 @@ fn call(path: &Path, far: Far, ask: Value, input: &str) -> Result<Value> {
             Ok(said)
         }
         "native:mcp" => tell(&far, http(ask)),
+        "native:page_open" | "native:page_body" => {
+            pass(path, far.clone(), ask, input).or_else(|_| from_copy(path, &far, input))
+        }
         "native:caldav" => caldav(path, far, ask, input),
         "native:job" if ask["command"] == "watch" => tell(&far, json!({"do": "check"})),
         "native:job" if ask["command"] == "pr" => {

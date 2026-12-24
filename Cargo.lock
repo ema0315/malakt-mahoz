@@ -6494,6 +6494,7 @@ dependencies = [
  "malakt-core",
  "p12-keystore",
  "polling",
+ "regex",
  "rustix 1.1.6",
  "rustls",
  "serde",

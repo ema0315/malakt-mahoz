@@ -1,7 +1,8 @@
 package app.malakt.mobile
 
+import android.annotation.SuppressLint
+import android.content.Context
 import android.content.MutableContextWrapper
-import android.util.Base64
 import android.view.ViewOutlineProvider
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -20,10 +21,14 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.net.toUri
+import androidx.webkit.WebMessageCompat
+import androidx.webkit.WebViewCompat
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 
 @Composable
@@ -117,7 +122,13 @@ private class Document(private val m: Mobile, private val id: String) {
     var values by mutableStateOf(emptyMap<String, String>())
     var shown by mutableStateOf<JSONObject?>(null)
     var fault by mutableStateOf("")
-    private var folder: File? = null
+    var turn by mutableIntStateOf(0)
+        private set
+    var editing by mutableStateOf(false)
+    var toggle by mutableIntStateOf(0)
+    var direct = false
+    private var quiet = false
+    private var draft: JSONObject? = null
 
     fun choices(key: String) = form?.rows("fields")?.firstOrNull { it.text("id") == key }?.rows("choices").orEmpty()
     fun name(key: String) = choices(key).firstOrNull { it.text("id") == values[key].orEmpty() }?.text("name").orEmpty()
@@ -148,26 +159,24 @@ private class Document(private val m: Mobile, private val id: String) {
     }
 
     suspend fun draw() {
-        val made = File(m.cache, UUID.randomUUID().toString())
-        try {
-            val page = m.send(native("preview", "id" to id, "values" to values, "cache" to made.absolutePath))
-            if (fault.isEmpty() && shown?.text("mark") == page.text("mark")) {
-                made.deleteRecursively()
-                return
-            }
-            folder?.deleteRecursively()
-            folder = made
-            shown = page.with("cache" to made.absolutePath)
-            fault = ""
-        } catch (failure: Exception) {
-            made.deleteRecursively()
-            throw failure
+        val next = m.send(native("page_open", "id" to id, "n" to values["version"]?.toLongOrNull()))
+        if (shown?.text("mark") != next.text("mark")) {
+            if (!quiet && !(editing && shown?.text("host") == next.text("host"))) turn++
+            shown = next
         }
+        quiet = false
+        fault = ""
     }
 
-    fun leave() {
-        folder?.deleteRecursively()
-        folder = null
+    suspend fun say(path: String, text: String): String {
+        val said = m.send(native("page_say", "host" to shown?.text("host"), "at" to path, "text" to text, "draft" to draft))
+        if (said.has("draft")) draft = said.optJSONObject("draft")
+        if (said.has("copy")) m.copy(said.text("copy"), "コピーしました。")
+        if (said.optBoolean("wrote")) {
+            quiet = said.optBoolean("quiet")
+            m.run { m.load() }
+        }
+        return said.text("script")
     }
 }
 
@@ -196,7 +205,6 @@ fun ArtifactPage(m: Mobile, window: Window, id: String) {
         fault = ""
         if (page.form == null) leave()
     }
-    DisposableEffect(page) { onDispose { page.leave() } }
     fun choose(version: String) {
         page.set("version", version)
         m.run { page.draw() }
@@ -207,7 +215,13 @@ fun ArtifactPage(m: Mobile, window: Window, id: String) {
             Box(Modifier.weight(1f)) {
                 if (task.isNotEmpty()) Btn(page.name("task"), "list-todo", fill = Fill.Ghost, size = Big.S, tag = "artifact-task") { m.go(json("go" to "task", "id" to task)) }
             }
-            Btn(icon = "pencil", fill = Fill.Ghost, size = Big.S, tip = "編集", tag = "edit-artifact") { m.editArtifact(id) }
+            Btn(icon = "pencil", fill = Fill.Ghost, size = Big.S, tip = "編集", tag = "edit-artifact", on = page.editing, enabled = m.writes) {
+                if (page.values["version"].orEmpty().isEmpty()) page.toggle++
+                else {
+                    page.direct = true
+                    choose("")
+                }
+            }
             Btn(icon = "history", fill = Fill.Ghost, size = Big.S, tip = "版の履歴", place = { at ->
                 m.layers.menu(at, page.choices("version").map { row ->
                     Choice(row.text("name").takeIf { row.text("id").isNotEmpty() } ?: "今の版", checked = row.text("id") == page.values["version"]) { choose(row.text("id")) }
@@ -226,7 +240,7 @@ fun ArtifactPage(m: Mobile, window: Window, id: String) {
             }
             RemoveX("今の版を表示") { choose("") }
         }
-        page.shown?.let { Paper(it, Modifier.fillMaxWidth().weight(1f)) }
+        page.shown?.let { Paper(m, page, it, Modifier.fillMaxWidth().weight(1f)) }
     }
 }
 
@@ -286,52 +300,81 @@ private fun Editor(m: Mobile, id: String, fresh: Boolean, close: (Place?) -> Uni
     }
 }
 
-private const val ORIGIN = "https://artifact.invalid/"
-private val POLICY = listOf(
-    "default-src 'none'", "img-src 'self' data: blob:", "media-src 'self' data: blob:", "script-src 'self' 'unsafe-inline'", "style-src 'self' 'unsafe-inline'",
-    "font-src 'self' data:", "frame-src 'self'", "base-uri 'none'", "form-action 'none'", "worker-src 'none'",
-).joinToString("; ")
+private val LIBRARIES = setOf("cdnjs.cloudflare.com", "cdn.jsdelivr.net", "unpkg.com")
 
-private class LocalFiles(document: JSONObject) : WebViewClient() {
-    private val cache = document.text("cache")
-    private val assets = document.rows("assets").associateBy { it.text("name") }
+@SuppressLint("SetJavaScriptEnabled")
+private class Leaf(private val m: Mobile, private val page: Document, private val shown: JSONObject, context: Context) : WebViewClient() {
+    private val host = "artifact.${shown.text("host")}"
+    private val origin = "https://$host"
+    private var turn = page.turn
+    private var toggled = page.toggle
+    val web = WebView(context).apply {
+        outlineProvider = ViewOutlineProvider.BOUNDS
+        clipToOutline = true
+        settings.allowFileAccess = false
+        settings.allowContentAccess = false
+        settings.domStorageEnabled = true
+        settings.javaScriptEnabled = true
+        settings.setSupportMultipleWindows(false)
+        webViewClient = this@Leaf
+        if (HEARS) {
+            WebViewCompat.addDocumentStartJavaScript(this, shown.text("script"), setOf(origin))
+            WebViewCompat.addWebMessageListener(this, "ipc", setOf(origin)) { view, message, _, top, _ ->
+                val text = message.takeIf { top && it.type == WebMessageCompat.TYPE_STRING }?.data?.removePrefix("data:")
+                val path = view.url?.toUri()?.path.orEmpty()
+                if (text != null) m.run { view.evaluateJavascript(page.say(path, text), null) }
+            }
+        }
+        loadUrl(origin + if (page.direct) shown.text("edit") else "/")
+        page.direct = false
+    }
 
-    private fun answer(status: Int, reason: String) = WebResourceResponse("text/plain", "utf-8", status, reason, emptyMap(), byteArrayOf().inputStream())
+    fun follow() {
+        if (toggled != page.toggle) {
+            toggled = page.toggle
+            web.evaluateJavascript(shown.text("toggle"), null)
+        } else if (turn != page.turn) web.reload()
+        turn = page.turn
+    }
 
-    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = request.isForMainFrame || !request.url.toString().startsWith(ORIGIN)
+    override fun doUpdateVisitedHistory(view: WebView, url: String, again: Boolean) {
+        page.editing = url.toUri().path == shown.text("edit")
+    }
+
+    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+        if (request.url.host == host) return false
+        if (request.isForMainFrame) m.run { m.go(m.send(native("page_link", "url" to request.url.toString()))) }
+        return true
+    }
+
+    private fun refused() = WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), byteArrayOf().inputStream())
 
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
         val uri = request.url
-        if (uri.scheme in setOf("data", "blob", "about")) return null
-        val file = (if (uri.toString().startsWith(ORIGIN)) assets[uri.path?.removePrefix("/")] else null) ?: return answer(403, "Blocked")
-        val slot = file.text("slot").toUIntOrNull()
-        val stream = if (slot == null) Base64.decode(file.text("data"), Base64.DEFAULT).inputStream()
-        else runCatching { File(cache, slot.toString()).inputStream() }.getOrNull() ?: return answer(404, "Missing")
-        val headers = mapOf("Content-Security-Policy" to POLICY, "Cache-Control" to "no-store")
-        return WebResourceResponse(file.text("mime").substringBefore(';'), "utf-8", 200, "OK", headers, stream)
+        if (uri.scheme in setOf("data", "blob", "about") || uri.scheme == "https" && uri.host in LIBRARIES) return null
+        if (uri.host != host) return refused()
+        val file = File(m.cache, UUID.randomUUID().toString())
+        return try {
+            val ask = native("page_body", "host" to shown.text("host"), "at" to uri.encodedPath, "path" to file.absolutePath)
+            val said = runBlocking { m.send(ask) }
+            val status = said.getInt("status")
+            val headers = mapOf("Content-Security-Policy" to said.text("policy"), "Cache-Control" to "no-store")
+            WebResourceResponse(said.text("mime"), "utf-8", status, if (status == 200) "OK" else "Missing", headers, file.readBytes().inputStream())
+        } catch (failure: Exception) {
+            m.run { throw failure }
+            refused()
+        } finally { file.delete() }
     }
 }
 
 @Composable
-private fun Paper(document: JSONObject, modifier: Modifier) = key(document) {
+private fun Paper(m: Mobile, page: Document, shown: JSONObject, modifier: Modifier) = key(shown.text("host")) {
     val toned = LocalContext.current.toned(Look.dark)
+    val sheet = remember { Leaf(m, page, shown, MutableContextWrapper(toned)) }
+    val (turn, toggle) = page.turn to page.toggle
     AndroidView(
         modifier = modifier.clipToBounds().testTag("artifact-view"),
-        factory = {
-            WebView(MutableContextWrapper(toned)).apply {
-                outlineProvider = ViewOutlineProvider.BOUNDS
-                clipToOutline = true
-                settings.allowFileAccess = false
-                settings.allowContentAccess = false
-                settings.blockNetworkLoads = true
-                settings.domStorageEnabled = false
-                settings.javaScriptEnabled = true
-                settings.setSupportMultipleWindows(false)
-                webViewClient = LocalFiles(document)
-                val head = """<meta http-equiv="Content-Security-Policy" content="$POLICY"><meta name="viewport" content="width=device-width,initial-scale=1">"""
-                loadDataWithBaseURL(ORIGIN, head + document.text("html"), "text/html", "utf-8", null)
-            }
-        },
+        factory = { sheet.web },
         update = {
             (it.context as MutableContextWrapper).baseContext = toned
             it.readToneAgain()
@@ -339,6 +382,8 @@ private fun Paper(document: JSONObject, modifier: Modifier) = key(document) {
         onRelease = {
             it.stopLoading()
             it.destroy()
+            page.editing = false
         },
     )
+    LaunchedEffect(turn, toggle) { sheet.follow() }
 }

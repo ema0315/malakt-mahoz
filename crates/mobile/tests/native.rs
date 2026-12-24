@@ -562,6 +562,103 @@ fn a_preview_keeps_its_mark_until_the_page_or_a_file_changes() {
 }
 
 #[test]
+fn a_page_reads_its_parts_saves_them_and_is_edited_on_the_view_itself() {
+    let root = tempfile::tempdir().unwrap();
+    let mut m = Client::open(root.path().join("k3vd8q")).unwrap();
+    let part = save(
+        &mut m,
+        "artifact",
+        None,
+        json!({"title":"p6wn2r","format":"html","body":"<!doctype html><html><head></head><body><p>吾輩は猫である。</p></body></html>"}),
+    );
+    let frame = save(
+        &mut m,
+        "artifact",
+        None,
+        json!({"title":"y7md2k","format":"html","body":"<malakt-slot as=\"page\"></malakt-slot>"}),
+    );
+    let wired = json!({"frame":frame,"parts":[{"slot":"main","id":part}]});
+    let page = save(
+        &mut m,
+        "artifact",
+        None,
+        json!({"title":"t9cz4h","format":"composed","body":wired.to_string()}),
+    );
+    let open = |m: &mut Client, id: &str| send(m, json!({"action":"page_open","id":id}));
+    let body = |m: &mut Client, host: &Value, at: &str| {
+        let out = root.path().join(malakt_core::new_id());
+        let said = send(
+            m,
+            json!({"action":"page_body","host":host,"at":at,"path":out}),
+        );
+        (said, std::fs::read_to_string(out).unwrap())
+    };
+    let say = |m: &mut Client, host: &Value, at: &str, text: Value| {
+        let ask = json!({"action":"page_say","host":host,"at":at,"text":text.to_string()});
+        send(m, ask)
+    };
+    let shown = open(&mut m, &page);
+    let host = &shown["host"];
+    let (said, html) = body(&mut m, host, "/");
+    assert_eq!(
+        (&said["status"], &said["mime"]),
+        (&json!(200), &json!("text/html"))
+    );
+    assert!(html.contains("name=\"viewport\""), "{html}");
+    assert!(html.contains("data-malakt-part"), "{html}");
+    let (_, inside) = body(
+        &mut m,
+        host,
+        &format!("/.part/{}/", part.to_ascii_lowercase()),
+    );
+    assert!(inside.contains("吾輩は猫である。"));
+
+    let read = say(&mut m, host, "/", json!({"id":1,"name":"parts"}));
+    assert_eq!(read["wrote"], false);
+    let script = read["script"].as_str().unwrap();
+    assert!(script.contains("吾輩は猫である。"));
+    let at = send(&mut m, json!({"action":"edit","kind":"artifact","id":part}))["values"]["stamp"]
+        .as_str()
+        .unwrap()
+        .parse::<i64>()
+        .unwrap();
+    let wrote = say(
+        &mut m,
+        host,
+        "/",
+        json!({"id":2,"name":"save_part","args":{"id":part,"content":"<p>名前はまだ無い。</p>","at":at}}),
+    );
+    assert_eq!(
+        (&wrote["wrote"], &wrote["quiet"]),
+        (&json!(true), &json!(false))
+    );
+    assert_ne!(open(&mut m, &page)["mark"], shown["mark"]);
+    let copied = say(
+        &mut m,
+        host,
+        "/",
+        json!({"id":3,"name":"copy_text","args":{"text":"w5hd8n"}}),
+    );
+    assert_eq!(copied["copy"], "w5hd8n");
+
+    let alone = open(&mut m, &part);
+    let edit = alone["edit"].as_str().unwrap();
+    let (_, frame) = body(&mut m, &alone["host"], edit);
+    assert!(frame.contains("id=\"save\""));
+    let (said, direct) = body(&mut m, &alone["host"], "/.direct/");
+    assert!(said["policy"]
+        .as_str()
+        .unwrap()
+        .contains("script-src 'none'"));
+    assert!(direct.contains("名前はまだ無い。"));
+    let link = |m: &mut Client, url: String| send(m, json!({"action":"page_link","url":url}));
+    let to = link(&mut m, format!("malakt-mahoz://artifact/{part}"));
+    assert_eq!(to, json!({"go":"artifact","id":part}));
+    let web = link(&mut m, "https://q7xk2mvp.example/a".into());
+    assert_eq!(web["go"], "url");
+}
+
+#[test]
 fn edit_preview_compose_restore_and_export_artifacts_offline() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("sc8zv5");

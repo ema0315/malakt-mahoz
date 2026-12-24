@@ -1,8 +1,7 @@
 use malakt_core::Attachment;
 
 pub const SCHEME: &str = "attachment";
-pub(crate) const PREFIX: &str = "attachment://";
-pub(crate) const WINDOWS_PREFIX: &str = "http://attachment.";
+const PREFIX: &str = crate::artifact::ATTACHMENTS.0;
 
 pub const OPEN_IN_APP: &str = "アプリで開く";
 

@@ -1655,6 +1655,29 @@ open class NativeTest {
         capture("artifact-dark")
     }
 
+    private fun told(script: String): String {
+        val said = AtomicReference<String?>()
+        ui.runOnUiThread { pages().first().evaluateJavascript(script) { said.set(it) } }
+        until { said.get() != null }
+        return said.get()!!
+    }
+
+    @Test fun anArtifactAsksTheAppAndIsWrittenOnItsPage() {
+        val id = ask(edit("new_artifact", "task" to null, "kind" to "markdown", "body" to CAT)).text("id")
+        on { window.go(Place("artifact", id)) }
+        expectPage(CAT)
+        told("window.seen = ''; malakt.render('# q7xk2m').then((html) => { window.seen = html }); ''")
+        until { "<h1>q7xk2m" in told("window.seen").replace("\\u003C", "<") }
+        tap("edit-artifact")
+        val text = "document.getElementById('page')?.contentDocument?.querySelector('[data-md]')"
+        until { told("location.pathname") == "\"/.edit/\"" && told("!!$text?.closest('[contenteditable=true]')") == "true" }
+        capture("artifact-direct")
+        told("{ const at = $text; at.textContent = 'k92cvb'; at.dispatchEvent(new Event('input', { bubbles: true })) } ''")
+        told("document.getElementById('save').click()")
+        until { "k92cvb" in ask(native("edit", "kind" to "artifact", "id" to id)).obj("values").text("body") }
+        expectPage("k92cvb")
+    }
+
     protected open fun expectTone(dark: Boolean) = until {
         val page = ui.onNodeWithTag("artifact-view").fetchSemanticsNode().boundsInWindow
         screenshot().getColor(page.center.x.toInt(), page.bottom.toInt() - 40).luminance() < .5f == dark

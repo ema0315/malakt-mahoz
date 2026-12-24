@@ -1013,6 +1013,32 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             }
             check(worn && page() === shown, "\(tone) artifact without reading it again")
         }
+        func told(_ script: String) async -> String { (try? await shown.evaluateJavaScript(script)) as? String ?? "" }
+        _ = await told("window.seen = ''; malakt.render('# \(first)').then((html) => { window.seen = html }); ''")
+        var html = ""
+        for _ in 0..<50 where html.isEmpty {
+            html = await told("window.seen")
+            if html.isEmpty { try await Task.sleep(nanoseconds: 100_000_000) }
+        }
+        check(html.contains("<h1>\(first)</h1>"), "answer to the page")
+        await tap("edit-artifact")
+        let text = "document.getElementById('page')?.contentDocument?.querySelector('[data-md]')"
+        await wait("edit on the page", 30) { shown.url?.path.hasPrefix("/.edit") == true && !shown.isLoading }
+        var ready = ""
+        for _ in 0..<100 where ready != "true" {
+            ready = await told("String(!!\(text)?.closest('[contenteditable=true]'))")
+            if ready != "true" { try await Task.sleep(nanoseconds: 100_000_000) }
+        }
+        check(ready == "true", "text to write in")
+        _ = await told("{ const at = \(text); at.textContent = '\(third)'; at.dispatchEvent(new Event('input', { bubbles: true })); } ''")
+        await capture("artifact-direct")
+        _ = await told("document.getElementById('save').click(); ''")
+        var kept = ""
+        for _ in 0..<100 where !kept.contains(third) {
+            kept = try await m.read(native("edit", ["kind": "artifact", "id": made])).obj("values").text("body")
+            if !kept.contains(third) { try await Task.sleep(nanoseconds: 100_000_000) }
+        }
+        check(kept.contains(third), "text written on the page")
     }
 
     private func terminal() async throws {
