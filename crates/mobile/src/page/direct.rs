@@ -1,4 +1,4 @@
-use crate::artifact::Wrote;
+use super::Wrote;
 use malakt_core::artifact as core;
 use malakt_core::direct::Piece;
 use malakt_core::Store;

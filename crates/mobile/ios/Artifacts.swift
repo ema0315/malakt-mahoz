@@ -113,6 +113,8 @@ extension Mobile {
     }
 }
 
+private func encoded(_ url: URL) -> String { URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? "/" }
+
 @MainActor final class Document: ObservableObject {
     @Published var form: Record?
     @Published var values: [String: String] = [:]
@@ -121,7 +123,11 @@ extension Mobile {
     @Published var turn = 0
     private let m: Mobile
     private let id: String
-    private var folder: URL?
+    @Published var editing = false
+    var toggle = 0
+    var direct = false
+    private var quiet = false
+    private var draft: Record?
     private var key: String { "artifact:\(id)" }
 
     init(_ m: Mobile, _ id: String) {
@@ -161,28 +167,40 @@ extension Mobile {
     }
 
     func draw() async throws {
-        let made = try Folder.fresh()
-        let files = made.appendingPathComponent("files").path
-        do {
-            let page = try await m.send(native("preview", ["id": id, "values": values, "cache": files]))
-            if fault.isEmpty, let shown, shown.text("mark") == page.text("mark") {
-                Folder.remove(made)
-                return
-            }
-            if let folder { Folder.remove(folder) }
-            folder = made
-            shown = page.with(["cache": files])
-            fault = ""
-            turn += 1
-        } catch {
-            Folder.remove(made)
-            throw error
+        let next = try await m.send(native("page_open", ["id": id, "n": Int(values["version"] ?? "")]))
+        if shown?.text("mark") != next.text("mark") {
+            if !quiet, !(editing && shown?.text("host") == next.text("host")) { turn += 1 }
+            shown = next
         }
+        quiet = false
+        fault = ""
     }
 
-    func leave() {
-        if let folder { Folder.remove(folder) }
-        folder = nil
+    func body(_ path: String) async throws -> (Record, Data) {
+        let file = Folder.cache.appendingPathComponent(UUID().uuidString)
+        defer { Folder.remove(file) }
+        let said = try await m.send(native("page_body", ["host": shown?.text("host"), "at": path, "path": file.path]))
+        return (said, try Data(contentsOf: file))
+    }
+
+    func say(_ path: String, _ text: String) async throws -> String {
+        let said = try await m.send(native("page_say", ["host": shown?.text("host"), "at": path, "text": text, "draft": draft]))
+        if said["draft"] != nil { draft = said["draft"] as? Record }
+        if said["copy"] != nil { m.copy(said.text("copy"), "コピーしました。") }
+        if said.flag("wrote") {
+            quiet = said.flag("quiet")
+            m.run { [m] in try await m.load() }
+        }
+        return said.text("script")
+    }
+
+    func answer(_ web: WKWebView, _ text: String) {
+        let path = web.url.map(encoded) ?? "/"
+        m.run { [self] in web.evaluateJavaScript(try await say(path, text)) }
+    }
+
+    func open(_ url: URL) {
+        m.run { [m] in m.go(try await m.send(native("page_link", ["url": url.absoluteString]))) }
     }
 }
 
@@ -210,7 +228,6 @@ struct ArtifactPage: View {
         }
         .task(id: "\(m.stamp)|\(m.profile)|\(id)") { await load() }
         .onChange(of: window.place) { _ in tell() }
-        .onDisappear { page.leave() }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("artifact-page")
     }
@@ -235,6 +252,16 @@ struct ArtifactPage: View {
         if page.form == nil { leave() }
     }
 
+    private func edit() {
+        if (page.values["version"] ?? "").isEmpty {
+            page.toggle += 1
+            page.objectWillChange.send()
+        } else {
+            page.direct = true
+            choose("")
+        }
+    }
+
     private func leave() { if !window.move(true) { window.go(Place()) } }
 
     private var tools: some View {
@@ -243,7 +270,7 @@ struct ArtifactPage: View {
                 Btn(page.name("task"), "list-todo", fill: .ghost, size: .s, tag: "artifact-task") { m.go(["go": "task", "id": page.values["task"] ?? ""]) }
             }
             Spacer(minLength: 0)
-            Btn(icon: "pencil", fill: .ghost, size: .s, tip: "編集", tag: "edit-artifact") { m.editArtifact(id) }
+            Btn(icon: "pencil", fill: .ghost, size: .s, tip: "編集", tag: "edit-artifact", enabled: m.writes, on: page.editing) { edit() }
             Btn(icon: "history", fill: .ghost, size: .s, tip: "版の履歴", place: versions)
             Btn(icon: "file-down", fill: .ghost, size: .s, tip: "ダウンロード") { m.downloadArtifact(id) }
             Btn(icon: "trash", fill: .ghost, size: .s, tip: "削除") { m.deleteArtifact(id, page.values["title"] ?? "", then: leave) }
@@ -264,15 +291,15 @@ struct ArtifactPage: View {
     }
 
     private func leaf(_ shown: Record, _ clear: Bool, _ inset: UIEdgeInsets) -> some View {
-        Paper(document: shown, clear: clear, inset: inset, fault: { page.fault = $0 })
-            .id("\(page.turn).\(clear)")
+        Paper(page: page, shown: shown, clear: clear, inset: inset)
+            .id("\(shown.text("host")).\(clear)")
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(clear ? C.veil.opacity(Ground.busy) : .clear)
     }
 
     @ViewBuilder private var paper: some View {
         if let shown = page.shown {
-            let clear = !Look.solid && shown.text("html").contains(artifactBodyStyle)
+            let clear = !Look.solid && !shown.text("ground").isEmpty
             GeometryReader { room in
                 if #available(iOS 26.0, *) {
                     leaf(shown, clear, spare(EdgeInsets(top: 0, leading: 0, bottom: room.safeAreaInsets.bottom, trailing: 0)))
@@ -376,76 +403,108 @@ private struct Editor: View {
     }
 }
 
-private final class LocalFiles: NSObject, WKURLSchemeHandler, WKNavigationDelegate {
-    private let files: [String: Record]
-    private let cache: String
-    private let fault: (String) -> Void
+private let scheme = "artifact"
+private let libraries = ["cdnjs.cloudflare.com", "cdn.jsdelivr.net", "unpkg.com"]
+private let port = "window.ipc = { postMessage: (text) => window.webkit.messageHandlers.ipc.postMessage(text) };\n"
 
-    init(_ document: Record, _ fault: @escaping (String) -> Void) {
-        self.fault = fault
-        cache = document.text("cache")
-        let policy = [
-            "default-src 'none'", "img-src malakt-document: data: blob:", "media-src malakt-document: data: blob:",
-            "script-src malakt-document: 'unsafe-inline'", "style-src malakt-document: 'unsafe-inline'", "font-src malakt-document: data:",
-            "frame-src malakt-document:", "base-uri 'none'", "form-action 'none'", "worker-src 'none'",
-        ].joined(separator: "; ")
-        let head = "<meta http-equiv=\"Content-Security-Policy\" content=\"\(policy)\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
-        var assets = Dictionary(document.rows("assets").map { ($0.text("name"), $0) }, uniquingKeysWith: { first, _ in first })
-        assets["index.html"] = ["data": Data((head + document.text("html")).utf8).base64EncodedString(), "mime": "text/html"]
-        files = assets
+@MainActor private final class Leaf: NSObject, WKURLSchemeHandler, WKNavigationDelegate, WKScriptMessageHandler {
+    private let page: Document
+    private let shown: Record
+    private let ground: String
+    private var live: Set<ObjectIdentifier> = []
+    private var seen: NSKeyValueObservation?
+    var turn: Int
+    var toggle: Int
+
+    init(_ page: Document, _ shown: Record, _ clear: Bool) {
+        self.page = page
+        self.shown = shown
+        ground = clear ? shown.text("ground") : ""
+        turn = page.turn
+        toggle = page.toggle
     }
 
-    private func content(_ file: Record) -> Data? {
-        if let slot = Int(file.text("slot")), slot >= 0 {
-            return try? Data(contentsOf: URL(fileURLWithPath: cache).appendingPathComponent(String(slot)), options: .mappedIfSafe)
+    var start: URL? {
+        defer { page.direct = false }
+        return URL(string: "\(scheme)://\(shown.text("host"))\(page.direct ? shown.text("edit") : "/")")
+    }
+
+    func watch(_ web: WKWebView) {
+        seen = web.observe(\.url) { [weak self] web, _ in
+            let path = web.url.map(encoded)
+            Task { @MainActor in
+                guard let self else { return }
+                let editing = path == self.shown.text("edit")
+                if self.page.editing != editing { self.page.editing = editing }
+            }
         }
-        return Data(base64Encoded: file.text("data"))
     }
 
     func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
-        guard let url = urlSchemeTask.request.url, url.host == "local", let file = files[String(url.path.dropFirst())], let data = content(file) else {
+        guard let url = urlSchemeTask.request.url, url.host == shown.text("host") else {
             urlSchemeTask.didFailWithError(URLError(.fileDoesNotExist))
             return
         }
-        let mime = file.text("mime").components(separatedBy: ";")[0]
-        urlSchemeTask.didReceive(URLResponse(url: url, mimeType: mime, expectedContentLength: data.count, textEncodingName: "utf-8"))
-        urlSchemeTask.didReceive(data)
-        urlSchemeTask.didFinish()
+        let key = ObjectIdentifier(urlSchemeTask)
+        live.insert(key)
+        Task { @MainActor in
+            do {
+                var (said, data) = try await page.body(encoded(url))
+                guard live.remove(key) != nil else { return }
+                if !ground.isEmpty, said.text("mime") == "text/html" {
+                    data = Data(String(decoding: data, as: UTF8.self).replacingOccurrences(of: ground, with: "body{margin:0;").utf8)
+                }
+                let heads = ["Content-Type": said.text("mime") + "; charset=utf-8", "Content-Security-Policy": said.text("policy"), "Cache-Control": "no-store"]
+                guard let reply = HTTPURLResponse(url: url, statusCode: said.int("status"), httpVersion: "HTTP/1.1", headerFields: heads) else { return }
+                urlSchemeTask.didReceive(reply)
+                urlSchemeTask.didReceive(data)
+                urlSchemeTask.didFinish()
+            } catch {
+                guard live.remove(key) != nil else { return }
+                urlSchemeTask.didFailWithError(error)
+            }
+        }
     }
 
-    func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {}
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { fault("") }
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { fault(error.localizedDescription) }
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { fault(error.localizedDescription) }
+    func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) { live.remove(ObjectIdentifier(urlSchemeTask)) }
+
+    func userContentController(_ scripts: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, let web = message.webView, let said = message.body as? String, said.hasPrefix("data:") else { return }
+        page.answer(web, String(said.dropFirst("data:".count)))
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { page.fault = "" }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        let stopped = [(NSURLErrorDomain, NSURLErrorCancelled), ("WebKitErrorDomain", 102)].contains { $0 == ((error as NSError).domain, (error as NSError).code) }
+        if !stopped { page.fault = error.localizedDescription }
+    }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { webView.reload() }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        let scheme = navigationAction.request.url?.scheme
-        let local = scheme == "about" || scheme == "malakt-document"
-        decisionHandler(local && navigationAction.navigationType == .other ? .allow : .cancel)
+        let url = navigationAction.request.url
+        let main = navigationAction.targetFrame?.isMainFrame ?? true
+        if url?.scheme == scheme, url?.host == shown.text("host") { return decisionHandler(.allow) }
+        if !main { return decisionHandler(["about", "data", "blob"].contains(url?.scheme) ? .allow : .cancel) }
+        decisionHandler(.cancel)
+        if let url { page.open(url) }
     }
 }
 
-private let artifactBodyStyle = "body{margin:0;background:var(--bg);"
-
 private struct Paper: UIViewRepresentable {
-    let document: Record
+    @ObservedObject var page: Document
+    let shown: Record
     let clear: Bool
     let inset: UIEdgeInsets
-    let fault: (String) -> Void
 
-    private var shown: Record {
-        clear ? document.with(["html": document.text("html").replacingOccurrences(of: artifactBodyStyle, with: "body{margin:0;")]) : document
-    }
-
-    func makeCoordinator() -> LocalFiles { LocalFiles(shown) { text in DispatchQueue.main.async { fault(text) } } }
+    func makeCoordinator() -> Leaf { Leaf(page, shown, clear) }
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
-        config.setURLSchemeHandler(context.coordinator, forURLScheme: "malakt-document")
+        config.setURLSchemeHandler(context.coordinator, forURLScheme: scheme)
+        config.userContentController.add(context.coordinator, name: "ipc")
+        config.userContentController.addUserScript(WKUserScript(source: port + shown.text("script"), injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = context.coordinator
         view.allowsLinkPreview = false
@@ -455,17 +514,21 @@ private struct Paper: UIViewRepresentable {
             view.backgroundColor = .clear
             view.scrollView.backgroundColor = .clear
         }
-        let blocks = ["^http", "^ws", "^ftp", "^file"].map { ["trigger": ["url-filter": $0], "action": ["type": "block"]] }
-        let rules = String(decoding: (try? JSONSerialization.data(withJSONObject: blocks)) ?? Data(), as: UTF8.self)
-        let fault = fault
-        WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "OfflineDocument", encodedContentRuleList: rules) { [weak view] list, _ in
+        let stops = ["^http", "^ws", "^ftp", "^file"].map { ["trigger": ["url-filter": $0], "action": ["type": "block"]] }
+        let passes = libraries.map { host in
+            ["trigger": ["url-filter": "^https://" + host.replacingOccurrences(of: ".", with: "\\.") + "/"], "action": ["type": "ignore-previous-rules"]]
+        }
+        let rules = String(decoding: (try? JSONSerialization.data(withJSONObject: stops + passes)) ?? Data(), as: UTF8.self)
+        let start = context.coordinator.start
+        context.coordinator.watch(view)
+        WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "ArtifactPage", encodedContentRuleList: rules) { [weak view, page] list, _ in
             guard let view else { return }
             guard let list else {
-                fault("外部通信を制限できないため表示を中止しました。")
+                page.fault = "外部通信を制限できないため表示を中止しました。"
                 return
             }
             view.configuration.userContentController.add(list)
-            if let url = URL(string: "malakt-document://local/index.html") { view.load(URLRequest(url: url)) }
+            if let start { view.load(URLRequest(url: start)) }
         }
         return view
     }
@@ -473,10 +536,16 @@ private struct Paper: UIViewRepresentable {
     func updateUIView(_ view: WKWebView, context: Context) {
         if clear { view.overrideUserInterfaceStyle = C.deep ? .dark : .light }
         view.keepClear(inset)
+        let leaf = context.coordinator
+        if leaf.toggle != page.toggle {
+            view.evaluateJavaScript(shown.text("toggle"))
+        } else if leaf.turn != page.turn { view.reload() }
+        (leaf.toggle, leaf.turn) = (page.toggle, page.turn)
     }
 
-    static func dismantleUIView(_ view: WKWebView, coordinator: LocalFiles) {
+    static func dismantleUIView(_ view: WKWebView, coordinator: Leaf) {
         view.navigationDelegate = nil
         view.stopLoading()
+        view.configuration.userContentController.removeScriptMessageHandler(forName: "ipc")
     }
 }

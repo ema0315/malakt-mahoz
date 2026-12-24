@@ -3,7 +3,12 @@ use std::borrow::Cow;
 use malakt_core::artifact as core;
 use malakt_core::Store;
 
+pub mod direct;
+pub mod net;
+
 pub const SCHEME: &str = "artifact";
+pub const ATTACHMENTS: (&str, &str) = ("attachment://", "http://attachment.");
+pub const FETCH: &str = "fetch";
 const PREFIX: &str = "artifact://";
 const WINDOWS_PREFIX: &str = "http://artifact.";
 
@@ -14,7 +19,7 @@ pub fn page_url(id: &str) -> String {
 pub fn editing(url: &str) -> bool {
     let url = canonical(url.trim());
     let path = strip_ignore_case(&url, PREFIX).and_then(|rest| Some(&rest[rest.find('/')?..]));
-    path.is_some_and(|path| path.starts_with(crate::artifact_direct::EDIT_PATH))
+    path.is_some_and(|path| path.starts_with(direct::EDIT_PATH))
 }
 
 const VERSION_MARK: &str = "-v";
@@ -57,13 +62,7 @@ pub fn is_page(url: &str) -> bool {
     lower.starts_with(PREFIX)
 }
 
-const SERVED: [(&str, &str); 2] = [
-    (PREFIX, WINDOWS_PREFIX),
-    (
-        crate::attachment_page::PREFIX,
-        crate::attachment_page::WINDOWS_PREFIX,
-    ),
-];
+const SERVED: [(&str, &str); 2] = [(PREFIX, WINDOWS_PREFIX), ATTACHMENTS];
 
 pub fn canonical(url: &str) -> Cow<'_, str> {
     for (prefix, windows) in SERVED {
@@ -145,7 +144,7 @@ pub const DATA_PREFIX: &str = "data:";
 
 pub const DATA_SCRIPT: &str = r#"(() => {
   const here = location.protocol === "artifact:" ||
-    (location.protocol === "http:" && /^artifact\.a[0-9a-z]+(-v[0-9a-z]+-[0-9]+)?$/i.test(location.hostname));
+    (/^https?:$/.test(location.protocol) && /^artifact\.a[0-9a-z]+(-v[0-9a-z]+-[0-9]+)?$/i.test(location.hostname));
   if (!here || window.top !== window) return;
   const waiting = new Map();
   let next = 0;
@@ -303,14 +302,14 @@ pub fn draft_asked(text: &str, from: &str) -> Option<(u64, Draft)> {
     let asked: serde_json::Value = serde_json::from_str(text).ok()?;
     let call = asked.get("id")?.as_u64()?;
     let name = asked.get("name")?.as_str()?;
-    if name == crate::artifact_direct::KEEP {
+    if name == direct::KEEP {
         let draft = match asked.pointer("/args/draft") {
             None | Some(serde_json::Value::Null) => None,
             Some(draft) => Some(serde_json::from_value(draft.clone()).ok()?),
         };
         return Some((call, Draft::Keep(draft)));
     }
-    if name != crate::artifact_direct::KEPT {
+    if name != direct::KEPT {
         return None;
     }
     let shown = asked.pointer("/args/areas")?.clone();
@@ -427,9 +426,7 @@ fn data_call(
             return Ok((parts.collect(), Wrote::Nothing));
         }
         SAVE_PART => return save_part(&args, page, store),
-        crate::artifact_direct::SAVE => {
-            return crate::artifact_direct::save(&args, page, editing, store)
-        }
+        direct::SAVE => return direct::save(&args, page, editing, store),
         RENDER_MARKDOWN => {
             let markdown = args
                 .get("markdown")
@@ -439,7 +436,8 @@ fn data_call(
         }
         _ => {}
     }
-    if crate::plugins::allowed(name, &[malakt_plugins::Permission::Read]).is_err() {
+    if !(crate::data_tools::known(name) && (name.starts_with("list_") || name.starts_with("get_")))
+    {
         return Err(format!(
             "{name} は使えません。アーティファクトのページから使えるのは、list_ と get_ で始まる読むツールです"
         ));
@@ -514,7 +512,7 @@ pub fn reply(
     page: impl FnOnce(&str, Shown) -> malakt_core::Result<String>,
     read_file: impl FnOnce(&str, Shown, &str) -> malakt_core::Result<Option<Vec<u8>>>,
 ) -> Reply {
-    use crate::artifact_direct::{DIRECT_PATH, EDIT_PATH};
+    use direct::{DIRECT_PATH, EDIT_PATH};
     let place = format!("{PREFIX}{host}/");
     let Some(id) = id_in(&place) else {
         return not_found();
@@ -567,7 +565,7 @@ pub fn shown_from(path: &std::path::Path, id: &str, shown: Shown) -> malakt_core
     match shown {
         Shown::Page => core::page_over(path, id, None),
         Shown::Part(part) => core::page_over(path, id, Some(part)),
-        Shown::Edit => Ok(crate::artifact_direct::page(&core::editing_from(path, id)?)),
+        Shown::Edit => Ok(direct::page(&core::editing_from(path, id)?)),
         Shown::Direct(part) => core::direct_from(path, id, part),
         Shown::Version(version, n, part) => {
             core::history::version_page_from(path, id, version, n, part)
@@ -1093,7 +1091,7 @@ mod tests {
     #[test]
     fn pages_copy_text_through_the_app() {
         assert!(DATA_SCRIPT.contains("navigator.clipboard"));
-        assert!(DATA_SCRIPT.contains(&format!("call(\"{}\"", crate::artifact_net::FETCH)));
+        assert!(DATA_SCRIPT.contains(&format!("call(\"{}\"", FETCH)));
         assert!(DATA_SCRIPT.contains(COPY_TEXT));
         let asked =
             serde_json::json!({"id": 3, "name": COPY_TEXT, "args": {"text": "吾輩は猫である"}});
@@ -1200,7 +1198,7 @@ mod tests {
                 &host,
                 path,
                 |id, shown| match shown {
-                    Shown::Edit => Ok(crate::artifact_direct::page(&store.artifact_editing(id)?)),
+                    Shown::Edit => Ok(direct::page(&store.artifact_editing(id)?)),
                     Shown::Direct(None) => store.artifact_direct_page(id),
                     _ => store.artifact_page(id),
                 },
@@ -1220,10 +1218,10 @@ mod tests {
         assert!(frame.contains("<title>q7xk2mvp</title>"), "{frame}");
         assert!(!get(&store, "/.edit/").inert && !get(&store, "/").inert);
         assert!(get(&store, "/.direct/").inert);
-        let inert = crate::artifact_direct::policy(true);
+        let inert = direct::policy(true);
         assert!(inert.ends_with("; script-src 'none'"), "{inert}");
         assert_eq!(inert.matches("script-src").count(), 1, "{inert}");
-        assert_eq!(crate::artifact_direct::policy(false), core::CSP);
+        assert_eq!(direct::policy(false), core::CSP);
         let shown = String::from_utf8(get(&store, "/.direct/").body).unwrap();
         assert!(
             shown.contains("<h1 data-md=\"0-23\">吾輩は猫である</h1>"),
@@ -1238,7 +1236,7 @@ mod tests {
         let typed = |html: &str| {
             let blocks = serde_json::json!([{"keep": [0, 23]}, {"html": html}]);
             let part = serde_json::json!({"id": made.id, "at": made.updated_at, "blocks": blocks});
-            serde_json::json!({"id": 5, "name": crate::artifact_direct::SAVE, "args": {"parts": [part]}})
+            serde_json::json!({"id": 5, "name": direct::SAVE, "args": {"parts": [part]}})
         };
         let said = |answer: Answer| {
             let body = answer.script["window.__malaktData(5, ".len()..].trim_end_matches(");");
@@ -1254,7 +1252,7 @@ mod tests {
         assert_eq!(store.artifact(&made.id).unwrap(), made);
 
         let kept = serde_json::json!({"keep": [line, written.len() - 1]});
-        let same = serde_json::json!({"id": 5, "name": crate::artifact_direct::SAVE, "args": {"parts": [
+        let same = serde_json::json!({"id": 5, "name": direct::SAVE, "args": {"parts": [
             {"id": made.id, "at": made.updated_at, "blocks": [{"keep": [0, 23]}, kept]}
         ]}});
         let (saved, wrote) = said(answer(&same.to_string(), &edit, &mut store, true).unwrap());

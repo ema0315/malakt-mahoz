@@ -7,6 +7,7 @@ pub(crate) mod console;
 mod documents;
 mod earlier;
 mod incoming;
+pub(crate) mod pages;
 pub(crate) mod runs;
 mod settings;
 use malakt_core::{
@@ -219,6 +220,25 @@ pub enum Action {
         cache: Option<String>,
         id: Option<String>,
         values: Values,
+    },
+    PageOpen {
+        id: String,
+        n: Option<i64>,
+    },
+    PageBody {
+        host: String,
+        at: String,
+        path: String,
+    },
+    PageSay {
+        host: String,
+        at: String,
+        text: String,
+        #[serde(default)]
+        draft: Value,
+    },
+    PageLink {
+        url: String,
     },
     Bundle {
         id: String,
@@ -560,6 +580,17 @@ impl Action {
                     cache.as_deref().map(std::path::Path::new),
                 )
             }
+            Self::PageOpen { id, n } => return pages::open(s, &id, n),
+            Self::PageBody { host, at, path } => {
+                return pages::body(s, &host, &at, std::path::Path::new(&path))
+            }
+            Self::PageSay {
+                host,
+                at,
+                text,
+                draft,
+            } => return pages::say(s, &host, &at, &text, &draft),
+            Self::PageLink { url } => pages::link(s, &url),
             Self::Bundle { id, path, stamp } => return documents::bundle(s, &id, &path, &stamp),
             Self::AddAsset { id, path, stamp } => return documents::add(s, &id, &path, &stamp),
             Self::Restore { id, n, stamp } => lock::write_while_unlocked(s, |s| {
