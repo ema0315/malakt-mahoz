@@ -1088,6 +1088,24 @@ open class NativeTest {
         ui.onNodeWithTag("settings").performScrollToNode(hasTestTag(tag))
     }
 
+    @Test fun aKeyThatIsNotSavedStaysWhileTheSettingsScroll() {
+        open("AiModel", "service")
+        tap("service")
+        tap("service:openai")
+        until { !shown("service:openai") }
+        type("key", "h4q9xw")
+        val list = ui.onNodeWithTag("settings")
+        ui.runOnIdle { ui.activity.window.decorView.findFocus()?.clearFocus() }
+        list.performScrollToNode(hasTestTag("plugins-reload"))
+        until { !shown("key") }
+        list.performScrollToNode(hasTestTag("key"))
+        tap("key-save")
+        until { shown("key-state") }
+        assertEquals("h4q9xw", m.connections.read(m.profile)?.token)
+        tap("key-delete")
+        until { shown("key") }
+    }
+
     @Test fun theFontsAreUsedInTheirOrder() {
         val stock = setting("Font").text("stock")
         val mono = setting("MonoFont").text("stock")

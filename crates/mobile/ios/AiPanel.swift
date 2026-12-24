@@ -34,9 +34,9 @@ struct AiSetting: View {
         case "server": ServerSetting(m: m, served: served, tip: row.text("name")).id("\(served.id).\(m.profile)")
         case "plan": PlanSetting(m: m, plan: m.plan, kept: m.mirrored ? row.text("text") : nil)
         case "key" where m.mirrored:
-            KeySetting(kept: row.text("text"), optional: !row.flag("needed"), own: row.flag("own"), tip: row.text("name"), drop: { m.put(row, "") }, keep: { m.put(row, $0) }).id("\(served.id).\(m.profile)")
+            KeySetting(kept: row.text("text"), optional: !row.flag("needed"), own: row.flag("own"), tip: row.text("name"), slot: "\(served.id).\(m.profile)", drop: { m.put(row, "") }, keep: { m.put(row, $0) }).id("\(served.id).\(m.profile)")
         case "key":
-            KeySetting(kept: served.own.token.isEmpty ? "" : masked(served.own.token), optional: served.kind != "api", own: true, tip: row.text("name"), drop: { m.dropKey(served) }, keep: { token in
+            KeySetting(kept: served.own.token.isEmpty ? "" : masked(served.own.token), optional: served.kind != "api", own: true, tip: row.text("name"), slot: "\(served.id).\(m.profile)", drop: { m.dropKey(served) }, keep: { token in
                 var next = served.own
                 next.token = token
                 m.keep(served.row, next)
@@ -282,21 +282,27 @@ private struct PlanSetting: View {
 
 func masked(_ key: String) -> String { key.count > 8 ? "••••" + key.suffix(4) : "••••" }
 
+final class Unsent: ObservableObject {
+    @Published var keys: [String: String] = [:]
+}
+
 private struct KeySetting: View {
     let kept: String
     let optional: Bool
     let own: Bool
     let tip: String
+    let slot: String
     let drop: () -> Void
     let keep: (String) -> Void
-    @State private var text = ""
+    @EnvironmentObject private var unsent: Unsent
     @State private var editing = false
     @State private var focus = Focus()
     @Environment(\.look) private var look
 
     var body: some View {
         let _ = look
-        if !kept.isEmpty && !editing {
+        let changing = editing || !text.isEmpty
+        if !kept.isEmpty && !changing {
             HStack(spacing: s(1)) {
                 Icon("key-round", size: rem(1), tint: C.mutedText).padding(.trailing, s(1))
                 Txt(kept, lines: 1).accessibilityIdentifier("key-state")
@@ -308,11 +314,11 @@ private struct KeySetting: View {
             }
         } else {
             HStack(spacing: s(1)) {
-                Entry(text, hint: optional ? "任意" : "", tip: tip, tag: "key", small: true, secret: true, focus: focus, done: save) { text = $0 }
+                Entry(text, hint: optional ? "任意" : "", tip: tip, tag: "key", small: true, secret: true, focus: focus, done: save) { unsent.keys[slot] = $0 }
                 Btn(icon: "check", fill: .primary, size: .s, tip: "API キーを保存", tag: "key-save") { if typed.isEmpty { focus.request() } else { save() } }
-                if editing {
+                if !kept.isEmpty {
                     Btn(icon: "x", fill: .ghost, size: .s, tip: "キャンセル", tag: "key-cancel") {
-                        text = ""
+                        unsent.keys[slot] = nil
                         editing = false
                     }
                 }
@@ -321,12 +327,14 @@ private struct KeySetting: View {
         }
     }
 
+    private var text: String { unsent.keys[slot] ?? "" }
+
     private var typed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private func save() {
         guard !typed.isEmpty else { return }
         keep(typed)
-        text = ""
+        unsent.keys[slot] = nil
         editing = false
         dismissKeyboard()
     }
