@@ -462,42 +462,37 @@ impl AiSettings {
         let apply = button(("ai-skill-apply", ix))
             .ghost()
             .xsmall()
-            .label(if enabled { current.label() } else { "なし" })
+            .label(if enabled {
+                current.label()
+            } else {
+                "停止中"
+            })
             .when(!enabled, |b| b.text_color(theme.muted_foreground))
             .dropdown_caret(true)
             .tooltip("使う場面")
             .pop_menu({
                 let id = id.clone();
                 move |mut menu, _, _| {
-                    let choices = Apply::ALL
-                        .into_iter()
-                        .map(|choice| (choice.label(), Some(choice)))
-                        .chain([("なし", None)]);
-                    for (ix, (label, choice)) in choices.enumerate() {
-                        if ix == Apply::ALL.len() {
-                            menu = menu.separator();
-                        }
+                    for choice in Apply::ALL {
                         let settings = settings.clone();
                         let id = id.clone();
-                        let checked = match choice {
-                            Some(choice) => enabled && choice == current,
-                            None => !enabled,
-                        };
-                        menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
-                            move |_, _, cx| {
-                                let _ = settings.update(cx, |this, cx| {
-                                    this.set_skill(
-                                        &id,
-                                        SkillPatch {
-                                            apply: choice,
-                                            enabled: Some(choice.is_some()),
-                                            ..SkillPatch::default()
-                                        },
-                                        cx,
-                                    )
-                                });
-                            },
-                        ));
+                        let checked = enabled && choice == current;
+                        menu = menu.item(
+                            PopupMenuItem::new(choice.label())
+                                .checked(checked)
+                                .on_click(move |_, _, cx| {
+                                    let _ = settings.update(cx, |this, cx| {
+                                        this.set_skill(
+                                            &id,
+                                            SkillPatch {
+                                                apply: Some(choice),
+                                                ..SkillPatch::default()
+                                            },
+                                            cx,
+                                        )
+                                    });
+                                }),
+                        );
                     }
                     menu
                 }

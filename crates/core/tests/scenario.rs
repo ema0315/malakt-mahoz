@@ -87,7 +87,7 @@ fn plan_work_and_move_to_another_device() {
         &local.id,
         &SkillPatch {
             enabled: Some(false),
-            apply: Some(Apply::Auto),
+            apply: Some(Apply::Always),
             ..SkillPatch::default()
         },
     )
@@ -149,7 +149,7 @@ fn plan_work_and_move_to_another_device() {
         b.ai_skills(Some(&venue.id)).unwrap(),
         a.ai_skills(Some(&venue.id)).unwrap()
     );
-    assert_eq!(b.ai_skill(&local.id).unwrap().apply, Apply::Auto);
+    assert_eq!(b.ai_skill(&local.id).unwrap().apply, Apply::Always);
     let repeat = b.repeat(&desk.id).unwrap().unwrap();
     assert_eq!(Some(repeat.clone()), a.repeat(&desk.id).unwrap());
     assert_eq!(repeat.rule.label(), "毎週 日");

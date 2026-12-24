@@ -1744,6 +1744,7 @@ impl Store {
             attachments: self.all_attachments()?,
             task_defaults: self.all_task_defaults()?,
             task_alerts: self.all_task_alerts()?,
+            skills_are_rules: false,
             ai_skills: self.all_ai_skills()?,
             ai_bots,
             repeats: self.all_repeats()?,
@@ -1842,7 +1843,11 @@ impl Store {
             crate::alert::save(&tx, a)?;
         }
         for r in &data.ai_skills {
-            crate::skills::import(&tx, r)?;
+            if data.skills_are_rules {
+                crate::skills::import_rule(&tx, r)?;
+            } else {
+                crate::skills::import(&tx, r)?;
+            }
         }
         for b in &data.ai_bots {
             crate::bots::save(&tx, b)?;

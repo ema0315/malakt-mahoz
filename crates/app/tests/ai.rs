@@ -2759,7 +2759,7 @@ fn skills_written_in_settings_reach_the_ai(cx: &mut TestAppContext) {
                 .update_ai_skill(
                     &second,
                     &malakt_core::skills::SkillPatch {
-                        apply: Some(malakt_core::skills::Apply::Auto),
+                        enabled: Some(false),
                         ..Default::default()
                     },
                 )
@@ -2784,9 +2784,42 @@ fn skills_written_in_settings_reach_the_ai(cx: &mut TestAppContext) {
     );
 
     settings(cx, true);
+    let first = skills_in(cx, None)[0].id.clone();
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let stop = malakt_core::skills::SkillPatch {
+                enabled: Some(false),
+                ..Default::default()
+            };
+            db.store.update_ai_skill(&first, &stop).unwrap();
+            cx.notify();
+        })
+    });
+    let menu = |cx: &mut TestAppContext, label: &str| {
+        let mut rows = 0;
+        ui(cx, window, |window, _| {
+            rows = window
+                .find_all_by_label(label)
+                .iter()
+                .filter(|row| row.role() == Some(gpui_kit::Role::MenuItem))
+                .count()
+        });
+        rows
+    };
+    ui(cx, window, |window, _| {
+        assert!(!window.find_all_by_label("停止中").is_empty())
+    });
     click(cx, window, ("ai-skill-apply", 0usize));
-    pick(cx, window, "なし");
-    assert!(!skills_in(cx, None)[0].enabled);
+    for (label, shown) in [
+        ("自動", 1),
+        ("いつも", 1),
+        ("チャット", 0),
+        ("自動の処理", 0),
+        ("なし", 0),
+    ] {
+        assert_eq!(menu(cx, label), shown, "{label}");
+    }
+    press(cx, window, "escape");
     settings(cx, false);
     world.reply(text_reply("はい。"));
     say(cx, window, &pane, "のは時々");
@@ -9023,20 +9056,16 @@ fn a_routine_runs_as_its_bot_in_the_workspace_and_notifies(cx: &mut TestAppConte
         )
         .unwrap()
         .id;
-    for (name, body, apply) in [
-        (
-            "自動",
-            "コメントは 3 行まで",
-            malakt_core::skills::Apply::Auto,
-        ),
-        ("会話", "ったから別", malakt_core::skills::Apply::Chat),
+    for (name, body, enabled) in [
+        ("自動", "コメントは 3 行まで", true),
+        ("会話", "ったから別", false),
     ] {
         let rule = store.create_ai_skill(Some(&workspace), name, body).unwrap();
         store
             .update_ai_skill(
                 &rule.id,
                 &malakt_core::skills::SkillPatch {
-                    apply: Some(apply),
+                    enabled: Some(enabled),
                     ..Default::default()
                 },
             )

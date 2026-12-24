@@ -47,6 +47,7 @@ pub struct Data {
     pub task_defaults: Vec<TaskDefaults>,
     pub task_alerts: Vec<crate::alert::TaskAlerts>,
     pub ai_skills: Vec<crate::skills::AiSkill>,
+    pub skills_are_rules: bool,
     pub ai_bots: Vec<crate::bots::AiBot>,
     pub repeats: Vec<crate::repeat::Repeat>,
     pub schedules: Vec<crate::schedule::Schedule>,
@@ -467,12 +468,13 @@ fn read_zip<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<(Manifest, Data)>
         .iter()
         .map(crate::alert::clean_task)
         .collect::<Result<_>>()?;
+    let skills_are_rules = zip.index_for_name("data/ai_skills.json").is_none();
     let ai_skills: Vec<crate::skills::AiSkill> = read_optional(
         zip,
-        if zip.index_for_name("data/ai_skills.json").is_some() {
-            "data/ai_skills.json"
-        } else {
+        if skills_are_rules {
             EARLIER_SKILLS
+        } else {
+            "data/ai_skills.json"
         },
     )?;
     let ai_skills = ai_skills
@@ -581,6 +583,7 @@ fn read_zip<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<(Manifest, Data)>
         task_defaults,
         task_alerts,
         ai_skills,
+        skills_are_rules,
         ai_bots,
         repeats,
         schedules,
