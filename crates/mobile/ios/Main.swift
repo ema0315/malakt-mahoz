@@ -20,6 +20,15 @@ final class Stage: UIHostingController<App> {
 final class WorkScreen: UIWindow {
     weak var m: Mobile?
 
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let found = super.hitTest(point, with: event)
+        guard event != nil, let found, found === rootViewController?.view else { return found }
+        var above = super.hitTest(point, with: nil)
+        let text = above
+        while let view = above, !(view is FocusArea || view is FocusField) { above = view.superview }
+        return above == nil ? found : text
+    }
+
     override func sendEvent(_ event: UIEvent) {
         super.sendEvent(event)
         if event.type == .presses || event.allTouches?.contains(where: { $0.phase == .began }) == true { m?.resetTimer() }
