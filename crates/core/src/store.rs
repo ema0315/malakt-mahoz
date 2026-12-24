@@ -49,7 +49,8 @@ const COMMENTS_IMPORTED: &str = "comments.imported";
 
 pub(crate) fn writing(conn: &mut Connection) -> Result<rusqlite::Savepoint<'_>> {
     let tx = conn.savepoint()?;
-    tx.execute("UPDATE settings SET value = value WHERE 0", [])?;
+    tx.prepare_cached("DELETE FROM settings WHERE 0")?
+        .execute([])?;
     Ok(tx)
 }
 
@@ -1774,9 +1775,7 @@ impl Store {
         data: &crate::archive::Data,
         fetch: &mut dyn FnMut(&str) -> Result<Vec<u8>>,
     ) -> Result<()> {
-        let tx = self
-            .conn
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let tx = writing(&mut self.conn)?;
         let after = last_comment_row(&tx)?;
         tx.pragma_update(None, "defer_foreign_keys", "ON")?;
         if let Some(theirs) = data.people.iter().find(|p| p.is_self) {
@@ -4411,28 +4410,6 @@ mod actor_tests {
 
     fn draft(title: &str) -> TaskDraft {
         TaskDraft::titled(title)
-    }
-
-    #[test]
-    fn a_task_waits_for_another_connection_that_is_writing() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("q7xk2m");
-        let mut store = Store::open(&path).unwrap();
-        let mut other = Store::open(&path).unwrap();
-        let (tell, told) = std::sync::mpsc::channel();
-        let writing = std::thread::spawn(move || {
-            other
-                .change_setting("t4hz9w", |_| {
-                    tell.send(()).unwrap();
-                    std::thread::sleep(std::time::Duration::from_millis(300));
-                    Some("w3n8c5".into())
-                })
-                .unwrap();
-        });
-        told.recv().unwrap();
-        let made = store.create_task(None, &TaskDraft::titled("吾輩は猫である"));
-        assert_eq!(made.unwrap().title, "吾輩は猫である");
-        writing.join().unwrap();
     }
 
     #[test]

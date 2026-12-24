@@ -627,9 +627,7 @@ impl Store {
             .collect();
         let when = rule.when(day);
         let now_ms = now_ms();
-        let tx = self
-            .conn
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let tx = crate::store::writing(&mut self.conn)?;
         if let Some(made) = &made {
             let task = &made.task;
             insert_task(&tx, task)?;
@@ -895,9 +893,7 @@ impl Store {
             hash: upload.hash.clone(),
             created_at: now_ms(),
         };
-        let tx = self
-            .conn
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let tx = crate::store::writing(&mut self.conn)?;
         crate::attachment::put_upload(&tx, upload)?;
         insert_file(&tx, &file)?;
         tx.commit()?;

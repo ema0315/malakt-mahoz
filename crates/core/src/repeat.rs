@@ -598,9 +598,7 @@ impl Store {
         };
         let days = date(&repeat.at).map_or(0, |at| (day - at).num_days());
         let now_ms = now_ms();
-        let tx = self
-            .conn
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let tx = crate::store::writing(&mut self.conn)?;
         let made = if made_already {
             None
         } else if own_round {

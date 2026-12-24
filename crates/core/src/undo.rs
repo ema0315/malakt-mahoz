@@ -206,7 +206,7 @@ impl Store {
     fn undo_run(&mut self, step: Step) -> Result<Option<Step>> {
         let actor = self.actor.clone();
         let run = |conn: &mut Connection| -> Result<()> {
-            let tx = conn.transaction()?;
+            let tx = crate::store::writing(conn)?;
             tx.pragma_update(None, "defer_foreign_keys", "ON")?;
             let sql: Vec<String> = {
                 let mut stmt = tx.prepare(

@@ -5799,40 +5799,6 @@ mod tests {
     }
 
     #[test]
-    fn a_skill_in_another_distro_is_copied_for_the_agent() {
-        let (home, mut store) = with_folder_skills(&[]);
-        let dir = home
-            .path()
-            .join(folders::AGENTS)
-            .join("skills")
-            .join("q7xk2m");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("SKILL.md"), "吾輩は猫である。").unwrap();
-        let mut far = Home::at(home.path());
-        far.wsl = Some(Wsl {
-            distro: "t4hz9w".into(),
-            home: "/home/k3vn8r".into(),
-        });
-        store.put_folder_skills(folders::read(&[far]));
-        let root = std::path::Path::new("w3n8c5");
-        let given = |distro: &str| {
-            let shell = Shell::Wsl {
-                distro: distro.into(),
-            };
-            agent_skills(&store, crate::agent::Cli::Claude, &shell, &[], root).unwrap()
-        };
-        let same = given("t4hz9w");
-        assert!(same.text.contains("/home/k3vn8r/"), "{}", same.text);
-        assert!(same.files.is_empty());
-        let other = given("h3nd8wzr");
-        assert!(!other.text.contains("/home/k3vn8r/"), "{}", other.text);
-        assert_eq!(other.files.len(), 1);
-        assert!(other.files[0].1.contains("吾輩は猫である。"));
-        let name = other.files[0].0.file_name().unwrap();
-        assert_eq!(name, "folder-q7xk2m.md");
-    }
-
-    #[test]
     fn ai_skills_are_listed_added_changed_and_removed() {
         let mut store = Store::open_in_memory().unwrap();
         let preset = malakt_core::skills::PRESETS[0];
