@@ -5317,6 +5317,29 @@ mod tests {
     }
 
     #[test]
+    fn every_rule_reaches_the_bot_however_many_there_are() {
+        let mut store = Store::open_in_memory().unwrap();
+        let place = store.create_workspace(None, "q7xk2mvp").unwrap();
+        for (scope, mark) in [(None, "g"), (Some(place.id.as_str()), "w")] {
+            for n in 0..120 {
+                run(
+                    &mut store,
+                    "create_ai_rule",
+                    json!({"workspace_id": scope, "name": format!("{mark}{n}z"), "body": format!("猫{mark}{n}z")}),
+                );
+            }
+        }
+        for form in [RuleForm::Names, RuleForm::Whole] {
+            let global = global_rules(&store, false, form).unwrap();
+            let own = workspace_rules(&store, &[&place.id], false, form).unwrap();
+            for n in 0..120 {
+                assert!(global.contains(&format!("猫g{n}z")));
+                assert!(own.contains(&format!("猫w{n}z")));
+            }
+        }
+    }
+
+    #[test]
     fn ai_rules_are_listed_added_changed_and_removed() {
         let mut store = Store::open_in_memory().unwrap();
         let preset = malakt_core::rules::PRESETS[0];
