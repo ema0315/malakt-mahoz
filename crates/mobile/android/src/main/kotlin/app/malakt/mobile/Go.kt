@@ -108,9 +108,7 @@ fun Mobile.deleteTasks(ids: List<String>, shared: Boolean = false) {
 fun Mobile.deleteWorkspace(id: String) {
     val name = space(id)?.text("name") ?: return
     layers.confirm("ワークスペースを削除", "「$name」と、そのサブワークスペースとタスクをすべて削除します。元に戻せません。", "削除する") {
-        act("delete_workspace", "id" to id) {
-            for (window in windows) if (window.place == Place("list", id)) window.go(Place())
-        }
+        act("delete_workspace", "id" to id)
     }
 }
 

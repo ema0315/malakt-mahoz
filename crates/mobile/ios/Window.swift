@@ -63,6 +63,13 @@ struct Place: Hashable {
 
     func swap(_ next: Place) { place = next }
 
+    func leave(_ gone: Set<String>) {
+        let left = { (spot: Place) in spot.kind == "list" && gone.contains(spot.id) }
+        if back.contains(where: left) { back.removeAll(where: left) }
+        if ahead.contains(where: left) { ahead.removeAll(where: left) }
+        if left(place) { shift(Place()) }
+    }
+
     @discardableResult
     func move(_ backward: Bool) -> Bool {
         if backward {

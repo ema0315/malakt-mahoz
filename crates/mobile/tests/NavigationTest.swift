@@ -394,6 +394,9 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         check(m.drafts.left.isEmpty, "nothing left to go on with")
         if let made = m.shell.rows("workspaces").first(where: { $0.text("name") == first }) { try await act("delete_workspace", ["id": made.selfID]) }
         try await m.load()
+        await wait("home after the open workspace is deleted") { m.window.place == Place() && m.window.back.allSatisfy { $0.kind != "list" || m.space($0.id) != nil || ["all", "unfiled"].contains($0.id) } }
+        await pause(0.5)
+        check(m.layers.notice?.danger != true, "no error for the deleted workspace")
     }
 
     private func conditions() async throws {

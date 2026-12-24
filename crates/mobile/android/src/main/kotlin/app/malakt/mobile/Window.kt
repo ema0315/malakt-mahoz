@@ -64,6 +64,13 @@ class Window(place: Place = Place()) {
         place = next
     }
 
+    fun leave(gone: Set<String>) {
+        val left = { spot: Place -> spot.kind == "list" && spot.id in gone }
+        back = back.filterNot(left)
+        ahead = ahead.filterNot(left)
+        if (left(place)) shift(Place())
+    }
+
     fun move(backward: Boolean): Boolean {
         if (backward) {
             val next = back.lastOrNull() ?: return false

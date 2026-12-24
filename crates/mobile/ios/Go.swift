@@ -124,9 +124,7 @@ extension Mobile {
     func deleteWorkspace(_ id: String) {
         guard let name = space(id)?.text("name") else { return }
         layers.confirm("ワークスペースを削除", "「\(name)」と、そのサブワークスペースとタスクをすべて削除します。元に戻せません。", "削除する") { [self] in
-            act("delete_workspace", ["id": id]) { [self] _ in
-                for window in windows where window.place == Place("list", id) { window.go(Place()) }
-            }
+            act("delete_workspace", ["id": id])
         }
     }
 
