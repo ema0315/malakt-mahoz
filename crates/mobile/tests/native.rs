@@ -2057,3 +2057,96 @@ fn a_clock_that_ends_is_told_ahead_and_rings_the_chosen_sound() {
     );
     assert!(std::fs::read(file).unwrap().starts_with(b"RIFF"));
 }
+
+#[test]
+fn a_page_sends_only_where_it_is_allowed_and_keeps_its_certificates() {
+    let root = tempfile::tempdir().unwrap();
+    let mut m = Client::open(root.path().join("n4rj9w.sqlite")).unwrap();
+    let page = save(
+        &mut m,
+        "artifact",
+        None,
+        json!({"title":"k92cvb","format":"html","body":"<p>吾輩は猫である。</p>"}),
+    );
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let served = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut lines = std::io::BufReader::new(&stream);
+        let mut asked = String::new();
+        while !asked.ends_with("\r\n\r\n") {
+            std::io::BufRead::read_line(&mut lines, &mut asked).unwrap();
+        }
+        std::io::Write::write_all(
+            &mut &stream,
+            b"HTTP/1.1 200 OK\r\ncontent-length: 6\r\nconnection: close\r\n\r\nt8mz4q",
+        )
+        .unwrap();
+        asked
+    });
+    let text = json!({"id":4,"name":"fetch","args":{
+        "url":format!("{origin}/a"),"headers":[["x-w5hk8d","n4rj9w"]]
+    }})
+    .to_string();
+    let net = |m: &mut Client, command: &str, more: Value| {
+        let mut ask = json!({"action":"page_net","command":command,"artifact":page});
+        for (key, value) in more.as_object().unwrap() {
+            ask[key] = value.clone();
+        }
+        send(m, ask)
+    };
+    let decide = |m: &mut Client, allowed: bool, cert: Value| {
+        let choice = json!({"origin":origin,"allowed":allowed,"cert":cert});
+        net(m, "decide", choice)
+    };
+
+    let first = net(&mut m, "ask", json!({"text":text}));
+    assert_eq!(first["origin"], json!(origin));
+    assert_eq!(first["row"]["state"], "許可待ち");
+    assert_eq!(first["row"]["heads"], json!(["x-w5hk8d: n4rj9w"]));
+    assert!(first["script"].is_null());
+
+    let shut = decide(&mut m, false, Value::Null);
+    assert_eq!(shut["hosts"][0]["allowed"], false);
+    let no = net(&mut m, "ask", json!({"text":text}));
+    assert_eq!(no["row"]["state"], "拒否");
+    assert!(no["script"]
+        .as_str()
+        .unwrap()
+        .contains("許可されていません"));
+
+    decide(&mut m, true, Value::Null);
+    let ready = net(&mut m, "ask", json!({"text":text}));
+    assert_eq!(ready["row"]["state"], "送信中");
+    let got = net(&mut m, "fetch", json!({"text":text}));
+    assert_eq!(got["row"]["state"], "200 · 6 B");
+    assert!(got["script"].as_str().unwrap().contains("\"status\":200"));
+    assert!(served.join().unwrap().contains("x-w5hk8d: n4rj9w"));
+
+    let p12 = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../app/tests/fixtures/legacy.p12"
+    );
+    let chosen = root.path().join("w5hk8d.p12");
+    std::fs::copy(p12, &chosen).unwrap();
+    let added = net(
+        &mut m,
+        "add_cert",
+        json!({"path":chosen,"password":"w8dz3nq7"}),
+    );
+    std::fs::remove_file(&chosen).unwrap();
+    let cert = added["id"].as_str().unwrap();
+    let kept = root.path().join("certs").join(cert).join("w5hk8d.p12");
+    assert!(kept.exists());
+    let with = decide(&mut m, true, json!(cert));
+    assert_eq!(with["certs"], json!([{"id":cert,"name":"w5hk8d.p12"}]));
+    assert_eq!(with["hosts"][0]["cert"], cert);
+    let ready = net(&mut m, "ask", json!({"text":text}));
+    assert_eq!(ready["cert"], cert);
+    assert_eq!(ready["row"]["cert"], "w5hk8d.p12");
+
+    net(&mut m, "remove_cert", json!({"cert":cert}));
+    assert!(!kept.exists());
+    let left = net(&mut m, "forget", json!({"origin":origin}));
+    assert_eq!(left, json!({"hosts":[],"certs":[]}));
+}

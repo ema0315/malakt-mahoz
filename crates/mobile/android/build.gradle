@@ -19,7 +19,7 @@ android {
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
     sourceSets {
-        androidTest.assets.srcDirs = ["../tests/fixtures"]
+        androidTest.assets.srcDirs = ["../tests/fixtures", "../../app/tests/fixtures"]
         main {
             manifest.srcFile 'AndroidManifest.xml'
             assets.srcDirs = ['../../app/assets/scenes', '../../app/assets/fonts']

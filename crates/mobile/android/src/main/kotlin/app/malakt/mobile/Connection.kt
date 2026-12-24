@@ -115,6 +115,17 @@ class Connections(private val prefs: SharedPreferences, private val key: () -> S
         }
     }
 
+    fun secret(name: String): String? {
+        val raw = prefs.getString("secret.$name", null) ?: return null
+        return try { unseal(name, raw) } catch (_: Exception) { error("保存したパスワードを開けません。証明書を追加し直してください") }
+    }
+
+    fun keepSecret(name: String, text: String?) {
+        val editor = prefs.edit()
+        if (text == null) editor.remove("secret.$name") else editor.putString("secret.$name", seal(name, text))
+        check(editor.commit()) { "保存できませんでした" }
+    }
+
     fun option(profile: String, id: String, options: List<JSONObject>): Connection? =
         (read(profile)?.takeIf { it.selection(options) == id }) ?: read("option.$id.$profile")?.takeIf { it.selection(options) == id }
 

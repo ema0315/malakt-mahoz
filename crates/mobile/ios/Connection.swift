@@ -106,6 +106,14 @@ struct Connection: Equatable {
         return made
     }
 
+    func secret(_ name: String) throws -> String? { try fetch(name, Failure("保存したパスワードを開けません。証明書を追加し直してください")) }
+
+    func keepSecret(_ name: String, _ text: String?) throws {
+        if let text { return try store(name, text) }
+        let status = SecItemDelete(query(name) as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw Failure("保存できませんでした") }
+    }
+
     func option(_ profile: String, _ id: String, _ options: [Record]) throws -> Connection? {
         if let current = try read(profile), current.selection(options) == id { return current }
         guard let kept = try read("option.\(id).\(profile)"), kept.selection(options) == id else { return nil }

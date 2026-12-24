@@ -1075,6 +1075,14 @@ pub fn workspace_paths(workspaces: &[Workspace]) -> HashMap<&str, String> {
         .collect()
 }
 
+pub fn format_clock(at_ms: i64) -> String {
+    use chrono::TimeZone;
+    match chrono::Local.timestamp_millis_opt(at_ms).single() {
+        Some(t) => t.format("%H:%M:%S").to_string(),
+        None => String::new(),
+    }
+}
+
 pub fn format_datetime(at_ms: i64) -> String {
     use chrono::TimeZone;
     match chrono::Local.timestamp_millis_opt(at_ms).single() {

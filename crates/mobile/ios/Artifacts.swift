@@ -196,7 +196,11 @@ private func encoded(_ url: URL) -> String { URLComponents(url: url, resolvingAg
 
     func answer(_ web: WKWebView, _ text: String) {
         let path = web.url.map(encoded) ?? "/"
-        m.run { [self] in web.evaluateJavaScript(try await say(path, text)) }
+        m.run { [self] in
+            if sends(text) {
+                try await m.traffic(id).hear(text) { web.evaluateJavaScript($0) }
+            } else { web.evaluateJavaScript(try await say(path, text)) }
+        }
     }
 
     func open(_ url: URL) {
@@ -224,6 +228,7 @@ struct ArtifactPage: View {
         VStack(spacing: 0) {
             tools
             if !(page.values["version"] ?? "").isEmpty { old }
+            AskBar(m: m, traffic: m.traffic(id))
             paper
         }
         .task(id: "\(m.stamp)|\(m.profile)|\(id)") { await load() }
@@ -236,6 +241,7 @@ struct ArtifactPage: View {
         do {
             try await page.read()
             try await page.draw()
+            try await m.traffic(id).look()
             window.entitle(Place("artifact", id), page.values["title"] ?? "")
             m.nameStop(Place("artifact", id), page.values["title"] ?? "")
         } catch {
@@ -271,6 +277,7 @@ struct ArtifactPage: View {
             }
             Spacer(minLength: 0)
             Btn(icon: "pencil", fill: .ghost, size: .s, tip: "編集", tag: "edit-artifact", enabled: m.writes, on: page.editing) { edit() }
+            TrafficButton(m: m, traffic: m.traffic(id))
             Btn(icon: "history", fill: .ghost, size: .s, tip: "版の履歴", place: versions)
             Btn(icon: "file-down", fill: .ghost, size: .s, tip: "ダウンロード") { m.downloadArtifact(id) }
             Btn(icon: "trash", fill: .ghost, size: .s, tip: "削除") { m.deleteArtifact(id, page.values["title"] ?? "", then: leave) }

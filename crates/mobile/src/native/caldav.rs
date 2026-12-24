@@ -17,6 +17,8 @@ pub trait Ties: Send + Sync {
     fn discover(&self, url: &str, user: &str, password: &str) -> Result<Discovery, String>;
     fn secret(&self, account: &str, url: &str) -> Result<String, String>;
     fn keep(&self, account: &str, secret: Option<&str>) -> Result<(), String>;
+    fn password(&self, name: &str) -> Result<Option<String>, String>;
+    fn keep_password(&self, name: &str, password: Option<&str>) -> Result<(), String>;
     fn skill_homes(&self) -> Vec<Home> {
         Vec::new()
     }

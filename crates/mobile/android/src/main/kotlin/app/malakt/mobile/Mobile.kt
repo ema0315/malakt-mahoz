@@ -121,6 +121,8 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         private set
     private val told = HashMap<String, String>()
     private val linked = mutableMapOf<String, Accounts>()
+    private val sending = mutableMapOf<String, Traffic>()
+    fun traffic(artifact: String) = sending.getOrPut("$profile.$artifact") { Traffic(this, artifact) }
     val accounts get() = linked.getOrPut(profile) { Accounts(this) }
     val plan = Plan(this)
     val github = Github(this)
