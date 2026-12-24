@@ -8,6 +8,7 @@ mod menus;
 mod people;
 pub(crate) mod pick;
 mod prose;
+mod runs;
 mod settings;
 mod sheet;
 mod space;
@@ -93,6 +94,7 @@ pub enum View {
         workspace: Option<Id>,
     },
     Caught,
+    Runs,
     Bots,
     Bot {
         id: Id,
@@ -144,6 +146,7 @@ impl View {
             View::Auto { kind, workspace } => {
                 auto::auto(&Ctx::new(s)?, kind, workspace.as_deref())?
             }
+            View::Runs => runs::runs(&Ctx::new(s)?)?,
             View::Caught => auto::caught(&Ctx::new(s)?)?,
             View::Bots => bots::list(&Ctx::new(s)?),
             View::Bot { id } => bots::bot(&Ctx::new(s)?, &id)?,

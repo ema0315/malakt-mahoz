@@ -2680,15 +2680,6 @@ impl AiPane {
         crate::open_in_place(op, window, cx);
     }
 
-    fn run_title(run_kind: ai::RunKind, tasks: &[(String, SharedString)]) -> String {
-        let titles: Vec<&str> = tasks.iter().map(|(_, title)| title.as_ref()).collect();
-        if titles.is_empty() {
-            run_kind.label().to_owned()
-        } else {
-            format!("{}: {}", run_kind.label(), titles.join("、"))
-        }
-    }
-
     fn render_tray(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let theme = cx.theme().clone();
         let session = self.session.read(cx);
@@ -2699,7 +2690,7 @@ impl AiPane {
         let running: Vec<_> = if autos {
             host.autos_running()
                 .into_iter()
-                .map(|(kind, tasks)| (Self::run_title(kind, tasks), tasks.first().cloned()))
+                .map(|(kind, tasks)| (kind.titled(tasks), tasks.first().cloned()))
                 .collect()
         } else {
             Vec::new()
@@ -2994,13 +2985,9 @@ impl AiPane {
                                             .child(app_icon("circle-x").size_3p5()),
                                     )
                                     .child(
-                                        fail_label(
-                                            Self::run_title(run.kind, &run.tasks),
-                                            &reason,
-                                            &theme,
-                                        )
-                                        .id(("ai-failed-reason", ix))
-                                        .test_support(),
+                                        fail_label(run.kind.titled(&run.tasks), &reason, &theme)
+                                            .id(("ai-failed-reason", ix))
+                                            .test_support(),
                                     )
                                     .child(
                                         div().flex_none().text_color(theme.muted_foreground).child(
@@ -3384,21 +3371,19 @@ impl AiPane {
                                         ),
                                 )
                                 .child(match &run.error {
-                                    Some(reason) => fail_label(
-                                        Self::run_title(run.kind, &run.tasks),
-                                        reason,
-                                        &theme,
-                                    )
-                                    .text_sm()
-                                    .id(("ai-run-reason", ix))
-                                    .test_support()
-                                    .into_any_element(),
+                                    Some(reason) => {
+                                        fail_label(run.kind.titled(&run.tasks), reason, &theme)
+                                            .text_sm()
+                                            .id(("ai-run-reason", ix))
+                                            .test_support()
+                                            .into_any_element()
+                                    }
                                     None => div()
                                         .flex_1()
                                         .min_w_0()
                                         .truncate()
                                         .text_sm()
-                                        .child(Self::run_title(run.kind, &run.tasks))
+                                        .child(run.kind.titled(&run.tasks))
                                         .into_any_element(),
                                 })
                                 .child(

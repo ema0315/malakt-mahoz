@@ -126,7 +126,7 @@ private struct BotRoom: View {
                 SettingsPanel(m: m, page: "Ai", seat: talk.seat).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .bar(.top) { SideBar(title: "AI の設定") { talk.page = "" } }
             case "runs":
-                Runs(m: m, talk: talk).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                Runs(m: m).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .bar(.top) { SideBar(title: "AI の実行履歴") { talk.page = "" } }
             default:
                 Conversation(m: m, talk: talk, bot: bot) { ChatBar(m: m, window: window, talk: talk, bot: bot) { listing.toggle() } }
@@ -472,37 +472,21 @@ private struct ChatRow: View {
 
 private struct Runs: View {
     @ObservedObject var m: Mobile
-    @ObservedObject var talk: Talk
 
     var body: some View {
-        Reading(m, screen("chats", ["q": ""])) { shown in
-            let rows = shown.rows("rows").filter { !$0.text("took").isEmpty }
+        Reading(m, screen("runs")) { shown in
+            let rows = shown.rows("rows")
             Scroll(fill: true) {
                 LazyVStack(alignment: .leading, spacing: s(1)) {
                     if rows.isEmpty {
                         Txt("実行はまだありません", color: C.mutedText, align: .center).frame(maxWidth: .infinity).padding(.top, s(10))
                     }
-                    ForEach(rows, id: \.selfID) { run($0) }
+                    ForEach(rows, id: \.selfID) { Run(m: m, row: $0, small: false) }
                 }
                 .padding(s(2))
                 .pane(long: true)
                 .padding(s(2))
             }
-        }
-    }
-
-    private func run(_ row: Record) -> some View {
-        HStack(spacing: s(2)) {
-            Icon("circle-check", size: s(4), tint: C.success)
-            Txt(row.text("title"), lines: 1).wide()
-            Txt(row.text("took"), size: Size.XS, color: C.mutedText, mono: true, lines: 1).layoutPriority(1)
-            Quiet(row.text("time"), lines: 1).layoutPriority(1)
-        }
-        .padding(.horizontal, s(2))
-        .frame(minHeight: s(10))
-        .press("run:\(row.selfID)", corner: Round.md) {
-            talk.page = ""
-            m.openChat(row.obj("bot").selfID, row.selfID)
         }
     }
 }
@@ -553,7 +537,7 @@ private struct Conversation<Top: View>: View {
             }
             .afloat {
                 VStack(spacing: 0) {
-                    if bot.flag("main") { Checked(m: m) }
+                    if talk.thread == nil { Tray(m: m, talk: talk, bot: bot) }
                     if m.writes || talk.running { Talkbox(m: m, talk: talk, drafts: m.drafts, bot: bot) }
                 }
             }
@@ -587,62 +571,151 @@ private struct Failed: View {
     }
 }
 
-private struct Checked: View {
+private struct Tray: View {
     @ObservedObject var m: Mobile
+    @ObservedObject var talk: Talk
+    let bot: Record
+
+    private var running: [Record] {
+        guard bot.flag("main") else { return [] }
+        return m.mirrored ? m.far.obj("autos").rows("autos") : m.autos.sorted { $0.key < $1.key }.map(\.value)
+    }
+
+    private var apart: [Record] {
+        if m.mirrored { return m.far.obj("autos").rows("apart").filter { $0.text("bot") == bot.selfID } }
+        let threads = m.talks.values.filter { $0.thread != nil && $0.running && $0.bot == bot.selfID }
+        return threads.map { ["chat": $0.id, "title": "並列: " + ($0.sent.split(separator: "\n").first.map(String.init) ?? "")] }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(running.enumerated()), id: \.offset) { going($0.element).padding(.bottom, s(1)) }
+            ForEach(apart, id: \.chatID) { row($0).padding(.bottom, s(1)) }
+            if bot.flag("main") {
+                Reading(m, screen("runs")) { shown in
+                    let failed = shown.rows("rows").filter { $0.flag("failed") && !$0.flag("seen") }.prefix(3)
+                    VStack(spacing: 0) {
+                        ForEach(Array(failed), id: \.selfID) { row in
+                            Run(m: m, row: row, small: true)
+                                .background(Touch { _ in })
+                                .pane(line: C.danger.opacity(0.5), thick: .menu, inset: false)
+                                .accessibilityElement(children: .contain)
+                                .accessibilityIdentifier("run-failed")
+                                .padding(.bottom, s(1))
+                        }
+                    }
+                }
+            }
+        }
+        .ink(C.foreground)
+        .environment(\.halo, nil)
+        .padding(.horizontal, s(3))
+    }
+
+    private func row(_ one: Record) -> some View {
+        Apart(m: m, row: one) {
+            let branch = m.talks.values.first { $0.id == one.chatID }?.thread
+            if let branch, branch.chat == talk.id { talk.branch = branch.at } else { m.openChat(bot.selfID, branch?.chat ?? one.chatID) }
+        }
+    }
+
+    private func going(_ row: Record) -> some View {
+        HStack(spacing: s(2)) {
+            Spinner(rem(0.875))
+            Face(bot, u(16), busy: true)
+            Quiet(row.text("title"), lines: 1)
+        }
+        .wide()
+        .padding(.horizontal, s(2))
+        .frame(height: s(7))
+        .tap("running") { if !row.text("task").isEmpty { m.window.task = row.text("task") } }
+        .background(Touch { _ in })
+        .pane(s(3.5), thick: .menu, inset: false)
+    }
+}
+
+private struct Apart: View {
+    let m: Mobile
+    let row: Record
+    let open: () -> Void
+
+    var body: some View {
+        let done = row.flag("done")
+        let failed = row.flag("failed")
+        HStack(spacing: s(2)) {
+            HStack(spacing: s(2)) {
+                if done { Icon(failed ? "circle-x" : "circle-check", size: s(3.5), tint: failed ? C.danger : C.success) } else { Spinner(rem(0.875)) }
+                VStack(alignment: .leading, spacing: 0) {
+                    Quiet(row.text("title"), lines: 1)
+                    if done && failed { Txt(row.text("reason"), size: Size.XS, color: C.danger) }
+                }
+                .wide()
+            }
+            .tap("apart:\(row.chatID)") { open() }
+            Btn(icon: "x", fill: .ghost, size: .xs, tip: done ? "表示を消す" : "停止", tag: "apart-close:\(row.chatID)") {
+                if m.mirrored { m.run { _ = try await m.send(native("let_go", ["id": row.chatID])) } } else { m.talks.values.first { $0.id == row.chatID && $0.running }?.stop() }
+            }
+        }
+        .padding(.horizontal, s(2))
+        .frame(minHeight: s(7))
+        .background(Touch { _ in })
+        .pane(s(3.5), line: failed ? C.danger.opacity(0.5) : nil, thick: .menu, inset: false)
+    }
+}
+
+private struct Run: View {
+    @ObservedObject var m: Mobile
+    let row: Record
+    let small: Bool
     @State private var open = false
     @Environment(\.look) private var look
 
     var body: some View {
         let _ = look
-        let why = Checks.fault(m.profile, "watch")
-        if m.checking || !why.isEmpty {
-            ZStack {
-                if m.checking { busy } else { failed(why) }
-            }
-            .ink(C.foreground)
-            .environment(\.halo, nil)
-            .padding(.horizontal, s(3)).padding(.bottom, s(2))
-        }
-    }
-
-    private var busy: some View {
-        HStack(spacing: s(2)) {
-            Spinner(rem(0.875))
-            Quiet("定期チェック", lines: 1)
-        }
-        .wide()
-        .padding(.horizontal, s(2))
-        .frame(height: s(7))
-        .background(Touch { _ in })
-        .pane(s(3.5), thick: .menu, inset: false)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("checking")
-    }
-
-    private func failed(_ why: String) -> some View {
+        let id = row.selfID
+        let failed = row.flag("failed")
+        let size = small ? Size.XS : Size.SM
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: s(2)) {
                 HStack(spacing: s(2)) {
-                    Icon("circle-x", size: s(3.5), tint: C.danger)
+                    Icon(failed ? "circle-x" : "circle-check", size: small ? s(3.5) : s(4), tint: failed ? C.danger : C.success)
                     VStack(alignment: .leading, spacing: 0) {
-                        Txt("定期チェック", size: Size.XS, lines: 1)
-                        Txt(why.split(separator: "\n").first.map(String.init) ?? "", size: Size.XS, color: C.danger)
+                        Txt(row.text("title"), size: size, lines: 1)
+                        if failed { Txt(row.text("reason"), size: size, color: C.danger) }
                     }
                     .wide()
-                    Icon(open ? "chevron-down" : "chevron-right", size: s(3.5), tint: C.mutedText)
+                    if small { Icon(open ? "chevron-down" : "chevron-right", size: s(3.5), tint: C.mutedText) } else { Quiet(row.text("time"), lines: 1).layoutPriority(1) }
                 }
-                .tap("checked-why") { open.toggle() }
-                Btn(icon: "refresh-cw", fill: .ghost, size: .xs, tip: "もう一度実行", tag: "check-again") { m.check() }
-                Btn(icon: "x", fill: .ghost, size: .xs, tip: "表示を消す", tag: "check-close") { m.forgive("watch") }
+                .tap("run:\(id)") { open.toggle() }
+                if failed { Btn(icon: "refresh-cw", fill: .ghost, size: .xs, tip: "もう一度実行", tag: "run-again:\(id)") { m.again(id) } }
+                if !row.text("task").isEmpty { Btn(icon: "list-todo", fill: .ghost, size: .xs, tip: "タスクを開く", tag: "run-task:\(id)") { m.window.task = row.text("task") } }
+                if small { Btn(icon: "x", fill: .ghost, size: .xs, tip: "表示を消す", tag: "run-close:\(id)") { m.forgive(id) } }
             }
             .padding(.horizontal, s(2)).padding(.vertical, s(1))
-            if open { Txt(why, size: Size.XS, color: C.danger).wide().padding(.horizontal, s(3)).padding(.bottom, s(2)) }
+            .frame(minHeight: small ? s(7) : s(10))
+            if open { lines }
         }
-        .background(Touch { _ in })
-        .pane(line: C.danger.opacity(0.5), thick: .menu, inset: false)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("checked")
     }
+
+    private var lines: some View {
+        let detail = row.text("detail")
+        let all = row.rows("lines")
+        return VStack(alignment: .leading, spacing: s(1)) {
+            ForEach(Array(all.indices), id: \.self) { Txt(all[$0].text("text"), size: Size.XS, color: tint(all[$0].text("look"))).wide() }
+            if !detail.isEmpty {
+                HStack(alignment: .top, spacing: s(1)) {
+                    Txt(detail, size: Size.XS, color: C.mutedText, mono: true).wide().padding(s(2))
+                        .background(RoundedRectangle(cornerRadius: Round.md, style: .circular).fill(C.muted))
+                    Btn(icon: "copy", fill: .ghost, size: .xs, tip: "コピー", tag: "run-copy:\(row.selfID)") { m.copy(detail, "エラーをコピーしました。") }
+                }
+            }
+        }
+        .padding(.horizontal, s(3)).padding(.bottom, s(2))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("run-lines")
+    }
+
+    private func tint(_ look: String) -> Color { look == "danger" ? C.danger : look == "quiet" ? C.mutedText : C.foreground }
 }
 
 private struct History: View {
@@ -778,7 +851,7 @@ private struct History: View {
     private var working: some View {
         HStack(spacing: s(3)) {
             Face(bot, u(24), busy: true)
-            Shimmer(talk.sent.isEmpty && talk.sentFiles.isEmpty ? "実行中" : "考え中")
+            Shimmer(talk.busy ? "コマンドを実行中" : talk.writing.isEmpty ? "考え中" : "書いています")
             Elapsed(since: talk.since)
         }
         .padding(s(1))
@@ -786,6 +859,7 @@ private struct History: View {
 }
 
 private extension Record {
+    var chatID: String { text("chat") }
     static var waiting: Record { ["icon": "clock", "text": "送信待ち"] }
 }
 

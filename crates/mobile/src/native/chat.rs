@@ -1194,6 +1194,19 @@ pub(super) fn answer(
     })
 }
 
+pub(super) fn alone(
+    s: &mut Store,
+    original: Value,
+    v: &Values,
+    message: String,
+    agent: &ureq::Agent,
+) -> Result<Value> {
+    let place = agent::Place::of(s, v)?;
+    answer::alone(s, original, v, message, |values, payload| {
+        complete(place.as_ref(), agent, values, payload, None)
+    })
+}
+
 pub(super) fn ask(s: &mut Store, original: Value, v: Values, agent: &ureq::Agent) -> Result<Value> {
     let place = agent::Place::of(s, &v)?;
     let id = original["id"].as_str().unwrap_or_default().to_owned();

@@ -6627,7 +6627,7 @@ impl MainView {
                                     .px_3()
                                     .text_xs()
                                     .text_color(theme.muted_foreground)
-                                    .child(run.kind.label())
+                                    .child(run.kind.titled(&[]))
                                     .child(malakt_core::view::format_relative(run.at, now)),
                             )
                             .child(crate::ai_view::run_details(run, &theme, cx))

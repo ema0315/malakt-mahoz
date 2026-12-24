@@ -1182,6 +1182,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await enter("message", apart)
         await tap("送信")
         await wait("message in its own thread") { button("waiting-thread") != nil }
+        await wait("row of the thread over the message box") { m.talks.values.contains { $0.thread != nil && $0.running && button("apart:" + $0.id) != nil } }
         await capture("chat-parallel")
         await tap("waiting-thread")
         await wait("thread of the message") { shows("thread-close") }
@@ -1926,11 +1927,17 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     private func checks() async throws {
         m.window.go(Place("bot", m.base.text("mainBotId")))
         m.check()
-        await wait("failed check") { !m.checking && !Checks.fault(key, "watch").isEmpty }
-        await tap("checked-why")
-        await capture("checked")
-        await tap("check-close")
-        await wait("closed reason") { Checks.fault(key, "watch").isEmpty && button("check-again") == nil }
+        await wait("failed check") { !m.checking && m.autos.isEmpty }
+        guard let failed = try await m.read(screen("runs")).rows("rows").first?.selfID else { throw Failure("実行") }
+        await tap("run:" + failed)
+        await capture("run-failed")
+        await tap("run-close:" + failed)
+        await wait("closed reason") { button("run-close:" + failed) == nil }
+        await tap("chat-menu")
+        await tap("menu:AI の実行履歴")
+        await tap("run:" + failed)
+        await capture("runs")
+        await tap("チャットに戻る")
     }
 
     private func incoming() async throws {

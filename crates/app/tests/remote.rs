@@ -1719,12 +1719,21 @@ fn a_profile_has_a_name_on_the_phone_that_can_follow_the_pc(cx: &mut TestAppCont
 type Answers = dyn Fn(&Value, &dyn Fn(&str)) -> Value + Send + Sync;
 
 fn start_answering(cx: &mut TestAppContext, answers: Arc<Answers>) -> (tempfile::TempDir, String) {
+    start_after(cx, answers, |_| {})
+}
+
+fn start_after(
+    cx: &mut TestAppContext,
+    answers: Arc<Answers>,
+    before: impl FnOnce(&mut Store),
+) -> (tempfile::TempDir, String) {
     let dir = tempfile::tempdir().unwrap();
     let keys = Arc::new(MemoryKeys::default());
     keys.set(malakt_ai::Provider::Claude, "q7xk2mvp").unwrap();
     let mut store = Store::open(dir.path().join("e6r9tb")).unwrap();
     malakt_core::lock::enable(&mut store).unwrap();
     let bot = store.create_ai_bot("m2c7yd", "").unwrap().id;
+    before(&mut store);
     let files = dir.path().join("ai-files");
     cx.executor().allow_parking();
     cx.update(|cx| {
@@ -1782,6 +1791,42 @@ fn a_message_from_the_phone_is_answered_by_the_acp_agent_of_the_pc(cx: &mut Test
     let set = set_in_the_last_acp_session(dir.path());
     assert!(set.contains(&("model".into(), "y9fz3wqd".into())));
     assert!(said.lock().unwrap().is_empty());
+}
+
+#[gpui_kit::test]
+fn the_runs_of_the_pc_are_listed_and_put_away_from_the_phone(cx: &mut TestAppContext) {
+    let _one = alone();
+    let run = |id: &str, error: Value| {
+        json!({"id": id, "kind": "track", "tasks": [{"id": "h2m9xw", "title": "w4n9zt"}], "at": 1,
+            "error": error, "detail": "", "seen": error.is_null(),
+            "items": [{"k": "assistant", "t": "吾輩は猫である。"}]})
+    };
+    let runs = json!([run("b2m6tc", Value::Null), run("c5drx9", json!("y9fz3w"))]);
+    let answers = |_: &Value, _: &dyn Fn(&str)| ended("名前はまだ無い");
+    let (_dir, _) = start_after(cx, Arc::new(answers), |store| {
+        store
+            .set_setting("ai.runs", Some(&runs.to_string()))
+            .unwrap();
+    });
+    turn_on(cx);
+    let phone = Synced::joined(cx);
+    assert_eq!(phone.info()["autos"], json!({"autos": [], "apart": []}));
+    let list = json!({"op": "screen", "view": "runs"});
+    let rows = phone.ask(cx, list.clone()).unwrap()["rows"].take();
+    assert_eq!(rows[0]["title"], "コメントからの更新: w4n9zt");
+    assert_eq!(
+        (&rows[0]["reason"], &rows[0]["seen"]),
+        (&json!("y9fz3w"), &json!(false))
+    );
+    assert_eq!(rows[1]["lines"][0]["text"], "吾輩は猫である。");
+    let away = json!({"op": "native", "action": "run_seen", "id": "c5drx9"});
+    phone.ask(cx, away).unwrap();
+    cx.update(|cx| {
+        let session = malakt_mahoz::ai::shared(cx).read(cx);
+        assert!(session.runs.iter().all(|run| run.seen));
+    });
+    let shown = phone.ask(cx, list).unwrap();
+    assert_eq!(shown["rows"][0]["seen"], true);
 }
 
 #[gpui_kit::test]

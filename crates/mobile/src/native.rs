@@ -7,6 +7,7 @@ pub(crate) mod console;
 mod documents;
 mod earlier;
 mod incoming;
+pub(crate) mod runs;
 mod settings;
 use malakt_core::{
     alert, estimate, lock, now_ms, pomodoro,
@@ -226,6 +227,17 @@ pub enum Action {
         values: Values,
         #[serde(default)]
         comment: bool,
+    },
+    RunFailed {
+        kind: String,
+        tasks: Vec<String>,
+        why: String,
+    },
+    RunSeen {
+        id: String,
+    },
+    RunAgain {
+        id: String,
     },
     React {
         id: String,
@@ -457,6 +469,15 @@ impl Action {
                 chat::delete(s, &id, &bot, updated)?;
                 json!({})
             }
+            Self::RunFailed { kind, tasks, why } => {
+                runs::failed(s, &kind, &tasks, &why)?;
+                json!({})
+            }
+            Self::RunSeen { id } => {
+                runs::seen(s, &id)?;
+                json!({})
+            }
+            Self::RunAgain { id } => runs::again(s, &id)?,
             Self::React { id, bot, at, emoji } => {
                 chat::react(s, &id, &bot, at, &emoji)?;
                 json!({})
@@ -509,7 +530,12 @@ impl Action {
                 id,
                 values,
                 comment,
-            } => return chat::arrange(s, &id, values, comment),
+            } => {
+                let made = chat::arrange(s, &id, values, comment)?;
+                let kind = if comment { "track" } else { "arrange" };
+                runs::done(s, kind, &[id], Vec::new())?;
+                return Ok(made);
+            }
             Self::Access {
                 command,
                 id,

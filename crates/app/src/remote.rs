@@ -1,4 +1,5 @@
 mod agent;
+mod autos;
 mod live;
 mod mind;
 mod near;
@@ -214,6 +215,7 @@ pub struct Remote {
     version: (i64, u64),
     profile: Value,
     ties: Value,
+    autos: Value,
     told: Option<Vec<Value>>,
     telling: bool,
     locked: bool,
@@ -309,6 +311,7 @@ impl Remote {
             version: (0, 0),
             profile: Value::Null,
             ties: Value::Null,
+            autos: Value::Null,
             told: None,
             telling: false,
             locked: db::locked(cx),
@@ -335,6 +338,8 @@ impl Remote {
             }
         })
         .detach();
+        cx.observe(&crate::ai::shared(cx), |this, _, cx| this.follow_autos(cx))
+            .detach();
         cx.spawn(async move |this, cx| {
             while let Ok(note) = heard.recv().await {
                 if this.update(cx, |this, cx| this.hear(note, cx)).is_err() {
@@ -1077,6 +1082,10 @@ impl Remote {
                 let answer = self.react(&ask["ask"], cx);
                 line.answer(&ask, answer);
             }
+            "call" if autos::takes(&ask["ask"]) && self.edits(&line) => {
+                let answer = autos::act(&ask["ask"], cx);
+                line.answer(&ask, answer);
+            }
             "call" if switches::takes(&ask["ask"]) && self.edits(&line) => {
                 let answer = switches::turn(&ask["ask"], cx);
                 line.answer(&ask, answer);
@@ -1126,6 +1135,8 @@ impl Remote {
         answer["profile"] = self.profile.clone();
         self.ties = tied(cx);
         answer["ties"] = self.ties.clone();
+        self.autos = autos::now(cx);
+        answer["autos"] = self.autos.clone();
         if !edit {
             answer["terminals"] = json!([]);
         } else {

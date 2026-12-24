@@ -1,0 +1,49 @@
+use gpui_kit::*;
+use serde_json::{json, Value};
+
+use super::Remote;
+use crate::ai;
+
+const GONE: &str = "この実行は終わっています";
+
+pub(super) fn takes(ask: &Value) -> bool {
+    matches!(
+        ask["action"].as_str(),
+        Some("run_seen" | "run_again" | "let_go")
+    )
+}
+
+pub(super) fn now(cx: &App) -> Value {
+    let session = ai::shared(cx).read(cx);
+    let autos = session.autos_running().into_iter().map(|(kind, tasks)| {
+        json!({"title": kind.titled(tasks), "task": tasks.first().map(|(id, _)| id)})
+    });
+    let apart = session.parallel_running(cx);
+    json!({"autos": autos.collect::<Vec<_>>(), "apart": apart})
+}
+
+impl Remote {
+    pub(super) fn follow_autos(&mut self, cx: &mut Context<Self>) {
+        let autos = now(cx);
+        if self.autos != autos {
+            self.tell_all(&json!({"event": "autos", "autos": autos}));
+            self.autos = autos;
+        }
+    }
+}
+
+pub(super) fn act(ask: &Value, cx: &mut App) -> Result<Value, String> {
+    let id = ask["id"].as_str().unwrap_or_default();
+    ai::shared(cx).update(cx, |session, cx| match ask["action"].as_str() {
+        Some("let_go") => session.let_go(id, cx).then(|| json!({})).ok_or(GONE.into()),
+        _ if session.runs.iter().all(|run| run.id != id) => Err(GONE.into()),
+        Some("run_again") => {
+            session.retry_run(id, cx);
+            Ok(json!({}))
+        }
+        _ => {
+            session.dismiss_run(id, cx);
+            Ok(json!({}))
+        }
+    })
+}
