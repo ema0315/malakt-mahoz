@@ -40,6 +40,7 @@ class Talk(private val m: Mobile, val bot: String) {
         private set
     private var always = emptySet<String>()
     private var fresh = false
+    private var made = emptyList<String>()
     private var job: Job? = null
     private var round = 0
     private val key = "talk.${m.profile}.$bot"
@@ -90,6 +91,7 @@ class Talk(private val m: Mobile, val bot: String) {
         workspace = space
         routine = ""
         fresh = chat.isEmpty()
+        made = emptyList()
         always = emptySet()
         fault = ""
         output = ""
@@ -163,6 +165,7 @@ class Talk(private val m: Mobile, val bot: String) {
         since = System.currentTimeMillis()
         fault = ""
         output = ""
+        made = emptyList()
         steps = emptyList()
         asks = null
         writing = ""
@@ -173,15 +176,8 @@ class Talk(private val m: Mobile, val bot: String) {
                 read()
                 sent = message()
                 val original = checkNotNull(form)
-                val mirrored = m.mirrored
-                val own = if (mirrored) emptyMap() else {
-                    val served = served()
-                    val config = served.config ?: error("${served.name} の接続を設定してください")
-                    fields(served, config) + listOf("tools", "expanded_read", "propose", "expanded_write", "gh", "include", "policy").associateWith { "true" }
-                }
-                val values = original.map("values") + own + ("message" to sent) + (if (pc.isEmpty()) emptyMap() else mapOf("pcSecret" to m.pcSecret()))
                 watcher = m.scope.launch { watch(id) }
-                m.send(native("ask", "original" to original, "values" to values), target)
+                ask(original, target)
                 watcher.cancel()
                 done = true
                 if (target != m.profile) return@launch
@@ -190,8 +186,10 @@ class Talk(private val m: Mobile, val bot: String) {
                 settlePick()
                 sent = ""
                 writing = ""
-                val asked = pending
-                if (!mirrored && asked != null && (!asked.optBoolean("confirm") || asked.text("name") in always || m.base.obj("jobs").optBoolean("auto"))) settle(true)
+                if (granted) {
+                    settle(true)
+                    follow(target)
+                }
                 m.load()
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) {
@@ -209,6 +207,38 @@ class Talk(private val m: Mobile, val bot: String) {
                     running = false
                 }
             }
+        }
+    }
+
+    private val granted: Boolean
+        get() {
+            val asked = pending
+            return !m.mirrored && asked != null && (!asked.optBoolean("confirm") || asked.text("name") in always || m.base.obj("jobs").optBoolean("auto"))
+        }
+
+    private suspend fun ask(original: JSONObject, target: String) {
+        val own = if (m.mirrored) emptyMap() else {
+            val served = served()
+            val config = served.config ?: error("${served.name} の接続を設定してください")
+            fields(served, config) + listOf("tools", "expanded_read", "propose", "expanded_write", "gh", "include", "policy").associateWith { "true" }
+        }
+        val values = original.map("values") + own + ("message" to sent) + (if (pc.isEmpty()) emptyMap() else mapOf("pcSecret" to m.pcSecret()))
+        m.send(native("ask", "original" to original, "values" to values), target)
+    }
+
+    private suspend fun follow(target: String) {
+        while (!m.mirrored && target == m.profile) {
+            val original = checkNotNull(form).with("follow" to made)
+            val watcher = m.scope.launch { watch(id) }
+            try { ask(original, target) } finally { watcher.cancel() }
+            if (target != m.profile) return
+            read()
+            settlePick()
+            steps = emptyList()
+            asks = null
+            writing = ""
+            if (!granted) return
+            settle(true)
         }
     }
 
@@ -261,15 +291,25 @@ class Talk(private val m: Mobile, val bot: String) {
     fun answer(approve: Boolean, keep: Boolean = false) {
         if (running) return
         if (keep) pending?.let { always = always + it.text("name") }
+        val target = m.profile
         val turn = ++round
         running = true
         since = System.currentTimeMillis()
+        fault = ""
         job = m.scope.launch {
-            try { settle(approve) }
+            try {
+                settle(approve)
+                follow(target)
+                m.load()
+            }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) { if (turn == round) fault = m.why(failure) }
             finally {
+                m.remote.ease()
                 if (turn == round) {
+                    steps = emptyList()
+                    asks = null
+                    writing = ""
                     running = false
                 }
             }
@@ -279,6 +319,7 @@ class Talk(private val m: Mobile, val bot: String) {
     private suspend fun settle(approve: Boolean) {
         val done = m.send(native("review_proposal", "id" to id, "bot" to bot, "expected" to pending, "approve" to approve, "values" to m.github.values() + ("id" to id)))
         output = done.text("output")
+        made = made + output
         read()
         if ("\"ticket\"" in output) history.lastOrNull { it.text("kind") == "tools" }?.let { opened.add(it.optInt("at")) }
         m.load()

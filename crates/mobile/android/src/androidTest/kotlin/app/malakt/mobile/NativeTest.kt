@@ -533,13 +533,20 @@ open class NativeTest {
         capture("confirm")
         tap("このチャットでは常に許可")
         until { !talk.running && tasks[0] !in left() }
+        fun answered() {
+            assertEquals("", talk.fault)
+            assertEquals("bot", talk.history.last().text("kind"))
+        }
+        answered()
         ask("delete_task", tasks[1])
         until { tasks[1] !in left() }
+        answered()
         ask("delete_ai_bot", other)
         await("confirm-run")
         assertTrue(m.shell.rows("bots").any { it.text("id") == other })
         tap("拒否")
-        until { talk.pending == null }
+        until { !talk.running && talk.pending == null }
+        answered()
         assertTrue(m.shell.rows("bots").any { it.text("id") == other })
     }
 
