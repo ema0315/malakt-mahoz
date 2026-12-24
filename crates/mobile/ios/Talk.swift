@@ -6,7 +6,8 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
     private unowned let m: Mobile
     let bot: String
     @Published private(set) var id = ""
-    @Published private(set) var form: Record?
+    @Published private(set) var form: Record? { didSet { edition += 1 } }
+    private(set) var edition = 0
     @Published var page = ""
     @Published private(set) var running = false { didSet { if running != oldValue { m.objectWillChange.send() } } }
     @Published private(set) var since = Date()
@@ -40,6 +41,7 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
     var held: Bool { running || !fault.isEmpty }
     var draft: String { Talk.draftKey(bot, form?.rows("history").isEmpty ?? true ? "" : id) }
     var history: [Record] { form?.rows("rows") ?? [] }
+    var stamp: String { form?.text("stamp") ?? "" }
     var pending: Record? { form?.maybe("pending") }
     var pc: String { form?.obj("values").text("pc") ?? "" }
 

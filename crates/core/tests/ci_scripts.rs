@@ -354,6 +354,42 @@ fn stacking_takes_in_the_stack_and_squashes_the_pull_request_into_it() {
     )));
 }
 
+#[test]
+fn builds_for_a_real_phone_are_optimized() {
+    let ours = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let bin = tempfile::tempdir().unwrap();
+    fake_command(bin.path(), "cargo", "echo \"$@\"\nexit 1\n");
+    let cargo = |phone: &str, kind: &str| {
+        let made = Command::new("sh")
+            .arg(ours.join(format!("crates/mobile/{phone}/build.sh")))
+            .arg(kind)
+            .env("PATH", path_with(bin.path()))
+            .env("ANDROID_HOME", bin.path())
+            .env("ANDROID_NDK_HOME", bin.path())
+            .output()
+            .unwrap();
+        String::from_utf8(made.stdout).unwrap()
+    };
+    for (phone, kind, profile) in [
+        ("ios", "device", "phone"),
+        ("ios", "simulator", "dev"),
+        ("android", "device", "phone"),
+        ("android", "emulator", "dev"),
+    ] {
+        let asked = cargo(phone, kind);
+        assert!(
+            asked.contains(&format!("--profile {profile} ")),
+            "{phone} {kind}: {asked}"
+        );
+    }
+    let build = std::fs::read_to_string(ours.join("crates/mobile/ios/build.sh")).unwrap();
+    let device = build
+        .lines()
+        .find(|line| line.trim_start().starts_with("device)"))
+        .unwrap();
+    assert!(device.contains("speed=-O "), "{device}");
+}
+
 fn reruns_after(annotation: &str, latest: &str) -> String {
     let dir = tempfile::tempdir().unwrap();
     let bin = tempfile::tempdir().unwrap();

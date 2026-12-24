@@ -49,6 +49,7 @@ pub struct Pomodoro {
     pub timer: Timer,
     pub settings: Settings,
     pub face: Face,
+    pub style: malakt_core::clock_style::Style,
     pub today: (usize, i64),
     pub error: Option<SharedString>,
     seen_ended: u64,
@@ -93,6 +94,7 @@ pub fn init(cx: &mut App) {
             timer,
             settings,
             face,
+            style: Default::default(),
             today: (0, 0),
             error,
             flashed: None,
@@ -193,6 +195,7 @@ impl Pomodoro {
                     db.store.pomodoro_settings()?,
                     db.store.work_total_since(today)?,
                     db.store.face(Owner::Pomodoro)?,
+                    db.store.clock_style(Owner::Pomodoro)?,
                 ))
             });
             if let (Ok(before), Ok((after, ..))) = (&before, &result) {
@@ -203,7 +206,8 @@ impl Pomodoro {
             result
         });
         match result {
-            Ok((timer, settings, today, face)) => {
+            Ok((timer, settings, today, face, style)) => {
+                self.style = style;
                 self.face = face;
                 self.apply(timer, settings, today, now, cx)
             }
@@ -220,6 +224,12 @@ impl Pomodoro {
         cx: &mut Context<Self>,
     ) {
         if timer.ended > self.seen_ended {
+            let (field, key) = if timer.last_ended.is_some_and(Phase::is_break) {
+                ("break_sound", &self.style.break_sound)
+            } else {
+                ("sound", &self.style.sound)
+            };
+            crate::studio::play(Owner::Pomodoro, field, key, cx);
             self.announce();
         }
         self.seen_ended = timer.ended;
@@ -533,6 +543,8 @@ impl PomodoroView {
         let done = timer.done.min(rounds);
         let today = p.today;
         let face = p.face;
+        let paint = crate::studio::paint(&p.style, cx);
+        let color = paint.accent.map_or(color, |n| rgb(n).into());
         let dots = row()
             .id("pomodoro-rounds")
             .gap_1()
@@ -565,6 +577,8 @@ impl PomodoroView {
             clock_label.clone()
         };
         let reading = Reading {
+            paint,
+            background: p.style.background.clone(),
             label: clock_label.clone().into(),
             prev: prev.into(),
             secs,
@@ -589,11 +603,14 @@ impl PomodoroView {
             .flex()
             .items_center()
             .justify_center()
-            .when(style.mono, |d| d.mono_font(cx))
+            .when(style.mono && reading.paint.font.is_none(), |d| {
+                d.mono_font(cx)
+            })
+            .map(|d| faces::typeface(d, &reading, cx))
             .text_color(if dim {
                 theme.muted_foreground
             } else {
-                theme.foreground
+                reading.ink(face, theme.foreground)
             })
             .aria_label(clock_label)
             .child(faces::digits(
@@ -624,6 +641,8 @@ impl PomodoroView {
         let theme = cx.theme();
         let rest = p.timer.phase.is_break();
         let reading = Reading {
+            paint: crate::studio::paint(&p.style, cx),
+            background: p.style.background.clone(),
             label: "".into(),
             prev: "".into(),
             secs: 0,

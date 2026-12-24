@@ -17,6 +17,12 @@ enum NavigationTest {
     }
 }
 
+@MainActor enum Drawn {
+    static var counts: [String: Int] = [:]
+
+    static func count(_ name: String) { counts[name, default: 0] += 1 }
+}
+
 private let first = "吾輩は猫である。"
 private let second = "名前はまだ無い。"
 private let third = "とんと見当がつかぬ。"
@@ -26,6 +32,23 @@ private extension Terminal {
 }
 
 private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days * 86_400) }
+
+@MainActor private final class Film: NSObject {
+    private(set) var frames: [[CGFloat]] = []
+    private let look: () -> [CGFloat]
+    private var link: CADisplayLink?
+
+    init(_ look: @escaping () -> [CGFloat]) {
+        self.look = look
+        super.init()
+        link = CADisplayLink(target: self, selector: #selector(turn))
+        link?.add(to: .main, forMode: .common)
+    }
+
+    @objc private func turn() { frames.append(look()) }
+
+    func stop() { link?.invalidate() }
+}
 
 @MainActor private final class Hand {
     private let window: UIWindow
@@ -212,12 +235,28 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await pause(0.3)
     }
 
+    private func compose(_ tag: String, _ text: String) async {
+        await enter(tag, "")
+        guard let view = field(tag) as? UITextView else { return flaw("type into \(tag)") }
+        view.setMarkedText(text, selectedRange: NSRange(location: (text as NSString).length, length: 0))
+        view.delegate?.textViewDidChange?(view)
+        await pause(0.3)
+        check(view.markedTextRange != nil && view.text == text, "words being converted in \(tag)")
+    }
+
+    private func apart(_ tags: [String]) {
+        let places = tags.compactMap { button($0)?.rect }
+        check(places.count == tags.count, "buttons \(tags)")
+        for (left, right) in zip(places, places.dropFirst()) { check(left.maxX <= right.minX, "buttons over each other in \(tags): \(places)") }
+    }
+
     private func holders(_ view: UIView) -> [UIView] { view.superview.map { [$0] + holders($0) } ?? [] }
 
     private func ends(_ name: String) {
         let floor = window.bounds.maxY - Dock.height - 30
         for page in views(window).compactMap({ $0 as? UIScrollView }) where !(page is UITextView) && page.contentSize.height > page.bounds.height {
             if holders(page).contains(where: { $0 is UIScrollView || $0 is WKWebView }) { continue }
+            if page.contentSize.width > page.bounds.width + 0.5 { flaw("\(page.accessibilityIdentifier ?? "") in \(name) moves sideways, \(page.contentSize.width) in \(page.bounds.width)") }
             let inset = page.adjustedContentInset.bottom
             let last = page.convert(page.bounds, to: nil).maxY - inset
             let tag = page.accessibilityIdentifier ?? ""
@@ -780,7 +819,8 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     private func glass() async throws {
         let part = onScreen(-500, 3000, 800)
-        check(part.top == 440 && part.height == 920, "glass only around the screen")
+        check(part.top == 360 && part.height == 1080, "glass only around the screen")
+        check(onScreen(-501, 3000, 800) == part, "same glass while scrolling a little")
         check(onScreen(100, 200, 800) == (0, 200), "whole glass of a short card")
         let gray = sheer("#e6e6e6", over: "#ffffff", strength: 1)
         check(abs(gray.red * gray.alpha + 1 - gray.alpha - 230.0 / 255) < 0.01 && gray.alpha < 0.2, "same colour through the glass")
@@ -1015,6 +1055,20 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await capture("chats")
         await tap("chat:" + kept)
         await wait("opened chat") { talk.id == kept && talk.history.last?.text("text") == first }
+        await steady(talk)
+        await compose("message", third)
+        await tap("送信")
+        await wait("message box emptied of the words being converted") { typed("message") == "" && (field("message") as? UITextView)?.markedTextRange == nil }
+        await wait("answer to the words being converted", 120) { !talk.running && talk.history.last?.text("text") == first }
+        check(talk.history.contains { $0.text("text") == third }, "sent words that were being converted")
+        try await put("settings", "", "AiAutoRun", true)
+        try await m.load()
+        await seek("auto")
+        apart(["会話の一覧", "bot-pill", "auto", "新しいチャット", "chat-menu"])
+        await capture("chat-auto")
+        try await put("settings", "", "AiAutoRun", false)
+        try await m.load()
+        await wait("bar without the mark of running alone") { button("auto") == nil }
         await tap("chat-menu")
         await tap("menu:設定")
         await capture("bot")
@@ -1077,7 +1131,15 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             await tap("送信")
             await wait("answer", 120) { !talk.running && talk.history.last?.text("text") == first }
         }
-        await ask()
+        await single()
+        await enter("message", second)
+        await wait("keyboard over the empty chat") { field("message")?.isFirstResponder == true }
+        await pause(0.6)
+        await still("first message") {
+            await tap("送信")
+            await wait("answer to the first message", 120) { !talk.running && talk.history.last?.text("text") == first }
+            await pause(0.5)
+        }
         func answers() -> Int { views(window).filter { $0 is TouchView && $0.accessibilityIdentifier == "said-bot" }.count }
         let earlier = answers()
         talk.writing = "\(first)\(first)"
@@ -1113,6 +1175,30 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         for row in group.value { await seek("service:" + row.selfID) }
         await rest()
         try m.connections.choose(key, m.services(), before)
+    }
+
+    private func still(_ label: String, _ work: () async -> Void) async {
+        let film = Film { [self] in
+            views(window).filter { $0 is TouchView && $0.accessibilityIdentifier == "said-me" }.map { $0.convert($0.bounds, to: window).minY }
+        }
+        await work()
+        film.stop()
+        let shown = film.frames.drop { $0.isEmpty }
+        let tops = shown.flatMap { $0 }
+        say("\(label): \(shown.count) frames, tops \(tops.reduce(into: [CGFloat]()) { if $0.last != $1 { $0.append($1) } })")
+        check(shown.count > 10, "frames of the \(label)")
+        check(shown.allSatisfy { $0.count == 1 }, "\(label) shown once in every frame")
+        check((tops.max() ?? 0) - (tops.min() ?? 0) <= 1, "\(label) stays where it appeared")
+    }
+
+    private func single() async {
+        await wait("menu button") { shows("メニュー") }
+        guard let menu = button("メニュー") else { return }
+        let at = menu.convert(menu.bounds, to: window)
+        for step in stride(from: CGFloat(2), through: 14, by: 2) {
+            let ink = colour(CGPoint(x: at.maxX + step, y: at.midY))
+            check(!(ink.count == 3 && ink[0] > 200 && ink[2] < 110), "no star between the menu and the face, \(ink) at \(step)")
+        }
     }
 
     private func shortcut() async throws {
@@ -1455,6 +1541,32 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         try await m.load()
     }
 
+    private func steady(_ talk: Talk) async {
+        let moving = views(window).compactMap { $0 as? MotesView }.first?.layer.sublayers ?? []
+        check(moving.count == 18 && moving.allSatisfy { $0.animationKeys()?.count == 2 }, "moving background: \(moving.count)")
+        await pause(0.5)
+        let stamp = m.stamp
+        Drawn.counts = [:]
+        for text in [first, first + second, first + second + third] {
+            talk.writing = text
+            await pause(0.2)
+        }
+        check(Drawn.counts[first] != nil, "answer being written")
+        let again = Drawn.counts.filter { $0.key.hasPrefix("\(ObjectIdentifier(talk))") }
+        check(m.stamp != stamp || again.isEmpty, "earlier messages drawn again: \(again)")
+        talk.writing = ""
+        await pause(0.5)
+        guard let page = views(window).compactMap({ $0 as? UIScrollView }).first(where: { $0.accessibilityIdentifier == "history" }) else { return flaw("page of the chat") }
+        let from = page.contentOffset
+        Drawn.counts = [:]
+        for step in 1...10 {
+            page.contentOffset.y = from.y - CGFloat(step)
+            await pause(0.03)
+        }
+        check(m.stamp != stamp || Drawn.counts.isEmpty, "drawn again while scrolling: \(Drawn.counts)")
+        page.contentOffset = from
+    }
+
     private func pcBot() async throws {
         let before = try m.connections.read(key)
         _ = try answering("shell")
@@ -1670,12 +1782,41 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             await tap("page-nav:" + page.selfID)
             await capture("settings-" + page.selfID.lowercased())
         }
+        await tap("page-nav:" + (pages.first?.selfID ?? ""))
+        await pause(3.5)
+        guard let page = views(window).compactMap({ $0 as? UIScrollView }).first(where: { $0.accessibilityIdentifier == "settings" }) else { return flaw("page of the settings") }
+        page.contentOffset.y = 0
+        await wait("first page of the settings") { button("page-nav:" + (pages.first?.selfID ?? ""))?.accessibilityTraits == .selected }
+        Drawn.counts = [:]
+        let stamp = m.stamp
+        for _ in 0..<400 where button("page-nav:General")?.accessibilityTraits != .selected {
+            page.contentOffset.y += 30
+            await pause(0.02)
+        }
+        check(button("page-nav:General")?.accessibilityTraits == .selected, "next page of the settings while scrolling")
+        check(m.stamp != stamp || Drawn.counts["settings"] == nil, "all settings drawn again while scrolling: \(Drawn.counts)")
         await enter("設定を検索", "ロック")
         await wait("settings search") { button("page-nav:Security") != nil && button("page-nav:Appearance") == nil }
         await rest()
         for (section, control) in [("AiBots", "bot-add"), ("People", "person-add"), ("Sync", "peer-scope"), ("Lock", "lock:on"), ("Plugins", "plugins-reload")] {
             m.settings(section)
             await seek(control)
+            await rest()
+        }
+        try await removal()
+    }
+
+    private func removal() async throws {
+        for (x, y) in [(CGFloat(22), CGFloat(0)), (0, 18), (0, -18)] {
+            let extra = try await act("new_bot").selfID
+            try await m.load()
+            m.settings("AiBots")
+            await tap("bot-row:" + extra)
+            await seek("bot-delete:" + extra)
+            guard let bin = button("bot-delete:" + extra) else { return }
+            let at = bin.convert(bin.bounds, to: window)
+            (window.hitTest(CGPoint(x: at.midX + x, y: at.midY + y), with: nil) as? TouchView)?.fire()
+            await wait("bot removed by a press at \(x), \(y) from its bin") { !m.shell.rows("bots").contains { $0.selfID == extra } }
             await rest()
         }
     }
@@ -2037,8 +2178,12 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await capture("lock")
         check(await !answers(server, shut), "key kept out while locked")
         check(await answers(server, open), "key allowed while locked")
+        let film = Film { [self] in [button("unlock") == nil ? 0 : 1, button("メニュー") == nil ? 0 : 1] }
         m.verified()
         await wait("unlocked") { !m.locked && m.window.task == task && typed("composer") == "k92cvb" }
+        await wait("lock faded away") { button("unlock") == nil }
+        film.stop()
+        check(film.frames.contains([1, 1]), "lock fades over the screen behind it")
         m.verified(false)
         check(!m.lockEnabled, "lock turned off")
         check(await answers(server, shut), "key after the lock")

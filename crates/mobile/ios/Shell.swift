@@ -44,16 +44,33 @@ private struct Shown: View {
 
     var body: some View {
         let _ = look
+        let shut = m.locked || m.pcUnguarded
         Host(m.layers) {
             ZStack {
-                C.background.ignoresSafeArea()
-                Backdrop().ignoresSafeArea()
-                if m.locked || m.pcUnguarded { LockScreen(m: m).transition(.identity) } else { shell.transition(.identity) }
+                paper(!shut)
+                if !shut { shell.transition(.identity) }
+                ZStack {
+                    if shut {
+                        ZStack {
+                            paper(true)
+                            LockScreen(m: m, locked: m.locked)
+                        }
+                        .transition(.asymmetric(insertion: .identity, removal: .opacity.combined(with: .emerge)))
+                    }
+                }
+                .animation(shut ? nil : quint(0.3), value: shut)
+                .allowsHitTesting(shut)
+                .accessibilityHidden(!shut)
             }
             .environment(\.floor, 0)
         }
-        .environment(\.floor, m.locked || m.pcUnguarded ? 0 : ground)
+        .environment(\.floor, shut ? 0 : ground)
         .environment(\.colorScheme, C.deep ? .dark : .light)
+    }
+
+    @ViewBuilder private func paper(_ shown: Bool) -> some View {
+        C.background.ignoresSafeArea()
+        if shown { Backdrop().ignoresSafeArea() }
     }
 
     private var shell: some View {
@@ -83,11 +100,12 @@ extension Mobile {
 
 struct LockScreen: View {
     @ObservedObject var m: Mobile
+    let locked: Bool
 
     var body: some View {
         VStack(spacing: s(3)) {
             AppMark(size: Size.LG)
-            if !m.locked { PcNeedsLock() } else if m.lockEnabled {
+            if !locked { PcNeedsLock() } else if m.lockEnabled {
                 Txt("ロックされています", size: Size.XL)
                 Btn("パスキーで解除", "fingerprint-pattern", fill: .primary, tag: "unlock") { m.authenticate() }
             } else { NeedsLock(m: m) }
@@ -231,7 +249,6 @@ private struct HeaderBar: View {
         let spot = m.spot(window)
         return HStack(spacing: s(2)) {
             Btn(icon: "menu", fill: .ghost, size: .s, tip: "メニュー", on: window.menu) { window.menu.toggle() }.padding(.trailing, -s(1))
-            MainStar()
             if let face = spot.face { Face(face, u(18)) } else if spot.tint != nil { SpotIcon(spot, u(18)) }
             Txt(spot.title, size: Size.BASE, bold: true, lines: 1).accessibilityIdentifier("title").accessibilityAddTraits(.isHeader)
         }

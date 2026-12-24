@@ -1,0 +1,145 @@
+id = "studio"
+name = "時計と会話のスタイル"
+api = 1
+version = "1.0.0"
+description = "時計と会話の背景、タイマーの通知音"
+
+[[styles]]
+id = "mist"
+title = "朝もや"
+css = "background-color: #91C9E8; --gradient-end: #EBDDFB; accent-color: #3264BE"
+
+[[styles]]
+id = "mint"
+title = "薄荷"
+css = "background-color: #83DCCA; --gradient-end: #D6E79D; accent-color: #008D77"
+
+[[styles]]
+id = "peach"
+title = "杏"
+css = "background-color: #F5A789; --gradient-end: #FFDFB2; accent-color: #C35033"
+
+[[styles]]
+id = "iris"
+title = "菖蒲"
+css = "background-color: #8E89DA; --gradient-end: #E6A7DB; accent-color: #8253BC"
+
+[[styles]]
+id = "ocean"
+title = "深海"
+css = "background-color: #0E4961; --gradient-end: #2296AE; accent-color: #0098B7"
+
+[[styles]]
+id = "night"
+title = "星月夜"
+css = "background-color: #191A47; --gradient-end: #594390; accent-color: #8463D6"
+
+[[styles]]
+id = "rose"
+title = "野ばら"
+css = "background-color: #DC6F90; --gradient-end: #F7BDD4; accent-color: #DA4775"
+
+[[styles]]
+id = "honey"
+title = "蜂蜜"
+css = "background-color: #FFBA37; --gradient-end: #F6E7A3; accent-color: #C1790C"
+
+[[sounds]]
+id = "glass"
+title = "ガラス"
+file = "glass.wav"
+
+[[sounds]]
+id = "wood"
+title = "竹の音"
+file = "wood.wav"
+
+[[sounds]]
+id = "drop"
+title = "水滴"
+file = "drop.wav"
+
+[[sounds]]
+id = "porcelain"
+title = "磁器"
+file = "porcelain.wav"
+
+[[sounds]]
+id = "bell"
+title = "自転車のベル"
+file = "bell.wav"
+
+[[sounds]]
+id = "page"
+title = "ページ"
+file = "page.wav"
+
+[[sounds]]
+id = "pop"
+title = "泡"
+file = "pop.wav"
+
+[[sounds]]
+id = "gong"
+title = "銅鑼"
+file = "gong.wav"
+
+[[sounds]]
+id = "knock"
+title = "ノック"
+file = "knock.wav"
+
+[[sounds]]
+id = "bird"
+title = "小鳥"
+file = "bird.wav"
+
+[[sounds]]
+id = "shimmer"
+title = "風鈴"
+file = "shimmer.wav"
+
+[[sounds]]
+id = "camera"
+title = "シャッター"
+file = "camera.wav"
+
+[[sounds]]
+id = "bubble"
+title = "水の泡"
+file = "bubble.wav"
+
+[[sounds]]
+id = "keys"
+title = "タイプライター"
+file = "keys.wav"
+
+[[sounds]]
+id = "coin"
+title = "コイン"
+file = "coin.wav"
+
+[[sounds]]
+id = "sweep"
+title = "そよ風"
+file = "sweep.wav"
+
+[[sounds]]
+id = "beep"
+title = "電子音"
+file = "beep.wav"
+
+[[sounds]]
+id = "cork"
+title = "コルク"
+file = "cork.wav"
+
+[[sounds]]
+id = "rain"
+title = "雨粒"
+file = "rain.wav"
+
+[[sounds]]
+id = "triangle"
+title = "トライアングル"
+file = "triangle.wav"

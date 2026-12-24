@@ -292,20 +292,20 @@ final class FingerTest: XCTestCase {
         wait("same row after opening again", 40) { row == before }
     }
 
-    @MainActor private var notice: XCUIElement {
-        let outside = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
-        return outside.exists ? outside : app.alerts.firstMatch
+    @MainActor private var noticeOK: XCUIElement {
+        let outside = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["OK"].firstMatch
+        return outside.exists ? outside : app.alerts.buttons["OK"].firstMatch
     }
 
     @MainActor private var noticed: Bool {
-        let shown = notice
-        return shown.exists && shown.buttons.firstMatch.exists && shown.buttons.firstMatch.isHittable
+        let ok = noticeOK
+        return ok.exists && ok.isHittable
     }
 
     @MainActor private func changesTheHomeScreen(_ name: String, _ press: () -> Void) {
         press()
         guard wait("notice of \(name)", 20, { noticed }) else { return }
-        notice.buttons.firstMatch.tap()
+        noticeOK.tap()
         wait("app in front after \(name)", 20) { !noticed && app.state == .runningForeground && thing("color:teal").isHittable }
     }
 

@@ -386,6 +386,8 @@ sh crates/mobile/ios/build.sh device
 
 シミュレータでは起動した画面をライトとダークで確認します。画面の操作は `crates/mobile/tests/NavigationTest.swift`、指で触る動きは `crates/mobile/tests/FingerTest.swift` で、iOS 18・26・27 のシミュレータを使って確かめます。iOS のテストには、Swift の描画・操作の受け渡し・キーボード・OS の機能を通る確認だけを書きます。画面の中身・文言・操作の結果のように Rust だけで決まるものは、`crates/mobile` の Rust のテストで確かめます。テスト用のコードは通常のビルドに含めません。
 
+実機用は iOS も Android も、Rust を `phone` のプロファイルでビルドします。`release` と同じ最適化で、本文の読み取りが途中で失敗してもアプリが落ちないように `panic` を `unwind` にしています。iOS の Swift も `-O` で最適化します。シミュレータとエミュレータ用はビルドの速さを優先し、最適化しません。
+
 iOS 18 には `libswiftWebKit.dylib` がありません。`WKWebView.find` のように Swift だけで足された関数を使うと必須になり、iOS 18 で起動しなくなるので、`build.sh` がビルドのあとに確かめて止めます。
 
 Android の画面テストは起動済みの x86_64 エミュレータを使います。Rust のテストでは独立した 2 つの DB を用意し、オフラインの編集、照合と承認、競合の解決、再起動後の内容を確認します。

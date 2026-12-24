@@ -1945,7 +1945,7 @@ fn pomodoro_json(store: &mut Store) -> Result<Value, String> {
     };
     let today = pomodoro::day_start(&malakt_core::view::today()).unwrap_or(0);
     let (count, seconds) = store.work_total_since(today).map_err(core)?;
-    Ok(json!({
+    let mut out = json!({
         "phase": timer.phase.as_str(),
         "run": timer.run().as_str(),
         "remaining_seconds": (timer.remaining_ms(now) + 999) / 1000,
@@ -1963,7 +1963,39 @@ fn pomodoro_json(store: &mut Store) -> Result<Value, String> {
             "face": store.face(malakt_core::face::Owner::Pomodoro).map_err(core)?.as_str(),
         },
         "today": {"count": count, "seconds": seconds, "text": pomodoro::duration_label(seconds)},
-    }))
+    });
+    let style = store
+        .clock_style(malakt_core::face::Owner::Pomodoro)
+        .map_err(|e| e.to_string())?;
+    if style != malakt_core::clock_style::Style::default() {
+        out["settings"]["style"] = json!(style);
+    }
+    Ok(out)
+}
+
+fn clock_changes(
+    args: &Value,
+    owner: malakt_core::face::Owner,
+) -> Result<Vec<(&'static str, &str)>, String> {
+    let mut changes = Vec::new();
+    let mut style = malakt_core::clock_style::Style::default();
+    for key in [
+        "background",
+        "accent",
+        "font",
+        "css",
+        "sound",
+        "break_sound",
+    ] {
+        if let Some(value) = args.get(key).filter(|v| !v.is_null()) {
+            let text = value
+                .as_str()
+                .ok_or_else(|| format!("{key} は文字列です"))?;
+            style.set(owner, key, text).map_err(|e| e.to_string())?;
+            changes.push((key, text));
+        }
+    }
+    Ok(changes)
 }
 
 fn face_arg(
@@ -1986,7 +2018,7 @@ fn timer_json(store: &mut Store) -> Result<Value, String> {
     let now = malakt_core::now_ms();
     let t = store.timer_now(now).map_err(|e| e.to_string())?;
     let shown = t.shown_ms(now);
-    Ok(json!({
+    let mut out = json!({
         "mode": t.mode.as_str(),
         "run": t.run().as_str(),
         "length_seconds": t.length,
@@ -2000,7 +2032,14 @@ fn timer_json(store: &mut Store) -> Result<Value, String> {
             .face(malakt_core::face::Owner::Timer)
             .map_err(|e| e.to_string())?
             .as_str(),
-    }))
+    });
+    let style = store
+        .clock_style(malakt_core::face::Owner::Timer)
+        .map_err(|e| e.to_string())?;
+    if style != malakt_core::clock_style::Style::default() {
+        out["style"] = json!(style);
+    }
+    Ok(out)
 }
 
 fn task_row(task: &Task) -> Value {
@@ -2609,7 +2648,11 @@ pub fn execute(
                         settings.break_media = m;
                     }
                     let face = face_arg(args, malakt_core::face::Owner::Pomodoro)?;
+                    let changes = clock_changes(args, malakt_core::face::Owner::Pomodoro)?;
                     store.set_pomodoro_settings(&settings).map_err(core)?;
+                    store
+                        .patch_clock_style(malakt_core::face::Owner::Pomodoro, &changes)
+                        .map_err(core)?;
                     if let Some(face) = face {
                         store
                             .set_face(malakt_core::face::Owner::Pomodoro, face)
@@ -2646,6 +2689,7 @@ pub fn execute(
             };
             let mode = mode.or(seconds.map(|_| Mode::Countdown));
             let face = face_arg(args, malakt_core::face::Owner::Timer)?;
+            let changes = clock_changes(args, malakt_core::face::Owner::Timer)?;
             let mut ops = Vec::new();
             match required(args, "action")? {
                 "start" => {
@@ -2656,7 +2700,7 @@ pub fn execute(
                 "pause" => ops.push(Op::Pause),
                 "reset" => ops.push(Op::Reset),
                 "set" => {
-                    if mode.is_none() && seconds.is_none() && face.is_none() {
+                    if mode.is_none() && seconds.is_none() && face.is_none() && changes.is_empty() {
                         return Err("set には seconds か text か mode か face を渡します".into());
                     }
                     ops.extend(mode.map(Op::SetMode));
@@ -2670,6 +2714,9 @@ pub fn execute(
             for op in ops {
                 store.timer(op, now).map_err(core)?;
             }
+            store
+                .patch_clock_style(malakt_core::face::Owner::Timer, &changes)
+                .map_err(core)?;
             if let Some(face) = face {
                 store
                     .set_face(malakt_core::face::Owner::Timer, face)
@@ -4404,6 +4451,49 @@ mod tests {
 
     fn run(store: &mut Store, name: &str, args: Value) -> Value {
         serde_json::from_str(&execute(store, None, name, &args).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn clock_tools_change_the_look_without_resetting_either_clock() {
+        let mut db = Store::open_in_memory().unwrap();
+        run(&mut db, "timer", json!({"action":"start","seconds":480}));
+        let out = run(
+            &mut db,
+            "timer",
+            json!({"action":"set","font":"serif","accent":"#abcdef","background":"plugin:k3vn8rtc/y9fz3wqd"}),
+        );
+        assert_eq!(out["run"], "running");
+        assert_eq!(out["length_seconds"], 480);
+        assert_eq!(out["style"]["font"], "serif");
+        let out = run(
+            &mut db,
+            "pomodoro",
+            json!({"action":"set_settings","css":"color:#123456","sound":"plugin:q7xk2mvp/k3vn8rtc","break_sound":"plugin:q7xk2mvp/y9fz3wqd"}),
+        );
+        assert_eq!(out["settings"]["style"]["css"], "color:#123456");
+        assert_eq!(
+            out["settings"]["style"]["break_sound"],
+            "plugin:q7xk2mvp/y9fz3wqd"
+        );
+        let out = run(&mut db, "get_timer", json!({}));
+        assert_eq!(out["style"]["accent"], "#abcdef");
+        assert_eq!(out["style"]["background"], "plugin:k3vn8rtc/y9fz3wqd");
+        let image = run(
+            &mut db,
+            "create_image",
+            json!({"svg":r#"<svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>"#}),
+        );
+        let key = format!("image:{}", image["name"].as_str().unwrap());
+        let out = run(&mut db, "timer", json!({"action":"set","background":key}));
+        assert_eq!(out["style"]["background"], key);
+        assert_eq!(out["style"]["font"], "serif");
+        let bot = db.main_ai_bot().unwrap();
+        let out = run(
+            &mut db,
+            "update_ai_bot",
+            json!({"id":bot.id,"background":"plugin:q7xk2mvp/y9fz3wqd"}),
+        );
+        assert_eq!(out["background"], "plugin:q7xk2mvp/y9fz3wqd");
     }
 
     #[test]

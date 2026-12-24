@@ -105,6 +105,7 @@ pub mod shortcuts;
 pub mod skill_folders;
 pub mod state;
 mod stats_chart;
+mod studio;
 pub mod sync_window;
 mod task_chip;
 pub mod term;
