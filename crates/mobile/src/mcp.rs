@@ -345,6 +345,7 @@ mod tests {
         let write = s.issue_access_key("u794p5", false, false).unwrap();
         let state = manage(&mut s, "start", Some(39217), Some(false), Some(0)).unwrap();
         let endpoint = state["url"].as_str().unwrap();
+        assert!(endpoint.starts_with("http://127.0.0.1:"));
         let addr = endpoint
             .trim_start_matches("http://")
             .trim_end_matches("/mcp");
@@ -384,7 +385,9 @@ mod tests {
         malakt_stop_http();
         assert!(TcpStream::connect(addr).is_err());
         assert!(manage(&mut s, "start", Some(39217), Some(false), Some(0)).is_err());
-        let before = manage(&mut s, "status", None, None, None).unwrap()["epoch"].as_u64();
+        let stopped = manage(&mut s, "status", None, None, None).unwrap();
+        assert_eq!(stopped["url"], Value::Null);
+        let before = stopped["epoch"].as_u64();
         let after = manage(&mut s, "stop", None, None, None).unwrap()["epoch"].as_u64();
         assert!(after > before);
     }

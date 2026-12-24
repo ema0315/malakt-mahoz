@@ -598,6 +598,7 @@ fn settings_show_the_desktop_pages_and_keep_what_is_chosen() {
     assert_eq!(row(&mut s, "TextZoom")["changed"], true);
     let now = malakt_core::view::now();
     let base = see(&mut s, json!({"view":"base"}));
+    assert_eq!(base["jobs"]["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(
         base["jobs"]["folder"],
         json!(format!("{}/{}", &now[..4], &now[5..7]))
