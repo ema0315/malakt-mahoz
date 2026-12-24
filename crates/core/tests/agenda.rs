@@ -1,5 +1,6 @@
 use malakt_core::{
     agenda::{Entry, Item, Kind, Outside, Synced, UNFILED},
+    alert::TaskAlerts,
     view::{add_days, today},
     Scope, Status, Store, Task, TaskDraft, TaskFilter,
 };
@@ -47,6 +48,7 @@ impl Phone {
         self.items.push(Item {
             id: id.clone(),
             entry,
+            alarms: vec![],
         });
         id
     }
@@ -74,6 +76,7 @@ impl Phone {
                 write.id
             };
             self.item(&id).entry = write.entry;
+            self.item(&id).alarms.extend(write.alarms);
             self.links.insert(id, write.link);
         }
         (made.added, made.updated)
@@ -354,6 +357,96 @@ fn a_change_that_did_not_reach_the_calendar_is_sent_the_next_time() {
     assert_eq!(p.sync(), (0, 1));
     assert_eq!(p.item(&id).entry.title, "q7xk2mvp");
     assert_eq!(p.task("q7xk2mvp").description, NAMELESS);
+}
+
+#[test]
+fn the_alarm_of_an_event_is_kept_on_its_task() {
+    let mut p = Phone::new(Kind::Event);
+    let id = p.put(CAT, &at(2, "14:00"), &at(2, "15:00"));
+    p.item(&id).alarms = vec![10];
+    p.put(NAMELESS, &at(2, "14:00"), &at(2, "15:00"));
+    p.sync();
+    let (rung, usual) = (p.task(CAT).id, p.task(NAMELESS).id);
+    assert_eq!(p.s.task_alerts(&rung).unwrap().timed, Some(vec![70]));
+    assert!(p.s.task_alerts(&usual).unwrap().is_standard());
+}
+
+#[test]
+fn a_task_written_to_the_phone_has_the_alarms_of_the_task() {
+    for (kind, start, own, rings) in [
+        (Kind::Event, Some(at(1, "14:00")), None, vec![5]),
+        (
+            Kind::Event,
+            Some(at(1, "14:00")),
+            Some(vec![0, 70]),
+            vec![10],
+        ),
+        (Kind::Event, Some(at(1, "14:00")), Some(vec![]), vec![]),
+        (Kind::Event, Some(add_days(&today(), 1)), None, vec![]),
+        (Kind::Reminder, None, Some(vec![15]), vec![15]),
+    ] {
+        let mut p = Phone::new(kind);
+        p.s.set_due_alert_timed(&[5]).unwrap();
+        let task = p.write(CAT, start.as_deref(), Some(&at(1, "15:00")));
+        p.s.set_task_alerts(&TaskAlerts {
+            task_id: task.id,
+            timed: own,
+            date: None,
+        })
+        .unwrap();
+        p.sync();
+        assert_eq!(p.items[0].alarms, rings);
+        p.sync();
+        assert_eq!(p.items[0].alarms, rings);
+    }
+}
+
+#[test]
+fn each_round_of_a_repeating_event_becomes_its_own_task() {
+    let mut p = Phone::new(Kind::Event);
+    let first = p.put(CAT, &at(0, "09:00"), &at(0, "09:15"));
+    p.sync();
+    p.put(CAT, &at(7, "09:00"), &at(7, "09:15"));
+    assert_eq!(p.sync(), (1, 0));
+    let first = p.item(&first).clone();
+    let mut starts: Vec<_> = p.tasks().into_iter().filter_map(|t| t.start).collect();
+    starts.sort_unstable();
+    assert_eq!(starts, [first.entry.start, at(7, "09:00")]);
+    assert_eq!(p.sync(), (0, 0));
+}
+
+#[test]
+fn an_event_that_starts_to_repeat_keeps_its_task_for_that_round() {
+    let mut p = Phone::new(Kind::Event);
+    let id = p.put(CAT, &at(0, "09:00"), &at(0, "09:15"));
+    p.sync();
+    let task = p.task(CAT).id;
+    let round = format!("occurrence.1.{id}");
+    p.item(&id).id = round.clone();
+    p.item(&round).entry.title = NAMELESS.into();
+    assert_eq!(p.sync(), (0, 1));
+    assert_eq!(p.task(NAMELESS).id, task);
+    p.item(&round).id = format!("occurrence.2.{id}");
+    p.item(&format!("occurrence.2.{id}")).entry.start = at(7, "09:00");
+    p.item(&format!("occurrence.2.{id}")).entry.due = at(7, "09:15");
+    assert_eq!(p.sync(), (1, 0));
+    assert_eq!(p.tasks().len(), 2);
+}
+
+#[test]
+fn a_repeating_reminder_that_moves_on_moves_its_task() {
+    let mut p = Phone::new(Kind::Reminder);
+    let id = p.put(CAT, "", &at(1, "18:00"));
+    p.sync();
+    let task = p.task(CAT);
+    p.change(&task, |d| d.status = Status::Completed);
+    p.sync();
+    p.item(&id).entry.done = false;
+    p.item(&id).entry.due = at(8, "18:00");
+    assert_eq!(p.sync(), (0, 1));
+    let task = p.task(CAT);
+    assert_eq!(task.due, Some(at(8, "18:00")));
+    assert_eq!(task.status, Status::NeedsAction);
 }
 
 #[test]
