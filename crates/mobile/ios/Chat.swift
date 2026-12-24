@@ -1488,11 +1488,8 @@ private struct Pills: View {
     }
 
     @ViewBuilder private func effort(_ served: Served) -> some View {
-        let rows = served.ready ? m.depths(served) : []
-        if !rows.isEmpty {
-            Caret(rows.first { $0.0 == served.effort }?.1 ?? "標準", "effort", "考える深さ") { rect in
-                m.layers.menu(rect, rows.map { row in Choice(row.1, "", row.0 == served.effort) { talk.seat.effort(row.0) } }, .bottomLeft)
-            }
+        if served.ready, let tuned = m.tuned(served) {
+            Caret(tuned, "effort", m.tunedTip(served)) { rect in m.layers.menu(rect, m.tuning(talk.served(), talk.seat), .bottomLeft) }
         }
     }
 }

@@ -144,7 +144,7 @@ private fun Mobile.fits(row: JSONObject, served: Served, caught: Boolean): Boole
         "server" -> kind == "local"
         "plan" -> kind == "plan"
         "key" -> kind in setOf("api", "custom", "local")
-        "effort" -> depths(served).isNotEmpty()
+        "effort" -> tuned(served) != null
         "coordinator" -> kind != "agent"
         in apple -> false
         else -> when (row.text("id")) {

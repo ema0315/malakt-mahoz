@@ -36,7 +36,7 @@ extension Mobile {
         case "server": return kind == "local"
         case "plan": return kind == "plan"
         case "key": return ["api", "custom", "local"].contains(kind)
-        case "effort": return !depths(served).isEmpty
+        case "effort": return tuned(served) != nil
         case "coordinator": return kind != "agent"
         default: break
         }

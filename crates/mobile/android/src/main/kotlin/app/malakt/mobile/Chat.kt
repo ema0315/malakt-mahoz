@@ -870,10 +870,8 @@ private fun Pills(m: Mobile, talk: Talk) = Wrap(Modifier.fillMaxWidth().padding(
             }
         }
     }
-    val depths = if (served.ready) m.depths(served) else emptyList()
-    if (depths.isNotEmpty()) Caret(depths.firstOrNull { it.first == served.effort }?.second ?: "標準", "effort", "考える深さ") { at ->
-        layers.menu(at, depths.map { (id, label) -> Choice(label, checked = id == served.effort) { talk.seat.effort(id) } }, Corner.BottomLeft)
-    }
+    val tuned = if (served.ready) m.tuned(served) else null
+    if (tuned != null) Caret(tuned, "effort", m.tunedTip(served)) { at -> layers.menu(at, m.tuning(talk.served(), talk.seat), Corner.BottomLeft) }
     Meter(m, talk)
 }
 

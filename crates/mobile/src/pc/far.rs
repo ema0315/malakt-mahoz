@@ -537,7 +537,7 @@ fn ours(ask: &Value) -> bool {
             is("act") == "put" && ask["kind"] == "settings" && whose::key(is("key")) == Whose::Phone
         }
         _ => match is("action") {
-            "models" | "acp" | "account" | "gh" | "shell" | "tui" => true,
+            "models" | "acp" | "model_param" | "account" | "gh" | "shell" | "tui" => true,
             "job" => matches!(is("command"), "release" | "release_auto" | "github"),
             _ => false,
         },
@@ -908,7 +908,8 @@ fn mind(path: &Path, far: Far, mut ask: Value) -> Result<Value> {
     ensure!(live.link().open(), Away);
     let chooses = ["service", "model", "effort"]
         .iter()
-        .any(|key| ask[*key].is_string());
+        .any(|key| ask[*key].is_string())
+        || ask["param"].is_object();
     ensure!(!chooses || far.edit, VIEW_ONLY);
     let _moving = chooses.then(|| live.moves(Move::Write));
     let part = |key: &str| ask[key].as_str().unwrap_or_default();

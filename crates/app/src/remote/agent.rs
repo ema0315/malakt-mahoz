@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use base64::prelude::{Engine as _, BASE64_STANDARD};
 use gpui_kit::*;
+use malakt_ai::cursor::{self, Control};
 use malakt_ai::provider::{CatalogModel, Compat};
 use malakt_ai::shell::{self, Follow};
 use malakt_ai::{acp, keys, Effort, Provider};
@@ -53,6 +54,28 @@ fn start(
     Ok(launch)
 }
 
+pub(super) fn knob(control: &Control, value: &str, usual: Option<&str>) -> Value {
+    let choices = control.choices.iter().map(|choice| {
+        let name = cursor::value_label(control, &choice.value);
+        json!({"id": choice.value, "name": name, "on": cursor::is_on(&choice.value)})
+    });
+    json!({
+        "id": control.id, "name": control.label, "switch": control.switch,
+        "value": value, "usual": usual, "choices": choices.collect::<Vec<_>>(),
+    })
+}
+
+fn knobs(models: &[CatalogModel], model: &str) -> Vec<Value> {
+    let values = agents::values(models, model, &Default::default());
+    let controls = agents::controls(models, model).into_iter();
+    controls
+        .map(|control| {
+            let value = cursor::param_value(&values, &control.id).unwrap_or_default();
+            knob(&control, value, Some(value))
+        })
+        .collect()
+}
+
 fn listed(models: &[CatalogModel]) -> Value {
     let rows: Vec<Value> = models
         .iter()
@@ -62,6 +85,10 @@ fn listed(models: &[CatalogModel]) -> Value {
             if agents::has_settings(models, &model.id) {
                 row["efforts"] = json!(model.efforts);
             }
+            let knobs = knobs(models, &model.id);
+            if !knobs.is_empty() {
+                row["controls"] = json!(knobs);
+            }
             row
         })
         .collect();
@@ -70,6 +97,7 @@ fn listed(models: &[CatalogModel]) -> Value {
         "models": rows,
         "current": own.map_or("", |model| &model.id),
         "efforts": own.map_or(&[][..], |model| &model.efforts),
+        "controls": knobs(models, ""),
     })
 }
 
@@ -89,6 +117,13 @@ fn carried(prompt: &str, files: &Value) -> Result<String, String> {
         prompt = prompt.replace(text("path"), &path);
     }
     Ok(prompt)
+}
+
+fn settings(chosen: &Value) -> Vec<(String, String)> {
+    let chosen = chosen.as_object().into_iter().flatten();
+    chosen
+        .filter_map(|(id, value)| Some((id.clone(), value.as_str()?.to_owned())))
+        .collect()
 }
 
 impl Remote {
@@ -177,7 +212,7 @@ impl Remote {
                     prompt,
                     &target.model,
                     effort.wire(),
-                    Vec::new(),
+                    settings(&ask["settings"]),
                 );
                 self.replies(key, target, compat, launch.spec, turn, cx)
             }

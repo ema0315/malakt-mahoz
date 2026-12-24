@@ -39,6 +39,12 @@ pub enum Action {
     Acp {
         values: Values,
     },
+    ModelParam {
+        provider: String,
+        model: String,
+        id: String,
+        value: String,
+    },
     Usage {
         chat: String,
         how: chat::usage::How,
@@ -312,6 +318,15 @@ impl Action {
             Self::Shell { line, task } => crate::shell::run(s, &line, task.as_deref())?,
             Self::Models { values } => chat::services::models(&values)?,
             Self::Acp { values } => chat::agent::models(s, &values)?,
+            Self::ModelParam {
+                provider,
+                model,
+                id,
+                value,
+            } => {
+                chat::agent::choose(s, &provider, &model, &id, &value)?;
+                json!({})
+            }
             Self::Usage { chat, how, values } => chat::usage::drawn(s, &chat, how, &values)?,
             Self::Console { line, values } => console::run(s, &line, &values)?,
             Self::Gh { command, values } => crate::gh::handle(s, &command, &values)?,

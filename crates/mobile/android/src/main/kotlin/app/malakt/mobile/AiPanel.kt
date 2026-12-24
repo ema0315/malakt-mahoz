@@ -53,7 +53,16 @@ fun AiSetting(m: Mobile, seat: Seat, row: JSONObject) {
 
 @Composable
 private fun Depths(m: Mobile, seat: Seat, served: Served) {
-    Wrap(gap = s(1)) { for ((id, label) in m.depths(served)) Ticked(label, id == served.effort, "effort:$id") { seat.effort(id) } }
+    val depths = m.depths(served)
+    Stack(gap = s(1.5f)) {
+        if (depths.isNotEmpty()) Wrap(gap = s(1)) { for ((id, label) in depths) Ticked(label, id == served.effort, "effort:$id") { seat.effort(id) } }
+        for (knob in m.knobs(served)) Wrap(gap = s(1)) {
+            for (choice in knob.rows("choices")) {
+                val id = choice.text("id")
+                Ticked(choice.text("name"), id == knob.text("value"), "${knob.text("id")}:$id") { seat.param(knob.text("id"), id) }
+            }
+        }
+    }
 }
 
 @Composable

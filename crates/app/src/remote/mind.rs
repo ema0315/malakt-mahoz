@@ -1,11 +1,13 @@
 use std::time::Duration;
 
 use gpui_kit::*;
+use malakt_ai::cursor::param_value;
 use malakt_ai::provider::Effort;
 use malakt_ai::Provider;
 use malakt_mobile::link::host::Line;
 use serde_json::{json, Value};
 
+use super::agent::knob;
 use super::live::Rows;
 use super::Remote;
 use crate::ai::{self, KeyState, Session};
@@ -65,6 +67,16 @@ fn told(session: &Session) -> Value {
         true => "未選択".into(),
     };
     let efforts = session.effort_choices().into_iter();
+    let (values, usual) = (session.model_values(model), session.usual_values());
+    let controls = session.model_controls().into_iter().map(|control| {
+        let value = param_value(&values, &control.id).unwrap_or_default();
+        let usual = usual.as_ref();
+        knob(
+            &control,
+            value,
+            usual.map(|usual| param_value(usual, &control.id).unwrap_or_default()),
+        )
+    });
     json!({
         "service": service(session.provider),
         "services": session.providers().into_iter().map(service).collect::<Vec<_>>(),
@@ -75,6 +87,7 @@ fn told(session: &Session) -> Value {
         "efforts": efforts
             .map(|effort| json!({"id": effort.as_str(), "name": effort.label()}))
             .collect::<Vec<_>>(),
+        "controls": controls.collect::<Vec<_>>(),
     })
 }
 
@@ -91,6 +104,9 @@ fn choose(session: &mut Session, ask: &Value, cx: &mut Context<Session>) -> Resu
     }
     if let Some(effort) = ask["effort"].as_str() {
         session.set_effort(Effort::read(effort), cx);
+    }
+    if let (Some(id), Some(value)) = (ask["param"]["id"].as_str(), ask["param"]["value"].as_str()) {
+        session.set_model_param(id, value, cx);
     }
     match &session.error {
         Some(why) => Err(why.to_string()),
@@ -111,6 +127,7 @@ pub(super) fn chooses(ask: &Value) -> bool {
     ["service", "model", "effort"]
         .iter()
         .any(|key| ask[*key].is_string())
+        || ask["param"].is_object()
 }
 
 impl Remote {

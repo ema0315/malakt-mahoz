@@ -2090,6 +2090,8 @@ open class NativeTest {
         await("model")
         tap("effort:high")
         until { minds() == "high" }
+        tap("fast:on")
+        until { knob("fast") == "on" }
         capture("mirror-ai")
         assertTrue(ui.onAllNodesWithTag("setting:AiServer").fetchSemanticsNodes().isEmpty())
         val before = m.stamp
@@ -2106,6 +2108,20 @@ open class NativeTest {
         until { ui.onAllNodesWithTag("setting:AiServer").fetchSemanticsNodes().isEmpty() }
         await("setting:AiEffort")
         on { layers.clear() }
+        on { openChat(base.text("mainBotId")) }
+        await("effort")
+        ui.onNodeWithTag("effort").assertContentDescriptionEquals("モデルの設定: high · Fast")
+        tap("effort")
+        capture("model-settings")
+        tap("menu:1M")
+        tuned("high · 1M · Fast")
+        tap("effort")
+        tap("menu:Fast")
+        tuned("high · 1M")
+        on { act("theme", "value" to "dark") }
+        tap("effort")
+        capture("model-settings-dark")
+        on { layers.clear() }
     }
 
     @Test fun theDepthsOfALocalModelAreOnlyTheOnesItHas() {
@@ -2117,6 +2133,10 @@ open class NativeTest {
 
     private fun state(told: String) =
         ui.onAllNodes(hasTestTag("sync-now") and hasContentDescription(told, substring = true)).fetchSemanticsNodes().isNotEmpty()
+
+    private fun tuned(told: String) = until { ui.onAllNodes(hasTestTag("effort") and hasContentDescription("モデルの設定: $told")).fetchSemanticsNodes().isNotEmpty() }
+
+    private fun knob(id: String) = m.minds[m.mindKey()]?.said?.rows("controls")?.firstOrNull { it.text("id") == id }?.text("value")
 
     private fun minds() = m.minds[m.mindKey()]?.said?.text("effort")
 

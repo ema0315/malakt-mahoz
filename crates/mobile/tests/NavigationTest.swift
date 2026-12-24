@@ -1580,6 +1580,8 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await seek("service")
         await tap("effort:high")
         await wait("effort chosen on the phone") { m.minds[m.mindKey()]?.said.text("effort") == "high" }
+        await tap("fast:on")
+        await wait("setting of the model turned on") { m.minds[m.mindKey()]?.said.rows("controls").last?.text("value") == "on" }
         await capture("mirror-ai")
         try await turns()
         m.settings("AiModel")
