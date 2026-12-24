@@ -21,7 +21,10 @@ class Later(val text: String) {
 
 class Rewrite(val at: Int, val text: String)
 
-class Talk(private val m: Mobile, val bot: String) {
+data class Branch(val chat: String, val at: Int)
+
+class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
+    var branch by mutableStateOf<Int?>(null)
     var id by mutableStateOf("")
         private set
     var form by mutableStateOf<JSONObject?>(null)
@@ -67,7 +70,7 @@ class Talk(private val m: Mobile, val bot: String) {
         private set
 
     val held get() = running || fault.isNotEmpty()
-    val draft get() = if (form?.rows("history").isNullOrEmpty()) "chat:$bot" else "chat:$id"
+    val draft get() = if (thread != null) "chat:${thread.chat}/${thread.at}" else if (form?.rows("history").isNullOrEmpty()) "chat:$bot" else "chat:$id"
     val stamp get() = form?.text("stamp").orEmpty()
     val history get() = form?.rows("rows").orEmpty()
     val pending get() = form?.optJSONObject("pending")
@@ -102,7 +105,7 @@ class Talk(private val m: Mobile, val bot: String) {
     val usage = Usage(m, this)
     fun served() = seat.served()
 
-    private fun ask() = screen("talk", "bot" to bot, "id" to id.ifEmpty { null }, "workspace" to workspace.ifEmpty { null }, "routine" to routine.ifEmpty { null })
+    private fun ask() = screen("talk", "bot" to bot, "id" to id.ifEmpty { null }, "workspace" to workspace.ifEmpty { null }, "routine" to routine.ifEmpty { null }, "thread" to thread?.let { json("chat" to it.chat, "at" to it.at) })
 
     fun open(chat: String, space: String = "") {
         if (running) return
@@ -118,6 +121,7 @@ class Talk(private val m: Mobile, val bot: String) {
         opened.clear()
         editing = null
         edits.clear()
+        branch = null
         form = null
         load()
     }
@@ -135,7 +139,7 @@ class Talk(private val m: Mobile, val bot: String) {
 
     private suspend fun read() {
         val turn = turn
-        if (id.isEmpty() && !fresh && routine.isEmpty()) {
+        if (id.isEmpty() && !fresh && routine.isEmpty() && thread == null) {
             val last = m.read(screen("chats", "q" to "")).rows("rows").firstOrNull { it.obj("bot").text("id") == bot }
             if (turn != this.turn) return
             id = last?.text("id").orEmpty()
@@ -549,8 +553,13 @@ fun Mobile.talk(bot: String, window: Window = this.window, chat: String = "", fr
 
 private fun Mobile.left(bot: String, chat: String): Talk? {
     val open = windows.map { "${it.key}.$bot" }
-    val at = talks.entries.filter { (at, talk) -> talk.bot == bot && talk.held && at !in open && (chat.isEmpty() || talk.id == chat) }.maxByOrNull { it.value.running }?.key
+    val at = talks.entries.filter { (at, talk) -> talk.bot == bot && talk.thread == null && talk.held && at !in open && (chat.isEmpty() || talk.id == chat) }.maxByOrNull { it.value.running }?.key
     return at?.let(talks::remove)
+}
+
+fun Mobile.thread(talk: Talk, at: Int, window: Window): Talk {
+    val of = Branch(talk.id, at)
+    return talks.getOrPut("${window.key}.${talk.bot}/${of.chat}/$at") { talks.values.firstOrNull { it.thread == of && it.running } ?: Talk(this, talk.bot, of) }
 }
 
 private fun Mobile.setAside(bot: String) {

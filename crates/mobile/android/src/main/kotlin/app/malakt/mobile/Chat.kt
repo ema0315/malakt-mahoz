@@ -16,6 +16,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -38,6 +39,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextRange
@@ -117,6 +119,7 @@ fun BotPage(m: Mobile, window: Window, place: Place) {
                 ChatBar(m, window, talk, bot) { listing = !listing }
                 Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
                     Conversation(m, window, talk, bot, Modifier.fillMaxSize())
+                    Threaded(m, window, talk, bot)
                     Listing(listing, { listing = false }) { Chats(m, window) { listing = false } }
                 }
             }
@@ -140,6 +143,64 @@ private fun BoxScope.Listing(open: Boolean, close: () -> Unit, content: @Composa
                 content()
                 Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(1.dp).background(C.border))
             }
+        }
+    }
+}
+
+@Composable
+private fun BoxScope.Threaded(m: Mobile, window: Window, talk: Talk, bot: JSONObject) {
+    val time = if (Look.still) 0 else 200
+    val open = talk.branch != null
+    var at by remember(talk) { mutableStateOf(talk.branch) }
+    talk.branch?.let { at = it }
+    val close = { talk.branch = null }
+    BackHandler(open, close)
+    AnimatedVisibility(open, Modifier.matchParentSize(), fadeIn(tween(time, easing = Quint)), fadeOut(tween(time, easing = Quint))) {
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .3f)).tap(tag = "thread-shade", label = "閉じる", run = close))
+    }
+    AnimatedVisibility(
+        open, Modifier.matchParentSize(),
+        slideInHorizontally(tween(time, easing = Quint)) { it }, slideOutHorizontally(tween(time, easing = Quint)) { it },
+    ) {
+        val thread = m.thread(talk, at ?: return@AnimatedVisibility, window)
+        LaunchedEffect(thread, m.stamp) { thread.load() }
+        Box(Modifier.fillMaxSize(), Alignment.CenterEnd) {
+            Column(Modifier.fillMaxWidth(.86f).fillMaxHeight().rise(Rise.High, 0.dp).background(C.background).pointerInput(Unit) { detectTapGestures {} }.testTag("thread")) {
+                Line(Modifier.fillMaxWidth().height(BAR).bottomLine().padding(horizontal = s(3)), s(2)) {
+                    Icon("messages-square", size = rem(1))
+                    Txt("スレッド", Modifier.weight(1f), lines = 1)
+                    Orb("x", "閉じる", tag = "thread-close", run = close)
+                }
+                val root = thread.form?.text("root").orEmpty()
+                if (root.isNotEmpty() && thread.history.firstOrNull { it.text("kind") == "me" }?.text("text") != root) {
+                    Box(Modifier.fillMaxWidth().bottomLine().padding(horizontal = s(3), vertical = s(2))) {
+                        Box(Modifier.fillMaxWidth().border(1.dp, C.border, RoundedCornerShape(Round.lg)).padding(horizontal = s(3), vertical = s(2)).testTag("thread-root")) { Txt(root, lines = 4) }
+                    }
+                }
+                Conversation(m, window, thread, bot, Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun Mark(m: Mobile, talk: Talk, row: JSONObject, modifier: Modifier) {
+    val at = row.optInt("at")
+    val busy = m.talks.values.any { it.running && it.thread == Branch(talk.id, at) }
+    val kept = row.optJSONObject("thread")
+    if (kept == null && !busy) return
+    Row(
+        modifier.press("thread:$at", "スレッドを開く", active = C.pressed, corner = Round.md) { talk.branch = at }.height(u(28)).padding(horizontal = s(1.5f)),
+        Arrangement.spacedBy(s(1.5f)), Alignment.CenterVertically,
+    ) {
+        m.bot(talk.bot)?.let { Face(it, u(20), busy = busy) }
+        if (kept != null) Txt(kept.text("text"), color = C.primary, lines = 1)
+        if (busy) Shimmer("考え中") else if (kept?.optBoolean("failed") == true) {
+            Icon("circle-alert", size = s(3.5f), tint = C.danger)
+            Txt("エラー", size = Size.XS, color = C.danger, lines = 1)
+        } else {
+            Quiet("最終返信", lines = 1)
+            Txt(kept?.text("time").orEmpty(), size = Size.XS, color = C.mutedText, mono = true, lines = 1)
         }
     }
 }
@@ -497,6 +558,7 @@ private fun Said(m: Mobile, row: JSONObject, look: Triple<Color, Color, Color?>,
                         layers.menu(bounds, listOfNotNull(
                             add,
                             edit,
+                            talk?.takeIf { row.has("at") && it.thread == null }?.let { Choice("スレッド", "messages-square") { it.branch = row.optInt("at") } },
                             Choice(if (mine) "発言をコピー" else "回答をコピー", "copy") { m.copy(body, "コピーしました") },
                             Choice("一部を選択", "text-cursor") { m.selectable(body) },
                         ), Corner.Free)
@@ -512,6 +574,9 @@ private fun Said(m: Mobile, row: JSONObject, look: Triple<Color, Color, Color?>,
         val chips = row.rows("reactions")
         if (chips.isNotEmpty()) CompositionLocalProvider(LocalInk provides C.foreground, LocalHalo provides null) {
             Wrap(Modifier.fillMaxWidth(), s(1), end = mine) { for (chip in chips) Reacted(chip) { react?.invoke(chip.text("emoji")) } }
+        }
+        if (talk != null && talk.thread == null && row.has("at")) CompositionLocalProvider(LocalInk provides C.foreground, LocalHalo provides null) {
+            Mark(m, talk, row, Modifier.align(if (mine) Alignment.End else Alignment.Start))
         }
     }
 }

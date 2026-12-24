@@ -2953,6 +2953,50 @@ fn a_message_rewritten_on_the_phone_is_answered_again_by_the_bot_of_the_pc(
 }
 
 #[gpui_kit::test]
+fn a_thread_started_on_the_phone_is_kept_and_continued_by_the_pc(cx: &mut TestAppContext) {
+    let _one = alone();
+    let (_dir, bot, said) = start_with_bot(cx);
+    turn_on(cx);
+    let phone = Synced::joined(cx);
+    let chat = malakt_core::new_id();
+    let ask = |chat: &str, thread: Value, text: &str| {
+        json!({"op": "native", "action": "ask",
+            "original": {"id": chat, "bot": bot, "thread": thread}, "values": {"message": text}})
+    };
+    phone
+        .ask(cx, ask(&chat, Value::Null, "吾輩は猫である"))
+        .unwrap();
+    let of = json!({"chat": chat, "at": 0});
+    let open = json!({"op": "screen", "view": "talk", "bot": bot, "thread": of});
+    let fresh = phone.ask(cx, open.clone()).unwrap();
+    assert_eq!(fresh["root"], "吾輩は猫である");
+    assert_eq!(fresh["history"], json!([]));
+    let id = fresh["id"].as_str().unwrap().to_owned();
+    phone
+        .ask(cx, ask(&id, of.clone(), "どこで生れたか"))
+        .unwrap();
+    let heard = said.lock().unwrap().last().unwrap().clone();
+    assert!(heard.contains("スレッドの元の発言:"), "{heard}");
+    assert!(heard.contains("ユーザー: 吾輩は猫である"), "{heard}");
+    phone.ask(cx, ask(&id, of, "名前はまだ無い")).unwrap();
+    let kept = phone.ask(cx, open).unwrap();
+    assert_eq!(kept["id"], id);
+    assert_eq!(kept["history"].as_array().unwrap().len(), 4);
+    let talk = json!({"op": "screen", "view": "talk", "bot": bot, "id": chat});
+    let rows = phone.ask(cx, talk).unwrap()["rows"].clone();
+    let mine = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["kind"] == "me");
+    assert_eq!(mine.unwrap()["thread"]["text"], "4 件の返信");
+    let chats = phone
+        .ask(cx, json!({"op": "screen", "view": "chats", "q": ""}))
+        .unwrap();
+    assert_eq!(chats["rows"].as_array().unwrap().len(), 1);
+}
+
+#[gpui_kit::test]
 fn a_message_from_the_phone_follows_the_rules_of_its_workspace(cx: &mut TestAppContext) {
     let _one = alone();
     let (_dir, bot, said) = start_with_bot(cx);
