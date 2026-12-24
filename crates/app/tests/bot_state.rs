@@ -178,7 +178,16 @@ fn start_with(cx: &mut TestAppContext, store: Store, bots: (AiBot, AiBot, AiBot)
                 Err(format!("かもあとで {url} を読めません"))
             }
         }),
-        probe: Arc::new(|url, _| Err(format!("かもあとで {url} あったそうだこ"))),
+        probe: Arc::new({
+            let model_lists = model_lists.clone();
+            move |url, _| match model_lists.lock().unwrap().get(url) {
+                Some(ids) => {
+                    let rows: Vec<Value> = ids.iter().map(|id| json!({"id": id})).collect();
+                    Ok((200, json!({"data": rows}).to_string()))
+                }
+                None => Err(format!("かもあとで {url} あったそうだこ")),
+            }
+        }),
         form: Arc::new(|url, _| Err(format!("かもあとで {url} 輩はここで始"))),
         gh: Arc::new({
             let gh = gh.clone();
@@ -3854,6 +3863,54 @@ fn tells_why_an_acp_list_failed_and_asks_again_here(cx: &mut TestAppContext, spo
 every_place!(
     every_place_tells_why_an_acp_list_failed_and_asks_again_here,
     tells_why_an_acp_list_failed_and_asks_again_here
+);
+
+fn keeps_the_models_of_a_local_server_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let url = "http://127.0.0.1:8000/v1/models";
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let talk = here
+        .cx(cx)
+        .update(|cx| here.chat.read(cx).session().clone());
+    here.cx(cx)
+        .update(|cx| talk.update(cx, |s, cx| s.set_provider(Provider::Local, cx)));
+    let shown = |cx: &mut TestAppContext, id: &'static str| {
+        let mut found = false;
+        ui(&mut here.cx(cx), here.window, |window, _| {
+            found = window.try_find(id).is_some()
+        });
+        found
+    };
+    let again = |cx: &mut TestAppContext| {
+        ui(&mut here.cx(cx), here.window, |window, cx| {
+            window.click("ai-pick-refresh", cx)
+        })
+    };
+    click_here(cx, &here, "ai-pick-model");
+    until_here(cx, &here, "吾輩は猫である", |s| {
+        s.models_fault().is_some()
+    });
+    assert!(shown(cx, "ai-pick-fault"), "{spot:?}");
+    let ids = ["h4wq8n1z", "q7xk2mvp", "y9fz3wqd"].map(str::to_owned);
+    let lists = &world.model_lists;
+    lists.lock().unwrap().insert(url.into(), ids.to_vec());
+    again(cx);
+    until_here(cx, &here, "名前はまだ無い", |s| {
+        s.listed.len() == 3 && !s.models_loading()
+    });
+    assert!(!shown(cx, "ai-pick-fault"), "{spot:?}");
+    lists.lock().unwrap().remove(url);
+    again(cx);
+    until_here(cx, &here, "どこで生れたか", |s| {
+        s.models_fault().is_some()
+    });
+    assert!(shown(cx, "ai-pick-fault"), "{spot:?}");
+    here.cx(cx)
+        .update(|cx| assert_eq!(talk.read(cx).listed.len(), 3, "{spot:?}"));
+}
+every_place!(
+    every_place_keeps_the_models_of_a_local_server_here,
+    keeps_the_models_of_a_local_server_here
 );
 
 #[cfg(unix)]

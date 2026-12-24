@@ -1876,7 +1876,7 @@ fn the_phone_shows_why_the_pc_cannot_reach_a_local_server(cx: &mut TestAppContex
                 let open = url == "https://h4wq8n1z.example:18443/v1/models";
                 match open && *known.lock().unwrap() {
                     true => Ok((200, json!({"data": [{"id": "q7xk2mvp"}, {"id": "h4wq8n1z"}, {"id": "y9fz3wqd"}]}).to_string())),
-                    false => Err("発行元を信頼できません。\ny9fz3wqd".into()),
+                    false => Err("名前はまだ無い。\ny9fz3wqd".into()),
                 }
             }),
             ..AiConfig::default()
@@ -1893,7 +1893,7 @@ fn the_phone_shows_why_the_pc_cannot_reach_a_local_server(cx: &mut TestAppContex
     let said = phone.ask(cx, list.clone()).unwrap();
     let why = said["fault"].as_str().unwrap();
     assert!(why.starts_with("PC「"), "{why}");
-    assert!(why.ends_with("」: 発行元を信頼できません。"), "{why}");
+    assert!(why.ends_with("」: 名前はまだ無い。"), "{why}");
     *trusted.lock().unwrap() = true;
     let ids = |said: &Value| -> Vec<Value> {
         let rows = said["models"].as_array().unwrap();
