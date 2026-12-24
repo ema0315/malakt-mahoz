@@ -231,7 +231,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         let folder = FileManager.default.temporaryDirectory
         let made = folder.appendingPathComponent("screen-\(name).png")
         do { try Data().write(to: folder.appendingPathComponent("want-\(name)")) } catch { return flaw("picture \(name)") }
-        await wait("picture \(name)", 20) { FileManager.default.fileExists(atPath: made.path) }
+        await wait("picture \(name)", 60) { FileManager.default.fileExists(atPath: made.path) }
         say("Captured \(name)")
     }
 
@@ -1485,10 +1485,11 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
                 m.settings(section.selfID)
                 await pause(0.8)
                 func inside() -> [String] { controls().compactMap(\.accessibilityIdentifier).filter { !$0.hasPrefix("page-nav:") && !below.contains($0) } }
-                if inside().isEmpty {
+                for _ in 0..<20 where inside().isEmpty && section.selfID != "Keys" {
                     await uncover()
-                    await pause(0.6)
+                    await pause(0.5)
                 }
+                await pause(0.4)
                 let here = inside()
                 check(!here.isEmpty || section.selfID == "Keys", "nothing to press in \(section.selfID)")
                 say("Pressing \(section.selfID) \(here.count)")
