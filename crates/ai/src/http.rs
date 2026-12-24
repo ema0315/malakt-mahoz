@@ -2,14 +2,17 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
+use crate::reach::unreached;
 pub use crate::reply::TOO_LONG;
-use crate::reply::{describe, describe_plan, no_connection, read_events, read_reply, unreadable};
+use crate::reply::{describe, describe_plan, read_events, read_reply, unreadable};
 
 const TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
 const STREAM_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 
-const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
+const PROBE_HERE: Duration = Duration::from_secs(3);
+
+const PROBE_AWAY: Duration = Duration::from_secs(8);
 
 fn agent() -> ureq::Agent {
     agent_with(TIMEOUT)
@@ -45,7 +48,7 @@ pub fn post_json_with(
     for (name, value) in headers {
         request = request.header(*name, value);
     }
-    let mut response = request.send_json(body).map_err(|e| no_connection(url, e))?;
+    let mut response = request.send_json(body).map_err(|e| unreached(url, &e))?;
     let status = response.status().as_u16();
     let stream = response
         .headers()
@@ -73,7 +76,7 @@ pub fn post_form(url: &str, pairs: &[(&str, String)]) -> Result<(u16, Value), St
         .post(url)
         .header("content-type", "application/x-www-form-urlencoded")
         .send(crate::chatgpt::form_encode(pairs))
-        .map_err(|e| no_connection(url, e))?;
+        .map_err(|e| unreached(url, &e))?;
     let status = response.status().as_u16();
     let text = response.body_mut().read_to_string().map_err(unreadable)?;
     if text.trim().is_empty() {
@@ -94,7 +97,7 @@ pub fn get_text(url: &str, headers: &[(&str, String)]) -> Result<String, String>
     for (name, value) in headers {
         request = request.header(*name, value);
     }
-    let mut response = request.call().map_err(|e| no_connection(url, e))?;
+    let mut response = request.call().map_err(|e| unreached(url, &e))?;
     let status = response.status().as_u16();
     let text = response.body_mut().read_to_string().map_err(unreadable)?;
     if !(200..300).contains(&status) {
@@ -104,11 +107,13 @@ pub fn get_text(url: &str, headers: &[(&str, String)]) -> Result<String, String>
 }
 
 pub fn probe(url: &str, headers: &[(&str, String)]) -> Result<(u16, String), String> {
-    let mut request = agent_with(PROBE_TIMEOUT).get(url);
+    let here = url.starts_with("http://127.0.0.1:");
+    let timeout = if here { PROBE_HERE } else { PROBE_AWAY };
+    let mut request = agent_with(timeout).get(url);
     for (name, value) in headers {
         request = request.header(*name, value);
     }
-    let mut response = request.call().map_err(|e| no_connection(url, e))?;
+    let mut response = request.call().map_err(|e| unreached(url, &e))?;
     let status = response.status().as_u16();
     let text = response.body_mut().read_to_string().map_err(unreadable)?;
     Ok((status, text))
@@ -447,7 +452,7 @@ mod tests {
         let error = get_text(&url, &[]).unwrap_err();
         assert_eq!(
             crate::brief(&error),
-            "サーバーに接続できませんでした。ネットワークとサーバーの URL を確かめてください。"
+            "サーバーに接続できませんでした。送り先が接続を受け付けませんでした。"
         );
         assert!(error.contains(&url));
     }

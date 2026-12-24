@@ -8,7 +8,8 @@ repository.workspace = true
 
 [features]
 default = ["desktop"]
-desktop = ["dep:base64", "dep:encoding_rs", "dep:roxmltree", "dep:zip", "dep:getrandom", "dep:keyring", "dep:malakt-term", "dep:sha2", "dep:ureq", "dep:libc"]
+reach = ["dep:ureq", "dep:rustls"]
+desktop = ["reach", "dep:base64", "dep:encoding_rs", "dep:roxmltree", "dep:zip", "dep:getrandom", "dep:keyring", "dep:malakt-term", "dep:sha2", "dep:libc"]
 
 [dependencies]
 base64 = { version = "0.22", optional = true }
@@ -22,6 +23,7 @@ keyring = { version = "4", optional = true }
 malakt-core.workspace = true
 malakt-term = { workspace = true, optional = true }
 resvg = { version = "0.45", default-features = false }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = { version = "0.10", optional = true }

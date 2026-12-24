@@ -58,8 +58,9 @@ extension Mobile {
             do {
                 let said = try await lists ? hear(ask) : send(ask, target)
                 guard target == profile, minds[key]?.turn == turn else { return }
+                let first = minds[key]?.said.isEmpty ?? true
                 minds[key]?.said = said
-                minds[key]?.fault = said.text("fault")
+                if lists || chooses || first { minds[key]?.fault = said.text("fault") }
                 if lists { minds[key]?.busy = false }
                 if chooses && entries["service"] != nil { askMind(key, ["models": true]) }
             } catch {
@@ -143,7 +144,8 @@ extension Mobile {
         switch row.text("kind") {
         case "plan": return ((try? connections.plan(profile)) ?? nil) != nil
         case "api": return !config.token.isEmpty
-        case "local", "custom": return config.endpoint.hasPrefix("https://")
+        case "local": return config.endpoint.hasPrefix("https://") || config.endpoint.hasPrefix("http://")
+        case "custom": return config.endpoint.hasPrefix("https://")
         default: return ready(row, config)
         }
     }

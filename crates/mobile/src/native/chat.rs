@@ -195,13 +195,7 @@ pub(super) fn open(
 pub(super) fn arrange(s: &mut Store, id: &str, v: Values, comment: bool) -> Result<Value> {
     let place = agent::Place::of(s, &v)?;
     edit_task(s, id, &v, comment, |body| {
-        complete(
-            place.as_ref(),
-            &ureq::Agent::new_with_defaults(),
-            &v,
-            body,
-            None,
-        )
+        complete(place.as_ref(), &crate::web(), &v, body, None)
     })
 }
 
@@ -406,12 +400,18 @@ fn short(why: &str) -> anyhow::Error {
 }
 
 fn unsent(error: ureq::Error) -> anyhow::Error {
-    anyhow::anyhow!(match error {
-        ureq::Error::Timeout(_) => "返事が時間内に届きませんでした。もう一度送ってください。",
-        ureq::Error::RedirectFailed | ureq::Error::TooManyRedirects =>
-            "サーバーの URL を確かめてください。",
-        _ => "サーバーに接続できませんでした。ネットワークを確かめてください。",
-    })
+    match error {
+        ureq::Error::Timeout(_) => {
+            anyhow::anyhow!("返事が時間内に届きませんでした。もう一度送ってください。")
+        }
+        ureq::Error::RedirectFailed | ureq::Error::TooManyRedirects => {
+            anyhow::anyhow!("サーバーの URL を確かめてください。")
+        }
+        error => anyhow::anyhow!(
+            "スマホからサーバーに接続できませんでした。{}。",
+            malakt_ai::reach::why(&error)
+        ),
+    }
 }
 
 struct Heard<'a, R> {
@@ -455,19 +455,20 @@ fn complete(
         |d| d.wire,
     );
     let plan = destination.is_none() && wire == Wire::Responses;
+    let open = v.get("provider").is_some_and(|id| services::plain(id));
     let uri = url
         .parse::<ureq::http::Uri>()
-        .context("HTTPS の URL を確認してください")?;
+        .context("サーバーの URL を確かめてください")?;
     ensure!(
-        uri.scheme_str() == Some("https")
+        (uri.scheme_str() == Some("https") || open && uri.scheme_str() == Some("http"))
             && uri.authority().is_some_and(|a| !a.as_str().contains('@'))
             && uri.query().is_none(),
-        "認証情報を含まない HTTPS の URL を入力してください"
+        "サーバーの URL を確かめてください"
     );
     let mut request = agent
         .post(url)
         .config()
-        .https_only(true)
+        .https_only(!open)
         .http_status_as_error(false)
         .max_redirects(0)
         .timeout_connect(Some(CONNECT))

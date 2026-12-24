@@ -60,7 +60,7 @@ fun Mobile.askMind(key: String, vararg entries: Pair<String, Any?>) {
             return@launch
         }
         val mind = minds[key]?.takeIf { target == profile && it.turn == turn } ?: return@launch
-        minds[key] = mind.copy(said = said, fault = said.text("fault"), busy = !lists && mind.busy)
+        minds[key] = mind.copy(said = said, fault = if (asked.isEmpty() && mind.known) mind.fault else said.text("fault"), busy = !lists && mind.busy)
         if (chooses && "service" in asked) askMind(key, "models" to true)
     }
 }
@@ -134,7 +134,8 @@ fun Mobile.modelName(config: Connection, model: String): String {
 private fun Mobile.lists(row: JSONObject, config: Connection) = when (row.text("kind")) {
     "plan" -> runCatching { connections.plan(profile) }.getOrNull() != null
     "api" -> config.token.isNotEmpty()
-    "local", "custom" -> config.endpoint.startsWith("https://")
+    "local" -> config.endpoint.startsWith("https://") || config.endpoint.startsWith("http://")
+    "custom" -> config.endpoint.startsWith("https://")
     else -> ready(row, config)
 }
 

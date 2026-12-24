@@ -51,9 +51,9 @@ struct Connection: Equatable {
             return
         }
         if agent { return }
-        guard let url = URLComponents(string: endpoint), url.scheme == "https", url.host?.isEmpty == false,
+        guard let url = URLComponents(string: endpoint), url.scheme == "https" || provider == "local" && url.scheme == "http", url.host?.isEmpty == false,
               url.user == nil, url.password == nil, url.query == nil, url.fragment == nil else {
-            throw Failure("HTTPS の URL を入力してください")
+            throw Failure("サーバーの URL を確かめてください")
         }
     }
 

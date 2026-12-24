@@ -1852,6 +1852,78 @@ fn the_phone_shows_and_chooses_the_model_of_a_bot_of_the_pc(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+fn the_phone_shows_why_the_pc_cannot_reach_a_local_server(cx: &mut TestAppContext) {
+    let _one = alone();
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path().join("e6r9tb")).unwrap();
+    malakt_core::lock::enable(&mut store).unwrap();
+    let bot = store.create_ai_bot("m2c7yd", "").unwrap().id;
+    store
+        .set_setting("ai.local.url", Some("https://h4wq8n1z.example:18443"))
+        .unwrap();
+    let trusted = Arc::new(Mutex::new(false));
+    let known = trusted.clone();
+    let asked = Arc::new(Mutex::new(0));
+    let count = asked.clone();
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        cx.set_global(Reach(Arc::new(|_| vec![IpAddr::from([127, 0, 0, 1])])));
+        let config = AiConfig {
+            keys: Arc::new(MemoryKeys::default()),
+            env: Arc::new(|_| None),
+            probe: Arc::new(move |url, _| {
+                *count.lock().unwrap() += 1;
+                let open = url == "https://h4wq8n1z.example:18443/v1/models";
+                match open && *known.lock().unwrap() {
+                    true => Ok((200, json!({"data": [{"id": "q7xk2mvp"}, {"id": "h4wq8n1z"}, {"id": "y9fz3wqd"}]}).to_string())),
+                    false => Err("発行元を信頼できません。\ny9fz3wqd".into()),
+                }
+            }),
+            ..AiConfig::default()
+        };
+        malakt_mahoz::init_with(store, config, cx);
+        db::unlock(cx);
+    });
+    turn_on(cx);
+    let phone = Synced::joined(cx);
+    phone
+        .ask(cx, mind(&bot, "", json!({"service": "local"})))
+        .unwrap();
+    let list = mind(&bot, "", json!({"models": true, "again": true}));
+    let said = phone.ask(cx, list.clone()).unwrap();
+    let why = said["fault"].as_str().unwrap();
+    assert!(why.starts_with("PC「"), "{why}");
+    assert!(why.ends_with("」: 発行元を信頼できません。"), "{why}");
+    *trusted.lock().unwrap() = true;
+    let ids = |said: &Value| -> Vec<Value> {
+        let rows = said["models"].as_array().unwrap();
+        rows.iter().map(|row| row["id"].clone()).collect()
+    };
+    let said = phone.ask(cx, list.clone()).unwrap();
+    assert_eq!(said["fault"], Value::Null);
+    let all = ids(&said);
+    assert_eq!(all, ["h4wq8n1z", "q7xk2mvp", "y9fz3wqd"]);
+    for _ in 0..3 {
+        let said = phone.ask(cx, mind(&bot, "", json!({}))).unwrap();
+        assert_eq!(ids(&said), all);
+        let said = phone.ask(cx, list.clone()).unwrap();
+        assert_eq!(ids(&said), all);
+    }
+    for _ in 0..50 {
+        step(cx);
+    }
+    let before = *asked.lock().unwrap();
+    for _ in 0..50 {
+        step(cx);
+    }
+    assert_eq!(*asked.lock().unwrap(), before);
+    *trusted.lock().unwrap() = false;
+    let said = phone.ask(cx, list).unwrap();
+    assert!(said["fault"].is_string());
+    assert_eq!(ids(&said), all);
+}
+
+#[gpui_kit::test]
 fn a_phone_that_only_looks_sees_the_model_and_leaves_it(cx: &mut TestAppContext) {
     let _one = alone();
     let (_dir, bot, _) = start_with_bot(cx);

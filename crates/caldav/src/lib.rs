@@ -7,6 +7,7 @@ pub mod memory;
 pub mod notion;
 pub mod redmine;
 pub mod rest;
+mod roots;
 pub mod service;
 pub mod slack;
 #[cfg(test)]
@@ -719,13 +720,7 @@ pub fn sync<S: Server + ?Sized>(server: &mut S, input: &Input) -> Outcome {
     run.out
 }
 
+pub use roots::server_roots;
+
 #[cfg(test)]
 mod tests;
-
-fn server_roots() -> ureq::tls::RootCerts {
-    if cfg!(target_os = "android") {
-        ureq::tls::RootCerts::WebPki
-    } else {
-        ureq::tls::RootCerts::PlatformVerifier
-    }
-}

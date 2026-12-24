@@ -6323,6 +6323,7 @@ dependencies = [
  "malakt-term",
  "resvg 0.45.1",
  "roxmltree 0.20.0",
+ "rustls",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -6349,6 +6350,7 @@ dependencies = [
  "roxmltree 0.21.2",
  "serde",
  "serde_json",
+ "tempfile",
  "ureq",
 ]
 

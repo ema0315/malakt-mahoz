@@ -1272,7 +1272,9 @@ struct ModelPick: View {
                     PickRow(tag: "model:\(id)", label: row.text("name"), on: id == on, hint: row.text("name") == id ? "" : id) { pick(id) }
                 }
             }
-            if rows.isEmpty { Quiet(word.isEmpty ? "モデルはありません" : "見つかりません", size: Size.SM).padding(s(2)) }
+            if rows.isEmpty && !word.isEmpty { Quiet("見つかりません", size: Size.SM).padding(s(2)) }
+            else if rows.isEmpty && list?.busy == true { Quiet("読み込み中", size: Size.SM).padding(s(2)) }
+            else if rows.isEmpty && (list?.fault ?? "").isEmpty { Quiet("モデルはありません", size: Size.SM).padding(s(2)) }
         }
         .onAppear { m.listModels(config) }
     }

@@ -11,7 +11,8 @@ use crate::ai::{self, Session};
 use crate::ai_pick::{self, Entry, Kind};
 
 const LOOK: Duration = Duration::from_millis(100);
-const LONGEST: usize = 150;
+const LONGEST: usize = 300;
+const LATE: &str = "モデルの一覧が時間内に届きませんでした。";
 const ADD: &str = "add";
 const UNKNOWN: &str = "このサービスは PC にありません";
 
@@ -162,11 +163,13 @@ impl Remote {
             cx.update(|cx| {
                 let session = seat.session.read(cx);
                 let mut said = told(session);
-                said["busy"] = json!(session.models_loading());
+                let late = session.models_loading();
+                said["busy"] = json!(late);
                 said["fault"] = json!(session
                     .models_fault()
                     .or(session.error.clone())
-                    .map(|why| why.to_string()));
+                    .or(late.then(|| LATE.into()))
+                    .map(|why| malakt_ai::brief(&why).to_owned()));
                 seat.leave(cx);
                 line.answer(&ask, Ok(said));
             });

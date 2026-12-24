@@ -43,7 +43,8 @@ fn submit(url: &str, fields: &[(&str, String)]) -> Result<(u16, Value), String> 
     if !url.starts_with("https://auth.openai.com/") {
         return Err("認証先を確認できません".into());
     }
-    let mut response = ureq::post(url)
+    let mut response = crate::web()
+        .post(url)
         .config()
         .max_redirects(0)
         .http_status_as_error(false)
@@ -66,7 +67,8 @@ fn discovery(url: &str, _: &[(&'static str, String)]) -> Result<String, String> 
     if url != DISCOVERY_URL {
         return Err("接続先を確認できません".into());
     }
-    ureq::get(url)
+    crate::web()
+        .get(url)
         .config()
         .max_redirects(0)
         .timeout_global(Some(Duration::from_secs(15)))

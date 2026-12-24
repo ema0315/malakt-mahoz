@@ -316,3 +316,14 @@ pub fn ai_services() -> Value {
 pub fn settings_catalog() -> Value {
     serde_json::from_str(include_str!("native/settings.json")).expect("設定の一覧")
 }
+
+pub(crate) fn web() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .root_certs(malakt_caldav::server_roots())
+                .build(),
+        )
+        .build()
+        .into()
+}

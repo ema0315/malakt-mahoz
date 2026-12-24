@@ -30,12 +30,13 @@ mod job;
 #[cfg(feature = "desktop")]
 pub mod keys;
 pub mod link;
-#[cfg(feature = "desktop")]
 pub mod local;
 #[cfg(feature = "desktop")]
 pub mod page;
 pub mod picture;
 pub mod provider;
+#[cfg(feature = "reach")]
+pub mod reach;
 pub mod reply;
 #[cfg(feature = "desktop")]
 pub mod shell;

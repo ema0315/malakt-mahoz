@@ -4206,8 +4206,25 @@ impl Session {
             self.auto_run,
         );
         let listed = (self.listed.clone(), self.listed_fresh, self.catalog_fresh);
+        let apart = |g: &Session| {
+            g.provider != self.provider
+                && want
+                    .as_ref()
+                    .is_some_and(|w| w.provider == g.provider.as_str())
+        };
+        let apart = apart(session.read(cx));
         session.update(cx, |g, _| {
             let before = g.provider;
+            let own = apart.then(|| {
+                (
+                    g.provider,
+                    g.effort,
+                    g.model().to_owned(),
+                    g.key.clone(),
+                    g.catalog.clone(),
+                    g.local_server.clone(),
+                )
+            });
             (
                 g.provider,
                 g.models,
@@ -4222,7 +4239,11 @@ impl Session {
                 g.local_lacks,
                 g.auto_run,
             ) = copy;
-            if before != g.provider || !listed.0.is_empty() {
+            if let Some((provider, effort, model, key, catalog, server)) = own {
+                g.models.insert(provider, model);
+                (g.provider, g.effort, g.key) = (provider, effort, key);
+                (g.catalog, g.local_server) = (catalog, server);
+            } else if before != g.provider || !listed.0.is_empty() {
                 (g.listed, g.listed_fresh, g.catalog_fresh) = listed;
             }
         });
@@ -4266,7 +4287,9 @@ impl Session {
                         || g.coordinators != self.coordinators
                         || g.browser_links != self.browser_links
                         || g.slack_browser != self.slack_browser
-                        || g.local_server != self.local_server
+                        || (g.provider == self.provider
+                            && self.local_server.is_some()
+                            && g.local_server != self.local_server)
                         || g.auto_run != self.auto_run)
             })
             .collect();
@@ -8805,6 +8828,9 @@ impl Session {
     }
 
     pub fn models_fault(&self) -> Option<SharedString> {
+        if self.provider == Provider::Local {
+            return self.local_error.clone().filter(|_| !self.local_searching);
+        }
         self.agents_news.fault(&self.agent_target()?)
     }
 
@@ -8859,7 +8885,7 @@ impl Session {
         if self.provider.is_agent() {
             return self.take_agent_models(cx);
         }
-        if self.provider == Provider::Local || !self.listed.is_empty() {
+        if !self.listed.is_empty() {
             return;
         }
         let Some(saved) = self.listed_cache.get(&listed_key(self.provider)) else {
@@ -8867,10 +8893,11 @@ impl Session {
         };
         self.listed = saved.models.iter().map(|m| m.clone().into()).collect();
         if !saved.catalog.is_empty()
-            && !self
-                .catalog
-                .as_ref()
-                .is_some_and(|(p, _)| *p == self.provider)
+            && (self.provider == Provider::Local
+                || !self
+                    .catalog
+                    .as_ref()
+                    .is_some_and(|(p, _)| *p == self.provider))
         {
             self.catalog = Some((self.provider, Arc::new(saved.catalog.clone())));
         }
@@ -8905,9 +8932,6 @@ impl Session {
         catalog: Option<&[CatalogModel]>,
         cx: &mut Context<Self>,
     ) {
-        if provider == Provider::Local {
-            return;
-        }
         self.reread_listed(cx);
         let key = listed_key(provider);
         let mut saved = self.listed_cache.get(&key).cloned().unwrap_or_default();
@@ -9335,18 +9359,8 @@ impl Session {
                         this.use_local(server, catalog, cx);
                     }
                     Err(e) => {
-                        this.local_error = Some(e.into());
+                        this.local_error = Some(malakt_ai::brief(&e).to_owned().into());
                         this.local_server = None;
-                        if this.provider == Provider::Local {
-                            this.listed.clear();
-                        }
-                        if this
-                            .catalog
-                            .as_ref()
-                            .is_some_and(|(p, _)| *p == Provider::Local)
-                        {
-                            this.catalog = None;
-                        }
                     }
                 }
                 cx.notify();
@@ -9364,6 +9378,8 @@ impl Session {
         if self.provider == Provider::Local {
             self.listed = catalog.iter().map(|m| m.id.clone().into()).collect();
         }
+        let ids = catalog.iter().map(|m| m.id.clone()).collect();
+        self.save_listed(Provider::Local, Some(ids), Some(&catalog), cx);
         let first = catalog.first().map(|m| m.id.clone());
         self.local_server = Some(server);
         self.catalog = Some((Provider::Local, Arc::new(catalog)));
@@ -9397,6 +9413,11 @@ impl Session {
         }
         self.local_url = url;
         self.local_server = None;
+        self.save_listed(Provider::Local, Some(Vec::new()), Some(&[]), cx);
+        if self.provider == Provider::Local {
+            self.listed.clear();
+            self.catalog = None;
+        }
         self.search_local(cx);
     }
 
@@ -14275,21 +14296,19 @@ fn find_local(config: &AiConfig, url: &str) -> LocalFound {
         Err(e) => return (Vec::new(), Err(e)),
     };
     let probe: local::Probe = &*config.probe;
-    let found = local::detect(probe, &key);
     let url = local::normalize(url);
-    let server = if url.is_empty() {
-        found.first().cloned().ok_or_else(|| {
+    let (found, chosen) = std::thread::scope(|scope| {
+        let chosen = (!url.is_empty()).then(|| scope.spawn(|| local::identify(probe, &url, &key)));
+        let found = local::detect(probe, &key);
+        let chosen = chosen.map(|asked| asked.join());
+        (found, chosen)
+    });
+    let server = match chosen {
+        Some(Ok(server)) => server,
+        Some(Err(_)) => Err(format!("{url} に問い合わせできませんでした")),
+        None => found.first().cloned().ok_or_else(|| {
             "手元に AI のサーバーが見つかりません。Ollama や LM Studio などを起動するか、サーバーの URL を入れてください".to_owned()
-        })
-    } else {
-        found
-            .iter()
-            .find(|s| s.base == url)
-            .cloned()
-            .or_else(|| local::identify(probe, &url, &key))
-            .ok_or_else(|| {
-                format!("{url} に AI のサーバーが見つかりません。サーバーが動いているか、URL を確認してください")
-            })
+        }),
     };
     let result = server.and_then(|server| {
         let post = config.post.clone();
