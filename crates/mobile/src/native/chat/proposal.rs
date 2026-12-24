@@ -40,7 +40,7 @@ fn destructive(name: &str) -> bool {
     name.starts_with("delete_")
         || matches!(
             name,
-            "revoke_tickets" | "restore_default_ai_rules" | "forget_for_bot"
+            "revoke_tickets" | "restore_default_ai_skills" | "forget_for_bot"
         )
 }
 
@@ -87,8 +87,8 @@ fn snapshot(s: &Store, name: &str, args: &Value) -> Result<(String, Value)> {
             let b = s.ai_bot(args["bot_id"].as_str().unwrap_or(id))?;
             (b.name.clone(), json!(b))
         }
-        "update_ai_rule" | "delete_ai_rule" => {
-            let r = s.ai_rule(id)?;
+        "update_ai_skill" | "delete_ai_skill" => {
+            let r = s.ai_skill(id)?;
             (r.name.clone(), json!(r))
         }
         "update_schedule" | "delete_schedule" => {

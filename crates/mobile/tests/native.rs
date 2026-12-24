@@ -406,7 +406,7 @@ fn scheduled_templates_and_bot_rules_round_trip_in_their_workspace() {
     assert!(r.enabled);
     assert_eq!(r.bot_id, bot);
     assert_eq!(r.prompt, "br35kj");
-    let policy = pc.ai_rule(&rule).unwrap();
+    let policy = pc.ai_skill(&rule).unwrap();
     assert!(policy.enabled);
     assert_eq!(policy.apply.as_str(), "chat");
     assert_eq!(policy.workspace_id, Some(ws));
@@ -1786,7 +1786,7 @@ fn what_was_being_written_in_an_earlier_version_goes_on() {
         json!({"name":"","body":""}),
         json!({"name":"z4k8rm","body":"名前はまだ無い。"}),
     );
-    assert_eq!(store.ai_rule(&rule).unwrap().body, "名前はまだ無い。");
+    assert_eq!(store.ai_skill(&rule).unwrap().body, "名前はまだ無い。");
     let routine = resume(
         "routine",
         None,

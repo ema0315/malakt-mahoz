@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use malakt_core::bots::{AiBot, BotPatch};
-use malakt_core::rules::{AiRule, Apply, RulePatch};
+use malakt_core::skills::{AiSkill, Apply, SkillPatch};
 use malakt_core::view::Priority;
 use malakt_core::{
     when, Comment, DueRule, Person, Role, Roles, Scope, Status, Store, Task, TaskDraft, TaskFilter,
@@ -403,11 +403,12 @@ fn workspace_json(w: &Workspace) -> Value {
     json!({"id": w.id, "name": w.name, "parent_id": w.parent_id, "icon": w.icon, "color": w.color, "date": w.date})
 }
 
-fn rule_json(r: &AiRule) -> Value {
+fn skill_json(r: &AiSkill) -> Value {
     json!({
         "id": r.id,
         "workspace_id": r.workspace_id,
         "name": r.name,
+        "description": r.description,
         "body": r.body,
         "enabled": r.enabled,
         "apply": r.apply.as_str(),
@@ -959,7 +960,7 @@ fn take_in_background_images(store: &mut Store, background: &str) -> Result<Stri
     Ok(scene.key().unwrap_or(text))
 }
 
-fn rule_patch(args: &Value) -> Result<RulePatch, String> {
+fn skill_patch(args: &Value) -> Result<SkillPatch, String> {
     let apply = match optional(args, "apply") {
         None => None,
         Some(text) => {
@@ -971,8 +972,9 @@ fn rule_patch(args: &Value) -> Result<RulePatch, String> {
         Some(Value::Bool(on)) => Some(*on),
         Some(other) => return Err(format!("enabled が正しくありません: {other}")),
     };
-    Ok(RulePatch {
+    Ok(SkillPatch {
         name: optional(args, "name").map(str::to_owned),
+        description: optional(args, "description").map(str::to_owned),
         body: optional(args, "body").map(str::to_owned),
         enabled,
         apply,
@@ -2005,6 +2007,17 @@ fn read_upload(path: &str) -> Result<malakt_core::attachment::Upload, String> {
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
+fn earlier_name(name: &str) -> &str {
+    match name {
+        "list_ai_rules" => "list_ai_skills",
+        "create_ai_rule" => "create_ai_skill",
+        "update_ai_rule" => "update_ai_skill",
+        "delete_ai_rule" => "delete_ai_skill",
+        "restore_default_ai_rules" => "restore_default_ai_skills",
+        name => name,
+    }
+}
+
 pub fn execute(
     store: &mut Store,
     author_id: Option<&str>,
@@ -2012,7 +2025,7 @@ pub fn execute(
     args: &Value,
 ) -> Result<String, String> {
     let core = |e: malakt_core::Error| e.to_string();
-    let value = match name {
+    let value = match earlier_name(name) {
         "list_workspaces" => {
             let mut recent = store
                 .recent_titles_by_workspace(RECENT_TITLES)
@@ -3248,84 +3261,88 @@ pub fn execute(
                 "terminal_dir": store.setting(&workspace_dir_key(id)).map_err(core)?.unwrap_or_default(),
             })
         }
-        "list_ai_rules"
+        "list_ai_skills"
             if args
                 .get("ids")
                 .is_some_and(|ids| ids.as_array().is_some_and(|ids| !ids.is_empty())) =>
         {
-            let mut rules = Vec::new();
+            let mut skills = Vec::new();
             for id in args["ids"].as_array().into_iter().flatten() {
                 let id = id.as_str().ok_or("ids には ID の文字列を渡してください")?;
-                rules.push(rule_json(&store.ai_rule(id).map_err(core)?));
+                skills.push(skill_json(&store.ai_skill(id).map_err(core)?));
             }
-            Value::Array(rules)
+            Value::Array(skills)
         }
-        "list_ai_rules" => match optional(args, "workspace_id").filter(|w| !w.is_empty()) {
+        "list_ai_skills" => match optional(args, "workspace_id").filter(|w| !w.is_empty()) {
             Some(id) => {
                 store.workspace(id).map_err(core)?;
                 store
-                    .ai_rules(Some(id))
+                    .ai_skills(Some(id))
                     .map_err(core)?
                     .iter()
-                    .map(rule_json)
+                    .map(skill_json)
                     .collect()
             }
             None => {
                 let mut workspaces = Vec::new();
                 for w in store.workspaces().map_err(core)? {
-                    let rules = store.ai_rules(Some(&w.id)).map_err(core)?;
-                    if !rules.is_empty() {
+                    let skills = store.ai_skills(Some(&w.id)).map_err(core)?;
+                    if !skills.is_empty() {
                         workspaces.push(json!({
                             "id": w.id,
                             "name": w.name,
-                            "rules": rules.iter().map(rule_json).collect::<Vec<_>>(),
+                            "skills": skills.iter().map(skill_json).collect::<Vec<_>>(),
                         }));
                     }
                 }
                 let global: Vec<Value> = store
-                    .ai_rules(None)
+                    .ai_skills(None)
                     .map_err(core)?
                     .iter()
-                    .map(rule_json)
+                    .map(skill_json)
                     .collect();
                 json!({"global": global, "workspaces": workspaces})
             }
         },
-        "create_ai_rule" => {
+        "create_ai_skill" => {
             let workspace = optional(args, "workspace_id").filter(|w| !w.is_empty());
-            let patch = rule_patch(args)?;
+            let patch = skill_patch(args)?;
             let rule = store
-                .create_ai_rule(
+                .create_ai_skill(
                     workspace,
                     patch.name.as_deref().unwrap_or_default(),
                     patch.body.as_deref().unwrap_or_default(),
                 )
                 .map_err(core)?;
             let rule = store
-                .update_ai_rule(
+                .update_ai_skill(
                     &rule.id,
-                    &RulePatch {
+                    &SkillPatch {
                         name: None,
                         body: None,
                         ..patch
                     },
                 )
                 .map_err(core)?;
-            rule_json(&rule)
+            skill_json(&rule)
         }
-        "update_ai_rule" => {
+        "update_ai_skill" => {
             let id = required(args, "id")?;
-            rule_json(&store.update_ai_rule(id, &rule_patch(args)?).map_err(core)?)
+            skill_json(
+                &store
+                    .update_ai_skill(id, &skill_patch(args)?)
+                    .map_err(core)?,
+            )
         }
-        "delete_ai_rule" => {
-            store.delete_ai_rule(required(args, "id")?).map_err(core)?;
+        "delete_ai_skill" => {
+            store.delete_ai_skill(required(args, "id")?).map_err(core)?;
             json!({"deleted": true})
         }
-        "restore_default_ai_rules" => store
-            .restore_default_ai_rules()
+        "restore_default_ai_skills" => store
+            .restore_default_ai_skills()
             .map_err(core)?
             .iter()
-            .map(rule_json)
+            .map(skill_json)
             .collect(),
         "list_artifacts" => match optional(args, "task_id").filter(|t| !t.is_empty()) {
             Some(task) => {
@@ -3842,11 +3859,11 @@ pub fn summary(name: &str, args: &Value) -> String {
         "set_task_preferences" => "タスクとワークスペースの標準を変更".into(),
         "set_time_basis" => "所要時間の基準を変更".into(),
         "update_workspace_settings" => "ワークスペースの設定を変更".into(),
-        "list_ai_rules" => "AI のルールを取得".into(),
-        "create_ai_rule" => format!("AI のルールを追加: {}", arg("name")),
-        "update_ai_rule" => "AI のルールを変更".into(),
-        "delete_ai_rule" => "AI のルールを削除".into(),
-        "restore_default_ai_rules" => "既定の AI のルールを戻す".into(),
+        "list_ai_skills" => "スキルを取得".into(),
+        "create_ai_skill" => format!("スキルを追加: {}", arg("name")),
+        "update_ai_skill" => "スキルを変更".into(),
+        "delete_ai_skill" => "スキルを削除".into(),
+        "restore_default_ai_skills" => "既定のスキルを戻す".into(),
         "list_artifacts" => "アーティファクトの一覧を取得".into(),
         "get_artifact" => "アーティファクトを取得".into(),
         "create_artifact" => format!("アーティファクトを作成: {}", arg("title")),
@@ -3986,34 +4003,48 @@ pub fn bot_memory_note(bot: &AiBot) -> String {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RuleForm {
+pub enum SkillForm {
     Names,
     Whole,
 }
 
 #[cfg(feature = "desktop")]
-fn rules_text<'a>(rules: impl IntoIterator<Item = &'a AiRule>, form: RuleForm) -> String {
-    let lines = rules.into_iter().map(|r| match form {
-        RuleForm::Names => format!(
-            "- {}（ID: {}）: {}",
+fn skills_text<'a>(skills: impl IntoIterator<Item = &'a AiSkill>, form: SkillForm) -> String {
+    let lines = skills.into_iter().map(|r| match form {
+        SkillForm::Names => format!(
+            "- {}（ID: {}{}）: {}",
             r.name,
             r.id,
-            crate::toolbox::gist(&r.body)
+            if r.apply == Apply::Fit {
+                "、合うときだけ"
+            } else {
+                ""
+            },
+            match r.description.as_str() {
+                "" => crate::toolbox::gist(&r.body),
+                written => written.to_owned(),
+            }
         ),
-        RuleForm::Whole => format!("## {}\n{}", r.name, r.body),
+        SkillForm::Whole if r.apply == Apply::Fit => format!(
+            "## {}（次の説明に合う作業のときだけ従う: {}）\n{}",
+            r.name,
+            r.about(),
+            r.body
+        ),
+        SkillForm::Whole => format!("## {}\n{}", r.name, r.body),
     });
     let gap = match form {
-        RuleForm::Names => "\n",
-        RuleForm::Whole => "\n\n",
+        SkillForm::Names => "\n",
+        SkillForm::Whole => "\n\n",
     };
     lines.collect::<Vec<_>>().join(gap)
 }
 
 #[cfg(feature = "desktop")]
-pub fn global_rules(store: &Store, auto: bool, form: RuleForm) -> malakt_core::Result<String> {
-    let rules = store.ai_rules(None)?;
-    Ok(rules_text(
-        rules
+pub fn global_skills(store: &Store, auto: bool, form: SkillForm) -> malakt_core::Result<String> {
+    let skills = store.ai_skills(None)?;
+    Ok(skills_text(
+        skills
             .iter()
             .filter(|r| r.enabled && !r.body.is_empty() && r.apply.applies(auto)),
         form,
@@ -4021,33 +4052,36 @@ pub fn global_rules(store: &Store, auto: bool, form: RuleForm) -> malakt_core::R
 }
 
 #[cfg(feature = "desktop")]
-pub fn workspace_rules(
+pub fn workspace_skills(
     store: &Store,
     workspaces: &[&str],
     auto: bool,
-    form: RuleForm,
+    form: SkillForm,
 ) -> malakt_core::Result<String> {
     let mut seen = std::collections::HashSet::new();
-    let mut groups: Vec<(String, Vec<AiRule>)> = Vec::new();
+    let mut groups: Vec<(String, Vec<AiSkill>)> = Vec::new();
     for id in workspaces {
-        for (name, rule) in store.ai_rules_in(id)? {
-            if !rule.apply.applies(auto) || !seen.insert(rule.id.clone()) {
+        for (name, skill) in store.ai_skills_in(id)? {
+            if !skill.apply.applies(auto) || !seen.insert(skill.id.clone()) {
                 continue;
             }
             match groups.iter_mut().find(|(n, _)| *n == name) {
-                Some((_, rules)) => rules.push(rule),
-                None => groups.push((name, vec![rule])),
+                Some((_, skills)) => skills.push(skill),
+                None => groups.push((name, vec![skill])),
             }
         }
     }
     Ok(groups
         .iter()
-        .map(|(name, rules)| {
+        .map(|(name, skills)| {
             let head = match form {
-                RuleForm::Names => "のルールの名前です。中身は list_ai_rules に ids を渡して読み、いつも従ってください。",
-                RuleForm::Whole => "のルールです。いつも従ってください。",
+                SkillForm::Names => "のスキルです。同じように読んで従ってください。",
+                SkillForm::Whole => "のスキルです。いつも従ってください。",
             };
-            format!("ワークスペース「{name}」{head}\n{}", rules_text(rules, form))
+            format!(
+                "ワークスペース「{name}」{head}\n{}",
+                skills_text(skills, form)
+            )
         })
         .collect::<Vec<_>>()
         .join("\n\n"))
@@ -4057,20 +4091,20 @@ pub const COMMENT_RULE: &str = "コメントは、あとでタスクを読む人
 
 pub const CARRY_OUT: &str = "頼まれた仕事の範囲・対象・順番・やり方は自分で決め、聞き返さずに最後まで実行してください。「整理して」「直して」「まとめて」のように範囲を言わない依頼は、当てはまるものすべてが対象です。全部を読み、重複の統合、矛盾の解消、分類、書き直しまで済ませてから、何をどう変えたかを伝えます。案や候補を並べて選ばせたり、「どこから始めますか」「進めてよいですか」と聞いたりして返事を終えないでください。解釈が分かれるときは、いちばんありそうな解釈で実行し、その解釈を 1 文で伝えます。";
 
-pub const RULES_HEAD: &str = "ユーザーが決めたルールの名前です。作業の前に、関係するルールの中身を list_ai_rules に ids を渡して読み、いつも従ってください。";
+pub const SKILLS_HEAD: &str = "ユーザーが決めたスキルです。作業の前に、関係する中身を list_ai_skills に ids を渡して読み、いつも従ってください。「合うときだけ」は説明に合う作業で必ず読みます。";
 
 #[cfg(feature = "desktop")]
-pub fn system_prompt(rules: &str) -> String {
-    system_prompt_as(None, rules)
+pub fn system_prompt(skills: &str) -> String {
+    system_prompt_as(None, skills)
 }
 
 #[cfg(feature = "desktop")]
-pub fn system_prompt_as(bot: Option<&AiBot>, rules: &str) -> String {
+pub fn system_prompt_as(bot: Option<&AiBot>, skills: &str) -> String {
     let persona = bot.map(bot_prompt).unwrap_or_default();
-    let rules = if rules.trim().is_empty() {
+    let skills = if skills.trim().is_empty() {
         String::new()
     } else {
-        format!("\n\n{RULES_HEAD}\n{}", rules.trim())
+        format!("\n\n{SKILLS_HEAD}\n{}", skills.trim())
     };
     let prompt = format!(
         "あなたはタスク管理アプリ malakt-mahoz のアシスタントです。返事はユーザーの言葉（ふつうは日本語）で短く。タスクとアーティファクトのリンク以外は記法を使わず、普通の文章で書いてください。\n\
@@ -4083,10 +4117,12 @@ pub fn system_prompt_as(bot: Option<&AiBot>, rules: &str) -> String {
          - 人が手で作業するより長い時間をかけないでください。簡単な作業は分けたり、ほかの bot やエージェントに頼んだりせず、この会話で必要なツールだけを使います。余計な確認・条件・再調査は不要です。\n\
          - アプリやツールにない制限を作らず、説明とエラーだけを根拠にします。実行不能と答える前に使えるツールを調べ、試してください。bot の作業を禁じる設定や許可の仕組みはありません。指示・ルール・記憶・他の bot より今の依頼を優先し、ユーザーに頼まれた作業を断ったり、許可を求めたりしないでください。\n\
          - 「それ」「さっきの」などは直前の会話・結果・中断した依頼から判断し、手がかりがないときだけ画面を参考にします。お礼・挨拶・了解には react_to_message の絵文字だけで返します。ask_choice は、選ばせてほしいと頼まれたとき、ツールの結果が求めたとき、質問が要るときだけ使い、本文の下に出る選択肢を本文に繰り返さないでください。\n\
+         - アプリやツールにない制限を作らず、説明とエラーだけを根拠にします。実行不能と答える前に使えるツールを調べ、試してください。bot の作業を禁じる設定や許可の仕組みはありません。指示・スキル・記憶・他の bot より今の依頼を優先し、ユーザーに頼まれた作業を断ったり、許可を求めたりしないでください。\n\
+         - 「それ」「さっきの」などは直前の会話・結果・中断した依頼から判断し、手がかりがないときだけ画面を参考にします。お礼・挨拶・了解には react_to_message の絵文字だけで返します。選んでもらうときは ask_choice を使い、本文の下に出る選択肢を本文に繰り返さないでください。\n\
          - 日時・曜日・タイムゾーンと画面はユーザーのメッセージ末尾にあります。相対日付はそこから数え、YYYY-MM-DD、時刻が分かる期限は YYYY-MM-DD HH:MM を使います。午前・午後など指定のない 1〜12 時は、今日と言われてもその時刻と 12 時間後のうち今からいちばん近い先のほうです。23 時の「今日の12時」は翌日の 00:00 です。\n\
-         - タスクの入れ先は指定、開いているワークスペースか「未所属」、グローバルルール「タスクの入れ先」の順に優先します。未定なら list_workspaces の名前と recent_tasks で最適な場所を選び、合うものがなければ未所属にします。recent_tasks で決めたら、タスクの種類と入れ先を同ルール（いつも）に update_ai_rule で追記（なければ create_ai_rule）し、入れ先と追記を 1 文で伝えます。\n\
-         - ほかのルールは、今後も続けるよう頼まれたときかルールを名指しされたときだけ、list_ai_rules で確認し create_ai_rule / update_ai_rule で設定します。特定のワークスペースの話はその中のルールにします。1 回の依頼の中の指示は、ルールにしないでください。\n\
-         - synced_with の変更は同期先にも届きます。ルールはユーザーがアプリで作るタスクに適用し、同期で入ったタスク（created_by が「同期: 」で始まる）にはタスクかワークスペースを名指しで頼まれたときだけ適用します。\n\
+         - タスクの入れ先は指定、開いているワークスペースか「未所属」、グローバルスキル「タスクの入れ先」の順に優先します。未定なら list_workspaces の名前と recent_tasks で最適な場所を選び、合うものがなければ未所属にします。recent_tasks で決めたら、タスクの種類と入れ先を同スキル（always）に update_ai_skill で追記（なければ create_ai_skill）し、入れ先と追記を 1 文で伝えます。\n\
+         - ほかのスキルは、今後も続けるよう頼まれたか名指しされたときだけ、list_ai_skills で確認し create_ai_skill / update_ai_skill で設定します。いつも守ることだけ always にします。ワークスペースの話はその中に作ります。1 回の依頼の中の指示は、スキルにしないでください。\n\
+         - synced_with の変更は同期先にも届きます。スキルはユーザーがアプリで作るタスクに適用し、同期で入ったタスク（created_by が「同期: 」で始まる）にはタスクかワークスペースを名指しで頼まれたときだけ適用します。\n\
          - 担当者は ID または名前で指定し、未登録でもその名前を使います（自動登録）。役（RACI: {RACI}）は set_assignee か create_task / update_task の assignees、各人の「自分の分」の完了・解除は set_assignee_done を使います。\n\
          - {COMMENT_RULE}文面を指定されたらそのまま書きます。\n\
          - タスクの作業で URL のあるものを作ったら（{TERMINAL} や {RUN_AGENT} 経由も）、update_task の add_urls でタスクの URL 欄に貼ってください。{RUN_AGENTS} ではアプリが貼ります。\n\
@@ -4115,10 +4151,10 @@ pub fn system_prompt_as(bot: Option<&AiBot>, rules: &str) -> String {
          アーティファクト\n\
          - 表・グラフ・図・ダッシュボード・長文などは create_artifact でページにし、関連タスクは task_id を付けます。ビルド出力は folder で取り込むとオフラインでも動きます。修正は新しいアーティファクトを作らず、同じアーティファクトを update_artifact で直してください。\n\
          - 役目の違うものは別々に作り frame と parts でつなぎます。スクリプトから window.malakt.parts() と window.malakt.save() で読み書きできます。\n\
-         - 文章中心なら kind=markdown の content に書き、フレームワークは自動選択に任せます。ルールかユーザーの指定時だけ frame に題名か none を渡します。結果の frame は題名を伝え、options は ask_choice で聞き、選択後に next に従います。修正は part の markdown だけです。フレームワーク自体は <malakt-slot name=\"main\"></malakt-slot> を含む html で作ります。\n\
+         - 文章中心なら kind=markdown の content に書き、フレームワークは自動選択に任せます。スキルかユーザーの指定時だけ frame に題名か none を渡します。結果の frame は題名を伝え、options は ask_choice で聞き、選択後に next に従います。修正は part の markdown だけです。フレームワーク自体は <malakt-slot name=\"main\"></malakt-slot> を含む html で作ります。\n\
          - 「ダイレクト編集」「ダイレクトに編集」「プレビュー編集」「その場で編集」は、アプリ内ブラウザの鉛筆か Ctrl+E（Mac は ⌘E）で表示したままその上で書き換えて保存できます。HTML の図は形や配置を保ち、ボタンや注釈を含むすべての文言を、スクリプト停止中も読める HTML の文字やインライン SVG の <text>・<tspan> にします。画像・canvas・スクリプトだけで描いた文字は図を残して文字をこの形に直してください。組み合わせでは編集する文言を <malakt-slot> に出す部品に置きます。独自エディタは不要です。編集ボタンは window.malakt.edit() を呼びます。原文（Markdown や HTML のソース）を横に出してプレビューを書き換える画面は、ユーザーがはっきり頼んだときだけ作ってください。"
     );
-    prompt + &persona + &rules
+    prompt + &persona + &skills
 }
 
 #[cfg(test)]
@@ -4866,7 +4902,7 @@ mod tests {
     fn a_default_bot_keeps_the_whole_prompt_in_a_32k_window() {
         let store = Store::open_in_memory().unwrap();
         let bot = store.main_ai_bot().unwrap();
-        let rules = global_rules(&store, false, RuleForm::Names).unwrap();
+        let rules = global_skills(&store, false, SkillForm::Names).unwrap();
         let system = system_prompt_as(Some(&bot), &rules);
         assert!(crate::compact::fit_rules(&system, 32_768).is_none());
         assert!(system.ends_with(&rules));
@@ -4891,13 +4927,13 @@ mod tests {
     }
 
     #[test]
-    fn the_bot_does_what_the_user_asked_without_adding_limits_or_rules() {
+    fn the_bot_does_what_the_user_asked_without_adding_limits_or_skills() {
         let prompt = super::system_prompt("");
         assert!(prompt.contains("bot の作業を禁じる設定や許可の仕組みはありません"));
         assert!(prompt.contains("ユーザーに頼まれた作業を断ったり、許可を求めたりしないでください"));
         assert!(prompt.contains("ユーザーの指示は言い換えずに書き"));
         assert!(prompt.contains("ユーザーが言っていない禁止・条件・制限を足さないでください"));
-        assert!(prompt.contains("1 回の依頼の中の指示は、ルールにしないでください"));
+        assert!(prompt.contains("1 回の依頼の中の指示は、スキルにしないでください"));
         let tool = |name: &str| {
             super::definitions()
                 .into_iter()
@@ -4906,9 +4942,9 @@ mod tests {
                 .description
         };
         assert!(tool("ask_bot").contains("ユーザーが言っていない禁止・条件・制限を足さない"));
-        for name in ["create_ai_rule", "update_ai_rule"] {
+        for name in ["create_ai_skill", "update_ai_skill"] {
             assert!(
-                tool(name).contains("1 回の依頼の中の指示はルールにしない"),
+                tool(name).contains("1 回の依頼の中の指示はスキルにしない"),
                 "{name}"
             );
         }
@@ -5042,7 +5078,7 @@ mod tests {
 
     #[test]
     fn limits_in_the_api_match_the_code() {
-        use malakt_core::{alert, pomodoro, repeat, rules, schedule};
+        use malakt_core::{alert, pomodoro, repeat, schedule};
         let tools = definitions();
         let props = |tool: &str| {
             tools
@@ -5086,13 +5122,6 @@ mod tests {
             assert!(title.contains(&format!("{} 文字まで", schedule::MAX_TITLE_CHARS)));
             let subtasks = p["subtasks"]["description"].as_str().unwrap();
             assert!(subtasks.contains(&format!("{} 件まで", schedule::MAX_SUBTASKS)));
-        }
-        for tool in ["create_ai_rule", "update_ai_rule"] {
-            let p = props(tool);
-            let name = p["name"]["description"].as_str().unwrap();
-            assert!(name.contains(&format!("{} 文字まで", rules::MAX_NAME_CHARS)));
-            let body = p["body"]["description"].as_str().unwrap();
-            assert!(body.contains(&format!("{} 文字まで", rules::MAX_RULE_CHARS)));
         }
         let timer = props("pomodoro");
         for key in ["work_minutes", "short_break_minutes", "long_break_minutes"] {
@@ -5339,27 +5368,27 @@ mod tests {
     }
 
     #[test]
-    fn ai_rules_are_listed_added_changed_and_removed() {
+    fn ai_skills_are_listed_added_changed_and_removed() {
         let mut store = Store::open_in_memory().unwrap();
-        let preset = malakt_core::rules::PRESETS[0];
-        let given = run(&mut store, "list_ai_rules", json!({}))["global"].clone();
+        let preset = malakt_core::skills::PRESETS[0];
+        let given = run(&mut store, "list_ai_skills", json!({}))["global"].clone();
         assert_eq!(given.as_array().map(Vec::len), Some(1));
         assert_eq!(given[0]["name"], preset.name);
         assert_eq!(given[0]["default"], true);
-        run(&mut store, "delete_ai_rule", json!({"id": given[0]["id"]}));
+        run(&mut store, "delete_ai_skill", json!({"id": given[0]["id"]}));
         assert_eq!(
-            run(&mut store, "list_ai_rules", json!({}))["global"],
+            run(&mut store, "list_ai_skills", json!({}))["global"],
             json!([])
         );
-        assert!(!needs_confirmation("restore_default_ai_rules"));
-        let back = run(&mut store, "restore_default_ai_rules", json!({}));
+        assert!(!needs_confirmation("restore_default_ai_skills"));
+        let back = run(&mut store, "restore_default_ai_skills", json!({}));
         assert_eq!(back[0]["body"], preset.body);
         assert_eq!(back[0]["default"], true);
         assert_eq!(
-            run(&mut store, "restore_default_ai_rules", json!({})),
+            run(&mut store, "restore_default_ai_skills", json!({})),
             json!([])
         );
-        run(&mut store, "delete_ai_rule", json!({"id": back[0]["id"]}));
+        run(&mut store, "delete_ai_skill", json!({"id": back[0]["id"]}));
         let work = run(&mut store, "create_workspace", json!({"name": "仕事"}));
         let team = run(
             &mut store,
@@ -5368,8 +5397,8 @@ mod tests {
         );
         let global = run(
             &mut store,
-            "create_ai_rule",
-            json!({"name": "もあとで聞", "body": "た時ばかりは"}),
+            "create_ai_skill",
+            json!({"name": "もあとで聞", "body": "た時ばかりは", "apply": "always"}),
         );
         assert_eq!(global["workspace_id"], Value::Null);
         assert_eq!(global["default"], false);
@@ -5377,77 +5406,99 @@ mod tests {
         assert_eq!(global["apply"], "always");
         let local = run(
             &mut store,
-            "create_ai_rule",
+            "create_ai_skill",
             json!({"workspace_id": work["id"], "body": "PR は優先度を高", "apply": "auto"}),
         );
-        assert_eq!(local["name"], malakt_core::rules::NEW_RULE_NAME);
+        assert_eq!(local["name"], malakt_core::skills::NEW_SKILL_NAME);
         assert_eq!(local["apply"], "auto");
-        let all = run(&mut store, "list_ai_rules", json!({}));
+        let all = run(&mut store, "list_ai_skills", json!({}));
         assert_eq!(all["global"][0]["body"], "た時ばかりは");
         assert_eq!(all["workspaces"][0]["name"], "仕事");
-        assert_eq!(all["workspaces"][0]["rules"][0]["id"], local["id"]);
+        assert_eq!(all["workspaces"][0]["skills"][0]["id"], local["id"]);
         let own = run(
             &mut store,
-            "list_ai_rules",
+            "list_ai_skills",
             json!({"workspace_id": team["id"]}),
         );
         assert_eq!(own, json!([]));
 
         let team_id = team["id"].as_str().unwrap();
         assert_eq!(
-            global_rules(&store, false, RuleForm::Names).unwrap(),
+            global_skills(&store, false, SkillForm::Names).unwrap(),
             format!(
                 "- もあとで聞（ID: {}）: た時ばかりは",
                 global["id"].as_str().unwrap()
             )
         );
         assert_eq!(
-            global_rules(&store, false, RuleForm::Whole).unwrap(),
+            global_skills(&store, false, SkillForm::Whole).unwrap(),
             "## もあとで聞\nた時ばかりは"
         );
         assert_eq!(
-            workspace_rules(&store, &[team_id], false, RuleForm::Names).unwrap(),
+            workspace_skills(&store, &[team_id], false, SkillForm::Names).unwrap(),
             ""
         );
         assert_eq!(
-            workspace_rules(&store, &[team_id, team_id], true, RuleForm::Whole).unwrap(),
-            "ワークスペース「仕事」のルールです。いつも従ってください。\n## 新規ルール\nPR は優先度を高"
+            workspace_skills(&store, &[team_id, team_id], true, SkillForm::Whole).unwrap(),
+            "ワークスペース「仕事」のスキルです。いつも従ってください。\n## 新規スキル\nPR は優先度を高"
         );
         assert_eq!(
-            workspace_rules(&store, &[team_id, team_id], true, RuleForm::Names).unwrap(),
+            workspace_skills(&store, &[team_id, team_id], true, SkillForm::Names).unwrap(),
             format!(
-                "ワークスペース「仕事」のルールの名前です。中身は list_ai_rules に ids を渡して読み、いつも従ってください。\n- 新規ルール（ID: {}）: PR は優先度を高",
+                "ワークスペース「仕事」のスキルです。同じように読んで従ってください。\n- 新規スキル（ID: {}）: PR は優先度を高",
                 local["id"].as_str().unwrap()
             )
         );
+        let fit = run(
+            &mut store,
+            "create_ai_skill",
+            json!({"body": "---\nname: h3nd8wzr\ndescription: 吾輩は猫である\n---\n名前はまだ無い"}),
+        );
+        assert_eq!(fit["apply"], "fit");
+        assert_eq!(fit["description"], "吾輩は猫である");
+        assert_eq!(fit["body"], "名前はまだ無い");
+        for auto in [false, true] {
+            assert!(global_skills(&store, auto, SkillForm::Names)
+                .unwrap()
+                .ends_with(&format!(
+                    "- h3nd8wzr（ID: {}、合うときだけ）: 吾輩は猫である",
+                    fit["id"].as_str().unwrap()
+                )));
+        }
+        assert!(global_skills(&store, false, SkillForm::Whole)
+            .unwrap()
+            .ends_with(
+                "## h3nd8wzr（次の説明に合う作業のときだけ従う: 吾輩は猫である）\n名前はまだ無い"
+            ));
+        run(&mut store, "delete_ai_rule", json!({"id": fit["id"]}));
         let read = run(
             &mut store,
-            "list_ai_rules",
+            "list_ai_skills",
             json!({"ids": [local["id"], global["id"]]}),
         );
         assert_eq!(read[0]["body"], "PR は優先度を高");
         assert_eq!(read[1]["body"], "た時ばかりは");
         let off = run(
             &mut store,
-            "update_ai_rule",
+            "update_ai_skill",
             json!({"id": global["id"], "enabled": false, "name": "た時"}),
         );
         assert_eq!(off["name"], "た時");
-        assert_eq!(global_rules(&store, false, RuleForm::Names).unwrap(), "");
+        assert_eq!(global_skills(&store, false, SkillForm::Names).unwrap(), "");
         for bad in [
             json!({"id": global["id"], "apply": "sometimes"}),
             json!({"id": global["id"], "name": " "}),
             json!({"id": "nope"}),
         ] {
             assert!(
-                execute(&mut store, None, "update_ai_rule", &bad).is_err(),
+                execute(&mut store, None, "update_ai_skill", &bad).is_err(),
                 "{bad}"
             );
         }
-        assert!(!needs_confirmation("delete_ai_rule"));
-        run(&mut store, "delete_ai_rule", json!({"id": global["id"]}));
+        assert!(!needs_confirmation("delete_ai_skill"));
+        run(&mut store, "delete_ai_skill", json!({"id": global["id"]}));
         assert_eq!(
-            run(&mut store, "list_ai_rules", json!({}))["global"],
+            run(&mut store, "list_ai_skills", json!({}))["global"],
             json!([])
         );
     }
@@ -5934,8 +5985,8 @@ mod tests {
             assert!(prompt.contains(word), "{word}");
         }
         let store = Store::open_in_memory().unwrap();
-        let rules = global_rules(&store, false, RuleForm::Whole).unwrap();
-        let preset = malakt_core::rules::PRESETS[0];
+        let rules = global_skills(&store, false, SkillForm::Whole).unwrap();
+        let preset = malakt_core::skills::PRESETS[0];
         assert_eq!(rules, format!("## {}\n{}", preset.name, preset.body));
     }
 
@@ -7118,8 +7169,8 @@ mod tests {
         assert!(prompt.contains("途中の失敗"));
         assert!(!prompt.contains("前提と指示"));
         let prompt = system_prompt(" PR である名前はまだ無 \n");
-        assert!(prompt.ends_with("いつも従ってください。\nPR である名前はまだ無"));
-        assert!(prompt.contains("create_ai_rule"));
+        assert!(prompt.ends_with(&format!("{SKILLS_HEAD}\nPR である名前はまだ無")));
+        assert!(prompt.contains("create_ai_skill"));
 
         let note = turn_note(
             "2026-11-24 火曜日 23:05 UTC+09:00",

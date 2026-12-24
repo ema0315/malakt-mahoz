@@ -3,8 +3,8 @@ use malakt_core::{
     catch::CatchPatch,
     model::{DueRule, TaskDefaults},
     routine::RoutinePatch,
-    rules::{Apply, RulePatch},
     schedule::SchedulePatch,
+    skills::{Apply, SkillPatch},
     timing::Basis,
     view, Error, Result, Store,
 };
@@ -268,20 +268,21 @@ fn auto(s: &mut Store, kind: &str, id: Option<&str>, v: &Values) -> Result<Strin
     };
     let id = match (id, kind) {
         (Some(id), _) => id.to_owned(),
-        (None, "rule") => s.create_ai_rule(space.as_deref(), "", "")?.id,
+        (None, "rule") => s.create_ai_skill(space.as_deref(), "", "")?.id,
         (None, "routine") => s.create_routine(space.as_deref(), None, "", None, &now)?.id,
         (None, "schedule") => s.create_schedule(space.as_deref(), "", None, &now)?.id,
         (None, _) => s.create_catch_rule("")?.id,
     };
     match kind {
         "rule" => {
-            let patch = RulePatch {
+            let patch = SkillPatch {
                 name: get("name"),
+                description: get("description"),
                 body: get("body"),
                 apply: v.get("apply").and_then(|code| Apply::parse(code)),
                 enabled,
             };
-            s.update_ai_rule(&id, &patch)?;
+            s.update_ai_skill(&id, &patch)?;
         }
         "routine" => {
             let patch = RoutinePatch {

@@ -36,7 +36,7 @@ flowchart LR
   f17["繰り返し"]:::here
   f18["定時タスク"]:::here
   f16["ルーティン"]:::here
-  f15["ルール"]:::here
+  f15["スキル"]:::here
   f31["工数と所要時間"]:::here
   f32["完了チケット"]:::here
   f20["通知"]:::here
@@ -111,7 +111,7 @@ flowchart LR
   f05["ペイン"]
   f21["リマインダー"]
   f16["ルーティン"]
-  f15["ルール"]
+  f15["スキル"]
   f26["ロック"]
   f01["ワークスペース"]
   f32["完了チケット"]
@@ -289,14 +289,14 @@ flowchart LR
 
 | 機能 | モジュール | 使う | 使われる |
 | --- | --- | --- | --- |
-| タスク | `core:model`, `core:view`, `core:history`, `core:diff`, `core:attachment`, `core:bulk`, `core:defaults`, `core:tasklink`, `core:attachmentlink`, `core:when`, `core:calendar`, `core:links`, `core:actor`, `core:weblink`, `app:history_view`, `app:task_urls`, `app:task_chip`, `app:repeat_view` | bot、アーティファクト、コメント、外部同期、工数と所要時間、検索、繰り返し | AI のツール、AI の設定、MCP、bot、アプリ内ブラウザ、アーティファクト、コメント、タイマーとポモドーロ、ダウンロードと印刷、ペイン、リマインダー、ルーティン、ルール、ワークスペース、会話の一覧、外部同期、外部通知、完了チケット、定時タスク、工数と所要時間、繰り返し、設定、通知 |
+| タスク | `core:model`, `core:view`, `core:history`, `core:diff`, `core:attachment`, `core:bulk`, `core:defaults`, `core:tasklink`, `core:attachmentlink`, `core:when`, `core:calendar`, `core:links`, `core:actor`, `core:weblink`, `app:history_view`, `app:task_urls`, `app:task_chip`, `app:repeat_view` | bot、アーティファクト、コメント、外部同期、工数と所要時間、検索、繰り返し | AI のツール、AI の設定、MCP、bot、アプリ内ブラウザ、アーティファクト、コメント、タイマーとポモドーロ、ダウンロードと印刷、ペイン、リマインダー、ルーティン、スキル、ワークスペース、会話の一覧、外部同期、外部通知、完了チケット、定時タスク、工数と所要時間、繰り返し、設定、通知 |
 | ワークスペース | `core:wslink`, `app:ws_drag` | bot、タスク、ペイン | bot |
 | コメント | `core:mention`, `core:commentlink`, `core:markdown`, `core:issueref`, `app:md_copy`, `app:ref_chip` | bot、アプリ内ブラウザ、アーティファクト、タスク、リンクの読み取り | bot、アプリ内ブラウザ、タスク、ペイン |
 | 検索 | `core:search` |  | タスク |
 | 繰り返し | `core:repeat` | タスク | AI の設定、bot、タスク、ルーティン、定時タスク |
 | 定時タスク | `core:schedule` | タスク、ルーティン、工数と所要時間、繰り返し、通知 | AI の設定 |
 | ルーティン | `core:routine`, `core:missed` | タスク、繰り返し、通知 | AI の設定、bot、定時タスク |
-| ルール | `core:rules` | タスク | AI の設定 |
+| スキル | `core:skills` | タスク | AI の設定 |
 | 工数と所要時間 | `core:estimate`, `core:timing`, `app:estimate_pick`, `app:pr_times`, `app:timing_view`, `app:stats_chart` | タスク | AI の設定、タスク、外部同期、定時タスク、設定 |
 | 完了チケット | `core:ticket` | タスク、通知 | MCP |
 | 通知 | `core:notice`, `core:alert`, `core:done_notice` | タスク | タイマーとポモドーロ、リマインダー、ルーティン、完了チケット、定時タスク |
@@ -305,7 +305,7 @@ flowchart LR
 | bot | `core:bots`, `core:bubbles`, `core:backdrop`, `core:botcall`, `app:ai`, `app:ai_view`, `app:bot_look`, `app:bot_focus`, `app:bubbles`, `app:backdrop`, `app:ai_pick`, `app:chat_spot`, `app:reactions`, `app:agent_chip`, `app:agent_id_chip`, `app:dictation`, `app:warm`, `ai:api`, `ai:wire`, `ai:compact`, `ai:toolbox`, `ai:http`, `ai:provider`, `ai:chatgpt`, `ai:cursor`, `ai:local`, `ai:keys`, `ai:files`, `ai:picture` | AI のツール、AI の設定、MCP、アプリ内ブラウザ、エージェントの CLI、コメント、タスク、ターミナル、プラグイン、ペイン、リンクの読み取り、ルーティン、ワークスペース、外部通知、常に最前面、繰り返し、設定 | AI のツール、AI の設定、MCP、コメント、タスク、ターミナル、プラグイン、プロファイル、ペイン、ワークスペース、会話の一覧、外部同期、常に最前面、設定 |
 | 会話の一覧 | `app:chats_pane` | bot、タスク | ペイン |
 | AI のツール | `app:ai_tools`, `ai:tools` | bot、アプリ内ブラウザ、エージェントの CLI、スタートアップ、タイマーとポモドーロ、タスク、ターミナル、プラグイン、ペイン、リマインダー、リンクの読み取り、ロック、外部通知、常に最前面、自動更新、設定 | MCP、bot、アプリ内ブラウザ、アーティファクト、エージェントの CLI、ターミナル、プラグイン、ペイン |
-| AI の設定 | `app:ai_settings` | bot、エージェントの CLI、タスク、ターミナル、ルーティン、ルール、外部通知、定時タスク、工数と所要時間、繰り返し | bot |
+| AI の設定 | `app:ai_settings` | bot、エージェントの CLI、タスク、ターミナル、ルーティン、スキル、外部通知、定時タスク、工数と所要時間、繰り返し | bot |
 | エージェントの CLI | `ai:agent`, `ai:shell`, `ai:ansi` | AI のツール | AI のツール、AI の設定、bot、ターミナル、リンクの読み取り |
 | リンクの読み取り | `ai:forge`, `ai:forge_watch`, `ai:github`, `ai:slack`, `ai:page`, `ai:watch` | エージェントの CLI | AI のツール、bot、アプリ内ブラウザ、コメント、外部同期 |
 | アーティファクト | `core:artifact`, `core:artifact_net`, `core:direct`, `core:from_html`, `app:artifact`, `app:artifact_direct`, `app:artifact_chip`, `app:artifact_list`, `app:artifact_history_view`, `app:artifact_save`, `app:artifact_net`, `app:artifact_net_view` | AI のツール、アプリ内ブラウザ、タスク、ダウンロードと印刷、プラグイン | アプリ内ブラウザ、コメント、タスク |

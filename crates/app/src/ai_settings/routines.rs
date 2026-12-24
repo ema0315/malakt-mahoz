@@ -11,7 +11,7 @@ use malakt_core::repeat;
 use malakt_core::routine::{Routine, RoutinePatch};
 use malakt_core::Store;
 
-use super::rules::workspace_tree;
+use super::skills::workspace_tree;
 use super::{col, fold_mark, name_input, name_label, newer, px, row, AiSettings, CONTROL_WIDTH};
 use crate::feel::{self, Lit};
 use crate::render::app_icon;

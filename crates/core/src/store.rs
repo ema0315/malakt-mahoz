@@ -1744,7 +1744,7 @@ impl Store {
             attachments: self.all_attachments()?,
             task_defaults: self.all_task_defaults()?,
             task_alerts: self.all_task_alerts()?,
-            ai_rules: self.all_ai_rules()?,
+            ai_skills: self.all_ai_skills()?,
             ai_bots,
             repeats: self.all_repeats()?,
             schedules: self.all_schedules()?,
@@ -1841,8 +1841,8 @@ impl Store {
         for a in &data.task_alerts {
             crate::alert::save(&tx, a)?;
         }
-        for r in &data.ai_rules {
-            crate::rules::import(&tx, r)?;
+        for r in &data.ai_skills {
+            crate::skills::import(&tx, r)?;
         }
         for b in &data.ai_bots {
             crate::bots::save(&tx, b)?;

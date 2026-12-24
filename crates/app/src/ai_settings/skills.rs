@@ -1,12 +1,12 @@
 use crate::press::button;
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::ButtonVariants;
-use gpui_kit::component::input::Textarea;
+use gpui_kit::component::input::{Input, Textarea};
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use malakt_core::rules::{AiRule, Apply, Preset, RulePatch};
+use malakt_core::skills::{AiSkill, Apply, Preset, SkillPatch};
 use malakt_core::{Store, Workspace};
 
 use super::{
@@ -38,17 +38,24 @@ pub(super) fn workspace_tree(all: &[Workspace]) -> Vec<(Workspace, usize)> {
     out
 }
 
+#[derive(Default)]
+pub(super) struct Loaded {
+    name: String,
+    about: String,
+    body: String,
+}
+
 impl AiSettings {
-    pub fn show_rules(&mut self, scope: Option<String>, cx: &mut Context<Self>) {
-        if self.rules_scope != scope {
-            self.rules_scope = scope;
-            self.rule_open = None;
+    pub fn show_skills(&mut self, scope: Option<String>, cx: &mut Context<Self>) {
+        if self.skills_scope != scope {
+            self.skills_scope = scope;
+            self.skill_open = None;
         }
-        self.rules_error = None;
+        self.skills_error = None;
         cx.notify();
     }
 
-    fn write_rules<R>(
+    fn write_skills<R>(
         &mut self,
         cx: &mut Context<Self>,
         f: impl FnOnce(&mut Store) -> malakt_core::Result<R>,
@@ -61,35 +68,35 @@ impl AiSettings {
         });
         match result {
             Ok(value) => {
-                self.rules_error = None;
+                self.skills_error = None;
                 cx.notify();
                 Some(value)
             }
             Err(error) => {
-                self.rules_error = Some(error.to_string().into());
+                self.skills_error = Some(error.to_string().into());
                 cx.notify();
                 None
             }
         }
     }
 
-    fn rule(&self, id: &str, cx: &App) -> Option<AiRule> {
-        crate::db::shared(cx).read(cx).store.ai_rule(id).ok()
+    fn skill(&self, id: &str, cx: &App) -> Option<AiSkill> {
+        crate::db::shared(cx).read(cx).store.ai_skill(id).ok()
     }
 
-    pub fn add_rule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.save_open_rule(cx) {
+    pub fn add_skill(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.save_open_skill(cx) {
             return;
         }
-        let scope = self.rules_scope.clone();
-        let Some(rule) = self.write_rules(cx, |s| s.create_ai_rule(scope.as_deref(), "", ""))
+        let scope = self.skills_scope.clone();
+        let Some(skill) = self.write_skills(cx, |s| s.create_ai_skill(scope.as_deref(), "", ""))
         else {
             return;
         };
-        self.open_rule_now(&rule, window, cx);
-        let input = self.rule_name.clone();
+        self.open_skill_now(&skill, window, cx);
+        let input = self.skill_name.clone();
         cx.defer_in(window, move |this, window, cx| {
-            if this.rule_open.is_none() {
+            if this.skill_open.is_none() {
                 return;
             }
             input.update(cx, |s, cx| {
@@ -99,144 +106,177 @@ impl AiSettings {
         });
     }
 
-    pub fn restore_default_rule(&mut self, key: &'static str, cx: &mut Context<Self>) {
-        if self.save_open_rule(cx) {
-            self.write_rules(cx, |s| s.restore_default_ai_rule(key));
+    pub fn restore_default_skill(&mut self, key: &'static str, cx: &mut Context<Self>) {
+        if self.save_open_skill(cx) {
+            self.write_skills(cx, |s| s.restore_default_ai_skill(key));
         }
     }
 
-    fn open_rule_now(&mut self, rule: &AiRule, window: &mut Window, cx: &mut Context<Self>) {
-        self.rule_open = Some(rule.id.clone());
-        let (name, body) = (rule.name.clone(), rule.body.clone());
-        self.rule_loaded = (name.clone(), body.clone());
-        self.rule_name
+    fn open_skill_now(&mut self, skill: &AiSkill, window: &mut Window, cx: &mut Context<Self>) {
+        self.skill_open = Some(skill.id.clone());
+        let (name, body) = (skill.name.clone(), skill.body.clone());
+        let about = skill.description.clone();
+        self.skill_loaded = Loaded {
+            name: name.clone(),
+            about: about.clone(),
+            body: body.clone(),
+        };
+        self.skill_about
+            .update(cx, |s, cx| s.set_value(about, window, cx));
+        self.skill_name
             .update(cx, |s, cx| s.set_value(name, window, cx));
-        self.rule_body
+        self.skill_body
             .update(cx, |s, cx| s.set_value(body, window, cx));
         cx.notify();
     }
 
-    pub fn toggle_rule(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let same = self.rule_open.as_deref() == Some(id);
-        if !self.save_open_rule(cx) {
+    pub fn toggle_skill(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let same = self.skill_open.as_deref() == Some(id);
+        if !self.save_open_skill(cx) {
             return;
         }
         if same {
-            self.rule_open = None;
+            self.skill_open = None;
             cx.notify();
             return;
         }
-        if let Some(rule) = self.rule(id, cx) {
-            self.open_rule_now(&rule, window, cx);
+        if let Some(skill) = self.skill(id, cx) {
+            self.open_skill_now(&skill, window, cx);
         }
     }
 
-    pub(super) fn save_open_rule(&mut self, cx: &mut Context<Self>) -> bool {
-        self.save_rule_name(cx) && self.save_rule_body(cx)
+    pub(super) fn save_open_skill(&mut self, cx: &mut Context<Self>) -> bool {
+        self.save_skill_name(cx) && self.save_skill_about(cx) && self.save_skill_body(cx)
     }
 
-    pub(super) fn save_rule_name(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(rule) = self.rule_open.clone().and_then(|id| self.rule(&id, cx)) else {
+    pub(super) fn save_skill_name(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(skill) = self.skill_open.clone().and_then(|id| self.skill(&id, cx)) else {
             return true;
         };
-        let name = self.rule_name.read(cx).value().trim().to_owned();
-        if name.is_empty() || name == rule.name || name == self.rule_loaded.0.trim() {
+        let name = self.skill_name.read(cx).value().trim().to_owned();
+        if name.is_empty() || name == skill.name || name == self.skill_loaded.name.trim() {
             return true;
         }
-        let patch = RulePatch {
+        let patch = SkillPatch {
             name: Some(name.clone()),
-            ..RulePatch::default()
+            ..SkillPatch::default()
         };
-        let saved = self.set_rule(&rule.id, patch, cx);
+        let saved = self.set_skill(&skill.id, patch, cx);
         if saved {
-            self.rule_loaded.0 = name;
+            self.skill_loaded.name = name;
         }
         saved
     }
 
-    pub(super) fn save_rule_body(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(rule) = self.rule_open.clone().and_then(|id| self.rule(&id, cx)) else {
+    pub(super) fn save_skill_about(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(skill) = self.skill_open.clone().and_then(|id| self.skill(&id, cx)) else {
             return true;
         };
-        let body = self.rule_body.read(cx).value().to_string();
-        if body.trim() == rule.body || body.trim() == self.rule_loaded.1.trim() {
+        let about = self.skill_about.read(cx).value().trim().to_owned();
+        if about == skill.description || about == self.skill_loaded.about.trim() {
             return true;
         }
-        let patch = RulePatch {
+        let patch = SkillPatch {
+            description: Some(about.clone()),
+            ..SkillPatch::default()
+        };
+        let saved = self.set_skill(&skill.id, patch, cx);
+        if saved {
+            self.skill_loaded.about = about;
+        }
+        saved
+    }
+
+    pub(super) fn save_skill_body(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(skill) = self.skill_open.clone().and_then(|id| self.skill(&id, cx)) else {
+            return true;
+        };
+        let body = self.skill_body.read(cx).value().to_string();
+        if body.trim() == skill.body || body.trim() == self.skill_loaded.body.trim() {
+            return true;
+        }
+        let patch = SkillPatch {
             body: Some(body.clone()),
-            ..RulePatch::default()
+            ..SkillPatch::default()
         };
-        let saved = self.set_rule(&rule.id, patch, cx);
+        let saved = self.set_skill(&skill.id, patch, cx);
         if saved {
-            self.rule_loaded.1 = body;
+            self.skill_loaded.body = body;
         }
         saved
     }
 
-    pub(super) fn reload_open_rule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(rule) = self.rule_open.clone().and_then(|id| self.rule(&id, cx)) else {
+    pub(super) fn reload_open_skill(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(skill) = self.skill_open.clone().and_then(|id| self.skill(&id, cx)) else {
             return;
         };
-        let shown = self.rule_name.read(cx).value();
-        if let Some(name) = newer(&shown, &mut self.rule_loaded.0, rule.name) {
-            self.rule_name
+        let shown = self.skill_name.read(cx).value();
+        if let Some(name) = newer(&shown, &mut self.skill_loaded.name, skill.name) {
+            self.skill_name
                 .update(cx, |s, cx| s.set_value(name, window, cx));
         }
-        let shown = self.rule_body.read(cx).value();
-        if let Some(body) = newer(&shown, &mut self.rule_loaded.1, rule.body) {
-            self.rule_body
+        let shown = self.skill_about.read(cx).value();
+        if let Some(about) = newer(&shown, &mut self.skill_loaded.about, skill.description) {
+            self.skill_about
+                .update(cx, |s, cx| s.set_value(about, window, cx));
+        }
+        let shown = self.skill_body.read(cx).value();
+        if let Some(body) = newer(&shown, &mut self.skill_loaded.body, skill.body) {
+            self.skill_body
                 .update(cx, |s, cx| s.set_value(body, window, cx));
         }
     }
 
-    pub fn cancel_rule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn cancel_skill(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.keep_keys(window, cx);
-        let Some(id) = self.rule_open.take() else {
+        let Some(id) = self.skill_open.take() else {
             cx.propagate();
             return;
         };
-        if let Some(rule) = self.rule(&id, cx) {
-            self.rule_name
-                .update(cx, |s, cx| s.set_value(rule.name, window, cx));
-            self.rule_body
-                .update(cx, |s, cx| s.set_value(rule.body, window, cx));
+        if let Some(skill) = self.skill(&id, cx) {
+            self.skill_name
+                .update(cx, |s, cx| s.set_value(skill.name, window, cx));
+            self.skill_about
+                .update(cx, |s, cx| s.set_value(skill.description, window, cx));
+            self.skill_body
+                .update(cx, |s, cx| s.set_value(skill.body, window, cx));
         }
-        self.rules_error = None;
+        self.skills_error = None;
         cx.notify();
     }
 
-    fn set_rule(&mut self, id: &str, patch: RulePatch, cx: &mut Context<Self>) -> bool {
+    fn set_skill(&mut self, id: &str, patch: SkillPatch, cx: &mut Context<Self>) -> bool {
         let id = id.to_owned();
-        self.write_rules(cx, |s| s.update_ai_rule(&id, &patch))
+        self.write_skills(cx, |s| s.update_ai_skill(&id, &patch))
             .is_some()
     }
 
-    fn delete_rule(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self.rule_open.as_deref() == Some(id) {
-            self.rule_open = None;
+    fn delete_skill(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.skill_open.as_deref() == Some(id) {
+            self.skill_open = None;
         }
         let id = id.to_owned();
-        self.write_rules(cx, |s| s.delete_ai_rule(&id));
+        self.write_skills(cx, |s| s.delete_ai_skill(&id));
     }
 
-    pub fn rules_editor(&self, picker: bool, cx: &mut Context<Self>) -> AnyElement {
+    pub fn skills_editor(&self, picker: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let store = &crate::db::shared(cx).read(cx).store;
-        let scope = self.rules_scope.clone();
+        let scope = self.skills_scope.clone();
         let loaded = store
             .workspaces()
-            .and_then(|all| Ok((all, store.ai_rules(scope.as_deref())?)));
+            .and_then(|all| Ok((all, store.ai_skills(scope.as_deref())?)));
         let lost = match &scope {
-            None => store.missing_default_ai_rules().unwrap_or_default(),
+            None => store.missing_default_ai_skills().unwrap_or_default(),
             Some(_) => Vec::new(),
         };
-        let (workspaces, rules) = match loaded {
+        let (workspaces, skills) = match loaded {
             Ok(loaded) => loaded,
             Err(error) => {
                 return div()
                     .text_sm()
                     .text_color(theme.danger)
-                    .child(format!("AI のルールを読めませんでした: {error}"))
+                    .child(format!("スキルを読めませんでした: {error}"))
                     .into_any_element();
             }
         };
@@ -252,7 +292,7 @@ impl AiSettings {
                 .into(),
         };
         let settings = cx.entity().downgrade();
-        let scope_menu = button("ai-rules-scope")
+        let scope_menu = button("ai-skills-scope")
             .outline()
             .w_full()
             .h_8()
@@ -282,8 +322,8 @@ impl AiSettings {
                         menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
                             move |_, _, cx| {
                                 let _ = settings.update(cx, |this, cx| {
-                                    if this.save_open_rule(cx) {
-                                        this.show_rules(id.clone(), cx)
+                                    if this.save_open_skill(cx) {
+                                        this.show_skills(id.clone(), cx)
                                     }
                                 });
                             },
@@ -293,12 +333,12 @@ impl AiSettings {
                 }
             });
         let add = feel::gloss(
-            button("ai-rule-add")
+            button("ai-skill-add")
                 .icon(app_icon("plus"))
-                .tooltip("ルールを追加")
+                .tooltip("スキルを追加")
                 .ghost()
                 .small()
-                .on_click(cx.listener(|this, _, window, cx| this.add_rule(window, cx))),
+                .on_click(cx.listener(|this, _, window, cx| this.add_skill(window, cx))),
         );
         let top = row()
             .gap_1()
@@ -309,28 +349,28 @@ impl AiSettings {
             .child(add);
 
         let mut list = col()
-            .id("ai-rules")
+            .id("ai-skills")
             .rounded(feel::md())
             .border_1()
             .border_color(theme.border)
             .overflow_hidden();
-        for (ix, rule) in rules.iter().enumerate() {
-            list = list.child(self.rule_row(ix, rule, cx));
+        for (ix, skill) in skills.iter().enumerate() {
+            list = list.child(self.skill_row(ix, skill, cx));
         }
         for (ix, preset) in lost.iter().enumerate() {
-            list = list.child(self.lost_rule_row(ix, rules.len() + ix > 0, preset, cx));
+            list = list.child(self.lost_skill_row(ix, skills.len() + ix > 0, preset, cx));
         }
         col()
             .w_full()
             .gap_2()
             .child(top)
-            .when(!rules.is_empty() || !lost.is_empty(), |d| {
+            .when(!skills.is_empty() || !lost.is_empty(), |d| {
                 d.child(list.test_support())
             })
-            .when_some(self.rules_error.clone(), |d, error| {
+            .when_some(self.skills_error.clone(), |d, error| {
                 d.child(
                     div()
-                        .id("ai-rules-error")
+                        .id("ai-skills-error")
                         .text_xs()
                         .text_color(theme.danger)
                         .child(error)
@@ -340,7 +380,7 @@ impl AiSettings {
             .into_any_element()
     }
 
-    fn lost_rule_row(
+    fn lost_skill_row(
         &self,
         ix: usize,
         lined: bool,
@@ -348,12 +388,14 @@ impl AiSettings {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme().clone();
-        let restore = button(("ai-rule-restore", ix))
+        let restore = button(("ai-skill-restore", ix))
             .icon(app_icon("rotate-ccw"))
             .tooltip("戻す")
             .ghost()
             .xsmall()
-            .on_click(cx.listener(move |this, _, _, cx| this.restore_default_rule(preset.key, cx)));
+            .on_click(
+                cx.listener(move |this, _, _, cx| this.restore_default_skill(preset.key, cx)),
+            );
         let head = row()
             .flex_1()
             .min_w_0()
@@ -366,7 +408,7 @@ impl AiSettings {
             )
             .child(name_label(preset.name, false, theme.muted_foreground));
         let line = row()
-            .id(("ai-rule-lost", ix))
+            .id(("ai-skill-lost", ix))
             .gap_1()
             .px_3()
             .min_h(px(36.))
@@ -379,25 +421,25 @@ impl AiSettings {
             .into_any_element()
     }
 
-    fn rule_row(&self, ix: usize, rule: &AiRule, cx: &mut Context<Self>) -> AnyElement {
+    fn skill_row(&self, ix: usize, skill: &AiSkill, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let open = self.rule_open.as_deref() == Some(rule.id.as_str());
-        let id = rule.id.clone();
-        let group = SharedString::from(format!("ai-rule-{ix}"));
+        let open = self.skill_open.as_deref() == Some(skill.id.as_str());
+        let id = skill.id.clone();
+        let group = SharedString::from(format!("ai-skill-{ix}"));
         let name = if open {
-            name_input(&self.rule_name, "ai-rule-name", "ルールの名前", &theme)
+            name_input(&self.skill_name, "ai-skill-name", "スキルの名前", &theme)
         } else {
-            name_label(rule.name.clone(), rule.enabled, theme.muted_foreground)
+            name_label(skill.name.clone(), skill.enabled, theme.muted_foreground)
         };
         let head = row()
-            .id(("ai-rule", ix))
+            .id(("ai-skill", ix))
             .flex_1()
             .min_w_0()
             .gap_2()
             .py_1()
             .cursor_pointer()
             .child(fold_mark(
-                ("ai-rule-fold", ix),
+                ("ai-skill-fold", ix),
                 open,
                 theme.muted_foreground,
             ))
@@ -405,19 +447,19 @@ impl AiSettings {
             .on_click(cx.listener({
                 let id = id.clone();
                 move |this, _: &ClickEvent, window, cx| {
-                    if this.rule_open.as_deref() == Some(id.as_str())
-                        && this.rule_name.read(cx).focus_handle(cx).is_focused(window)
+                    if this.skill_open.as_deref() == Some(id.as_str())
+                        && this.skill_name.read(cx).focus_handle(cx).is_focused(window)
                     {
                         return;
                     }
-                    this.toggle_rule(&id, window, cx)
+                    this.toggle_skill(&id, window, cx)
                 }
             }))
             .test_support();
         let settings = cx.entity().downgrade();
-        let current = rule.apply;
-        let enabled = rule.enabled;
-        let apply = button(("ai-rule-apply", ix))
+        let current = skill.apply;
+        let enabled = skill.enabled;
+        let apply = button(("ai-skill-apply", ix))
             .ghost()
             .xsmall()
             .label(if enabled { current.label() } else { "なし" })
@@ -444,12 +486,12 @@ impl AiSettings {
                         menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
                             move |_, _, cx| {
                                 let _ = settings.update(cx, |this, cx| {
-                                    this.set_rule(
+                                    this.set_skill(
                                         &id,
-                                        RulePatch {
+                                        SkillPatch {
                                             apply: choice,
                                             enabled: Some(choice.is_some()),
-                                            ..RulePatch::default()
+                                            ..SkillPatch::default()
                                         },
                                         cx,
                                     )
@@ -461,9 +503,9 @@ impl AiSettings {
                 }
             });
         let delete =
-            delete_button(("ai-rule-delete", ix), open, group.clone()).on_click(cx.listener({
+            delete_button(("ai-skill-delete", ix), open, group.clone()).on_click(cx.listener({
                 let id = id.clone();
-                move |this, _, _, cx| this.delete_rule(&id, cx)
+                move |this, _, _, cx| this.delete_skill(&id, cx)
             }));
         let line = row()
             .group(group)
@@ -480,24 +522,33 @@ impl AiSettings {
             .child(line)
             .when(open, |d| {
                 d.child(
+                    div().px_3().pb_2().child(
+                        Input::new(&self.skill_about)
+                            .id("ai-skill-about")
+                            .aria_label("使うとき")
+                            .text_sm()
+                            .bg(theme.background),
+                    ),
+                )
+                .child(
                     div()
-                        .id("ai-rule-body")
+                        .id("ai-skill-body")
                         .px_3()
                         .pb_3()
                         .child(
-                            Textarea::new(&self.rule_body)
-                                .h(px(120.))
+                            Textarea::new(&self.skill_body)
+                                .h(px(200.))
                                 .bg(theme.background),
                         )
                         .test_support(),
                 )
             })
             .on_action(
-                cx.listener(|this, _: &crate::Dismiss, window, cx| this.cancel_rule(window, cx)),
+                cx.listener(|this, _: &crate::Dismiss, window, cx| this.cancel_skill(window, cx)),
             )
             .on_action(
                 cx.listener(|this, _: &gpui_kit::base::actions::Cancel, window, cx| {
-                    this.cancel_rule(window, cx)
+                    this.cancel_skill(window, cx)
                 }),
             )
             .into_any_element()

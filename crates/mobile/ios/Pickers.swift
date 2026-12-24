@@ -868,7 +868,7 @@ private struct SpaceForm: View {
     }
 
     @ViewBuilder private var automation: some View {
-        Part("AI のルール") { Opener(shown.text("rules"), "scroll-text", tag: "space-rules") { m.automation("rule", id) } }
+        Part("スキル") { Opener(shown.text("rules"), "scroll-text", tag: "space-rules") { m.automation("rule", id) } }
         HStack(alignment: .top, spacing: s(2)) {
             Part("ルーティン") { Opener(shown.text("routines"), "calendar-clock", tag: "space-routines") { m.automation("routine", id) } }
             Part("定時タスク") { Opener(shown.text("schedules"), "alarm-clock", tag: "space-schedules") { m.automation("schedule", id) } }

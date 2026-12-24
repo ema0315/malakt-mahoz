@@ -797,7 +797,7 @@ fn not_for_me(reply: &str) -> bool {
 }
 
 const UNATTENDED_RUNS: &str = "コマンドとエージェントの CLI は、確認なしで使えます。\
-     どのツールで動かすかは、ユーザーが決めたルールに従ってください。削除はできません。";
+     どのツールで動かすかは、ユーザーが決めたスキルに従ってください。削除はできません。";
 
 fn routine_prompt(name: &str, prompt: &str) -> String {
     format!(
@@ -6217,7 +6217,7 @@ impl Session {
 
     fn agent_brief(&self, cx: &App) -> Result<String, String> {
         let bot = self.speaking_bot(cx)?;
-        let (global, workspace) = self.rules(tools::RuleForm::Whole, cx)?;
+        let (global, workspace) = self.rules(tools::SkillForm::Whole, cx)?;
         let rules: Vec<&str> = [global.as_str(), workspace.as_str()]
             .into_iter()
             .filter(|r| !r.trim().is_empty())
@@ -6506,9 +6506,9 @@ impl Session {
         }
     }
 
-    fn rules(&self, form: tools::RuleForm, cx: &App) -> Result<(String, String), String> {
+    fn rules(&self, form: tools::SkillForm, cx: &App) -> Result<(String, String), String> {
         let store = &self.db.read(cx).store;
-        let fail = |e: malakt_core::Error| format!("AI のルールを読めませんでした: {e}");
+        let fail = |e: malakt_core::Error| format!("スキルを読めませんでした: {e}");
         let mut workspaces: Vec<String> = Vec::new();
         if self.auto {
             for (id, _) in &self.auto_tasks {
@@ -6523,8 +6523,8 @@ impl Session {
         let ids: Vec<&str> = workspaces.iter().map(String::as_str).collect();
         let auto = self.auto || self.routine;
         Ok((
-            tools::global_rules(store, auto, form).map_err(fail)?,
-            tools::workspace_rules(store, &ids, auto, form).map_err(fail)?,
+            tools::global_skills(store, auto, form).map_err(fail)?,
+            tools::workspace_skills(store, &ids, auto, form).map_err(fail)?,
         ))
     }
 
@@ -12159,7 +12159,7 @@ impl Session {
 
         let system = this
             .update(cx, |s, cx| {
-                let (global, mut extra) = s.rules(tools::RuleForm::Names, cx)?;
+                let (global, mut extra) = s.rules(tools::SkillForm::Names, cx)?;
                 let bot = s.speaking_bot(cx)?;
                 extra = format!("{}\n{extra}", tools::bot_memory_note(&bot));
                 if let GithubAccount::Login(login) = &s.github {

@@ -21,7 +21,7 @@ const TABLES: &[&str] = &[
     "task_alerts",
     "task_links",
     "tickets",
-    "ai_rules",
+    "ai_skills",
     "ai_bots",
     "task_repeats",
     "schedules",

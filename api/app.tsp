@@ -407,11 +407,11 @@ op set_appearance(
   app_name?: string | null,
 ): void;
 
-@doc("AI bot の設定を返す。サービス、モデル、effort、振り分けのモデル、新しいタスクを整える設定、コメントから進捗を更新する設定、定期チェック、オート実行。AI のルールは list_ai_rules で読む。")
+@doc("AI bot の設定を返す。サービス、モデル、effort、振り分けのモデル、新しいタスクを整える設定、コメントから進捗を更新する設定、定期チェック、オート実行。AI のスキルは list_ai_skills で読む。")
 @session
 op get_ai_settings(): void;
 
-@doc("AI bot の設定を変える。渡した項目だけが変わり、次のメッセージから使う。provider は claude / chatgpt / openai / opencode / opencode_go / cursor。chatgpt は ChatGPT のサインイン、openai は ChatGPT の API キーで使う。effort はモデルごとに覚え、model を変えるとそのモデルで前に選んだ effort に戻る。model と effort を一緒に渡すと、新しいモデルの effort になる。routing_model は空で今のモデルを使う。watch_minutes は分で、60 / 180 / 360 / 720 / 1440。auto_run をオンにするときは、実行の前にユーザーに確認が出る。API キーはここでは変えられず、チャットの「設定」で入れる。AI のルールは create_ai_rule / update_ai_rule で変える。")
+@doc("AI bot の設定を変える。渡した項目だけが変わり、次のメッセージから使う。provider は claude / chatgpt / openai / opencode / opencode_go / cursor。chatgpt は ChatGPT のサインイン、openai は ChatGPT の API キーで使う。effort はモデルごとに覚え、model を変えるとそのモデルで前に選んだ effort に戻る。model と effort を一緒に渡すと、新しいモデルの effort になる。routing_model は空で今のモデルを使う。watch_minutes は分で、60 / 180 / 360 / 720 / 1440。auto_run をオンにするときは、実行の前にユーザーに確認が出る。API キーはここでは変えられず、チャットの「設定」で入れる。スキルは create_ai_skill / update_ai_skill で変える。")
 @session
 op set_ai_settings(
   provider?: string,
@@ -451,7 +451,7 @@ op set_ai_settings(
 @session
 op react_to_message(emoji: string): void;
 
-@doc("コンテキストプールを読む。プールには、この会話の元の全文とルールの全文がある。会話が長くなると、アプリは前のやり取りを話題ごとの見出しと番号 n だけにして送る。ユーザーが前に話したことに触れたら、query で言葉を検索するか、from と to で番号の範囲を読んでから答える。rules を true にすると、省いたルールの続きを offset の文字から読む。")
+@doc("コンテキストプールを読む。プールには、この会話の元の全文とスキルの一覧がある。会話が長くなると、アプリは前のやり取りを話題ごとの見出しと番号 n だけにして送る。ユーザーが前に話したことに触れたら、query で言葉を検索するか、from と to で番号の範囲を読んでから答える。rules を true にすると、省いたスキルの続きを offset の文字から読む。")
 @session
 op read_context_pool(query?: string, from?: int32, to?: int32, rules?: boolean, offset?: int32): void;
 

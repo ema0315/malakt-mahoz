@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-private let titles = ["rule": "AI のルール", "routine": "ルーティン", "schedule": "定時タスク", "catch": "ルール"]
+private let titles = ["rule": "スキル", "routine": "ルーティン", "schedule": "定時タスク", "catch": "ルール"]
 
 extension Mobile {
     func automation(_ kind: String, _ workspace: String) {

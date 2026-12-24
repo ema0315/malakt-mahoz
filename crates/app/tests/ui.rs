@@ -16951,7 +16951,7 @@ fn the_workspace_menu_runs_each_item(cx: &mut TestAppContext) {
     cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
 
     for (label, section) in [
-        ("AI のルール", CustomizeSection::AiRules),
+        ("スキル", CustomizeSection::AiSkills),
         ("ルーティン", CustomizeSection::AiRoutines),
         ("定時タスク", CustomizeSection::AiSchedules),
     ] {
@@ -20441,7 +20441,7 @@ fn a_text_that_cannot_be_saved_stays_in_its_row_here(cx: &mut TestAppContext, sp
     write_store(cx, |s| {
         let now = malakt_core::view::now();
         for name in ["r6tn2wqd", "h4vz9kbc"] {
-            s.create_ai_rule(Some(&ws), name, "")?;
+            s.create_ai_skill(Some(&ws), name, "")?;
             s.create_routine(Some(&ws), None, name, None, &now)?;
             s.create_schedule(Some(&ws), name, None, &now)?;
         }
@@ -20451,7 +20451,7 @@ fn a_text_that_cannot_be_saved_stays_in_its_row_here(cx: &mut TestAppContext, sp
     let cx = &mut here.cx(cx);
     open_settings_here(cx, &here, &ws);
     let rules: Saved = |s, ws| {
-        let all = s.ai_rules(Some(ws)).unwrap();
+        let all = s.ai_skills(Some(ws)).unwrap();
         all.into_iter().flat_map(|r| [r.name, r.body]).collect()
     };
     let routines: Saved = |s, ws| {
@@ -20469,9 +20469,9 @@ fn a_text_that_cannot_be_saved_stays_in_its_row_here(cx: &mut TestAppContext, sp
     let long = |chars: usize| "吾輩".repeat(chars / 2 + 1);
     let cases = [
         (
-            "ws-rules",
-            "ai-rule-fold",
-            ["ai-rule-name", "ai-rule-body"],
+            "ws-skills",
+            "ai-skill-fold",
+            ["ai-skill-name", "ai-skill-body"],
             [long(100), long(4000)],
             rules,
         ),
@@ -20727,7 +20727,7 @@ fn a_dialog_closed_with_the_mouse_saves_the_typed_text_here(
     let ws = workspaces_with_people(cx).ws;
     write_store(cx, |s| {
         let now = malakt_core::view::now();
-        s.create_ai_rule(Some(&ws), "r6tn2wqd", "")?;
+        s.create_ai_skill(Some(&ws), "r6tn2wqd", "")?;
         s.create_routine(Some(&ws), None, "r6tn2wqd", None, &now)?;
         s.create_schedule(Some(&ws), "r6tn2wqd", None, &now)
     });
@@ -20736,11 +20736,11 @@ fn a_dialog_closed_with_the_mouse_saves_the_typed_text_here(
     open_settings_here(cx, &here, &ws);
     let cases: [(&str, &str, [&str; 2], Saved); 3] = [
         (
-            "ws-rules",
-            "ai-rule-fold",
-            ["ai-rule-name", "ai-rule-body"],
+            "ws-skills",
+            "ai-skill-fold",
+            ["ai-skill-name", "ai-skill-body"],
             |s, ws| {
-                let r = s.ai_rules(Some(ws)).unwrap().remove(0);
+                let r = s.ai_skills(Some(ws)).unwrap().remove(0);
                 [r.name, r.body]
             },
         ),

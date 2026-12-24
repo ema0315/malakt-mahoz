@@ -400,6 +400,7 @@ fn a_new_bot_can_be_named_colored_and_made_the_main_one() {
 fn rules_routines_schedules_and_caught_notices_are_edited_in_their_lists() {
     let mut s = store();
     for (kind, key, value) in [
+        ("rule", "description", "名前はまだ無い。"),
         ("rule", "body", "吾輩は猫である。"),
         ("routine", "prompt", "名前はまだ無い。"),
         ("schedule", "description", "書生という人間"),

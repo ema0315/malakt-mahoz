@@ -1716,8 +1716,8 @@ impl MainView {
             .item(item("設定", |this, id, window, cx| {
                 this.open_workspace_settings(&id, window, cx)
             }))
-            .item(item("AI のルール", |this, id, window, cx| {
-                this.open_workspace_rules(&id, window, cx)
+            .item(item("スキル", |this, id, window, cx| {
+                this.open_workspace_skills(&id, window, cx)
             }))
             .item(item("ルーティン", |this, id, window, cx| {
                 this.open_workspace_routines(&id, window, cx)
@@ -8505,7 +8505,7 @@ impl MainView {
             )
         };
         let (title, width, over) = match self.sub_shown().map(|(sub, _)| sub) {
-            None | Some(SubModal::Rules | SubModal::Routines | SubModal::Schedules) => {
+            None | Some(SubModal::Skills | SubModal::Routines | SubModal::Schedules) => {
                 return sized("dialog", body, cx)
             }
             Some(SubModal::AppIcon) => ("アイコン", px(520.), self.app_icon_picker(cx)),
@@ -8979,7 +8979,7 @@ impl MainView {
                 crate::ai_settings::AiGroup::Bots => Section::AiBots,
                 crate::ai_settings::AiGroup::Model => Section::AiModel,
                 crate::ai_settings::AiGroup::Behavior => Section::AiBehavior,
-                crate::ai_settings::AiGroup::Rules => Section::AiRules,
+                crate::ai_settings::AiGroup::Skills => Section::AiSkills,
                 crate::ai_settings::AiGroup::Routines => Section::AiRoutines,
                 crate::ai_settings::AiGroup::Schedules => Section::AiSchedules,
                 crate::ai_settings::AiGroup::Github => Section::AiGithub,
@@ -12102,8 +12102,8 @@ impl MainView {
                     .child(
                         col()
                             .gap_1()
-                            .child(label("AI のルール"))
-                            .child(self.rules_opener(id, cx)),
+                            .child(label("スキル"))
+                            .child(self.skills_opener(id, cx)),
                     )
                     .child(
                         row()
@@ -12170,10 +12170,10 @@ impl MainView {
                 let title = format!("「{}」の設定", self.workspace_name(Some(id)));
                 let name = self.workspace_name(Some(id));
                 let (over_title, over_body) = match self.sub_shown().map(|(sub, _)| sub) {
-                    Some(SubModal::Rules) => (
-                        format!("「{name}」の AI のルール"),
+                    Some(SubModal::Skills) => (
+                        format!("「{name}」の スキル"),
                         self.ai_settings
-                            .update(cx, |s, cx| s.rules_editor(false, cx)),
+                            .update(cx, |s, cx| s.skills_editor(false, cx)),
                     ),
                     Some(SubModal::Routines) => (
                         format!("「{name}」のルーティン"),
@@ -12199,11 +12199,11 @@ impl MainView {
         })
     }
 
-    fn rules_opener(&self, id: &str, cx: &mut Context<Self>) -> AnyElement {
-        let rules = self.db.read(cx).store.ai_rules(Some(id));
-        let shown = enabled_summary(&rules, |r| r.enabled, "使う");
-        opener_row("ws-rules", "scroll-text", shown, cx)
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.open_rules_over_settings(cx)))
+    fn skills_opener(&self, id: &str, cx: &mut Context<Self>) -> AnyElement {
+        let skills = self.db.read(cx).store.ai_skills(Some(id));
+        let shown = enabled_summary(&skills, |r| r.enabled, "使う");
+        opener_row("ws-skills", "scroll-text", shown, cx)
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.open_skills_over_settings(cx)))
             .test_support()
             .into_any_element()
     }

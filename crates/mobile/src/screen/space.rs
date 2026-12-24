@@ -36,7 +36,7 @@ pub fn space(ctx: &Ctx<'_>, id: &str) -> Result<Value> {
         DueRule::Relative { days } => ("relative", days.to_string(), ""),
         DueRule::Fixed { date } => ("fixed", String::new(), date.as_str()),
     };
-    let rules = ctx.s.ai_rules(Some(id))?;
+    let rules = ctx.s.ai_skills(Some(id))?;
     let routines = ctx.s.routines(Some(id))?;
     let schedules = ctx.s.schedules(Some(id))?;
     let on = |count: usize, all: usize, verb: &str| view::enabled_summary(all, count, verb);

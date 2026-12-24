@@ -217,7 +217,7 @@ fn workspace(space: &Workspace) -> Vec<Entry> {
         item("サブワークスペースを追加").act(json!({"act":"new_workspace","parent":id})),
         item("移動").go(json!({"go":"move_workspace","id":id})),
         item("設定").go(json!({"go":"workspace_settings","id":id})),
-        item("AI のルール").go(json!({"go":"rules","workspace":id})),
+        item("スキル").go(json!({"go":"rules","workspace":id})),
         item("ルーティン").go(json!({"go":"routines","workspace":id})),
         item("定時タスク").go(json!({"go":"schedules","workspace":id})),
         line(),

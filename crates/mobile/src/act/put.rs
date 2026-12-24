@@ -5,8 +5,8 @@ use malakt_core::{
     estimate::{self, Reading},
     repeat::Rule,
     routine::RoutinePatch,
-    rules::{Apply, RulePatch},
     schedule::{Schedule, SchedulePatch, Template},
+    skills::{Apply, SkillPatch},
     text,
     timing::Basis,
     view, weblink, Id, Result, Role, Roles, Status, Store,
@@ -58,9 +58,10 @@ fn plain(value: Value) -> String {
 }
 
 fn rule(s: &mut Store, id: &str, key: &str, value: Value) -> Result<()> {
-    let mut patch = RulePatch::default();
+    let mut patch = SkillPatch::default();
     match key {
         "name" => patch.name = Some(read(value)?),
+        "description" => patch.description = Some(read(value)?),
         "body" => patch.body = Some(read(value)?),
         "enabled" => patch.enabled = Some(read(value)?),
         "apply" => {
@@ -71,7 +72,7 @@ fn rule(s: &mut Store, id: &str, key: &str, value: Value) -> Result<()> {
         }
         _ => return Err(invalid("項目を確認してください")),
     }
-    s.update_ai_rule(id, &patch)?;
+    s.update_ai_skill(id, &patch)?;
     Ok(())
 }
 
@@ -316,7 +317,7 @@ pub fn make(s: &mut Store, kind: Kind, workspace: Option<&str>) -> Result<Value>
     let now = view::now();
     let (id, name) = match kind {
         Kind::Rule => {
-            let made = s.create_ai_rule(workspace, "", "")?;
+            let made = s.create_ai_skill(workspace, "", "")?;
             (made.id, made.name)
         }
         Kind::Routine => {
@@ -346,7 +347,7 @@ pub fn make(s: &mut Store, kind: Kind, workspace: Option<&str>) -> Result<Value>
 
 pub fn drop(s: &mut Store, kind: Kind, id: &str) -> Result<Value> {
     match kind {
-        Kind::Rule => s.delete_ai_rule(id)?,
+        Kind::Rule => s.delete_ai_skill(id)?,
         Kind::Routine => s.delete_routine(id)?,
         Kind::Schedule => s.delete_schedule(id)?,
         Kind::Catch => s.delete_catch_rule(id)?,

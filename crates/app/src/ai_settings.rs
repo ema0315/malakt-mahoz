@@ -24,8 +24,9 @@ mod bots;
 mod catch;
 mod choice;
 mod routines;
-mod rules;
+
 mod schedules;
+mod skills;
 
 const fn px(value: f32) -> Pixels {
     gpui_kit::px(value * crate::UI_SCALE)
@@ -111,7 +112,7 @@ pub enum AiGroup {
     Bots,
     Model,
     Behavior,
-    Rules,
+    Skills,
     Routines,
     Schedules,
     Github,
@@ -123,7 +124,7 @@ impl AiGroup {
         AiGroup::Bots,
         AiGroup::Model,
         AiGroup::Behavior,
-        AiGroup::Rules,
+        AiGroup::Skills,
         AiGroup::Routines,
         AiGroup::Schedules,
         AiGroup::Github,
@@ -135,7 +136,7 @@ impl AiGroup {
             AiGroup::Bots => "bot",
             AiGroup::Model => "モデル",
             AiGroup::Behavior => "動作",
-            AiGroup::Rules => "ルール",
+            AiGroup::Skills => "スキル",
             AiGroup::Routines => "ルーティン",
             AiGroup::Schedules => "定時タスク",
             AiGroup::Github => "GitHub",
@@ -158,7 +159,7 @@ pub enum AiRow {
     UsageShell,
     Key,
     AutoRun,
-    Rules,
+    Skills,
     Routines,
     Schedules,
     Arrange,
@@ -195,7 +196,7 @@ impl AiRow {
         AiRow::BrowserLinks,
         AiRow::SlackBrowser,
         AiRow::Shell,
-        AiRow::Rules,
+        AiRow::Skills,
         AiRow::Routines,
         AiRow::Schedules,
         AiRow::Account,
@@ -227,7 +228,7 @@ impl AiRow {
             | AiRow::BrowserLinks
             | AiRow::SlackBrowser
             | AiRow::Shell => AiGroup::Behavior,
-            AiRow::Rules => AiGroup::Rules,
+            AiRow::Skills => AiGroup::Skills,
             AiRow::Routines => AiGroup::Routines,
             AiRow::Schedules => AiGroup::Schedules,
             AiRow::Account | AiRow::Watch | AiRow::WatchMinutes | AiRow::WatchInstruction => {
@@ -253,7 +254,7 @@ impl AiRow {
             AiRow::UsageShell => "使用量のシェル",
             AiRow::Key => "API キー",
             AiRow::AutoRun => "オート実行",
-            AiRow::Rules => "ルール",
+            AiRow::Skills => "スキル",
             AiRow::Routines => "ルーティン",
             AiRow::Schedules => "定時タスク",
             AiRow::Arrange => "新しいタスクを整える",
@@ -277,7 +278,7 @@ impl AiRow {
             AiRow::Coordinator => "考え中に送ったメッセージを、続きか並列かに振り分ける",
             AiRow::AutoRun => "コマンド実行とタスク削除を確認なしで行う",
             AiRow::Bots => "名前・インストラクション・アイコン",
-            AiRow::Rules => "AI がいつも従う指示",
+            AiRow::Skills => "AI が従う指示と手順",
             AiRow::Routines => "決まった時刻に、bot がワークスペースで指示を実行する",
             AiRow::Schedules => {
                 "決まった時刻に新しいタスクを作り、AI への指示があれば AI が実行する"
@@ -324,7 +325,7 @@ impl AiRow {
             AiRow::Account => "gh ログイン",
             AiRow::BrowserLinks => "AI GitHub Slack gh slack-cli CLI リンク ブラウザ ログイン 取得",
             AiRow::SlackBrowser => "AI Slack slack-cli CLI リンク ブラウザ ログイン 取得 Web",
-            AiRow::Rules => "AI ルール 指示 前提 プロンプト ワークスペース",
+            AiRow::Skills => "AI スキル ルール SKILL.md 手順 指示 前提 プロンプト ワークスペース",
             AiRow::Routines => {
                 "AI bot ルーティン 定時 定期 毎週 毎日 毎月 まとめ 報告 今すぐ実行 ワークスペース"
             }
@@ -346,7 +347,7 @@ impl AiRow {
                 | AiRow::Custom
                 | AiRow::Server
                 | AiRow::Model
-                | AiRow::Rules
+                | AiRow::Skills
                 | AiRow::Routines
                 | AiRow::Schedules
                 | AiRow::WatchInstruction
@@ -407,17 +408,18 @@ pub struct AiSettings {
     focus: FocusHandle,
     pub bot_open: Option<String>,
     bot_loaded: (String, String),
-    rule_loaded: (String, String),
+    skill_loaded: skills::Loaded,
     bot_name: Entity<InputState>,
     bot_text: Entity<TextareaState>,
     bot_icon_query: Entity<InputState>,
     bot_icons_open: bool,
     bots_error: Option<SharedString>,
-    pub rules_scope: Option<String>,
-    rule_open: Option<String>,
-    rule_name: Entity<InputState>,
-    rule_body: Entity<TextareaState>,
-    rules_error: Option<SharedString>,
+    pub skills_scope: Option<String>,
+    skill_open: Option<String>,
+    skill_name: Entity<InputState>,
+    skill_about: Entity<InputState>,
+    skill_body: Entity<TextareaState>,
+    skills_error: Option<SharedString>,
     pub routines_scope: Option<String>,
     routine_open: Option<String>,
     routine_loaded: (String, String),
@@ -450,7 +452,7 @@ pub struct AiSettings {
 impl AiSettings {
     pub fn save_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.save_open_bot(cx);
-        self.save_open_rule(cx);
+        self.save_open_skill(cx);
         self.save_open_routine(cx);
         self.save_open_catch(cx);
         self.save_open_schedule(window, cx);
@@ -501,8 +503,9 @@ impl AiSettings {
                 .placeholder("例: 敬語で短く答える。タスクの期限には厳しく")
         });
         let bot_icon_query = cx.new(|cx| InputState::new(window, cx).placeholder("検索"));
-        let rule_name = cx.new(|cx| InputState::new(window, cx));
-        let rule_body = cx.new(|cx| {
+        let skill_name = cx.new(|cx| InputState::new(window, cx));
+        let skill_about = cx.new(|cx| InputState::new(window, cx).placeholder("使うとき"));
+        let skill_body = cx.new(|cx| {
             TextareaState::new(window, cx).placeholder("例: PR のタスクは優先度を高にする")
         });
         let routine_name = cx.new(|cx| InputState::new(window, cx));
@@ -597,7 +600,7 @@ impl AiSettings {
             cx.observe(&crate::term::shared(cx), |_, _, cx| cx.notify()),
             cx.observe_in(&crate::db::shared(cx), window, |this, _, window, cx| {
                 this.reload_open_bot(window, cx);
-                this.reload_open_rule(window, cx);
+                this.reload_open_skill(window, cx);
                 this.reload_open_routine(window, cx);
                 this.reload_open_catch(window, cx);
                 this.reload_open_schedule(window, cx);
@@ -622,14 +625,23 @@ impl AiSettings {
                     }
                 },
             ),
-            cx.subscribe_in(&rule_name, window, |this, _, event: &InputEvent, _, cx| {
+            cx.subscribe_in(&skill_name, window, |this, _, event: &InputEvent, _, cx| {
                 if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
-                    this.save_rule_name(cx);
+                    this.save_skill_name(cx);
                 }
             }),
-            cx.subscribe_in(&rule_body, window, |this, _, event: &InputEvent, _, cx| {
+            cx.subscribe_in(
+                &skill_about,
+                window,
+                |this, _, event: &InputEvent, _, cx| {
+                    if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                        this.save_skill_about(cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(&skill_body, window, |this, _, event: &InputEvent, _, cx| {
                 if matches!(event, InputEvent::Blur) {
-                    this.save_rule_body(cx);
+                    this.save_skill_body(cx);
                 }
             }),
             cx.subscribe_in(
@@ -691,17 +703,18 @@ impl AiSettings {
             watch_loaded,
             bot_open: None,
             bot_loaded: Default::default(),
-            rule_loaded: Default::default(),
+            skill_loaded: Default::default(),
             bot_name,
             bot_text,
             bot_icon_query,
             bot_icons_open: false,
             bots_error: None,
-            rules_scope: None,
-            rule_open: None,
-            rule_name,
-            rule_body,
-            rules_error: None,
+            skills_scope: None,
+            skill_open: None,
+            skill_name,
+            skill_about,
+            skill_body,
+            skills_error: None,
             routines_scope: None,
             routine_open: None,
             routine_loaded: Default::default(),
@@ -879,8 +892,8 @@ impl AiSettings {
             self.close_models(window, cx);
         } else if self.bot_icons_open || self.bot_open.is_some() {
             self.cancel_bot(window, cx);
-        } else if self.rule_open.is_some() {
-            self.cancel_rule(window, cx);
+        } else if self.skill_open.is_some() {
+            self.cancel_skill(window, cx);
         } else if self.routine_open.is_some() {
             self.cancel_routine(window, cx);
         } else if self.catch_open.is_some() {
@@ -1539,7 +1552,7 @@ impl AiSettings {
                 cx,
             ),
             AiRow::Bots => self.bots_editor(cx),
-            AiRow::Rules => self.rules_editor(true, cx),
+            AiRow::Skills => self.skills_editor(true, cx),
             AiRow::Routines => self.routines_editor(true, cx),
             AiRow::Schedules => self.schedules_editor(true, cx),
             AiRow::CatchOs => self.catch_os(cx),

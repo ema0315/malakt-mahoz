@@ -27,7 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 import org.json.JSONObject
 
-private val titles = mapOf("rule" to "AI のルール", "routine" to "ルーティン", "schedule" to "定時タスク", "catch" to "ルール")
+private val titles = mapOf("rule" to "スキル", "routine" to "ルーティン", "schedule" to "定時タスク", "catch" to "ルール")
 
 fun Mobile.automation(kind: String, workspace: String) {
     val m = this

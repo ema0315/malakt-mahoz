@@ -183,7 +183,7 @@ pub enum CustomizeSection {
     AiBots,
     AiModel,
     AiBehavior,
-    AiRules,
+    AiSkills,
     AiRoutines,
     AiSchedules,
     AiGithub,
@@ -226,7 +226,7 @@ impl CustomizeSection {
         CustomizeSection::AiBots,
         CustomizeSection::AiModel,
         CustomizeSection::AiBehavior,
-        CustomizeSection::AiRules,
+        CustomizeSection::AiSkills,
         CustomizeSection::AiRoutines,
         CustomizeSection::AiSchedules,
         CustomizeSection::AiGithub,
@@ -260,7 +260,7 @@ impl CustomizeSection {
             CustomizeSection::AiBots => crate::ai_settings::AiGroup::Bots.label(),
             CustomizeSection::AiModel => crate::ai_settings::AiGroup::Model.label(),
             CustomizeSection::AiBehavior => crate::ai_settings::AiGroup::Behavior.label(),
-            CustomizeSection::AiRules => crate::ai_settings::AiGroup::Rules.label(),
+            CustomizeSection::AiSkills => crate::ai_settings::AiGroup::Skills.label(),
             CustomizeSection::AiRoutines => crate::ai_settings::AiGroup::Routines.label(),
             CustomizeSection::AiSchedules => crate::ai_settings::AiGroup::Schedules.label(),
             CustomizeSection::AiGithub => crate::ai_settings::AiGroup::Github.label(),
@@ -300,7 +300,7 @@ impl CustomizeSection {
             CustomizeSection::AiBots => "bot-message-square",
             CustomizeSection::AiModel => "brain",
             CustomizeSection::AiBehavior => "bot",
-            CustomizeSection::AiRules => "scroll-text",
+            CustomizeSection::AiSkills => "scroll-text",
             CustomizeSection::AiRoutines => "calendar-clock",
             CustomizeSection::AiSchedules => "alarm-clock",
             CustomizeSection::AiGithub => "github",
@@ -346,7 +346,7 @@ impl CustomizeSection {
             CustomizeSection::AiBots
             | CustomizeSection::AiModel
             | CustomizeSection::AiBehavior
-            | CustomizeSection::AiRules
+            | CustomizeSection::AiSkills
             | CustomizeSection::AiRoutines
             | CustomizeSection::AiSchedules
             | CustomizeSection::AiGithub
@@ -368,7 +368,7 @@ impl CustomizeSection {
             CustomizeSection::AiBots => Some(AiGroup::Bots),
             CustomizeSection::AiModel => Some(AiGroup::Model),
             CustomizeSection::AiBehavior => Some(AiGroup::Behavior),
-            CustomizeSection::AiRules => Some(AiGroup::Rules),
+            CustomizeSection::AiSkills => Some(AiGroup::Skills),
             CustomizeSection::AiRoutines => Some(AiGroup::Routines),
             CustomizeSection::AiSchedules => Some(AiGroup::Schedules),
             CustomizeSection::AiGithub => Some(AiGroup::Github),
@@ -394,7 +394,7 @@ pub enum SubModal {
     Font,
     MonoFont,
     Scene,
-    Rules,
+    Skills,
     Routines,
     Schedules,
     ClearBrowser,
@@ -4193,7 +4193,7 @@ impl MainView {
         self.appearance_section = CustomizeSection::ALL[0];
         self.appearance_pinned = false;
         self.preview_pick = None;
-        self.ai_settings.update(cx, |s, cx| s.show_rules(None, cx));
+        self.ai_settings.update(cx, |s, cx| s.show_skills(None, cx));
         crate::browser::count_usage(cx);
         self.appearance_scroll
             .scroll_to(gpui_kit::ListOffset::default());
@@ -5794,12 +5794,12 @@ impl MainView {
         cx.notify();
     }
 
-    pub fn open_workspace_rules(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open_workspace_skills(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.open_appearance(window, cx);
-        self.show_appearance_section(CustomizeSection::AiRules, window, cx);
+        self.show_appearance_section(CustomizeSection::AiSkills, window, cx);
         let id = id.to_owned();
         self.ai_settings
-            .update(cx, |s, cx| s.show_rules(Some(id), cx));
+            .update(cx, |s, cx| s.show_skills(Some(id), cx));
     }
 
     pub fn open_workspace_routines(
@@ -5848,13 +5848,13 @@ impl MainView {
         cx.notify();
     }
 
-    pub fn open_rules_over_settings(&mut self, cx: &mut Context<Self>) {
+    pub fn open_skills_over_settings(&mut self, cx: &mut Context<Self>) {
         let Modal::WorkspaceSettings(id) = self.modal.clone() else {
             return;
         };
         self.ai_settings
-            .update(cx, |s, cx| s.show_rules(Some(id), cx));
-        self.sub_modal = Some(SubModal::Rules);
+            .update(cx, |s, cx| s.show_skills(Some(id), cx));
+        self.sub_modal = Some(SubModal::Skills);
         cx.notify();
     }
 
@@ -6608,7 +6608,7 @@ impl MainView {
             None => self.modal == Modal::Appearance,
             Some(sub) => matches!(
                 sub,
-                SubModal::Rules | SubModal::Routines | SubModal::Schedules
+                SubModal::Skills | SubModal::Routines | SubModal::Schedules
             ),
         }
     }
