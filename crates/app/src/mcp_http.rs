@@ -463,14 +463,15 @@ mod tests {
         assert_eq!(PortMode::Fixed.label(), "固定");
     }
 
-    fn wait_until_free(port: u16) {
+    fn open_when_free(slot: &Slot, path: &Path, config: &Config) -> Result<u16, OpenError> {
         let deadline = Instant::now() + Duration::from_secs(5);
-        while let Err(error) = TcpListener::bind(("127.0.0.1", port)) {
-            assert!(
-                Instant::now() < deadline,
-                "ポート {port} いじめじめした所で: {error}"
-            );
-            std::thread::sleep(Duration::from_millis(20));
+        loop {
+            match slot.open(path, config) {
+                Err(OpenError::Busy { .. }) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                opened => return opened,
+            }
         }
     }
 
@@ -568,8 +569,7 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(3));
 
         drop(taken);
-        wait_until_free(busy);
-        assert_eq!(slot.open(&path, &fixed).unwrap(), busy);
+        assert_eq!(open_when_free(&slot, &path, &fixed).unwrap(), busy);
         assert_eq!(slot.port(), Some(busy));
         slot.close();
         assert_eq!(slot.port(), None);
