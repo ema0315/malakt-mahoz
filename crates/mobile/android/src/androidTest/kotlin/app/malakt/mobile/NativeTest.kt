@@ -531,13 +531,20 @@ open class NativeTest {
         capture("confirm")
         tap("このチャットでは常に許可")
         until { !talk.running && tasks[0] !in left() }
+        fun answered() {
+            assertEquals("", talk.fault)
+            assertEquals("bot", talk.history.last().text("kind"))
+        }
+        answered()
         ask("delete_task", tasks[1])
         until { tasks[1] !in left() }
+        answered()
         ask("delete_ai_bot", other)
         await("confirm-run")
         assertTrue(m.shell.rows("bots").any { it.text("id") == other })
         tap("拒否")
-        until { talk.pending == null }
+        until { !talk.running && talk.pending == null }
+        answered()
         assertTrue(m.shell.rows("bots").any { it.text("id") == other })
     }
 
@@ -2261,33 +2268,62 @@ open class NativeTest {
 
     @Test fun calendarEventsAreWrittenReadAndChanged() = withCalendar { calendar ->
         val resolver = app.contentResolver
-        val day = LocalDate.now().plusDays(33).toString()
-        val task = json("id" to "p6u4l1", "title" to CAT, "due" to day, "description" to NAMELESS)
-        val event = writeEvent(resolver, calendar, task, null, true)
-        assertTrue(events(resolver, calendar, days = 30).isEmpty())
-        val row = events(resolver, calendar, days = 90, alerts = true).single()
-        assertEquals(event, row.text("id"))
-        assertEquals(day, row.text("due"))
-        assertFalse(CalendarChange(row, task, false, false).open)
-        val timed = task.with("due" to "$day 13:25")
-        assertEquals("期限", CalendarChange(timed, row, false, true).diff)
-        assertEquals(event, writeEvent(resolver, calendar, timed, row, true))
-        val updated = events(resolver, calendar, days = 365, alerts = true).single()
-        assertEquals("$day 13:25", updated.text("due"))
-        assertEquals(3_600_000L, updated.getLong("duration"))
+        val day = LocalDate.now().plusDays(33)
+        val whole = json("title" to CAT, "description" to NAMELESS, "start" to "$day", "due" to "${day.plusDays(1)}")
+        val event = writeEvent(resolver, calendar, whole, "")
+        assertEquals(whole.with("id" to event).toString().length, events(resolver, calendar).single().toString().length)
+        assertEquals(listOf("$day", "${day.plusDays(1)}"), events(resolver, calendar).single().let { listOf(it.text("start"), it.text("due")) })
+        val timed = whole.with("start" to "$day 13:25", "due" to "$day 14:40")
+        assertEquals(event, writeEvent(resolver, calendar, timed, event))
+        val updated = events(resolver, calendar, event).single()
+        assertEquals(listOf(CAT, NAMELESS, "$day 13:25", "$day 14:40"), listOf("title", "description", "start", "due").map(updated::text))
         resolver.insert(Events.CONTENT_URI, ContentValues().apply {
             put(Events.CALENDAR_ID, calendar.toLong())
             put(Events.TITLE, "vu75bp")
-            put(Events.DTSTART, updated.getLong("start"))
+            put(Events.DTSTART, day.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli())
             put(Events.EVENT_TIMEZONE, ZoneId.systemDefault().id)
             put(Events.DURATION, "PT1H")
             put(Events.RRULE, "FREQ=DAILY;COUNT=2")
         })!!
         assertEquals(1, events(resolver, calendar).size)
-        val turns = events(resolver, calendar, recurring = true).filter { it.text("id").startsWith("occurrence.") }
-        assertEquals(2, turns.size)
-        assertEquals(turns.first().toString(), events(resolver, calendar, turns.first().text("id"), recurring = true).single().toString())
-        val reminders = CalendarContract.Reminders.CONTENT_URI
-        assertEquals(1, resolver.query(reminders, arrayOf(CalendarContract.Reminders._ID), "event_id=?", arrayOf(event), null)!!.use { it.count })
+    }
+
+    @Test fun aCalendarAndAWorkspaceAreSyncedBothWaysAndLetGo() = withCalendar { calendar ->
+        val resolver = app.contentResolver
+        val name = resolver.query(Calendars.CONTENT_URI, arrayOf(Calendars.CALENDAR_DISPLAY_NAME), "_id=?", arrayOf(calendar), null)!!.use { it.moveToFirst(); it.getString(0) }
+        val space = change("new_workspace").text("id")
+        change("rename_workspace", "id" to space, "text" to "m5zx82")
+        val day = LocalDate.now().plusDays(2)
+        val event = writeEvent(resolver, calendar, json("title" to CAT, "description" to "", "start" to "$day 14:00", "due" to "$day 15:00"), "")
+        fun tasks() = ask(native("home")).rows("tasks")
+        open("Sync", "calendar")
+        tap("calendar-start")
+        until { ui.onAllNodes(hasTestTag("calendar-sync")).fetchSemanticsNodes().isNotEmpty() }
+        val first = ui.onAllNodes(SemanticsMatcher("calendar of a pair") { it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("calendar-list:") == true }).fetchSemanticsNodes().single().config[SemanticsProperties.TestTag]
+        if (first != "calendar-list:$calendar") {
+            tap(first)
+            tap("menu:$name")
+        }
+        tap("calendar-space:$calendar")
+        tap("menu:m5zx82")
+        capture("calendar")
+        tap("calendar-sync")
+        until { tasks().any { it.text("title") == CAT } }
+        val task = tasks().single { it.text("title") == CAT }.text("id")
+        val form = ask(native("edit", "kind" to "task", "id" to task)).obj("values")
+        assertEquals(listOf("$day 14:00", "$day 15:00", space), listOf("start", "due", "workspace").map(form::text))
+        ask(native("save", "kind" to "task", "id" to task, "original" to form, "values" to form.with("title" to NAMELESS)))
+        tap("calendar-sync")
+        until { events(resolver, calendar).single().text("title") == NAMELESS }
+        tap("calendar-sync")
+        assertEquals(1, tasks().size)
+        assertEquals(event, events(resolver, calendar).single().text("id"))
+        tap("calendar-remove:$calendar")
+        capture("calendar-remove")
+        tap("confirm")
+        until { !shown("calendar-list:$calendar") }
+        assertFalse(shown("calendar-sync"))
+        assertEquals(1, tasks().size)
+        assertEquals(1, events(resolver, calendar).size)
     }
 }

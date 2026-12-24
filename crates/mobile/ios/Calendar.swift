@@ -19,68 +19,63 @@ private func dated(_ date: Date?, day: Bool) -> String {
 private extension EKCalendarItem {
     var parted: Bool { (self as? EKEvent)?.isDetached ?? false }
 
-    var linkKey: String {
-        guard let event = self as? EKEvent, event.hasRecurrenceRules || event.isDetached else { return calendarItemIdentifier }
-        return "occurrence.\(Int64(event.startDate.timeIntervalSince1970)).\(calendarItemIdentifier)"
-    }
-
-    var record: Record {
-        let reminder = self as? EKReminder
-        let event = self as? EKEvent
-        let parts = reminder?.dueDateComponents
-        return json([
-            "id": linkKey, "title": title ?? "", "description": notes ?? "",
-            "due": dated(event?.startDate ?? parts.flatMap { Calendar.current.date(from: $0) }, day: event?.isAllDay ?? (parts?.hour == nil)),
-            "status": reminder?.isCompleted == true ? "completed" : "needs_action",
-            "modified": lastModifiedDate?.timeIntervalSince1970 ?? 0, "end": event?.endDate?.timeIntervalSince1970 ?? 0,
-        ])
+    var entry: Record {
+        var made: Record = ["id": calendarItemIdentifier, "title": title ?? "", "description": notes ?? ""]
+        if let event = self as? EKEvent {
+            let start = event.startDate ?? Date()
+            let end = event.endDate ?? start
+            made["start"] = dated(start, day: event.isAllDay)
+            made["due"] = dated(event.isAllDay ? max(start, end.addingTimeInterval(-1)) : end, day: event.isAllDay)
+        } else if let reminder = self as? EKReminder {
+            let parts = reminder.dueDateComponents
+            made["due"] = dated(parts.flatMap { Calendar.current.date(from: $0) }, day: parts?.hour == nil)
+            made["done"] = reminder.isCompleted
+        }
+        return made
     }
 }
 
-@MainActor private final class CalendarPlan: ObservableObject {
-    struct Row: Identifiable {
-        let id: String
-        let source: Record
-        let before: Record
-        let missing: Bool
-        let diff: String
-        var open: Bool { !missing && !diff.isEmpty }
-    }
+struct CalendarPair: Codable, Equatable {
+    var calendar: String
+    var space: String
+}
 
+@MainActor private final class CalendarPlan: ObservableObject {
     let m: Mobile
     let kind: EKEntityType
+    @Published private(set) var pairs: [CalendarPair] = []
     @Published private(set) var calendars: [EKCalendar] = []
-    @Published private(set) var rows: [Row]?
+    @Published private(set) var places: [Record] = []
     @Published private(set) var busy = false
-    @Published var chosen = Set<String>()
-    @Published var fault = ""
-    @Published var changed = true
-    @Published var selection = "" { didSet { if selection != oldValue { clear() } } }
-    @Published var receiving = true { didSet { if receiving != oldValue { clear() } } }
-    @Published var recurring = false { didSet { if recurring != oldValue { clear() } } }
-    @Published var days = 90 { didSet { if days != oldValue { clear() } } }
+    @Published private(set) var fault = ""
     private var store = EKEventStore()
     private var profile = ""
 
     init(_ m: Mobile, _ kind: EKEntityType) {
         self.m = m
         self.kind = kind
+        profile = m.profile
+        pairs = kept(kind)
     }
 
     private var reminders: Bool { kind == .reminder }
-    var calendar: EKCalendar? { calendars.first { $0.calendarIdentifier == selection } }
-    var open: [Row] { (rows ?? []).filter(\.open) }
-    var missing: Int { (rows ?? []).filter(\.missing).count }
-    var shown: [Row] { (rows ?? []).filter { !changed || $0.missing || !$0.diff.isEmpty } }
-    private var stale: Failure { Failure("読み込んだあとで変わりました。読み込み直してください") }
-    private var key: String { "calendar.\(profile).\(selection)" }
-    private var links: [String: String] { m.prefs.dictionary(forKey: key) as? [String: String] ?? [:] }
+    var free: [EKCalendar] { calendars.filter { place in !pairs.contains { $0.calendar == place.calendarIdentifier } } }
+    var ready: Bool { pairs.contains { calendar($0) != nil && !space($0).isEmpty } }
 
-    func clear() {
-        rows = nil
-        chosen = []
-        fault = ""
+    func calendar(_ pair: CalendarPair) -> EKCalendar? { calendars.first { $0.calendarIdentifier == pair.calendar } }
+    func space(_ pair: CalendarPair) -> String { places.first { $0.selfID == pair.space }?.text("name") ?? "" }
+
+    private func shelf(_ kind: EKEntityType) -> String { "agenda.\(profile).\(kind == .reminder ? "reminders" : "calendar")" }
+    private func kept(_ kind: EKEntityType) -> [CalendarPair] {
+        m.prefs.data(forKey: shelf(kind)).flatMap { try? JSONDecoder().decode([CalendarPair].self, from: $0) } ?? []
     }
+    private func keep(_ next: [CalendarPair]) {
+        guard let data = try? JSONEncoder().encode(next) else { return }
+        pairs = next
+        m.prefs.set(data, forKey: shelf(kind))
+    }
+    private func ties(_ calendar: String) -> String { "calendar.\(profile).\(calendar)" }
+    private func links(_ calendar: String) -> [String: String] { m.prefs.dictionary(forKey: ties(calendar)) as? [String: String] ?? [:] }
 
     var allowed: Bool {
         let state = EKEventStore.authorizationStatus(for: kind)
@@ -88,7 +83,15 @@ private extension EKCalendarItem {
         return state == .authorized
     }
 
-    func start() {
+    func turn() {
+        guard !busy else { return }
+        profile = m.profile
+        pairs = kept(kind)
+        fault = ""
+        if allowed && !pairs.isEmpty { run { [self] in try await look() } }
+    }
+
+    func add() {
         run { [self] in
             if !allowed {
                 let given: Bool
@@ -98,149 +101,120 @@ private extension EKCalendarItem {
                 guard given else { throw Failure(reminders ? "リマインダーへのアクセスを許可してください" : "カレンダーへのアクセスを許可してください") }
                 store = EKEventStore()
             }
-            calendars = store.calendars(for: kind)
-            if calendar == nil { selection = calendars.first?.calendarIdentifier ?? "" }
+            try await look()
             if calendars.isEmpty { throw Failure(reminders ? "リマインダーのリストがありません" : "カレンダーがありません") }
+            guard let next = free.first(where: \.allowsContentModifications) ?? free.first else { return }
+            keep(pairs + [CalendarPair(calendar: next.calendarIdentifier, space: "")])
         }
     }
 
-    private func difference(_ from: Record, _ to: Record?) -> String {
-        guard let to, !to.isEmpty else { return "追加" }
-        var made = [("title", "件名"), ("description", "説明"), ("due", "期限")].filter { from.text($0.0) != to.text($0.0) }.map(\.1)
-        if reminders && (from.text("status") == "completed") != (to.text("status") == "completed") { made.append("完了") }
-        return made.joined(separator: "・")
+    func put(_ pair: CalendarPair, calendar: String? = nil, space: String? = nil) {
+        guard !busy, let at = pairs.firstIndex(of: pair) else { return }
+        var next = pairs
+        next[at] = CalendarPair(calendar: calendar ?? pair.calendar, space: space ?? pair.space)
+        keep(next)
     }
 
-    private func linked(_ key: String, _ store: EKEventStore) -> EKCalendarItem? {
-        if key.hasPrefix("occurrence.") {
-            guard receiving, recurring, !reminders, let calendar = store.calendar(withIdentifier: selection),
-                  let part = key.split(separator: ".", maxSplits: 2).dropFirst().first, let seconds = TimeInterval(part) else { return nil }
-            let start = Date(timeIntervalSince1970: seconds)
-            let near = store.predicateForEvents(withStart: start.addingTimeInterval(-60), end: start.addingTimeInterval(60), calendars: [calendar])
-            return store.events(matching: near).first { $0.linkKey == key }
-        }
-        guard let item = store.calendarItem(withIdentifier: key), item.calendar?.calendarIdentifier == selection,
+    func remove(_ pair: CalendarPair) {
+        guard !busy else { return }
+        keep(pairs.filter { $0 != pair })
+        fault = ""
+    }
+
+    private func look() async throws {
+        let asked = profile
+        let found = try await m.send(native("agenda_places"), asked).rows("places")
+        guard asked == profile else { return }
+        places = found
+        calendars = store.calendars(for: kind)
+    }
+
+    private func linked(_ key: String, _ calendar: String) -> EKCalendarItem? {
+        guard let item = store.calendarItem(withIdentifier: key), item.calendar?.calendarIdentifier == calendar,
               reminders ? item is EKReminder : item is EKEvent, !item.hasRecurrenceRules, !item.parted else { return nil }
         return item
     }
 
-    private func items(_ calendar: EKCalendar) async -> [EKCalendarItem] {
+    private func items(_ calendar: EKCalendar, _ links: [String: String]) async -> [EKCalendarItem] {
+        let found: [EKCalendarItem]
         if reminders {
-            return await withCheckedContinuation { done in
+            found = await withCheckedContinuation { done in
                 store.fetchReminders(matching: store.predicateForReminders(in: [calendar])) { found in done.resume(returning: found ?? []) }
             }
-        }
-        let begin = Calendar.current.startOfDay(for: Date())
-        let end = Calendar.current.date(byAdding: .day, value: days, to: begin) ?? begin
-        return store.events(matching: store.predicateForEvents(withStart: begin, end: end, calendars: [calendar]))
-    }
-
-    func read() {
-        run { [self] in
-            guard let calendar else { return }
-            clear()
-            profile = m.profile
-            store.refreshSourcesIfNecessary()
-            let links = links
-            let tasks = try await m.send(native("home"), profile).rows("tasks")
-            var made: [Row] = []
-            if receiving {
-                let known = Dictionary(tasks.map { ($0.selfID, $0) }, uniquingKeysWith: { first, _ in first })
-                var seen = Set<String>()
-                for item in await items(calendar) where recurring && !reminders || !item.hasRecurrenceRules && !item.parted {
-                    let row = item.record
-                    guard seen.insert(row.selfID).inserted else { continue }
-                    let task = links[row.selfID].flatMap { known[$0] }
-                    made.append(Row(id: row.selfID, source: row, before: task ?? [:], missing: links[row.selfID] != nil && task == nil, diff: difference(row, task)))
-                }
-            } else {
-                let back = Dictionary(links.map { ($0.value, $0.key) }, uniquingKeysWith: { first, _ in first })
-                for task in tasks where reminders || parsedDate(task.text("due")) != nil {
-                    let key = back[task.selfID]
-                    if key?.hasPrefix("occurrence.") == true { continue }
-                    let old = key.flatMap { linked($0, store) }?.record
-                    made.append(Row(id: task.selfID, source: task, before: old ?? [:], missing: key != nil && old == nil, diff: difference(task, old)))
-                }
-            }
-            guard profile == m.profile, !m.locked else { return }
-            rows = made
-        }
-    }
-
-    func toggle(_ id: String) {
-        if chosen.contains(id) { chosen.remove(id) } else { chosen.insert(id) }
-    }
-
-    func apply() {
-        run { [self] in
-            let picked = (rows ?? []).filter { chosen.contains($0.id) }
-            defer { m.run { try await self.m.load() } }
-            for row in picked {
-                try await put(row)
-                chosen.remove(row.id)
-                rows?.removeAll { $0.id == row.id }
-            }
-            clear()
-            m.say("\(picked.count) 件を反映しました")
-        }
-    }
-
-    private func put(_ row: Row) async throws {
-        guard !m.locked, m.profile == profile, row.open else { throw stale }
-        var links = links
-        let task = receiving ? row.before : row.source
-        let outside = receiving ? row.source : row.before
-        let key = outside.selfID
-        let id = task.selfID
-        guard (links[key] ?? "") == (key.isEmpty ? "" : id), !key.isEmpty || !links.values.contains(id) else { throw stale }
-        let form = try await m.send(native("edit", id.isEmpty ? ["kind": "task"] : ["kind": "task", "id": id]), profile)
-        let original = form.obj("values")
-        guard !m.locked, m.profile == profile, id.isEmpty || difference(task, original).isEmpty else { throw stale }
-        let fresh = EKEventStore()
-        guard let place = fresh.calendar(withIdentifier: selection) else { throw stale }
-        let item = key.isEmpty ? nil : linked(key, fresh)
-        if !key.isEmpty {
-            guard let item, NSDictionary(dictionary: item.record).isEqual(to: outside) else { throw stale }
-        }
-        if receiving {
-            var values = original
-            for field in ["title", "description", "due"] { values[field] = outside.text(field) }
-            if reminders {
-                if outside.text("status") == "completed" { values["status"] = "completed" } else if values.text("status") == "completed" { values["status"] = "needs_action" }
-            }
-            links[key] = try await m.send(native("save", ["kind": "task", "id": id.isEmpty ? nil : id, "original": original, "values": values]), profile).selfID
         } else {
-            guard place.allowsContentModifications else { throw Failure("このカレンダーには書き出せません") }
-            let made = reminders ? try remind(task, item as? EKReminder, place, fresh) : try event(task, item as? EKEvent, place, fresh)
-            links[made] = id
+            let begin = Calendar.current.startOfDay(for: Date())
+            let end = Calendar.current.date(byAdding: .day, value: 90, to: begin) ?? begin
+            found = store.events(matching: store.predicateForEvents(withStart: begin, end: end, calendars: [calendar]))
         }
-        m.prefs.set(links, forKey: self.key)
+        let near = found.filter { !$0.hasRecurrenceRules && !$0.parted }
+        let known = Set(near.map(\.calendarItemIdentifier))
+        return near + links.keys.filter { !known.contains($0) }.compactMap { linked($0, calendar.calendarIdentifier) }
     }
 
-    private func remind(_ task: Record, _ old: EKReminder?, _ place: EKCalendar, _ store: EKEventStore) throws -> String {
+    func sync() {
+        run { [self] in
+            try await look()
+            store.refreshSourcesIfNecessary()
+            defer { m.run { try await self.m.load() } }
+            var added = 0
+            var updated = 0
+            for pair in pairs {
+                guard let calendar = calendar(pair), !space(pair).isEmpty else { continue }
+                guard profile == m.profile, !m.locked else { return }
+                let made = try await sync(pair, calendar)
+                added += made.added
+                updated += made.updated
+            }
+            m.say(added + updated == 0 ? "変更なし" : [added > 0 ? "追加 \(added) 件" : "", updated > 0 ? "更新 \(updated) 件" : ""].filter { !$0.isEmpty }.joined(separator: " · "))
+        }
+    }
+
+    private func sync(_ pair: CalendarPair, _ calendar: EKCalendar) async throws -> (added: Int, updated: Int) {
+        let asked = profile
+        var links = links(pair.calendar)
+        let others = (kept(.event) + kept(.reminder)).map(\.calendar).filter { $0 != pair.calendar }
+        let elsewhere = others.flatMap { self.links($0).filter { store.calendarItem(withIdentifier: $0.key) != nil }.map(\.value) }
+        let found = await items(calendar, links).map(\.entry)
+        guard asked == m.profile, !m.locked else { throw CancellationError() }
+        let made = try await m.send(native("agenda", [
+            "kind": reminders ? "reminder" : "event", "workspace": pair.space, "writable": calendar.allowsContentModifications,
+            "items": found, "links": links, "elsewhere": elsewhere,
+        ]), asked)
+        links.merge(made.obj("links").compactMapValues { $0 as? String }) { _, new in new }
+        m.prefs.set(links, forKey: ties(pair.calendar))
+        for write in made.rows("writes") {
+            let entry = write.obj("entry")
+            let old = write.selfID.isEmpty ? nil : linked(write.selfID, pair.calendar)
+            if !write.selfID.isEmpty && old == nil { continue }
+            let key = reminders ? try remind(entry, old as? EKReminder, calendar) : try event(entry, old as? EKEvent, calendar)
+            links[key] = write.text("link")
+            m.prefs.set(links, forKey: ties(pair.calendar))
+        }
+        return (made["added"] as? Int ?? 0, made["updated"] as? Int ?? 0)
+    }
+
+    private func remind(_ entry: Record, _ old: EKReminder?, _ place: EKCalendar) throws -> String {
         let made = old ?? EKReminder(eventStore: store)
-        let parts: Set<Calendar.Component> = task.text("due").count == 10 ? [.year, .month, .day] : [.year, .month, .day, .hour, .minute]
+        let parts: Set<Calendar.Component> = entry.text("due").count == 10 ? [.year, .month, .day] : [.year, .month, .day, .hour, .minute]
         made.calendar = place
-        made.title = task.text("title")
-        made.notes = task.text("description")
-        made.isCompleted = task.text("status") == "completed"
-        made.dueDateComponents = parsedDate(task.text("due")).map { Calendar.current.dateComponents(parts, from: $0) }
+        made.title = entry.text("title")
+        made.notes = entry.text("description")
+        made.isCompleted = entry.flag("done")
+        made.dueDateComponents = parsedDate(entry.text("due")).map { Calendar.current.dateComponents(parts, from: $0) }
         try store.save(made, commit: true)
         return made.calendarItemIdentifier
     }
 
-    private func event(_ task: Record, _ old: EKEvent?, _ place: EKCalendar, _ store: EKEventStore) throws -> String {
-        guard let due = parsedDate(task.text("due")) else { throw stale }
-        let day = task.text("due").count == 10
-        let long = old.flatMap { $0.isAllDay ? nil : $0.endDate.timeIntervalSince($0.startDate) } ?? 3600
-        let span = old.map { $0.isAllDay ? max(1, Calendar.current.dateComponents([.day], from: $0.startDate, to: $0.endDate).day ?? 1) : 1 } ?? 1
+    private func event(_ entry: Record, _ old: EKEvent?, _ place: EKCalendar) throws -> String {
+        guard let start = parsedDate(entry.text("start")), let end = parsedDate(entry.text("due")) else { throw Failure("「\(entry.text("title"))」の日時を読めませんでした") }
+        let day = entry.text("start").count == 10
         let made = old ?? EKEvent(eventStore: store)
         made.calendar = place
-        made.title = task.text("title")
-        made.notes = task.text("description")
+        made.title = entry.text("title")
+        made.notes = entry.text("description")
         made.isAllDay = day
-        made.startDate = due
-        made.endDate = day ? Calendar.current.date(byAdding: .day, value: span, to: due) : due.addingTimeInterval(long)
+        made.startDate = start
+        made.endDate = day ? Calendar.current.date(bySettingHour: 23, minute: 59, second: 59, of: end) ?? end : end
         try store.save(made, span: .thisEvent, commit: true)
         return made.calendarItemIdentifier
     }
@@ -250,7 +224,10 @@ private extension EKCalendarItem {
         busy = true
         fault = ""
         Task {
-            defer { busy = false }
+            defer {
+                busy = false
+                if profile != m.profile { turn() }
+            }
             do { try await block() } catch is CancellationError {} catch { fault = error.localizedDescription }
         }
     }
@@ -268,82 +245,59 @@ struct CalendarSetting: View {
     }
 
     private var tag: String { kind == .reminder ? "reminders" : "calendar" }
+    private var name: String { kind == .reminder ? "リスト" : "カレンダー" }
     private var icon: String { kind == .reminder ? "list-todo" : "calendar" }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: s(2)) {
-            if plan.calendars.isEmpty {
-                Btn("連携", "calendar-sync", size: .s, tag: "\(tag)-start", busy: plan.busy) { plan.start() }
-            } else {
-                choices
-                if let rows = plan.rows { list(rows) }
+        VStack(alignment: .leading, spacing: s(3)) {
+            ForEach(plan.pairs, id: \.calendar) { pair in row(pair) }
+            Wrap {
+                if !plan.pairs.isEmpty {
+                    Btn("同期する", "refresh-cw", size: .s, tag: "\(tag)-sync", enabled: plan.ready, busy: plan.busy) { plan.sync() }
+                }
+                Btn(plan.pairs.isEmpty ? "連携" : "追加", plan.pairs.isEmpty ? "calendar-sync" : "plus", fill: plan.pairs.isEmpty ? .framed : .ghost, size: .s, tag: "\(tag)-start", enabled: !plan.busy && (plan.calendars.isEmpty || !plan.free.isEmpty)) { plan.add() }
             }
             if !plan.fault.isEmpty { Txt(plan.fault, size: Size.XS, color: C.danger).accessibilityIdentifier("fault") }
         }
-        .task { if plan.allowed && plan.calendars.isEmpty { plan.start() } }
-        .onChange(of: m.profile) { _ in plan.clear() }
+        .task { plan.turn() }
+        .onChange(of: m.profile) { _ in plan.turn() }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(tag)
     }
 
-    private var choices: some View {
-        Wrap {
-            Select(plan.calendar?.title ?? "未選択", tag: "\(tag)-list", tip: kind == .reminder ? "リスト" : "カレンダー", icon: icon, small: true, enabled: !plan.busy, open: { rect in
-                m.layers.menu(rect, plan.calendars.map { row in Choice(row.title, "", row.calendarIdentifier == plan.selection) { plan.selection = row.calendarIdentifier } })
-            })
-            HStack(spacing: s(1)) {
-                Chip("取り込む", plan.receiving, icon: "download", tag: "\(tag)-in") { plan.receiving = true }
-                Chip("書き出す", !plan.receiving, icon: "upload", tag: "\(tag)-out") { plan.receiving = false }
-            }
-            if plan.receiving && kind == .event {
-                Select("\(plan.days) 日", tag: "calendar-days", tip: "期間", small: true, enabled: !plan.busy, open: { rect in
-                    m.layers.menu(rect, [30, 90, 365].map { days in Choice("\(days) 日", "", days == plan.days) { plan.days = days } })
+    private func row(_ pair: CalendarPair) -> some View {
+        let shown = plan.calendar(pair)?.title ?? "未選択"
+        let space = plan.space(pair)
+        return VStack(alignment: .leading, spacing: s(1.5)) {
+            HStack(spacing: s(2)) {
+                Select(shown, tag: "\(tag)-list:\(pair.calendar)", tip: name, icon: icon, small: true, enabled: !plan.busy, open: { rect in
+                    m.layers.menu(rect, plan.calendars.map { one in
+                        let mine = one.calendarIdentifier == pair.calendar
+                        return Choice(one.title, "", mine, off: !mine && !plan.free.contains(one)) { plan.put(pair, calendar: one.calendarIdentifier) }
+                    })
                 })
-                Chip("繰り返し", plan.recurring, icon: "repeat", tag: "calendar-repeat") { plan.recurring.toggle() }
+                Spacer(minLength: 0)
+                Btn(icon: "trash", fill: .ghost, size: .xs, tip: "連携を外す", tag: "\(tag)-remove:\(pair.calendar)", enabled: !plan.busy) { leave(pair, shown) }
             }
-            Btn("読み込む", "refresh-cw", size: .s, tag: "\(tag)-read", enabled: plan.receiving || plan.calendar?.allowsContentModifications == true, busy: plan.busy) { plan.read() }
-        }
-    }
-
-    private func list(_ rows: [CalendarPlan.Row]) -> some View {
-        VStack(alignment: .leading, spacing: s(2)) {
-            Wrap {
-                Quiet("変更 \(plan.open.count) 件" + (plan.missing > 0 ? " · 連携先なし \(plan.missing) 件" : ""))
-                if rows.count > plan.open.count { Chip("変更だけ", plan.changed, tag: "\(tag)-changed") { plan.changed.toggle() } }
-                if !plan.open.isEmpty {
-                    Btn(plan.chosen.isEmpty ? "すべて選ぶ" : "選択を外す", fill: .ghost, size: .s, tag: "\(tag)-all") { plan.chosen = plan.chosen.isEmpty ? Set(plan.open.map(\.id)) : [] }
-                }
-            }
-            LazyVStack(alignment: .leading, spacing: s(0.5)) { ForEach(plan.shown) { row in line(row) } }
-            if !plan.chosen.isEmpty {
-                HStack {
-                    Spacer(minLength: 0)
-                    Btn("\(plan.chosen.count) 件を反映", fill: .primary, size: .s, tag: "\(tag)-apply", busy: plan.busy) { plan.apply() }
-                }
+            HStack(spacing: s(2)) {
+                Icon("arrow-up-down", size: rem(0.875), tint: C.mutedText)
+                Select(space.isEmpty ? "ワークスペース" : space, tag: "\(tag)-space:\(pair.calendar)", tip: "ワークスペース", icon: "folder", small: true, enabled: !plan.busy, open: { rect in
+                    m.layers.menu(rect, plan.places.map { one in Choice(one.text("name"), "", one.selfID == pair.space) { plan.put(pair, space: one.selfID) } })
+                })
             }
         }
     }
 
-    private func told(_ row: Record) -> String {
-        [row.text("title"), row.text("due"), kind == .reminder ? (row.text("status") == "completed" ? "完了" : "未完了") : ""].filter { !$0.isEmpty }.joined(separator: " · ")
-    }
-
-    private func line(_ row: CalendarPlan.Row) -> some View {
-        let on = plan.chosen.contains(row.id)
-        return HStack(alignment: .top, spacing: s(2)) {
-            Check(on, tip: row.source.text("title"), tag: "\(tag)-check:\(row.id)", small: true) { if row.open { plan.toggle(row.id) } }
-            VStack(alignment: .leading, spacing: s(0.5)) {
-                Txt(told(row.source))
-                if !row.before.isEmpty && told(row.before) != told(row.source) { Quiet("今の内容　\(told(row.before))") }
-                if !row.before.isEmpty && row.before.text("description") != row.source.text("description") {
-                    Quiet("説明　\(row.before.text("description")) → \(row.source.text("description"))", lines: 3)
+    private func leave(_ pair: CalendarPair, _ shown: String) {
+        m.layers.dialog("連携を外す", width: 440) { layer in
+            Quiet("「\(shown)」の連携を外していいですか？\(kind == .reminder ? "タスクとリマインダー" : "タスクと予定")は残ります。", size: Size.SM)
+            Foot {
+                Btn("いいえ", fill: .ghost, tag: "\(tag)-no") { m.layers.close(layer) }
+                Btn("はい", fill: .danger, tag: "confirm") {
+                    m.layers.close(layer)
+                    plan.remove(pair)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Txt(row.missing ? "連携先なし" : row.diff.isEmpty ? "変更なし" : row.diff, size: Size.XS, color: row.missing ? C.danger : C.mutedText)
         }
-        .padding(s(1))
-        .opacity(row.open ? 1 : 0.6)
-        .press("\(tag)-row:\(row.id)", label: told(row.source), enabled: row.open && !plan.busy, corner: Round.md, on: on) { plan.toggle(row.id) }
     }
 }

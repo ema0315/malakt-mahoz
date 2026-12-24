@@ -670,6 +670,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("dock-done")
         await wait("sorted") { !m.sorting && button("dock-add") == nil && m.window.place == place }
         if #available(iOS 26.0, *) { await wait("names in the new order") { stops?.items?.map(\.title) == ["bot", "タスク", "その他"] } }
+        try await everywhere()
         m.sorting = true
         await tap("dock-rest")
         await wait("sorted by a press beside the dock") { !m.sorting && m.window.place == place }
@@ -686,6 +687,58 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         try await m.load()
         m.window.go(Place())
         await wait("home after the sorting") { docked == .tasks }
+    }
+
+    private func everywhere() async throws {
+        m.dock = Mobile.usual([])
+        await choose(.more)
+        let rows: [(String, Stop)] = [
+            ("window-new", .opener), ("ホーム", .place(Place())), ("通知", .notices), ("アーティファクト", .artifacts),
+            ("すべてのタスク", .place(Place("list", "all"))), ("未所属", .place(Place("list", "unfiled"))), ("space:" + space, .place(Place("list", space))),
+        ]
+        for (tag, stop) in rows {
+            await hold(tag)
+            await tap("menu:下のタブに表示")
+            await wait("\(tag) on the dock") { m.dock.contains(stop) }
+        }
+        check(m.dock == [.tasks, .bots] + rows.map(\.1) + [.more] && m.dockKept() == m.dock, "every row of the menu on the dock")
+        check(m.stops.count == m.dock.count && m.rolls, "every stop drawn")
+        await capture("dock-menu-rows")
+        for (label, stop) in rows where ["ホーム", "すべてのタスク", "未所属", "space:" + space].contains(label) {
+            guard case let .place(place) = stop else { continue }
+            await choose(stop)
+            await wait("page of \(label)") { m.window.place == place && docked == stop && !m.window.menu }
+        }
+        await choose(.notices)
+        await wait("notices from the dock") { !m.layers.stack.isEmpty }
+        await rest()
+        await choose(.artifacts)
+        await wait("artifacts from the dock") { !m.layers.stack.isEmpty }
+        await rest()
+        await choose(.opener)
+        await wait("new window from the dock") { !m.layers.stack.isEmpty }
+        await rest()
+        await choose(.more)
+        await hold("ホーム")
+        await tap("menu:下のタブに表示")
+        await wait("home off the dock") { !m.dock.contains(.place(Place())) }
+        m.window.go(Place("timer"))
+        m.window.menu = true
+        await hold("window:\(m.active)")
+        await tap("menu:下のタブに表示")
+        await wait("window on the dock") { m.dock.contains(.place(Place("timer"))) }
+        m.dock = [.place(Place("timer")), .tasks, .more]
+        m.window.go(Place("list", space))
+        await choose(.place(Place("timer")))
+        await wait("timer from the dock") { m.window.place == Place("timer") && docked == .place(Place("timer")) }
+        m.sorting = true
+        await tap("dock-add")
+        for name in ["bot", "通知", "アーティファクト", "ホーム", "すべてのタスク", "未所属", "m5zx82", "5bep7f"] { await seek("menu:" + name) }
+        await tap("menu:ホーム")
+        await wait("home from the menu to add") { m.dock.contains(.place(Place())) }
+        m.sorting = false
+        m.dock = Mobile.usual([])
+        m.window.go(Place())
     }
 
     private func inRow(_ stop: Stop) -> Bool {
@@ -1105,14 +1158,18 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         check(await left(made[0]), "task kept until it is allowed")
         await tap("このチャットでは常に許可")
         await wait("task deleted after it was allowed") { let kept = await left(made[0]); return !talk.running && !kept }
+        func answered(_ what: String) { check(talk.fault.isEmpty && talk.history.last?.text("kind") == "bot", "answer after \(what): \(talk.fault)") }
+        answered("the change")
         await propose("delete_task", made[1])
         await wait("task deleted without asking again") { await !left(made[1]) }
+        answered("the change without asking")
         await propose("delete_ai_bot", other)
         await seek("このチャットでは常に許可")
         await capture("confirm")
         check(m.shell.rows("bots").contains { $0.selfID == other }, "another kind is asked again")
         await tap("拒否")
         await wait("refused") { !talk.running && talk.pending == nil }
+        answered("the refusal")
         check(m.shell.rows("bots").contains { $0.selfID == other }, "bot kept after the refusal")
         try await act("delete_bot", ["id": other])
         try m.connections.choose(key, m.services(), before)
@@ -1938,21 +1995,49 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     }
 
     private func calendar() async throws {
+        let named = "v4n8xw"
         guard EKEventStore.authorizationStatus(for: .event).rawValue == 3 else { throw Failure("access to the calendar") }
         let store = EKEventStore()
         guard let place = store.calendars(for: .event).first(where: { $0.allowsContentModifications }) else { throw Failure("calendar") }
         m.settings("Sync")
-        await tap("calendar-list")
-        await tap("menu:" + place.title)
-        await tap("calendar-out")
-        await tap("calendar-read")
-        await tap("calendar-check:" + task)
-        await tap("calendar-apply")
-        let days = store.predicateForEvents(withStart: Date(), end: daysAhead(4), calendars: [place])
-        await wait("event of the task") { store.events(matching: days).contains { $0.title == first } }
-        await tap("calendar-in")
-        await tap("calendar-read")
-        await wait("same event and task") { button("calendar-read") != nil && button("calendar-all") == nil }
+        let space = try await m.send(edit("new_workspace"), m.profile).selfID
+        _ = try await m.send(edit("rename_workspace", ["id": space, "text": "w8dk3r"]), m.profile)
+        func seen() -> [EKEvent] { EKEventStore().events(matching: store.predicateForEvents(withStart: Date(), end: daysAhead(4), calendars: [place])) }
+        func tasks() async throws -> [Record] { try await m.send(native("home"), m.profile).rows("tasks").filter { $0.text("title") == named } }
+        let event = EKEvent(eventStore: store)
+        event.calendar = place
+        event.title = named
+        event.startDate = daysAhead(2)
+        event.endDate = daysAhead(2).addingTimeInterval(3600)
+        try store.save(event, span: .thisEvent, commit: true)
+        await tap("calendar-start")
+        await wait("calendar to sync") { button("calendar-sync") != nil }
+        let id = place.calendarIdentifier
+        if button("calendar-list:" + id) == nil, let other = controls().compactMap(\.accessibilityIdentifier).first(where: { $0.hasPrefix("calendar-list:") }) {
+            await tap(other)
+            await tap("menu:" + place.title)
+        }
+        await tap("calendar-space:" + id)
+        await tap("menu:w8dk3r")
+        await capture("calendar")
+        await tap("calendar-sync")
+        await wait("task of the event") { (try? await tasks().count) == 1 }
+        guard let task = try await tasks().first?.selfID else { throw Failure("task of the event") }
+        let form = try await m.send(native("edit", ["kind": "task", "id": task]), m.profile).obj("values")
+        check(!form.text("start").isEmpty && !form.text("due").isEmpty && form.text("workspace") == space, "start, end and workspace of the event")
+        _ = try await m.send(native("save", ["kind": "task", "id": task, "original": form, "values": form.with(["description": first])]), m.profile)
+        await tap("calendar-sync")
+        await wait("event of the task") { seen().contains { $0.title == named && $0.notes == first } }
+        await tap("calendar-sync")
+        await pause(1)
+        check(seen().filter { $0.title == named }.count == 1, "one event")
+        check((try? await tasks().count) == 1, "one task")
+        await tap("calendar-remove:" + id)
+        await tap("confirm")
+        await wait("calendar let go") { button("calendar-sync") == nil && button("calendar-start") != nil }
+        check(seen().contains { $0.title == named }, "event stays")
+        check((try? await tasks().count) == 1, "task stays")
+        _ = try await m.send(edit("delete_workspace", ["id": space]), m.profile)
     }
 
     private func calendars() async throws {

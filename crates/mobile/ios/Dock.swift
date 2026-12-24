@@ -2,13 +2,18 @@ import SwiftUI
 import UIKit
 
 enum Stop: Hashable {
-    case tasks, bots, bot(String), more
+    case tasks, bots, bot(String), place(Place), notices, artifacts, drafts, opener, more
 
     var tag: String {
         switch self {
         case .tasks: return "dock:tasks"
         case .bots: return "dock:bots"
         case let .bot(id): return "dock:bot:" + id
+        case let .place(place): return "dock:place:\(place.kind):\(place.id)"
+        case .notices: return "dock:notices"
+        case .artifacts: return "dock:artifacts"
+        case .drafts: return "dock:drafts"
+        case .opener: return "dock:opener"
         case .more: return "dock:more"
         }
     }
@@ -18,28 +23,37 @@ enum Stop: Hashable {
         case "dock:tasks": self = .tasks
         case "dock:bots": self = .bots
         case "dock:more": self = .more
+        case "dock:notices": self = .notices
+        case "dock:artifacts": self = .artifacts
+        case "dock:drafts": self = .drafts
+        case "dock:opener": self = .opener
         default:
-            guard tag.hasPrefix("dock:bot:") else { return nil }
-            self = .bot(String(tag.dropFirst("dock:bot:".count)))
+            let parts = tag.split(separator: ":", maxSplits: 3, omittingEmptySubsequences: false).map(String.init)
+            if tag.hasPrefix("dock:bot:") { self = .bot(String(tag.dropFirst("dock:bot:".count))) }
+            else if parts.count == 4, parts[1] == "place" { self = .place(Place(parts[2], parts[3])) }
+            else { return nil }
         }
     }
-
-    var icon: String { ["dock:tasks": "list-todo", "dock:bots": "bot"][tag] ?? "ellipsis" }
 }
 
 struct StopLook: Equatable {
     let stop: Stop
     let name: String
+    var icon = ""
+    var tint: Color?
     var face: Record?
     var ink = C.foreground
 
     static func == (a: StopLook, b: StopLook) -> Bool {
-        a.stop == b.stop && a.name == b.name && a.ink == b.ink && a.face.map { line($0) } == b.face.map { line($0) }
+        a.stop == b.stop && a.name == b.name && a.icon == b.icon && a.tint == b.tint && a.ink == b.ink && a.face.map { line($0) } == b.face.map { line($0) }
     }
 
     @available(iOS 26.0, *)
     @MainActor var image: UIImage? {
-        guard let face else { return Art.picture(stop.icon, 24) }
+        guard let face else {
+            let drawn = Art.picture(icon, 24)
+            return tint.map { drawn?.withTintColor(UIColor($0), renderingMode: .alwaysOriginal) } ?? drawn
+        }
         let drawn = ImageRenderer(content: Face(face, 24, round: false))
         drawn.scale = UITraitCollection.current.displayScale
         return drawn.uiImage?.withRenderingMode(.alwaysOriginal)
@@ -67,16 +81,46 @@ extension Mobile {
     var stops: [StopLook] { dock.compactMap(stopLook) }
 
     var spareStops: [StopLook] {
-        ([.tasks, .bots] + shell.rows("bots").map { Stop.bot($0.selfID) }).filter { !dock.contains($0) }.compactMap(stopLook)
+        var seen = Set(dock)
+        let menu: [Stop] = [.tasks, .bots, .notices, .artifacts, .drafts, .opener] + panes().map { stop(at: $0.1) } + windows.map { stop(at: $0.place) }
+        return menu.filter { seen.insert($0).inserted }.compactMap(stopLook)
     }
 
     var rolls: Bool { stops.count > Mobile.mostStops }
 
+    func stop(at place: Place) -> Stop {
+        if place.kind == "bot", let id = bot(place.id)?.selfID { return .bot(id) }
+        return .place(Place(place.kind, place.id))
+    }
+
+    private var stopNames: [String: String] { prefs.dictionary(forKey: "dock.names.\(profile)") as? [String: String] ?? [:] }
+
+    func nameStop(_ place: Place, _ title: String) {
+        guard !title.isEmpty, dock.contains(stop(at: place)), stopNames[place.id] != title else { return }
+        var names = stopNames
+        names[place.id] = title
+        prefs.set(names, forKey: "dock.names.\(profile)")
+        objectWillChange.send()
+    }
+
     private func stopLook(_ stop: Stop) -> StopLook? {
         switch stop {
-        case .tasks: return StopLook(stop: stop, name: "タスク")
-        case .bots: return StopLook(stop: stop, name: "bot")
-        case .more: return StopLook(stop: stop, name: "その他")
+        case .tasks: return StopLook(stop: stop, name: "タスク", icon: "list-todo")
+        case .bots: return StopLook(stop: stop, name: "bot", icon: "bot")
+        case .notices: return StopLook(stop: stop, name: "通知", icon: "bell")
+        case .artifacts: return StopLook(stop: stop, name: "アーティファクト", icon: "panels-top-left")
+        case .drafts: return drafts.left.isEmpty ? nil : StopLook(stop: stop, name: "書きかけ", icon: "pen")
+        case .opener: return StopLook(stop: stop, name: "新しいウィンドウ", icon: "plus")
+        case .more: return StopLook(stop: stop, name: "その他", icon: "ellipsis")
+        case let .place(place):
+            if place.kind == "artifact" {
+                let title = windows.first { $0.place == place && !$0.title.isEmpty }?.title ?? stopNames[place.id] ?? "アーティファクト"
+                return StopLook(stop: stop, name: title, icon: "panels-top-left")
+            }
+            if place.kind == "list", let space = space(place.id) {
+                return StopLook(stop: stop, name: space.text("name"), icon: space.text("icon"), tint: space.text("tint").isEmpty ? nil : hue(space.text("tint"), C.foreground))
+            }
+            return panes().first { $0.1 == place }.map { StopLook(stop: stop, name: $0.0.label, icon: $0.0.icon) }
         case let .bot(id): return shell.rows("bots").first { $0.selfID == id }.map { StopLook(stop: stop, name: $0.text("name"), face: $0) }
         }
     }
@@ -98,23 +142,36 @@ extension Mobile {
         dock = dock.map { shown.contains($0) ? next.next() ?? $0 : $0 }
     }
 
-    func pinChoice(_ id: String) -> Choice {
-        Choice("下のタブに表示", "", pins.contains(id)) { [self] in
-            if pins.contains(id) { dropStop(.bot(id)) } else { putStop(.bot(id)) }
+    func pinChoice(_ stop: Stop) -> Choice {
+        Choice("下のタブに表示", "", dock.contains(stop)) { [self] in
+            if dock.contains(stop) { dropStop(stop) } else { putStop(stop) }
         }
     }
 
-    private func pin(_ place: Place) -> String? {
-        guard place.kind == "bot", let id = bot(place.id)?.selfID, pins.contains(id) else { return nil }
-        return id
+    func pinChoice(_ window: Window) -> Choice {
+        let (place, title) = (window.place, window.title)
+        var choice = pinChoice(stop(at: place))
+        let put = choice.run
+        choice.run = { [self] in
+            put()
+            if place.kind == "artifact" { nameStop(place, title) }
+        }
+        return choice
     }
+
+    private func pin(_ place: Place) -> Stop? {
+        let own = stop(at: place)
+        return dock.contains(own) ? own : nil
+    }
+
+    private func onTasks(_ place: Place) -> Bool { ["home", "list"].contains(place.kind) && pin(place) == nil }
 
     func stop(of window: Window) -> Stop {
         if window.menu { return .more }
+        if let own = pin(window.place) { return own }
         switch window.place.kind {
         case "home", "list": return .tasks
-        case "bot": return pin(window.place).map { .bot($0) } ?? .bots
-        case "chats": return .bots
+        case "bot", "chats": return .bots
         default: return window.task.isEmpty ? .more : .tasks
         }
     }
@@ -122,9 +179,14 @@ extension Mobile {
     func stop(_ next: Stop, _ window: Window) {
         let place = window.place
         switch next {
-        case .tasks: visit(window, ["home", "list"].contains(place.kind), Place()) { ["home", "list"].contains($0.kind) } _: { Place("list", "all") }
+        case .tasks: visit(window, onTasks(place), Place(), onTasks) { Place("list", "all") }
         case .bots: visit(window, place.kind == "bot" && pin(place) == nil, nil) { $0.kind == "bot" && self.pin($0) == nil } _: { self.unpinned }
-        case let .bot(id): visit(window, pin(place) == id, nil) { self.pin($0) == id } _: { Place("bot", id) }
+        case let .bot(id): visit(window, pin(place) == next, nil) { self.pin($0) == next } _: { Place("bot", id) }
+        case let .place(to): visit(window, place == to, nil) { $0 == to } _: { to }
+        case .notices: notices()
+        case .artifacts: artifacts()
+        case .drafts: unfinished()
+        case .opener: pickPane()
         case .more:
             dismissKeyboard()
             window.menu.toggle()
@@ -394,7 +456,7 @@ struct StopSorting: View {
                         }
                         .modifier(DockPill(tag: "dock-add", label: "追加", tint: nil) { rect in
                             m.layers.menu(rect, spare.map { row in
-                                Choice(row.name, row.face == nil ? row.stop.icon : "", face: row.face) { withAnimation(quint(0.2)) { m.putStop(row.stop) } }
+                                Choice(row.name, row.icon, tint: row.tint, face: row.face) { withAnimation(quint(0.2)) { m.putStop(row.stop) } }
                             }, .bottomLeft)
                         })
                     }
@@ -513,7 +575,7 @@ private struct StopFace: View {
     var body: some View {
         let _ = signature
         VStack(spacing: 2) {
-            if let face = look.face { Face(face, 22, round: false) } else { Icon(look.stop.icon, size: 22, tint: color) }
+            if let face = look.face { Face(face, 22, round: false) } else { Icon(look.icon, size: 22, tint: look.tint ?? color) }
             Txt(look.name, size: 0.65, color: color, bold: true, lines: 1, leading: 1.1).padding(.horizontal, 3)
         }
     }

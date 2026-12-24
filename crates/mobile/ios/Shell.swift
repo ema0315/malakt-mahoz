@@ -295,7 +295,7 @@ extension Mobile {
         }
     }
 
-    private func panes() -> [(Choice, Place)] {
+    func panes() -> [(Choice, Place)] {
         func open(_ name: String, _ icon: String, _ place: Place, tint: Color? = nil, face: Record? = nil) -> (Choice, Place) {
             (Choice(name, icon, kind: place.preview, tint: tint, face: face) {}, place)
         }
@@ -631,14 +631,14 @@ private struct MenuPage: View {
                 AppMark(size: Size.BASE).padding(.horizontal, s(3)).padding(.vertical, s(1))
                 Heading(name: "ウィンドウ", icon: "app-window")
                 ForEach(Array(m.windows.enumerated()), id: \.element.key) { index, item in WindowRow(m: m, window: item, index: index) }
-                NavLink("新しいウィンドウ", "plus", tag: "window-new") { m.pickPane() }
+                NavLink("新しいウィンドウ", "plus", tag: "window-new", hold: pinning(.opener)) { m.pickPane() }
                 Rectangle().fill(C.border).frame(height: 1).padding(.horizontal, s(3)).padding(.vertical, s(1))
-                NavLink("ホーム", "house", place.kind == "home") { window.go(Place()) }
-                NavLink("通知", "bell", count: m.shell.int("unread")) { m.notices() }
-                NavLink("アーティファクト", "panels-top-left") { m.artifacts() }
-                if !m.drafts.left.isEmpty { NavLink("書きかけ", "pen", count: m.drafts.left.count) { m.unfinished() } }
-                NavLink("すべてのタスク", "list-todo", place == Place("list", "all")) { window.go(Place("list", "all")) }
-                NavLink("未所属", "inbox", place == Place("list", "unfiled")) { window.go(Place("list", "unfiled")) }
+                NavLink("ホーム", "house", place.kind == "home", hold: pinning(.place(Place()))) { window.go(Place()) }
+                NavLink("通知", "bell", count: m.shell.int("unread"), hold: pinning(.notices)) { m.notices() }
+                NavLink("アーティファクト", "panels-top-left", hold: pinning(.artifacts)) { m.artifacts() }
+                if !m.drafts.left.isEmpty { NavLink("書きかけ", "pen", count: m.drafts.left.count, hold: pinning(.drafts)) { m.unfinished() } }
+                NavLink("すべてのタスク", "list-todo", place == Place("list", "all"), hold: pinning(.place(Place("list", "all")))) { window.go(Place("list", "all")) }
+                NavLink("未所属", "inbox", place == Place("list", "unfiled"), hold: pinning(.place(Place("list", "unfiled")))) { window.go(Place("list", "unfiled")) }
                 Heading(name: "ワークスペース", icon: "layers", add: "ワークスペースを追加") { m.act("new_workspace") { m.naming = $0.selfID } }
                 let spaces = open
                 if !spaces.isEmpty {
@@ -662,6 +662,8 @@ private struct MenuPage: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("menu-page")
     }
+
+    private func pinning(_ stop: Stop) -> (CGRect) -> Void { { m.layers.menu($0, [m.pinChoice(stop)], .free) } }
 
     private var open: [Record] {
         var hidden = Set<String>()
@@ -779,6 +781,7 @@ private struct WindowRow: View {
                 m.copyWindow(index)
             },
             Choice("名前を変更", "pencil") { m.naming = "row:" + window.key },
+            m.pinChoice(window),
         ]
         if index > 0 { items.append(Choice("上へ移動", "arrow-up") { m.moveWindow(index, index - 1) }) }
         if index < m.windows.count - 1 { items.append(Choice("下へ移動", "arrow-down") { m.moveWindow(index, index + 1) }) }
@@ -797,7 +800,7 @@ private struct BotRow: View {
     var body: some View {
         let _ = look
         let id = bot.selfID
-        TreeRow(m: m, id: id, tag: "bot:\(id)", more: "bot-menu:\(id)", on: on, tight: u(5.2), menu: { m.menuOf($0, "bot", ["id": id], more: [m.pinChoice(id)]) }, go: { window.go(Place("bot", id)) }) {
+        TreeRow(m: m, id: id, tag: "bot:\(id)", more: "bot-menu:\(id)", on: on, tight: u(5.2), menu: { m.menuOf($0, "bot", ["id": id], more: [m.pinChoice(.bot(id))]) }, go: { window.go(Place("bot", id)) }) {
             Face(bot, u(24), busy: m.talks.values.contains { $0.bot == id && $0.running }, round: false)
             Name(m, id, bot.text("name"), boxed: true) { m.act("rename_bot", ["id": id, "text": $0]) }.wide()
         }
@@ -819,7 +822,7 @@ private struct SpaceRow: View {
         HStack(spacing: 0) {
             ZStack { if space.flag("children") { caret } }.frame(maxHeight: .infinity).frame(width: u(14), alignment: .trailing)
             TreeRow(
-                m: m, id: id, tag: "space:\(id)", more: "space-menu:\(id)", on: on, menu: { m.menuOf($0, "workspace", ["id": id]) },
+                m: m, id: id, tag: "space:\(id)", more: "space-menu:\(id)", on: on, menu: { m.menuOf($0, "workspace", ["id": id], more: [m.pinChoice(.place(Place("list", id)))]) },
                 go: { window.go(Place("list", id)) }
             ) {
                 Tinted(icon: space.text("icon"), tint: space.text("tint"), size: u(14))

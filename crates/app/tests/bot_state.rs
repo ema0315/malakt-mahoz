@@ -8121,7 +8121,7 @@ fn a_text_shadow_changes_with_its_chips_only_behind_its_bot(cx: &mut TestAppCont
         "{spot:?} {shown:?}"
     );
 
-    scroll_up_here(cx, &right, -160.);
+    middle_here(cx, &right, ("ai-bot-shadow-alpha", 2usize));
     click_here(cx, &right, ("ai-bot-shadow-color", 1usize));
     click_here(cx, &right, ("ai-bot-shadow-alpha", 2usize));
     click_here(cx, &right, ("ai-bot-shadow-width", 0usize));
@@ -8222,7 +8222,7 @@ fn a_text_color_changes_with_its_chips_only_behind_its_bot(cx: &mut TestAppConte
     let (inks, _) = looks(cx, &right, &b);
     assert!(inks.is_empty(), "{spot:?} {inks:?}");
 
-    scroll_up_here(cx, &right, -160.);
+    middle_here(cx, &right, ("ai-bot-text-color", 1usize));
     for (ix, hex, around) in [(1usize, 0xffffff, 0x000000), (2, 0x000000, 0xffffff)] {
         click_here(cx, &right, ("ai-bot-text-color", ix));
         assert_eq!(
@@ -8304,6 +8304,7 @@ fn a_wide_text_shadow_stays_inside_the_round_corners_of_its_chips(
     });
     cx.run_until_parked();
     click_here(cx, &right, "ai-empty-face");
+    middle_here(cx, &right, ("ai-bot-shadow-width", 0usize));
     assert!(
         found_here(cx, &right, ("ai-bot-shadow-width", 0usize)),
         "{spot:?}"
