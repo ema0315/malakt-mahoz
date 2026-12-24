@@ -26,75 +26,92 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  ios:
-    if: github.event_name != 'pull_request'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { runner: macos-15-intel, rust: x86_64-apple-ios, ios: 18, suffix: '-18', xcode: /Applications/Xcode_26.3.app }
-          - { runner: macos-26-intel, rust: x86_64-apple-ios, ios: 26, suffix: '-26' }
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 62
+  android-device:
+    if: github.event.action != 'closed'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
       - uses: actions/setup-go@v6
         with:
           go-version-file: crates/mobile/gh/go.mod
           cache-dependency-path: crates/mobile/gh/go.sum
-      - run: rustup target add ${{ matrix.rust }}
+      - run: rustup target add aarch64-linux-android
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: mobile-simulator-${{ matrix.ios }}-${{ matrix.rust }}
+          shared-key: mobile-android-device
           cache-on-failure: true
       - name: 取り消されたときはキャッシュを残さない
         run: echo "CACHE_ON_FAILURE=false" >> "$GITHUB_ENV"
-      - if: matrix.xcode
-        run: echo "DEVELOPER_DIR=${{ matrix.xcode }}" >> "$GITHUB_ENV"
-      - run: sh crates/mobile/ios/build.sh simulator
-      - run: sh crates/mobile/ios/build.sh simulator-test
-      - run: ditto -c -k --keepParent target/ios-simulator/Malakt.app Malakt.zip
+      - run: go vet ./...
+        working-directory: crates/mobile/gh
+      - run: sh crates/mobile/android/build.sh
       - uses: actions/upload-artifact@v6
         with:
-          name: ios-simulator${{ matrix.suffix }}
-          path: Malakt.zip
-      - name: 指で画面を動かす
-        timeout-minutes: 14
-        run: bash crates/mobile/ios/finger-test.sh ${{ matrix.ios }}
+          name: android-arm64-debug
+          path: target/malakt-debug.apk
+      - name: 落ちたときもキャッシュを残す
+        if: failure()
+        run: echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
+  android:
+    if: github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: crates/mobile/gh/go.mod
+          cache-dependency-path: crates/mobile/gh/go.sum
+      - run: rustup target add x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: mobile-android
+          cache-on-failure: true
+      - name: 取り消されたときはキャッシュを残さない
+        run: echo "CACHE_ON_FAILURE=false" >> "$GITHUB_ENV"
+      - run: go test ./...
+        working-directory: crates/mobile/gh
+      - run: sh crates/mobile/android/build.sh emulator
+      - run: gradle -p crates/mobile/android -Pabi=x86_64 assembleDebugAndroidTest
+      - run: sudo setfacl -m u:"$USER":rw /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_5
+          disable-animations: true
+          script: |
+            adb install -t target/malakt-x86_64-debug.apk
+            adb install -t target/mobile-android/build/outputs/apk/androidTest/debug/Malakt-debug-androidTest.apk
+            adb shell pm grant app.malakt.mobile android.permission.READ_CALENDAR
+            adb shell pm grant app.malakt.mobile android.permission.WRITE_CALENDAR
+            timeout 120 adb shell am wait-for-broadcast-idle
+            adb shell am start -W -a android.settings.SETTINGS
+            adb shell am force-stop com.android.launcher3
+            adb shell am instrument -w -e numShards 4 -e shardIndex ${{ matrix.part }} app.malakt.mobile.test/androidx.test.runner.AndroidJUnitRunner | tee android-test.log
+            for f in $(adb exec-out run-as app.malakt.mobile ls files | tr -d '\r' | grep '^screen-.*png$'); do adb exec-out run-as app.malakt.mobile cat files/$f > android-${f#screen-}; done
+            grep -Eq '^OK .[1-9][0-9]* tests?.' android-test.log
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: ios-fingers${{ matrix.suffix }}
-          path: |
-            fingers.mp4
-            fingers.log
-      - name: シミュレータを起動してアプリをインストールする
-        id: simulator_setup
-        if: success() || failure()
-        timeout-minutes: 12
-        run: bash crates/mobile/ios/simulator-test.sh ${{ matrix.ios }} prepare
-      - name: 通常起動と明暗の切り替えを確認する
-        id: simulator_launch
-        if: always() && !cancelled() && steps.simulator_setup.outcome == 'success'
-        timeout-minutes: 12
-        run: bash crates/mobile/ios/simulator-test.sh ${{ matrix.ios }} launch
+          name: android-screens-${{ matrix.part }}
+          path: android-*.png
       - uses: actions/upload-artifact@v6
-        if: always()
+        if: failure()
         with:
-          name: ios-launch${{ matrix.suffix }}
-          path: |
-            launch.png
-            dark.png
-      - name: 画面操作をシミュレータで確認する
-        if: always() && !cancelled() && steps.simulator_launch.outcome == 'success'
-        timeout-minutes: 32
-        run: bash crates/mobile/ios/simulator-test.sh ${{ matrix.ios }} navigation
-      - uses: actions/upload-artifact@v6
-        if: always()
-        with:
-          name: ios-screens${{ matrix.suffix }}
-          path: screen-*.png
-          if-no-files-found: error
+          name: android-report-${{ matrix.part }}
+          path: android-test.log
       - name: 落ちたときもキャッシュを残す
         if: failure()
         run: echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
