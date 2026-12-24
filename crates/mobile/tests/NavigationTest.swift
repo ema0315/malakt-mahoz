@@ -50,7 +50,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             ("pcs", pcs), ("pc-bot", pcBot),
             ("settings", settings), ("look", look), ("fonts", fonts), ("access", access), ("sync", sync), ("calendar", calendar),
             ("calendars", calendars), ("keys", keys), ("tabs", tabs), ("pulls", pulls), ("listed", listed), ("dark", dark),
-            ("lock", lock), ("form", form), ("leaving", leaving), ("bare", bare), ("jobs", jobs), ("profiles", profiles), ("accounts", accounts), ("faults", faults), ("answers", answers), ("home-icon", homeIcon),
+            ("lock", lock), ("form", form), ("leaving", leaving), ("bare", bare), ("jobs", jobs), ("profiles", profiles), ("accounts", accounts), ("faults", faults), ("home-icon", homeIcon), ("answers", answers),
         ]
     }
 
