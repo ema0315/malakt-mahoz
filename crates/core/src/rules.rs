@@ -5,7 +5,6 @@ use crate::model::{new_id, now_ms, Id};
 use crate::text::{normalize, normalize_line};
 use crate::{Error, Result, Store};
 
-pub const MAX_RULES: usize = 50;
 pub const MAX_RULE_CHARS: usize = 4000;
 pub const MAX_NAME_CHARS: usize = 100;
 pub const NEW_RULE_NAME: &str = "新規ルール";
@@ -303,16 +302,11 @@ impl Store {
         body: String,
         preset: Option<String>,
     ) -> Result<AiRule> {
-        let (count, last): (usize, Option<i64>) = self.conn.query_row(
-            "SELECT COUNT(*), MAX(position) FROM ai_rules WHERE workspace_id IS ?1",
+        let last: Option<i64> = self.conn.query_row(
+            "SELECT MAX(position) FROM ai_rules WHERE workspace_id IS ?1",
             params![workspace],
-            |r| Ok((r.get::<_, i64>(0)? as usize, r.get(1)?)),
+            |r| r.get(0),
         )?;
-        if count >= MAX_RULES {
-            return Err(Error::Invalid(format!(
-                "ルールは 1 つの場所に {MAX_RULES} 個までです"
-            )));
-        }
         let now = now_ms();
         let rule = AiRule {
             id: new_id(),
@@ -584,14 +578,15 @@ mod tests {
     }
 
     #[test]
-    fn one_place_holds_a_limited_number_of_rules() {
+    fn one_place_holds_any_number_of_rules() {
         let mut store = without_defaults();
-        for _ in 0..MAX_RULES {
-            store.create_ai_rule(None, "", "").unwrap();
+        let home = store.create_workspace(None, "q7xk2mvp").unwrap();
+        for place in [None, Some(home.id.as_str())] {
+            let made: Vec<AiRule> = (0..120)
+                .map(|_| store.create_ai_rule(place, "", "吾輩は猫である").unwrap())
+                .collect();
+            assert_eq!(store.ai_rules(place).unwrap(), made);
         }
-        assert!(store.create_ai_rule(None, "", "").is_err());
-        let home = store.create_workspace(None, "家").unwrap();
-        store.create_ai_rule(Some(&home.id), "", "").unwrap();
     }
 
     #[test]
