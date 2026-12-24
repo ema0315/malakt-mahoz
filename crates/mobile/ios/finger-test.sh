@@ -45,10 +45,10 @@ while kill -0 "$run" 2>/dev/null; do
   still=$((still + 5))
   if [ "$still" -ge 150 ]; then
     stage "Stuck"
-    top -l 1 -n 8 -o cpu -stats pid,command,cpu,mem | tail -9 || true
+    uptime
     pid=$(pgrep -x Malakt | tail -1 || true)
     if [ -n "$pid" ]; then sample "$pid" 2 -mayDie 2>/dev/null | grep -A70 'com.apple.main-thread' || true; fi
-    kill "$run" 2>/dev/null || true
+    pkill -9 -x xcodebuild || true
     break
   fi
 done

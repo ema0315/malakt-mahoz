@@ -25,8 +25,12 @@ finish() {
       xcrun simctl spawn "$device" log show --last 2m --style compact --predicate 'process == "Malakt" OR eventMessage CONTAINS "app.malakt.mobile"' 2>/dev/null | grep -iE 'terminat|exit|kill|crash|fatal|watchdog|cycle' | tail -40 | cut -c1-400 || true
     fi
   fi
-  stage "Shutdown"
-  xcrun simctl shutdown "$device" || true
+  if [ "$phase" = navigation ]; then
+    xcrun simctl terminate "$device" "$app" 2>/dev/null || true
+  else
+    stage "Shutdown"
+    xcrun simctl shutdown "$device" || true
+  fi
   if [ -f navigation.log ]; then tail -100 navigation.log; fi
   if [ -f navigation-errors.log ]; then
     grep -m5 -F '*** ' navigation-errors.log | cut -c1-600 || true
@@ -37,6 +41,7 @@ finish() {
 trap finish EXIT
 if [[ "$phase" == prepare || "$phase" == all ]]; then
   stage "Boot iOS $version"
+  defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
   xcrun simctl bootstatus "$device" -b
   stage "Install"
   xcrun simctl ui "$device" appearance light
@@ -107,7 +112,7 @@ done
 grep -Fx "Navigation test passed $SIMCTL_CHILD_MALAKT_NAVIGATION_RUN" "$result"
 for screen in home menu list detail detail-2 comments status date notices stats history chat chats checked bot artifacts artifact terminal browser \
     timer pomodoro sync scene tabs lock home-dark detail-dark chat-dark settings-appearance-dark \
-    pc-add pc-digits settings-pcs pc-places pc-typing pc-terminal pc-locked pc-ask pc-steps \
+    pc-joining pc-code settings-pcs pc-places pc-typing pc-terminal pc-needs-lock pc-ask pc-steps \
     settings-{appearance,general,tasks,workspaces,ai,notices,people,sync,security,keys,plugins}; do
     test -s "$data/tmp/screen-$screen.png"
 done
