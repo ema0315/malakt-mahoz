@@ -318,7 +318,9 @@ fn landing_a_new_version_starts_the_release() {
 
 #[test]
 fn the_stack_lands_only_when_it_is_started_by_hand() {
-    let workflow = std::fs::read_to_string(script("../.github/workflows/stack.yml")).unwrap();
+    let workflow = std::fs::read_to_string(script("../.github/workflows/stack.yml"))
+        .unwrap()
+        .replace("\r\n", "\n");
     let (_, rest) = workflow.split_once("\non:\n").unwrap();
     let triggers: Vec<_> = rest
         .lines()
