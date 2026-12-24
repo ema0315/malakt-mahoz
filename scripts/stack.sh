@@ -14,8 +14,15 @@ tries=0
 while [ "$tries" -lt 5 ]; do
   tries=$((tries + 1))
   git fetch -q origin +refs/heads/main:refs/remotes/origin/main +refs/heads/stack:refs/remotes/origin/stack
-  if ! git merge --no-edit -m "スタックを取り込む" origin/stack; then
-    echo "スタックと衝突しました。直してコミットしてから、もう一度実行してください。" >&2
+  method=squash
+  behind=
+  if ! git merge-base --is-ancestor origin/main origin/stack; then
+    method=merge
+    behind=origin/main
+  fi
+  if ! git merge --no-edit -m "スタックを取り込む" origin/stack ||
+    { [ -n "$behind" ] && ! git merge --no-edit -m "main を取り込む" "$behind"; }; then
+    echo "スタックか main と衝突しました。直してコミットしてから、もう一度実行してください。" >&2
     exit 1
   fi
   git push origin "HEAD:refs/heads/$branch"
@@ -24,7 +31,7 @@ while [ "$tries" -lt 5 ]; do
   title=$(gh api "$pull" --jq .title)
   gh api -X PATCH "$pull" -f base=stack --jq .number >/dev/null
   sleep "${MALAKT_STACK_WAIT:-5}"
-  if gh api -X PUT "$pull/merge" -f merge_method=squash -f sha="$(git rev-parse HEAD)" \
+  if gh api -X PUT "$pull/merge" -f merge_method="$method" -f sha="$(git rev-parse HEAD)" \
     -f commit_title="$title (#$number)" -f commit_message= --jq .message; then
     echo "プルリクエスト $number をスタックしました。"
     exit 0

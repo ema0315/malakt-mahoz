@@ -259,6 +259,7 @@ esac"#,
             .env("PATH", path_with(self.bin.path()))
             .env("GH_LOG", &log)
             .env("IOS_RUNNING", ios_running.to_string())
+            .env("GITHUB_OUTPUT", self.root.path().join("output"))
             .env("GITHUB_REPOSITORY", "q7xk2mvp/zr8w3n")
             .env("MALAKT_REPO", "q7xk2mvp/zr8w3n")
             .env("MALAKT_STACK_WAIT", "0")
@@ -353,7 +354,7 @@ fn stacking_takes_in_the_stack_and_squashes_the_pull_request_into_it() {
     )));
 }
 
-fn reruns_after(annotation: &str) -> String {
+fn reruns_after(annotation: &str, latest: &str) -> String {
     let dir = tempfile::tempdir().unwrap();
     let bin = tempfile::tempdir().unwrap();
     let log = dir.path().join("reruns");
@@ -365,6 +366,8 @@ fn reruns_after(annotation: &str) -> String {
   *rerun*) echo "$*" >> "$GH_LOG" ;;
   *annotations*) echo "$ANNOTATION" ;;
   *jobs*) echo 42 ;;
+  *run_attempt*) echo 1 ;;
+  *ios.yml/runs*) echo "$LATEST" ;;
 esac"#,
     );
     let out = clean("sh")
@@ -375,7 +378,7 @@ esac"#,
         .env("ANNOTATION", annotation)
         .env("GITHUB_REPOSITORY", "q7xk2mvp/zr8w3n")
         .env("RUN_ID", "7")
-        .env("RUN_ATTEMPT", "1")
+        .env("LATEST", latest)
         .output()
         .unwrap();
     assert!(
@@ -390,7 +393,8 @@ esac"#,
 fn a_job_that_got_no_mac_runs_again() {
     assert_eq!(
         reruns_after(
-            "The job was not acquired by Runner of type hosted even after multiple attempts"
+            "The job was not acquired by Runner of type hosted even after multiple attempts",
+            "7"
         ),
         "api -X POST repos/q7xk2mvp/zr8w3n/actions/jobs/42/rerun\n"
     );
@@ -398,5 +402,37 @@ fn a_job_that_got_no_mac_runs_again() {
 
 #[test]
 fn a_job_cancelled_by_a_person_does_not_run_again() {
-    assert_eq!(reruns_after("The run was canceled by @q7xk2mvp."), "");
+    assert_eq!(reruns_after("The run was canceled by @q7xk2mvp.", "7"), "");
+}
+
+#[test]
+fn an_older_phone_run_does_not_run_again() {
+    assert_eq!(
+        reruns_after(
+            "The job was not acquired by Runner of type hosted even after multiple attempts",
+            "8"
+        ),
+        ""
+    );
+}
+
+#[test]
+fn stacking_takes_in_changes_that_went_straight_to_main() {
+    let stack = Stack::new();
+    stack.put_on_the_stack("crates/app/k3vd", "k3vd");
+    stack.git("work", &["checkout", "-q", "-b", "direct", "origin/main"]);
+    stack.commit("crates/app/m4tr", "m4tr");
+    stack.git("work", &["push", "-q", "origin", "direct:main"]);
+    stack.git("work", &["checkout", "-q", "-b", "q7xk2mvp", "HEAD~1"]);
+    stack.commit("crates/app/w8pz", "w8pz");
+    let calls = stack.run("stack.sh", &["7"], 0);
+    stack.git(
+        "origin",
+        &["merge-base", "--is-ancestor", "main", "q7xk2mvp"],
+    );
+    stack.git(
+        "origin",
+        &["merge-base", "--is-ancestor", "stack", "q7xk2mvp"],
+    );
+    assert!(calls.iter().any(|call| call.contains("merge_method=merge")));
 }
