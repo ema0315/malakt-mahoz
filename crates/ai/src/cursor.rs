@@ -942,6 +942,8 @@ pub const CLI_ARGS: [&str; 8] = [
 pub struct CliStream {
     text: String,
     calls: String,
+    before: String,
+    view: String,
     used_own_tools: bool,
     result: Option<Value>,
 }
@@ -965,7 +967,9 @@ impl CliStream {
                 if event.get("subtype").and_then(Value::as_str) == Some("started") {
                     self.used_own_tools = true;
                     self.calls.push_str(&fenced_calls(&self.text));
+                    self.before = std::mem::take(&mut self.view);
                     self.text.clear();
+                    self.look();
                 }
                 true
             }
@@ -977,6 +981,7 @@ impl CliStream {
                         for part in parts {
                             if let Some(text) = part["text"].as_str() {
                                 self.text.push_str(text);
+                                self.look();
                             }
                         }
                     }
@@ -988,12 +993,14 @@ impl CliStream {
         }
     }
 
+    fn look(&mut self) {
+        self.view = format!("{}\n\n{}", self.before, prose(&self.text))
+            .trim()
+            .to_owned();
+    }
+
     pub fn shown(&self) -> &str {
-        let text = match self.text.find(&format!("```{}", crate::wire::CURSOR_FENCE)) {
-            Some(at) => &self.text[..at],
-            None => &self.text,
-        };
-        text.trim()
+        &self.view
     }
 
     pub fn result(&self) -> Option<&Value> {
@@ -1013,6 +1020,32 @@ impl crate::shell::Follow for CliStream {
     fn done(&self) -> bool {
         self.result.is_some()
     }
+}
+
+pub(crate) fn closed(text: &str) -> usize {
+    let open = format!("```{}", crate::wire::CURSOR_FENCE);
+    let mut at = 0;
+    while let Some(start) = text[at..].find(&open) {
+        let inside = at + start + open.len();
+        let Some(end) = text[inside..].find("```") else {
+            return at + start;
+        };
+        at = inside + end + 3;
+    }
+    text.len()
+}
+
+pub(crate) fn prose(text: &str) -> String {
+    let open = format!("```{}", crate::wire::CURSOR_FENCE);
+    let mut shown = String::new();
+    let mut rest = &text[..closed(text)];
+    while let Some(start) = rest.find(&open) {
+        shown.push_str(&rest[..start]);
+        let inside = &rest[start + open.len()..];
+        rest = inside.find("```").map_or("", |end| &inside[end + 3..]);
+    }
+    shown.push_str(rest);
+    shown.trim().to_owned()
 }
 
 pub(crate) fn fenced_calls(text: &str) -> String {
@@ -1365,7 +1398,7 @@ mod tests {
     }
 
     #[test]
-    fn text_written_before_cursors_own_tools_is_left_out_of_the_reply() {
+    fn text_written_before_cursors_own_tools_is_shown_until_the_reply_and_left_out_of_it() {
         let mut stream = CliStream::default();
         let delta = |text: &str| {
             json!({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]},
@@ -1380,12 +1413,12 @@ mod tests {
         assert!(!stream.line(&delta("吾輩は猫である。")));
         assert!(!stream.line(&delta(&format!("\n{fence}"))));
         assert!(stream.line(&started("k3vn8rtc")));
-        assert_eq!(stream.shown(), "");
+        assert_eq!(stream.shown(), "吾輩は猫である。");
         let done =
             json!({"type": "tool_call", "subtype": "completed", "call_id": "k3vn8rtc"}).to_string();
         assert!(stream.line(&done));
         assert!(!stream.line(&delta("名前はまだ無い。")));
-        assert_eq!(stream.shown(), "名前はまだ無い。");
+        assert_eq!(stream.shown(), "吾輩は猫である。\n\n名前はまだ無い。");
         let all = format!("吾輩は猫である。\n{fence}名前はまだ無い。");
         let result = json!({"type": "result", "subtype": "success", "result": all, "session_id": "q7xk2mvp"});
         assert!(stream.line(&result.to_string()));

@@ -33,6 +33,7 @@ struct Work {
     running: bool,
     speaking: bool,
     talking: bool,
+    before: String,
     text: String,
     steps: Vec<Value>,
     asks: Value,
@@ -86,7 +87,7 @@ pub(crate) fn watch(chat: &str, after: u64) -> Value {
                     "running": work.running || work.speaking,
                     "steps": work.steps,
                     "asks": work.asks,
-                    "text": written_words(&work.text),
+                    "text": work.written(written_words(&work.text)),
                 }),
                 None => {
                     json!({"revision": 0, "running": false, "steps": [], "asks": null, "text": ""})
@@ -108,6 +109,36 @@ fn written_words(text: &str) -> &str {
     }
 }
 
+fn words_beside_a_call(text: &str) -> &str {
+    let words = written_words(text);
+    if asked(words).is_none() {
+        return words;
+    }
+    let at = words.find("```").or_else(|| words.rfind("\n{"));
+    words[..at.unwrap_or_default()].trim_end()
+}
+
+impl Work {
+    fn written(&self, now: &str) -> String {
+        let parts = [self.before.as_str(), now];
+        let parts: Vec<&str> = parts.into_iter().filter(|part| !part.is_empty()).collect();
+        parts.join("\n\n")
+    }
+
+    fn next_text(&mut self) {
+        self.before = self.written(words_beside_a_call(&self.text));
+        self.text.clear();
+    }
+}
+
+pub(super) fn written(turn: &super::Turn) -> String {
+    works()
+        .get(&turn.chat)
+        .filter(|work| work.turn == turn.number)
+        .map(|work| work.written(words_beside_a_call(&work.text)))
+        .unwrap_or_default()
+}
+
 pub(super) struct Speaking(super::Turn);
 
 impl Speaking {
@@ -116,6 +147,7 @@ impl Speaking {
             work.turn = turn.number;
             work.speaking = true;
             work.talking = false;
+            work.before.clear();
             work.text.clear();
             work.steps.clear();
         });
@@ -128,6 +160,7 @@ impl Drop for Speaking {
         change(&self.0.chat, |work| {
             if work.turn == self.0.number {
                 work.speaking = false;
+                work.before.clear();
                 work.text.clear();
             }
         });
@@ -141,7 +174,7 @@ pub(super) fn write(turn: &super::Turn, part: Option<&str>) {
         }
         match part {
             Some(part) => work.text.push_str(part),
-            None => work.text.clear(),
+            None => work.next_text(),
         }
     });
 }
@@ -172,7 +205,10 @@ pub(super) struct Talking<'a>(&'a super::Turn);
 impl<'a> Talking<'a> {
     pub fn begin(turn: &'a super::Turn) -> Self {
         let talking = Self(turn);
-        talking.change(|work| work.talking = true);
+        talking.change(|work| {
+            work.talking = true;
+            work.next_text();
+        });
         talking
     }
 
@@ -561,6 +597,30 @@ mod tests {
         assert_eq!(written_words("\n名前は"), "名前は");
         assert_eq!(written_words("```rust"), "```rust");
     }
+
+    #[test]
+    fn the_words_beside_a_tool_call_stay_while_the_next_text_is_written() {
+        let turn = super::super::Turn::begin("f5wq8r");
+        let speaking = Speaking::begin(&turn);
+        for call in [
+            "\n{\"tool\":\"m6xk3p\"}",
+            "\n```json\n{\"tool\":\"m6xk3p\"}\n```",
+        ] {
+            write(&turn, Some(&format!("名前は{call}")));
+            assert_eq!(written(&turn), "名前は");
+            write(&turn, None);
+            assert_eq!(watch("f5wq8r", 0)["text"], "名前は");
+            write(&turn, Some("まだ無い。"));
+            assert_eq!(watch("f5wq8r", 0)["text"], "名前は\n\nまだ無い。");
+            change("f5wq8r", |work| {
+                work.before.clear();
+                work.text.clear();
+            });
+        }
+        drop(speaking);
+        assert_eq!(watch("f5wq8r", 0)["text"], "");
+    }
+
     use crate::link::Keys;
     use crate::native::{chat, Values};
     use crate::pc::desk::{alone, until, Far};
