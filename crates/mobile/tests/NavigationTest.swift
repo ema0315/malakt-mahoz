@@ -1039,6 +1039,28 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             if !kept.contains(third) { try await Task.sleep(nanoseconds: 100_000_000) }
         }
         check(kept.contains(third), "text written on the page")
+        let traffic = m.traffic(made)
+        let origin = "http://127.0.0.1:9"
+        let asked = line(["id": 9, "name": "fetch", "args": ["url": origin + "/w5hk8d"]])
+        var answers: [String] = []
+        m.run { try await traffic.hear(asked) { answers.append($0) } }
+        await seek("net-ask-allow")
+        await capture("net-ask")
+        await tap("net-ask-allow")
+        await wait("answer after the choice") { answers.count == 1 && traffic.log.first?.text("state") == "失敗" }
+        await tap("open-net")
+        await seek("net-sent:0")
+        guard let p12 = Bundle.main.url(forResource: "legacy", withExtension: "p12") else { throw Failure("p12") }
+        let cert = try await traffic.add(p12, "w8dz3nq7")
+        try await traffic.decide(origin, true, cert)
+        check(traffic.hosts.first?.text("cert") == cert, "certificate of the place")
+        await tap("net-sent:0")
+        await capture("net")
+        await tap("net-cert-remove:legacy.p12")
+        await wait("certificate taken away") { traffic.certs.isEmpty }
+        await tap("net-forget:" + origin)
+        await wait("choice taken back") { traffic.hosts.isEmpty }
+        m.layers.clear()
     }
 
     private func terminal() async throws {

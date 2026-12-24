@@ -684,6 +684,14 @@ impl serve::Ties for Safe {
         Ok(())
     }
 
+    fn password(&self, _: &str) -> Result<Option<String>, String> {
+        Ok(Some("q7xk2mvp".into()))
+    }
+
+    fn keep_password(&self, _: &str, _: Option<&str>) -> Result<(), String> {
+        Ok(())
+    }
+
     fn shelf(&self, _: &Store) -> Result<Shelf, String> {
         let toml = include_str!("../../../examples/plugins/task-markdown/plugin.toml");
         Ok(Shelf {

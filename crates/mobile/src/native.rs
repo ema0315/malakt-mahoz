@@ -7,6 +7,7 @@ pub(crate) mod console;
 mod documents;
 mod earlier;
 mod incoming;
+pub(crate) mod page_net;
 pub(crate) mod pages;
 pub(crate) mod runs;
 mod settings;
@@ -240,6 +241,7 @@ pub enum Action {
     PageLink {
         url: String,
     },
+    PageNet(page_net::Net),
     Bundle {
         id: String,
         path: String,
@@ -591,6 +593,7 @@ impl Action {
                 draft,
             } => return pages::say(s, &host, &at, &text, &draft),
             Self::PageLink { url } => pages::link(s, &url),
+            Self::PageNet(net) => return net.run(s),
             Self::Bundle { id, path, stamp } => return documents::bundle(s, &id, &path, &stamp),
             Self::AddAsset { id, path, stamp } => return documents::add(s, &id, &path, &stamp),
             Self::Restore { id, n, stamp } => lock::write_while_unlocked(s, |s| {

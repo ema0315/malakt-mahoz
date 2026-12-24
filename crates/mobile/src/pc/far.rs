@@ -26,6 +26,7 @@ const AGAIN: Duration = Duration::from_secs(10);
 const COPIES: usize = 3;
 const LONG: Duration = Duration::from_secs(120);
 const PIECE: usize = 4 * 1024 * 1024;
+const UNREACHED: &str = "PC につながっていないので、送れません";
 const NOT_COPIED: &str = "PC につながると開けます";
 const VIEW_ONLY: &str = "このプロファイルは閲覧のみです";
 const SCENES: &str = ".scenes";
@@ -63,6 +64,9 @@ pub(crate) fn carry(ask: &Value) -> Option<Carry> {
         let chosen = ask["path"].is_string() || ask["file"].is_object();
         return chosen.then_some(Carry::In);
     }
+    if ask["action"] == "page_net" {
+        return (ask["command"] == "add_cert").then_some(Carry::In);
+    }
     match (ask["action"].as_str(), ask["act"].as_str()) {
         (Some("attach" | "add_asset" | "chat_attach"), _)
         | (_, Some("import" | "add_icon" | "clock_file")) => Some(Carry::In),
@@ -87,6 +91,7 @@ pub fn kind(ask: &Value) -> Option<Kind> {
             "page_say" => Some(writes(native::pages::writes(
                 ask["text"].as_str().unwrap_or_default(),
             ))),
+            "page_net" => Some(writes(native::page_net::writes(ask))),
             "incoming" => Some(writes(ask["command"] != "draft")),
             "access" | "caldav" | "plugin" => Some(writes(ask["command"] != "list")),
             "console" => console::reaches(ask["line"].as_str()?).map(writes),
@@ -709,6 +714,8 @@ fn typed(path: &Path, far: Far, ask: Value, input: &str) -> Result<Value> {
 }
 
 fn from_copy(path: &Path, far: &Far, input: &str) -> Result<Value> {
+    let ask: Value = serde_json::from_str(input)?;
+    ensure!(!native::page_net::sends(&ask), UNREACHED);
     ensure!(!far.bare, PC_NEEDS_LOCK);
     ensure!(far.at > 0, NOT_COPIED);
     let said: Value =
@@ -760,6 +767,11 @@ fn call(path: &Path, far: Far, ask: Value, input: &str) -> Result<Value> {
         "native:mcp" => tell(&far, http(ask)),
         "native:page_open" | "native:page_body" => {
             pass(path, far.clone(), ask, input).or_else(|_| from_copy(path, &far, input))
+        }
+        "native:page_net" if native::page_net::sends(&ask) => {
+            let text = is("text");
+            Ok(pass(path, far, ask, input)
+                .unwrap_or_else(|e| native::page_net::failed(&text, format!("{e:#}"))))
         }
         "native:caldav" => caldav(path, far, ask, input),
         "native:job" if ask["command"] == "watch" => tell(&far, json!({"do": "check"})),

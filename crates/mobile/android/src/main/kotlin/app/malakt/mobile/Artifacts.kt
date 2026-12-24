@@ -127,6 +127,7 @@ private class Document(private val m: Mobile, private val id: String) {
     var editing by mutableStateOf(false)
     var toggle by mutableIntStateOf(0)
     var direct = false
+    val traffic = m.traffic(id)
     private var quiet = false
     private var draft: JSONObject? = null
 
@@ -192,6 +193,7 @@ fun ArtifactPage(m: Mobile, window: Window, id: String) {
         try {
             page.read()
             page.draw()
+            page.traffic.look()
             window.entitle(Place("artifact", id), page.values["title"].orEmpty())
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) {
@@ -222,6 +224,7 @@ fun ArtifactPage(m: Mobile, window: Window, id: String) {
                     choose("")
                 }
             }
+            TrafficButton(m, page.traffic)
             Btn(icon = "history", fill = Fill.Ghost, size = Big.S, tip = "版の履歴", place = { at ->
                 m.layers.menu(at, page.choices("version").map { row ->
                     Choice(row.text("name").takeIf { row.text("id").isNotEmpty() } ?: "今の版", checked = row.text("id") == page.values["version"]) { choose(row.text("id")) }
@@ -240,6 +243,7 @@ fun ArtifactPage(m: Mobile, window: Window, id: String) {
             }
             RemoveX("今の版を表示") { choose("") }
         }
+        page.traffic.waits.firstOrNull()?.let { AskBar(m, page.traffic, it.origin) }
         page.shown?.let { Paper(m, page, it, Modifier.fillMaxWidth().weight(1f)) }
     }
 }
@@ -322,7 +326,9 @@ private class Leaf(private val m: Mobile, private val page: Document, private va
             WebViewCompat.addWebMessageListener(this, "ipc", setOf(origin)) { view, message, _, top, _ ->
                 val text = message.takeIf { top && it.type == WebMessageCompat.TYPE_STRING }?.data?.removePrefix("data:")
                 val path = view.url?.toUri()?.path.orEmpty()
-                if (text != null) m.run { view.evaluateJavascript(page.say(path, text), null) }
+                if (text != null) m.run {
+                    if (sends(text)) page.traffic.hear(text) { view.evaluateJavascript(it, null) } else view.evaluateJavascript(page.say(path, text), null)
+                }
             }
         }
         loadUrl(origin + if (page.direct) shown.text("edit") else "/")

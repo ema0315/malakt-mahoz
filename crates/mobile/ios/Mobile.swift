@@ -61,6 +61,14 @@ private let earlierKeys: [String: String] = [
     @Published private(set) var base = Record()
     @Published private(set) var far = Record()
     @Published private(set) var nudges = 0
+    private var sending: [String: Traffic] = [:]
+    func traffic(_ artifact: String) -> Traffic {
+        let key = "\(profile).\(artifact)"
+        if let held = sending[key] { return held }
+        let made = Traffic(self, artifact)
+        sending[key] = made
+        return made
+    }
     private(set) lazy var accounts = Accounts(self)
     private var following: Task<Void, Never>?
     var talks: [String: Talk] = [:]

@@ -4205,3 +4205,62 @@ fn the_phone_starts_and_stops_the_http_door_of_the_pc(cx: &mut TestAppContext) {
     assert_eq!(shown["url"], Value::Null);
     assert_eq!(cx.update(|cx| malakt_mahoz::mcp_http::port(cx)), None);
 }
+
+#[gpui_kit::test]
+fn a_page_of_a_synced_profile_sends_from_the_pc_with_the_certificates_there(
+    cx: &mut TestAppContext,
+) {
+    let _one = alone();
+    let _dir = start_on_disk(cx);
+    let phone = Synced::joined(cx);
+    let made = json!({"op": "act", "act": "new_artifact", "task": null, "kind": "markdown",
+        "body": "吾輩は猫である"});
+    let page = phone.ask(cx, made).unwrap()["id"].clone();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut lines = std::io::BufReader::new(&stream);
+        let mut asked = String::new();
+        while !asked.ends_with("\r\n\r\n") {
+            std::io::BufRead::read_line(&mut lines, &mut asked).unwrap();
+        }
+        let answer = "HTTP/1.1 200 OK\r\ncontent-length: 6\r\nconnection: close\r\n\r\nt8mz4q";
+        std::io::Write::write_all(&mut &stream, answer.as_bytes()).unwrap();
+    });
+    let text = json!({"id": 7, "name": "fetch", "args": {"url": format!("{origin}/n4rj9w")}});
+    let net = |command: &str, more: Value| {
+        let mut ask = json!({"op": "native", "action": "page_net", "command": command,
+            "artifact": page});
+        let ask_map = ask.as_object_mut().unwrap();
+        ask_map.extend(more.as_object().unwrap().clone());
+        ask
+    };
+    let send = net("fetch", json!({"text": text.to_string()}));
+    let asked = phone
+        .ask(cx, net("ask", json!({"text": text.to_string()})))
+        .unwrap();
+    assert_eq!(asked["origin"], json!(origin));
+    let chosen = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/legacy.p12");
+    let cert = json!({"path": chosen, "password": "w8dz3nq7"});
+    let cert = phone.ask(cx, net("add_cert", cert)).unwrap()["id"].clone();
+    let choice = json!({"origin": origin, "allowed": true, "cert": cert});
+    let told = phone.ask(cx, net("decide", choice)).unwrap();
+    assert_eq!(told["hosts"][0]["cert"], cert);
+    let kept = cx.update(|cx| {
+        let store = &db::shared(cx).read(cx).store;
+        store.client_certs().unwrap()
+    });
+    assert_eq!(kept[0].name, "legacy.p12");
+    assert!(std::path::Path::new(&kept[0].path).is_absolute());
+    let got = phone.ask(cx, send.clone()).unwrap();
+    assert_eq!(got["row"]["state"], "200 · 6 B", "{got}");
+    assert_eq!(got["row"]["cert"], "legacy.p12");
+    phone.cut(cx);
+    let failed = phone.ask(cx, send).unwrap();
+    assert_eq!(failed["row"]["state"], "失敗");
+    assert!(failed["script"]
+        .as_str()
+        .unwrap()
+        .contains("つながっていない"));
+}

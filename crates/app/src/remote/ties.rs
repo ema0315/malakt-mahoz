@@ -6,11 +6,13 @@ use malakt_caldav::http::Discovery;
 use malakt_mobile::link::{host::Line, serve::Ties};
 use serde_json::{json, Value};
 
+use malakt_ai::keys::KeyStore;
 use malakt_core::folders::Home;
 use malakt_core::Store;
 use malakt_mobile::plugins::{Shelf, ShelfChange};
 
 use super::{shelf, Note, Remote};
+use crate::artifact_net::PASSWORD_WHAT;
 use crate::caldav::{self, CalDav, Discover, Secrets};
 use crate::mcp_http::{self, PortMode};
 
@@ -20,6 +22,7 @@ const NONE: &str = "この環境ではサーバーに接続できません";
 const NO_PLACE: &str = "データベースの場所が分からないので、MCP を HTTP で起動できません。";
 
 struct Tied {
+    keys: Arc<dyn KeyStore>,
     here: Option<(Arc<dyn Secrets>, Discover)>,
     notes: async_channel::Sender<Note>,
     homes: crate::skill_folders::Homes,
@@ -46,6 +49,17 @@ impl Ties for Tied {
             Some("") => Ok(()),
             Some(secret) => secrets.set(account, secret),
             None => secrets.delete(account),
+        }
+    }
+
+    fn password(&self, name: &str) -> Result<Option<String>, String> {
+        self.keys.read(name, PASSWORD_WHAT)
+    }
+
+    fn keep_password(&self, name: &str, password: Option<&str>) -> Result<(), String> {
+        match password {
+            Some(password) => self.keys.write(name, PASSWORD_WHAT, password),
+            None => self.keys.remove(name, PASSWORD_WHAT),
         }
     }
 
@@ -80,6 +94,7 @@ impl Ties for Tied {
 pub(super) fn ties(notes: async_channel::Sender<Note>, cx: &App) -> Arc<dyn Ties> {
     let caldav = cx.try_global::<CalDav>();
     Arc::new(Tied {
+        keys: crate::ai::shared(cx).read(cx).key_store(),
         here: caldav.map(|c| (c.secrets.clone(), c.discover.clone())),
         notes,
         homes: crate::skill_folders::homes(cx),

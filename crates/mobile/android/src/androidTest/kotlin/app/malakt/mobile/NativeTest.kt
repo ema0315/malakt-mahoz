@@ -35,6 +35,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
+import java.net.ServerSocket
 import java.net.Socket
 import java.net.URI
 import java.time.LocalDate
@@ -1676,6 +1677,58 @@ open class NativeTest {
         told("document.getElementById('save').click()")
         until { "k92cvb" in ask(native("edit", "kind" to "artifact", "id" to id)).obj("values").text("body") }
         expectPage("k92cvb")
+    }
+
+    @Test fun aPageSendsOnlyWhereItIsAllowed() {
+        val id = ask(edit("new_artifact", "task" to null, "kind" to "markdown", "body" to CAT)).text("id")
+        on { window.go(Place("artifact", id)) }
+        await("artifact-page")
+        val server = ServerSocket(0)
+        val serving = Thread {
+            server.accept().use { line ->
+                val heard = line.getInputStream().bufferedReader()
+                while (!heard.readLine().isNullOrEmpty()) Unit
+                line.getOutputStream().write("HTTP/1.1 200 OK\r\ncontent-length: 6\r\nconnection: close\r\n\r\nt8mz4q".toByteArray())
+            }
+        }.apply { start() }
+        val origin = "http://127.0.0.1:${server.localPort}"
+        val answers = mutableListOf<String>()
+        fun fetch(n: Int) = on {
+            val text = json("id" to n, "name" to "fetch", "args" to json("url" to "$origin/w5hk8d")).toString()
+            run { traffic(id).hear(text) { answers += it } }
+        }
+        fetch(1)
+        await("net-ask")
+        capture("net-ask")
+        tap("net-ask-deny")
+        until { answers.size == 1 }
+        assertTrue("許可されていません" in answers.single())
+        tap("open-net")
+        assertEquals("拒否", m.traffic(id).log.single().text("state"))
+        tap("net-state:$origin")
+        until { m.traffic(id).hosts.single().optBoolean("allowed") }
+        fetch(2)
+        until { answers.size == 2 }
+        serving.join()
+        server.close()
+        assertTrue("\"status\":200" in answers.last())
+        val p12 = File(m.cache, "n4rj9w.p12")
+        p12.writeBytes(runner.context.assets.open("legacy.p12").use { it.readBytes() })
+        on { run { traffic(id).add(android.net.Uri.fromFile(p12), "w8dz3nq7") } }
+        until { m.traffic(id).certs.size == 1 }
+        val cert = m.traffic(id).certs.single().text("id")
+        assertEquals("w8dz3nq7", m.connections.secret("cert.${m.profile}.$cert"))
+        tap("net-cert:$origin")
+        tap("menu:n4rj9w.p12")
+        until { m.traffic(id).hosts.single().text("cert") == cert }
+        tap("net-sent:1")
+        capture("net")
+        change("theme", "value" to "dark")
+        capture("net-dark")
+        tap("net-cert-remove:n4rj9w.p12")
+        until { m.traffic(id).certs.isEmpty() && m.connections.secret("cert.${m.profile}.$cert") == null }
+        tap("net-forget:$origin")
+        until { m.traffic(id).hosts.isEmpty() }
     }
 
     protected open fun expectTone(dark: Boolean) = until {

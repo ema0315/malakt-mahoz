@@ -7,6 +7,7 @@ use malakt_core::{lock, snapshot::Sent, Store};
 use serde_json::{json, Value};
 
 use super::host::Line;
+use crate::native::page_net::sends;
 pub use crate::native::Ties;
 use crate::native::{as_desktop, tie_this_thread};
 use crate::pc::far::{carry, kind, Carry, Kind};
@@ -24,6 +25,8 @@ const COPIED: &str = "copied-";
 pub struct Serve {
     jobs: mpsc::Sender<Job>,
     copies: mpsc::Sender<Job>,
+    path: PathBuf,
+    ties: Arc<dyn Ties>,
 }
 
 struct Job {
@@ -53,14 +56,24 @@ impl Serve {
         wrote: impl Fn() -> bool + Send + 'static,
     ) -> Self {
         let copies = work(path.clone(), ties.clone(), COPIED, || true);
-        let jobs = work(path, ties, "", wrote);
-        Self { jobs, copies }
+        let jobs = work(path.clone(), ties.clone(), "", wrote);
+        Self {
+            jobs,
+            copies,
+            path,
+            ties,
+        }
     }
 
     pub fn ask(&self, line: Line, ask: Value, edit: bool) {
-        let to = match copies(&ask) {
-            true => &self.copies,
-            false => &self.jobs,
+        let alone;
+        let to = if sends(&ask["ask"]) {
+            alone = work(self.path.clone(), self.ties.clone(), "", || true);
+            &alone
+        } else if copies(&ask) {
+            &self.copies
+        } else {
+            &self.jobs
         };
         if let Err(mpsc::SendError(job)) = to.send(Job { line, ask, edit }) {
             job.line

@@ -1,5 +1,6 @@
 use base64::Engine as _;
 use malakt_core::artifact_net::{origin_of, Cert, Host};
+use malakt_core::view::format_bytes;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use ureq::tls::{Certificate, ClientCert, PrivateKey, RootCerts, TlsConfig};
@@ -95,6 +96,19 @@ impl Net {
 
     pub fn sent_mut(&mut self, n: u64) -> Option<&mut Sent> {
         self.log.iter_mut().find(|s| s.n == n)
+    }
+}
+
+pub fn state_label(state: &State) -> (String, bool) {
+    match state {
+        State::Waiting => ("許可待ち".into(), false),
+        State::Sending => ("送信中".into(), false),
+        State::Done { status, received } => (
+            format!("{status} · {}", format_bytes(*received as u64)),
+            !(200..400).contains(status),
+        ),
+        State::Failed { .. } => ("失敗".into(), true),
+        State::Refused => ("拒否".into(), true),
     }
 }
 

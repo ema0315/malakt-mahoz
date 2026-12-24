@@ -12,9 +12,9 @@ use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{ActiveTheme, Placement, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use malakt_core::view::format_bytes;
+use malakt_core::view::format_clock;
 
-use crate::artifact_net::{Ask, Sent, State};
+use crate::artifact_net::{state_label, Ask, Sent, State};
 use crate::feel::{self, Lit};
 use crate::fonts::MonoFont;
 use crate::press::button;
@@ -695,7 +695,7 @@ impl NetView {
                                     .text_xs()
                                     .text_color(theme.muted_foreground)
                                     .mono_font(cx)
-                                    .child(clock(sent.at)),
+                                    .child(format_clock(sent.at)),
                             )
                             .child(
                                 div()
@@ -726,29 +726,6 @@ impl NetView {
             );
         }
         list
-    }
-}
-
-fn clock(at: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(at)
-        .map(|t| {
-            t.with_timezone(&chrono::Local)
-                .format("%H:%M:%S")
-                .to_string()
-        })
-        .unwrap_or_default()
-}
-
-pub(crate) fn state_label(state: &State) -> (String, bool) {
-    match state {
-        State::Waiting => ("許可待ち".into(), false),
-        State::Sending => ("送信中".into(), false),
-        State::Done { status, received } => (
-            format!("{status} · {}", format_bytes(*received as u64)),
-            !(200..400).contains(status),
-        ),
-        State::Failed { .. } => ("失敗".into(), true),
-        State::Refused => ("拒否".into(), true),
     }
 }
 
