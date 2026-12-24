@@ -93,7 +93,11 @@ impl Gate {
     }
 
     pub fn lock(&mut self, store: &mut Store) -> Result<()> {
-        let at = crate::now_ms().to_string();
+        let before: Option<i64> = store.setting(CLOSED_KEY)?.and_then(|at| at.parse().ok());
+        let at = before
+            .map_or(0, |at| at + 1)
+            .max(crate::now_ms())
+            .to_string();
         store.set_setting(CLOSED_KEY, Some(&at))?;
         self.closed = Some(at);
         self.leave(store)
@@ -285,6 +289,22 @@ mod tests {
         one.share_use(&mut a, 1_000).unwrap();
         two.turned(&b, true, 1_000).unwrap();
         assert_eq!(two.share_use(&mut b, 900).unwrap(), 1_000);
+    }
+
+    #[test]
+    fn every_lock_is_noticed_even_in_the_same_millisecond() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("h6wz3p");
+        let (mut a, mut b) = (Store::open(&path).unwrap(), Store::open(&path).unwrap());
+        enable(&mut a).unwrap();
+        let mut one = Gate::from_now(&a).unwrap();
+        let mut two = Gate::from_now(&b).unwrap();
+        for _ in 0..200 {
+            one.lock(&mut a).unwrap();
+            assert_eq!(two.turned(&b, true, 0).unwrap(), Some(false));
+            two.lock(&mut b).unwrap();
+            assert_eq!(one.turned(&a, true, 0).unwrap(), Some(false));
+        }
     }
 
     #[test]
