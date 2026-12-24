@@ -8,6 +8,11 @@ struct Later {
     var taken = false
 }
 
+struct Rewrite {
+    let at: Int
+    let text: String
+}
+
 @MainActor final class Talk: ObservableObject {
     private unowned let m: Mobile
     let bot: String
@@ -25,6 +30,8 @@ struct Later {
     @Published private(set) var rows: [Record] = []
     @Published private(set) var later: [Later] = []
     private var offering = false
+    @Published var editing: Int?
+    private var edits: [Rewrite] = []
     @Published private(set) var reacted: [String] = []
     @Published var writing = ""
     @Published var about: [Record] = []
@@ -106,6 +113,8 @@ struct Later {
         fault = ""
         output = ""
         opened = []
+        editing = nil
+        edits = []
         form = nil
         load()
     }
@@ -130,6 +139,7 @@ struct Later {
         guard turn == self.turn else { return }
         id = next.selfID
         form = next
+        edits.forEach(rewritten)
         if !running { pick = picked() }
         m.askMind(m.mindKey(bot, id))
     }
@@ -170,6 +180,33 @@ struct Later {
             return row.with(["reactions": chips])
         }
         self.form = form.with(["rows": rows])
+    }
+
+    func rewrite(_ at: Int, _ text: String) {
+        editing = nil
+        let said = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard m.writes, !said.isEmpty, let old = history.first(where: { $0.text("kind") == "me" && $0.int("at", -1) == at }), old.text("text") != said else { return }
+        edits.removeAll { $0.at == at }
+        edits.append(Rewrite(at: at, text: said))
+        edits.forEach(rewritten)
+        if !running && pending == nil { sendEdit() }
+    }
+
+    private func rewritten(_ edit: Rewrite) {
+        guard let form else { return }
+        let rows = history.map { row -> Record in
+            guard row.text("kind") == "me", row.int("at", -1) == edit.at else { return row }
+            return row.with(["text": edit.text, "prose": [Record](), "edited": true])
+        }
+        self.form = form.with(["rows": rows])
+    }
+
+    private func sendEdit() {
+        guard let edit = edits.first else { return }
+        start(edit: edit, lost: { [self] in
+            edits = []
+            if !m.locked { Task { try? await read() } }
+        }) { "" }
     }
 
     private func hear() {
@@ -244,7 +281,7 @@ struct Later {
     }
 
     private func settled(_ target: String) {
-        if !fault.isEmpty || target != m.profile || m.locked { giveBack(target) } else if pending == nil { sendNext() } else { offer() }
+        if !fault.isEmpty || target != m.profile || m.locked { giveBack(target) } else if pending != nil { offer() } else if !edits.isEmpty { sendEdit() } else { sendNext() }
     }
 
     private func offer() {
@@ -312,7 +349,7 @@ struct Later {
         rescued = nil
     }
 
-    private func start(hears: Bool = false, lost: @escaping () -> Void = {}, _ message: @escaping () -> String) {
+    private func start(hears: Bool = false, edit: Rewrite? = nil, lost: @escaping () -> Void = {}, _ message: @escaping () -> String) {
         let target = m.profile
         running = true
         since = Date()
@@ -344,12 +381,15 @@ struct Later {
             do {
                 try await read()
                 sent = message()
-                guard let original = hears ? form?.with(["hears": true]) : form else { return }
+                guard var original = form else { return }
+                if hears { original = original.with(["hears": true]) }
+                if let edit { original = original.with(["edit": json(["at": edit.at, "text": edit.text])]) }
                 let chat = id
                 watcher = Task { await watch(chat) }
                 try await ask(original, target)
                 watcher?.cancel()
                 done = true
+                if let edit { edits.removeAll { $0.at == edit.at && $0.text == edit.text } }
                 try Task.checkCancellation()
                 guard target == m.profile else { return }
                 routine = ""
@@ -394,7 +434,7 @@ struct Later {
             values.merge(fields(served, config)) { _, next in next }
             for name in ["tools", "expanded_read", "propose", "expanded_write", "gh", "include", "policy"] { values[name] = "true" }
         }
-        values["message"] = sent
+        values["message"] = original.maybe("edit")?.text("text") ?? sent
         if m.mirrored || !pc.isEmpty { values["pcSecret"] = m.pcSecret() }
         _ = try await m.send(native("ask", ["original": original, "values": values]), target)
     }
@@ -464,6 +504,7 @@ struct Later {
         running = false
         sent = ""
         writing = ""
+        if !edits.isEmpty { edits = []; load() }
         putBack([asked])
         giveBack(m.profile)
     }

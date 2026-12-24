@@ -461,15 +461,6 @@ struct Edit {
     new: String,
 }
 
-impl Edit {
-    fn note(&self) -> String {
-        format!(
-            "\n\n（上は、ユーザーが前に送った発言を書き直したものです。書き直した発言を読み直して、答え直してください。前の発言をもとにした操作が、書き直した発言と合わないときは直してください。前の発言: 「{}」）",
-            clip_chars(&self.old, MAX_EDIT_OLD_CHARS)
-        )
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttachedFile {
     pub id: u64,
@@ -6105,6 +6096,29 @@ impl Session {
         cx.notify();
     }
 
+    pub(crate) fn edit_from_phone(
+        &mut self,
+        ix: usize,
+        text: &str,
+        place: String,
+        workspace: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        self.take_back(cx);
+        let idle = !self.busy;
+        if idle {
+            self.phone_workspace = Some(workspace);
+        }
+        self.place = place;
+        if !self.asked.contains_key(&ix) && self.edit_message(ix, text, cx) {
+            return Ok(());
+        }
+        if idle {
+            self.leave_phone();
+        }
+        Err("発言を書き直せませんでした".into())
+    }
+
     pub(crate) fn react_from_phone(
         &mut self,
         ix: usize,
@@ -6230,7 +6244,7 @@ impl Session {
         let conv = self.conversation.clone();
         self.task = Some(cx.spawn(async move |this, cx| {
             let this = Live::at(this, conv);
-            let note = edit.note();
+            let note = malakt_ai::tools::rewritten_note(&edit.old);
             let result = Self::run(&this, edit.new, note, Vec::new(), place, cx).await;
             let _ = this.update(cx, |this, cx| {
                 if let Err(error) = result {
@@ -11105,7 +11119,7 @@ impl Session {
             steered = true;
         }
         for edit in std::mem::take(&mut self.edits) {
-            let note = edit.note();
+            let note = malakt_ai::tools::rewritten_note(&edit.old);
             match self.turn_user.iter_mut().find(|said| **said == edit.old) {
                 Some(said) => said.clone_from(&edit.new),
                 None => self.turn_user.push(edit.new.clone()),

@@ -242,6 +242,7 @@ impl Remote {
             return Ok(Value::Null);
         }
         let text = ask["text"].as_str().unwrap_or_default();
+        let rewrites = ask["edit"].as_u64().map(|at| at as usize);
         let bot = ask["bot"].as_str().unwrap_or_default();
         let own = |talk: &Talking| talk.chat == chat && talk.line.id == line.id;
         let known = self.talks.iter().position(own);
@@ -287,12 +288,14 @@ impl Remote {
             seen.map_or((0, 0), |seen| (seen.items.len(), seen.waits()))
         };
         let before = counts(&session, cx);
+        let send = |session: &mut Session, cx: &mut Context<Session>| match rewrites {
+            Some(at) => session.edit_from_phone(at, text, place.into(), workspace, cx),
+            None => session.send_from_phone(text, place.into(), workspace, cx),
+        };
         let sent = session.update(cx, |session, cx| match session.chat_id() == chat {
-            true => session.send_from_phone(text, place.into(), workspace, cx),
+            true => send(session, cx),
             false => session
-                .reached_afar(chat, cx, |session, cx| {
-                    session.send_from_phone(text, place.into(), workspace, cx)
-                })
+                .reached_afar(chat, cx, send)
                 .unwrap_or_else(|| Err(GONE.into())),
         });
         if let Err(why) = sent {
@@ -333,7 +336,7 @@ impl Remote {
             session,
             guest,
             from,
-            opened: said.is_some(),
+            opened: said.is_some() || rewrites.is_some(),
             marks: BTreeMap::new(),
             asked: None,
             asks: 0,

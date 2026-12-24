@@ -4019,6 +4019,16 @@ pub fn context_note(size: &str) -> String {
 
 pub const NOTE_HEAD: &str = "\n\n（アプリからの補足）\n";
 
+const MAX_REWRITTEN_CHARS: usize = 400;
+
+pub fn rewritten_note(old: &str) -> String {
+    let mut was: String = old.chars().take(MAX_REWRITTEN_CHARS).collect();
+    if old.chars().count() > MAX_REWRITTEN_CHARS {
+        was.push('…');
+    }
+    format!("\n\n（上は、ユーザーが前に送った発言を書き直したものです。書き直した発言を読み直して、答え直してください。前の発言をもとにした操作が、書き直した発言と合わないときは直してください。前の発言: 「{was}」）")
+}
+
 pub fn turn_note(now: &str, place: &str, extra: &str) -> String {
     let mut note = format!("{NOTE_HEAD}今は {now} です。");
     for part in [place, extra] {

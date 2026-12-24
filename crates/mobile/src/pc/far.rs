@@ -934,11 +934,13 @@ fn say(path: &Path, far: Far, ask: &Value) -> Result<Value> {
     let live = live(&far).context(Away)?;
     live.begin(id);
     let moving = live.moves(Move::Write);
+    let edit = &original["edit"];
+    let text = edit["text"].as_str().or(ask["values"]["message"].as_str());
     let said = tell(
         &far,
         json!({
-            "do": "say", "chat": id, "bot": original["bot"], "routine": original["routine"],
-            "workspace": original["workspace"], "text": ask["values"]["message"],
+            "do": "say", "edit": edit["at"], "chat": id, "bot": original["bot"], "routine": original["routine"],
+            "workspace": original["workspace"], "text": text,
         }),
     );
     drop(moving);
