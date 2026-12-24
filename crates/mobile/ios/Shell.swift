@@ -76,6 +76,7 @@ private struct Shown: View {
     private var shell: some View {
         Page(m: m, window: m.window, ground: ground).id(m.window.key).frame(maxWidth: .infinity, maxHeight: .infinity)
             .onPreferenceChange(Ground.self) { ground = $0 }
+            .overlay { StopSorting(m: m) }
             .bar(.bottom) { Dock(m: m, window: m.window) }
             .bar(.top) {
                 VStack(spacing: 0) {
@@ -90,7 +91,8 @@ private struct Shown: View {
 extension Mobile {
     func back() {
         if layers.back() || locked { return }
-        if window.menu { window.menu = false }
+        if sorting { endSorting() }
+        else if window.menu { window.menu = false }
         else if !window.task.isEmpty { window.task = "" }
         else { window.move(true) }
     }
