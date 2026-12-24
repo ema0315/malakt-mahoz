@@ -255,7 +255,7 @@ private struct HeaderBar: View {
     }
 
     private var theme: String { Look.data.text("theme") }
-    private var busy: Bool { m.talks.values.contains { $0.running } || m.arranging.values.contains("") }
+    private var busy: Bool { m.talks.values.contains { $0.running } || m.arranging.values.contains { $0.flag("busy") } }
     private var themes: [(String, String, String)] {
         [("light", "ライト", "sun"), ("dark", "ダーク", "moon"), ("system", "システムに合わせる", "monitor")]
     }

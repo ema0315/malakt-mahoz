@@ -371,7 +371,7 @@ private fun TaskRow(m: Mobile, window: Window, row: JSONObject, card: Boolean) {
             Box(Modifier.width(s(6))) { Check(picked, tip = "「${row.text("title")}」を選択", tag = "pick:$id") { if (picked) window.picked.remove(id) else window.picked.add(id) } }
             Column(Modifier.weight(1f).padding(start = u(24) * row.optInt("depth") + if (row.optBoolean("sub")) u(16) else 0.dp), Arrangement.spacedBy(s(1))) {
                 Row(horizontalArrangement = Arrangement.spacedBy(s(2)), verticalAlignment = Alignment.CenterVertically) {
-                    if (m.arranging[id] == "") Spinner(rem(.875f))
+                    if (m.handed(id).optBoolean("busy")) Spinner(rem(.875f))
                     Txt(row.text("title"), Modifier.weight(1f, fill = false), color = if (closed) C.mutedText else ink(), bold = true, strike = closed, lines = 1)
                     if (row.optBoolean("readonly")) Icon("lock", size = u(12), tint = C.mutedText)
                     if (row.optBoolean("repeat")) Icon("repeat", size = rem(.75f), tint = C.mutedText)

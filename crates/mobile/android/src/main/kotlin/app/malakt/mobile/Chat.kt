@@ -420,7 +420,7 @@ private fun Apart(m: Mobile, row: JSONObject, open: () -> Unit) {
 }
 
 @Composable
-private fun Run(m: Mobile, row: JSONObject, small: Boolean) {
+internal fun Run(m: Mobile, row: JSONObject, small: Boolean) {
     val id = row.text("id")
     val task = row.text("task")
     val failed = row.optBoolean("failed")

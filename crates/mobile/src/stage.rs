@@ -275,6 +275,7 @@ pub fn reply(v: &Values, payload: &Value, write: &dyn Fn(&str)) -> Option<Result
             "名前はまだ無い。".to_owned()
         }
         "echo" => said["content"].as_str()?.to_owned(),
+        "track" => json!({"percent": 60, "status": "in_process"}).to_string(),
         "react" => json!({"tool": "react_to_message", "args": {"emoji": "👍"}}).to_string(),
         "shell" => {
             json!({"tool": "run_shell", "args": {"command": "吾輩は猫である。"}}).to_string()

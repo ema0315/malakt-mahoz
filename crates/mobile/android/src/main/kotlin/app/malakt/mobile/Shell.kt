@@ -173,7 +173,7 @@ private fun HeaderBar(m: Mobile) {
         }
         val theme = Look.data.text("theme")
         val icons = listOf(Triple("light", "ライト", "sun"), Triple("dark", "ダーク", "moon"), Triple("system", "システムに合わせる", "monitor"))
-        val busy = m.talks.values.any { it.running } || m.arranging.values.any { it.isEmpty() }
+        val busy = m.talks.values.any { it.running } || m.arranging.values.any { it.optBoolean("busy") }
         Line(gap = s(1)) {
             Btn(icon = icons.first { it.first == theme }.third, fill = Fill.Ghost, size = Big.S, tip = "配色", place = { at ->
                 m.layers.menu(at, icons.map { (id, name, icon) -> Choice(name, icon, theme == id) { m.act("theme", "value" to id) } }, Corner.TopRight)

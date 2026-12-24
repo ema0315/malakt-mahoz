@@ -76,6 +76,8 @@ pub fn task(ctx: &Ctx<'_>, id: &str) -> Result<Value> {
             format!("{} 件", files.len())
         }
     });
+    sheet["tracked"] = json!(crate::native::tracked_label(&task));
+    sheet["runs"] = json!(super::runs::of_task(ctx, id)?);
     talk::onto(ctx, &task, &comments, &mut sheet)?;
     Ok(sheet)
 }

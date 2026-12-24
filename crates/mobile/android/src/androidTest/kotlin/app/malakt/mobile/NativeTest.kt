@@ -382,6 +382,32 @@ open class NativeTest {
         until { m.window.task == task }
     }
 
+    @Test fun whatTheAiDidToATaskIsShownAndUndone() {
+        val task = write(CAT)
+        fun percent() = ask(screen("task", "id" to task)).rows("props").first { it.text("kind") == "percent" }.optInt("value")
+        change("put", "kind" to "settings", "id" to "", "key" to "AiTrack", "value" to true)
+        answering("still")
+        change("comment", "id" to task, "body" to NAMELESS, "review" to false)
+        on {
+            window.go(Place("list", "all"))
+            window.task = task
+            arrange(task, true)
+        }
+        await("arrange-again")
+        ui.onNodeWithContentDescription("もう一度更新する").assertExists()
+        capture("track-failed")
+        answering("track")
+        tap("arrange-again")
+        until { percent() == 60 }
+        await("tracked-undo")
+        ui.onNodeWithTag("tracked-undo").assertContentDescriptionEquals("AI の更新（0% → 60%・進行中）を元に戻す")
+        tap("ai-log")
+        capture("track-done")
+        tap("tracked-undo")
+        until { percent() == 0 }
+        until { !shown("tracked-undo") }
+    }
+
     @Test fun pluginsAndCommandsRunAndTicketsFinishTasks() {
         val task = write(CAT)
         on { settings("Plugins") }

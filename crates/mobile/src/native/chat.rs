@@ -2,7 +2,7 @@ use super::Values;
 use crate::gh;
 use anyhow::{ensure, Context, Result};
 use malakt_ai::{reply, route, tools};
-use malakt_core::{lock, new_id, now_ms, reactions, Store};
+use malakt_core::{lock, new_id, now_ms, reactions, track::Tracked, Store};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -550,7 +550,7 @@ fn edit_task(
         }
     }
     let changed = draft != TaskDraft::from(&before);
-    lock::write_while_unlocked(s, |s| {
+    let made = lock::write_while_unlocked(s, |s| {
         if s.task(id)? != before
             || s.main_ai_bot()? != bot
             || s.setting(key)?.as_deref() != Some("1")
@@ -562,9 +562,45 @@ fn edit_task(
         if changed {
             s.acting(Actor::ai(&bot.name, None), |s| s.update_task(id, &draft))?;
         }
-        Ok(())
+        s.task(id)
     })?;
+    if comment && changed {
+        remember(before, made);
+    }
     Ok(json!({"changed":changed,"bot":bot.name}))
+}
+
+static TRACKED: Mutex<BTreeMap<String, Tracked>> = Mutex::new(BTreeMap::new());
+
+fn tracked() -> MutexGuard<'static, BTreeMap<String, Tracked>> {
+    TRACKED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn remember(before: malakt_core::Task, after: malakt_core::Task) {
+    let mut all = tracked();
+    let before = match all.remove(&before.id) {
+        Some(old) if old.after.updated_at == before.updated_at => old.before,
+        _ => before,
+    };
+    all.insert(after.id.clone(), Tracked { before, after });
+}
+
+pub(crate) fn tracked_label(task: &malakt_core::Task) -> Option<String> {
+    tracked().get(&task.id)?.label(task)
+}
+
+pub(super) fn handed(s: &mut Store, id: &str, command: &str) -> Result<()> {
+    ensure!(command == "undo", "操作を選んでください");
+    let kept = tracked().get(id).cloned();
+    let Some(kept) = kept else {
+        return Ok(());
+    };
+    lock::write_while_unlocked(s, |s| {
+        let draft = kept.undone(&s.task(id)?);
+        s.update_task(id, &draft)
+    })?;
+    tracked().remove(id);
+    Ok(())
 }
 
 fn effort(s: &Store, payload: &mut Value) -> Result<()> {
@@ -2494,7 +2530,13 @@ mod tests {
             Ok(json!({"percent":45,"status":"in_process"}).to_string())
         })
         .unwrap();
-        assert_eq!(store.task(&task.id).unwrap().percent, 45);
+        let tracked = store.task(&task.id).unwrap();
+        assert_eq!(tracked.percent, 45);
+        assert_eq!(tracked_label(&tracked).unwrap(), "0% → 45%・進行中");
+        handed(&mut store, &task.id, "undo").unwrap();
+        let undone = store.task(&task.id).unwrap();
+        assert_eq!((undone.percent, undone.status), (0, updated.status));
+        assert_eq!(tracked_label(&undone), None);
         let mut second = Store::open(&path).unwrap();
         let changed = edit_task(&mut store, &task.id, &v, false, |_| {
             second.update_task(&task.id, &TaskDraft::titled("f4pa85"))?;
