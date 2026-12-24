@@ -620,6 +620,7 @@ private struct History: View {
         case "time": Dim(row.text("text")).padding(.top, s(2))
         case "note": Noted(text: row.text("text"))
         case "tools": Tools(talk: talk, row: row)
+        case let kind where Turned.kinds.contains(kind): Turned(m: m, talk: talk, bot: bot, row: row)
         case "me": Said(m: m, talk: talk, row: row, mark: mark, coat: mine, mine: true, wide: wide).equatable()
         default: Said(m: m, talk: talk, row: row, mark: mark, coat: theirs, mine: false, wide: wide).equatable()
         }
@@ -741,9 +742,11 @@ private struct Said: View {
         let _ = Drawn.count(mark)
         #endif
         VStack(alignment: mine ? .trailing : .leading, spacing: s(1)) {
+            if !row.text("from").isEmpty { Quiet(row.text("from")).padding(.horizontal, s(1)) }
             if mine {
                 Limit(max: wide > 0 ? wide * 0.85 : .infinity) { bubble }.frame(maxWidth: .infinity, alignment: .trailing)
             } else { bubble.frame(maxWidth: .infinity) }
+            if row.flag("edited") { Quiet("（編集済み）") }
             if !chips.isEmpty { reactions }
         }
     }
@@ -888,13 +891,14 @@ private struct Tools: View {
     var body: some View {
         let _ = look
         let open = talk.opened.contains(at)
-        let rows = row.strings("rows")
+        let rows = row.rows("rows")
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: s(2)) {
                 Icon(open ? "chevron-down" : "chevron-right", size: s(3), tint: C.mutedText)
-                Icon("wrench", size: s(3), tint: C.mutedText)
+                Icon("wrench", size: s(3), tint: row.flag("failed") ? C.danger : C.mutedText)
                 Txt(row.text("text"), size: Size.XS, lines: 1).layoutPriority(1)
-                Quiet(rows.last ?? "", lines: 1).wide()
+                Quiet(rows.last?.text("text").components(separatedBy: "\n").first ?? "", lines: 1).wide()
+                if !row.text("time").isEmpty { Txt(row.text("time"), size: Size.XS, color: C.mutedText, mono: true, lines: 1) }
             }
             .padding(.horizontal, s(2)).padding(.vertical, s(1))
             .press("tools:\(at)") { if open { talk.opened.removeAll { $0 == at } } else { talk.opened.append(at) } }
@@ -905,14 +909,11 @@ private struct Tools: View {
         .environment(\.halo, nil)
     }
 
-    private func inside(_ rows: [String]) -> some View {
+    private func inside(_ rows: [Record]) -> some View {
         let last = talk.history.last { $0.text("kind") == "tools" }?.int("at") == at
         return VStack(alignment: .leading, spacing: s(1)) {
             ForEach(Array(rows.indices), id: \.self) { index in
-                HStack(spacing: s(2)) {
-                    Icon("check", size: s(3), tint: C.success)
-                    Txt(rows[index], size: Size.XS)
-                }
+                StepLine(text: rows[index].text("text"), state: rows[index].text("state"), detail: rows[index].text("detail"))
             }
             if last && !talk.output.isEmpty { Output(talk.output) }
         }
@@ -943,7 +944,7 @@ private struct Steps: View {
 
     var body: some View {
         let _ = look
-        VStack(alignment: .leading, spacing: s(1)) { ForEach(Array(steps.indices), id: \.self) { row(steps[$0]) } }
+        VStack(alignment: .leading, spacing: s(1)) { ForEach(Array(steps.indices), id: \.self) { StepLine(text: steps[$0].text("t"), state: steps[$0].text("s"), detail: steps[$0].text("d")) } }
             .wide()
             .padding(.horizontal, s(2)).padding(.vertical, s(1.5))
             .pane(Round.menu)
@@ -951,26 +952,6 @@ private struct Steps: View {
             .environment(\.halo, nil)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("pc-steps")
-    }
-
-    private func row(_ step: Record) -> some View {
-        HStack(alignment: .top, spacing: s(2)) {
-            ZStack { mark(step.text("s")) }.frame(height: rem(Size.XS * 1.618))
-            VStack(alignment: .leading, spacing: 0) {
-                Txt(step.text("t"), size: Size.XS)
-                if !step.text("d").isEmpty { Txt(step.text("d"), size: Size.XS, color: C.danger) }
-            }
-            .wide()
-        }
-    }
-
-    @ViewBuilder private func mark(_ state: String) -> some View {
-        switch state {
-        case "running": Spinner(s(3))
-        case "done": Icon("check", size: s(3), tint: C.success)
-        case "denied": Icon("ban", size: s(3), tint: C.mutedText)
-        default: Icon("x", size: s(3), tint: C.danger)
-        }
     }
 }
 

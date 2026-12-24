@@ -65,7 +65,9 @@ pub(crate) fn carry(ask: &Value) -> Option<Carry> {
     }
     match (ask["action"].as_str(), ask["act"].as_str()) {
         (Some("attach" | "add_asset"), _) | (_, Some("import" | "add_icon")) => Some(Carry::In),
-        (Some("copy_file" | "bundle" | "export"), _) | (_, Some("export")) => Some(Carry::Out),
+        (Some("copy_file" | "chat_file" | "bundle" | "export"), _) | (_, Some("export")) => {
+            Some(Carry::Out)
+        }
         _ => None,
     }
 }
@@ -76,8 +78,8 @@ pub fn kind(ask: &Value) -> Option<Kind> {
         "screen" => Some(Kind::Read),
         "act" => Some(writes(ask["act"] != "export")),
         "native" => match ask["action"].as_str()? {
-            "alerts" | "edit" | "preview" | "copy_file" | "bundle" | "home" | "export"
-            | "agenda_places" => Some(Kind::Read),
+            "alerts" | "edit" | "preview" | "copy_file" | "chat_file" | "bundle" | "home"
+            | "export" | "agenda_places" => Some(Kind::Read),
             "incoming" => Some(writes(ask["command"] != "draft")),
             "access" | "caldav" | "plugin" => Some(writes(ask["command"] != "list")),
             "console" => console::reaches(ask["line"].as_str()?).map(writes),
@@ -735,6 +737,11 @@ fn call(path: &Path, far: Far, ask: Value, input: &str) -> Result<Value> {
             let look = json!({"bot": ask["bot"], "chat": ask["chat"], "usage": ask["how"]});
             Ok(json!({"usage": mind(path, far, look)?["usage"]}))
         }
+        "native:continue_run" => {
+            let mut said = tell(&far, json!({"do": "resume", "run": ask["run"]}))?;
+            said["pc"] = json!(far.pc.id);
+            Ok(said)
+        }
         "native:mcp" => tell(&far, http(ask)),
         "native:caldav" => caldav(path, far, ask, input),
         "native:job" if ask["command"] == "watch" => tell(&far, json!({"do": "check"})),
@@ -1023,7 +1030,16 @@ mod tests {
     #[test]
     fn every_operation_of_the_screens_works_on_a_profile_of_the_pc() {
         let answered_apart = [
-            "ask", "earlier", "mcp", "mind", "pc", "steer", "stop", "usage", "waiting",
+            "ask",
+            "continue_run",
+            "earlier",
+            "mcp",
+            "mind",
+            "pc",
+            "steer",
+            "stop",
+            "usage",
+            "waiting",
         ];
         let done_by_the_pc_itself = ["answer", "arrange", "review_proposal"];
         let on_another_profile = ["import"];

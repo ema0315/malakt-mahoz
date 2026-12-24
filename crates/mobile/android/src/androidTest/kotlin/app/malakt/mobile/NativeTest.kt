@@ -1959,6 +1959,42 @@ open class NativeTest {
         on { layers.clear() }
     }
 
+    @Test fun everythingAChatOfThePcHoldsIsShownAndCanBeOpened() {
+        joinPc()
+        val chat = stage("turns").text("chat")
+        val bot = m.base.text("mainBotId")
+        until { ask(screen("chats", "q" to "")).rows("rows").any { it.text("id") == chat } }
+        on { openChat(bot, chat) }
+        await("choices")
+        capture("turns-end")
+        val seen = { tag: String -> ui.onNodeWithTag("history").performScrollToNode(hasTestTag(tag)) }
+        seen("refs")
+        until { ui.onAllNodesWithTag("file:h7wq3z.bmp", true).fetchSemanticsNodes().any { it.size.width == it.size.height } }
+        capture("turns")
+        ui.onNodeWithText("（編集済み）", useUnmergedTree = true).assertExists()
+        tap("ref:k92cvb")
+        until { m.talk(bot).fault == "タスク「k92cvb」は削除されています" }
+        on { talk(bot).fault = "" }
+        tap("file:b8nq3v.txt")
+        until { "b8nq3v.txt" in m.layers.notice?.text.orEmpty() }
+        seen("agents")
+        ui.onNodeWithText("y9fz3w", useUnmergedTree = true).assertExists()
+        on { act("theme", "value" to "dark") }
+        capture("turns-dark")
+        seen("replied")
+        tap("open:Claude Code の返事")
+        ui.onAllNodesWithText("どこで生れたか").onLast().assertExists()
+        capture("turns-talk")
+        on { layers.clear() }
+        tap("continue-run")
+        until { m.window.place.kind == "terminal" && (m.window.terminal.pane as? Far)?.terminal != null }
+        on { openChat(bot, chat) }
+        await("choices")
+        seen("refs")
+        tap("ref:q7xk2m")
+        until { m.window.task.isNotEmpty() }
+    }
+
     @Test fun aProfileOfThePcOpensOnThePhone() {
         write("k92cvb")
         joinPc()

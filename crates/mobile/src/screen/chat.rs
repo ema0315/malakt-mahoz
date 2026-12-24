@@ -4,8 +4,8 @@ use malakt_core::{
     bots::{AiBot, BubbleLook, Speaker},
     now_ms,
     palette::Color,
-    view::{chat_elapsed_label, chat_time_break, format_chat_time},
-    Id,
+    view::{chat_elapsed_label, chat_time_break, file_icon, format_chat_time},
+    Id, Store,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -41,7 +41,9 @@ pub fn talk(ctx: &Ctx<'_>, talk: Talk) -> Result<Value> {
     let mut last = None;
     let mut rows = Vec::new();
     let mut tools: Option<(usize, Vec<Value>)> = None;
-    for (at, turn) in out["history"].as_array().into_iter().flatten().enumerate() {
+    let said = out["history"].as_array().cloned().unwrap_or_default();
+    let open = open_choices(&said);
+    for (at, turn) in said.iter().enumerate() {
         let body = turn["said"]
             .as_str()
             .or(turn["t"].as_str())
@@ -49,7 +51,7 @@ pub fn talk(ctx: &Ctx<'_>, talk: Talk) -> Result<Value> {
         let time = turn["at"].as_i64();
         if turn["k"] == "tool" {
             if let Some((_, run)) = &mut tools {
-                run.push(used(turn));
+                run.push(turn.clone());
                 last = time.or(last);
                 continue;
             }
@@ -63,7 +65,13 @@ pub fn talk(ctx: &Ctx<'_>, talk: Talk) -> Result<Value> {
             last = Some(at);
         }
         if turn["k"] == "tool" {
-            tools = Some((at, vec![used(turn)]));
+            tools = Some((at, vec![turn.clone()]));
+            continue;
+        }
+        if turn["k"] == "choices" {
+            if follows_reply(&said, at) {
+                rows.push(choices(&said, at, open == Some(at)));
+            }
             continue;
         }
         if let Some(row) = beyond_words(ctx, at, turn) {
@@ -79,7 +87,10 @@ pub fn talk(ctx: &Ctx<'_>, talk: Talk) -> Result<Value> {
             "kind":if mine { "me" } else { "bot" },"at":at,"text":body,
             "prose":prose::blocks(ctx, body),"reactions":chips(turn, &bot.name)
         });
-        if !mine {
+        if mine {
+            row["from"] = turn["from"].clone();
+            row["edited"] = json!(turn["ed"] == true);
+        } else {
             row["model"] = turn["model"].clone();
             row["elapsed"] = json!(turn["elapsed"].as_i64().and_then(chat_elapsed_label));
         }
@@ -89,7 +100,10 @@ pub fn talk(ctx: &Ctx<'_>, talk: Talk) -> Result<Value> {
         }
         match turn["did"].as_array().map(Vec::as_slice) {
             Some([]) => rows.push(json!({"kind":"note","text":"拒否しました"})),
-            Some(did) => rows.push(tool_row(at, did)),
+            Some(did) => {
+                let done = did.iter().map(|text| json!({"t":text,"s":"done"}));
+                rows.push(tool_row(at, &done.collect::<Vec<_>>()));
+            }
             None => {}
         }
     }
@@ -139,57 +153,164 @@ pub fn reactions(q: &str) -> Value {
     json!({"groups":groups.map(|(name, rows)| json!({"name":name,"rows":rows})).collect::<Vec<_>>()})
 }
 
-fn card(at: usize, text: String, rows: &[Value]) -> Value {
-    json!({"kind":"tools","at":at,"text":text,"rows":rows})
+fn list<'a>(turn: &'a Value, key: &str) -> &'a [Value] {
+    turn[key].as_array().map(Vec::as_slice).unwrap_or_default()
+}
+
+fn follows_reply(said: &[Value], at: usize) -> bool {
+    let before = at.checked_sub(1).and_then(|before| said.get(before));
+    before.is_some_and(|before| {
+        let text = before["t"].as_str().unwrap_or_default();
+        before["k"] == "assistant" && !text.trim().is_empty()
+    })
+}
+
+fn open_choices(said: &[Value]) -> Option<usize> {
+    let at = said.iter().rposition(|turn| turn["k"] == "choices")?;
+    let answers = |turn: &Value| matches!(turn["k"].as_str(), Some("user" | "refs" | "files"));
+    (follows_reply(said, at) && !said[at..].iter().any(answers)).then_some(at)
+}
+
+fn choices(said: &[Value], at: usize, open: bool) -> Value {
+    let picked = said[at..].iter().find(|turn| turn["k"] == "user");
+    let options = list(&said[at], "c").iter();
+    let options =
+        options.map(|text| json!({"text":text,"on":picked.is_some_and(|p| p["t"] == *text)}));
+    json!({"kind":"choices","at":at,"open":open,"options":options.collect::<Vec<_>>()})
 }
 
 fn tool_row(at: usize, run: &[Value]) -> Value {
-    card(at, format!("ツール {} 件", run.len()), run)
+    let ends = |side: usize| {
+        run.iter()
+            .filter_map(move |turn| turn["span"][side].as_i64())
+    };
+    let took = ends(1).max().zip(ends(0).min());
+    let rows: Vec<Value> = run
+        .iter()
+        .map(|turn| {
+            let state = turn["s"].as_str().unwrap_or("done");
+            let detail = match state {
+                "failed" => turn["d"].clone(),
+                "denied" => json!("拒否しました"),
+                _ => Value::Null,
+            };
+            json!({"text":turn["t"],"state":state,"detail":detail})
+        })
+        .collect();
+    json!({
+        "kind":"tools","at":at,"text":format!("ツール {} 件", run.len()),
+        "failed":rows.iter().any(|row| row["state"] != "done"),
+        "time":took.and_then(|(end, start)| chat_elapsed_label(end - start)),"rows":rows
+    })
 }
 
-fn used(turn: &Value) -> Value {
-    match turn["d"].as_str().filter(|_| turn["s"] == "failed") {
-        Some(why) => json!(format!("{}: {why}", turn["t"].as_str().unwrap_or_default())),
-        None => turn["t"].clone(),
-    }
+fn sent_ref(s: &Store, turn: &Value) -> Value {
+    let id = turn["id"].as_str().unwrap_or_default();
+    let name = turn["name"].as_str().unwrap_or_default();
+    let (what, icon, go) = match turn["kind"].as_str() {
+        Some("workspace") => {
+            let space = s.workspace(id).ok().map(|w| super::space_look(&w));
+            let icon = space
+                .as_ref()
+                .map_or(json!("folder"), |look| look["icon"].clone());
+            let mut chip = json!({"name":name,"icon":icon});
+            match space {
+                Some(look) => {
+                    chip["tint"] = look["tint"].clone();
+                    chip["go"] = json!({"go":"list","scope":id});
+                }
+                None => chip["gone"] = json!(gone("ワークスペース", name)),
+            }
+            return chip;
+        }
+        Some("comment") => {
+            let task = s.comment(id).ok().map(|comment| comment.task_id);
+            let go = task.map(|task| json!({"go":"task","id":task,"comment":id}));
+            ("コメント", "message-square", go)
+        }
+        _ => {
+            let go = s.task(id).ok().map(|_| json!({"go":"task","id":id}));
+            ("タスク", "list-todo", go)
+        }
+    };
+    let gone = go.is_none().then(|| gone(what, name));
+    json!({"name":name,"icon":icon,"go":go,"gone":gone})
+}
+
+fn gone(what: &str, name: &str) -> String {
+    format!("{what}「{name}」は削除されています")
+}
+
+fn cli_name(run: &Value) -> &str {
+    let key = run["cli"].as_str().unwrap_or_default();
+    malakt_ai::cli::Cli::from_key(key).map_or(key, |cli| cli.label())
+}
+
+fn agents(ctx: &Ctx<'_>, at: usize, jobs: &[Value]) -> Value {
+    let failed = jobs.iter().filter(|job| job["s"] != "done").count();
+    let rows: Vec<Value> = jobs
+        .iter()
+        .map(|job| {
+            let done = job["s"] == "done";
+            let span = |side: usize| job["span"][side].as_i64();
+            let took = span(1).zip(span(0)).map(|(end, start)| end - start);
+            let task = json!({"kind":"task","id":job["task"],"name":job["t"]});
+            let mut row = sent_ref(ctx.s, &task);
+            row["state"] = json!(if done { "done" } else { "failed" });
+            row["detail"] = if done { Value::Null } else { job["d"].clone() };
+            row["time"] = json!(took.and_then(chat_elapsed_label));
+            row
+        })
+        .collect();
+    json!({
+        "kind":"agents","at":at,"text":format!("エージェント {0} / {0}", rows.len()),
+        "note":if failed > 0 { format!("失敗 {failed}") } else { String::new() },
+        "failed":failed > 0,"rows":rows
+    })
 }
 
 fn beyond_words(ctx: &Ctx<'_>, at: usize, turn: &Value) -> Option<Value> {
-    let list = |key: &str| turn[key].as_array().map(Vec::as_slice).unwrap_or_default();
-    let sent = |key: &str| {
-        let names: String = list(key)
-            .iter()
-            .map(|v| format!("「{}」", v["name"].as_str().unwrap_or_default()))
-            .collect();
-        json!({"kind":"me","at":at,"prose":prose::blocks(ctx, &names),"text":names})
-    };
-    let agent = || {
-        let part = |key: &str| turn["run"][key].as_str().unwrap_or_default();
-        format!("{} の会話: {}", part("cli"), part("id"))
-    };
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
     Some(match turn["k"].as_str() {
         Some("user" | "assistant") => return None,
-        Some("refs") => sent("refs"),
-        Some("files") => sent("f"),
-        Some("choices") => {
-            let options: Vec<&str> = list("c").iter().filter_map(Value::as_str).collect();
-            json!({"kind":"note","text":options.join(" / ")})
+        Some("refs") => {
+            let chips = list(turn, "refs").iter().map(|one| sent_ref(ctx.s, one));
+            json!({"kind":"refs","at":at,"rows":chips.collect::<Vec<_>>()})
         }
-        Some("agent") => card(at, agent(), &[]),
-        Some("talk") => card(at, agent(), &[turn["p"].clone(), turn["r"].clone()]),
-        Some("agents") => {
-            let jobs: Vec<Value> = list("jobs").iter().map(|job| job["t"].clone()).collect();
-            let text = format!("エージェントに並列で頼んだ作業: {} 件", jobs.len());
-            card(at, text, &jobs)
+        Some("files") => {
+            let files = list(turn, "f").iter().enumerate().map(|(n, file)| {
+                let name = text(&file["name"]);
+                json!({"n":n,"icon":file_icon(&name),"name":name,"image":file["image"] == true})
+            });
+            json!({"kind":"files","at":at,"rows":files.collect::<Vec<_>>()})
         }
+        Some("agent") => {
+            json!({"kind":"agent","at":at,"name":cli_name(&turn["run"]),"run":turn["run"]})
+        }
+        Some("talk") => {
+            let (name, reply) = (cli_name(&turn["run"]), text(&turn["r"]));
+            json!({
+                "kind":"talk","at":at,"name":name,"title":format!("{name} の返事"),
+                "run":turn["run"],"asked":turn["p"],"prose":prose::blocks(ctx, &reply),"text":reply
+            })
+        }
+        Some("agents") => agents(ctx, at, list(turn, "jobs")),
         Some("thread") => {
-            let said = if turn["e"].is_string() {
-                &turn["e"]
+            let failed = turn["e"].is_string();
+            let reply = text(if failed { &turn["e"] } else { &turn["reply"] });
+            let blocks = if failed {
+                json!([])
             } else {
-                &turn["reply"]
+                prose::blocks(ctx, &reply)
             };
-            let title = turn["t"].as_str().unwrap_or_default().to_owned();
-            card(at, title, std::slice::from_ref(said))
+            json!({
+                "kind":"thread","at":at,"title":format!("並列: {}", text(&turn["t"])),
+                "failed":failed,"time":turn["ms"].as_i64().and_then(chat_elapsed_label),
+                "chat":turn["chat"],"prose":blocks,"text":reply
+            })
+        }
+        Some("error") => {
+            json!({"kind":"error","at":at,"text":malakt_ai::brief(&text(&turn["t"]))})
         }
         _ => json!({"kind":"note","text":turn["t"]}),
     })

@@ -229,6 +229,12 @@ class Talk(private val m: Mobile, val bot: String) {
         }) { message }
     }
 
+    fun pick(option: String) {
+        if (running || pending != null) return
+        sent = option
+        start { option }
+    }
+
     private fun putBack(texts: List<String>) {
         m.drafts[draft] = (texts + m.drafts[draft]).filter { it.isNotEmpty() }.joinToString("\n")
     }

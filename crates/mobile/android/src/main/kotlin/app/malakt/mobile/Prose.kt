@@ -301,9 +301,9 @@ object Pictures {
 
     fun ready(id: String) = kept[id]
 
-    suspend fun load(m: Mobile, id: String): ImageBitmap? {
+    suspend fun load(m: Mobile, id: String, ask: JSONObject = native("copy_file", "id" to id)): ImageBitmap? {
         kept[id]?.let { return it }
-        val image = m.copied(native("copy_file", "id" to id)) { file, _ -> withContext(Dispatchers.IO) { read(file) } } ?: return null
+        val image = m.copied(ask) { file, _ -> withContext(Dispatchers.IO) { read(file) } } ?: return null
         kept[id] = image
         return image
     }

@@ -222,6 +222,12 @@ struct Later {
         }) { message }
     }
 
+    func pick(_ option: String) {
+        guard !running, pending == nil else { return }
+        sent = option
+        start { option }
+    }
+
     private func putBack(_ texts: [String]) {
         m.drafts[draft] = (texts + [m.drafts[draft]]).filter { !$0.isEmpty }.joined(separator: "\n")
     }

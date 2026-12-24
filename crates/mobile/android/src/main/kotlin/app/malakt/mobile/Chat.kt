@@ -52,6 +52,7 @@ import org.json.JSONObject
 private val ORB get() = u(32)
 private val BAR get() = u(48) + 1.dp
 private val CURVE get() = u(18)
+private val TURNS = setOf("error", "choices", "refs", "files", "agent", "talk", "thread", "agents")
 private const val TEXT_FILE = 128 * 1024
 
 @Composable
@@ -378,6 +379,7 @@ private fun History(m: Mobile, window: Window, talk: Talk, bot: JSONObject, modi
                 "note" -> Noted(row.text("text"))
                 "tools" -> Tools(talk, row)
                 "me" -> Said(m, row, mine, true, talk)
+                in TURNS -> Turned(m, window, talk, bot, row)
                 else -> Said(m, row, theirs, false, talk)
             }
         }
@@ -448,6 +450,7 @@ private fun Said(m: Mobile, row: JSONObject, look: Triple<Color, Color, Color?>,
     val body = row.text("text")
     val react = talk?.takeIf { row.has("at") }?.let { talk -> { emoji: String -> talk.react(row.optInt("at"), emoji) } }
     Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(1))) {
+        if (row.text("from").isNotEmpty()) Muted(row.text("from"), Modifier.align(Alignment.End).padding(horizontal = s(1)))
         BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
             val wide = if (mine) Modifier.widthIn(max = maxWidth * .85f) else Modifier.fillMaxWidth()
             Column(
@@ -476,6 +479,7 @@ private fun Said(m: Mobile, row: JSONObject, look: Triple<Color, Color, Color?>,
                 }
             }
         }
+        if (row.optBoolean("edited")) Muted("（編集済み）", Modifier.align(Alignment.End))
         val chips = row.rows("reactions")
         if (chips.isNotEmpty()) CompositionLocalProvider(LocalInk provides C.foreground, LocalHalo provides null) {
             Wrap(Modifier.fillMaxWidth(), s(1), end = mine) { for (chip in chips) Reacted(chip) { react?.invoke(chip.text("emoji")) } }
@@ -534,7 +538,7 @@ private fun Tools(talk: Talk, row: JSONObject) {
     val at = row.optInt("at")
     val open = at in talk.opened
     val last = at == talk.history.lastOrNull { it.text("kind") == "tools" }?.optInt("at")
-    val rows = row.strings("rows")
+    val rows = row.rows("rows")
     CompositionLocalProvider(LocalInk provides C.foreground, LocalHalo provides null) {
         Column(Modifier.fillMaxWidth().rise(Rise.Low, Round.md).panel(C.background, C.border, Round.md)) {
             Row(
@@ -542,15 +546,13 @@ private fun Tools(talk: Talk, row: JSONObject) {
                 Arrangement.spacedBy(s(2)), Alignment.CenterVertically,
             ) {
                 Icon(if (open) "chevron-down" else "chevron-right", size = s(3), tint = C.mutedText)
-                Icon("wrench", size = s(3), tint = C.mutedText)
+                Icon("wrench", size = s(3), tint = if (row.optBoolean("failed")) C.danger else C.mutedText)
                 Txt(row.text("text"), size = Size.XS, lines = 1)
-                Quiet(rows.lastOrNull().orEmpty(), Modifier.weight(1f), lines = 1)
+                Quiet(rows.lastOrNull()?.text("text").orEmpty().lineSequence().first(), Modifier.weight(1f), lines = 1)
+                if (row.text("time").isNotEmpty()) Txt(row.text("time"), size = Size.XS, color = C.mutedText, mono = true, lines = 1)
             }
             if (open) Stack(Modifier.fillMaxWidth().topLine().padding(horizontal = s(2), vertical = s(1.5f)), s(1)) {
-                for (line in rows) Line(gap = s(2)) {
-                    Icon("check", size = s(3), tint = C.success)
-                    Txt(line, size = Size.XS)
-                }
+                for (line in rows) StepLine(line.text("text"), line.text("state"), line.text("detail"))
                 if (last && talk.output.isNotEmpty()) Output(talk.output)
             }
         }
@@ -568,20 +570,7 @@ private fun Output(text: String) {
 @Composable
 private fun Steps(steps: List<JSONObject>) = CompositionLocalProvider(LocalInk provides C.foreground, LocalHalo provides null) {
     Stack(Modifier.fillMaxWidth().rise(Rise.Low, Round.md).panel(C.background, C.border, Round.md).padding(horizontal = s(2), vertical = s(1.5f)).testTag("pc-steps"), s(1)) {
-        for (step in steps) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(s(2))) {
-            Box(Modifier.height(rem(Size.XS * 1.618f)), Alignment.Center) {
-                when (step.text("s")) {
-                    "running" -> Spinner(s(3))
-                    "done" -> Icon("check", size = s(3), tint = C.success)
-                    "denied" -> Icon("ban", size = s(3), tint = C.mutedText)
-                    else -> Icon("x", size = s(3), tint = C.danger)
-                }
-            }
-            Column(Modifier.weight(1f)) {
-                Txt(step.text("t"), size = Size.XS)
-                if (step.text("d").isNotEmpty()) Txt(step.text("d"), size = Size.XS, color = C.danger)
-            }
-        }
+        for (step in steps) StepLine(step.text("t"), step.text("s"), step.text("d"))
     }
 }
 
