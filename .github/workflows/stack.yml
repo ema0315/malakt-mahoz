@@ -3,12 +3,13 @@ name: スタック
 on:
   push:
     branches: [stack]
-  workflow_run:
-    workflows: [iPhone]
-    types: [completed]
   schedule:
     - cron: '*/30 * * * *'
   workflow_dispatch:
+    inputs:
+      after:
+        description: 終わるのを待つ iPhone の実行
+        type: string
 
 concurrency:
   group: stack
@@ -28,12 +29,21 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-      - if: github.event_name == 'workflow_run'
+      - if: inputs.after
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ github.event.workflow_run.id }}
-          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
-        run: sh scripts/ios-retry.sh
-      - env:
+          RUN_ID: ${{ inputs.after }}
+        run: |
+          for _ in $(seq 24); do
+            [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq .status)" = completed ] && break
+            sleep 5
+          done
+      - id: land
+        env:
           GH_TOKEN: ${{ github.token }}
         run: sh scripts/stack-land.sh
+      - if: inputs.after && steps.land.outputs.phone != 'started'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.after }}
+        run: sh scripts/ios-retry.sh

@@ -45,5 +45,8 @@ version() {
 
 start ci.yml
 if changed crates/mobile crates/core crates/home-icons Cargo.lock .github/workflows/mobile.yml; then start mobile.yml; fi
-if changed crates/mobile crates/core crates/home-icons Cargo.lock .github/workflows/ios.yml; then start ios.yml; fi
+if changed crates/mobile crates/core crates/home-icons Cargo.lock .github/workflows/ios.yml; then
+  start ios.yml
+  echo "phone=started" >> "$GITHUB_OUTPUT"
+fi
 if [ "$(version "$old")" != "$(version "$new")" ]; then start release.yml; fi
