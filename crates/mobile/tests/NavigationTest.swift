@@ -1113,8 +1113,10 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await enter("key", "h4q9xw")
         dismissKeyboard()
         await pause(0.6)
-        await scroll(1)
-        await wait("key out of sight") { field("key") == nil }
+        await wait("key out of sight") {
+            await scroll(1)
+            return field("key") == nil
+        }
         await scroll(0)
         await seek("key-save", 30)
         check(typed("key") == "h4q9xw", "key that is not saved yet")
