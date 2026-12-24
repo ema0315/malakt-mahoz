@@ -664,7 +664,7 @@ op update_ai_bot(
   @doc("毎日この HH:MM の時刻に、bot が今日のタスクを見て、通知で声をかける。09:00 の形で書く。空文字でやめる")
   check_in?: string,
 
-  @doc("会話の画面の背景。層を空白で区切って好きなだけ並べ、書いた順に下から重ねる。同じ種類も何度でも重ねられる。塗りの層は tint（色を敷く）・fade（グラデーション）・lines（斜めの線）・image:画像。動きの層は sparkle（形がきらめく）・float（形がふわふわ漂う）・spin（形が回る）・fall（形が流れ落ちる）。層の後ろに : を付け、色と項目をカンマで区切って並べる。色は #rrggbb か #rgb でいくつでも書け、塗りは上から順につなぎ、lines は最初が線で残りが地、動きは形ごとに順に使う。色を書かないと bot の色になる。項目は 名前=値 で書く。alpha は濃さで 0〜1、1 で色そのまま。tint は alpha。fade は alpha と angle（向きの角度、0 で下から上、90 で左から右、180 で上から下）。lines は alpha・width（線の太さ px）・gap（線の間 px）。image は alpha・veil（上に重ねるテーマの色の濃さ 0〜1、0 で画像そのまま）・fit（cover・contain・fill・none）。動きは alpha・count（数）・size（大きさ px、8-40 のように幅でも書ける）・speed（速さの倍率）・angle（向きの角度、fall と float は進む向き、sparkle と spin は形の傾き）・shape（形）・seed（並びを変える整数）。shape は star・dot・rays、find_icons で見つかるアイコンの名前、SVG の画像ファイルの絶対パス、create_image で作った画像の名前のどれか。画像には PNG・JPEG・SVG・WebP・GIF の画像ファイルの絶対パスか、create_image で作った画像や list_ai_bots の icon と background にある custom- で始まる名前を書く。パスの先頭の ~ はホーム、空白を含むパスは \"\" で囲む。ユーザーが添えた画像はそのファイルのパスを書く。ファイルは元の大きさのままアプリに取り込まれ、background は取り込んだ画像の名前になる。欲しい画像がなければ、SVG を書いて create_image で作る。vivid を足すと、alpha を書いていない層がまとめて濃くなる。text:#rrggbb は背景の上のテーマのグレーの文字とアイコンの色で、層ではない。地を塗った所と色の付いた文字はそのまま。shadow は背景の上の文字とアイコンの下に敷くふちどりで、層ではない。色を 1 つと alpha（濃さ 0〜1、0 でふちどりなし）・width（文字の周りを塗りつぶす幅 px、標準 1.5）・blur（その外でぼかして消える幅 px、標準 1.5）を書け、色を書かないと、text があれば文字の反対の白か黒、なければテーマの地の色になる。数や濃さに上限はない。fade:#ff4fa3,#ffd23f,angle=135 image:custom-0123456789abcdef01234567,veil=0.2 sparkle:#ffffff,#ffd23f,count=300,size=4-18,speed=1.5 fall:#ffb3d9,shape=heart,count=60,angle=160 vivid の形で書く。動きだけを書くと、色を敷かずに動きだけになる。空文字で背景なし")
+  @doc("会話の画面の背景。層を空白で区切って好きなだけ並べ、書いた順に下から重ねる。同じ種類も何度でも重ねられる。塗りの層は tint（色を敷く）・fade（グラデーション）・lines（斜めの線）・image:画像。動きの層は sparkle（形がきらめく）・float（形がふわふわ漂う）・spin（形が回る）・fall（形が流れ落ちる）。層の後ろに : を付け、色と項目をカンマで区切って並べる。色は #rrggbb か #rgb でいくつでも書け、塗りは上から順につなぎ、lines は最初が線で残りが地、動きは形ごとに順に使う。色を書かないと bot の色になる。項目は 名前=値 で書く。alpha は濃さで 0〜1、1 で色そのまま。tint は alpha。fade は alpha と angle（向きの角度、0 で下から上、90 で左から右、180 で上から下）。lines は alpha・width（線の太さ px）・gap（線の間 px）。image は alpha・veil（上に重ねるテーマの色の濃さ 0〜1、0 で画像そのまま）・fit（cover・contain・fill・none）。動きは alpha・count（数）・size（大きさ px、8-40 のように幅でも書ける）・speed（速さの倍率）・angle（向きの角度、fall と float は進む向き、sparkle と spin は形の傾き）・shape（形）・seed（並びを変える整数）。shape は star・dot・rays、find_icons で見つかるアイコンの名前、SVG の画像ファイルの絶対パス、create_image で作った画像の名前のどれか。画像には PNG・JPEG・SVG・WebP・GIF の画像ファイルの絶対パスか、create_image で作った画像や list_ai_bots の icon と background にある custom- で始まる名前を書く。パスの先頭の ~ はホーム、空白を含むパスは \"\" で囲む。ユーザーが添えた画像はそのファイルのパスを書く。ファイルは元の大きさのままアプリに取り込まれ、background は取り込んだ画像の名前になる。欲しい画像がなければ、SVG を書いて create_image で作る。vivid を足すと、alpha を書いていない層がまとめて濃くなる。text:#rrggbb は背景の上のテーマのグレーの文字とアイコンの色で、層ではない。地を塗った所と色の付いた文字はそのまま。shadow は背景の上の文字とアイコンの下に敷くふちどりで、層ではない。色を 1 つと alpha（濃さ 0〜1、0 でふちどりなし）・width（文字の周りを塗りつぶす幅 px、標準 1.5）・blur（その外でぼかして消える幅 px、標準 1.5）を書け、色を書かないと、text があれば文字の反対の白か黒、なければテーマの地の色になる。数や濃さに上限はない。fade:#ff4fa3,#ffd23f,angle=135 image:custom-0123456789abcdef01234567,veil=0.2 sparkle:#ffffff,#ffd23f,count=300,size=4-18,speed=1.5 fall:#ffb3d9,shape=heart,count=60,angle=160 vivid の形で書く。動きだけを書くと、色を敷かずに動きだけになる。空文字で背景なし list_plugins の styles にある plugin:ID/素材ID も使える。")
   background?: string,
 
   @doc("会話の吹き出しの色。bot は bot の台詞、me はユーザーの発言の吹き出し。bot:項目 me:項目 を空白で区切って書く。項目はカンマで区切り、fill（塗り）・text（文字）・border（枠）は #rrggbb か #rgb、alpha は塗りの濃さで 0〜1。色だけを並べると fill・text・border の順になる。fill だけを書くと、文字は塗りの上で読める色になる。bot.light・bot.dark・me.light・me.dark はライトとダークのときだけ、bot と me の上に重ねる。背景を変えたら、背景の上で文字が読める組み合わせを選んで一緒に変える。bot:fill=#ffe4f0,text=#8a1f5c,border=#ff8fc8 me:fill=#d6409f,text=#ffffff bot.dark:fill=#4a1d33,text=#ffd6e8 の形で書く。空文字で標準の色")
@@ -708,6 +708,17 @@ op pomodoro(
 
   @doc("表示テーマ。輪・ジャケット・アナログ時計・ドット・セグメント・フリップ・ローマ数字・漢数字・ミニマル・トマト。set_settings で渡す")
   face?: "ring" | "jacket" | "analog" | "dots" | "segments" | "flip" | "roman" | "kanji" | "minimal" | "tomato",
+  @doc("plain / progress / jacket / image:custom-… (create_image) / plugin:ID/素材ID (list_plugins の styles)。空文字で標準。")
+  background?: string,
+  @doc("#RRGGBB。空文字で標準。")
+  accent?: string,
+  font?: "" | "mono" | "sans" | "serif" | "bold" | "light",
+  @doc("背景の追加スタイル。background-color, --gradient-end, color, accent-color は #RRGGBB、font-family は font と同じ。; で区切り、空文字で解除。")
+  css?: string,
+  @doc("終了音。list_plugins の sounds にある plugin:ID/素材ID。空文字で無音。")
+  sound?: string,
+  @doc("休憩終了音。指定は sound と同じ。")
+  break_sound?: string,
 ): void;
 
 @doc("タイマーの今の状態を返す。mode は、決めた時間から 0 まで数える countdown か、0 から数える stopwatch。run は ready / running / paused / done で、done はカウントダウンが 0 になって止まった状態。カウントダウンの長さ length_seconds、画面に出している時間 shown_seconds とその文字 shown_text、表示テーマ face。shown_seconds は、カウントダウンでは残り、ストップウォッチでは進んだ時間。")
@@ -726,6 +737,15 @@ op timer(
 
   @doc("表示テーマ。輪・ジャケット・アナログ時計・ドット・セグメント・フリップ・ローマ数字・漢数字・ミニマル・砂時計。face だけを渡して set にすると、時間はそのまま")
   face?: "ring" | "jacket" | "analog" | "dots" | "segments" | "flip" | "roman" | "kanji" | "minimal" | "hourglass",
+  @doc("plain / progress / jacket / image:custom-… (create_image) / plugin:ID/素材ID (list_plugins の styles)。空文字で標準。")
+  background?: string,
+  @doc("#RRGGBB。空文字で標準。")
+  accent?: string,
+  font?: "" | "mono" | "sans" | "serif" | "bold" | "light",
+  @doc("背景の追加スタイル。background-color, --gradient-end, color, accent-color は #RRGGBB、font-family は font と同じ。; で区切り、空文字で解除。")
+  css?: string,
+  @doc("終了音。list_plugins の sounds にある plugin:ID/素材ID。空文字で無音。")
+  sound?: string,
 ): void;
 
 @doc("ポモドーロで測った作業の記録を新しい順に返す。task_id でそのタスクだけ、YYYY-MM-DD の since でその日以降だけ。合計の秒数も返す。")

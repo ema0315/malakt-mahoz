@@ -19,6 +19,7 @@ pub mod cache;
 pub mod caldav;
 pub mod calendar;
 pub mod catch;
+pub mod clock_style;
 pub mod commentlink;
 pub mod defaults;
 pub mod diff;

@@ -3,7 +3,7 @@ use common::*;
 
 use std::sync::{Arc, Mutex};
 
-use gpui_kit::test::{TestQueryExt, TestWindowExt};
+use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{px, AnyWindowHandle, AppContext, Entity, Modifiers, MouseButton, TestAppContext};
 use malakt_core::pomodoro::{Media, Op, Phase, Run, Settings};
 use malakt_core::{Store, TaskDraft};
@@ -672,4 +672,83 @@ fn an_error_closes_with_its_button(cx: &mut TestAppContext) {
     click(cx, window, "pomodoro-error-close");
     assert!(!found(cx, window, "pomodoro-error"));
     cx.update(|cx| assert!(pomodoro::shared(cx).read(cx).error.is_none()));
+}
+
+#[gpui_kit::test]
+fn style_layers_follow_the_tool_while_the_window_is_open(cx: &mut TestAppContext) {
+    use malakt_core::face::{Face, Owner};
+    use malakt_mahoz::theme::{self, Choice};
+    start(cx);
+    cx.update(|cx| theme::set_floating(true, cx).unwrap());
+    open(cx);
+    let window = cx.update(|cx| pomodoro::open(cx).unwrap());
+    cx.run_until_parked();
+    click(cx, window, "pomodoro-face-menu");
+    ui(cx, window, |window, _| {
+        for label in ["背景", "配色", "フォント", "休憩終了音"] {
+            assert!(window.try_find_by_label(label).is_some());
+        }
+    });
+    press(cx, window, "escape");
+    cx.update(|cx| {
+        let style = db::shared(cx)
+            .read(cx)
+            .store
+            .clock_style(Owner::Pomodoro)
+            .unwrap();
+        assert_eq!(style, Default::default());
+    });
+    click(cx, window, "pomodoro-face-menu");
+    ui(cx, window, |window, cx| {
+        let at = window.find_by_label("背景").bounds().center();
+        window.pointer_move(at, None, cx);
+    });
+    pick(cx, window, "朝もや");
+    cx.update(|cx| {
+        assert_eq!(
+            pomodoro::shared(cx).read(cx).style.background,
+            "plugin:studio/mist"
+        );
+        db::shared(cx).update(cx, |db, cx| {
+            let args = serde_json::json!({
+                "action": "set_settings",
+                "background": "plugin:studio/iris",
+                "accent": "#c154ac",
+                "font": "serif",
+                "sound": "plugin:studio/wood"
+            });
+            malakt_ai::tools::execute(&mut db.store, None, "pomodoro", &args).unwrap();
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    for face in [Face::Ring, Face::Minimal, Face::Analog] {
+        cx.update(|cx| pomodoro::shared(cx).update(cx, |s, cx| s.set_face(face, cx)));
+        cx.run_until_parked();
+        ui(cx, window, |window, _| {
+            assert_eq!(window.find("pomodoro-time").label(), Some("25:00"));
+            assert!(window.try_find("clock-style-background").is_some());
+        });
+        for choice in [Choice::Light, Choice::Dark] {
+            ui(cx, window, |window, cx| {
+                theme::set(choice, window, cx).unwrap()
+            });
+            round_corners_show_what_is_around(cx, window, &format!("{face:?} {choice:?}"));
+        }
+        cx.update(|cx| {
+            let expected = pomodoro::shared(cx).read(cx).style.clone();
+            assert_eq!(expected.background, "plugin:studio/iris");
+            assert_eq!(expected.font, "serif");
+            assert_eq!(expected.accent, "#c154ac");
+            assert_eq!(expected.sound, "plugin:studio/wood");
+            assert_eq!(
+                expected,
+                db::shared(cx)
+                    .read(cx)
+                    .store
+                    .clock_style(Owner::Pomodoro)
+                    .unwrap()
+            );
+        });
+    }
 }
