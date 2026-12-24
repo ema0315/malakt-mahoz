@@ -1,13 +1,5 @@
 name: Mobile
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, closed]
-    paths:
-      - crates/mobile/**
-      - crates/core/**
-      - crates/home-icons/**
-      - Cargo.lock
-      - .github/workflows/mobile.yml
   push:
     branches: [main]
     paths:
@@ -22,12 +14,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: mobile-${{ github.event.number || github.ref }}
+  group: mobile-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   android-device:
-    if: github.event.action != 'closed'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -57,7 +48,6 @@ jobs:
         if: failure()
         run: echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
   android:
-    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
