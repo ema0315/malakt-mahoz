@@ -1,7 +1,7 @@
 use super::{Result, Values};
 use anyhow::{bail, ensure, Context};
 use malakt_ai::provider::{self, Access, Effort, Endpoint, Provider, Wire};
-use malakt_ai::reply;
+use malakt_ai::{local, reach, reply};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -101,12 +101,20 @@ fn options(provider: Option<Provider>, list: List) -> Vec<Value> {
     rows
 }
 
+const DETAIL: Duration = Duration::from_secs(5);
+
 type Refusal = fn(u16, &str) -> String;
 
-fn get(url: &str, headers: &[(&'static str, String)], refusal: Refusal) -> Result<String, String> {
-    let mut request = ureq::get(url)
+fn get(
+    url: &str,
+    headers: &[(&'static str, String)],
+    open: bool,
+    refusal: Refusal,
+) -> Result<String, String> {
+    let mut request = crate::web()
+        .get(url)
         .config()
-        .https_only(true)
+        .https_only(!open)
         .http_status_as_error(false)
         .max_redirects(0)
         .timeout_global(Some(Duration::from_secs(18)))
@@ -114,9 +122,12 @@ fn get(url: &str, headers: &[(&'static str, String)], refusal: Refusal) -> Resul
     for (name, value) in headers {
         request = request.header(*name, value.as_str());
     }
-    let mut response = request
-        .call()
-        .map_err(|_| "モデル一覧を取得できません。ネットワークを確かめてください。".to_owned())?;
+    let mut response = request.call().map_err(|e| {
+        format!(
+            "スマホからサーバーに接続できませんでした。{}。",
+            reach::why(&e)
+        )
+    })?;
     if !response.status().is_success() {
         let status = response.status().as_u16();
         let body = response.body_mut().read_to_string().unwrap_or_default();
@@ -131,32 +142,77 @@ fn get(url: &str, headers: &[(&'static str, String)], refusal: Refusal) -> Resul
         .map_err(|_| "モデル一覧を読み取れません".to_owned())
 }
 
-fn fetch(url: &str, headers: &[(&'static str, String)]) -> Result<Value> {
-    let data = get(url, headers, reply::describe).map_err(anyhow::Error::msg)?;
+fn fetch(url: &str, headers: &[(&'static str, String)], open: bool) -> Result<Value> {
+    let data = get(url, headers, open, reply::describe).map_err(anyhow::Error::msg)?;
     serde_json::from_str(&data).context("モデル一覧を読み取れません")
 }
 
 fn opencode(p: Provider) -> Result<Vec<provider::CatalogModel>> {
     let url = p.catalog_url().context("サービスを選んでください")?;
-    provider::parse_catalog(&fetch(url, &[])?).map_err(anyhow::Error::msg)
+    provider::parse_catalog(&fetch(url, &[], false)?).map_err(anyhow::Error::msg)
+}
+
+pub(super) fn plain(id: &str) -> bool {
+    id == "local"
 }
 
 fn base(id: &str, raw: &str) -> Result<String> {
-    let url = url::Url::parse(raw.trim()).context("サーバーの HTTPS URL を入力してください")?;
+    let url = url::Url::parse(raw.trim()).context("サーバーの URL を確かめてください")?;
     ensure!(
-        url.scheme() == "https"
+        (url.scheme() == "https" || plain(id) && url.scheme() == "http")
             && url.host_str().is_some()
             && url.username().is_empty()
             && url.password().is_none()
             && url.fragment().is_none()
             && url.query().is_none(),
-        "認証情報を含まない HTTPS URL を入力してください"
+        "サーバーの URL を確かめてください"
     );
     let mut base = provider::normalize_base(raw);
     if id == "local" && url.path().trim_matches('/').is_empty() {
         base.push_str("/v1");
     }
     Ok(base)
+}
+
+fn efforts(url: &str, key: &str) -> BTreeMap<String, Vec<String>> {
+    let agent = crate::web();
+    let probe = |url: &str, headers: &[(&str, String)]| {
+        let mut request = agent
+            .get(url)
+            .config()
+            .http_status_as_error(false)
+            .max_redirects(0)
+            .timeout_global(Some(DETAIL))
+            .build();
+        for (name, value) in headers {
+            request = request.header(*name, value.as_str());
+        }
+        let mut answer = request.call().map_err(|e| reach::unreached(url, &e))?;
+        let text = answer
+            .body_mut()
+            .read_to_string()
+            .map_err(reply::unreadable)?;
+        Ok((answer.status().as_u16(), text))
+    };
+    let post = |url: &str, headers: &[(&'static str, String)], body: &Value| {
+        let mut request = agent
+            .post(url)
+            .config()
+            .max_redirects(0)
+            .timeout_global(Some(DETAIL))
+            .build();
+        for (name, value) in headers {
+            request = request.header(*name, value.as_str());
+        }
+        let mut answer = request
+            .send_json(body)
+            .map_err(|e| reach::unreached(url, &e))?;
+        answer.body_mut().read_json().map_err(reply::unreadable)
+    };
+    let models = local::identify(&probe, url, key)
+        .and_then(|server| local::catalog(&probe, &post, &server, key));
+    let models = models.unwrap_or_default().into_iter();
+    models.map(|model| (model.id, model.efforts)).collect()
 }
 
 fn list(v: &Values, get_plan: &crate::account::GetFn) -> Result<Value> {
@@ -182,7 +238,7 @@ fn list(v: &Values, get_plan: &crate::account::GetFn) -> Result<Value> {
             .collect(),
         Some(Provider::Compat(c)) if !c.is_agent() => {
             let (target, headers) = c.models_request(key);
-            c.parse_models(&fetch(&target, &headers)?)
+            c.parse_models(&fetch(&target, &headers, false)?)
                 .map_err(anyhow::Error::msg)?
         }
         Some(Provider::Claude | Provider::OpenAi | Provider::Local) | None
@@ -207,7 +263,7 @@ fn list(v: &Values, get_plan: &crate::account::GetFn) -> Result<Value> {
                     _ => ("authorization", format!("Bearer {key}")),
                 });
             }
-            let data = fetch(&target, &headers)?;
+            let data = fetch(&target, &headers, plain(id))?;
             if id == "custom-gemini" {
                 provider::parse_gemini_models(&data)
             } else {
@@ -218,7 +274,14 @@ fn list(v: &Values, get_plan: &crate::account::GetFn) -> Result<Value> {
         _ => bail!("ACP の接続を確認してください"),
     };
     ensure!(!rows.is_empty(), "接続先に表示できるモデルがありません");
-    let choices = options(p, rows);
+    let mut choices = options(p, rows);
+    if p == Some(Provider::Local) {
+        let efforts = efforts(url, key);
+        for row in &mut choices {
+            let known = row["id"].as_str().and_then(|id| efforts.get(id));
+            row["efforts"] = json!(known.cloned().unwrap_or_default());
+        }
+    }
     ensure!(
         choices.iter().any(|v| v["listed"] == true),
         "接続先に表示できるモデルがありません"
@@ -231,7 +294,9 @@ pub(in crate::native) fn models(v: &Values) -> Result<Value> {
     if let Some(models) = crate::stage::models(v) {
         return models;
     }
-    list(v, &|url, headers| get(url, headers, reply::describe_plan))
+    list(v, &|url, headers| {
+        get(url, headers, false, reply::describe_plan)
+    })
 }
 
 pub(super) fn destination(v: &Values, payload: &Value) -> Result<Option<Endpoint>> {
@@ -436,6 +501,73 @@ mod tests {
         assert_eq!(
             base("local", &format!("{host}/k3vn8rtc")).unwrap(),
             format!("{host}/k3vn8rtc")
+        );
+        let near = "http://127.0.0.1:18443";
+        assert_eq!(base("local", near).unwrap(), format!("{near}/v1"));
+        assert!(base("custom", near).is_err());
+    }
+
+    #[test]
+    fn a_local_server_lists_its_models_and_depths_over_http_and_a_closed_one_says_why() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let place = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let stream = stream.unwrap();
+                let mut lines = BufReader::new(&stream);
+                let (mut first, mut line, mut size) = (String::new(), String::new(), 0);
+                lines.read_line(&mut first).unwrap();
+                while lines.read_line(&mut line).unwrap() > 2 {
+                    let head = line.to_ascii_lowercase();
+                    if let Some(length) = head.strip_prefix("content-length:") {
+                        size = length.trim().parse().unwrap();
+                    }
+                    line.clear();
+                }
+                let mut asked = vec![0; size];
+                lines.read_exact(&mut asked).unwrap();
+                let thinks = String::from_utf8(asked).unwrap().contains("q7xk2mvp");
+                let body = match first.split(' ').nth(1).unwrap() {
+                    "/v1/models" => json!({"data": [{"id": "q7xk2mvp"}, {"id": "y9fz3wqd"}]}),
+                    "/api/version" => json!({"version": "0.13.0"}),
+                    "/api/tags" => json!({"models": [{"name": "q7xk2mvp"}, {"name": "y9fz3wqd"}]}),
+                    "/api/show" if thinks => json!({"capabilities": ["completion", "thinking"],
+                        "thinking": {"values": ["low", "high"]}}),
+                    "/api/show" => json!({"capabilities": ["completion"]}),
+                    _ => json!({}),
+                };
+                let body = body.to_string();
+                let size = body.len();
+                write!(
+                    &stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n{body}"
+                )
+                .unwrap();
+            }
+        });
+        let ask = |place: &str| {
+            let v = Values::from([
+                ("provider".into(), "local".into()),
+                ("endpoint".into(), place.into()),
+            ]);
+            list(&v, &|_, _| unreachable!())
+        };
+        for place in [place.clone(), format!("{place}/v1")] {
+            let said = ask(&place).unwrap();
+            let row = |id: &str| {
+                let rows = said["models"].as_array().unwrap();
+                rows.iter().find(|row| row["id"] == id).unwrap().clone()
+            };
+            assert_eq!(row("q7xk2mvp")["efforts"], json!(["low", "high"]));
+            assert_eq!(row("y9fz3wqd")["efforts"], json!([]));
+        }
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let place = format!("http://{}", closed.local_addr().unwrap());
+        drop(closed);
+        assert_eq!(
+            ask(&place).unwrap_err().to_string(),
+            "スマホからサーバーに接続できませんでした。送り先が接続を受け付けませんでした。"
         );
     }
 }

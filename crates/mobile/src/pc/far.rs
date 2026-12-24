@@ -879,7 +879,11 @@ fn mind(path: &Path, far: Far, mut ask: Value) -> Result<Value> {
     ensure!(!chooses || far.edit, VIEW_ONLY);
     let _moving = chooses.then(|| live.moves(Move::Write));
     ask["do"] = json!("mind");
-    live.long(ask, LONG)
+    let mut said = live.long(ask, LONG)?;
+    if let Some(why) = said["fault"].as_str().filter(|why| !why.is_empty()) {
+        said["fault"] = json!(format!("PC「{}」: {why}", far.pc.name));
+    }
+    Ok(said)
 }
 
 fn tell(far: &Far, ask: Value) -> Result<Value> {

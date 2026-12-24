@@ -338,7 +338,7 @@ fn endpoint(store: &Store, provider: Provider, model: &str) -> Result<provider::
         .map_err(|e| e.to_string())?
         .ok_or("ローカル AI の URL を設定に入れてください")?;
     let server = local::identify(&|url, headers| http::probe(url, headers), &url, &key)
-        .ok_or_else(|| format!("ローカル AI（{url}）につながりません"))?;
+        .map_err(|why| malakt_ai::brief(&why).to_owned())?;
     Ok(local::endpoint(&server, &key))
 }
 

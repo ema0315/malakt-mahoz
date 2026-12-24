@@ -28,6 +28,11 @@ impl Cli for Web<'_> {
         let url = format!("{BASE}{method}");
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .max_redirects(0)
+            .tls_config(
+                ureq::tls::TlsConfig::builder()
+                    .root_certs(malakt_caldav::server_roots())
+                    .build(),
+            )
             .timeout_global(Some(Duration::from_secs(30)))
             .build()
             .into();

@@ -66,7 +66,8 @@ pub(in crate::native) fn jobs(s: &Store) -> malakt_core::Result<Value> {
 }
 
 fn github(path: &str, token: Option<&str>) -> Result<Value> {
-    let mut request = ureq::get(format!("https://api.github.com/{path}"))
+    let mut request = crate::web()
+        .get(format!("https://api.github.com/{path}"))
         .config()
         .max_redirects(0)
         .timeout_global(Some(Duration::from_secs(20)))
@@ -280,7 +281,7 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
     if command != "routine" && !uses_agent(&v)? {
         v.remove("pcSecret");
     }
-    let agent = ureq::Agent::new_with_defaults();
+    let agent = crate::web();
     match command {
         "settings" => Ok(jobs(s)?),
         "tick" => {

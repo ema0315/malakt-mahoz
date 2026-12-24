@@ -572,9 +572,10 @@ impl Render for AiPicker {
         let theme = cx.theme().clone();
         let rows = std::rc::Rc::new(self.rows(cx));
         let session = self.session.read(cx);
-        let asks_agent = self.open == Some(Kind::Model) && session.provider.is_agent();
-        let busy = session.models_busy();
-        let fault = session.models_fault().filter(|_| asks_agent && !busy);
+        let asks = self.open == Some(Kind::Model)
+            && (session.provider.is_agent() || session.provider == Provider::Local);
+        let busy = session.models_loading();
+        let fault = session.models_fault().filter(|_| asks && !busy);
         let foot = (rows.last() == Some(&Entry::Add)).then(|| {
             let ix = rows.len() - 1;
             self.row(ix, &rows[ix], cx)
@@ -636,7 +637,7 @@ impl Render for AiPicker {
                             )
                             .flex_1(),
                     )
-                    .when(asks_agent, |d| {
+                    .when(asks, |d| {
                         let session = self.session.clone();
                         d.child(refresh("ai-pick-refresh", busy, move |cx| {
                             session.update(cx, |s, cx| s.fetch_models(cx))

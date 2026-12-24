@@ -1816,7 +1816,8 @@ impl AiSettings {
         }
         let measured = items.iter().position(|(at, _)| at.is_some());
         let count = items.len();
-        let (busy, fault) = (session.models_busy(), session.models_fault());
+        let busy = session.models_busy();
+        let fault = session.models_fault().filter(|_| provider.is_agent());
         let list = uniform_list(
             "ai-model-rows",
             count,

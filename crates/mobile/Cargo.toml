@@ -13,7 +13,7 @@ stage = ["dep:polling"]
 
 [dependencies]
 malakt-caldav.workspace = true
-malakt-ai = { path = "../ai", default-features = false }
+malakt-ai = { path = "../ai", default-features = false, features = ["reach"] }
 url = "2"
 wasmi = {version = "0.46",default-features = false,features = ["std"]}
 wasmi_wasi = "0.46"

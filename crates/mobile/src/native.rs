@@ -395,14 +395,12 @@ impl Action {
                 approve,
                 values,
             } => return chat::proposal::settle(s, &id, &bot, &expected, approve, &values),
-            Self::Ask { original, values } => {
-                return chat::ask(s, original, values, &ureq::Agent::new_with_defaults())
-            }
+            Self::Ask { original, values } => return chat::ask(s, original, values, &crate::web()),
             Self::Answer {
                 comment,
                 bot,
                 values,
-            } => return chat::answer(s, &comment, &bot, values, &ureq::Agent::new_with_defaults()),
+            } => return chat::answer(s, &comment, &bot, values, &crate::web()),
             Self::Stop { id } => {
                 chat::stop(&id)?;
                 json!({})

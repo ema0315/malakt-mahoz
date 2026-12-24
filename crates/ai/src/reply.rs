@@ -57,13 +57,6 @@ fn broke_off(event: &Value, detail: Option<String>) -> String {
     crate::fault(headline(None, &raw), detail.unwrap_or(raw))
 }
 
-pub fn no_connection(url: &str, e: impl std::fmt::Display) -> String {
-    crate::fault(
-        "サーバーに接続できませんでした。ネットワークとサーバーの URL を確かめてください。",
-        format!("{url}: {e}"),
-    )
-}
-
 pub fn unreadable(e: impl std::fmt::Display) -> String {
     crate::fault("返事を読めませんでした。もう一度送ってください。", e)
 }

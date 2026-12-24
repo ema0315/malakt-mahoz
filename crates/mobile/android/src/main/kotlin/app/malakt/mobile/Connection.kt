@@ -49,8 +49,8 @@ data class Connection(
         }
         if (agent) return
         val uri = runCatching { URI(endpoint) }.getOrNull()
-        require(uri != null && uri.scheme == "https" && !uri.host.isNullOrEmpty() && uri.userInfo == null && uri.query == null && uri.fragment == null) {
-            "HTTPS の URL を入力してください"
+        require(uri != null && (uri.scheme == "https" || provider == "local" && uri.scheme == "http") && !uri.host.isNullOrEmpty() && uri.userInfo == null && uri.query == null && uri.fragment == null) {
+            "サーバーの URL を確かめてください"
         }
     }
 

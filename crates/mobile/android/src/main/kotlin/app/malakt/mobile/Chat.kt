@@ -721,7 +721,15 @@ fun ModelPick(m: Mobile, config: Connection, on: String, pick: (String) -> Unit)
                 PickRow("model:$id", row.text("name"), id == on, if (row.text("name") == id) "" else id) { pick(id) }
             }
         }
-        if (rows.isEmpty()) Quiet(if (word.isEmpty()) "モデルはありません" else "見つかりません", Modifier.padding(s(2)), Size.SM)
+        val list = m.listed(config)
+        val empty = when {
+            rows.isNotEmpty() -> ""
+            word.isNotEmpty() -> "見つかりません"
+            list?.busy == true -> "読み込み中"
+            list?.fault.isNullOrEmpty() -> "モデルはありません"
+            else -> ""
+        }
+        if (empty.isNotEmpty()) Quiet(empty, Modifier.padding(s(2)), Size.SM)
     }
 }
 

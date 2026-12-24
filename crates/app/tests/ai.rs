@@ -8805,6 +8805,29 @@ fn tools_are_dropped_when_the_server_refuses_them(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_model_list_says_why_a_local_server_is_out_of_reach(cx: &mut TestAppContext) {
+    let world = start(cx);
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    choose_local(cx, window, &pane);
+    click(cx, window, "ai-sub-close");
+    click(cx, window, "ai-pick-model");
+    wait(cx, "理由が出る", |s| s.models_fault().is_some());
+    assert!(visible(cx, window, "ai-pick-fault"));
+    world.serve(
+        "http://127.0.0.1:8000/v1/models",
+        200,
+        json!({"data": [{"id": "h4wq8n1z"}]}),
+    );
+    click(cx, window, "ai-pick-refresh");
+    wait(cx, "モデルが出る", |s| s.local_server.is_some());
+    ui(cx, window, |window, _| {
+        assert!(window.try_find("ai-pick-fault").is_none())
+    });
+    assert_eq!(read(cx, |s| s.model().to_owned()), "h4wq8n1z");
+}
+
+#[gpui_kit::test]
 fn a_local_server_can_be_given_by_url_with_a_key(cx: &mut TestAppContext) {
     let world = start(cx);
     let (window, view) = open(cx, wide());

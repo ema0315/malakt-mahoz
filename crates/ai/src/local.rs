@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::provider::{CatalogModel, Effort, Endpoint};
-use crate::wire::{error_message, Wire};
+use crate::provider::{CatalogModel, Effort, Endpoint, Wire};
+use crate::reply::error_message;
 
 pub type Probe<'a> = &'a (dyn Fn(&str, &[(&str, String)]) -> Result<(u16, String), String> + Sync);
 pub type Post<'a> =
@@ -94,30 +94,43 @@ fn json_of(text: &str) -> Option<Value> {
     serde_json::from_str(text).ok()
 }
 
-pub fn identify(probe: Probe, base: &str, key: &str) -> Option<Server> {
+pub fn identify(probe: Probe, base: &str, key: &str) -> Result<Server, String> {
     let base = normalize(base);
     let headers = auth(key);
+    let [version, now, older, open] = std::thread::scope(|scope| {
+        [
+            "/api/version",
+            "/api/v1/models",
+            "/api/v0/models",
+            "/v1/models",
+        ]
+        .map(|path| {
+            let (url, headers) = (format!("{base}{path}"), &headers);
+            scope.spawn(move || probe(&url, headers))
+        })
+        .map(|asked| {
+            asked
+                .join()
+                .unwrap_or_else(|_| Err("AI のサーバーに問い合わせできませんでした。".into()))
+        })
+    });
     let server = |kind| {
-        Some(Server {
+        Ok(Server {
             kind,
             base: base.clone(),
         })
     };
-    let (status, text) = probe(&format!("{base}/api/version"), &headers).ok()?;
-    if status == 200 && json_of(&text).is_some_and(|v| v["version"].is_string()) {
+    let said = |answer: Result<(u16, String), String>| match answer {
+        Ok((200, text)) => json_of(&text).unwrap_or_default(),
+        _ => Value::Null,
+    };
+    if said(version)["version"].is_string() {
         return server(Kind::Ollama);
     }
-    if let Ok((200, text)) = probe(&format!("{base}/api/v1/models"), &headers) {
-        if json_of(&text).is_some_and(|v| v["models"].is_array()) {
-            return server(Kind::LmStudio);
-        }
+    if said(now)["models"].is_array() || said(older)["data"].is_array() {
+        return server(Kind::LmStudio);
     }
-    if let Ok((200, text)) = probe(&format!("{base}/api/v0/models"), &headers) {
-        if json_of(&text).is_some_and(|v| v["data"].is_array()) {
-            return server(Kind::LmStudio);
-        }
-    }
-    let (status, text) = probe(&format!("{base}/v1/models"), &headers).ok()?;
+    let (status, text) = open?;
     let by_port = || {
         let port = base.rsplit(':').next().and_then(|p| p.parse::<u16>().ok());
         CANDIDATES.iter().find(|(p, _)| Some(*p) == port).map_or(
@@ -131,7 +144,15 @@ pub fn identify(probe: Probe, base: &str, key: &str) -> Option<Server> {
     if matches!(status, 401 | 403) {
         return server(by_port());
     }
-    let value = json_of(&text).filter(|v| status == 200 && v["data"].is_array())?;
+    let value = json_of(&text)
+        .filter(|v| status == 200 && v["data"].is_array())
+        .ok_or_else(|| {
+            let detail: String = text.chars().take(300).collect();
+            crate::fault(
+                &format!("{base}/v1/models がモデルの一覧を返しませんでした（{status}）。"),
+                detail,
+            )
+        })?;
     let owner = value["data"][0]["owned_by"].as_str().unwrap_or_default();
     server(match owner {
         "llamacpp" => Kind::LlamaCpp,
@@ -150,7 +171,7 @@ pub fn detect(probe: Probe, key: &str) -> Vec<Server> {
             .collect();
         handles
             .into_iter()
-            .map(|h| h.join().ok().flatten())
+            .map(|h| h.join().ok().and_then(Result::ok))
             .collect()
     });
     found.into_iter().flatten().collect()
@@ -482,7 +503,40 @@ mod tests {
                 (Kind::Jan, "127.0.0.1:1337".into()),
             ]
         );
-        assert_eq!(identify(&probe, "http://127.0.0.1:9", ""), None);
+        assert!(identify(&probe, "http://127.0.0.1:9", "").is_err());
+    }
+
+    #[test]
+    fn the_models_are_read_from_v1_even_when_the_other_questions_fail() {
+        let probe = fake(&[(
+            "https://h4wq8n1z.example:18443/v1/models",
+            200,
+            json!({"data": [{"id": "q7xk2mvp", "owned_by": "llamacpp"}]}),
+        )]);
+        for url in [
+            "https://h4wq8n1z.example:18443",
+            "https://h4wq8n1z.example:18443/v1",
+        ] {
+            let server = identify(&probe, url, "").unwrap();
+            assert_eq!(server.kind, Kind::LlamaCpp);
+            let models = catalog(&probe, &no_post, &server, "").unwrap();
+            assert_eq!(models[0].id, "q7xk2mvp");
+        }
+    }
+
+    #[test]
+    fn a_server_that_cannot_be_used_says_why() {
+        let refused = |_: &str, _: &[(&str, String)]| -> Answer { Err("k3vn8rtc".into()) };
+        assert_eq!(
+            identify(&refused, "https://h4wq8n1z.example", ""),
+            Err("k3vn8rtc".into())
+        );
+        let page = |_: &str, _: &[(&str, String)]| -> Answer { Ok((404, "y9fz3wqd".into())) };
+        let why = identify(&page, "https://h4wq8n1z.example", "").unwrap_err();
+        assert_eq!(
+            crate::brief(&why),
+            "https://h4wq8n1z.example/v1/models がモデルの一覧を返しませんでした（404）。"
+        );
     }
 
     #[test]
@@ -710,7 +764,7 @@ mod tests {
             ("http://127.0.0.1:4000/api/version", 404, json!({})),
             ("http://127.0.0.1:4000/v1/models", 200, models),
         ]);
-        let kind = |base: &str| identify(&probe, base, "").map(|s| s.kind);
+        let kind = |base: &str| identify(&probe, base, "").ok().map(|s| s.kind);
         assert_eq!(kind("http://127.0.0.1:8080"), Some(Kind::LocalAi));
         assert_eq!(kind("http://127.0.0.1:5001"), Some(Kind::KoboldCpp));
         assert_eq!(kind("http://127.0.0.1:4000"), Some(Kind::Other));
