@@ -320,7 +320,9 @@ impl Store {
             created_at: now_ms(),
             name: crate::text::normalize_line(name),
         };
-        let tx = self.conn.transaction()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         tx.execute(
             "INSERT INTO caldav_accounts (id, url, username, addresses, created_at, name) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -344,7 +346,9 @@ impl Store {
         addresses: &[String],
         found: &[Found],
     ) -> Result<()> {
-        let tx = self.conn.transaction()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         tx.execute(
             "UPDATE caldav_accounts SET addresses = ?2 WHERE id = ?1",
             params![
@@ -507,7 +511,9 @@ impl Store {
                 )));
             }
         }
-        let tx = self.conn.transaction()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         if let Some(w) = workspace_id {
             tx.execute(
                 "DELETE FROM caldav_items WHERE calendar_id = ?1 AND task_id IN \
@@ -1190,7 +1196,9 @@ impl Store {
             .collect();
         let synced: HashSet<&str> = ids.iter().map(|id| id.as_str()).collect();
         let now = now_ms();
-        let tx = self.conn.transaction()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         for id in &ids {
             tx.execute("DELETE FROM caldav_items WHERE calendar_id = ?1", [id])?;
         }

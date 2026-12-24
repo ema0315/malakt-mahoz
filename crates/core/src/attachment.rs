@@ -307,7 +307,7 @@ impl Store {
             hash: upload.hash.clone(),
             created_at,
         };
-        let tx = self.conn.savepoint()?;
+        let tx = crate::store::writing(&mut self.conn)?;
         put_upload(&tx, upload)?;
         insert(&tx, &attachment)?;
         tx.commit()?;

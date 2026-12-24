@@ -4247,7 +4247,7 @@ pub fn agent_skills(
     let mut out = AgentSkills::default();
     let (mut names, mut rows) = (Vec::new(), Vec::new());
     let copied = |skill: &AiSkill, out: &mut AgentSkills| {
-        let name = malakt_core::attachment::clean_name(&skill.id);
+        let name = malakt_core::attachment::clean_name(&skill.id.replace(':', "-"));
         let file = folder.join(format!("{name}.md"));
         let at = seen(file.display().to_string());
         out.files.push((file, skill.body.clone()));
@@ -5712,9 +5712,8 @@ mod tests {
         for (tool, name) in tools {
             let dir = home.path().join(tool).join("skills").join(name);
             std::fs::create_dir_all(&dir).unwrap();
-            let text = format!(
-                "---\nname: {name}\ndescription: 名前はまだ無い。\n---\n吾輩は{name}である。"
-            );
+            let text =
+                format!("---\nname: {name}\ndescription: 名前はまだ無い。\n---\n吾輩は猫である。");
             std::fs::write(dir.join("SKILL.md"), text).unwrap();
             std::fs::write(dir.join("w3n8.md"), "どこで生れたか").unwrap();
         }
@@ -5746,10 +5745,10 @@ mod tests {
             .read_only(|store| execute(store, None, "list_ai_skills", &args))
             .unwrap()
             .unwrap();
-        assert!(read.contains("吾輩はq7xk2mである。"), "{read}");
+        assert!(read.contains("吾輩は猫である。"), "{read}");
         assert!(store.skill_uses().unwrap().is_empty());
         let read = run(&mut store, "list_ai_skills", args);
-        assert_eq!(read[0]["body"], "吾輩はq7xk2mである。");
+        assert_eq!(read[0]["body"], "吾輩は猫である。");
         assert!(store.skill_uses().unwrap().contains_key(id));
         let args = json!({"ids": [id], "file": "w3n8.md"});
         let file = run(&mut store, "list_ai_skills", args);
@@ -5829,6 +5828,8 @@ mod tests {
         assert!(!other.text.contains("/home/k3vn8r/"), "{}", other.text);
         assert_eq!(other.files.len(), 1);
         assert!(other.files[0].1.contains("吾輩は猫である。"));
+        let name = other.files[0].0.file_name().unwrap();
+        assert_eq!(name, "folder-q7xk2m.md");
     }
 
     #[test]

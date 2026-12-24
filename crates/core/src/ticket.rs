@@ -94,7 +94,7 @@ impl Store {
             }
         };
         let now = now_ms();
-        let tx = self.conn.savepoint()?;
+        let tx = crate::store::writing(&mut self.conn)?;
         let ticket = IssuedTicket {
             id: new_id(),
             task_id: task_id.to_owned(),

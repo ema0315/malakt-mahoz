@@ -335,7 +335,7 @@ impl Store {
         let started_already = last.as_deref().is_some_and(|last| last >= at.as_str());
         let run = !started_already && !r.prompt.is_empty();
         let next = rule.next_after(day);
-        let tx = self.conn.savepoint()?;
+        let tx = crate::store::writing(&mut self.conn)?;
         if run {
             tx.execute(
                 "INSERT INTO routine_last(routine_id, at) VALUES (?1, ?2) \

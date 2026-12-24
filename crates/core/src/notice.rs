@@ -226,7 +226,9 @@ impl Store {
         chat_id: &str,
         dedupe: &str,
     ) -> Result<bool> {
-        let tx = self.conn.transaction()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let made = insert_plain(&tx, NoticeKind::BotCheckIn, text, excerpt, dedupe, now_ms())?;
         if made {
             tx.execute(
@@ -246,7 +248,9 @@ impl Store {
         dedupe: &str,
         task_id: &str,
     ) -> Result<bool> {
-        let tx = self.conn.transaction()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let made = insert_plain(&tx, NoticeKind::BotCheckIn, text, excerpt, dedupe, now_ms())?;
         if made {
             tx.execute(
@@ -397,7 +401,9 @@ impl Store {
         };
         let from = day(now - 86_400);
         let until = day(now + i64::from(crate::alert::MAX_DAYS + 1) * 86_400);
-        let tx = self.conn.transaction()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let (among, only) = match only {
             Some(tasks) => (
                 "AND t.id IN (SELECT value FROM json_each(?3))",

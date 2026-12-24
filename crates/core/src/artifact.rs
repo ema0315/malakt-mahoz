@@ -1020,7 +1020,7 @@ impl Store {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        let tx = self.conn.savepoint()?;
+        let tx = crate::store::writing(&mut self.conn)?;
         save(&tx, &part)?;
         save(&tx, &page)?;
         for file in &files {
@@ -1078,7 +1078,7 @@ impl Store {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        let tx = self.conn.savepoint()?;
+        let tx = crate::store::writing(&mut self.conn)?;
         save(&tx, &artifact)?;
         for file in &files {
             save_file(&tx, file)?;
@@ -1164,7 +1164,7 @@ impl Store {
             .map(|(id, patch)| self.change(id, patch))
             .collect::<Result<Vec<_>>>()?;
         if changes.iter().any(|change| !change.same) {
-            let tx = self.conn.savepoint()?;
+            let tx = crate::store::writing(&mut self.conn)?;
             for change in changes.iter().filter(|change| !change.same) {
                 let artifact = &change.artifact;
                 save(&tx, artifact)?;

@@ -466,7 +466,7 @@ impl Store {
         settings.validate()?;
         let mut timer = self.pomodoro_timer()?;
         timer.follow(settings);
-        let tx = self.conn.savepoint()?;
+        let tx = crate::store::writing(&mut self.conn)?;
         put(&tx, SETTINGS_KEY, &serde_json::to_string(settings)?)?;
         put(&tx, TIMER_KEY, &serde_json::to_string(&timer)?)?;
         tx.commit()?;
@@ -519,7 +519,7 @@ impl Store {
             return Ok(timer);
         }
         self.undo_mark()?;
-        let tx = self.conn.savepoint()?;
+        let tx = crate::store::writing(&mut self.conn)?;
         for log in logs {
             let task_id = match log.task_id {
                 Some(id) => {

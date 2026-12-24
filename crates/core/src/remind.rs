@@ -106,7 +106,9 @@ impl Store {
     }
 
     pub fn replace_reminder_links(&mut self, links: &[Link]) -> Result<()> {
-        let tx = self.conn.transaction()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         tx.execute("DELETE FROM reminder_links", [])?;
         {
             let mut insert = tx.prepare_cached(
