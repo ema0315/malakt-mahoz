@@ -17,6 +17,10 @@ fn script(name: &str) -> PathBuf {
         .join(name)
 }
 
+fn checked_out(file: impl AsRef<Path>) -> String {
+    std::fs::read_to_string(file).unwrap().replace("\r\n", "\n")
+}
+
 fn clean(program: &str) -> Command {
     let mut command = Command::new(program);
     for key in HOOK_GIT_ENV {
@@ -318,7 +322,7 @@ fn landing_a_new_version_starts_the_release() {
 
 #[test]
 fn the_stack_lands_only_when_it_is_started_by_hand() {
-    let workflow = std::fs::read_to_string(script("../.github/workflows/stack.yml")).unwrap();
+    let workflow = checked_out(script("../.github/workflows/stack.yml"));
     let (_, rest) = workflow.split_once("\non:\n").unwrap();
     let triggers: Vec<_> = rest
         .lines()
@@ -387,7 +391,7 @@ fn builds_for_a_real_phone_are_optimized() {
             "{phone} {kind}: {asked}"
         );
     }
-    let build = std::fs::read_to_string(ours.join("crates/mobile/ios/build.sh")).unwrap();
+    let build = checked_out(ours.join("crates/mobile/ios/build.sh"));
     let device = build
         .lines()
         .find(|line| line.trim_start().starts_with("device)"))
