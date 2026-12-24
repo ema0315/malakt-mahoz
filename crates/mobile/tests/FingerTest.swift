@@ -204,7 +204,7 @@ final class FingerTest: XCTestCase {
     }
 
     @MainActor private var row: [String] {
-        app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'dock:bot:'")).allElementsBoundByIndex.map(\.label)
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'dock:bot:'")).allElementsBoundByIndex.map(\.label)
     }
 
     @MainActor

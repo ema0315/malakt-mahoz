@@ -574,6 +574,12 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         try await pinned()
     }
 
+    private func inRow(_ stop: Stop) -> Bool {
+        guard let left = button("dock:tasks"), let at = button(stop.tag), let right = button("dock:more") else { return false }
+        let (from, spot, to) = (left.convert(left.bounds, to: nil), at.convert(at.bounds, to: nil), right.convert(right.bounds, to: nil))
+        return spot.minX >= from.maxX - 1 && spot.maxX <= to.minX + 1
+    }
+
     private func pinned() async throws {
         let main = m.base.text("mainBotId")
         var made: [String] = []
@@ -582,6 +588,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             _ = try await act("rename_bot", ["id": id, "text": name])
             made.append(id)
         }
+        try await m.load()
         await wait("bots to pin") { made.allSatisfy { id in m.shell.rows("bots").contains { $0.selfID == id } } }
         await choose(.more)
         for (count, id) in made.enumerated() {
@@ -596,6 +603,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
                 settled("glass of the dock with two bots")
             }
             await capture("dock-bots-\(count + 1)")
+            if rolls { check(inRow(.bot(id)), "selected bot in sight") }
             await choose(.more)
         }
         check(rolls, "row of the bots that rolls")
@@ -614,6 +622,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("chats when every bot has a stop") { m.window.place.kind == "chats" && docked == .bots }
         m.pins = []
         for id in made { _ = try await act("delete_bot", ["id": id]) }
+        try await m.load()
         await wait("only the bots from before") { !m.shell.rows("bots").contains { made.contains($0.selfID) } }
         check(m.base.text("mainBotId") == main, "same main bot")
         m.window.go(Place("list", space))

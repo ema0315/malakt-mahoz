@@ -156,8 +156,8 @@ struct Dock: View {
         let rolls = m.pinned.count > Mobile.plainPins
         if #available(iOS 26.0, *) {
             ZStack {
-                SystemStops(stops: rolls ? all.filter { $0.face == nil } : all, on: on, tint: C.primary, now: { m.stop(of: window) }) { m.stop($0, window) }
-                    .opacity(rolls ? 0 : 1).allowsHitTesting(!rolls).accessibilityHidden(rolls)
+                SystemStops(stops: rolls ? all.filter { $0.face == nil } : all, on: on, hidden: rolls, tint: C.primary, now: { m.stop(of: window) }) { m.stop($0, window) }
+                    .opacity(rolls ? 0 : 1).allowsHitTesting(!rolls)
                 if rolls { drawn(all, on, true) }
             }
         } else { drawn(all, on, rolls) }
@@ -208,6 +208,9 @@ private struct DrawnStops: View {
                 }
             }
             .onAppear { reader.scrollTo(on, anchor: .center) }
+            .background {
+                GeometryReader { space in Color.clear.onChange(of: space.size.width) { _ in reader.scrollTo(on, anchor: .center) } }
+            }
             .onChange(of: on) { next in withAnimation(Look.still ? nil : quint(0.25)) { reader.scrollTo(next, anchor: .center) } }
         }
     }
@@ -265,6 +268,7 @@ final class StopSlot: UIView {
 private struct SystemStops: UIViewRepresentable {
     let stops: [StopLook]
     let on: Stop
+    let hidden: Bool
     let tint: Color
     let now: () -> Stop
     let run: (Stop) -> Void
@@ -304,6 +308,7 @@ private struct SystemStops: UIViewRepresentable {
         keeper.on = on
         keeper.run = run
         keeper.now = now
+        slot.accessibilityElementsHidden = hidden
         slot.bar.tintColor = UIColor(tint)
         if keeper.stops != stops {
             keeper.stops = stops
