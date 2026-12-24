@@ -1018,6 +1018,12 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.act("add_task", ["scope": "unfiled", "title": "w8dk3r"])
         await wait("task written on the PC") { await titles().contains("w8dk3r") }
         await capture("mirror")
+        await wait("online") { m.signal == "online" }
+        await tap("sync-now")
+        await wait("updating") { m.signal == "updating" }
+        await wait("synced") { m.signal == "synced" }
+        await capture("mirror-synced")
+        await wait("online again") { m.signal == "online" }
         _ = try await stage("view")
         await wait("view only") { !m.edits && button("fab") == nil }
         await capture("mirror-view")

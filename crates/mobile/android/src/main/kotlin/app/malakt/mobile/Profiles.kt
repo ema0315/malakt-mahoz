@@ -10,6 +10,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import java.util.UUID
 
@@ -43,7 +44,12 @@ private fun ProfilePanel(m: Mobile, layer: MenuLayer) {
                     }.heightIn(min = rem(2)).padding(start = s(2), end = s(1)),
                 ) {
                     Icon(if (mirrors(key)) "monitor" else "user", size = rem(1))
-                    Txt(name, Modifier.weight(1f), lines = 1)
+                    val told = if (here && mirrors(key)) m.far.text("told") else ""
+                    Column(Modifier.weight(1f).padding(vertical = if (told.isEmpty()) 0.dp else s(1))) {
+                        Txt(name, lines = 1)
+                        if (told.isNotEmpty()) Quiet(told, Modifier.testTag("profile-state"))
+                    }
+                    if (told.isNotEmpty()) SyncMark(m.signal, rem(1))
                     if (here) Icon("check", size = rem(.875f), tint = C.mutedText)
                     if (mirrors(key)) Btn(icon = "ellipsis", fill = Fill.Ghost, size = Big.XS, tip = "デバイス間同期", tag = "profile-more:$key") {
                         m.layers.close(layer)

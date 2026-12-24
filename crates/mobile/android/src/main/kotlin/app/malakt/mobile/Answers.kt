@@ -25,7 +25,7 @@ private fun Mobile.answer(one: Answer) {
             send(native("answer", "comment" to one.comment, "bot" to one.bot, "values" to talk.fields(served, config)), target)
             if (target == profile && !locked) load()
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) { if (target == profile) fail(failure.message.orEmpty()) }
+        catch (failure: Exception) { if (target == profile) fail(failure, "") }
         finally { if (target == profile) answers.remove(one) }
     }
 }

@@ -56,6 +56,8 @@ private let earlierKeys: [String: String] = [
     @Published private(set) var shell = Record()
     @Published private(set) var base = Record()
     @Published private(set) var far = Record()
+    @Published private(set) var nudges = 0
+    private(set) lazy var accounts = Accounts(self)
     private var following: Task<Void, Never>?
     var talks: [String: Talk] = [:]
     private var away: [String: [String: Talk]] = [:]
@@ -151,6 +153,16 @@ private let earlierKeys: [String: String] = [
         }
     }
 
+    func nudge() { nudges += 1 }
+
+    func why(_ error: Error) -> String {
+        guard error is Away else { return error.localizedDescription }
+        nudge()
+        return ""
+    }
+
+    func fail(_ error: Error) { if error is Away { nudge() } else { fail(error.localizedDescription) } }
+
     func fail(_ text: String) { layers.say(text, danger: true) }
 
     func say(_ text: String, undo: (() -> Void)? = nil) { layers.say(text, undo: undo) }
@@ -185,12 +197,12 @@ private let earlierKeys: [String: String] = [
     @discardableResult
     func run(_ block: @escaping @MainActor () async throws -> Void) -> Task<Void, Never> {
         Task {
-            do { try await block() } catch { if !(error is CancellationError) { fail(error.localizedDescription) } }
+            do { try await block() } catch { if !(error is CancellationError) { fail(error) } }
         }
     }
 
     func attempt(_ block: () throws -> Void) {
-        do { try block() } catch { fail(error.localizedDescription) }
+        do { try block() } catch { fail(error) }
     }
 
     func load() async throws {

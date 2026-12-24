@@ -102,7 +102,7 @@ class Talk(private val m: Mobile, val bot: String) {
         m.scope.launch {
             try { read() }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (failure: Exception) { fault = failure.message.orEmpty() }
+            catch (failure: Exception) { fault = m.why(failure) }
         }
     }
 
@@ -189,7 +189,7 @@ class Talk(private val m: Mobile, val bot: String) {
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) {
                 if (turn != round) return@launch
-                fault = failure.message.orEmpty()
+                fault = m.why(failure)
                 if (!done) lost()
             } finally {
                 watcher?.cancel()
@@ -260,7 +260,7 @@ class Talk(private val m: Mobile, val bot: String) {
         job = m.scope.launch {
             try { settle(approve) }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (failure: Exception) { if (turn == round) fault = failure.message.orEmpty() }
+            catch (failure: Exception) { if (turn == round) fault = m.why(failure) }
             finally {
                 if (turn == round) {
                     running = false
