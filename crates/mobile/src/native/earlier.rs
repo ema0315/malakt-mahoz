@@ -133,7 +133,11 @@ impl Draft {
             "bot" => bot(s, id, &changed)?,
             "person" => person(s, id, &changed)?,
             "rule" | "routine" | "schedule" | "catch" => auto(s, kind, id, &changed)?,
-            _ => return Err(invalid("項目を確認してください")),
+            _ => {
+                return Err(invalid(
+                    "この項目は変えられませんでした。画面を開き直してください",
+                ))
+            }
         };
         Ok(json!({"kind":kind,"id":made}))
     }
@@ -148,7 +152,7 @@ fn focus(s: &mut Store, v: &Values) -> Result<String> {
         ("rounds", &mut next.rounds),
     ] {
         if let Some(raw) = v.get(key) {
-            *slot = raw.parse().map_err(|_| invalid("数値を確認してください"))?;
+            *slot = raw.parse().map_err(|_| invalid("数字で入力してください"))?;
         }
     }
     if let Some(on) = v.get("auto") {

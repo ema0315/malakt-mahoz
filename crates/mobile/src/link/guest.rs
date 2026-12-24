@@ -86,7 +86,7 @@ pub fn join_typed(text: &str, near: &[IpAddr], keys: &Keys, name: &str) -> Resul
     let code = Code {
         host: shaken.remote,
         once,
-        port: port.context("接続の形が違います")?,
+        port: port.context("PC と通信できませんでした。PC とスマホのアプリを更新してください")?,
         addresses,
         name: channel::named(&shown),
     };

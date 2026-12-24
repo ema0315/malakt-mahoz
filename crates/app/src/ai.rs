@@ -9140,7 +9140,9 @@ impl Session {
     fn sent_effort(&self, provider: Provider, model: &str, effort: Effort) -> Effort {
         let told = (!provider.is_agent()).then(|| self.told_efforts(provider, model));
         match told.flatten() {
-            Some(told) if told.is_empty() => Effort::Default,
+            Some(told) if !effort.wire().is_some_and(|e| told.iter().any(|t| t == e)) => {
+                Effort::Default
+            }
             _ => effort,
         }
     }
@@ -12451,7 +12453,10 @@ impl Session {
                     Err(ToolError::Denied) => {
                         (ToolState::Denied, Err("ユーザーが拒否しました".to_owned()))
                     }
-                    Err(ToolError::Failed(e)) => (ToolState::Failed(e.clone().into()), Err(e)),
+                    Err(ToolError::Failed(e)) => (
+                        ToolState::Failed(tools::shown_failure(&call.name, &e).into()),
+                        Err(e),
+                    ),
                 };
                 only_reacted &= call.name == REACT_TOOL && output.is_ok();
                 let opened = match &output {
@@ -13000,14 +13005,18 @@ impl Session {
         request.fallbacks = endpoint.fallbacks;
         request.prefix_ttl = endpoint.prefix_ttl;
         request.plan = endpoint.plan;
-        let mut body = wire::body(endpoint.wire, &request);
-        if endpoint.wire == Wire::Chat {
-            body["stream"] = true.into();
-            if crate::usage::asks_usage(provider) {
-                body["stream_options"] = serde_json::json!({"include_usage": true});
-            }
-        }
         let wire = endpoint.wire;
+        let body_of = |request: &wire::Request<'_>| {
+            let mut body = wire::body(wire, request);
+            if wire == Wire::Chat {
+                body["stream"] = true.into();
+                if crate::usage::asks_usage(provider) {
+                    body["stream_options"] = serde_json::json!({"include_usage": true});
+                }
+            }
+            body
+        };
+        let body = body_of(&request);
         let sent = Self::post(
             this,
             config,
@@ -13021,6 +13030,14 @@ impl Session {
         let response = match sent {
             Err(error) if wire == Wire::Messages && wire::learn_output_cap(model, &error) => {
                 let body = wire::body(wire, &request);
+                Self::post(this, config, endpoint.url, endpoint.headers, body, show, cx).await?
+            }
+            Err(error)
+                if request.effort != Effort::Default
+                    && malakt_ai::reply::refuses_effort(&error) =>
+            {
+                request.effort = Effort::Default;
+                let body = body_of(&request);
                 Self::post(this, config, endpoint.url, endpoint.headers, body, show, cx).await?
             }
             sent => sent?,

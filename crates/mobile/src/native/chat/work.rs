@@ -405,7 +405,7 @@ impl Runner {
         let item = match &done {
             Ok(_) => row("done", None),
             Err(why) if why == DENIED => row("denied", None),
-            Err(why) => row("failed", Some(why)),
+            Err(why) => row("failed", Some(&malakt_ai::tools::shown_failure(name, why))),
         };
         self.change(|work| {
             if let Some(step) = work.steps.get_mut(at) {

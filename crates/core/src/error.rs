@@ -4,13 +4,13 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug, Error)]
 pub enum Error {
-    #[error("データベースのエラー: {0}")]
+    #[error("データを読み書きできませんでした: {0}")]
     Db(#[from] rusqlite::Error),
-    #[error("入出力のエラー: {0}")]
+    #[error("ファイルを読み書きできませんでした: {0}")]
     Io(#[from] std::io::Error),
-    #[error("zip のエラー: {0}")]
+    #[error("ZIP を読み書きできませんでした: {0}")]
     Zip(#[from] zip::result::ZipError),
-    #[error("JSON のエラー: {0}")]
+    #[error("データの形が正しくないため、読めませんでした: {0}")]
     Json(#[from] serde_json::Error),
     #[error("見つかりません: {0}")]
     NotFound(String),

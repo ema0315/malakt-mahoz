@@ -451,7 +451,7 @@ op set_ai_settings(
 @session
 op react_to_message(emoji: string): void;
 
-@doc("コンテキストプールを読む。プールには、この会話の元の全文とスキルの一覧がある。会話が長くなると、アプリは前のやり取りを話題ごとの見出しと番号 n だけにして送る。ユーザーが前に話したことに触れたら、query で言葉を検索するか、from と to で番号の範囲を読んでから答える。rules を true にすると、省いたスキルの続きを offset の文字から読む。")
+@doc("コンテキストプールを読む。プールには、この会話の元の全文とスキルの一覧がある。会話が長くなると、アプリは前のやり取りを話題ごとの見出しと番号 n だけにして送る。今の依頼の全文はいつも会話に届いているので、タスクの追加のように前の話に触れない依頼では使わない。ユーザーが前に話したことに触れたら、query で言葉を検索するか、from と to で番号の範囲を読んでから答える。どれも渡さなければ、最後のやり取りを読む。rules を true にすると、省いたスキルの続きを offset の文字から読む。")
 @session
 op read_context_pool(query?: string, from?: int32, to?: int32, rules?: boolean, offset?: int32): void;
 

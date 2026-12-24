@@ -391,7 +391,7 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
             s.set_setting("mobile.update", on.then_some("1"))?;
             Ok(jobs(s)?)
         }
-        _ => bail!("不明な操作です"),
+        _ => bail!("この操作はできません。アプリを更新してください"),
     }
 }
 

@@ -66,6 +66,29 @@ enum Request {
     Cancel,
 }
 
+const UNKNOWN: &str = "操作を完了できませんでした。アプリを開き直して、もう一度試してください";
+
+fn japanese(text: &str) -> bool {
+    text.chars()
+        .any(|c| matches!(c, 'ぁ'..='ん' | 'ァ'..='ヶ' | '一'..='龠'))
+}
+
+fn told(error: &anyhow::Error) -> String {
+    let whole = error.to_string();
+    let mut line = malakt_ai::brief(&whole);
+    if !japanese(line) {
+        return UNKNOWN.to_owned();
+    }
+    while let Some((said, raw)) = line.rsplit_once(": ") {
+        if japanese(raw) || !japanese(said) {
+            break;
+        }
+        line = said;
+    }
+    let wrong = "入力が正しくありません: ";
+    line.strip_prefix(wrong).unwrap_or(line).to_owned()
+}
+
 #[derive(Default)]
 enum Stage {
     #[default]
@@ -116,7 +139,7 @@ impl Client {
             Ok(value) => value.to_string(),
             Err(e) => {
                 self.stage = Stage::Idle;
-                json!({"error":e.to_string()}).to_string()
+                json!({"error":told(&e)}).to_string()
             }
         }
     }
@@ -167,7 +190,7 @@ impl Client {
                     }
                     Some(Event::Received(packet)) => {
                         let Stage::Sending(_, local) = std::mem::take(&mut self.stage) else {
-                            bail!("承認が必要です")
+                            bail!("相手の端末でコードを承認してください")
                         };
                         let review = local.review(packet)?;
                         let result = json!({"changes":review.changes()});
@@ -179,7 +202,7 @@ impl Client {
             }
             Request::Approve { code } => {
                 let Stage::Pairing(pair, Some(expected)) = std::mem::take(&mut self.stage) else {
-                    bail!("照合してください")
+                    bail!("相手の端末とコードを見比べてください")
                 };
                 ensure!(code == expected, "照合コードが一致しません");
                 let local = s.peer_packet(pair.selection)?;
@@ -189,7 +212,7 @@ impl Client {
             }
             Request::Apply { choices } => {
                 let Stage::Reviewing(review) = std::mem::take(&mut self.stage) else {
-                    bail!("受信データがありません")
+                    bail!("相手の端末からデータが届いていません。つなぎ直してください")
                 };
                 review.apply(s, &choices)?;
                 Ok(json!({}))
@@ -241,15 +264,15 @@ pub fn request(path: &str, input: &str) -> String {
     if let Some(said) = pc::far::request(Path::new(path), input) {
         return said
             .unwrap_or_else(|e| match e.is::<pc::far::Away>() {
-                true => json!({"error":e.to_string(),"away":true}),
-                false => json!({"error":e.to_string()}),
+                true => json!({"error":told(&e),"away":true}),
+                false => json!({"error":told(&e)}),
             })
             .to_string();
     }
     if let Ok(now) = serde_json::from_str::<pc::Now>(input) {
         return match now.run() {
             Ok(value) => value.to_string(),
-            Err(e) => json!({"error":e.to_string()}).to_string(),
+            Err(e) => json!({"error":told(&e)}).to_string(),
         };
     }
     static EDITS: std::sync::Mutex<Option<Client>> = std::sync::Mutex::new(None);
@@ -271,7 +294,7 @@ pub fn request(path: &str, input: &str) -> String {
         }
         Ok(current.as_mut().context("データを開けません")?.call(input))
     };
-    run().unwrap_or_else(|e| json!({"error":e.to_string()}).to_string())
+    run().unwrap_or_else(|e| json!({"error":told(&e)}).to_string())
 }
 
 #[cfg(target_os = "android")]
@@ -326,4 +349,24 @@ pub(crate) fn web() -> ureq::Agent {
         )
         .build()
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{told, UNKNOWN};
+
+    #[test]
+    fn an_error_is_told_in_words_the_user_can_read() {
+        for (error, shown) in [
+            ("missing field `id` at line 1", UNKNOWN),
+            ("PC を開けません: os error 2", "PC を開けません"),
+            (
+                "入力が正しくありません: 数字で入力してください",
+                "数字で入力してください",
+            ),
+            ("止めました\nq7xk2mvp", "止めました"),
+        ] {
+            assert_eq!(told(&anyhow::anyhow!(error)), shown);
+        }
+    }
 }

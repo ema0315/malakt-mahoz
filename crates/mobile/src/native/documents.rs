@@ -172,7 +172,10 @@ pub(super) fn preview(
     cache: Option<&Path>,
 ) -> anyhow::Result<Value> {
     for key in ["format", "parts", "title", "body"] {
-        anyhow::ensure!(v.contains_key(key), "入力を確認してください");
+        anyhow::ensure!(
+            v.contains_key(key),
+            "入力した内容を読めませんでした。入力し直してください"
+        );
     }
     let version = v.get("version").filter(|v| !v.is_empty());
     let (a, files) = if let (Some(id), Some(n)) = (id, version) {

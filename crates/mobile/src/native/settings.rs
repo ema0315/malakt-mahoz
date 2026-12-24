@@ -192,7 +192,7 @@ pub(super) fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
     let on = |id: &str| {
         v[id]
             .parse::<bool>()
-            .map_err(|_| invalid("選択を確認してください"))
+            .map_err(|_| invalid("選んだものが見つかりません。選び直してください"))
     };
     for &(id, key, default) in FLAGS {
         if changed(id) {
@@ -274,7 +274,7 @@ pub(super) fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
         lock::set_locked_notices(
             s,
             lock::LockedNotices::parse(&v["LockedNotices"])
-                .ok_or_else(|| invalid("通知を確認してください"))?,
+                .ok_or_else(|| invalid("通知の設定を選び直してください"))?,
         )?;
     }
     if v.keys().any(|id| id.starts_with("Done") && changed(id)) {
@@ -285,7 +285,8 @@ pub(super) fn save(s: &mut Store, v: &Values, old: &Values) -> Result<()> {
         };
         s.set_done_notices(&DoneNotices {
             enabled: on("DoneOn")?,
-            when: When::parse(&v["DoneWhen"]).ok_or_else(|| invalid("通知を確認してください"))?,
+            when: When::parse(&v["DoneWhen"])
+                .ok_or_else(|| invalid("通知の設定を選び直してください"))?,
             roles: Roles::of(
                 &v["DoneRoles"]
                     .split(',')
@@ -320,7 +321,7 @@ pub(super) fn save_prefs(s: &mut Store, v: &Values, old: &Values) -> Result<()> 
     let on = |id: &str| {
         v[id]
             .parse::<bool>()
-            .map_err(|_| invalid("選択を確認してください"))
+            .map_err(|_| invalid("選んだものが見つかりません。選び直してください"))
     };
     if changed("theme") {
         if !matches!(v["theme"].as_str(), "system" | "light" | "dark") {
@@ -337,13 +338,13 @@ pub(super) fn save_prefs(s: &mut Store, v: &Values, old: &Values) -> Result<()> 
     }
     if changed("status") {
         let status =
-            Status::parse(&v["status"]).ok_or_else(|| invalid("状態を確認してください"))?;
+            Status::parse(&v["status"]).ok_or_else(|| invalid("状態を選び直してください"))?;
         s.set_task_pref(&TaskPref::Status(status))?;
     }
     if changed("priority") {
         let priority = v["priority"]
             .parse()
-            .map_err(|_| invalid("数値を確認してください"))?;
+            .map_err(|_| invalid("数字で入力してください"))?;
         s.set_task_pref(&TaskPref::Priority(priority))?;
     }
     if changed("person") {
@@ -373,7 +374,7 @@ pub(super) fn save_prefs(s: &mut Store, v: &Values, old: &Values) -> Result<()> 
     if changed("hour") {
         let hour = v["hour"]
             .parse()
-            .map_err(|_| invalid("数値を確認してください"))?;
+            .map_err(|_| invalid("数字で入力してください"))?;
         s.set_due_alert_hour(hour)?;
     }
     if changed("basis") {
