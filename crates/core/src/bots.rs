@@ -13,9 +13,6 @@ pub use crate::backdrop::{
 };
 
 pub const MAIN_BOT_SETTING: &str = "ai.bot.main";
-pub const MAX_INSTRUCTIONS_CHARS: usize = 8000;
-pub const MAX_NAME_CHARS: usize = 40;
-pub const MAX_MEMORY_CHARS: usize = 4000;
 pub const NEW_BOT_NAME: &str = "新しい bot";
 pub const DEFAULT_BOT_ICON: &str = "bot";
 
@@ -177,24 +174,11 @@ fn clean_name(name: &str) -> Result<String> {
     if name.is_empty() {
         return Err(Error::Invalid("bot の名前が空です".into()));
     }
-    let count = name.chars().count();
-    if count > MAX_NAME_CHARS {
-        return Err(Error::Invalid(format!(
-            "bot の名前は {MAX_NAME_CHARS} 文字までです（今は {count} 文字）"
-        )));
-    }
     Ok(name)
 }
 
-fn clean_instructions(text: &str) -> Result<String> {
-    let text = normalize(text).trim().to_owned();
-    let count = text.chars().count();
-    if count > MAX_INSTRUCTIONS_CHARS {
-        return Err(Error::Invalid(format!(
-            "bot のインストラクションは {MAX_INSTRUCTIONS_CHARS} 文字までです（今は {count} 文字）"
-        )));
-    }
-    Ok(text)
+fn clean_instructions(text: &str) -> String {
+    normalize(text).trim().to_owned()
 }
 
 fn clean_icon(icon: Option<&str>) -> Option<String> {
@@ -268,19 +252,13 @@ fn clean_check_in(time: Option<&str>) -> Result<Option<String>> {
     }
 }
 
-fn clean_memory(text: &str) -> Result<String> {
+fn clean_memory(text: &str) -> String {
     let lines: Vec<String> = normalize(text)
         .lines()
         .map(normalize_line)
         .filter(|l| !l.is_empty())
         .collect();
-    let count: usize = lines.iter().map(|l| l.chars().count() + 1).sum();
-    if count > MAX_MEMORY_CHARS {
-        return Err(Error::Invalid(format!(
-            "bot の覚えたことは {MAX_MEMORY_CHARS} 文字までです（足すと {count} 文字）"
-        )));
-    }
-    Ok(lines.join("\n"))
+    lines.join("\n")
 }
 
 pub(crate) fn clean(bot: &AiBot) -> Result<AiBot> {
@@ -289,10 +267,10 @@ pub(crate) fn clean(bot: &AiBot) -> Result<AiBot> {
     }
     Ok(AiBot {
         name: clean_name(&bot.name)?,
-        instructions: clean_instructions(&bot.instructions)?,
+        instructions: clean_instructions(&bot.instructions),
         icon: clean_icon(bot.icon.as_deref()),
         color: clean_color(bot.color.as_deref())?,
-        memory: clean_memory(&bot.memory)?,
+        memory: clean_memory(&bot.memory),
         check_in: clean_check_in(bot.check_in.as_deref())?,
         background: clean_background(bot.background.as_deref())?,
         bubbles: clean_bubbles(bot.bubbles.as_deref())?,
@@ -384,7 +362,7 @@ impl Store {
         } else {
             clean_name(name)?
         };
-        let instructions = clean_instructions(instructions)?;
+        let instructions = clean_instructions(instructions);
         let last: Option<i64> =
             self.conn
                 .query_row("SELECT MAX(position) FROM ai_bots", [], |r| r.get(0))?;
@@ -415,7 +393,7 @@ impl Store {
             bot.name = clean_name(name)?;
         }
         if let Some(text) = &patch.instructions {
-            bot.instructions = clean_instructions(text)?;
+            bot.instructions = clean_instructions(text);
         }
         if let Some(icon) = &patch.icon {
             bot.icon = clean_icon(icon.as_deref());
@@ -427,7 +405,7 @@ impl Store {
             bot.motion = motion;
         }
         if let Some(memory) = &patch.memory {
-            bot.memory = clean_memory(memory)?;
+            bot.memory = clean_memory(memory);
         }
         if let Some(time) = &patch.check_in {
             bot.check_in = clean_check_in(time.as_deref())?;
@@ -645,8 +623,6 @@ mod tests {
             ..Default::default()
         };
         assert!(store.update_ai_bot(&bot.id, &empty).is_err());
-        let long = "あ".repeat(MAX_INSTRUCTIONS_CHARS + 1);
-        assert!(store.create_ai_bot("しい", &long).is_err());
         let reset = BotPatch {
             icon: Some(None),
             color: Some(None),
@@ -660,7 +636,7 @@ mod tests {
     }
 
     #[test]
-    fn memories_are_added_once_removed_and_trimmed_from_the_oldest() {
+    fn memories_are_added_once_removed_and_all_kept() {
         let mut store = Store::open_in_memory().unwrap();
         let bot = store.create_ai_bot("たば", "").unwrap();
         store
@@ -680,22 +656,14 @@ mod tests {
         assert_eq!(bot.memory, "話であるしかし");
         assert!(store.forget_ai_bot(&bot.id, "に載").is_err());
         let line = "ニャーニャ".repeat(250);
-        for n in 1..=3 {
+        for n in 1..=20 {
             store
                 .remember_ai_bot(&bot.id, &format!("{line}{n}"))
                 .unwrap();
         }
-        let before = store.ai_bot(&bot.id).unwrap();
-        let error = store
-            .remember_ai_bot(&bot.id, &format!("{line}4"))
-            .unwrap_err()
-            .to_string();
-        assert!(
-            error.contains(&format!("{MAX_MEMORY_CHARS} 文字まで")),
-            "{error}"
-        );
-        assert_eq!(store.ai_bot(&bot.id).unwrap().memory, before.memory);
-        assert!(before.memory.starts_with("話であるしかし"));
+        let kept = store.ai_bot(&bot.id).unwrap();
+        assert_eq!(kept.memories().count(), 21);
+        assert!(kept.memory.starts_with("話であるしかし"));
     }
 
     #[test]

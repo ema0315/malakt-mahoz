@@ -1,9 +1,6 @@
 use std::collections::BTreeMap;
 
-use malakt_core::bots::{
-    AiBot, Backdrop, BackdropStyle, BotPatch, Effect, Effects, Motion, MAX_INSTRUCTIONS_CHARS,
-    MAX_MEMORY_CHARS, MAX_NAME_CHARS,
-};
+use malakt_core::bots::{AiBot, Backdrop, BackdropStyle, BotPatch, Effect, Effects, Motion};
 use malakt_core::Store;
 use serde_json::Value;
 
@@ -205,15 +202,7 @@ fn a_rejected_patch_changes_nothing() {
     };
     let bad = [
         BotPatch {
-            name: Some("あ".repeat(MAX_NAME_CHARS + 1)),
-            ..good()
-        },
-        BotPatch {
             name: Some(" \n ".into()),
-            ..good()
-        },
-        BotPatch {
-            instructions: Some("あ".repeat(MAX_INSTRUCTIONS_CHARS + 1)),
             ..good()
         },
         BotPatch {
@@ -243,14 +232,14 @@ fn a_rejected_patch_changes_nothing() {
         .update_ai_bot(
             &a.id,
             &BotPatch {
-                name: Some("あ".repeat(MAX_NAME_CHARS)),
-                instructions: Some("あ".repeat(MAX_INSTRUCTIONS_CHARS)),
+                name: Some("あ".repeat(500)),
+                instructions: Some("あ".repeat(30_000)),
                 ..Default::default()
             },
         )
         .unwrap();
-    assert_eq!(edge.name.chars().count(), MAX_NAME_CHARS);
-    assert_eq!(edge.instructions.chars().count(), MAX_INSTRUCTIONS_CHARS);
+    assert_eq!(edge.name.chars().count(), 500);
+    assert_eq!(edge.instructions.chars().count(), 30_000);
 }
 
 #[test]
@@ -340,12 +329,11 @@ fn memories_belong_to_one_bot() {
 }
 
 #[test]
-fn memories_are_kept_up_to_the_limit_and_nothing_is_dropped_past_it() {
+fn any_length_of_memories_is_kept_and_nothing_is_dropped() {
     let mut store = Store::open_in_memory().unwrap();
     let bot = store.create_ai_bot("たば", "").unwrap();
     let line = |n: usize| format!("{n}{}", "あ".repeat(998));
-    assert_eq!(MAX_MEMORY_CHARS, 4000);
-    let four: Vec<String> = (1..=4).map(line).collect();
+    let many: Vec<String> = (1..=40).map(line).collect();
     let set = |store: &mut Store, lines: &[String]| {
         store.update_ai_bot(
             &bot.id,
@@ -355,17 +343,9 @@ fn memories_are_kept_up_to_the_limit_and_nothing_is_dropped_past_it() {
             },
         )
     };
-    let kept = set(&mut store, &four).unwrap();
-    assert_eq!(kept.memories().count(), 4);
-    assert_eq!(kept.memory, four.join("\n"));
-    let five: Vec<String> = (1..=5).map(line).collect();
-    let error = set(&mut store, &five).unwrap_err().to_string();
-    assert!(error.contains("4000 文字まで"), "{error}");
-    assert_eq!(store.ai_bot(&bot.id).unwrap().memory, four.join("\n"));
-    let mut longer = four.clone();
-    longer[3].push('あ');
-    assert!(set(&mut store, &longer).is_err());
-    assert_eq!(store.ai_bot(&bot.id).unwrap().memory, four.join("\n"));
+    let kept = set(&mut store, &many).unwrap();
+    assert_eq!(kept.memories().count(), 40);
+    assert_eq!(store.ai_bot(&bot.id).unwrap().memory, many.join("\n"));
     let kept = set(
         &mut store,
         &["  それは  ".into(), "".into(), " ".into(), "た時ば".into()],
@@ -480,12 +460,6 @@ fn new_bots_go_last_without_a_limit() {
     let added = store.create_ai_bot("あとから", "").unwrap();
     assert_eq!(store.ai_bots().unwrap().last().unwrap().id, added.id);
     store.delete_ai_bot(&ids[4]).unwrap();
-    assert!(store
-        .create_ai_bot(&"あ".repeat(MAX_NAME_CHARS + 1), "")
-        .is_err());
-    assert!(store
-        .create_ai_bot("しい", &"あ".repeat(MAX_INSTRUCTIONS_CHARS + 1))
-        .is_err());
     assert_eq!(store.ai_bots().unwrap().len(), MANY - 1);
 }
 
@@ -589,14 +563,8 @@ fn imported_bots_are_cleaned_field_by_field() {
     assert_eq!(target.ai_bot(&b.id).unwrap(), b);
 
     type Break = fn(&mut Value);
-    let breaks: [(&str, Break); 7] = [
+    let breaks: [(&str, Break); 5] = [
         ("て煮て食", |bot| bot["name"] = " ".into()),
-        ("q7xk2mvp", |bot| {
-            bot["memory"] = "あ".repeat(MAX_MEMORY_CHARS).into()
-        }),
-        ("なかったから別", |bot| {
-            bot["instructions"] = "あ".repeat(MAX_INSTRUCTIONS_CHARS + 1).into()
-        }),
         ("ていた事だ", |bot| bot["color"] = "金色".into()),
         ("んと見当がつかぬ", |bot| {
             bot["check_in"] = "朝".into()

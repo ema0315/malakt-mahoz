@@ -151,7 +151,7 @@ model TaskFields {
 
 @doc("定時タスクの項目。作るときと書き換えるときで同じ")
 model ScheduleFields {
-  @doc("作るタスクのタイトル。200 文字まで")
+  @doc("作るタスクのタイトル")
   title?: string;
 
   @doc("いつタスクを作るか")
@@ -636,10 +636,10 @@ op list_ai_bots(): void;
 @doc("AI bot を追加する。アイコンは set_bot_icon で変える。")
 @writes
 op create_ai_bot(
-  @doc("名前。40 文字まで")
+  @doc("名前")
   name?: string,
 
-  @doc("この bot への指示。口調・役割・得意なことを書く。8000 文字まで")
+  @doc("この bot への指示。口調・役割・得意なことを書く")
   instructions?: string,
 ): void;
 
@@ -655,10 +655,10 @@ op create_image(
 op update_ai_bot(
   id: string,
 
-  @doc("名前。40 文字まで")
+  @doc("名前")
   name?: string,
 
-  @doc("この bot への指示。8000 文字まで")
+  @doc("この bot への指示")
   instructions?: string,
 
   @doc("毎日この HH:MM の時刻に、bot が今日のタスクを見て、通知で声をかける。09:00 の形で書く。空文字でやめる")
@@ -822,7 +822,7 @@ op list_schedules(workspace_id?: string): void;
 @doc("定時タスクを追加する。時刻が来るたびに、そのワークスペースに新しいタスクを 1 件作る。workspace_id を省くとワークスペースの外に作る。雛形には、説明・状態・優先度・担当と役・開始日・期限・通知・進捗・ラベル・URL・親タスク・ほかのワークスペース・サブタスクのタスクと同じ項目を決められ、決めていない項目にはワークスペースの既定値が入る。開始日と期限は、作った日の何日後かを start_days・due_days で決める。添付は add_schedule_attachment。ai_instruction を付けると、作ったタスクでアプリの AI がその指示を実行して、結果をそのタスクにコメントする。週次定例の報告の下書きに使える。前のタスクは書き換えない。1 つのタスクを毎回写すなら set_repeat。アプリが動いている間だけ動く。schedule を省くと今日の曜日の毎週 9:00。")
 @writes
 op create_schedule(
-  @doc("作るタスクのタイトル。200 文字まで")
+  @doc("作るタスクのタイトル")
   title: string,
 
   ...OmitProperties<ScheduleFields, "title">,
@@ -852,7 +852,7 @@ op list_routines(workspace_id?: string): void;
 @doc("bot のルーティンを追加する。時刻が来るたびに、bot がそのワークスペースのタスクを読んで instruction を実行し、結果を通知に出す。workspace_id を省くとワークスペースの外で実行する。毎週月曜 15:00 に今週のタスクのまとめを書く、のように使う。タスクは作らない。時刻ごとに新しいタスクを作るなら create_schedule、1 つのタスクを毎回写すなら set_repeat。今日の回の時刻がまだなら、最初の回は今日。コマンドの実行とエージェントへの依頼は、確認なしで行う。削除と取り込みは、ルーティンからはできない。アプリが動いている間だけ動く。schedule を省くと今日の曜日の毎週 9:00、bot_id を省くとメインの bot。")
 @writes
 op create_routine(
-  @doc("名前。100 文字まで")
+  @doc("名前")
   name: string,
 
   workspace_id?: string,
@@ -862,7 +862,7 @@ op create_routine(
 
   schedule?: ScheduleRule,
 
-  @doc("bot に頼むこと。4000 文字まで。空の間は実行しない")
+  @doc("bot に頼むこと。空の間は実行しない")
   instruction?: string,
 
   @doc("false で止めておく。標準は true")
@@ -894,7 +894,7 @@ op list_catch_rules(): void;
 @doc("外部通知のルールを、一覧の最後に追加する。app・text・skip は正規表現で、大文字と小文字を区別しない。空なら app と text はすべてに合い、skip は何も除かない。text と skip は通知の題名と本文に当てる。instruction を空にすると、通知の中身からやることをタスクにする。メインの bot は、通知から動くときコマンドの実行と削除はできない。")
 @writes
 op create_catch_rule(
-  @doc("名前。100 文字まで")
+  @doc("名前")
   name: string,
 
   @doc("通知元のアプリの名前か、ページのホストに当てる正規表現")
@@ -906,7 +906,7 @@ op create_catch_rule(
   @doc("合う通知を除く正規表現")
   skip?: string,
 
-  @doc("メインの bot に頼むこと。4000 文字まで")
+  @doc("メインの bot に頼むこと")
   instruction?: string,
 
   @doc("false で止めておく。標準は true")

@@ -144,13 +144,6 @@ impl Data {
             {
                 return bad("タスク");
             }
-            use crate::weblink::MAX_URL_CHARS;
-            if t.urls.iter().any(|u| u.chars().count() > MAX_URL_CHARS) {
-                return Err(Error::Invalid(format!(
-                    "タスク「{}」に {MAX_URL_CHARS} 文字より長い URL があります",
-                    t.title
-                )));
-            }
         }
         if let Some(r) = self.ai_rules.iter().find(|r| {
             r.workspace_id
@@ -761,14 +754,13 @@ mod tests {
     }
 
     #[test]
-    fn リンクはいくつでも入り長さは上限ちょうどまで入る() {
-        use crate::weblink::MAX_URL_CHARS;
+    fn リンクはいくつでもどの長さでも入る() {
         assert!(!rejects(|d| {
             d.tasks[0].urls = (0..120).map(|n| format!("https://e.x/{n}")).collect();
         }));
-        let url = |n: usize| format!("https://e.x/{}", "a".repeat(n - "https://e.x/".len()));
-        assert!(!rejects(|d| d.tasks[0].urls = vec![url(MAX_URL_CHARS)]));
-        assert!(rejects(|d| d.tasks[0].urls = vec![url(MAX_URL_CHARS + 1)]));
+        assert!(!rejects(|d| {
+            d.tasks[0].urls = vec![format!("https://e.x/{}", "a".repeat(9000))];
+        }));
     }
 
     #[test]
