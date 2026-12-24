@@ -53,6 +53,8 @@ private let earlierKeys: [String: String] = [
     private var shown = false
     var owner: @MainActor (_ fail: (String) -> Void) async -> Bool = { await Owner.confirm("プロファイルのロック", $0) }
     private var timer: Task<Void, Never>?
+    private var clocks: Task<Void, Never>?
+    private var rang = 0.0
 
     @Published private(set) var stamp = 0
     @Published private(set) var shell = Record()
@@ -227,8 +229,29 @@ private let earlierKeys: [String: String] = [
         let changed = base.text("autoLock") != nextBase.text("autoLock")
         base = nextBase
         if changed { resetTimer() }
+        awaitClock()
         stamp += 1
         dress()
+    }
+
+    func clockChanged() async throws {
+        try await load()
+        if hasAlerts { try await updateAlarms(true) }
+    }
+
+    private func awaitClock() {
+        let at = base.num("clockAt")
+        clocks?.cancel()
+        guard at > 0, at != rang else { return }
+        clocks = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(max(at - Date().timeIntervalSince1970 * 1_000, 0) + 50) * 1_000_000)
+            guard !Task.isCancelled, let self, !self.locked else { return }
+            self.rang = at
+            self.run { [self] in
+                Chime.heard(self, try await self.send(native("clock")))
+                try await self.clockChanged()
+            }
+        }
     }
 
     private func dress() {

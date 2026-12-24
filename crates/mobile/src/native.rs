@@ -29,6 +29,8 @@ pub(crate) use chat::work::shown as files_shown;
 pub(crate) use chat::{thread_root, threads, tracked_label};
 pub(crate) use settings::{key as settings_key, mono_fonts, STOCK_MONO};
 
+const CHIME_MS: i64 = 5000;
+
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Action {
@@ -126,6 +128,11 @@ pub enum Action {
         command: Option<String>,
         task: Option<String>,
         length: Option<i64>,
+    },
+    ClockSound {
+        owner: malakt_core::face::Owner,
+        field: String,
+        path: String,
     },
     Export {
         path: String,
@@ -354,6 +361,13 @@ impl Action {
                         }
                     }
                 }
+                for (title, at) in clock_ends(s)? {
+                    if at > now_ms() {
+                        upcoming.push(json!({
+                            "id":format!("clock-{at}"),"title":title,"at":(at + 999) / 1000
+                        }));
+                    }
+                }
                 upcoming.sort_by_key(|item| item["at"].as_i64());
                 json!({"alerts":upcoming})
             }
@@ -412,6 +426,10 @@ impl Action {
                 task,
                 length,
             } => clock(s, command.as_deref(), task, length)?,
+            Self::ClockSound { owner, field, path } => {
+                std::fs::write(path, crate::studio::sound(s, owner, &field)?)?;
+                json!({})
+            }
             Self::Export { path } => {
                 let file = std::fs::File::create_new(path)?;
                 malakt_core::archive::export(s, file)?;
@@ -634,7 +652,9 @@ fn save_settings(s: &mut Store, mut values: Values, before: &Values) -> Result<(
 pub(crate) fn base(s: &Store) -> Result<Value> {
     let main = s.main_ai_bot()?;
     let on = |key: &str| -> Result<bool> { Ok(s.setting(key)?.as_deref() == Some("1")) };
+    let ends = clock_ends(s)?.into_iter().map(|(_, at)| at).min();
     Ok(json!({
+        "clockAt":ends,
         "services":chat::services::listed(s).map_err(|e| invalid(&format!("{e:#}")))?,"agentAt":chat::agent::at(s).map_err(|e| invalid(&format!("{e:#}")))?,"jobs":chat::jobs(s)?,"autoLock":lock::phone_auto_after(s)?,
         "effort":s.setting("mobile.ai.effort")?.unwrap_or_default(),
         "arrange":on("ai.arrange")?,"track":on("ai.track")?,"mainBot":main.name,"mainBotId":main.id
@@ -984,6 +1004,41 @@ fn save(s: &mut Store, kind: Kind, id: Option<&str>, v: Values) -> Result<String
     Ok(id.unwrap_or_default().into())
 }
 
+fn clock_ends(s: &Store) -> Result<Vec<(String, i64)>> {
+    let (timer, pomo) = (s.timer_state()?, s.pomodoro_timer()?);
+    let countdown = timer.mode == timer::Mode::Countdown;
+    let timer = timer.ends_at().filter(|_| countdown);
+    let ends = [
+        ("タイマー".to_owned(), timer),
+        (pomo.phase.label().to_owned(), pomo.ends_at()),
+    ];
+    let running = ends.into_iter().filter_map(|(name, at)| Some((name, at?)));
+    Ok(running
+        .map(|(name, at)| (format!("{name}が終わりました"), at))
+        .collect())
+}
+
+fn chime(s: &Store, timer: &timer::Timer, pomo: &pomodoro::Timer, now: i64) -> Result<Value> {
+    use malakt_core::face::Owner;
+    let rested = pomo.last_ended.is_some_and(pomodoro::Phase::is_break);
+    let field = if rested { "break_sound" } else { "sound" };
+    let ends = [
+        (Owner::Timer, "sound", timer.ended_at),
+        (Owner::Pomodoro, field, pomo.ended_at),
+    ];
+    for (owner, field, at) in ends {
+        let style = s.clock_style(owner)?;
+        let key = match field {
+            "sound" => style.sound,
+            _ => style.break_sound,
+        };
+        if let Some(at) = at.filter(|at| now - at < CHIME_MS && !key.is_empty()) {
+            return Ok(json!({"id":format!("{}:{at}", owner.key()),"owner":owner,"field":field}));
+        }
+    }
+    Ok(Value::Null)
+}
+
 fn clock(
     s: &mut Store,
     command: Option<&str>,
@@ -1063,12 +1118,16 @@ fn clock(
         units
     };
     let rounds = s.pomodoro_settings()?.rounds;
+    let look =
+        |owner: Owner| crate::studio::look(s, owner).map_err(|why| Error::Invalid(why.to_string()));
     Ok(
         json!({"faces":faces(Owner::Timer),"focusFaces":faces(Owner::Pomodoro),
         "face":s.face(Owner::Timer)?.as_str(),"focusFace":s.face(Owner::Pomodoro)?.as_str(),
         "seconds":seconds,"progress":timer.progress(at),"focusProgress":pomo.progress(at),"focusSeconds":focus_seconds,
         "kanji":glyphs(seconds),"focusKanji":glyphs(focus_seconds),"status":status,"run":timer.run().as_str(),
-        "length":timer.length,"rounds":rounds,"done":pomo.done,"focusRun":pomo.run().as_str(),
+        "length":timer.length,"style":look(Owner::Timer)?,"focusStyle":look(Owner::Pomodoro)?,
+        "chime":chime(s, &timer, &pomo, at)?,
+        "rounds":rounds,"done":pomo.done,"focusRun":pomo.run().as_str(),
         "phase":pomo.phase.label(),"task":pomo.task_id,"focus":pomodoro::clock_label(pomo.remaining_ms(at)),
         "active":pomo.running(),"timer":timer.label(at),"running":timer.running(),"mode":timer.mode.as_str()}),
     )

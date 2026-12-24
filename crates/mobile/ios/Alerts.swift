@@ -18,7 +18,7 @@ enum Alerts {
             let body = UNMutableNotificationContent()
             body.title = row.text("title")
             body.sound = .default
-            let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+            let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
             let id = lead + row.selfID
             try await center.add(UNNotificationRequest(identifier: id, content: body, trigger: UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)))
             current.insert(id)

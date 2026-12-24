@@ -1,3 +1,5 @@
+use serde::{Deserialize, Serialize};
+
 use crate::{Error, Result, Store};
 
 pub const TIMER_KEY: &str = "timer.face";
@@ -19,7 +21,8 @@ pub enum Face {
     Tomato,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Owner {
     Timer,
     Pomodoro,

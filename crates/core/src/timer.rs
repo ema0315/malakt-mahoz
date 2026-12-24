@@ -152,11 +152,15 @@ impl Timer {
         }
     }
 
+    pub fn ends_at(&self) -> Option<i64> {
+        let left = (self.cap() - self.elapsed).max(0);
+        self.since.map(|since| since + left)
+    }
+
     pub fn advance(&mut self, now: i64) -> bool {
-        let Some(since) = self.since else {
+        let Some(end_at) = self.ends_at() else {
             return false;
         };
-        let end_at = since + (self.cap() - self.elapsed).max(0);
         if now < end_at {
             return false;
         }

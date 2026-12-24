@@ -1,7 +1,11 @@
 package app.malakt.mobile
 
+import android.media.AudioAttributes
 import android.media.AudioManager
+import android.media.MediaPlayer
 import android.view.KeyEvent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -44,6 +48,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -61,9 +66,11 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 private val PANEL = hex("#0b0b0e")
@@ -87,6 +94,64 @@ private val DOTS = listOf(
 )
 private val SEGMENTS = listOf(0b1111110, 0b0110000, 0b1101101, 0b1111001, 0b0110011, 0b1011011, 0b1011111, 0b1110000, 0b1111111, 0b1111011)
 
+class ClockDress(row: JSONObject? = null) {
+    val back = row?.text("back").orEmpty()
+    val accent = row?.text("accent")?.takeIf { it.isNotEmpty() }?.let(::hex)
+    val ink = row?.text("ink")?.takeIf { it.isNotEmpty() }?.let(::hex)
+    val font = row?.text("font").orEmpty()
+
+    fun ground(face: String) = when (back) {
+        "" -> face
+        "progress" -> "minimal"
+        else -> back
+    }
+
+    fun type(size: TextUnit, color: Color) = TextStyle(
+        color = color, fontSize = size, textAlign = TextAlign.Center,
+        fontFamily = when (font) {
+            "sans", "bold" -> Look.family
+            "serif" -> FontFamily.Serif
+            "light" -> FontFamily.SansSerif
+            else -> Look.mono
+        },
+        fontWeight = when (font) {
+            "bold" -> FontWeight.Bold
+            "light" -> FontWeight.Light
+            else -> null
+        },
+    )
+}
+
+object Chime {
+    private var player: MediaPlayer? = null
+    private var last = ""
+
+    fun heard(m: Mobile, state: JSONObject) {
+        val chime = state.optJSONObject("chime") ?: return
+        if (chime.text("id") == last) return
+        last = chime.text("id")
+        ring(m, chime)
+    }
+
+    fun ring(m: Mobile, sound: JSONObject) = m.run {
+        m.copied(native("clock_sound", "owner" to sound.text("owner"), "field" to sound.text("field"))) { file, _ ->
+            val next = MediaPlayer()
+            try {
+                next.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build())
+                file.inputStream().use { next.setDataSource(it.fd) }
+                withContext(Dispatchers.IO) { next.prepare() }
+                player?.release()
+                player = next
+                next.start()
+                delay(10_000)
+            } finally {
+                if (player === next) player = null
+                next.release()
+            }
+        }
+    }
+}
+
 data class Moment(
     val label: String = "",
     val secs: Int = 0,
@@ -97,12 +162,18 @@ data class Moment(
     val work: Boolean = true,
     val dim: Boolean = false,
     val running: Boolean = false,
+    val dress: ClockDress = ClockDress(),
     val w: Dp = 0.dp,
     val h: Dp = 0.dp,
 ) {
     val share get() = progress.coerceIn(0f, 1f)
-    val lamp get() = (if (work) LAMP_WORK else LAMP_REST).copy(alpha = if (dim) .45f else 1f)
+    val lamp get() = (dress.accent ?: if (work) LAMP_WORK else LAMP_REST).copy(alpha = if (dim) .45f else 1f)
     val ink get() = if (dim) C.mutedText else C.foreground
+    fun ink(face: String) = when {
+        dim -> C.mutedText
+        else -> dress.ink ?: dress.accent?.takeIf { face == "minimal" || face == "jacket" || face == "tomato" } ?: C.foreground
+    }
+
     val card: Dp
         get() {
             val colons = label.count { it == ':' }.toFloat()
@@ -438,10 +509,7 @@ private fun DrawScope.paintSegments(letter: Char, box: Rect, color: Color) {
 private fun sized(font: Dp): TextUnit = with(androidx.compose.ui.platform.LocalDensity.current) { font.toSp() }
 
 @Composable
-private fun figures(font: Dp, color: Color) = TextStyle(color = color, fontSize = sized(font), fontFamily = Look.mono, textAlign = TextAlign.Center)
-
-@Composable
-private fun FlipCard(letter: String, wide: Dp) {
+private fun FlipCard(letter: String, wide: Dp, dress: ClockDress) {
     val tall = wide * 1.45f
     val half = tall / 2
     val turn = remember { Animatable(1f) }
@@ -464,7 +532,7 @@ private fun FlipCard(letter: String, wide: Dp) {
             .background(if (upper) CARD_TOP else CARD_BOTTOM).clipToBounds(),
     ) {
         Box(Modifier.wrapContentSize(Alignment.TopStart, true).offset(y = if (upper) high - half else -half).size(wide, tall), Alignment.Center) {
-            BasicText(text, style = figures(wide * 1.05f, CARD_INK), maxLines = 1)
+            BasicText(text, style = dress.type(sized(wide * 1.05f), dress.ink ?: dress.accent ?: CARD_INK), maxLines = 1)
         }
         if (shade > 0) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = shade)))
     }
@@ -487,7 +555,7 @@ private fun Flip(r: Moment) {
         r.label.forEach { letter ->
             if (letter == ':') Column(Modifier.width(wide * .4f), Arrangement.spacedBy(wide * .29f), Alignment.CenterHorizontally) {
                 repeat(2) { Box(Modifier.size(wide * .13f).background(CARD_TOP, CircleShape)) }
-            } else FlipCard(letter.toString(), wide)
+            } else FlipCard(letter.toString(), wide, r.dress)
         }
     }
 }
@@ -502,7 +570,7 @@ private fun Tategaki(r: Moment) {
         text.forEach {
             Box(Modifier.height(size * 1.12f), Alignment.Center) {
                 BasicText(
-                    it.toString(), Modifier.wrapContentSize(unbounded = true), TextStyle(color = color, fontSize = sized(size), fontFamily = FontFamily.Serif),
+                    it.toString(), Modifier.wrapContentSize(unbounded = true), r.dress.type(sized(size), color).let { if (r.dress.font.isEmpty()) it.copy(fontFamily = FontFamily.Serif) else it },
                     overflow = TextOverflow.Visible, softWrap = false, maxLines = 1,
                 )
             }
@@ -510,10 +578,10 @@ private fun Tategaki(r: Moment) {
     }
     Row(horizontalArrangement = Arrangement.spacedBy(font * .45f)) {
         Upright(r.units.lastOrNull().orEmpty(), font * .58f, C.mutedText)
-        Box(Modifier.size(u(2), font * 1.12f * rows).background(VERMILION.copy(alpha = .22f))) {
-            Box(Modifier.fillMaxWidth().fillMaxHeight(r.share).background(VERMILION))
+        Box(Modifier.size(u(2), font * 1.12f * rows).background((r.dress.accent ?: VERMILION).copy(alpha = .22f))) {
+            Box(Modifier.fillMaxWidth().fillMaxHeight(r.share).background(r.dress.accent ?: VERMILION))
         }
-        Upright(big, font, r.ink)
+        Upright(big, font, r.dress.ink ?: r.ink)
     }
 }
 
@@ -584,7 +652,7 @@ fun ClockFace(
             else -> Box(
                 touch.then(if (look.width == null) Modifier.fillMaxWidth() else Modifier.width(look.width)).then(if (look.height == null) Modifier else Modifier.height(look.height)),
                 Alignment.Center,
-            ) { BasicText(r.label, style = figures(look.font, r.ink), softWrap = false, maxLines = 1) }
+            ) { BasicText(r.label, style = r.dress.type(sized(look.font), r.ink(face)), softWrap = false, maxLines = 1) }
         }
     }
     @Composable
@@ -636,7 +704,8 @@ fun ClockFace(
 }
 
 @Composable
-fun BoxScope.ClockBack(face: String, share: Float, color: Color) {
+fun BoxScope.ClockBack(m: Mobile, face: String, owner: String, share: Float, color: Color) {
+    if (face == "scene") view(m, screen("clock_back", "owner" to owner))?.let { Scene(it, Modifier.matchParentSize()) }
     if (face == "minimal") Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(share.coerceIn(0f, 1f)).background(color.copy(alpha = .16f)))
     if (face == "jacket") Box(Modifier.matchParentSize().background(C.muted.copy(alpha = .5f)), Alignment.Center) {
         Icon("music", size = u(170), tint = C.mutedText.copy(alpha = .14f))
@@ -654,6 +723,8 @@ class Ticker(private val m: Mobile, private val focus: Boolean) {
         val was = running
         state = m.send(native("clock", "command" to command, "task" to task, "length" to length))
         if (was && !running && command == null && !Look.still) flash++
+        Chime.heard(m, state)
+        if (command != null) m.clockChanged()
     }
 
     fun tick(command: String, task: String? = null, length: Int? = null) = m.run { read(command, task, length) }
@@ -667,9 +738,19 @@ class Ticker(private val m: Mobile, private val focus: Boolean) {
         } while (running && currentCoroutineContext().isActive)
     }
 
-    fun faces(at: Rect, key: String) = m.layers.menu(at, state.rows(key + "s").map { row ->
-        Choice(row.text("name"), checked = row.text("id") == state.text(key)) { tick(key, row.text("id")) }
-    })
+    fun faces(at: Rect, key: String, set: (JSONObject) -> Unit) = m.run {
+        val faces = state.rows(key + "s").map { row -> Choice(row.text("name"), checked = row.text("id") == state.text(key)) { tick(key, row.text("id")) } }
+        val rows = m.read(screen("menu", "of" to "clock", "owner" to owner)).rows("items")
+        m.layers.menu(at, faces + m.choices(rows, set))
+    }
+
+    val owner get() = if (focus) "pomodoro" else "timer"
+
+    suspend fun dress(ask: JSONObject) {
+        val done = m.send(ask)
+        m.load()
+        done.optJSONObject("ring")?.let { Chime.ring(m, it) }
+    }
 }
 
 @Composable
@@ -692,8 +773,20 @@ private fun Toggler(running: Boolean, run: () -> Unit) =
     Btn(icon = if (running) "pause" else "play", size = Big.L, tip = if (running) "一時停止" else "開始", tag = "clock-toggle", corner = 99.dp, run = run)
 
 @Composable
-private fun Faces(clock: Ticker, key: String) =
-    Btn(icon = "palette", fill = Fill.Ghost, size = Big.XS, tip = "表示テーマ", place = { clock.faces(it, key) }) {}
+private fun Faces(m: Mobile, clock: Ticker, key: String) {
+    var field by remember { mutableStateOf("") }
+    val file = rememberLauncherForActivityResult(OpenDocument()) { uri ->
+        if (uri != null) m.run {
+            m.staged(uri) { clock.dress(edit("clock_file", "owner" to clock.owner, "field" to field, "path" to it.absolutePath)) }
+        }
+    }
+    val set: (JSONObject) -> Unit = { next ->
+        field = next.text("pick")
+        if (field.isEmpty()) m.run { clock.dress(edit("clock_style", "owner" to clock.owner, "set" to next.obj("set"))) }
+        else file.launch(arrayOf(if (field == "background") "image/*" else "audio/*"))
+    }
+    Btn(icon = "palette", fill = Fill.Ghost, size = Big.XS, tip = "表示テーマ", place = { clock.faces(it, key, set) }) {}
+}
 
 @Composable
 fun TimerPage(m: Mobile) {
@@ -701,7 +794,8 @@ fun TimerPage(m: Mobile) {
     val state = clock.state
     val run = state.text("run")
     val countdown = state.text("mode") != "stopwatch"
-    val color = if (run == "done") C.success else C.primary
+    val dress = ClockDress(state.optJSONObject("style"))
+    val color = dress.accent ?: if (run == "done") C.success else C.primary
     var editing by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf("") }
     val focus = remember { FocusRequester() }
@@ -718,16 +812,16 @@ fun TimerPage(m: Mobile) {
         ClockBar {
             Btn(icon = "hourglass", fill = Fill.Ghost, size = Big.XS, tip = "カウントダウン", tag = "countdown", on = countdown) { send("countdown") }
             Btn(icon = "timer", fill = Fill.Ghost, size = Big.XS, tip = "ストップウォッチ", tag = "stopwatch", on = !countdown) { send("stopwatch") }
-            Faces(clock, "face")
+            Faces(m, clock, "face")
         }
         Box(Modifier.fillMaxWidth().weight(1f)) {
-            ClockBack(state.text("face"), state.optDouble("progress", 0.0).toFloat(), color)
+            ClockBack(m, dress.ground(state.text("face")), "timer", state.optDouble("progress", 0.0).toFloat(), color)
             Column(Modifier.fillMaxSize().foot().padding(s(3)), Arrangement.spacedBy(s(3)), Alignment.CenterHorizontally) {
                 if (!state.has("face")) Spacer(Modifier.weight(1f)) else ClockFace(
                     state.text("face"),
                     Moment(
                         state.text("timer"), state.optInt("seconds"), state.strings("kanji"), countdown, state.optDouble("progress", 0.0).toFloat(), color,
-                        run != "done", run == "paused", clock.running,
+                        run != "done", run == "paused", clock.running, dress,
                     ),
                     state.text("status"), Modifier.weight(1f), flash = clock.flash,
                     change = if (countdown && !clock.running) ({ draft = state.text("timer"); editing = true }) else null,
@@ -763,7 +857,8 @@ fun PomodoroPage(m: Mobile) {
     var page by remember { mutableStateOf("") }
     val run = state.text("focusRun")
     val rest = state.has("phase") && state.text("phase") != "作業"
-    val color = if (rest) C.success else C.primary
+    val dress = ClockDress(state.optJSONObject("focusStyle"))
+    val color = dress.accent ?: if (rest) C.success else C.primary
     Column(Modifier.fillMaxSize().testTag("pomodoro-page")) {
         when (page) {
             "tasks" -> {
@@ -779,17 +874,17 @@ fun PomodoroPage(m: Mobile) {
             }
             else -> {
                 ClockBar {
-                    Faces(clock, "focusFace")
+                    Faces(m, clock, "focusFace")
                     Btn(icon = "settings", fill = Fill.Ghost, size = Big.XS, tip = "設定", tag = "pomodoro-settings") { page = "settings" }
                 }
                 Box(Modifier.fillMaxWidth().weight(1f)) {
-                    ClockBack(state.text("focusFace"), state.optDouble("focusProgress", 0.0).toFloat(), color)
+                    ClockBack(m, dress.ground(state.text("focusFace")), "pomodoro", state.optDouble("focusProgress", 0.0).toFloat(), color)
                     Column(Modifier.fillMaxSize().foot().padding(s(3)), Arrangement.spacedBy(s(3)), Alignment.CenterHorizontally) {
                         if (!state.has("focusFace")) Spacer(Modifier.weight(1f)) else ClockFace(
                             state.text("focusFace"),
                             Moment(
                                 state.text("focus"), state.optInt("focusSeconds"), state.strings("focusKanji"), true, state.optDouble("focusProgress", 0.0).toFloat(),
-                                color, !rest, run == "paused", clock.running,
+                                color, !rest, run == "paused", clock.running, dress,
                             ),
                             state.text("phase") + if (run == "paused") "（一時停止中）" else "", Modifier.weight(1f),
                             Rounds(minOf(state.optInt("done"), state.optInt("rounds")), state.optInt("rounds")), clock.flash,

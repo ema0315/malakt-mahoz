@@ -1849,6 +1849,43 @@ open class NativeTest {
         }
     }
 
+    @Test fun aClockWearsTheChosenBackgroundColorAndFont() {
+        change("theme", "value" to "light")
+        on { window.go(Place("timer")) }
+        for ((menu, name) in listOf("背景" to "朝もや", "配色" to "木苺", "フォント" to "明朝", "終了音" to "銅鑼")) {
+            await("表示テーマ")
+            tap("表示テーマ")
+            tap("menu:$menu")
+            tap("menu:$name")
+            ready()
+        }
+        val style = ask(native("clock")).obj("style")
+        assertEquals("scene", style.text("back"))
+        assertEquals("#da4775", style.text("accent"))
+        assertEquals("serif", style.text("font"))
+        capture("clock-dressed")
+        for (face in listOf("flip", "kanji", "jacket")) {
+            ask(native("clock", "command" to "face", "task" to face))
+            on { window.go(Place("home")) }
+            on { window.go(Place("timer")) }
+            capture("clock-$face")
+        }
+        change("theme", "value" to "dark")
+        capture("clock-dark")
+        tap("表示テーマ")
+        tap("menu:装飾を標準に戻す")
+        until { ask(native("clock")).obj("style").text("back").isEmpty() }
+    }
+
+    @Test fun aTimerThatEndsOnAnotherPageLeavesItsNotice() {
+        on { window.go(Place("timer")) }
+        ask(native("clock", "command" to "duration", "task" to "0:02"))
+        ask(native("clock", "command" to "start"))
+        on { window.go(Place("home")) }
+        on { run { load() } }
+        until { ask(screen("notices")).rows("rows").any { it.text("text").contains("タイマー") } }
+    }
+
     @Test fun everyPlaceAndDialogOpens() {
         val task = write(CAT)
         write(NAMELESS)

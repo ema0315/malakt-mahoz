@@ -1680,9 +1680,7 @@ impl Store {
         key: &str,
         change: impl FnOnce(Option<String>) -> Option<String>,
     ) -> Result<()> {
-        let tx = self
-            .conn
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let tx = writing(&mut self.conn)?;
         let now: Option<String> = tx
             .query_row(
                 "SELECT value FROM settings WHERE key = ?1",

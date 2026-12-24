@@ -1924,3 +1924,39 @@ fn an_event_of_the_phone_and_a_task_are_synced_with_one_request() {
     );
     assert_eq!((&again["added"], &again["updated"]), (&json!(0), &json!(0)));
 }
+
+#[test]
+fn a_clock_that_ends_is_told_ahead_and_rings_the_chosen_sound() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut m = Client::open(dir.path().join("q7xk2m.db")).unwrap();
+    let chosen = json!({"sound":"plugin:studio/bell"});
+    let styled = act(
+        &mut m,
+        json!({"act":"clock_style","owner":"timer","set":chosen}),
+    );
+    assert_eq!(styled["ring"], json!({"owner":"timer","field":"sound"}));
+    send(
+        &mut m,
+        json!({"action":"clock","command":"duration","task":"0:01"}),
+    );
+    let started = send(&mut m, json!({"action":"clock","command":"start"}));
+    assert_eq!(started["chime"], Value::Null);
+    let base = view(&mut m, json!({"view":"base"}));
+    let end = base["clockAt"].as_i64().unwrap();
+    let told = send(&mut m, json!({"action":"alerts"}));
+    assert_eq!(told["alerts"][0]["title"], "タイマーが終わりました");
+    assert_eq!(told["alerts"][0]["id"], json!(format!("clock-{end}")));
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let ended = send(&mut m, json!({"action":"clock"}));
+    assert_eq!(ended["run"], "done");
+    assert_eq!(
+        (&ended["chime"]["owner"], &ended["chime"]["field"]),
+        (&json!("timer"), &json!("sound"))
+    );
+    let file = dir.path().join("w5c8hz.wav");
+    send(
+        &mut m,
+        json!({"action":"clock_sound","owner":"timer","field":"sound","path":file}),
+    );
+    assert!(std::fs::read(file).unwrap().starts_with(b"RIFF"));
+}

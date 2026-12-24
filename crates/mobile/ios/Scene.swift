@@ -51,6 +51,7 @@ private struct Painted: View {
         let kind = layer.text("kind")
         let colors = layer.strings("colors").map { hue($0, C.foreground) }
         if kind == "image" { Photo(layer: layer) }
+        else if kind == "veil" { C.background.opacity(layer.num(Look.dark ? "dark" : "light")) }
         else if moving.contains(kind) { if !Look.still && !colors.isEmpty { Motes(kind: kind, layer: layer, colors: colors) } }
         else if !colors.isEmpty {
             Canvas { context, size in paint(kind, colors, context, size) }
