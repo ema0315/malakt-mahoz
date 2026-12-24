@@ -728,6 +728,20 @@ open class NativeTest {
         ui.onNodeWithTag("list-search").assertTextContains(CAT)
     }
 
+    @Test fun aWorkspaceDeletedWhileItIsOpenGoesBackToTheHome() {
+        val above = change("new_workspace").text("id")
+        val space = change("new_workspace", "parent" to above).text("id")
+        on { window.go(Place("list", space)); window.go(Place("list", "all")); window.go(Place("list", space)) }
+        ui.waitUntil(WAIT) { ui.onAllNodesWithTag("list").fetchSemanticsNodes().isNotEmpty() }
+        on { window.menu = true }
+        change("delete_workspace", "id" to above)
+        until { m.window.place == Place() }
+        assertEquals(listOf(Place(), Place("list", "all")), m.window.back)
+        assertTrue(m.window.menu)
+        ui.waitForIdle()
+        assertNull(m.layers.notice)
+    }
+
     @Test fun workspaceCardsOfTheHomeHaveTheSameRoomOnBothSides() {
         val space = change("new_workspace").text("id")
         on { window.go(Place()) }
