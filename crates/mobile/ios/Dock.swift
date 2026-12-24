@@ -209,7 +209,13 @@ private struct DrawnStops: View {
             }
             .onAppear { reader.scrollTo(on, anchor: .center) }
             .background {
-                GeometryReader { space in Color.clear.onChange(of: space.size.width) { _ in reader.scrollTo(on, anchor: .center) } }
+                GeometryReader { space in
+                    Color.clear.task(id: "\(on.tag) \(space.size.width)") {
+                        try? await Task.sleep(nanoseconds: 300_000_000)
+                        guard !Task.isCancelled else { return }
+                        withAnimation(Look.still ? nil : quint(0.25)) { reader.scrollTo(on, anchor: .center) }
+                    }
+                }
             }
             .onChange(of: on) { next in withAnimation(Look.still ? nil : quint(0.25)) { reader.scrollTo(next, anchor: .center) } }
         }
