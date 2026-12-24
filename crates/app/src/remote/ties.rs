@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use gpui_kit::*;
@@ -6,6 +6,7 @@ use malakt_caldav::http::Discovery;
 use malakt_mobile::link::{host::Line, serve::Ties};
 use serde_json::{json, Value};
 
+use malakt_core::folders::Home;
 use malakt_core::Store;
 use malakt_mobile::plugins::{Shelf, ShelfChange};
 
@@ -21,6 +22,7 @@ const NO_PLACE: &str = "データベースの場所が分からないので、MC
 struct Tied {
     here: Option<(Arc<dyn Secrets>, Discover)>,
     notes: async_channel::Sender<Note>,
+    homes: crate::skill_folders::Homes,
 }
 
 impl Tied {
@@ -45,6 +47,11 @@ impl Ties for Tied {
             Some(secret) => secrets.set(account, secret),
             None => secrets.delete(account),
         }
+    }
+
+    fn skill_homes(&self) -> Vec<Home> {
+        let homes = self.homes.lock();
+        homes.unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     fn shelf(&self, store: &Store) -> Result<Shelf, String> {
@@ -75,6 +82,7 @@ pub(super) fn ties(notes: async_channel::Sender<Note>, cx: &App) -> Arc<dyn Ties
     Arc::new(Tied {
         here: caldav.map(|c| (c.secrets.clone(), c.discover.clone())),
         notes,
+        homes: crate::skill_folders::homes(cx),
     })
 }
 

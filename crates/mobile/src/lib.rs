@@ -75,9 +75,12 @@ enum Stage {
     Reviewing(Review),
 }
 
+const FOLDERS_FRESH: std::time::Duration = std::time::Duration::from_secs(2);
+
 pub struct Client {
     store: Store,
     stage: Stage,
+    folders_read: Option<std::time::Instant>,
 }
 
 fn task(t: &malakt_core::Task) -> Value {
@@ -93,7 +96,19 @@ impl Client {
         Ok(Self {
             store,
             stage: Stage::Idle,
+            folders_read: None,
         })
+    }
+
+    pub(crate) fn read_skill_folders(&mut self) {
+        let fresh = |at: std::time::Instant| at.elapsed() < FOLDERS_FRESH;
+        if self.folders_read.is_some_and(fresh) {
+            return;
+        }
+        let homes = native::ties().map_or_else(Vec::new, |ties| ties.skill_homes());
+        self.store
+            .put_folder_skills(malakt_core::folders::read(&homes));
+        self.folders_read = Some(std::time::Instant::now());
     }
 
     pub fn call(&mut self, input: &str) -> String {

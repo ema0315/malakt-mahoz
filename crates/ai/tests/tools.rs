@@ -1,6 +1,6 @@
 use malakt_ai::shell::Shell;
 use malakt_ai::tools::{
-    comment_context, confirmation_text, execute, summary, workspace_skills, SkillForm,
+    comment_context, confirmation_text, execute, skills_room, summary, workspace_skills,
 };
 use malakt_core::Store;
 use serde_json::{json, Value};
@@ -704,9 +704,9 @@ fn rules_of_one_workspace_are_written_under_its_name_in_order() {
         )));
     }
     assert_eq!(
-        workspace_skills(&store, &[ws.as_str()], SkillForm::Names).unwrap(),
+        workspace_skills(&store, &[ws.as_str()], skills_room(None)).unwrap(),
         format!(
-            "ワークスペース「k4pzw8ne」のスキルです。同じように読んで従ってください。\n- n1sd4xqo（ID: {}、合うときだけ）: b1kz7umt\n- n2hw0frc（ID: {}、合うときだけ）: b2ev6pyl",
+            "ワークスペース「k4pzw8ne」のスキル\n- n1sd4xqo（ID: {}）: b1kz7umt\n- n2hw0frc（ID: {}）: b2ev6pyl",
             ids[0], ids[1]
         )
     );

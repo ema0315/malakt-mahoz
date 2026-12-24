@@ -1,10 +1,11 @@
 use anyhow::Result;
 use malakt_core::{
     alert::TaskAlerts,
+    folders::FolderSkill,
     repeat::{next_label, Rule},
     routine::Routine,
     schedule::{due_days_label, Schedule, DUE_DAYS, DUE_HOURS},
-    skills::{AiSkill, Apply},
+    skills::AiSkill,
     time_of, timing,
     view::{self, Priority},
     Id, Role, Scope, Status, TaskFilter,
@@ -37,7 +38,8 @@ pub fn auto(ctx: &Ctx<'_>, kind: Kind, workspace: Option<&str>) -> Result<Value>
     let mut out = match kind {
         Kind::Rule => json!({
             "add":"スキルを追加",
-            "rows":ctx.s.ai_skills(scope)?.iter().map(rule).collect::<Vec<_>>(),
+            "rows":ctx.s.ai_skills(scope)?.iter().map(rule)
+                .chain(folders(ctx, scope)?).collect::<Vec<_>>(),
             "lost":lost(ctx, scope)?
         }),
         Kind::Routine => json!({
@@ -76,15 +78,42 @@ fn scopes(ctx: &Ctx<'_>, scope: Option<&str>, none: &str) -> Vec<Entry> {
 }
 
 fn state(put: &Put<'_>, on: bool) -> Value {
+    switch(put, on, "停止")
+}
+
+fn switch(put: &Put<'_>, on: bool, off: &str) -> Value {
     let pick = |label: &str, value: bool| {
         item(label)
             .checked(value == on)
             .act(put.act("enabled", value))
     };
     json!({
-        "text":if on { "有効" } else { "停止" },"tip":"状態",
-        "menu":[pick("有効", true), pick("停止", false)]
+        "text":if on { "有効" } else { off },"tip":"状態",
+        "menu":[pick("有効", true), pick(off, false)]
     })
+}
+
+fn folders(ctx: &Ctx<'_>, scope: Option<&str>) -> Result<Vec<Value>> {
+    if scope.is_some() {
+        return Ok(Vec::new());
+    }
+    Ok(ctx.s.folder_skills()?.iter().map(folder).collect())
+}
+
+fn folder(one: &FolderSkill) -> Value {
+    let words = |id: &str, text: &str, quiet: bool| json!({"id":id,"name":"","look":"words","value":text,"quiet":quiet});
+    let r = &one.skill;
+    let mut row = rule(r);
+    row["fixed"] = json!(true);
+    row["fields"] = [
+        words("folder", &one.shown, true),
+        words("description", &r.description, false),
+        words("body", &r.body, false),
+    ]
+    .into_iter()
+    .filter(|field| field["value"] != "")
+    .collect();
+    row
 }
 
 fn rule(r: &AiSkill) -> Value {
@@ -92,17 +121,9 @@ fn rule(r: &AiSkill) -> Value {
         kind: "rule",
         id: &r.id,
     };
-    let apply: Vec<Entry> = Apply::ALL
-        .iter()
-        .map(|a| {
-            item(a.label())
-                .checked(r.enabled && r.apply == *a)
-                .act(put.act("apply", a.as_str()))
-        })
-        .collect();
     json!({
         "id":r.id,"name":r.name,"enabled":r.enabled,"tip":"スキルの名前",
-        "state":{"text":if r.enabled { r.apply.label() } else { "停止中" },"tip":"使う場面","menu":apply},
+        "state":switch(&put, r.enabled, "無効"),
         "fields":[
             put.text("description", "", &r.description, "使うとき"),
             put.area("body", "", &r.body, "")

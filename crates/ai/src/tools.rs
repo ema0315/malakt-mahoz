@@ -1,7 +1,11 @@
 use std::path::PathBuf;
 
 use malakt_core::bots::{AiBot, BotPatch};
-use malakt_core::skills::{AiSkill, Apply, SkillPatch};
+#[cfg(not(feature = "desktop"))]
+use malakt_core::folders::{self, FolderSkill};
+#[cfg(feature = "desktop")]
+use malakt_core::folders::{self, FolderSkill, Home, Wsl};
+use malakt_core::skills::{AiSkill, SkillPatch};
 use malakt_core::view::Priority;
 use malakt_core::{
     when, Comment, DueRule, Person, Role, Roles, Scope, Status, Store, Task, TaskDraft, TaskFilter,
@@ -411,9 +415,29 @@ fn skill_json(r: &AiSkill) -> Value {
         "description": r.description,
         "body": r.body,
         "enabled": r.enabled,
-        "apply": r.apply.as_str(),
         "default": r.preset.is_some(),
     })
+}
+
+fn folder_skill_json(one: &FolderSkill) -> Value {
+    let mut out = skill_json(&one.skill);
+    out["folder"] = json!(one.shown);
+    out
+}
+
+fn without_body(mut skill: Value) -> Value {
+    if let Some(skill) = skill.as_object_mut() {
+        skill.remove("body");
+    }
+    skill
+}
+
+fn skill_name(skill: &AiSkill) -> Value {
+    without_body(skill_json(skill))
+}
+
+fn folder_skill_name(one: &FolderSkill) -> Value {
+    without_body(folder_skill_json(one))
 }
 
 fn artifact_info_json(a: &malakt_core::artifact::Info) -> Value {
@@ -961,12 +985,6 @@ fn take_in_background_images(store: &mut Store, background: &str) -> Result<Stri
 }
 
 fn skill_patch(args: &Value) -> Result<SkillPatch, String> {
-    let apply = match optional(args, "apply") {
-        None => None,
-        Some(text) => {
-            Some(Apply::parse(text).ok_or_else(|| format!("apply が正しくありません: {text}"))?)
-        }
-    };
     let enabled = match args.get("enabled") {
         None => None,
         Some(Value::Bool(on)) => Some(*on),
@@ -977,7 +995,6 @@ fn skill_patch(args: &Value) -> Result<SkillPatch, String> {
         description: optional(args, "description").map(str::to_owned),
         body: optional(args, "body").map(str::to_owned),
         enabled,
-        apply,
     })
 }
 
@@ -3239,6 +3256,20 @@ pub fn execute(
                 "terminal_dir": store.setting(&workspace_dir_key(id)).map_err(core)?.unwrap_or_default(),
             })
         }
+        "list_ai_skills" if optional(args, "file").is_some_and(|f| !f.is_empty()) => {
+            let ids = args["ids"].as_array().map(Vec::as_slice);
+            let Some([Value::String(id)]) = ids else {
+                return Err(
+                    "file を読むときは、ids にフォルダのスキルを 1 つ渡してください".into(),
+                );
+            };
+            let file = required(args, "file")?;
+            let text = store
+                .folder_skill(id)
+                .and_then(|one| one.file(file))
+                .map_err(core)?;
+            json!({"id": id, "file": file, "text": text})
+        }
         "list_ai_skills"
             if args
                 .get("ids")
@@ -3247,7 +3278,12 @@ pub fn execute(
             let mut skills = Vec::new();
             for id in args["ids"].as_array().into_iter().flatten() {
                 let id = id.as_str().ok_or("ids には ID の文字列を渡してください")?;
-                skills.push(skill_json(&store.ai_skill(id).map_err(core)?));
+                skills.push(if folders::is_folder(id) {
+                    folder_skill_json(&store.folder_skill(id).map_err(core)?)
+                } else {
+                    skill_json(&store.ai_skill(id).map_err(core)?)
+                });
+                store.note_skill_use(id).map_err(core)?;
             }
             Value::Array(skills)
         }
@@ -3258,7 +3294,7 @@ pub fn execute(
                     .ai_skills(Some(id))
                     .map_err(core)?
                     .iter()
-                    .map(skill_json)
+                    .map(skill_name)
                     .collect()
             }
             None => {
@@ -3269,7 +3305,7 @@ pub fn execute(
                         workspaces.push(json!({
                             "id": w.id,
                             "name": w.name,
-                            "skills": skills.iter().map(skill_json).collect::<Vec<_>>(),
+                            "skills": skills.iter().map(skill_name).collect::<Vec<_>>(),
                         }));
                     }
                 }
@@ -3277,9 +3313,14 @@ pub fn execute(
                     .ai_skills(None)
                     .map_err(core)?
                     .iter()
-                    .map(skill_json)
+                    .map(skill_name)
                     .collect();
-                json!({"global": global, "workspaces": workspaces})
+                let mut all = json!({"global": global, "workspaces": workspaces});
+                let folders = store.folder_skills().map_err(core)?;
+                if !folders.is_empty() {
+                    all["folders"] = folders.iter().map(folder_skill_name).collect();
+                }
+                all
             }
         },
         "create_ai_skill" => {
@@ -3980,65 +4021,111 @@ pub fn bot_memory_note(bot: &AiBot) -> String {
     format!("この bot が前の会話で覚えたこと:\n{}", lines.join("\n"))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SkillForm {
-    Names,
-    Whole,
+const SKILLS_PERCENT: u64 = 2;
+const SKILL_BRIEF_CHARS: usize = 24;
+
+pub fn skills_room(window: Option<u64>) -> u64 {
+    window.unwrap_or(crate::compact::FALLBACK_WINDOW) * SKILLS_PERCENT / 100
 }
 
 #[cfg(feature = "desktop")]
-fn skills_text<'a>(skills: impl IntoIterator<Item = &'a AiSkill>, form: SkillForm) -> String {
-    let lines = skills.into_iter().map(|r| match form {
-        SkillForm::Names => format!(
-            "- {}（ID: {}{}）: {}",
-            r.name,
-            r.id,
-            if r.apply == Apply::Fit {
-                "、合うときだけ"
-            } else {
-                ""
-            },
-            match r.description.as_str() {
-                "" => crate::toolbox::gist(&r.body),
-                written => written.to_owned(),
-            }
-        ),
-        SkillForm::Whole if r.apply == Apply::Fit => match r.description.as_str() {
-            "" => format!("## {}（中身に合う作業のときだけ従う）\n{}", r.name, r.body),
-            when => format!(
-                "## {}（次の説明に合う作業のときだけ従う: {when}）\n{}",
-                r.name, r.body
-            ),
-        },
-        SkillForm::Whole => format!("## {}\n{}", r.name, r.body),
-    });
-    let gap = match form {
-        SkillForm::Names => "\n",
-        SkillForm::Whole => "\n\n",
+struct Listed {
+    skill: AiSkill,
+    at: String,
+}
+
+#[cfg(feature = "desktop")]
+impl Listed {
+    fn named(skill: AiSkill) -> Listed {
+        let at = format!("ID: {}", skill.id);
+        Listed { skill, at }
+    }
+}
+
+#[cfg(feature = "desktop")]
+fn listed(store: &Store, rows: &[Listed], room: u64) -> malakt_core::Result<Vec<String>> {
+    use malakt_core::skills::EVERY;
+    let line = |row: &Listed, about: &str| match about {
+        "" => format!("- {}（{}）", row.skill.name, row.at),
+        about => format!("- {}（{}）: {about}", row.skill.name, row.at),
     };
-    lines.collect::<Vec<_>>().join(gap)
+    let about = |skill: &AiSkill| match skill.description.as_str() {
+        "" => crate::toolbox::gist(&skill.body),
+        written => written.to_owned(),
+    };
+    let mut lines: Vec<String> = rows.iter().map(|r| line(r, &about(&r.skill))).collect();
+    let mut size: u64 = lines.iter().map(|l| crate::compact::tokens_of(l)).sum();
+    if size <= room {
+        return Ok(lines);
+    }
+    let uses = store.skill_uses()?;
+    let every = |ix: &usize| rows[*ix].skill.description.contains(EVERY);
+    let mut order: Vec<usize> = (0..rows.len()).collect();
+    order.sort_by_key(|ix| (every(ix), uses.get(&rows[*ix].skill.id).copied()));
+    let brief = |ix: usize| {
+        let whole = about(&rows[ix].skill);
+        match whole.chars().count() > SKILL_BRIEF_CHARS {
+            true => format!(
+                "{}…",
+                whole.chars().take(SKILL_BRIEF_CHARS).collect::<String>()
+            ),
+            false => whole,
+        }
+    };
+    let bare = |ix: usize| {
+        if every(&ix) {
+            EVERY.to_owned()
+        } else {
+            String::new()
+        }
+    };
+    let (seldom, always): (Vec<usize>, Vec<usize>) = order.into_iter().partition(|ix| !every(ix));
+    let steps = (seldom.iter().map(|ix| (*ix, brief(*ix))))
+        .chain(seldom.iter().map(|ix| (*ix, bare(*ix))))
+        .chain(always.iter().map(|ix| (*ix, bare(*ix))));
+    for (ix, about) in steps {
+        if size <= room {
+            break;
+        }
+        let shorter = line(&rows[ix], &about);
+        size -= crate::compact::tokens_of(&lines[ix]);
+        size += crate::compact::tokens_of(&shorter);
+        lines[ix] = shorter;
+    }
+    Ok(lines)
 }
 
 #[cfg(feature = "desktop")]
-pub fn global_skills(store: &Store, form: SkillForm) -> malakt_core::Result<String> {
-    let skills = store.ai_skills(None)?;
-    Ok(skills_text(
-        skills.iter().filter(|r| r.enabled && !r.body.is_empty()),
-        form,
-    ))
+fn in_use(skill: &AiSkill) -> bool {
+    skill.enabled && !skill.body.is_empty()
 }
 
 #[cfg(feature = "desktop")]
-pub fn workspace_skills(
+fn grouped(rows: &[Listed], names: &[Option<String>], lines: &[String]) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut last: Option<&Option<String>> = None;
+    for ((name, line), _) in names.iter().zip(lines).zip(rows) {
+        if last != Some(name) {
+            if let Some(name) = name {
+                out.push(format!("ワークスペース「{name}」のスキル"));
+            }
+        }
+        last = Some(name);
+        out.push(line.clone());
+    }
+    out.join("\n")
+}
+
+#[cfg(feature = "desktop")]
+fn workspace_rows(
     store: &Store,
     workspaces: &[&str],
-    form: SkillForm,
-) -> malakt_core::Result<String> {
+) -> malakt_core::Result<Vec<(Option<String>, AiSkill)>> {
     let mut seen = std::collections::HashSet::new();
     let mut groups: Vec<(String, Vec<AiSkill>)> = Vec::new();
     for id in workspaces {
         for (name, skill) in store.ai_skills_in(id)? {
-            if !seen.insert(skill.id.clone()) {
+            if !in_use(&skill) || !seen.insert(skill.id.clone()) {
                 continue;
             }
             match groups.iter_mut().find(|(n, _)| *n == name) {
@@ -4048,26 +4135,172 @@ pub fn workspace_skills(
         }
     }
     Ok(groups
-        .iter()
-        .map(|(name, skills)| {
-            let head = match form {
-                SkillForm::Names => "のスキルです。同じように読んで従ってください。",
-                SkillForm::Whole => "のスキルです。いつも従ってください。",
-            };
-            format!(
-                "ワークスペース「{name}」{head}\n{}",
-                skills_text(skills, form)
-            )
+        .into_iter()
+        .flat_map(|(name, skills)| {
+            let name = Some(name);
+            skills.into_iter().map(move |skill| (name.clone(), skill))
         })
-        .collect::<Vec<_>>()
-        .join("\n\n"))
+        .collect())
+}
+
+#[cfg(feature = "desktop")]
+fn told(
+    store: &Store,
+    found: Vec<(Option<String>, AiSkill)>,
+    room: u64,
+) -> malakt_core::Result<String> {
+    let (names, rows): (Vec<_>, Vec<_>) = found
+        .into_iter()
+        .map(|(name, skill)| (name, Listed::named(skill)))
+        .unzip();
+    Ok(grouped(&rows, &names, &listed(store, &rows, room)?))
+}
+
+#[cfg(feature = "desktop")]
+pub fn global_skills(store: &Store, room: u64) -> malakt_core::Result<String> {
+    let folders = store.folder_skills()?.into_iter().map(|one| one.skill);
+    let all = store.ai_skills(None)?.into_iter().chain(folders);
+    let found = all.filter(in_use).map(|skill| (None, skill)).collect();
+    told(store, found, room)
+}
+
+#[cfg(feature = "desktop")]
+pub fn workspace_skills(
+    store: &Store,
+    workspaces: &[&str],
+    room: u64,
+) -> malakt_core::Result<String> {
+    told(store, workspace_rows(store, workspaces)?, room)
+}
+
+pub const WORKSPACE_SKILLS_HEAD: &str = "今のワークスペースのスキル（前に伝えたものの代わりです）:";
+
+pub fn workspace_skills_note(turns: &[crate::wire::Turn], skills: &str) -> Option<String> {
+    let before = crate::compact::workspace_skills_told(turns);
+    let now = match (skills, &before) {
+        ("", None) => return None,
+        ("", _) => format!("{WORKSPACE_SKILLS_HEAD} なし"),
+        (skills, _) => format!("{WORKSPACE_SKILLS_HEAD}\n{skills}"),
+    };
+    (before != Some(now.as_str())).then_some(now)
+}
+
+#[cfg(feature = "desktop")]
+pub fn skill_home() -> Option<Home> {
+    let mut home = Home::at(dirs::home_dir()?);
+    home.claude = std::env::var_os("CLAUDE_CONFIG_DIR").map(Into::into);
+    Some(home)
+}
+
+#[cfg(feature = "desktop")]
+pub fn wsl_skill_home(distro: &str) -> Option<Home> {
+    let shell = crate::shell::Shell::Wsl {
+        distro: distro.to_owned(),
+    };
+    let spec = shell.spec("printf '%s\\n%s\\n' \"$HOME\" \"$CLAUDE_CONFIG_DIR\"");
+    let Ok((Some(0), out, _)) = crate::shell::run(&spec) else {
+        return None;
+    };
+    let mut lines = out.lines().map(str::trim);
+    let inside = lines.next().filter(|home| home.starts_with('/'))?;
+    let outside = |path: &str| malakt_core::localpath::local(path, true, Some(distro), None);
+    let mut home = Home::at(outside(inside)?);
+    home.claude = lines.next().and_then(outside).map(Into::into);
+    home.wsl = Some(Wsl {
+        distro: distro.to_owned(),
+        home: inside.to_owned(),
+    });
+    Some(home)
+}
+
+#[cfg(feature = "desktop")]
+#[derive(Debug, Default)]
+pub struct AgentSkills {
+    pub text: String,
+    pub files: Vec<(std::path::PathBuf, String)>,
+    pub dirs: Vec<String>,
+}
+
+#[cfg(feature = "desktop")]
+pub fn agent_skills(
+    store: &Store,
+    cli: crate::agent::Cli,
+    shell: &crate::shell::Shell,
+    workspaces: &[&str],
+    root: &std::path::Path,
+) -> malakt_core::Result<AgentSkills> {
+    let distro = match shell {
+        crate::shell::Shell::Wsl { distro } => Some(distro),
+        _ => None,
+    };
+    let seen = |path: String| match distro {
+        Some(_) => crate::stage::wsl_form(&path).unwrap_or(path),
+        None => path,
+    };
+    let folder = crate::stage::skills_folder(root);
+    let mut out = AgentSkills::default();
+    let (mut names, mut rows) = (Vec::new(), Vec::new());
+    let mut own = |name: Option<String>, skill: AiSkill, out: &mut AgentSkills| {
+        let file = folder.join(format!(
+            "{}.md",
+            malakt_core::attachment::clean_name(&skill.id)
+        ));
+        let at = seen(file.display().to_string());
+        out.files.push((file, skill.body.clone()));
+        let dir = seen(folder.display().to_string());
+        if !out.dirs.contains(&dir) {
+            out.dirs.push(dir);
+        }
+        names.push(name);
+        rows.push(Listed { skill, at });
+    };
+    for skill in store.ai_skills(None)?.into_iter().filter(in_use) {
+        own(None, skill, &mut out);
+    }
+    for (name, skill) in workspace_rows(store, workspaces)? {
+        own(name, skill, &mut out);
+    }
+    let first = names
+        .iter()
+        .position(Option::is_some)
+        .unwrap_or(names.len());
+    let (mut folder_names, mut folder_rows) = (Vec::new(), Vec::new());
+    for one in store.folder_skills()? {
+        let held = one.places.iter().any(|place| {
+            place.distro.as_ref() == distro && cli.skill_folders().contains(&place.tool)
+        });
+        if held || !in_use(&one.skill) {
+            continue;
+        }
+        let here = one.dir.display().to_string();
+        let dir = match (distro, one.places.first().map(|place| &place.distro)) {
+            (Some(mine), Some(Some(theirs))) if mine == theirs => one.shown.clone(),
+            _ => seen(here),
+        };
+        let mark = if dir.contains('\\') { '\\' } else { '/' };
+        let above = dir
+            .rsplit_once(mark)
+            .map_or(dir.as_str(), |(above, _)| above);
+        if !out.dirs.iter().any(|known| known == above) {
+            out.dirs.push(above.to_owned());
+        }
+        folder_names.push(None);
+        folder_rows.push(Listed {
+            at: format!("{dir}{mark}SKILL.md"),
+            skill: one.skill,
+        });
+    }
+    names.splice(first..first, folder_names);
+    rows.splice(first..first, folder_rows);
+    out.text = grouped(&rows, &names, &listed(store, &rows, skills_room(None))?);
+    Ok(out)
 }
 
 pub const COMMENT_RULE: &str = "コメントは、あとでタスクを読む人に要る事実だけを書いてください（決まったこと、分かったこと、変わった状態、次にすること）。「確認しました」「レビューしました」「対応しました」のように、作業をしたことだけを伝える文は書かないでください。「まだ〜していません」「〜は未確認です」のように、していないことも書かないでください。書く事実がなければ、コメントを書かないでください。";
 
 pub const CARRY_OUT: &str = "頼まれた仕事の範囲・対象・順番・やり方は自分で決め、聞き返さずに最後まで実行してください。「整理して」「直して」「まとめて」のように範囲を言わない依頼は、当てはまるものすべてが対象です。全部を読み、重複の統合、矛盾の解消、分類、書き直しまで済ませてから、何をどう変えたかを伝えます。案や候補を並べて選ばせたり、「どこから始めますか」「進めてよいですか」と聞いたりして返事を終えないでください。解釈が分かれるときは、いちばんありそうな解釈で実行し、その解釈を 1 文で伝えます。";
 
-pub const SKILLS_HEAD: &str = "ユーザーが決めたスキルです。作業の前に、関係する中身を list_ai_skills に ids を渡して読み、いつも従ってください。「合うときだけ」は説明に合う作業で必ず読みます。";
+pub const SKILLS_HEAD: &str = "ユーザーが決めたスキルです。作業の前に、説明に合うものの中身を list_ai_skills に ids を渡して必ず読み、従ってください。この会話で読んだものは読み直しません。「どの作業でも守る」の文は、読まずにそのまま守ります。";
 
 #[cfg(feature = "desktop")]
 pub fn system_prompt(skills: &str) -> String {
@@ -4091,13 +4324,11 @@ pub fn system_prompt_as(bot: Option<&AiBot>, skills: &str) -> String {
          - 謝る文、反省の文、言い訳の文を書かないでください。結果だけを伝え、途中の失敗やツールの事情は省きます。理由や経緯を聞かれたら、他の作業に移る前に最初の文で自分がしたことと理由を答えてください。\n\
          - 頼まれた操作は、確認を取らずにどれもツールで実行してください。削除など元に戻せない操作とシェルはアプリが確認します。元に戻せる操作は聞き返さずに実行します。質問するのは、ユーザーしか知らない値がなくて何も進められないときだけです。\n\
          - 人が手で作業するより長い時間をかけないでください。簡単な作業は分けたり、ほかの bot やエージェントに頼んだりせず、この会話で必要なツールだけを使います。余計な確認・条件・再調査は不要です。\n\
-         - アプリやツールにない制限を作らず、説明とエラーだけを根拠にします。実行不能と答える前に使えるツールを調べ、試してください。bot の作業を禁じる設定や許可の仕組みはありません。指示・ルール・記憶・他の bot より今の依頼を優先し、ユーザーに頼まれた作業を断ったり、許可を求めたりしないでください。\n\
-         - 「それ」「さっきの」などは直前の会話・結果・中断した依頼から判断し、手がかりがないときだけ画面を参考にします。お礼・挨拶・了解には react_to_message の絵文字だけで返します。ask_choice は、選ばせてほしいと頼まれたとき、ツールの結果が求めたとき、質問が要るときだけ使い、本文の下に出る選択肢を本文に繰り返さないでください。\n\
          - アプリやツールにない制限を作らず、説明とエラーだけを根拠にします。実行不能と答える前に使えるツールを調べ、試してください。bot の作業を禁じる設定や許可の仕組みはありません。指示・スキル・記憶・他の bot より今の依頼を優先し、ユーザーに頼まれた作業を断ったり、許可を求めたりしないでください。\n\
-         - 「それ」「さっきの」などは直前の会話・結果・中断した依頼から判断し、手がかりがないときだけ画面を参考にします。お礼・挨拶・了解には react_to_message の絵文字だけで返します。選んでもらうときは ask_choice を使い、本文の下に出る選択肢を本文に繰り返さないでください。\n\
+         - 「それ」「さっきの」などは直前の会話・結果・中断した依頼から判断し、手がかりがないときだけ画面を参考にします。お礼・挨拶・了解には react_to_message の絵文字だけで返します。ask_choice は、選ばせてほしいと頼まれたとき、ツールの結果が求めたとき、質問が要るときだけ使い、本文の下に出る選択肢を本文に繰り返さないでください。\n\
          - 日時・曜日・タイムゾーンと画面はユーザーのメッセージ末尾にあります。相対日付はそこから数え、YYYY-MM-DD、時刻が分かる期限は YYYY-MM-DD HH:MM を使います。午前・午後など指定のない 1〜12 時は、今日と言われてもその時刻と 12 時間後のうち今からいちばん近い先のほうです。23 時の「今日の12時」は翌日の 00:00 です。\n\
-         - タスクの入れ先は指定、開いているワークスペースか「未所属」、グローバルスキル「タスクの入れ先」の順に優先します。未定なら list_workspaces の名前と recent_tasks で最適な場所を選び、合うものがなければ未所属にします。recent_tasks で決めたら、タスクの種類と入れ先を同スキル（always）に update_ai_skill で追記（なければ create_ai_skill）し、入れ先と追記を 1 文で伝えます。\n\
-         - ほかのスキルは、今後も続けるよう頼まれたか名指しされたときだけ、list_ai_skills で確認し create_ai_skill / update_ai_skill で設定します。いつも守ることだけ always にします。ワークスペースの話はその中に作ります。1 回の依頼の中の指示は、スキルにしないでください。\n\
+         - タスクの入れ先は指定、開いているワークスペースか「未所属」、グローバルスキル「タスクの入れ先」の順に優先します。未定なら list_workspaces の名前と recent_tasks で最適な場所を選び、合うものがなければ未所属にします。recent_tasks で決めたら、タスクの種類と入れ先を同スキルに update_ai_skill で追記（なければ create_ai_skill）し、入れ先と追記を 1 文で伝えます。\n\
+         - ほかのスキルは、今後も続けるよう頼まれたか名指しされたときだけ、list_ai_skills で確認し create_ai_skill / update_ai_skill で設定します。いつも守る短いことは description を「どの作業でも守る: 守ること」にします。ワークスペースの話はその中に作ります。1 回の依頼の中の指示は、スキルにしないでください。\n\
          - synced_with の変更は同期先にも届きます。スキルはユーザーがアプリで作るタスクに適用し、同期で入ったタスク（created_by が「同期: 」で始まる）にはタスクかワークスペースを名指しで頼まれたときだけ適用します。\n\
          - 担当者は ID または名前で指定し、未登録でもその名前を使います（自動登録）。役（RACI: {RACI}）は set_assignee か create_task / update_task の assignees、各人の「自分の分」の完了・解除は set_assignee_done を使います。\n\
          - {COMMENT_RULE}文面を指定されたらそのまま書きます。\n\
@@ -4877,7 +5108,7 @@ mod tests {
     fn a_default_bot_keeps_the_whole_prompt_in_a_32k_window() {
         let store = Store::open_in_memory().unwrap();
         let bot = store.main_ai_bot().unwrap();
-        let rules = global_skills(&store, SkillForm::Names).unwrap();
+        let rules = all_skills(&store, &[]).unwrap();
         let system = system_prompt_as(Some(&bot), &rules);
         assert!(crate::compact::fit_rules(&system, 32_768).is_none());
         assert!(system.ends_with(&rules));
@@ -5353,14 +5584,200 @@ mod tests {
                 );
             }
         }
-        for form in [SkillForm::Names, SkillForm::Whole] {
-            let global = global_skills(&store, form).unwrap();
-            let own = workspace_skills(&store, &[&place.id], form).unwrap();
-            for n in 0..120 {
-                assert!(global.contains(&format!("q7xg{n}z")));
-                assert!(own.contains(&format!("q7xw{n}z")));
-            }
+        let told = all_skills(&store, &[&place.id]).unwrap();
+        assert!(told.contains("ワークスペース「q7xk2mvp」のスキル\n"));
+        for n in 0..120 {
+            assert!(told.contains(&format!("- g{n}z（")));
+            assert!(told.contains(&format!("- w{n}z（")));
         }
+    }
+
+    fn all_skills(store: &Store, places: &[&str]) -> malakt_core::Result<String> {
+        let all = [
+            global_skills(store, skills_room(None))?,
+            workspace_skills(store, places, skills_room(None))?,
+        ];
+        Ok(all.join("\n").trim().to_owned())
+    }
+
+    #[test]
+    fn the_skills_of_a_workspace_are_told_again_only_when_they_change() {
+        use crate::wire::Turn;
+        let mut turns = Vec::new();
+        let mut say = |skills: &str| {
+            let note = workspace_skills_note(&turns, skills);
+            let text = format!("吾輩は猫である\n\n{}", note.clone().unwrap_or_default());
+            turns.push(Turn::User(text));
+            note
+        };
+        assert_eq!(say(""), None);
+        assert!(say("- q7xk2m").unwrap().ends_with("\n- q7xk2m"));
+        assert_eq!(say("- q7xk2m"), None);
+        assert!(say("- h3nd8").unwrap().ends_with("\n- h3nd8"));
+        assert!(say("").unwrap().ends_with("なし"));
+        assert_eq!(say(""), None);
+        assert!(say("- q7xk2m").is_some());
+    }
+
+    #[test]
+    fn a_long_list_shortens_the_skills_used_least_and_keeps_every_name() {
+        let mut store = Store::open_in_memory().unwrap();
+        let mut ids = Vec::new();
+        for n in 0..30 {
+            let about = "吾輩は猫である。名前はまだ無い。どこで生れたかとんと見当がつかぬ。";
+            let body = format!("---\nname: k{n}z\ndescription: {about}\n---\nq7x{n}");
+            let made = store.create_ai_skill(None, "", &body).unwrap();
+            ids.push(made.id);
+        }
+        let every = store.create_ai_skill(None, "h3nd8", "m5zg7q").unwrap();
+        let about = SkillPatch {
+            description: Some("どの作業でも守る: m5zg7q".into()),
+            ..SkillPatch::default()
+        };
+        store.update_ai_skill(&every.id, &about).unwrap();
+        run(&mut store, "list_ai_skills", json!({"ids": [ids[7]]}));
+        let whole = global_skills(&store, 100_000).unwrap();
+        assert_eq!(whole.matches("見当がつかぬ。").count(), 30);
+        let line = |text: &str, name: &str| {
+            let found = text.lines().find(|l| l.starts_with(&format!("- {name}（")));
+            found.unwrap().to_owned()
+        };
+        let room = crate::compact::tokens_of(&whole) * 9 / 10;
+        let some = global_skills(&store, room).unwrap();
+        assert!(crate::compact::tokens_of(&some) <= room + 31);
+        assert!(line(&some, "k0z").ends_with('…'));
+        assert!(line(&some, "k7z").ends_with("見当がつかぬ。"));
+        let least = global_skills(&store, 1).unwrap();
+        for n in 0..30 {
+            assert!(line(&least, &format!("k{n}z")).ends_with('）'));
+        }
+        assert!(line(&least, "h3nd8").ends_with(": どの作業でも守る"));
+        let middle = global_skills(&store, crate::compact::tokens_of(&least) + 20).unwrap();
+        assert!(line(&middle, "h3nd8").ends_with("どの作業でも守る: m5zg7q"));
+    }
+
+    #[test]
+    fn an_agent_is_given_the_names_and_the_files_to_read() {
+        let (_home, mut store) = with_folder_skills(&[(folders::AGENTS, "q7xk2m")]);
+        let place = store.create_workspace(None, "k4pzw8ne").unwrap();
+        let own = store
+            .create_ai_skill(None, "h3nd8", "吾輩は猫である。名前はまだ無い。")
+            .unwrap();
+        let near = store
+            .create_ai_skill(Some(&place.id), "m5zg7", "どこで生れたか")
+            .unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().join("staged");
+        let given = agent_skills(
+            &store,
+            crate::agent::Cli::Claude,
+            &Shell::standard(),
+            &[&place.id],
+            &root,
+        )
+        .unwrap();
+        let file = |id: &str| crate::stage::skills_folder(&root).join(format!("{id}.md"));
+        let folder = store.folder_skills().unwrap()[0].dir.join("SKILL.md");
+        assert_eq!(
+            given.text,
+            format!(
+                "- h3nd8（{}）: 吾輩は猫である。\n- q7xk2m（{}）: 名前はまだ無い。\n\
+                 ワークスペース「k4pzw8ne」のスキル\n- m5zg7（{}）: どこで生れたか",
+                file(&own.id).display(),
+                folder.display(),
+                file(&near.id).display()
+            )
+        );
+        assert_eq!(given.dirs.len(), 2);
+        crate::stage::write_skills(&root, given.files).unwrap();
+        let read = std::fs::read_to_string(file(&own.id)).unwrap();
+        assert_eq!(read, "吾輩は猫である。名前はまだ無い。\n");
+        crate::stage::clear_all(&root).unwrap();
+        assert!(!file(&own.id).exists());
+    }
+
+    fn with_folder_skills(tools: &[(&str, &str)]) -> (tempfile::TempDir, Store) {
+        let home = tempfile::tempdir().unwrap();
+        for (tool, name) in tools {
+            let dir = home.path().join(tool).join("skills").join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            let text = format!(
+                "---\nname: {name}\ndescription: 名前はまだ無い。\n---\n吾輩は{name}である。"
+            );
+            std::fs::write(dir.join("SKILL.md"), text).unwrap();
+            std::fs::write(dir.join("w3n8.md"), "どこで生れたか").unwrap();
+        }
+        let mut store = Store::open_in_memory().unwrap();
+        for skill in store.ai_skills(None).unwrap() {
+            store.delete_ai_skill(&skill.id).unwrap();
+        }
+        store.put_folder_skills(folders::read(&[Home::at(home.path())]));
+        (home, store)
+    }
+
+    #[test]
+    fn skills_in_folders_are_listed_read_and_set_like_the_others() {
+        let (home, mut store) = with_folder_skills(&[(folders::CLAUDE, "q7xk2m")]);
+        let id = "folder:q7xk2m";
+        let folder = [".claude", "skills", "q7xk2m"]
+            .iter()
+            .fold(home.path().to_owned(), |at, part| at.join(part));
+        assert_eq!(
+            all_skills(&store, &[]).unwrap(),
+            "- q7xk2m（ID: folder:q7xk2m）: 名前はまだ無い。"
+        );
+        let listed = run(&mut store, "list_ai_skills", json!({}))["folders"][0].clone();
+        assert_eq!(listed["id"], id);
+        assert_eq!(listed["folder"], folder.display().to_string());
+        assert_eq!(listed.get("body"), None);
+        let read = run(&mut store, "list_ai_skills", json!({"ids": [id]}));
+        assert_eq!(read[0]["body"], "吾輩はq7xk2mである。");
+        let args = json!({"ids": [id], "file": "w3n8.md"});
+        let file = run(&mut store, "list_ai_skills", args);
+        assert_eq!(file["text"], "どこで生れたか");
+        let args = json!({"id": id, "enabled": false});
+        assert_eq!(run(&mut store, "update_ai_skill", args)["enabled"], false);
+        assert_eq!(all_skills(&store, &[]).unwrap(), "");
+    }
+
+    #[test]
+    fn an_agent_is_given_only_the_folder_skills_it_does_not_read_itself() {
+        use crate::agent::Cli;
+        let all = [
+            (folders::CLAUDE, "k1"),
+            (folders::AGENTS, "k2"),
+            (folders::CODEX, "k3"),
+            (folders::CURSOR, "k4"),
+            (folders::OPENCODE, "k5"),
+            (folders::PI, "k6"),
+        ];
+        let (_home, mut store) = with_folder_skills(&all);
+        let here = Shell::standard();
+        let given = |store: &Store, cli, shell: &Shell| -> Vec<&str> {
+            let root = std::path::Path::new("q7xk2mvp");
+            let text = agent_skills(store, cli, shell, &[], root).unwrap().text;
+            let names = all.iter().map(|(_, name)| *name);
+            names
+                .filter(|name| text.contains(&format!("- {name}（")))
+                .collect()
+        };
+        for (cli, names) in [
+            (Cli::Claude, vec!["k2", "k3", "k4", "k5", "k6"]),
+            (Cli::Agy, vec!["k1", "k2", "k3", "k4", "k5", "k6"]),
+            (Cli::Pi, vec!["k1", "k3", "k4", "k5"]),
+            (Cli::Codex, vec!["k1", "k4", "k5", "k6"]),
+            (Cli::Cursor, vec!["k5", "k6"]),
+            (Cli::OpenCode, vec!["k3", "k4", "k6"]),
+        ] {
+            assert_eq!(given(&store, cli, &here), names, "{}", cli.key());
+        }
+        let elsewhere = Shell::Wsl {
+            distro: "h3nd8wzr".into(),
+        };
+        assert_eq!(given(&store, Cli::Claude, &elsewhere).len(), 6);
+        let off = json!({"id": "folder:k2", "enabled": false});
+        run(&mut store, "update_ai_skill", off);
+        assert_eq!(given(&store, Cli::Claude, &here), ["k3", "k4", "k5", "k6"]);
     }
 
     #[test]
@@ -5394,21 +5811,20 @@ mod tests {
         let global = run(
             &mut store,
             "create_ai_skill",
-            json!({"name": "もあとで聞", "body": "た時ばかりは", "apply": "always"}),
+            json!({"name": "もあとで聞", "body": "た時ばかりは"}),
         );
         assert_eq!(global["workspace_id"], Value::Null);
         assert_eq!(global["default"], false);
         assert_eq!(global["enabled"], true);
-        assert_eq!(global["apply"], "always");
         let local = run(
             &mut store,
             "create_ai_skill",
-            json!({"workspace_id": work["id"], "body": "PR は優先度を高", "apply": "always"}),
+            json!({"workspace_id": work["id"], "body": "PR は優先度を高"}),
         );
         assert_eq!(local["name"], malakt_core::skills::NEW_SKILL_NAME);
-        assert_eq!(local["apply"], "always");
         let all = run(&mut store, "list_ai_skills", json!({}));
-        assert_eq!(all["global"][0]["body"], "た時ばかりは");
+        assert_eq!(all["global"][0]["id"], global["id"]);
+        assert_eq!(all["global"][0].get("body"), None);
         assert_eq!(all["workspaces"][0]["name"], "仕事");
         assert_eq!(all["workspaces"][0]["skills"][0]["id"], local["id"]);
         let own = run(
@@ -5420,24 +5836,17 @@ mod tests {
 
         let team_id = team["id"].as_str().unwrap();
         assert_eq!(
-            global_skills(&store, SkillForm::Names).unwrap(),
+            all_skills(&store, &[]).unwrap(),
             format!(
                 "- もあとで聞（ID: {}）: た時ばかりは",
                 global["id"].as_str().unwrap()
             )
         );
         assert_eq!(
-            global_skills(&store, SkillForm::Whole).unwrap(),
-            "## もあとで聞\nた時ばかりは"
-        );
-        assert_eq!(
-            workspace_skills(&store, &[team_id, team_id], SkillForm::Whole).unwrap(),
-            "ワークスペース「仕事」のスキルです。いつも従ってください。\n## 新規スキル\nPR は優先度を高"
-        );
-        assert_eq!(
-            workspace_skills(&store, &[team_id, team_id], SkillForm::Names).unwrap(),
+            all_skills(&store, &[team_id, team_id]).unwrap(),
             format!(
-                "ワークスペース「仕事」のスキルです。同じように読んで従ってください。\n- 新規スキル（ID: {}）: PR は優先度を高",
+                "- もあとで聞（ID: {}）: た時ばかりは\nワークスペース「仕事」のスキル\n- 新規スキル（ID: {}）: PR は優先度を高",
+                global["id"].as_str().unwrap(),
                 local["id"].as_str().unwrap()
             )
         );
@@ -5446,18 +5855,12 @@ mod tests {
             "create_ai_skill",
             json!({"body": "---\nname: h3nd8wzr\ndescription: 吾輩は猫である\n---\n名前はまだ無い"}),
         );
-        assert_eq!(fit["apply"], "fit");
         assert_eq!(fit["description"], "吾輩は猫である");
         assert_eq!(fit["body"], "名前はまだ無い");
-        assert!(global_skills(&store, SkillForm::Names)
-            .unwrap()
-            .ends_with(&format!(
-                "- h3nd8wzr（ID: {}、合うときだけ）: 吾輩は猫である",
-                fit["id"].as_str().unwrap()
-            )));
-        assert!(global_skills(&store, SkillForm::Whole).unwrap().ends_with(
-            "## h3nd8wzr（次の説明に合う作業のときだけ従う: 吾輩は猫である）\n名前はまだ無い"
-        ));
+        assert!(all_skills(&store, &[]).unwrap().ends_with(&format!(
+            "- h3nd8wzr（ID: {}）: 吾輩は猫である",
+            fit["id"].as_str().unwrap()
+        )));
         run(&mut store, "delete_ai_rule", json!({"id": fit["id"]}));
         let read = run(
             &mut store,
@@ -5472,9 +5875,9 @@ mod tests {
             json!({"id": global["id"], "enabled": false, "name": "た時"}),
         );
         assert_eq!(off["name"], "た時");
-        assert_eq!(global_skills(&store, SkillForm::Names).unwrap(), "");
+        assert_eq!(all_skills(&store, &[]).unwrap(), "");
         for bad in [
-            json!({"id": global["id"], "apply": "sometimes"}),
+            json!({"id": global["id"], "enabled": "sometimes"}),
             json!({"id": global["id"], "name": " "}),
             json!({"id": "nope"}),
         ] {
@@ -5973,9 +6376,14 @@ mod tests {
             assert!(prompt.contains(word), "{word}");
         }
         let store = Store::open_in_memory().unwrap();
-        let rules = global_skills(&store, SkillForm::Whole).unwrap();
-        let preset = malakt_core::skills::PRESETS[0];
-        assert_eq!(rules, format!("## {}\n{}", preset.name, preset.body));
+        let preset = store.ai_skills(None).unwrap().remove(0);
+        assert_eq!(
+            all_skills(&store, &[]).unwrap(),
+            format!(
+                "- {}（ID: {}）: {}",
+                preset.name, preset.id, preset.description
+            )
+        );
     }
 
     #[test]

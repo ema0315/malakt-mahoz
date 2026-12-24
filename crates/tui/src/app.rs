@@ -9,6 +9,7 @@ use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 use malakt_core::bots::AiBot;
+use malakt_core::folders::Home;
 use malakt_core::panes::{resize_step, Action, Dir, Keys, Layout, PaneId};
 use malakt_core::{
     door, home, lock, view, Comment, Person, Scope, Status, Store, Task, TaskDraft, TaskFilter,
@@ -141,6 +142,7 @@ pub const SETTINGS: [(&str, &str); 7] = [
 pub struct App {
     pub store: Store,
     db: PathBuf,
+    homes: Vec<Home>,
     out: Sender<Msg>,
     pub locked: bool,
     pub unlock: Unlock,
@@ -188,6 +190,7 @@ impl App {
         let mut app = Self {
             store,
             db: db.to_owned(),
+            homes: Vec::new(),
             out,
             locked: true,
             unlock: Unlock::Closed(None),
@@ -571,6 +574,7 @@ impl App {
             chat: id.to_owned(),
             bot: bot.clone(),
             saved: chat.saved.clone(),
+            homes: self.homes.clone(),
         };
         let saved = chat.save(&mut self.store, &self.db);
         bot::start(work, self.out.clone());
@@ -1387,6 +1391,7 @@ fn welcome(stream: TcpStream, id: u64, token: &str, out: &Sender<Msg>) {
 pub fn serve(db: &Path) -> Result<(), String> {
     let (out, inbox) = channel();
     let mut app = App::new(db, out.clone()).map_err(|e| e.to_string())?;
+    app.homes = malakt_ai::tools::skill_home().into_iter().collect();
     let (listener, token) = wire::listen(db)?;
     std::thread::spawn(move || {
         for (id, stream) in (1..).zip(listener.incoming()) {

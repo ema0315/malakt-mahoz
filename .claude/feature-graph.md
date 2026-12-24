@@ -296,7 +296,7 @@ flowchart LR
 | 繰り返し | `core:repeat` | タスク | AI の設定、bot、タスク、ルーティン、定時タスク |
 | 定時タスク | `core:schedule` | タスク、ルーティン、工数と所要時間、繰り返し、通知 | AI の設定 |
 | ルーティン | `core:routine`, `core:missed` | タスク、繰り返し、通知 | AI の設定、bot、定時タスク |
-| スキル | `core:skills` | タスク | AI の設定 |
+| スキル | `core:skills`, `core:folders`, `app:skill_folders` | タスク | AI の設定 |
 | 工数と所要時間 | `core:estimate`, `core:timing`, `app:estimate_pick`, `app:pr_times`, `app:timing_view`, `app:stats_chart` | タスク | AI の設定、タスク、外部同期、定時タスク、設定 |
 | 完了チケット | `core:ticket` | タスク、通知 | MCP |
 | 通知 | `core:notice`, `core:alert`, `core:done_notice` | タスク | タイマーとポモドーロ、リマインダー、ルーティン、完了チケット、定時タスク |

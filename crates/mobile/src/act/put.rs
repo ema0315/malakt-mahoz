@@ -6,7 +6,7 @@ use malakt_core::{
     repeat::Rule,
     routine::RoutinePatch,
     schedule::{Schedule, SchedulePatch, Template},
-    skills::{Apply, SkillPatch},
+    skills::SkillPatch,
     text,
     timing::Basis,
     view, weblink, Id, Result, Role, Roles, Status, Store,
@@ -64,11 +64,6 @@ fn rule(s: &mut Store, id: &str, key: &str, value: Value) -> Result<()> {
         "description" => patch.description = Some(read(value)?),
         "body" => patch.body = Some(read(value)?),
         "enabled" => patch.enabled = Some(read(value)?),
-        "apply" => {
-            let code: String = read(value)?;
-            patch.apply =
-                Some(Apply::parse(&code).ok_or_else(|| invalid("使う場面を選んでください"))?);
-        }
         _ => return Err(invalid("項目を確認してください")),
     }
     s.update_ai_skill(id, &patch)?;

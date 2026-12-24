@@ -899,6 +899,7 @@ impl Remote {
             };
             let notes = self.notes.clone();
             let ties = ties::ties(self.notes.clone(), cx);
+            crate::skill_folders::refresh(cx);
             let desk = Serve::open(path, ties, move || notes.send_blocking(Note::Wrote).is_ok());
             self.desks.insert(line.device.clone(), desk);
         }

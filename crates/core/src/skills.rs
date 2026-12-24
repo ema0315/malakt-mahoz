@@ -1,9 +1,15 @@
+use std::collections::HashMap;
+
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
+use crate::folders::is_folder;
 use crate::model::{new_id, now_ms, Id};
 use crate::text::{normalize, normalize_line};
 use crate::{Error, Result, Store};
+
+const IN_FOLDER: &str =
+    "PC のフォルダにあるスキルは、アプリからは有効と無効だけを変えられます。中身はファイルを直してください";
 
 pub const NEW_SKILL_NAME: &str = "新規スキル";
 
@@ -24,64 +30,95 @@ pub(crate) use direct_edit;
 pub struct Preset {
     pub key: &'static str,
     pub name: &'static str,
+    pub description: &'static str,
     pub body: &'static str,
 }
 
 pub const PRESETS: &[Preset] = &[Preset {
     key: direct_edit!(key),
     name: direct_edit!(name),
+    description: "編集できるページや画面を作るとき",
     body: direct_edit!(body),
 }];
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Apply {
-    #[default]
-    Always,
-    Fit,
-}
-
+const USED: &str = "ai.skills.used";
+const FIT: &str = "fit";
+const ALWAYS: &str = "always";
+pub const EVERY: &str = "どの作業でも守る";
+const SHORT_CHARS: usize = 120;
+const TOPICS: usize = 6;
+const TOPIC_CHARS: usize = 30;
 const EARLIER_SCENES: [(&str, &str); 2] = [
     ("chat", "ユーザーとのチャットのときだけ使う"),
     ("auto", "チャットではなく自動の処理のときだけ使う"),
 ];
 
-fn settle(apply: &str, description: String) -> (Apply, String) {
-    let Some((_, scene)) = EARLIER_SCENES.iter().find(|(code, _)| *code == apply) else {
-        return (Apply::parse(apply).unwrap_or_default(), description);
-    };
-    let description = match description.as_str() {
-        "" => (*scene).to_owned(),
-        written if written.contains(scene) => description,
-        written => format!("{written}（{scene}）"),
-    };
-    (Apply::Fit, description)
+fn every_time(written: &str, body: &str) -> String {
+    let flat = normalize_line(body);
+    if written.contains(EVERY) || flat.is_empty() {
+        return written.to_owned();
+    }
+    if flat.chars().count() <= SHORT_CHARS {
+        return match written {
+            "" => format!("{EVERY}: {flat}"),
+            written if written == flat => format!("{EVERY}: {flat}"),
+            written => format!("{written}（{EVERY}: {flat}）"),
+        };
+    }
+    if written.is_empty() {
+        format!("次に関わる作業のとき: {}", topics(body))
+    } else {
+        written.to_owned()
+    }
 }
 
-impl Apply {
-    pub const ALL: [Apply; 2] = [Apply::Fit, Apply::Always];
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Apply::Always => "always",
-            Apply::Fit => "fit",
+fn topics(body: &str) -> String {
+    let lines: Vec<&str> = body
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let heads: Vec<&str> = lines
+        .iter()
+        .copied()
+        .filter(|l| l.starts_with('#'))
+        .collect();
+    let picked = if heads.is_empty() { lines } else { heads };
+    let short = |line: &str| {
+        let line = line.trim_start_matches(['#', '-', '*', '・', ' ']);
+        let line = first_sentence(line).trim_end_matches('。');
+        match line.chars().count() > TOPIC_CHARS {
+            true => format!("{}…", line.chars().take(TOPIC_CHARS).collect::<String>()),
+            false => line.to_owned(),
         }
-    }
+    };
+    let picked: Vec<String> = picked.into_iter().take(TOPICS).map(short).collect();
+    picked.join(" / ")
+}
 
-    pub fn parse(text: &str) -> Option<Apply> {
-        Apply::ALL.into_iter().find(|a| a.as_str() == text)
+fn settle(held: &Stored) -> String {
+    if held.apply == FIT {
+        return held.description.clone();
     }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Apply::Always => "いつも",
-            Apply::Fit => "自動",
-        }
+    let given = PRESETS.iter().find(|preset| {
+        held.preset.as_deref() == Some(preset.key)
+            && held.body == preset.body
+            && held.description.is_empty()
+    });
+    if let Some(preset) = given {
+        return preset.description.to_owned();
+    }
+    let written = held.description.as_str();
+    match EARLIER_SCENES.iter().find(|(code, _)| *code == held.apply) {
+        Some((_, scene)) if written.is_empty() => (*scene).to_owned(),
+        Some((_, scene)) if !written.contains(scene) => format!("{written}（{scene}）"),
+        Some(_) => written.to_owned(),
+        None => every_time(written, &held.body),
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "Stored")]
+#[serde(from = "Stored", into = "Stored")]
 pub struct AiSkill {
     pub id: Id,
     pub workspace_id: Option<Id>,
@@ -89,16 +126,14 @@ pub struct AiSkill {
     pub description: String,
     pub body: String,
     pub enabled: bool,
-    pub apply: Apply,
     pub position: i64,
     pub created_at: i64,
     pub updated_at: i64,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub preset: Option<String>,
 }
 
-#[derive(Deserialize)]
-struct Stored {
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Stored {
     id: Id,
     workspace_id: Option<Id>,
     name: String,
@@ -111,13 +146,13 @@ struct Stored {
     position: i64,
     created_at: i64,
     updated_at: i64,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     preset: Option<String>,
 }
 
 impl From<Stored> for AiSkill {
     fn from(held: Stored) -> AiSkill {
-        let (apply, description) = settle(&held.apply, held.description);
+        let description = settle(&held);
         AiSkill {
             id: held.id,
             workspace_id: held.workspace_id,
@@ -125,11 +160,28 @@ impl From<Stored> for AiSkill {
             description,
             body: held.body,
             enabled: held.enabled,
-            apply,
             position: held.position,
             created_at: held.created_at,
             updated_at: held.updated_at,
             preset: held.preset,
+        }
+    }
+}
+
+impl From<AiSkill> for Stored {
+    fn from(skill: AiSkill) -> Stored {
+        Stored {
+            id: skill.id,
+            workspace_id: skill.workspace_id,
+            name: skill.name,
+            description: skill.description,
+            body: skill.body,
+            enabled: skill.enabled,
+            apply: FIT.to_owned(),
+            position: skill.position,
+            created_at: skill.created_at,
+            updated_at: skill.updated_at,
+            preset: skill.preset,
         }
     }
 }
@@ -140,7 +192,6 @@ pub struct SkillPatch {
     pub description: Option<String>,
     pub body: Option<String>,
     pub enabled: Option<bool>,
-    pub apply: Option<Apply>,
 }
 
 const COLUMNS: &str =
@@ -148,20 +199,20 @@ const COLUMNS: &str =
      description";
 
 fn from_row(r: &Row) -> rusqlite::Result<AiSkill> {
-    let (apply, description) = settle(&r.get::<_, String>(5)?, r.get(10)?);
-    Ok(AiSkill {
+    let held = Stored {
         id: r.get(0)?,
         workspace_id: r.get(1)?,
         name: r.get(2)?,
         body: r.get(3)?,
         enabled: r.get(4)?,
-        apply,
+        apply: r.get(5)?,
         position: r.get(6)?,
         created_at: r.get(7)?,
         updated_at: r.get(8)?,
         preset: r.get(9)?,
-        description,
-    })
+        description: r.get(10)?,
+    };
+    Ok(held.into())
 }
 
 fn clean_name(name: &str) -> Result<String> {
@@ -176,10 +227,10 @@ fn clean_body(body: &str) -> String {
     normalize(body).trim().to_owned()
 }
 
-struct Written {
-    name: Option<String>,
-    description: Option<String>,
-    body: String,
+pub(crate) struct Written {
+    pub(crate) name: Option<String>,
+    pub(crate) description: Option<String>,
+    pub(crate) body: String,
 }
 
 fn scalar(first: &str, more: &[&str]) -> String {
@@ -200,7 +251,7 @@ fn scalar(first: &str, more: &[&str]) -> String {
     }
 }
 
-fn read_skill_md(text: &str) -> Written {
+pub(crate) fn read_skill_md(text: &str) -> Written {
     let whole = clean_body(text);
     let plain = |body: String| Written {
         name: None,
@@ -275,9 +326,8 @@ impl AiSkill {
     fn is_untouched(&self, preset: &Preset) -> bool {
         self.name == preset.name
             && self.body == preset.body
-            && self.description.is_empty()
+            && self.description == preset.description
             && self.enabled
-            && self.apply == Apply::Always
     }
 
     fn reads_as(&self, other: &AiSkill) -> bool {
@@ -285,14 +335,13 @@ impl AiSkill {
             && self.description == other.description
             && self.body == other.body
             && self.enabled == other.enabled
-            && self.apply == other.apply
     }
 }
 
-pub(crate) fn as_rule(skill: &AiSkill) -> AiSkill {
-    AiSkill {
-        apply: Apply::Always,
-        ..skill.clone()
+pub(crate) fn as_rule(skill: &AiSkill) -> Stored {
+    Stored {
+        apply: ALWAYS.to_owned(),
+        ..skill.clone().into()
     }
 }
 
@@ -302,11 +351,10 @@ pub(crate) fn import_rule(conn: &Connection, rule: &AiSkill) -> Result<()> {
         .query_row(params![rule.id], from_row)
         .optional()?;
     match held {
-        Some(held) if rule.description.is_empty() => import(
+        Some(held) if rule.description == every_time("", &rule.body) => import(
             conn,
             &AiSkill {
                 description: held.description,
-                apply: held.apply,
                 ..rule.clone()
             },
         ),
@@ -361,7 +409,7 @@ pub(crate) fn save(conn: &Connection, skill: &AiSkill) -> Result<()> {
         skill.name,
         skill.body,
         skill.enabled,
-        skill.apply.as_str(),
+        FIT,
         skill.position,
         skill.created_at,
         skill.updated_at,
@@ -416,9 +464,22 @@ impl Store {
             name,
             written.description.unwrap_or_default(),
             written.body,
-            Apply::Fit,
             None,
         )
+    }
+
+    pub fn skill_uses(&self) -> Result<HashMap<Id, i64>> {
+        Ok(self
+            .setting(USED)?
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default())
+    }
+
+    pub fn note_skill_use(&mut self, id: &str) -> Result<()> {
+        let mut uses = self.skill_uses()?;
+        uses.insert(id.to_owned(), now_ms());
+        let text = serde_json::to_string(&uses).map_err(|e| Error::Invalid(e.to_string()))?;
+        self.set_setting(USED, Some(&text))
     }
 
     pub fn missing_default_ai_skills(&self) -> Result<Vec<&'static Preset>> {
@@ -450,9 +511,8 @@ impl Store {
         self.add_ai_skill(
             None,
             preset.name.to_owned(),
-            String::new(),
+            preset.description.to_owned(),
             preset.body.to_owned(),
-            Apply::Always,
             Some(preset.key.to_owned()),
         )
     }
@@ -463,7 +523,6 @@ impl Store {
         name: String,
         description: String,
         body: String,
-        apply: Apply,
         preset: Option<String>,
     ) -> Result<AiSkill> {
         let last: Option<i64> = self.conn.query_row(
@@ -479,7 +538,6 @@ impl Store {
             description,
             body,
             enabled: true,
-            apply,
             position: last.map_or(0, |p| p + 1),
             created_at: now,
             updated_at: now,
@@ -490,6 +548,17 @@ impl Store {
     }
 
     pub fn update_ai_skill(&mut self, id: &str, patch: &SkillPatch) -> Result<AiSkill> {
+        if is_folder(id) {
+            return match patch {
+                SkillPatch {
+                    name: None,
+                    description: None,
+                    body: None,
+                    enabled: Some(on),
+                } => self.turn_folder_skill(id, *on),
+                _ => Err(Error::Invalid(IN_FOLDER.into())),
+            };
+        }
         let mut skill = self.ai_skill(id)?;
         let before = skill.clone();
         if let Some(name) = &patch.name {
@@ -500,17 +569,17 @@ impl Store {
         }
         if let Some(body) = &patch.body {
             let written = read_skill_md(body);
+            let moved = !skill.body.is_empty() && skill.description == every_time("", &skill.body);
             skill.body = written.body;
+            if moved && patch.description.is_none() {
+                skill.description = every_time("", &skill.body);
+            }
             if let Some(name) = written.name.filter(|_| patch.name.is_none()) {
                 skill.name = name;
             }
             if let Some(text) = written.description.filter(|_| patch.description.is_none()) {
                 skill.description = text;
             }
-        }
-        if let Some(apply) = patch.apply {
-            skill.apply = apply;
-            skill.enabled = true;
         }
         if let Some(enabled) = patch.enabled {
             skill.enabled = enabled;
@@ -527,7 +596,7 @@ impl Store {
                 skill.name,
                 skill.body,
                 skill.enabled,
-                skill.apply.as_str(),
+                FIT,
                 skill.updated_at,
                 skill.description
             ],
@@ -536,6 +605,9 @@ impl Store {
     }
 
     pub fn delete_ai_skill(&mut self, id: &str) -> Result<()> {
+        if is_folder(id) {
+            return Err(Error::Invalid(IN_FOLDER.into()));
+        }
         let n = self
             .conn
             .execute("DELETE FROM ai_skills WHERE id = ?1", params![id])?;
@@ -603,7 +675,7 @@ mod tests {
             .collect();
         let preset = PRESETS[0];
         assert_eq!(shown, [(Some(preset.key), preset.name, preset.body)]);
-        assert!(given[0].enabled && given[0].apply == Apply::Always);
+        assert!(given[0].enabled && given[0].description == preset.description);
         assert!(preset.body.contains("ユーザーがはっきり頼んだときだけ"));
         assert!(store.ai_skills(Some(&home.id)).unwrap().is_empty());
         assert!(store.missing_default_ai_skills().unwrap().is_empty());
@@ -694,14 +766,12 @@ mod tests {
                 &SkillPatch {
                     name: Some(" もあとで聞 ".into()),
                     enabled: Some(false),
-                    apply: Some(Apply::Always),
                     ..SkillPatch::default()
                 },
             )
             .unwrap();
         assert_eq!(changed.name, "もあとで聞");
         assert!(!changed.enabled);
-        assert_eq!(changed.apply, Apply::Always);
         assert_eq!(changed.body, "た時ばかりは");
         let empty = SkillPatch {
             name: Some(" ".into()),
@@ -777,51 +847,64 @@ mod tests {
     }
 
     #[test]
-    fn a_skill_is_automatic_or_always_on_and_choosing_one_starts_a_stopped_skill() {
-        assert_eq!(Apply::ALL.map(Apply::label), ["自動", "いつも"]);
-        let mut store = without_defaults();
-        let made = store.create_ai_skill(None, "h3nd8wzr", "吾輩は").unwrap();
-        for apply in Apply::ALL {
-            let stop = SkillPatch {
-                enabled: Some(false),
-                ..SkillPatch::default()
-            };
-            assert!(!store.update_ai_skill(&made.id, &stop).unwrap().enabled);
-            let choose = SkillPatch {
-                apply: Some(apply),
-                ..SkillPatch::default()
-            };
-            let chosen = store.update_ai_skill(&made.id, &choose).unwrap();
-            assert_eq!((chosen.enabled, chosen.apply), (true, apply));
-        }
+    fn a_long_skill_that_was_always_on_says_what_it_is_about() {
+        let long = "名前はまだ無い。".repeat(20);
+        let headed = format!("# 吾輩は\n{long}\n## 猫である\n{long}");
+        let listed = format!("- 吾輩は猫である。{long}\n- どこで生れたか");
+        assert_eq!(
+            every_time("", &headed),
+            "次に関わる作業のとき: 吾輩は / 猫である"
+        );
+        assert_eq!(
+            every_time("", &listed),
+            "次に関わる作業のとき: 吾輩は猫である / どこで生れたか"
+        );
+        assert_eq!(every_time("見当がつかぬ", &headed), "見当がつかぬ");
     }
 
     #[test]
-    fn a_skill_kept_for_one_scene_becomes_automatic_and_says_the_scene() {
+    fn a_rule_told_in_the_list_follows_its_body_until_it_is_written_by_hand() {
+        let mut store = without_defaults();
+        let made = store.create_ai_skill(None, "h3nd8wzr", "吾輩は").unwrap();
+        store
+            .conn
+            .execute("UPDATE ai_skills SET apply = 'always'", [])
+            .unwrap();
+        let write = |body: &str| SkillPatch {
+            body: Some(body.into()),
+            ..SkillPatch::default()
+        };
+        let moved = store.update_ai_skill(&made.id, &write("猫である")).unwrap();
+        assert_eq!(moved.description, format!("{EVERY}: 猫である"));
+        let told = SkillPatch {
+            description: Some("名前はまだ無い".into()),
+            ..SkillPatch::default()
+        };
+        store.update_ai_skill(&made.id, &told).unwrap();
+        let kept = store.update_ai_skill(&made.id, &write("吾輩は")).unwrap();
+        assert_eq!(kept.description, "名前はまだ無い");
+    }
+
+    #[test]
+    fn a_skill_kept_for_one_scene_or_every_one_says_so_in_when_to_use_it() {
         let chat = "ユーザーとのチャットのときだけ使う";
         let auto = "チャットではなく自動の処理のときだけ使う";
         let kept = [
-            ("chat", "", true, Apply::Fit, chat.to_owned()),
+            ("chat", "", true, chat.to_owned()),
+            ("chat", "猫である", true, format!("猫である（{chat}）")),
+            ("auto", "", false, auto.to_owned()),
+            ("auto", "猫である", true, format!("猫である（{auto}）")),
+            ("always", "", false, format!("{EVERY}: 吾輩は")),
             (
-                "chat",
+                "always",
                 "猫である",
                 true,
-                Apply::Fit,
-                format!("猫である（{chat}）"),
+                format!("猫である（{EVERY}: 吾輩は）"),
             ),
-            ("auto", "", false, Apply::Fit, auto.to_owned()),
-            (
-                "auto",
-                "猫である",
-                true,
-                Apply::Fit,
-                format!("猫である（{auto}）"),
-            ),
-            ("always", "", false, Apply::Always, String::new()),
-            ("fit", "猫である", false, Apply::Fit, "猫である".to_owned()),
+            ("fit", "猫である", false, "猫である".to_owned()),
         ];
         let mut store = without_defaults();
-        for (code, about, on, _, _) in &kept {
+        for (code, about, on, _) in &kept {
             let made = store.create_ai_skill(None, "h3nd8wzr", "吾輩は").unwrap();
             store
                 .conn
@@ -833,9 +916,9 @@ mod tests {
         }
         let moved = store.ai_skills(None).unwrap();
         assert_eq!(moved.len(), kept.len());
-        for (skill, (code, about, on, apply, says)) in moved.iter().zip(&kept) {
+        for (skill, (code, about, on, says)) in moved.iter().zip(&kept) {
             assert_eq!(skill.body, "吾輩は");
-            assert_eq!((skill.enabled, skill.apply), (*on, *apply));
+            assert_eq!(skill.enabled, *on);
             assert_eq!(&skill.description, says);
             let mut sent = serde_json::to_value(skill).unwrap();
             sent["apply"] = (*code).into();
@@ -892,7 +975,6 @@ mod tests {
         let skill = store
             .create_ai_skill(None, "", "吾輩は猫である。名前はまだ無い。")
             .unwrap();
-        assert_eq!(skill.apply, Apply::Fit);
         assert_eq!(skill.about(), "吾輩は猫である。");
         let patch = SkillPatch {
             description: Some(" どこで\n生れたか ".into()),
@@ -961,7 +1043,6 @@ mod tests {
             .create_ai_skill(Some(&home.id), "z4k8rm", "名前は")
             .unwrap();
         let patch = SkillPatch {
-            apply: Some(Apply::Fit),
             enabled: Some(false),
             ..SkillPatch::default()
         };
@@ -1016,7 +1097,8 @@ mod tests {
         crate::archive::import(&mut store, again.finish().unwrap()).unwrap();
         assert_eq!(store.all_ai_skills().unwrap(), edited);
         for skill in &mut both {
-            skill.apply = Apply::Always;
+            let written = std::mem::take(&mut skill.description);
+            skill.description = every_time(&written, &skill.body);
         }
         assert_eq!(rules, both);
     }

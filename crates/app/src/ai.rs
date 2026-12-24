@@ -1926,6 +1926,7 @@ pub struct Session {
     pub(crate) pool_rules: String,
     pub(crate) context_used: Option<u64>,
     pub(crate) context_parts: Vec<u64>,
+    skills_held: Vec<malakt_ai::compact::HeldSkill>,
     pub(crate) squeezed: usize,
     pub items: Vec<Item>,
     pub busy: bool,
@@ -2871,6 +2872,7 @@ impl Session {
             turns: Vec::new(),
             pool_rules: String::new(),
             context_used: None,
+            skills_held: Vec::new(),
             context_parts: Vec::new(),
             squeezed: 0,
             items: Vec::new(),
@@ -6201,18 +6203,21 @@ impl Session {
         Some((crate::mcp::ENV_BOT.to_owned(), bot.id))
     }
 
-    fn agent_brief(&self, cx: &App) -> Result<String, String> {
+    fn agent_brief(
+        &self,
+        cli: malakt_ai::agent::Cli,
+        shell: &malakt_ai::shell::Shell,
+        cx: &App,
+    ) -> Result<(String, Vec<String>), String> {
         let bot = self.speaking_bot(cx)?;
-        let (global, workspace) = self.rules(tools::SkillForm::Whole, cx)?;
-        let rules: Vec<&str> = [global.as_str(), workspace.as_str()]
-            .into_iter()
-            .filter(|r| !r.trim().is_empty())
-            .collect();
-        Ok(malakt_ai::agent::brief(
-            &bot.name,
-            &bot.instructions,
-            &rules.join("\n\n"),
-        ))
+        let places = self.skill_places(cx);
+        let ids: Vec<&str> = places.iter().map(String::as_str).collect();
+        let store = &self.db.read(cx).store;
+        let skills = tools::agent_skills(store, cli, shell, &ids, &self.config.staged)
+            .map_err(|e| format!("スキルを読めませんでした: {e}"))?;
+        malakt_ai::stage::write_skills(&self.config.staged, skills.files)?;
+        let brief = malakt_ai::agent::brief(&bot.name, &bot.instructions, &skills.text);
+        Ok((brief, skills.dirs))
     }
 
     pub fn main_bot(&self, cx: &App) -> Result<AiBot, String> {
@@ -6492,24 +6497,26 @@ impl Session {
         }
     }
 
-    fn rules(&self, form: tools::SkillForm, cx: &App) -> Result<(String, String), String> {
-        let store = &self.db.read(cx).store;
-        let fail = |e: malakt_core::Error| format!("スキルを読めませんでした: {e}");
-        let mut workspaces: Vec<String> = Vec::new();
-        if self.auto {
-            for (id, _) in &self.auto_tasks {
-                if let Ok(task) = store.task(id) {
-                    workspaces.extend(task.workspace_id);
-                }
-            }
-        } else {
+    fn skill_places(&self, cx: &App) -> Vec<String> {
+        if !self.auto {
             let own = self.phone_workspace.as_ref().unwrap_or(&self.workspace);
-            workspaces.extend(own.clone());
+            return own.clone().into_iter().collect();
         }
-        let ids: Vec<&str> = workspaces.iter().map(String::as_str).collect();
+        let store = &self.db.read(cx).store;
+        let tasks = self.auto_tasks.iter();
+        tasks
+            .filter_map(|(id, _)| store.task(id).ok()?.workspace_id)
+            .collect()
+    }
+
+    fn skills(&self, window: Option<u64>, cx: &App) -> Result<(String, String), String> {
+        let places = self.skill_places(cx);
+        let ids: Vec<&str> = places.iter().map(String::as_str).collect();
+        let (store, room) = (&self.db.read(cx).store, tools::skills_room(window));
+        let fail = |e: malakt_core::Error| format!("スキルを読めませんでした: {e}");
         Ok((
-            tools::global_skills(store, form).map_err(fail)?,
-            tools::workspace_skills(store, &ids, form).map_err(fail)?,
+            tools::global_skills(store, room).map_err(fail)?,
+            tools::workspace_skills(store, &ids, room).map_err(fail)?,
         ))
     }
 
@@ -11263,11 +11270,8 @@ impl Session {
             },
             None => (cwd, None),
         };
-        let brief = if resume {
-            String::new()
-        } else {
-            self.agent_brief(cx)?
-        };
+        let (brief, reads) = self.agent_brief(cli, &shell, cx)?;
+        let brief = if resume { String::new() } else { brief };
         let run = agent::Run {
             cli,
             program: self
@@ -11282,6 +11286,7 @@ impl Session {
             ),
             options: text("options").unwrap_or_default().to_owned(),
             inner_dir: inner.clone(),
+            reads,
         };
         let prompts = std::env::temp_dir().join("malakt-mahoz-agent");
         let (mut spec, prompt_file) = agent::spec(&shell, &run, &prompts)
@@ -12083,6 +12088,9 @@ impl Session {
         place: String,
         cx: &mut AsyncApp,
     ) -> Result<(), String> {
+        if let Some(reading) = cx.update(crate::skill_folders::reread) {
+            reading.await;
+        }
         let config = this.read_with(cx, |s, _| s.config.clone()).map_err(gone)?;
 
         let at = this
@@ -12144,9 +12152,11 @@ impl Session {
 
         let system = this
             .update(cx, |s, cx| {
-                let (global, mut extra) = s.rules(tools::SkillForm::Names, cx)?;
+                let plan = chatgpt::Account::from_secret(&key).is_some();
+                let (skills, near) = s.skills(s.context_window(provider, &model, plan), cx)?;
+                let near = tools::workspace_skills_note(&s.turns, &near).unwrap_or_default();
                 let bot = s.speaking_bot(cx)?;
-                extra = format!("{}\n{extra}", tools::bot_memory_note(&bot));
+                let mut extra = format!("{}\n{near}", tools::bot_memory_note(&bot));
                 if let GithubAccount::Login(login) = &s.github {
                     extra = format!("{}\n{extra}", github::account_note(login));
                 }
@@ -12196,7 +12206,7 @@ impl Session {
                 if let Some(Turn::User(message)) = s.turns.last_mut() {
                     message.push_str(&note);
                 }
-                Ok::<_, String>(tools::system_prompt_as(Some(&bot), &global))
+                Ok::<_, String>(tools::system_prompt_as(Some(&bot), &skills))
             })
             .map_err(gone)??;
         let mut recovered = false;
@@ -12425,7 +12435,11 @@ impl Session {
                         Ok(output) if call.name == tools::TERMINAL => {
                             (malakt_ai::compact::clip_terminal_output(output), false)
                         }
-                        Ok(output) => (clip_tail(&output, MAX_TOOL_OUTPUT_CHARS), false),
+                        Ok(output) => {
+                            let output =
+                                malakt_ai::compact::skills_once(&s.skills_held, &call.name, output);
+                            (clip_tail(&output, MAX_TOOL_OUTPUT_CHARS), false)
+                        }
                         Err(error) => {
                             let mut error = clip_tail(&error, MAX_TOOL_OUTPUT_CHARS);
                             if malakt_ai::wire::failed_the_same_before(&s.turns, call, &error) {
@@ -12568,9 +12582,11 @@ impl Session {
                 }
                 Ok((wire, reply)) => {
                     let used = reply.used.unwrap_or(estimate);
+                    let held = compact::skills_in(fitted.as_deref().unwrap_or(&turns));
                     this.update(cx, |s, cx| {
                         s.context_used = Some(used);
                         s.context_parts = parts;
+                        s.skills_held = held;
                         cx.notify();
                     })
                     .map_err(gone)?;

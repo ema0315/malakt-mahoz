@@ -397,7 +397,7 @@ fn a_new_bot_can_be_named_colored_and_made_the_main_one() {
 }
 
 #[test]
-fn a_skill_is_automatic_or_always_on_and_a_stopped_one_says_so() {
+fn a_skill_is_turned_on_or_off() {
     let mut s = store();
     let id = act(&mut s, json!({"act":"make","kind":"rule","workspace":null}))["id"].clone();
     let state = |s: &mut Store| {
@@ -413,16 +413,52 @@ fn a_skill_is_automatic_or_always_on_and_a_stopped_one_says_so() {
         let rows = state["menu"].as_array().unwrap();
         rows.iter().map(|row| row["name"].clone()).collect()
     };
-    assert_eq!(state(&mut s)["text"], "自動");
-    act(
-        &mut s,
-        json!({"act":"put","kind":"rule","id":id,"key":"enabled","value":false}),
+    let shown = state(&mut s);
+    assert_eq!(shown["text"], "有効");
+    assert_eq!(choices(&shown), ["有効", "無効"]);
+    act(&mut s, shown["menu"][1]["act"].clone());
+    assert_eq!(state(&mut s)["text"], "無効");
+}
+
+#[test]
+fn a_skill_in_a_folder_is_shown_as_it_is_and_only_turned_on_or_off() {
+    use malakt_core::folders::{read, Home};
+    let home = tempfile::tempdir().unwrap();
+    let dir = [".claude", "skills", "q7xk2m"]
+        .iter()
+        .fold(home.path().to_owned(), |at, part| at.join(part));
+    std::fs::create_dir_all(&dir).unwrap();
+    let text = "---\nname: q7xk2m\ndescription: 名前はまだ無い。\n---\n吾輩は猫である。";
+    std::fs::write(dir.join("SKILL.md"), text).unwrap();
+    let mut s = store();
+    s.put_folder_skills(read(&[Home::at(home.path())]));
+    let row = |s: &mut Store| {
+        let shown = see(s, json!({"view":"auto","kind":"rule","workspace":null}));
+        shown["rows"].as_array().unwrap().last().unwrap().clone()
+    };
+    let shown = row(&mut s);
+    assert_eq!(
+        (&shown["name"], &shown["fixed"]),
+        (&json!("q7xk2m"), &json!(true))
     );
-    let stopped = state(&mut s);
-    assert_eq!(stopped["text"], "停止中");
-    assert_eq!(choices(&stopped), ["自動", "いつも"]);
-    act(&mut s, stopped["menu"][1]["act"].clone());
-    assert_eq!(state(&mut s)["text"], "いつも");
+    assert_eq!(texts(&shown["fields"], "look"), ["words", "words", "words"]);
+    assert_eq!(
+        texts(&shown["fields"], "value"),
+        [
+            &dir.display().to_string(),
+            "名前はまだ無い。",
+            "吾輩は猫である。"
+        ]
+    );
+    assert_eq!(shown["state"]["text"], "有効");
+    act(&mut s, shown["state"]["menu"][1]["act"].clone());
+    assert_eq!(row(&mut s)["state"]["text"], "無効");
+    let place = s.create_workspace(None, "h3nd8wzr").unwrap().id;
+    let own = see(
+        &mut s,
+        json!({"view":"auto","kind":"rule","workspace":place}),
+    );
+    assert_eq!(own["rows"], json!([]));
 }
 
 #[test]

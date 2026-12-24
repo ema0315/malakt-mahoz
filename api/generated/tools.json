@@ -1092,7 +1092,7 @@
     {
       "name": "list_ai_skills",
       "group": "data",
-      "description": "スキルの一覧を返す。スキルは、ユーザーが決めた、AI が従う指示や手順。default が true のものは、アプリに最初から入っている既定のスキル（ユーザーが書き換えも削除もできる）。workspace_id を省くと、すべてのワークスペースで使うグローバルのスキルと、ワークスペースごとのスキルをすべて返す。ワークスペースのスキルは、そのワークスペースとサブワークスペースで使う。",
+      "description": "スキルの一覧を返す。スキルは、ユーザーが決めた、AI が従う指示や手順。default が true のものは、アプリに最初から入っている既定のスキル（ユーザーが書き換えも削除もできる）。workspace_id を省くと、すべてのワークスペースで使うグローバルのスキルと、ワークスペースごとのスキルをすべて返す。ワークスペースのスキルは、そのワークスペースとサブワークスペースで使う。中身（body）は ids を渡したときだけ返す。",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -1104,7 +1104,11 @@
             "items": {
               "type": "string"
             },
-            "description": "渡すと、この ID のスキルだけを返す"
+            "description": "渡すと、この ID のスキルを中身つきで返す"
+          },
+          "file": {
+            "type": "string",
+            "description": "folder のあるスキルのフォルダの中のファイル。中身を読む。ids はそのスキル 1 つ"
           }
         },
         "required": [],
@@ -1129,14 +1133,6 @@
           "body": {
             "type": "string",
             "description": "中身。SKILL.md の全文を渡すと、フロントマターの name と description を名前と説明に入れる"
-          },
-          "apply": {
-            "type": "string",
-            "enum": [
-              "fit",
-              "always"
-            ],
-            "description": "使う場面。省くと fit。fit は画面の「自動」で、説明に合う作業のときだけ中身を読む。always は「いつも」で、どの作業でも従う。"
           },
           "workspace_id": {
             "type": "string"
@@ -1166,13 +1162,9 @@
             "type": "string",
             "description": "中身。SKILL.md の全文を渡すと、フロントマターの name と description を名前と説明に入れる"
           },
-          "apply": {
-            "type": "string",
-            "enum": [
-              "fit",
-              "always"
-            ],
-            "description": "使う場面。fit は画面の「自動」で、説明に合う作業のときだけ中身を読む。always は「いつも」で、どの作業でも従う。止まっているスキル（enabled が false）は、apply を渡すとまた使う"
+          "enabled": {
+            "type": "boolean",
+            "description": "false で使わなくする。true でまた使う"
           },
           "id": {
             "type": "string"

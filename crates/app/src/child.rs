@@ -144,6 +144,7 @@ pub fn run(what: &str, store: malakt_core::Store) -> Result<()> {
             ipc::attach_parent(peer, inbox, id, |cx| cx.quit(), cx);
             crate::init(store, cx);
             crate::browser::use_system_browser(cx);
+            crate::skill_folders::connect(malakt_ai::tools::skill_home(), cx);
             crate::caldav::connect_system(cx);
             crate::autostart::use_system_here(cx);
             malakt_guard::start();
