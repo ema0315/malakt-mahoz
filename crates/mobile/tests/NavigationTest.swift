@@ -536,7 +536,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         ])
         await pause(1.5)
         await wait("dock back when nothing is being typed") { docked == .tasks }
-        if #available(iOS 26.0, *) { check(stops?.items?.map(\.title) == ["タスク", "bot", "同期", "その他"], "names of the stops") }
+        if #available(iOS 26.0, *) { check(stops?.items?.map(\.title) == ["タスク", "bot", "その他"], "names of the stops") }
         await choose(.bots)
         await wait("bot from the dock") { m.window.place.kind == "bot" && docked == .bots }
         await choose(.tasks)
@@ -546,8 +546,9 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("no button to add behind the menu") { button("fab") == nil }
         await choose(.more)
         await wait("closed menu") { !m.window.menu && docked == .tasks }
-        await choose(.sync)
-        await wait("sync from the dock") { !m.layers.stack.isEmpty }
+        await tap("プロファイル")
+        await tap("profile-sync")
+        await wait("sync from the profiles") { !m.layers.stack.isEmpty && !shows("profile-sync") }
         await rest()
         await wait("stop after the settings") { docked == .tasks }
         await tap("task:" + task)
@@ -1167,7 +1168,8 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("lock of the PC again", 60) { !m.locked && m.edits }
         m.window.go(Place("list", "all"))
         await seek("fab")
-        m.stop(.sync, m.window)
+        await tap("プロファイル")
+        await tap("profile-more:\(far)")
         await wait("name of the PC") { typed("mirror-name") == "g6r1nxkd" }
         await tap("mirror-sync")
         await pause(0.5)
