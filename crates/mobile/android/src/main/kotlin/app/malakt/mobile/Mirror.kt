@@ -2,17 +2,32 @@ package app.malakt.mobile
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -24,6 +39,8 @@ fun mirrors(key: String) = key.startsWith("pc-")
 val Mobile.mirrored get() = mirrors(profile)
 val Mobile.pcUnguarded get() = mirrored && far.optBoolean("bare")
 val Mobile.edits get() = !mirrored || far.optBoolean("can")
+val Mobile.writes get() = !mirrored || far.optBoolean("edit")
+val Mobile.signal get() = far.text("signal").ifEmpty { "offline" }
 
 suspend fun Mobile.reach(key: String) {
     var news = send(far("open", "secret" to pcSecret(), "lock" to true), key)
@@ -48,33 +65,112 @@ fun Mobile.syncSheet(key: String) {
     layers.dialog("デバイス間同期") { layer -> MirrorSheet(m, key) { layers.close(layer) } }
 }
 
-private fun Mobile.mirrorTold(): Pair<String, String>? {
-    if (!mirrored || far.length() == 0) return null
-    val state = far.text("state")
-    return when {
-        state == "refused" -> "link-2-off" to "PC で登録が取り消されました"
-        !far.optBoolean("open") && state == "opening" && far.text("why").isEmpty() -> null
-        !far.optBoolean("open") -> "wifi-off" to if (far.text("when").isEmpty()) "未接続" else "${far.text("when")} 時点"
-        far.optBoolean("edit") -> null
-        else -> "eye" to "閲覧のみ"
+fun Mobile.syncNow() {
+    if (signal == "updating") return
+    run {
+        if (send(far("sync", "secret" to pcSecret())).optBoolean("open")) load()
+    }
+}
+
+class Tie(val signal: String, val told: String, val account: String)
+
+fun Mobile.tie(space: JSONObject): Tie? {
+    if (space.isNull("synced")) return null
+    val account = space.text("account")
+    val state = if (mirrored) far.obj("ties").obj(account) else JSONObject()
+    val fault = accounts.faults[account] ?: state.text("error")
+    val (signal, told) = when {
+        space.optBoolean("orphan") -> "offline" to "連携のアカウントがありません"
+        mirrored && !far.optBoolean("open") -> "offline" to "オフライン"
+        account in accounts.running || state.optBoolean("syncing") -> "updating" to "更新中"
+        fault.isNotEmpty() -> "offline" to fault
+        else -> "online" to "オンライン"
+    }
+    return Tie(signal, "${space.text("synced")} · $told", if (space.optBoolean("orphan")) "" else account)
+}
+
+private const val TURN = 900f
+
+private fun settling(from: Float, by: Float, span: Float, x: Float): Float {
+    val speed = 360f * span / TURN
+    return from + speed * (x - 2 * x * x + x * x * x) + by * (3 * x * x - 2 * x * x * x)
+}
+
+@Composable
+fun SyncMark(signal: String, size: Dp, modifier: Modifier = Modifier, tint: Color = ink()) {
+    val spins = signal == "updating"
+    val settle = Look.data.optInt("settle")
+    var angle by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(spins) {
+        if (Look.still || !spins && angle == 0f) return@LaunchedEffect
+        val from = angle
+        val start = withFrameNanos { it }
+        fun since(now: Long) = (now - start) / 1e6f
+        if (spins) while (true) withInfiniteAnimationFrameNanos { angle = (from + since(it) / TURN * 360f) % 360f }
+        val least = 240f * settle / TURN / 2
+        val by = generateSequence(180f - from % 180f) { it + 180f }.first { it >= least }
+        do {
+            val x = withFrameNanos { (since(it) / settle).coerceAtMost(1f) }
+            angle = settling(from, by, settle.toFloat(), x)
+        } while (x < 1f)
+        angle = 0f
+    }
+    val off by animateFloatAsState(if (signal == "offline" && angle == 0f) 1f else 0f, tween(150), label = "")
+    val done = signal == "synced"
+    val check by animateFloatAsState(if (done) 1f else 0f, tween(if (done) 200 else 300, if (done) settle else 0), label = "")
+    Box(modifier.size(size).graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)) {
+        if (off < 1f) Icon("refresh-cw", Modifier.rotate(angle).alpha(1f - off), size, tint)
+        if (off > 0f) Icon("refresh-cw-off", Modifier.alpha(off), size, tint)
+        if (check > 0f) Canvas(Modifier.fillMaxSize()) {
+            val wide = this.size.minDimension
+            drawCircle(Color.Black, wide * .34f * check, Offset(wide * .76f, wide * .76f), blendMode = BlendMode.DstOut)
+            val tick = Path().apply {
+                moveTo(wide * .57f, wide * .77f)
+                lineTo(wide * .71f, wide * .91f)
+                lineTo(wide * .95f, wide * .62f)
+            }
+            drawPath(tick, tint, check, Stroke(wide * .11f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
     }
 }
 
 @Composable
-fun MirrorChip(m: Mobile) {
-    val told = m.mirrorTold()
-    var last by remember { mutableStateOf(told) }
-    if (told != null) last = told
-    AnimatedVisibility(told != null, enter = fadeIn(), exit = fadeOut()) {
-        val (icon, text) = last ?: return@AnimatedVisibility
-        val shape = RoundedCornerShape(s(3.5f))
-        Box(Modifier.fillMaxWidth().padding(top = s(1)), Alignment.Center) {
-            Line(Modifier.rise(Rise.Mid, s(3.5f)).clip(shape).background(C.secondary).edge(1.dp, C.border, shape).height(s(7)).padding(horizontal = s(3)).testTag("mirror-chip"), s(1.5f)) {
-                Icon(icon, size = rem(.875f), tint = C.mutedText)
-                Txt(text, size = Size.XS, lines = 1)
-            }
+private fun finished(signal: String): String {
+    var ran by remember { mutableStateOf(false) }
+    var done by remember { mutableStateOf(false) }
+    LaunchedEffect(signal) {
+        done = ran && signal == "online"
+        ran = signal == "updating"
+        if (done) {
+            delay(Look.data.optLong("settle") + Look.data.optLong("check"))
+            done = false
         }
     }
+    return if (done && signal == "online") "synced" else signal
+}
+
+@Composable
+fun SyncButton(m: Mobile) {
+    var bounds by remember { mutableStateOf(Rect.Zero) }
+    val told = m.far.text("told").ifEmpty { "オフライン" }
+    LaunchedEffect(m.nudges) { if (m.nudges > 0) m.layers.tip(told, bounds) }
+    Box(Modifier.keep { bounds = it }, Alignment.Center) {
+        Btn(fill = Fill.Ghost, size = Big.S, tip = told, tag = "sync-now") { m.syncNow() }
+        SyncMark(m.signal, rem(Big.S.icon))
+    }
+}
+
+@Composable
+fun SpaceMark(m: Mobile, space: JSONObject) {
+    val tie = m.tie(space) ?: return
+    var bounds by remember { mutableStateOf(Rect.Zero) }
+    Box(
+        Modifier.size(u(24)).keep { bounds = it }.press("space-sync:${space.text("id")}", tie.told, active = C.pressed, corner = Round.md, hold = { m.layers.tip(tie.told, bounds) }) {
+            m.layers.tip(tie.told, bounds)
+            if (m.edits && tie.account.isNotEmpty()) m.accounts.sync(tie.account)
+        },
+        Alignment.Center,
+    ) { SyncMark(finished(tie.signal), s(3.5f), tint = C.mutedText) }
 }
 
 @Composable

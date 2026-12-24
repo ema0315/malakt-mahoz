@@ -212,6 +212,7 @@ pub struct Remote {
     talks: Vec<talk::Talking>,
     version: (i64, u64),
     profile: Value,
+    ties: Value,
     told: Option<Vec<Value>>,
     telling: bool,
     locked: bool,
@@ -271,6 +272,10 @@ pub(crate) fn profile_changed(cx: &mut App) {
     }
 }
 
+fn tied(cx: &App) -> Value {
+    json!(crate::caldav::shared(cx).read(cx).states())
+}
+
 impl Remote {
     fn new(child: bool, cx: &mut Context<Self>) -> Self {
         let db = db::shared(cx);
@@ -302,6 +307,7 @@ impl Remote {
             talks: Vec::new(),
             version: (0, 0),
             profile: Value::Null,
+            ties: Value::Null,
             told: None,
             telling: false,
             locked: db::locked(cx),
@@ -320,6 +326,14 @@ impl Remote {
         .detach();
         cx.observe(&term::shared(cx), |this, _, cx| this.tell_later(cx))
             .detach();
+        cx.observe(&crate::caldav::shared(cx), |this, _, cx| {
+            let ties = tied(cx);
+            if this.ties != ties {
+                this.tell_all(&json!({"event": "ties", "ties": ties}));
+                this.ties = ties;
+            }
+        })
+        .detach();
         cx.spawn(async move |this, cx| {
             while let Ok(note) = heard.recv().await {
                 if this.update(cx, |this, cx| this.hear(note, cx)).is_err() {
@@ -1104,6 +1118,8 @@ impl Remote {
         answer["addresses"] = json!(self.door.addresses);
         self.profile = shown_profile(cx);
         answer["profile"] = self.profile.clone();
+        self.ties = tied(cx);
+        answer["ties"] = self.ties.clone();
         if !edit {
             answer["terminals"] = json!([]);
         } else {

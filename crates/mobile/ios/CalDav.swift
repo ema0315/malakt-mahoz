@@ -43,8 +43,8 @@ private func syncedAt(_ value: Any?) -> String {
     return format.string(from: Date(timeIntervalSince1970: at / 1000))
 }
 
-@MainActor private final class Accounts: ObservableObject {
-    let m: Mobile
+@MainActor final class Accounts: ObservableObject {
+    unowned let m: Mobile
     @Published private(set) var catalog: Record?
     @Published private(set) var syncing: Set<String> = []
     @Published private(set) var faults: [String: String] = [:]
@@ -160,6 +160,7 @@ private func syncedAt(_ value: Any?) -> String {
     }
 
     private func reach(_ id: String, _ target: String, _ fresh: Bool) async {
+        if named(id) == nil { await load() }
         guard let account = named(id) else { return }
         var failed: String?
         do {
@@ -185,12 +186,12 @@ private func syncedAt(_ value: Any?) -> String {
 
 struct CalDav: View {
     @ObservedObject var m: Mobile
-    @StateObject private var accounts: Accounts
+    @ObservedObject private var accounts: Accounts
     @Environment(\.look) private var look
 
     init(m: Mobile) {
         self.m = m
-        _accounts = StateObject(wrappedValue: Accounts(m))
+        accounts = m.accounts
     }
 
     var body: some View {
@@ -230,7 +231,6 @@ struct CalDav: View {
                 Icon(Service.all.first { $0.name == account.text("service") }?.icon ?? "server", size: s(4), tint: C.mutedText)
                 Txt(name, size: Size.BASE, lines: 1).wide()
                 if fault != nil {
-                    Icon("cloud-alert", size: s(4), tint: C.danger).accessibilityHidden(true)
                     Btn(icon: "key-round", fill: .ghost, size: .xs, tip: "認証情報を変更", tag: "caldav-key:\(id)") {
                         m.layers.dialog(name) { layer in Reenter(layer: layer, accounts: accounts, account: account) }
                     }
@@ -240,7 +240,7 @@ struct CalDav: View {
             }
             .frame(height: u(32))
             Group {
-                if let fault { Txt(fault, size: Size.XS, color: C.danger) } else if !said.isEmpty { Quiet(said, size: Size.SM) }
+                if let fault { Quiet(fault) } else if !said.isEmpty { Quiet(said, size: Size.SM) }
             }
             .padding(.leading, s(6)).padding(.bottom, s(1))
         }

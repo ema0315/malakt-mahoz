@@ -8,6 +8,11 @@ struct Failure: LocalizedError {
     var errorDescription: String? { message }
 }
 
+struct Away: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
+
 func plain(_ value: Any?) -> String {
     guard let value, !(value is NSNull) else { return "" }
     if let text = value as? String { return text }

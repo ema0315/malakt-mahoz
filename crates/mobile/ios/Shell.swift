@@ -64,7 +64,6 @@ private struct Shown: View {
                 VStack(spacing: 0) {
                     HeaderBar(m: m, window: m.window)
                     Tabs(m: m)
-                    MirrorChip(m: m)
                 }
                 .environment(\.floor, ground)
             }
@@ -195,7 +194,7 @@ private struct HeaderBar: View {
                 .background(Touch(tag: "header", hold: { m.headerMenu($0) }) { _ in })
                 .pane(BAR / 2, thick: .menu, inset: false)
             Spacer(minLength: 6)
-            Limit(max: Look.wide * 0.52) {
+            Limit(max: Look.wide * (m.mirrored ? 0.6 : 0.52)) {
                 ViewThatFits(in: .horizontal) {
                     buttons
                     Side { buttons }
@@ -220,6 +219,7 @@ private struct HeaderBar: View {
             Btn(icon: "bell", fill: .ghost, size: .s, tip: "通知") { m.notices() }
                 .overlay(alignment: .topTrailing) { Count(m.shell.int("unread"), small: true).offset(x: 5, y: -5) }
             Btn(icon: "user", fill: .ghost, size: .s, tip: "プロファイル", place: { m.profileMenu($0) })
+            if m.mirrored { SyncButton(m: m).padding(.horizontal, s(0.5)) }
             Btn(icon: "settings", fill: .ghost, size: .s, tip: "設定") { m.settings() }
         }
         .padding(.horizontal, Capped.buttons)
@@ -820,7 +820,7 @@ private struct SpaceRow: View {
             ) {
                 Tinted(icon: space.text("icon"), tint: space.text("tint"), size: u(14))
                 Name(m, id, space.text("name"), boxed: true) { m.act("rename_workspace", ["id": id, "text": $0]) }.wide()
-                if m.naming != id && !space.isNull("synced") { Icon("refresh-cw", size: s(3.5), tint: C.mutedText) }
+                if m.naming != id { SpaceMark(m: m, accounts: m.accounts, space: space) }
             }
         }
         .fixedSize(horizontal: false, vertical: true)

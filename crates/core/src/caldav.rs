@@ -432,6 +432,15 @@ impl Store {
         Ok(out)
     }
 
+    pub fn caldav_accounts_of_workspaces(&self) -> Result<HashMap<Id, (Id, bool)>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT c.workspace_id, c.account_id, a.id IS NOT NULL FROM caldav_calendars c \
+             LEFT JOIN caldav_accounts a ON a.id = c.account_id WHERE c.workspace_id IS NOT NULL",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn read_only_task_ids(&self) -> Result<HashSet<Id>> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT i.task_id FROM caldav_items i \

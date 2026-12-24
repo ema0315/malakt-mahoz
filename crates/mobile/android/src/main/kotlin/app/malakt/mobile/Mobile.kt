@@ -186,6 +186,21 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    var nudges by mutableIntStateOf(0)
+        private set
+
+    fun nudge() { nudges++ }
+
+    fun why(failure: Exception): String {
+        if (failure !is Away) return failure.message.orEmpty()
+        nudge()
+        return ""
+    }
+
+    fun fail(failure: Exception, otherwise: String) {
+        if (failure is Away) nudge() else fail(failure.message ?: otherwise)
+    }
+
     fun fail(text: String) {
         layers.say(text, true)
     }
@@ -196,6 +211,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
 
     private fun reply(request: JSONObject, target: String): JSONObject {
         val answer = JSONObject(Main.call(path(target), request.toString()))
+        if (answer.optBoolean("away")) throw Away(answer.text("error"))
         if (answer.has("error")) error(answer.text("error"))
         return answer
     }
@@ -233,12 +249,12 @@ class Mobile(app: Application) : AndroidViewModel(app) {
         working++
         try { block() }
         catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) { fail(failure.message ?: "操作できませんでした") }
+        catch (failure: Exception) { fail(failure, "操作できませんでした") }
         finally { working-- }
     }
 
     fun attempt(block: () -> Unit) {
-        try { block() } catch (failure: Exception) { fail(failure.message ?: "操作できませんでした") }
+        try { block() } catch (failure: Exception) { fail(failure, "操作できませんでした") }
     }
 
     suspend fun load() {

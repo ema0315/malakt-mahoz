@@ -355,8 +355,14 @@ mod tests {
             .unwrap();
         s.place_caldav_calendars(&account, &["/w6hq2n/".into()])
             .unwrap();
+        let of = |s: &Store| {
+            let all = s.caldav_accounts_of_workspaces().unwrap();
+            all.into_values().collect::<Vec<_>>()
+        };
+        assert_eq!(of(&s), [(account.id.clone(), true)]);
         s.conn.pragma_update(None, "foreign_keys", "OFF").unwrap();
         s.conn.execute("DELETE FROM caldav_accounts", []).unwrap();
+        assert_eq!(of(&s), [(account.id.clone(), false)]);
         let labels = s.sync_labels_of_workspaces().unwrap();
         assert_eq!(labels.into_values().collect::<Vec<_>>(), ["「w6hq2n」"]);
         let why = s.caldav_account(&account.id).unwrap_err().to_string();

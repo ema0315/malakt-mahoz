@@ -1,5 +1,6 @@
 use super::{held, host_key, stops, Agent, Pc, STOPS};
 use crate::link::{neighbours, Guest, Keys, Said, PC_NEEDS_LOCK, UNKNOWN};
+use crate::screen::look::{CHECK, SETTLE};
 use anyhow::{ensure, Context, Result};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -14,6 +15,10 @@ const FIRST: Duration = Duration::from_millis(500);
 const LAST: Duration = Duration::from_secs(8);
 const LOOK_EVERY: Duration = Duration::from_secs(30);
 const SETTLED: Duration = Duration::from_secs(5);
+const LASTS: Duration = Duration::from_millis(600);
+const CALM: Duration = Duration::from_millis(1200);
+const DONE: Duration = Duration::from_millis(SETTLE + CHECK);
+const DONE_EVERY: Duration = Duration::from_secs(30);
 
 fn app() -> &'static str {
     static APP: OnceLock<String> = OnceLock::new();
@@ -28,6 +33,12 @@ pub(super) struct Link {
     pub why: String,
     pub edit: bool,
     pub profile: Value,
+    pub ties: Value,
+    pub updating: bool,
+    pub done: bool,
+    pub owed: u64,
+    pub copied: u64,
+    pub tries: u64,
 }
 
 impl Link {
@@ -65,6 +76,42 @@ struct Seen {
     looked: Option<Instant>,
     wanted: bool,
     hurry: bool,
+    tries: u64,
+    owed: u64,
+    copied: u64,
+    writing: usize,
+    moving: usize,
+    turn: u64,
+    pressed: bool,
+    updating: bool,
+    done: bool,
+    done_at: Option<Instant>,
+}
+
+impl Seen {
+    fn owe(&mut self) {
+        self.owed += 1;
+        self.done = false;
+    }
+
+    fn whole(&self) -> bool {
+        self.state == "open" && self.writing == 0 && self.owed == self.copied
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Move {
+    Copy,
+    Write,
+    Press,
+}
+
+pub(super) struct Moving(Arc<Live>, Move);
+
+impl Drop for Moving {
+    fn drop(&mut self) {
+        self.0.moved(self.1);
+    }
 }
 
 pub(super) struct Live {
@@ -97,6 +144,16 @@ impl Live {
                 looked: None,
                 wanted: true,
                 hurry: false,
+                tries: 0,
+                owed: 0,
+                copied: 0,
+                writing: 0,
+                moving: 0,
+                turn: 0,
+                pressed: false,
+                updating: false,
+                done: false,
+                done_at: None,
             }),
             news: Condvar::new(),
             saying: Mutex::default(),
@@ -146,6 +203,97 @@ impl Live {
         self.news.notify_all();
     }
 
+    pub fn moves(self: &Arc<Self>, what: Move) -> Moving {
+        let turn = {
+            let mut seen = held(&self.seen);
+            seen.moving += 1;
+            if what == Move::Write {
+                seen.writing += 1;
+                seen.owe();
+                seen.revision += 1;
+            }
+            if what == Move::Press {
+                seen.pressed = true;
+                seen.updating = true;
+                seen.done = false;
+                seen.revision += 1;
+            }
+            (seen.moving == 1).then(|| {
+                seen.turn += 1;
+                seen.turn
+            })
+        };
+        self.news.notify_all();
+        if let Some(turn) = turn {
+            self.after(LASTS, turn, |seen| {
+                seen.updating = true;
+                seen.done = false;
+            });
+        }
+        Moving(self.clone(), what)
+    }
+
+    fn moved(self: &Arc<Self>, what: Move) {
+        let turn = {
+            let mut seen = held(&self.seen);
+            seen.moving -= 1;
+            if what == Move::Write {
+                seen.writing -= 1;
+                seen.owe();
+                seen.revision += 1;
+            }
+            (seen.moving == 0).then(|| {
+                seen.turn += 1;
+                seen.turn
+            })
+        };
+        self.news.notify_all();
+        let Some(turn) = turn else {
+            return;
+        };
+        if !self.link().updating {
+            return;
+        }
+        let live = self.clone();
+        self.after(CALM, turn, move |seen| {
+            let pressed = std::mem::take(&mut seen.pressed);
+            let due = seen.done_at.is_none_or(|at| at.elapsed() >= DONE_EVERY);
+            let told = stops(&live.pc.id).is_empty();
+            seen.updating = false;
+            seen.done = seen.whole() && told && (pressed || due);
+            if seen.done {
+                seen.done_at = Some(Instant::now());
+                live.after(DONE, turn, |seen| seen.done = false);
+            }
+        });
+    }
+
+    fn after(
+        self: &Arc<Self>,
+        wait: Duration,
+        turn: u64,
+        then: impl FnOnce(&mut Seen) + Send + 'static,
+    ) {
+        let live = self.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(wait);
+            let mut seen = held(&live.seen);
+            if seen.turn != turn {
+                return;
+            }
+            let before = (seen.updating, seen.done);
+            then(&mut seen);
+            if before != (seen.updating, seen.done) {
+                seen.revision += 1;
+                live.news.notify_all();
+            }
+        });
+    }
+
+    pub fn copied(&self, owed: u64) {
+        self.change(|seen| seen.copied = owed);
+    }
+
     pub fn hurry(&self) {
         self.change(|seen| seen.hurry = true);
     }
@@ -170,6 +318,7 @@ impl Live {
                     let _ = closed.recv();
                     held(&self.guest).take();
                     self.change(|seen| {
+                        seen.done = false;
                         if seen.wanted {
                             seen.state = "opening";
                         }
@@ -181,6 +330,7 @@ impl Live {
                     self.change(|seen| {
                         seen.bare |= error == PC_NEEDS_LOCK;
                         seen.error = error;
+                        seen.tries += 1;
                         if refused && seen.wanted {
                             seen.state = "refused";
                             seen.refused = Some(Instant::now());
@@ -267,6 +417,7 @@ impl Live {
             }
             seen.hello = hello;
             seen.changes += 1;
+            seen.owe();
             views = seen.grids.values().map(|grid| grid.view.clone()).collect();
         });
         if !held(&self.seen).wanted {
@@ -292,7 +443,10 @@ impl Live {
                     *said = event["text"].as_str().map(str::to_owned);
                 }
             }
-            Some("changed") => self.change(|seen| seen.changes += 1),
+            Some("changed") => self.change(|seen| {
+                seen.changes += 1;
+                seen.owe();
+            }),
             Some("addresses") => self.change(|seen| {
                 let place = serde_json::from_value::<Vec<IpAddr>>(event["addresses"].clone());
                 if let Some(addresses) = place.ok().filter(|all| !all.is_empty()) {
@@ -303,6 +457,7 @@ impl Live {
                 }
             }),
             Some("access") => self.change(|seen| seen.hello["edit"] = event["edit"].clone()),
+            Some("ties") => self.change(|seen| seen.hello["ties"] = event["ties"].clone()),
             Some("profile") => {
                 self.change(|seen| seen.hello["profile"] = event["profile"].clone());
             }
@@ -399,6 +554,12 @@ impl Live {
             why: seen.error.clone(),
             edit: seen.hello["edit"] != false,
             profile: seen.hello["profile"].clone(),
+            ties: seen.hello["ties"].clone(),
+            updating: seen.updating,
+            done: seen.done,
+            owed: seen.owed,
+            copied: seen.copied,
+            tries: seen.tries,
         }
     }
 
@@ -519,6 +680,79 @@ mod tests {
         far.opens();
         until("もう一度見る", || views.lock().unwrap().len() == 2);
         assert_eq!(views.lock().unwrap()[1]["terminal"], 7);
+    }
+
+    fn linked() -> (std::sync::MutexGuard<'static, ()>, Far, Arc<Live>) {
+        let one = alone();
+        let far = Far::start("p7a2b4");
+        let live = opens(&far, &Keys::generate().unwrap());
+        until("つながる", || live.state() == "open");
+        (one, far, live)
+    }
+
+    #[test]
+    fn only_a_long_transfer_is_told_and_short_ones_do_not_blink() {
+        let (_one, _far, live) = linked();
+        live.copied(live.link().owed);
+        let told = live.link().revision;
+        for _ in 0..4 {
+            drop(live.moves(Move::Copy));
+            std::thread::sleep(LASTS / 4);
+        }
+        std::thread::sleep(CALM);
+        assert_eq!(live.link().revision, told);
+        let long = live.moves(Move::Copy);
+        until("更新中", || live.link().updating);
+        drop(long);
+        for _ in 0..4 {
+            std::thread::sleep(CALM / 4);
+            assert!(live.link().updating);
+            drop(live.moves(Move::Copy));
+        }
+        until("更新が終わる", || !live.link().updating);
+    }
+
+    #[test]
+    fn done_is_told_for_a_moment_only_when_nothing_is_left_to_copy() {
+        let (_one, _far, live) = linked();
+        drop(live.moves(Move::Press));
+        assert!(live.link().updating);
+        until("更新が終わる", || !live.link().updating);
+        assert!(!live.link().done);
+        let press = || {
+            let moving = live.moves(Move::Press);
+            live.copied(live.link().owed);
+            drop(moving);
+            until("同期完了", || live.link().done);
+        };
+        press();
+        until("オンラインに戻る", || !live.link().done);
+        press();
+        live.hear(json!({"event": "changed"}));
+        assert!(!live.link().done);
+        press();
+        let write = live.moves(Move::Write);
+        assert!(!live.link().done);
+        live.copied(live.link().owed);
+        drop(write);
+        let link = live.link();
+        assert!(link.owed > link.copied);
+    }
+
+    #[test]
+    fn done_after_an_automatic_copy_is_not_told_again_soon() {
+        let (_one, _far, live) = linked();
+        let copy = || {
+            let moving = live.moves(Move::Copy);
+            until("更新中", || live.link().updating);
+            live.copied(live.link().owed);
+            drop(moving);
+            until("更新が終わる", || !live.link().updating);
+            live.link().done
+        };
+        assert!(copy());
+        until("オンラインに戻る", || !live.link().done);
+        assert!(!copy());
     }
 
     #[test]
