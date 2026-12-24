@@ -19,8 +19,11 @@ const VIEW_ONLY: &str = "このプロファイルは閲覧のみです";
 const NOT_HERE: &str = "この操作は PC にありません";
 const LOST: &str = "ファイルをもう一度選んでください";
 
+const COPIED: &str = "copied-";
+
 pub struct Serve {
     jobs: mpsc::Sender<Job>,
+    copies: mpsc::Sender<Job>,
 }
 
 struct Job {
@@ -31,6 +34,7 @@ struct Job {
 
 struct Worker {
     path: PathBuf,
+    mark: &'static str,
     client: Option<Client>,
     sent: Sent,
     token: String,
@@ -48,41 +52,62 @@ impl Serve {
         ties: Arc<dyn Ties>,
         wrote: impl Fn() -> bool + Send + 'static,
     ) -> Self {
-        let (jobs, waiting) = mpsc::channel::<Job>();
-        std::thread::spawn(move || {
-            lock::trust_this_thread(true);
-            tie_this_thread(ties);
-            let mut worker = Worker {
-                path,
-                client: None,
-                sent: Sent::default(),
-                token: String::new(),
-                files: HashMap::new(),
-                line: 0,
-            };
-            for job in waiting {
-                if worker.line != job.line.id {
-                    worker.line = job.line.id;
-                    worker.files.clear();
-                }
-                let wrote_something =
-                    job.ask["do"] == "call" && kind(&job.ask["ask"]) == Some(Kind::Write);
-                let answer = worker.run(&job.ask, job.edit);
-                job.line.answer(&job.ask, answer);
-                if wrote_something && !wrote() {
-                    return;
-                }
-            }
-        });
-        Self { jobs }
+        let copies = work(path.clone(), ties.clone(), COPIED, || true);
+        let jobs = work(path, ties, "", wrote);
+        Self { jobs, copies }
     }
 
     pub fn ask(&self, line: Line, ask: Value, edit: bool) {
-        if let Err(mpsc::SendError(job)) = self.jobs.send(Job { line, ask, edit }) {
+        let to = match copies(&ask) {
+            true => &self.copies,
+            false => &self.jobs,
+        };
+        if let Err(mpsc::SendError(job)) = to.send(Job { line, ask, edit }) {
             job.line
                 .answer(&job.ask, Err("PC で開けませんでした".into()));
         }
     }
+}
+
+fn copies(ask: &Value) -> bool {
+    let file = ask["file"].as_str().unwrap_or_default();
+    matches!(ask["do"].as_str(), Some("copy" | "scene")) || file.starts_with(COPIED)
+}
+
+fn work(
+    path: PathBuf,
+    ties: Arc<dyn Ties>,
+    mark: &'static str,
+    wrote: impl Fn() -> bool + Send + 'static,
+) -> mpsc::Sender<Job> {
+    let (jobs, waiting) = mpsc::channel::<Job>();
+    std::thread::spawn(move || {
+        lock::trust_this_thread(true);
+        tie_this_thread(ties);
+        let mut worker = Worker {
+            path,
+            mark,
+            client: None,
+            sent: Sent::default(),
+            token: String::new(),
+            files: HashMap::new(),
+            line: 0,
+        };
+        for job in waiting {
+            if worker.line != job.line.id {
+                worker.line = job.line.id;
+                worker.files.clear();
+            }
+            let wrote_something =
+                job.ask["do"] == "call" && kind(&job.ask["ask"]) == Some(Kind::Write);
+            let answer = worker.run(&job.ask, job.edit);
+            job.line.answer(&job.ask, answer);
+            if wrote_something && !wrote() {
+                return;
+            }
+        }
+    });
+    jobs
 }
 
 fn plain(name: &str) -> &str {
@@ -122,7 +147,7 @@ impl Worker {
     }
 
     fn hold(&mut self, data: Vec<u8>) -> Value {
-        let file = malakt_core::new_id();
+        let file = format!("{}{}", self.mark, malakt_core::new_id());
         let size = data.len();
         self.files.insert(file.clone(), data);
         json!({"file": file, "size": size})
@@ -257,7 +282,19 @@ impl Drop for Scratch {
 
 #[cfg(test)]
 mod tests {
-    use super::plain;
+    use super::{copies, plain, COPIED};
+    use serde_json::json;
+
+    #[test]
+    fn a_copy_and_its_pieces_do_not_stand_in_the_way_of_the_screens() {
+        assert!(copies(&json!({"do": "copy"})));
+        assert!(copies(&json!({"do": "scene"})));
+        assert!(copies(
+            &json!({"do": "get", "file": format!("{COPIED}q7xk2mvp")})
+        ));
+        assert!(!copies(&json!({"do": "call", "ask": {"op": "screen"}})));
+        assert!(!copies(&json!({"do": "put", "file": "q7xk2mvp"})));
+    }
 
     #[test]
     fn a_file_keeps_only_its_own_name() {

@@ -42,6 +42,16 @@ pub(super) fn row(id: &str) -> Option<Whose> {
     })
 }
 
+const SEATED: [&str; 7] = [
+    "AiCustom",
+    "AiServer",
+    "AiChatGpt",
+    "AiUsageShell",
+    "AiKey",
+    "AiAgentShell",
+    "AiCoordinator",
+];
+
 fn all(value: &Value) -> impl Iterator<Item = &Value> {
     value.as_array().into_iter().flatten()
 }
@@ -63,6 +73,26 @@ pub(super) fn key(key: &str) -> Whose {
         .unwrap_or(Whose::Pc)
 }
 
+fn alive(spec: &Value, live: &Value, place: &str) -> Value {
+    let mut line = spec.clone();
+    line["field"] = spec["id"].clone();
+    line["put"] = json!({"kind": "settings", "id": place});
+    line["seated"] = json!(line["id"].as_str().is_some_and(|id| SEATED.contains(&id)));
+    for (name, value) in live.as_object().into_iter().flatten() {
+        line[name] = value.clone();
+    }
+    line
+}
+
+pub(super) fn seated(live: &Value, place: &str) -> Value {
+    let catalog = crate::settings_catalog();
+    let lines = rows(&catalog).filter_map(|spec| {
+        let id = spec["id"].as_str().filter(|id| SEATED.contains(id))?;
+        (!live[id].is_null()).then(|| (id.to_owned(), alive(spec, &live[id], place)))
+    });
+    Value::Object(lines.collect())
+}
+
 pub(super) fn merged(phone: &Value, pc: &Value, live: &Value) -> Value {
     let catalog = crate::settings_catalog();
     let find = |id: &str| {
@@ -75,11 +105,11 @@ pub(super) fn merged(phone: &Value, pc: &Value, live: &Value) -> Value {
         let line = rows(&from["pages"]).find(|line| line["id"] == id);
         let mut found = line.or_else(spec)?.clone();
         if whose == Whose::Live {
-            found["field"] = json!(id);
-            found["put"] = json!({"kind": "settings", "id": ""});
-            for (name, value) in live[id].as_object()? {
-                found[name] = value.clone();
+            if live[id].is_null() && !SEATED.contains(&id) {
+                return None;
             }
+            found = alive(&found, &live[id], "");
+            found["away"] = json!(live[id].is_null());
         }
         if found["look"] == "catch_os" {
             found["look"] = json!("switch");

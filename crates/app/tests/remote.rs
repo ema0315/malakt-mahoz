@@ -2811,6 +2811,7 @@ fn settings(phone: &Synced, cx: &mut TestAppContext) -> Vec<Value> {
             rows.extend(section["rows"].as_array().unwrap().iter().cloned());
         }
     }
+    rows.retain(|row| row["away"] != true);
     rows
 }
 
@@ -3198,6 +3199,48 @@ fn a_service_is_added_named_and_deleted_from_the_phone(cx: &mut TestAppContext) 
     assert!(!settings(&phone, cx)
         .iter()
         .any(|row| row["id"] == "AiCustom"));
+}
+
+#[gpui_kit::test]
+fn choosing_a_service_tells_its_settings_in_the_same_answer(cx: &mut TestAppContext) {
+    let _one = alone();
+    let (_dir, keys, phone) = serving(cx);
+    keys.set(malakt_ai::Provider::Local, "t4hz9wqm").unwrap();
+    choose_service(&phone, cx, "local");
+    change(&phone, cx, "AiServer", "http://w8r3kd.example:1234").unwrap();
+    let said = phone
+        .ask(cx, mind("", "", json!({"service": "claude"})))
+        .unwrap();
+    let rows = &said["rows"];
+    assert!(rows["AiServer"].is_null(), "{rows}");
+    assert!(rows["AiKey"]["text"].as_str().unwrap().contains("••••"));
+    let said = phone
+        .ask(cx, mind("", "", json!({"service": "local"})))
+        .unwrap();
+    let rows = &said["rows"];
+    assert_eq!(rows["AiServer"]["value"], "http://w8r3kd.example:1234");
+    assert_eq!(rows["AiServer"]["name"], "サーバー");
+    assert_eq!(rows["AiKey"]["text"], "••••");
+    assert_eq!(rows["AiKey"]["own"], true);
+    assert_eq!(said["efforts"], json!([]));
+}
+
+#[gpui_kit::test]
+fn a_key_is_kept_for_the_service_of_the_chat_that_shows_it(cx: &mut TestAppContext) {
+    let _one = alone();
+    let (_dir, keys, phone) = serving(cx);
+    let bot = cx.update(|cx| {
+        let main = ai::shared(cx).update(cx, |s, cx| s.main_bot(cx).unwrap());
+        main.id
+    });
+    let said = phone.ask(cx, mind(&bot, "", json!({}))).unwrap();
+    let row = &said["rows"]["AiKey"];
+    assert_eq!(row["put"]["id"], format!("{bot}/"));
+    let put = json!({"op": "act", "act": "put", "kind": "settings", "id": row["put"]["id"],
+        "key": row["field"], "value": "k92cvbt4hz9w"});
+    phone.ask(cx, put).unwrap();
+    let kept = keys.get(malakt_ai::Provider::Claude).unwrap();
+    assert_eq!(kept.as_deref(), Some("k92cvbt4hz9w"));
 }
 
 #[gpui_kit::test]

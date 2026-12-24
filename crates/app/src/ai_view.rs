@@ -5347,25 +5347,16 @@ impl AiPane {
                         if !controls.is_empty() && !efforts.is_empty() {
                             menu = menu.label("考える深さ");
                         }
-                        for (e, allowed) in efforts.iter().copied() {
+                        for e in efforts.iter().copied() {
                             let pane = pane.clone();
                             menu = menu.item(
-                                (if allowed {
-                                    PopupMenuItem::new(e.label())
-                                } else {
-                                    PopupMenuItem::element(move |_, cx| {
-                                        div()
-                                            .text_color(cx.theme().muted_foreground.opacity(0.5))
-                                            .child(e.label())
-                                    })
-                                })
-                                .checked(e.label() == shown_effort)
-                                .disabled(!allowed)
-                                .on_click(move |_, _, cx| {
-                                    let _ = pane.update(cx, |this, cx| {
-                                        this.session.update(cx, |s, cx| s.set_effort(e, cx));
-                                    });
-                                }),
+                                PopupMenuItem::new(e.label())
+                                    .checked(e.label() == shown_effort)
+                                    .on_click(move |_, _, cx| {
+                                        let _ = pane.update(cx, |this, cx| {
+                                            this.session.update(cx, |s, cx| s.set_effort(e, cx));
+                                        });
+                                    }),
                             );
                         }
                         let set = |id: &str, value: &str| {

@@ -1900,7 +1900,7 @@ impl Session {
             "model": self.model(),
             "listed_models": self.listed.iter().map(|m| m.to_string()).collect::<Vec<_>>(),
             "effort": self.effort.as_str(),
-            "efforts": self.effort_choices().iter().filter(|(_, allowed)| *allowed).map(|(e, _)| e.as_str()).collect::<Vec<_>>(),
+            "efforts": self.effort_choices().iter().map(|e| e.as_str()).collect::<Vec<_>>(),
             "routing_model": if self.coordinator_set() { self.coordinator_model() } else { String::new() },
             "arrange": app.arrange,
             "track": app.track,
@@ -1962,6 +1962,8 @@ impl Session {
                     .iter()
                     .find(|x| x.as_str() == e.trim())
                     .copied()
+                    .or((e.trim() == malakt_ai::Effort::Default.as_str())
+                        .then_some(malakt_ai::Effort::Default))
                     .ok_or_else(|| {
                         let all: Vec<_> = offered.iter().map(|x| x.as_str()).collect();
                         format!("effort は {} のどれかです: {e}", all.join(" / "))

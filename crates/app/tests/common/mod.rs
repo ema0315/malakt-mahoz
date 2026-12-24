@@ -362,9 +362,8 @@ pub fn click_menu_item(window: &mut gpui_kit::Window, label: &str, cx: &mut gpui
     panic!("{label} did not scroll into the menu");
 }
 
-pub fn effort_chip(effort: malakt_ai::Effort) -> (&'static str, usize) {
-    let at = malakt_ai::Effort::ALL.iter().position(|e| *e == effort);
-    ("ai-effort", at.expect("いつもの深さ"))
+pub fn effort_chip(effort: malakt_ai::Effort) -> gpui_kit::SharedString {
+    format!("ai-effort-{}", effort.as_str()).into()
 }
 
 #[cfg(unix)]

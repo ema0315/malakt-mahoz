@@ -219,7 +219,9 @@ fn model(id: String, wire: Wire, base: &str) -> CatalogModel {
         tools: None,
         vision: None,
         context: None,
+        #[cfg(feature = "desktop")]
         cursor: None,
+        #[cfg(feature = "desktop")]
         agent: None,
     }
 }

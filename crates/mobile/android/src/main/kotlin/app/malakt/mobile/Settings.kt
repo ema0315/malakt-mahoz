@@ -160,7 +160,7 @@ private fun Mobile.pagesOf(shown: JSONObject, seat: Seat, caught: Boolean): List
     stamp
     return shown.rows("pages").mapNotNull { page ->
         val sections = page.rows("sections").mapNotNull { section ->
-            section.rows("rows").filter { fits(it, served, caught) }.takeIf { it.isNotEmpty() }?.let { section.with("rows" to it) }
+            section.rows("rows").mapNotNull { seated(it, served) }.filter { fits(it, served, caught) }.takeIf { it.isNotEmpty() }?.let { section.with("rows" to it) }
         }
         if (sections.isEmpty()) null else page.with("sections" to sections)
     }
@@ -281,7 +281,10 @@ private fun Mobile.backOf(row: JSONObject): (() -> Unit)? {
 
 fun Mobile.put(row: JSONObject, value: Any?, then: (JSONObject) -> Unit = {}) {
     val put = row.obj("put")
-    act("put", "kind" to put.text("kind"), "id" to put.text("id"), "key" to row.text("field").ifEmpty { row.text("id") }, "value" to value, then = then)
+    act("put", "kind" to put.text("kind"), "id" to put.text("id"), "key" to row.text("field").ifEmpty { row.text("id") }, "value" to value) { done ->
+        if ("/" in put.text("id")) askMind(put.text("id"))
+        then(done)
+    }
 }
 
 @Composable
@@ -290,7 +293,7 @@ fun Reset(run: () -> Unit) = Btn(icon = "rotate-ccw", fill = Fill.Ghost, size = 
 @Composable
 fun Plain(
     label: String, icon: String = "", modifier: Modifier = Modifier, tag: String = label, tip: String = "", enabled: Boolean = true, wide: Boolean = false,
-    more: Boolean = false, soft: Boolean = false, tall: Boolean = false, wraps: Boolean = false, open: (Rect) -> Unit,
+    more: Boolean = false, soft: Boolean = false, tall: Boolean = false, wraps: Boolean = false, busy: Boolean = false, open: (Rect) -> Unit,
 ) {
     var bounds by remember { mutableStateOf(Rect.Zero) }
     Row(
@@ -301,7 +304,7 @@ fun Plain(
     ) {
         if (icon.isNotEmpty()) Icon(icon, size = rem(if (tall) 1f else .875f), tint = if (soft) C.mutedText else C.foreground)
         Txt(label, Modifier.weight(1f, fill = wide && more), lines = if (wraps) Int.MAX_VALUE else 1, leading = 1.25f)
-        if (more) Icon("chevron-down", size = rem(if (soft) .875f else .75f), tint = if (soft) C.mutedText else C.foreground)
+        if (busy) Spinner(rem(.75f)) else if (more) Icon("chevron-down", size = rem(if (soft) .875f else .75f), tint = if (soft) C.mutedText else C.foreground)
     }
 }
 

@@ -3742,7 +3742,7 @@ fn shows_the_settings_of_each_acp_model_here(cx: &mut TestAppContext, spot: Spot
     });
     let efforts = on.update(|cx| {
         let efforts = talk.read(cx).effort_choices().into_iter();
-        efforts.map(|(e, _)| e.label()).collect::<Vec<_>>()
+        efforts.map(|e| e.label()).collect::<Vec<_>>()
     });
     assert_eq!(efforts, ["標準", "high", "ultra"], "{spot:?}");
     let at = ["ai-pick-provider", "ai-pick-model", "ai-pick-effort"]
@@ -3783,9 +3783,16 @@ fn shows_the_settings_of_each_acp_model_here(cx: &mut TestAppContext, spot: Spot
     click_here(cx, &here, "ai-menu");
     pick_menu_item_here(cx, &here, "設定");
     rest_here(cx, &here);
-    reveal_here(cx, &here, ("ai-effort", 2usize));
-    assert!(!found_here(cx, &here, ("ai-effort", 3usize)), "{spot:?}");
-    click_here(cx, &here, ("ai-effort", 1usize));
+    reveal_here(
+        cx,
+        &here,
+        common::effort_chip(malakt_ai::Effort::read("ultra")),
+    );
+    assert!(
+        !found_here(cx, &here, common::effort_chip(malakt_ai::Effort::Low)),
+        "{spot:?}"
+    );
+    click_here(cx, &here, common::effort_chip(malakt_ai::Effort::High));
     until(cx, "設定で選んだ深さ", &|s| {
         s.effort == malakt_ai::Effort::High
     });

@@ -1339,16 +1339,18 @@ impl AiSettings {
                 if !efforts.is_empty() {
                     let shown = session.effort_label();
                     let mut chips = row().gap_1().flex_wrap();
-                    for (ix, (e, allowed)) in efforts.into_iter().enumerate() {
+                    for e in efforts {
                         chips = chips.child(
-                            chip(("ai-effort", ix), e.label(), e.label() == shown, cx)
-                                .when(!allowed, |d| d.opacity(0.4).cursor_default())
-                                .when(allowed, |d| {
-                                    d.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                        this.pick.update(cx, |s, cx| s.set_effort(e, cx));
-                                    }))
-                                })
-                                .test_support(),
+                            chip(
+                                format!("ai-effort-{}", e.as_str()),
+                                e.label(),
+                                e.label() == shown,
+                                cx,
+                            )
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.pick.update(cx, |s, cx| s.set_effort(e, cx));
+                            }))
+                            .test_support(),
                         );
                     }
                     rows = rows.child(chips);

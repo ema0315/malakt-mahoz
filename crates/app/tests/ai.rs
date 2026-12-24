@@ -1636,7 +1636,8 @@ fn provider_model_and_effort_are_chosen_in_settings(cx: &mut TestAppContext) {
         [true, true, false, true, false, true]
     );
     open_settings(cx, window, &pane);
-    click(cx, window, common::effort_chip(Effort::Medium));
+    assert!(!found(cx, window, common::effort_chip(Effort::Medium)));
+    assert!(found(cx, window, common::effort_chip(Effort::Max)));
     assert_eq!(read(cx, |s| s.effort), Effort::High);
     let session = session(cx);
     cx.update(|cx| session.update(cx, |s, cx| s.set_effort(Effort::Medium, cx)));
@@ -4118,7 +4119,7 @@ fn an_added_service_can_follow_gemini_or_claude(cx: &mut TestAppContext) {
     });
     assert_eq!(read(cx, |s| s.listed.len()), 1);
     assert_eq!(read(cx, |s| s.model_label("gem-pro")), "Gem Pro");
-    assert!(!found(cx, window, ("ai-effort", 0usize)));
+    assert!(!found(cx, window, common::effort_chip(Effort::Default)));
     ui(cx, window, |window, _| {
         assert_eq!(window.find("ai-model-open").label(), Some("未選択"));
     });
@@ -8642,6 +8643,51 @@ fn choose_local(cx: &mut TestAppContext, window: AnyWindowHandle, pane: &Entity<
 }
 
 #[gpui_kit::test]
+fn a_local_model_without_depths_shows_none_and_sends_none(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.ollama();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    choose_local(cx, window, &pane);
+    let session = session(cx);
+    cx.update(|cx| {
+        session.update(cx, |s, cx| {
+            s.set_model("gemma3:4b", cx);
+            s.set_effort(Effort::High, cx);
+        })
+    });
+    assert!(read(cx, |s| s.effort_choices()).is_empty());
+    assert!(!found(cx, window, common::effort_chip(Effort::Default)));
+    let choice = read(cx, |s| s.choice_of(Provider::Local, Some("gemma3:4b")));
+    let offered = cx.update(|cx| session.read(cx).efforts_of(&choice, cx));
+    assert!(offered.is_empty());
+    click(cx, window, "ai-settings-toggle");
+    assert!(!found(cx, window, "ai-pick-effort"));
+    world.reply(ollama_text("泣いていた"));
+    say(cx, window, &pane, "恐ろ");
+    wait(cx, "わなかった", |s| !s.busy);
+    let body = world.sent()[0].2.clone();
+    assert_eq!(body["model"], "gemma3:4b");
+    assert_eq!(body.get("think"), None);
+
+    let guest = cx.update(|cx| {
+        session.update(cx, |s, cx| {
+            s.set_model("qwen3:8b", cx);
+            let bot = s.main_bot(cx).unwrap().id;
+            s.new_guest(&bot, cx)
+        })
+    });
+    cx.update(|cx| {
+        guest.update(cx, |s, cx| {
+            s.set_provider(Provider::Claude, cx);
+            s.set_provider(Provider::Local, cx);
+            s.set_model("qwen3:8b", cx);
+        });
+        assert_eq!(guest.read(cx).effort_choices().len(), 4);
+    });
+}
+
+#[gpui_kit::test]
 fn local_ai_finds_ollama_and_works_without_a_key(cx: &mut TestAppContext) {
     let world = start(cx);
     world.ollama();
@@ -8678,6 +8724,10 @@ fn local_ai_finds_ollama_and_works_without_a_key(cx: &mut TestAppContext) {
     );
     assert!(read(cx, |s| s.effort_allowed(Effort::High)));
     assert!(!read(cx, |s| s.effort_allowed(Effort::Max)));
+    let levels = [Effort::Default, Effort::Low, Effort::Medium, Effort::High];
+    assert_eq!(read(cx, |s| s.effort_choices()), levels);
+    assert!(found(cx, window, common::effort_chip(Effort::High)));
+    assert!(!found(cx, window, common::effort_chip(Effort::Max)));
 
     world.reply(ollama_text("泣いていた"));
     say(cx, window, &pane, "恐ろ");

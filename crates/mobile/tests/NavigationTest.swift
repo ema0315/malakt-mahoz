@@ -1387,6 +1387,14 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("effort:high")
         await wait("effort chosen on the phone") { m.minds[m.mindKey()]?.said.text("effort") == "high" }
         await capture("mirror-ai")
+        let before = m.stamp
+        await tap("service")
+        await tap("service:local")
+        await wait("server of the chosen service") { m.minds[m.mindKey()]?.said.obj("service").selfID == "local" && field("text:AiServer") != nil }
+        check(button("effort:high") == nil && m.stamp == before, "settings of the chosen service without waiting")
+        await tap("service")
+        await tap("service:claude")
+        await wait("settings of the first service") { field("text:AiServer") == nil && button("effort:high") != nil }
         await enter("key", "h4q9xw")
         dismissKeyboard()
         await pause(0.6)
