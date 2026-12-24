@@ -5,6 +5,7 @@
 ## ブランチはビルドとリント、main で全部のテスト
 
 - プルリクエストの CI は、ビルドとリントだけを走らせる。main にマージすると、全部の OS のテストと、iPhone・Android の画面のテストが走る。次のマージが入ったら、走っている途中の実行も取り消し、最新の main だけを走らせる。落ちたら、次のプルリクエストで直す。
+- プルリクエストのビルドは、main のテストのキャッシュを使う。`--test build_hooks` は依存クレートの機能の組み合わせをテストとそろえるために付けていて、外すと gpui からビルドし直す。
 - コミットの前と push の前に、書式・clippy・API の定義の確認（`.githooks/verify`。`mise run verify` と同じ）がフックで走る。変えた所に関係するテストは、マージの前に手元で通す。
 - フックは、アプリを 1 回ビルドすると入る（`crates/app/build.rs` が `core.hooksPath` を `.githooks` にする）。`--no-verify` で飛ばさない。
 - 最新の main に載せ直した（rebase、merge）あとは、コミットの前の確認は走らない。push の前の確認が、載せ直したあとの形でビルドとリントを通す。マージの直前に載せ直したら、push してからマージする。
@@ -12,6 +13,7 @@
 - push の前に、このブランチを書き始めたあとで main に入った行を消していないかも確かめる（`.githooks/main-drops`）。衝突を解くときに、先にマージされた PR の変更を自分の古い形で上書きしないため。止まったら消した行を見直し、わざと消したときだけ `MALAKT_MAIN_DROPS=ok` を付けて push する。
 - push の前に、main の CI の最後の結果も確かめる（`.githooks/main-ci`）。落ちていれば止まるので、先に main を直す。main を直すブランチだけ `MALAKT_MAIN_CI=ok` を付けて push する。
 - push の前に、Windows 向けの `cargo check` も走る（`.githooks/windows-check`。Linux と macOS では mingw-w64 が要る）。`#[cfg(unix)]` の関数をどの OS でも走るテストから呼ぶような、Windows だけのビルドの失敗を止める。
+- ビルドとリントの確認は、確かめ済みのコードでは飛ばす。main と同じコード（docs・ワークフロー・フック・直下の Markdown だけの変更）と、前に通ったコードが当たる。push の前の確認は、この OS と Windows を同時に走らせる。
 - `cfg!(windows)`・`cfg(target_os = …)` の分岐を足す・変えたときは、マージのあとに main の CI で全部の OS の結果を見る。OS で変わる既定（`extensions::Support` のような global）は、テストで両方の値を置いて確かめる。
 
 ## コミットの題は 1 行だけ
