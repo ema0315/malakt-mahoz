@@ -172,7 +172,10 @@ class Mobile(app: Application) : AndroidViewModel(app) {
                     if (target != profile || locked) return@launch
                     seen = news.getLong("revision")
                     if (news.optBoolean("bare") && !pcUnguarded) layers.clear()
-                    if (news.toString() != far.toString()) far = news
+                    if (news.toString() != far.toString()) {
+                        accounts.hears(far.obj("ties"), news.obj("ties"))
+                        far = news
+                    }
                     val name = news.text("name")
                     if (name.isNotEmpty() && name != profiles.text(target)) nameProfile(target, name)
                     val next = "${news.optLong("changes")}.${news.optBoolean("open")}"

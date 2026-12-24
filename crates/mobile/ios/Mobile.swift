@@ -141,7 +141,10 @@ private let earlierKeys: [String: String] = [
                     guard !Task.isCancelled, target == self.profile, !self.locked else { return }
                     seen = news.int("revision")
                     if news.flag("bare"), !self.pcUnguarded { self.layers.clear() }
-                    if line(news) != line(self.far) { self.far = news }
+                    if line(news) != line(self.far) {
+                        self.accounts.hears(self.far.obj("ties"), news.obj("ties"))
+                        self.far = news
+                    }
                     if !news.text("name").isEmpty, news.text("name") != self.profiles[target] { self.nameProfile(target, news.text("name")) }
                     let next = "\(news.int("changes")).\(news.flag("open"))"
                     if next != shown, !self.pcUnguarded, news.flag("open") || news.int("at") > 0 {

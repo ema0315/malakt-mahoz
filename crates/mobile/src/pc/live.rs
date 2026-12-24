@@ -262,8 +262,13 @@ impl Live {
             seen.updating = false;
             seen.done = seen.whole() && told && (pressed || due);
             if seen.done {
-                seen.done_at = Some(Instant::now());
-                live.after(DONE, turn, |seen| seen.done = false);
+                let at = Instant::now();
+                seen.done_at = Some(at);
+                live.later(
+                    DONE,
+                    move |seen| seen.done_at == Some(at),
+                    |seen| seen.done = false,
+                );
             }
         });
     }
@@ -274,11 +279,20 @@ impl Live {
         turn: u64,
         then: impl FnOnce(&mut Seen) + Send + 'static,
     ) {
+        self.later(wait, move |seen| seen.turn == turn, then);
+    }
+
+    fn later(
+        self: &Arc<Self>,
+        wait: Duration,
+        still: impl FnOnce(&Seen) -> bool + Send + 'static,
+        then: impl FnOnce(&mut Seen) + Send + 'static,
+    ) {
         let live = self.clone();
         std::thread::spawn(move || {
             std::thread::sleep(wait);
             let mut seen = held(&live.seen);
-            if seen.turn != turn {
+            if !still(&seen) {
                 return;
             }
             let before = (seen.updating, seen.done);
@@ -686,7 +700,7 @@ mod tests {
         let one = alone();
         let far = Far::start("p7a2b4");
         let live = opens(&far, &Keys::generate().unwrap());
-        until("つながる", || live.state() == "open");
+        until("open", || live.state() == "open");
         (one, far, live)
     }
 
@@ -702,14 +716,14 @@ mod tests {
         std::thread::sleep(CALM);
         assert_eq!(live.link().revision, told);
         let long = live.moves(Move::Copy);
-        until("更新中", || live.link().updating);
+        until("updating", || live.link().updating);
         drop(long);
         for _ in 0..4 {
             std::thread::sleep(CALM / 4);
             assert!(live.link().updating);
             drop(live.moves(Move::Copy));
         }
-        until("更新が終わる", || !live.link().updating);
+        until("settled", || !live.link().updating);
     }
 
     #[test]
@@ -717,16 +731,18 @@ mod tests {
         let (_one, _far, live) = linked();
         drop(live.moves(Move::Press));
         assert!(live.link().updating);
-        until("更新が終わる", || !live.link().updating);
+        until("settled", || !live.link().updating);
         assert!(!live.link().done);
         let press = || {
             let moving = live.moves(Move::Press);
             live.copied(live.link().owed);
             drop(moving);
-            until("同期完了", || live.link().done);
+            until("done", || live.link().done);
         };
         press();
-        until("オンラインに戻る", || !live.link().done);
+        drop(live.moves(Move::Copy));
+        assert!(live.link().done);
+        until("online", || !live.link().done);
         press();
         live.hear(json!({"event": "changed"}));
         assert!(!live.link().done);
@@ -744,14 +760,14 @@ mod tests {
         let (_one, _far, live) = linked();
         let copy = || {
             let moving = live.moves(Move::Copy);
-            until("更新中", || live.link().updating);
+            until("updating", || live.link().updating);
             live.copied(live.link().owed);
             drop(moving);
-            until("更新が終わる", || !live.link().updating);
+            until("settled", || !live.link().updating);
             live.link().done
         };
         assert!(copy());
-        until("オンラインに戻る", || !live.link().done);
+        until("online", || !live.link().done);
         assert!(!copy());
     }
 

@@ -145,6 +145,13 @@ private func syncedAt(_ value: Any?) -> String {
         }
     }
 
+    func hears(_ before: Record, _ now: Record) {
+        for id in Array(faults.keys) where now[id] != nil {
+            let state = now.obj(id)
+            if line(state) != line(before.obj(id)), !state.flag("syncing"), state.text("error").isEmpty { faults[id] = nil }
+        }
+    }
+
     func sync(_ id: String, fresh: Bool = false) {
         guard !m.locked else { return }
         guard syncing.insert(id).inserted else {

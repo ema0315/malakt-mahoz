@@ -1200,6 +1200,13 @@ open class NativeTest {
         capture("space-sync-fault")
         tap("space-sync:$own")
         until { mark("パスワードかトークンを入力し直してください") }
+        fun heard(before: JSONObject, now: JSONObject) = on { accounts.hears(json(account to before), json(account to now)) }
+        val healthy = json("syncing" to false)
+        heard(healthy, healthy)
+        heard(healthy, json("syncing" to true))
+        assertTrue(mark("パスワードかトークンを入力し直してください"))
+        heard(json("syncing" to true), healthy)
+        until { mark("オンライン") }
         open("Sync", "caldav")
         tap("caldav-link:$id")
         tap("menu:新しいワークスペース")
