@@ -2698,12 +2698,6 @@ pub fn execute(
                 return Err("repeat か ai_instruction のどちらかを渡してください".into());
             }
             if let Some(text) = ai {
-                if text.trim().chars().count() > repeat::MAX_AI_CHARS {
-                    return Err(format!(
-                        "AI への指示は {} 文字までです",
-                        repeat::MAX_AI_CHARS
-                    ));
-                }
                 let will_repeat = match &rule {
                     Some(rule) => rule.is_some(),
                     None => old.is_some(),
@@ -2769,14 +2763,6 @@ pub fn execute(
                 let people = store.people().map_err(core)?;
                 if let Some(id) = ids.iter().find(|id| !people.iter().any(|p| &p.id == *id)) {
                     return Err(format!("担当者 {id} が見つかりません"));
-                }
-            }
-            if let Some(text) = &patch.ai {
-                if text.trim().chars().count() > malakt_core::repeat::MAX_AI_CHARS {
-                    return Err(format!(
-                        "AI への指示は {} 文字までです",
-                        malakt_core::repeat::MAX_AI_CHARS
-                    ));
                 }
             }
             for key in ["due_days", "start_days"] {
@@ -4358,7 +4344,6 @@ mod tests {
             json!({"name": "x", "schedule": {"unit": "hour"}}),
             json!({"name": "x", "bot_id": "に載"}),
             json!({"name": "x", "workspace_id": "に載"}),
-            json!({"name": "x", "instruction": "あ".repeat(malakt_core::routine::MAX_PROMPT_CHARS + 1)}),
             json!({"name": "x", "enabled": "yes"}),
         ] {
             assert!(
@@ -5074,8 +5059,6 @@ mod tests {
                 json!(alert::MAX_MINUTES)
             );
             assert_eq!(due["date_days"]["items"]["maximum"], json!(alert::MAX_DAYS));
-            let title = p["title"]["description"].as_str().unwrap();
-            assert!(title.contains(&format!("{} 文字まで", schedule::MAX_TITLE_CHARS)));
             let subtasks = p["subtasks"]["description"].as_str().unwrap();
             assert!(subtasks.contains(&format!("{} 件まで", schedule::MAX_SUBTASKS)));
         }

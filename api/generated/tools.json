@@ -1539,11 +1539,11 @@
         "properties": {
           "name": {
             "type": "string",
-            "description": "名前。40 文字まで"
+            "description": "名前"
           },
           "instructions": {
             "type": "string",
-            "description": "この bot への指示。口調・役割・得意なことを書く。8000 文字まで"
+            "description": "この bot への指示。口調・役割・得意なことを書く"
           }
         },
         "required": [],
@@ -1582,11 +1582,11 @@
           },
           "name": {
             "type": "string",
-            "description": "名前。40 文字まで"
+            "description": "名前"
           },
           "instructions": {
             "type": "string",
-            "description": "この bot への指示。8000 文字まで"
+            "description": "この bot への指示"
           },
           "check_in": {
             "type": "string",
@@ -2194,7 +2194,7 @@
         "properties": {
           "title": {
             "type": "string",
-            "description": "作るタスクのタイトル。200 文字まで"
+            "description": "作るタスクのタイトル"
           },
           "schedule": {
             "type": "object",
@@ -2501,7 +2501,7 @@
         "properties": {
           "title": {
             "type": "string",
-            "description": "作るタスクのタイトル。200 文字まで"
+            "description": "作るタスクのタイトル"
           },
           "schedule": {
             "type": "object",
@@ -2882,7 +2882,7 @@
         "properties": {
           "name": {
             "type": "string",
-            "description": "名前。100 文字まで"
+            "description": "名前"
           },
           "workspace_id": {
             "type": "string"
@@ -2933,7 +2933,7 @@
           },
           "instruction": {
             "type": "string",
-            "description": "bot に頼むこと。4000 文字まで。空の間は実行しない"
+            "description": "bot に頼むこと。空の間は実行しない"
           },
           "enabled": {
             "type": "boolean",
@@ -3073,7 +3073,7 @@
         "properties": {
           "name": {
             "type": "string",
-            "description": "名前。100 文字まで"
+            "description": "名前"
           },
           "app": {
             "type": "string",
@@ -3089,7 +3089,7 @@
           },
           "instruction": {
             "type": "string",
-            "description": "メインの bot に頼むこと。4000 文字まで"
+            "description": "メインの bot に頼むこと"
           },
           "enabled": {
             "type": "boolean",

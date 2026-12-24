@@ -7,8 +7,6 @@ use crate::repeat::{date, Rule};
 use crate::text::{normalize, normalize_line};
 use crate::{Error, Result, Store};
 
-pub const MAX_NAME_CHARS: usize = 100;
-pub const MAX_PROMPT_CHARS: usize = 4000;
 pub const NEW_NAME: &str = "新規ルーティン";
 pub const NEW_TIME: &str = "09:00";
 
@@ -90,24 +88,11 @@ fn clean_name(name: &str) -> Result<String> {
     if name.is_empty() {
         return Err(Error::Invalid("ルーティンの名前が空です".into()));
     }
-    let count = name.chars().count();
-    if count > MAX_NAME_CHARS {
-        return Err(Error::Invalid(format!(
-            "ルーティンの名前は {MAX_NAME_CHARS} 文字までです（今は {count} 文字）"
-        )));
-    }
     Ok(name)
 }
 
-fn clean_prompt(text: &str) -> Result<String> {
-    let text = normalize(text).trim().to_owned();
-    let count = text.chars().count();
-    if count > MAX_PROMPT_CHARS {
-        return Err(Error::Invalid(format!(
-            "ルーティンの指示は {MAX_PROMPT_CHARS} 文字までです（今は {count} 文字）"
-        )));
-    }
-    Ok(text)
+fn clean_prompt(text: &str) -> String {
+    normalize(text).trim().to_owned()
 }
 
 pub fn clean(r: &Routine) -> Result<Routine> {
@@ -120,7 +105,7 @@ pub fn clean(r: &Routine) -> Result<Routine> {
     Ok(Routine {
         name: clean_name(&r.name)?,
         rule: r.rule.clean()?,
-        prompt: clean_prompt(&r.prompt)?,
+        prompt: clean_prompt(&r.prompt),
         ..r.clone()
     })
 }
@@ -224,7 +209,7 @@ impl Store {
             r.rule = rule.clean()?;
         }
         if let Some(prompt) = &patch.prompt {
-            r.prompt = clean_prompt(prompt)?;
+            r.prompt = clean_prompt(prompt);
         }
         if let Some(enabled) = patch.enabled {
             r.enabled = enabled;
@@ -551,6 +536,17 @@ mod tests {
     }
 
     #[test]
+    fn a_long_name_and_prompt_are_kept_whole() {
+        let (mut s, ws) = store();
+        let now = "2026-11-30 12:00";
+        let (name, text) = ("猫".repeat(500), "吾輩は猫である".repeat(3000));
+        let r = s.create_routine(Some(&ws), None, &name, None, now).unwrap();
+        s.update_routine(&r.id, &prompt(&text), now).unwrap();
+        let kept = s.routine(&r.id).unwrap();
+        assert_eq!((kept.name, kept.prompt), (name, text));
+    }
+
+    #[test]
     fn bad_values_are_refused_and_nothing_changes() {
         let (mut s, ws) = store();
         let now = "2026-11-30 12:00";
@@ -560,12 +556,9 @@ mod tests {
         assert!(s
             .create_routine(Some(&ws), Some("に載"), "x", None, now)
             .is_err());
-        let long = "あ".repeat(MAX_NAME_CHARS + 1);
-        assert!(s.create_routine(Some(&ws), None, &long, None, now).is_err());
         assert!(s.all_routines().unwrap().is_empty());
         let r = s.create_routine(Some(&ws), None, "x", None, now).unwrap();
         let bad = [
-            prompt(&"あ".repeat(MAX_PROMPT_CHARS + 1)),
             RoutinePatch {
                 bot_id: Some("に載".into()),
                 ..RoutinePatch::default()

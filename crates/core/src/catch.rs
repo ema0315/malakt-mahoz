@@ -6,9 +6,7 @@ use crate::model::*;
 use crate::text::{normalize, normalize_line};
 use crate::{Error, Result, Store};
 
-pub const MAX_NAME_CHARS: usize = 100;
-pub const MAX_PATTERN_CHARS: usize = 1000;
-pub const MAX_PROMPT_CHARS: usize = 4000;
+const MAX_APP_CHARS: usize = 100;
 pub const MAX_CAUGHT_CHARS: usize = 4000;
 pub const NEW_NAME: &str = "新規ルール";
 pub const DEFAULT_PROMPT: &str =
@@ -74,7 +72,7 @@ impl Caught {
             source: self.source,
             app: normalize_line(&self.app)
                 .chars()
-                .take(MAX_NAME_CHARS)
+                .take(MAX_APP_CHARS)
                 .collect(),
             title: clip(&self.title),
             body: clip(&self.body),
@@ -183,12 +181,6 @@ fn clean_name(name: &str) -> Result<String> {
     if name.is_empty() {
         return Err(Error::Invalid("通知のルールの名前が空です".into()));
     }
-    let count = name.chars().count();
-    if count > MAX_NAME_CHARS {
-        return Err(Error::Invalid(format!(
-            "通知のルールの名前は {MAX_NAME_CHARS} 文字までです（今は {count} 文字）"
-        )));
-    }
     Ok(name)
 }
 
@@ -215,26 +207,12 @@ pub fn pattern(field: Field, text: &str) -> Result<Option<Regex>> {
 
 fn clean_pattern(field: Field, text: &str) -> Result<String> {
     let text = normalize_line(text);
-    let count = text.chars().count();
-    if count > MAX_PATTERN_CHARS {
-        return Err(Error::Invalid(format!(
-            "{}は {MAX_PATTERN_CHARS} 文字までです（今は {count} 文字）",
-            field.label()
-        )));
-    }
     pattern(field, &text)?;
     Ok(text)
 }
 
-fn clean_prompt(text: &str) -> Result<String> {
-    let text = normalize(text).trim().to_owned();
-    let count = text.chars().count();
-    if count > MAX_PROMPT_CHARS {
-        return Err(Error::Invalid(format!(
-            "通知のルールの指示は {MAX_PROMPT_CHARS} 文字までです（今は {count} 文字）"
-        )));
-    }
-    Ok(text)
+fn clean_prompt(text: &str) -> String {
+    normalize(text).trim().to_owned()
 }
 
 pub fn clean(r: &CatchRule) -> Result<CatchRule> {
@@ -249,7 +227,7 @@ pub fn clean(r: &CatchRule) -> Result<CatchRule> {
         app: clean_pattern(Field::App, &r.app)?,
         text: clean_pattern(Field::Text, &r.text)?,
         skip: clean_pattern(Field::Skip, &r.skip)?,
-        prompt: clean_prompt(&r.prompt)?,
+        prompt: clean_prompt(&r.prompt),
         ..r.clone()
     })
 }
@@ -344,7 +322,7 @@ impl Store {
             r.skip = clean_pattern(Field::Skip, skip)?;
         }
         if let Some(prompt) = &patch.prompt {
-            r.prompt = clean_prompt(prompt)?;
+            r.prompt = clean_prompt(prompt);
         }
         if let Some(enabled) = patch.enabled {
             r.enabled = enabled;
