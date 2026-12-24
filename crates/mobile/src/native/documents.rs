@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use std::{
     collections::HashMap,
     fs::File,
+    hash::{DefaultHasher, Hash, Hasher},
     io::{Read, Write},
     path::Path,
 };
@@ -205,6 +206,9 @@ pub(super) fn preview(
     let page = s.page_of(&a)?;
     if let Some(dir) = cache {
         std::fs::create_dir(dir)?;
+        let mut mark = DefaultHasher::new();
+        (&page, &files).hash(&mut mark);
+        let mark = format!("{:016x}", mark.finish());
         let assets = files
             .into_iter()
             .enumerate()
@@ -217,7 +221,7 @@ pub(super) fn preview(
         if assets.is_err() {
             let _ = std::fs::remove_dir_all(dir);
         }
-        return Ok(json!({"html":page,"assets":assets?}));
+        return Ok(json!({"html":page,"assets":assets?,"mark":mark}));
     }
     let total = files.iter().map(|(_, bytes)| bytes.len()).sum::<usize>() + page.len();
     anyhow::ensure!(

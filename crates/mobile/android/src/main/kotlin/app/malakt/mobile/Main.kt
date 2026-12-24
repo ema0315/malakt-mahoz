@@ -1,6 +1,8 @@
 package app.malakt.mobile
 
 import android.app.KeyguardManager
+import android.content.res.Configuration
+import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.View
@@ -82,6 +84,12 @@ class Main : ComponentActivity() {
             App(client)
         }
         reachEdges()
+    }
+
+    override fun onConfigurationChanged(now: Configuration) {
+        super.onConfigurationChanged(now)
+        setTheme(R.style.Malakt)
+        window.setBackgroundDrawable(ColorDrawable(getColor(R.color.paper)))
     }
 
     private fun reachEdges() {

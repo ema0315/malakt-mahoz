@@ -1234,10 +1234,12 @@ open class NativeTest {
         assertEquals("# $CAT", saved.text("body"))
         expectPage(CAT)
         capture("artifact")
+        val shown = pages().first()
         for (value in listOf("light", "dark")) {
             change("theme", "value" to value)
             expectPage(CAT)
             expectTone(value == "dark")
+            assertSame(shown, pages().first())
         }
         capture("artifact-dark")
     }
@@ -1265,22 +1267,24 @@ open class NativeTest {
         }
     }
 
+    private fun pages() = WindowInspector.getGlobalWindowViews().mapNotNull(::pageIn)
+
     private fun pageIn(view: View): WebView? = when (view) {
         is WebView -> view
         is ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { pageIn(view.getChildAt(it)) }
         else -> null
     }
 
-    @Test fun anOpenPageFollowsTheTheme() {
+    @Test fun aWebPageFollowsTheDeviceWhateverTheThemeIs() {
         lateinit var browsing: Browsing
         ui.runOnUiThread { browsing = Browsing(app) }
-        for (value in listOf("light", "dark", "light")) {
+        for ((value, device) in listOf("light" to true, "dark" to false, "light" to false, "dark" to true)) {
             change("theme", "value" to value)
-            ui.runOnUiThread { browsing.hold(ui.activity) }
+            ui.runOnUiThread { browsing.hold(ui.activity, device) }
             val dark = AtomicReference("")
             until {
                 ui.runOnUiThread { browsing.web.evaluateJavascript("matchMedia('(prefers-color-scheme: dark)').matches", dark::set) }
-                dark.get() == (value == "dark").toString()
+                dark.get() == device.toString()
             }
         }
         ui.runOnUiThread { browsing.web.destroy() }
