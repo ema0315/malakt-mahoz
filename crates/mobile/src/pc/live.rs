@@ -594,7 +594,7 @@ impl Live {
     pub fn begin(&self, chat: &str) {
         self.change(|seen| {
             let revision = seen.revision;
-            let shown = json!({"running": true, "steps": [], "asks": null, "text": ""});
+            let shown = json!({"running": true, "steps": [], "asks": null, "text": "", "rows": []});
             seen.chats.insert(chat.to_owned(), Chat { revision, shown });
         });
     }

@@ -207,7 +207,7 @@ private struct ChatBar: View {
                 if warned {
                     Orb("zap", "オート実行", fill: C.warning.opacity(0.16), line: C.warning.opacity(0.4), tint: C.warning, tag: "auto") { talk.page = "settings" }
                 }
-                Orb("message-square-plus", "新しいチャット") { talk.open("") }
+                Orb("message-square-plus", "新しいチャット") { m.startChat(talk.bot) }
                 Orb("ellipsis", "メニュー", tag: "chat-menu", place: { m.layers.menu($0, menu(), .topRight) })
             }
             pill
@@ -554,7 +554,7 @@ private struct History: View {
     @Environment(\.look) private var look
 
     private var over: Bool { high > space }
-    private var extra: Int { (talk.sent.isEmpty ? 0 : 1) + (talk.running ? 1 : 0) + (talk.pending == nil ? 0 : 1) + (talk.steps.isEmpty ? 0 : 1) + (talk.asks == nil ? 0 : 1) + (talk.writing.isEmpty ? 0 : 1) }
+    private var extra: Int { (talk.sent.isEmpty ? 0 : 1) + (talk.running ? 1 : 0) + (talk.pending == nil ? 0 : 1) + (talk.steps.isEmpty ? 0 : 1) + (talk.asks == nil ? 0 : 1) + (talk.writing.isEmpty ? 0 : 1) + talk.rows.count + talk.later.count }
 
     private var ended: Bool { edge.tail <= edge.floor + s(6) }
 
@@ -575,14 +575,19 @@ private struct History: View {
         let sides = talk.form?.obj("bubbles").obj(Look.dark ? "dark" : "light")
         let mine = Dress(sides?.maybe("me"), C.primaryFill, C.primaryText)
         let theirs = Dress(sides?.maybe("bot"), nil, C.foreground)
+        let now = talk.rows
         return ScrollViewReader { reader in
             Scroll(fill: true, free: true) {
                 LazyVStack(alignment: .leading, spacing: s(2)) {
                     ForEach(Array(rows.indices), id: \.self) { row(rows[$0], $0, mine, theirs) }
                     if !talk.sent.isEmpty && !talk.stamp.isEmpty { Dim(talk.stamp).padding(.top, s(2)) }
                     if !talk.sent.isEmpty { Said(m: m, talk: talk, row: ["text": talk.sent, "reactions": talk.reacted.map { json(["emoji": $0, "who": bot.text("name")]) }], mark: talk.sent + talk.reacted.joined(), coat: mine, mine: true, wide: wide).equatable() }
-                    if !talk.steps.isEmpty { Steps(steps: talk.steps) }
-                    if !talk.writing.isEmpty { Writing(m: m, text: talk.writing, coat: theirs, wide: wide) }
+                    if now.isEmpty {
+                        if !talk.steps.isEmpty { Steps(steps: talk.steps) }
+                        if !talk.writing.isEmpty { Writing(m: m, text: talk.writing, coat: theirs, wide: wide) }
+                    }
+                    ForEach(Array(now.indices), id: \.self) { live(now[$0], mine, theirs) }
+                    ForEach(talk.later, id: \.mark) { followed(["text": $0.text], $0.mark, Record.waiting, mine) }
                     if let asks = talk.asks { PcAsk(talk: talk, asks: asks) }
                     if talk.running { working }
                     if let pending = talk.pending, !talk.running { Ask(talk: talk, pending: pending) }
@@ -620,6 +625,22 @@ private struct History: View {
         }
     }
 
+    @ViewBuilder private func live(_ row: Record, _ mine: Dress, _ theirs: Dress) -> some View {
+        switch row.text("kind") {
+        case "me": followed(row, "\(row.text("mark")).\(row.text("text"))", row.maybe("wait"), mine)
+        case "steps": Steps(steps: row.rows("steps"))
+        case "note": Noted(text: row.text("text"))
+        default: Writing(m: m, text: row.text("text"), coat: theirs, wide: wide)
+        }
+    }
+
+    private func followed(_ row: Record, _ mark: String, _ wait: Record?, _ mine: Dress) -> some View {
+        VStack(alignment: .trailing, spacing: s(1)) {
+            Said(m: m, row: row, mark: mark, coat: mine, mine: true, wide: wide).equatable()
+            if let wait { Waiting(wait: wait) { talk.waiting(row, $0) } }
+        }
+    }
+
     private var working: some View {
         HStack(spacing: s(3)) {
             Face(bot, u(24), busy: true)
@@ -627,6 +648,32 @@ private struct History: View {
             Elapsed(since: talk.since)
         }
         .padding(s(1))
+    }
+}
+
+private extension Record {
+    static var waiting: Record { ["icon": "clock", "text": "送信待ち"] }
+}
+
+private struct Waiting: View {
+    let wait: Record
+    let act: (String) -> Void
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let _ = look
+        HStack(spacing: s(1)) {
+            if wait.text("icon").isEmpty { Shimmer(wait.text("text")) } else {
+                Icon(wait.text("icon"), size: s(3.5), tint: C.mutedText)
+                Quiet(wait.text("text"), lines: 1)
+            }
+            ForEach(wait.rows("acts"), id: \.selfID) { one in
+                Orb(one.text("icon"), one.text("name"), tag: "waiting-" + one.selfID) { act(one.selfID) }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("waiting")
     }
 }
 
@@ -1032,7 +1079,7 @@ private struct Talkbox: View {
 
     private var ready: Bool {
         let blank = now.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return (!blank || !talk.about.isEmpty) && talk.pending == nil && talk.form != nil
+        return (!blank || !talk.about.isEmpty) && talk.form != nil
     }
 
     private func put(_ next: Draft) {
@@ -1043,7 +1090,7 @@ private struct Talkbox: View {
     private var off: Bool { m.mirrored && m.signal == "offline" }
 
     private func send() {
-        guard ready, !talk.running else { return }
+        guard ready else { return }
         if off { m.nudge() } else { talk.send(now.text) }
     }
 
@@ -1058,7 +1105,7 @@ private struct Talkbox: View {
                     Field(now, hint: "\(bot.text("name")) に聞く", tag: "message", focus: focus, most: rows, bare: true, done: send, change: put)
                         .padding(.horizontal, s(2.5))
                         .frame(minHeight: ORB)
-                    if talk.running { Orb("square", "停止", fill: C.raised, line: C.danger.opacity(0.4), tint: C.danger) { talk.stop() } }
+                    if talk.running && !ready { Orb("square", "停止", fill: C.raised, line: C.danger.opacity(0.4), tint: C.danger) { talk.stop() } }
                     else if off { Orb("refresh-cw-off", "オフライン", fill: C.raised, line: C.border, enabled: ready, tag: "送信", run: send) }
                     else { Orb("arrow-up", "送信", fill: C.primaryFill, line: .clear, tint: C.primaryText, enabled: ready, run: send) }
                 }
