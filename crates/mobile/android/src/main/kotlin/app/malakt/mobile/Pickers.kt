@@ -521,6 +521,7 @@ fun Mobile.tickets(id: String) = layers.dialog("完了チケット") {
 fun Mobile.notices() = layers.dialog("通知", bare = true) { layer ->
     val m = this@notices
     val notices = view(m, screen("notices")) ?: return@dialog
+    LaunchedEffect(Unit) { if (notices.optBoolean("reports")) m.act("read_reports") }
     val rows = notices.rows("rows")
     val scroll = rememberScrollState()
     if (rows.isEmpty()) Quiet(notices.text("empty"), Modifier.padding(horizontal = s(4)), Size.SM)

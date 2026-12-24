@@ -2268,6 +2268,40 @@ fn due_today_reaches_the_notice_list_and_the_os(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn every_notices_button_reads_the_bot_reports(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    for (button, chat) in [
+        ("nav-notices", "q7xk2mvp"),
+        ("open-notices", "w9tz4bnc"),
+        ("rail-notices", "h5pk7qse"),
+    ] {
+        if button == "rail-notices" {
+            click(cx, window, "toggle-sidebar");
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(400));
+        }
+        cx.update(|cx| {
+            db::shared(cx).update(cx, |db, cx| {
+                db.store
+                    .add_bot_check_in_notice("吾輩は", "", chat, chat)
+                    .unwrap();
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+        cx.update(|cx| assert_eq!(view.read(cx).unread_notices, 1, "{button}"));
+        click(cx, window, button);
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(view.read(cx).modal, Modal::Notices, "{button}");
+            assert_eq!(view.read(cx).unread_notices, 0, "{button}");
+        });
+        click(cx, window, "dialog-close");
+    }
+}
+
+#[gpui_kit::test]
 fn a_bot_comment_notice_has_no_done_box(cx: &mut TestAppContext) {
     start(cx);
     cx.update(|cx| {
@@ -12179,6 +12213,54 @@ fn a_bot_comment_on_a_task_shown_here_is_read(cx: &mut TestAppContext, spot: Tas
 every_task_place!(
     every_task_place_reads_a_bot_comment_on_the_shown_task,
     a_bot_comment_on_a_task_shown_here_is_read
+);
+
+fn opening_the_notices_here_reads_the_bot_reports(cx: &mut TestAppContext, spot: TaskSpot) {
+    let mut parent = cx.clone();
+    let here = task_place(cx, spot);
+    let cx = &mut here.cx(cx);
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let s = &mut db.store;
+            let me = s.people().unwrap().into_iter().find(|p| p.is_self).unwrap();
+            let draft = malakt_core::TaskDraft {
+                title: "吾輩は".into(),
+                due: Some(malakt_core::view::today()),
+                assignee_ids: vec![me.id],
+                ..Default::default()
+            };
+            let task = s.create_task(None, &draft).unwrap().id;
+            s.sweep_due_alerts(malakt_core::now_ms() / 1000).unwrap();
+            s.add_bot_check_in_notice("猫である", "", "q7xk2mvp", "m2vx8rjd")
+                .unwrap();
+            s.add_bot_comment_notice("名前は", "", "w9tz4bnc", "h5pk7qse", &task)
+                .unwrap();
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(here.view.read(cx).unread_notices, 3));
+
+    let view = here.view.clone();
+    cx.update(|cx| view.update(cx, |v, cx| v.open_notices(cx)));
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let v = here.view.read(cx);
+        assert_eq!(v.modal, Modal::Notices);
+        assert_eq!(v.unread_notices, 1);
+    });
+    for cx in [cx, &mut parent] {
+        let unread = store(cx, |s| s.notices(10).unwrap())
+            .into_iter()
+            .filter(|n| n.is_unread())
+            .map(|n| n.kind)
+            .collect::<Vec<_>>();
+        assert_eq!(unread, [malakt_core::notice::NoticeKind::Due]);
+    }
+}
+every_task_place!(
+    every_task_place_reads_the_bot_reports_by_opening_the_notices,
+    opening_the_notices_here_reads_the_bot_reports
 );
 
 fn keys_pick_and_open_a_task_here(cx: &mut TestAppContext, spot: TaskSpot) {

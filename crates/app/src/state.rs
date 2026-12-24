@@ -5621,6 +5621,14 @@ impl MainView {
         }
     }
 
+    pub fn open_notices(&mut self, cx: &mut Context<Self>) {
+        self.modal = Modal::Notices;
+        if let Err(error) = crate::db::mark_read(&self.db, cx, |s| s.mark_bot_notices_read()) {
+            self.error = Some(format!("bot の通知を既読にできませんでした: {error}").into());
+        }
+        cx.notify();
+    }
+
     pub fn mark_all_notices_read(&mut self, cx: &mut Context<Self>) {
         self.write(cx, |s| s.mark_all_notices_read());
     }
