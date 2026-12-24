@@ -141,6 +141,30 @@ let efforts: [(String, String)] = [("default", "標準"), ("low", "low"), ("medi
         }) { message }
     }
 
+    func deliver(_ text: String) {
+        fresh = true
+        let target = m.profile
+        start(lost: { [self] in
+            guard target == m.profile, !m.locked else {
+                do { try Drafts.restore(target, Talk.draftKey(bot, ""), text) } catch { m.fail("書きかけの文を残せませんでした") }
+                return
+            }
+            keepDraft(text)
+        }) { text }
+    }
+
+    func keepDraft(_ text: String) {
+        let key = Talk.draftKey(bot, "")
+        guard !m.drafts[key].contains(text) else { return }
+        m.drafts[key] = [m.drafts[key], text].filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    func dropDraft(_ text: String) {
+        let key = Talk.draftKey(bot, "")
+        guard m.drafts[key].hasSuffix(text) else { return }
+        m.drafts[key] = String(m.drafts[key].dropLast(text.count)).trimmingCharacters(in: .newlines)
+    }
+
     private func start(lost: @escaping () -> Void = {}, _ message: @escaping () -> String) {
         let target = m.profile
         running = true

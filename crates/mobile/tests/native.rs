@@ -519,6 +519,50 @@ fn preview_large_documents_from_a_private_directory_without_overwriting_files() 
 }
 
 #[test]
+fn a_preview_keeps_its_mark_until_the_page_or_a_file_changes() {
+    let root = tempfile::tempdir().unwrap();
+    let mut m = Client::open(root.path().join("w4k8zt")).unwrap();
+    let id = save(
+        &mut m,
+        "artifact",
+        None,
+        json!({"title":"q7xk2mvp","body":"吾輩は猫である。"}),
+    );
+    let file = root.path().join("r3v9dh.txt");
+    let mut turn = 0;
+    let mut mark = |m: &mut Client| {
+        turn += 1;
+        let cache = root.path().join(format!("c{turn}"));
+        let v = send(m, json!({"action":"edit","kind":"artifact","id":id}))["values"].clone();
+        let page = send(
+            m,
+            json!({"action":"preview","id":id,"values":v,"cache":cache}),
+        );
+        (
+            page["mark"].as_str().unwrap().to_owned(),
+            v["stamp"].clone(),
+        )
+    };
+    let (first, stamp) = mark(&mut m);
+    act(&mut m, json!({"act":"theme","value":"dark"}));
+    assert_eq!(mark(&mut m).0, first);
+    std::fs::write(&file, "h8p5vj").unwrap();
+    send(
+        &mut m,
+        json!({"action":"add_asset","id":id,"path":file,"stamp":stamp}),
+    );
+    let with_file = mark(&mut m).0;
+    assert_ne!(with_file, first);
+    save(
+        &mut m,
+        "artifact",
+        Some(&id),
+        json!({"body":"名前はまだ無い。"}),
+    );
+    assert_ne!(mark(&mut m).0, with_file);
+}
+
+#[test]
 fn edit_preview_compose_restore_and_export_artifacts_offline() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("sc8zv5");
