@@ -34,7 +34,7 @@ final class WorkScreen: UIWindow {
 @objc(MalaktSceneDelegate)
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
-    private let m = Mobile()
+    private let m = Mobile.shared
     private var pulse: Task<Void, Never>?
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {

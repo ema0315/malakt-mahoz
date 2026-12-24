@@ -46,12 +46,29 @@ if [ "$sdk" = iphonesimulator ]; then
         set -- "$@" -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __ents_der -Xlinker "$entitlements.der"
     fi
 fi
-xcrun --sdk "$sdk" swiftc -parse-as-library -swift-version 5 -target "$triple" \
+work="${out%.app}.intents"
+rm -rf "$work" "$out/Metadata.appintents"
+mkdir -p "$work"
+echo '["AppIntent","AppEntity","AppEnum","AppShortcutsProvider","AppShortcutProviding","AppIntentsPackage","AnyResolverProviding","DynamicOptionsProvider","EntityQuery","Resolver","TransientEntity"]' > "$work/protocols.json"
+xcrun --sdk "$sdk" swiftc -parse-as-library -module-name Malakt -whole-module-optimization -Onone \
+    -emit-const-values-path "$work/Malakt.swiftconstvalues" \
+    -Xfrontend -const-gather-protocols-file -Xfrontend "$work/protocols.json" -swift-version 5 -target "$triple" \
     -sdk "$(xcrun --sdk "$sdk" --show-sdk-path)" \
     -import-objc-header crates/mobile/ios/Bridge.h crates/mobile/ios/*.swift "$@" \
-    "target/$rust/debug/libmalakt_mobile.a" "$gh" -framework AVFoundation -framework BackgroundTasks -framework UIKit -framework PhotosUI -framework ImageIO -framework SafariServices -framework SwiftUI -framework WebKit \
+    "target/$rust/debug/libmalakt_mobile.a" "$gh" -framework AppIntents -framework AVFoundation -framework BackgroundTasks -framework UIKit -framework PhotosUI -framework ImageIO -framework SafariServices -framework SwiftUI -framework WebKit \
     -framework MediaPlayer -framework EventKit -framework LocalAuthentication -framework UserNotifications -framework Security -framework SystemConfiguration -framework CoreFoundation \
     -liconv -lz -lc++ -lresolv -o "$out/Malakt"
+ls crates/mobile/ios/*.swift > "$work/sources"
+echo "$work/Malakt.swiftconstvalues" > "$work/values"
+xcrun appintentsmetadataprocessor --output "$out" --module-name Malakt --binary-file "$out/Malakt" \
+    --toolchain-dir "$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain" --sdk-root "$(xcrun --sdk "$sdk" --show-sdk-path)" \
+    --xcode-version "$(xcodebuild -version | awk '/Build version/ { print $3 }')" --platform-family iOS --deployment-target 16.0 \
+    --bundle-identifier "$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$out/Info.plist")" --target-triple "$triple" \
+    --source-file-list "$work/sources" --swift-const-vals-list "$work/values" --compile-time-extraction
+if ! grep -q AskBot "$out/Metadata.appintents/extract.actionsdata"; then
+    echo "ショートカットのアクションがアプリに入っていません" >&2
+    exit 1
+fi
 if xcrun otool -L "$out/Malakt" | grep libswiftWebKit | grep -v weak; then
     echo "iOS 18 にないライブラリを必須で読み込んでいます" >&2
     exit 1

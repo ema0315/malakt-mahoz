@@ -46,7 +46,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     var steps: [(String, @MainActor () async throws -> Void)] {
         [
             ("profile", begin), ("tasks", fill), ("drafts", drafts), ("earlier", earlier), ("pages", pages), ("conditions", conditions), ("forward", forward), ("columns", columns), ("panes", panes), ("dock", dock), ("glass", glass), ("detail", detail), ("quote", quote), ("undo", undo), ("notices", notices),
-            ("artifacts", artifacts), ("terminal", terminal), ("browser", browser), ("clocks", clocks), ("chat", chat), ("consent", consent), ("asking", asking), ("checks", checks), ("incoming", incoming),
+            ("artifacts", artifacts), ("terminal", terminal), ("browser", browser), ("clocks", clocks), ("chat", chat), ("consent", consent), ("asking", asking), ("shortcut", shortcut), ("checks", checks), ("incoming", incoming),
             ("pcs", pcs), ("pc-bot", pcBot),
             ("settings", settings), ("look", look), ("fonts", fonts), ("access", access), ("sync", sync), ("calendar", calendar),
             ("calendars", calendars), ("keys", keys), ("tabs", tabs), ("pulls", pulls), ("listed", listed), ("dark", dark),
@@ -979,6 +979,55 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await enter("pick-search", group.key)
         for row in group.value { await seek("service:" + row.selfID) }
         await rest()
+        try m.connections.choose(key, m.services(), before)
+    }
+
+    private func shortcut() async throws {
+        let before = try m.connections.read(key)
+        _ = try answering("cat")
+        try await m.load()
+        m.window.go(Place())
+        check(try await m.choices().contains { $0.id == bot && $0.name == "5bep7f" }, "bots to choose in a shortcut")
+        func chats() async throws -> [Record] { try await m.read(screen("chats", ["q": ""])).rows("rows") }
+        func fault(_ work: () async throws -> String) async -> String {
+            do { return "answered " + (try await work()) } catch { return error.localizedDescription }
+        }
+        let draft = Talk.draftKey(bot, "")
+        m.drafts[draft] = "k92cvb"
+        var called: [String] = []
+        let earlier = try await chats().map(\.selfID)
+        let reply = try await m.errand(bot, second) { called.append($0) }
+        check(reply == first && called.isEmpty, "answer to a shortcut")
+        guard let made = try await chats().first(where: { !earlier.contains($0.selfID) }) else { throw Failure("chat of the shortcut") }
+        let rows = try await m.read(screen("talk", ["bot": bot, "id": made.selfID])).rows("rows")
+        check(rows.contains { $0.text("kind") == "me" && $0.text("text") == second } && rows.contains { $0.text("kind") == "bot" && $0.text("text") == first }, "words of the shortcut in its chat")
+        check(m.drafts[draft] == "k92cvb", "draft beside a shortcut")
+
+        let late = try await m.errand(bot, second, within: 0) { called.append($0) }
+        check(late == first && called.count == 1 && m.window.place == Place("bot", bot), "long answer goes on in the app")
+        m.window.go(Place())
+
+        let count = try await chats().count
+        let left = await fault { try await m.errand(bot, third, within: 0) { _ in throw Failure("x9d3") } }
+        check(left == "返事に時間がかかっています。アプリの会話で確認してください", "long answer behind other apps: \(left)")
+        await wait("late answer in its chat") { (try? await chats().count) == count + 1 && m.drafts[draft] == "k92cvb" }
+
+        _ = try answering("echo")
+        let proposal = "{\"tool\":\"delete_task\",\"args\":\(line(["id": task]))}"
+        let proposed = await fault { try await m.errand(bot, proposal) { called.append($0) } }
+        check(proposed == "bot の変更案が承認を待っています。アプリの会話で確認してください", "change that waits: \(proposed)")
+        check(!(await sheet(task)).isEmpty, "task kept behind a shortcut")
+        _ = try answering("cat")
+
+        m.verified(true)
+        m.lock()
+        let locked = await fault { try await m.errand(bot, second) { _ in throw Failure("x9d3") } }
+        check(locked == "ロック中です。Malakt Mahoz を開いてロックを解除してください", "shortcut behind the lock: \(locked)")
+        check((try? await m.choices()) == nil, "names behind the lock")
+        let opened = try await m.errand(bot, second) { _ in m.verified() }
+        check(opened == first && !m.locked, "shortcut after the lock")
+        m.verified(false)
+        m.drafts[draft] = ""
         try m.connections.choose(key, m.services(), before)
     }
 
