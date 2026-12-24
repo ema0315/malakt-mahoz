@@ -13,9 +13,16 @@ struct Rewrite {
     let text: String
 }
 
+struct Branch: Equatable {
+    let chat: String
+    let at: Int
+}
+
 @MainActor final class Talk: ObservableObject {
     private unowned let m: Mobile
     let bot: String
+    let thread: Branch?
+    @Published var branch: Int?
     @Published private(set) var id = ""
     @Published private(set) var form: Record? { didSet { edition += 1 } }
     private(set) var edition = 0
@@ -48,8 +55,9 @@ struct Rewrite {
     private var hearing: Task<Void, Never>?
     private let key: String
 
-    init(_ m: Mobile, _ bot: String) {
+    init(_ m: Mobile, _ bot: String, _ thread: Branch? = nil) {
         self.m = m
+        self.thread = thread
         self.bot = bot
         key = "talk.\(m.profile).\(bot)"
         pick = Talk.kept(m, key)
@@ -58,7 +66,10 @@ struct Rewrite {
     static func draftKey(_ bot: String, _ id: String) -> String { "chat:\(id.isEmpty ? bot : id)" }
 
     var held: Bool { running || !fault.isEmpty }
-    var draft: String { Talk.draftKey(bot, form?.rows("history").isEmpty ?? true ? "" : id) }
+    var draft: String {
+        if let thread { return "chat:\(thread.chat)/\(thread.at)" }
+        return Talk.draftKey(bot, form?.rows("history").isEmpty ?? true ? "" : id)
+    }
     var history: [Record] { form?.rows("rows") ?? [] }
     var stamp: String { form?.text("stamp") ?? "" }
     var pending: Record? { form?.maybe("pending") }
@@ -98,6 +109,7 @@ struct Rewrite {
     private func ask() -> Record {
         screen("talk", [
             "bot": bot, "id": id.isEmpty ? nil : id, "workspace": workspace.isEmpty ? nil : workspace, "routine": routine.isEmpty ? nil : routine,
+            "thread": thread.map { json(["chat": $0.chat, "at": $0.at]) },
         ])
     }
 
@@ -115,6 +127,7 @@ struct Rewrite {
         opened = []
         editing = nil
         edits = []
+        branch = nil
         form = nil
         load()
     }
@@ -130,7 +143,7 @@ struct Rewrite {
 
     private func read() async throws {
         let turn = turn
-        if id.isEmpty && !fresh && routine.isEmpty {
+        if id.isEmpty && !fresh && routine.isEmpty && thread == nil {
             let last = try await m.read(screen("chats", ["q": ""])).rows("rows").first { $0.obj("bot").selfID == bot }
             guard turn == self.turn else { return }
             id = last?.selfID ?? ""
@@ -578,9 +591,18 @@ extension Mobile {
 
     private func left(_ bot: String, _ chat: String) -> Talk? {
         let open = windows.map { "\($0.key).\(bot)" }
-        let found = talks.filter { $0.value.bot == bot && $0.value.held && !open.contains($0.key) && (chat.isEmpty || $0.value.id == chat) }
+        let found = talks.filter { $0.value.bot == bot && $0.value.thread == nil && $0.value.held && !open.contains($0.key) && (chat.isEmpty || $0.value.id == chat) }
         let at = found.first { $0.value.running }?.key ?? found.first?.key
         return at.flatMap { talks.removeValue(forKey: $0) }
+    }
+
+    func thread(_ talk: Talk, _ at: Int, _ window: Window) -> Talk {
+        let of = Branch(chat: talk.id, at: at)
+        let key = "\(window.key).\(talk.bot)/\(of.chat)/\(at)"
+        if let kept = talks[key] { return kept }
+        let made = talks.values.first { $0.thread == of && $0.running } ?? Talk(self, talk.bot, of)
+        talks[key] = made
+        return made
     }
 
     func setAside(_ bot: String) {

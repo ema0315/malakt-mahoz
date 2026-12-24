@@ -597,6 +597,38 @@ open class NativeTest {
         capture("rewritten")
     }
 
+    @Test fun aMessageHasItsOwnThreadBesideTheChat() {
+        answering("cat")
+        val bot = m.base.text("mainBotId")
+        on { openChat(bot) }
+        await("message")
+        say(bot, "q7xk2m")
+        val talk = m.talk(bot)
+        val before = talk.history.size
+        ui.onAllNodesWithTag("said-bot").onFirst().performTouchInput { longClick(center) }
+        tap("menu:スレッド")
+        await("thread-root")
+        capture("thread-new")
+        val inside = hasAnyAncestor(hasTestTag("thread"))
+        ui.onNode(hasTestTag("message") and inside).performTextInput("k92cvb")
+        ui.onNode(hasTestTag("送信") and inside).performClick()
+        val thread = m.thread(talk, talk.branch!!, m.window)
+        until { !thread.running && thread.history.any { it.text("text") == "k92cvb" } }
+        assertEquals("", thread.fault)
+        until { !talk.history.last().isNull("thread") }
+        capture("thread")
+        tap("thread-close")
+        until { !shown("thread") }
+        assertEquals(before, talk.history.size)
+        ui.onNodeWithText("2 件の返信", useUnmergedTree = true).assertExists()
+        capture("thread-mark")
+        on { act("theme", "value" to "dark") }
+        tap("thread:${talk.history.last().getInt("at")}")
+        await("thread-root")
+        ui.onNode(hasText("k92cvb") and inside, useUnmergedTree = true).assertExists()
+        capture("thread-dark")
+    }
+
     private fun say(bot: String, text: String) {
         type("message", text)
         tap("送信")

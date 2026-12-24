@@ -4019,6 +4019,23 @@ pub fn context_note(size: &str) -> String {
 
 pub const NOTE_HEAD: &str = "\n\n（アプリからの補足）\n";
 
+const MAX_THREAD_NOTE_CHARS: usize = 6000;
+
+pub fn thread_note(before: &[(bool, String)], root: Option<(bool, String)>) -> String {
+    let said = |(user, text): &(bool, String)| match user {
+        true => format!("ユーザー: {text}"),
+        false => format!("あなた: {text}"),
+    };
+    let root = root.as_ref().map(said).unwrap_or_default();
+    let before: Vec<String> = before.iter().map(said).collect();
+    let before = before.join("\n");
+    let skip = before.chars().count().saturating_sub(MAX_THREAD_NOTE_CHARS);
+    let before: String = before.chars().skip(skip).collect();
+    format!(
+        "この会話は、元の会話の発言から分かれたスレッドです。ユーザーはスレッドの元の発言について話します。スレッドのやりとりは元の会話には入りません。\n元の会話のここまでの流れ:\n{before}\nスレッドの元の発言:\n{root}"
+    )
+}
+
 const MAX_REWRITTEN_CHARS: usize = 400;
 
 pub fn rewritten_note(old: &str) -> String {

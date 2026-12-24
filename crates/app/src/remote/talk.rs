@@ -266,9 +266,11 @@ impl Remote {
                 (shared.clone(), false)
             }
             None => {
-                let guest = shared.update(cx, |shared, cx| match shared.chat_known(chat, cx) {
-                    true => shared.guest_chat(chat, cx),
-                    false => {
+                let of = serde_json::from_value::<ai::ThreadOf>(ask["thread"].clone()).ok();
+                let guest = shared.update(cx, |shared, cx| match of {
+                    Some(of) => shared.thread_from_phone(of, bot, chat, cx),
+                    None if shared.chat_known(chat, cx) => shared.guest_chat(chat, cx),
+                    None => {
                         let guest = shared.new_guest(bot, cx);
                         guest.update(cx, |guest, _| guest.name_chat(chat));
                         Ok(guest)

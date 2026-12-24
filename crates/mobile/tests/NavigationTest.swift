@@ -1275,6 +1275,20 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await capture("to-bottom")
         await tap("to-bottom")
         await wait("end of the chat") { button("to-bottom") == nil }
+        await hold("said-bot")
+        await tap("menu:スレッド")
+        await wait("thread") { shows("thread-close") }
+        if let at = talk.branch {
+            let thread = m.thread(talk, at, m.window)
+            await wait("start of the thread") { thread.form?.text("root").isEmpty == false }
+            await capture("thread-new")
+            thread.send(second)
+            await wait("answer in the thread", 60) { !thread.running && thread.history.contains { $0.text("kind") == "bot" } }
+            await capture("thread")
+            await tap("thread-close")
+            await wait("mark of the thread") { button("thread-close") == nil && button("thread:\(at)") != nil }
+            await capture("thread-mark")
+        } else { check(false, "message of the thread") }
         await rest()
         try m.connections.choose(key, m.services(), before)
         try await m.load()
