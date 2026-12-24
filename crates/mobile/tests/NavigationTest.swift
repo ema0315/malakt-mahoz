@@ -1153,7 +1153,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
             await enter("message", text)
             await wait("send button while the bot thinks") { shows("送信") && !shows("停止") }
             await tap("送信")
-            await wait("message waiting for its turn") { talk.later.isEmpty && talk.rows.contains { $0.text("text") == text && $0.maybe("wait") != nil } }
+            await wait("message waiting for its turn") { talk.later.isEmpty && talk.rows.contains { $0.text("text") == text && $0.maybe("wait")?.rows("acts").isEmpty == false } }
         }
         check(talk.fault.isEmpty, "sent while the bot thinks: \(talk.fault)")
         await capture("chat-waiting")
@@ -1174,6 +1174,22 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         check(talk.fault.isEmpty && talk.later.isEmpty && talk.rows.isEmpty, "end of the answer: \(talk.fault)")
         check(talk.history.filter { $0.text("kind") == "me" }.map { $0.text("text") } == [first, "どこで生れたか", third], "messages in their order")
         check(talk.history.contains { $0.text("text") == "中止しました。" }, "mark of the answer that was stopped")
+        _ = try await stage("hold")
+        await enter("message", first)
+        await tap("送信")
+        await wait("next answer being written") { talk.writing == "名前は" }
+        let apart = "ニャーニャー泣いて"
+        await enter("message", apart)
+        await tap("送信")
+        await wait("message in its own thread") { button("waiting-thread") != nil }
+        await capture("chat-parallel")
+        await tap("waiting-thread")
+        await wait("thread of the message") { shows("thread-close") }
+        _ = try await stage("go")
+        await wait("answers of the chat and its thread", 120) { !m.talks.values.contains { $0.running } }
+        await tap("thread-close")
+        await wait("mark of the answered thread") { talk.history.contains { $0.text("text") == apart && $0.maybe("thread") != nil } }
+        check(talk.fault.isEmpty, "message in its own thread: \(talk.fault)")
         _ = try answering("cat")
     }
 

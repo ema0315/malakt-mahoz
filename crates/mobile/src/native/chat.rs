@@ -1,7 +1,7 @@
 use super::Values;
 use crate::gh;
 use anyhow::{ensure, Context, Result};
-use malakt_ai::{reply, tools};
+use malakt_ai::{reply, route, tools};
 use malakt_core::{lock, new_id, now_ms, reactions, Store};
 use serde_json::{json, Value};
 use std::{
@@ -42,13 +42,18 @@ pub(crate) fn threads(s: &Store) -> Result<Vec<Value>> {
 fn thread_items(s: &Store, of: &Value, bot: &str) -> Result<Vec<Value>> {
     let chat = of["chat"].as_str().unwrap_or_default();
     let mut items = history(s, chat, bot)?;
-    items.truncate(of["at"].as_u64().unwrap_or_default() as usize + 1);
+    let at = of["at"].as_u64().unwrap_or_default() as usize;
+    if items.len() <= at {
+        items.extend(work::apart(chat, at).map(|text| json!({"k": "user", "t": text})));
+    } else {
+        items.truncate(at + 1);
+    }
     Ok(items)
 }
 
 pub(crate) fn thread_root(s: &Store, chat: &str, bot: &str, at: usize) -> Result<String> {
     let items = thread_items(s, &json!({"chat": chat, "at": at}), bot)?;
-    let root = items.get(at).and_then(|item| item["t"].as_str());
+    let root = items.last().and_then(|item| item["t"].as_str());
     Ok(root.unwrap_or_default().to_owned())
 }
 
@@ -159,7 +164,7 @@ pub(super) fn copy_file(
 fn spoken(items: &[Value]) -> Vec<&Value> {
     items
         .iter()
-        .filter(|i| matches!(i["k"].as_str(), Some("user" | "assistant")))
+        .filter(|i| matches!(i["k"].as_str(), Some("user" | "assistant")) && i["apart"] != true)
         .collect()
 }
 
@@ -1005,10 +1010,31 @@ pub(super) fn stop(id: &str) -> Result<()> {
     gh::stop(id)
 }
 
-pub(super) fn steer(s: &mut Store, id: &str, bot: &str, mark: &str, text: &str) -> Result<Value> {
+pub(super) fn steer(
+    s: &mut Store,
+    id: &str,
+    bot: &str,
+    mark: &str,
+    text: &str,
+    routes: bool,
+) -> Result<Value> {
     ensure!(!text.trim().is_empty(), "メッセージを入力してください");
-    if work::steer(id, mark, text) {
-        return Ok(json!({"taken": true}));
+    let stops = route::is_stop(text);
+    match work::sends(id, mark, text, routes && !stops) {
+        work::Steered::Late => {}
+        work::Steered::Taken => {
+            if stops {
+                stop(id)?;
+            }
+            return Ok(json!({"taken": true}));
+        }
+        work::Steered::Routing => return Ok(json!({"taken": true, "routing": true})),
+        work::Steered::Moved(shift) => {
+            let mut told = shift.told();
+            told["taken"] = json!(true);
+            told["shown"] = json!(false);
+            return Ok(told);
+        }
     }
     let kept = lock::write_while_unlocked(s, |s| {
         let invalid = || super::invalid("会話を開けません");
@@ -1029,12 +1055,50 @@ pub(super) fn steer(s: &mut Store, id: &str, bot: &str, mark: &str, text: &str) 
     Ok(json!({"taken": kept, "kept": kept}))
 }
 
-pub(super) fn waiting(id: &str, mark: &str, act: &str) -> Result<()> {
-    if work::waits(id, mark, act)? {
+pub(super) fn waiting(id: &str, mark: &str, act: &str) -> Result<Value> {
+    let (now, shift) = work::waits(id, mark, act)?;
+    if now {
         next_turn(id);
         gh::stop(id)?;
     }
-    Ok(())
+    Ok(shift.told())
+}
+
+pub(super) fn route(
+    s: &Store,
+    id: &str,
+    mark: &str,
+    v: &Values,
+    agent: &ureq::Agent,
+) -> Result<Value> {
+    let place = agent::Place::of(s, v)?;
+    routed(s, id, mark, v, |values, payload| {
+        complete(place.as_ref(), agent, values, payload, None)
+    })
+}
+
+fn routed(
+    s: &Store,
+    id: &str,
+    mark: &str,
+    v: &Values,
+    send: impl FnOnce(&Values, &Value) -> Result<String>,
+) -> Result<Value> {
+    let Some(asked) = work::question(id, mark) else {
+        return Ok(work::Shift::default().told());
+    };
+    let coordinator = s.setting("mobile.ai.coordinator")?;
+    let model = coordinator
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(v["model"].trim());
+    let payload = json!({"model": model, "messages": [
+        {"role": "system", "content": route::PROMPT},
+        {"role": "user", "content": asked},
+    ]});
+    let route = send(v, &payload).map(|answer| route::Route::read(&answer));
+    Ok(work::routed(id, mark, route).told())
 }
 
 #[derive(Clone)]
@@ -1126,15 +1190,32 @@ pub(super) fn ask(s: &mut Store, original: Value, v: Values, agent: &ureq::Agent
     })
 }
 
-fn said_by_user(told: &[String]) -> impl Iterator<Item = Value> + '_ {
+fn said_by_user(told: &[work::Told]) -> impl Iterator<Item = Value> + '_ {
     let at = now_ms();
     told.iter()
-        .map(move |text| json!({"k":"user","t":text,"at":at}))
+        .filter(|one| !one.kept)
+        .map(move |one| json!({"k":"user","t":one.text,"at":at}))
 }
 
-fn asked_by_user(told: &[String]) -> impl Iterator<Item = Value> + '_ {
+fn asked_by_user(told: &[work::Told]) -> impl Iterator<Item = Value> + '_ {
     told.iter()
-        .map(|text| json!({"role":"user","content":text}))
+        .map(|one| json!({"role":"user","content":one.text}))
+}
+
+fn recent(before: &[Value], message: &str) -> Vec<String> {
+    let clip = |text: &str| text.chars().take(300).collect::<String>();
+    let mut said: Vec<String> = spoken(before)
+        .into_iter()
+        .map(|item| {
+            let text = clip(item["t"].as_str().unwrap_or_default());
+            match item["k"] == "user" {
+                true => format!("ユーザー: {text}"),
+                false => format!("AI: {text}"),
+            }
+        })
+        .collect();
+    said.push(format!("ユーザー: {}", clip(message)));
+    said
 }
 
 fn ran(log: &mut Vec<Value>, pc: &mut Option<work::Runner>) {
@@ -1277,6 +1358,8 @@ fn respond(
     }
     let model = payload["model"].clone();
     let said = |text: &str| json!({"k":"assistant","t":text,"at":now_ms(),"model":model});
+    let own = usize::from(follow.is_none() && !hears && edit.is_none());
+    work::begins(&turn, recent(&before, &v["message"]), before.len() + own);
     let mut reacted = Vec::new();
     let mut log = Vec::new();
     let mut left = Vec::new();
@@ -1293,6 +1376,7 @@ fn respond(
                     log.push(said(&heard.text));
                 }
                 log.extend(said_by_user(&heard.told));
+                work::logged(&turn, log.len());
                 asked_by_user(&heard.told).collect()
             };
             with_tools(s, &mut payload, &v, &mut pc, &mut reacted, hear, |p| {
@@ -1301,6 +1385,9 @@ fn respond(
         } else {
             send(&v, &payload).map(|reply| (reply, Value::Null))
         };
+        if answered.is_ok() {
+            work::settled(&turn);
+        }
         let heard = match &answered {
             Ok((reply, change)) if change.is_null() && !style => {
                 work::heard(&turn, Some(reply), None)
@@ -1328,6 +1415,7 @@ fn respond(
                 log.push(json!({"k":"notice","t":CUT}));
             }
             log.extend(said_by_user(&heard.told));
+            work::logged(&turn, log.len());
             messages.extend(asked_by_user(&heard.told));
             continue;
         }
@@ -1340,7 +1428,7 @@ fn respond(
                 let written = work::written(&turn);
                 left = work::left(&turn);
                 ran(&mut log, &mut pc);
-                let ran = !log.is_empty() || !left.is_empty();
+                let ran = !log.is_empty() || !left.is_empty() || !work::parts(&turn).is_empty();
                 let kept = turn.going() && !written.is_empty() && (ran || routine.is_none());
                 ensure!(kept || ran, why);
                 if kept {
@@ -1372,6 +1460,9 @@ fn respond(
     let failed = fault.is_some();
     added.extend(fault.map(|why| json!({"k":"error","t":why})));
     added.extend(said_by_user(&left));
+    for (at, item) in work::parts(&turn) {
+        added.insert(at.saturating_sub(before.len()).min(added.len()), item);
+    }
     let first = before.first().or(added.first());
     let title = first
         .and_then(|first| first["said"].as_str().or(first["t"].as_str()))
@@ -1402,7 +1493,10 @@ fn respond(
             return Err(invalid());
         }
         items.append(&mut added);
-        let asked = items.iter_mut().rev().find(|item| item["k"] == "user");
+        let asked = items
+            .iter_mut()
+            .rev()
+            .find(|item| item["k"] == "user" && item["apart"] != true);
         if let Some(asked) = asked {
             for emoji in &reacted {
                 mark(asked, emoji, true);
@@ -1432,6 +1526,10 @@ fn respond(
                 "id": id, "of": {"chat": of["chat"], "at": of["at"]}, "bot": bot,
                 "replies": spoken(&items).len(), "updated": end, "failed": failed,
             }));
+            work::parted(
+                of["chat"].as_str().unwrap_or_default(),
+                of["at"].as_u64().unwrap_or_default() as usize,
+            );
             s.set_setting(&key(id), Some(&chat.to_string()))?;
             return s.set_setting(THREADS, Some(&json!(all).to_string()));
         }
@@ -1666,6 +1764,114 @@ mod tests {
     }
 
     #[test]
+    fn a_message_sent_while_the_bot_answers_goes_on_or_gets_its_own_thread() {
+        let (_dir, mut s, chat, values) = talking("吾輩は猫である。");
+        let id = chat["id"].as_str().unwrap().to_owned();
+        let bot = chat["bot"].as_str().unwrap().to_owned();
+        let routes = |s: &mut Store, mark: &str, text: &str, answer: &str| {
+            let said = steer(s, &id, &bot, mark, text, true).unwrap();
+            assert_eq!(said["routing"], true);
+            let rows = work::watch(&id, 0)["rows"].clone();
+            let row = rows.as_array().unwrap().last().unwrap().clone();
+            assert_eq!(row["wait"]["text"], "振り分け中");
+            routed(
+                s,
+                &id,
+                mark,
+                &Values::from([("model".into(), "y1u26x".into())]),
+                |_, body| {
+                    let asked = body["messages"][1]["content"].as_str().unwrap();
+                    assert!(asked.contains("ユーザー: 吾輩は猫である。"), "{asked}");
+                    assert!(asked.ends_with(text), "{asked}");
+                    Ok(answer.into())
+                },
+            )
+            .unwrap()
+        };
+        let path = _dir.path().join("h2m9xw");
+        let mut side = Store::open(&path).unwrap();
+        let mut turn = 0;
+        let done = respond(&mut s, chat, values.clone(), |_, body| {
+            turn += 1;
+            let talk = body["messages"].as_array().unwrap();
+            let last = talk.last().unwrap()["content"].as_str().unwrap();
+            if turn == 2 {
+                assert_eq!(last, "どこで生れたか");
+                return Ok("とんと見当がつかぬ".into());
+            }
+            let new = routes(&mut side, "m9z4q", "名前はまだ無い。", "NEW");
+            assert_eq!(
+                new["parallel"],
+                json!([{"at": 1, "text": "名前はまだ無い。"}])
+            );
+            let rows = &work::watch(&id, 0)["rows"];
+            assert_eq!(rows[0]["wait"]["text"], "並列: 名前はまだ無い。");
+            assert_eq!(rows[0]["wait"]["thread"], 1);
+            let on = routes(&mut side, "t8k3v", "どこで生れたか", "CONTINUE");
+            assert_eq!(on["parallel"], json!([]));
+            let of = json!({"chat": id, "at": 1});
+            assert_eq!(
+                thread_root(&side, &id, &bot, 1).unwrap(),
+                "名前はまだ無い。"
+            );
+            let mut ask = open(&side, &bot, None, None, None).unwrap();
+            ask["thread"] = of;
+            let mut own = values.clone();
+            own.insert("message".into(), "名前はまだ無い。".into());
+            let thread = respond(&mut side, ask, own, |_, body| {
+                let told = body["messages"].to_string();
+                assert!(told.contains("スレッドの元の発言:"), "{told}");
+                Ok("書生という人間".into())
+            });
+            assert_eq!(thread.unwrap()["history"].as_array().unwrap().len(), 2);
+            Ok("ニャーニャー泣いていた".into())
+        })
+        .unwrap();
+        let told = [
+            ("user", "吾輩は猫である。"),
+            ("user", "名前はまだ無い。"),
+            ("assistant", "ニャーニャー泣いていた"),
+            ("user", "どこで生れたか"),
+            ("assistant", "とんと見当がつかぬ"),
+        ];
+        assert_eq!(kinds(&done), pairs(&told));
+        assert_eq!(threads(&s).unwrap()[0]["of"], json!({"chat": id, "at": 1}));
+        let told = super::told(done["history"].as_array().unwrap());
+        assert!(told.iter().all(|m| m["content"] != "名前はまだ無い。"));
+    }
+
+    #[test]
+    fn a_message_in_its_own_thread_comes_back_to_the_chat() {
+        let (_dir, mut s, chat, values) = talking("吾輩は猫である。");
+        let id = chat["id"].as_str().unwrap().to_owned();
+        let bot = chat["bot"].as_str().unwrap().to_owned();
+        let mut side = Store::open(_dir.path().join("h2m9xw")).unwrap();
+        let mut turn = 0;
+        let done = respond(&mut s, chat, values, |_, body| {
+            turn += 1;
+            if turn == 2 {
+                let talk = body["messages"].as_array().unwrap();
+                assert_eq!(talk.last().unwrap()["content"], "名前はまだ無い。");
+                return Ok("とんと見当がつかぬ".into());
+            }
+            assert!(work::steer(&id, "m9z4q", "名前はまだ無い。"));
+            let moved = waiting(&id, "m9z4q", "parallel").unwrap();
+            assert_eq!(moved["parallel"][0]["at"], 1);
+            let back = steer(&mut side, &id, &bot, "t8k3v", "さっきのは同じ会話で", true).unwrap();
+            assert_eq!(back["back"], json!([1]));
+            Ok("書生という人間".into())
+        })
+        .unwrap();
+        let told = [
+            ("user", "吾輩は猫である。"),
+            ("user", "名前はまだ無い。"),
+            ("assistant", "書生という人間"),
+            ("assistant", "とんと見当がつかぬ"),
+        ];
+        assert_eq!(kinds(&done), pairs(&told));
+    }
+
+    #[test]
     fn sending_now_stops_the_answer_and_keeps_what_was_written() {
         let (_dir, mut s, chat, values) = talking("吾輩は猫である。");
         let id = chat["id"].as_str().unwrap().to_owned();
@@ -1712,7 +1918,7 @@ mod tests {
             Ok(json!({"tool":"create_task","args":{"title":"w4n9zt"}}).to_string())
         })
         .unwrap();
-        let taken = steer(&mut s, &id, &bot, "t8k3v", "どこで生れたか").unwrap();
+        let taken = steer(&mut s, &id, &bot, "t8k3v", "どこで生れたか", false).unwrap();
         assert_eq!(taken, json!({"taken":true,"kept":true}));
         let done = proposal::review(&mut s, &id, &bot, &asked["pending"], true).unwrap();
         let mut original = open(&s, &bot, Some(id.clone()), None, None).unwrap();
@@ -1730,7 +1936,7 @@ mod tests {
             Ok("とんと見当がつかぬ".into())
         })
         .unwrap();
-        let none = steer(&mut s, &id, &bot, "m9z4q", "名前はまだ無い。").unwrap();
+        let none = steer(&mut s, &id, &bot, "m9z4q", "名前はまだ無い。", false).unwrap();
         assert_eq!(none["taken"], false);
     }
 

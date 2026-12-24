@@ -175,6 +175,13 @@ pub enum Action {
         text: String,
         #[serde(default)]
         mark: String,
+        #[serde(default)]
+        routes: bool,
+    },
+    Route {
+        id: String,
+        mark: String,
+        values: Values,
     },
     Waiting {
         id: String,
@@ -464,11 +471,12 @@ impl Action {
                 bot,
                 text,
                 mark,
-            } => return chat::steer(s, &id, &bot, &mark, &text),
-            Self::Waiting { id, mark, act } => {
-                chat::waiting(&id, &mark, &act)?;
-                json!({})
+                routes,
+            } => return chat::steer(s, &id, &bot, &mark, &text, routes),
+            Self::Route { id, mark, values } => {
+                return chat::route(s, &id, &mark, &values, &crate::web())
             }
+            Self::Waiting { id, mark, act } => return chat::waiting(&id, &mark, &act),
             Self::Preview { id, values, cache } => {
                 return documents::preview(
                     s,

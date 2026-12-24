@@ -93,9 +93,18 @@ impl Talking {
                 Item::User(text) => {
                     followed = true;
                     let waiting = seen.waiting_at(at, parallel, cx);
+                    let wait = waiting.map(|waiting| {
+                        let mut wait = waits(&waiting, session);
+                        if let Waiting::Parallel { at: own, .. } = waiting {
+                            if parallel[own].session.read(cx).thread.is_some() {
+                                wait["thread"] = json!(at);
+                            }
+                        }
+                        wait
+                    });
                     rows.push(json!({
                         "kind": "me", "at": at, "text": text, "mark": self.marks.get(&at),
-                        "wait": waiting.map(|waiting| waits(&waiting, session)),
+                        "wait": wait,
                     }));
                 }
                 Item::Assistant(text) if !text.trim().is_empty() => {

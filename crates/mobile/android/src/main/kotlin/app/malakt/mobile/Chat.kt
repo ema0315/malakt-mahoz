@@ -507,8 +507,11 @@ private fun Followed(m: Mobile, talk: Talk, row: JSONObject, wait: JSONObject?, 
     Said(m, row, look, true)
     if (wait != null) Row(Modifier.fillMaxWidth().testTag("waiting"), Arrangement.spacedBy(s(1), Alignment.End), Alignment.CenterVertically) {
         if (wait.text("icon").isEmpty()) Shimmer(wait.text("text")) else {
-            Icon(wait.text("icon"), size = s(3.5f), tint = C.mutedText)
-            Quiet(wait.text("text"), Modifier.weight(1f, fill = false), lines = 1)
+            val open = if (!wait.has("thread")) Modifier else Modifier.press("waiting-thread", "スレッドを開く", active = C.pressed, corner = Round.md) { talk.branch = wait.optInt("thread") }
+            Row(open.weight(1f, fill = false).height(u(28)).padding(horizontal = s(1)), Arrangement.spacedBy(s(1)), Alignment.CenterVertically) {
+                Icon(wait.text("icon"), size = s(3.5f), tint = C.mutedText)
+                Quiet(wait.text("text"), Modifier.weight(1f, fill = false), lines = 1)
+            }
         }
         for (act in wait.rows("acts")) Orb(act.text("icon"), act.text("name"), tag = "waiting-" + act.text("id")) { talk.waiting(row, act.text("id")) }
     }
