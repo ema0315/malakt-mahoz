@@ -552,15 +552,13 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
 
     private func raised(_ view: UIView?) -> Bool { view.map { !$0.bounds.isEmpty && $0.convert($0.bounds, to: window).midY < window.bounds.maxY } ?? false }
 
-    private var rolls: Bool { m.pinned.count > Mobile.plainPins }
-
     private var docked: Stop? {
-        if #available(iOS 26.0, *) { if !rolls { return stops?.selectedItem.flatMap { item in m.stops.first { $0.stop.tag == item.accessibilityIdentifier }?.stop } } }
+        if #available(iOS 26.0, *) { if !m.rolls && !m.sorting { return stops?.selectedItem.flatMap { item in m.stops.first { $0.stop.tag == item.accessibilityIdentifier }?.stop } } }
         return m.stops.map(\.stop).first { raised(button($0.tag)) && button($0.tag)?.accessibilityTraits.contains(.selected) == true }
     }
 
     private func choose(_ stop: Stop) async {
-        guard #available(iOS 26.0, *), !rolls else { return await tap(stop.tag) }
+        guard #available(iOS 26.0, *), !m.rolls else { return await tap(stop.tag) }
         await wait("dock") { stops != nil }
         guard let bar = stops, let item = bar.items?.first(where: { $0.accessibilityIdentifier == stop.tag }) else { return flaw("stop \(stop.tag)") }
         bar.selectedItem = item
@@ -573,7 +571,22 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         if #available(iOS 26.0, *), let slot = stops?.superview as? StopSlot {
             let plate = slot.convert(slot.plate, to: window)
             say("Glass of the dock \(plate)")
-            check(abs(plate.minX - 21) < 2 && abs(plate.height - Dock.height) < 2 && abs(window.bounds.maxY - plate.maxY - (22 - max(10, home) + home)) < 2, label)
+            check(abs(plate.minX - 21) < 2 && (!m.edits || abs(window.bounds.maxX - plate.maxX - 31 - Dock.height) < 2) && abs(plate.height - Dock.height) < 2 && abs(window.bounds.maxY - plate.maxY - (22 - max(10, home) + home)) < 2, label)
+        }
+    }
+
+    private var places: [CGRect] {
+        let bar = m.stops.compactMap { button($0.stop.tag) }.map { $0.convert($0.bounds, to: window) }
+        var drawn = bar
+        if #available(iOS 26.0, *), let slot = stops?.superview as? StopSlot { drawn = [slot.convert(slot.plate, to: window)] }
+        return drawn + [button("fab")].compactMap { $0.map { $0.convert($0.bounds, to: window) } }
+    }
+
+    private func still(_ label: String, _ spots: [CGRect]) async {
+        for _ in 0..<12 {
+            let now = places
+            check(now.count == spots.count && zip(now, spots).allSatisfy { abs($0.minX - $1.minX) < 1 && abs($0.width - $1.width) < 1 }, "dock moved on \(label): \(now), not \(spots)")
+            await pause(0.05)
         }
     }
 
@@ -587,13 +600,19 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await pause(1.5)
         await wait("dock back when nothing is being typed") { docked == .tasks }
         if #available(iOS 26.0, *) { check(stops?.items?.map(\.title) == ["タスク", "bot", "その他"], "names of the stops") }
+        let spots = places
+        for place in [Place("bot", bot), Place("chats"), Place("timer"), Place()] {
+            m.window.go(place)
+            await still(place.kind, spots)
+        }
+        m.window.go(Place("list", space))
         await choose(.bots)
         await wait("bot from the dock") { m.window.place.kind == "bot" && docked == .bots }
         await choose(.tasks)
         await wait("back to the same list") { m.window.place == Place("list", space) }
         await choose(.more)
         await wait("menu from the dock") { m.window.menu && docked == .more }
-        await wait("no button to add behind the menu") { button("fab") == nil }
+        await still("menu", spots)
         await choose(.more)
         await wait("closed menu") { !m.window.menu && docked == .tasks }
         await tap("プロファイル")
@@ -602,7 +621,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await rest()
         await wait("stop after the settings") { docked == .tasks }
         await tap("task:" + task)
-        await wait("no button to add on a task") { button("fab") == nil }
+        await still("task", spots)
         await choose(.tasks)
         await wait("task closed from the dock") { m.window.task.isEmpty && m.window.place == Place("list", space) }
         await pause(0.4)
@@ -619,7 +638,52 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.window.go(Place("terminal"))
         await wait("no dock on the terminal") { docked == nil }
         await choose(first: Place())
+        try await sorted()
         try await pinned()
+    }
+
+    private func sorted() async throws {
+        let made = try await act("new_bot").selfID
+        try await m.load()
+        await wait("bot to put on the dock") { m.shell.rows("bots").contains { $0.selfID == made } }
+        let place = m.window.place
+        m.sorting = true
+        await wait("stops to sort") { shows("dock-off:dock:tasks") && shows("dock-off:dock:bots") && shows("dock-done") }
+        check(button("dock-off:dock:more") == nil && button("fab") == nil, "the menu stays on the dock")
+        await capture("dock-sorting")
+        await tap("dock-off:dock:tasks")
+        await wait("tasks off the dock") { m.dock == [.bots, .more] && m.dockKept() == m.dock }
+        await tap("dock-add")
+        await capture("dock-add")
+        await tap("menu:タスク")
+        await wait("tasks after the others") { m.dock == [.bots, .tasks, .more] }
+        await tap("dock-add")
+        await tap("menu:" + (m.shell.rows("bots").first { $0.selfID == made }?.text("name") ?? ""))
+        await wait("new bot on the dock") { m.dock == [.bots, .tasks, .bot(made), .more] }
+        m.moveStop(.more, to: 0)
+        check(m.dock == [.more, .bots, .tasks, .bot(made)] && m.dockKept() == m.dock, "moved stop")
+        m.dock = [.bot("q7xk2m"), .tasks, .bots, .more]
+        m.moveStop(.tasks, to: 1)
+        check(m.dock == [.bot("q7xk2m"), .bots, .tasks, .more], "a bot out of sight keeps its place")
+        await tap("dock-done")
+        await wait("sorted") { !m.sorting && button("dock-add") == nil && m.window.place == place }
+        if #available(iOS 26.0, *) { await wait("names in the new order") { stops?.items?.map(\.title) == ["bot", "タスク", "その他"] } }
+        m.sorting = true
+        await tap("dock-rest")
+        await wait("sorted by a press beside the dock") { !m.sorting && m.window.place == place }
+        m.sorting = true
+        await pause(0.3)
+        m.window.go(Place("list", space))
+        await wait("sorted when the page changes") { !m.sorting }
+        UserDefaults.standard.set(["q7xk2m"], forKey: "pins." + key)
+        UserDefaults.standard.removeObject(forKey: "dock." + key)
+        check(m.dockKept() == [.tasks, .bots, .bot("q7xk2m"), .more], "stops from the earlier version")
+        UserDefaults.standard.removeObject(forKey: "pins." + key)
+        m.dock = Mobile.usual([])
+        _ = try await act("delete_bot", ["id": made])
+        try await m.load()
+        m.window.go(Place())
+        await wait("home after the sorting") { docked == .tasks }
     }
 
     private func inRow(_ stop: Stop) -> Bool {
@@ -642,7 +706,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         for (count, id) in made.enumerated() {
             await tap("bot-menu:" + id)
             await tap("menu:下のタブに表示")
-            await wait("pinned bot \(count + 1)") { m.pins == Array(made.prefix(count + 1)) && m.pinsKept() == m.pins }
+            await wait("pinned bot \(count + 1)") { m.pins == Array(made.prefix(count + 1)) && m.dockKept() == m.dock }
             guard count > 0 else { continue }
             await choose(.bot(id))
             await wait("chat of the pinned bot \(count + 1)") { m.window.place == Place("bot", id) && docked == .bot(id) }
@@ -651,10 +715,10 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
                 settled("glass of the dock with two bots")
             }
             await capture("dock-bots-\(count + 1)")
-            if rolls { check(inRow(.bot(id)), "selected bot in sight") }
+            if m.rolls { check(inRow(.bot(id)), "selected bot in sight") }
             await choose(.more)
         }
-        check(rolls, "row of the bots that rolls")
+        check(m.rolls, "row of the bots that rolls")
         await choose(.bot(made[0]))
         await wait("first pinned bot") { m.window.place == Place("bot", made[0]) && docked == .bot(made[0]) }
         await choose(.bots)
@@ -665,10 +729,10 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await wait("bot taken off the dock") { m.pins == Array(made.prefix(2)) && docked == .bots }
         await pause(0.4)
         settled("glass of the dock after the row")
-        m.pins = m.shell.rows("bots").map(\.selfID)
+        m.dock = Mobile.usual(m.shell.rows("bots").map(\.selfID))
         await choose(.bots)
         await wait("chats when every bot has a stop") { m.window.place.kind == "chats" && docked == .bots }
-        m.pins = []
+        m.dock = Mobile.usual([])
         for id in made { _ = try await act("delete_bot", ["id": id]) }
         try await m.load()
         await wait("only the bots from before") { !m.shell.rows("bots").contains { made.contains($0.selfID) } }
@@ -2257,17 +2321,17 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     private func profiles() async throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("em4sq9.zip")
         _ = try await m.send(native("export", ["path": file.path]))
-        m.pins = ["r5mt28", "k92cvb"]
+        m.dock = [.more, .bot("r5mt28"), .tasks, .bot("k92cvb")]
         try await m.change("em4sq9", "r5mt28")
-        check(m.pins.isEmpty, "no pinned bots in another profile")
+        check(m.dock == Mobile.usual([]), "usual stops in another profile")
         check(m.shell.rows("workspaces").isEmpty && Look.data.text("theme") == "system", "empty profile")
         m.importProfile(file)
         await wait("imported profile", 30) { m.profiles[m.profile] == "em4sq9" && m.shell.rows("workspaces").first?.text("name") == "m5zx82" }
         await tap("プロファイル")
         await tap("profile:" + key)
         await wait("first profile", 30) { m.profile == key && m.shell.rows("workspaces").first?.selfID == space && Look.data.text("theme") == "light" }
-        check(m.pins == ["r5mt28", "k92cvb"], "pinned bots of the first profile in order")
-        m.pins = []
+        check(m.dock == [.more, .bot("r5mt28"), .tasks, .bot("k92cvb")], "stops of the first profile in order")
+        m.dock = Mobile.usual([])
         try FileManager.default.removeItem(at: file)
     }
 
