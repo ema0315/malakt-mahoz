@@ -2629,6 +2629,43 @@ fn a_message_from_the_phone_follows_the_rules_of_its_workspace(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
+fn a_message_from_the_phone_reaches_the_bot_with_the_same_words_as_one_from_the_pc(
+    cx: &mut TestAppContext,
+) {
+    let _one = alone();
+    let (_dir, _, said) = start_with_bot(cx);
+    let bot = cx.update(|cx| db::shared(cx).read(cx).store.main_ai_bot().unwrap().id);
+    let mut here = Here::opened(cx);
+    let chat = malakt_core::new_id();
+    let say = json!({"do": "say", "bot": bot, "chat": chat, "text": "吾輩は猫である"});
+    assert_eq!(here.ask(cx, say).get("error"), None);
+    here.hears(cx, "返答が終わる", |said| {
+        said["event"] == "chat" && said["running"] == false
+    });
+    let shared = cx.update(|cx| malakt_mahoz::ai::shared(cx));
+    let sent = cx.update(|cx| {
+        shared.update(cx, |session, cx| {
+            session.send("吾輩は猫である", "ターミナル".into(), cx)
+        })
+    });
+    assert!(sent);
+    for _ in 0..500 {
+        cx.run_until_parked();
+        if !cx.update(|cx| shared.read(cx).busy) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let timeless = |body: &String| {
+        let (before, rest) = body.split_once("今は 20").unwrap();
+        format!("{before}{}", rest.split_once("です。").unwrap().1)
+    };
+    let bodies: Vec<String> = said.lock().unwrap().iter().map(timeless).collect();
+    assert_eq!(bodies.len(), 2);
+    assert_eq!(bodies[0], bodies[1]);
+}
+
+#[gpui_kit::test]
 fn a_chat_deleted_on_the_phone_does_not_come_back_on_the_pc(cx: &mut TestAppContext) {
     let _one = alone();
     let (_dir, bot, _said) = start_with_bot(cx);

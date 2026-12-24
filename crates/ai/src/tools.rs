@@ -28,7 +28,9 @@ pub const STAGE_FILES: &str = crate::stage::TOOL;
 #[cfg(feature = "desktop")]
 pub const IMPORT_STAGED: &str = crate::stage::IMPORT;
 #[cfg(feature = "desktop")]
-pub use crate::agent::{ASK_BOT, RUN_AGENT, RUN_AGENTS};
+pub use crate::agent::ASK_BOT;
+pub const RUN_AGENT: &str = "run_agent";
+pub const RUN_AGENTS: &str = "run_agents";
 pub const AGENT_RUN_ARG: &str = "agent_run";
 
 const LIST_LIMIT: usize = 200;
@@ -55,7 +57,6 @@ pub fn expand_dir(text: &str) -> PathBuf {
     }
 }
 
-#[cfg(feature = "desktop")]
 const RACI: &str = "R=実行責任者、A=説明責任者、C=相談先、I=報告先。A は 1 つのタスクに 1 人まで";
 
 pub fn definitions() -> Vec<ToolDef> {
@@ -4384,20 +4385,8 @@ pub const CARRY_OUT: &str = "頼まれた仕事の範囲・対象・順番・や
 
 pub const SKILLS_HEAD: &str = "ユーザーが決めたスキルです。作業の前に、説明に合うものの中身を list_ai_skills に ids を渡して必ず読み、従ってください。この会話で読んだものは読み直しません。「どの作業でも守る」の文は、読まずにそのまま守ります。";
 
-#[cfg(feature = "desktop")]
-pub fn system_prompt(skills: &str) -> String {
-    system_prompt_as(None, skills)
-}
-
-#[cfg(feature = "desktop")]
-pub fn system_prompt_as(bot: Option<&AiBot>, skills: &str) -> String {
-    let persona = bot.map(bot_prompt).unwrap_or_default();
-    let skills = if skills.trim().is_empty() {
-        String::new()
-    } else {
-        format!("\n\n{SKILLS_HEAD}\n{}", skills.trim())
-    };
-    let prompt = format!(
+pub fn app_prompt() -> String {
+    format!(
         "あなたはタスク管理アプリ malakt-mahoz のアシスタントです。返事はユーザーの言葉（ふつうは日本語）で短く。タスクとアーティファクトのリンク以外は記法を使わず、普通の文章で書いてください。\n\
          - 頼まれた成果ができるまで、1 回の返事の中でツールを続けて呼んで終えてください。読んだ内容や分かったことを伝えるだけで返事を終えず、作成・更新まで済ませ、返事の前に残った依頼も片付けてください。\n\
          - {CARRY_OUT}\n\
@@ -4415,7 +4404,36 @@ pub fn system_prompt_as(bot: Option<&AiBot>, skills: &str) -> String {
          - 担当者は ID または名前で指定し、未登録でもその名前を使います（自動登録）。役（RACI: {RACI}）は set_assignee か create_task / update_task の assignees、各人の「自分の分」の完了・解除は set_assignee_done を使います。\n\
          - {COMMENT_RULE}文面を指定されたらそのまま書きます。\n\
          - タスクの作業で URL のあるものを作ったら（{TERMINAL} や {RUN_AGENT} 経由も）、update_task の add_urls でタスクの URL 欄に貼ってください。{RUN_AGENTS} ではアプリが貼ります。\n\
-         - タスクは [タスクの題](malakt-mahoz://task/タスクのID)、アーティファクトは [題名](malakt-mahoz://artifact/アーティファクトのID) で示します。ID は必ずツールで調べます。\n\
+         - タスクは [タスクの題](malakt-mahoz://task/タスクのID)、アーティファクトは [題名](malakt-mahoz://artifact/アーティファクトのID) で示します。ID は必ずツールで調べます。\n"
+    )
+}
+
+pub fn app_prompt_with(known: impl Fn(&str) -> bool) -> String {
+    let own = |line: &str| {
+        line.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .filter(|word| api::tools().iter().any(|tool| tool.name == *word))
+            .all(&known)
+    };
+    let prompt = app_prompt();
+    let lines: Vec<&str> = prompt.lines().filter(|line| own(line)).collect();
+    lines.join("\n")
+}
+
+#[cfg(feature = "desktop")]
+pub fn system_prompt(skills: &str) -> String {
+    system_prompt_as(None, skills)
+}
+
+#[cfg(feature = "desktop")]
+pub fn system_prompt_as(bot: Option<&AiBot>, skills: &str) -> String {
+    let persona = bot.map(bot_prompt).unwrap_or_default();
+    let skills = if skills.trim().is_empty() {
+        String::new()
+    } else {
+        format!("\n\n{SKILLS_HEAD}\n{}", skills.trim())
+    };
+    let prompt = format!(
+        "\
          \n\
          Tool use\n\
          - Read current UI, filters, columns, panels, panes, appearance or AI settings with get_screen, get_customization or get_ai_settings. Tools also handle lock, import and export.\n\
@@ -4443,7 +4461,7 @@ pub fn system_prompt_as(bot: Option<&AiBot>, skills: &str) -> String {
          - 文章中心なら kind=markdown の content に書き、フレームワークは自動選択に任せます。スキルかユーザーの指定時だけ frame に題名か none を渡します。結果の frame は題名を伝え、options は ask_choice で聞き、選択後に next に従います。修正は part の markdown だけです。フレームワーク自体は <malakt-slot name=\"main\"></malakt-slot> を含む html で作ります。\n\
          - 「ダイレクト編集」「ダイレクトに編集」「プレビュー編集」「その場で編集」は、アプリ内ブラウザの鉛筆か Ctrl+E（Mac は ⌘E）で表示したままその上で書き換えて保存できます。HTML の図は形や配置を保ち、ボタンや注釈を含むすべての文言を、スクリプト停止中も読める HTML の文字やインライン SVG の <text>・<tspan> にします。画像・canvas・スクリプトだけで描いた文字は図を残して文字をこの形に直してください。組み合わせでは編集する文言を <malakt-slot> に出す部品に置きます。独自エディタは不要です。編集ボタンは window.malakt.edit() を呼びます。原文（Markdown や HTML のソース）を横に出してプレビューを書き換える画面は、ユーザーがはっきり頼んだときだけ作ってください。"
     );
-    prompt + &persona + &skills
+    app_prompt() + &prompt + &persona + &skills
 }
 
 #[cfg(test)]
