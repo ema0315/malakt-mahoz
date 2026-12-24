@@ -2121,13 +2121,19 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         await tap("app-icon")
         await seek("app-icon:star")
         await capture("app-icon")
-        for (tag, name) in [("app-icon:star", "home_star_standard"), ("color:teal", "home_star_teal")] {
-            await tap(tag)
-            say("Chosen \(tag)")
-            await wait("icon on the home screen", 20) { UIApplication.shared.alternateIconName == name }
+        for (tags, name) in [(["app-icon:star"], "home_star_standard"), (["color:red", "color:teal"], "home_star_teal")] {
+            for tag in tags { await tap(tag) }
+            say("Chosen \(tags)")
+            let settled = await wait("icon change to finish", 30) {
+                window.rootViewController?.dismiss(animated: false)
+                return !m.wearing && Look.data.text("homeIcon") == name
+            }
+            guard settled else { return }
+            let worn = UIApplication.shared.alternateIconName ?? ""
+            if worn != name { flaw("home icon \(worn) instead of \(name)") }
             await pause(2)
             window.rootViewController?.dismiss(animated: false)
-            await pause(1)
+            await wait("app in front", 10) { UIApplication.shared.applicationState == .active }
         }
     }
 }

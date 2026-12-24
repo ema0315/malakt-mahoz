@@ -45,6 +45,8 @@ private let earlierKeys: [String: String] = [
     @Published private(set) var awake: Bool
     private var verifying = false
     private var asks = false
+    private(set) var wearing = false
+    private var wantedIcon = ""
     private(set) var opened = false
     var clock: () -> Double = { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1e9 }
     private var used = 0.0
@@ -232,9 +234,18 @@ private let earlierKeys: [String: String] = [
 
     private func wear() {
         let app = UIApplication.shared
-        let name = Look.data.text("homeIcon")
-        guard app.applicationState == .active, app.supportsAlternateIcons, (app.alternateIconName ?? "") != name else { return }
-        run { try await app.setAlternateIconName(name.isEmpty ? nil : name) }
+        wantedIcon = Look.data.text("homeIcon")
+        guard !wearing, app.applicationState == .active, app.supportsAlternateIcons, (app.alternateIconName ?? "") != wantedIcon else { return }
+        wearing = true
+        run { [self] in
+            defer { wearing = false }
+            var worn: String
+            repeat {
+                while app.applicationState != .active { try await Task.sleep(nanoseconds: 100_000_000) }
+                worn = wantedIcon
+                try await app.setAlternateIconName(worn.isEmpty ? nil : worn)
+            } while worn != wantedIcon
+        }
     }
 
     func refresh() {
