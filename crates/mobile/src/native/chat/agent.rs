@@ -139,10 +139,7 @@ pub(super) fn reply(
     let place = place.context(NEEDS_PC)?;
     let done = place.ask(v, model, more, &going, &says)?;
     let text = done["text"].as_str().unwrap_or_default();
-    ensure!(
-        !text.trim().is_empty(),
-        "bot から返事が届きませんでした。もう一度送ってください"
-    );
+    ensure!(!text.trim().is_empty(), super::NO_TEXT);
     Ok(text.to_owned())
 }
 

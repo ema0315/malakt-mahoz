@@ -1072,6 +1072,10 @@ impl Remote {
                 let answer = self.delete_chat(&ask["ask"], cx);
                 line.answer(&ask, answer);
             }
+            "call" if ask["ask"]["action"] == "react" && self.edits(&line) => {
+                let answer = self.react(&ask["ask"], cx);
+                line.answer(&ask, answer);
+            }
             "call" if switches::takes(&ask["ask"]) && self.edits(&line) => {
                 let answer = switches::turn(&ask["ask"], cx);
                 line.answer(&ask, answer);

@@ -187,6 +187,12 @@ pub enum Action {
         #[serde(default)]
         comment: bool,
     },
+    React {
+        id: String,
+        bot: String,
+        at: usize,
+        emoji: String,
+    },
     Access {
         command: String,
         #[serde(default)]
@@ -388,6 +394,10 @@ impl Action {
             }
             Self::DeleteChat { id, bot, updated } => {
                 chat::delete(s, &id, &bot, updated)?;
+                json!({})
+            }
+            Self::React { id, bot, at, emoji } => {
+                chat::react(s, &id, &bot, at, &emoji)?;
                 json!({})
             }
             Self::ReviewProposal {

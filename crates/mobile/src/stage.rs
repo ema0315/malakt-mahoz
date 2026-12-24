@@ -195,6 +195,7 @@ pub fn reply(v: &Values, payload: &Value) -> Option<Result<String>> {
     let said = payload["messages"].as_array()?.last()?;
     Some(Ok(match part(v)? {
         "echo" => said["content"].as_str()?.to_owned(),
+        "react" => json!({"tool": "react_to_message", "args": {"emoji": "👍"}}).to_string(),
         "shell" => {
             json!({"tool": "run_shell", "args": {"command": "吾輩は猫である。"}}).to_string()
         }

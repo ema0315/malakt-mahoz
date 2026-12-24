@@ -109,7 +109,7 @@ fn written_words(text: &str) -> &str {
     }
 }
 
-fn words_beside_a_call(text: &str) -> &str {
+pub(super) fn words_beside_a_call(text: &str) -> &str {
     let words = written_words(text);
     if asked(words).is_none() {
         return words;

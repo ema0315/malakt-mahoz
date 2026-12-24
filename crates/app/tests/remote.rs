@@ -2586,6 +2586,71 @@ fn a_message_from_a_terminal_on_the_same_pc_is_answered_by_the_bot(cx: &mut Test
 }
 
 #[gpui_kit::test]
+fn a_bot_that_only_reacts_is_seen_on_the_phone_at_once(cx: &mut TestAppContext) {
+    let _one = alone();
+    let answers = |_: &Value, _: &dyn Fn(&str)| {
+        json!({"stop_reason": "tool_use", "content": [{"type": "tool_use", "id": "r1",
+            "name": "react_to_message", "input": {"emoji": "👍"}}]})
+    };
+    let (_dir, bot) = start_answering(cx, Arc::new(answers));
+    turn_on(cx);
+    let phone = Synced::joined(cx);
+    let mut here = Here::opened(cx);
+    let chat = malakt_core::new_id();
+    let say = json!({"do": "say", "bot": bot, "chat": chat, "text": "吾輩は猫である"});
+    assert_eq!(here.ask(cx, say).get("error"), None);
+    let done = here.hears(cx, "返答が終わる", |said| {
+        said["event"] == "chat" && said["running"] == false
+    });
+    assert_eq!(
+        (&done["reacted"], &done["text"]),
+        (&json!(["👍"]), &json!(""))
+    );
+    let talk = json!({"op": "screen", "view": "talk", "bot": bot, "id": chat});
+    let rows = phone.ask(cx, talk).unwrap()["rows"].clone();
+    let said: Vec<&Value> = rows.as_array().unwrap().iter().skip(1).collect();
+    assert_eq!(said.len(), 1, "{rows}");
+    assert_eq!(said[0]["reactions"][0]["emoji"], "👍");
+}
+
+#[gpui_kit::test]
+fn a_reaction_from_the_phone_is_kept_by_the_pc_and_heard_by_the_bot(cx: &mut TestAppContext) {
+    let _one = alone();
+    let (_dir, bot, said) = start_with_bot(cx);
+    turn_on(cx);
+    let phone = Synced::joined(cx);
+    let chat = malakt_core::new_id();
+    let ask = json!({"op": "native", "action": "ask",
+        "original": {"id": chat, "bot": bot}, "values": {"message": "吾輩は猫である"}});
+    phone.ask(cx, ask).unwrap();
+    let front = malakt_core::new_id();
+    let ask = json!({"op": "native", "action": "ask",
+        "original": {"id": front, "bot": bot}, "values": {"message": "吾輩は猫である"}});
+    phone.ask(cx, ask).unwrap();
+    let react = |at: usize, emoji: &str| {
+        json!({"op": "native", "action": "react", "id": chat, "bot": bot, "at": at,
+            "emoji": emoji})
+    };
+    let marks = |cx: &mut TestAppContext| {
+        let talk = json!({"op": "screen", "view": "talk", "bot": bot, "id": chat});
+        let shown = phone.ask(cx, talk).unwrap();
+        shown["history"][1]["r"].clone()
+    };
+    assert!(phone.ask(cx, react(9, "👎")).is_err());
+    phone.ask(cx, react(1, "👎")).unwrap();
+    until(cx, "PC に残る", |cx| {
+        marks(cx) == json!([{"e": "👎", "bot": false}])
+    });
+    let before = said.lock().unwrap().len();
+    cx.executor().advance_clock(Duration::from_secs(3));
+    until(cx, "bot に届く", |_| said.lock().unwrap().len() > before);
+    let heard = said.lock().unwrap().last().unwrap().clone();
+    assert!(heard.contains("👎 のリアクションを付けました"), "{heard}");
+    phone.ask(cx, react(1, "👎")).unwrap();
+    until(cx, "PC から外れる", |cx| marks(cx).is_null());
+}
+
+#[gpui_kit::test]
 fn a_message_from_the_phone_follows_the_rules_of_its_workspace(cx: &mut TestAppContext) {
     let _one = alone();
     let (_dir, bot, said) = start_with_bot(cx);

@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -32,6 +33,8 @@ class Talk(private val m: Mobile, val bot: String) {
         private set
     var asks by mutableStateOf<JSONObject?>(null)
         private set
+    var reacted by mutableStateOf(emptyList<String>())
+        private set
     val pc get() = form?.obj("values")?.text("pc").orEmpty()
     val about = mutableStateListOf<JSONObject>()
     val opened = mutableStateListOf<Int>()
@@ -42,6 +45,7 @@ class Talk(private val m: Mobile, val bot: String) {
     private var fresh = false
     private var made = emptyList<String>()
     private var job: Job? = null
+    private var hearing: Job? = null
     private var round = 0
     private val key = "talk.${m.profile}.$bot"
     private val own get() = "$key.$id".takeIf { !form?.rows("history").isNullOrEmpty() }
@@ -127,6 +131,55 @@ class Talk(private val m: Mobile, val bot: String) {
         m.askMind(m.mindKey(bot, id))
     }
 
+    fun react(at: Int, emoji: String) {
+        if (!m.writes) return
+        val chat = id
+        val target = m.profile
+        flip(at, emoji)
+        m.run {
+            try { m.send(native("react", "id" to chat, "bot" to bot, "at" to at, "emoji" to emoji), target) }
+            catch (failure: Exception) {
+                if (chat == id) flip(at, emoji)
+                throw failure
+            }
+            if (chat == id && target == m.profile && !running) {
+                read()
+                hear()
+            }
+        }
+    }
+
+    private fun flip(at: Int, emoji: String) {
+        val now = form ?: return
+        val name = m.bot(bot)?.text("name").orEmpty()
+        form = now.with("rows" to history.map { row ->
+            if (row.text("kind") !in listOf("me", "bot") || row.optInt("at", -1) != at) return@map row
+            val chips = row.rows("reactions").toMutableList()
+            val found = chips.indexOfFirst { it.text("emoji") == emoji }
+            val chip = chips.getOrNull(found)
+            when {
+                chip == null -> chips.add(json("emoji" to emoji, "mine" to true, "both" to false, "who" to "あなた"))
+                chip.optBoolean("mine") && !chip.optBoolean("both") -> chips.removeAt(found)
+                else -> {
+                    val mine = !chip.optBoolean("mine")
+                    chips[found] = chip.with("mine" to mine, "both" to mine, "who" to if (mine) "あなたと $name" else name)
+                }
+            }
+            row.with("reactions" to chips)
+        })
+    }
+
+    private fun hear() {
+        hearing?.cancel()
+        if (m.mirrored || form?.optBoolean("noted") != true) return
+        val chat = id
+        val target = m.profile
+        hearing = m.scope.launch {
+            delay(2000)
+            if (chat == id && target == m.profile && !m.locked && !running && pending == null && served().config != null) start(hears = true) { "" }
+        }
+    }
+
     fun run(routine: String, workspace: String) {
         if (running) return
         turn++
@@ -159,7 +212,7 @@ class Talk(private val m: Mobile, val bot: String) {
         }) { message }
     }
 
-    private fun start(lost: () -> Unit = {}, message: () -> String) {
+    private fun start(lost: () -> Unit = {}, hears: Boolean = false, message: () -> String) {
         val target = m.profile
         val turn = ++round
         running = true
@@ -169,6 +222,7 @@ class Talk(private val m: Mobile, val bot: String) {
         made = emptyList()
         steps = emptyList()
         asks = null
+        reacted = emptyList()
         writing = ""
         job = m.scope.launch {
             var done = false
@@ -176,7 +230,7 @@ class Talk(private val m: Mobile, val bot: String) {
             try {
                 read()
                 sent = message()
-                val original = checkNotNull(form)
+                val original = checkNotNull(form).let { if (hears) it.with("hears" to true) else it }
                 watcher = m.scope.launch { watch(id) }
                 ask(original, target)
                 watcher.cancel()
@@ -186,6 +240,7 @@ class Talk(private val m: Mobile, val bot: String) {
                 read()
                 settlePick()
                 sent = ""
+                reacted = emptyList()
                 writing = ""
                 if (granted) {
                     settle(true)
@@ -205,6 +260,7 @@ class Talk(private val m: Mobile, val bot: String) {
                     asks = null
                     writing = ""
                     sent = ""
+                    reacted = emptyList()
                     running = false
                 }
             }
@@ -251,6 +307,7 @@ class Talk(private val m: Mobile, val bot: String) {
             if (!news.optBoolean("running")) continue
             steps = news.rows("steps")
             asks = news.optJSONObject("asks")
+            reacted = news.strings("reacted")
             writing = news.text("text")
         }
     }

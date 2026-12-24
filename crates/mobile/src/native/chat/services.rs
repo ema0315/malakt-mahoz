@@ -438,10 +438,7 @@ pub(super) fn gemini_answer(reply: &Value) -> Result<String> {
         .filter_map(|part| part["text"].as_str())
         .collect::<Vec<_>>()
         .join("\n");
-    ensure!(
-        !text.trim().is_empty(),
-        "bot から返事が届きませんでした。もう一度送ってください"
-    );
+    ensure!(!text.trim().is_empty(), super::NO_TEXT);
     Ok(text)
 }
 

@@ -83,7 +83,7 @@ pub fn kind(ask: &Value) -> Option<Kind> {
             "console" => console::reaches(ask["line"].as_str()?).map(writes),
             "clock" if ask["command"].is_null() => Some(Kind::Read),
             "agenda" | "clock" | "save" | "attach" | "detach" | "add_asset" | "restore"
-            | "delete_chat" => Some(Kind::Write),
+            | "delete_chat" | "react" => Some(Kind::Write),
             _ => None,
         },
         _ => None,
@@ -525,7 +525,7 @@ fn ours(ask: &Value) -> bool {
     let is = |key: &str| ask[key].as_str().unwrap_or_default();
     match is("op") {
         "" => ask["tui"].is_string(),
-        "screen" => false,
+        "screen" => is("view") == "reactions",
         "act" => {
             is("act") == "put" && ask["kind"] == "settings" && whose::key(is("key")) == Whose::Phone
         }
