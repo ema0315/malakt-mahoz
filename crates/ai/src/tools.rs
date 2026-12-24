@@ -5352,7 +5352,7 @@ mod tests {
                 run(
                     &mut store,
                     "create_ai_skill",
-                    json!({"workspace_id": scope, "name": format!("{mark}{n}z"), "body": format!("猫{mark}{n}z")}),
+                    json!({"workspace_id": scope, "name": format!("{mark}{n}z"), "body": format!("q7x{mark}{n}z")}),
                 );
             }
         }
@@ -5360,8 +5360,8 @@ mod tests {
             let global = global_skills(&store, false, form).unwrap();
             let own = workspace_skills(&store, &[&place.id], false, form).unwrap();
             for n in 0..120 {
-                assert!(global.contains(&format!("猫g{n}z")));
-                assert!(own.contains(&format!("猫w{n}z")));
+                assert!(global.contains(&format!("q7xg{n}z")));
+                assert!(own.contains(&format!("q7xw{n}z")));
             }
         }
     }

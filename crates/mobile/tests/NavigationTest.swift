@@ -1008,9 +1008,10 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.window.go(Place())
 
         let count = try await chats().count
+        m.drafts[draft] = third
         let left = await fault { try await m.errand(bot, third, within: 0) { _ in throw Failure("x9d3") } }
         check(left == "返事に時間がかかっています。アプリの会話で確認してください", "long answer behind other apps: \(left)")
-        await wait("late answer in its chat") { (try? await chats().count) == count + 1 && m.drafts[draft] == "k92cvb" }
+        await wait("late answer in its chat") { (try? await chats().count) == count + 1 && m.drafts[draft] == third }
 
         _ = try answering("echo")
         let proposal = "{\"tool\":\"delete_task\",\"args\":\(line(["id": task]))}"
@@ -1333,6 +1334,15 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         m.openChat(own)
         check(m.talk(own) === talk, "answer in a tab that was closed")
         await seek("pc-allow")
+        let asked = Task { try await m.errand(own, third) { _ in } }
+        await wait("question of a shortcut beside a waiting answer", 60) { m.talk(own) !== talk && m.talk(own).asks != nil }
+        await seek("pc-allow")
+        let errand = m.talk(own)
+        errand.stop()
+        await wait("stopped shortcut", 60) { !errand.running }
+        _ = try? await asked.value
+        m.closeWindow(m.active)
+        check(m.talk(own) === talk, "waiting answer behind a shortcut")
         let routine = try await act("make", ["kind": "routine", "workspace": nil]).selfID
         for (key, value) in [("bot", own), ("prompt", first), ("enabled", false)] as [(String, Any)] { try await put("routine", routine, key, value) }
         try await m.load()
