@@ -202,4 +202,37 @@ final class FingerTest: XCTestCase {
         title.press(forDuration: 0.02, thenDragTo: title.withOffset(CGVector(dx: 0, dy: 320)), withVelocity: .default, thenHoldForDuration: 0)
         wait("closed settings") { !thing("dialog-title").exists && dock.isHittable }
     }
+
+    @MainActor private var notice: XCUIElement { XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch }
+
+    @MainActor private func changesTheHomeScreen(_ name: String, _ press: () -> Void) {
+        press()
+        guard wait("notice of \(name)", 20, { notice.exists && notice.buttons.firstMatch.isHittable }) else { return }
+        notice.buttons.firstMatch.tap()
+        wait("app in front after \(name)", 20) { !notice.exists && app.state == .runningForeground && thing("color:teal").isHittable }
+    }
+
+    @MainActor
+    func testTheChosenIconIsWornOnTheHomeScreen() {
+        continueAfterFailure = false
+        app.launch()
+        wait("dock", 40) { dock.exists && dock.isHittable }
+        touch("設定")
+        wait("settings") { thing("dialog-title").exists }
+        let opener = thing("app-icon")
+        for _ in 0..<25 where !(opener.exists && opener.isHittable) { drag(CGVector(dx: 0.6, dy: 0.7), CGVector(dx: 0.6, dy: 0.45), .slow) }
+        touch("app-icon")
+        let icons = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'app-icon:' AND identifier != 'app-icon:'"))
+        wait("icons") { icons.firstMatch.exists && icons.firstMatch.isHittable }
+
+        changesTheHomeScreen("the icon") { icons.firstMatch.tap() }
+        changesTheHomeScreen("the color") { touch("color:teal") }
+        touch("color:teal")
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 3))
+        wait("no notice for the same icon") { !notice.exists }
+        XCUIDevice.shared.press(.home)
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 3))
+        app.activate()
+        changesTheHomeScreen("the standard icon") { touch("app-icon:") }
+    }
 }

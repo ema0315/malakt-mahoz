@@ -45,7 +45,7 @@ private let earlierKeys: [String: String] = [
     @Published private(set) var awake: Bool
     private var verifying = false
     private var asks = false
-    private(set) var wearing = false
+    private var wearing = false
     private var wantedIcon = ""
     private(set) var opened = false
     var clock: () -> Double = { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1e9 }
