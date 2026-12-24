@@ -2137,6 +2137,16 @@ open class NativeTest {
             tap(tag)
             until { ui.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() && talk.pc == used }
         }
+        on { settings("AiGithub") }
+        await("github-read")
+        until { ui.onAllNodesWithText("@q7xk2mvp").fetchSemanticsNodes().isNotEmpty() }
+        capture("github-pc")
+        for ((name, tag) in listOf("このスマホ" to "github-in", "t4hz9wqm" to "github-read")) {
+            tap("menu:AiAccount")
+            tap("menu:$name")
+            await(tag)
+            capture(tag)
+        }
         on { layers.clear() }
         on {
             connections.choose(mine, services(), null)

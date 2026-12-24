@@ -37,6 +37,17 @@ impl Desk for Front {
                 if self.hold.load(Ordering::SeqCst) {
                     return;
                 }
+                if ask["name"] == "gh" {
+                    let text = json!({"event": "agent", "call": ask["call"], "text": "吾輩は"});
+                    line.say(&text);
+                    let output = match ask["args"]["args"][1].as_str() {
+                        Some("user") => "q7xk2mvp\n",
+                        _ => "名前はまだ無い。\n",
+                    };
+                    let links = ["https://github.com/h3nd8wzr"];
+                    let answer = json!({"code": 0, "output": output, "links": links});
+                    return line.answer(&ask, Ok(answer));
+                }
                 match ask["name"].as_str() {
                     Some("run_shell") => json!({"code": 0, "output": "名前はまだ無い。"}),
                     _ => json!("{\"id\":4}"),

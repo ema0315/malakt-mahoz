@@ -507,7 +507,6 @@ private let earlierKeys: [String: String] = [
             if asks { values["pcSecret"] = pcSecret() }
             if command == "watch", !mirrored {
                 let account = try github.values(target)
-                guard !account.isEmpty else { throw Failure("GitHub に接続していません") }
                 values.merge(account) { _, next in next }
             }
             let result = try await send(native("job", ["command": command, "values": values]), target)

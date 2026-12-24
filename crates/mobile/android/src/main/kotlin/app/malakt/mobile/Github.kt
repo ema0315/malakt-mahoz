@@ -22,7 +22,7 @@ class Github(private val m: Mobile) {
     val saved get() = runCatching { m.connections.read(key()) }.getOrNull()
 
     fun values(profile: String = m.profile): Map<String, String> =
-        m.connections.read(key(profile))?.let { mapOf("account" to it.model, "github" to it.token) }.orEmpty()
+        m.connections.read(key(profile))?.let { mapOf("account" to it.model, "github" to it.token) }.orEmpty() + ("pcSecret" to m.pcSecret())
 
     fun keep(account: JSONObject, profile: String) {
         val secret = account.text("secret")

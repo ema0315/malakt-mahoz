@@ -1,5 +1,6 @@
 use super::agent::Place;
 use super::{ask, complete, effort, open, Result, Store, Values};
+use crate::gh;
 use anyhow::{bail, ensure, Context};
 use malakt_core::{download, lock, now_ms, view};
 use serde_json::{json, Value};
@@ -89,6 +90,8 @@ fn github(path: &str, token: Option<&str>) -> Result<Value> {
         .limit(2_000_000)
         .read_json()?)
 }
+
+const UNREAD: &str = "[.[]|{id,updated_at,subject:{title:.subject.title,type:.subject.type},repository:{full_name:.repository.full_name}}]";
 
 fn notifications(raw: &Value) -> Result<Vec<Value>> {
     Ok(raw.as_array().context("通知を取得できません")?.iter().take(50).filter_map(|row|{
@@ -342,14 +345,22 @@ pub(in crate::native) fn job(s: &mut Store, command: &str, mut v: Values) -> Res
             )
         }
         "watch" => {
+            let pc = gh::place(s, &v)?;
+            let token = match pc {
+                Some(_) => None,
+                None => Some(gh::token(&v).context(gh::APART)?),
+            };
             ensure!(enabled(s, "ai.watch.enabled")?, "定期チェックは無効です");
-            let token = crate::gh::token(&v).context("GitHub に接続してください")?;
-            v.remove("github");
-            let account = github("user", Some(&token))?;
+            let read = |path: &str, only: &str| match &pc {
+                Some(pc) => gh::read_on(pc, &["api", path, "--jq", only], &v),
+                None => github(path, token.as_deref()),
+            };
+            let account = read("user", "{login}")?;
             let login = account["login"]
                 .as_str()
                 .context("アカウントを確認できません")?;
-            let rows = notifications(&github("notifications?per_page=50", Some(&token))?)?;
+            let rows = notifications(&read("notifications?per_page=50", UNREAD)?)?;
+            v.remove("github");
             let mut output = json!({"message":format!("未読の通知 {} 件",rows.len())});
             let stamp = json!({"login":login,"items":rows.iter().map(|r|(&r["id"],&r["updated"])).collect::<Vec<_>>()}).to_string();
             if s.setting("mobile.github.seen")?.as_deref() == Some(&stamp) {

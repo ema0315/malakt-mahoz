@@ -544,7 +544,7 @@ class Mobile(app: Application) : AndroidViewModel(app) {
             values.put("id", id)
             if (command == "icon" && !values.has("endpoint")) return false
             if (command in setOf("watch", "routine", "icon", "daily")) values.put("pcSecret", pcSecret())
-            if (command == "watch" && !mirrored) github.values(target).ifEmpty { error("GitHub に接続していません") }.forEach { (name, value) -> values.put(name, value) }
+            if (command == "watch" && !mirrored) github.values(target).forEach { (name, value) -> values.put(name, value) }
             val result = send(native("job", "command" to command, "values" to values), target)
             if (locked || profile != target) return false
             if (result.text("message").isNotBlank() && (command != "release" || result.optBoolean("changed"))) say(result.text("message"))
