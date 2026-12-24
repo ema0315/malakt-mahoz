@@ -619,6 +619,7 @@ class Talk(private val m: Mobile, val bot: String, val thread: Branch? = null) {
         read()
         if ("\"ticket\"" in output) history.lastOrNull { it.text("kind") == "tools" }?.let { opened.add(it.optInt("at")) }
         m.load()
+        done.optJSONObject("go")?.let(m::go)
         for (job in done.rows("jobs")) m.arrange(job.text("id"), job.optBoolean("comment"))
     }
 }

@@ -3823,11 +3823,11 @@ pub fn head_line(text: &str) -> String {
     format!("{head}{more}")
 }
 
-#[cfg(feature = "desktop")]
 pub fn summary(name: &str, args: &Value) -> String {
     let arg = |key: &str| optional(args, key).unwrap_or_default().to_owned();
     match name {
         "list_workspaces" => "ワークスペース一覧を取得".into(),
+        #[cfg(feature = "desktop")]
         crate::toolbox::READ_TOOLS => format!(
             "ツールの説明を読む: {}",
             args["names"]
@@ -3970,6 +3970,7 @@ pub fn summary(name: &str, args: &Value) -> String {
             _ => "繰り返しを設定".into(),
         },
         GITHUB_FETCH => format!("GitHub から取得: {}", arg("url")),
+        #[cfg(feature = "desktop")]
         REPO_FETCH => {
             let url = arg("url");
             match crate::forge::parse_link(&url) {
@@ -3979,13 +3980,17 @@ pub fn summary(name: &str, args: &Value) -> String {
         }
         SLACK_FETCH => format!("Slack から取得: {}", arg("url")),
         RUN_SHELL => format!("コマンドを実行: {}", arg("command")),
+        #[cfg(feature = "desktop")]
         STAGE_FILES => crate::stage::summary(args),
+        #[cfg(feature = "desktop")]
         IMPORT_STAGED => crate::stage::import_summary(args),
+        #[cfg(feature = "desktop")]
         RUN_AGENT => {
             let agent = arg("agent");
             let name = crate::agent::Cli::from_key(&agent).map_or(agent.as_str(), |c| c.label());
             format!("{name} に頼む: {}", head_line(&arg("prompt")))
         }
+        #[cfg(feature = "desktop")]
         ASK_BOT => format!("ほかの bot に送る: {}", head_line(&arg("message"))),
         RUN_AGENTS => {
             let count = args

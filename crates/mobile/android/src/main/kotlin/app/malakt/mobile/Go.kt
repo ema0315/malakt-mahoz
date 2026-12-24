@@ -73,6 +73,8 @@ fun Mobile.go(to: JSONObject) {
             window.go(Place("bot", id))
             talk(id).page = "settings"
         }
+        "home" -> window.go(Place("home"))
+        "close_task" -> window.task = ""
         "list" -> window.go(Place("list", to.text("scope")))
         "artifact" -> window.go(Place("artifact", id))
         "url" -> browse(to.text("url"))

@@ -1,4 +1,4 @@
-use super::{history, key, Values};
+use super::{app_tools, history, key, Values};
 use crate::gh;
 use anyhow::{ensure, Context, Result};
 use malakt_core::{lock, Actor, Store};
@@ -33,6 +33,9 @@ pub(super) fn choices(s: &Store, basic: bool, extended: bool) -> Result<Vec<Valu
             (basic && title(n).is_some()) || (extended && crate::data_tools::allowed(n, true))
         })
     }));
+    if extended {
+        options.extend(app_tools::write_definitions());
+    }
     Ok(options)
 }
 
@@ -159,7 +162,8 @@ pub(super) fn batch(s: &Store, actions: &Value) -> Result<Value> {
             .as_str()
             .context("変更案を読めませんでした。bot にもう一度頼んでください")?;
         ensure!(
-            crate::data_tools::allowed(name, true) && !destructive(name),
+            (crate::data_tools::allowed(name, true) || app_tools::writes(name))
+                && !destructive(name),
             "削除とプラグインと gh の操作は単独で提案してください"
         );
         let checked = preview(s, name, &row["args"])?;
@@ -211,6 +215,12 @@ pub(super) fn preview(s: &Store, name: &str, args: &Value) -> Result<Value> {
             stamp = json!(task.updated_at);
         }
         label.to_owned()
+    } else if app_tools::writes(name) {
+        target = app_tools::target(s, name, args)?;
+        let known = malakt_ai::api::tool(malakt_ai::api::Group::App, name);
+        let known = known.context("変更案を読めませんでした。bot にもう一度頼んでください")?;
+        let first = known.description.split('。').next();
+        first.unwrap_or(name).to_owned()
     } else if crate::data_tools::allowed(name, true) {
         (target, stamp) = snapshot(s, name, args)?;
         malakt_ai::api::tool(malakt_ai::api::Group::Data, name)
@@ -229,7 +239,10 @@ pub(super) fn preview(s: &Store, name: &str, args: &Value) -> Result<Value> {
     if destructive(name) {
         proposed["destructive"] = json!(true);
     }
-    if destructive(name) || malakt_ai::tools::needs_confirmation(name) {
+    if destructive(name)
+        || app_tools::confirms(name, args)
+        || malakt_ai::tools::needs_confirmation(name)
+    {
         proposed["confirm"] = json!(true);
     }
     Ok(proposed)
@@ -295,6 +308,15 @@ fn decide(
             let params = &row["args"];
             let output = if let Some(ran) = ran {
                 gh::told(ran)
+            } else if app_tools::writes(op) {
+                let made = s.acting(
+                    Actor::ai(&actor.name, None).by_bot(&actor.id, &actor.name),
+                    |s| app_tools::write(s, op, params),
+                )?;
+                if made["go"].is_object() {
+                    result["go"] = made["go"].clone();
+                }
+                made
             } else if crate::data_tools::allowed(op, true) {
                 s.acting(
                     Actor::ai(&actor.name, None).by_bot(&actor.id, &actor.name),

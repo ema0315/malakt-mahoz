@@ -69,7 +69,7 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
     var steps: [(String, @MainActor () async throws -> Void)] {
         [
             ("profile", begin), ("tasks", fill), ("drafts", drafts), ("earlier", earlier), ("pages", pages), ("conditions", conditions), ("forward", forward), ("columns", columns), ("panes", panes), ("dock", dock), ("glass", glass), ("detail", detail), ("quote", quote), ("undo", undo), ("notices", notices),
-            ("artifacts", artifacts), ("terminal", terminal), ("browser", browser), ("clocks", clocks), ("chat", chat), ("consent", consent), ("asking", asking), ("reacting", reacting), ("shortcut", shortcut), ("checks", checks), ("incoming", incoming),
+            ("artifacts", artifacts), ("terminal", terminal), ("browser", browser), ("clocks", clocks), ("chat", chat), ("consent", consent), ("asking", asking), ("offering", offering), ("reacting", reacting), ("shortcut", shortcut), ("checks", checks), ("incoming", incoming),
             ("pcs", pcs), ("pc-bot", pcBot),
             ("settings", settings), ("look", look), ("fonts", fonts), ("access", access), ("sync", sync), ("calendar", calendar),
             ("calendars", calendars), ("keys", keys), ("tabs", tabs), ("pulls", pulls), ("listed", listed), ("dark", dark),
@@ -1257,6 +1257,29 @@ private func daysAhead(_ days: Double) -> Date { Date(timeIntervalSinceNow: days
         check(m.shell.rows("bots").contains { $0.selfID == other }, "bot kept after the refusal")
         try await act("delete_bot", ["id": other])
         try m.connections.choose(key, m.services(), before)
+    }
+
+    private func offering() async throws {
+        let before = try m.connections.read(key)
+        _ = try answering("offer")
+        try await m.load()
+        m.window.go(Place("bot", bot))
+        let talk = m.talk(bot)
+        await wait("bot page for choices") { talk.form != nil }
+        await pause(1)
+        await tap("新しいチャット")
+        await wait("new chat for choices") { talk.form != nil && talk.history.isEmpty }
+        await enter("message", first)
+        await tap("送信")
+        await wait("choices of the bot", 60) { !talk.running && button("choice:見当がつかぬ") != nil }
+        check(talk.history.map { $0.text("kind") }.suffix(4) == ["me", "tools", "bot", "choices"], "tool, answer and choices")
+        await capture("offer")
+        await tap("choice:見当がつかぬ")
+        await wait("page the bot moved to", 60) { m.window.place.kind != "bot" }
+        await wait("answer after moving", 60) { !talk.running && talk.history.last?.text("kind") == "bot" }
+        await capture("moved")
+        try m.connections.choose(key, m.services(), before)
+        try await m.load()
     }
 
     private func reacting() async throws {
