@@ -3,14 +3,14 @@ set -eu
 cd "$(dirname "$0")/../../.."
 case "${1:-simulator}" in
     simulator|simulator-test)
-        sdk=iphonesimulator; place=ios-simulator; rust=aarch64-apple-ios-sim; triple=arm64-apple-ios16.0-simulator ;;
-    device) sdk=iphoneos; place=aarch64-apple-ios; rust=aarch64-apple-ios; triple=arm64-apple-ios16.0 ;;
+        sdk=iphonesimulator; place=ios-simulator; rust=aarch64-apple-ios-sim; triple=arm64-apple-ios16.0-simulator; profile=dev; made=debug; speed=-Onone ;;
+    device) sdk=iphoneos; place=aarch64-apple-ios; rust=aarch64-apple-ios; triple=arm64-apple-ios16.0; profile=phone; made=phone; speed=-O ;;
     *) exit 2 ;;
 esac
 export IPHONEOS_DEPLOYMENT_TARGET=16.0
 features=
 if [ "${1:-simulator}" = simulator-test ]; then features=stage; fi
-cargo rustc --locked --lib -p malakt-mobile --target "$rust" --features "$features" --crate-type staticlib
+cargo rustc --locked --lib -p malakt-mobile --target "$rust" --profile "$profile" --features "$features" --crate-type staticlib
 gh="$PWD/target/$rust/libgh.a"
 flags="-isysroot $(xcrun --sdk "$sdk" --show-sdk-path) -target $triple"
 (cd crates/mobile/gh && CGO_ENABLED=1 GOOS=ios GOARCH=arm64 CC=$(xcrun --sdk "$sdk" --find clang) CGO_CFLAGS=$flags CGO_LDFLAGS=$flags \
@@ -50,12 +50,12 @@ work="${out%.app}.intents"
 rm -rf "$work" "$out/Metadata.appintents"
 mkdir -p "$work"
 echo '["AppIntent","AppEntity","AppEnum","AppShortcutsProvider","AppShortcutProviding","AppIntentsPackage","AnyResolverProviding","DynamicOptionsProvider","EntityQuery","Resolver","TransientEntity"]' > "$work/protocols.json"
-xcrun --sdk "$sdk" swiftc -parse-as-library -module-name Malakt -whole-module-optimization -Onone \
+xcrun --sdk "$sdk" swiftc -parse-as-library -module-name Malakt -whole-module-optimization "$speed" \
     -emit-const-values-path "$work/Malakt.swiftconstvalues" \
     -Xfrontend -const-gather-protocols-file -Xfrontend "$work/protocols.json" -swift-version 5 -target "$triple" \
     -sdk "$(xcrun --sdk "$sdk" --show-sdk-path)" \
     -import-objc-header crates/mobile/ios/Bridge.h crates/mobile/ios/*.swift "$@" \
-    "target/$rust/debug/libmalakt_mobile.a" "$gh" -framework AppIntents -framework AVFoundation -framework BackgroundTasks -framework UIKit -framework PhotosUI -framework ImageIO -framework SafariServices -framework SwiftUI -framework WebKit \
+    "target/$rust/$made/libmalakt_mobile.a" "$gh" -framework AppIntents -framework AVFoundation -framework BackgroundTasks -framework UIKit -framework PhotosUI -framework ImageIO -framework SafariServices -framework SwiftUI -framework WebKit \
     -framework MediaPlayer -framework EventKit -framework LocalAuthentication -framework UserNotifications -framework Security -framework SystemConfiguration -framework CoreFoundation \
     -liconv -lz -lc++ -lresolv -o "$out/Malakt"
 ls crates/mobile/ios/*.swift > "$work/sources"

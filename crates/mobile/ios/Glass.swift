@@ -49,9 +49,9 @@ enum Thick {
     }
 }
 
-func onScreen(_ top: CGFloat, _ height: CGFloat, _ screen: CGFloat, spare: CGFloat = 60) -> (top: CGFloat, height: CGFloat) {
-    let start = min(height, max(0, -top - spare))
-    let end = min(height, max(start, screen + spare - top))
+func onScreen(_ top: CGFloat, _ height: CGFloat, _ screen: CGFloat, spare: CGFloat = 60, step: CGFloat = 120) -> (top: CGFloat, height: CGFloat) {
+    let start = min(height, max(0, ((-top - spare) / step).rounded(.down) * step))
+    let end = min(height, max(start, ((screen + spare - top) / step).rounded(.up) * step))
     return (start, end - start)
 }
 
@@ -120,14 +120,71 @@ private struct Cast: View {
     let corner: CGFloat
     @Environment(\.look) private var look
 
+    @Environment(\.displayScale) private var scale
+
     var body: some View {
         let _ = look
-        let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
-        ZStack {
-            shape.fill(Color.black).shadow(color: Look.shade, radius: 10, y: 6)
-            shape.fill(Color.black).blendMode(.destinationOut)
+        GeometryReader { room in
+            if room.size.width >= 1, room.size.height >= 1 {
+                let shade = Shade(room.size, corner, C.deep, scale)
+                Image(uiImage: shade.picture).resizable(capInsets: shade.caps)
+                    .frame(width: room.size.width + 2 * Shade.reach, height: room.size.height + 2 * Shade.reach)
+                    .offset(x: -Shade.reach, y: -Shade.reach)
+            }
         }
-        .compositingGroup()
+        .allowsHitTesting(false)
+    }
+}
+
+@MainActor struct Shade {
+    static let reach: CGFloat = 36
+    private static var made: [String: UIImage] = [:]
+
+    let box: CGSize
+    let corner: CGFloat
+    let deep: Bool
+    let scale: CGFloat
+
+    init(_ size: CGSize, _ corner: CGFloat, _ deep: Bool, _ scale: CGFloat) {
+        let most = (corner * 3.2).rounded(.up) + 2
+        func side(_ length: CGFloat) -> CGFloat { min(most, max(1, (length * 2).rounded() / 2)) }
+        box = CGSize(width: side(size.width), height: side(size.height))
+        self.corner = corner
+        self.deep = deep
+        self.scale = scale
+    }
+
+    var caps: EdgeInsets {
+        let (across, down) = (Shade.reach + (box.width - 1) / 2, Shade.reach + (box.height - 1) / 2)
+        return EdgeInsets(top: down, leading: across, bottom: down, trailing: across)
+    }
+
+    var picture: UIImage {
+        let key = "\(box.width).\(box.height).\(corner).\(deep).\(scale)"
+        if let kept = Shade.made[key] { return kept }
+        let next = drawn
+        Shade.made[key] = next
+        return next
+    }
+
+    private var drawn: UIImage {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        format.opaque = false
+        let area = CGRect(x: Shade.reach, y: Shade.reach, width: box.width, height: box.height)
+        let shape = RoundedRectangle(cornerRadius: corner, style: .continuous).path(in: area).cgPath
+        return UIGraphicsImageRenderer(size: CGSize(width: box.width + 2 * Shade.reach, height: box.height + 2 * Shade.reach), format: format).image { page in
+            let context = page.cgContext
+            context.saveGState()
+            context.setShadow(offset: CGSize(width: 0, height: 6), blur: 20, color: UIColor(Look.shade).cgColor)
+            context.setFillColor(UIColor.black.cgColor)
+            context.addPath(shape)
+            context.fillPath()
+            context.restoreGState()
+            context.setBlendMode(.clear)
+            context.addPath(shape)
+            context.fillPath()
+        }
     }
 }
 
@@ -157,16 +214,25 @@ private struct Paned: ViewModifier {
         ZStack {
             if long && !inside && !Look.solid {
                 GeometryReader { room in
-                    let part = onScreen(room.frame(in: .global).minY, room.size.height, Look.tall)
-                    if part.height > 1 { surface.frame(width: room.size.width, height: part.height).offset(y: part.top) }
+                    if room.size.height > Look.tall { passing(room.size) } else { surface }
                 }
             } else { surface }
         }
         .allowsHitTesting(false)
     }
 
+    private func passing(_ size: CGSize) -> some View {
+        GeometryReader { room in
+            let part = onScreen(room.frame(in: .global).minY, size.height, Look.tall)
+            if part.height > 1 { surface.frame(width: size.width, height: part.height).offset(y: part.top) }
+        }
+    }
+
     private var surface: some View {
-        Film(corner: corner, tint: tint, thick: thick, inside: inside)
+        #if NAVIGATION_TEST
+        let _ = Drawn.count("surface")
+        #endif
+        return Film(corner: corner, tint: tint, thick: thick, inside: inside)
             .background { if appeared && !inside && Look.casts { Cast(corner: corner) } }
     }
 }

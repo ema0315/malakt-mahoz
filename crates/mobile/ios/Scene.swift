@@ -3,10 +3,16 @@ import UIKit
 
 private let moving: Set<String> = ["sparkle", "float", "spin", "fall"]
 
-struct Scene: View {
+struct Scene: View, Equatable {
     let look: Record
+    private let mark: String?
 
-    init(_ look: Record) { self.look = look }
+    init(_ look: Record, mark: String? = nil) {
+        self.look = look
+        self.mark = mark
+    }
+
+    nonisolated static func == (a: Scene, b: Scene) -> Bool { a.mark != nil && a.mark == b.mark }
 
     var body: some View {
         let layers = look.rows("layers")
@@ -109,7 +115,7 @@ private struct Photo: View {
     }
 }
 
-private struct Mote {
+private struct Mote: Equatable {
     let x: CGFloat
     let y: CGFloat
     let size: CGFloat
@@ -131,12 +137,11 @@ private struct Mote {
     }
 }
 
-private struct Motes: View {
+private struct Motes: UIViewRepresentable {
     let kind: String
     let colors: [Color]
     private let shape: String
     private let motes: [Mote]
-    @State private var start = Date()
 
     init(kind: String, layer: Record, colors: [Color]) {
         self.kind = kind
@@ -145,53 +150,95 @@ private struct Motes: View {
         motes = layer.rows("motes").map(Mote.init)
     }
 
-    var body: some View {
-        let drawing = Art.drawing(shape)
-        TimelineView(.animation(minimumInterval: 0.05, paused: false)) { now in
-            let time = now.date.timeIntervalSince(start)
-            Canvas { context, size in
-                guard let drawing else { return }
-                for (index, mote) in motes.enumerated() { paint(mote, colors[index % colors.count], drawing, time, context, size) }
-            }
-        }
-    }
+    func makeUIView(context: Context) -> MotesView { MotesView() }
 
-    private func paint(_ mote: Mote, _ color: Color, _ drawing: Drawing, _ time: Double, _ context: GraphicsContext, _ size: CGSize) {
-        let still = mote.period == 0
-        let turns = still ? 0 : time / abs(mote.period)
-        let swing = still ? (kind == "sparkle" ? 1 : 0) : (1 - cos(Double.pi * turns)) / 2
-        let part = turns.truncatingRemainder(dividingBy: 1)
-        var alpha = mote.alpha
-        var grow = 1.0
-        var turn = mote.turn
-        var far = 0.0
-        switch kind {
-        case "sparkle":
-            alpha *= 0.1 + 0.9 * swing
-            grow = 0.25 + 0.75 * swing
-        case "float": far = swing
-        case "spin":
-            grow = 1.8
-            turn += 2 * Double.pi * part * (mote.period < 0 ? -1 : 1)
-        default: far = part * Double(hypot(size.width, size.height) + mote.size)
-        }
-        var inner = context
-        inner.translateBy(x: mote.x * size.width + mote.dx * CGFloat(far), y: mote.y * size.height + mote.dy * CGFloat(far))
-        inner.rotate(by: .radians(turn))
-        inner.scaleBy(x: CGFloat(grow), y: CGFloat(grow))
-        inner.translateBy(x: -mote.size / 2, y: -mote.size / 2)
-        drawing.stamp(inner, mote.size, color.opacity(min(1, max(0, alpha))))
+    func updateUIView(_ view: MotesView, context: Context) { view.show(kind, shape, colors.map { UIColor($0) }, motes) }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: MotesView, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? 1, height: proposal.height ?? 1)
     }
 }
 
-extension Drawing {
-    func stamp(_ context: GraphicsContext, _ size: CGFloat, _ color: Color) {
-        var inner = context
-        inner.scaleBy(x: size / box, y: size / box)
-        for line in outlines {
-            let path = Path(line.path)
-            if line.fill { inner.fill(path, with: .color(color)) }
-            if line.stroke > 0 { inner.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: line.stroke, lineCap: .round, lineJoin: .round)) }
+final class MotesView: UIView {
+    static let pace: Float = 20
+    private var kind = ""
+    private var shape = ""
+    private var colors: [UIColor] = []
+    private var motes: [Mote] = []
+    private var room = CGSize.zero
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        clipsToBounds = true
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    fileprivate func show(_ kind: String, _ shape: String, _ colors: [UIColor], _ motes: [Mote]) {
+        guard (kind, shape) != (self.kind, self.shape) || colors != self.colors || motes != self.motes else { return }
+        (self.kind, self.shape, self.colors, self.motes) = (kind, shape, colors, motes)
+        room = .zero
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard room != bounds.size, bounds.width > 0, bounds.height > 0 else { return }
+        room = bounds.size
+        layer.sublayers?.forEach { $0.removeFromSuperlayer() }
+        guard let drawing = Art.drawing(shape), !colors.isEmpty else { return }
+        for (index, mote) in motes.enumerated() where mote.size > 0 { layer.addSublayer(piece(mote, drawing, colors[index % colors.count])) }
+    }
+
+    private func piece(_ mote: Mote, _ drawing: Drawing, _ color: UIColor) -> CALayer {
+        let still = mote.period == 0
+        let grown: CGFloat = kind == "spin" ? 1.8 : 1
+        let side = mote.size * grown
+        let made = CALayer()
+        made.contents = MotesView.picture(drawing, min(side, 480), color).cgImage
+        made.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+        made.position = CGPoint(x: mote.x * room.width, y: mote.y * room.height)
+        made.opacity = Float(min(1, max(0, mote.alpha)))
+        made.transform = CATransform3DMakeRotation(CGFloat(mote.turn), 0, 0, 1)
+        guard !still else { return made }
+        let time = abs(mote.period)
+        func slid(_ far: CGFloat) -> CGPoint { CGPoint(x: made.position.x + mote.dx * far, y: made.position.y + mote.dy * far) }
+        switch kind {
+        case "sparkle":
+            swing(made, "opacity", made.opacity * 0.1, made.opacity, time)
+            swing(made, "transform.scale", 0.25, 1, time)
+        case "float": swing(made, "position", made.position, slid(1), time)
+        case "spin": pass(made, "transform.rotation.z", mote.turn, mote.turn + (mote.period < 0 ? -2 : 2) * Double.pi, time)
+        default: pass(made, "position", made.position, slid(hypot(room.width, room.height) + mote.size), time)
         }
+        return made
+    }
+
+    private func swing(_ piece: CALayer, _ path: String, _ from: Any, _ to: Any, _ time: Double) {
+        let move = moved(path, from, to, time)
+        move.autoreverses = true
+        move.timingFunction = CAMediaTimingFunction(controlPoints: 0.37, 0, 0.63, 1)
+        piece.add(move, forKey: path)
+    }
+
+    private func pass(_ piece: CALayer, _ path: String, _ from: Any, _ to: Any, _ time: Double) {
+        piece.add(moved(path, from, to, time), forKey: path)
+    }
+
+    private func moved(_ path: String, _ from: Any, _ to: Any, _ time: Double) -> CABasicAnimation {
+        let move = CABasicAnimation(keyPath: path)
+        move.fromValue = from
+        move.toValue = to
+        move.duration = time
+        move.repeatCount = .infinity
+        move.isRemovedOnCompletion = false
+        move.timingFunction = CAMediaTimingFunction(name: .linear)
+        move.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: MotesView.pace, preferred: MotesView.pace)
+        return move
+    }
+
+    private static func picture(_ drawing: Drawing, _ side: CGFloat, _ color: UIColor) -> UIImage {
+        UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { drawing.paint($0.cgContext, side, color.cgColor) }
     }
 }
